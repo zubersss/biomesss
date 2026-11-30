@@ -1,0 +1,492 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// src/world/places/test.js
+var test_exports = {};
+__export(test_exports, {
+  generate: () => generate,
+  meta: () => meta
+});
+
+// src/world/noise.js
+function hash2(ix, iy, seed) {
+  let h = Math.imul(ix, 668265261) ^ Math.imul(iy, 374761393) ^ Math.imul(seed, 2654435761);
+  h = Math.imul(h ^ h >>> 15, 2246822507);
+  h = Math.imul(h ^ h >>> 13, 3266489909);
+  return (h ^ h >>> 16) >>> 0;
+}
+var fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+function grad(h, x, y) {
+  switch (h & 7) {
+    case 0:
+      return x + y;
+    case 1:
+      return x - y;
+    case 2:
+      return -x + y;
+    case 3:
+      return -x - y;
+    case 4:
+      return x * 1.4142;
+    case 5:
+      return -x * 1.4142;
+    case 6:
+      return y * 1.4142;
+    default:
+      return -y * 1.4142;
+  }
+}
+function noise2(x, y, seed = 0) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+  const u = fade(fx), v = fade(fy);
+  const a = grad(hash2(ix, iy, seed), fx, fy), b = grad(hash2(ix + 1, iy, seed), fx - 1, fy);
+  const c = grad(hash2(ix, iy + 1, seed), fx, fy - 1), d = grad(hash2(ix + 1, iy + 1, seed), fx - 1, fy - 1);
+  return (a + (b - a) * u + (c + (d - c) * u - (a + (b - a) * u)) * v) * 0.7071;
+}
+function fbm(x, y, octaves = 5, seed = 0, gain = 0.5, lac = 2) {
+  let s = 0, a = 0.5, f = 1;
+  for (let i = 0; i < octaves; i++) {
+    s += a * noise2(x * f, y * f, seed + i * 131);
+    f *= lac;
+    a *= gain;
+  }
+  return s;
+}
+function ridged(x, y, octaves = 5, seed = 0, gain = 0.5, lac = 2) {
+  let s = 0, a = 0.5, f = 1, w = 1;
+  for (let i = 0; i < octaves; i++) {
+    let n = 1 - Math.abs(noise2(x * f, y * f, seed + i * 197));
+    n *= n;
+    s += n * a * w;
+    w = Math.min(1, Math.max(0, n * 1.6));
+    f *= lac;
+    a *= gain;
+  }
+  return s;
+}
+var rand01 = (i, seed = 0) => hash2(i, i * 7 + 3, seed) / 4294967296;
+var smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+// src/world/places/test.js
+var meta = {
+  id: "test",
+  name: "Test ground",
+  size: 3072,
+  n: 1024,
+  seaLevel: 0,
+  start: [1536, 1500],
+  startYaw: 0.6,
+  wind: [3, 1],
+  // prevailing wind, m/s (x, z)
+  airTemp: 12,
+  // deg C at sea level
+  snowLine: 170
+  // m
+};
+function generate(n, size, seed, progress) {
+  const cell = size / n;
+  const ground = new Float32Array(n * n);
+  const layers = new Float32Array(n * n * 4);
+  const soil = new Float32Array(n * n * 4);
+  const cx = size / 2, cz = size / 2;
+  for (let j = 0; j < n; j++) {
+    if (progress && (j & 63) === 0) progress(j / n);
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * cell, z = (j + 0.5) * cell;
+      const k = j * n + i;
+      const dx = (x - cx) / (size * 0.5), dz = (z - cz) / (size * 0.5);
+      const rim = Math.max(Math.abs(dx), Math.abs(dz)) * 0.55 + Math.hypot(dx, dz) * 0.45;
+      const coast = fbm(x / 420, z / 420, 4, seed + 11) * 0.12;
+      const land = smooth(0.97 + coast, 0.7 + coast, rim);
+      let h = -14 + land * 34 + fbm(x / 560, z / 560, 5, seed) * 30 * land + fbm(x / 90, z / 90, 4, seed + 5) * 4 * land;
+      const mx = x - 1536, mz = z - 560, md = Math.hypot(mx * 0.9, mz * 1.15);
+      const mt = smooth(620, 0, md);
+      const rock = ridged(x / 380, z / 380, 5, seed + 21);
+      h += mt * mt * (110 + rock * 260) + mt * 20;
+      const bx = x - 1470, bz = z - 1580, bd = Math.hypot(bx, bz);
+      const lipDir = Math.max(0, (bx * 0.7071 + bz * 0.7071) / (bd + 1));
+      h += -smooth(62, 22, bd) * 6.5 + smooth(48, 66, bd) * smooth(98, 66, bd) * 2.6 * (1 - lipDir * lipDir * lipDir * 0.85);
+      const ch = Math.abs((bx - bz) * 0.7071);
+      const along = (bx + bz) * 0.7071;
+      if (along > 60) h -= smooth(20, 5, ch) * 3.2 * smooth(60, 110, along) * smooth(1400, 900, along);
+      const lx = x - 620, lz = z - 1500, ld = Math.hypot(lx * 1, lz * 0.75);
+      h -= smooth(260, 90, ld) * 16;
+      const sx = Math.abs(z - (1500 + Math.sin(x / 130) * 40));
+      if (x < 520) h -= smooth(22, 5, sx) * 5 * smooth(520, 420, x);
+      const dune = smooth(1900, 2150, x) * smooth(3e3, 2750, x) * smooth(700, 950, z) * smooth(2900, 2600, z);
+      let sand = 0;
+      if (dune > 0) {
+        h = h * (1 - dune * 0.85) + 9 * dune * 0.85;
+        const warp = fbm(x / 300, z / 300, 3, seed + 31) * 140;
+        const ph = (x * 0.94 + z * 0.34 + warp) / 150;
+        const saw = ph - Math.floor(ph);
+        const profile = saw < 0.72 ? saw / 0.72 : (1 - saw) / 0.28;
+        sand = dune * (0.6 + profile * profile * (9 + fbm(x / 500, z / 500, 2, seed + 37) * 6));
+        const rb = Math.abs(z - (1750 + Math.sin(x / 210) * 160));
+        const bed = smooth(46, 14, rb);
+        sand *= 1 - bed * 0.92;
+        h -= bed * 2.2 * dune;
+      }
+      sand += smooth(6, 0.5, Math.abs(h - 1.2)) * 1.2 * smooth(0, 0.3, land);
+      const snow = smooth(meta.snowLine - 25, meta.snowLine + 40, h + noise2(x / 60, z / 60, seed + 41) * 14) * (1.2 + mt * 1.6);
+      const gx = x - 900, gz = z - 2250, gd = Math.hypot(gx, gz * 1.1);
+      const meadow = smooth(640, 380, gd) * smooth(2, 5, h) * (1 - dune);
+      const grove = meadow * smooth(0, 0.25, fbm(x / 140, z / 140, 3, seed + 51) + 0.08) * smooth(520, 320, gd);
+      const grass = Math.max(meadow * 0.75, smooth(3, 8, h) * smooth(150, 110, h) * (1 - dune) * 0.35 * (0.6 + 0.4 * noise2(x / 45, z / 45, seed + 53)));
+      const leaves = grove * (0.06 + 0.05 * Math.max(0, noise2(x / 22, z / 22, seed + 55)));
+      let water = Math.max(0, meta.seaLevel - h);
+      if (ld < 300 && h < 6.5) water = Math.max(water, 6.5 - h);
+      ground[k] = h;
+      layers[k * 4] = Math.max(0, sand);
+      layers[k * 4 + 1] = Math.max(0, snow);
+      layers[k * 4 + 2] = Math.max(0, leaves);
+      layers[k * 4 + 3] = water;
+      const steep = Math.min(1, mt * mt * 1.4 + (h > 120 ? 0.3 : 0));
+      soil[k * 4] = Math.min(1, grass + grove * 0.6) * (snow > 0.05 ? 0 : 1);
+      soil[k * 4 + 1] = steep;
+      soil[k * 4 + 2] = water > 0 ? 1 : smooth(4, 0, h) * 0.6;
+      soil[k * 4 + 3] = grove;
+    }
+  }
+  const sources = [{ x: 760, z: 1380, rate: 0.9, radius: 9 }];
+  return { ground, layers, soil, sources };
+}
+
+// src/world/places/lab.js
+var lab_exports = {};
+__export(lab_exports, {
+  generate: () => generate2,
+  meta: () => meta2
+});
+var meta2 = {
+  id: "lab",
+  name: "Lab",
+  size: 768,
+  n: 256,
+  seaLevel: 0,
+  start: [384, 420],
+  startYaw: 0,
+  wind: [3, 1],
+  airTemp: 12,
+  snowLine: 60
+};
+function generate2(n, size, seed, progress) {
+  const cell = size / n;
+  const ground = new Float32Array(n * n), layers = new Float32Array(n * n * 4), soil = new Float32Array(n * n * 4);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
+    const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
+    const land = smooth(0.97, 0.78, Math.max(Math.abs(dx), Math.abs(dz)));
+    let h = -8 + land * 16 + fbm(x / 160, z / 160, 4, seed) * 5 * land;
+    const bx = x - 200, bz = z - 200, bd = Math.hypot(bx, bz);
+    const lipDir = Math.max(0, (bx + bz) * 0.7071 / (bd + 1));
+    h += -smooth(40, 14, bd) * 5 + smooth(30, 42, bd) * smooth(62, 42, bd) * 2.2 * (1 - lipDir * lipDir * lipDir * 0.85);
+    const along = (bx + bz) * 0.7071, across = Math.abs((bx - bz) * 0.7071);
+    if (along > 38) h -= smooth(14, 4, across) * 2.6 * smooth(38, 70, along) * smooth(330, 240, along);
+    const md = Math.hypot(x - 384, (z - 150) * 1.2), mt = smooth(150, 0, md);
+    h += mt * mt * 95 + mt * 6;
+    const dune = smooth(520, 580, x) * smooth(740, 700, x) * smooth(120, 180, z) * smooth(660, 600, z);
+    let sand = 0;
+    if (dune > 0) {
+      h = h * (1 - dune * 0.85) + 7 * dune * 0.85;
+      const ph = (x * 0.94 + z * 0.34 + fbm(x / 200, z / 200, 2, seed + 31) * 60) / 75, saw = ph - Math.floor(ph);
+      const profile = saw < 0.72 ? saw / 0.72 : (1 - saw) / 0.28;
+      sand = dune * (0.5 + profile * profile * 8);
+    }
+    sand += smooth(4, 0.4, Math.abs(h - 1)) * 0.8 * smooth(0, 0.3, land);
+    const snow = smooth(meta2.snowLine - 12, meta2.snowLine + 20, h + noise2(x / 40, z / 40, seed + 41) * 6) * (1 + mt * 1.5);
+    const gd = Math.hypot(x - 200, z - 540);
+    const meadow = smooth(170, 110, gd) * smooth(1.5, 4, h);
+    const grove = meadow * smooth(0, 0.25, fbm(x / 60, z / 60, 3, seed + 51) + 0.1);
+    const pd = Math.hypot(x - 420, z - 640);
+    h -= smooth(60, 20, pd) * 5 * (1 - dune);
+    let water = Math.max(0, meta2.seaLevel - h);
+    if (pd < 70 && h < 4.4) water = Math.max(water, 4.4 - h);
+    ground[k] = h;
+    layers[k * 4] = Math.max(0, sand);
+    layers[k * 4 + 1] = Math.max(0, snow);
+    layers[k * 4 + 2] = grove * 0.07;
+    layers[k * 4 + 3] = water;
+    soil[k * 4] = Math.max(meadow * 0.8, smooth(2, 5, h) * smooth(70, 50, h) * (1 - dune) * 0.3) * (snow > 0.05 ? 0 : 1);
+    soil[k * 4 + 1] = mt * mt;
+    soil[k * 4 + 2] = water > 0 ? 1 : 0;
+    soil[k * 4 + 3] = grove;
+  }
+  return { ground, layers, soil, sources: [] };
+}
+
+// src/world/places/desert.js
+var desert_exports = {};
+__export(desert_exports, {
+  generate: () => generate3,
+  meta: () => meta3
+});
+
+// src/world/scatter.js
+var CHUNK = 96;
+function scatter(n, size, kinds) {
+  const cell = size / n, perRow = Math.ceil(size / CHUNK);
+  const all = [], out = [];
+  let first = 0;
+  for (const kind of kinds) {
+    const buckets = /* @__PURE__ */ new Map();
+    const g = Math.floor(size / kind.spacing);
+    for (let j = 0; j < g; j++) for (let i = 0; i < g; i++) {
+      const id = j * g + i;
+      const x = (i + rand01(id, kind.seed)) * kind.spacing, z = (j + rand01(id, kind.seed + 1)) * kind.spacing;
+      const k = Math.min(n - 1, Math.floor(z / cell)) * n + Math.min(n - 1, Math.floor(x / cell));
+      const d = kind.of(k);
+      if (d <= 0 || rand01(id, kind.seed + 2) > d) continue;
+      const own = rand01(id, kind.seed + 3);
+      const c = Math.floor(z / CHUNK) * perRow + Math.floor(x / CHUNK);
+      let b = buckets.get(c);
+      if (!b) {
+        b = [];
+        buckets.set(c, b);
+      }
+      b.push(x, z, kind.size[0] + (kind.size[1] - kind.size[0]) * rand01(id, kind.seed + 4) * (0.5 + 0.5 * d), own);
+    }
+    const chunks = [];
+    for (const [c, b] of [...buckets.entries()].sort((a, b2) => a[0] - b2[0])) {
+      chunks.push(first, b.length / 4, (c % perRow + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK);
+      for (const v of b) all.push(v);
+      first += b.length / 4;
+    }
+    out.push({ name: kind.name, chunks: new Float32Array(chunks) });
+  }
+  return { data: new Float32Array(all), kinds: out, chunk: CHUNK };
+}
+
+// src/world/places/desert.js
+var meta3 = {
+  id: "desert",
+  name: "Dune desert",
+  size: 3072,
+  n: 1024,
+  seaLevel: -500,
+  start: [734, 2236],
+  startYaw: 0.82,
+  // on the rock above the oasis
+  wind: [5.6, 1.6],
+  // prevailing wind, m/s (x, z): from the west-north-west
+  airTemp: 33,
+  snowLine: 6e3,
+  look: "desert",
+  devils: true,
+  // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
+  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 17e-5], hazeHeight: 200, hazeFloor: 18, exposure: 0.44 },
+  weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.35, shed: 0 }
+  // shed: how readily crowns drop leaves in a calm (palms do not)
+};
+var WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
+var OASIS = [900, 2080];
+var PLAYA = [2350, 2440];
+var STAR = [1960, 1240];
+var MESA = [1560, 660];
+var BUTTES = [[640, 1930, 58, 46], [548, 2046, 36, 30], [730, 2240, 46, 27], [2640, 1690, 64, 56], [1250, 1150, 34, 26]];
+function wadiSamples() {
+  const P = WADI, out = [];
+  let s = 0, px = P[0][0], pz = P[0][1];
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[i], c = P[i + 1], d = P[Math.min(P.length - 1, i + 2)];
+    for (let k = 0; k < 16; k++) {
+      const t = k / 16, t2 = t * t, t3 = t2 * t;
+      const x = 0.5 * (2 * b[0] + (c[0] - a[0]) * t + (2 * a[0] - 5 * b[0] + 4 * c[0] - d[0]) * t2 + (3 * b[0] - a[0] - 3 * c[0] + d[0]) * t3);
+      const z = 0.5 * (2 * b[1] + (c[1] - a[1]) * t + (2 * a[1] - 5 * b[1] + 4 * c[1] - d[1]) * t2 + (3 * b[1] - a[1] - 3 * c[1] + d[1]) * t3);
+      s += Math.hypot(x - px, z - pz);
+      px = x;
+      pz = z;
+      out.push(x, z, s);
+    }
+  }
+  return out;
+}
+function terrace(w, steps) {
+  const t = Math.min(0.9999, Math.max(0, w)) * steps, f = Math.floor(t), r = t - f;
+  return (f + smooth(0.3, 0.62, r) * 0.9 + r * 0.1) / steps;
+}
+function generate3(n, size, seed, progress) {
+  const cell = size / n;
+  const ground = new Float32Array(n * n);
+  const layers = new Float32Array(n * n * 4);
+  const soil = new Float32Array(n * n * 4);
+  const paint = new Uint8Array(n * n * 4);
+  const veg = new Uint8Array(n * n * 3);
+  const wl = Math.hypot(meta3.wind[0], meta3.wind[1]), wx = meta3.wind[0] / wl, wz = meta3.wind[1] / wl;
+  const ws = wadiSamples(), wlen = ws[ws.length - 1];
+  const cn = 257, cstep = size / (cn - 1), wd = new Float32Array(cn * cn), wa = new Float32Array(cn * cn);
+  for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) {
+    const x = i * cstep, z = j * cstep;
+    let best = 1e9, along = 0;
+    for (let k = 0; k < ws.length; k += 3) {
+      const d = (x - ws[k]) * (x - ws[k]) + (z - ws[k + 1]) * (z - ws[k + 1]);
+      if (d < best) {
+        best = d;
+        along = ws[k + 2];
+      }
+    }
+    wd[j * cn + i] = Math.sqrt(best);
+    wa[j * cn + i] = along;
+  }
+  const coarse = (a, x, z) => {
+    const fx = Math.min(cn - 1.001, Math.max(0, x / cstep)), fz = Math.min(cn - 1.001, Math.max(0, z / cstep)), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * cn + i;
+    return a[k] + (a[k + 1] - a[k]) * u + (a[k + cn] - a[k] + (a[k + cn + 1] - a[k + cn] - a[k + 1] + a[k]) * u) * v;
+  };
+  const slow = (scale, octaves, sd) => {
+    const a = new Float32Array(cn * cn);
+    for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) a[j * cn + i] = fbm(i * cstep / scale, j * cstep / scale, octaves, sd);
+    return (x, z) => coarse(a, x, z);
+  };
+  const nFloor = slow(620, 4, seed), nRimA = slow(520, 3, seed + 11), nTop = slow(500, 3, seed + 19), nPlaya = slow(170, 3, seed + 47);
+  const nErg = slow(760, 3, seed + 61), nWarp = slow(430, 3, seed + 63), nLife = slow(900, 2, seed + 69), nGully = slow(200, 2, seed + 15), nBend = slow(330, 2, seed + 77);
+  const MOUTH = 400;
+  const bedAt = (s) => s < MOUTH ? 74 - 41 * smooth(0, MOUTH, s) : 33 - 20.4 * ((s - MOUTH) / (wlen - MOUTH));
+  for (let j = 0; j < n; j++) {
+    if (progress && (j & 63) === 0) progress(j / n);
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
+      const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
+      const dWadi = coarse(wd, x, z), sWadi = coarse(wa, x, z);
+      const tilt = (x - 300 + (z - 600)) / 4300;
+      let h = 33 - 19 * Math.min(1, Math.max(0, tilt)) + nFloor(x, z) * 9 + fbm(x / 140, z / 140, 3, seed + 3) * 1.6;
+      let rock = 0, gravel = 0, mud = 0;
+      const rim = (Math.max(Math.abs(dx), Math.abs(dz)) * 0.42 + Math.hypot(dx, dz) * 0.58) * (size / 2);
+      let edge = size / 2 - rim + 110 + nRimA(x, z) * 330;
+      if (edge < 470) edge += fbm(x / 90, z / 90, 3, seed + 13) * 30;
+      let wall = smooth(330, 150, edge);
+      const canyon = sWadi < MOUTH + 120 ? smooth(22 + 30 * smooth(MOUTH - 80, MOUTH + 120, sWadi), 95 + 60 * smooth(MOUTH - 80, MOUTH + 120, sWadi), dWadi) : 1;
+      wall *= canyon;
+      if (wall > 0) {
+        const gully = 1 - 0.16 * smooth(0.35, 0.7, noise2(x / 55 + nGully(x, z) * 3, z / 55, seed + 17)) * smooth(0, 0.5, wall);
+        const top = 96 + nTop(x, z) * 22;
+        h += terrace(wall * gully, 3) * top + wall * 6;
+        rock = Math.max(rock, smooth(0.02, 0.2, wall));
+      }
+      {
+        const mx = x - MESA[0], mz = z - MESA[1], md0 = Math.hypot(mx * 0.72, mz * 1.15);
+        if (md0 < 230) {
+          const w = smooth(175, 70, md0 + fbm(x / 110, z / 110, 3, seed + 23) * 34);
+          if (w > 0) {
+            h += terrace(w, 2) * 78 + w * 4;
+            rock = Math.max(rock, smooth(0.03, 0.25, w));
+          }
+        }
+        for (const b of BUTTES) {
+          const bd0 = Math.hypot(x - b[0], z - b[1]);
+          if (bd0 > b[2] * 1.5) continue;
+          const bw = smooth(b[2], b[2] * 0.3, bd0 + fbm(x / 40, z / 40, 3, seed + 29) * b[2] * 0.3);
+          if (bw > 0) {
+            h += terrace(bw, 2) * b[3] + bw * 3;
+            rock = Math.max(rock, smooth(0.04, 0.3, bw));
+          }
+        }
+      }
+      const od0 = Math.hypot(x - OASIS[0], z - OASIS[1]), od = od0 < 420 ? od0 + fbm(x / 60, z / 60, 2, seed + 41) * 12 : od0;
+      const oasis = smooth(340, 160, od);
+      h = h * (1 - oasis * (1 - rock)) + 24.2 * oasis * (1 - rock);
+      h -= smooth(96, 18, od) * 4.6;
+      h += smooth(140, 104, od) * smooth(72, 104, od) * 0.7;
+      const pd = Math.hypot(x - PLAYA[0], (z - PLAYA[1]) * 1.25) + nPlaya(x, z) * 70;
+      const playa = smooth(330, 215, pd);
+      h = h * (1 - playa) + (12.5 - 0.5 * smooth(260, 0, pd)) * playa;
+      mud = playa;
+      const hw = 15 + 9 * smooth(MOUTH, MOUTH + 600, sWadi) + noise2(sWadi / 90, 3.7, seed + 51) * 5;
+      const bed = bedAt(sWadi);
+      const inWadi = smooth(hw + 70, hw + 8, dWadi) * (1 - playa);
+      const cut = bed + 3.3 * smooth(hw - 2, hw + 9, dWadi) + 0.25 * noise2(x / 14, z / 14, seed + 53);
+      if (inWadi > 0 && sWadi > 30) {
+        const hc = Math.min(h, cut + (1 - inWadi) * 6);
+        h = h * (1 - inWadi) + hc * inWadi;
+      }
+      const bedMask = smooth(hw + 6, hw - 4, dWadi) * (1 - playa) * (sWadi > 30 ? 1 : 0);
+      gravel = Math.max(bedMask, smooth(0, 0.5, inWadi) * 0.45 * (1 - playa));
+      rock *= 1 - bedMask;
+      const flatRock = 1 - smooth(0.05, 0.5, rock);
+      const keep = flatRock * (1 - playa) * (1 - smooth(hw + 90, hw + 20, dWadi)) * (1 - smooth(300, 185, od));
+      const erg = smooth(-0.13, 0.16, nErg(x, z) + 0.07) * keep * smooth(150, 420, edge);
+      const acr0 = -x * wz + z * wx;
+      const warp = nWarp(x, z) * 210 + fbm(x / 120, z / 120, 2, seed + 65) * 24 + Math.sin(acr0 / 105 + nBend(x, z) * 7) * 26;
+      const lambda = 178;
+      const ph = (x * wx + z * wz + warp) / lambda, saw = ph - Math.floor(ph);
+      const profile = saw < 0.75 ? Math.pow(saw / 0.75, 1.35) : (1 - saw) / 0.25;
+      const acr = acr0 / 300;
+      const life = smooth(-0.35, 0.45, noise2(acr + Math.floor(ph) * 7.31, Math.floor(ph) * 3.17, seed + 67) + nLife(x, z) * 0.8);
+      let sand = erg * (0.9 + profile * (4 + 17 * life));
+      const ph2 = (x * wx + z * wz + warp * 0.6 + fbm(x / 70, z / 70, 2, seed + 71) * 16) / 46, saw2 = ph2 - Math.floor(ph2);
+      sand += erg * (saw2 < 0.72 ? saw2 / 0.72 : (1 - saw2) / 0.28) * 1.5 * smooth(0, 0.5, profile) * (1 - smooth(0.8, 1, profile));
+      {
+        const sx = x - STAR[0], sz = z - STAR[1], sd = Math.hypot(sx, sz), th = Math.atan2(sz, sx);
+        const arms = 1 - 0.34 * Math.cos(3 * th + 0.7 + sd / 260) - 0.08 * Math.cos(5 * th);
+        const star = Math.max(0, 1 - sd * arms / 205);
+        sand = Math.max(sand, keep * 62 * Math.pow(star, 1.15) + sand * (1 - star));
+      }
+      sand = Math.max(sand, keep * (0.25 + 0.3 * Math.max(0, fbm(x / 95, z / 95, 3, seed + 73) + 0.3)));
+      sand += smooth(0, 0.25, rock) * smooth(0.6, 0.25, rock) * 2.2;
+      sand = sand * (1 - bedMask * 0.93) * (1 - playa) + smooth(1, 0.55, playa) * playa * 0.2;
+      sand *= 1 - smooth(75, 40, od) * 0.8;
+      if (rock > 0.5) sand *= smooth(0.95, 0.5, rock) * 0.5;
+      const patch = fbm(x / 34, z / 34, 3, seed + 81);
+      const lush = smooth(270, 120, od) * smooth(48, 64, od);
+      const grass = lush * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
+      const scrub = smooth(hw - 3, hw + 6, dWadi) * smooth(hw + 60, hw + 16, dWadi) * smooth(0.02, 0.32, patch + 0.12) * (1 - playa) * (sWadi > MOUTH - 150 ? 1 : 0) * 0.7;
+      const tufts = smooth(0.26, 0.42, fbm(x / 21, z / 21, 2, seed + 83)) * smooth(1.2, 0.35, sand) * flatRock * (1 - playa) * 0.28;
+      const palms = smooth(52, 68, od) * smooth(185, 115, od) * smooth(-0.12, 0.22, fbm(x / 48, z / 48, 2, seed + 85) + 0.08) + smooth(hw + 34, hw + 10, dWadi) * smooth(hw - 2, hw + 8, dWadi) * smooth(MOUTH + 260, MOUTH + 60, sWadi) * smooth(MOUTH - 120, MOUTH + 20, sWadi) * smooth(0, 0.3, patch) * 0.8;
+      const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts)) * (1 - smooth(0.3, 0.6, rock));
+      let water = 0;
+      if (od < 110 && h < meta3.poolLevel) water = meta3.poolLevel - h;
+      ground[k] = h;
+      layers[k * 4] = Math.max(0, sand);
+      layers[k * 4 + 3] = water;
+      soil[k * 4] = water > 0 ? 0 : fuel;
+      soil[k * 4 + 1] = rock;
+      soil[k * 4 + 2] = water > 0 ? 1 : Math.max(smooth(150, 60, od) * 0.75, 0);
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, palms);
+      const dry = water > 0 || rock > 0.4 ? 0 : 1;
+      veg[k * 3] = Math.round(255 * Math.min(1, palms) * dry);
+      veg[k * 3 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry);
+      veg[k * 3 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+      paint[k * 4] = Math.round(255 * rock);
+      paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
+      paint[k * 4 + 2] = Math.round(255 * mud);
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5));
+    }
+  }
+  for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    const k = j * n + i;
+    if (layers[k * 4] <= 0) continue;
+    const g = ground[k], s = Math.max(Math.abs(ground[k + 1] - g), Math.abs(ground[k - 1] - g), Math.abs(ground[k + n] - g), Math.abs(ground[k - n] - g)) / cell;
+    layers[k * 4] *= smooth(0.85, 0.4, s);
+  }
+  const sources = [{ x: OASIS[0], z: OASIS[1], rate: 1.6, radius: 10, level: meta3.poolLevel }];
+  const plants = scatter(n, size, [
+    { name: "palm", spacing: 10, of: (k) => veg[k * 3] / 255 * 0.8, size: [0.78, 1.3], seed: seed + 101 },
+    { name: "scrub", spacing: 4.2, of: (k) => veg[k * 3 + 1] / 255, size: [0.7, 1.5], seed: seed + 103 },
+    { name: "grass", spacing: 1.2, of: (k) => veg[k * 3 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 }
+  ]);
+  return { ground, layers, soil, paint, sources, plants };
+}
+meta3.poolLevel = 22.9;
+
+// src/workers/mapgen.worker.js
+var places = { test: test_exports, lab: lab_exports, desert: desert_exports };
+self.onmessage = (e) => {
+  const { id, seed = 7 } = e.data;
+  const place = places[id];
+  if (!place) {
+    self.postMessage({ error: "unknown place " + id });
+    return;
+  }
+  const { n, size } = place.meta;
+  const t0 = performance.now();
+  const out = place.generate(n, size, seed, (f) => self.postMessage({ progress: f }));
+  self.postMessage(
+    { done: true, meta: place.meta, ms: performance.now() - t0, ...out },
+    [out.ground.buffer, out.layers.buffer, out.soil.buffer, ...out.paint ? [out.paint.buffer] : [], ...out.plants ? [out.plants.data.buffer] : []]
+  );
+};

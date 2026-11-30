@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.UO5NF3IH.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.XKYD6X57.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -995,6 +995,8 @@ var GameMap = class {
     this.layers = data.layers;
     this.soil = data.soil;
     this.sources = data.sources || [];
+    this.plants = data.plants || null;
+    this.paint = data.paint || null;
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1];
     this.live = null;
@@ -1201,6 +1203,7 @@ var Player = class {
   //   water   depth of water there
   //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
   //   pull    extra acceleration toward a gravity point, m/s2
+  //   slopeX, slopeZ   how the ground rises toward +x and +z (rise over run)
   update(dt, input, camYaw, around2) {
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -1218,6 +1221,17 @@ var Player = class {
     const grip = this.onGround ? 11 : this.swimming ? 3 : 1.6;
     this.vx = damp(this.vx, wx * top, grip, dt);
     this.vz = damp(this.vz, wz * top, grip, dt);
+    const gx = around2.slopeX || 0, gz = around2.slopeZ || 0, steep = Math.hypot(gx, gz);
+    if (this.onGround && steep > 1.05 && !this.swimming) {
+      const ux = gx / steep, uz = gz / steep, up = this.vx * ux + this.vz * uz;
+      if (up > 0) {
+        this.vx -= ux * up;
+        this.vz -= uz * up;
+      }
+      const slide = Math.min(1, (steep - 1.05) * 2) * 30 * dt;
+      this.vx -= ux * slide;
+      this.vz -= uz * slide;
+    }
     const rx = around2.windX - this.vx, rz = around2.windZ - this.vz, rs = Math.hypot(rx, rz);
     const drag = (this.onGround ? 0.012 : 0.06) * rs;
     this.vx += rx * drag * dt;
@@ -1878,7 +1892,8 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
+var SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
 var CENSUS_SLOTS = 32;
 var PROBES = 4;
 var PROBE_FLOATS = 16;
@@ -1907,6 +1922,7 @@ struct Sim {
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
   viewProj : mat4x4f,            // the camera, for counting how much of the picture the particles cover
+  extra : array<vec4f, 4>,       // [0], [1]: dust devils (x, z, radius, strength); [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -1944,7 +1960,7 @@ fn evapOf(depth : f32, temp : f32) -> f32 {
   return min(depth, (boil + dry) * stepDt());
 }
 // Leaves torn from the crowns this step (fraction of a full crown).
-fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * stepDt(); }
+fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 * U.extra[3].x + 0.012 * max(u - 8.0, 0.0)) * stepDt(); }
 // Fallen leaves burnt this step (m).
 fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * stepDt()); }
 // Part of what lies on the ground that a patch of reversed gravity lifts off this step (0..0.5).
@@ -2077,7 +2093,14 @@ ${SIM_COMMON}
   if (d < 0.0015) { vel *= d / 0.0015; }
 
   // springs
-  for (var i = 0; i < 4; i++) { let src = U.sources[i]; if (src.w > 0.0) { d += src.z * dt * falloff(distance(q, src.xy), src.w); } }
+  // (a spring with a level wells up only while the water over it stands below that level, as from a water table)
+  for (var i = 0; i < 4; i++) {
+    let src = U.sources[i]; if (src.w <= 0.0) { continue; }
+    let f = falloff(distance(q, src.xy), src.w); if (f <= 0.0) { continue; }
+    var open = 1.0; let lvl = U.extra[2][i];
+    if (lvl != 0.0) { open = clamp((lvl - (textureLoad(tH, p, 0).r + d)) * 3.0, 0.0, 1.0); }
+    d += src.z * dt * f * open;
+  }
   // the water power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
@@ -2428,6 +2451,14 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
       v += (vec2f(-rn.y, rn.x) * 1.0 - rn * 0.35) * b.d.z * f * dt;
       up += b.d.z * 0.25 * f * dt;
     }
+  }
+  // dust devils: small whirls that wander over the sand, drawing in and up
+  for (var i = 0; i < 2; i++) {
+    let dv = U.extra[i]; if (dv.w <= 0.0) { continue; }
+    let r = q - dv.xy; let d = length(r); let f = falloff(d, dv.z);
+    let rn = r / max(d, 0.5);
+    v += (vec2f(-rn.y, rn.x) - rn * 0.4) * dv.w * f * dt;
+    up += dv.w * 0.5 * f * dt;
   }
   let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
   textureStore(oWind, p, vec4f(v, clamp(pr, -4000.0, 4000.0), up));
@@ -2885,6 +2916,45 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
 }
 `
 );
+var LIGHT = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tSh : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var sLin : sampler;
+@group(1) @binding(4) var oSh : texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let ns = i32(textureDimensions(tSh).x); let p = vec2i(id.xy);
+  if (p.x >= ns || p.y >= ns) { return; }
+  let n = i32(U.a.w); let k = n / ns; let c = p * k; let m = vec2i(n - 1);
+  let h00 = textureLoad(tH, c, 0).r; let h10 = textureLoad(tH, min(c + vec2i(1, 0), m), 0).r;
+  let h01 = textureLoad(tH, min(c + vec2i(0, 1), m), 0).r; let h11 = textureLoad(tH, min(c + vec2i(1, 1), m), 0).r;
+  let h = 0.25 * (h00 + h10 + h01 + h11);
+  let size = U.a.z * U.a.w; let cs = size / f32(ns);
+  let uv = (vec2f(p) + 0.5) / f32(ns);
+  let sd = normalize(U.sun.xyz);
+  let hl = max(length(sd.xz), 0.001); let dir = sd.xz / hl; let climb = sd.y / hl;
+  let d1 = cs * 1.0; let d2 = cs * 6.0;
+  let v1 = textureSampleLevel(tSh, sLin, uv + dir * (d1 / size), 0.0);
+  let v2 = textureSampleLevel(tSh, sLin, uv + dir * (d2 / size), 0.0);
+  let s1 = v1.x - climb * d1; let s2 = v2.x - climb * d2;
+  // (at the rim of the map nothing lies beyond to cast a shadow)
+  let q = uv + dir * (d1 / size);
+  let inside = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
+  let top = max(h, max(s1, s2) * inside + (1.0 - inside) * -1000.0);
+  let mm = vec2i(ns - 1);
+  let blur = 0.25 * (textureLoad(tSh, max(p - vec2i(1, 0), vec2i(0)), 0).z + textureLoad(tSh, min(p + vec2i(1, 0), mm), 0).z
+                   + textureLoad(tSh, max(p - vec2i(0, 1), vec2i(0)), 0).z + textureLoad(tSh, min(p + vec2i(0, 1), mm), 0).z);
+  // tree crowns: their shade is handed on the same way, but kept apart (it is dappled, not solid)
+  let crown = h + 8.5 * smoothstep(0.10, 0.35, textureLoad(tX, c, 0).y);
+  let shade = max(crown, max(v1.w - climb * d1, v2.w - climb * d2) * inside + (1.0 - inside) * -1000.0);
+  textureStore(oSh, p, vec4f(top, top - h, mix(blur, h, 0.07), shade));
+}
+`
+);
 var COVER = (
   /* wgsl */
   `
@@ -3046,6 +3116,7 @@ var Sim = class _Sim {
     const C = this.field("C", nc, F16, 24), K = this.field("K", nc, F16);
     const Fi = this.field("Fi", FINE_N, F16);
     const Cover = this.field("cover", nw, F16);
+    const Sh = this.field("Sh", n >> 1, F16);
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
@@ -3067,6 +3138,7 @@ var Sim = class _Sim {
     this.probeRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "probe read " + i, size: this.probeBytes + CENSUS_SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);
     this.probePoints = new Float32Array(PROBES * 2);
+    this.probeHold = 0;
     this.coverRead = { buf: device.createBuffer({ label: "cover read", size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw);
     this.coverWater = new Float32Array(nw * nw);
@@ -3090,6 +3162,7 @@ var Sim = class _Sim {
     this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V)], [Cover]);
+    this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
     this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
@@ -3145,6 +3218,17 @@ var Sim = class _Sim {
         for (let k = 0; k < f.n * f.n; k++) {
           d[k * 4] = wx;
           d[k * 4 + 1] = wz;
+        }
+        return d;
+      },
+      // lit everywhere to begin with; the shadows grow in over the first frames
+      Sh: (f) => {
+        const d = new Uint16Array(f.n * f.n * 4), k = n / f.n;
+        for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) {
+          const c = j * k * n + i * k, h = toHalf(map2.ground[c] + map2.layers[c * 4] + map2.layers[c * 4 + 1]), o = (j * f.n + i) * 4;
+          d[o] = h;
+          d[o + 2] = h;
+          d[o + 3] = h;
         }
         return d;
       },
@@ -3266,7 +3350,10 @@ var Sim = class _Sim {
       } else {
         u[o + 3] = 0;
       }
+      u[SIM_EXTRA + 8 + i] = s && s.level ? s.level : 0;
     }
+    u[SIM_EXTRA + 12] = world2.shed === void 0 ? 1 : world2.shed;
+    if (world2.devils) u.set(world2.devils, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) {
       u[po + i * 4] = this.probePoints[i * 2];
@@ -3348,7 +3435,8 @@ var Sim = class _Sim {
       c.set(new Uint32Array(range, this.probeBytes, CENSUS_SLOTS));
       r.buf.unmap();
       r.busy = false;
-      this.probeReady = true;
+      if (this.probeHold > 0) this.probeHold--;
+      else this.probeReady = true;
       let all = 0;
       for (let k = 17; k < 27; k++) all += c[k];
       this.seeThrough = all / 65536;
@@ -3358,6 +3446,15 @@ var Sim = class _Sim {
     }, () => {
       r.busy = false;
     });
+  }
+  // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.
+  jumpTo(x, z) {
+    for (let i = 0; i < PROBES; i++) {
+      this.probePoints[i * 2] = x;
+      this.probePoints[i * 2 + 1] = z;
+    }
+    this.probeReady = false;
+    this.probeHold = 3;
   }
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).
   // Returns { data: Float32Array, ch: numbers per cell }.
@@ -3385,7 +3482,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 88;
+var FRAME_FLOATS = 108;
 var FRAME = (
   /* wgsl */
   `
@@ -3406,6 +3503,10 @@ struct Frame {
   camRight : vec4f,
   camUp : vec4f,
   fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
+  wind : vec4f,         // the prevailing wind: direction x, z; speed (m/s); gustiness
+  air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
+  skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop)
+  devils : array<vec4f, 2>,   // dust devils: x, z, height of the ground there, strength 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -3439,13 +3540,33 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
 var SKY = (
   /* wgsl */
   `
-fn skyColor(dir : vec3f) -> vec3f {
+fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
   let up = clamp(dir.y, -0.2, 1.0);
-  var c = mix(F.skyHorizon.rgb, F.skyTop.rgb, pow(max(up, 0.0), 0.55));
-  c = mix(c, F.fog.rgb, smoothstep(0.12, -0.05, up));
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  let u0 = max(up, 0.0);
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  c = mix(c, F.fog.rgb, smoothstep(0.06, -0.04, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  c += F.sunColor.rgb * (pow(s, 6.0) * 0.18 + pow(s, 48.0) * 0.5 + smoothstep(0.9993, 0.9997, s) * 30.0);
+  // a big soft sun: a wide warm glow low in the sky, a nearer bright one
+  c += F.sunColor.rgb * (pow(s, 3.0) * 0.10 * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * 0.16 + pow(s, 70.0) * 0.5);
   return c;
+}
+fn skyColor(dir : vec3f) -> vec3f {
+  let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  return skyBase(dir) + F.sunColor.rgb * smoothstep(0.9990, 0.9996, s) * 30.0;
+}
+// The air between the eye and a point: thickest low down, thinning with height, glowing toward the sun.
+// In a sandstorm (F.air.x) it closes in and takes the colour of the dust.
+fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  let H = max(F.air.y, 1.0);
+  let k = (world.y - F.cam.y) / H;
+  var f = 1.0 - k * 0.5;
+  if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
+  let tau = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
+  let amt = 1.0 - exp(-tau);
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * vec3f(0.80, 0.60, 0.40);
+  let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
+  return mix(col, airC, amt);
 }
 `
 );
@@ -3676,12 +3797,621 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 `
 );
 
+// src/gpu/wgsl/painted.js
+var TERRAIN_PAINTED = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
+@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
+@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
+@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
+@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, grip
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
+@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
+@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
+@group(1) @binding(9) var sRep : sampler;
+@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
+@group(1) @binding(11) var tSh : texture_2d<f32>;      // light: top of the shadow, its height above the ground, smoothed ground height
+@group(1) @binding(12) var tPaint : texture_2d<f32>;   // what the bare ground is: rock, gravel, cracked mud, how green
+@group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
+@group(1) @binding(14) var sTri : sampler;
+${FIELD_READ}
+${SKY}
+${CLOUD_SAMPLE}
+
+struct VOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
+  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
+  @location(3) water : f32,        // water depth at this vertex
+}
+
+@vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
+  var xz = inst.xy + grid * inst.z;
+  // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
+  let range = F.lod.x * exp2(inst.w);
+  let d = distance(xz, F.cam.xz);
+  let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
+  xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
+  let h = fieldBilinear(tH, xz).r;
+  let depth = fieldBilinear(tD, xz).r;
+  // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
+  let e = max(F.map.y, inst.z * (1.0 + k));
+  let hx0 = fieldBilinear(tH, xz - vec2f(e, 0.0)).r; let hx1 = fieldBilinear(tH, xz + vec2f(e, 0.0)).r;
+  let hz0 = fieldBilinear(tH, xz - vec2f(0.0, e)).r; let hz1 = fieldBilinear(tH, xz + vec2f(0.0, e)).r;
+  var o : VOut;
+  o.world = vec3f(xz.x, h + depth, xz.y);
+  o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
+  o.water = depth;
+  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
+  let seg = o.world - F.cam.xyz; let len = length(seg);
+  var T = 1.0; var C = vec3f(0.0);
+  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
+  for (var i = 0; i < 4; i++) {
+    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
+    let dens = c.y + c.z * 0.5;
+    let dT = exp(-dens * 0.011 * len * 0.25);
+    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
+    T *= dT;
+  }
+  o.haze = vec4f(C, T);
+  return o;
+}
+
+// Distance from p to the segment a-b.
+fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
+  let ab = b - a; let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+  return distance(p, a + ab * t);
+}
+
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let xz = v.world.xz;
+  let uv = xz / F.map.x;
+  let toEye = F.cam.xyz - v.world;
+  let dist = length(toEye);
+  let view = toEye / dist;
+  var n = normalize(v.nrm);
+  let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
+
+  // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
+  let nFar = textureSample(tNoise, sTri, xz / 331.0 + vec2f(0.37, 0.11));
+  let nMid = textureSample(tNoise, sTri, xz / 41.0);
+  let nNear = textureSample(tNoise, sTri, xz / 4.7);
+  let wd = F.wind.xy;
+  let along = dot(xz, wd);
+  // sand ripples: big ones a couple of metres apart that show from afar, fine ones under the feet
+  let ph1 = along / 2.7 + nMid.r * 1.0 + nFar.b * 2.2;
+  let ph2 = along / 0.21 + nNear.r * 0.55 + nMid.g * 1.6;
+  let aa1 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph1));
+  let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
+  let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
+
+  // ---- the fields
+  let L = textureSampleLevel(tL, sLin, uv, 0.0);
+  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let depth = Vw.w;
+  let ground = v.world.y - v.water;                                    // height of the solid surface here
+  let wet = clamp(S.x, 0.0, 1.0);
+
+  // near the player: footprints and ripples on water from the fine window
+  let fuv = xz / F.fine.x;
+  let nearWin = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
+  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0);
+  if (nearWin > 0.0) {
+    let e = 0.25 / F.fine.x;
+    let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
+    let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
+    let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
+    tread = f0.x * nearWin;
+    fineTilt = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 * nearWin;
+    waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
+  }
+
+  // ---- what the bare ground is
+  let grain = nNear.b;
+  // packed earth
+  var c = mix(vec3f(0.36, 0.23, 0.15), vec3f(0.50, 0.36, 0.24), nMid.a) * (0.9 + 0.2 * grain);
+  // gravel of the riverbed: pale and dark stones
+  let pebble = smoothstep(0.42, 0.62, nNear.b) * (1.0 - smoothstep(0.02, 0.12, px));
+  let gravel = mix(vec3f(0.40, 0.31, 0.24), vec3f(0.52, 0.42, 0.33), nMid.r) * (0.80 + 0.45 * pebble + 0.12 * (nNear.g - 0.5));
+  c = mix(c, gravel, P.g);
+  // the playa: pale mud dried into plates, with dark cracks between
+  if (P.b > 0.01) {
+    let lodC = log2(max(px * 256.0 / 1.9, 1.0));
+    let k1 = textureSampleLevel(tNoise, sTri, xz / 1.9, lodC);
+    let k2 = textureSampleLevel(tNoise, sTri, xz / 7.3 + vec2f(0.5, 0.2), lodC - 1.9);
+    let crack = (1.0 - smoothstep(0.012, 0.05 + px * 0.25, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.2, 0.6, px))
+              + (1.0 - smoothstep(0.008, 0.03 + px * 0.06, abs(k2.g - k2.r))) * 0.7;
+    var mud = mix(vec3f(0.66, 0.56, 0.44), vec3f(0.80, 0.72, 0.60), nMid.r) * (0.94 + 0.12 * k1.b);
+    mud *= 1.0 - 0.55 * clamp(crack, 0.0, 1.0);
+    c = mix(c, mud, P.b);
+  }
+  // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
+  let rockAmt = max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b));
+  if (rockAmt > 0.01) {
+    let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
+    let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
+    // (the bands show on faces; level rock is weathered to one tone)
+    let face = smoothstep(0.25, 0.75, slope);
+    var rock = mix(vec3f(0.50, 0.25, 0.14), vec3f(0.72, 0.45, 0.27), tone);
+    rock = mix(rock, vec3f(0.80, 0.60, 0.40), smoothstep(0.75, 0.95, tone) * 0.6);
+    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt);
+    rock = mix(mix(vec3f(0.50, 0.31, 0.20), vec3f(0.60, 0.40, 0.26), nFar.a) * (0.94 + 0.12 * nMid.a), rock, face);
+    let lodS = log2(max(px * 256.0 / 9.0, 1.0));
+    let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
+    let steep = smoothstep(0.7, 1.6, slope);
+    rock *= mix(1.0, 0.62 + 0.6 * streak, steep);
+    rock *= 0.90 + 0.20 * nNear.r * face + 0.08 * grain;
+    c = mix(c, rock, rockAmt);
+    // craggy: the rock's face is not smooth
+    n = normalize(n + (vec3f(nNear.g - 0.5, 0.0, nNear.a - 0.5) * 0.5 + vec3f(nMid.b - 0.5, 0.0, nMid.r - 0.5) * 0.5) * rockAmt * (0.25 + 0.75 * face));
+  }
+  // growth: the ground under grass and scrub, straw-dry or green
+  let turf = mix(vec3f(0.52, 0.42, 0.20), vec3f(0.20, 0.30, 0.09), P.a) * (0.8 + 0.4 * nNear.g);
+  c = mix(c, turf, clamp(S.z * 1.3, 0.0, 1.0) * (0.5 + 0.5 * P.a) * (1.0 - rockAmt));
+
+  // ---- sand
+  let sandCover = smoothstep(0.015, 0.20, L.x);
+  let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
+  var sand = mix(vec3f(0.62, 0.33, 0.15), vec3f(0.78, 0.50, 0.25), clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
+  let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
+  let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0));
+  let r1 = sin(ph1 * 6.2832); let r2 = sin(ph2 * 6.2832);
+  let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
+  sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
+  c = mix(c, sand, sandCover);
+  n = normalize(n + vec3f(wd.x, 0.0, wd.y) * (t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
+
+  // ---- what lies or has happened on top
+  c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0) * (1.0 - 0.3 * sandCover));              // char
+  let glass = clamp(X.z, 0.0, 1.0) * sandCover;
+  c = mix(c, vec3f(0.16, 0.30, 0.26), glass);                                                           // sand fused to glass
+  c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
+  c = mix(c, vec3f(0.26, 0.25, 0.24), smoothstep(0.0, 0.03, L.w));                                      // ash
+  let snow = smoothstep(0.0, 0.12, L.y);
+  c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
+  c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
+  c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
+  let ice = smoothstep(0.0, 0.08, Vw.z);
+  c = mix(c, vec3f(0.70, 0.85, 0.94), ice);
+
+  // ---- light
+  let sunDir = F.sunDir.xyz;
+  let sunC = F.sunColor.rgb * F.sunColor.a;
+  // the land's own shadow, the clouds', and the player's
+  var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
+  lit *= 0.25 + 0.75 * skyMap.y;
+  // under the palms: dappled shade that stirs a little
+  let leafy = smoothstep(0.0, 2.5, Sh.w - ground);
+  lit *= 1.0 - leafy * (0.30 + 0.55 * smoothstep(0.38, 0.62, nNear.r + 0.06 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+  let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
+  let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
+  lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
+  let nl = dot(n, sunDir);
+  let soft = mix(0.0, 0.22, sandCover);                                // sand takes light a little past the edge
+  let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
+  // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
+  let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
+  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
+  var col = c * (sunC * direct + (skyL + bounce) * open);
+  // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
+  let hv = normalize(view + sunDir);
+  let nh = max(dot(n, hv), 0.0);
+  let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
+  col += sunC * lit * sandCover * (1.0 - wet) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  let shine = max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9);
+  col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
+
+  // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky lies on it
+  if (depth > 0.002) {
+    let flow = Vw.xy; let speed = length(flow);
+    // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
+    let t = F.cam.w;
+    let drift = wd * 0.35 + flow * 0.6;
+    let lodW = log2(max(px * 256.0 / 3.1, 1.0));
+    let w1 = textureSampleLevel(tNoise, sTri, (xz - drift * t) / 3.1, lodW).rg - 0.5;
+    let w2 = textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * t) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga - 0.5;
+    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.25 * smoothstep(0.3, 3.0, speed);
+    var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
+    let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
+    let deep = vec3f(0.01, 0.16, 0.19) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
+    var wc = col * through + deep * (1.0 - through.g);
+    let fres = 0.025 + 0.975 * pow(1.0 - max(dot(wn, view), 0.0), 5.0);
+    let rdir = reflect(-view, wn);
+    wc = mix(wc, skyBase(vec3f(rdir.x, abs(rdir.y), rdir.z)), fres);
+    // the sun's glitter
+    let wh = max(dot(wn, hv), 0.0);
+    wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
+    // white where it runs fast, and a thin line of foam at the edge
+    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
+    let foam = smoothstep(1.2, 4.0, speed) * 0.6 * smoothstep(0.3, 0.7, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
+    wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam, 0.0, 1.0));
+    col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
+  }
+  // fire glows, and ground hot enough glows too
+  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
+
+  // ---- the air in between
+  col = airBetween(col, v.world, view, dist);
+  col = col * v.haze.a + v.haze.rgb;
+  return vec4f(col, 1.0);
+}
+`
+);
+
+// src/gpu/noisetex.js
+function makeNoise(N2 = 256) {
+  let seed = 12345;
+  const rnd = () => {
+    seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+    return seed / 4294967296;
+  };
+  const fade = (t) => t * t * (3 - 2 * t);
+  const channel = (periods) => {
+    const out = new Float32Array(N2 * N2);
+    let amp = 1, total = 0;
+    for (const P of periods) {
+      const g = new Float32Array(P * P);
+      for (let i = 0; i < g.length; i++) g[i] = rnd();
+      for (let y = 0; y < N2; y++) {
+        const fy = y * P / N2, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
+        for (let x = 0; x < N2; x++) {
+          const fx = x * P / N2, x0 = Math.floor(fx), u = fade(fx - x0), xa = x0 % P, xb = (x0 + 1) % P;
+          const a = g[ya + xa] + (g[ya + xb] - g[ya + xa]) * u, b = g[yb + xa] + (g[yb + xb] - g[yb + xa]) * u;
+          out[y * N2 + x] += (a + (b - a) * v) * amp;
+        }
+      }
+      total += amp;
+      amp *= 0.55;
+    }
+    let lo = 1e9, hi = -1e9;
+    for (const v of out) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    for (let i = 0; i < out.length; i++) out[i] = (out[i] - lo) / (hi - lo);
+    return out;
+  };
+  const ch = [channel([4, 8, 16, 32, 64]), channel([4, 8, 16, 32, 64]), channel([32, 64, 128]), channel([8, 16, 32, 64])];
+  const top = new Uint8Array(N2 * N2 * 4);
+  for (let i = 0; i < N2 * N2; i++) for (let c = 0; c < 4; c++) top[i * 4 + c] = Math.round(ch[c][i] * 255);
+  const levels = [top];
+  for (let n = N2 >> 1; n >= 1; n >>= 1) {
+    const src = levels[levels.length - 1], w = n * 2, dst = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let c = 0; c < 4; c++)
+      dst[(y * n + x) * 4 + c] = src[(y * 2 * w + x * 2) * 4 + c] + src[(y * 2 * w + x * 2 + 1) * 4 + c] + src[((y * 2 + 1) * w + x * 2) * 4 + c] + src[((y * 2 + 1) * w + x * 2 + 1) * 4 + c] + 2 >> 2;
+    levels.push(dst);
+  }
+  return levels;
+}
+
+// src/gpu/plants.js
+var CROWN = [0.9, 8.2, 0];
+function meshBuilder() {
+  const v = [], idx = [];
+  return {
+    v,
+    idx,
+    vert(x, y, z, nx, ny, nz, wind, part) {
+      const l = Math.hypot(nx, ny, nz) || 1;
+      v.push(x, y, z, nx / l, ny / l, nz / l, wind, part);
+      return v.length / 8 - 1;
+    },
+    tri(a, b, c) {
+      idx.push(a, b, c);
+    },
+    quad(a, b, c, d) {
+      idx.push(a, b, c, a, c, d);
+    }
+  };
+}
+function palm() {
+  const m = meshBuilder();
+  const rings = 7, sides = 6, at = (t) => [CROWN[0] * t * t, CROWN[1] * t, 0];
+  for (let j = 0; j < rings; j++) {
+    const t = j / (rings - 1), c = at(t), r = 0.25 - 0.1 * t + 0.1 * Math.max(0, 1 - t * 6);
+    for (let i = 0; i < sides; i++) {
+      const a = i / sides * Math.PI * 2;
+      m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), t * t * 0.3, 0 + (j & 1 ? 0.75 : 0.25));
+    }
+  }
+  for (let j = 0; j < rings - 1; j++) for (let i = 0; i < sides; i++) {
+    const a = j * sides + i, b = j * sides + (i + 1) % sides;
+    m.quad(a, a + sides, b + sides, b);
+  }
+  const fronds = 11, segs = 7;
+  for (let f = 0; f < fronds; f++) {
+    const az = f / fronds * Math.PI * 2 + f % 3 * 0.21;
+    const low = f % 3;
+    let pitch = [1.05, 0.5, 0.05][low];
+    const droop = [1.7, 1.75, 1.5][low], len = [3.5, 4, 3.6][low];
+    const ca = Math.cos(az), sa = Math.sin(az), tone = f * 0.37 % 1;
+    let px = CROWN[0], py = CROWN[1], pz = CROWN[2];
+    const first = m.v.length / 8;
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const half = (0.06 + 0.6 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.62)), 0.85)) * (s & 1 ? 0.84 : 1) * (u > 0.999 ? 0.05 : 1);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const ux = -sp * ca, uy = cp, uz = -sp * sa, sx = -sa, sz = ca;
+      const fold = half * 0.42, w = 0.3 + 0.7 * u, part = 1 + tone * 0.99;
+      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part);
+      m.vert(px, py, pz, ux, uy, uz, w, part);
+      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part);
+      const step = len / segs;
+      px += cp * ca * step;
+      py += sp * step;
+      pz += cp * sa * step;
+      pitch -= droop / segs * (0.6 + 0.8 * u);
+    }
+    for (let s = 0; s < segs; s++) {
+      const a = first + s * 3;
+      m.quad(a, a + 3, a + 4, a + 1);
+      m.quad(a + 1, a + 4, a + 5, a + 2);
+    }
+  }
+  return m;
+}
+function scrub() {
+  const m = meshBuilder();
+  const branches = 9;
+  for (let b = 0; b < branches; b++) {
+    const az = b / branches * Math.PI * 2 + b % 2 * 0.4, el = 0.55 + b * 7 % 5 * 0.16, len = 0.75 + b * 3 % 4 * 0.13;
+    const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
+    const tone = 2 + b * 0.29 % 1 * 0.99, w0 = 0.035, w1 = 0.11;
+    const a = m.vert(-sx * w0, 0, -sz * w0, dx * -0.3 + sx * 0.2, 0.6, dz * -0.3 + sz * 0.2, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, dx * -0.3 - sx * 0.2, 0.6, dz * -0.3 - sz * 0.2, 0, tone);
+    const mx = dx * len * 0.55, my = dy * len * 0.55, mz = dz * len * 0.55;
+    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.7, -dz * 0.4, 0.4, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.7, -dz * 0.4, 0.4, tone);
+    const t1 = m.vert(dx * len + sx * w1 * 1.6, dy * len * 0.92, dz * len + sz * w1 * 1.6, 0, 1, 0, 1, tone), t2 = m.vert(dx * len * 1.05 - sx * w1 * 1.2, dy * len, dz * len * 1.05 - sz * w1 * 1.2, 0, 1, 0, 1, tone);
+    m.quad(a, bq, c, d);
+    m.tri(d, c, t1);
+    m.tri(d, t1, t2);
+  }
+  return m;
+}
+function grass() {
+  const m = meshBuilder();
+  const blades = 9;
+  for (let b = 0; b < blades; b++) {
+    const az = b / blades * Math.PI * 2 + b % 2 * 0.6, out = 0.05 + b * 5 % 4 * 0.045, len = 0.22 + b * 3 % 5 * 0.055;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + b * 7 % 3 * 6e-3, tone = 3 + b * 0.31 % 1 * 0.99;
+    const bx = dx * (0.03 + b * 11 % 5 * 0.03), bz = dz * (0.03 + b * 11 % 5 * 0.03);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const t = m.vert(bx + dx * out * 2.2, len, bz + dz * out * 2.2, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
+    m.tri(a, bb, t);
+  }
+  return m;
+}
+var BUILD = { palm, scrub, grass };
+var REACH2 = { palm: 3200, scrub: 430, grass: 125 };
+var PLANTS = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tSh : texture_2d<f32>;
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tPaint : texture_2d<f32>;
+${FIELD_READ}
+${SKY}
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
+const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
+
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
+  let base = inst.xy; let size = inst.z; let own = inst.w;
+  let kind = i32(floor(a.y)); let tone = fract(a.y);
+  let uv = base / F.map.x;
+  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  let h = fieldBilinear(tH, base).r;
+  let toCam = distance(base, F.cam.xz);
+  var p = p0; var o : VOut;
+
+  // ---- how much of it is left: grass and scrub by the fuel on the ground, a palm's fronds by its canopy
+  var alive = 1.0; var reach = 1.0e9;
+  if (kind >= 2) {
+    alive = smoothstep(0.012, 0.10, S.z);
+    p.y *= 0.22 + 0.78 * alive;
+    reach = select(${REACH2.scrub.toFixed(1)}, ${REACH2.grass.toFixed(1)}, kind == 3) * F.air.w;
+  } else if (kind == 1) {
+    alive = clamp(X.y * 3.5, 0.0, 1.0);
+    p = CROWN + (p - CROWN) * mix(0.30, 1.0, alive) - vec3f(0.0, (1.0 - alive) * a.x * 1.2, 0.0);
+  }
+  p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
+  if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  // each stands turned its own way
+  let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
+  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
+  var n = vec3f(ca * n0.x - sa * n0.z, n0.y, sa * n0.x + ca * n0.z);
+
+  // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
+  let sp = length(wnd);
+  let t = F.cam.w;
+  let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * (3.1 + sp * 0.35) + own * 81.0) * 0.4;
+  var limp = 0.5;                                         // metres the tip can be pushed over
+  if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
+  let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
+  let dirW = wnd / max(sp, 0.01);
+  p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
+  if (kind == 1) { p.y += sin(t * (2.0 + sp * 0.5) + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
+
+  let world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  o.pos = F.viewProj * vec4f(world, 1.0);
+
+  // ---- colour
+  var c = vec3f(0.5);
+  let foot = 0.55 + 0.45 * a.x;                           // darker low down, where less light gets in
+  if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
+  else if (kind == 1) { c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * a.x) * (0.85 + 0.3 * own); }
+  else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
+  else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
+  c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
+  c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
+
+  // ---- light: the sun (leaves let it through), the sky, the land's shadow
+  let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
+  let view = normalize(F.cam.xyz - world);
+  var nl = dot(n, sunDir);
+  if (kind >= 1) { nl = abs(nl) * 0.7 + 0.3; } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
+  var lit = 1.0 - smoothstep(0.0, 1.4, Sh.x - world.y);
+  if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }          // in the shade of the palms
+  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
+  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
+  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`
+);
+var Plants = class {
+  constructor(engine2) {
+    this.engine = engine2;
+    this.kinds = [];
+    this.count = 0;
+    this.draws = 0;
+    this.tris = 0;
+  }
+  async load(map2, hdrFormat, depthState) {
+    const { device, sim, lFrame, sLin, paintTex } = this.engine;
+    const pl = map2.plants;
+    if (!pl || !pl.data.length) return false;
+    const verts = [], idx = [];
+    for (const k of pl.kinds) {
+      const m = BUILD[k.name]();
+      if (!m) continue;
+      this.kinds.push({ name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH2[k.name] });
+      for (const x of m.v) verts.push(x);
+      for (const i of m.idx) idx.push(i);
+    }
+    const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1));
+    ib.set(idx);
+    this.vb = device.createBuffer({ label: "plants", size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.vb, 0, vb);
+    this.ib = device.createBuffer({ label: "plants index", size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.ib, 0, ib);
+    this.inst = device.createBuffer({ label: "plants places", size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.inst, 0, pl.data);
+    this.count = pl.data.length / 4;
+    this.half = pl.chunk / 2;
+    this.layout = layout(device, "plants", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v")]);
+    this.groups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(
+      device,
+      `plants ${k}.${c}`,
+      this.layout,
+      [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, paintTex.view]
+    ));
+    this.pipeline = await renderPipeline(device, "plants", [lFrame, this.layout], PLANTS, {
+      buffers: [
+        { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }] },
+        { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "float32x4" }] }
+      ],
+      targets: [{ format: hdrFormat }],
+      depth: depthState,
+      cullMode: "none"
+    });
+    return true;
+  }
+  // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
+  draw(pass, cam, seen, scale = 1) {
+    if (!this.pipeline) return;
+    const sim = this.engine.sim, half = this.half;
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, this.vb);
+    pass.setVertexBuffer(1, this.inst);
+    pass.setIndexBuffer(this.ib, "uint16");
+    let draws = 0, tris = 0;
+    for (const k of this.kinds) {
+      const ch = k.chunks, far = k.reach * (k.name === "palm" ? 1 : scale) + half * 1.42;
+      for (let i = 0; i < ch.length; i += 4) {
+        const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
+        if (dx * dx + dz * dz > far * far) continue;
+        if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
+        pass.drawIndexed(k.indexCount, ch[i + 1], k.firstIndex, k.baseVertex, ch[i]);
+        draws++;
+        tris += k.indexCount / 3 * ch[i + 1];
+      }
+    }
+    this.draws = draws;
+    this.tris = tris;
+  }
+  destroy() {
+    this.vb?.destroy();
+    this.ib?.destroy();
+    this.inst?.destroy();
+  }
+};
+
+// src/gpu/wgsl/devils.js
+var DEVILS = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+@group(1) @binding(0) var tNoise : texture_2d<f32>;
+@group(1) @binding(1) var sTri : sampler;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32 }
+const LEVELS = 13u;
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  let d = F.devils[ii];
+  var o : VOut;
+  if (d.w <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let t = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
+  let height = 24.0 + 26.0 * d.w;
+  let width = (1.3 + 1.6 * t + 6.0 * t * t) * (0.55 + 0.6 * d.w);
+  let time = F.cam.w;
+  let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * (0.3 + 3.4 * t * t);
+  let centre = vec3f(d.x + sway.x, d.z + t * height, d.y + sway.y);
+  let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
+  let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
+  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.uv = vec2f(side, t); o.world = world; o.str = d.w;
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let time = F.cam.w;
+  // a turning column seen from the side: what is on its near face slides across, quickest in the middle
+  let ang = asin(clamp(v.uv.x, -0.999, 0.999)) / 3.1416;
+  let n1 = textureSample(tNoise, sTri, vec2f(ang * 0.8 + time * 0.30, v.uv.y * 1.3 - time * 0.16)).r;
+  let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, v.uv.y * 2.9 - time * 0.30)).g;
+  let body = 1.0 - v.uv.x * v.uv.x;
+  var a = body * (0.20 + 1.9 * n1 * n2);
+  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(0.5, 1.0, v.uv.y));
+  a = clamp(a * v.str * 0.9, 0.0, 0.75);
+  let toEye = F.cam.xyz - v.world; let dist = length(toEye);
+  let sunC = F.sunColor.rgb * F.sunColor.a;
+  var col = vec3f(0.78, 0.54, 0.32) * (sunC * (0.35 + 0.35 * n1) + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25);
+  col = airBetween(col, v.world, toEye / dist, dist);
+  return vec4f(col * a, a);
+}
+`
+);
+
 // src/gpu/wgsl/post.js
 var POST = (
   /* wgsl */
   `
 ${FULLSCREEN_VS}
-struct P { scale : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y
+struct P { scale : vec4f, grade : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y | exposure, -, -, -
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -3692,7 +4422,7 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
 }
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   let uv = min(v.uv * U.scale.xy, U.scale.zw);
-  let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * 0.72;
+  let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
   return vec4f(tonemap(c), 1.0);
 }
 `
@@ -3741,6 +4471,8 @@ ${FRAME}
 ${SKY}
 struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, -
 @group(1) @binding(0) var<uniform> O : Fig;
+@group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
+@group(1) @binding(2) var sLin : sampler;
 struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @location(1) nrm : vec3f, @location(2) part : f32 }
 
 fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
@@ -3772,11 +4504,14 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
   var c = vec3f(0.78, 0.30, 0.16);                        // jacket
   if (v.part > 0.5 && v.part < 1.5) { c = vec3f(0.86, 0.66, 0.52); }      // head
   else if (v.part > 1.5 && v.part < 3.5) { c = vec3f(0.16, 0.19, 0.26); } // legs
-  let sun = max(dot(n, F.sunDir.xyz), 0.0);
+  // in the land's shadow or under the palms, the sun does not reach
+  let Sh = textureSampleLevel(tSh, sLin, v.world.xz / F.map.x, 0.0);
+  let lit = (1.0 - smoothstep(0.0, 1.2, Sh.x - v.world.y)) * (1.0 - 0.55 * smoothstep(0.0, 2.0, Sh.w - v.world.y));
+  let sun = max(dot(n, F.sunDir.xyz), 0.0) * lit;
   var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.5);
-  let view = normalize(F.cam.xyz - v.world);
+  let toEye = F.cam.xyz - v.world; let dist = length(toEye); let view = toEye / dist;
   col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.25;   // a little rim light so it reads against anything
-  return vec4f(col, 1.0);
+  return vec4f(airBetween(col, v.world, view, dist), 1.0);
 }
 `
 );
@@ -3799,32 +4534,40 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(0.86, 0.72, 0.50, 0.6); }
-    case 2 { col = vec4f(1.0, 1.0, 1.0, 0.85); }
+    case 1 { col = vec4f(0.66, 0.43, 0.23, 0.5); shape = 4.0; }
+    case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
-    case 4 { col = vec4f(0.78, 0.86, 1.0, 0.38); shape = 2.0; }
+    case 4 { col = vec4f(0.55, 0.62, 0.72, 0.38); shape = 2.0; }
     case 5 { col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; }
-    case 6 { col = vec4f(1.0, 1.0, 1.0, 0.30); }
-    case 7 { col = vec4f(0.45, 0.72, 0.90, 0.75); shape = 3.0; }
+    case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }
+    case 7 { col = vec4f(0.30, 0.52, 0.66, 0.75); shape = 3.0; }
     case 8 { col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.3, 0.0); lit = 0.0; }
-    case 9 { col = vec4f(0.07, 0.07, 0.08, 0.30); }
-    default { col = vec4f(0.96, 0.97, 1.0, 0.26); }
+    case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
+    default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
   let lk = particleLook(kind, pt.life);
   let centre = F.viewProj * vec4f(pt.pos, 1.0);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
-  let size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || kind >= 8) { fade *= smoothstep(1.0, 4.0, centre.w); }
+  if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
   if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
     right = normalize(cross(up, F.cam.xyz - pt.pos));
+  } else if (shape == 4.0) {                    // blown sand: a short streak along the way it flies, longer the faster
+    let sp = length(pt.vel);
+    if (sp > 1.5) {
+      up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
+      size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
+    }
+    shape = 0.0;
   } else if (shape == 1.0) {                    // a leaf tumbles
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
@@ -3833,7 +4576,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
   o.pos = F.viewProj * vec4f(world, 1.0);
   o.uv = corner;
-  let light = mix(1.0, F.sunColor.a * 0.55 + 0.45, lit);
+  // lit by the sun and the sky like everything else (a glow is its own light)
+  let light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
   o.color = vec4f(col.rgb * light, col.a);
   o.shape = shape;
   return o;
@@ -3987,11 +4731,12 @@ var Engine = class {
     this.gpu = gpu2;
     this.device = gpu2.device;
     this.resLevel = 2;
+    this.plantReach = 1;
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true };
     this._afterSubmit = null;
   }
   async load(map2, progress = () => {
@@ -4057,6 +4802,15 @@ var Engine = class {
     device.queue.writeBuffer(this.gridIB, 0, idx);
     this.gridIndexCount = idx.length;
     this.instVB = device.createBuffer({ label: "terrain instances", size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.painted = (this.look || map2.meta.look || "plain") !== "plain";
+    const pn = map2.paint ? map2.n : 1;
+    this.paintTex = texture2D(device, "ground kinds", pn, pn, "rgba8unorm", USE.sampled);
+    device.queue.writeTexture({ texture: this.paintTex }, map2.paint || new Uint8Array(4), { bytesPerRow: pn * 4 }, [pn, pn]);
+    const noise = makeNoise(256);
+    this.noiseTex = device.createTexture({ label: "noise", size: [256, 256], format: "rgba8unorm", mipLevelCount: noise.length, usage: USE.sampled });
+    noise.forEach((d, i) => device.queue.writeTexture({ texture: this.noiseTex, mipLevel: i }, d, { bytesPerRow: (256 >> i) * 4 }, [256 >> i, 256 >> i]));
+    this.noiseTex.view = this.noiseTex.createView();
+    this.sTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
     this.lTerrain = layout(device, "terrain fields", [
       L.tex(0, "v", "unfilterable-float"),
       L.tex(1, "v", "unfilterable-float"),
@@ -4068,7 +4822,11 @@ var Engine = class {
       L.tex(7, "v", "float", "3d"),
       L.tex(8, "f"),
       L.samp(9, "f"),
-      L.tex(10, "f")
+      L.tex(10, "f"),
+      L.tex(11, "f"),
+      L.tex(12, "f"),
+      L.tex(13, "f"),
+      L.samp(14, "f")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -4086,11 +4844,15 @@ var Engine = class {
         this.sim.viewAt("C", c, k),
         this.sim.viewAt("Fi", c, k),
         this.sRep,
-        this.sim.viewAt("V", c, k)
+        this.sim.viewAt("V", c, k),
+        this.sim.viewAt("Sh", c, k),
+        this.paintTex.view,
+        this.noiseTex.view,
+        this.sTri
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
-    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], TERRAIN, {
+    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] },
         { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 1, offset: 0, format: "float32x4" }] }
@@ -4099,6 +4861,9 @@ var Engine = class {
       depth: depthState,
       cullMode: "back"
     });
+    this.plants = new Plants(this);
+    await this.plants.load(map2, this.hdrFormat, depthState);
+    this._seen = (x, z, s) => this.lod._visible(x, z, s);
     progress(0.8, "Preparing the sky");
     this.cloudUBO = uniformBuffer(device, "cloud picture", 4);
     this.lSky = layout(device, "sky", [L.tex(0, "f"), L.samp(1, "f"), L.ubo(2, "f")]);
@@ -4119,8 +4884,9 @@ var Engine = class {
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
     this.figUBO = uniformBuffer(device, "figure", 8);
-    this.lFig = layout(device, "figure", [L.ubo(0, "vf")]);
-    this.bgFig = bindGroup(device, "figure", this.lFig, [this.figUBO]);
+    this.lFig = layout(device, "figure", [L.ubo(0, "vf"), L.tex(1, "f"), L.samp(2, "f")]);
+    this.bgFig = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt("Sh", c, k), this.sLin]));
     this.pFig = await renderPipeline(device, "figure", [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32" }] }],
       targets: [{ format: this.hdrFormat }],
@@ -4134,7 +4900,14 @@ var Engine = class {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
-    this.postUBO = uniformBuffer(device, "post", 4);
+    this.lDevil = layout(device, "devils", [L.tex(0, "f"), L.samp(1, "f")]);
+    this.bgDevil = bindGroup(device, "devils", this.lDevil, [this.noiseTex.view, this.sTri]);
+    this.pDevil = await renderPipeline(device, "devils", [this.lFrame, this.lDevil], DEVILS, {
+      topology: "triangle-strip",
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
+      depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
+    });
+    this.postUBO = uniformBuffer(device, "post", 8);
     this.lPost = layout(device, "post", [L.ubo(0, "f"), L.tex(1, "f"), L.samp(2, "f")]);
     this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
@@ -4236,12 +5009,26 @@ var Engine = class {
     u[80] = cam.view[1];
     u[81] = cam.view[5];
     u[82] = cam.view[9];
+    const wnd = scene2.world.wind, wsp = Math.hypot(wnd[0], wnd[1]) || 1;
+    u[88] = wnd[0] / wsp;
+    u[89] = wnd[1] / wsp;
+    u[90] = wsp;
+    u[91] = scene2.world.gust || 0;
+    u[92] = scene2.storm || 0;
+    u[93] = sky.hazeHeight || 260;
+    u[94] = sky.hazeFloor || 0;
+    u[95] = this.plantReach;
+    u[96] = sky.skyMid[0];
+    u[97] = sky.skyMid[1];
+    u[98] = sky.skyMid[2];
+    if (scene2.devils) u.set(scene2.devils, 100);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
     p[1] = h / this.ch;
     p[2] = (w - 0.5) / this.cw;
     p[3] = (h - 0.5) / this.ch;
+    p[4] = sky.exposure || 0.72;
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -4305,9 +5092,14 @@ var Engine = class {
       c.draws++;
       c.tris += this.lod.tris;
     }
+    if (this.parts.plants && this.plants.count && nInst) {
+      this.plants.draw(mp, cam, this._seen, this.plantReach);
+      c.draws += this.plants.draws;
+      c.tris += this.plants.tris;
+    }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig);
-      mp.setBindGroup(1, this.bgFig);
+      mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.figVB);
       mp.setIndexBuffer(this.figIB, "uint16");
       mp.drawIndexed(this.figCount);
@@ -4327,6 +5119,13 @@ var Engine = class {
       mp.draw(4, this.sim.particleCount);
       c.draws++;
       c.tris += this.sim.particleCount * 2;
+    }
+    if (scene2.devils && (scene2.devils[3] > 0 || scene2.devils[7] > 0)) {
+      mp.setPipeline(this.pDevil);
+      mp.setBindGroup(1, this.bgDevil);
+      mp.draw(26, 2);
+      c.draws++;
+      c.tris += 48;
     }
     mp.end();
     let after = null;
@@ -4368,6 +5167,7 @@ var Engine = class {
     this.sim?.destroy();
     this.timer?.destroy();
     this.unit?.destroy();
+    this.plants?.destroy();
     for (const k of Object.keys(this)) {
       const v = this[k];
       if (v && typeof v.destroy === "function" && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy();
@@ -5185,7 +5985,49 @@ function testScript(totalSeconds = 600) {
   s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
   return s;
 }
-function checkScript() {
+function checkScript(place = "test") {
+  if (place === "desert") return [
+    { name: "oasis from the rock, then down into the grass", dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, "walk"]] },
+    {
+      name: "under the palms: wind, fire in the grass, water on it",
+      dur: 32,
+      at: [985, 2140],
+      yaw: -1,
+      face: -1,
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, sweep: 0.4 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5 }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
+    },
+    {
+      name: "dunes: wind, then water and heat close by",
+      dur: 34,
+      at: [1500, 1420],
+      yaw: 1.2,
+      face: 1.2,
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+    },
+    {
+      name: "riverbed: a jet, rain, a lift",
+      dur: 30,
+      at: [1010, 1560],
+      yaw: 2.75,
+      face: 2.75,
+      casts: [{ t: 2, power: WATER2, hold: 8, pitch: 0.07 }, { t: 12, power: WATER2, hold: 8, pitch: -0.55 }, { t: 22, power: GRAV, hold: 6, pitch: 0.07 }]
+    },
+    {
+      name: "sprint over the dunes with everything",
+      dur: 36,
+      at: [1500, 1420],
+      yaw: 1.2,
+      jumpEvery: 5,
+      go: [[1580, 1390, "sprint"], [1660, 1420, "sprint"], [1740, 1380, "sprint"], [1800, 1320, "sprint"], [1860, 1290, "run"]],
+      casts: [
+        { t: 2, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.5 },
+        { t: 11, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
+        { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
+        { t: 28, power: GRAV, hold: 5, pitch: 0.06 },
+        { t: 34, power: WIND3 }
+      ]
+    }
+  ];
   return [
     { name: "calm: standing, then walking", dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, "walk"]] },
     {
@@ -5252,7 +6094,7 @@ var pacer = new Pacer();
 var events = new EventLog();
 var player = new Player();
 var camera = new FollowCamera();
-var AVAILABLE = /* @__PURE__ */ new Set(["test"]);
+var AVAILABLE = /* @__PURE__ */ new Set(["desert", "test"]);
 var gpu = null;
 var engine = null;
 var map = null;
@@ -5269,12 +6111,16 @@ var benchLevels = [0, 0];
 var seenForms = /* @__PURE__ */ new Set();
 var frameStart = new Float64Array(64);
 var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-var around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0 };
+var around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
+var EDGE = 150;
+var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
+var stormSeen = 0;
 var brushes = new Float32Array(8 * 12);
 var world = {
   time: 0,
   dt: 1 / 30,
   brushes,
+  devils: new Float32Array(8),
   cam: camera,
   player,
   footX: 0,
@@ -5297,8 +6143,22 @@ var scene = {
   player,
   dt: 1 / 30,
   world,
-  sky: { sunDir: norm([0.55, 0.42, 0.42]), sunColor: [1, 0.93, 0.8, 1.55], skyTop: [0.2, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 11e-5] }
+  storm: 0,
+  devils: new Float32Array(8),
+  sky: null
 };
+var PLAIN_SKY = { sunDir: [0.55, 0.42, 0.42], sunColor: [1, 0.93, 0.8, 1.55], skyTop: [0.2, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 11e-5] };
+var PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
+function setPlace(meta) {
+  const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
+  const mid = s.skyMid || [0, 1, 2].map((i) => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
+  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72 };
+  world.wind = [meta.wind[0], meta.wind[1]];
+  world.gust = w.gust;
+  world.sky.cloudiness = w.cloudiness;
+  world.sky.humidity = w.humidity;
+  world.shed = w.shed === void 0 ? 1 : w.shed;
+}
 function norm(v) {
   const l = Math.hypot(v[0], v[1], v[2]);
   return [v[0] / l, v[1] / l, v[2] / l];
@@ -5338,9 +6198,11 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     await pacer.calibrate();
     shell.loading("Loading", 0.08, "Building the land");
     map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
+    setPlace(map.meta);
     if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has("notimer");
+    if (params.has("look")) engine.look = params.get("look");
     if (params.has("res")) engine.setResolution(+params.get("res"));
     if (params.has("schedx")) for (const part of params.get("schedx").split(",")) {
       const [name, period, phase] = part.split(":");
@@ -5378,15 +6240,27 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       }
     });
     governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine.sim.setSchedule(l) });
+    if (engine.plants.count) governor.addKnob({ name: "plants", kind: "work", levels: 3, level: 0, loss: [2, 5], gain: 0.4, apply: (l) => {
+      engine.plantReach = [1, 0.72, 0.5][l];
+    } });
     if (params.has("sched")) governor.force("simulation", +params.get("sched"));
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
     player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
+    engine.sim.jumpTo(player.x, player.z);
+    engine.sim.probeHold = 0;
     shell.loading("Loading", 0.99, "Warming up");
     world.sunDir = scene.sky.sunDir;
     world.time = 0;
     powers.reset();
+    world.viewW = world.viewW || 1280;
+    world.viewH = world.viewH || 720;
+    world.pxAt1m = world.pxAt1m || 15e-4;
+    if (!gpu.software || params.has("settle")) {
+      await engine.simulate(48, world);
+      world.time = 0;
+    }
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
     const burst = engine.timer ? gpu.software ? 2 : 160 : 0, calFrames = burst > 2 ? 28 : 5;
     const cal = { ref: [], unit: [] };
@@ -5426,6 +6300,48 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     problem(e);
   }
 }
+function updateDevils(dt) {
+  const on = !!map.meta.devils, sd = world.devils, vd = scene.devils;
+  for (let i = 0; i < 2; i++) {
+    const v = devils[i];
+    if (v.life <= 0) {
+      v.wait -= dt;
+      if (on && v.wait <= 0) {
+        v.wait = 2;
+        const a = camera.yaw + (Math.random() - 0.5) * 2, r = 110 + Math.random() * 240;
+        const x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
+        if (map.inside(x, z, 260)) {
+          const k = Math.floor(z / map.cell) * map.n + Math.floor(x / map.cell);
+          if (map.layers[k * 4] > 0.4 && map.layers[k * 4 + 3] <= 0 && map.soil[k * 4 + 3] < 0.05) {
+            v.x = x;
+            v.z = z;
+            v.T = 24 + Math.random() * 26;
+            v.life = v.T;
+            v.wob = Math.random() * 6.28;
+          }
+        }
+      }
+    } else {
+      v.life -= dt;
+      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * dt;
+      v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * dt;
+      v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
+      if (v.life <= 0 || !map.inside(v.x, v.z, 120)) {
+        v.life = 0;
+        v.wait = 10 + Math.random() * 30;
+      }
+    }
+    const s = v.life > 0 ? v.s : 0;
+    sd[i * 4] = v.x;
+    sd[i * 4 + 1] = v.z;
+    sd[i * 4 + 2] = 22;
+    sd[i * 4 + 3] = s * 9;
+    vd[i * 4] = v.x;
+    vd[i * 4 + 1] = v.z;
+    vd[i * 4 + 2] = s > 0 ? map.solidAt(v.x, v.z) : 0;
+    vd[i * 4 + 3] = s;
+  }
+}
 var clock = () => performance.now();
 function frame(t, interval) {
   if (!playing || paused) return;
@@ -5460,7 +6376,21 @@ function frame(t, interval) {
     around.solid = map.solidAt(player.x, player.z);
     around.water = 0;
   }
+  around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
+  around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
   player.update(dt, input, camera.yaw, around);
+  const rim = Math.min(player.x, player.z, map.size - player.x, map.size - player.z), edge = Math.max(0, Math.min(1, 1 - rim / EDGE));
+  if (edge > 0) {
+    const cx = map.size / 2 - player.x, cz = map.size / 2 - player.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
+    player.vx += cx / cl * push;
+    player.vz += cz / cl * push;
+    player.x = Math.max(6, Math.min(map.size - 6, player.x));
+    player.z = Math.max(6, Math.min(map.size - 6, player.z));
+  }
+  const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
+  stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5);
+  scene.storm = stormSeen;
+  updateDevils(dt);
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, setCharge);
   if (hint !== lastHint) {
@@ -5537,12 +6467,13 @@ async function startBenchmark(kind) {
   if (kind === true) kind = "quick";
   else if (!kind) kind = "full";
   const quick = kind === "quick";
-  await play(quick && params.get("place") ? params.get("place") : "test");
+  const where = params.get("place") || (kind === "check" ? "desert" : "test");
+  await play(kind === "full" ? "test" : where);
   if (!playing) return;
   touch.setEnabled(false);
   const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
-  const drawParts = ["terrain", "figure", "sky", "particles", "clouds"];
-  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript() : testScript(+(params.get("benchsecs") || 600));
+  const drawParts = ["terrain", "plants", "figure", "sky", "particles", "clouds"];
+  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : testScript(+(params.get("benchsecs") || 600));
   bench = new Benchmark(script, {
     governor,
     parts: [...names.map((n) => "sim: " + n), ...drawParts.map((n) => "draw: " + n)].slice(0, +(params.get("benchparts") || 99)),
@@ -5581,7 +6512,7 @@ async function startBenchmark(kind) {
       camera.yaw = yaw;
       camera.snap(player);
       camera._fx = void 0;
-      engine.sim.probeReady = false;
+      engine.sim.jumpTo(x, z);
     },
     mark: (label) => events.mark(label),
     info: () => ({
@@ -5658,7 +6589,7 @@ document.addEventListener("visibilitychange", () => {
     events.mark("page shown");
   }
 });
-window.__game = { startBenchmark: (q) => startBenchmark(q), setClock(fn) {
+window.__game = { devils, startBenchmark: (q) => startBenchmark(q), setClock(fn) {
   clock = fn;
 }, get bench() {
   return bench;
