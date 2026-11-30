@@ -102,7 +102,7 @@ export class Engine {
     this.bgCloud = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, [this.sim.viewAt('C', c, k), this.sLinClamp]));
     this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: 'rgba16float' }] });
-    this._cloudPass = { colorAttachments: [{ view: this.cloudRT.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
+    this._cloudPass = { label: 'clouds', colorAttachments: [{ view: this.cloudRT.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
 
     // ---- the player's figure
     const fig = buildFigure();
@@ -133,9 +133,9 @@ export class Engine {
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
 
     // pass descriptors, reused every frame
-    this._mainPass = { colorAttachments: [{ view: this.color.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+    this._mainPass = { label: 'picture', colorAttachments: [{ view: this.color.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } };
-    this._finalPass = { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
+    this._finalPass = { label: 'to screen', colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
     // ---- pure load, for learning the GPU's full clock while loading and for the benchmark's ladder
     this.unit = new LoadUnit(device); await this.unit.load();
     this.loadUnits = 0;               // units of pure load added to each frame (0 in play)
@@ -154,8 +154,11 @@ export class Engine {
   }
 
   setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); }
-  get renderW() { return Math.max(8, Math.round(this.cw * RES_STEPS[this.resLevel] / 2) * 2); }
-  get renderH() { return Math.max(8, Math.round(this.ch * RES_STEPS[this.resLevel] / 2) * 2); }
+  // The size of the picture being drawn: an even number of pixels each way, and never more than the targets hold.
+  // (The phone's canvas is 2809 wide: rounding that to an even number upward asked for one pixel too many, and
+  // the GPU refused every frame at full sharpness. Rounding is downward now, and capped.)
+  get renderW() { return Math.min(this.cw, Math.max(8, Math.floor(this.cw * RES_STEPS[this.resLevel] / 2) * 2)); }
+  get renderH() { return Math.min(this.ch, Math.max(8, Math.floor(this.ch * RES_STEPS[this.resLevel] / 2) * 2)); }
   megapixels() { return this.renderW * this.renderH / 1e6; }
 
   // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }
@@ -204,7 +207,7 @@ export class Engine {
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
     // ---- clouds, into their own small picture
-    const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
+    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
     const cu = this.cloudUBO.data;
     cu[0] = cwv / this.cloudW; cu[1] = chv / this.cloudH; cu[2] = (cwv - 0.5) / this.cloudW; cu[3] = (chv - 0.5) / this.cloudH;
     device.queue.writeBuffer(this.cloudUBO, 0, cu);

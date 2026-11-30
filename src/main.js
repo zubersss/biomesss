@@ -27,6 +27,7 @@ const AVAILABLE = new Set(['test']);   // the 'lab' place is for tests: open it 
 let gpu = null, engine = null, map = null, governor = null;
 let playing = false, paused = false, lastHint = '', lastStep = 0;
 let bench = null;
+const gpuErrors = [];
 const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
 const benchIdx = new Int32Array(64).fill(-1);
 const benchLevels = [0, 0];
@@ -66,8 +67,12 @@ async function play(placeId) {
       gpu = await initGPU(canvas, { present: params.get('present'), onError: (kind, text) => {
         events.mark('gpu ' + kind);
         if (bench) bench.errors.push('graphics ' + kind + ': ' + text.slice(0, 200));
+        // The first error is the cause; what follows is usually only its echo. Keep the first on top.
+        if (!gpuErrors.includes(text)) gpuErrors.push(text);
+        const where = `\nbuild ${window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'}; picture ${engine ? engine.renderW + 'x' + engine.renderH + ' in ' + engine.cw + 'x' + engine.ch : '?'}; quality ${governor ? governor.describe() : '?'}`;
         problem(new Problem(kind === 'lost' ? 'The graphics stopped' : 'A graphics error', kind === 'lost'
-          ? 'The phone took the graphics chip away from the page. Reload to carry on.' : 'The graphics chip reported an error. Please send the text below to Claude.', text));
+          ? 'The phone took the graphics chip away from the page. Reload to carry on.' : 'The graphics chip reported an error. Please send the text below to Claude.',
+          gpuErrors.map((t, i) => (i ? 'then: ' : 'first: ') + t.trim()).join('\n\n') + where));
       } });
     }
     await pacer.calibrate();

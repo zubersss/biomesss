@@ -13,7 +13,8 @@ plain messages, decide technical questions yourself, ask only about money, accou
   the phone**: the owner's first benchmark (build 12) held 30.00 fps for ten minutes with one late frame.
   But that run sat at the lowest quality because the first governor was fooled by the phone clocking its GPU
   down (see "Benchmark, build 12"). Build 14 has a new governor that steers on work at full clock, a benchmark
-  with a load ladder, and the same load on every frame. **Waiting for the owner's benchmark of build 14**: its
+  with a load ladder, and the same load on every frame. Build 14 failed on the phone with a graphics error (one pixel too wide at full sharpness, fixed in build 15).
+  **Waiting for the owner's benchmark of build 15**: its
   ladders give the real ceiling (cool and warm), which sets `cap` in `src/core/governor.js` and every budget
   for the picture. Nothing has been made pretty yet, on purpose.
 - Sound (step 5) was started early while waiting; nobody has listened to it yet. Steps 3 and 4 not started.
@@ -105,6 +106,7 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   `?nogov` freezes the governor, `?res=N` sets the resolution step, `?sched=N` the simulation schedule,
   `?bench=quick` runs a short benchmark. `tools/bench-dry.cjs` rehearses the whole ten-minute benchmark script
   in fast motion without drawing (it passed: every segment reached, every power form cast, report written).
+  `tools/levels-test.cjs` steps through every quality level at odd page sizes (see the build 14 error below).
 - Physics tests passed on the lab map: water pools level and spills over the lowest lip into the channel; sand is
   conserved exactly at rest and to 0.05 % under a 50 m/s wind, and moves down wind; fire spreads about 1.1 m/s
   down a 5 m/s wind and hardly up wind, and does not cross soaked ground; a gravity slam starts a snow slide
@@ -145,7 +147,16 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   finished-signal. Noise of this method: about half a millisecond.
 - What it changed: the governor (above), the ladder in the benchmark, even load per frame. The 32-bit ground
   drawing and sand stage that led the table are already replaced by 16-bit ones in build 13.
-### Benchmark, build 14
+### Build 14 on the phone: a graphics error, no benchmark
+- The owner got "[Invalid CommandBuffer] is invalid due to a previous error" (the echo; the cause had been
+  overwritten on screen). Cause: the phone's canvas is 2809 px wide, and the picture size at full sharpness was
+  rounded to an even number *upward*: 2810. The scissor rectangle was then outside the target and the GPU
+  refused every frame. Build 12 never reached full sharpness, so it never showed; the new governor went there
+  within seconds. Fixed in build 15 (sizes round down and are capped); the error screen now keeps the first
+  error on top and adds the build, picture size and quality levels.
+- Lesson: the test browser's page (802 x 319) is even-sized. `tools/levels-test.cjs` now runs every level of
+  every quality knob at odd page sizes and fails on any graphics warning. Run it after touching sizes or knobs.
+### Benchmark, build 15
 Not run yet.
 
 ## Known gaps (step 2 as published)
