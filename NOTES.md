@@ -8,13 +8,16 @@ The owner's full brief is in `BRIEF.md`: read it first. The owner is not a progr
 plain messages, decide technical questions yourself, ask only about money, accounts, asset rights and taste.
 
 ## Where things stand (2026-11-30, first session)
-- Step 1 (probe): published. **The owner has not yet pasted the probe's results.**
-- Step 2 (simulation core on the grey test map, all four powers, benchmark): built on WebGPU *provisionally*
-  (see Decisions), published as build 11 for the owner to benchmark. No phone numbers yet: every budget is
-  still a guess, and nothing has been made pretty on purpose. Sound (step 5) was started early while waiting.
-- Next, once the owner pastes the probe and the benchmark: confirm or reverse WebGPU; set the budgets from the
-  benchmark's parts table; then step 3 (ask the owner which biome first; the desert is the furthest along).
-- Steps 3 to 5 (biomes, sound, polish): not started. The owner was asked for their character GLB; not received.
+- Step 1 (probe): done. The owner ran it on the phone; **WebGPU is confirmed** (see "What the phone measured").
+- Step 2 (simulation core on the grey test map, all four powers, benchmark): built and published. Reworked after
+  the probe so that the fields are 16-bit floats (three times cheaper on this phone) with two exact 32-bit
+  single-number fields. **Waiting for the owner's ten-minute benchmark**: until then the budgets are estimates,
+  and nothing has been made pretty on purpose. It is not yet known whether the game itself runs on the phone
+  (the probe did, including drawing to the screen with WebGPU).
+- Sound (step 5) was started early while waiting. Steps 3 and 4 (biomes) not started. The owner was asked which
+  biome to finish first (suggested: the dune desert) and for their character GLB; no answer to either yet.
+- Next, once the benchmark is pasted: set the budgets from its tables (GPU time by part, and the table of when
+  frames come late, which calibrates the governor's thresholds); then step 3.
 
 ## Publishing
 - One link: https://zubersss.github.io/biomesss/ (probe at `/probe/`). GitHub Pages serves the `gh-pages` branch.
@@ -32,10 +35,12 @@ plain messages, decide technical questions yourself, ask only about money, accou
   `tools/touch-test.cjs`, `tools/tests/governor.test.mjs` (node).
 
 ## Decisions and why
-- **WebGPU, provisionally.** The brief prefers it if offered and stable, and an S23 Ultra with current Chrome
-  should offer it. The engine was started on it before the probe came back, to use the waiting time. If the
-  probe says WebGPU is missing or unstable, the simulation maths ports to WebGL 2 fragment passes (the stage
-  structure in `src/gpu/sim.js` maps one to one onto render passes). Confirm or reverse this from the probe.
+- **WebGPU** (decided 2026-11-30 from the probe). It is offered on the real Adreno 740, and compute, float
+  storage textures and drawing to the screen all ran clean with frames exactly two refreshes apart. Raw speed is
+  the same as WebGL 2 within noise (a 1024 x 1024 step: 0.55 ms compute against 0.60 ms as a WebGL 2 pass), so
+  the choice rests on what compute allows: every stage without a render pass, storage buffers for particles,
+  a 3D air box written directly, and the GPU's own per-stage stopwatch. Its finished-signal arrives about 3 ms
+  later than WebGL's, which only shifts the governor's thresholds.
 - **Mass lives in fields, particles are only what you see of it.** Wind-blown sand, snow and leaves are carried
   as "in the air" amounts per cell, advected by the wind field; particles are born where the fields say something
   is in the air. No scatter-adds, exact conservation where it matters, fixed cost.
@@ -43,28 +48,39 @@ plain messages, decide technical questions yourself, ask only about money, accou
   current is a fixed function of the step number, so stages can run every frame or every 2nd/4th frame (slow
   fields in turns) with bind groups for the whole 8-step cycle made at load. Amounts two stages must agree on
   (melt, soak, lift) are computed by the same shared WGSL function from the same old values in both.
-- **32-bit floats for depths** (sand, snow, water, flux): half floats cannot hold a lake level or slow rain.
-  They are not assumed filterable: drawing reads them with `textureLoad` and blends by hand.
+- **16-bit floats everywhere, except two exact 32-bit single-number fields** (water depth `D`, solid surface
+  height `H`). The probe showed four-float 32-bit textures cost 3 times four-float 16-bit ones (1.62 against
+  0.55 ms a step), and 32-bit floats cannot be filtered in WebGPU on this phone. A lake only lies flat if its
+  depth is exact, hence `D`; sand and snow are 16-bit and are stored with random rounding (`dither16`) so that
+  additions far smaller than the rounding step (rain, drifting sand) still add up on average. `H` is written
+  by the sand-and-snow stage so that water, wind, particles and drawing need one read for the land.
+- **Each simulation stage is its own compute pass**, timed every frame by the GPU's own stopwatch (timestamp
+  queries, `src/gpu/timer.js`). A compute pass costs nothing by itself on this kind of GPU.
 - **Land and water are one surface** drawn by one shader from the fields (no transparent water pass, no reading
   of the depth buffer): the tile-based GPU never has to leave the main picture and come back.
 - **Three render passes and one compute pass per frame**: clouds at a third of the size, the main picture,
   the stretch to the screen. Dynamic resolution is a viewport inside fixed-size targets (nothing is reallocated).
 - **Frame pacing**: draw on every second refresh; after a slow frame draw on the very next refresh.
 - **"Late" is judged from the start of the frame to the GPU having finished it** (`onSubmittedWorkDone`), as
-  well as from frame intervals. The governor steers on that number: budget 25 ms, limit 28.5 ms.
+  well as from frame intervals. The governor steers on that number. The phone clocks its GPU down under light
+  load, so an easy frame still reads about 20 ms (probe: 6 ms of work finished after 19 to 22 ms): the governor's
+  thresholds sit above that plateau (step up below 24, step down above 27, limit 30). These are first guesses;
+  the benchmark report has a table of "GPU finished at ... : next frame late %" to correct them from.
 - **Powers as stages of growth**, so three forms need no extra buttons: tap = quick form, hold = growing form,
   hold on one spot = third form. (Wind: gust, stream, whirl. Fire: flame, line, heat. Water: burst, jet, spring;
   at the sky: rain. Gravity: slam (heavy), lighter, gather to a point.) This is a matter of taste: ask the owner.
 
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
-Fields over the whole map (1024 x 1024, 3 m cells) unless noted:
-`ground` r32 (static) | `L` sand, snow, leaves, ash | `W` water depth, velocity, ice | `F` water outflows |
-`S` wetness, temperature, fuel, fire | `X` char, crown leaves, glass, grip on sand | `A` in the air: sand, snow,
-leaves, embers | `M` sand sliding, snow sliding, loft height, lifted water | `wind`, `grav` at 256 x 256 |
-`C` air box 96 x 96 x 24 (vapour, cloud, smoke, light), spans twice the map | `K` sky map (rain, cloud shadow) |
-`Fi` fine window 512 x 512 at 0.25 m following the player (footprints, ripples, brushed) | particles 65,536.
+Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:
+`ground` r32 (static) | `H` r32 solid surface | `D` r32 water depth | `V` water velocity, ice, depth again |
+`F` water outflows | `L` sand, snow, leaves, ash | `S` wetness, temperature, fuel, fire | `X` char, crown leaves,
+glass, grip on sand | `A` in the air: sand, snow, leaves, embers | `M` sand sliding, snow sliding, loft height,
+lifted water | `wind`, `grav` at 256 x 256 | `C` air box 96 x 96 x 24 (vapour, cloud, smoke, light), spans twice
+the map | `K` sky map (rain, cloud shadow) | `Fi` fine window 512 x 512 at 0.25 m following the player
+(footprints, ripples, brushed) | `cover` (what lies on the ground, read back twice a second) | particles 65,536.
 Stages: gravity, wind, water flux, water depth, sand and snow, ground state, clouds (every 4th frame),
-rain and shadow (every 4th), fine detail, particles, probe (reads fields at the player and aim point back).
+rain and shadow (every 4th), fine detail, cover (every 4th), particles, probe (reads fields at the player and
+the aim point back, and adds up the surroundings for the sound).
 
 ## Sound (src/audio/sound.js)
 All synthesised (filtered noise and a few tones), no recordings. Voices are built once on the first tap; a sound
@@ -85,15 +101,39 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
 - Physics tests passed on the lab map: water pools level and spills over the lowest lip into the channel; sand is
   conserved exactly at rest and to 0.05 % under a 50 m/s wind, and moves down wind; fire spreads about 1.1 m/s
   down a 5 m/s wind and hardly up wind, and does not cross soaked ground; a gravity slam starts a snow slide
-  that stops again; reversed gravity lifts water and returns it (about 3 % is lost per lift: not yet exact).
+  that stops again; reversed gravity lifts water and returns it (the test area touches the sea, so its 3 %
+  "loss" is not a clean measure); a jet cuts a channel a metre deep in a dune and no sand is lost; a pool settles
+  flat to 1 cm in 15 s. All of these were rerun after the move to 16-bit fields, with the same results.
 
 ## What the phone measured
-Nothing yet from this project. Figures from the owner's earlier WebGL 2 game are in the brief.
+### Probe, 2026-11-30 (Chrome 158, page 2805 x 1118 px at dpr 3.75, 59.9 Hz)
+- WebGPU: adapter qualcomm adreno-7xx, not a fallback. Features include timestamp-query, rg11b10ufloat-renderable,
+  float32-blendable, shader-f16, texture-formats-tier1/2 (read-write storage for rgba16float and rgba32float).
+  **Not offered: float32-filterable.** Limits per stage: 48 sampled textures, 8 storage textures, 16 storage
+  buffers. Canvas format rgba8unorm. WebGL 2 for comparison: 16 textures per fragment shader, float linear present.
+- Grid step 1024 x 1024 (10 reads + 2 writes a cell), ms: compute rgba16float 0.55 | compute rgba32float 1.62 |
+  compute on storage buffers 1.80 | WebGPU render pass 0.72 | WebGL 2 pass 16F 0.60, 32F 1.85. Leaving out
+  `invalidateFramebuffer` made no difference in WebGL 2. First use of a pipeline: 45 to 120 ms.
+- Fill, off screen, one pass at 2.0 MP: rgba8 0.53 ms | rgba16float 0.64 | **rg11b10ufloat 0.44** | a light
+  shader costs the same as one with 8 texture reads (the pass, not the shading, is the cost at this size) |
+  each extra blended full-screen layer about 0.12 ms. Full page (3.14 MP): 0.73 ms. WebGL 2 is the same within 20 %.
+- On screen, drawing every refresh: 60 a second held at every size up to the full 3.14 MP.
+- Paced to every second refresh with about 6 ms of GPU work: every interval 33.3 ms (0 of 67 off). The GPU
+  reported finished 19.4 ms (p95 21.8) after the start of the frame in WebGPU, 14.4 (15.3) in WebGL 2: the
+  phone runs its GPU slowly when little is asked of it. An empty WebGPU submit reports finished after 4.3 ms.
+- What this set: WebGPU; 16-bit fields; rg11b10ufloat for the picture; pixels are cheap, so resolution is the
+  last thing to give up, not the first; the governor's thresholds above the 20 ms plateau.
+### Benchmark
+Not run yet.
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
   drawn objects (crowns are only a field), grass, trees, tracks as geometry.
+- The benchmark report has two measures of what each part costs: the GPU's own stopwatch for every stage and
+  pass on every frame, and the older way (each part switched off alone). Because the phone changes its GPU's
+  clock with the load, both are "ms at whatever clock the GPU was on": compare parts within one report, and use
+  "GPU at work" as a share of the frame to see how near the limit it is.
 - The governor has three knobs: resolution (pixels), particle count, and the simulation's schedule
   (`SCHEDULES` in `src/gpu/sim.js`: level 1 lets sand/snow and the ground state take turns, level 2 also wind,
   gravity and the fine window; a stage that runs half as often advances twice as far, so nothing ever stops).

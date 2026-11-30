@@ -68,6 +68,9 @@ export class Benchmark {
     this.script = script; this.h = hooks;
     this.interval = new Float32Array(MAXF); this.js = new Float32Array(MAXF); this.total = new Float32Array(MAXF);
     this.res = new Float32Array(MAXF); this.seg = new Uint8Array(MAXF); this.costing = new Uint8Array(MAXF);
+    this.busy = new Float32Array(MAXF);                      // the GPU's own measure of how long it worked on the frame
+    const nt = (hooks.timerNames || []).length;
+    this.slotSum = new Float64Array(nt); this.slotRuns = new Uint32Array(nt); this.slotFrames = 0;
     this.n = 0; this.running = false; this.driver = new BenchDriver();
     this.hitches = []; this.costs = []; this.changes = []; this.errors = [];
     this.segIndex = -1; this.segStart = 0; this.t0 = 0;
@@ -78,6 +81,7 @@ export class Benchmark {
   start(nowMs) {
     this.n = 0; this.running = true; this.t0 = nowMs; this.elapsed = 0; this.segIndex = -1; this.segEnd = 0;
     this.hitches.length = 0; this.costs.length = 0; this.changes.length = 0; this.errors.length = 0; this.cost = null;
+    this.slotSum.fill(0); this.slotRuns.fill(0); this.slotFrames = 0;
     this._next();
   }
   _next() {
@@ -104,12 +108,20 @@ export class Benchmark {
   // Call at the end of each frame with what was measured. total is filled in later by gpuDone().
   record(interval, js, megapixels, events, nowMs) {
     const i = this.n; if (i >= MAXF) return -1;
-    this.interval[i] = interval; this.js[i] = js; this.total[i] = 0; this.res[i] = megapixels; this.seg[i] = this.segIndex; this.costing[i] = this.cost ? 1 : 0;
+    this.interval[i] = interval; this.js[i] = js; this.total[i] = 0; this.busy[i] = 0; this.res[i] = megapixels; this.seg[i] = this.segIndex; this.costing[i] = this.cost ? 1 : 0;
     if (interval > 50 && i > 5 && !this.cost) this.hitches.push({ t: this.elapsed, ms: interval, why: events.near(nowMs, 300).filter(e => !e.startsWith('bench:')).slice(-3).join('; ') || 'no event near it' });
     this.n++;
     return i;
   }
   gpuDone(i, total) { if (i >= 0 && i < MAXF) { this.total[i] = total; if (this.cost) this.cost.samples.push(total); } }
+  // The GPU's own times for frame i: ms per slot (0 where a slot did not run) and their sum.
+  gpuTimes(i, ms, busy) {
+    if (i < 0 || i >= MAXF) return;
+    this.busy[i] = busy;
+    if (this.costing[i]) return;
+    this.slotFrames++;
+    for (let k = 0; k < this.slotSum.length; k++) if (ms[k] > 0) { this.slotSum[k] += ms[k]; this.slotRuns[k]++; }
+  }
 
   // ---- what each part costs: off alone for a moment, compared with everything on just before and after
   _beginCost(label) {
@@ -163,22 +175,24 @@ export class Benchmark {
     L.push(`frame interval ms: p50 ${f1(iv.p50)} p95 ${f1(iv.p95)} p99 ${f1(iv.p99)} max ${f1(iv.max)}`);
     L.push(`start of frame to GPU finished, ms: p50 ${f1(tot.p50)} p95 ${f1(tot.p95)} p99 ${f1(tot.p99)} max ${f1(tot.max)}`);
     L.push(`page work ms: mean ${f2(js.mean)} p95 ${f2(js.p95)} max ${f1(js.max)}`);
+    const bz = summarize(pick(this.busy, i => play(i) && this.busy[i] > 0));
+    if (bz.n) L.push(`GPU at work per frame (its own stopwatch), ms: mean ${f1(bz.mean)} p50 ${f1(bz.p50)} p95 ${f1(bz.p95)} max ${f1(bz.max)} = ${Math.round(100 * bz.mean / target)} % of the frame`);
     // resolution held
     const hist = new Map(); let mpSum = 0, mpN = 0;
     for (let i = 10; i < n; i++) if (play(i)) { const k = f2(this.res[i]); hist.set(k, (hist.get(k) || 0) + 1); mpSum += this.res[i]; mpN++; }
     L.push('resolution held (MP: share of time): ' + [...hist.entries()].sort((a, b) => b[0] - a[0]).map(([k, v]) => `${k}: ${Math.round(100 * v / mpN)}%`).join('  ') + `  (mean ${f2(mpSum / Math.max(1, mpN))} MP)`);
     // minute by minute: does it hold when the phone is warm?
-    L.push('-- minute by minute: fps | late % | GPU finished p95 ms | page ms | MP --');
+    L.push('-- minute by minute: fps | late % | GPU finished p50/p95 ms | GPU at work mean ms | page ms | MP --');
     let acc = 0, start = 10, minute = 0;
     for (let i = 10; i <= n; i++) {
       if (i < n) acc += this.interval[i];
       if (acc >= 60000 || i === n) {
-        const a = [], t = [], j = [], r = [];
-        for (let k = start; k < i; k++) if (play(k)) { a.push(this.interval[k]); if (this.total[k] > 0) t.push(this.total[k]); j.push(this.js[k]); r.push(this.res[k]); }
+        const a = [], t = [], j = [], r = [], bw = [];
+        for (let k = start; k < i; k++) if (play(k)) { a.push(this.interval[k]); if (this.total[k] > 0) t.push(this.total[k]); j.push(this.js[k]); r.push(this.res[k]); if (this.busy[k] > 0) bw.push(this.busy[k]); }
         if (a.length > 30) {
-          const sa = summarize(a), st = summarize(t), sj = summarize(j), sr = summarize(r);
+          const sa = summarize(a), st = summarize(t), sj = summarize(j), sr = summarize(r), sb = summarize(bw);
           const late = a.filter(v => v > target + refresh * 0.5).length;
-          L.push(`min ${++minute}: ${f2(1000 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p95)} | ${f2(sj.mean)} | ${f2(sr.mean)}`);
+          L.push(`min ${++minute}: ${f2(1000 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${f1(sb.mean)} | ${f2(sj.mean)} | ${f2(sr.mean)}`);
         }
         acc = 0; start = i;
       }
@@ -191,6 +205,23 @@ export class Benchmark {
       if (a.length < 20) continue;
       const sa = summarize(a), st = summarize(t), late = a.filter(v => v > target + refresh * 0.5).length;
       L.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1000)} | ${f2(1000 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p50)}/${f1(st.p95)}`);
+    }
+    // where lateness begins: frames grouped by when the GPU finished them, and how often the next frame then came late
+    L.push('-- GPU finished at (ms after start of frame): share of frames | next frame late % --');
+    const edges = [0, 16, 19, 22, 25, 28, 31, target, 1e9], row = [];
+    for (let e = 0; e < edges.length - 1; e++) {
+      let c = 0, late = 0, all = 0;
+      for (let k = 10; k < n - 1; k++) if (play(k) && play(k + 1) && this.total[k] > 0) { all++; if (this.total[k] >= edges[e] && this.total[k] < edges[e + 1]) { c++; if (this.interval[k + 1] > target + refresh * 0.5) late++; } }
+      if (c) row.push(`${e === edges.length - 2 ? 'over ' + f1(target) : f1(edges[e]) + '-' + f1(edges[e + 1])}: ${f1(100 * c / Math.max(1, all))}% | ${f1(100 * late / c)}%`);
+    }
+    L.push('  ' + row.join('   '));
+    // the GPU's own stopwatch
+    const tn = this.h.timerNames || [];
+    if (tn.length && this.slotFrames) {
+      L.push('-- GPU time by part, from its own stopwatch: ms per frame on average (ms each time it runs) --');
+      const parts = [];
+      for (let k = 0; k < tn.length; k++) if (this.slotRuns[k]) parts.push(`${tn[k]} ${f2(this.slotSum[k] / this.slotFrames)} (${f2(this.slotSum[k] / this.slotRuns[k])})`);
+      L.push('  ' + parts.join(' | '));
     }
     // parts
     L.push('-- what each part costs: ms saved (start of frame to GPU finished) when it alone is switched off --');

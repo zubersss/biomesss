@@ -9,10 +9,10 @@ await h.run(360);
 h.clearBrushes();
 await h.shot('1-jet');
 await h.run(150);
-const L1 = await h.read('L'); const W1 = await h.read('W');
+const L1 = await h.read('L'); const W1 = await h.read('D');
 let cut = 0, fill = 0, deepest = 0, total0 = 0, total1 = 0, wet = 0;
-for (let k = 0; k < L0.length; k += 4) { const d = L1[k] - L0[k]; total0 += L0[k]; total1 += L1[k]; if (d < 0) { cut -= d; if (-d > deepest) deepest = -d; } else fill += d; if (W1[k] > 0.05) wet++; }
-const half = v => { const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023; return e === 0 ? s * 2 ** -14 * (m / 1024) : e === 31 ? NaN : s * 2 ** (e - 15) * (1 + m / 1024); };
+for (let k = 0; k < L0.length; k += 4) { const d = L1[k] - L0[k]; total0 += L0[k]; total1 += L1[k]; if (d < 0) { cut -= d; if (-d > deepest) deepest = -d; } else fill += d; if (W1[k / 4] > 0.05) wet++; }
+const half = v => v;        // fields now arrive as plain numbers
 const A = await h.read('A'); let inTransport = 0; for (let k = 0; k < A.length; k += 4) inTransport += half(A[k]);
 await h.shot('2-after');
 return { cut_m3: Math.round(cut * cell * cell), deposited_m3: Math.round(fill * cell * cell), deepestCut_m: +deepest.toFixed(2), stillCarried_m3: Math.round(inTransport * cell * cell / 1000),

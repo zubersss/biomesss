@@ -1,12 +1,16 @@
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
-// Fields (all over the whole map, one texel per cell):
+// Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
+// floats cost three times what four 16-bit floats cost, so everything is 16-bit except two single-number
+// 32-bit fields that must be exact: the depth of the water (a lake has to lie flat) and the height of the land.
 //   ground  r32      height of the hard ground (never changes)
-//   L       rgba32   sand, snow, fallen leaves, ash          (depths in m)
-//   W       rgba32   water depth (m), velocity x, velocity z (m/s), ice thickness (m)
-//   F       rgba32   water leaving the cell each second toward -x, +x, -z, +z (m3/s)
+//   H       r32      height of the solid surface: ground + sand + snow + ice (written by the sand-and-snow stage)
+//   D       r32      water depth (m)
+//   V       rgba16   water velocity x, z (m/s), ice thickness (m), water depth again (for drawing)
+//   F       rgba16   water leaving the cell each second toward -x, +x, -z, +z (m3/s)
+//   L       rgba16   sand, snow, fallen leaves, ash (depths in m; small additions are rounded at random, see dither16)
 //   S       rgba16   wetness 0..1, temperature (deg C), fuel 0..1, fire 0..1
-//   X       rgba16   char 0..1, leaves still on the trees 0..1, glass 0..1, embers in the air
+//   X       rgba16   char 0..1, leaves still on the trees 0..1, glass 0..1, grip on loose sand
 // Every stage reads the fields as they were at the start of the step and writes new copies; the copies swap
 // at the end. Quantities that two stages must agree on (how much snow melted, how much water soaked in) are
 // computed by the same function from the same old values in both.
@@ -82,6 +86,17 @@ fn liftOf(g : f32) -> f32 { return clamp(-g * stepDt() * 1.5, 0.0, 0.5); }
 // Part of what hangs in the air that comes down this step, given how high it hangs.
 fn settleOf(loft : f32) -> f32 { return (1.0 - smoothstep(0.3, 1.2, loft)) * clamp(stepDt() * 6.0, 0.0, 1.0); }
 fn hash21(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
+fn pcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+// A random number 0..1 for a cell, different every step and for every k.
+fn cellRand(p : vec2i, k : u32) -> f32 { return f32(pcg(u32(p.x) + u32(p.y) * 4099u + u32(U.b.w) * 12289u + k * 977u)) / 4294967296.0; }
+// A 16-bit float cannot hold a millimetre added to ten metres: plain rounding would lose every small addition
+// (rain, drifting sand). So values are rounded up or down at random, in proportion, and the additions add up
+// on average. A value that has not changed is left exactly as it was.
+fn dither16(x : f32, r : f32) -> f32 {
+  if (x < 0.000062) { return max(x, 0.0); }
+  let u = exp2(floor(log2(x)) - 10.0);
+  return floor(x / u + r * 0.999) * u;
+}
 fn vnoise(q : vec2f) -> f32 {
   let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash21(i), hash21(i + vec2f(1.0, 0.0)), u.x), mix(hash21(i + vec2f(0.0, 1.0)), hash21(i + vec2f(1.0, 1.0)), u.x), u.y);
@@ -110,27 +125,24 @@ const NEIGH = /* wgsl */`
 // between the two cells, so it pools behind a rim and spills over the lowest point of it.
 export const WATER_FLUX = /* wgsl */`
 ${SIM_COMMON}
-@group(1) @binding(0) var tGround : texture_2d<f32>;
-@group(1) @binding(1) var tL : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tD : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
 @group(1) @binding(3) var tF : texture_2d<f32>;
 @group(1) @binding(4) var tGrav : texture_2d<f32>;
 @group(1) @binding(5) var tWind : texture_2d<f32>;
 @group(1) @binding(6) var sLin : sampler;
-@group(1) @binding(7) var oF : texture_storage_2d<rgba32float, write>;
-
-fn solidAt(q : vec2i) -> f32 { let l = textureLoad(tL, q, 0); return textureLoad(tGround, q, 0).r + l.x + l.y; }
+@group(1) @binding(7) var oF : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH}
-  let w0 = textureLoad(tW, p, 0);
-  if (w0.r <= 0.0) { textureStore(oF, p, vec4f(0.0)); return; }
-  let wL = textureLoad(tW, pL, 0); let wR = textureLoad(tW, pR, 0); let wD = textureLoad(tW, pD, 0); let wU = textureLoad(tW, pU, 0);
-  let s0 = solidAt(p) + w0.a;
-  let sn = vec4f(solidAt(pL) + wL.a, solidAt(pR) + wR.a, solidAt(pD) + wD.a, solidAt(pU) + wU.a);
-  let dn = vec4f(wL.r, wR.r, wD.r, wU.r);
-  let icen = vec4f(wL.a, wR.a, wD.a, wU.a);
-  let h0 = s0 + w0.r;
+  let d0 = textureLoad(tD, p, 0).r;
+  if (d0 <= 0.0) { textureStore(oF, p, vec4f(0.0)); return; }
+  let v0 = textureLoad(tV, p, 0);
+  let dn = vec4f(textureLoad(tD, pL, 0).r, textureLoad(tD, pR, 0).r, textureLoad(tD, pD, 0).r, textureLoad(tD, pU, 0).r);
+  let s0 = textureLoad(tH, p, 0).r;
+  let sn = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
+  let h0 = s0 + d0;
   let uv = (vec2f(p) + 0.5) / f32(n);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
@@ -138,45 +150,48 @@ fn solidAt(q : vec2i) -> f32 { let l = textureLoad(tL, q, 0); return textureLoad
   let g = G0 * select(grav.x * 0.2, grav.x, grav.x >= 0.0);
   let dh = vec4f(h0) - (sn + dn);
   // the part of this column that stands above the lip toward each neighbour (all of it when gravity is reversed)
-  var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(w0.r));
-  if (g < 0.0) { dflow = vec4f(w0.r); }
+  var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
+  if (g < 0.0) { dflow = vec4f(d0); }
   // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
-  let side = grav.yw * w0.r + wnd * length(wnd) * 0.0003;
+  let side = grav.yw * d0 + wnd * length(wnd) * 0.0003;
   let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
   // friction: thin sheets of water drag on the ground, deep water hardly at all
-  let speed = length(w0.yz);
-  let fr = exp(-dt * (0.30 + 0.14 * speed / max(w0.r, 0.04)));
-  var f = textureLoad(tF, p, 0) * fr + dt * (dflow * g * dh + push * step(0.002, w0.r));
+  let speed = length(v0.xy);
+  let fr = exp(-dt * (0.30 + 0.14 * speed / max(d0, 0.04)));
+  var f = textureLoad(tF, p, 0) * fr + dt * (dflow * g * dh + push * step(0.002, d0));
   f = max(f, vec4f(0.0));
-  // ice is a lid: nothing moves where either side is frozen over
-  f *= step(vec4f(w0.a), vec4f(0.04)) * step(icen, vec4f(0.04));
+  // ice is a lid: nothing flows out from under it
+  f *= step(v0.z, 0.04);
   // the edge of the map lets nothing through (the sea is held at its level in the next stage)
   if (p.x == 0) { f.x = 0.0; } if (p.x == n - 1) { f.y = 0.0; } if (p.y == 0) { f.z = 0.0; } if (p.y == n - 1) { f.w = 0.0; }
   // never send out more than there is
   let total = (f.x + f.y + f.z + f.w) * dt;
-  let have = w0.r * cell * cell;
+  let have = d0 * cell * cell;
   f *= min(1.0, 0.98 * have / max(total, 1e-9));
-  textureStore(oF, p, f);
+  textureStore(oF, p, min(f, vec4f(60000.0)));
 }
 `;
 
 // Stage 2 of the water: the new depth from what flowed in and out, plus rain, springs, soaking in, freezing.
 export const WATER_DEPTH = /* wgsl */`
 ${SIM_COMMON}
-@group(1) @binding(0) var tGround : texture_2d<f32>;
-@group(1) @binding(1) var tL : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tD : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
 @group(1) @binding(3) var tF : texture_2d<f32>;      // the new outflows
-@group(1) @binding(4) var tS : texture_2d<f32>;
-@group(1) @binding(5) var tM : texture_2d<f32>;
-@group(1) @binding(6) var tGrav : texture_2d<f32>;
-@group(1) @binding(7) var tK : texture_2d<f32>;
-@group(1) @binding(8) var sLin : sampler;
-@group(1) @binding(9) var oW : texture_storage_2d<rgba32float, write>;
+@group(1) @binding(4) var tL : texture_2d<f32>;
+@group(1) @binding(5) var tS : texture_2d<f32>;
+@group(1) @binding(6) var tM : texture_2d<f32>;
+@group(1) @binding(7) var tGrav : texture_2d<f32>;
+@group(1) @binding(8) var tK : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var oD : texture_storage_2d<r32float, write>;
+@group(1) @binding(11) var oV : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH}
-  let w0 = textureLoad(tW, p, 0);
+  let d0 = textureLoad(tD, p, 0).r;
+  let v0 = textureLoad(tV, p, 0);
   let f0 = textureLoad(tF, p, 0);
   var inL = textureLoad(tF, pL, 0).y; var inR = textureLoad(tF, pR, 0).x;
   var inD = textureLoad(tF, pD, 0).w; var inU = textureLoad(tF, pU, 0).z;
@@ -184,10 +199,10 @@ ${SIM_COMMON}
   let l = textureLoad(tL, p, 0);
   let s = textureLoad(tS, p, 0);
   let q = cellPos(p);
-  var d = w0.r + dt * (inL + inR + inD + inU - f0.x - f0.y - f0.z - f0.w) / (cell * cell);
+  var d = d0 + dt * (inL + inR + inD + inU - f0.x - f0.y - f0.z - f0.w) / (cell * cell);
   d = max(d, 0.0);
   // speed of the water through the cell, from what crossed its sides
-  let dm = max(0.5 * (w0.r + d), 0.03);
+  let dm = max(0.5 * (d0 + d), 0.03);
   var vel = vec2f((inL - f0.x) + (f0.y - inR), (inD - f0.z) + (f0.w - inU)) * 0.5 / (cell * dm);
   let vmax = 0.45 * cell / dt;
   let vl = length(vel); if (vl > vmax) { vel *= vmax / vl; }
@@ -206,25 +221,26 @@ ${SIM_COMMON}
   // reversed gravity lifts water off; what was lifted comes back down when the lift ends
   let m0 = textureLoad(tM, p, 0);
   let g0 = textureSampleLevel(tGrav, sLin, (vec2f(p) + 0.5) / f32(n), 0.0).x;
-  d += m0.w * settleOf(m0.z) - w0.r * liftOf(g0);
+  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0);
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
   d += meltOf(l.y, s.y) * 0.35;
   // soaking into the ground, drying, boiling
-  d -= soakOf(d, s.x, l.x, w0.a);
+  d -= soakOf(d, s.x, l.x, v0.z);
   d -= evapOf(d, s.y);
   // freezing and thawing
-  var ice = w0.a;
+  var ice = v0.z;
   let fz = freezeOf(d, ice, s.y);
   d -= fz; ice += fz;
   d = max(d, 0.0); ice = max(ice, 0.0);
 
   // the rim of the map: the sea stands at its level, anything else drains away
   if (p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1) {
-    let solid = textureLoad(tGround, p, 0).r + l.x + l.y + ice;
+    let solid = textureLoad(tH, p, 0).r;
     if (solid < U.b.x) { d = max(seaAt(q) - solid, 0.0); } else { d *= 0.5; }
   }
-  textureStore(oW, p, vec4f(d, vel, ice));
+  textureStore(oD, p, vec4f(d, 0.0, 0.0, 0.0));
+  textureStore(oV, p, vec4f(vel, ice, d));
 }
 `;
 
@@ -236,7 +252,7 @@ export const GRANULAR = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tGround : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
 @group(1) @binding(3) var tS : texture_2d<f32>;
 @group(1) @binding(4) var tX : texture_2d<f32>;
 @group(1) @binding(5) var tA : texture_2d<f32>;
@@ -245,9 +261,10 @@ ${SIM_COMMON}
 @group(1) @binding(8) var tGrav : texture_2d<f32>;
 @group(1) @binding(9) var tK : texture_2d<f32>;
 @group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var oL : texture_storage_2d<rgba32float, write>;
+@group(1) @binding(11) var oL : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(12) var oA : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(13) var oM : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(14) var oH : texture_storage_2d<r32float, write>;
 
 // Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
@@ -264,12 +281,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   ${NEIGH}
   let P = array<vec2i, 5>(p, pL, pR, pD, pU);
   let E = array<vec2f, 5>(vec2f(0.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
-  var gnd : array<f32, 5>; var lay : array<vec4f, 5>; var mob : array<vec4f, 5>; var hold : array<f32, 5>; var grv : array<f32, 5>; var wat : array<vec4f, 5>;
+  var gnd : array<f32, 5>; var lay : array<vec4f, 5>; var mob : array<vec4f, 5>; var hold : array<f32, 5>; var grv : array<f32, 5>;
   for (var i = 0; i < 5; i++) {
     gnd[i] = textureLoad(tGround, P[i], 0).r; lay[i] = textureLoad(tL, P[i], 0); mob[i] = textureLoad(tM, P[i], 0);
-    hold[i] = textureLoad(tX, P[i], 0).w; wat[i] = textureLoad(tW, P[i], 0);
+    hold[i] = textureLoad(tX, P[i], 0).w;
     grv[i] = textureSampleLevel(tGrav, sLin, (vec2f(P[i]) + 0.5) / f32(n), 0.0).x;
   }
+  let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
+  let depth = v0.w;
   let s0 = textureLoad(tS, p, 0);
   let x0 = textureLoad(tX, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
@@ -280,7 +299,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
   let hs0 = gnd[0] + lay[0].x; let hn0 = hs0 + lay[0].y;
-  let wetHere = step(0.05, wat[0].r);
+  let wetHere = step(0.05, depth);
+  let drift = v0.xy * dt / cell;               // how far the water here moves this step, in cells
   for (var i = 1; i < 5; i++) {
     if (all(P[i] == p)) { continue; }
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
@@ -298,10 +318,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
-    let vf = dot(0.5 * (wat[0].yz + wat[i].yz), E[i]) * dt / cell;
-    let wetThere = step(0.05, wat[i].r);
+    let vf = dot(drift, E[i]);
     if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
-    else { leaves += lay[i].z * wetThere * min(-vf, 0.24); ash += lay[i].w * wetThere * min(-vf, 0.24); }
+    else { leaves += lay[i].z * wetHere * min(-vf, 0.24); ash += lay[i].w * wetHere * min(-vf, 0.24); }
   }
 
   // ---- what the wind carries
@@ -314,11 +333,11 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
   let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
 
-  let bare = step(wat[0].r, 0.01);
+  let bare = step(depth, 0.01);
   let dry = 1.0 - min(s0.x * 1.15, 0.97);
   // under water the sand in transport rides the water, not the wind
-  let under = step(0.05, wat[0].r);
-  let vw = wat[0].yz; let sw = length(vw);
+  let under = step(0.05, depth);
+  let vw = v0.xy; let sw = length(vw);
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
   let carried = mix(a.x, aWater, under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
@@ -349,7 +368,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // embers: thrown up by fire, carried on, dying out
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
-  wair = wair * (1.0 - settleOf(loft)) + wat[0].r * lf;
+  // (what comes down is exactly what the water stage adds to the water under it: same amount, same old values)
+  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf;
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
@@ -361,9 +381,13 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   let slideS = max(mob[0].x * exp(-dt * 2.2), clamp(moveSand / 0.006, 0.0, 1.0));
   let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
-  textureStore(oL, p, max(vec4f(sand, snow, leaves, ash), vec4f(0.0)));
+  // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
+  let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
+  textureStore(oL, p, stored);
   textureStore(oA, p, max(air, vec4f(0.0)));
   textureStore(oM, p, vec4f(slideS, slideN, loft, max(wair, 0.0)));
+  // the solid surface everything else stands on, flows over and is drawn from
+  textureStore(oH, p, vec4f(gnd[0] + stored.x + stored.y + v0.z, 0.0, 0.0, 0.0));
 }
 `;
 
@@ -371,9 +395,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 // firmly the ground grips loose sand.
 export const GROUND = /* wgsl */`
 ${SIM_COMMON}
-@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
 @group(1) @binding(3) var tS : texture_2d<f32>;
 @group(1) @binding(4) var tX : texture_2d<f32>;
 @group(1) @binding(5) var tA : texture_2d<f32>;
@@ -391,17 +415,17 @@ ${SIM_COMMON}
   let PN = array<vec2i, 4>(pL, pR, pD, pU);
   let x0 = textureLoad(tX, p, 0);
   let l0 = textureLoad(tL, p, 0);
-  let w0 = textureLoad(tW, p, 0);
+  let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let a0 = textureLoad(tA, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
   let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
   let u = length(wnd.xy);
   let q = cellPos(p);
-  let h0 = textureLoad(tGround, p, 0).r + l0.x + l0.y;
+  let h0 = textureLoad(tH, p, 0).r;
 
   var wet = s0.x; var T = s0.y; var fuel = s0.z; var fire = s0.w;
   var char = x0.x; var canopy = x0.y; var glass = x0.z;
-  let underWater = step(0.012, w0.r);
+  let underWater = step(0.012, v0.w);
   let snowy = step(0.02, l0.y);
   let covered = max(underWater, snowy);
 
@@ -411,7 +435,7 @@ ${SIM_COMMON}
   for (var i = 0; i < 4; i++) {
     lap += sn[i].y - T;
     let toMe = -E[i];
-    let hn = textureLoad(tGround, PN[i], 0).r;
+    let hn = textureLoad(tH, PN[i], 0).r;
     let climb = max((h0 - hn) / cell, 0.0);
     heatIn += sn[i].w * (140.0 + 12.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
   }
@@ -440,7 +464,7 @@ ${SIM_COMMON}
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
-  if (w0.a > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   T = clamp(T, -60.0, 1600.0);
   // sand that gets hot enough while dry fuses to glass
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
@@ -466,19 +490,17 @@ ${SIM_COMMON}
 export const WIND = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tWind : texture_2d<f32>;
-@group(1) @binding(1) var tGround : texture_2d<f32>;
-@group(1) @binding(2) var tL : texture_2d<f32>;
-@group(1) @binding(3) var tS : texture_2d<f32>;
-@group(1) @binding(4) var tX : texture_2d<f32>;
-@group(1) @binding(5) var sLin : sampler;
-@group(1) @binding(6) var oWind : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(1) var tH : texture_2d<f32>;
+@group(1) @binding(2) var tS : texture_2d<f32>;
+@group(1) @binding(3) var tX : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+@group(1) @binding(5) var oWind : texture_storage_2d<rgba16float, write>;
 
 const C2 = 2500.0;      // square of the speed at which pressure evens out (m2/s2)
 fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest cell)
   let n = i32(U.a.w);
   let c = clamp(vec2i(q / U.a.z), vec2i(0), vec2i(n - 1));
-  let l = textureLoad(tL, c, 0);
-  return textureLoad(tGround, c, 0).r + l.x + l.y;
+  return textureLoad(tH, c, 0).r;
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let nw = i32(textureDimensions(tWind).x); let p = vec2i(id.xy);
@@ -581,17 +603,18 @@ ${SIM_COMMON}
 //                        pull x, pull up, pull z, fire | sand, snow, leaves, height that lifted matter hangs at
 export const PROBE = /* wgsl */`
 ${SIM_COMMON}
-@group(1) @binding(0) var tGround : texture_2d<f32>;
-@group(1) @binding(1) var tL : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
-@group(1) @binding(3) var tS : texture_2d<f32>;
-@group(1) @binding(4) var tM : texture_2d<f32>;
-@group(1) @binding(5) var tWind : texture_2d<f32>;
-@group(1) @binding(6) var tGrav : texture_2d<f32>;
-@group(1) @binding(7) var tA : texture_2d<f32>;
-@group(1) @binding(8) var tK : texture_2d<f32>;
-@group(1) @binding(9) var sLin : sampler;
-@group(1) @binding(10) var<storage, read_write> outBuf : array<vec4f, 16>;
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tD : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
+@group(1) @binding(3) var tL : texture_2d<f32>;
+@group(1) @binding(4) var tS : texture_2d<f32>;
+@group(1) @binding(5) var tM : texture_2d<f32>;
+@group(1) @binding(6) var tWind : texture_2d<f32>;
+@group(1) @binding(7) var tGrav : texture_2d<f32>;
+@group(1) @binding(8) var tA : texture_2d<f32>;
+@group(1) @binding(9) var tK : texture_2d<f32>;
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var<storage, read_write> outBuf : array<vec4f, 16>;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -603,10 +626,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let size = U.a.z * U.a.w;
   for (var i = 0; i < 3; i++) {
     let q = U.probes[i].xy; let uv = q / size;
-    let g = bil(tGround, q).r; let l = bil(tL, q); let w = bil(tW, q);
+    let solid = bil(tH, q).r; let depth = bil(tD, q).r;
+    let l = textureSampleLevel(tL, sLin, uv, 0.0); let v = textureSampleLevel(tV, sLin, uv, 0.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
     let wnd = textureSampleLevel(tWind, sLin, uv, 0.0); let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
-    outBuf[i * 4] = vec4f(g + l.x + l.y + w.a, w.r, w.a, s.y);
+    outBuf[i * 4] = vec4f(solid, depth, v.z, s.y);
     outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
     outBuf[i * 4 + 2] = vec4f(gr.y, gr.z, gr.w, s.w);
     outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
@@ -620,10 +644,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let q = c + off; let uv = q / size;
     let near = 1.0 / (1.0 + dot(off, off) / 220.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0); let a = textureSampleLevel(tA, sLin, uv, 0.0);
-    let w = textureLoad(tW, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0);
+    let w = textureSampleLevel(tV, sLin, uv, 0.0);
     fire += s.w * near; slide += (mm.x + mm.y) * near; storm += (a.x + a.y) * near;
-    water += length(w.yz) * step(0.03, w.r) * near;
-    boil += step(100.0, s.y) * step(0.01, w.r) * near;
+    water += length(w.xy) * step(0.03, w.w) * near;
+    boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
   outBuf[12] = vec4f(fire, water, slide, storm) / 8.0;
   outBuf[13] = vec4f(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, boil / 8.0, 0.0, 0.0);
@@ -641,9 +665,9 @@ struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
 export const PARTICLES = /* wgsl */`
 ${SIM_COMMON}
 ${PARTICLE_STRUCT}
-@group(1) @binding(0) var tGround : texture_2d<f32>;
-@group(1) @binding(1) var tL : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tD : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
 @group(1) @binding(3) var tS : texture_2d<f32>;
 @group(1) @binding(4) var tA : texture_2d<f32>;
 @group(1) @binding(5) var tM : texture_2d<f32>;
@@ -653,7 +677,6 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(9) var sLin : sampler;
 @group(1) @binding(10) var<storage, read_write> parts : array<Particle>;
 
-fn pcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -663,8 +686,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 }
 // x: height of the top surface (ground, sand, snow, ice, water), y: water depth, zw: water velocity
 fn surface(q : vec2f) -> vec4f {
-  let l = bil(tL, q); let w = bil(tW, q);
-  return vec4f(bil(tGround, q).r + l.x + l.y + w.a + w.r, w.r, w.yz);
+  let depth = bil(tD, q).r;
+  return vec4f(bil(tH, q).r + depth, depth, textureSampleLevel(tV, sLin, q / (U.a.z * U.a.w), 0.0).xy);
 }
 
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
@@ -796,15 +819,16 @@ fn weatherCloud(pos : vec3f) -> f32 {
   let q = vec3f(pos.x - U.wind.x * U.a.y * 1.6, pos.y * 2.2, pos.z - U.wind.y * U.a.y * 1.6) / 620.0;
   let n = vnoise3(q) * 0.65 + vnoise3(q * 2.3 + 5.0) * 0.35;
   let band = smoothstep(450.0, 700.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  return max(n - (1.0 - U.sky.x * 0.75), 0.0) * 4.0 * band;
+  // fair-weather cloud: never heavy enough to rain by itself (rain needs more water: steam, rising damp air, or a call)
+  return min(max(n - (1.0 - U.sky.x * 0.75), 0.0) * 2.2, 0.5) * band;
 }
 `;
 export const CLOUDS = /* wgsl */`
 ${SIM_COMMON}
 ${CLOUD_COMMON}
 @group(1) @binding(0) var tC : texture_3d<f32>;
-@group(1) @binding(1) var tGround : texture_2d<f32>;
-@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(1) var tH : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
 @group(1) @binding(3) var tS : texture_2d<f32>;
 @group(1) @binding(4) var tWind : texture_2d<f32>;
 @group(1) @binding(5) var tGrav : texture_2d<f32>;
@@ -823,12 +847,12 @@ ${CLOUD_COMMON}
   let uvm = pos.xz / size;                                        // map uv (clamped by the samplers at the edge)
   let inMap = step(0.0, uvm.x) * step(uvm.x, 1.0) * step(0.0, uvm.y) * step(uvm.y, 1.0);
   let mc = clamp(vec2i(pos.xz / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
-  let ground = max(textureLoad(tGround, mc, 0).r, U.b.x);
+  let ground = max(textureLoad(tH, mc, 0).r, U.b.x);
   let hag = pos.y - ground;
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
   let st = textureSampleLevel(tS, sLin, uvm, 0.0);
-  let wat = textureLoad(tW, mc, 0);
+  let wat = textureLoad(tV, mc, 0).w;        // water depth here
   // the wind up here: the ground wind near the ground, the prevailing wind (stronger) higher up
   let aloft = smoothstep(150.0, 900.0, hag);
   let horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
@@ -849,7 +873,7 @@ ${CLOUD_COMMON}
   if (hag < 0.0) { vap = 0.0; cloud = 0.0; smoke = 0.0; }
   // the layer just above the ground takes up vapour and smoke from it
   if (hag >= 0.0 && hag < LAYER && inMap > 0.5) {
-    let open = step(0.01, wat.r);
+    let open = step(0.01, wat);
     let boil = max(st.y - 100.0, 0.0) * open;
     vap += dt * ((open * 0.0012 + st.x * 0.0004) * (1.0 + max(st.y, 0.0) * 0.03) + boil * 0.004);
     smoke += dt * st.w * 0.5;
@@ -914,7 +938,7 @@ ${CLOUD_COMMON}
 export const FINE = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tFi : texture_2d<f32>;
-@group(1) @binding(1) var tW : texture_2d<f32>;
+@group(1) @binding(1) var tV : texture_2d<f32>;
 @group(1) @binding(2) var tK : texture_2d<f32>;
 @group(1) @binding(3) var tWind : texture_2d<f32>;
 @group(1) @binding(4) var sLin : sampler;
@@ -935,7 +959,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   let f0 = textureLoad(tFi, p, 0);
   let fL = textureLoad(tFi, wrap(p + vec2i(-1, 0)), 0); let fR = textureLoad(tFi, wrap(p + vec2i(1, 0)), 0);
   let fD = textureLoad(tFi, wrap(p + vec2i(0, -1)), 0); let fU = textureLoad(tFi, wrap(p + vec2i(0, 1)), 0);
-  let water = textureLoad(tW, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r;
+  let water = textureSampleLevel(tV, sLin, uv, 0.0).w;
   let rain = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
   let wind = length(textureSampleLevel(tWind, sLin, uv, 0.0).xy);
 
@@ -964,7 +988,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
 export const COVER = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tL : texture_2d<f32>;
-@group(1) @binding(1) var tW : texture_2d<f32>;
+@group(1) @binding(1) var tV : texture_2d<f32>;
 @group(1) @binding(2) var oCover : texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let nc = i32(textureDimensions(oCover).x); let p = vec2i(id.xy);
@@ -973,8 +997,8 @@ ${SIM_COMMON}
   var sum = 0.0; var water = 0.0;
   for (var j = 0; j < k; j++) { for (var i = 0; i < k; i++) {
     let q = p * k + vec2i(i, j);
-    let l = textureLoad(tL, q, 0); let w = textureLoad(tW, q, 0);
-    sum += l.x + l.y + w.a; water += w.r;
+    let l = textureLoad(tL, q, 0); let w = textureLoad(tV, q, 0);
+    sum += l.x + l.y + w.z; water += w.w;
   } }
   textureStore(oCover, p, vec4f(sum / f32(k * k), water / f32(k * k), 0.0, 0.0));
 }

@@ -1,7 +1,7 @@
 // Sand: (1) left alone, dunes keep their shape and no sand is made or lost; (2) a strong wind moves sand down wind.
 const n = g.map.n, cell = g.map.cell;
 const total = async () => { const L = await h.read('L'); const A = await h.read('A'); let s = 0; for (let k = 0; k < L.length; k += 4) s += L[k]; return { L, sand: s * cell * cell }; };
-const half = v => { const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023; return e === 0 ? s * 2 ** -14 * (m / 1024) : e === 31 ? NaN : s * 2 ** (e - 15) * (1 + m / 1024); };
+const half = v => v;        // fields now arrive as plain numbers
 const air = async () => { const A = await h.read('A'); let s = 0; for (let k = 0; k < A.length; k += 4) s += half(A[k]); return s * cell * cell / 1000; };
 g.world.wind = [0, 0]; g.world.gust = 0;
 const t0 = await total();

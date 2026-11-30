@@ -6,9 +6,10 @@ import { CLOUD_SAMPLE } from './clouds.js';
 // colour so the physics can be seen. Shading is from the true shape of the triangles (no normal maps yet).
 export const TERRAIN = /* wgsl */`
 ${FRAME}
-@group(1) @binding(0) var tGround : texture_2d<f32>;   // ground height (m)
-@group(1) @binding(1) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
-@group(1) @binding(2) var tW : texture_2d<f32>;        // water depth, velocity x, velocity z, ice
+@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
+@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
+@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
+@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
 @group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
 @group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
 @group(1) @binding(5) var sLin : sampler;
@@ -28,11 +29,8 @@ struct VOut {
 }
 
 fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
-  let g = fieldBilinear(tGround, xz).r;
-  let l = fieldBilinear(tL, xz);
-  let w = fieldBilinear(tW, xz);
-  let solid = g + l.x + l.y + w.a;
-  return vec2f(solid + w.r, w.r);
+  let depth = fieldBilinear(tD, xz).r;
+  return vec2f(fieldBilinear(tH, xz).r + depth, depth);
 }
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
@@ -80,8 +78,9 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }
   let uv = xz / F.map.x;
-  let L = fieldBilinear(tL, xz);
-  let W = fieldBilinear(tW, xz);
+  let L = textureSampleLevel(tL, sLin, uv, 0.0);
+  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  let W = vec4f(Vw.w, Vw.x, Vw.y, Vw.z);                 // depth, velocity x, velocity z, ice
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
 

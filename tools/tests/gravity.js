@@ -1,8 +1,8 @@
 // Gravity: "lighter" over the pond must lift water into the air and hold it; letting go must bring it back.
 const n = g.map.n, cell = g.map.cell, X = 420, Z = 640;
-const half = v => { const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023; return e === 0 ? s * 2 ** -14 * (m / 1024) : e === 31 ? NaN : s * 2 ** (e - 15) * (1 + m / 1024); };
-const near = async () => { const W = await h.read('W'), M = await h.read('M'); let w = 0, air = 0, loft = 0, c = 0;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = (i + 0.5) * cell - X, z = (j + 0.5) * cell - Z; if (x * x + z * z < 110 * 110) { const k = (j * n + i) * 4; w += W[k]; air += half(M[k + 3]); if (half(M[k + 2]) > 1) { loft += half(M[k + 2]); c++; } } }
+const half = v => v;        // fields now arrive as plain numbers
+const near = async () => { const W = await h.read('D'), M = await h.read('M'); let w = 0, air = 0, loft = 0, c = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = (i + 0.5) * cell - X, z = (j + 0.5) * cell - Z; if (x * x + z * z < 110 * 110) { const k = (j * n + i) * 4; w += W[k / 4]; air += half(M[k + 3]); if (half(M[k + 2]) > 1) { loft += half(M[k + 2]); c++; } } }
   return { onGround_m3: Math.round(w * cell * cell), inAir_m3: Math.round(air * cell * cell), meanLoft_m: c ? +(loft / c).toFixed(1) : 0, liftedCells: c }; };
 g.world.wind = [0, 0]; g.world.gust = 0;
 h.look(X - 30, Z + 70, 0.35, 0.3, 20);

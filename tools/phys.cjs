@@ -35,7 +35,8 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
         look(x, z, yaw, pitch = 0.3, dist) { g.player.x = x; g.player.z = z; g.player.y = g.map.solidAt(x, z); g.player.vx = g.player.vz = 0; g.camera._fx = undefined; g.camera.yaw = yaw; g.camera.pitch = pitch; if (dist) g.camera.dist = dist; },
         brush(i, o) { const b = g.brushes, k = i * 12; b[k] = o.x; b[k + 1] = o.z; b[k + 2] = o.r || 10; b[k + 3] = o.kind; b[k + 4] = o.dx || 0; b[k + 5] = o.dz || 0; b[k + 6] = o.s || 1; b[k + 7] = o.mode || 0; b[k + 8] = o.x0 === undefined ? o.x : o.x0; b[k + 9] = o.z0 === undefined ? o.z : o.z0; b[k + 10] = o.y || 0; },
         clearBrushes() { g.brushes.fill(0); },
-        read: name => g.engine.sim.read(name),
+        // a whole field as plain numbers: 4 per cell, except 'D' (water depth) and 'H' (solid height): 1 per cell
+        read: async name => (await g.engine.sim.read(name)).data,
         cell(x, z) { const n = g.map.n; return Math.floor(z / g.map.cell) * n + Math.floor(x / g.map.cell); },
         // sum of one channel over the map times the cell area (a volume, m3)
         volume(arr, ch = 0) { let s = 0; for (let k = ch; k < arr.length; k += 4) s += arr[k]; return s * g.map.cell * g.map.cell; },

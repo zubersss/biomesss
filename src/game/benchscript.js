@@ -45,10 +45,10 @@ export function testScript(totalSeconds = 600) {
 }
 
 // A half-minute version for trying the benchmark itself.
-export function quickScript() {
+export function quickScript(seconds = 12) {
   return [
     { name: 'calm (parts measured)', dur: 1, cost: true },
-    { name: 'a bit of everything', dur: 12, go: [[0, 0, 'run']], relative: true,
+    { name: 'a bit of everything', dur: seconds, go: [[0, 0, 'run']], relative: true,
       casts: [{ t: 1, power: WIND, hold: 2, pitch: 0.06 }, { t: 4, power: WATER, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07 }] },
   ];
 }

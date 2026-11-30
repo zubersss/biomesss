@@ -1,6 +1,6 @@
 // Fire: lit in the dry meadow it must spread, faster down wind; it must burn fuel to char, and stop at soaked ground.
 const n = g.map.n, cell = g.map.cell;
-const half = v => { const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023; return e === 0 ? s * 2 ** -14 * (m / 1024) : e === 31 ? NaN : s * 2 ** (e - 15) * (1 + m / 1024); };
+const half = v => v;        // fields now arrive as plain numbers
 const X = 200, Z = 540;
 g.world.wind = [5, 0]; g.world.gust = 0; g.world.quickFire = location.search.includes('quickfire');
 // soak a band of ground across the wind, 45 m down wind of the fire

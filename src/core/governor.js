@@ -23,10 +23,14 @@ const MEASURE = 20;    // frames to measure a trial over
 
 export class Governor {
   constructor(opt = {}) {
+    // First guesses from the phone's probe, to be corrected from the benchmark's own table of when frames come late.
+    // The phone clocks its GPU down when the load is light: even an easy frame is "finished" only about 20 ms
+    // after it started (and the finished signal itself arrives about 4 ms late). So a total near 20 ms is the
+    // GPU idling along, not a sign of trouble, and the thresholds sit above that plateau.
     this.target = opt.target ?? 33.333;       // frame time aimed for
-    this.limit = opt.limit ?? 28.5;           // a total above this risks a late frame
-    this.budget = opt.budget ?? 25.0;         // step down when the busy end of the window passes this
-    this.comfort = opt.comfort ?? 21.0;       // step up only when the window sits below this
+    this.limit = opt.limit ?? 30.0;           // a total above this risks a late frame
+    this.budget = opt.budget ?? 27.0;         // step down when the busy end of the window passes this
+    this.comfort = opt.comfort ?? 24.0;       // step up only when the window sits below this
     this.jsLimit = opt.jsLimit ?? 9.0;        // the page's own work is the problem above this
     this.onChange = opt.onChange || (() => {});   // (knob, from, to, why, info)
     this.enabled = true;

@@ -29,10 +29,10 @@ export const L = {
   buf: (binding, vis, readOnly = false) => ({ binding, visibility: VIS[vis], buffer: { type: readOnly ? 'read-only-storage' : 'storage' } }),
 };
 
-// The limits every shader is held to: WebGPU's guaranteed minimums, which is also the phone's 16 textures per
-// shader from the brief. (Replace with the probe's figures once the phone has reported them.) A shader over
-// these can draw nothing on the phone, silently, while a desktop is happy; so every layout is checked while
-// loading and a breach stops the game with a message.
+// The limits every shader is held to. The phone's probe (2026-11-30) reported for WebGPU: 48 sampled textures,
+// 16 samplers, 8 storage textures and 16 storage buffers per shader stage. The game stays inside WebGPU's
+// guaranteed minimums anyway (16 / 16 / 4 / 8), which is also the 16 textures per shader the brief warns about,
+// so a breach is a mistake in the game and stops it with a message while loading.
 export const PHONE_LIMITS = { sampledTextures: 16, samplers: 16, storageTextures: 4, storageBuffers: 8, uniformBuffers: 12 };
 
 export function checkLayout(label, entries, limits = PHONE_LIMITS) {

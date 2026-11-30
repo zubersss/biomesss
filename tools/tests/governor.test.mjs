@@ -4,7 +4,7 @@ import { Governor } from '../../src/core/governor.js';
 
 function run({ name, frames, model, expect }) {
   const log = [];
-  const g = new Governor({ onChange: (k, from, to, why, info) => log.push(`${g.frame}: ${k.name} ${from}->${to} ${why}${info ? ' ' + JSON.stringify(info) : ''}`) });
+  const g = new Governor({ limit: 28.5, budget: 25, comfort: 21, onChange: (k, from, to, why, info) => log.push(`${g.frame}: ${k.name} ${from}->${to} ${why}${info ? ' ' + JSON.stringify(info) : ''}`) });
   const scale = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5];
   const st = { res: 0, clouds: 0, particles: 0, sim: 0 };
   g.addKnob({ name: 'resolution', kind: 'pixels', levels: 6, loss: [1, 1.5, 2.5, 4, 6], apply: l => (st.res = l) });

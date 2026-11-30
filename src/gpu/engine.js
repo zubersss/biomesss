@@ -10,6 +10,7 @@ import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { CLOUD_MARCH } from './wgsl/clouds.js';
+import { GpuTimer } from './timer.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
@@ -75,14 +76,14 @@ export class Engine {
     this.gridIndexCount = idx.length;
     this.instVB = device.createBuffer({ label: 'terrain instances', size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     this.lTerrain = layout(device, 'terrain fields', [
-      L.tex(0, 'vf', 'unfilterable-float'), L.tex(1, 'vf', 'unfilterable-float'), L.tex(2, 'vf', 'unfilterable-float'),
-      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f')]);
+      L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
+      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
-      [this.sim.tGround.view, this.sim.viewAt('L', c, k), this.sim.viewAt('W', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
-        this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep]));
+      [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
+        this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k)]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], TERRAIN, {
       buffers: [
@@ -134,6 +135,15 @@ export class Engine {
     this._mainPass = { colorAttachments: [{ view: this.color.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } };
     this._finalPass = { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
+    // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
+    this.timer = null;
+    if (gpu.features.has('timestamp-query') && !this.noTimer) {
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen'];
+      this.timer = new GpuTimer(device, names);
+      const nS = this.sim.stages.length;
+      this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
+      this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2;
+    }
     progress(1, 'Ready');
   }
 
@@ -182,7 +192,9 @@ export class Engine {
     const enc = device.createCommandEncoder();
 
     // ---- the world moves on by one step
-    if (this.parts.sim) { c.stages = this.sim.step(enc, scene.world); c.passes++; }
+    const timer = this.timer;
+    if (timer) timer.begin();
+    if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
 
     // ---- clouds, into their own small picture
     const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
@@ -190,14 +202,14 @@ export class Engine {
     cu[0] = cwv / this.cloudW; cu[1] = chv / this.cloudH; cu[2] = (cwv - 0.5) / this.cloudW; cu[3] = (chv - 0.5) / this.cloudH;
     device.queue.writeBuffer(this.cloudUBO, 0, cu);
     if (this.parts.clouds) {
-      const cp = enc.beginRenderPass(this._cloudPass); c.passes++;
+      const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
       cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrame); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
       cp.end();
     }
 
     // ---- the picture
-    const mp = enc.beginRenderPass(this._mainPass); c.passes++;
+    const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
     if (nInst) {
@@ -218,13 +230,15 @@ export class Engine {
     // ---- to the screen
     let after = null;
     this._finalPass.colorAttachments[0].view = gpu.readback ? this.presentTex.view : gpu.context.getCurrentTexture().createView();
-    const fp = enc.beginRenderPass(this._finalPass); c.passes++;
+    const fp = enc.beginRenderPass(this._finalPass); c.passes++; if (timer) timer.mark(this._tFinal);
     fp.setPipeline(this.pPost); fp.setBindGroup(0, this.bgPost); fp.draw(3); c.draws++; c.tris++;
     fp.end();
     if (gpu.readback) after = readbackPresent(gpu, enc, this.presentTex, this.cw, this.ch);
+    if (timer) timer.resolve(enc, this.frameNo);
 
     device.queue.submit([enc.finish()]);
     if (this.parts.sim) this.sim.afterSubmit();
+    if (timer) timer.afterSubmit();
     if (after) after();
     if (this.onGpuDone) {
       const t0 = performance.now(), no = this.frameNo;
@@ -246,7 +260,7 @@ export class Engine {
   }
 
   destroy() {
-    this.sim?.destroy();
+    this.sim?.destroy(); this.timer?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }

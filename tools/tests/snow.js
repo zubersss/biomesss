@@ -19,7 +19,7 @@ h.clearBrushes();
 await h.run(20);
 await h.shot('1-sliding');
 const M = await h.read('M');
-const half = v => { const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 31, m = v & 1023; return e === 0 ? s * 2 ** -14 * (m / 1024) : e === 31 ? NaN : s * 2 ** (e - 15) * (1 + m / 1024); };
+const half = v => v;        // fields now arrive as plain numbers
 let sliding = 0; for (let k = 1; k < M.length; k += 4) if (half(M[k]) > 0.3) sliding++;
 res.cellsSlidingAfterSlam = sliding;
 await h.run(300);

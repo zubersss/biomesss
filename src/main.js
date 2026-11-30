@@ -30,7 +30,7 @@ let bench = null;
 const benchIdx = new Int32Array(64).fill(-1);
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
-const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
+const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
 const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0 };
 const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
@@ -73,6 +73,7 @@ async function play(placeId) {
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     if (engine) engine.destroy();
     engine = new Engine(gpu);
+    engine.noTimer = params.has('notimer');
     if (params.has('res')) engine.setResolution(+params.get('res'));
     await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
     engine.onGpuDone = (no, ms) => {
@@ -80,6 +81,7 @@ async function play(placeId) {
       stat.lastTotal = total; stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
+    if (engine.timer) engine.timer.onResult = (no, ms, busy) => { stat.busy.push(busy); if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy); };
     governor = new Governor({ onChange: (k, from, to, why, info) => {
       events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
       if (bench && bench.running && why !== 'kept') bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== undefined ? ` (${info.gain.toFixed(1)} ms)` : ''));
@@ -165,9 +167,9 @@ function frame(t, interval) {
   if (shell.meterOn && (stat.frames % 15) === 0) {
     const c = engine.counts;
     shell.meter(`${(1000 / stat.interval.mean(30)).toFixed(1)} fps  late ${stat.late}\n` +
-      `page ${stat.js.mean(30).toFixed(1)} ms  gpu done ${stat.total.mean(30).toFixed(1)} ms\n` +
+      `page ${stat.js.mean(30).toFixed(1)} ms  gpu done ${stat.total.mean(30).toFixed(1)} ms  at work ${stat.busy.mean(30).toFixed(1)} ms\n` +
       `${engine.renderW}x${engine.renderH} (${engine.megapixels().toFixed(2)} MP)\n` +
-      `passes ${c.passes} draws ${c.draws} tris ${(c.tris / 1000).toFixed(0)}k`);
+      `passes ${c.passes}+${c.stages} draws ${c.draws} tris ${(c.tris / 1000).toFixed(0)}k  quality ${governor.describe()}`);
   }
 }
 
@@ -179,10 +181,11 @@ async function startBenchmark(quick) {
   touch.setEnabled(false);
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'figure', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript() : testScript(+(params.get('benchsecs') || 600));
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : testScript(+(params.get('benchsecs') || 600));
   bench = new Benchmark(script, {
     governor,
-    parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)],
+    parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)].slice(0, +(params.get('benchparts') || 99)),
+    timerNames: engine.timer ? engine.timer.names : [],
     setPart: (name, on) => {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
@@ -196,7 +199,7 @@ async function startBenchmark(quick) {
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`,
       ],
-      counts: `passes ${engine.counts.passes} (1 of them compute with ${engine.counts.stages} stages), draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
+      counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
     }),
   });
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
