@@ -623,13 +623,24 @@ function summarize(values) {
 
 // src/core/governor.js
 var SETTLE = 8;
-var MEASURE = 20;
+var MEASURE = 24;
 var Governor = class {
   constructor(opt = {}) {
     this.target = opt.target ?? 33.333;
+    this.capCool = opt.cap ?? 14;
+    this.cap = this.capCool;
+    this.fill = opt.fill ?? 0.8;
+    this.satUtil = opt.satUtil ?? 0.62;
+    this.ref = 0;
+    this.busy = new Ring(64);
+    this.refNow = new Ring(64);
+    this.clock = 0;
+    this.work = 0;
+    this.util = 0;
     this.limit = opt.limit ?? 30;
     this.budget = opt.budget ?? 27;
     this.comfort = opt.comfort ?? 24;
+    this.plateau = 0;
     this.jsLimit = opt.jsLimit ?? 9;
     this.onChange = opt.onChange || (() => {
     });
@@ -639,7 +650,8 @@ var Governor = class {
     this.js = new Ring(128);
     this.interval = new Ring(128);
     this.frame = 0;
-    this.lastLate = -1e9;
+    this.lastTrouble = -1e9;
+    this.lateRecent = 0;
     this.wait = 0;
     this.trial = null;
     this.kindBlocked = { pixels: 0, work: 0, page: 0 };
@@ -648,8 +660,8 @@ var Governor = class {
   }
   // levels: number of levels. loss: array (length levels-1) of visual loss for stepping from level i to i+1.
   // apply(level): makes it so, without allocating or compiling anything.
-  // gain: optional first guess (ms) of what one step saves.
-  addKnob({ name, kind, levels, level = 0, loss, apply, gain = 2, min = 0 }) {
+  // gain: first guess of what one step saves (ms of work at full clock; ms of finish time in the fallback).
+  addKnob({ name, kind, levels, level = 0, loss, apply, gain = 1, min = 0 }) {
     const k = {
       name,
       kind,
@@ -671,7 +683,7 @@ var Governor = class {
   knob(name) {
     return this.knobs.find((k) => k.name === name);
   }
-  // Sets a knob directly (benchmark part costing, or a fixed setting). The governor leaves trials alone meanwhile.
+  // Sets a knob directly (benchmark, or a fixed setting). The governor leaves trials alone meanwhile.
   force(name, level) {
     const k = this.knob(name);
     if (k && k.level !== level) {
@@ -681,17 +693,134 @@ var Governor = class {
     this.trial = null;
     this.wait = SETTLE;
   }
-  // Call once per drawn frame. total may be an estimate from a few frames ago: only windows of it are used.
+  // Forgets recent readings (after the benchmark has been adding load of its own) and waits for fresh ones.
+  settle() {
+    this.busy.clear();
+    this.refNow.clear();
+    this.trial = null;
+    this.wait = 30;
+    this.lastTrouble = this.frame;
+  }
+  // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
+  setReference(ms) {
+    if (ms > 0) this.ref = ms;
+  }
+  // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
+  workSample(busy, refMs) {
+    if (busy > 0) this.busy.push(busy);
+    if (refMs > 0) this.refNow.push(refMs);
+  }
+  _work() {
+    if (!(this.ref > 0) || this.busy.count < 16 || this.refNow.count < 8) return false;
+    const now = this.refNow.quantile(0.5, 16);
+    if (now < this.ref) this.ref += (now - this.ref) * 0.05;
+    this.clock = Math.min(1, this.ref / now);
+    const busy = this.busy.mean(16);
+    this.util = busy / this.target;
+    this.work = busy * this.clock;
+    return true;
+  }
+  // Call once per drawn frame. total may be from a few frames ago: only windows of it are used.
   update(interval, js, total, refresh = 16.667) {
     this.frame++;
     this.interval.push(interval);
     this.js.push(js);
     this.total.push(total);
-    const late = interval > this.target + refresh * 0.5 || total > this.target;
-    if (late) this.lastLate = this.frame;
-    if (!this.enabled) return;
+    const late = interval > this.target + refresh * 0.5 || total > this.target + 5;
+    const byWork = this._work();
+    if (!this.enabled || this.frame < 45) return;
+    if (byWork) this._updateWork(late);
+    else if (this.ref > 0) return;
+    else this._updateTime(late || total > this.target);
+  }
+  // ---------------------------------------------------------------- steering on work
+  _updateWork(late) {
+    if (this.cap < this.capCool) this.cap = Math.min(this.capCool, this.cap + 5e-4);
+    const saturated = this.util > this.satUtil;
+    if (late || saturated) this.lastTrouble = this.frame;
     if (this.trial) {
-      this._runTrial(late);
+      this._trialWork(late, saturated);
+      return;
+    }
+    if (this.wait > 0) {
+      this.wait--;
+      if (!late && !saturated) return;
+    }
+    if (saturated) {
+      this.cap = Math.max(2, Math.min(this.cap, this.work));
+      this._stepDown("the GPU has no faster clock left");
+      return;
+    }
+    if (late) {
+      this._stepDown("late frame");
+      return;
+    }
+    if (this.work > this.cap * 0.9) {
+      this._stepDown("over the work ceiling");
+      return;
+    }
+    if (this.frame - this.lastTrouble > 150) this._stepUpWork();
+  }
+  _stepUpWork() {
+    let best = null, bestLoss = -1;
+    for (const k of this.knobs) {
+      if (k.level <= k.min || k.kind === "page") continue;
+      if (k.blockedUntil > this.frame) continue;
+      if (this.work + k.gainMs[k.level - 1] * 1.2 > this.cap * this.fill) continue;
+      const loss = k.loss[k.level - 1];
+      if (loss > bestLoss) {
+        best = k;
+        bestLoss = loss;
+      }
+    }
+    if (best) this._begin(best, best.level - 1, 1, "spare capacity", this.work);
+    else this.wait = 30;
+  }
+  _trialWork(late, saturated) {
+    const t = this.trial, k = t.knob, age = this.frame - t.start;
+    if (age <= SETTLE) return;
+    if (t.dir > 0 && (late || saturated)) {
+      if (saturated) this.cap = Math.max(2, Math.min(this.cap, Math.max(this.work, t.before / 0.88)));
+      k.level = t.from;
+      k.apply(t.from);
+      k.blockedUntil = this.frame + k.backoff;
+      k.backoff = Math.min(3600, k.backoff * 2);
+      this.onChange(k, t.to, t.from, "step up did not fit", { work: this.work });
+      this.trial = null;
+      this.wait = SETTLE + 10;
+      this.changes++;
+      return;
+    }
+    if (age < SETTLE + MEASURE) return;
+    const after = this.work, idx = Math.min(t.from, t.to);
+    if (t.dir < 0) {
+      const gain = t.before - after;
+      if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
+        k.level = t.from;
+        k.apply(t.from);
+        k.uselessUntil = this.frame + 900;
+        this.onChange(k, t.to, t.from, "saved nothing, put back", { gain });
+        this.changes++;
+      } else {
+        k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + gain * 0.5 : gain;
+        k.gainKnown[idx] = 1;
+        this.onChange(k, t.from, t.to, "kept", { gain });
+      }
+    } else {
+      const cost = Math.max(0.05, after - t.before);
+      k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : cost;
+      k.gainKnown[idx] = 1;
+      k.backoff = 150;
+      this.onChange(k, t.from, t.to, "kept", { cost });
+    }
+    this.trial = null;
+    this.wait = 6;
+  }
+  // ---------------------------------------------------------------- steering on finish time (no stopwatch)
+  _updateTime(late) {
+    if (late) this.lastTrouble = this.frame;
+    if (this.trial) {
+      this._trialTime(late);
       return;
     }
     if (this.wait > 0) {
@@ -699,74 +828,36 @@ var Governor = class {
       if (!late) return;
     }
     if (this.total.count < 12) return;
-    const busy = this.total.quantile(0.9, 24);
-    const peak = this.total.max(6);
-    if (late || peak > this.limit || busy > this.budget) {
-      const why = late ? "late frame" : peak > this.limit ? "near the limit" : "over budget";
-      this._stepDown(why, busy, late || peak > this.limit);
+    const budget = Math.min(this.target - 2, Math.max(this.budget, this.plateau + 2)), limit = Math.min(this.target - 1, Math.max(this.limit, this.plateau + 4));
+    const busy = this.total.quantile(0.9, 24), peak = this.total.max(6);
+    if (late || peak > limit || busy > budget) {
+      this._stepDown(late ? "late frame" : peak > limit ? "near the limit" : "over budget", busy);
       return;
     }
-    if (this.frame - this.lastLate > 150 && this.total.count >= 90) {
-      const p95 = this.total.quantile(0.95, 90);
-      if (p95 < this.comfort) this._stepUp(p95);
-    }
-  }
-  _pageBound() {
-    const js = this.js.quantile(0.9, 24), total = this.total.quantile(0.9, 24);
-    return js > this.jsLimit && js > total * 0.4;
-  }
-  _stepDown(why, busy, urgent) {
-    const pageBound = this._pageBound();
-    let best = null;
-    for (const k of this.knobs) {
-      if (k.level >= k.levels - 1) continue;
-      if (pageBound !== (k.kind === "page")) continue;
-      if (this.kindBlocked[k.kind] > this.frame) continue;
-      if (k.uselessUntil > this.frame) continue;
-      const loss = k.loss[k.level];
-      if (!best || loss < best.loss[best.level]) best = k;
-    }
-    if (!best) {
-      this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
-      for (const k of this.knobs) k.uselessUntil = 0;
-      this.wait = 30;
-      this.lastReason = why + ", nothing left to give up";
-      return;
-    }
-    this._begin(best, best.level + 1, -1, why + (pageBound ? " (page work is slow)" : ""), busy);
-  }
-  _stepUp(p95) {
-    let best = null, bestLoss = -1;
-    for (const k of this.knobs) {
-      if (k.level <= k.min) continue;
-      if (k.blockedUntil > this.frame) continue;
-      const predicted = p95 + k.gainMs[k.level - 1] * 1.25;
-      if (predicted > this.budget - 1) continue;
-      const loss = k.loss[k.level - 1];
-      if (loss > bestLoss) {
-        best = k;
-        bestLoss = loss;
+    if (this.frame - this.lastTrouble > 150 && this.total.count >= 90) {
+      const p95 = this.total.quantile(0.95, 90), comfort = Math.max(this.comfort, this.plateau + 0.5);
+      if (p95 >= comfort) return;
+      let best = null, bestLoss = -1;
+      for (const k of this.knobs) {
+        if (k.level <= k.min || k.blockedUntil > this.frame) continue;
+        if (p95 + k.gainMs[k.level - 1] * 1.25 > budget - 1) continue;
+        if (k.loss[k.level - 1] > bestLoss) {
+          best = k;
+          bestLoss = k.loss[k.level - 1];
+        }
       }
+      if (best) this._begin(best, best.level - 1, 1, "spare time", p95);
+      else this.wait = 30;
     }
-    if (best) this._begin(best, best.level - 1, 1, "spare time", p95);
-    else this.wait = 30;
   }
-  _begin(knob, to, dir, why, before) {
-    const from = knob.level;
-    knob.level = to;
-    knob.apply(to);
-    this.trial = { knob, from, to, dir, before, start: this.frame, why, lateDuring: 0, peak: 0 };
-    this.changes++;
-    this.onChange(knob, from, to, why, null);
-  }
-  _runTrial(late) {
-    const t = this.trial, k = t.knob;
-    const age = this.frame - t.start;
+  _trialTime(late) {
+    const t = this.trial, k = t.knob, age = this.frame - t.start;
     if (age <= SETTLE) return;
     const v = this.total.last();
     if (v > t.peak) t.peak = v;
     if (late) t.lateDuring++;
-    if (t.dir > 0 && (t.lateDuring > 0 || t.peak > this.limit)) {
+    const limit = Math.min(this.target - 1, Math.max(this.limit, this.plateau + 4));
+    if (t.dir > 0 && (t.lateDuring > 0 || t.peak > limit)) {
       k.level = t.from;
       k.apply(t.from);
       k.blockedUntil = this.frame + k.backoff;
@@ -778,8 +869,7 @@ var Governor = class {
       return;
     }
     if (age < SETTLE + MEASURE) return;
-    const after = this.total.quantile(0.9, MEASURE);
-    const idx = Math.min(t.from, t.to);
+    const after = this.total.quantile(0.9, MEASURE), idx = Math.min(t.from, t.to);
     if (t.dir < 0) {
       const gain = t.before - after;
       if (gain < Math.max(0.5, k.gainMs[idx] * 0.2)) {
@@ -787,6 +877,7 @@ var Governor = class {
         k.apply(t.from);
         k.uselessUntil = this.frame + 600;
         this.kindBlocked[k.kind] = this.frame + 300;
+        this.plateau = Math.max(this.plateau, Math.min(t.before, this.target - 5));
         this.onChange(k, t.to, t.from, "saved nothing, put back", { gain });
         this.changes++;
       } else {
@@ -803,6 +894,38 @@ var Governor = class {
     }
     this.trial = null;
     this.wait = 6;
+  }
+  // ---------------------------------------------------------------- shared
+  _pageBound() {
+    const js = this.js.quantile(0.9, 24), total = this.total.quantile(0.9, 24);
+    return js > this.jsLimit && js > total * 0.4;
+  }
+  _stepDown(why, before = this.work) {
+    const pageBound = this._pageBound();
+    let best = null;
+    for (const k of this.knobs) {
+      if (k.level >= k.levels - 1) continue;
+      if (pageBound !== (k.kind === "page")) continue;
+      if (this.kindBlocked[k.kind] > this.frame) continue;
+      if (k.uselessUntil > this.frame) continue;
+      if (!best || k.loss[k.level] < best.loss[best.level]) best = k;
+    }
+    if (!best) {
+      this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
+      for (const k of this.knobs) k.uselessUntil = 0;
+      this.wait = 60;
+      this.lastReason = why + ", nothing left to give up";
+      return;
+    }
+    this._begin(best, best.level + 1, -1, why + (pageBound ? " (page work is slow)" : ""), before);
+  }
+  _begin(knob, to, dir, why, before) {
+    const from = knob.level;
+    knob.level = to;
+    knob.apply(to);
+    this.trial = { knob, from, to, dir, before, start: this.frame, why, lateDuring: 0, peak: 0 };
+    this.changes++;
+    this.onChange(knob, from, to, why, null);
   }
   describe() {
     return this.knobs.map((k) => `${k.name}=${k.level}`).join(" ");
@@ -2510,7 +2633,10 @@ ${CLOUD_COMMON}
 
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let dim = vec3i(textureDimensions(tC));
-  let p = vec3i(id);
+  // The box is stepped a quarter at a time, one quarter each frame, into the copy that becomes current when
+  // the fourth quarter is done: every frame carries the same load, and each cell still advances four steps at once.
+  let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
+  let p = vec3i(id) + vec3i(0, quarter * (dim.y / 4), 0);
   if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
   let dt = stepDt();
   let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();
@@ -2685,9 +2811,10 @@ var CYCLE = 8;
 var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3] };
 var SCHEDULES = [
   { ...ALWAYS },
-  { ...ALWAYS, "sand and snow": [2, 0], "ground state": [2, 1] },
-  { ...ALWAYS, "sand and snow": [2, 0], "ground state": [2, 1], "wind": [2, 0], "gravity": [2, 1], "fine detail": [2, 1] }
+  { ...ALWAYS, "sand and snow": [2, 0], "ground state": [2, 1], "wind": [2, 1], "gravity": [2, 1] },
+  { ...ALWAYS, "sand and snow": [4, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [4, 2], "wind": [4, 2], "gravity": [4, 2] }
 ];
+var SLABS = { "clouds": 4 };
 var Field = class {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
   constructor(device, name, n, format, depth = 1) {
@@ -2755,8 +2882,13 @@ var Sim = class _Sim {
       if (sp.buffer) entries.push(L.buf(b++, "c"));
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
-        const period = (SCHEDULES[k][sp.name] || [1, 0])[0], key = sp.name + "|" + period;
-        if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + " x" + period, [this.lU, sp.layout], sp.code.replaceAll("STAGE_PERIOD", period.toFixed(1))));
+        const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + "|" + period + "|" + phase;
+        if (!pipes.has(key)) pipes.set(key, await computePipeline(
+          this.device,
+          sp.name + " x" + period,
+          [this.lU, sp.layout],
+          sp.code.replaceAll("STAGE_PERIOD", period.toFixed(1)).replaceAll("STAGE_PHASE", String(phase))
+        ));
       }
       progress(++done / this.specs.length, "Preparing the world: " + sp.name);
     }
@@ -2773,15 +2905,16 @@ var Sim = class _Sim {
           if (sp.buffer) res.push(sp.buffer);
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
-        const o0 = sp.outputs[0];
+        const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
         set.push({
           name: sp.name,
-          pipeline: pipes.get(sp.name + "|" + period),
+          pipeline: pipes.get(sp.name + "|" + period + "|" + phase),
           groups,
           outputs: sp.outputs,
           period,
           phase,
-          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1]
+          slabs,
+          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1]
         });
       }
       this.sets.push(set);
@@ -3037,7 +3170,7 @@ var Sim = class _Sim {
     let n = 0;
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
-      if (s % st.period !== st.phase) continue;
+      if (!st.slabs && s % st.period !== st.phase) continue;
       if (this.off.has(st.name)) {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
@@ -3661,6 +3794,59 @@ var GpuTimer = class {
   }
 };
 
+// src/gpu/unit.js
+var N = 512;
+var CODE = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var tA : texture_2d<f32>;
+@group(0) @binding(1) var tB : texture_2d<f32>;
+@group(0) @binding(2) var oA : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var oB : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let p = vec2i(id.xy); let m = vec2i(${N - 1});
+  if (p.x > m.x || p.y > m.y) { return; }
+  let pL = max(p + vec2i(-1, 0), vec2i(0)); let pR = min(p + vec2i(1, 0), m);
+  let pD = max(p + vec2i(0, -1), vec2i(0)); let pU = min(p + vec2i(0, 1), m);
+  let a = textureLoad(tA, p, 0); let b = textureLoad(tB, p, 0);
+  let an = textureLoad(tA, pL, 0) + textureLoad(tA, pR, 0) + textureLoad(tA, pD, 0) + textureLoad(tA, pU, 0);
+  let bn = textureLoad(tB, pL, 0) + textureLoad(tB, pR, 0) + textureLoad(tB, pD, 0) + textureLoad(tB, pU, 0);
+  textureStore(oA, p, mix(a, an * 0.25, 0.2) * 0.999 + b * 0.001);
+  textureStore(oB, p, mix(b, bn * 0.25, 0.2) * 0.999 + a * 0.001);
+}
+`
+);
+var LoadUnit = class {
+  constructor(device) {
+    this.device = device;
+  }
+  async load() {
+    const d = this.device;
+    this.tex = [0, 1, 2, 3].map((i) => texture2D(d, "load unit " + i, N, N, "rgba16float", USE.sim));
+    const lay = layout(d, "load unit", [L.tex(0, "c"), L.tex(1, "c"), L.store(2, "rgba16float"), L.store(3, "rgba16float")]);
+    this.pipeline = await computePipeline(d, "load unit", [lay], CODE);
+    this.groups = [
+      bindGroup(d, "load unit 0", lay, [this.tex[0].view, this.tex[1].view, this.tex[2].view, this.tex[3].view]),
+      bindGroup(d, "load unit 1", lay, [this.tex[2].view, this.tex[3].view, this.tex[0].view, this.tex[1].view])
+    ];
+    this.flip = 0;
+  }
+  // Adds n units of load to the frame, as one compute pass.
+  run(enc, n, desc) {
+    const pass = enc.beginComputePass(desc);
+    pass.setPipeline(this.pipeline);
+    for (let i = 0; i < n; i++) {
+      pass.setBindGroup(0, this.groups[this.flip]);
+      pass.dispatchWorkgroups(N / 8, N / 8);
+      this.flip = 1 - this.flip;
+    }
+    pass.end();
+  }
+  destroy() {
+    for (const t of this.tex || []) t.destroy();
+  }
+};
+
 // src/gpu/engine.js
 var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 var Engine = class {
@@ -3822,9 +4008,12 @@ var Engine = class {
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: "clear", depthStoreOp: "discard", depthClearValue: 0 }
     };
     this._finalPass = { colorAttachments: [{ view: null, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
+    this.unit = new LoadUnit(device);
+    await this.unit.load();
+    this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
@@ -3833,6 +4022,8 @@ var Engine = class {
       this._tCloud = nS;
       this._tMain = nS + 1;
       this._tFinal = nS + 2;
+      this._tUnit = nS + 3;
+      this.clockSlot = names.indexOf("sim: water depth");
     }
     progress(1, "Ready");
   }
@@ -3934,6 +4125,7 @@ var Engine = class {
     const timer = this.timer;
     if (timer) timer.begin();
     if (this.parts.sim) c.stages = this.sim.step(enc, scene2.world, timer);
+    if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : void 0);
     const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
     const cu = this.cloudUBO.data;
     cu[0] = cwv / this.cloudW;
@@ -4033,6 +4225,7 @@ var Engine = class {
   destroy() {
     this.sim?.destroy();
     this.timer?.destroy();
+    this.unit?.destroy();
     for (const k of Object.keys(this)) {
       const v = this[k];
       if (v && typeof v.destroy === "function" && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy();
@@ -4044,6 +4237,9 @@ var Engine = class {
 var MAXF = 24e3;
 var COST_SETTLE = 8;
 var COST_MEASURE = 14;
+var PLAY = 0;
+var COSTING = 1;
+var LADDER = 2;
 var BenchDriver = class {
   constructor() {
     this.moveX = 0;
@@ -4056,16 +4252,13 @@ var BenchDriver = class {
     this.power = [0, 1, 2, 3].map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
     this.wantPitch = 0.2;
     this.wp = 0;
-    this.castIdx = 0;
     this.t = 0;
   }
   begin(segment) {
     this.seg = segment;
     this.wp = 0;
-    this.castIdx = 0;
     this.t = 0;
     this.wantPitch = 0.2;
-    this.sweep = 0;
     for (const p of this.power) {
       p.down = false;
       p.pressed = false;
@@ -4147,7 +4340,8 @@ var BenchDriver = class {
   }
 };
 var Benchmark = class {
-  // hooks: { setPart(name, on), parts: [names], teleport(x, z, yaw), governor, info() -> {lines}, resLabel() }
+  // hooks: { governor, parts: [names], setPart(name, on), teleport(x, z, yaw), mark(label), info() -> {...},
+  //          timerNames, clockSlot, unitSlot, setUnits(n), fixQuality(on), levels() -> [particles level, simulation level] }
   constructor(script, hooks) {
     this.script = script;
     this.h = hooks;
@@ -4156,10 +4350,15 @@ var Benchmark = class {
     this.total = new Float32Array(MAXF);
     this.res = new Float32Array(MAXF);
     this.seg = new Uint8Array(MAXF);
-    this.costing = new Uint8Array(MAXF);
+    this.mode = new Uint8Array(MAXF);
     this.busy = new Float32Array(MAXF);
+    this.refMs = new Float32Array(MAXF);
+    this.unitMs = new Float32Array(MAXF);
+    this.lvP = new Uint8Array(MAXF);
+    this.lvS = new Uint8Array(MAXF);
     const nt = (hooks.timerNames || []).length;
     this.slotSum = new Float64Array(nt);
+    this.slotWork = new Float64Array(nt);
     this.slotRuns = new Uint32Array(nt);
     this.slotFrames = 0;
     this.n = 0;
@@ -4169,18 +4368,18 @@ var Benchmark = class {
     this.costs = [];
     this.changes = [];
     this.errors = [];
+    this.ladders = [];
     this.segIndex = -1;
     this.segStart = 0;
-    this.t0 = 0;
     this.cost = null;
+    this.ladder = null;
   }
   get duration() {
-    return this.script.reduce((a, s) => a + s.dur, 0);
+    return this.script.reduce((a, s) => a + s.dur + (s.cost ? 21 : 0) + (s.ladder ? s.ladder.length * (s.rung || 4) : 0), 0);
   }
-  start(nowMs) {
+  start() {
     this.n = 0;
     this.running = true;
-    this.t0 = nowMs;
     this.elapsed = 0;
     this.segIndex = -1;
     this.segEnd = 0;
@@ -4188,8 +4387,11 @@ var Benchmark = class {
     this.costs.length = 0;
     this.changes.length = 0;
     this.errors.length = 0;
+    this.ladders.length = 0;
     this.cost = null;
+    this.ladder = null;
     this.slotSum.fill(0);
+    this.slotWork.fill(0);
     this.slotRuns.fill(0);
     this.slotFrames = 0;
     this._next();
@@ -4207,18 +4409,23 @@ var Benchmark = class {
     this.driver.begin(s);
     if (s.at) this.h.teleport(s.at[0], s.at[1], s.yaw || 0);
     if (s.cost) this._beginCost(s.name);
+    if (s.ladder) this._beginLadder(s);
     this.h.mark("bench: " + s.name);
+  }
+  get special() {
+    return this.cost || this.ladder;
   }
   // Call at the start of each frame; returns the driver to use as input.
   frame(dt, nowMs, player2, camera2) {
     this.elapsed += dt;
-    if (this.elapsed >= this.segEnd && !this.cost) this._next();
+    if (this.elapsed >= this.segEnd && !this.special) this._next();
     if (!this.running) return null;
     this.driver.update(this.elapsed - this.segStart, dt, player2, camera2, nowMs);
     if (this.cost) this._stepCost();
+    if (this.ladder) this._stepLadder(dt);
     return this.driver;
   }
-  // Call at the end of each frame with what was measured. total is filled in later by gpuDone().
+  // Call at the end of each frame with what was measured. The GPU's numbers are filled in later.
   record(interval, js, megapixels, events2, nowMs) {
     const i = this.n;
     if (i >= MAXF) return -1;
@@ -4226,10 +4433,15 @@ var Benchmark = class {
     this.js[i] = js;
     this.total[i] = 0;
     this.busy[i] = 0;
+    this.refMs[i] = 0;
+    this.unitMs[i] = 0;
     this.res[i] = megapixels;
     this.seg[i] = this.segIndex;
-    this.costing[i] = this.cost ? 1 : 0;
-    if (interval > 50 && i > 5 && !this.cost) this.hitches.push({ t: this.elapsed, ms: interval, why: events2.near(nowMs, 300).filter((e) => !e.startsWith("bench:")).slice(-3).join("; ") || "no event near it" });
+    this.mode[i] = this.cost ? COSTING : this.ladder ? LADDER : PLAY;
+    const lv = this.h.levels();
+    this.lvP[i] = lv[0];
+    this.lvS[i] = lv[1];
+    if (interval > 50 && i > 5 && !this.special) this.hitches.push({ t: this.elapsed, ms: interval, why: events2.near(nowMs, 300).filter((e) => !e.startsWith("bench:")).slice(-3).join("; ") || "no event near it" });
     this.n++;
     return i;
   }
@@ -4243,16 +4455,20 @@ var Benchmark = class {
   gpuTimes(i, ms, busy) {
     if (i < 0 || i >= MAXF) return;
     this.busy[i] = busy;
-    if (this.costing[i]) return;
+    this.refMs[i] = ms[this.h.clockSlot] || 0;
+    this.unitMs[i] = ms[this.h.unitSlot] || 0;
+    if (this.mode[i] !== PLAY) return;
+    const ref = this.h.info().ref, clock2 = ref > 0 && this.refMs[i] > 0 ? Math.min(1, ref / this.refMs[i]) : 1;
     this.slotFrames++;
     for (let k = 0; k < this.slotSum.length; k++) if (ms[k] > 0) {
       this.slotSum[k] += ms[k];
+      this.slotWork[k] += ms[k] * clock2;
       this.slotRuns[k]++;
     }
   }
   // ---- what each part costs: off alone for a moment, compared with everything on just before and after
   _beginCost(label) {
-    this.h.governor.enabled = false;
+    this.h.fixQuality(true);
     this.cost = { label, parts: this.h.parts.slice(), idx: -1, phase: "base", frames: 0, samples: [], base: [], rows: [] };
   }
   _stepCost() {
@@ -4271,7 +4487,7 @@ var Benchmark = class {
       this.h.setPart(c.parts[c.idx], false);
       c.phase = "off";
     } else {
-      c.rows.push({ part: c.parts[c.idx], off: med, before: c.base[c.base.length - 1] });
+      c.rows.push({ part: c.parts[c.idx], off: med });
       this.h.setPart(c.parts[c.idx], true);
       c.phase = "base";
     }
@@ -4283,8 +4499,37 @@ var Benchmark = class {
     const rows = c.rows.map((r, i) => ({ part: r.part, ms: (c.base[i] + c.base[i + 1]) / 2 - r.off }));
     this.costs.push({ label: c.label, at: this.elapsed, base: median(c.base), rows });
     this.cost = null;
-    this.h.governor.enabled = true;
+    this.h.fixQuality(false);
     this.segEnd = Math.min(this.segEnd, this.elapsed);
+  }
+  // ---- the ladder: fixed quality, more pure load every few seconds, until frames come late
+  _beginLadder(seg) {
+    this.h.fixQuality(true);
+    this.ladder = { label: seg.name, at: this.elapsed, steps: seg.ladder, secs: seg.rung || 4, idx: 0, t: 0, i0: this.n, rungs: [], stopped: false };
+    this.h.setUnits(seg.ladder[0]);
+  }
+  _stepLadder(dt) {
+    const l = this.ladder;
+    l.t += dt;
+    if (l.t < l.secs) return;
+    const rung = { units: l.steps[l.idx], i0: l.i0, i1: this.n };
+    l.rungs.push(rung);
+    let late = 0, c = 0;
+    for (let k = rung.i0 + 20; k < rung.i1; k++) {
+      c++;
+      if (this.interval[k] > this.h.info().target + 8) late++;
+    }
+    l.idx++;
+    l.t = 0;
+    l.i0 = this.n;
+    if (l.idx >= l.steps.length || c > 20 && late / c > 0.33) {
+      l.stopped = l.idx < l.steps.length;
+      this.h.setUnits(0);
+      this.h.fixQuality(false);
+      this.ladders.push(l);
+      this.ladder = null;
+      this.segEnd = Math.min(this.segEnd, this.elapsed);
+    } else this.h.setUnits(l.steps[l.idx]);
   }
   note(text) {
     this.changes.push({ t: this.elapsed, text });
@@ -4296,34 +4541,48 @@ var Benchmark = class {
       for (let i = 10; i < n; i++) if (f(i)) out.push(arr[i]);
       return out;
     };
-    const play2 = (i) => !this.costing[i];
+    const play2 = (i) => this.mode[i] === PLAY;
     const iv = summarize(pick(this.interval, play2)), js = summarize(pick(this.js, play2));
     const tot = summarize(pick(this.total, (i) => play2(i) && this.total[i] > 0));
-    const target = info.target, refresh = info.refresh;
-    const lateIv = pick(this.interval, play2).filter((v) => v > target + refresh * 0.5).length;
+    const target = info.target, refresh = info.refresh, ref = info.ref, unitRef = info.unitRef;
+    const isLate = (v) => v > target + refresh * 0.5;
+    const lateIv = pick(this.interval, play2).filter(isLate).length;
     const lateGpu = pick(this.total, (i) => play2(i) && this.total[i] > target).length;
-    const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2);
+    const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2), pc = (v) => Math.round(100 * v) + "%";
     const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+    const clockOf = (a, b) => {
+      const v = [];
+      for (let k = a; k < b; k++) if (this.refMs[k] > 0) v.push(this.refMs[k]);
+      return ref > 0 && v.length ? Math.min(1.2, ref / median(v)) : 0;
+    };
     const L2 = [];
     L2.push(`=== BIOMES BENCH build ${info.build} ${(/* @__PURE__ */ new Date()).toISOString()} ===`);
     for (const l of info.lines) L2.push(l);
     const secs = pick(this.interval, play2).reduce((a, b) => a + b, 0) / 1e3;
-    L2.push(`overall: ${f1(secs)} s played, ${iv.n} frames, ${f2(iv.n / secs)} fps; late frames ${lateIv} (${f2(100 * lateIv / Math.max(1, iv.n))} %); GPU not done within ${f1(target)} ms: ${lateGpu} (${f2(100 * lateGpu / Math.max(1, tot.n))} %); hitches over 50 ms: ${this.hitches.length}`);
+    L2.push(`overall (the route, governor at work): ${f1(secs)} s, ${iv.n} frames, ${f2(iv.n / secs)} fps; late frames ${lateIv} (${f2(100 * lateIv / Math.max(1, iv.n))} %); GPU not done within ${f1(target)} ms: ${lateGpu} (${f2(100 * lateGpu / Math.max(1, tot.n))} %); hitches over 50 ms: ${this.hitches.length}`);
     L2.push(`frame interval ms: p50 ${f1(iv.p50)} p95 ${f1(iv.p95)} p99 ${f1(iv.p99)} max ${f1(iv.max)}`);
     L2.push(`start of frame to GPU finished, ms: p50 ${f1(tot.p50)} p95 ${f1(tot.p95)} p99 ${f1(tot.p99)} max ${f1(tot.max)}`);
     L2.push(`page work ms: mean ${f2(js.mean)} p95 ${f2(js.p95)} max ${f1(js.max)}`);
     const bz = summarize(pick(this.busy, (i) => play2(i) && this.busy[i] > 0));
-    if (bz.n) L2.push(`GPU at work per frame (its own stopwatch), ms: mean ${f1(bz.mean)} p50 ${f1(bz.p50)} p95 ${f1(bz.p95)} max ${f1(bz.max)} = ${Math.round(100 * bz.mean / target)} % of the frame`);
+    if (bz.n) {
+      const ck = clockOf(10, n);
+      L2.push(`GPU at work per frame (its own stopwatch), ms: mean ${f1(bz.mean)} p50 ${f1(bz.p50)} p95 ${f1(bz.p95)} max ${f1(bz.max)} = ${pc(bz.mean / target)} of the frame`);
+      L2.push(`full-clock reference: stage ${f2(ref)} ms, one load unit ${unitRef ? unitRef.toFixed(3) : "?"} ms (learned in a burst while loading); governor's ceiling at the end: ${f1(info.cap)} ms of work`);
+    }
     const hist = /* @__PURE__ */ new Map();
     let mpSum = 0, mpN = 0;
+    const hp = [0, 0, 0], hs = [0, 0, 0];
     for (let i = 10; i < n; i++) if (play2(i)) {
       const k = f2(this.res[i]);
       hist.set(k, (hist.get(k) || 0) + 1);
       mpSum += this.res[i];
       mpN++;
+      hp[this.lvP[i]]++;
+      hs[this.lvS[i]]++;
     }
     L2.push("resolution held (MP: share of time): " + [...hist.entries()].sort((a, b) => b[0] - a[0]).map(([k, v]) => `${k}: ${Math.round(100 * v / mpN)}%`).join("  ") + `  (mean ${f2(mpSum / Math.max(1, mpN))} MP)`);
-    L2.push("-- minute by minute: fps | late % | GPU finished p50/p95 ms | GPU at work mean ms | page ms | MP --");
+    L2.push(`particles held (full / half / quarter): ${hp.map((v) => pc(v / Math.max(1, mpN))).join(" / ")};  simulation held (every frame / in turns of 2 / in turns of 4): ${hs.map((v) => pc(v / Math.max(1, mpN))).join(" / ")}`);
+    L2.push("-- minute by minute: fps | late % | GPU finished p50/p95 | GPU at work ms | clock | work at full clock ms | page ms | MP --");
     let acc = 0, start = 10, minute = 0;
     for (let i = 10; i <= n; i++) {
       if (i < n) acc += this.interval[i];
@@ -4336,27 +4595,48 @@ var Benchmark = class {
           r.push(this.res[k]);
           if (this.busy[k] > 0) bw.push(this.busy[k]);
         }
+        minute++;
         if (a.length > 30) {
-          const sa = summarize(a), st = summarize(t), sj = summarize(j), sr = summarize(r), sb = summarize(bw);
-          const late = a.filter((v) => v > target + refresh * 0.5).length;
-          L2.push(`min ${++minute}: ${f2(1e3 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${f1(sb.mean)} | ${f2(sj.mean)} | ${f2(sr.mean)}`);
+          const sa = summarize(a), st = summarize(t), sj = summarize(j), sr = summarize(r), sb = summarize(bw), ck = clockOf(start, i);
+          L2.push(`min ${minute}: ${f2(1e3 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${f1(sb.mean)} | ${ck ? pc(ck) : "-"} | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"} | ${f2(sj.mean)} | ${f2(sr.mean)}`);
         }
         acc = 0;
         start = i;
       }
     }
-    L2.push("-- by part of the route: name | s | fps | late % | GPU finished p50/p95 ms --");
+    L2.push("-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms --");
     for (let s = 0; s < this.script.length; s++) {
-      const a = [], t = [];
+      const a = [], t = [], bw = [];
+      let i0 = -1, i1 = 0;
       for (let k = 10; k < n; k++) if (this.seg[k] === s && play2(k)) {
+        if (i0 < 0) i0 = k;
+        i1 = k + 1;
         a.push(this.interval[k]);
         if (this.total[k] > 0) t.push(this.total[k]);
+        if (this.busy[k] > 0) bw.push(this.busy[k]);
       }
       if (a.length < 20) continue;
-      const sa = summarize(a), st = summarize(t), late = a.filter((v) => v > target + refresh * 0.5).length;
-      L2.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1e3)} | ${f2(1e3 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p50)}/${f1(st.p95)}`);
+      const sa = summarize(a), st = summarize(t), sb = summarize(bw), ck = clockOf(i0, i1);
+      L2.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1e3)} | ${f2(1e3 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"}`);
     }
-    L2.push("-- GPU finished at (ms after start of frame): share of frames | next frame late % --");
+    for (const l of this.ladders) {
+      L2.push(`-- ${l.label} at ${mmss(l.at)}: load units | unit ms | clock | GPU at work ms (share of frame) | work at full clock ms | GPU finished p50/p95 | late % | not done in ${f1(target)} ms % --`);
+      for (const r of l.rungs) {
+        const a = [], t = [], bw = [], u = [];
+        const i0 = Math.min(r.i1, r.i0 + 20);
+        for (let k = i0; k < r.i1; k++) {
+          a.push(this.interval[k]);
+          if (this.total[k] > 0) t.push(this.total[k]);
+          if (this.busy[k] > 0) bw.push(this.busy[k]);
+          if (this.unitMs[k] > 0 && r.units) u.push(this.unitMs[k] / r.units);
+        }
+        if (!a.length) continue;
+        const st = summarize(t), sb = summarize(bw), ck = clockOf(i0, r.i1), um = u.length ? median(u) : 0;
+        L2.push(`  ${r.units} | ${um ? um.toFixed(3) : "-"} | ${ck ? pc(ck) : "-"} | ${f1(sb.mean)} (${pc(sb.mean / target)}) | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"} | ${f1(st.p50)}/${f1(st.p95)} | ${f1(100 * a.filter(isLate).length / a.length)} | ${f1(100 * t.filter((v) => v > target).length / Math.max(1, t.length))}`);
+      }
+      if (l.stopped) L2.push("  (stopped there: a third of the frames were late)");
+    }
+    L2.push("-- GPU finished at (ms after start of frame): share of frames | next frame late % (route only) --");
     const edges = [0, 16, 19, 22, 25, 28, 31, target, 1e9], row = [];
     for (let e = 0; e < edges.length - 1; e++) {
       let c = 0, late = 0, all = 0;
@@ -4364,7 +4644,7 @@ var Benchmark = class {
         all++;
         if (this.total[k] >= edges[e] && this.total[k] < edges[e + 1]) {
           c++;
-          if (this.interval[k + 1] > target + refresh * 0.5) late++;
+          if (isLate(this.interval[k + 1])) late++;
         }
       }
       if (c) row.push(`${e === edges.length - 2 ? "over " + f1(target) : f1(edges[e]) + "-" + f1(edges[e + 1])}: ${f1(100 * c / Math.max(1, all))}% | ${f1(100 * late / c)}%`);
@@ -4372,14 +4652,19 @@ var Benchmark = class {
     L2.push("  " + row.join("   "));
     const tn = this.h.timerNames || [];
     if (tn.length && this.slotFrames) {
-      L2.push("-- GPU time by part, from its own stopwatch: ms per frame on average (ms each time it runs) --");
+      L2.push("-- GPU time by part over the route, from its own stopwatch: ms per frame as it ran | as work at full clock --");
       const parts = [];
-      for (let k = 0; k < tn.length; k++) if (this.slotRuns[k]) parts.push(`${tn[k]} ${f2(this.slotSum[k] / this.slotFrames)} (${f2(this.slotSum[k] / this.slotRuns[k])})`);
-      L2.push("  " + parts.join(" | "));
+      let sum = 0, sumW = 0;
+      for (let k = 0; k < tn.length; k++) if (this.slotRuns[k]) {
+        parts.push(`${tn[k]} ${f2(this.slotSum[k] / this.slotFrames)} | ${f2(this.slotWork[k] / this.slotFrames)}`);
+        sum += this.slotSum[k];
+        sumW += this.slotWork[k];
+      }
+      L2.push("  " + parts.join("   "));
+      L2.push(`  all together: ${f2(sum / this.slotFrames)} | ${f2(sumW / this.slotFrames)}`);
     }
-    L2.push("-- what each part costs: ms saved (start of frame to GPU finished) when it alone is switched off --");
     for (const c of this.costs) {
-      L2.push(`[${c.label} at ${mmss(c.at)}, everything on: ${f1(c.base)} ms]`);
+      L2.push(`-- ${c.label} at ${mmss(c.at)}: ms saved (start of frame to GPU finished) with each part switched off alone; everything on: ${f1(c.base)} ms --`);
       L2.push("  " + c.rows.map((r) => `${r.part} ${r.ms >= 0 ? "" : "-"}${f1(Math.abs(r.ms))}`).join(" | "));
     }
     L2.push("counts: " + info.counts);
@@ -4596,9 +4881,11 @@ var WIND3 = 0;
 var FIRE2 = 1;
 var WATER2 = 2;
 var GRAV = 3;
+var LADDER2 = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
 function testScript(totalSeconds = 600) {
   const s = [
-    { name: "start, calm (parts measured)", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, cost: true },
+    { name: "ladder, cool", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 },
+    { name: "parts switched off one by one", dur: 2, face: 0.6, cost: true },
     {
       name: "walk, run, jump",
       dur: 25,
@@ -4655,7 +4942,6 @@ function testScript(totalSeconds = 600) {
         { t: 70, power: FIRE2, hold: 6, pitch: 0.05, sweep: 0.6 }
       ]
     },
-    { name: "meadow, busy (parts measured)", dur: 2, face: 3, cost: true },
     {
       name: "snow slope: slam, heat, blizzard",
       dur: 75,
@@ -4710,19 +4996,21 @@ function testScript(totalSeconds = 600) {
         { t: 96, power: GRAV, hold: 8, pitch: 0.05 },
         { t: 106, power: WIND3 }
       ]
-    },
-    { name: "end, warm (parts measured)", dur: 2, cost: true }
+    }
   ];
-  const used = s.reduce((a, x) => a + x.dur, 0) + 3 * 21;
+  const ladderSecs = LADDER2.length * 4;
+  const used = s.reduce((a, x) => a + x.dur, 0) + 21 + 2 * ladderSecs + 2;
   const rest = Math.max(20, totalSeconds - used);
   const casts = [];
   for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: i % 4 === WATER2 ? -0.5 : 0.06, sweep: 0.4 });
-  s.push({ name: "long run home", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts });
+  s.push({ name: "long run", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts });
+  s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
   return s;
 }
 function quickScript(seconds = 12) {
   return [
-    { name: "calm (parts measured)", dur: 1, cost: true },
+    { name: "ladder, cool", dur: 1, ladder: [0, 2, 4], rung: 1.2 },
+    { name: "parts switched off one by one", dur: 1, cost: true },
     {
       name: "a bit of everything",
       dur: seconds,
@@ -4752,7 +5040,9 @@ var paused = false;
 var lastHint = "";
 var lastStep = 0;
 var bench = null;
+var calibration = { ref: 0, unit: 0 };
 var benchIdx = new Int32Array(64).fill(-1);
+var benchLevels = [0, 0];
 var seenForms = /* @__PURE__ */ new Set();
 var frameStart = new Float64Array(64);
 var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
@@ -4829,13 +5119,9 @@ async function play(placeId) {
       stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    if (engine.timer) engine.timer.onResult = (no, ms, busy) => {
-      stat.busy.push(busy);
-      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy);
-    };
-    governor = new Governor({ onChange: (k, from, to, why, info) => {
+    governor = new Governor({ cap: params.has("cap") ? +params.get("cap") : void 0, onChange: (k, from, to, why, info) => {
       events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
-      if (bench && bench.running && why !== "kept") bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== void 0 ? ` (${info.gain.toFixed(1)} ms)` : ""));
+      if (bench && bench.running && why !== "kept") bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== void 0 ? ` (${info.gain.toFixed(2)} ms of work)` : "") + `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
     } });
     governor.addKnob({
       name: "resolution",
@@ -4843,6 +5129,7 @@ async function play(placeId) {
       levels: RES_STEPS.length,
       level: engine.resLevel,
       loss: [1, 1.5, 2.5, 4, 6, 9],
+      gain: 0.5,
       apply: (l) => engine.setResolution(l)
     });
     governor.addKnob({
@@ -4851,12 +5138,12 @@ async function play(placeId) {
       levels: 3,
       level: 0,
       loss: [3, 6],
-      gain: 0.8,
+      gain: 0.3,
       apply: (l) => {
         engine.sim.particleCount = engine.sim.maxParticles >> l;
       }
     });
-    governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 0, loss: [7, 10], gain: 2, apply: (l) => engine.sim.setSchedule(l) });
+    governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 0, loss: [7, 10], gain: 1.2, apply: (l) => engine.sim.setSchedule(l) });
     if (params.has("sched")) governor.force("simulation", +params.get("sched"));
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
@@ -4867,10 +5154,31 @@ async function play(placeId) {
     world.time = 0;
     powers.reset();
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-    for (let i = 0; i < 4; i++) {
+    const burst = engine.timer ? gpu.software ? 2 : 160 : 0, calFrames = burst > 2 ? 28 : 5;
+    const cal = { ref: [], unit: [] };
+    if (engine.timer) engine.timer.onResult = (no, ms) => {
+      if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]);
+      if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst);
+    };
+    engine.loadUnits = burst;
+    for (let i = 0; i < calFrames; i++) {
       engine.frame(scene);
       await gpu.device.queue.onSubmittedWorkDone();
     }
+    engine.loadUnits = 0;
+    await new Promise((r) => setTimeout(r, 80));
+    const mid = (a) => {
+      const b = a.slice(-12).sort((x, y) => x - y);
+      return b.length ? b[b.length >> 1] : 0;
+    };
+    calibration.ref = mid(cal.ref);
+    calibration.unit = mid(cal.unit);
+    governor.setReference(calibration.ref);
+    if (engine.timer) engine.timer.onResult = (no, ms, busy) => {
+      stat.busy.push(busy);
+      governor.workSample(busy, ms[engine.clockSlot]);
+      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy);
+    };
     shell.loaded();
     shell.inGame(true);
     touch.layout();
@@ -4982,6 +5290,7 @@ function frame(t, interval) {
     const c = engine.counts;
     shell.meter(`${(1e3 / stat.interval.mean(30)).toFixed(1)} fps  late ${stat.late}
 page ${stat.js.mean(30).toFixed(1)} ms  gpu done ${stat.total.mean(30).toFixed(1)} ms  at work ${stat.busy.mean(30).toFixed(1)} ms
+clock ${Math.round(governor.clock * 100)}%  work ${governor.work.toFixed(1)} of ${governor.cap.toFixed(1)} ms
 ${engine.renderW}x${engine.renderH} (${engine.megapixels().toFixed(2)} MP)
 passes ${c.passes}+${c.stages} draws ${c.draws} tris ${(c.tris / 1e3).toFixed(0)}k  quality ${governor.describe()}`);
   }
@@ -5001,6 +5310,28 @@ async function startBenchmark(quick) {
     governor,
     parts: [...names.map((n) => "sim: " + n), ...drawParts.map((n) => "draw: " + n)].slice(0, +(params.get("benchparts") || 99)),
     timerNames: engine.timer ? engine.timer.names : [],
+    clockSlot: engine.timer ? engine.clockSlot : -1,
+    unitSlot: engine.timer ? engine._tUnit : -1,
+    setUnits: (n) => {
+      engine.loadUnits = n;
+    },
+    // for the ladder and the parts table: the governor stands aside and quality is put at its starting levels
+    fixQuality: (on) => {
+      if (on) {
+        governor.enabled = false;
+        governor.force("resolution", 2);
+        governor.force("particles", 0);
+        governor.force("simulation", 0);
+      } else {
+        governor.settle();
+        governor.enabled = !params.has("nogov");
+      }
+    },
+    levels: () => {
+      benchLevels[0] = governor.knob("particles").level;
+      benchLevels[1] = governor.knob("simulation").level;
+      return benchLevels;
+    },
     setPart: (name, on) => {
       if (name.startsWith("sim: ")) {
         const n = name.slice(5);
@@ -5020,6 +5351,9 @@ async function startBenchmark(quick) {
       build: window.BUILD ? window.BUILD.build + " (" + window.BUILD.sha + ")" : "?",
       target: pacer.target,
       refresh: pacer.refresh,
+      ref: calibration.ref,
+      unitRef: calibration.unit,
+      cap: governor.cap,
       lines: [
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
@@ -5031,7 +5365,7 @@ async function startBenchmark(quick) {
   if (quick) {
     for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, "run"]];
   }
-  bench.start(performance.now());
+  bench.start();
 }
 function finishBenchmark() {
   const text = bench.report();
