@@ -131,7 +131,8 @@ fn solidAt(q : vec2i) -> f32 { let l = textureLoad(tL, q, 0); return textureLoad
   let uv = (vec2f(p) + 0.5) / f32(n);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
-  let g = G0 * grav.x;
+  // (reversed gravity only gently mounds the water up; most of the lifting is water taken into the air)
+  let g = G0 * select(grav.x * 0.2, grav.x, grav.x >= 0.0);
   let dh = vec4f(h0) - (sn + dn);
   // the part of this column that stands above the lip toward each neighbour (all of it when gravity is reversed)
   var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(w0.r));
