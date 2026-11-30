@@ -22,7 +22,8 @@ var Shell = class {
     this.meterOn = false;
     this._toastTimer = 0;
     this._meterText = "";
-    $("benchBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark());
+    $("benchBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("full"));
+    $("checkBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("check"));
     $("fsBtn").addEventListener("click", () => {
       this.fullscreen = !this.fullscreen;
       $("fsBtn").textContent = "Full screen: " + (this.fullscreen ? "on" : "off");
@@ -624,19 +625,22 @@ function summarize(values) {
 // src/core/governor.js
 var SETTLE = 8;
 var MEASURE = 24;
+var LATE_MEASURE = 120;
 var Governor = class {
   constructor(opt = {}) {
     this.target = opt.target ?? 33.333;
-    this.capCool = opt.cap ?? 14;
+    this.capCool = opt.cap ?? 11;
     this.cap = this.capCool;
     this.fill = opt.fill ?? 0.8;
-    this.satUtil = opt.satUtil ?? 0.62;
+    this.satUtil = opt.satUtil ?? 0.8;
     this.ref = 0;
     this.busy = new Ring(64);
-    this.refNow = new Ring(64);
+    this.works = new Ring(64);
+    this.lastRef = 0;
     this.clock = 0;
     this.work = 0;
     this.util = 0;
+    this.utilLong = 0;
     this.limit = opt.limit ?? 30;
     this.budget = opt.budget ?? 27;
     this.comfort = opt.comfort ?? 24;
@@ -652,6 +656,10 @@ var Governor = class {
     this.frame = 0;
     this.lastTrouble = -1e9;
     this.lateRecent = 0;
+    this.lateHold = 0;
+    this.outsideUntil = 0;
+    this.lateBackoff = 300;
+    this.lastSat = -1e9;
     this.wait = 0;
     this.trial = null;
     this.kindBlocked = { pixels: 0, work: 0, page: 0 };
@@ -674,7 +682,8 @@ var Governor = class {
       gainKnown: new Uint8Array(Math.max(1, levels - 1)),
       blockedUntil: 0,
       backoff: 150,
-      uselessUntil: 0
+      uselessUntil: 0,
+      lastUp: -1e9
     };
     this.knobs.push(k);
     apply(level);
@@ -696,7 +705,7 @@ var Governor = class {
   // Forgets recent readings (after the benchmark has been adding load of its own) and waits for fresh ones.
   settle() {
     this.busy.clear();
-    this.refNow.clear();
+    this.works.clear();
     this.trial = null;
     this.wait = 30;
     this.lastTrouble = this.frame;
@@ -706,18 +715,23 @@ var Governor = class {
     if (ms > 0) this.ref = ms;
   }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
+  // (The reference stage may run only every other frame; its last reading stands in between.)
   workSample(busy, refMs) {
-    if (busy > 0) this.busy.push(busy);
-    if (refMs > 0) this.refNow.push(refMs);
+    if (refMs > 0) {
+      this.lastRef = this.lastRef > 0 ? this.lastRef * 0.7 + refMs * 0.3 : refMs;
+    }
+    if (!(busy > 0) || !(this.lastRef > 0) || !(this.ref > 0)) return;
+    const clock2 = Math.min(1, this.ref / this.lastRef);
+    if (this.lastRef < this.ref) this.ref += (this.lastRef - this.ref) * 0.02;
+    this.busy.push(busy);
+    this.works.push(busy * clock2);
+    this.clock = clock2;
   }
   _work() {
-    if (!(this.ref > 0) || this.busy.count < 16 || this.refNow.count < 8) return false;
-    const now = this.refNow.quantile(0.5, 16);
-    if (now < this.ref) this.ref += (now - this.ref) * 0.05;
-    this.clock = Math.min(1, this.ref / now);
-    const busy = this.busy.mean(16);
-    this.util = busy / this.target;
-    this.work = busy * this.clock;
+    if (!(this.ref > 0) || this.works.count < 16) return false;
+    this.util = this.busy.mean(16) / this.target;
+    this.utilLong = this.busy.mean(32) / this.target;
+    this.work = this.works.mean(24);
     return true;
   }
   // Call once per drawn frame. total may be from a few frames ago: only windows of it are used.
@@ -726,7 +740,8 @@ var Governor = class {
     this.interval.push(interval);
     this.js.push(js);
     this.total.push(total);
-    const late = interval > this.target + refresh * 0.5 || total > this.target + 5;
+    const late = interval > this.target + refresh * 0.5;
+    this.lateRecent = this.lateRecent * (1 - 1 / 90) + (late ? 1 : 0);
     const byWork = this._work();
     if (!this.enabled || this.frame < 45) return;
     if (byWork) this._updateWork(late);
@@ -735,31 +750,36 @@ var Governor = class {
   }
   // ---------------------------------------------------------------- steering on work
   _updateWork(late) {
-    if (this.cap < this.capCool) this.cap = Math.min(this.capCool, this.cap + 5e-4);
-    const saturated = this.util > this.satUtil;
-    if (late || saturated) this.lastTrouble = this.frame;
+    if (this.cap < this.capCool && this.frame - this.lastSat > 5400) this.cap = Math.min(this.capCool, this.cap + 5e-4);
+    const saturated = this.util > this.satUtil && this.utilLong > this.satUtil;
+    const lateOften = this.lateRecent >= 4;
+    const outside = this.frame < this.outsideUntil;
+    if (late && !outside || saturated) this.lastTrouble = this.frame;
+    if (saturated) this.lastSat = this.frame;
+    if (this.lateRecent < 0.5) this.lateBackoff = 300;
     if (this.trial) {
       this._trialWork(late, saturated);
       return;
     }
     if (this.wait > 0) {
       this.wait--;
-      if (!late && !saturated) return;
+      if (!saturated) return;
     }
     if (saturated) {
-      this.cap = Math.max(2, Math.min(this.cap, this.work));
-      this._stepDown("the GPU has no faster clock left");
-      return;
-    }
-    if (late) {
-      this._stepDown("late frame");
+      this.cap = Math.max(3, Math.min(this.cap, this.work));
+      this._stepDown("the GPU has no faster clock left", this.work, "gpu");
       return;
     }
     if (this.work > this.cap * 0.9) {
-      this._stepDown("over the work ceiling");
+      this._stepDown("over the work ceiling", this.work, "gpu");
       return;
     }
-    if (this.frame - this.lastTrouble > 150) this._stepUpWork();
+    if (lateOften && this.frame >= this.lateHold) {
+      const page = this.js.quantile(0.9, 24) > this.jsLimit;
+      if (!this._stepDown(page ? "late frames, page work is slow" : "late frames", this.work, page ? "page" : "late")) this._lateGiveUp(!page);
+      return;
+    }
+    if (this.frame - this.lastTrouble > 150 && (outside || this.lateRecent < 1)) this._stepUpWork();
   }
   _stepUpWork() {
     let best = null, bestLoss = -1;
@@ -779,21 +799,39 @@ var Governor = class {
   _trialWork(late, saturated) {
     const t = this.trial, k = t.knob, age = this.frame - t.start;
     if (age <= SETTLE) return;
-    if (t.dir > 0 && (late || saturated)) {
-      if (saturated) this.cap = Math.max(2, Math.min(this.cap, Math.max(this.work, t.before / 0.88)));
+    if (late) t.lateDuring++;
+    const full = saturated || t.dir > 0 && age >= SETTLE + MEASURE && this.util > 0.78;
+    if (t.dir > 0 && (t.lateDuring >= 2 + t.lateBefore * (age - SETTLE) / 90 * 1.5 || full)) {
+      if (full) {
+        this.cap = Math.max(3, Math.min(this.cap, Math.max(this.work, t.before / 0.88)));
+        this.lastSat = this.frame;
+      }
       k.level = t.from;
       k.apply(t.from);
+      k.backoff = Math.min(7200, k.backoff * 2);
       k.blockedUntil = this.frame + k.backoff;
-      k.backoff = Math.min(3600, k.backoff * 2);
       this.onChange(k, t.to, t.from, "step up did not fit", { work: this.work });
       this.trial = null;
       this.wait = SETTLE + 10;
       this.changes++;
       return;
     }
-    if (age < SETTLE + MEASURE) return;
+    const byLate = t.dir < 0 && t.mode !== "gpu";
+    if (age < SETTLE + (byLate ? LATE_MEASURE : MEASURE)) return;
     const after = this.work, idx = Math.min(t.from, t.to);
-    if (t.dir < 0) {
+    if (byLate) {
+      if (t.lateDuring > t.lateBefore * (LATE_MEASURE / 90) * 0.35) {
+        k.level = t.from;
+        k.apply(t.from);
+        k.uselessUntil = this.frame + 1800;
+        this.onChange(k, t.to, t.from, "late frames kept coming, put back", { late: t.lateDuring });
+        this.changes++;
+        if (this.lateBackoff > 300) this._lateGiveUp(true);
+        else this.lateRecent = Math.max(this.lateRecent, 4);
+      } else {
+        this.onChange(k, t.from, t.to, "kept", { late: t.lateDuring });
+      }
+    } else if (t.dir < 0) {
       const gain = t.before - after;
       if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
         k.level = t.from;
@@ -810,11 +848,18 @@ var Governor = class {
       const cost = Math.max(0.05, after - t.before);
       k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : cost;
       k.gainKnown[idx] = 1;
-      k.backoff = 150;
       this.onChange(k, t.from, t.to, "kept", { cost });
     }
     this.trial = null;
     this.wait = 6;
+  }
+  // Nothing cured the late frames: stop trying for a while, longer each time, and (unless the page's own work is
+  // what is slow) take them as coming from outside the game meanwhile.
+  _lateGiveUp(outside) {
+    this.lateHold = this.frame + this.lateBackoff;
+    if (outside) this.outsideUntil = this.lateHold;
+    this.lateBackoff = Math.min(7200, this.lateBackoff * 2);
+    for (const k of this.knobs) k.uselessUntil = 0;
   }
   // ---------------------------------------------------------------- steering on finish time (no stopwatch)
   _updateTime(late) {
@@ -889,7 +934,6 @@ var Governor = class {
       const cost = Math.max(0, after - t.before);
       k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : Math.max(cost, 0.3);
       k.gainKnown[idx] = 1;
-      k.backoff = 150;
       this.onChange(k, t.from, t.to, "kept", { cost });
     }
     this.trial = null;
@@ -900,8 +944,11 @@ var Governor = class {
     const js = this.js.quantile(0.9, 24), total = this.total.quantile(0.9, 24);
     return js > this.jsLimit && js > total * 0.4;
   }
-  _stepDown(why, before = this.work) {
-    const pageBound = this._pageBound();
+  // cause: 'gpu' (too much GPU work: never page knobs), 'page' (only page knobs), 'late' (late frames with room on
+  // the GPU: GPU knobs, judged by the late frames), or none (the fallback decides from the page's share of the time).
+  // Returns false when there was nothing left to try.
+  _stepDown(why, before = this.work, cause = "") {
+    const pageBound = cause ? cause === "page" : this._pageBound();
     let best = null;
     for (const k of this.knobs) {
       if (k.level >= k.levels - 1) continue;
@@ -915,15 +962,20 @@ var Governor = class {
       for (const k of this.knobs) k.uselessUntil = 0;
       this.wait = 60;
       this.lastReason = why + ", nothing left to give up";
-      return;
+      return false;
     }
-    this._begin(best, best.level + 1, -1, why + (pageBound ? " (page work is slow)" : ""), before);
+    if (this.frame - best.lastUp < 900) best.backoff = Math.min(7200, best.backoff * 2);
+    else best.backoff = Math.max(150, best.backoff / 2);
+    best.blockedUntil = this.frame + best.backoff;
+    this._begin(best, best.level + 1, -1, why + (!cause && pageBound ? " (page work is slow)" : ""), before, cause);
+    return true;
   }
-  _begin(knob, to, dir, why, before) {
+  _begin(knob, to, dir, why, before, mode = "") {
     const from = knob.level;
     knob.level = to;
     knob.apply(to);
-    this.trial = { knob, from, to, dir, before, start: this.frame, why, lateDuring: 0, peak: 0 };
+    if (dir > 0) knob.lastUp = this.frame;
+    this.trial = { knob, from, to, dir, before, start: this.frame, why, mode, lateDuring: 0, lateBefore: this.lateRecent, peak: 0 };
     this.changes++;
     this.onChange(knob, from, to, why, null);
   }
@@ -1723,6 +1775,8 @@ var TerrainLOD = class {
     this.rootSize = root;
     this.range0 = 44;
     this.inst = new Float32Array(MAX_INST * 4);
+    this._tmp = new Float32Array(MAX_INST * 4);
+    this._perLevel = new Int32Array(LEVELS + 1);
     this.count = 0;
     this.yMin = -60;
     this.yMax = 520;
@@ -1765,16 +1819,27 @@ var TerrainLOD = class {
   _emit(x0, z0, s, level) {
     if (this.count >= MAX_INST) return;
     if (!this._visible(x0, z0, s)) return;
-    const o = this.count++ * 4, inst = this.inst;
+    const o = this.count++ * 4, inst = this._tmp;
     inst[o] = x0;
     inst[o + 1] = z0;
     inst[o + 2] = s / GRID;
     inst[o + 3] = level;
+    this._perLevel[level + 1]++;
   }
   select(viewProj, cx, cz) {
     this._setPlanes(viewProj);
     this.count = 0;
+    this._perLevel.fill(0);
     this._node(LEVELS - 1, this.rootX, this.rootZ, cx, cz);
+    const start = this._perLevel, tmp = this._tmp, inst = this.inst;
+    for (let l = 1; l <= LEVELS; l++) start[l] += start[l - 1];
+    for (let i = 0; i < this.count; i++) {
+      const o = i * 4, d = start[tmp[o + 3]]++ * 4;
+      inst[d] = tmp[o];
+      inst[d + 1] = tmp[o + 1];
+      inst[d + 2] = tmp[o + 2];
+      inst[d + 3] = tmp[o + 3];
+    }
     this.tris = this.count * GRID * GRID * 2;
     return this.count;
   }
@@ -1813,7 +1878,8 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
+var CENSUS_SLOTS = 32;
 var PROBES = 4;
 var PROBE_FLOATS = 16;
 var SIM_COMMON = (
@@ -1830,16 +1896,17 @@ struct Sim {
   wind : vec4f,   // prevailing wind x, z, gustiness, rain everywhere (m/s of water)
   sun : vec4f,    // direction to the sun xyz, strength 0..1
   sea : vec4f,    // tide offset (m), swell height (m), swell period (s), swell direction (radians)
-  cam : vec4f,    // the eye: x, y, z
-  camDir : vec4f, // the way it looks: x, y, z
+  cam : vec4f,    // the eye: x, y, z; metres that one pixel spans at one metre away
+  camDir : vec4f, // the way it looks: x, y, z; height of the picture in pixels
   sky : vec4f,    // how cloudy the weather is 0..1, humidity 0..1, rain being called down 0..1, its radius (m)
-  rainAt : vec4f, // where rain is being called down: x, z
+  rainAt : vec4f, // where rain is being called down: x, z; how freely small particles may be born 0..1
   fine : vec4f,   // the fine window: its first cell x, z now, and where it was last step
   foot : vec4f,   // where the player's feet are: x, z; a foot just put down, how firmly (0 = none); how hard the player stirs water
-  c1 : vec4f,     // 1 while the player is on the ground; the player's speed (m/s)
+  c1 : vec4f,     // 1 while the player is on the ground; the player's speed (m/s); how freely big puffs may be born 0..1; width of the picture in pixels
   brushes : array<Brush, 8>,
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
+  viewProj : mat4x4f,            // the camera, for counting how much of the picture the particles cover
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2080,19 +2147,19 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   ${NEIGH}
   let P = array<vec2i, 5>(p, pL, pR, pD, pU);
   let E = array<vec2f, 5>(vec2f(0.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
-  var gnd : array<f32, 5>; var lay : array<vec4f, 5>; var mob : array<vec4f, 5>; var hold : array<f32, 5>; var grv : array<f32, 5>;
-  for (var i = 0; i < 5; i++) {
-    gnd[i] = textureLoad(tGround, P[i], 0).r; lay[i] = textureLoad(tL, P[i], 0); mob[i] = textureLoad(tM, P[i], 0);
-    hold[i] = textureLoad(tX, P[i], 0).w;
-    grv[i] = textureSampleLevel(tGrav, sLin, (vec2f(P[i]) + 0.5) / f32(n), 0.0).x;
-  }
+  // (every read is written out: reads inside a loop cost far more on the phone)
+  let x0 = textureLoad(tX, p, 0);
+  let gnd = array<f32, 5>(textureLoad(tGround, p, 0).r, textureLoad(tGround, pL, 0).r, textureLoad(tGround, pR, 0).r, textureLoad(tGround, pD, 0).r, textureLoad(tGround, pU, 0).r);
+  let lay = array<vec4f, 5>(textureLoad(tL, p, 0), textureLoad(tL, pL, 0), textureLoad(tL, pR, 0), textureLoad(tL, pD, 0), textureLoad(tL, pU, 0));
+  let mob = array<vec4f, 5>(textureLoad(tM, p, 0), textureLoad(tM, pL, 0), textureLoad(tM, pR, 0), textureLoad(tM, pD, 0), textureLoad(tM, pU, 0));
+  let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let depth = v0.w;
   let s0 = textureLoad(tS, p, 0);
-  let x0 = textureLoad(tX, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
   let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let g0 = grav.x;                           // gravity here (read once; it changes too gently to matter between neighbours)
   let u = length(wnd.xy);
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
@@ -2105,14 +2172,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
-    let tp = 0.5 * (tanSand(hold[0], sl, grv[0]) + tanSand(hold[i], sl, grv[i]));
+    let tp = 0.5 * (tanSand(hold[0], sl, g0) + tanSand(hold[i], sl, g0));
     let rs = (0.05 + 0.10 * sl) * PERIOD;
     let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
-    let ts = 0.5 * (tanSnow(ss, grv[0]) + tanSnow(ss, grv[i]));
+    let ts = tanSnow(ss, g0);
     let rn = (0.04 + 0.19 * ss) * PERIOD;
     let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
@@ -2128,7 +2195,6 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let a = textureSampleLevel(tA, sLin, back, 0.0);
   let mAdv = textureSampleLevel(tM, sLin, back, 0.0);
   var loft = mAdv.z; var wair = mAdv.w;
-  let g0 = grv[0];
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
   let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
 
@@ -2314,10 +2380,13 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let adv = textureSampleLevel(tWind, sLin, uv - c0.xy * dt / size, 0.0);
   var v = adv.xy;
   // pressure keeps air from piling up: it pushes out of crowded cells, and the push spreads at speed sqrt(C2)
+  // (the push may cross no more than half a cell in one step, or it would feed on itself: on a small map, or when
+  // this stage takes its turn only every 2nd or 4th frame, it is slowed to that)
+  let c2 = min(C2, 0.25 * cw * cw / (dt * dt));
   let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw);
   v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
-  var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * 0.985 - dt * C2 * div;
-  v = mix(v, 0.25 * (cL.xy + cR.xy + cD.xy + cU.xy), 0.04);
+  var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * pow(0.985, PERIOD) - dt * c2 * div;
+  v = mix(v, 0.25 * (cL.xy + cR.xy + cD.xy + cU.xy), 1.0 - pow(0.96, PERIOD));
 
   // the prevailing wind with gusts that travel along it
   let base = U.wind.xy;
@@ -2455,6 +2524,24 @@ var PARTICLE_STRUCT = (
   /* wgsl */
   `
 struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+// How big a particle of each kind is: half-size in metres, the fewest pixels it may be drawn at, and the most,
+// as a share of the picture's height. Drawing and counting both use this, so they cannot disagree.
+// The cap on size is what keeps a puff near the eye from covering the whole picture.
+struct Look { size : vec2f, minPx : f32, maxFrac : f32 }
+fn particleLook(kind : i32, life : f32) -> Look {
+  switch kind {
+    case 1 { return Look(vec2f(0.035), 1.6, 0.010); }
+    case 2 { return Look(vec2f(0.05), 2.0, 0.012); }
+    case 3 { return Look(vec2f(0.10, 0.14), 2.5, 0.03); }
+    case 4 { return Look(vec2f(0.018, 0.40), 1.2, 0.05); }
+    case 5 { return Look(vec2f(0.05), 1.6, 0.012); }
+    case 6 { return Look(vec2f(0.20), 1.6, 0.05); }
+    case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
+    case 8 { return Look(vec2f(0.35 + life * 0.9), 1.6, 0.09); }
+    case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
+    default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
+  }
+}
 `
 );
 var PARTICLES = (
@@ -2473,6 +2560,7 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(8) var tK : texture_2d<f32>;
 @group(1) @binding(9) var sLin : sampler;
 @group(1) @binding(10) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(11) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -2517,9 +2605,17 @@ fn surface(q : vec2f) -> vec4f {
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       var w : array<f32, 11>;
-      w[1] = a.x * 0.10 * step(sf.y, 0.05); w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.12; w[4] = rainNow * (1.0 - cold);
-      w[5] = a.w * 0.02; w[6] = fast * 0.35; w[7] = mm.w * 4.0;
-      w[8] = s.w * 0.016; w[9] = s.w * 0.004; w[10] = boiling * 0.25 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.03;
+      if (i < ${512}u) {
+        // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
+        let gate = U.c1.z;
+        w[6] = fast * gate; w[8] = s.w * 0.6 * gate; w[9] = s.w * 0.12 * gate;
+        w[10] = (boiling + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.1) * gate;
+      } else {
+        let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
+        w[1] = a.x * 0.10 * step(sf.y, 0.05) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = rainNow * (1.0 - cold) * few;
+        w[5] = a.w * 0.02 * few;
+        if (i < ${512 + 3072}u) { w[7] = mm.w * 4.0 * few; }
+      }
       var total = 0.0;
       for (var k = 1; k < 11; k++) { total += w[k]; }
       if (r3 < total) {
@@ -2588,6 +2684,16 @@ fn surface(q : vec2f) -> vec4f {
   if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }
   pt.pos = pos; pt.vel = v; pt.life = life;
   parts[i] = pt;
+  // count it, and how much of the picture its card covers, if it is in view
+  if (life > 0.0) {
+    let clip = U.viewProj * vec4f(pos, 1.0);
+    if (clip.w > 0.3 && abs(clip.x) < clip.w * 1.05 && abs(clip.y) < clip.w * 1.05) {
+      let lk = particleLook(kind, life);
+      let px = clamp(lk.size / (clip.w * U.cam.w), vec2f(lk.minPx), vec2f(lk.maxFrac * U.camDir.w));
+      atomicAdd(&census[kind], 1u);
+      atomicAdd(&census[16 + kind], u32(4.0 * px.x * px.y / (U.c1.w * U.camDir.w) * 65536.0));
+    }
+  }
 }
 `
 );
@@ -2786,17 +2892,14 @@ ${SIM_COMMON}
 @group(1) @binding(0) var tL : texture_2d<f32>;
 @group(1) @binding(1) var tV : texture_2d<f32>;
 @group(1) @binding(2) var oCover : texture_storage_2d<rgba16float, write>;
+// Four fixed reads per coarse cell (the phone's benchmark showed reads inside a counted loop cost many times more).
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let nc = i32(textureDimensions(oCover).x); let p = vec2i(id.xy);
   if (p.x >= nc || p.y >= nc) { return; }
-  let k = i32(U.a.w) / nc;
-  var sum = 0.0; var water = 0.0;
-  for (var j = 0; j < k; j++) { for (var i = 0; i < k; i++) {
-    let q = p * k + vec2i(i, j);
-    let l = textureLoad(tL, q, 0); let w = textureLoad(tV, q, 0);
-    sum += l.x + l.y + w.z; water += w.w;
-  } }
-  textureStore(oCover, p, vec4f(sum / f32(k * k), water / f32(k * k), 0.0, 0.0));
+  let k = i32(U.a.w) / nc; let h = k / 2; let q = p * k + vec2i(k / 4);
+  let l = textureLoad(tL, q, 0) + textureLoad(tL, q + vec2i(h, 0), 0) + textureLoad(tL, q + vec2i(0, h), 0) + textureLoad(tL, q + vec2i(h, h), 0);
+  let w = textureLoad(tV, q, 0) + textureLoad(tV, q + vec2i(h, 0), 0) + textureLoad(tV, q + vec2i(0, h), 0) + textureLoad(tV, q + vec2i(h, h), 0);
+  textureStore(oCover, p, vec4f((l.x + l.y + w.z) * 0.25, w.w * 0.25, 0.0, 0.0));
 }
 `
 );
@@ -2811,8 +2914,8 @@ var CYCLE = 8;
 var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3] };
 var SCHEDULES = [
   { ...ALWAYS },
-  { ...ALWAYS, "sand and snow": [2, 0], "ground state": [2, 1], "wind": [2, 1], "gravity": [2, 1] },
-  { ...ALWAYS, "sand and snow": [4, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [4, 2], "wind": [4, 2], "gravity": [4, 2] }
+  { ...ALWAYS, "sand and snow": [2, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [2, 1] },
+  { ...ALWAYS, "sand and snow": [4, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [4, 2] }
 ];
 var SLABS = { "clouds": 4 };
 var Field = class {
@@ -2865,8 +2968,8 @@ var Sim = class _Sim {
   }
   // Declares a stage. inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field.
   // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
-  declare(name, code, inputs, outputs, { samplers = 0, buffer = null } = {}) {
-    this.specs.push({ name, code, inputs, outputs, samplers, buffer });
+  declare(name, code, inputs, outputs, { samplers = 0, buffers = [] } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, buffers });
   }
   // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
   async build(progress) {
@@ -2879,7 +2982,7 @@ var Sim = class _Sim {
       for (const i of sp.inputs) entries.push(L.tex(b++, "c", i.type || (i.f.format === F16 ? "float" : UNF), i.f.depth > 1 ? "3d" : "2d"));
       for (let k = 0; k < sp.samplers; k++) entries.push(L.samp(b++, "c"));
       for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? "3d" : "2d"));
-      if (sp.buffer) entries.push(L.buf(b++, "c"));
+      for (const bf of sp.buffers) entries.push(L.buf(b++, "c"));
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + "|" + period + "|" + phase;
@@ -2902,7 +3005,7 @@ var Sim = class _Sim {
           for (const i of sp.inputs) res.push(i.f instanceof Field ? (i.fresh ? i.f.after(s, k) : i.f.old(s, k)).view : i.f.view);
           for (let j = 0; j < sp.samplers; j++) res.push(this.sLin);
           for (const o of sp.outputs) res.push(o.target(s, k).view);
-          if (sp.buffer) res.push(sp.buffer);
+          for (const bf of sp.buffers) res.push(bf);
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
@@ -2952,9 +3055,16 @@ var Sim = class _Sim {
     const fresh = (f) => ({ f, fresh: true });
     this.maxParticles = 65536;
     this.particleCount = this.maxParticles;
-    this.particleBuf = device.createBuffer({ label: "particles", size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.particleBuf = device.createBuffer({ label: "particles", size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this.censusBuf = device.createBuffer({ label: "particle census", size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    this.census = new Uint32Array(CENSUS_SLOTS);
+    this.seeThrough = 0;
+    this.puffs = 0;
+    this.particleGate = 1;
+    this.smallGate = 1;
     this.probeBuf = device.createBuffer({ label: "probe", size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    this.probeRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "probe read " + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.probeBytes = PROBES * PROBE_FLOATS * 4;
+    this.probeRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "probe read " + i, size: this.probeBytes + CENSUS_SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);
     this.probePoints = new Float32Array(PROBES * 2);
     this.coverRead = { buf: device.createBuffer({ label: "cover read", size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
@@ -2980,8 +3090,8 @@ var Sim = class _Sim {
     this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V)], [Cover]);
-    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffer: this.particleBuf });
-    this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffer: this.probeBuf });
+    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
   }
@@ -3061,6 +3171,7 @@ var Sim = class _Sim {
     this.particleBuf?.destroy();
     this.probeBuf?.destroy();
     this.ubo?.destroy();
+    this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
     this.coverRead?.buf.destroy();
   }
@@ -3137,6 +3248,12 @@ var Sim = class _Sim {
     u[43] = world2.wade;
     u[44] = pl.onGround ? 1 : 0;
     u[45] = pl.speed;
+    u[23] = world2.pxAt1m;
+    u[27] = world2.viewH;
+    u[46] = this.particleGate;
+    u[47] = world2.viewW;
+    u[34] = this.smallGate;
+    u.set(cam.viewProj, SIM_HEAD + MAX_BRUSHES * 12 + 32);
     u.set(world2.brushes, SIM_HEAD);
     const src = this.map.sources;
     for (let i = 0; i < 4; i++) {
@@ -3175,6 +3292,7 @@ var Sim = class _Sim {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
       }
+      if (st.name === "particles") enc.clearBuffer(this.censusBuf);
       const pass = enc.beginComputePass(timer ? timer.compute(i) : void 0);
       pass.setBindGroup(0, this.bgU);
       pass.setPipeline(st.pipeline);
@@ -3187,7 +3305,8 @@ var Sim = class _Sim {
     this.steps++;
     this._pending = null;
     for (const r of this.probeRead) if (!r.busy) {
-      enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, r.buf.size);
+      enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, this.probeBytes);
+      enc.copyBufferToBuffer(this.censusBuf, 0, r.buf, this.probeBytes, CENSUS_SLOTS * 4);
       this._pending = r;
       break;
     }
@@ -3223,11 +3342,19 @@ var Sim = class _Sim {
     this._pending = null;
     r.busy = true;
     r.buf.mapAsync(GPUMapMode.READ).then(() => {
-      this.probe.set(new Float32Array(r.buf.getMappedRange()));
+      const range = r.buf.getMappedRange();
+      this.probe.set(new Float32Array(range, 0, this.probeBytes / 4));
+      const c = this.census;
+      c.set(new Uint32Array(range, this.probeBytes, CENSUS_SLOTS));
       r.buf.unmap();
       r.busy = false;
-      this.probeAge = 0;
       this.probeReady = true;
+      let all = 0;
+      for (let k = 17; k < 27; k++) all += c[k];
+      this.seeThrough = all / 65536;
+      this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
+      this.particleGate = Math.max(0, Math.min(1, (2.5 - this.puffs) / 1.5));
+      this.smallGate = Math.max(0, Math.min(1, (5 - (this.seeThrough - this.puffs)) / 2));
     }, () => {
       r.busy = false;
     });
@@ -3669,26 +3796,31 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   if (pt.life <= 0.0 || kind < 1) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
-  var size = vec2f(0.05); var col = vec4f(1.0); var minPx = 1.6; var shape = 0.0; var lit = 1.0;
-  let fade = smoothstep(0.0, 0.4, pt.life);
+  var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
+  var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { size = vec2f(0.035); col = vec4f(0.86, 0.72, 0.50, 0.6); }
-    case 2 { size = vec2f(0.05); col = vec4f(1.0, 1.0, 1.0, 0.85); minPx = 2.0; }
-    case 3 { size = vec2f(0.10, 0.14); shape = 1.0; minPx = 2.5;
+    case 1 { col = vec4f(0.86, 0.72, 0.50, 0.6); }
+    case 2 { col = vec4f(1.0, 1.0, 1.0, 0.85); }
+    case 3 { shape = 1.0;
              col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
-    case 4 { size = vec2f(0.018, 0.40); col = vec4f(0.78, 0.86, 1.0, 0.38); shape = 2.0; minPx = 1.2; }
-    case 5 { size = vec2f(0.05); col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; minPx = 1.6; }
-    case 6 { size = vec2f(0.20); col = vec4f(1.0, 1.0, 1.0, 0.30); }
-    case 7 { size = vec2f(0.24); col = vec4f(0.45, 0.72, 0.90, 0.75); shape = 3.0; }
-    case 8 { size = vec2f(0.35 + pt.life * 0.9); col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.3, 0.0); lit = 0.0; }
-    case 9 { size = vec2f(clamp(4.6 - pt.life * 0.65, 1.0, 4.6)); col = vec4f(0.07, 0.07, 0.08, 0.22); }
-    default { size = vec2f(clamp(3.4 - pt.life * 0.7, 0.8, 3.4)); col = vec4f(0.96, 0.97, 1.0, 0.18); }
+    case 4 { col = vec4f(0.78, 0.86, 1.0, 0.38); shape = 2.0; }
+    case 5 { col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; }
+    case 6 { col = vec4f(1.0, 1.0, 1.0, 0.30); }
+    case 7 { col = vec4f(0.45, 0.72, 0.90, 0.75); shape = 3.0; }
+    case 8 { col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.3, 0.0); lit = 0.0; }
+    case 9 { col = vec4f(0.07, 0.07, 0.08, 0.30); }
+    default { col = vec4f(0.96, 0.97, 1.0, 0.26); }
   }
-  col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
-  // keep small things at least a pixel or two wide, and big soft things from filling the screen
+  // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
+  // and never more than a set share of the picture, however near
+  let lk = particleLook(kind, pt.life);
   let centre = F.viewProj * vec4f(pt.pos, 1.0);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
-  size = clamp(size, vec2f(minPx * px), vec2f(px * F.viewport.y * 0.22));
+  let size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  // big soft puffs fade out right in front of the eye instead of filling the picture
+  if (kind == 6 || kind >= 8) { fade *= smoothstep(1.0, 4.0, centre.w); }
+  col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
+  if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
   if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
@@ -3849,6 +3981,7 @@ var LoadUnit = class {
 
 // src/gpu/engine.js
 var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+var MAX_CANVAS_PIXELS = 3e6;
 var Engine = class {
   constructor(gpu2) {
     this.gpu = gpu2;
@@ -3867,9 +4000,11 @@ var Engine = class {
     this.map = map2;
     progress(0.05, "Sending the land to the graphics chip");
     const cv = gpu2.canvas;
-    const dpr = Math.min(window.devicePixelRatio || 1, 4);
-    this.cw = Math.max(16, Math.round(cv.clientWidth * dpr));
-    this.ch = Math.max(16, Math.round(cv.clientHeight * dpr));
+    let dpr = Math.min(window.devicePixelRatio || 1, 4);
+    const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
+    if (cssW * cssH * dpr * dpr > MAX_CANVAS_PIXELS) dpr = Math.sqrt(MAX_CANVAS_PIXELS / (cssW * cssH));
+    this.cw = Math.max(16, Math.round(cssW * dpr));
+    this.ch = Math.max(16, Math.round(cssH * dpr));
     if (!gpu2.readback) {
       cv.width = this.cw;
       cv.height = this.ch;
@@ -3962,7 +4097,7 @@ var Engine = class {
       ],
       targets: [{ format: this.hdrFormat }],
       depth: depthState,
-      cullMode: "none"
+      cullMode: "back"
     });
     progress(0.8, "Preparing the sky");
     this.cloudUBO = uniformBuffer(device, "cloud picture", 4);
@@ -4128,6 +4263,9 @@ var Engine = class {
     const enc = device.createCommandEncoder();
     const timer = this.timer;
     if (timer) timer.begin();
+    scene2.world.viewW = w;
+    scene2.world.viewH = h;
+    scene2.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene2.world, timer);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : void 0);
     const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
@@ -4360,6 +4498,9 @@ var Benchmark = class {
     this.unitMs = new Float32Array(MAXF);
     this.lvP = new Uint8Array(MAXF);
     this.lvS = new Uint8Array(MAXF);
+    this.cover = new Float32Array(MAXF);
+    this.topSlot = new Uint8Array(MAXF);
+    this.topMs = new Float32Array(MAXF);
     const nt = (hooks.timerNames || []).length;
     this.slotSum = new Float64Array(nt);
     this.slotWork = new Float64Array(nt);
@@ -4430,9 +4571,11 @@ var Benchmark = class {
     return this.driver;
   }
   // Call at the end of each frame with what was measured. The GPU's numbers are filled in later.
-  record(interval, js, megapixels, events2, nowMs) {
+  record(interval, js, megapixels, events2, nowMs, cover = 0) {
     const i = this.n;
     if (i >= MAXF) return -1;
+    this.cover[i] = cover;
+    this.topMs[i] = 0;
     this.interval[i] = interval;
     this.js[i] = js;
     this.total[i] = 0;
@@ -4445,7 +4588,7 @@ var Benchmark = class {
     const lv = this.h.levels();
     this.lvP[i] = lv[0];
     this.lvS[i] = lv[1];
-    if (interval > 50 && i > 5 && !this.special) this.hitches.push({ t: this.elapsed, ms: interval, why: events2.near(nowMs, 300).filter((e) => !e.startsWith("bench:")).slice(-3).join("; ") || "no event near it" });
+    if (interval > 50 && i > 5 && !this.special) this.hitches.push({ t: this.elapsed, ms: interval, i, why: events2.near(nowMs, 300).filter((e) => !e.startsWith("bench:")).slice(-3).join("; ") || "no event near it" });
     this.n++;
     return i;
   }
@@ -4461,6 +4604,10 @@ var Benchmark = class {
     this.busy[i] = busy;
     this.refMs[i] = ms[this.h.clockSlot] || 0;
     this.unitMs[i] = ms[this.h.unitSlot] || 0;
+    let top = 0;
+    for (let k = 1; k < ms.length; k++) if (ms[k] > ms[top]) top = k;
+    this.topSlot[i] = top;
+    this.topMs[i] = ms[top] || 0;
     if (this.mode[i] !== PLAY) return;
     const ref = this.h.info().ref, clock2 = ref > 0 && this.refMs[i] > 0 ? Math.min(1, ref / this.refMs[i]) : 1;
     this.slotFrames++;
@@ -4560,7 +4707,7 @@ var Benchmark = class {
       return ref > 0 && v.length ? Math.min(1.2, ref / median(v)) : 0;
     };
     const L2 = [];
-    L2.push(`=== BIOMES BENCH build ${info.build} ${(/* @__PURE__ */ new Date()).toISOString()} ===`);
+    L2.push(`=== BIOMES ${info.title || "BENCH"} build ${info.build} ${(/* @__PURE__ */ new Date()).toISOString()} ===`);
     for (const l of info.lines) L2.push(l);
     const secs = pick(this.interval, play2).reduce((a, b) => a + b, 0) / 1e3;
     L2.push(`overall (the route, governor at work): ${f1(secs)} s, ${iv.n} frames, ${f2(iv.n / secs)} fps; late frames ${lateIv} (${f2(100 * lateIv / Math.max(1, iv.n))} %); GPU not done within ${f1(target)} ms: ${lateGpu} (${f2(100 * lateGpu / Math.max(1, tot.n))} %); hitches over 50 ms: ${this.hitches.length}`);
@@ -4586,6 +4733,8 @@ var Benchmark = class {
     }
     L2.push("resolution held (MP: share of time): " + [...hist.entries()].sort((a, b) => b[0] - a[0]).map(([k, v]) => `${k}: ${Math.round(100 * v / mpN)}%`).join("  ") + `  (mean ${f2(mpSum / Math.max(1, mpN))} MP)`);
     L2.push(`particles held (full / half / quarter): ${hp.map((v) => pc(v / Math.max(1, mpN))).join(" / ")};  simulation held (every frame / in turns of 2 / in turns of 4): ${hs.map((v) => pc(v / Math.max(1, mpN))).join(" / ")}`);
+    const cv = summarize(pick(this.cover, play2));
+    L2.push(`see-through layers (particle cards, in screens covered): mean ${f2(cv.mean)} p95 ${f2(cv.p95)} max ${f2(cv.max)}; frames over 3 screens: ${f2(100 * pick(this.cover, play2).filter((v) => v > 3).length / Math.max(1, cv.n))} %`);
     L2.push("-- minute by minute: fps | late % | GPU finished p50/p95 | GPU at work ms | clock | work at full clock ms | page ms | MP --");
     let acc = 0, start = 10, minute = 0;
     for (let i = 10; i <= n; i++) {
@@ -4608,20 +4757,31 @@ var Benchmark = class {
         start = i;
       }
     }
-    L2.push("-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms --");
+    L2.push("-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms: mean, busiest second | see-through screens, most --");
     for (let s = 0; s < this.script.length; s++) {
       const a = [], t = [], bw = [];
-      let i0 = -1, i1 = 0;
+      let i0 = -1, i1 = 0, cmax = 0;
       for (let k = 10; k < n; k++) if (this.seg[k] === s && play2(k)) {
         if (i0 < 0) i0 = k;
         i1 = k + 1;
+        if (this.cover[k] > cmax) cmax = this.cover[k];
         a.push(this.interval[k]);
         if (this.total[k] > 0) t.push(this.total[k]);
         if (this.busy[k] > 0) bw.push(this.busy[k]);
       }
       if (a.length < 20) continue;
       const sa = summarize(a), st = summarize(t), sb = summarize(bw), ck = clockOf(i0, i1);
-      L2.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1e3)} | ${f2(1e3 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"}`);
+      let peak = 0;
+      if (ref > 0) for (let k = i0; k + 30 <= i1; k += 10) {
+        const c = clockOf(k, k + 30);
+        let sum = 0, cnt = 0;
+        for (let q = k; q < k + 30; q++) if (this.busy[q] > 0) {
+          sum += this.busy[q];
+          cnt++;
+        }
+        if (cnt && c) peak = Math.max(peak, sum / cnt * Math.min(1, c));
+      }
+      L2.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1e3)} | ${f2(1e3 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"}, ${peak ? f1(peak) : "-"} | ${f2(cmax)}`);
     }
     for (const l of this.ladders) {
       L2.push(`-- ${l.label} at ${mmss(l.at)}: load units | unit ms | clock | GPU at work ms (share of frame) | work at full clock ms | GPU finished p50/p95 | late % | not done in ${f1(target)} ms % --`);
@@ -4676,7 +4836,21 @@ var Benchmark = class {
     for (const c of this.changes.slice(0, 40)) L2.push(`${mmss(c.t)} ${c.text}`);
     if (this.changes.length > 40) L2.push(`... and ${this.changes.length - 40} more`);
     L2.push(`-- hitches over 50 ms (${this.hitches.length}) --`);
-    for (const h of this.hitches.slice(0, 30)) L2.push(`${mmss(h.t)} ${Math.round(h.ms)} ms: ${h.why}`);
+    const blame = (h) => {
+      let b = 0, bi = -1, j = 0;
+      for (let k = Math.max(0, h.i - 2); k <= h.i; k++) {
+        if (this.busy[k] > b) {
+          b = this.busy[k];
+          bi = k;
+        }
+        if (this.js[k] > j) j = this.js[k];
+      }
+      const cov = Math.max(this.cover[h.i], this.cover[Math.max(0, h.i - 3)]);
+      if (b > 28 && bi >= 0) return `GPU at work ${Math.round(b)} ms, most of it in ${tn[this.topSlot[bi]] || "?"} (${Math.round(this.topMs[bi])} ms); see-through ${f1(cov)} screens`;
+      if (j > 20) return `page work ${Math.round(j)} ms`;
+      return `neither the page (${f1(j)} ms) nor the GPU (${f1(b)} ms) was busy: from outside the game`;
+    };
+    for (const h of this.hitches.slice(0, 30)) L2.push(`${mmss(h.t)} ${Math.round(h.ms)} ms: ${blame(h)}; near it: ${h.why}`);
     if (this.hitches.length > 30) L2.push(`... and ${this.hitches.length - 30} more`);
     L2.push("errors: " + (this.errors.length ? this.errors.join(" | ") : "none"));
     L2.push("=== end ===");
@@ -5011,6 +5185,50 @@ function testScript(totalSeconds = 600) {
   s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
   return s;
 }
+function checkScript() {
+  return [
+    { name: "calm: standing, then walking", dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, "walk"]] },
+    {
+      name: "dunes: wind, then water and heat close by",
+      dur: 34,
+      at: [2420, 1280],
+      yaw: 1.3,
+      face: 1.3,
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+    },
+    {
+      name: "meadow: fire, wind, rain",
+      dur: 32,
+      at: [900, 2150],
+      yaw: 3,
+      face: 3,
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2 }, { t: 18, power: WATER2, hold: 8, pitch: -0.55 }, { t: 28, power: GRAV, pitch: 0.06 }]
+    },
+    {
+      name: "snow slope: heat, blizzard",
+      dur: 22,
+      at: [1536, 800],
+      yaw: 0,
+      face: 0,
+      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4 }]
+    },
+    {
+      name: "everything at once",
+      dur: 38,
+      at: [860, 2300],
+      yaw: 2.4,
+      jumpEvery: 5,
+      go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "run"]],
+      casts: [
+        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
+        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4 },
+        { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
+        { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
+        { t: 35, power: GRAV }
+      ]
+    }
+  ];
+}
 function quickScript(seconds = 12) {
   return [
     { name: "ladder, cool", dur: 1, ladder: [0, 2, 4], rung: 1.2 },
@@ -5124,6 +5342,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     engine = new Engine(gpu);
     engine.noTimer = params.has("notimer");
     if (params.has("res")) engine.setResolution(+params.get("res"));
+    if (params.has("schedx")) for (const part of params.get("schedx").split(",")) {
+      const [name, period, phase] = part.split(":");
+      for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase];
+    }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
@@ -5155,7 +5377,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
         engine.sim.particleCount = engine.sim.maxParticles >> l;
       }
     });
-    governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 0, loss: [7, 10], gain: 1.2, apply: (l) => engine.sim.setSchedule(l) });
+    governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine.sim.setSchedule(l) });
     if (params.has("sched")) governor.force("simulation", +params.get("sched"));
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
@@ -5292,10 +5514,10 @@ function frame(t, interval) {
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
   governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
   if (bench && bench.running) {
-    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0);
+    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough);
     if (stat.frames % 30 === 0) {
-      const e = bench.elapsed, d = bench.duration;
-      shell.hint(`benchmark ${Math.floor(e / 60)}:${String(Math.floor(e % 60)).padStart(2, "0")} of about ${Math.round(d / 60)} min`);
+      const e = bench.elapsed, d = bench.duration, mm = (t2) => `${Math.floor(t2 / 60)}:${String(Math.floor(t2 % 60)).padStart(2, "0")}`;
+      shell.hint(`measuring ${mm(e)} of about ${mm(d)}`);
     }
   }
   if (shell.meterOn && stat.frames % 15 === 0) {
@@ -5311,13 +5533,16 @@ shell.onChoose = (id) => {
   sound.start();
   play(id);
 };
-async function startBenchmark(quick) {
+async function startBenchmark(kind) {
+  if (kind === true) kind = "quick";
+  else if (!kind) kind = "full";
+  const quick = kind === "quick";
   await play(quick && params.get("place") ? params.get("place") : "test");
   if (!playing) return;
   touch.setEnabled(false);
   const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
   const drawParts = ["terrain", "figure", "sky", "particles", "clouds"];
-  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : testScript(+(params.get("benchsecs") || 600));
+  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript() : testScript(+(params.get("benchsecs") || 600));
   bench = new Benchmark(script, {
     governor,
     parts: [...names.map((n) => "sim: " + n), ...drawParts.map((n) => "draw: " + n)].slice(0, +(params.get("benchparts") || 99)),
@@ -5333,7 +5558,7 @@ async function startBenchmark(quick) {
         governor.enabled = false;
         governor.force("resolution", 2);
         governor.force("particles", 0);
-        governor.force("simulation", 0);
+        governor.force("simulation", 1);
       } else {
         governor.settle();
         governor.enabled = !params.has("nogov");
@@ -5360,6 +5585,7 @@ async function startBenchmark(quick) {
     },
     mark: (label) => events.mark(label),
     info: () => ({
+      title: kind === "check" ? "QUICK CHECK" : "BENCH",
       build: window.BUILD ? window.BUILD.build + " (" + window.BUILD.sha + ")" : "?",
       target: pacer.target,
       refresh: pacer.refresh,
@@ -5391,9 +5617,9 @@ function finishBenchmark() {
   shell.report("Benchmark finished", text);
   window.__benchReport = text;
 }
-shell.onBenchmark = () => {
+shell.onBenchmark = (kind) => {
   sound.start();
-  startBenchmark(false);
+  startBenchmark(kind);
 };
 shell.onMenu = (act) => {
   if (act === "pause") {
@@ -5449,5 +5675,5 @@ window.__game = { startBenchmark: (q) => startBenchmark(q), setClock(fn) {
   return governor;
 }, scene };
 shell.showStart(AVAILABLE);
-if (params.has("bench")) startBenchmark(params.get("bench") === "quick");
+if (params.has("bench")) startBenchmark(params.get("bench") || "full");
 else if (params.has("place")) play(params.get("place"));
