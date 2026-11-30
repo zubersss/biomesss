@@ -72,6 +72,9 @@ export class Shell {
   // Called a few times a second at most; text is only assigned when it changed.
   meter(text) { if (this.meterOn && text !== this._meterText) { this._meterText = text; $('meter').textContent = text; } }
 
+  // The name of the power form in use, shown under the aim mark.
+  hint(text) { const el = $('hint'); el.textContent = text; el.style.opacity = text ? '1' : '0'; }
+
   toast(text, ms = 2600) {
     const t = $('toast'); t.textContent = text; t.style.opacity = '1';
     clearTimeout(this._toastTimer); this._toastTimer = setTimeout(() => { t.style.opacity = '0'; }, ms);

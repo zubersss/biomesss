@@ -1,0 +1,77 @@
+// Chooses which pieces of ground to draw, and how finely (continuous distance-dependent level of detail).
+// The ground is one small grid mesh drawn many times: near the camera each copy covers a few metres with
+// half-metre cells, far away a copy covers kilometres. Where two levels meet, the finer one slides its extra
+// vertices onto the coarser grid (in the vertex shader), so there are no cracks and no popping.
+// Runs on the CPU each frame: a few hundred nodes, no allocation.
+
+export const GRID = 16;                // quads along one side of the mesh (one quadrant of a node)
+const LEAF = 16;                       // metres: size of the finest node
+const LEVELS = 11;                     // node sizes 16 m .. 16384 m
+const MAX_INST = 3072;
+
+export class TerrainLOD {
+  constructor(map) {
+    const root = LEAF * (1 << (LEVELS - 1));
+    this.rootX = map.size / 2 - root / 2; this.rootZ = map.size / 2 - root / 2; this.rootSize = root;
+    this.range0 = 44;                  // metres within which the finest level is used; each level doubles it
+    this.inst = new Float32Array(MAX_INST * 4);    // x0, z0, cell size, level
+    this.count = 0;
+    this.yMin = -60; this.yMax = 520;
+    this._stack = new Int32Array(64 * 4);
+    this._planes = new Float32Array(16);           // 4 side planes of the view (a, b, c, d)
+    this.tris = 0;
+  }
+  setDetail(range0) { this.range0 = range0; }
+  rangeOf(level) { return this.range0 * (1 << level); }
+
+  _setPlanes(m) {
+    const p = this._planes;
+    // left, right, bottom, top from the rows of the view-projection matrix (column-major)
+    const row = (i, s, o) => { p[o] = m[3] + s * m[i]; p[o + 1] = m[7] + s * m[4 + i]; p[o + 2] = m[11] + s * m[8 + i]; p[o + 3] = m[15] + s * m[12 + i]; };
+    row(0, 1, 0); row(0, -1, 4); row(1, 1, 8); row(1, -1, 12);
+  }
+  _visible(x0, z0, s) {
+    const p = this._planes, y0 = this.yMin, y1 = this.yMax, x1 = x0 + s, z1 = z0 + s;
+    for (let i = 0; i < 16; i += 4) {
+      const a = p[i], b = p[i + 1], c = p[i + 2];
+      if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+    }
+    return true;
+  }
+  // Squared distance in the ground plane from the camera to a square.
+  _dist2(x0, z0, s, cx, cz) {
+    const dx = cx < x0 ? x0 - cx : cx > x0 + s ? cx - x0 - s : 0, dz = cz < z0 ? z0 - cz : cz > z0 + s ? cz - z0 - s : 0;
+    return dx * dx + dz * dz;
+  }
+  _emit(x0, z0, s, level) {
+    if (this.count >= MAX_INST) return;
+    if (!this._visible(x0, z0, s)) return;
+    const o = this.count++ * 4, inst = this.inst;
+    inst[o] = x0; inst[o + 1] = z0; inst[o + 2] = s / GRID; inst[o + 3] = level;
+  }
+
+  select(viewProj, cx, cz) {
+    this._setPlanes(viewProj);
+    this.count = 0;
+    this._node(LEVELS - 1, this.rootX, this.rootZ, cx, cz);
+    this.tris = this.count * GRID * GRID * 2;
+    return this.count;
+  }
+  // Returns false when the node lies wholly beyond this level's range (its parent must draw that area).
+  _node(level, x0, z0, cx, cz) {
+    const s = LEAF * (1 << level);
+    const d2 = this._dist2(x0, z0, s, cx, cz);
+    const r = this.rangeOf(level);
+    if (d2 > r * r) return false;
+    if (!this._visible(x0, z0, s)) return true;
+    const h = s / 2;
+    if (level === 0) { this._emit(x0, z0, h, 0); this._emit(x0 + h, z0, h, 0); this._emit(x0, z0 + h, h, 0); this._emit(x0 + h, z0 + h, h, 0); return true; }
+    const rf = this.rangeOf(level - 1);
+    if (d2 > rf * rf) { this._emit(x0, z0, h, level); this._emit(x0 + h, z0, h, level); this._emit(x0, z0 + h, h, level); this._emit(x0 + h, z0 + h, h, level); return true; }
+    if (!this._node(level - 1, x0, z0, cx, cz)) this._emit(x0, z0, h, level);
+    if (!this._node(level - 1, x0 + h, z0, cx, cz)) this._emit(x0 + h, z0, h, level);
+    if (!this._node(level - 1, x0, z0 + h, cx, cz)) this._emit(x0, z0 + h, h, level);
+    if (!this._node(level - 1, x0 + h, z0 + h, cx, cz)) this._emit(x0 + h, z0 + h, h, level);
+    return true;
+  }
+}

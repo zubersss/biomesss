@@ -1,6 +1,7 @@
 // Builds a map away from the main thread and hands the arrays over without copying.
 import * as test from '../world/places/test.js';
-const places = { test };
+import * as lab from '../world/places/lab.js';
+const places = { test, lab };
 
 self.onmessage = e => {
   const { id, seed = 7 } = e.data;

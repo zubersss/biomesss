@@ -40,15 +40,14 @@ export function generate(n, size, seed, progress) {
       const rock = ridged(x / 380, z / 380, 5, seed + 21);
       h += mt * mt * (110 + rock * 260) + mt * 20;
 
-      // round hollow near the start, with a low lip to the south-east and a channel leading away
-      const bx = x - 1330, bz = z - 1650, bd = Math.hypot(bx, bz);
-      const bowl = smooth(170, 60, bd);
+      // round hollow near the start (small enough to fill in half a minute), with a low lip to the south-east
+      // and a channel leading away from it down to the sea
+      const bx = x - 1470, bz = z - 1580, bd = Math.hypot(bx, bz);
       const lipDir = Math.max(0, (bx * 0.7071 + bz * 0.7071) / (bd + 1));     // 1 toward south-east
-      h += -bowl * 13 + smooth(120, 170, bd) * smooth(230, 170, bd) * 5 * (1 - lipDir * lipDir * 0.9);
+      h += -smooth(62, 22, bd) * 6.5 + smooth(48, 66, bd) * smooth(98, 66, bd) * 2.6 * (1 - lipDir * lipDir * lipDir * 0.85);
       const ch = Math.abs((bx - bz) * 0.7071);                                 // distance from the SE diagonal
       const along = (bx + bz) * 0.7071;
-      if (along > 120) h -= smooth(26, 6, ch) * 4.5 * smooth(120, 200, along) * smooth(900, 500, along);
-
+      if (along > 60) h -= smooth(20, 5, ch) * 3.2 * smooth(60, 110, along) * smooth(1400, 900, along);
       // lake in the west, spring above it, stream to the sea
       const lx = x - 620, lz = z - 1500, ld = Math.hypot(lx * 1.0, lz * 0.75);
       h -= smooth(260, 90, ld) * 16;

@@ -1,0 +1,53 @@
+// A small lab for testing the physics quickly: 768 m square at the same 3 m cells as the real maps.
+//   hollow with a low lip at (200, 200); dunes in the east; a steep snowy hill in the north;
+//   a meadow with leaves in the south-west; a pond in the south; sea all round.
+import { fbm, noise2, smooth } from '../noise.js';
+
+export const meta = {
+  id: 'lab', name: 'Lab', size: 768, n: 256, seaLevel: 0,
+  start: [384, 420], startYaw: 0, wind: [3.0, 1.0], airTemp: 12, snowLine: 60,
+};
+
+export function generate(n, size, seed, progress) {
+  const cell = size / n;
+  const ground = new Float32Array(n * n), layers = new Float32Array(n * n * 4), soil = new Float32Array(n * n * 4);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
+    const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
+    const land = smooth(0.97, 0.78, Math.max(Math.abs(dx), Math.abs(dz)));
+    let h = -8 + land * 16 + fbm(x / 160, z / 160, 4, seed) * 5 * land;
+    // hollow
+    const bx = x - 200, bz = z - 200, bd = Math.hypot(bx, bz);
+    const lipDir = Math.max(0, (bx + bz) * 0.7071 / (bd + 1));
+    h += -smooth(40, 14, bd) * 5 + smooth(30, 42, bd) * smooth(62, 42, bd) * 2.2 * (1 - lipDir * lipDir * lipDir * 0.85);
+    const along = (bx + bz) * 0.7071, across = Math.abs((bx - bz) * 0.7071);
+    if (along > 38) h -= smooth(14, 4, across) * 2.6 * smooth(38, 70, along) * smooth(330, 240, along);
+    // hill with steep faces
+    const md = Math.hypot(x - 384, (z - 150) * 1.2), mt = smooth(150, 0, md);
+    h += mt * mt * 95 + mt * 6;
+    // dunes
+    const dune = smooth(520, 580, x) * smooth(740, 700, x) * smooth(120, 180, z) * smooth(660, 600, z);
+    let sand = 0;
+    if (dune > 0) {
+      h = h * (1 - dune * 0.85) + 7 * dune * 0.85;
+      const ph = (x * 0.94 + z * 0.34 + fbm(x / 200, z / 200, 2, seed + 31) * 60) / 75, saw = ph - Math.floor(ph);
+      const profile = saw < 0.72 ? saw / 0.72 : (1 - saw) / 0.28;
+      sand = dune * (0.5 + profile * profile * 8);
+    }
+    sand += smooth(4, 0.4, Math.abs(h - 1.0)) * 0.8 * smooth(0, 0.3, land);
+    const snow = smooth(meta.snowLine - 12, meta.snowLine + 20, h + noise2(x / 40, z / 40, seed + 41) * 6) * (1.0 + mt * 1.5);
+    const gd = Math.hypot(x - 200, z - 540);
+    const meadow = smooth(170, 110, gd) * smooth(1.5, 4, h);
+    const grove = meadow * smooth(0.0, 0.25, fbm(x / 60, z / 60, 3, seed + 51) + 0.1);
+    // pond
+    const pd = Math.hypot(x - 420, z - 640);
+    h -= smooth(60, 20, pd) * 5 * (1 - dune);
+    let water = Math.max(0, meta.seaLevel - h);
+    if (pd < 70 && h < 4.4) water = Math.max(water, 4.4 - h);
+    ground[k] = h;
+    layers[k * 4] = Math.max(0, sand); layers[k * 4 + 1] = Math.max(0, snow); layers[k * 4 + 2] = grove * 0.07; layers[k * 4 + 3] = water;
+    soil[k * 4] = Math.max(meadow * 0.8, smooth(2, 5, h) * smooth(70, 50, h) * (1 - dune) * 0.3) * (snow > 0.05 ? 0 : 1);
+    soil[k * 4 + 1] = mt * mt; soil[k * 4 + 2] = water > 0 ? 1 : 0; soil[k * 4 + 3] = grove;
+  }
+  return { ground, layers, soil, sources: [] };
+}
