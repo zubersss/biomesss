@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.XKYD6X57.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.7BISKWHO.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -2643,7 +2643,7 @@ fn surface(q : vec2f) -> vec4f {
         w[10] = (boiling + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.1) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
-        w[1] = a.x * 0.10 * step(sf.y, 0.05) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = rainNow * (1.0 - cold) * few;
+        w[1] = a.x * 0.25 * step(sf.y, 0.05) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = rainNow * (1.0 - cold) * few;
         w[5] = a.w * 0.02 * few;
         if (i < ${512 + 3072}u) { w[7] = mm.w * 4.0 * few; }
       }

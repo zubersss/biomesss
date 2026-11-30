@@ -273,8 +273,9 @@ var meta3 = {
   start: [734, 2236],
   startYaw: 0.82,
   // on the rock above the oasis
-  wind: [5.6, 1.6],
-  // prevailing wind, m/s (x, z): from the west-north-west
+  wind: [6.5, 1.85],
+  // prevailing wind, m/s (x, z): from the west-north-west. Just under what lifts sand on the
+  // flat (7 m/s), so that it streams off the windward slopes and crests, where the air speeds up
   airTemp: 33,
   snowLine: 6e3,
   look: "desert",
