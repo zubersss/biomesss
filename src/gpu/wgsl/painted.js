@@ -1,4 +1,4 @@
-import { FRAME, FIELD_READ, SKY } from './common.js';
+import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
@@ -24,8 +24,10 @@ ${FRAME}
 @group(1) @binding(12) var tPaint : texture_2d<f32>;   // what the bare ground is: rock, gravel, cracked mud, how green
 @group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
 @group(1) @binding(14) var sTri : sampler;
+@group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 ${FIELD_READ}
 ${SKY}
+${MARK}
 ${CLOUD_SAMPLE}
 
 struct VOut {
@@ -176,6 +178,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
   sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
   c = mix(c, sand, sandCover);
+  // sand on the move: where the wind over open dry sand is strong enough to lift it, pale wisps of it skim the
+  // ground the way the wind goes (two copies of the pattern take turns sliding, so it never has to jump back)
+  let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  let blowing = smoothstep(6.5, 14.0, length(wv)) * sandCover * (1.0 - wet) * (1.0 - clamp(X.z, 0.0, 1.0));
+  if (blowing > 0.01) {
+    let T = 2.6; let f0 = fract(F.cam.w / T); let f1 = fract(F.cam.w / T + 0.5);
+    let go = wv * 0.5 * T;
+    let lodB = log2(max(px * 256.0 / 6.5, 1.0));
+    let n0 = textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5)) / 6.5, lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5) - wv * 0.12) / 6.5, lodB).r;
+    let n1 = textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5)) / 6.5 + vec2f(0.37, 0.19), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5) - wv * 0.12) / 6.5 + vec2f(0.37, 0.19), lodB).r;
+    let w1 = abs(f0 * 2.0 - 1.0);
+    let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
+    c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
+  }
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * (t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
   // ---- what lies or has happened on top
@@ -228,7 +244,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let lodW = log2(max(px * 256.0 / 3.1, 1.0));
     let w1 = textureSampleLevel(tNoise, sTri, (xz - drift * t) / 3.1, lodW).rg - 0.5;
     let w2 = textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * t) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga - 0.5;
-    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.25 * smoothstep(0.3, 3.0, speed);
+    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
     let deep = vec3f(0.01, 0.16, 0.19) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
@@ -241,7 +257,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
     // white where it runs fast, and a thin line of foam at the edge
     let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
-    let foam = smoothstep(1.2, 4.0, speed) * 0.6 * smoothstep(0.3, 0.7, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
+    let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam, 0.0, 1.0));
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
@@ -252,6 +268,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
   col = col * v.haze.a + v.haze.rgb;
+  // the mark of the chosen power
+  let mark = groundMark(xz, px);
+  col = mix(col, mark.rgb, mark.a);
   return vec4f(col, 1.0);
 }
 `;

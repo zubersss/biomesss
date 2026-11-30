@@ -91,9 +91,16 @@ plain messages, decide technical questions yourself, ask only about money, accou
 - **The same load on every frame.** Build 12's run showed frames finishing 8 ms apart while the simulation's
   slow stages took turns unevenly. Now: every stage every frame at level 0; the coarser levels are arranged so
   each frame of the round carries about the same work; the air box does a quarter of itself each frame.
-- **Powers as stages of growth**, so three forms need no extra buttons: tap = quick form, hold = growing form,
-  hold on one spot = third form. (Wind: gust, stream, whirl. Fire: flame, line, heat. Water: burst, jet, spring;
-  at the sky: rain. Gravity: slam (heavy), lighter, gather to a point.) This is a matter of taste: ask the owner.
+- **Power controls, second version** (2026-11-30, after the owner played build 18 and said: "I don't like the
+  controls for the powers: make it so I can easily choose what ability I want to use, how much of an area I want
+  it to cover from a small area to the whole map, and what direction I'm sending that power"). The first version
+  (four buttons; tap, hold, hold-still as three forms; aim only by looking) is gone. Now three separate choices:
+  **which** (four small buttons, the chosen one stays lit), **how big** (an upright slider, 4 m at the bottom,
+  each step multiplying, the top of it the whole map), and **which way** (hold the big cast pad and slide the
+  thumb: up is away from the eye; for gravity up is up). A ring on the ground shows the area and an arrow the
+  way; faint always, bright while casting. Tap the pad for the quick form; holding grows it for 2.2 s.
+  What each does is the table at the top of `src/game/powers.js`; `tools/tests/powers.test.mjs` checks the logic
+  and `tools/touch-test.cjs` drives the real controls with touch events. This is a matter of taste: ask again.
 
 ## The desert (step 3)
 - **Map** (`desert.js`, built by rule in the worker in about 3 s here): a basin 2.4 km across ringed by sandstone
@@ -152,6 +159,22 @@ plain messages, decide technical questions yourself, ask only about money, accou
 - The desert's prevailing wind is 6.75 m/s on purpose: just under the 7 m/s that lifts sand on the flat, so sand
   streams only where the land speeds the air up (measured after 10 s: a quarter of the dune field over 7 m/s,
   crests at 9, about 700 m3 of sand in the air; at 5.8 m/s it was 2 % and next to nothing).
+
+## The powers in the simulation (reworked with the second controls)
+- A power's area has full strength over its inner half and eases to nothing at its rim (`areaOf`), so the ring
+  on the ground is where it ends. A radius of 100 km stands for the whole map.
+- Wind: inside the area the air is *driven toward* a speed and direction (12 to 45 m/s), not pushed by a force:
+  the same storm whatever the size. Thumb still: a whirl, fastest a third of the way out. Fire sent one way adds
+  a draft of 13 m/s that way, so the fire runs with it.
+- Water: depth per second falls with the size of the area (a pour at 10 m, a cloudburst over the whole map: about
+  2 mm a second). Sent one way, the water in the area is pushed that way hard (a surge).
+- Gravity: a fourth form, pulled any way: up (lifts), down (crushes), or sideways. **Sand and snow slide under a
+  sideways pull** as if the ground were tilted. Where gravity has been changed, each pair of cells reads it at the
+  side they share, so both work out the same slide: without that, pulled sand lost 1.2 % of its volume.
+- Each power shows itself wherever it acts, whatever the ground: dust streaks in a hard wind, flames, falling
+  water and spray, motes lifting. Fire leaves a scorch on any ground. Plants float up, sag or are dragged over
+  when gravity is changed (they read the gravity field at their foot).
+- `tools/tests/powers-phys.js` measures all of this on the small map.
 
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
 Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:

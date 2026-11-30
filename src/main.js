@@ -7,7 +7,7 @@ import { Governor } from './core/governor.js';
 import { loadMap } from './world/map.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers } from './game/powers.js';
+import { Powers, NAMES, sizeLabel } from './game/powers.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
@@ -38,16 +38,15 @@ const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120),
 const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
-let stormSeen = 0;
+let stormSeen = 0, lastChange = -1e9;
 const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, devils: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
-const setCharge = (i, v) => touch.setCharge(i, v);
 const scene = {
-  camera, player, dt: 1 / 30, world, storm: 0, devils: new Float32Array(8),
+  camera, player, dt: 1 / 30, world, storm: 0, devils: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
 };
 // The light and weather of a place that names none (the test grounds).
@@ -151,6 +150,7 @@ async function play(placeId) {
       if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
+    if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }
@@ -224,7 +224,14 @@ function frame(t, interval) {
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
   updateDevils(dt);
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-  const hint = powers.update(dt, input, player, camera.aim, setCharge);
+  const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
+  touch.setCharge(powers.charge);
+  // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
+  const rt = powers.reticle, rv = scene.reticle;
+  rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
+  rv[4] = rt.dx; rv[5] = rt.dz; rv[6] = rt.arrow; rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
+  // a word on what was just chosen
+  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area), 1100); }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ;
   // feet: a print each time one comes down, and a stir when wading
@@ -236,7 +243,8 @@ function frame(t, interval) {
   // what is heard: the surroundings as the simulation reports them
   if (sim.probeReady) {
     heard.wind = Math.hypot(pr[4], pr[5]); heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
-    for (let i = 0; i < 4; i++) { const hd = powers.held[i]; heard.held[i] = hd.on && input.power[i].heldMs > 240 ? Math.max(0.05, hd.charge) : 0; heard.forms[i] = hd.form; if (input.power[i].released && input.power[i].heldMs <= 240) sound.tap(i); }
+    for (let i = 0; i < 4; i++) { heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0; heard.forms[i] = powers.active === i ? powers.form : ''; }
+    if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);
     if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
   }

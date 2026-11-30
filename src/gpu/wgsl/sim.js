@@ -61,6 +61,9 @@ fn strokeDist(b : Brush, q : vec2f) -> f32 {
   return distance(q, a + ab * t);
 }
 fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
+// How strongly a power acts at distance d from the middle of its area of radius r: full over the inner half,
+// easing to nothing at the rim (so the ring drawn on the ground is where it ends).
+fn areaOf(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.5, 1.0, d / max(r, 0.01)); }
 
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
@@ -157,7 +160,13 @@ ${SIM_COMMON}
   var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
   if (g < 0.0) { dflow = vec4f(d0); }
   // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
-  let side = grav.yw * d0 + wnd * length(wnd) * 0.0003;
+  var side = grav.yw * d0 + wnd * length(wnd) * 0.0003;
+  // the water power sends what it pours (and what is already there) the way it is pointed
+  let q = cellPos(p);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) > 0.01) { side += b.d.xy * 24.0 * min(d0, 1.5) * areaOf(strokeDist(b, q), b.p.z * 1.6); }
+  }
   let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
   // friction: thin sheets of water drag on the ground, deep water hardly at all
   let speed = length(v0.xy);
@@ -224,7 +233,7 @@ ${SIM_COMMON}
   // the water power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w == 3.0) { d += b.d.z * dt * falloff(strokeDist(b, q), b.p.z); }
+    if (b.p.w == 3.0) { d += b.d.z * dt * areaOf(strokeDist(b, q), b.p.z); }
   }
   // rain (when it is cold it falls as snow instead)
   let rainHere = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
@@ -309,6 +318,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
+  // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
+  // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
+  var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
+  if (abs(g0 - 1.0) > 0.02 || dot(grav.yw, grav.yw) > 0.0025) {
+    let e = 0.5 / f32(n);
+    gF[1] = textureSampleLevel(tGrav, sLin, uv - vec2f(e, 0.0), 0.0); gF[2] = textureSampleLevel(tGrav, sLin, uv + vec2f(e, 0.0), 0.0);
+    gF[3] = textureSampleLevel(tGrav, sLin, uv - vec2f(0.0, e), 0.0); gF[4] = textureSampleLevel(tGrav, sLin, uv + vec2f(0.0, e), 0.0);
+  }
   let hs0 = gnd[0] + lay[0].x; let hn0 = hs0 + lay[0].y;
   let wetHere = step(0.05, depth);
   let drift = v0.xy * dt / cell;               // how far the water here moves this step, in cells
@@ -317,16 +334,19 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
-    let tp = 0.5 * (tanSand(hold[0], sl, g0) + tanSand(hold[i], sl, g0));
+    let gi = gF[i];
+    let tp = 0.5 * (tanSand(hold[0], sl, gi.x) + tanSand(hold[i], sl, gi.x));
     let rs = (0.05 + 0.10 * sl) * PERIOD;
-    let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
+    // (a sideways pull of gravity is the same to them as ground tilted that way)
+    let lean = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
+    let outS = slip(hs0 + lean, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x, tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
-    let ts = tanSnow(ss, g0);
+    let ts = tanSnow(ss, gi.x);
     let rn = (0.04 + 0.19 * ss) * PERIOD;
-    let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
+    let outN = slip(hn0 + lean, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn - lean, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
@@ -468,7 +488,7 @@ ${SIM_COMMON}
   // the fire power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w == 2.0) { T += b.d.z * dt * falloff(strokeDist(b, q), b.p.z); }
+    if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
   }
   // cooling toward the air; water boils off heat, snow soaks it up while it melts
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
@@ -561,18 +581,26 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0), 0.2);
 
-  // the wind power
+  // the wind power: inside its area the air is driven toward a speed and direction (a stream), or round the
+  // middle (a whirl, fastest a third of the way out, drawing in and up). The fire power sends a draft the same way.
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w != 1.0) { continue; }
-    if (b.d.w < 0.5) {            // a gust or a stream: along its direction, in a band from the caster to the aim
-      let f = falloff(strokeDist(b, q), b.p.z);
-      v += b.d.xy * b.d.z * f * dt;
-    } else {                      // a whirl: round the aim point, drawing in and up
-      let r = q - b.p.xy; let d = length(r); let f = falloff(d, b.p.z);
-      let rn = r / max(d, 0.5);
-      v += (vec2f(-rn.y, rn.x) * 1.0 - rn * 0.35) * b.d.z * f * dt;
-      up += b.d.z * 0.25 * f * dt;
+    if (b.p.w == 1.0) {
+      let rate = 1.0 - exp(-dt * 3.5);
+      if (b.d.w < 0.5) {
+        let f = areaOf(strokeDist(b, q), b.p.z);
+        v = mix(v, b.d.xy * b.d.z, f * rate);
+      } else {
+        let r = q - b.p.xy; let d = length(r); let f = areaOf(d, b.p.z);
+        let rn = r / max(d, 0.5);
+        let x = d / max(b.p.z * 0.33, 1.0);
+        let swirl = b.d.z * x / (0.5 + 0.5 * x * x);                 // fastest at a third of the radius
+        v = mix(v, vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.3, f * rate);
+        up += b.d.z * 0.3 * f * dt;
+      }
+    } else if (b.p.w == 2.0 && dot(b.d.xy, b.d.xy) > 0.01) {
+      let f = areaOf(strokeDist(b, q), b.p.z * 1.6);
+      v = mix(v, b.d.xy * 13.0, f * (1.0 - exp(-dt * 1.5)));
     }
   }
   // dust devils: small whirls that wander over the sand, drawing in and up
@@ -603,12 +631,16 @@ ${SIM_COMMON}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0) { continue; }
-    let d = distance(q, b.p.xy); let f = falloff(d, b.p.z);
+    let d = distance(q, b.p.xy); let f = areaOf(d, b.p.z);
+    if (b.d.w > 2.5) {                                              // pulled one way: b.d.xy sideways (m/s2), b.e.w up (-) or down (+)
+      want = vec4f(want.x + b.e.w * b.d.z * f, want.y + b.d.x * f, want.z, want.w + b.d.y * f);
+      continue;
+    }
     if (b.d.w < 0.5) { want.x -= b.d.z * f; }                       // lighter (enough of it lifts)
     else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
     else {                                                          // pulled toward a point above the ground
       let r = b.p.xy - q;
-      let wide = falloff(d, b.p.z * 2.2);
+      let wide = areaOf(d, b.p.z * 1.6);
       want.x -= 1.25 * f + 0.6 * wide * (1.0 - f);
       let side = r / max(d, 1.0) * b.d.z * wide * (1.0 - f * 0.9);
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
@@ -767,15 +799,27 @@ fn surface(q : vec2f) -> vec4f {
       let cold = step(s.y, 0.5);
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
+      // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
+      var windy = 0.0; var flamy = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0;
+      for (var k = 0; k < 8; k++) {
+        let b = U.brushes[k];
+        if (b.p.w == 0.0) { continue; }
+        let f = areaOf(strokeDist(b, q), b.p.z);
+        if (f <= 0.0) { continue; }
+        if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
+        else if (b.p.w == 2.0) { flamy += f * b.e.w; }
+        else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
+        else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
+      }
       var w : array<f32, 11>;
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z;
-        w[6] = fast * gate; w[8] = s.w * 0.6 * gate; w[9] = s.w * 0.12 * gate;
+        w[6] = (fast + splash * 0.35) * gate; w[8] = (s.w * 0.6 + flamy * 0.9) * gate; w[9] = s.w * 0.12 * gate;
         w[10] = (boiling + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.1) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
-        w[1] = a.x * 0.25 * step(sf.y, 0.05) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = rainNow * (1.0 - cold) * few;
+        w[1] = (a.x * 0.25 * step(sf.y, 0.05) + windy * 0.5 + lifting * 0.15) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 1.6) * few;
         w[5] = a.w * 0.02 * few;
         if (i < ${512 + 3072}u) { w[7] = mm.w * 4.0 * few; }
       }

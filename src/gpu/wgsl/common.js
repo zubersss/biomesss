@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 108;
+export const FRAME_FLOATS = 116;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -22,6 +22,8 @@ struct Frame {
   air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
   skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop)
   devils : array<vec4f, 2>,   // dust devils: x, z, height of the ground there, strength 0..1
+  reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
+  reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
@@ -38,6 +40,35 @@ fn fieldBilinear(t : texture_2d<f32>, xz : vec2f) -> vec4f {
   let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0);
   let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`;
+
+// The mark the chosen power leaves on the ground: the rim of its area, its middle, and an arrow for the way it is
+// sent. Returns the colour and how much of it to lay over the ground. px: metres a pixel spans there.
+export const MARK = /* wgsl */`
+fn groundMark(xz : vec2f, px : f32) -> vec4f {
+  let kind = i32(F.reticle.w);
+  if (kind == 0) { return vec4f(0.0); }
+  var c = vec3f(0.56, 0.89, 0.82);
+  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); }
+  let glow = F.reticle2.w;
+  let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
+  let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
+  var a = 1.0 - smoothstep(w * 1.5, w * 3.0, d);       // the middle
+  if (R > 0.0) {
+    a = max(a, 1.0 - smoothstep(w, w * 2.0, abs(d - R)));                              // the rim
+    a = max(a, (1.0 - smoothstep(R * 0.5, R, d)) * 0.09 * smoothstep(0.3, 1.0, glow));  // a wash inside while it is at work
+  }
+  let L = F.reticle2.z;
+  if (L > 0.0) {
+    let dir = F.reticle2.xy;
+    let along = dot(o, dir); let across = dot(o, vec2f(-dir.y, dir.x));
+    let shaft = (1.0 - smoothstep(w, w * 2.0, abs(across))) * step(0.0, along) * step(along, L);
+    let tx = along - L; let ty = abs(across);
+    let head = (1.0 - smoothstep(w, w * 2.0, abs(tx + ty) * 0.7071)) * step(-L * 0.32, tx) * step(tx, w);
+    a = max(a, max(shaft, head));
+  }
+  return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
 }
 `;
 

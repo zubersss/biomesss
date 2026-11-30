@@ -1,116 +1,127 @@
-// The four powers. Each one only writes "brushes": places where the simulation is pushed (wind), heated (fire),
-// given water, or has its gravity changed. What happens next is up to the fields.
+// The four powers. The player chooses three things: which power, how big an area (from a few metres to the whole
+// map), and which way it is sent (by sliding the thumb on the cast pad; none if the thumb stays put).
+// A power only writes "brushes": places where the simulation is pushed (wind), heated (fire), given water, or
+// has its gravity changed. What happens next is up to the fields.
 //
-//   Wind    tap: a gust from you toward the aim.   hold: a stream that grows; hold it on one spot and it winds
-//           up into a whirl.
-//   Fire    tap: a flame at the aim.               hold and sweep: a line of fire; hold still: heat that spreads
-//           and grows (melts, boils, bakes, fuses).
-//   Water   tap: a burst of water at the aim.      hold: a jet that grows; hold still and it leaves a spring
-//           behind that keeps running. Aimed at the sky: rain.
-//   Gravity tap: a heavy slam at the aim.          hold: things get lighter and lift, more and wider;
-//           hold still and they are drawn together to a point in the air.
+//            thumb stays put                         thumb slides: sent that way                      tap
+//   Wind     a whirl round the middle of the area    a stream that way, driven up to a storm          a gust
+//   Fire     heat that grows (melts, boils, bakes)   the same, with a draft that drives it that way   a flash of flame
+//   Water    pours down over the area (wide: rain)   what pours is sent that way as a surge           a burst
+//   Gravity  everything drawn to the middle, lifted  up: lifts   down: crushes   sideways: pulls      a slam
 //
-// A brush is 12 numbers: x, z, radius, kind | dir x, dir z, strength, mode | x0, z0 (start of stroke), y, spare.
+// Holding makes it grow for a couple of seconds. On the pad, up is away from the eye; for gravity up is up.
+// A brush is 12 numbers: x, z, radius, kind | dir x, dir z, strength, mode | start x, z (of a stroke), height,
+// and a last one: how strongly the power shows itself 0..1 (for gravity sent one way: up -1 .. down +1).
 import { clamp } from '../core/math.js';
 
 export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3;
-const KIND = [1, 2, 3, 4];
+export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity'];
 const TAP_MS = 240;          // released sooner than this: a tap
-const GROW_S = 2.6;          // seconds for a held power to reach full strength
+const GROW_S = 2.2;          // seconds for a held power to reach full strength
 const REACH = 150;           // how far the aim may be from the player, m
+const R_MIN = 4, R_MAX = 1500;
+export const WHOLE = 0.95;   // from here up on the size slider: the whole map
+
+// Radius in metres for a place on the size slider (0..1): each step along it multiplies the size.
+export function radiusOf(area) { return R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)); }
+export function sizeLabel(area) { if (area >= WHOLE) return 'whole map'; const r = radiusOf(area); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
 
 export class Powers {
   constructor(brushes) {
     this.b = brushes;                         // Float32Array(8 * 12), read by the simulation
-    this.held = [0, 1, 2, 3].map(() => ({ on: false, charge: 0, still: 0, ax: 0, az: 0, px: 0, pz: 0, anchorX: 0, anchorZ: 0, form: '' }));
-    this.pulses = [{ t: 0 }, { t: 0 }];       // slots 4, 5: taps that ring on for a moment
-    this.springs = [];                        // slots 6, 7: springs left behind by the water power
-    this.hint = '';
+    this.pulses = [{ t: 0, T: 1, args: null }, { t: 0, T: 1, args: null }, { t: 0, T: 1, args: null }];   // slots 4, 5, 6: taps that ring on for a moment
+    this.active = -1;                         // the power being held, or -1
+    this.charge = 0;                          // how far it has grown, 0..1
+    this.tapped = -1;                         // a power tapped this frame, or -1
+    this.form = ''; this.hint = '';
     this.casts = 0;
-    this.sky = { rainX: 0, rainZ: 0, rain: 0 };   // rain called down (read by the weather)
+    this.sky = { rainX: 0, rainZ: 0, rain: 0 };
+    // the mark on the ground: where, how wide, which power, which way, how brightly
+    this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
   }
-  reset() { this.b.fill(0); this.springs.length = 0; for (const p of this.pulses) p.t = 0; for (const h of this.held) { h.on = false; h.charge = 0; } }
+  reset() { this.b.fill(0); for (const p of this.pulses) p.t = 0; this.active = -1; this.charge = 0; }
 
-  _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y) {
+  _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
     const b = this.b, k = slot * 12;
-    b[k] = x; b[k + 1] = z; b[k + 2] = r; b[k + 3] = kind; b[k + 4] = dx; b[k + 5] = dz; b[k + 6] = s; b[k + 7] = mode; b[k + 8] = x0; b[k + 9] = z0; b[k + 10] = y; b[k + 11] = 0;
+    b[k] = x; b[k + 1] = z; b[k + 2] = r; b[k + 3] = kind; b[k + 4] = dx; b[k + 5] = dz; b[k + 6] = s; b[k + 7] = mode; b[k + 8] = x0; b[k + 9] = z0; b[k + 10] = y; b[k + 11] = last;
   }
   _clear(slot) { this.b[slot * 12 + 3] = 0; this.b[slot * 12 + 6] = 0; }
-
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, x0, z0, y) {
-    let p = this.pulses[0].t <= this.pulses[1].t ? this.pulses[0] : this.pulses[1];
-    p.t = seconds; p.T = seconds; p.args = [x, z, r, kind, dx, dz, s, mode, x0, z0, y];
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last) {
+    let p = this.pulses[0]; for (const q of this.pulses) if (q.t < p.t) p = q;
+    p.t = seconds; p.T = seconds;
+    if (!p.args) p.args = new Float32Array(10);
+    const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
   }
 
-  // input.power[i]: { down, pressed, released, heldMs }.  aim: { x, y, z, hit }.  Returns the name of the form in use.
-  update(dt, input, player, aim, setCharge) {
-    let hint = '';
-    // keep the aim within reach of the player
+  // input: { sel: 0..3, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir } }   (dx right, dy up on the pad)
+  // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
+  update(dt, input, player, aim, camYaw, mapSize) {
+    const c = input.cast, sel = input.sel, area = input.area;
+    const whole = area >= WHOLE;
+    // the middle of the area: the aim, kept within reach; the whole map has its middle in the middle
     let ax = aim.x, az = aim.z; const ay = aim.y;
     const ddx = ax - player.x, ddz = az - player.z, dist = Math.hypot(ddx, ddz);
     if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
-    const dirl = Math.max(dist, 0.001), dx = ddx / dirl, dz = ddz / dirl;
-    const atSky = !aim.hit;
-    this.sky.rain = 0;
+    const R = whole ? 1e5 : radiusOf(area), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
+    const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
+    // which way: the pad's slide turned to the way the camera looks
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    let dx = sin, dz = -cos;                                                   // away from the eye, if no way is given
+    const hasDir = !!c.hasDir;
+    if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = Math.hypot(wx, wz) || 1; dx = wx / l; dz = wz / l; }
+    let hint = '';
+    this.tapped = -1; this.sky.rain = 0;
 
-    for (let i = 0; i < 4; i++) {
-      const p = input.power[i], h = this.held[i];
-      if (p.pressed) { h.on = true; h.charge = 0; h.still = 0; h.px = ax; h.pz = az; h.anchorX = ax; h.anchorZ = az; h.form = ''; this.casts++; }
-      if (h.on && p.down) {
-        const heldS = p.heldMs / 1000;
-        if (p.heldMs > TAP_MS) {
-          h.charge = clamp((heldS - TAP_MS / 1000) / GROW_S, 0, 1);
-          // has the aim stayed on one spot?
-          if (Math.hypot(ax - h.anchorX, az - h.anchorZ) > 7 + dist * 0.06) { h.anchorX = ax; h.anchorZ = az; h.still = 0; } else h.still += dt;
-          const c = h.charge;
-          if (i === WIND) {
-            if (h.still > 1.3) { h.form = 'Whirl'; this._set(0, h.anchorX, h.anchorZ, 22 + 26 * c, 1, 0, 0, 30 + 60 * c, 1, h.anchorX, h.anchorZ, ay); }
-            else { h.form = 'Stream'; this._set(0, ax, az, 10 + 18 * c, 1, dx, dz, 26 + 60 * c, 0, player.x + dx * 2, player.z + dz * 2, ay); }
-          } else if (i === FIRE) {
-            if (h.still > 1.0) { h.form = 'Heat'; const g = clamp((h.still - 1.0) / 3, 0, 1); this._set(1, h.anchorX, h.anchorZ, 8 + 34 * g, 2, 0, 0, 900 + 2600 * g, 1, h.anchorX, h.anchorZ, ay); }
-            else { h.form = 'Line of fire'; this._set(1, ax, az, 4.5, 2, 0, 0, 7000, 0, h.px, h.pz, ay); }
-          } else if (i === WATER) {
-            if (atSky) { h.form = 'Rain'; this._clear(2); this.sky.rain = 0.4 + 0.6 * c; this.sky.rainX = ax; this.sky.rainZ = az; }
-            else {
-              h.form = h.still > 1.6 ? 'Spring' : 'Jet';
-              this._set(2, ax, az, 6 + 9 * c, 3, 0, 0, 1.4 + 3.2 * c, 0, ax, az, ay);
-              if (h.still > 1.6 && !h.sprung) {
-                h.sprung = true;
-                if (this.springs.length >= 2) this.springs.shift();
-                this.springs.push({ x: h.anchorX, z: h.anchorZ });
-              }
-            }
-          } else {
-            if (h.still > 1.3) { h.form = 'Gather'; this._set(3, h.anchorX, h.anchorZ, 12 + 14 * c, 4, 0, 0, 5 + 9 * c, 2, h.anchorX, h.anchorZ, ay); }
-            else { h.form = 'Lighter'; this._set(3, ax, az, 10 + 26 * c, 4, 0, 0, 1.7 + 1.0 * c, 0, ax, az, ay); }
-          }
-          setCharge(i, c);
-          hint = h.form;
-        }
-        h.px = ax; h.pz = az;
+    if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; }
+    const i = this.active;
+    if (i >= 0 && c.down && c.heldMs > TAP_MS) {
+      const ch = this.charge = clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1), show = 0.35 + 0.65 * ch;
+      if (i === WIND) {
+        if (hasDir) { this.form = 'Wind'; this._set(0, mx, mz, R, 1, dx, dz, 12 + 33 * ch, 0, mx, mz, ay, show); }
+        else { this.form = 'Whirl'; this._set(0, mx, mz, R, 1, 0, 0, 14 + 34 * ch, 1, mx, mz, ay, show); }
+      } else if (i === FIRE) {
+        const rate = (700 + 2800 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        this.form = hasDir ? 'Driven fire' : 'Heat';
+        this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show);
+      } else if (i === WATER) {
+        const rate = (0.35 + 1.0 * ch) * Math.min(1, Math.pow(10 / Rs, 1.5));
+        this.form = Rs > 120 ? (hasDir ? 'Driving rain' : 'Rain') : hasDir ? 'Surge' : 'Pour';
+        this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show);
+      } else {
+        const s = 0.5 + 0.5 * ch;
+        if (hasDir) {
+          // up and down on the pad are up and down; left and right pull sideways as the camera sees it
+          const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
+          this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
+          this._set(0, mx, mz, R, 4, cos * px * 15 * s, sin * px * 15 * s, (py > 0 ? 2.5 : 3.2) * s, 3, mx, mz, ay, -py);
+        } else { this.form = 'Gather'; this._set(0, mx, mz, R, 4, 0, 0, 5 + 9 * ch, 2, mx, mz, ay, 0); }
       }
-      if (p.released && h.on) {
-        h.on = false; h.sprung = false; this._clear(i); setCharge(i, 0);
-        if (p.heldMs <= TAP_MS) {
-          // the quick form
-          if (i === WIND) { this._pulse(0.4, ax, az, 15, 1, dx, dz, 150, 0, player.x + dx * 2, player.z + dz * 2, ay); hint = 'Gust'; }
-          else if (i === FIRE) { this._pulse(0.45, ax, az, 5.5, 2, 0, 0, 9000, 0, ax, az, ay); hint = 'Flame'; }
-          else if (i === WATER) { this._pulse(0.6, ax, az, 8, 3, 0, 0, 7, 0, ax, az, ay); hint = 'Burst'; }
-          else { this._pulse(1.1, ax, az, 24, 4, 0, 0, 4.0, 1, ax, az, ay); hint = 'Slam'; }
-        }
+      hint = this.form;
+    }
+    if (c.released && i >= 0) {
+      this._clear(0);
+      if (c.heldMs <= TAP_MS) {
+        // the quick form
+        if (i === WIND) { this._pulse(0.5, mx, mz, R, 1, dx, dz, 55, 0, ay, 1); hint = 'Gust'; }
+        else if (i === FIRE) { this._pulse(0.45, mx, mz, R, 2, 0, 0, 9000 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, 1); hint = 'Flame'; }
+        else if (i === WATER) { this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst'; }
+        else { this._pulse(1.1, mx, mz, R, 4, 0, 0, 4.0, 1, ay, 0); hint = 'Slam'; }
+        this.tapped = i;
       }
+      this.active = -1; this.charge = 0;
     }
     // taps ring on and fade
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < this.pulses.length; k++) {
       const p = this.pulses[k];
-      if (p.t > 0) { const a = p.args, env = Math.min(1, p.t / (p.T * 0.5)); this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[8], a[9], a[10]); p.t -= dt; }
+      if (p.t > 0) { const a = p.args, env = Math.min(1, p.t / (p.T * 0.5)); this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[0], a[1], a[8], a[9]); p.t -= dt; }
       else this._clear(4 + k);
     }
-    // springs keep running
-    for (let k = 0; k < 2; k++) {
-      const s = this.springs[k];
-      if (s) this._set(6 + k, s.x, s.z, 5, 3, 0, 0, 0.9, 0, s.x, s.z, 0); else this._clear(6 + k);
-    }
+    // the mark on the ground: always there faintly for the chosen power, bright while it is cast
+    const m = this.reticle;
+    m.x = ax; m.z = az; m.r = whole ? 0 : R; m.kind = (i >= 0 ? i : sel) + 1;
+    const showDir = hasDir && !((i >= 0 ? i : sel) === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
+    m.dx = dx; m.dz = dz; m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;
+    m.glow = i >= 0 && c.down ? 0.55 + 0.45 * this.charge : 0.2;
     this.hint = hint;
     return hint;
   }

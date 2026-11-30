@@ -1,9 +1,13 @@
 // Touch controls for landscape play.
 //   Left thumb : a stick that appears where the thumb lands. Push a little to walk, more to run, to the rim to sprint.
-//   Right thumb: drag anywhere to look and aim (the aim is the mark in the middle of the picture).
-//   Buttons    : jump, and four powers on an arc around it. A thumb that lands on a power keeps aiming while it
-//                holds the power: tap for the quick form, hold for the form that grows.
+//   Right thumb: drag anywhere to look and aim (the aim is the mark in the middle of the picture, and the ring on the ground).
+//   Powers     : four small buttons choose the power (it stays chosen); a slider sets how big an area it covers,
+//                from a few metres at the bottom to the whole map at the top; the big pad casts it. Tap the pad
+//                for the quick form, hold for the form that grows, and slide the thumb while holding to send it
+//                that way (up is away from you; for gravity up is up).
+//   Jump       : its own button beside the pad.
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
+import { sizeLabel } from '../game/powers.js';
 
 export const POWERS = ['wind', 'fire', 'water', 'gravity'];
 
@@ -16,7 +20,7 @@ const ICONS = {
 };
 
 const MAX_POINTERS = 6;
-const ROLE_NONE = 0, ROLE_STICK = 1, ROLE_LOOK = 2, ROLE_BUTTON = 3;
+const ROLE_NONE = 0, ROLE_STICK = 1, ROLE_LOOK = 2, ROLE_BUTTON = 3, ROLE_CAST = 4, ROLE_SIZE = 5;
 
 export class TouchControls {
   constructor(root) {
@@ -28,7 +32,12 @@ export class TouchControls {
     this.lookDX = 0; this.lookDY = 0;    // look drag since last take(), in CSS pixels
     this.jumpPressed = false;            // true once per press
     this.jumpHeld = false;
-    this.power = POWERS.map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
+    this.sel = 0;                        // the chosen power, 0..3
+    this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
+    // the cast pad: dx, dy is the way the thumb has slid from where it landed (dx right, dy up), if it has
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
+    this.sizeChangedAt = -1e9;           // when the size or the power was last changed (the ring on the ground lights up)
+    this._castX = 0; this._castY = 0;
     this.anyTouch = false;
 
     // pointer slots (fixed size, no garbage while playing)
@@ -63,8 +72,13 @@ export class TouchControls {
     this.elAim = mk('tc-aim');
     const svg = name => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
     this.elJump = mk('tc-btn tc-jump', svg('jump'));
-    this.elPower = POWERS.map(p => mk('tc-btn tc-power tc-' + p, `<div class="tc-charge"></div>${svg(p)}`));
-    this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | index }
+    this.elSel = POWERS.map(p => mk('tc-btn tc-sel tc-' + p, svg(p)));
+    this.elPad = mk('tc-pad tc-' + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
+    this.elPadArrow = this.elPad.children[1]; this.elPadKnob = this.elPad.children[2];
+    this.elSize = mk('tc-size', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
+    this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
+    this._icons = POWERS.map(p => svg(p));
+    this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'pad' | index of a power }
   }
 
   // Places the buttons for the current page size (CSS pixels).
@@ -72,22 +86,45 @@ export class TouchControls {
     const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
     this.W = W; this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));       // scale with the height of the page
-    const rJ = 36 * s, rP = 31 * s, arc = 132 * s;
-    const jx = W - 26 * s - rJ, jy = H - 20 * s - rJ;
+    const rPad = 46 * s, rJ = 29 * s, rS = 22 * s;
+    const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
       el.style.width = el.style.height = (r * 2) + 'px';
       el.style.left = (cx - r) + 'px'; el.style.top = (cy - r) + 'px';
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    place(this.elJump, jx, jy, rJ, 'jump');
-    // four powers on a quarter circle, from the left of the jump button round to above it
-    for (let i = 0; i < 4; i++) {
-      const a = Math.PI * (1.02 + 0.5 * (i / 3) * 0.96);    // 183.6 deg .. 270 deg (screen y is down)
-      place(this.elPower[i], jx + Math.cos(a) * arc, jy + Math.sin(a) * arc, rP, i);
-    }
+    // the four powers on an arc over the pad, from its left round to above its right side
+    const arc = 104 * s, angles = [203, 231, 259, 287];
+    for (let i = 0; i < 4; i++) { const a = angles[i] * Math.PI / 180; place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i); }
+    place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, 'jump');
+    place(this.elPad, px, py, rPad, 'pad');
+    this.padR = rPad;
+    // the size slider: upright at the right edge, above the powers
+    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(287 * Math.PI / 180) * arc - rS - 12 * s;
+    this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
+    const e = this.elSize.style; e.left = this.size.x + 'px'; e.top = this.size.y + 'px'; e.width = this.size.w + 'px'; e.height = this.size.h + 'px';
     this.stickR = 58 * s;
     this.elStick.style.width = this.elStick.style.height = (this.stickR * 2) + 'px';
+    this._showSel(); this._showSize();
+  }
+
+  // Chooses a power (0..3).
+  setSel(i) { if (i === this.sel) return; this.sel = i; this.sizeChangedAt = performance.now(); this._showSel(); }
+  setArea(a) { a = Math.max(0, Math.min(1, a)); if (a === this.area) return; this.area = a; this.sizeChangedAt = performance.now(); this._showSize(); }
+  _showSel() {
+    for (let i = 0; i < 4; i++) this.elSel[i].classList.toggle('sel', i === this.sel);
+    this.elPad.className = 'tc-pad tc-' + POWERS[this.sel] + (this.cast.down ? ' on' : '');
+    this.elPadKnob.innerHTML = this._icons[this.sel];
+  }
+  _showSize() {
+    const a = this.area, q = Math.round(a * 200);
+    if (this.elSize._q === q) return; this.elSize._q = q;
+    this.elSizeFill.style.height = (4 + a * 96) + '%';
+    this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
+    const label = sizeLabel(a);
+    if (this.elSizeLabel.textContent !== label) this.elSizeLabel.textContent = label;
+    this.elSize.classList.toggle('whole', label === 'whole map');
   }
 
   setEnabled(on) { this.enabled = on; this.root.style.visibility = on ? 'visible' : 'hidden'; if (!on) this.releaseAll(); }
@@ -95,18 +132,45 @@ export class TouchControls {
   releaseAll() {
     for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1) this._release(i, performance.now());
     this._keys.clear(); this._keyMove = false; this.moveX = this.moveY = 0; this.sprint = false; this.jumpHeld = false;
+    if (this.cast.down) this._castEnd(performance.now());
   }
 
   // Call once per frame after reading: clears the per-frame parts.
   take(now) {
     this.lookDX = 0; this.lookDY = 0; this.jumpPressed = false;
-    for (const p of this.power) { p.pressed = false; p.released = false; if (p.down) p.heldMs = now - p.since; }
+    const c = this.cast; c.pressed = false; if (c.released) { c.released = false; c.hasDir = false; } if (c.down) c.heldMs = now - c.since;
   }
 
   _slot(id) { for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] === id) return i; return -1; }
   _hit(x, y) {
     for (let i = 0; i < this.buttons.length; i++) { const b = this.buttons[i]; const dx = x - b.cx, dy = y - b.cy; if (dx * dx + dy * dy < b.r * b.r * 1.3) return i; }
     return -1;
+  }
+  _inSize(x, y) { const z = this.size; return x > z.x - 12 && x < z.x + z.w + 14 && y > z.y - 10 && y < z.y + z.h + 10; }
+  _sizeFrom(y) { const z = this.size, pad = z.w / 2; this.setArea(1 - (y - z.y - pad) / Math.max(1, z.h - 2 * pad)); }
+
+  _castBegin(now, x, y) {
+    const c = this.cast; if (c.down) return;
+    c.down = true; c.since = now; c.pressed = true; c.released = false; c.heldMs = 0; c.dx = 0; c.dy = 0; c.hasDir = false;
+    this._castX = x; this._castY = y;
+    this.elPad.classList.add('on'); this._showPad(0, 0);
+  }
+  _castMove(x, y) {
+    // the way the thumb has slid from where it landed: once past a third of the pad it gives a direction
+    const c = this.cast, R = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
+    if (d > R * (c.hasDir ? 0.16 : 0.32)) { c.hasDir = true; c.dx = ox / d; c.dy = -oy / d; } else c.hasDir = false;
+    const k = d > R ? R / d : 1; this._showPad(ox * k, oy * k);
+  }
+  _castEnd(now) {
+    const c = this.cast; if (!c.down) return;
+    c.down = false; c.released = true; c.heldMs = now - c.since;
+    this.elPad.classList.remove('on'); this._showPad(0, 0); this.setCharge(0);
+  }
+  _showPad(ox, oy) {
+    this.elPadKnob.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
+    const c = this.cast;
+    this.elPadArrow.style.opacity = c.down && c.hasDir ? '1' : '0';
+    if (c.hasDir) this.elPadArrow.style.transform = `rotate(${(Math.atan2(c.dx, c.dy) * 180 / Math.PI).toFixed(0)}deg)`;
   }
 
   _down(e) {
@@ -121,10 +185,14 @@ export class TouchControls {
     const hit = this._hit(x, y);
     const now = performance.now();
     if (hit >= 0) {
+      const b = this.buttons[hit];
+      if (b.kind === 'pad') { this._role[s] = this.cast.down ? ROLE_NONE : ROLE_CAST; this._castBegin(now, x, y); return; }
       this._role[s] = ROLE_BUTTON; this._btn[s] = hit;
-      const b = this.buttons[hit]; b.el.classList.add('on');
+      b.el.classList.add('on');
       if (b.kind === 'jump') { this.jumpPressed = true; this.jumpHeld = true; }
-      else { const p = this.power[b.kind]; p.down = true; p.since = now; p.pressed = true; p.released = false; p.heldMs = 0; p.drag = 0; }
+      else this.setSel(b.kind);
+    } else if (this._inSize(x, y)) {
+      this._role[s] = ROLE_SIZE; this._sizeFrom(y);
     } else if (x < this.W * 0.42 && !this._hasRole(ROLE_STICK)) {
       this._role[s] = ROLE_STICK; this._stickX = x; this._stickY = y; this._showStick(x, y, 0, 0);
     } else {
@@ -156,10 +224,10 @@ export class TouchControls {
       this._showStick(this._stickX, this._stickY, ox, oy);
     } else if (role === ROLE_LOOK) {
       this.lookDX += dx; this.lookDY += dy;
-    } else if (role === ROLE_BUTTON) {
-      // a thumb holding a power also aims
-      const b = this.buttons[this._btn[s]];
-      if (b.kind !== 'jump') { this.lookDX += dx; this.lookDY += dy; this.power[b.kind].drag += Math.abs(dx) + Math.abs(dy); }
+    } else if (role === ROLE_CAST) {
+      this._castMove(x, y);
+    } else if (role === ROLE_SIZE) {
+      this._sizeFrom(y);
     }
   }
 
@@ -171,10 +239,10 @@ export class TouchControls {
   _release(s, now) {
     const role = this._role[s];
     if (role === ROLE_STICK) { this.moveX = 0; this.moveY = 0; this.sprint = false; this.elStick.style.opacity = '0'; }
+    else if (role === ROLE_CAST) this._castEnd(now);
     else if (role === ROLE_BUTTON) {
       const b = this.buttons[this._btn[s]]; b.el.classList.remove('on');
       if (b.kind === 'jump') this.jumpHeld = false;
-      else { const p = this.power[b.kind]; if (p.down) { p.down = false; p.released = true; p.heldMs = now - p.since; } this.setCharge(b.kind, 0); }
     }
     this._id[s] = -1; this._role[s] = ROLE_NONE; this._btn[s] = -1;
   }
@@ -187,28 +255,33 @@ export class TouchControls {
     this.elStick.classList.toggle('sprint', this.sprint);
   }
 
-  // 0..1 ring around a power button, showing how far the held form has grown.
-  setCharge(i, v) {
-    const el = this.elPower[i].firstChild;
+  // 0..1 ring around the cast pad, showing how far the held power has grown.
+  setCharge(v) {
+    const el = this.elPad.firstChild;
     const q = Math.round(v * 40);
     if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; }
   }
 
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-4 choose a power, [ and ] change the size,
+  // F casts, and the arrow keys held with F send it that way.
   _key(e, down) {
     if (!this.enabled || e.repeat) return;
     const k = e.key.toLowerCase();
     const now = performance.now();
     if (down) this._keys.add(k); else this._keys.delete(k);
+    const K = this._keys;
     if ('wasd'.includes(k) || k === 'shift') {
-      const K = this._keys;
       const x = (K.has('d') ? 1 : 0) - (K.has('a') ? 1 : 0), y = (K.has('w') ? 1 : 0) - (K.has('s') ? 1 : 0);
       const l = Math.hypot(x, y) || 1;
       this.moveX = x / l; this.moveY = y / l; this.sprint = K.has('shift') && (x !== 0 || y !== 0);
     } else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
-    else if (k >= '1' && k <= '4') {
-      const p = this.power[+k - 1];
-      if (down && !p.down) { p.down = true; p.since = now; p.pressed = true; p.heldMs = 0; p.drag = 0; }
-      else if (!down && p.down) { p.down = false; p.released = true; p.heldMs = now - p.since; this.setCharge(+k - 1, 0); }
+    else if (k >= '1' && k <= '4') { if (down) this.setSel(+k - 1); }
+    else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
+    else if (k === 'f') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
+    if (k.startsWith('arrow') && this.cast.down) {
+      const x = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), y = (K.has('arrowup') ? 1 : 0) - (K.has('arrowdown') ? 1 : 0), l = Math.hypot(x, y);
+      const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; }
+      this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
   }
 }

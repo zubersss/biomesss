@@ -1,4 +1,4 @@
-import { FRAME, FIELD_READ, SKY } from './common.js';
+import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { GRID } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 
@@ -19,6 +19,7 @@ ${FRAME}
 @group(1) @binding(9) var sRep : sampler;
 ${FIELD_READ}
 ${SKY}
+${MARK}
 ${CLOUD_SAMPLE}
 
 struct VOut {
@@ -132,6 +133,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   let fogAmt = 1.0 - exp(-dist * F.fog.a);
   col = mix(col, skyColor(-view) * 0.9 + F.fog.rgb * 0.1, fogAmt);
   col = col * v.haze.a + v.haze.rgb;
+  let mark = groundMark(xz, gw.x + gw.y);
+  col = mix(col, mark.rgb, mark.a);
   return vec4f(col, 1.0);
 }
 `;

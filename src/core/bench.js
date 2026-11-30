@@ -22,15 +22,19 @@ export class BenchDriver {
   constructor() {
     this.moveX = 0; this.moveY = 0; this.sprint = false; this.jumpPressed = false; this.jumpHeld = false;
     this.lookDX = 0; this.lookDY = 0;
-    this.power = [0, 1, 2, 3].map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
+    // the powers, as the touch controls offer them: which, how big an area, and the cast pad
+    this.sel = 0; this.area = 0.2;
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
     this.wantPitch = 0.2; this.wp = 0; this.t = 0;
   }
-  begin(segment) { this.seg = segment; this.wp = 0; this.t = 0; this.wantPitch = 0.2; for (const p of this.power) { p.down = false; p.pressed = false; p.released = false; } }
-  take() { this.lookDX = 0; this.lookDY = 0; this.jumpPressed = false; for (const p of this.power) { p.pressed = false; p.released = false; } }
+  begin(segment) { this.seg = segment; this.wp = 0; this.t = 0; this.wantPitch = 0.2; const c = this.cast; c.down = false; c.pressed = false; c.released = false; this._casting = null; }
+  take() { this.lookDX = 0; this.lookDY = 0; this.jumpPressed = false; this.cast.pressed = false; this.cast.released = false; }
   setCharge() {}
-  releaseAll() { for (const p of this.power) { if (p.down) { p.down = false; p.released = true; } } this.moveX = this.moveY = 0; }
+  releaseAll() { const c = this.cast; if (c.down) { c.down = false; c.released = true; } this._casting = null; this.moveX = this.moveY = 0; }
 
   // t: seconds into the segment. Sets this frame's "thumbs".
+  // A cast: { t, power, hold (s; none = tap), area (0..1 on the size slider; 0.2 if none), dir: [right, up] on the pad (none: thumb stays put),
+  //           pitch, yaw, sweep, jump }
   update(t, dt, player, camera, nowMs) {
     const seg = this.seg; this.t = t;
     // ---- walking the waypoints
@@ -50,13 +54,18 @@ export class BenchDriver {
       const c = casts[i], end = c.t + (c.hold || 0.1);
       if (t >= c.t && t < end) holding = c;
     }
-    for (let i = 0; i < 4; i++) {
-      const p = this.power[i];
-      const want = holding && holding.power === i;
-      if (want && !p.down) { p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0; }
-      else if (!want && p.down) { p.down = false; p.released = true; p.heldMs = nowMs - p.since; }
-      if (p.down) p.heldMs = nowMs - p.since;
+    const p = this.cast;
+    if (holding !== this._casting) {
+      if (p.down) { p.down = false; p.released = true; p.heldMs = nowMs - p.since; }
+      else if (holding) {
+        // choose the power and the size first, then press
+        this.sel = holding.power; this.area = holding.area === undefined ? 0.2 : holding.area;
+        p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0;
+        p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0;
+        this._casting = holding;
+      } else this._casting = null;
     }
+    if (p.down) p.heldMs = nowMs - p.since;
     if (holding) {
       this.wantPitch = holding.pitch !== undefined ? holding.pitch : 0.16;
       if (holding.yaw !== undefined) wantYaw = holding.yaw;
