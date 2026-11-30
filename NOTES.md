@@ -148,7 +148,10 @@ plain messages, decide technical questions yourself, ask only about money, accou
   the map's corner (cliff top here, sea on the test ground), so the player began 80 m up. `sim.jumpTo(x, z)`
   now points it at the right spot and lets the answers already on their way pass; the benchmark's jumps use it.
 - Not done yet for the desert: sound has not been listened to; the figure does not take the land's shadow;
-  sand streaming off crests in the prevailing wind is faint; no time of day; trunks cannot be bumped into.
+  no time of day; trunks cannot be bumped into.
+- The desert's prevailing wind is 6.75 m/s on purpose: just under the 7 m/s that lifts sand on the flat, so sand
+  streams only where the land speeds the air up (measured after 10 s: a quarter of the dune field over 7 m/s,
+  crests at 9, about 700 m3 of sand in the air; at 5.8 m/s it was 2 % and next to nothing).
 
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
 Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:

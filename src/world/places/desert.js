@@ -12,7 +12,8 @@ import { scatter } from '../scatter.js';
 export const meta = {
   id: 'desert', name: 'Dune desert', size: 3072, n: 1024, seaLevel: -500,
   start: [734, 2236], startYaw: 0.82,          // on the rock above the oasis
-  wind: [5.6, 1.6],           // prevailing wind, m/s (x, z): from the west-north-west
+  wind: [6.5, 1.85],          // prevailing wind, m/s (x, z): from the west-north-west. Just under what lifts sand on the
+                              // flat (7 m/s), so that it streams off the windward slopes and crests, where the air speeds up
   airTemp: 33, snowLine: 6000,
   look: 'desert', devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
