@@ -17,7 +17,7 @@ h.brush(0, { kind: 2, x: X, z: Z, r: 5.5, s: 9000 });
 await h.run(14);
 h.clearBrushes();
 const out = { fuelCells0: Math.round(fuel0), wetnessOfBand: +wetBand.toFixed(2), frames: [] };
-for (const t of (g.world.quickFire ? [3, 12] : [3, 10, 20, 35, 60])) {
+for (const t of (g.world.quickFire ? [3, 12] : location.search.includes('midfire') ? [3, 10, 22] : [3, 10, 20, 35, 60])) {
   await h.run(Math.round(t * 30) - (out.frames.length ? Math.round(out.frames[out.frames.length - 1].t * 30) : 0));
   const S = await h.read('S'); const Xf = await h.read('X');
   let burning = 0, minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, charred = 0, maxT = 0, beyond = 0;

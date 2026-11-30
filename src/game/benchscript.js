@@ -49,6 +49,24 @@ export function testScript(totalSeconds = 600) {
   return s;
 }
 
+// The quick check, a little over two minutes: no ladder and no parts table, only the places where the last
+// benchmark stuttered or the governor wavered. Enough to tell whether a fix worked.
+export function checkScript() {
+  return [
+    { name: 'calm: standing, then walking', dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, 'walk']] },
+    { name: 'dunes: wind, then water and heat close by', dur: 34, at: [2420, 1280], yaw: 1.3, face: 1.3,
+      casts: [{ t: 3, power: WIND, hold: 7, pitch: 0.05, sweep: 0.35 }, { t: 12, power: WATER, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }] },
+    { name: 'meadow: fire, wind, rain', dur: 32, at: [900, 2150], yaw: 3.0, face: 3.0,
+      casts: [{ t: 2, power: FIRE, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND, hold: 7, pitch: 0.06, sweep: 0.2 }, { t: 18, power: WATER, hold: 8, pitch: -0.55 }, { t: 28, power: GRAV, pitch: 0.06 }] },
+    { name: 'snow slope: heat, blizzard', dur: 22, at: [1536, 800], yaw: 0, face: 0,
+      casts: [{ t: 2, power: FIRE, hold: 7, pitch: 0.0 }, { t: 11, power: WIND, hold: 8, pitch: -0.02, sweep: 0.4 }] },
+    { name: 'everything at once', dur: 38, at: [860, 2300], yaw: 2.4, jumpEvery: 5,
+      go: [[900, 2330, 'sprint'], [960, 2300, 'sprint'], [960, 2240, 'sprint'], [900, 2210, 'sprint'], [850, 2250, 'sprint'], [880, 2320, 'run']],
+      casts: [{ t: 2, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.6 }, { t: 10, power: WIND, hold: 7, pitch: 0.05, sweep: 0.4 }, { t: 19, power: WATER, hold: 7, pitch: 0.07, sweep: 0.3 },
+              { t: 28, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.5 }, { t: 35, power: GRAV }] },
+  ];
+}
+
 // A half-minute version for trying the benchmark itself.
 export function quickScript(seconds = 12) {
   return [

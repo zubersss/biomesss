@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -15,18 +15,21 @@ export const MAX_BRUSHES = 8;
 const CYCLE = 8;               // steps after which the pattern of current copies repeats (periods 1, 2, 4)
 
 // How often each stage runs, for each level of "how coarse may the simulation be". [every n frames, on which one].
-// The phone's first benchmark showed what uneven turns cost: frames with a heavy stage finished 8 ms later than
-// frames without. So the turns are arranged for the same load on every frame:
-//   level 0: every stage every frame.
-//   level 1: sand and snow on one frame; ground state, wind and gravity together on the next.
-//   level 2: a round of four frames: sand and snow | water | ground state, wind, gravity | water.
+// Arranged for the same load on every frame, from what the phone's benchmark measured each stage to cost at
+// full clock (ms): sand and snow 1.95, water depth 0.52, water flux 0.35, ground state 0.56, wind 0.16.
+//   level 0: every stage every frame (about 3.5 ms).
+//   level 1: sand and snow on one frame (1.95); water and ground state on the next (1.4).
+//            This is where the game starts: half the cost, and nothing the eye can tell at 15 steps a second.
+//   level 2: a round of four frames: sand and snow | water | ground state | water.
+// Wind and gravity run every frame at every level: they cost next to nothing, and the wind in bigger steps
+// made fire run faster down wind (the fire test caught it).
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
 const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3] };
 export const SCHEDULES = [
   { ...ALWAYS },
-  { ...ALWAYS, 'sand and snow': [2, 0], 'ground state': [2, 1], 'wind': [2, 1], 'gravity': [2, 1] },
-  { ...ALWAYS, 'sand and snow': [4, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [4, 2], 'wind': [4, 2], 'gravity': [4, 2] },
+  { ...ALWAYS, 'sand and snow': [2, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [2, 1] },
+  { ...ALWAYS, 'sand and snow': [4, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [4, 2] },
 ];
 const SLABS = { 'clouds': 4 };      // stages that do a part of their field each frame instead of all of it on their turn
 
@@ -61,8 +64,8 @@ export class Sim {
 
   // Declares a stage. inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field.
   // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
-  declare(name, code, inputs, outputs, { samplers = 0, buffer = null } = {}) {
-    this.specs.push({ name, code, inputs, outputs, samplers, buffer });
+  declare(name, code, inputs, outputs, { samplers = 0, buffers = [] } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, buffers });
   }
 
   // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
@@ -75,7 +78,7 @@ export class Sim {
       for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.f.depth > 1 ? '3d' : '2d'));
       for (let k = 0; k < sp.samplers; k++) entries.push(L.samp(b++, 'c'));
       for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
-      if (sp.buffer) entries.push(L.buf(b++, 'c'));
+      for (const bf of sp.buffers) entries.push(L.buf(b++, 'c'));
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
@@ -94,7 +97,7 @@ export class Sim {
           for (const i of sp.inputs) res.push(i.f instanceof Field ? (i.fresh ? i.f.after(s, k) : i.f.old(s, k)).view : i.f.view);
           for (let j = 0; j < sp.samplers; j++) res.push(this.sLin);
           for (const o of sp.outputs) res.push(o.target(s, k).view);
-          if (sp.buffer) res.push(sp.buffer);
+          for (const bf of sp.buffers) res.push(bf);
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
@@ -134,9 +137,17 @@ export class Sim {
     const fresh = f => ({ f, fresh: true });
 
     this.maxParticles = 65536; this.particleCount = this.maxParticles;
-    this.particleBuf = device.createBuffer({ label: 'particles', size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.particleBuf = device.createBuffer({ label: 'particles', size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    // the particles' own count of themselves: per kind, how many are in view and how much of the picture they cover
+    this.censusBuf = device.createBuffer({ label: 'particle census', size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    this.census = new Uint32Array(CENSUS_SLOTS);
+    this.seeThrough = 0;          // how much of the picture all particle cards cover together, in screens (a frame or two ago)
+    this.puffs = 0;               // the same for the big soft puffs alone
+    this.particleGate = 1;        // how freely new big puffs may be born, 0..1
+    this.smallGate = 1;           // and the small ones (sand, snow, leaves, rain, embers, lifted water)
     this.probeBuf = device.createBuffer({ label: 'probe', size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.probeBytes = PROBES * PROBE_FLOATS * 4;
+    this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: this.probeBytes + CENSUS_SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
     this.probePoints = new Float32Array(PROBES * 2);
     this.coverRead = { buf: device.createBuffer({ label: 'cover read', size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
@@ -154,8 +165,8 @@ export class Sim {
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V)], [Cover]);
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffer: this.particleBuf });
-    this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffer: this.probeBuf });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
   }
@@ -187,7 +198,7 @@ export class Sim {
 
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
-    this.tGround?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy();
+    this.tGround?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
     this.coverRead?.buf.destroy();
   }
@@ -219,6 +230,9 @@ export class Sim {
     if (this.steps === 0) { this.finePrev[0] = this.fineOrigin[0] + 2 * FINE_N; }       // first step: everything is new
     u[36] = this.fineOrigin[0]; u[37] = this.fineOrigin[1]; u[38] = this.finePrev[0]; u[39] = this.finePrev[1];
     u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0; u[45] = pl.speed;
+    // for counting what the particles cover: the picture's size, and the gate on new big puffs
+    u[23] = world.pxAt1m; u[27] = world.viewH; u[46] = this.particleGate; u[47] = world.viewW; u[34] = this.smallGate;
+    u.set(cam.viewProj, SIM_HEAD + MAX_BRUSHES * 12 + 32);
     u.set(world.brushes, SIM_HEAD);
     const src = this.map.sources;
     for (let i = 0; i < 4; i++) {
@@ -247,6 +261,7 @@ export class Sim {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
       }
+      if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);
       pass.setPipeline(st.pipeline); pass.setBindGroup(1, st.groups[c]);
@@ -257,7 +272,11 @@ export class Sim {
     this.steps++;
     // hand the probe results to a free read-back buffer
     this._pending = null;
-    for (const r of this.probeRead) if (!r.busy) { enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, r.buf.size); this._pending = r; break; }
+    for (const r of this.probeRead) if (!r.busy) {
+      enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, this.probeBytes);
+      enc.copyBufferToBuffer(this.censusBuf, 0, r.buf, this.probeBytes, CENSUS_SLOTS * 4);
+      this._pending = r; break;
+    }
     // about twice a second: what lies on the ground, for the camera and the aim
     const cr = this.coverRead;
     if (s % 16 === 3 && !cr.busy && !this.off.has('cover')) {
@@ -282,8 +301,16 @@ export class Sim {
     const r = this._pending; if (!r) return;
     this._pending = null; r.busy = true;
     r.buf.mapAsync(GPUMapMode.READ).then(() => {
-      this.probe.set(new Float32Array(r.buf.getMappedRange()));
-      r.buf.unmap(); r.busy = false; this.probeAge = 0; this.probeReady = true;
+      const range = r.buf.getMappedRange();
+      this.probe.set(new Float32Array(range, 0, this.probeBytes / 4));
+      const c = this.census; c.set(new Uint32Array(range, this.probeBytes, CENSUS_SLOTS));
+      r.buf.unmap(); r.busy = false; this.probeReady = true;
+      // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
+      let all = 0; for (let k = 17; k < 27; k++) all += c[k];
+      this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
+      // ... and capped: new puffs are born freely up to one screen's worth, and not at all from two and a half.
+      this.particleGate = Math.max(0, Math.min(1, (2.5 - this.puffs) / 1.5));
+      this.smallGate = Math.max(0, Math.min(1, (5 - (this.seeThrough - this.puffs)) / 2));
     }, () => { r.busy = false; });
   }
 

@@ -82,6 +82,8 @@ export class Benchmark {
     this.refMs = new Float32Array(MAXF);                     // how long the reference stage took (tells the GPU's clock)
     this.unitMs = new Float32Array(MAXF);                    // how long the pure load took (ladder)
     this.lvP = new Uint8Array(MAXF); this.lvS = new Uint8Array(MAXF);
+    this.cover = new Float32Array(MAXF);                     // see-through layers: how much of the picture the particle cards covered, in screens
+    this.topSlot = new Uint8Array(MAXF); this.topMs = new Float32Array(MAXF);     // the part the GPU spent longest on, and how long
     const nt = (hooks.timerNames || []).length;
     this.slotSum = new Float64Array(nt); this.slotWork = new Float64Array(nt); this.slotRuns = new Uint32Array(nt); this.slotFrames = 0;
     this.n = 0; this.running = false; this.driver = new BenchDriver();
@@ -124,12 +126,13 @@ export class Benchmark {
   }
 
   // Call at the end of each frame with what was measured. The GPU's numbers are filled in later.
-  record(interval, js, megapixels, events, nowMs) {
+  record(interval, js, megapixels, events, nowMs, cover = 0) {
     const i = this.n; if (i >= MAXF) return -1;
+    this.cover[i] = cover; this.topMs[i] = 0;
     this.interval[i] = interval; this.js[i] = js; this.total[i] = 0; this.busy[i] = 0; this.refMs[i] = 0; this.unitMs[i] = 0; this.res[i] = megapixels;
     this.seg[i] = this.segIndex; this.mode[i] = this.cost ? COSTING : this.ladder ? LADDER : PLAY;
     const lv = this.h.levels(); this.lvP[i] = lv[0]; this.lvS[i] = lv[1];
-    if (interval > 50 && i > 5 && !this.special) this.hitches.push({ t: this.elapsed, ms: interval, why: events.near(nowMs, 300).filter(e => !e.startsWith('bench:')).slice(-3).join('; ') || 'no event near it' });
+    if (interval > 50 && i > 5 && !this.special) this.hitches.push({ t: this.elapsed, ms: interval, i, why: events.near(nowMs, 300).filter(e => !e.startsWith('bench:')).slice(-3).join('; ') || 'no event near it' });
     this.n++;
     return i;
   }
@@ -138,6 +141,8 @@ export class Benchmark {
   gpuTimes(i, ms, busy) {
     if (i < 0 || i >= MAXF) return;
     this.busy[i] = busy; this.refMs[i] = ms[this.h.clockSlot] || 0; this.unitMs[i] = ms[this.h.unitSlot] || 0;
+    let top = 0; for (let k = 1; k < ms.length; k++) if (ms[k] > ms[top]) top = k;
+    this.topSlot[i] = top; this.topMs[i] = ms[top] || 0;
     if (this.mode[i] !== PLAY) return;
     // times are also added up as work at full clock (time x how fast the GPU was clocked on that frame)
     const ref = this.h.info().ref, clock = ref > 0 && this.refMs[i] > 0 ? Math.min(1, ref / this.refMs[i]) : 1;
@@ -214,7 +219,7 @@ export class Benchmark {
     // how fast the GPU was clocked over a run of frames, from the reference stage (1 = as fast as while loading)
     const clockOf = (a, b) => { const v = []; for (let k = a; k < b; k++) if (this.refMs[k] > 0) v.push(this.refMs[k]); return ref > 0 && v.length ? Math.min(1.2, ref / median(v)) : 0; };
     const L = [];
-    L.push(`=== BIOMES BENCH build ${info.build} ${new Date().toISOString()} ===`);
+    L.push(`=== BIOMES ${info.title || 'BENCH'} build ${info.build} ${new Date().toISOString()} ===`);
     for (const l of info.lines) L.push(l);
     const secs = pick(this.interval, play).reduce((a, b) => a + b, 0) / 1000;
     L.push(`overall (the route, governor at work): ${f1(secs)} s, ${iv.n} frames, ${f2(iv.n / secs)} fps; late frames ${lateIv} (${f2(100 * lateIv / Math.max(1, iv.n))} %); ` +
@@ -233,6 +238,9 @@ export class Benchmark {
     for (let i = 10; i < n; i++) if (play(i)) { const k = f2(this.res[i]); hist.set(k, (hist.get(k) || 0) + 1); mpSum += this.res[i]; mpN++; hp[this.lvP[i]]++; hs[this.lvS[i]]++; }
     L.push('resolution held (MP: share of time): ' + [...hist.entries()].sort((a, b) => b[0] - a[0]).map(([k, v]) => `${k}: ${Math.round(100 * v / mpN)}%`).join('  ') + `  (mean ${f2(mpSum / Math.max(1, mpN))} MP)`);
     L.push(`particles held (full / half / quarter): ${hp.map(v => pc(v / Math.max(1, mpN))).join(' / ')};  simulation held (every frame / in turns of 2 / in turns of 4): ${hs.map(v => pc(v / Math.max(1, mpN))).join(' / ')}`);
+    // see-through layers
+    const cv = summarize(pick(this.cover, play));
+    L.push(`see-through layers (particle cards, in screens covered): mean ${f2(cv.mean)} p95 ${f2(cv.p95)} max ${f2(cv.max)}; frames over 3 screens: ${f2(100 * pick(this.cover, play).filter(v => v > 3).length / Math.max(1, cv.n))} %`);
     // minute by minute: does it hold when the phone is warm?
     L.push('-- minute by minute: fps | late % | GPU finished p50/p95 | GPU at work ms | clock | work at full clock ms | page ms | MP --');
     let acc = 0, start = 10, minute = 0;
@@ -250,13 +258,16 @@ export class Benchmark {
       }
     }
     // by segment of the route
-    L.push('-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms --');
+    L.push('-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms: mean, busiest second | see-through screens, most --');
     for (let s = 0; s < this.script.length; s++) {
-      const a = [], t = [], bw = []; let i0 = -1, i1 = 0;
-      for (let k = 10; k < n; k++) if (this.seg[k] === s && play(k)) { if (i0 < 0) i0 = k; i1 = k + 1; a.push(this.interval[k]); if (this.total[k] > 0) t.push(this.total[k]); if (this.busy[k] > 0) bw.push(this.busy[k]); }
+      const a = [], t = [], bw = []; let i0 = -1, i1 = 0, cmax = 0;
+      for (let k = 10; k < n; k++) if (this.seg[k] === s && play(k)) { if (i0 < 0) i0 = k; i1 = k + 1; if (this.cover[k] > cmax) cmax = this.cover[k]; a.push(this.interval[k]); if (this.total[k] > 0) t.push(this.total[k]); if (this.busy[k] > 0) bw.push(this.busy[k]); }
       if (a.length < 20) continue;
       const sa = summarize(a), st = summarize(t), sb = summarize(bw), ck = clockOf(i0, i1);
-      L.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1000)} | ${f2(1000 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : '-'}`);
+      // the busiest second: work at full clock over any 30 frames in a row (each frame's time x the clock around it)
+      let peak = 0;
+      if (ref > 0) for (let k = i0; k + 30 <= i1; k += 10) { const c = clockOf(k, k + 30); let sum = 0, cnt = 0; for (let q = k; q < k + 30; q++) if (this.busy[q] > 0) { sum += this.busy[q]; cnt++; } if (cnt && c) peak = Math.max(peak, sum / cnt * Math.min(1, c)); }
+      L.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1000)} | ${f2(1000 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : '-'}, ${peak ? f1(peak) : '-'} | ${f2(cmax)}`);
     }
     // the ladders
     for (const l of this.ladders) {
@@ -298,7 +309,16 @@ export class Benchmark {
     for (const c of this.changes.slice(0, 40)) L.push(`${mmss(c.t)} ${c.text}`);
     if (this.changes.length > 40) L.push(`... and ${this.changes.length - 40} more`);
     L.push(`-- hitches over 50 ms (${this.hitches.length}) --`);
-    for (const h of this.hitches.slice(0, 30)) L.push(`${mmss(h.t)} ${Math.round(h.ms)} ms: ${h.why}`);
+    // what held each one up: the page's own work, the GPU (and which part of its work), or neither
+    const blame = h => {
+      let b = 0, bi = -1, j = 0;
+      for (let k = Math.max(0, h.i - 2); k <= h.i; k++) { if (this.busy[k] > b) { b = this.busy[k]; bi = k; } if (this.js[k] > j) j = this.js[k]; }
+      const cov = Math.max(this.cover[h.i], this.cover[Math.max(0, h.i - 3)]);
+      if (b > 28 && bi >= 0) return `GPU at work ${Math.round(b)} ms, most of it in ${tn[this.topSlot[bi]] || '?'} (${Math.round(this.topMs[bi])} ms); see-through ${f1(cov)} screens`;
+      if (j > 20) return `page work ${Math.round(j)} ms`;
+      return `neither the page (${f1(j)} ms) nor the GPU (${f1(b)} ms) was busy: from outside the game`;
+    };
+    for (const h of this.hitches.slice(0, 30)) L.push(`${mmss(h.t)} ${Math.round(h.ms)} ms: ${blame(h)}; near it: ${h.why}`);
     if (this.hitches.length > 30) L.push(`... and ${this.hitches.length - 30} more`);
     L.push('errors: ' + (this.errors.length ? this.errors.join(' | ') : 'none'));
     L.push('=== end ===');

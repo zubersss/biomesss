@@ -10,9 +10,10 @@ import { FollowCamera } from './game/camera.js';
 import { Powers } from './game/powers.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
+import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
-import { testScript, quickScript } from './game/benchscript.js';
+import { testScript, quickScript, checkScript } from './game/benchscript.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view');
@@ -82,6 +83,8 @@ async function play(placeId) {
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
     if (params.has('res')) engine.setResolution(+params.get('res'));
+    // (for development: ?schedx=wind:1:0,ground state:2:1 changes when a stage takes its turn in the coarser schedules)
+    if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
     await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
@@ -97,7 +100,8 @@ async function play(placeId) {
       loss: [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, apply: l => engine.setResolution(l) });
     governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
       apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
-    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 0, loss: [7, 10], gain: 1.2, apply: l => engine.sim.setSchedule(l) });
+    // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
+    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
     if (params.has('sched')) governor.force('simulation', +params.get('sched'));
     if (params.has('nogov')) governor.enabled = false;
 
@@ -183,8 +187,8 @@ function frame(t, interval) {
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
   governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
   if (bench && bench.running) {
-    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0);
-    if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration; shell.hint(`benchmark ${Math.floor(e / 60)}:${String(Math.floor(e % 60)).padStart(2, '0')} of about ${Math.round(d / 60)} min`); }
+    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough);
+    if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration, mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; shell.hint(`measuring ${mm(e)} of about ${mm(d)}`); }
   }
   if (shell.meterOn && (stat.frames % 15) === 0) {
     const c = engine.counts;
@@ -198,13 +202,16 @@ function frame(t, interval) {
 
 shell.onChoose = id => { sound.start(); play(id); };
 // ---- the benchmark
-async function startBenchmark(quick) {
+// kind: 'full' (ten minutes), 'check' (two minutes, no ladder), 'quick' (seconds, for trying the benchmark itself)
+async function startBenchmark(kind) {
+  if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
+  const quick = kind === 'quick';
   await play(quick && params.get('place') ? params.get('place') : 'test');
   if (!playing) return;
   touch.setEnabled(false);
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'figure', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : testScript(+(params.get('benchsecs') || 600));
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript() : testScript(+(params.get('benchsecs') || 600));
   bench = new Benchmark(script, {
     governor,
     parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)].slice(0, +(params.get('benchparts') || 99)),
@@ -213,7 +220,7 @@ async function startBenchmark(quick) {
     setUnits: n => { engine.loadUnits = n; },
     // for the ladder and the parts table: the governor stands aside and quality is put at its starting levels
     fixQuality: on => {
-      if (on) { governor.enabled = false; governor.force('resolution', 2); governor.force('particles', 0); governor.force('simulation', 0); }
+      if (on) { governor.enabled = false; governor.force('resolution', 2); governor.force('particles', 0); governor.force('simulation', 1); }
       else { governor.settle(); governor.enabled = !params.has('nogov'); }
     },
     levels: () => { benchLevels[0] = governor.knob('particles').level; benchLevels[1] = governor.knob('simulation').level; return benchLevels; },
@@ -224,7 +231,7 @@ async function startBenchmark(quick) {
     teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.probeReady = false; },
     mark: label => events.mark(label),
     info: () => ({
-      build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
+      title: kind === 'check' ? 'QUICK CHECK' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         'ua: ' + navigator.userAgent,
@@ -244,7 +251,7 @@ function finishBenchmark() {
   shell.report('Benchmark finished', text);
   window.__benchReport = text;
 }
-shell.onBenchmark = () => { sound.start(); startBenchmark(false); };
+shell.onBenchmark = kind => { sound.start(); startBenchmark(kind); };
 shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
@@ -261,5 +268,5 @@ document.addEventListener('visibilitychange', () => {
 window.__game = { startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
-if (params.has('bench')) startBenchmark(params.get('bench') === 'quick');
+if (params.has('bench')) startBenchmark(params.get('bench') || 'full');
 else if (params.has('place')) play(params.get('place'));

@@ -4,26 +4,35 @@
 // 0 (best looking) to n-1 (cheapest), a kind ('pixels', 'work' or 'page') and, per level, how much is lost to
 // the eye by stepping down from it.
 //
-// What it steers on (learned the hard way from the phone's first benchmark):
+// What it steers on (learned the hard way from the phone's benchmarks):
 //   The phone clocks its GPU down when the load is light, so "time until the GPU has finished the frame" sits
-//   near 22 ms whether the frame is easy or twice as heavy. Steering on that time, the first governor gave up
-//   every bit of quality and gained nothing. So this one uses the GPU's own stopwatch:
+//   near 22 to 31 ms whether the frame is easy or three times as heavy. So this governor uses the GPU's own
+//   stopwatch:
 //     busy   how long the GPU worked on the frame (the sum of its passes), at whatever clock it was on
 //     clock  how fast it was clocked, read off a stage that always does the same work: its time at full clock
 //            (learned while loading) divided by its time now
 //     work   busy x clock = the frame's work in "milliseconds at full clock": the one number that does not
 //            move when the phone changes the GPU's clock
-//   and it keeps `work` under a ceiling `cap`: the work per frame at which the phone runs out of clock.
-//   The ceiling is learned: when the GPU is busy for most of the frame (it has no faster clock left) or a
-//   frame comes late, the work at that moment is the ceiling now; it creeps back up slowly afterwards, which
-//   is how a phone that has cooled gets its quality back.
+//   and it keeps `work` under a ceiling `cap`.
+//   What the ladder of the build 15 benchmark showed about this phone:
+//     - It keeps its GPU busy for 50 to 75 % of the frame at *every* clock, on purpose; it only clocks up when
+//       the GPU is busier than that. So "busy 65 %" means nothing. Busier than about 80 % for a while means it
+//       has no faster clock to give: that is saturation.
+//     - Cool, frames first came late at about 27 ms of work per frame (fine at 25).
+//     - After nine minutes it had halved its top clock: fine at 13 ms of work, late at 15.
+//   The game is to ask for what the *warm* phone can keep giving, so the ceiling starts at 11 ms and is never
+//   raised above that. It is lowered when the GPU saturates below it (a hotter phone), and creeps back slowly.
 //
 // Rules it follows:
 //   - Spare capacity is turned into quality one step at a time, and only when the step is predicted to fit.
-//   - Trouble takes a step down at once, cheapest loss first.
-//   - A saving is a trial: it is measured (in work, so the phone's clock cannot hide it), and if it saved
-//     nothing it is put back and that knob is left alone for a while.
-//   - If the page's own work is what is slow, pixel and GPU knobs are not touched.
+//   - Work over the ceiling, or a GPU with no faster clock left, takes a step down at once, cheapest loss first.
+//   - One late frame is a hiccup and costs nothing. Late frames that keep coming (four in three seconds) while
+//     the GPU has room: if the page's own work is slow, pixel and GPU knobs are not touched; otherwise a saving
+//     is tried and judged by whether the late frames stopped.
+//   - A saving is a trial: it is measured (in work, so the phone's clock cannot hide it; or in late frames),
+//     and if it cured nothing it is put back and that knob is left alone for a while. When nothing cures the
+//     late frames, it stops trying for longer and longer.
+//   - A knob that went up and had to come down again soon waits twice as long before its next try.
 //   - The physics is never a knob that can reach "off": its cheapest level is still a running simulation.
 // Without a GPU stopwatch it falls back to the finish time, and learns the idle plateau from savings that
 // saved nothing.
@@ -32,20 +41,20 @@ import { Ring } from './stats.js';
 
 const SETTLE = 8;      // frames to ignore after a change
 const MEASURE = 24;    // frames to measure a trial over (a multiple of 4: slow fields run every 4th frame)
+const LATE_MEASURE = 120;   // and when the question is whether late frames stopped
 
 export class Governor {
   constructor(opt = {}) {
     this.target = opt.target ?? 33.333;       // frame time aimed for
     // ---- steering on work (needs the GPU's stopwatch)
-    // First guess of the ceiling: ms of work at full clock per frame. The first benchmark ran about 11.5 ms of work at
-    // 45 % GPU use with clock to spare, so 14 is a cautious start; the benchmark's ladder is there to replace it.
-    this.capCool = opt.cap ?? 14.0;
+    // The ceiling: ms of work at full clock per frame that the warm phone can sustain (from the benchmark's ladder).
+    this.capCool = opt.cap ?? 11.0;
     this.cap = this.capCool;
     this.fill = opt.fill ?? 0.8;              // share of the ceiling to use
-    this.satUtil = opt.satUtil ?? 0.62;       // GPU busy for more than this share of the frame: no faster clock left
+    this.satUtil = opt.satUtil ?? 0.80;       // GPU busy for more than this share of the frame, for half a second: no faster clock left
     this.ref = 0;                             // time of the reference stage at full clock, ms (0 = not known)
-    this.busy = new Ring(64); this.refNow = new Ring(64);
-    this.clock = 0; this.work = 0; this.util = 0;
+    this.busy = new Ring(64); this.works = new Ring(64); this.lastRef = 0;
+    this.clock = 0; this.work = 0; this.util = 0; this.utilLong = 0;
     // ---- steering on finish time (fallback)
     this.limit = opt.limit ?? 30.0;           // a total above this risks a late frame
     this.budget = opt.budget ?? 27.0;         // step down when the busy end of the window passes this
@@ -59,7 +68,11 @@ export class Governor {
     this.total = new Ring(128); this.js = new Ring(128); this.interval = new Ring(128);
     this.frame = 0;
     this.lastTrouble = -1e9;   // frame number of the last late frame or saturation
-    this.lateRecent = 0;
+    this.lateRecent = 0;       // late frames in about the last 90 (a fading count)
+    this.lateHold = 0;         // frame number until which late frames are not acted on (nothing cured them)
+    this.outsideUntil = 0;     // frame number until which late frames are taken as coming from outside the game
+    this.lateBackoff = 300;
+    this.lastSat = -1e9;       // frame number of the last time the GPU had no faster clock left
     this.wait = 0;             // frames to wait before deciding again
     this.trial = null;         // { knob, from, to, dir, before, start, why }
     this.kindBlocked = { pixels: 0, work: 0, page: 0 };   // frame number until which a kind is known not to help
@@ -73,7 +86,7 @@ export class Governor {
   addKnob({ name, kind, levels, level = 0, loss, apply, gain = 1.0, min = 0 }) {
     const k = { name, kind, levels, level, min, loss: loss || new Array(levels - 1).fill(1), apply,
       gainMs: new Float32Array(Math.max(1, levels - 1)).fill(gain), gainKnown: new Uint8Array(Math.max(1, levels - 1)),
-      blockedUntil: 0, backoff: 150, uselessUntil: 0 };
+      blockedUntil: 0, backoff: 150, uselessUntil: 0, lastUp: -1e9 };
     this.knobs.push(k);
     apply(level);
     return k;
@@ -84,19 +97,22 @@ export class Governor {
   force(name, level) { const k = this.knob(name); if (k && k.level !== level) { k.level = level; k.apply(level); } this.trial = null; this.wait = SETTLE; }
 
   // Forgets recent readings (after the benchmark has been adding load of its own) and waits for fresh ones.
-  settle() { this.busy.clear(); this.refNow.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame; }
+  settle() { this.busy.clear(); this.works.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame; }
   // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
   setReference(ms) { if (ms > 0) this.ref = ms; }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
-  workSample(busy, refMs) { if (busy > 0) this.busy.push(busy); if (refMs > 0) this.refNow.push(refMs); }
+  // (The reference stage may run only every other frame; its last reading stands in between.)
+  workSample(busy, refMs) {
+    if (refMs > 0) { this.lastRef = this.lastRef > 0 ? this.lastRef * 0.7 + refMs * 0.3 : refMs; }
+    if (!(busy > 0) || !(this.lastRef > 0) || !(this.ref > 0)) return;
+    const clock = Math.min(1, this.ref / this.lastRef);
+    if (this.lastRef < this.ref) this.ref += (this.lastRef - this.ref) * 0.02;      // it can run faster than was learned: take that on, gently
+    this.busy.push(busy); this.works.push(busy * clock); this.clock = clock;
+  }
 
   _work() {
-    if (!(this.ref > 0) || this.busy.count < 16 || this.refNow.count < 8) return false;
-    const now = this.refNow.quantile(0.5, 16);
-    if (now < this.ref) this.ref += (now - this.ref) * 0.05;           // it can run faster than was learned: take that on, gently
-    this.clock = Math.min(1, this.ref / now);
-    const busy = this.busy.mean(16);
-    this.util = busy / this.target; this.work = busy * this.clock;
+    if (!(this.ref > 0) || this.works.count < 16) return false;
+    this.util = this.busy.mean(16) / this.target; this.utilLong = this.busy.mean(32) / this.target; this.work = this.works.mean(24);
     return true;
   }
 
@@ -104,7 +120,8 @@ export class Governor {
   update(interval, js, total, refresh = 16.667) {
     this.frame++;
     this.interval.push(interval); this.js.push(js); this.total.push(total);
-    const late = interval > this.target + refresh * 0.5 || total > this.target + 5;
+    const late = interval > this.target + refresh * 0.5;
+    this.lateRecent = this.lateRecent * (1 - 1 / 90) + (late ? 1 : 0);
     const byWork = this._work();
     if (!this.enabled || this.frame < 45) return;     // (the first second and a half after loading settles by itself)
     if (byWork) this._updateWork(late);
@@ -114,20 +131,33 @@ export class Governor {
 
   // ---------------------------------------------------------------- steering on work
   _updateWork(late) {
-    if (this.cap < this.capCool) this.cap = Math.min(this.capCool, this.cap + 0.0005);    // about a millisecond in a minute
-    const saturated = this.util > this.satUtil;
-    if (late || saturated) this.lastTrouble = this.frame;
+    // A lowered ceiling is held for three minutes (heat goes slowly), then creeps back: about a millisecond a minute.
+    if (this.cap < this.capCool && this.frame - this.lastSat > 5400) this.cap = Math.min(this.capCool, this.cap + 0.0005);
+    // Saturated: busy for nearly the whole frame, and still so after the phone has had a second to clock up.
+    const saturated = this.util > this.satUtil && this.utilLong > this.satUtil;
+    const lateOften = this.lateRecent >= 4;
+    // While nothing has cured the late frames they are taken as coming from outside the game: they do not hold quality down.
+    const outside = this.frame < this.outsideUntil;
+    if ((late && !outside) || saturated) this.lastTrouble = this.frame;
+    if (saturated) this.lastSat = this.frame;
+    if (this.lateRecent < 0.5) this.lateBackoff = 300;
     if (this.trial) { this._trialWork(late, saturated); return; }
-    if (this.wait > 0) { this.wait--; if (!late && !saturated) return; }
+    if (this.wait > 0) { this.wait--; if (!saturated) return; }
 
     if (saturated) {
-      // The GPU is busy most of the frame: it is on its fastest clock (for how warm the phone is) and this is its limit.
-      this.cap = Math.max(2, Math.min(this.cap, this.work));
-      this._stepDown('the GPU has no faster clock left'); return;
+      // The GPU is busy nearly all of the frame: it is on its fastest clock (for how warm the phone is) and this is its limit.
+      this.cap = Math.max(3, Math.min(this.cap, this.work));
+      this._stepDown('the GPU has no faster clock left', this.work, 'gpu'); return;
     }
-    if (late) { this._stepDown('late frame'); return; }
-    if (this.work > this.cap * 0.9) { this._stepDown('over the work ceiling'); return; }
-    if (this.frame - this.lastTrouble > 150) this._stepUpWork();
+    if (this.work > this.cap * 0.9) { this._stepDown('over the work ceiling', this.work, 'gpu'); return; }
+    if (lateOften && this.frame >= this.lateHold) {
+      // Late frames with room on the GPU: slow page work, bursts (a screen full of see-through layers), or something
+      // outside the game. Try the cheapest saving; it is kept only if the late frames stop.
+      const page = this.js.quantile(0.9, 24) > this.jsLimit;
+      if (!this._stepDown(page ? 'late frames, page work is slow' : 'late frames', this.work, page ? 'page' : 'late')) this._lateGiveUp(!page);
+      return;
+    }
+    if (this.frame - this.lastTrouble > 150 && (outside || this.lateRecent < 1)) this._stepUpWork();
   }
 
   _stepUpWork() {
@@ -146,19 +176,36 @@ export class Governor {
   _trialWork(late, saturated) {
     const t = this.trial, k = t.knob, age = this.frame - t.start;
     if (age <= SETTLE) return;
-    if (t.dir > 0 && (late || saturated)) {
+    if (late) t.lateDuring++;
+    // A step up fits only if the phone answers it with a faster clock: still busier than 78 % of the frame at the end
+    // of the trial means it had none to give.
+    const full = saturated || (t.dir > 0 && age >= SETTLE + MEASURE && this.util > 0.78);
+    if (t.dir > 0 && (t.lateDuring >= 2 + t.lateBefore * (age - SETTLE) / 90 * 1.5 || full)) {
       // A step up that does not fit: take it back at once, remember the ceiling, wait longer before trying again.
       // (the ceiling is set so that where it was before the step still fits under it)
-      if (saturated) this.cap = Math.max(2, Math.min(this.cap, Math.max(this.work, t.before / 0.88)));
+      if (full) { this.cap = Math.max(3, Math.min(this.cap, Math.max(this.work, t.before / 0.88))); this.lastSat = this.frame; }
       k.level = t.from; k.apply(t.from);
-      k.blockedUntil = this.frame + k.backoff; k.backoff = Math.min(3600, k.backoff * 2);
+      k.backoff = Math.min(7200, k.backoff * 2); k.blockedUntil = this.frame + k.backoff;
       this.onChange(k, t.to, t.from, 'step up did not fit', { work: this.work });
       this.trial = null; this.wait = SETTLE + 10; this.changes++;
       return;
     }
-    if (age < SETTLE + MEASURE) return;
+    const byLate = t.dir < 0 && t.mode !== 'gpu';
+    if (age < SETTLE + (byLate ? LATE_MEASURE : MEASURE)) return;
     const after = this.work, idx = Math.min(t.from, t.to);
-    if (t.dir < 0) {
+    if (byLate) {
+      // Judged by the late frames: kept only if clearly fewer came than before (t.lateBefore is a count per 90 frames).
+      if (t.lateDuring > t.lateBefore * (LATE_MEASURE / 90) * 0.35) {
+        k.level = t.from; k.apply(t.from);
+        k.uselessUntil = this.frame + 1800;
+        this.onChange(k, t.to, t.from, 'late frames kept coming, put back', { late: t.lateDuring });
+        this.changes++;
+        // First time round every knob gets its try, straight away. After that, one try and then leave it be.
+        if (this.lateBackoff > 300) this._lateGiveUp(true); else this.lateRecent = Math.max(this.lateRecent, 4);
+      } else {
+        this.onChange(k, t.from, t.to, 'kept', { late: t.lateDuring });
+      }
+    } else if (t.dir < 0) {
       const gain = t.before - after;
       if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
         k.level = t.from; k.apply(t.from);
@@ -172,10 +219,17 @@ export class Governor {
     } else {
       const cost = Math.max(0.05, after - t.before);
       k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : cost; k.gainKnown[idx] = 1;
-      k.backoff = 150;
       this.onChange(k, t.from, t.to, 'kept', { cost });
     }
     this.trial = null; this.wait = 6;
+  }
+
+  // Nothing cured the late frames: stop trying for a while, longer each time, and (unless the page's own work is
+  // what is slow) take them as coming from outside the game meanwhile.
+  _lateGiveUp(outside) {
+    this.lateHold = this.frame + this.lateBackoff; if (outside) this.outsideUntil = this.lateHold;
+    this.lateBackoff = Math.min(7200, this.lateBackoff * 2);
+    for (const k of this.knobs) k.uselessUntil = 0;
   }
 
   // ---------------------------------------------------------------- steering on finish time (no stopwatch)
@@ -236,7 +290,6 @@ export class Governor {
     } else {
       const cost = Math.max(0, after - t.before);
       k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : Math.max(cost, 0.3); k.gainKnown[idx] = 1;
-      k.backoff = 150;
       this.onChange(k, t.from, t.to, 'kept', { cost });
     }
     this.trial = null; this.wait = 6;
@@ -248,8 +301,11 @@ export class Governor {
     return js > this.jsLimit && js > total * 0.4;
   }
 
-  _stepDown(why, before = this.work) {
-    const pageBound = this._pageBound();
+  // cause: 'gpu' (too much GPU work: never page knobs), 'page' (only page knobs), 'late' (late frames with room on
+  // the GPU: GPU knobs, judged by the late frames), or none (the fallback decides from the page's share of the time).
+  // Returns false when there was nothing left to try.
+  _stepDown(why, before = this.work, cause = '') {
+    const pageBound = cause ? cause === 'page' : this._pageBound();
     let best = null;
     for (const k of this.knobs) {
       if (k.level >= k.levels - 1) continue;
@@ -263,15 +319,20 @@ export class Governor {
       this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
       for (const k of this.knobs) k.uselessUntil = 0;
       this.wait = 60; this.lastReason = why + ', nothing left to give up';
-      return;
+      return false;
     }
-    this._begin(best, best.level + 1, -1, why + (pageBound ? ' (page work is slow)' : ''), before);
+    // A knob that has to come down soon after it went up waits longer before it goes up again.
+    if (this.frame - best.lastUp < 900) best.backoff = Math.min(7200, best.backoff * 2); else best.backoff = Math.max(150, best.backoff / 2);
+    best.blockedUntil = this.frame + best.backoff;
+    this._begin(best, best.level + 1, -1, why + (!cause && pageBound ? ' (page work is slow)' : ''), before, cause);
+    return true;
   }
 
-  _begin(knob, to, dir, why, before) {
+  _begin(knob, to, dir, why, before, mode = '') {
     const from = knob.level;
     knob.level = to; knob.apply(to);
-    this.trial = { knob, from, to, dir, before, start: this.frame, why, lateDuring: 0, peak: 0 };
+    if (dir > 0) knob.lastUp = this.frame;
+    this.trial = { knob, from, to, dir, before, start: this.frame, why, mode, lateDuring: 0, lateBefore: this.lateRecent, peak: 0 };
     this.changes++;
     this.onChange(knob, from, to, why, null);
   }

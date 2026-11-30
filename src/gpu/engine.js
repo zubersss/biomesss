@@ -15,6 +15,7 @@ import { LoadUnit } from './unit.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+const MAX_CANVAS_PIXELS = 3.0e6;
 
 export class Engine {
   constructor(gpu) {
@@ -35,8 +36,12 @@ export class Engine {
 
     // ---- canvas and picture targets
     const cv = gpu.canvas;
-    const dpr = Math.min(window.devicePixelRatio || 1, 4);
-    this.cw = Math.max(16, Math.round(cv.clientWidth * dpr)); this.ch = Math.max(16, Math.round(cv.clientHeight * dpr));
+    // The canvas holds at most about 3 megapixels; in full screen the phone would otherwise ask for 4.4, and the
+    // benchmark showed the last pass alone costing 0.9 ms there. The browser stretches the rest, which costs nothing.
+    let dpr = Math.min(window.devicePixelRatio || 1, 4);
+    const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
+    if (cssW * cssH * dpr * dpr > MAX_CANVAS_PIXELS) dpr = Math.sqrt(MAX_CANVAS_PIXELS / (cssW * cssH));
+    this.cw = Math.max(16, Math.round(cssW * dpr)); this.ch = Math.max(16, Math.round(cssH * dpr));
     if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; }
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
     this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
@@ -90,7 +95,7 @@ export class Engine {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
-      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });
+      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
     progress(0.8, 'Preparing the sky');
     this.cloudUBO = uniformBuffer(device, 'cloud picture', 4);
     this.lSky = layout(device, 'sky', [L.tex(0, 'f'), L.samp(1, 'f'), L.ubo(2, 'f')]);
@@ -203,6 +208,7 @@ export class Engine {
     // ---- the world moves on by one step
     const timer = this.timer;
     if (timer) timer.begin();
+    scene.world.viewW = w; scene.world.viewH = h; scene.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 

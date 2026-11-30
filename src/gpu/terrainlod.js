@@ -14,7 +14,8 @@ export class TerrainLOD {
     const root = LEAF * (1 << (LEVELS - 1));
     this.rootX = map.size / 2 - root / 2; this.rootZ = map.size / 2 - root / 2; this.rootSize = root;
     this.range0 = 44;                  // metres within which the finest level is used; each level doubles it
-    this.inst = new Float32Array(MAX_INST * 4);    // x0, z0, cell size, level
+    this.inst = new Float32Array(MAX_INST * 4);    // x0, z0, cell size, level: finest (nearest) pieces first
+    this._tmp = new Float32Array(MAX_INST * 4); this._perLevel = new Int32Array(LEVELS + 1);
     this.count = 0;
     this.yMin = -60; this.yMax = 520;
     this._stack = new Int32Array(64 * 4);
@@ -46,14 +47,22 @@ export class TerrainLOD {
   _emit(x0, z0, s, level) {
     if (this.count >= MAX_INST) return;
     if (!this._visible(x0, z0, s)) return;
-    const o = this.count++ * 4, inst = this.inst;
+    const o = this.count++ * 4, inst = this._tmp;
     inst[o] = x0; inst[o + 1] = z0; inst[o + 2] = s / GRID; inst[o + 3] = level;
+    this._perLevel[level + 1]++;
   }
 
   select(viewProj, cx, cz) {
     this._setPlanes(viewProj);
-    this.count = 0;
+    this.count = 0; this._perLevel.fill(0);
     this._node(LEVELS - 1, this.rootX, this.rootZ, cx, cz);
+    // Draw the near (fine) pieces first: what lies behind them is then thrown away before it is shaded.
+    const start = this._perLevel, tmp = this._tmp, inst = this.inst;
+    for (let l = 1; l <= LEVELS; l++) start[l] += start[l - 1];
+    for (let i = 0; i < this.count; i++) {
+      const o = i * 4, d = start[tmp[o + 3]]++ * 4;
+      inst[d] = tmp[o]; inst[d + 1] = tmp[o + 1]; inst[d + 2] = tmp[o + 2]; inst[d + 3] = tmp[o + 3];
+    }
     this.tris = this.count * GRID * GRID * 2;
     return this.count;
   }

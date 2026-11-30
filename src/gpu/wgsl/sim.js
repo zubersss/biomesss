@@ -17,7 +17,8 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
+export const CENSUS_SLOTS = 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
 export const SIM_COMMON = /* wgsl */`
 struct Brush {
@@ -31,16 +32,17 @@ struct Sim {
   wind : vec4f,   // prevailing wind x, z, gustiness, rain everywhere (m/s of water)
   sun : vec4f,    // direction to the sun xyz, strength 0..1
   sea : vec4f,    // tide offset (m), swell height (m), swell period (s), swell direction (radians)
-  cam : vec4f,    // the eye: x, y, z
-  camDir : vec4f, // the way it looks: x, y, z
+  cam : vec4f,    // the eye: x, y, z; metres that one pixel spans at one metre away
+  camDir : vec4f, // the way it looks: x, y, z; height of the picture in pixels
   sky : vec4f,    // how cloudy the weather is 0..1, humidity 0..1, rain being called down 0..1, its radius (m)
-  rainAt : vec4f, // where rain is being called down: x, z
+  rainAt : vec4f, // where rain is being called down: x, z; how freely small particles may be born 0..1
   fine : vec4f,   // the fine window: its first cell x, z now, and where it was last step
   foot : vec4f,   // where the player's feet are: x, z; a foot just put down, how firmly (0 = none); how hard the player stirs water
-  c1 : vec4f,     // 1 while the player is on the ground; the player's speed (m/s)
+  c1 : vec4f,     // 1 while the player is on the ground; the player's speed (m/s); how freely big puffs may be born 0..1; width of the picture in pixels
   brushes : array<Brush, 8>,
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
+  viewProj : mat4x4f,            // the camera, for counting how much of the picture the particles cover
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -281,19 +283,19 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   ${NEIGH}
   let P = array<vec2i, 5>(p, pL, pR, pD, pU);
   let E = array<vec2f, 5>(vec2f(0.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
-  var gnd : array<f32, 5>; var lay : array<vec4f, 5>; var mob : array<vec4f, 5>; var hold : array<f32, 5>; var grv : array<f32, 5>;
-  for (var i = 0; i < 5; i++) {
-    gnd[i] = textureLoad(tGround, P[i], 0).r; lay[i] = textureLoad(tL, P[i], 0); mob[i] = textureLoad(tM, P[i], 0);
-    hold[i] = textureLoad(tX, P[i], 0).w;
-    grv[i] = textureSampleLevel(tGrav, sLin, (vec2f(P[i]) + 0.5) / f32(n), 0.0).x;
-  }
+  // (every read is written out: reads inside a loop cost far more on the phone)
+  let x0 = textureLoad(tX, p, 0);
+  let gnd = array<f32, 5>(textureLoad(tGround, p, 0).r, textureLoad(tGround, pL, 0).r, textureLoad(tGround, pR, 0).r, textureLoad(tGround, pD, 0).r, textureLoad(tGround, pU, 0).r);
+  let lay = array<vec4f, 5>(textureLoad(tL, p, 0), textureLoad(tL, pL, 0), textureLoad(tL, pR, 0), textureLoad(tL, pD, 0), textureLoad(tL, pU, 0));
+  let mob = array<vec4f, 5>(textureLoad(tM, p, 0), textureLoad(tM, pL, 0), textureLoad(tM, pR, 0), textureLoad(tM, pD, 0), textureLoad(tM, pU, 0));
+  let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let depth = v0.w;
   let s0 = textureLoad(tS, p, 0);
-  let x0 = textureLoad(tX, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
   let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let g0 = grav.x;                           // gravity here (read once; it changes too gently to matter between neighbours)
   let u = length(wnd.xy);
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
@@ -306,14 +308,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
-    let tp = 0.5 * (tanSand(hold[0], sl, grv[0]) + tanSand(hold[i], sl, grv[i]));
+    let tp = 0.5 * (tanSand(hold[0], sl, g0) + tanSand(hold[i], sl, g0));
     let rs = (0.05 + 0.10 * sl) * PERIOD;
     let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
-    let ts = 0.5 * (tanSnow(ss, grv[0]) + tanSnow(ss, grv[i]));
+    let ts = tanSnow(ss, g0);
     let rn = (0.04 + 0.19 * ss) * PERIOD;
     let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
@@ -329,7 +331,6 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let a = textureSampleLevel(tA, sLin, back, 0.0);
   let mAdv = textureSampleLevel(tM, sLin, back, 0.0);
   var loft = mAdv.z; var wair = mAdv.w;
-  let g0 = grv[0];
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
   let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
 
@@ -516,10 +517,13 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let adv = textureSampleLevel(tWind, sLin, uv - c0.xy * dt / size, 0.0);
   var v = adv.xy;
   // pressure keeps air from piling up: it pushes out of crowded cells, and the push spreads at speed sqrt(C2)
+  // (the push may cross no more than half a cell in one step, or it would feed on itself: on a small map, or when
+  // this stage takes its turn only every 2nd or 4th frame, it is slowed to that)
+  let c2 = min(C2, 0.25 * cw * cw / (dt * dt));
   let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw);
   v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
-  var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * 0.985 - dt * C2 * div;
-  v = mix(v, 0.25 * (cL.xy + cR.xy + cD.xy + cU.xy), 0.04);
+  var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * pow(0.985, PERIOD) - dt * c2 * div;
+  v = mix(v, 0.25 * (cL.xy + cR.xy + cD.xy + cU.xy), 1.0 - pow(0.96, PERIOD));
 
   // the prevailing wind with gusts that travel along it
   let base = U.wind.xy;
@@ -661,7 +665,33 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 // kind: 1 sand 2 snow 3 leaf 4 rain 5 ember 6 spray 7 lifted water 8 flame 9 smoke 10 steam   (fraction = its own random number)
 export const PARTICLE_STRUCT = /* wgsl */`
 struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+// How big a particle of each kind is: half-size in metres, the fewest pixels it may be drawn at, and the most,
+// as a share of the picture's height. Drawing and counting both use this, so they cannot disagree.
+// The cap on size is what keeps a puff near the eye from covering the whole picture.
+struct Look { size : vec2f, minPx : f32, maxFrac : f32 }
+fn particleLook(kind : i32, life : f32) -> Look {
+  switch kind {
+    case 1 { return Look(vec2f(0.035), 1.6, 0.010); }
+    case 2 { return Look(vec2f(0.05), 2.0, 0.012); }
+    case 3 { return Look(vec2f(0.10, 0.14), 2.5, 0.03); }
+    case 4 { return Look(vec2f(0.018, 0.40), 1.2, 0.05); }
+    case 5 { return Look(vec2f(0.05), 1.6, 0.012); }
+    case 6 { return Look(vec2f(0.20), 1.6, 0.05); }
+    case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
+    case 8 { return Look(vec2f(0.35 + life * 0.9), 1.6, 0.09); }
+    case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
+    default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
+  }
+}
 `;
+// See-through layers are counted and capped (the build 15 benchmark stuttered for five seconds when steam puffs
+// stacked dozens deep in front of the eye):
+//   - only the first BIG_POOL particles may become big soft puffs (spray, flame, smoke, steam), and they can
+//     become nothing else; only the next BLOB_POOL may become lifted water;
+//   - every kind has a largest size on screen (particleLook);
+//   - each frame the particles add up how much of the picture their cards cover; the game reads that back
+//     and closes the gate on new puffs as the total nears a few screens' worth.
+export const BIG_POOL = 512, BLOB_POOL = 3072;
 export const PARTICLES = /* wgsl */`
 ${SIM_COMMON}
 ${PARTICLE_STRUCT}
@@ -676,6 +706,7 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(8) var tK : texture_2d<f32>;
 @group(1) @binding(9) var sLin : sampler;
 @group(1) @binding(10) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(11) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -720,9 +751,17 @@ fn surface(q : vec2f) -> vec4f {
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       var w : array<f32, 11>;
-      w[1] = a.x * 0.10 * step(sf.y, 0.05); w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.12; w[4] = rainNow * (1.0 - cold);
-      w[5] = a.w * 0.02; w[6] = fast * 0.35; w[7] = mm.w * 4.0;
-      w[8] = s.w * 0.016; w[9] = s.w * 0.004; w[10] = boiling * 0.25 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.03;
+      if (i < ${512}u) {
+        // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
+        let gate = U.c1.z;
+        w[6] = fast * gate; w[8] = s.w * 0.6 * gate; w[9] = s.w * 0.12 * gate;
+        w[10] = (boiling + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.1) * gate;
+      } else {
+        let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
+        w[1] = a.x * 0.10 * step(sf.y, 0.05) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = rainNow * (1.0 - cold) * few;
+        w[5] = a.w * 0.02 * few;
+        if (i < ${512 + 3072}u) { w[7] = mm.w * 4.0 * few; }
+      }
       var total = 0.0;
       for (var k = 1; k < 11; k++) { total += w[k]; }
       if (r3 < total) {
@@ -791,6 +830,16 @@ fn surface(q : vec2f) -> vec4f {
   if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }
   pt.pos = pos; pt.vel = v; pt.life = life;
   parts[i] = pt;
+  // count it, and how much of the picture its card covers, if it is in view
+  if (life > 0.0) {
+    let clip = U.viewProj * vec4f(pos, 1.0);
+    if (clip.w > 0.3 && abs(clip.x) < clip.w * 1.05 && abs(clip.y) < clip.w * 1.05) {
+      let lk = particleLook(kind, life);
+      let px = clamp(lk.size / (clip.w * U.cam.w), vec2f(lk.minPx), vec2f(lk.maxFrac * U.camDir.w));
+      atomicAdd(&census[kind], 1u);
+      atomicAdd(&census[16 + kind], u32(4.0 * px.x * px.y / (U.c1.w * U.camDir.w) * 65536.0));
+    }
+  }
 }
 `;
 
@@ -993,16 +1042,13 @@ ${SIM_COMMON}
 @group(1) @binding(0) var tL : texture_2d<f32>;
 @group(1) @binding(1) var tV : texture_2d<f32>;
 @group(1) @binding(2) var oCover : texture_storage_2d<rgba16float, write>;
+// Four fixed reads per coarse cell (the phone's benchmark showed reads inside a counted loop cost many times more).
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let nc = i32(textureDimensions(oCover).x); let p = vec2i(id.xy);
   if (p.x >= nc || p.y >= nc) { return; }
-  let k = i32(U.a.w) / nc;
-  var sum = 0.0; var water = 0.0;
-  for (var j = 0; j < k; j++) { for (var i = 0; i < k; i++) {
-    let q = p * k + vec2i(i, j);
-    let l = textureLoad(tL, q, 0); let w = textureLoad(tV, q, 0);
-    sum += l.x + l.y + w.z; water += w.w;
-  } }
-  textureStore(oCover, p, vec4f(sum / f32(k * k), water / f32(k * k), 0.0, 0.0));
+  let k = i32(U.a.w) / nc; let h = k / 2; let q = p * k + vec2i(k / 4);
+  let l = textureLoad(tL, q, 0) + textureLoad(tL, q + vec2i(h, 0), 0) + textureLoad(tL, q + vec2i(0, h), 0) + textureLoad(tL, q + vec2i(h, h), 0);
+  let w = textureLoad(tV, q, 0) + textureLoad(tV, q + vec2i(h, 0), 0) + textureLoad(tV, q + vec2i(0, h), 0) + textureLoad(tV, q + vec2i(h, h), 0);
+  textureStore(oCover, p, vec4f((l.x + l.y + w.z) * 0.25, w.w * 0.25, 0.0, 0.0));
 }
 `;

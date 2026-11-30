@@ -9,9 +9,9 @@ const { chromium } = require('playwright');
   p.on('pageerror', e => logs.push('[pageerror] ' + e.message));
   await p.goto('http://localhost:8080/?nogov');
   await p.waitForFunction(() => window.__game);
-  const out = await p.evaluate(async () => {
+  const out = await p.evaluate(async kind => {
     const g = window.__game;
-    await g.startBenchmark(false);
+    await g.startBenchmark(kind);
     const e = g.engine, sim = e.sim;
     // no drawing: a frame only counts itself and says the GPU finished at once
     e.frame = function () { this.frameNo++; const no = this.frameNo; Promise.resolve().then(() => this.onGpuDone && this.onGpuDone(no, 5)); };
@@ -33,7 +33,7 @@ const { chromium } = require('playwright');
       if (frames % 400 === 0) await new Promise(r => setTimeout(r, 0));
     }
     return { frames, forms: [...forms], brushKinds: [...maxKinds].sort(), places, report: window.__benchReport || 'NO REPORT' };
-  });
+  }, process.argv[2] || 'full');
   console.log('frames', out.frames, '\nforms used:', out.forms.join(', '), '\nbrush kind:mode seen:', out.brushKinds.join(' '));
   console.log('route:'); for (const q of out.places) console.log('  ', q[3] + ' s', q[0], 'player at', q[1], q[2]);
   console.log(out.report);

@@ -10,13 +10,14 @@ plain messages, decide technical questions yourself, ask only about money, accou
 ## Where things stand (2026-11-30, first session)
 - Step 1 (probe): done. **WebGPU is confirmed** (see "What the phone measured").
 - Step 2 (simulation core on the grey test map, all four powers, benchmark): built, published, and **it runs on
-  the phone**: the owner's first benchmark (build 12) held 30.00 fps for ten minutes with one late frame.
-  But that run sat at the lowest quality because the first governor was fooled by the phone clocking its GPU
-  down (see "Benchmark, build 12"). Build 14 has a new governor that steers on work at full clock, a benchmark
-  with a load ladder, and the same load on every frame. Build 14 failed on the phone with a graphics error (one pixel too wide at full sharpness, fixed in build 15).
-  **Waiting for the owner's benchmark of build 15**: its
-  ladders give the real ceiling (cool and warm), which sets `cap` in `src/core/governor.js` and every budget
-  for the picture. Nothing has been made pretty yet, on purpose.
+  the phone**. Three rounds with the owner's phone so far: build 12 (held 30 fps but at the lowest quality: the
+  first governor was fooled by the phone clocking its GPU down), build 14 (graphics error, fixed), build 15
+  (the first run with the ladder: it gave the real budget, and showed a five-second stutter from stacked
+  see-through particles and a governor that still wavered). **Build 16 answers build 15** (see "Benchmark,
+  build 15" and "Build 16"). The owner is asked for the two-minute quick check of build 16, not another
+  ten-minute run. Nothing has been made pretty yet, on purpose.
+- **The budget is known now: about 11 ms of GPU work per frame, counted at full clock, is what the warm phone
+  sustains.** Everything in step 3 is to be costed against that (table under "Benchmark, build 15").
 - Sound (step 5) was started early while waiting; nobody has listened to it yet. Steps 3 and 4 not started.
   The owner was asked which biome to finish first (suggested: the dune desert), for their character GLB, and
   how the game looked, felt and sounded on the phone; no answers yet.
@@ -63,14 +64,25 @@ plain messages, decide technical questions yourself, ask only about money, accou
 - **Three render passes and one compute pass per frame**: clouds at a third of the size, the main picture,
   the stretch to the screen. Dynamic resolution is a viewport inside fixed-size targets (nothing is reallocated).
 - **Frame pacing**: draw on every second refresh; after a slow frame draw on the very next refresh.
-- **The governor steers on work at full clock, not on time** (`src/core/governor.js`, decided from the build 12
-  benchmark). The phone clocks its GPU down when the load is light, so "time until the GPU has finished" sits
-  near 22 ms whatever is taken away. Work = (GPU busy time from the stopwatch) x (clock, read off the
-  `water depth` stage, whose work never changes: its time at full clock, learned in a burst of pure load while
-  loading, over its time now). Work is kept under a ceiling `cap` (first guess 14 ms; to be set from the ladder).
-  The ceiling is learned downward when the GPU is busy for more than 62 % of the frame (no faster clock left)
-  and creeps back up by about 1 ms a minute. Without a stopwatch it falls back to finish time and learns the
-  idle plateau from savings that saved nothing.
+- **The governor steers on work at full clock, not on time** (`src/core/governor.js`, third version, from the
+  build 12 and build 15 benchmarks). The phone clocks its GPU down when the load is light, so "time until the
+  GPU has finished" sits near 22 to 31 ms whatever is taken away. Work = (GPU busy time from the stopwatch) x
+  (clock, read off the `water depth` stage, whose work never changes: its time at full clock, learned in a burst
+  of pure load while loading, over its time now), per frame. Work is kept under a ceiling `cap` of **11 ms: what
+  the warm phone sustained on the ladder**. It never goes above that (the aim is what the warm phone can keep
+  giving, not what the cool one can). It is lowered when the GPU is busy for more than 80 % of the frame for a
+  second (the phone normally holds it at 70 to 75 % at *every* clock, so anything lower means nothing), held
+  for three minutes, then creeps back. One late frame costs nothing; four in three seconds with room on the
+  GPU start a trial that is judged by whether the late frames stop, and if nothing cures them they are taken
+  as coming from outside the game. `tools/tests/governor.test.mjs` plays ten cases on a model of the phone
+  built from the ladder. Without a stopwatch it falls back to finish time and learns the idle plateau.
+- **See-through layers are counted and capped on the GPU** (after build 15's stutter). The particle stage adds
+  up, per kind, how many particles are in view and how much of the picture their cards cover (`census`, read
+  back each frame). Three caps: the big soft kinds (spray, flame, smoke, steam) can only live in the first 512
+  slots of the pool and lifted water in the next 3072; each kind has a largest size on screen (`particleLook`
+  in `src/gpu/wgsl/sim.js`, shared by the stage and the drawing); and new ones are born less freely as the
+  cover grows (puffs: freely to 1 screen, none from 2.5; small kinds: freely to 3 screens, none from 5). Big
+  puffs also fade out close to the camera.
 - **The same load on every frame.** Build 12's run showed frames finishing 8 ms apart while the simulation's
   slow stages took turns unevenly. Now: every stage every frame at level 0; the coarser levels are arranged so
   each frame of the round carries about the same work; the air box does a quarter of itself each frame.
@@ -104,15 +116,17 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   canvas path has therefore never run in testing**: the first run on the phone is its first run anywhere.
 - `?place=lab` opens a small 768 m map (same 3 m cells) on which the physics tests run in 20 to 60 s each.
   `?nogov` freezes the governor, `?res=N` sets the resolution step, `?sched=N` the simulation schedule,
-  `?bench=quick` runs a short benchmark. `tools/bench-dry.cjs` rehearses the whole ten-minute benchmark script
-  in fast motion without drawing (it passed: every segment reached, every power form cast, report written).
+  `?bench=quick` runs a short benchmark, `?bench=check` the two-minute quick check. `tools/bench-dry.cjs [full|check]`
+  rehearses a whole benchmark script in fast motion without drawing (every segment reached, every power form
+  cast, report written).
   `tools/levels-test.cjs` steps through every quality level at odd page sizes (see the build 14 error below).
 - Physics tests passed on the lab map: water pools level and spills over the lowest lip into the channel; sand is
   conserved exactly at rest and to 0.05 % under a 50 m/s wind, and moves down wind; fire spreads about 1.1 m/s
   down a 5 m/s wind and hardly up wind, and does not cross soaked ground; a gravity slam starts a snow slide
   that stops again; reversed gravity lifts water and returns it (the test area touches the sea, so its 3 %
   "loss" is not a clean measure); a jet cuts a channel a metre deep in a dune and no sand is lost; a pool settles
-  flat to 1 cm in 15 s. All of these were rerun after the move to 16-bit fields, with the same results.
+  flat to 1 cm in 15 s. All of these were rerun after the move to 16-bit fields, and again for build 16 at
+  schedule level 1 (the default now), with the same results; fire also at levels 0 and 2.
 
 ## What the phone measured
 ### Probe, 2026-11-30 (Chrome 158, page 2805 x 1118 px at dpr 3.75, 59.9 Hz)
@@ -156,8 +170,43 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   error on top and adds the build, picture size and quality levels.
 - Lesson: the test browser's page (802 x 319) is even-sized. `tools/levels-test.cjs` now runs every level of
   every quality knob at odd page sizes and fails on any graphics warning. Run it after touching sizes or knobs.
-### Benchmark, build 15
-Not run yet.
+### Benchmark, build 15 (16-bit fields, governor on work, ladder), 2026-11-30, full screen 3086 x 1440 at 120.5 Hz
+- Yardsticks learned while loading: reference stage (`water depth`) 0.52 ms at full clock; one load unit 0.098 ms.
+- **The ladder, cool:** no late frames up to 24.8 ms of work per frame (work = ms at full clock); late from 27.7.
+  **The ladder after nine minutes:** the phone had capped its top clock at about half; no late frames up to
+  13.1 ms of work, late from 15.0. So: **ceiling 11 ms** (`cap`), aim to fill 80 % of it.
+- The phone holds its GPU busy for 70 to 75 % of the frame at every clock and clocks up only above that.
+  Seen clocks between about 30 % and 100 % of full. "GPU finished" later than 33 ms made the next frame late
+  only 24.7 % of the time, and never below 33.2 ms: finish time is not the thing to steer on.
+- **What the plain build costs, in ms of work at full clock** (2.84 MP picture, simulation every frame):
+  about 7.9 in all. Simulation 4.2 (sand and snow 1.95, ground state 0.56, water depth 0.52, water flux 0.35,
+  wind 0.16, the rest small); the picture pass 1.35 per megapixel; the stretch to the screen 0.89 (at 4.44 MP);
+  clouds pass 0.24. With the simulation in turns of 2 (now the default): about 6.
+- **Budget for step 3**, out of 11: simulation 3, picture 5 (at 2 to 2.4 MP: so the real look has about twice
+  the plain look's cost per pixel to spend), clouds 0.5, to the screen 0.7, particles 0.8, in reserve 1.
+- **Fault 1: 62 hitches of 100 to 533 ms in six seconds (03:07 to 03:13)**, where the route pours water on
+  sand and then heats it. Steam puffs and wet-sand spray stacked dozens of see-through layers over the whole
+  screen. Reproduced here (`tools/tests/steam.js`: drawing that frame took the software GPU over ten minutes).
+- **Fault 2: the governor wavered (66 changes).** It took "busy for more than 62 % of the frame" to mean "no
+  faster clock left"; the phone sits above that all the time. It lowered its ceiling to 6 to 7.7 ms at a third
+  of the clock and stepped quality down and up in turns. Late frames outside the stutter were few.
+- Also: the `cover` stage was far too slow for what it does (texture reads inside loops of unknown length).
+### Build 16: what was changed in answer
+- See-through layers counted and capped (see Decisions). The steam test now ends with 2.1 screens of puffs and
+  1.5 of sand in view, and runs in under a minute here.
+- Governor, third version (see Decisions). The simulation now starts in turns of 2 and its every-frame level
+  is the last thing spare capacity is spent on.
+- `cover` rewritten with 4 fixed reads per coarse cell; sand-and-snow stage's reads written out; the canvas is
+  capped at 3.0 MP of backing store; the ground is drawn near pieces first with back faces culled.
+- **Wind and gravity run every frame at every level.** With the wind taking turns (as it did in builds 12 to 15
+  at the coarser levels) fire ran 40 % faster down wind at level 1 and crossed soaked ground; at level 2 the
+  wind's pressure went unstable and temperatures ran away. Found by the fire test once level 1 became the
+  default; the two stages cost under 0.2 ms together, so there was never anything to save. The wind's pressure
+  speed is also limited to half a cell per step. Lesson: **run every physics test at every schedule level**
+  (`--url "?place=lab&nogov&sched=N"`); `?schedx=stage:period:phase` moves one stage for bisecting.
+- The benchmark has a **quick check** (start screen, or `?bench=check`): a little over two minutes, no ladder,
+  only the places that went wrong. Reports now give the see-through cover per part of the route and say for
+  each hitch whether the page, the GPU (and which part) or neither was busy.
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
@@ -168,10 +217,10 @@ Not run yet.
   clock with the load, both are "ms at whatever clock the GPU was on": compare parts within one report, and use
   "GPU at work" as a share of the frame to see how near the limit it is.
 - The governor has three knobs: resolution (pixels), particle count, and the simulation's schedule
-  (`SCHEDULES` in `src/gpu/sim.js`: level 1 is sand/snow on one frame and ground state, wind, gravity on the
-  next; level 2 is a round of four frames with water every second one; a stage that runs every 2nd or 4th frame
-  advances 2 or 4 steps at once, so nothing ever stops). Physics tests give the same results at all three
-  levels. Cloud quality is not a knob yet.
+  (`SCHEDULES` in `src/gpu/sim.js`: level 0 everything every frame; level 1, the starting level, sand and snow
+  on one frame and water and ground state on the next; level 2 is a round of four frames. A stage
+  that runs every 2nd or 4th frame advances 2 or 4 steps at once, so nothing ever stops). Cloud quality is
+  not a knob yet. There is no knob for page work (it is about 1 ms a frame).
 - The camera and the aim use the ground as built plus what lies on it as read back twice a second on a 12 m
   grid, so they lag big changes by half a second and smooth small ones. The player stands on the true surface.
 - Heights for drawing are faceted (normals from triangle shape). Fine for the plain look; not for the real one.
