@@ -9,6 +9,15 @@ export class GameMap {
     // Height of whatever lies on the ground as the game started (sand + snow); the live value comes from the GPU.
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1];
+    this.live = null; this.liveN = 0;       // what lies on the ground now, coarsely, read back from the GPU
+  }
+  // Takes over the latest read-back of what lies on the ground (a coarse grid of sand + snow + ice depths).
+  setLive(cover, n) { this.live = cover; this.liveN = n; }
+  _coarse(a, n, x, z) {
+    let fx = x / this.size * n - 0.5, fz = z / this.size * n - 0.5;
+    fx = fx < 0 ? 0 : fx > n - 1.001 ? n - 1.001 : fx; fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    return a[k] + (a[k + 1] - a[k]) * u + (a[k + n] - a[k] + (a[k + n + 1] - a[k + n] - a[k + 1] + a[k]) * u) * v;
   }
   _bilinear(a, x, z, stride = 1, off = 0) {
     const n = this.n; let fx = x / this.cell - 0.5, fz = z / this.cell - 0.5;
@@ -18,8 +27,8 @@ export class GameMap {
     return a00 + (a10 - a00) * u + (a01 - a00 + (a11 - a01 - a10 + a00) * u) * v;
   }
   groundAt(x, z) { return this._bilinear(this.ground, x, z); }
-  // Solid surface as the map was built: ground plus sand and snow.
-  solidAt(x, z) { return this._bilinear(this.ground, x, z) + this._bilinear(this.cover, x, z); }
+  // Solid surface: ground plus sand and snow (as last read back from the GPU; as built until the first read-back).
+  solidAt(x, z) { return this._bilinear(this.ground, x, z) + (this.live ? this._coarse(this.live, this.liveN, x, z) : this._bilinear(this.cover, x, z)); }
   inside(x, z, margin = 0) { return x >= margin && z >= margin && x <= this.size - margin && z <= this.size - margin; }
 }
 

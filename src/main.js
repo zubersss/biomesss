@@ -119,6 +119,7 @@ function frame(t, interval) {
     if (!bench.running) { finishBenchmark(); return; }
   }
   const sim = engine.sim, pr = sim.probe;
+  if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
   if (sim.probeReady) {
     around.solid = pr[0]; around.water = pr[1]; around.windX = pr[4]; around.windZ = pr[5]; around.gravity = pr[6];
     around.pullX = pr[8]; around.pullY = pr[9]; around.pullZ = pr[10];

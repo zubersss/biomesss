@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER } from './wgsl/sim.js';
 
 const F32 = 'rgba32float', F16 = 'rgba16float';
 const UNF = 'unfilterable-float';
@@ -105,6 +105,13 @@ export class Sim {
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
     await this.stage('fine detail', FINE, [{ f: Fi }, { f: W }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
 
+    // what lies on the ground, coarsely, for the game to read back now and then
+    const Cover = this.field('cover', nw, F16, 4, 3);
+    await this.stage('cover', COVER, [fresh(Lf), fresh(W)], [Cover], { period: 4, phase: 3 });
+    this.coverRead = { buf: device.createBuffer({ label: 'cover read', size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
+    this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverN = nw; this.coverFresh = false;
+    if (!Sim.halfTable) { const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const sg = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023; t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024); } Sim.halfTable = t; }
+
     // particles: what can be seen of the air
     this.maxParticles = 65536; this.particleCount = this.maxParticles;
     this.particleBuf = device.createBuffer({ label: 'particles', size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -145,6 +152,7 @@ export class Sim {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
+    this.coverRead?.buf.destroy();
   }
 
   // The current copy of a field once `steps` steps have been taken.
@@ -172,7 +180,7 @@ export class Sim {
     this.fineOrigin[0] = Math.floor(pl.x / FINE_CELL) - FINE_N / 2; this.fineOrigin[1] = Math.floor(pl.z / FINE_CELL) - FINE_N / 2;
     if (this.steps === 0) { this.finePrev[0] = this.fineOrigin[0] + 2 * FINE_N; }       // first step: everything is new
     u[36] = this.fineOrigin[0]; u[37] = this.fineOrigin[1]; u[38] = this.finePrev[0]; u[39] = this.finePrev[1];
-    u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0;
+    u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0; u[45] = pl.speed;
     u.set(world.brushes, SIM_HEAD);
     const src = this.map.sources;
     for (let i = 0; i < 4; i++) {
@@ -209,11 +217,27 @@ export class Sim {
     // hand the probe results to a free read-back buffer
     this._pending = null;
     for (const r of this.probeRead) if (!r.busy) { enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, r.buf.size); this._pending = r; break; }
+    // about twice a second: what lies on the ground, for the camera and the aim
+    const cr = this.coverRead;
+    if (s % 16 === 3 && !cr.busy && !this.off.has('cover')) {
+      const f = this.fields.cover;
+      enc.copyTextureToBuffer({ texture: f.fresh(s) }, { buffer: cr.buf, bytesPerRow: f.n * 8 }, [f.n, f.n]);
+      cr.pending = true;
+    }
     return n;
   }
 
   // Call after the frame's commands were submitted: starts reading the probe values back (they arrive a frame or two later).
   afterSubmit() {
+    const cr = this.coverRead;
+    if (cr.pending) {
+      cr.pending = false; cr.busy = true;
+      cr.buf.mapAsync(GPUMapMode.READ).then(() => {
+        const src = new Uint16Array(cr.buf.getMappedRange()), t = Sim.halfTable, a = this.cover, b = this.coverWater;
+        for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; }
+        cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
+      }, () => { cr.busy = false; });
+    }
     const r = this._pending; if (!r) return;
     this._pending = null; r.busy = true;
     r.buf.mapAsync(GPUMapMode.READ).then(() => {

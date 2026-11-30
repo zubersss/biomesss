@@ -28,6 +28,7 @@ export async function initGPU(canvas, opt = {}) {
     maxBufferSize: Math.min(1 << 29, lim.maxBufferSize),
     maxStorageBufferBindingSize: Math.min(1 << 29, lim.maxStorageBufferBindingSize),
   };
+  for (const k of Object.keys(requiredLimits)) if (!Number.isFinite(requiredLimits[k])) delete requiredLimits[k];   // a limit this browser does not know
   let device;
   try { device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits }); }
   catch (e) { throw new Problem('The graphics chip refused to start', 'WebGPU would not start on this device.', String(e && e.message || e)); }
