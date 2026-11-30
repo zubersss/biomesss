@@ -197,6 +197,297 @@ var Shell = class {
   }
 };
 
+// src/core/math.js
+var clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+var TAU = Math.PI * 2;
+var wrapAngle = (a) => {
+  a = (a + Math.PI) % TAU;
+  if (a < 0) a += TAU;
+  return a - Math.PI;
+};
+var damp = (a, b, rate, dt) => b + (a - b) * Math.exp(-rate * dt);
+var mat4 = () => {
+  const m = new Float32Array(16);
+  m[0] = m[5] = m[10] = m[15] = 1;
+  return m;
+};
+function perspectiveZO(out, fovY, aspect, near, far, reversed = true) {
+  const f = 1 / Math.tan(fovY / 2);
+  out.fill(0);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[11] = -1;
+  if (reversed) {
+    out[10] = near / (far - near);
+    out[14] = far * near / (far - near);
+  } else {
+    out[10] = far / (near - far);
+    out[14] = far * near / (near - far);
+  }
+  return out;
+}
+function perspectiveNO(out, fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY / 2);
+  out.fill(0);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[10] = (far + near) / (near - far);
+  out[11] = -1;
+  out[14] = 2 * far * near / (near - far);
+  return out;
+}
+function lookAt(out, ex, ey, ez, tx, ty, tz, ux = 0, uy = 1, uz = 0) {
+  let zx = ex - tx, zy = ey - ty, zz = ez - tz;
+  let l = Math.hypot(zx, zy, zz) || 1;
+  zx /= l;
+  zy /= l;
+  zz /= l;
+  let xx = uy * zz - uz * zy, xy = uz * zx - ux * zz, xz = ux * zy - uy * zx;
+  l = Math.hypot(xx, xy, xz) || 1;
+  xx /= l;
+  xy /= l;
+  xz /= l;
+  const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+  out[0] = xx;
+  out[1] = yx;
+  out[2] = zx;
+  out[3] = 0;
+  out[4] = xy;
+  out[5] = yy;
+  out[6] = zy;
+  out[7] = 0;
+  out[8] = xz;
+  out[9] = yz;
+  out[10] = zz;
+  out[11] = 0;
+  out[12] = -(xx * ex + xy * ey + xz * ez);
+  out[13] = -(yx * ex + yy * ey + yz * ez);
+  out[14] = -(zx * ex + zy * ey + zz * ez);
+  out[15] = 1;
+  return out;
+}
+function mul(out, a, b) {
+  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
+  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
+  for (let i = 0; i < 4; i++) {
+    const b0 = b[i * 4], b1 = b[i * 4 + 1], b2 = b[i * 4 + 2], b3 = b[i * 4 + 3];
+    out[i * 4] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+    out[i * 4 + 1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+    out[i * 4 + 2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+    out[i * 4 + 3] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+  }
+  return out;
+}
+function invert(out, m) {
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3], a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11], a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12, b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!det) return null;
+  det = 1 / det;
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+// src/game/powers.js
+var WIND = 0;
+var FIRE = 1;
+var WATER = 2;
+var GRAVITY = 3;
+var NAMES = ["Wind", "Fire", "Water", "Gravity"];
+var TAP_MS = 240;
+var GROW_S = 2.2;
+var REACH = 150;
+var R_MIN = 4;
+var R_MAX = 1500;
+var WHOLE = 0.95;
+function radiusOf(area) {
+  return R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1));
+}
+function sizeLabel(area) {
+  if (area >= WHOLE) return "whole map";
+  const r = radiusOf(area);
+  return r < 10 ? r.toFixed(0) + " m" : r < 100 ? Math.round(r / 5) * 5 + " m" : Math.round(r / 50) * 50 + " m";
+}
+var Powers = class {
+  constructor(brushes2) {
+    this.b = brushes2;
+    this.pulses = [{ t: 0, T: 1, args: null }, { t: 0, T: 1, args: null }, { t: 0, T: 1, args: null }];
+    this.active = -1;
+    this.charge = 0;
+    this.tapped = -1;
+    this.form = "";
+    this.hint = "";
+    this.casts = 0;
+    this.sky = { rainX: 0, rainZ: 0, rain: 0 };
+    this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
+  }
+  reset() {
+    this.b.fill(0);
+    for (const p of this.pulses) p.t = 0;
+    this.active = -1;
+    this.charge = 0;
+  }
+  _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
+    const b = this.b, k = slot * 12;
+    b[k] = x;
+    b[k + 1] = z;
+    b[k + 2] = r;
+    b[k + 3] = kind;
+    b[k + 4] = dx;
+    b[k + 5] = dz;
+    b[k + 6] = s;
+    b[k + 7] = mode;
+    b[k + 8] = x0;
+    b[k + 9] = z0;
+    b[k + 10] = y;
+    b[k + 11] = last;
+  }
+  _clear(slot) {
+    this.b[slot * 12 + 3] = 0;
+    this.b[slot * 12 + 6] = 0;
+  }
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last) {
+    let p = this.pulses[0];
+    for (const q of this.pulses) if (q.t < p.t) p = q;
+    p.t = seconds;
+    p.T = seconds;
+    if (!p.args) p.args = new Float32Array(10);
+    const a = p.args;
+    a[0] = x;
+    a[1] = z;
+    a[2] = r;
+    a[3] = kind;
+    a[4] = dx;
+    a[5] = dz;
+    a[6] = s;
+    a[7] = mode;
+    a[8] = y;
+    a[9] = last;
+  }
+  // input: { sel: 0..3, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir } }   (dx right, dy up on the pad)
+  // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
+  update(dt, input, player2, aim, camYaw, mapSize) {
+    const c = input.cast, sel = input.sel, area = input.area;
+    const whole = area >= WHOLE;
+    let ax = aim.x, az = aim.z;
+    const ay = aim.y;
+    const ddx = ax - player2.x, ddz = az - player2.z, dist = Math.hypot(ddx, ddz);
+    if (dist > REACH) {
+      ax = player2.x + ddx / dist * REACH;
+      az = player2.z + ddz / dist * REACH;
+    }
+    const R = whole ? 1e5 : radiusOf(area), Rs = whole ? R_MAX : R;
+    const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    let dx = sin, dz = -cos;
+    const hasDir = !!c.hasDir;
+    if (hasDir) {
+      const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = Math.hypot(wx, wz) || 1;
+      dx = wx / l;
+      dz = wz / l;
+    }
+    let hint = "";
+    this.tapped = -1;
+    this.sky.rain = 0;
+    if (c.pressed) {
+      this.active = sel;
+      this.charge = 0;
+      this.casts++;
+    }
+    const i = this.active;
+    if (i >= 0 && c.down && c.heldMs > TAP_MS) {
+      const ch = this.charge = clamp((c.heldMs - TAP_MS) / 1e3 / GROW_S, 0, 1), show2 = 0.35 + 0.65 * ch;
+      if (i === WIND) {
+        if (hasDir) {
+          this.form = "Wind";
+          this._set(0, mx, mz, R, 1, dx, dz, 12 + 33 * ch, 0, mx, mz, ay, show2);
+        } else {
+          this.form = "Whirl";
+          this._set(0, mx, mz, R, 1, 0, 0, 14 + 34 * ch, 1, mx, mz, ay, show2);
+        }
+      } else if (i === FIRE) {
+        const rate = (700 + 2800 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        this.form = hasDir ? "Driven fire" : "Heat";
+        this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
+      } else if (i === WATER) {
+        const rate = (0.35 + 1 * ch) * Math.min(1, Math.pow(10 / Rs, 1.5));
+        this.form = Rs > 120 ? hasDir ? "Driving rain" : "Rain" : hasDir ? "Surge" : "Pour";
+        this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show2);
+      } else {
+        const s = 0.5 + 0.5 * ch;
+        if (hasDir) {
+          const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
+          this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
+          this._set(0, mx, mz, R, 4, cos * px * 15 * s, sin * px * 15 * s, (py > 0 ? 2.5 : 3.2) * s, 3, mx, mz, ay, -py);
+        } else {
+          this.form = "Gather";
+          this._set(0, mx, mz, R, 4, 0, 0, 5 + 9 * ch, 2, mx, mz, ay, 0);
+        }
+      }
+      hint = this.form;
+    }
+    if (c.released && i >= 0) {
+      this._clear(0);
+      if (c.heldMs <= TAP_MS) {
+        if (i === WIND) {
+          this._pulse(0.5, mx, mz, R, 1, dx, dz, 55, 0, ay, 1);
+          hint = "Gust";
+        } else if (i === FIRE) {
+          this._pulse(0.45, mx, mz, R, 2, 0, 0, 9e3 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, 1);
+          hint = "Flame";
+        } else if (i === WATER) {
+          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1);
+          hint = "Burst";
+        } else {
+          this._pulse(1.1, mx, mz, R, 4, 0, 0, 4, 1, ay, 0);
+          hint = "Slam";
+        }
+        this.tapped = i;
+      }
+      this.active = -1;
+      this.charge = 0;
+    }
+    for (let k = 0; k < this.pulses.length; k++) {
+      const p = this.pulses[k];
+      if (p.t > 0) {
+        const a = p.args, env = Math.min(1, p.t / (p.T * 0.5));
+        this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[0], a[1], a[8], a[9]);
+        p.t -= dt;
+      } else this._clear(4 + k);
+    }
+    const m = this.reticle;
+    m.x = ax;
+    m.z = az;
+    m.r = whole ? 0 : R;
+    m.kind = (i >= 0 ? i : sel) + 1;
+    const showDir = hasDir && !((i >= 0 ? i : sel) === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
+    m.dx = dx;
+    m.dz = dz;
+    m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;
+    m.glow = i >= 0 && c.down ? 0.55 + 0.45 * this.charge : 0.2;
+    this.hint = hint;
+    return hint;
+  }
+};
+
 // src/ui/touch.js
 var POWERS = ["wind", "fire", "water", "gravity"];
 var ICONS = {
@@ -211,6 +502,8 @@ var ROLE_NONE = 0;
 var ROLE_STICK = 1;
 var ROLE_LOOK = 2;
 var ROLE_BUTTON = 3;
+var ROLE_CAST = 4;
+var ROLE_SIZE = 5;
 var TouchControls = class {
   constructor(root) {
     this.root = root;
@@ -222,7 +515,12 @@ var TouchControls = class {
     this.lookDY = 0;
     this.jumpPressed = false;
     this.jumpHeld = false;
-    this.power = POWERS.map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
+    this.sel = 0;
+    this.area = 0.2;
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
+    this.sizeChangedAt = -1e9;
+    this._castX = 0;
+    this._castY = 0;
     this.anyTouch = false;
     this._id = new Int32Array(MAX_POINTERS).fill(-1);
     this._role = new Uint8Array(MAX_POINTERS);
@@ -262,7 +560,15 @@ var TouchControls = class {
     this.elAim = mk("tc-aim");
     const svg = (name) => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
     this.elJump = mk("tc-btn tc-jump", svg("jump"));
-    this.elPower = POWERS.map((p) => mk("tc-btn tc-power tc-" + p, `<div class="tc-charge"></div>${svg(p)}`));
+    this.elSel = POWERS.map((p) => mk("tc-btn tc-sel tc-" + p, svg(p)));
+    this.elPad = mk("tc-pad tc-" + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
+    this.elPadArrow = this.elPad.children[1];
+    this.elPadKnob = this.elPad.children[2];
+    this.elSize = mk("tc-size", '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
+    this.elSizeFill = this.elSize.children[0];
+    this.elSizeKnob = this.elSize.children[1];
+    this.elSizeLabel = this.elSize.children[2];
+    this._icons = POWERS.map((p) => svg(p));
     this.buttons = [];
   }
   // Places the buttons for the current page size (CSS pixels).
@@ -271,8 +577,8 @@ var TouchControls = class {
     this.W = W;
     this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));
-    const rJ = 36 * s, rP = 31 * s, arc = 132 * s;
-    const jx = W - 26 * s - rJ, jy = H - 20 * s - rJ;
+    const rPad = 46 * s, rJ = 29 * s, rS = 22 * s;
+    const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
       el.style.width = el.style.height = r * 2 + "px";
@@ -280,13 +586,54 @@ var TouchControls = class {
       el.style.top = cy - r + "px";
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    place(this.elJump, jx, jy, rJ, "jump");
+    const arc = 104 * s, angles = [203, 231, 259, 287];
     for (let i = 0; i < 4; i++) {
-      const a = Math.PI * (1.02 + 0.5 * (i / 3) * 0.96);
-      place(this.elPower[i], jx + Math.cos(a) * arc, jy + Math.sin(a) * arc, rP, i);
+      const a = angles[i] * Math.PI / 180;
+      place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i);
     }
+    place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, "jump");
+    place(this.elPad, px, py, rPad, "pad");
+    this.padR = rPad;
+    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(287 * Math.PI / 180) * arc - rS - 12 * s;
+    this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
+    const e = this.elSize.style;
+    e.left = this.size.x + "px";
+    e.top = this.size.y + "px";
+    e.width = this.size.w + "px";
+    e.height = this.size.h + "px";
     this.stickR = 58 * s;
     this.elStick.style.width = this.elStick.style.height = this.stickR * 2 + "px";
+    this._showSel();
+    this._showSize();
+  }
+  // Chooses a power (0..3).
+  setSel(i) {
+    if (i === this.sel) return;
+    this.sel = i;
+    this.sizeChangedAt = performance.now();
+    this._showSel();
+  }
+  setArea(a) {
+    a = Math.max(0, Math.min(1, a));
+    if (a === this.area) return;
+    this.area = a;
+    this.sizeChangedAt = performance.now();
+    this._showSize();
+  }
+  _showSel() {
+    for (let i = 0; i < 4; i++) this.elSel[i].classList.toggle("sel", i === this.sel);
+    this.elPad.className = "tc-pad tc-" + POWERS[this.sel] + (this.cast.down ? " on" : "");
+    this.elPadKnob.innerHTML = this._icons[this.sel];
+  }
+  _showSize() {
+    const a = this.area, q = Math.round(a * 200);
+    if (this.elSize._q === q) return;
+    this.elSize._q = q;
+    this.elSizeFill.style.height = 4 + a * 96 + "%";
+    this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
+    const label = sizeLabel(a);
+    if (this.elSizeLabel.textContent !== label) this.elSizeLabel.textContent = label;
+    this.elSize.classList.toggle("whole", label === "whole map");
   }
   setEnabled(on) {
     this.enabled = on;
@@ -300,17 +647,20 @@ var TouchControls = class {
     this.moveX = this.moveY = 0;
     this.sprint = false;
     this.jumpHeld = false;
+    if (this.cast.down) this._castEnd(performance.now());
   }
   // Call once per frame after reading: clears the per-frame parts.
   take(now) {
     this.lookDX = 0;
     this.lookDY = 0;
     this.jumpPressed = false;
-    for (const p of this.power) {
-      p.pressed = false;
-      p.released = false;
-      if (p.down) p.heldMs = now - p.since;
+    const c = this.cast;
+    c.pressed = false;
+    if (c.released) {
+      c.released = false;
+      c.hasDir = false;
     }
+    if (c.down) c.heldMs = now - c.since;
   }
   _slot(id) {
     for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] === id) return i;
@@ -323,6 +673,56 @@ var TouchControls = class {
       if (dx * dx + dy * dy < b.r * b.r * 1.3) return i;
     }
     return -1;
+  }
+  _inSize(x, y) {
+    const z = this.size;
+    return x > z.x - 12 && x < z.x + z.w + 14 && y > z.y - 10 && y < z.y + z.h + 10;
+  }
+  _sizeFrom(y) {
+    const z = this.size, pad = z.w / 2;
+    this.setArea(1 - (y - z.y - pad) / Math.max(1, z.h - 2 * pad));
+  }
+  _castBegin(now, x, y) {
+    const c = this.cast;
+    if (c.down) return;
+    c.down = true;
+    c.since = now;
+    c.pressed = true;
+    c.released = false;
+    c.heldMs = 0;
+    c.dx = 0;
+    c.dy = 0;
+    c.hasDir = false;
+    this._castX = x;
+    this._castY = y;
+    this.elPad.classList.add("on");
+    this._showPad(0, 0);
+  }
+  _castMove(x, y) {
+    const c = this.cast, R = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
+    if (d > R * (c.hasDir ? 0.16 : 0.32)) {
+      c.hasDir = true;
+      c.dx = ox / d;
+      c.dy = -oy / d;
+    } else c.hasDir = false;
+    const k = d > R ? R / d : 1;
+    this._showPad(ox * k, oy * k);
+  }
+  _castEnd(now) {
+    const c = this.cast;
+    if (!c.down) return;
+    c.down = false;
+    c.released = true;
+    c.heldMs = now - c.since;
+    this.elPad.classList.remove("on");
+    this._showPad(0, 0);
+    this.setCharge(0);
+  }
+  _showPad(ox, oy) {
+    this.elPadKnob.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
+    const c = this.cast;
+    this.elPadArrow.style.opacity = c.down && c.hasDir ? "1" : "0";
+    if (c.hasDir) this.elPadArrow.style.transform = `rotate(${(Math.atan2(c.dx, c.dy) * 180 / Math.PI).toFixed(0)}deg)`;
   }
   _down(e) {
     if (!this.enabled) return;
@@ -343,22 +743,22 @@ var TouchControls = class {
     const hit = this._hit(x, y);
     const now = performance.now();
     if (hit >= 0) {
+      const b = this.buttons[hit];
+      if (b.kind === "pad") {
+        this._role[s] = this.cast.down ? ROLE_NONE : ROLE_CAST;
+        this._castBegin(now, x, y);
+        return;
+      }
       this._role[s] = ROLE_BUTTON;
       this._btn[s] = hit;
-      const b = this.buttons[hit];
       b.el.classList.add("on");
       if (b.kind === "jump") {
         this.jumpPressed = true;
         this.jumpHeld = true;
-      } else {
-        const p = this.power[b.kind];
-        p.down = true;
-        p.since = now;
-        p.pressed = true;
-        p.released = false;
-        p.heldMs = 0;
-        p.drag = 0;
-      }
+      } else this.setSel(b.kind);
+    } else if (this._inSize(x, y)) {
+      this._role[s] = ROLE_SIZE;
+      this._sizeFrom(y);
     } else if (x < this.W * 0.42 && !this._hasRole(ROLE_STICK)) {
       this._role[s] = ROLE_STICK;
       this._stickX = x;
@@ -401,13 +801,10 @@ var TouchControls = class {
     } else if (role === ROLE_LOOK) {
       this.lookDX += dx;
       this.lookDY += dy;
-    } else if (role === ROLE_BUTTON) {
-      const b = this.buttons[this._btn[s]];
-      if (b.kind !== "jump") {
-        this.lookDX += dx;
-        this.lookDY += dy;
-        this.power[b.kind].drag += Math.abs(dx) + Math.abs(dy);
-      }
+    } else if (role === ROLE_CAST) {
+      this._castMove(x, y);
+    } else if (role === ROLE_SIZE) {
+      this._sizeFrom(y);
     }
   }
   _up(e) {
@@ -423,19 +820,11 @@ var TouchControls = class {
       this.moveY = 0;
       this.sprint = false;
       this.elStick.style.opacity = "0";
-    } else if (role === ROLE_BUTTON) {
+    } else if (role === ROLE_CAST) this._castEnd(now);
+    else if (role === ROLE_BUTTON) {
       const b = this.buttons[this._btn[s]];
       b.el.classList.remove("on");
       if (b.kind === "jump") this.jumpHeld = false;
-      else {
-        const p = this.power[b.kind];
-        if (p.down) {
-          p.down = false;
-          p.released = true;
-          p.heldMs = now - p.since;
-        }
-        this.setCharge(b.kind, 0);
-      }
     }
     this._id[s] = -1;
     this._role[s] = ROLE_NONE;
@@ -448,9 +837,9 @@ var TouchControls = class {
     this.elKnob.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
     this.elStick.classList.toggle("sprint", this.sprint);
   }
-  // 0..1 ring around a power button, showing how far the held form has grown.
-  setCharge(i, v) {
-    const el = this.elPower[i].firstChild;
+  // 0..1 ring around the cast pad, showing how far the held power has grown.
+  setCharge(v) {
+    const el = this.elPad.firstChild;
     const q = Math.round(v * 40);
     if (el._q !== q) {
       el._q = q;
@@ -458,14 +847,16 @@ var TouchControls = class {
       el.style.opacity = q ? "1" : "0";
     }
   }
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-4 choose a power, [ and ] change the size,
+  // F casts, and the arrow keys held with F send it that way.
   _key(e, down) {
     if (!this.enabled || e.repeat) return;
     const k = e.key.toLowerCase();
     const now = performance.now();
     if (down) this._keys.add(k);
     else this._keys.delete(k);
+    const K = this._keys;
     if ("wasd".includes(k) || k === "shift") {
-      const K = this._keys;
       const x = (K.has("d") ? 1 : 0) - (K.has("a") ? 1 : 0), y = (K.has("w") ? 1 : 0) - (K.has("s") ? 1 : 0);
       const l = Math.hypot(x, y) || 1;
       this.moveX = x / l;
@@ -475,19 +866,22 @@ var TouchControls = class {
       if (down) this.jumpPressed = true;
       this.jumpHeld = down;
     } else if (k >= "1" && k <= "4") {
-      const p = this.power[+k - 1];
-      if (down && !p.down) {
-        p.down = true;
-        p.since = now;
-        p.pressed = true;
-        p.heldMs = 0;
-        p.drag = 0;
-      } else if (!down && p.down) {
-        p.down = false;
-        p.released = true;
-        p.heldMs = now - p.since;
-        this.setCharge(+k - 1, 0);
+      if (down) this.setSel(+k - 1);
+    } else if (k === "[" || k === "]") {
+      if (down) this.setArea(this.area + (k === "]" ? 0.05 : -0.05));
+    } else if (k === "f") {
+      if (down) this._castBegin(now, 0, 0);
+      else this._castEnd(now);
+    }
+    if (k.startsWith("arrow") && this.cast.down) {
+      const x = (K.has("arrowright") ? 1 : 0) - (K.has("arrowleft") ? 1 : 0), y = (K.has("arrowup") ? 1 : 0) - (K.has("arrowdown") ? 1 : 0), l = Math.hypot(x, y);
+      const c = this.cast;
+      c.hasDir = l > 0;
+      if (l > 0) {
+        c.dx = x / l;
+        c.dy = y / l;
       }
+      this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
   }
 };
@@ -1056,115 +1450,6 @@ function loadMap(id, onProgress) {
   });
 }
 
-// src/core/math.js
-var clamp = (x, a, b) => x < a ? a : x > b ? b : x;
-var TAU = Math.PI * 2;
-var wrapAngle = (a) => {
-  a = (a + Math.PI) % TAU;
-  if (a < 0) a += TAU;
-  return a - Math.PI;
-};
-var damp = (a, b, rate, dt) => b + (a - b) * Math.exp(-rate * dt);
-var mat4 = () => {
-  const m = new Float32Array(16);
-  m[0] = m[5] = m[10] = m[15] = 1;
-  return m;
-};
-function perspectiveZO(out, fovY, aspect, near, far, reversed = true) {
-  const f = 1 / Math.tan(fovY / 2);
-  out.fill(0);
-  out[0] = f / aspect;
-  out[5] = f;
-  out[11] = -1;
-  if (reversed) {
-    out[10] = near / (far - near);
-    out[14] = far * near / (far - near);
-  } else {
-    out[10] = far / (near - far);
-    out[14] = far * near / (near - far);
-  }
-  return out;
-}
-function perspectiveNO(out, fovY, aspect, near, far) {
-  const f = 1 / Math.tan(fovY / 2);
-  out.fill(0);
-  out[0] = f / aspect;
-  out[5] = f;
-  out[10] = (far + near) / (near - far);
-  out[11] = -1;
-  out[14] = 2 * far * near / (near - far);
-  return out;
-}
-function lookAt(out, ex, ey, ez, tx, ty, tz, ux = 0, uy = 1, uz = 0) {
-  let zx = ex - tx, zy = ey - ty, zz = ez - tz;
-  let l = Math.hypot(zx, zy, zz) || 1;
-  zx /= l;
-  zy /= l;
-  zz /= l;
-  let xx = uy * zz - uz * zy, xy = uz * zx - ux * zz, xz = ux * zy - uy * zx;
-  l = Math.hypot(xx, xy, xz) || 1;
-  xx /= l;
-  xy /= l;
-  xz /= l;
-  const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
-  out[0] = xx;
-  out[1] = yx;
-  out[2] = zx;
-  out[3] = 0;
-  out[4] = xy;
-  out[5] = yy;
-  out[6] = zy;
-  out[7] = 0;
-  out[8] = xz;
-  out[9] = yz;
-  out[10] = zz;
-  out[11] = 0;
-  out[12] = -(xx * ex + xy * ey + xz * ez);
-  out[13] = -(yx * ex + yy * ey + yz * ez);
-  out[14] = -(zx * ex + zy * ey + zz * ez);
-  out[15] = 1;
-  return out;
-}
-function mul(out, a, b) {
-  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
-  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
-  for (let i = 0; i < 4; i++) {
-    const b0 = b[i * 4], b1 = b[i * 4 + 1], b2 = b[i * 4 + 2], b3 = b[i * 4 + 3];
-    out[i * 4] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
-    out[i * 4 + 1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
-    out[i * 4 + 2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
-    out[i * 4 + 3] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
-  }
-  return out;
-}
-function invert(out, m) {
-  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3], a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
-  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11], a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
-  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11;
-  const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12, b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30;
-  const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
-  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-  if (!det) return null;
-  det = 1 / det;
-  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
-  return out;
-}
-
 // src/game/player.js
 var WALK = 1.9;
 var RUN = 4.8;
@@ -1381,181 +1666,6 @@ var FollowCamera = class {
     a.x = ox + dx * t;
     a.y = oy + dy * t;
     a.z = oz + dz * t;
-  }
-};
-
-// src/game/powers.js
-var WIND = 0;
-var FIRE = 1;
-var WATER = 2;
-var TAP_MS = 240;
-var GROW_S = 2.6;
-var REACH = 150;
-var Powers = class {
-  constructor(brushes2) {
-    this.b = brushes2;
-    this.held = [0, 1, 2, 3].map(() => ({ on: false, charge: 0, still: 0, ax: 0, az: 0, px: 0, pz: 0, anchorX: 0, anchorZ: 0, form: "" }));
-    this.pulses = [{ t: 0 }, { t: 0 }];
-    this.springs = [];
-    this.hint = "";
-    this.casts = 0;
-    this.sky = { rainX: 0, rainZ: 0, rain: 0 };
-  }
-  reset() {
-    this.b.fill(0);
-    this.springs.length = 0;
-    for (const p of this.pulses) p.t = 0;
-    for (const h of this.held) {
-      h.on = false;
-      h.charge = 0;
-    }
-  }
-  _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y) {
-    const b = this.b, k = slot * 12;
-    b[k] = x;
-    b[k + 1] = z;
-    b[k + 2] = r;
-    b[k + 3] = kind;
-    b[k + 4] = dx;
-    b[k + 5] = dz;
-    b[k + 6] = s;
-    b[k + 7] = mode;
-    b[k + 8] = x0;
-    b[k + 9] = z0;
-    b[k + 10] = y;
-    b[k + 11] = 0;
-  }
-  _clear(slot) {
-    this.b[slot * 12 + 3] = 0;
-    this.b[slot * 12 + 6] = 0;
-  }
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, x0, z0, y) {
-    let p = this.pulses[0].t <= this.pulses[1].t ? this.pulses[0] : this.pulses[1];
-    p.t = seconds;
-    p.T = seconds;
-    p.args = [x, z, r, kind, dx, dz, s, mode, x0, z0, y];
-  }
-  // input.power[i]: { down, pressed, released, heldMs }.  aim: { x, y, z, hit }.  Returns the name of the form in use.
-  update(dt, input, player2, aim, setCharge2) {
-    let hint = "";
-    let ax = aim.x, az = aim.z;
-    const ay = aim.y;
-    const ddx = ax - player2.x, ddz = az - player2.z, dist = Math.hypot(ddx, ddz);
-    if (dist > REACH) {
-      ax = player2.x + ddx / dist * REACH;
-      az = player2.z + ddz / dist * REACH;
-    }
-    const dirl = Math.max(dist, 1e-3), dx = ddx / dirl, dz = ddz / dirl;
-    const atSky = !aim.hit;
-    this.sky.rain = 0;
-    for (let i = 0; i < 4; i++) {
-      const p = input.power[i], h = this.held[i];
-      if (p.pressed) {
-        h.on = true;
-        h.charge = 0;
-        h.still = 0;
-        h.px = ax;
-        h.pz = az;
-        h.anchorX = ax;
-        h.anchorZ = az;
-        h.form = "";
-        this.casts++;
-      }
-      if (h.on && p.down) {
-        const heldS = p.heldMs / 1e3;
-        if (p.heldMs > TAP_MS) {
-          h.charge = clamp((heldS - TAP_MS / 1e3) / GROW_S, 0, 1);
-          if (Math.hypot(ax - h.anchorX, az - h.anchorZ) > 7 + dist * 0.06) {
-            h.anchorX = ax;
-            h.anchorZ = az;
-            h.still = 0;
-          } else h.still += dt;
-          const c = h.charge;
-          if (i === WIND) {
-            if (h.still > 1.3) {
-              h.form = "Whirl";
-              this._set(0, h.anchorX, h.anchorZ, 22 + 26 * c, 1, 0, 0, 30 + 60 * c, 1, h.anchorX, h.anchorZ, ay);
-            } else {
-              h.form = "Stream";
-              this._set(0, ax, az, 10 + 18 * c, 1, dx, dz, 26 + 60 * c, 0, player2.x + dx * 2, player2.z + dz * 2, ay);
-            }
-          } else if (i === FIRE) {
-            if (h.still > 1) {
-              h.form = "Heat";
-              const g = clamp((h.still - 1) / 3, 0, 1);
-              this._set(1, h.anchorX, h.anchorZ, 8 + 34 * g, 2, 0, 0, 900 + 2600 * g, 1, h.anchorX, h.anchorZ, ay);
-            } else {
-              h.form = "Line of fire";
-              this._set(1, ax, az, 4.5, 2, 0, 0, 7e3, 0, h.px, h.pz, ay);
-            }
-          } else if (i === WATER) {
-            if (atSky) {
-              h.form = "Rain";
-              this._clear(2);
-              this.sky.rain = 0.4 + 0.6 * c;
-              this.sky.rainX = ax;
-              this.sky.rainZ = az;
-            } else {
-              h.form = h.still > 1.6 ? "Spring" : "Jet";
-              this._set(2, ax, az, 6 + 9 * c, 3, 0, 0, 1.4 + 3.2 * c, 0, ax, az, ay);
-              if (h.still > 1.6 && !h.sprung) {
-                h.sprung = true;
-                if (this.springs.length >= 2) this.springs.shift();
-                this.springs.push({ x: h.anchorX, z: h.anchorZ });
-              }
-            }
-          } else {
-            if (h.still > 1.3) {
-              h.form = "Gather";
-              this._set(3, h.anchorX, h.anchorZ, 12 + 14 * c, 4, 0, 0, 5 + 9 * c, 2, h.anchorX, h.anchorZ, ay);
-            } else {
-              h.form = "Lighter";
-              this._set(3, ax, az, 10 + 26 * c, 4, 0, 0, 1.7 + 1 * c, 0, ax, az, ay);
-            }
-          }
-          setCharge2(i, c);
-          hint = h.form;
-        }
-        h.px = ax;
-        h.pz = az;
-      }
-      if (p.released && h.on) {
-        h.on = false;
-        h.sprung = false;
-        this._clear(i);
-        setCharge2(i, 0);
-        if (p.heldMs <= TAP_MS) {
-          if (i === WIND) {
-            this._pulse(0.4, ax, az, 15, 1, dx, dz, 150, 0, player2.x + dx * 2, player2.z + dz * 2, ay);
-            hint = "Gust";
-          } else if (i === FIRE) {
-            this._pulse(0.45, ax, az, 5.5, 2, 0, 0, 9e3, 0, ax, az, ay);
-            hint = "Flame";
-          } else if (i === WATER) {
-            this._pulse(0.6, ax, az, 8, 3, 0, 0, 7, 0, ax, az, ay);
-            hint = "Burst";
-          } else {
-            this._pulse(1.1, ax, az, 24, 4, 0, 0, 4, 1, ax, az, ay);
-            hint = "Slam";
-          }
-        }
-      }
-    }
-    for (let k = 0; k < 2; k++) {
-      const p = this.pulses[k];
-      if (p.t > 0) {
-        const a = p.args, env = Math.min(1, p.t / (p.T * 0.5));
-        this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[8], a[9], a[10]);
-        p.t -= dt;
-      } else this._clear(4 + k);
-    }
-    for (let k = 0; k < 2; k++) {
-      const s = this.springs[k];
-      if (s) this._set(6 + k, s.x, s.z, 5, 3, 0, 0, 0.9, 0, s.x, s.z, 0);
-      else this._clear(6 + k);
-    }
-    this.hint = hint;
-    return hint;
   }
 };
 
@@ -1939,6 +2049,9 @@ fn strokeDist(b : Brush, q : vec2f) -> f32 {
   return distance(q, a + ab * t);
 }
 fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
+// How strongly a power acts at distance d from the middle of its area of radius r: full over the inner half,
+// easing to nothing at the rim (so the ring drawn on the ground is where it ends).
+fn areaOf(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.5, 1.0, d / max(r, 0.01)); }
 
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
@@ -2036,7 +2149,13 @@ ${SIM_COMMON}
   var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
   if (g < 0.0) { dflow = vec4f(d0); }
   // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
-  let side = grav.yw * d0 + wnd * length(wnd) * 0.0003;
+  var side = grav.yw * d0 + wnd * length(wnd) * 0.0003;
+  // the water power sends what it pours (and what is already there) the way it is pointed
+  let q = cellPos(p);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) > 0.01) { side += b.d.xy * 24.0 * min(d0, 1.5) * areaOf(strokeDist(b, q), b.p.z * 1.6); }
+  }
   let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
   // friction: thin sheets of water drag on the ground, deep water hardly at all
   let speed = length(v0.xy);
@@ -2104,7 +2223,7 @@ ${SIM_COMMON}
   // the water power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w == 3.0) { d += b.d.z * dt * falloff(strokeDist(b, q), b.p.z); }
+    if (b.p.w == 3.0) { d += b.d.z * dt * areaOf(strokeDist(b, q), b.p.z); }
   }
   // rain (when it is cold it falls as snow instead)
   let rainHere = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
@@ -2187,6 +2306,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
+  // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
+  // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
+  var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
+  if (abs(g0 - 1.0) > 0.02 || dot(grav.yw, grav.yw) > 0.0025) {
+    let e = 0.5 / f32(n);
+    gF[1] = textureSampleLevel(tGrav, sLin, uv - vec2f(e, 0.0), 0.0); gF[2] = textureSampleLevel(tGrav, sLin, uv + vec2f(e, 0.0), 0.0);
+    gF[3] = textureSampleLevel(tGrav, sLin, uv - vec2f(0.0, e), 0.0); gF[4] = textureSampleLevel(tGrav, sLin, uv + vec2f(0.0, e), 0.0);
+  }
   let hs0 = gnd[0] + lay[0].x; let hn0 = hs0 + lay[0].y;
   let wetHere = step(0.05, depth);
   let drift = v0.xy * dt / cell;               // how far the water here moves this step, in cells
@@ -2195,16 +2322,19 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
-    let tp = 0.5 * (tanSand(hold[0], sl, g0) + tanSand(hold[i], sl, g0));
+    let gi = gF[i];
+    let tp = 0.5 * (tanSand(hold[0], sl, gi.x) + tanSand(hold[i], sl, gi.x));
     let rs = (0.05 + 0.10 * sl) * PERIOD;
-    let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
+    // (a sideways pull of gravity is the same to them as ground tilted that way)
+    let lean = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
+    let outS = slip(hs0 + lean, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x, tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
-    let ts = tanSnow(ss, g0);
+    let ts = tanSnow(ss, gi.x);
     let rn = (0.04 + 0.19 * ss) * PERIOD;
-    let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
+    let outN = slip(hn0 + lean, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn - lean, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
@@ -2346,7 +2476,7 @@ ${SIM_COMMON}
   // the fire power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w == 2.0) { T += b.d.z * dt * falloff(strokeDist(b, q), b.p.z); }
+    if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
   }
   // cooling toward the air; water boils off heat, snow soaks it up while it melts
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
@@ -2438,18 +2568,26 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0), 0.2);
 
-  // the wind power
+  // the wind power: inside its area the air is driven toward a speed and direction (a stream), or round the
+  // middle (a whirl, fastest a third of the way out, drawing in and up). The fire power sends a draft the same way.
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w != 1.0) { continue; }
-    if (b.d.w < 0.5) {            // a gust or a stream: along its direction, in a band from the caster to the aim
-      let f = falloff(strokeDist(b, q), b.p.z);
-      v += b.d.xy * b.d.z * f * dt;
-    } else {                      // a whirl: round the aim point, drawing in and up
-      let r = q - b.p.xy; let d = length(r); let f = falloff(d, b.p.z);
-      let rn = r / max(d, 0.5);
-      v += (vec2f(-rn.y, rn.x) * 1.0 - rn * 0.35) * b.d.z * f * dt;
-      up += b.d.z * 0.25 * f * dt;
+    if (b.p.w == 1.0) {
+      let rate = 1.0 - exp(-dt * 3.5);
+      if (b.d.w < 0.5) {
+        let f = areaOf(strokeDist(b, q), b.p.z);
+        v = mix(v, b.d.xy * b.d.z, f * rate);
+      } else {
+        let r = q - b.p.xy; let d = length(r); let f = areaOf(d, b.p.z);
+        let rn = r / max(d, 0.5);
+        let x = d / max(b.p.z * 0.33, 1.0);
+        let swirl = b.d.z * x / (0.5 + 0.5 * x * x);                 // fastest at a third of the radius
+        v = mix(v, vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.3, f * rate);
+        up += b.d.z * 0.3 * f * dt;
+      }
+    } else if (b.p.w == 2.0 && dot(b.d.xy, b.d.xy) > 0.01) {
+      let f = areaOf(strokeDist(b, q), b.p.z * 1.6);
+      v = mix(v, b.d.xy * 13.0, f * (1.0 - exp(-dt * 1.5)));
     }
   }
   // dust devils: small whirls that wander over the sand, drawing in and up
@@ -2465,7 +2603,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
 }
 `
 );
-var GRAVITY = (
+var GRAVITY2 = (
   /* wgsl */
   `
 ${SIM_COMMON}
@@ -2480,12 +2618,16 @@ ${SIM_COMMON}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0) { continue; }
-    let d = distance(q, b.p.xy); let f = falloff(d, b.p.z);
+    let d = distance(q, b.p.xy); let f = areaOf(d, b.p.z);
+    if (b.d.w > 2.5) {                                              // pulled one way: b.d.xy sideways (m/s2), b.e.w up (-) or down (+)
+      want = vec4f(want.x + b.e.w * b.d.z * f, want.y + b.d.x * f, want.z, want.w + b.d.y * f);
+      continue;
+    }
     if (b.d.w < 0.5) { want.x -= b.d.z * f; }                       // lighter (enough of it lifts)
     else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
     else {                                                          // pulled toward a point above the ground
       let r = b.p.xy - q;
-      let wide = falloff(d, b.p.z * 2.2);
+      let wide = areaOf(d, b.p.z * 1.6);
       want.x -= 1.25 * f + 0.6 * wide * (1.0 - f);
       let side = r / max(d, 1.0) * b.d.z * wide * (1.0 - f * 0.9);
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
@@ -2635,15 +2777,27 @@ fn surface(q : vec2f) -> vec4f {
       let cold = step(s.y, 0.5);
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
+      // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
+      var windy = 0.0; var flamy = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0;
+      for (var k = 0; k < 8; k++) {
+        let b = U.brushes[k];
+        if (b.p.w == 0.0) { continue; }
+        let f = areaOf(strokeDist(b, q), b.p.z);
+        if (f <= 0.0) { continue; }
+        if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
+        else if (b.p.w == 2.0) { flamy += f * b.e.w; }
+        else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
+        else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
+      }
       var w : array<f32, 11>;
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z;
-        w[6] = fast * gate; w[8] = s.w * 0.6 * gate; w[9] = s.w * 0.12 * gate;
+        w[6] = (fast + splash * 0.35) * gate; w[8] = (s.w * 0.6 + flamy * 0.9) * gate; w[9] = s.w * 0.12 * gate;
         w[10] = (boiling + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.1) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
-        w[1] = a.x * 0.25 * step(sf.y, 0.05) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = rainNow * (1.0 - cold) * few;
+        w[1] = (a.x * 0.25 * step(sf.y, 0.05) + windy * 0.5 + lifting * 0.15) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 1.6) * few;
         w[5] = a.w * 0.02 * few;
         if (i < ${512 + 3072}u) { w[7] = mm.w * 4.0 * few; }
       }
@@ -3152,7 +3306,7 @@ var Sim = class _Sim {
       }
       _Sim.halfTable = t;
     }
-    this.declare("gravity", GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
+    this.declare("gravity", GRAVITY2, [{ f: Grav, type: UNF }], [Grav]);
     this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }], [D, V], { samplers: 1 });
@@ -3482,7 +3636,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 108;
+var FRAME_FLOATS = 116;
 var FRAME = (
   /* wgsl */
   `
@@ -3507,6 +3661,8 @@ struct Frame {
   air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
   skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop)
   devils : array<vec4f, 2>,   // dust devils: x, z, height of the ground there, strength 0..1
+  reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
+  reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -3524,6 +3680,35 @@ fn fieldBilinear(t : texture_2d<f32>, xz : vec2f) -> vec4f {
   let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0);
   let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`
+);
+var MARK = (
+  /* wgsl */
+  `
+fn groundMark(xz : vec2f, px : f32) -> vec4f {
+  let kind = i32(F.reticle.w);
+  if (kind == 0) { return vec4f(0.0); }
+  var c = vec3f(0.56, 0.89, 0.82);
+  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); }
+  let glow = F.reticle2.w;
+  let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
+  let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
+  var a = 1.0 - smoothstep(w * 1.5, w * 3.0, d);       // the middle
+  if (R > 0.0) {
+    a = max(a, 1.0 - smoothstep(w, w * 2.0, abs(d - R)));                              // the rim
+    a = max(a, (1.0 - smoothstep(R * 0.5, R, d)) * 0.09 * smoothstep(0.3, 1.0, glow));  // a wash inside while it is at work
+  }
+  let L = F.reticle2.z;
+  if (L > 0.0) {
+    let dir = F.reticle2.xy;
+    let along = dot(o, dir); let across = dot(o, vec2f(-dir.y, dir.x));
+    let shaft = (1.0 - smoothstep(w, w * 2.0, abs(across))) * step(0.0, along) * step(along, L);
+    let tx = along - L; let ty = abs(across);
+    let head = (1.0 - smoothstep(w, w * 2.0, abs(tx + ty) * 0.7071)) * step(-L * 0.32, tx) * step(tx, w);
+    a = max(a, max(shaft, head));
+  }
+  return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
 }
 `
 );
@@ -3656,6 +3841,7 @@ ${FRAME}
 @group(1) @binding(9) var sRep : sampler;
 ${FIELD_READ}
 ${SKY}
+${MARK}
 ${CLOUD_SAMPLE}
 
 struct VOut {
@@ -3769,6 +3955,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   let fogAmt = 1.0 - exp(-dist * F.fog.a);
   col = mix(col, skyColor(-view) * 0.9 + F.fog.rgb * 0.1, fogAmt);
   col = col * v.haze.a + v.haze.rgb;
+  let mark = groundMark(xz, gw.x + gw.y);
+  col = mix(col, mark.rgb, mark.a);
   return vec4f(col, 1.0);
 }
 `
@@ -3817,8 +4005,10 @@ ${FRAME}
 @group(1) @binding(12) var tPaint : texture_2d<f32>;   // what the bare ground is: rock, gravel, cracked mud, how green
 @group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
 @group(1) @binding(14) var sTri : sampler;
+@group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 ${FIELD_READ}
 ${SKY}
+${MARK}
 ${CLOUD_SAMPLE}
 
 struct VOut {
@@ -3969,6 +4159,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
   sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
   c = mix(c, sand, sandCover);
+  // sand on the move: where the wind over open dry sand is strong enough to lift it, pale wisps of it skim the
+  // ground the way the wind goes (two copies of the pattern take turns sliding, so it never has to jump back)
+  let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  let blowing = smoothstep(6.5, 14.0, length(wv)) * sandCover * (1.0 - wet) * (1.0 - clamp(X.z, 0.0, 1.0));
+  if (blowing > 0.01) {
+    let T = 2.6; let f0 = fract(F.cam.w / T); let f1 = fract(F.cam.w / T + 0.5);
+    let go = wv * 0.5 * T;
+    let lodB = log2(max(px * 256.0 / 6.5, 1.0));
+    let n0 = textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5)) / 6.5, lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5) - wv * 0.12) / 6.5, lodB).r;
+    let n1 = textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5)) / 6.5 + vec2f(0.37, 0.19), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5) - wv * 0.12) / 6.5 + vec2f(0.37, 0.19), lodB).r;
+    let w1 = abs(f0 * 2.0 - 1.0);
+    let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
+    c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
+  }
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * (t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
   // ---- what lies or has happened on top
@@ -4021,7 +4225,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let lodW = log2(max(px * 256.0 / 3.1, 1.0));
     let w1 = textureSampleLevel(tNoise, sTri, (xz - drift * t) / 3.1, lodW).rg - 0.5;
     let w2 = textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * t) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga - 0.5;
-    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.25 * smoothstep(0.3, 3.0, speed);
+    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
     let deep = vec3f(0.01, 0.16, 0.19) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
@@ -4034,7 +4238,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
     // white where it runs fast, and a thin line of foam at the edge
     let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
-    let foam = smoothstep(1.2, 4.0, speed) * 0.6 * smoothstep(0.3, 0.7, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
+    let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam, 0.0, 1.0));
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
@@ -4045,6 +4249,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
   col = col * v.haze.a + v.haze.rgb;
+  // the mark of the chosen power
+  let mark = groundMark(xz, px);
+  col = mix(col, mark.rgb, mark.a);
   return vec4f(col, 1.0);
 }
 `
@@ -4205,6 +4412,7 @@ ${FRAME}
 @group(1) @binding(4) var tSh : texture_2d<f32>;
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(6) var tPaint : texture_2d<f32>;
+@group(1) @binding(7) var tGrav : texture_2d<f32>;
 ${FIELD_READ}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
@@ -4250,6 +4458,10 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
   if (kind == 1) { p.y += sin(t * (2.0 + sp * 0.5) + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
+  // gravity changed by a power: made lighter they float up, heavier they sag, and a sideways pull drags them over
+  let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let give = limp * a.x * a.x;
+  p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
 
   let world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
   o.pos = F.viewProj * vec4f(world, 1.0);
@@ -4311,13 +4523,13 @@ var Plants = class {
     device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4;
     this.half = pl.chunk / 2;
-    this.layout = layout(device, "plants", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v")]);
+    this.layout = layout(device, "plants", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v"), L.tex(7, "v")]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(
       device,
       `plants ${k}.${c}`,
       this.layout,
-      [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, paintTex.view]
+      [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, paintTex.view, sim.viewAt("grav", c, k)]
     ));
     this.pipeline = await renderPipeline(device, "plants", [lFrame, this.layout], PLANTS, {
       buffers: [
@@ -4534,7 +4746,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(0.66, 0.43, 0.23, 0.5); shape = 4.0; }
+    case 1 { col = vec4f(0.84, 0.64, 0.42, 0.55); shape = 4.0; }
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
@@ -4542,7 +4754,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     case 5 { col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; }
     case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }
     case 7 { col = vec4f(0.30, 0.52, 0.66, 0.75); shape = 3.0; }
-    case 8 { col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.3, 0.0); lit = 0.0; }
+    case 8 { col = vec4f(mix(vec3f(2.4, 0.32, 0.03), vec3f(4.2, 1.5, 0.20), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.24, 0.0); lit = 0.0; }
     case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
@@ -4826,7 +5038,8 @@ var Engine = class {
       L.tex(11, "f"),
       L.tex(12, "f"),
       L.tex(13, "f"),
-      L.samp(14, "f")
+      L.samp(14, "f"),
+      L.tex(15, "f")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -4848,7 +5061,8 @@ var Engine = class {
         this.sim.viewAt("Sh", c, k),
         this.paintTex.view,
         this.noiseTex.view,
-        this.sTri
+        this.sTri,
+        this.sim.viewAt("wind", c, k)
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -5022,6 +5236,7 @@ var Engine = class {
     u[97] = sky.skyMid[1];
     u[98] = sky.skyMid[2];
     if (scene2.devils) u.set(scene2.devils, 100);
+    if (scene2.reticle) u.set(scene2.reticle, 108);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -5191,7 +5406,9 @@ var BenchDriver = class {
     this.jumpHeld = false;
     this.lookDX = 0;
     this.lookDY = 0;
-    this.power = [0, 1, 2, 3].map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
+    this.sel = 0;
+    this.area = 0.2;
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
     this.wantPitch = 0.2;
     this.wp = 0;
     this.t = 0;
@@ -5201,33 +5418,33 @@ var BenchDriver = class {
     this.wp = 0;
     this.t = 0;
     this.wantPitch = 0.2;
-    for (const p of this.power) {
-      p.down = false;
-      p.pressed = false;
-      p.released = false;
-    }
+    const c = this.cast;
+    c.down = false;
+    c.pressed = false;
+    c.released = false;
+    this._casting = null;
   }
   take() {
     this.lookDX = 0;
     this.lookDY = 0;
     this.jumpPressed = false;
-    for (const p of this.power) {
-      p.pressed = false;
-      p.released = false;
-    }
+    this.cast.pressed = false;
+    this.cast.released = false;
   }
   setCharge() {
   }
   releaseAll() {
-    for (const p of this.power) {
-      if (p.down) {
-        p.down = false;
-        p.released = true;
-      }
+    const c = this.cast;
+    if (c.down) {
+      c.down = false;
+      c.released = true;
     }
+    this._casting = null;
     this.moveX = this.moveY = 0;
   }
   // t: seconds into the segment. Sets this frame's "thumbs".
+  // A cast: { t, power, hold (s; none = tap), area (0..1 on the size slider; 0.2 if none), dir: [right, up] on the pad (none: thumb stays put),
+  //           pitch, yaw, sweep, jump }
   update(t, dt, player2, camera2, nowMs) {
     const seg = this.seg;
     this.t = t;
@@ -5253,21 +5470,26 @@ var BenchDriver = class {
       const c = casts[i], end = c.t + (c.hold || 0.1);
       if (t >= c.t && t < end) holding = c;
     }
-    for (let i = 0; i < 4; i++) {
-      const p = this.power[i];
-      const want = holding && holding.power === i;
-      if (want && !p.down) {
+    const p = this.cast;
+    if (holding !== this._casting) {
+      if (p.down) {
+        p.down = false;
+        p.released = true;
+        p.heldMs = nowMs - p.since;
+      } else if (holding) {
+        this.sel = holding.power;
+        this.area = holding.area === void 0 ? 0.2 : holding.area;
         p.down = true;
         p.pressed = true;
         p.since = nowMs;
         p.heldMs = 0;
-      } else if (!want && p.down) {
-        p.down = false;
-        p.released = true;
-        p.heldMs = nowMs - p.since;
-      }
-      if (p.down) p.heldMs = nowMs - p.since;
+        p.hasDir = !!holding.dir;
+        p.dx = holding.dir ? holding.dir[0] : 0;
+        p.dy = holding.dir ? holding.dir[1] : 0;
+        this._casting = holding;
+      } else this._casting = null;
     }
+    if (p.down) p.heldMs = nowMs - p.since;
     if (holding) {
       this.wantPitch = holding.pitch !== void 0 ? holding.pitch : 0.16;
       if (holding.yaw !== void 0) wantYaw = holding.yaw;
@@ -5879,8 +6101,8 @@ function testScript(totalSeconds = 600) {
       face: 0.4,
       casts: [
         { t: 1, power: WATER2, hold: 16, pitch: 0.06 },
-        { t: 19, power: GRAV, hold: 8, pitch: 0.06 },
-        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3 },
+        { t: 19, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
+        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
         { t: 39, power: GRAV, pitch: 0.06 },
         { t: 41, power: FIRE2, hold: 3, pitch: 0.06 }
       ]
@@ -5893,12 +6115,12 @@ function testScript(totalSeconds = 600) {
       go: [[2380, 1310, "sprint"], [2440, 1270, "sprint"]],
       face: 1.3,
       casts: [
-        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35 },
+        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
         { t: 24, power: WIND3, hold: 9, pitch: 0.07 },
         { t: 35, power: GRAV, pitch: 0.06 },
         { t: 38, power: WATER2, hold: 6, pitch: 0.08 },
         { t: 46, power: FIRE2, hold: 8, pitch: 0.08 },
-        { t: 56, power: GRAV, hold: 9, pitch: 0.07 },
+        { t: 56, power: GRAV, hold: 9, pitch: 0.07, dir: [0, 1] },
         { t: 67, power: WIND3 },
         { t: 70, power: WIND3 }
       ]
@@ -5913,10 +6135,10 @@ function testScript(totalSeconds = 600) {
       casts: [
         { t: 3, power: FIRE2, pitch: 0.09 },
         { t: 6, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 },
-        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2 },
-        { t: 34, power: GRAV, hold: 6, pitch: 0.07 },
+        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
+        { t: 34, power: GRAV, hold: 6, pitch: 0.07, dir: [0, 1] },
         { t: 44, power: WATER2, hold: 9, pitch: 0.07, sweep: 0.4 },
-        { t: 56, power: WATER2, hold: 10, pitch: -0.55 },
+        { t: 56, power: WATER2, hold: 10, pitch: 0.06, area: 0.72 },
         { t: 70, power: FIRE2, hold: 6, pitch: 0.05, sweep: 0.6 }
       ]
     },
@@ -5930,11 +6152,11 @@ function testScript(totalSeconds = 600) {
       casts: [
         { t: 4, power: GRAV, pitch: -0.02 },
         { t: 12, power: FIRE2, hold: 9, pitch: 0 },
-        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4 },
+        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
         { t: 37, power: WATER2, hold: 6, pitch: 0 },
         { t: 46, power: GRAV, hold: 9, pitch: 0 },
         { t: 58, power: GRAV, pitch: -0.05 },
-        { t: 62, power: WATER2, hold: 9, pitch: -0.6 }
+        { t: 62, power: WATER2, hold: 9, pitch: 0.06, area: 0.72 }
       ]
     },
     {
@@ -5945,10 +6167,10 @@ function testScript(totalSeconds = 600) {
       face: -1.57,
       go: [[880, 1500, "run"]],
       casts: [
-        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3 },
-        { t: 15, power: GRAV, hold: 11, pitch: 0.05 },
+        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
+        { t: 15, power: GRAV, hold: 11, pitch: 0.05, dir: [0, 1] },
         { t: 28, power: WATER2, pitch: 0.06 },
-        { t: 31, power: WATER2, hold: 8, pitch: -0.6 },
+        { t: 31, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
         { t: 42, power: FIRE2, hold: 8, pitch: 0.05 },
         { t: 52, power: GRAV, pitch: 0.05 }
       ]
@@ -5962,16 +6184,16 @@ function testScript(totalSeconds = 600) {
       go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "sprint"], [950, 2330, "sprint"], [980, 2260, "sprint"], [920, 2200, "sprint"], [860, 2240, "sprint"], [900, 2300, "run"]],
       casts: [
         { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4 },
-        { t: 21, power: WATER2, hold: 8, pitch: -0.55 },
-        { t: 31, power: GRAV, hold: 8, pitch: 0.06 },
+        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 21, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
+        { t: 31, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
         { t: 41, power: FIRE2, hold: 7, pitch: 0.05, sweep: 0.7 },
         { t: 50, power: WIND3, hold: 10, pitch: 0.06 },
         { t: 62, power: GRAV },
         { t: 65, power: WATER2, hold: 8, pitch: 0.07, sweep: 0.3 },
         { t: 75, power: FIRE2, hold: 8, pitch: 0.06, sweep: 0.5 },
-        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5 },
-        { t: 96, power: GRAV, hold: 8, pitch: 0.05 },
+        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
+        { t: 96, power: GRAV, hold: 8, pitch: 0.05, dir: [0, 1] },
         { t: 106, power: WIND3 }
       ]
     }
@@ -5980,7 +6202,8 @@ function testScript(totalSeconds = 600) {
   const used = s.reduce((a, x) => a + x.dur, 0) + 21 + 2 * ladderSecs + 2;
   const rest = Math.max(20, totalSeconds - used);
   const casts = [];
-  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: i % 4 === WATER2 ? -0.5 : 0.06, sweep: 0.4 });
+  const ways = [[0, 1], void 0, [1, 0], [0, -1], [-1, 0]];
+  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
   s.push({ name: "long run", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts });
   s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
   return s;
@@ -5994,7 +6217,7 @@ function checkScript(place = "test") {
       at: [985, 2140],
       yaw: -1,
       face: -1,
-      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, sweep: 0.4 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5 }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
     },
     {
       name: "dunes: wind, then water and heat close by",
@@ -6002,7 +6225,7 @@ function checkScript(place = "test") {
       at: [1500, 1420],
       yaw: 1.2,
       face: 1.2,
-      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
     },
     {
       name: "riverbed: a jet, rain, a lift",
@@ -6010,7 +6233,7 @@ function checkScript(place = "test") {
       at: [1010, 1560],
       yaw: 2.75,
       face: 2.75,
-      casts: [{ t: 2, power: WATER2, hold: 8, pitch: 0.07 }, { t: 12, power: WATER2, hold: 8, pitch: -0.55 }, { t: 22, power: GRAV, hold: 6, pitch: 0.07 }]
+      casts: [{ t: 2, power: WATER2, hold: 8, pitch: 0.07, dir: [0, 1] }, { t: 12, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 22, power: GRAV, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.4 }]
     },
     {
       name: "sprint over the dunes with everything",
@@ -6020,11 +6243,12 @@ function checkScript(place = "test") {
       jumpEvery: 5,
       go: [[1580, 1390, "sprint"], [1660, 1420, "sprint"], [1740, 1380, "sprint"], [1800, 1320, "sprint"], [1860, 1290, "run"]],
       casts: [
-        { t: 2, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.5 },
+        { t: 2, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.5, dir: [0, 1] },
         { t: 11, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
         { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
-        { t: 28, power: GRAV, hold: 5, pitch: 0.06 },
-        { t: 34, power: WIND3 }
+        { t: 27, power: GRAV, hold: 5, pitch: 0.06, dir: [0, -1], area: 0.3 },
+        { t: 33, power: FIRE2 },
+        { t: 34.5, power: WATER2 }
       ]
     }
   ];
@@ -6036,7 +6260,7 @@ function checkScript(place = "test") {
       at: [2420, 1280],
       yaw: 1.3,
       face: 1.3,
-      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
     },
     {
       name: "meadow: fire, wind, rain",
@@ -6044,7 +6268,7 @@ function checkScript(place = "test") {
       at: [900, 2150],
       yaw: 3,
       face: 3,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2 }, { t: 18, power: WATER2, hold: 8, pitch: -0.55 }, { t: 28, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
     },
     {
       name: "snow slope: heat, blizzard",
@@ -6052,7 +6276,7 @@ function checkScript(place = "test") {
       at: [1536, 800],
       yaw: 0,
       face: 0,
-      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4 }]
+      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
     },
     {
       name: "everything at once",
@@ -6063,7 +6287,7 @@ function checkScript(place = "test") {
       go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "run"]],
       casts: [
         { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4 },
+        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
         { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
         { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
         { t: 35, power: GRAV }
@@ -6080,7 +6304,7 @@ function quickScript(seconds = 12) {
       dur: seconds,
       go: [[0, 0, "run"]],
       relative: true,
-      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07 }]
+      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
     }
   ];
 }
@@ -6115,6 +6339,7 @@ var around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pul
 var EDGE = 150;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 var stormSeen = 0;
+var lastChange = -1e9;
 var brushes = new Float32Array(8 * 12);
 var world = {
   time: 0,
@@ -6137,7 +6362,6 @@ var world = {
 var powers = new Powers(brushes);
 var sound = new Sound();
 var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
-var setCharge = (i, v) => touch.setCharge(i, v);
 var scene = {
   camera,
   player,
@@ -6145,6 +6369,7 @@ var scene = {
   world,
   storm: 0,
   devils: new Float32Array(8),
+  reticle: new Float32Array(8),
   sky: null
 };
 var PLAIN_SKY = { sunDir: [0.55, 0.42, 0.42], sunColor: [1, 0.93, 0.8, 1.55], skyTop: [0.2, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 11e-5] };
@@ -6290,6 +6515,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     shell.loaded();
     shell.inGame(true);
     touch.layout();
+    if (!bench && !params.has("nogov")) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
     playing = true;
     paused = false;
     stat.frames = 0;
@@ -6392,7 +6618,21 @@ function frame(t, interval) {
   scene.storm = stormSeen;
   updateDevils(dt);
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-  const hint = powers.update(dt, input, player, camera.aim, setCharge);
+  const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
+  touch.setCharge(powers.charge);
+  const rt = powers.reticle, rv = scene.reticle;
+  rv[0] = rt.x;
+  rv[1] = rt.z;
+  rv[2] = rt.r;
+  rv[3] = touch.enabled || bench ? rt.kind : 0;
+  rv[4] = rt.dx;
+  rv[5] = rt.dz;
+  rv[6] = rt.arrow;
+  rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
+  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
+    lastChange = input.sizeChangedAt;
+    shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area), 1100);
+  }
   if (hint !== lastHint) {
     lastHint = hint;
     shell.hint(hint);
@@ -6420,11 +6660,10 @@ function frame(t, interval) {
     heard.rain = pr[52];
     heard.boil = pr[53];
     for (let i = 0; i < 4; i++) {
-      const hd = powers.held[i];
-      heard.held[i] = hd.on && input.power[i].heldMs > 240 ? Math.max(0.05, hd.charge) : 0;
-      heard.forms[i] = hd.form;
-      if (input.power[i].released && input.power[i].heldMs <= 240) sound.tap(i);
+      heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0;
+      heard.forms[i] = powers.active === i ? powers.form : "";
     }
+    if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);
     if (world.footDown) sound.footstep(pr[1] > 0.04 ? "water" : pr[13] > 0.03 ? "snow" : pr[14] > 0.01 ? "leaves" : pr[12] > 0.05 ? "sand" : pr[7] > 0.5 ? "wet" : "ground", player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
   }
