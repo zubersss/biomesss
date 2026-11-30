@@ -41,6 +41,9 @@ struct Sim {
 @group(0) @binding(0) var<uniform> U : Sim;
 
 const G0 = 9.81;
+// A stage that runs every 2nd or 4th frame advances its fields by that many steps at once.
+const PERIOD = STAGE_PERIOD;
+fn stepDt() -> f32 { return U.a.x * PERIOD; }
 fn cellPos(p : vec2i) -> vec2f { return (vec2f(p) + 0.5) * U.a.z; }
 
 // Distance from point q to the stroke of a brush (a segment from its previous to its present position).
@@ -53,31 +56,31 @@ fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0,
 
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
-fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * U.a.x); }
+fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt()); }
 // Water that soaks into the ground this step (m).
 fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
   let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
-  return min(depth, 0.0016 * porous * (1.0 - wet) * U.a.x) * step(ice, 0.02);
+  return min(depth, 0.0016 * porous * (1.0 - wet) * stepDt()) * step(ice, 0.02);
 }
 // Water that freezes (positive) or ice that thaws (negative) this step (m).
 fn freezeOf(depth : f32, ice : f32, temp : f32) -> f32 {
-  if (temp < 0.0) { return min(depth, -temp * 0.0025 * U.a.x); }
-  return -min(ice, temp * 0.0012 * U.a.x);
+  if (temp < 0.0) { return min(depth, -temp * 0.0025 * stepDt()); }
+  return -min(ice, temp * 0.0012 * stepDt());
 }
 // Water that boils or dries off this step (m).
 fn evapOf(depth : f32, temp : f32) -> f32 {
   let boil = max(temp - 100.0, 0.0) * 0.004;
   let dry = max(temp, 0.0) * 0.0000012;
-  return min(depth, (boil + dry) * U.a.x);
+  return min(depth, (boil + dry) * stepDt());
 }
 // Leaves torn from the crowns this step (fraction of a full crown).
-fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * U.a.x; }
+fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * stepDt(); }
 // Fallen leaves burnt this step (m).
-fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * U.a.x); }
+fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * stepDt()); }
 // Part of what lies on the ground that a patch of reversed gravity lifts off this step (0..0.5).
-fn liftOf(g : f32) -> f32 { return clamp(-g * U.a.x * 1.5, 0.0, 0.5); }
+fn liftOf(g : f32) -> f32 { return clamp(-g * stepDt() * 1.5, 0.0, 0.5); }
 // Part of what hangs in the air that comes down this step, given how high it hangs.
-fn settleOf(loft : f32) -> f32 { return (1.0 - smoothstep(0.3, 1.2, loft)) * clamp(U.a.x * 6.0, 0.0, 1.0); }
+fn settleOf(loft : f32) -> f32 { return (1.0 - smoothstep(0.3, 1.2, loft)) * clamp(stepDt() * 6.0, 0.0, 1.0); }
 fn hash21(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 fn vnoise(q : vec2f) -> f32 {
   let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
@@ -99,7 +102,7 @@ const NEIGH = /* wgsl */`
   let m = vec2i(n - 1);
   let pL = max(p + vec2i(-1, 0), vec2i(0)); let pR = min(p + vec2i(1, 0), m);
   let pD = max(p + vec2i(0, -1), vec2i(0)); let pU = min(p + vec2i(0, 1), m);
-  let dt = U.a.x; let cell = U.a.z;
+  let dt = stepDt(); let cell = U.a.z;
 `;
 
 // Stage 1 of the water: how much leaves each cell toward each neighbour ("pipes" between columns of water).
@@ -284,14 +287,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
     let tp = 0.5 * (tanSand(hold[0], sl, grv[0]) + tanSand(hold[i], sl, grv[i]));
-    let rs = 0.05 + 0.10 * sl;
+    let rs = (0.05 + 0.10 * sl) * PERIOD;
     let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
     let ts = 0.5 * (tanSnow(ss, grv[0]) + tanSnow(ss, grv[i]));
-    let rn = 0.04 + 0.19 * ss;
+    let rn = (0.04 + 0.19 * ss) * PERIOD;
     let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
@@ -414,7 +417,7 @@ ${SIM_COMMON}
   }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / 950.0, 0.0, 1.0);
-  T += lap * 0.0015 + heatIn * dt * room;
+  T += lap * 0.0015 * PERIOD + heatIn * dt * room;
   // ---- fire
   let litter = min(l0.z * 8.0, 1.0);
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
@@ -481,7 +484,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let nw = i32(textureDimensions(tWind).x); let p = vec2i(id.xy);
   if (p.x >= nw || p.y >= nw) { return; }
   let m = vec2i(nw - 1);
-  let dt = U.a.x; let size = U.a.z * U.a.w; let cw = size / f32(nw);
+  let dt = stepDt(); let size = U.a.z * U.a.w; let cw = size / f32(nw);
   let uv = (vec2f(p) + 0.5) / f32(nw);
   let q = uv * size;
   let c0 = textureLoad(tWind, p, 0);
@@ -569,7 +572,7 @@ ${SIM_COMMON}
     }
   }
   let prev = textureLoad(tGrav, p, 0);
-  textureStore(oGrav, p, mix(prev, want, 1.0 - exp(-U.a.x * 7.0)));
+  textureStore(oGrav, p, mix(prev, want, 1.0 - exp(-stepDt() * 7.0)));
 }
 `;
 
@@ -669,7 +672,7 @@ fn surface(q : vec2f) -> vec4f {
   if (i >= arrayLength(&parts)) { return; }
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
-  let dt = U.a.x; let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
+  let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
 
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
@@ -812,7 +815,7 @@ ${CLOUD_COMMON}
   let dim = vec3i(textureDimensions(tC));
   let p = vec3i(id);
   if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
-  let dt = U.a.x * STAGE_PERIOD;
+  let dt = stepDt();
   let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();
   let cellH = bs / f32(dim.x);
   // where this cell is: x, z on the map (may be outside it), y up
@@ -923,7 +926,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let p = vec2i(id.xy);
   if (p.x >= N || p.y >= N) { return; }
-  let dt = U.a.x;
+  let dt = stepDt();
   let o = vec2i(U.fine.xy); let po = vec2i(U.fine.zw);
   let c = o + wrap(p - o);                               // which cell of the world this texel holds now
   if (c.x < po.x || c.y < po.y || c.x >= po.x + N || c.y >= po.y + N) { textureStore(oFi, p, vec4f(0.0)); return; }

@@ -10,7 +10,10 @@ plain messages, decide technical questions yourself, ask only about money, accou
 ## Where things stand (2026-11-30, first session)
 - Step 1 (probe): published. **The owner has not yet pasted the probe's results.**
 - Step 2 (simulation core on the grey test map, all four powers, benchmark): built on WebGPU *provisionally*
-  (see Decisions), published for the owner to benchmark. No phone numbers yet: every budget is still a guess.
+  (see Decisions), published as build 11 for the owner to benchmark. No phone numbers yet: every budget is
+  still a guess, and nothing has been made pretty on purpose. Sound (step 5) was started early while waiting.
+- Next, once the owner pastes the probe and the benchmark: confirm or reverse WebGPU; set the budgets from the
+  benchmark's parts table; then step 3 (ask the owner which biome first; the desert is the furthest along).
 - Steps 3 to 5 (biomes, sound, polish): not started. The owner was asked for their character GLB; not received.
 
 ## Publishing
@@ -76,7 +79,9 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   browser the engine reads the final picture back and paints it on a 2D canvas (`gpu.readback`). **The real
   canvas path has therefore never run in testing**: the first run on the phone is its first run anywhere.
 - `?place=lab` opens a small 768 m map (same 3 m cells) on which the physics tests run in 20 to 60 s each.
-  `?nogov` freezes the governor, `?res=N` sets the resolution step, `?bench=quick` runs a short benchmark.
+  `?nogov` freezes the governor, `?res=N` sets the resolution step, `?sched=N` the simulation schedule,
+  `?bench=quick` runs a short benchmark. `tools/bench-dry.cjs` rehearses the whole ten-minute benchmark script
+  in fast motion without drawing (it passed: every segment reached, every power form cast, report written).
 - Physics tests passed on the lab map: water pools level and spills over the lowest lip into the channel; sand is
   conserved exactly at rest and to 0.05 % under a 50 m/s wind, and moves down wind; fire spreads about 1.1 m/s
   down a 5 m/s wind and hardly up wind, and does not cross soaked ground; a gravity slam starts a snow slide
@@ -89,8 +94,10 @@ Nothing yet from this project. Figures from the owner's earlier WebGL 2 game are
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
   drawn objects (crowns are only a field), grass, trees, tracks as geometry.
-- The governor has two knobs only (resolution, particle count). A "coarser simulation" knob needs alternative
-  stage sets built at load.
+- The governor has three knobs: resolution (pixels), particle count, and the simulation's schedule
+  (`SCHEDULES` in `src/gpu/sim.js`: level 1 lets sand/snow and the ground state take turns, level 2 also wind,
+  gravity and the fine window; a stage that runs half as often advances twice as far, so nothing ever stops).
+  Physics tests give the same results under level 0 and level 2. Cloud quality is not a knob yet.
 - The camera and the aim use the ground as built plus what lies on it as read back twice a second on a 12 m
   grid, so they lag big changes by half a second and smooth small ones. The player stands on the true surface.
 - Heights for drawing are faceted (normals from triangle shape). Fine for the plain look; not for the real one.

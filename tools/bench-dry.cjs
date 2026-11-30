@@ -1,0 +1,42 @@
+// Runs the whole ten-minute benchmark script in fast motion, without drawing, to check that the route, the
+// casts and the report all work from start to end. (It measures nothing: this is a rehearsal of the script.)
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
+  const p = await (await b.newContext({ viewport: { width: 802, height: 319 }, deviceScaleFactor: 1, hasTouch: true })).newPage();
+  const logs = [];
+  p.on('console', m => { const t = m.text(); if (!/ReadPixels/.test(t)) logs.push('[' + m.type() + '] ' + t.slice(0, 400)); });
+  p.on('pageerror', e => logs.push('[pageerror] ' + e.message));
+  await p.goto('http://localhost:8080/?nogov');
+  await p.waitForFunction(() => window.__game);
+  const out = await p.evaluate(async () => {
+    const g = window.__game;
+    await g.startBenchmark(false);
+    const e = g.engine, sim = e.sim;
+    // no drawing: a frame only counts itself and says the GPU finished at once
+    e.frame = function () { this.frameNo++; const no = this.frameNo; Promise.resolve().then(() => this.onGpuDone && this.onGpuDone(no, 5)); };
+    sim.probeReady = false;
+    g.pacer.stop();
+    let vt = performance.now(), frames = 0;
+    g.setClock(() => vt);
+    const seen = {}, forms = new Set(), places = [];
+    let lastSeg = -1, maxKinds = new Set();
+    while (!window.__benchReport && frames < 40000) {
+      vt += 33.3333; frames++;
+      g.pacer.onFrame(vt, 33.3333);
+      const bn = g.bench;
+      if (bn) {
+        if (bn.segIndex !== lastSeg) { lastSeg = bn.segIndex; places.push([bn.script[lastSeg] ? bn.script[lastSeg].name : 'end', Math.round(g.player.x), Math.round(g.player.z), Math.round(bn.elapsed)]); }
+        if (g.powers.hint) forms.add(g.powers.hint);
+        for (let i = 0; i < 8; i++) if (g.brushes[i * 12 + 3] > 0) maxKinds.add(g.brushes[i * 12 + 3] + ':' + g.brushes[i * 12 + 7]);
+      }
+      if (frames % 400 === 0) await new Promise(r => setTimeout(r, 0));
+    }
+    return { frames, forms: [...forms], brushKinds: [...maxKinds].sort(), places, report: window.__benchReport || 'NO REPORT' };
+  });
+  console.log('frames', out.frames, '\nforms used:', out.forms.join(', '), '\nbrush kind:mode seen:', out.brushKinds.join(' '));
+  console.log('route:'); for (const q of out.places) console.log('  ', q[3] + ' s', q[0], 'player at', q[1], q[2]);
+  console.log(out.report);
+  if (logs.length) console.log(logs.slice(0, 20).join('\n'));
+  await b.close();
+})();

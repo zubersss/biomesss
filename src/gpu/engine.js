@@ -46,8 +46,8 @@ export class Engine {
 
     // ---- the simulation and its fields
     this.sim = new Sim(gpu);
-    await this.sim.load(map, (f, text) => progress(0.05 + f * 0.3, text));
-    progress(0.3, 'Preparing the picture');
+    await this.sim.load(map, (f, text) => progress(0.05 + f * 0.5, text));
+    progress(0.6, 'Preparing the picture');
 
     // ---- shared uniforms and samplers
     this.frameUBO = uniformBuffer(device, 'frame', FRAME_FLOATS);
@@ -78,17 +78,18 @@ export class Engine {
       L.tex(0, 'vf', 'unfilterable-float'), L.tex(1, 'vf', 'unfilterable-float'), L.tex(2, 'vf', 'unfilterable-float'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
+    // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
-    for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, 'terrain fields ' + c, this.lTerrain,
-      [this.sim.tGround.view, this.sim.viewAt('L', c), this.sim.viewAt('W', c), this.sim.viewAt('S', c), this.sim.viewAt('X', c), this.sLin,
-        this.sim.viewAt('K', c), this.sim.viewAt('C', c), this.sim.viewAt('Fi', c), this.sRep]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
+      [this.sim.tGround.view, this.sim.viewAt('L', c, k), this.sim.viewAt('W', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
+        this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });
-    progress(0.6, 'Preparing the sky');
+    progress(0.8, 'Preparing the sky');
     this.cloudUBO = uniformBuffer(device, 'cloud picture', 4);
     this.lSky = layout(device, 'sky', [L.tex(0, 'f'), L.samp(1, 'f'), L.ubo(2, 'f')]);
     this.bgSky = bindGroup(device, 'sky', this.lSky, [this.cloudRT.view, this.sLin, this.cloudUBO]);
@@ -97,7 +98,7 @@ export class Engine {
     // ---- clouds: marched at low resolution into their own small picture
     this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.samp(1, 'f')]);
     this.bgCloud = [];
-    for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, 'cloud march ' + c, this.lCloud, [this.sim.viewAt('C', c), this.sLinClamp]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, [this.sim.viewAt('C', c, k), this.sLinClamp]));
     this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: 'rgba16float' }] });
     this._cloudPass = { colorAttachments: [{ view: this.cloudRT.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
 
@@ -191,7 +192,7 @@ export class Engine {
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++;
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
-      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrame); cp.setBindGroup(1, this.bgCloud[this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
+      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrame); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
       cp.end();
     }
 
@@ -200,7 +201,7 @@ export class Engine {
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
     if (nInst) {
-      mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.phase]);
+      mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
       mp.drawIndexed(this.gridIndexCount, nInst); c.draws++; c.tris += this.lod.tris;
     }

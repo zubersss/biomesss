@@ -88,6 +88,8 @@ async function play(placeId) {
       loss: [1, 1.5, 2.5, 4, 6, 9], apply: l => engine.setResolution(l) });
     governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.8,
       apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
+    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 0, loss: [7, 10], gain: 2.0, apply: l => engine.sim.setSchedule(l) });
+    if (params.has('sched')) governor.force('simulation', +params.get('sched'));
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
@@ -105,11 +107,12 @@ async function play(placeId) {
   } catch (e) { problem(e); }
 }
 
+let clock = () => performance.now();        // tests may replace the clock to run the benchmark's script in fast motion
 function frame(t, interval) {
   if (!playing || paused) return;
   // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
   if (gpu.readback && gpu.readback.busy) return;
-  const t0 = performance.now();
+  const t0 = clock(), real0 = performance.now();
   const dt = Math.min(0.1, Math.max(0.001, interval / 1000));
   stat.frames++;
   frameStart[(engine.frameNo + 1) & 63] = t;
@@ -151,7 +154,7 @@ function frame(t, interval) {
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
   engine.frame(scene);
 
-  const js = performance.now() - t0;
+  const js = performance.now() - real0;
   stat.interval.push(interval); stat.js.push(js);
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
   governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
@@ -220,7 +223,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') === 'quick');
