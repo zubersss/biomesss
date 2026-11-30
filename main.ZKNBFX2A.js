@@ -1721,6 +1721,9 @@ struct Sim {
 @group(0) @binding(0) var<uniform> U : Sim;
 
 const G0 = 9.81;
+// A stage that runs every 2nd or 4th frame advances its fields by that many steps at once.
+const PERIOD = STAGE_PERIOD;
+fn stepDt() -> f32 { return U.a.x * PERIOD; }
 fn cellPos(p : vec2i) -> vec2f { return (vec2f(p) + 0.5) * U.a.z; }
 
 // Distance from point q to the stroke of a brush (a segment from its previous to its present position).
@@ -1733,31 +1736,31 @@ fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0,
 
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
-fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * U.a.x); }
+fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt()); }
 // Water that soaks into the ground this step (m).
 fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
   let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
-  return min(depth, 0.0016 * porous * (1.0 - wet) * U.a.x) * step(ice, 0.02);
+  return min(depth, 0.0016 * porous * (1.0 - wet) * stepDt()) * step(ice, 0.02);
 }
 // Water that freezes (positive) or ice that thaws (negative) this step (m).
 fn freezeOf(depth : f32, ice : f32, temp : f32) -> f32 {
-  if (temp < 0.0) { return min(depth, -temp * 0.0025 * U.a.x); }
-  return -min(ice, temp * 0.0012 * U.a.x);
+  if (temp < 0.0) { return min(depth, -temp * 0.0025 * stepDt()); }
+  return -min(ice, temp * 0.0012 * stepDt());
 }
 // Water that boils or dries off this step (m).
 fn evapOf(depth : f32, temp : f32) -> f32 {
   let boil = max(temp - 100.0, 0.0) * 0.004;
   let dry = max(temp, 0.0) * 0.0000012;
-  return min(depth, (boil + dry) * U.a.x);
+  return min(depth, (boil + dry) * stepDt());
 }
 // Leaves torn from the crowns this step (fraction of a full crown).
-fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * U.a.x; }
+fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * stepDt(); }
 // Fallen leaves burnt this step (m).
-fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * U.a.x); }
+fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * stepDt()); }
 // Part of what lies on the ground that a patch of reversed gravity lifts off this step (0..0.5).
-fn liftOf(g : f32) -> f32 { return clamp(-g * U.a.x * 1.5, 0.0, 0.5); }
+fn liftOf(g : f32) -> f32 { return clamp(-g * stepDt() * 1.5, 0.0, 0.5); }
 // Part of what hangs in the air that comes down this step, given how high it hangs.
-fn settleOf(loft : f32) -> f32 { return (1.0 - smoothstep(0.3, 1.2, loft)) * clamp(U.a.x * 6.0, 0.0, 1.0); }
+fn settleOf(loft : f32) -> f32 { return (1.0 - smoothstep(0.3, 1.2, loft)) * clamp(stepDt() * 6.0, 0.0, 1.0); }
 fn hash21(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 fn vnoise(q : vec2f) -> f32 {
   let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
@@ -1781,7 +1784,7 @@ var NEIGH = (
   let m = vec2i(n - 1);
   let pL = max(p + vec2i(-1, 0), vec2i(0)); let pR = min(p + vec2i(1, 0), m);
   let pD = max(p + vec2i(0, -1), vec2i(0)); let pU = min(p + vec2i(0, 1), m);
-  let dt = U.a.x; let cell = U.a.z;
+  let dt = stepDt(); let cell = U.a.z;
 `
 );
 var WATER_FLUX = (
@@ -1964,14 +1967,14 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
     let tp = 0.5 * (tanSand(hold[0], sl, grv[0]) + tanSand(hold[i], sl, grv[i]));
-    let rs = 0.05 + 0.10 * sl;
+    let rs = (0.05 + 0.10 * sl) * PERIOD;
     let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
     let ts = 0.5 * (tanSnow(ss, grv[0]) + tanSnow(ss, grv[i]));
-    let rn = 0.04 + 0.19 * ss;
+    let rn = (0.04 + 0.19 * ss) * PERIOD;
     let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
@@ -2094,7 +2097,7 @@ ${SIM_COMMON}
   }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / 950.0, 0.0, 1.0);
-  T += lap * 0.0015 + heatIn * dt * room;
+  T += lap * 0.0015 * PERIOD + heatIn * dt * room;
   // ---- fire
   let litter = min(l0.z * 8.0, 1.0);
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
@@ -2160,7 +2163,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let nw = i32(textureDimensions(tWind).x); let p = vec2i(id.xy);
   if (p.x >= nw || p.y >= nw) { return; }
   let m = vec2i(nw - 1);
-  let dt = U.a.x; let size = U.a.z * U.a.w; let cw = size / f32(nw);
+  let dt = stepDt(); let size = U.a.z * U.a.w; let cw = size / f32(nw);
   let uv = (vec2f(p) + 0.5) / f32(nw);
   let q = uv * size;
   let c0 = textureLoad(tWind, p, 0);
@@ -2248,7 +2251,7 @@ ${SIM_COMMON}
     }
   }
   let prev = textureLoad(tGrav, p, 0);
-  textureStore(oGrav, p, mix(prev, want, 1.0 - exp(-U.a.x * 7.0)));
+  textureStore(oGrav, p, mix(prev, want, 1.0 - exp(-stepDt() * 7.0)));
 }
 `
 );
@@ -2347,7 +2350,7 @@ fn surface(q : vec2f) -> vec4f {
   if (i >= arrayLength(&parts)) { return; }
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
-  let dt = U.a.x; let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
+  let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
 
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
@@ -2489,7 +2492,7 @@ ${CLOUD_COMMON}
   let dim = vec3i(textureDimensions(tC));
   let p = vec3i(id);
   if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
-  let dt = U.a.x * STAGE_PERIOD;
+  let dt = stepDt();
   let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();
   let cellH = bs / f32(dim.x);
   // where this cell is: x, z on the map (may be outside it), y up
@@ -2597,7 +2600,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let p = vec2i(id.xy);
   if (p.x >= N || p.y >= N) { return; }
-  let dt = U.a.x;
+  let dt = stepDt();
   let o = vec2i(U.fine.xy); let po = vec2i(U.fine.zw);
   let c = o + wrap(p - o);                               // which cell of the world this texel holds now
   if (c.x < po.x || c.y < po.y || c.x >= po.x + N || c.y >= po.y + N) { textureStore(oFi, p, vec4f(0.0)); return; }
@@ -2658,32 +2661,43 @@ var F16 = "rgba16float";
 var UNF = "unfilterable-float";
 var MAX_BRUSHES = 8;
 var CYCLE = 8;
+var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3] };
+var SCHEDULES = [
+  { ...ALWAYS },
+  { ...ALWAYS, "sand and snow": [2, 0], "ground state": [2, 1] },
+  { ...ALWAYS, "sand and snow": [2, 0], "ground state": [2, 1], "wind": [2, 0], "gravity": [2, 1], "fine detail": [2, 1] }
+];
 var Field = class {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
-  constructor(device, name, n, format, period = 1, phase = 0, depth = 1) {
+  constructor(device, name, n, format, depth = 1) {
     this.name = name;
     this.n = n;
     this.depth = depth;
     this.format = format;
-    this.period = period;
-    this.phase = phase;
     this.dims = [n, n, depth];
+    this.sched = SCHEDULES.map(() => [1, 0]);
     this.tex = [0, 1].map((i) => {
       const t = device.createTexture({ label: name + " " + "ab"[i], size: this.dims, dimension: depth > 1 ? "3d" : "2d", format, usage: USE.sim });
       t.view = t.createView();
       return t;
     });
   }
-  // Index of the current copy at the start of step s.
-  curAt(s) {
-    return s <= this.phase ? 0 : Math.ceil((s - this.phase) / this.period) & 1;
+  // Index of the current copy at the start of step s, under schedule k.
+  curAt(s, k) {
+    const [period, phase] = this.sched[k];
+    return s <= phase ? 0 : Math.ceil((s - phase) / period) & 1;
   }
-  old(s) {
-    return this.tex[this.curAt(s)];
+  old(s, k) {
+    return this.tex[this.curAt(s, k)];
   }
-  fresh(s) {
-    return this.tex[1 - this.curAt(s)];
+  target(s, k) {
+    return this.tex[1 - this.curAt(s, k)];
   }
+  // the copy a stage running at step s writes
+  after(s, k) {
+    return this.tex[this.curAt(s + 1, k)];
+  }
+  // the current copy once step s is done
 };
 var Sim = class _Sim {
   constructor(gpu2) {
@@ -2691,44 +2705,72 @@ var Sim = class _Sim {
     this.device = gpu2.device;
     this.steps = 0;
     this.fields = {};
+    this.specs = [];
+    this.sets = [];
     this.stages = [];
+    this.schedule = 0;
+    this.wantSchedule = 0;
     this.off = /* @__PURE__ */ new Set();
   }
-  field(name, n, format, period = 1, phase = 0, depth = 1) {
-    return this.fields[name] = new Field(this.device, name, n, format, period, phase, depth);
+  field(name, n, format, depth = 1) {
+    return this.fields[name] = new Field(this.device, name, n, format, depth);
   }
-  // inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field
-  async stage(name, code, inputs, outputs, { period = 1, phase = 0, samplers = 0, buffer = null, dispatch = 0 } = {}) {
-    const entries = [];
-    let b = 0;
-    for (const o of outputs) if (o.period !== period || o.phase !== phase) throw new Error(`stage "${name}" and field "${o.name}" disagree on when they run`);
-    for (const i of inputs) entries.push(L.tex(b++, "c", i.type || (i.f.format === F16 ? "float" : UNF), i.f.depth > 1 ? "3d" : "2d"));
-    for (let k = 0; k < samplers; k++) entries.push(L.samp(b++, "c"));
-    for (const o of outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? "3d" : "2d"));
-    if (buffer) entries.push(L.buf(b++, "c"));
-    const lay = layout(this.device, name, entries);
-    const pipeline = await computePipeline(this.device, name, [this.lU, lay], code.replaceAll("STAGE_PERIOD", period.toFixed(1)));
-    const groups = [];
-    for (let s = 0; s < CYCLE; s++) {
-      const res = [];
-      for (const i of inputs) res.push(i.f instanceof Field ? (i.fresh ? i.f.fresh(s) : i.f.old(s)).view : i.f.view);
-      for (let k = 0; k < samplers; k++) res.push(this.sLin);
-      for (const o of outputs) res.push(o.fresh(s).view);
-      if (buffer) res.push(buffer);
-      groups.push(bindGroup(this.device, name + " " + s, lay, res));
+  // Declares a stage. inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field.
+  // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
+  declare(name, code, inputs, outputs, { samplers = 0, buffer = null } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, buffer });
+  }
+  // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
+  async build(progress) {
+    for (let k = 0; k < SCHEDULES.length; k++) for (const sp of this.specs) for (const o of sp.outputs) o.sched[k] = SCHEDULES[k][sp.name] || [1, 0];
+    const pipes = /* @__PURE__ */ new Map();
+    let done = 0;
+    for (const sp of this.specs) {
+      const entries = [];
+      let b = 0;
+      for (const i of sp.inputs) entries.push(L.tex(b++, "c", i.type || (i.f.format === F16 ? "float" : UNF), i.f.depth > 1 ? "3d" : "2d"));
+      for (let k = 0; k < sp.samplers; k++) entries.push(L.samp(b++, "c"));
+      for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? "3d" : "2d"));
+      if (sp.buffer) entries.push(L.buf(b++, "c"));
+      sp.layout = layout(this.device, sp.name, entries);
+      for (let k = 0; k < SCHEDULES.length; k++) {
+        const period = (SCHEDULES[k][sp.name] || [1, 0])[0], key = sp.name + "|" + period;
+        if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + " x" + period, [this.lU, sp.layout], sp.code.replaceAll("STAGE_PERIOD", period.toFixed(1))));
+      }
+      progress(++done / this.specs.length, "Preparing the world: " + sp.name);
     }
-    const o0 = outputs[0];
-    const st = {
-      name,
-      pipeline,
-      groups,
-      outputs,
-      period,
-      phase,
-      dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1]
-    };
-    this.stages.push(st);
-    return st;
+    for (let k = 0; k < SCHEDULES.length; k++) {
+      const set = [];
+      for (const sp of this.specs) {
+        const [period, phase] = SCHEDULES[k][sp.name] || [1, 0];
+        const groups = [];
+        for (let s = 0; s < CYCLE; s++) {
+          const res = [];
+          for (const i of sp.inputs) res.push(i.f instanceof Field ? (i.fresh ? i.f.after(s, k) : i.f.old(s, k)).view : i.f.view);
+          for (let j = 0; j < sp.samplers; j++) res.push(this.sLin);
+          for (const o of sp.outputs) res.push(o.target(s, k).view);
+          if (sp.buffer) res.push(sp.buffer);
+          groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
+        }
+        const o0 = sp.outputs[0];
+        set.push({
+          name: sp.name,
+          pipeline: pipes.get(sp.name + "|" + period),
+          groups,
+          outputs: sp.outputs,
+          period,
+          phase,
+          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1]
+        });
+      }
+      this.sets.push(set);
+    }
+    this.stages = this.sets[0];
+    this.particleStageName = "particles";
+  }
+  // Asks for a coarser or finer schedule; it takes over at the next step where all schedules agree on the copies.
+  setSchedule(k) {
+    this.wantSchedule = Math.max(0, Math.min(SCHEDULES.length - 1, k));
   }
   async load(map2, progress = () => {
   }) {
@@ -2744,31 +2786,23 @@ var Sim = class _Sim {
     const nw = Math.max(64, n >> 2);
     const Wind = this.field("wind", nw, F16), Grav = this.field("grav", nw, F16);
     const nc = n >= 1024 ? 96 : 48;
-    const C = this.field("C", nc, F16, 4, 1, 24), K = this.field("K", nc, F16, 4, 2);
+    const C = this.field("C", nc, F16, 24), K = this.field("K", nc, F16);
+    const Fi = this.field("Fi", FINE_N, F16);
+    const Cover = this.field("cover", nw, F16);
+    this.fineOrigin = [0, 0];
+    this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
     this.lU = layout(device, "sim uniforms", [L.ubo(0, "c")]);
     this.bgU = bindGroup(device, "sim uniforms", this.lU, [this.ubo]);
     const G2 = { f: this.tGround, type: UNF };
     const fresh = (f) => ({ f, fresh: true });
-    progress(0.1, "Preparing gravity and wind");
-    await this.stage("gravity", GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
-    await this.stage("wind", WIND2, [{ f: Wind }, G2, { f: Lf }, { f: S }, { f: X }], [Wind], { samplers: 1 });
-    progress(0.3, "Preparing the water");
-    await this.stage("water flux", WATER_FLUX, [G2, { f: Lf }, { f: W }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
-    await this.stage("water depth", WATER_DEPTH, [G2, { f: Lf }, { f: W }, { f: F, fresh: true }, { f: S }, { f: M }, { f: Grav }, { f: K }], [W], { samplers: 1 });
-    progress(0.6, "Preparing sand and snow");
-    await this.stage("sand and snow", GRANULAR, [G2, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }], [Lf, A, M], { samplers: 1 });
-    progress(0.8, "Preparing fire and weather");
-    await this.stage("ground state", GROUND, [G2, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }], [S, X], { samplers: 1 });
-    progress(0.9, "Preparing the sky");
-    await this.stage("clouds", CLOUDS, [{ f: C }, G2, { f: W }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1, period: 4, phase: 1 });
-    await this.stage("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1, period: 4, phase: 2 });
-    const Fi = this.field("Fi", FINE_N, F16);
-    this.fineOrigin = [0, 0];
-    this.finePrev = [0, 0];
-    await this.stage("fine detail", FINE, [{ f: Fi }, { f: W }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
-    const Cover = this.field("cover", nw, F16, 4, 3);
-    await this.stage("cover", COVER, [fresh(Lf), fresh(W)], [Cover], { period: 4, phase: 3 });
+    this.maxParticles = 65536;
+    this.particleCount = this.maxParticles;
+    this.particleBuf = device.createBuffer({ label: "particles", size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.probeBuf = device.createBuffer({ label: "probe", size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.probeRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "probe read " + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.probe = new Float32Array(PROBES * PROBE_FLOATS);
+    this.probePoints = new Float32Array(PROBES * 2);
     this.coverRead = { buf: device.createBuffer({ label: "cover read", size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw);
     this.coverWater = new Float32Array(nw * nw);
@@ -2782,16 +2816,19 @@ var Sim = class _Sim {
       }
       _Sim.halfTable = t;
     }
-    this.maxParticles = 65536;
-    this.particleCount = this.maxParticles;
-    this.particleBuf = device.createBuffer({ label: "particles", size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.particleStage = await this.stage("particles", PARTICLES, [G2, fresh(Lf), fresh(W), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffer: this.particleBuf });
-    this.probeBuf = device.createBuffer({ label: "probe", size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    this.probeRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "probe read " + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
-    this.probe = new Float32Array(PROBES * PROBE_FLOATS);
-    this.probeAge = 0;
-    this.probePoints = new Float32Array(PROBES * 2);
-    await this.stage("probe", PROBE, [G2, fresh(Lf), fresh(W), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffer: this.probeBuf });
+    this.declare("gravity", GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
+    this.declare("wind", WIND2, [{ f: Wind }, G2, { f: Lf }, { f: S }, { f: X }], [Wind], { samplers: 1 });
+    this.declare("water flux", WATER_FLUX, [G2, { f: Lf }, { f: W }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
+    this.declare("water depth", WATER_DEPTH, [G2, { f: Lf }, { f: W }, fresh(F), { f: S }, { f: M }, { f: Grav }, { f: K }], [W], { samplers: 1 });
+    this.declare("sand and snow", GRANULAR, [G2, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }], [Lf, A, M], { samplers: 1 });
+    this.declare("ground state", GROUND, [G2, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }], [S, X], { samplers: 1 });
+    this.declare("clouds", CLOUDS, [{ f: C }, G2, { f: W }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
+    this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
+    this.declare("fine detail", FINE, [{ f: Fi }, { f: W }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
+    this.declare("cover", COVER, [fresh(Lf), fresh(W)], [Cover]);
+    this.declare("particles", PARTICLES, [G2, fresh(Lf), fresh(W), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffer: this.particleBuf });
+    this.declare("probe", PROBE, [G2, fresh(Lf), fresh(W), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffer: this.probeBuf });
+    await this.build(progress);
     this.reset();
   }
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
@@ -2850,6 +2887,8 @@ var Sim = class _Sim {
     if (this.particleBuf) device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
     this.steps = 0;
     this.probeReady = false;
+    this.schedule = this.wantSchedule;
+    this.stages = this.sets[this.schedule];
   }
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
@@ -2863,7 +2902,7 @@ var Sim = class _Sim {
   // The current copy of a field once `steps` steps have been taken.
   view(name) {
     const f = this.fields[name];
-    return f.tex[f.curAt(this.steps)].view;
+    return f.tex[f.curAt(this.steps, this.schedule)].view;
   }
   // Index into per-cycle resources (for drawing bind groups) for the present state.
   get phase() {
@@ -2872,9 +2911,12 @@ var Sim = class _Sim {
   static get CYCLE() {
     return CYCLE;
   }
-  viewAt(name, s) {
+  viewAt(name, s, k = 0) {
     const f = this.fields[name];
-    return f.tex[f.curAt(s)].view;
+    return f.tex[f.curAt(s, k)].view;
+  }
+  static get SCHEDULES() {
+    return SCHEDULES.length;
   }
   // world: { time, dt, brushes: Float32Array(8*12), wind:[x,z], gust, rain, sunDir, sea:{tide, swell, period, dir} }
   writeUniforms(world2) {
@@ -2954,9 +2996,14 @@ var Sim = class _Sim {
   step(enc, world2) {
     this.writeUniforms(world2);
     const s = this.steps, c = s % CYCLE;
+    if (this.wantSchedule !== this.schedule && c === 0) {
+      this.schedule = this.wantSchedule;
+      this.stages = this.sets[this.schedule];
+    }
+    const k = this.schedule;
     for (const st of this.stages) {
       if (this.off.has(st.name) && s % st.period === st.phase) {
-        for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s) }, { texture: o.fresh(s) }, o.dims);
+        for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
       }
     }
     const pass = enc.beginComputePass();
@@ -2966,7 +3013,7 @@ var Sim = class _Sim {
       if (s % st.period !== st.phase || this.off.has(st.name)) continue;
       pass.setPipeline(st.pipeline);
       pass.setBindGroup(1, st.groups[c]);
-      if (st === this.particleStage) pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
+      if (st.name === "particles") pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       n++;
     }
@@ -2981,7 +3028,7 @@ var Sim = class _Sim {
     const cr = this.coverRead;
     if (s % 16 === 3 && !cr.busy && !this.off.has("cover")) {
       const f = this.fields.cover;
-      enc.copyTextureToBuffer({ texture: f.fresh(s) }, { buffer: cr.buf, bytesPerRow: f.n * 8 }, [f.n, f.n]);
+      enc.copyTextureToBuffer({ texture: f.after(s, k) }, { buffer: cr.buf, bytesPerRow: f.n * 8 }, [f.n, f.n]);
       cr.pending = true;
     }
     return n;
@@ -3026,7 +3073,7 @@ var Sim = class _Sim {
     const bytes = f.format === F32 ? 16 : 8;
     const buf = this.device.createBuffer({ size: n * n * bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = this.device.createCommandEncoder();
-    enc.copyTextureToBuffer({ texture: f.tex[f.curAt(this.steps)] }, { buffer: buf, bytesPerRow: n * bytes }, [n, n]);
+    enc.copyTextureToBuffer({ texture: f.tex[f.curAt(this.steps, this.schedule)] }, { buffer: buf, bytesPerRow: n * bytes }, [n, n]);
     this.device.queue.submit([enc.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
     const out = f.format === F32 ? new Float32Array(buf.getMappedRange().slice(0)) : new Uint16Array(buf.getMappedRange().slice(0));
@@ -3535,8 +3582,8 @@ var Engine = class {
     this.cloudRT = texture2D(device, "cloud picture", this.cloudW, this.cloudH, "rgba16float", USE.target);
     if (gpu2.readback) this.presentTex = texture2D(device, "present", this.cw, this.ch, "rgba8unorm", USE.targetRead);
     this.sim = new Sim(gpu2);
-    await this.sim.load(map2, (f, text) => progress(0.05 + f * 0.3, text));
-    progress(0.3, "Preparing the picture");
+    await this.sim.load(map2, (f, text) => progress(0.05 + f * 0.5, text));
+    progress(0.6, "Preparing the picture");
     this.frameUBO = uniformBuffer(device, "frame", FRAME_FLOATS);
     this.sLin = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
     this.sLinClamp = this.sLin;
@@ -3587,20 +3634,20 @@ var Engine = class {
       L.samp(9, "f")
     ]);
     this.bgTerrain = [];
-    for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
       device,
-      "terrain fields " + c,
+      `terrain fields ${k}.${c}`,
       this.lTerrain,
       [
         this.sim.tGround.view,
-        this.sim.viewAt("L", c),
-        this.sim.viewAt("W", c),
-        this.sim.viewAt("S", c),
-        this.sim.viewAt("X", c),
+        this.sim.viewAt("L", c, k),
+        this.sim.viewAt("W", c, k),
+        this.sim.viewAt("S", c, k),
+        this.sim.viewAt("X", c, k),
         this.sLin,
-        this.sim.viewAt("K", c),
-        this.sim.viewAt("C", c),
-        this.sim.viewAt("Fi", c),
+        this.sim.viewAt("K", c, k),
+        this.sim.viewAt("C", c, k),
+        this.sim.viewAt("Fi", c, k),
         this.sRep
       ]
     ));
@@ -3614,7 +3661,7 @@ var Engine = class {
       depth: depthState,
       cullMode: "none"
     });
-    progress(0.6, "Preparing the sky");
+    progress(0.8, "Preparing the sky");
     this.cloudUBO = uniformBuffer(device, "cloud picture", 4);
     this.lSky = layout(device, "sky", [L.tex(0, "f"), L.samp(1, "f"), L.ubo(2, "f")]);
     this.bgSky = bindGroup(device, "sky", this.lSky, [this.cloudRT.view, this.sLin, this.cloudUBO]);
@@ -3624,7 +3671,7 @@ var Engine = class {
     });
     this.lCloud = layout(device, "cloud march", [L.tex(0, "f", "float", "3d"), L.samp(1, "f")]);
     this.bgCloud = [];
-    for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, "cloud march " + c, this.lCloud, [this.sim.viewAt("C", c), this.sLinClamp]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, [this.sim.viewAt("C", c, k), this.sLinClamp]));
     this.pCloud = await renderPipeline(device, "cloud march", [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: "rgba16float" }] });
     this._cloudPass = { colorAttachments: [{ view: this.cloudRT.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
     const fig = buildFigure();
@@ -3773,7 +3820,7 @@ var Engine = class {
       cp.setScissorRect(0, 0, cwv, chv);
       cp.setPipeline(this.pCloud);
       cp.setBindGroup(0, this.bgFrame);
-      cp.setBindGroup(1, this.bgCloud[this.sim.phase]);
+      cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       cp.draw(3);
       c.draws++;
       c.tris++;
@@ -3786,7 +3833,7 @@ var Engine = class {
     mp.setBindGroup(0, this.bgFrame);
     if (nInst) {
       mp.setPipeline(this.pTerrain);
-      mp.setBindGroup(1, this.bgTerrain[this.sim.phase]);
+      mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB);
       mp.setVertexBuffer(1, this.instVB);
       mp.setIndexBuffer(this.gridIB, "uint16");
@@ -4626,6 +4673,8 @@ async function play(placeId) {
         engine.sim.particleCount = engine.sim.maxParticles >> l;
       }
     });
+    governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 0, loss: [7, 10], gain: 2, apply: (l) => engine.sim.setSchedule(l) });
+    if (params.has("sched")) governor.force("simulation", +params.get("sched"));
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
     player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
@@ -4652,10 +4701,11 @@ async function play(placeId) {
     problem(e);
   }
 }
+var clock = () => performance.now();
 function frame(t, interval) {
   if (!playing || paused) return;
   if (gpu.readback && gpu.readback.busy) return;
-  const t0 = performance.now();
+  const t0 = clock(), real0 = performance.now();
   const dt = Math.min(0.1, Math.max(1e-3, interval / 1e3));
   stat.frames++;
   frameStart[engine.frameNo + 1 & 63] = t;
@@ -4733,7 +4783,7 @@ function frame(t, interval) {
   world.time += world.dt;
   world.sunDir = scene.sky.sunDir;
   engine.frame(scene);
-  const js = performance.now() - t0;
+  const js = performance.now() - real0;
   stat.interval.push(interval);
   stat.js.push(js);
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
@@ -4852,7 +4902,11 @@ document.addEventListener("visibilitychange", () => {
     events.mark("page shown");
   }
 });
-window.__game = { powers, sound, heard, get engine() {
+window.__game = { startBenchmark: (q) => startBenchmark(q), setClock(fn) {
+  clock = fn;
+}, get bench() {
+  return bench;
+}, powers, sound, heard, get engine() {
   return engine;
 }, pause(on) {
   paused = on;
