@@ -814,6 +814,20 @@ var GameMap = class {
     this.sources = data.sources || [];
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1];
+    this.live = null;
+    this.liveN = 0;
+  }
+  // Takes over the latest read-back of what lies on the ground (a coarse grid of sand + snow + ice depths).
+  setLive(cover, n) {
+    this.live = cover;
+    this.liveN = n;
+  }
+  _coarse(a, n, x, z) {
+    let fx = x / this.size * n - 0.5, fz = z / this.size * n - 0.5;
+    fx = fx < 0 ? 0 : fx > n - 1.001 ? n - 1.001 : fx;
+    fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    return a[k] + (a[k + 1] - a[k]) * u + (a[k + n] - a[k] + (a[k + n + 1] - a[k + n] - a[k + 1] + a[k]) * u) * v;
   }
   _bilinear(a, x, z, stride = 1, off = 0) {
     const n = this.n;
@@ -827,9 +841,9 @@ var GameMap = class {
   groundAt(x, z) {
     return this._bilinear(this.ground, x, z);
   }
-  // Solid surface as the map was built: ground plus sand and snow.
+  // Solid surface: ground plus sand and snow (as last read back from the GPU; as built until the first read-back).
   solidAt(x, z) {
-    return this._bilinear(this.ground, x, z) + this._bilinear(this.cover, x, z);
+    return this._bilinear(this.ground, x, z) + (this.live ? this._coarse(this.live, this.liveN, x, z) : this._bilinear(this.cover, x, z));
   }
   inside(x, z, margin = 0) {
     return x >= margin && z >= margin && x <= this.size - margin && z <= this.size - margin;
@@ -1378,6 +1392,7 @@ async function initGPU(canvas2, opt = {}) {
     maxBufferSize: Math.min(1 << 29, lim.maxBufferSize),
     maxStorageBufferBindingSize: Math.min(1 << 29, lim.maxStorageBufferBindingSize)
   };
+  for (const k of Object.keys(requiredLimits)) if (!Number.isFinite(requiredLimits[k])) delete requiredLimits[k];
   let device;
   try {
     device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits });
@@ -1690,7 +1705,7 @@ struct Sim {
   rainAt : vec4f, // where rain is being called down: x, z
   fine : vec4f,   // the fine window: its first cell x, z now, and where it was last step
   foot : vec4f,   // where the player's feet are: x, z; a foot just put down, how firmly (0 = none); how hard the player stirs water
-  c1 : vec4f,     // 1 while the player is on the ground
+  c1 : vec4f,     // 1 while the player is on the ground; the player's speed (m/s)
   brushes : array<Brush, 8>,
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
@@ -1970,10 +1985,19 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   let bare = step(wat[0].r, 0.01);
   let dry = 1.0 - min(s0.x * 1.15, 0.97);
+  // under water the sand in transport rides the water, not the wind
+  let under = step(0.05, wat[0].r);
+  let vw = wat[0].yz; let sw = length(vw);
+  let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
+  let carried = mix(a.x, aWater, under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
   let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5);
-  let es = min(0.2 * pow(max(u - 7.0, 0.0), 2.0) * dt * openSand * dry, sand * 400.0);
-  let ds = a.x * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0)), 0.0, 1.0) * low;
+  var es = min(0.2 * pow(max(u - 7.0, 0.0), 2.0) * dt * openSand * dry, sand * 400.0);
+  var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0)), 0.0, 1.0) * low;
+  if (under > 0.5) {      // running water: scours above about 0.7 m/s, drops its load below about 0.4 m/s
+    es = min(14.0 * pow(max(sw - 0.7, 0.0), 2.0) * dt * step(x0.z, 0.5), sand * 400.0);
+    ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
+  }
   // snow
   let en = min(0.3 * pow(max(u - 5.0, 0.0), 2.0) * dt * bare, snow * 400.0);
   let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - u / 5.0)), 0.0, 1.0) * low;
@@ -1981,13 +2005,16 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let el = min(1.5 * max(u - 3.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
   let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 3.5)), 0.0, 1.0) * low;
   let torn = stripOf(x0.y, u) * 60.0;
+  // the player running through loose stuff kicks it up
+  let kick = falloff(distance(cellPos(p), U.foot.xy), 2.6) * clamp(U.c1.y / 6.0, 0.0, 1.0) * U.c1.x * bare;
+  let kl = min(leaves * 1000.0 * 0.3, kick * 6.0); let kn = min(snow * 400.0, kick * 1.5 * step(0.02, snow)); let ks = min(sand * 400.0, kick * 0.6 * openSand * dry);
   // reversed gravity lifts what lies on top
   let lf = liftOf(g0);
   let ls = sand * lf * openSand; let ln = snow * lf * bare; let ll = leaves * lf;
-  sand += (ds - es) * 0.001 - ls;
-  snow += (dn - en) * 0.001 - ln;
-  leaves += (dl - el) * 0.001 - ll;
-  var air = vec4f(a.x - ds + es + ls * 1000.0, a.y - dn + en + ln * 1000.0, a.z - dl + el + torn + ll * 1000.0, a.w);
+  sand += (ds - es - ks) * 0.001 - ls;
+  snow += (dn - en - kn) * 0.001 - ln;
+  leaves += (dl - el - kl) * 0.001 - ll;
+  var air = vec4f(carried - ds + es + ks + ls * 1000.0, a.y - dn + en + kn + ln * 1000.0, a.z - dl + el + kl + torn + ll * 1000.0, a.w);
   // embers: thrown up by fire, carried on, dying out
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
@@ -2065,7 +2092,7 @@ ${SIM_COMMON}
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
   let Tign = 280.0 + 600.0 * wet;
   if (T > Tign && burnable > 0.01) { fire += dt * 1.3 * (1.0 - fire) * min(burnable * 4.0, 1.0); }
-  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet);
+  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.12 * max(u - 26.0, 0.0));
   fire = clamp(fire, 0.0, 1.0);
   fuel = max(fuel - dt * 0.055 * fire, 0.0);
   canopy = max(canopy - dt * 0.06 * fire * smoothstep(0.4, 0.8, fire) - stripOf(canopy, u), 0.0);
@@ -2319,7 +2346,7 @@ fn surface(q : vec2f) -> vec4f {
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       var w : array<f32, 11>;
-      w[1] = a.x * 0.10; w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.4; w[4] = rainNow * (1.0 - cold);
+      w[1] = a.x * 0.10 * step(sf.y, 0.05); w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.4; w[4] = rainNow * (1.0 - cold);
       w[5] = a.w * 0.25; w[6] = fast * 0.35; w[7] = mm.w * 4.0;
       w[8] = s.w * 0.16; w[9] = s.w * 0.035; w[10] = boiling * 0.25 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.03;
       var total = 0.0;
@@ -2577,6 +2604,27 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
 }
 `
 );
+var COVER = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tL : texture_2d<f32>;
+@group(1) @binding(1) var tW : texture_2d<f32>;
+@group(1) @binding(2) var oCover : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let nc = i32(textureDimensions(oCover).x); let p = vec2i(id.xy);
+  if (p.x >= nc || p.y >= nc) { return; }
+  let k = i32(U.a.w) / nc;
+  var sum = 0.0; var water = 0.0;
+  for (var j = 0; j < k; j++) { for (var i = 0; i < k; i++) {
+    let q = p * k + vec2i(i, j);
+    let l = textureLoad(tL, q, 0); let w = textureLoad(tW, q, 0);
+    sum += l.x + l.y + w.a; water += w.r;
+  } }
+  textureStore(oCover, p, vec4f(sum / f32(k * k), water / f32(k * k), 0.0, 0.0));
+}
+`
+);
 
 // src/gpu/sim.js
 var F32 = "rgba32float";
@@ -2611,7 +2659,7 @@ var Field = class {
     return this.tex[1 - this.curAt(s)];
   }
 };
-var Sim = class {
+var Sim = class _Sim {
   constructor(gpu2) {
     this.gpu = gpu2;
     this.device = gpu2.device;
@@ -2693,6 +2741,21 @@ var Sim = class {
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     await this.stage("fine detail", FINE, [{ f: Fi }, { f: W }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
+    const Cover = this.field("cover", nw, F16, 4, 3);
+    await this.stage("cover", COVER, [fresh(Lf), fresh(W)], [Cover], { period: 4, phase: 3 });
+    this.coverRead = { buf: device.createBuffer({ label: "cover read", size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
+    this.cover = new Float32Array(nw * nw);
+    this.coverWater = new Float32Array(nw * nw);
+    this.coverN = nw;
+    this.coverFresh = false;
+    if (!_Sim.halfTable) {
+      const t = new Float32Array(65536);
+      for (let i = 0; i < 65536; i++) {
+        const sg = i & 32768 ? -1 : 1, e = i >> 10 & 31, m = i & 1023;
+        t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024);
+      }
+      _Sim.halfTable = t;
+    }
     this.maxParticles = 65536;
     this.particleCount = this.maxParticles;
     this.particleBuf = device.createBuffer({ label: "particles", size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -2769,6 +2832,7 @@ var Sim = class {
     this.probeBuf?.destroy();
     this.ubo?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
+    this.coverRead?.buf.destroy();
   }
   // The current copy of a field once `steps` steps have been taken.
   view(name) {
@@ -2839,6 +2903,7 @@ var Sim = class {
     u[42] = world2.footDown;
     u[43] = world2.wade;
     u[44] = pl.onGround ? 1 : 0;
+    u[45] = pl.speed;
     u.set(world2.brushes, SIM_HEAD);
     const src = this.map.sources;
     for (let i = 0; i < 4; i++) {
@@ -2887,10 +2952,33 @@ var Sim = class {
       this._pending = r;
       break;
     }
+    const cr = this.coverRead;
+    if (s % 16 === 3 && !cr.busy && !this.off.has("cover")) {
+      const f = this.fields.cover;
+      enc.copyTextureToBuffer({ texture: f.fresh(s) }, { buffer: cr.buf, bytesPerRow: f.n * 8 }, [f.n, f.n]);
+      cr.pending = true;
+    }
     return n;
   }
   // Call after the frame's commands were submitted: starts reading the probe values back (they arrive a frame or two later).
   afterSubmit() {
+    const cr = this.coverRead;
+    if (cr.pending) {
+      cr.pending = false;
+      cr.busy = true;
+      cr.buf.mapAsync(GPUMapMode.READ).then(() => {
+        const src = new Uint16Array(cr.buf.getMappedRange()), t = _Sim.halfTable, a = this.cover, b = this.coverWater;
+        for (let k = 0; k < a.length; k++) {
+          a[k] = t[src[k * 4]];
+          b[k] = t[src[k * 4 + 1]];
+        }
+        cr.buf.unmap();
+        cr.busy = false;
+        this.coverFresh = true;
+      }, () => {
+        cr.busy = false;
+      });
+    }
     const r = this._pending;
     if (!r) return;
     this._pending = null;
@@ -4360,6 +4448,10 @@ function frame(t, interval) {
     }
   }
   const sim = engine.sim, pr = sim.probe;
+  if (sim.coverFresh) {
+    sim.coverFresh = false;
+    map.setLive(sim.cover, sim.coverN);
+  }
   if (sim.probeReady) {
     around.solid = pr[0];
     around.water = pr[1];
