@@ -3976,7 +3976,7 @@ var Engine = class {
     this.bgCloud = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, [this.sim.viewAt("C", c, k), this.sLinClamp]));
     this.pCloud = await renderPipeline(device, "cloud march", [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: "rgba16float" }] });
-    this._cloudPass = { colorAttachments: [{ view: this.cloudRT.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
+    this._cloudPass = { label: "clouds", colorAttachments: [{ view: this.cloudRT.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
     const fig = buildFigure();
     this.figVB = device.createBuffer({ label: "figure", size: fig.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figVB, 0, fig.vertices);
@@ -4004,10 +4004,11 @@ var Engine = class {
     this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
     this._mainPass = {
+      label: "picture",
       colorAttachments: [{ view: this.color.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }],
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: "clear", depthStoreOp: "discard", depthClearValue: 0 }
     };
-    this._finalPass = { colorAttachments: [{ view: null, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
+    this._finalPass = { label: "to screen", colorAttachments: [{ view: null, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
     this.unit = new LoadUnit(device);
     await this.unit.load();
     this.loadUnits = 0;
@@ -4030,11 +4031,14 @@ var Engine = class {
   setResolution(level) {
     this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level));
   }
+  // The size of the picture being drawn: an even number of pixels each way, and never more than the targets hold.
+  // (The phone's canvas is 2809 wide: rounding that to an even number upward asked for one pixel too many, and
+  // the GPU refused every frame at full sharpness. Rounding is downward now, and capped.)
   get renderW() {
-    return Math.max(8, Math.round(this.cw * RES_STEPS[this.resLevel] / 2) * 2);
+    return Math.min(this.cw, Math.max(8, Math.floor(this.cw * RES_STEPS[this.resLevel] / 2) * 2));
   }
   get renderH() {
-    return Math.max(8, Math.round(this.ch * RES_STEPS[this.resLevel] / 2) * 2);
+    return Math.min(this.ch, Math.max(8, Math.floor(this.ch * RES_STEPS[this.resLevel] / 2) * 2));
   }
   megapixels() {
     return this.renderW * this.renderH / 1e6;
@@ -4126,7 +4130,7 @@ var Engine = class {
     if (timer) timer.begin();
     if (this.parts.sim) c.stages = this.sim.step(enc, scene2.world, timer);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : void 0);
-    const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
+    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
     const cu = this.cloudUBO.data;
     cu[0] = cwv / this.cloudW;
     cu[1] = chv / this.cloudH;
@@ -5040,6 +5044,7 @@ var paused = false;
 var lastHint = "";
 var lastStep = 0;
 var bench = null;
+var gpuErrors = [];
 var calibration = { ref: 0, unit: 0 };
 var benchIdx = new Int32Array(64).fill(-1);
 var benchLevels = [0, 0];
@@ -5102,7 +5107,14 @@ async function play(placeId) {
       gpu = await initGPU(canvas, { present: params.get("present"), onError: (kind, text) => {
         events.mark("gpu " + kind);
         if (bench) bench.errors.push("graphics " + kind + ": " + text.slice(0, 200));
-        problem(new Problem(kind === "lost" ? "The graphics stopped" : "A graphics error", kind === "lost" ? "The phone took the graphics chip away from the page. Reload to carry on." : "The graphics chip reported an error. Please send the text below to Claude.", text));
+        if (!gpuErrors.includes(text)) gpuErrors.push(text);
+        const where = `
+build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; picture ${engine ? engine.renderW + "x" + engine.renderH + " in " + engine.cw + "x" + engine.ch : "?"}; quality ${governor ? governor.describe() : "?"}`;
+        problem(new Problem(
+          kind === "lost" ? "The graphics stopped" : "A graphics error",
+          kind === "lost" ? "The phone took the graphics chip away from the page. Reload to carry on." : "The graphics chip reported an error. Please send the text below to Claude.",
+          gpuErrors.map((t, i) => (i ? "then: " : "first: ") + t.trim()).join("\n\n") + where
+        ));
       } });
     }
     await pacer.calibrate();
