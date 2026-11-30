@@ -15,15 +15,20 @@ export const MAX_BRUSHES = 8;
 const CYCLE = 8;               // steps after which the pattern of current copies repeats (periods 1, 2, 4)
 
 // How often each stage runs, for each level of "how coarse may the simulation be". [every n frames, on which one].
-// Level 0: everything that can change quickly runs every frame. Level 1: sand/snow and the ground state take
-// turns. Level 2: wind and gravity take turns as well, and the fine window runs every other frame.
-// The simulation never stops: a stage that runs half as often advances twice as far each time.
+// The phone's first benchmark showed what uneven turns cost: frames with a heavy stage finished 8 ms later than
+// frames without. So the turns are arranged for the same load on every frame:
+//   level 0: every stage every frame.
+//   level 1: sand and snow on one frame; ground state, wind and gravity together on the next.
+//   level 2: a round of four frames: sand and snow | water | ground state, wind, gravity | water.
+// The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
+// The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
 const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3] };
 export const SCHEDULES = [
   { ...ALWAYS },
-  { ...ALWAYS, 'sand and snow': [2, 0], 'ground state': [2, 1] },
-  { ...ALWAYS, 'sand and snow': [2, 0], 'ground state': [2, 1], 'wind': [2, 0], 'gravity': [2, 1], 'fine detail': [2, 1] },
+  { ...ALWAYS, 'sand and snow': [2, 0], 'ground state': [2, 1], 'wind': [2, 1], 'gravity': [2, 1] },
+  { ...ALWAYS, 'sand and snow': [4, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [4, 2], 'wind': [4, 2], 'gravity': [4, 2] },
 ];
+const SLABS = { 'clouds': 4 };      // stages that do a part of their field each frame instead of all of it on their turn
 
 class Field {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
@@ -73,8 +78,9 @@ export class Sim {
       if (sp.buffer) entries.push(L.buf(b++, 'c'));
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
-        const period = (SCHEDULES[k][sp.name] || [1, 0])[0], key = sp.name + '|' + period;
-        if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + ' x' + period, [this.lU, sp.layout], sp.code.replaceAll('STAGE_PERIOD', period.toFixed(1))));
+        const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
+        if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + ' x' + period, [this.lU, sp.layout],
+          sp.code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
       }
       progress(++done / this.specs.length, 'Preparing the world: ' + sp.name);
     }
@@ -91,9 +97,9 @@ export class Sim {
           if (sp.buffer) res.push(sp.buffer);
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
-        const o0 = sp.outputs[0];
-        set.push({ name: sp.name, pipeline: pipes.get(sp.name + '|' + period), groups, outputs: sp.outputs, period, phase,
-          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1] });
+        const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
+        set.push({ name: sp.name, pipeline: pipes.get(sp.name + '|' + period + '|' + phase), groups, outputs: sp.outputs, period, phase, slabs,
+          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1] });
       }
       this.sets.push(set);
     }
@@ -235,7 +241,7 @@ export class Sim {
     let n = 0;
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
-      if (s % st.period !== st.phase) continue;
+      if (!st.slabs && s % st.period !== st.phase) continue;
       if (this.off.has(st.name)) {
         // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);

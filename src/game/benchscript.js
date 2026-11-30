@@ -1,14 +1,19 @@
-// The benchmark's route over the test ground: about ten minutes, every power in every form, on every material,
-// with three stops where each part of the engine is switched off alone to measure what it costs.
+// The benchmark's route over the test ground: about ten minutes, every power in every form, on every material.
+// It opens and closes with a "ladder" (pure load added step by step until frames come late: once cool, once
+// warm), and near the start each part of the engine is switched off alone for a moment to see what it costs.
 // A segment: { name, dur (s), at: [x, z] (jump there first), yaw, face (direction to look when standing),
-//              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here),
+//              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here), ladder: [units...], rung (s),
 //              casts: [{ t, power, hold (s; none = tap), pitch, yaw, sweep, jump }] }
 // Powers: 0 wind, 1 fire, 2 water, 3 gravity. Pitch: > 0 looks down (0.06 aims about 50 m ahead), < 0 at the sky.
 const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3;
 
+// Units of pure load added per frame on each rung of the ladder (one unit is about 0.14 ms of work at full clock).
+const LADDER = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
+
 export function testScript(totalSeconds = 600) {
   const s = [
-    { name: 'start, calm (parts measured)', dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, cost: true },
+    { name: 'ladder, cool', dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER, rung: 4 },
+    { name: 'parts switched off one by one', dur: 2, face: 0.6, cost: true },
     { name: 'walk, run, jump', dur: 25, go: [[1520, 1525, 'walk'], [1490, 1600], [1440, 1640, 'sprint']], jumpEvery: 4,
       casts: [{ t: 6, power: WIND }, { t: 14, power: GRAV }, { t: 20, power: WATER }] },
     { name: 'hollow: water, gravity, wind', dur: 45, at: [1440, 1650], yaw: 0.4, face: 0.4,
@@ -20,7 +25,6 @@ export function testScript(totalSeconds = 600) {
     { name: 'meadow: fire, wind, water, rain', dur: 80, at: [900, 2150], yaw: 3.0, face: 3.0, go: [[900, 2170, 'walk']],
       casts: [{ t: 3, power: FIRE, pitch: 0.09 }, { t: 6, power: FIRE, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 20, power: WIND, hold: 10, pitch: 0.06, sweep: 0.2 },
               { t: 34, power: GRAV, hold: 6, pitch: 0.07 }, { t: 44, power: WATER, hold: 9, pitch: 0.07, sweep: 0.4 }, { t: 56, power: WATER, hold: 10, pitch: -0.55 }, { t: 70, power: FIRE, hold: 6, pitch: 0.05, sweep: 0.6 }] },
-    { name: 'meadow, busy (parts measured)', dur: 2, face: 3.0, cost: true },
     { name: 'snow slope: slam, heat, blizzard', dur: 75, at: [1536, 800], yaw: 0, face: 0, go: [[1536, 770, 'run']],
       casts: [{ t: 4, power: GRAV, pitch: -0.02 }, { t: 12, power: FIRE, hold: 9, pitch: 0.0 }, { t: 24, power: WIND, hold: 10, pitch: -0.02, sweep: 0.4 },
               { t: 37, power: WATER, hold: 6, pitch: 0.0 }, { t: 46, power: GRAV, hold: 9, pitch: 0.0 }, { t: 58, power: GRAV, pitch: -0.05 }, { t: 62, power: WATER, hold: 9, pitch: -0.6 }] },
@@ -33,21 +37,23 @@ export function testScript(totalSeconds = 600) {
               { t: 31, power: GRAV, hold: 8, pitch: 0.06 }, { t: 41, power: FIRE, hold: 7, pitch: 0.05, sweep: 0.7 }, { t: 50, power: WIND, hold: 10, pitch: 0.06 }, { t: 62, power: GRAV },
               { t: 65, power: WATER, hold: 8, pitch: 0.07, sweep: 0.3 }, { t: 75, power: FIRE, hold: 8, pitch: 0.06, sweep: 0.5 }, { t: 85, power: WIND, hold: 9, pitch: 0.04, sweep: 0.5 },
               { t: 96, power: GRAV, hold: 8, pitch: 0.05 }, { t: 106, power: WIND }] },
-    { name: 'end, warm (parts measured)', dur: 2, cost: true },
   ];
-  // the rest of the time: a long sprint back toward the start with the powers still going, so the heat keeps building
-  const used = s.reduce((a, x) => a + x.dur, 0) + 3 * 21;
+  // the rest of the time: a long sprint with the powers still going, so the heat keeps building; then the ladder again, warm
+  const ladderSecs = LADDER.length * 4;
+  const used = s.reduce((a, x) => a + x.dur, 0) + 21 + 2 * ladderSecs + 2;
   const rest = Math.max(20, totalSeconds - used);
   const casts = [];
   for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: i % 4 === WATER ? -0.5 : 0.06, sweep: 0.4 });
-  s.push({ name: 'long run home', dur: rest, go: [[1000, 2150, 'sprint'], [1200, 1900, 'sprint'], [1400, 1700, 'sprint'], [1536, 1500, 'sprint'], [1700, 1400, 'sprint'], [1900, 1350, 'sprint'], [2150, 1320, 'sprint'], [2400, 1300, 'sprint']], jumpEvery: 6, casts });
+  s.push({ name: 'long run', dur: rest, go: [[1000, 2150, 'sprint'], [1200, 1900, 'sprint'], [1400, 1700, 'sprint'], [1536, 1500, 'sprint'], [1700, 1400, 'sprint'], [1900, 1350, 'sprint'], [2150, 1320, 'sprint'], [2400, 1300, 'sprint']], jumpEvery: 6, casts });
+  s.push({ name: 'ladder, warm', dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER, rung: 4 });
   return s;
 }
 
 // A half-minute version for trying the benchmark itself.
 export function quickScript(seconds = 12) {
   return [
-    { name: 'calm (parts measured)', dur: 1, cost: true },
+    { name: 'ladder, cool', dur: 1, ladder: [0, 2, 4], rung: 1.2 },
+    { name: 'parts switched off one by one', dur: 1, cost: true },
     { name: 'a bit of everything', dur: seconds, go: [[0, 0, 'run']], relative: true,
       casts: [{ t: 1, power: WIND, hold: 2, pitch: 0.06 }, { t: 4, power: WATER, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07 }] },
   ];

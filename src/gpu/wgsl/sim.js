@@ -837,7 +837,10 @@ ${CLOUD_COMMON}
 
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let dim = vec3i(textureDimensions(tC));
-  let p = vec3i(id);
+  // The box is stepped a quarter at a time, one quarter each frame, into the copy that becomes current when
+  // the fourth quarter is done: every frame carries the same load, and each cell still advances four steps at once.
+  let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
+  let p = vec3i(id) + vec3i(0, quarter * (dim.y / 4), 0);
   if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
   let dt = stepDt();
   let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();

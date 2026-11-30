@@ -11,6 +11,7 @@ import { buildFigure, FIGURE } from './figure.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { CLOUD_MARCH } from './wgsl/clouds.js';
 import { GpuTimer } from './timer.js';
+import { LoadUnit } from './unit.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
@@ -135,14 +136,19 @@ export class Engine {
     this._mainPass = { colorAttachments: [{ view: this.color.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } };
     this._finalPass = { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
+    // ---- pure load, for learning the GPU's full clock while loading and for the benchmark's ladder
+    this.unit = new LoadUnit(device); await this.unit.load();
+    this.loadUnits = 0;               // units of pure load added to each frame (0 in play)
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
-      this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2;
+      this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3;
+      // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
+      this.clockSlot = names.indexOf('sim: water depth');
     }
     progress(1, 'Ready');
   }
@@ -195,6 +201,7 @@ export class Engine {
     const timer = this.timer;
     if (timer) timer.begin();
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
+    if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
     // ---- clouds, into their own small picture
     const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
@@ -260,7 +267,7 @@ export class Engine {
   }
 
   destroy() {
-    this.sim?.destroy(); this.timer?.destroy();
+    this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }

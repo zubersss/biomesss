@@ -8,16 +8,17 @@ The owner's full brief is in `BRIEF.md`: read it first. The owner is not a progr
 plain messages, decide technical questions yourself, ask only about money, accounts, asset rights and taste.
 
 ## Where things stand (2026-11-30, first session)
-- Step 1 (probe): done. The owner ran it on the phone; **WebGPU is confirmed** (see "What the phone measured").
-- Step 2 (simulation core on the grey test map, all four powers, benchmark): built and published. Reworked after
-  the probe so that the fields are 16-bit floats (three times cheaper on this phone) with two exact 32-bit
-  single-number fields. **Waiting for the owner's ten-minute benchmark**: until then the budgets are estimates,
-  and nothing has been made pretty on purpose. It is not yet known whether the game itself runs on the phone
-  (the probe did, including drawing to the screen with WebGPU).
-- Sound (step 5) was started early while waiting. Steps 3 and 4 (biomes) not started. The owner was asked which
-  biome to finish first (suggested: the dune desert) and for their character GLB; no answer to either yet.
-- Next, once the benchmark is pasted: set the budgets from its tables (GPU time by part, and the table of when
-  frames come late, which calibrates the governor's thresholds); then step 3.
+- Step 1 (probe): done. **WebGPU is confirmed** (see "What the phone measured").
+- Step 2 (simulation core on the grey test map, all four powers, benchmark): built, published, and **it runs on
+  the phone**: the owner's first benchmark (build 12) held 30.00 fps for ten minutes with one late frame.
+  But that run sat at the lowest quality because the first governor was fooled by the phone clocking its GPU
+  down (see "Benchmark, build 12"). Build 14 has a new governor that steers on work at full clock, a benchmark
+  with a load ladder, and the same load on every frame. **Waiting for the owner's benchmark of build 14**: its
+  ladders give the real ceiling (cool and warm), which sets `cap` in `src/core/governor.js` and every budget
+  for the picture. Nothing has been made pretty yet, on purpose.
+- Sound (step 5) was started early while waiting; nobody has listened to it yet. Steps 3 and 4 not started.
+  The owner was asked which biome to finish first (suggested: the dune desert), for their character GLB, and
+  how the game looked, felt and sounded on the phone; no answers yet.
 
 ## Publishing
 - One link: https://zubersss.github.io/biomesss/ (probe at `/probe/`). GitHub Pages serves the `gh-pages` branch.
@@ -61,11 +62,17 @@ plain messages, decide technical questions yourself, ask only about money, accou
 - **Three render passes and one compute pass per frame**: clouds at a third of the size, the main picture,
   the stretch to the screen. Dynamic resolution is a viewport inside fixed-size targets (nothing is reallocated).
 - **Frame pacing**: draw on every second refresh; after a slow frame draw on the very next refresh.
-- **"Late" is judged from the start of the frame to the GPU having finished it** (`onSubmittedWorkDone`), as
-  well as from frame intervals. The governor steers on that number. The phone clocks its GPU down under light
-  load, so an easy frame still reads about 20 ms (probe: 6 ms of work finished after 19 to 22 ms): the governor's
-  thresholds sit above that plateau (step up below 24, step down above 27, limit 30). These are first guesses;
-  the benchmark report has a table of "GPU finished at ... : next frame late %" to correct them from.
+- **The governor steers on work at full clock, not on time** (`src/core/governor.js`, decided from the build 12
+  benchmark). The phone clocks its GPU down when the load is light, so "time until the GPU has finished" sits
+  near 22 ms whatever is taken away. Work = (GPU busy time from the stopwatch) x (clock, read off the
+  `water depth` stage, whose work never changes: its time at full clock, learned in a burst of pure load while
+  loading, over its time now). Work is kept under a ceiling `cap` (first guess 14 ms; to be set from the ladder).
+  The ceiling is learned downward when the GPU is busy for more than 62 % of the frame (no faster clock left)
+  and creeps back up by about 1 ms a minute. Without a stopwatch it falls back to finish time and learns the
+  idle plateau from savings that saved nothing.
+- **The same load on every frame.** Build 12's run showed frames finishing 8 ms apart while the simulation's
+  slow stages took turns unevenly. Now: every stage every frame at level 0; the coarser levels are arranged so
+  each frame of the round carries about the same work; the air box does a quarter of itself each frame.
 - **Powers as stages of growth**, so three forms need no extra buttons: tap = quick form, hold = growing form,
   hold on one spot = third form. (Wind: gust, stream, whirl. Fire: flame, line, heat. Water: burst, jet, spring;
   at the sky: rain. Gravity: slam (heavy), lighter, gather to a point.) This is a matter of taste: ask the owner.
@@ -123,7 +130,22 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   phone runs its GPU slowly when little is asked of it. An empty WebGPU submit reports finished after 4.3 ms.
 - What this set: WebGPU; 16-bit fields; rg11b10ufloat for the picture; pixels are cheap, so resolution is the
   last thing to give up, not the first; the governor's thresholds above the 20 ms plateau.
-### Benchmark
+### Benchmark, build 12 (32-bit fields, first governor), 2026-11-30
+- The route: 531 s, 15,940 frames, 30.00 fps; **1 late frame (0.01 %), no hitch over 50 ms**; frame interval p99
+  33.4 ms. Page work mean 0.89 ms, max 5.2. Flat for all eleven minutes: no sign of heat.
+- Start of frame to GPU finished: p50 22.3, p95 30.7, p99 33.1 ms; 0.91 % of frames over 33.4 ms, yet only
+  one of them made the next frame late. So that time crossing 33 ms is not, by itself, a late frame.
+- **The run sat at the lowest quality** (0.79 MP for 97 % of the time, a quarter of the particles, coarsest
+  schedule): within 48 s the governor had given everything up, with "saved nothing, put back" after most steps.
+  The finish time did not move because the phone clocked the GPU down as the load fell. At full quality and
+  2.0 MP the finish time had been 24.6 ms; at the floor 22.
+- Parts switched off alone at full quality, 2.0 MP (ms of finish time, at whatever clock): drawing the ground 4.7,
+  sand and snow 2.9, water depth 1.3, drawing clouds 1.2, fine window 0.9, wind 0.8, ground state 0.7,
+  particles 0.4 + 0.5; all together about 15 of the 24.6 ms, the other 9 to 10 being queueing and the late
+  finished-signal. Noise of this method: about half a millisecond.
+- What it changed: the governor (above), the ladder in the benchmark, even load per frame. The 32-bit ground
+  drawing and sand stage that led the table are already replaced by 16-bit ones in build 13.
+### Benchmark, build 14
 Not run yet.
 
 ## Known gaps (step 2 as published)
@@ -135,9 +157,10 @@ Not run yet.
   clock with the load, both are "ms at whatever clock the GPU was on": compare parts within one report, and use
   "GPU at work" as a share of the frame to see how near the limit it is.
 - The governor has three knobs: resolution (pixels), particle count, and the simulation's schedule
-  (`SCHEDULES` in `src/gpu/sim.js`: level 1 lets sand/snow and the ground state take turns, level 2 also wind,
-  gravity and the fine window; a stage that runs half as often advances twice as far, so nothing ever stops).
-  Physics tests give the same results under level 0 and level 2. Cloud quality is not a knob yet.
+  (`SCHEDULES` in `src/gpu/sim.js`: level 1 is sand/snow on one frame and ground state, wind, gravity on the
+  next; level 2 is a round of four frames with water every second one; a stage that runs every 2nd or 4th frame
+  advances 2 or 4 steps at once, so nothing ever stops). Physics tests give the same results at all three
+  levels. Cloud quality is not a knob yet.
 - The camera and the aim use the ground as built plus what lies on it as read back twice a second on a 12 m
   grid, so they lag big changes by half a second and smooth small ones. The player stands on the true surface.
 - Heights for drawing are faceted (normals from triangle shape). Fine for the plain look; not for the real one.

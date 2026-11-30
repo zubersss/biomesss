@@ -27,7 +27,9 @@ const AVAILABLE = new Set(['test']);   // the 'lab' place is for tests: open it 
 let gpu = null, engine = null, map = null, governor = null;
 let playing = false, paused = false, lastHint = '', lastStep = 0;
 let bench = null;
+const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
 const benchIdx = new Int32Array(64).fill(-1);
+const benchLevels = [0, 0];
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
@@ -81,16 +83,16 @@ async function play(placeId) {
       stat.lastTotal = total; stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    if (engine.timer) engine.timer.onResult = (no, ms, busy) => { stat.busy.push(busy); if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy); };
-    governor = new Governor({ onChange: (k, from, to, why, info) => {
+    governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, onChange: (k, from, to, why, info) => {
       events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
-      if (bench && bench.running && why !== 'kept') bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== undefined ? ` (${info.gain.toFixed(1)} ms)` : ''));
+      if (bench && bench.running && why !== 'kept') bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== undefined ? ` (${info.gain.toFixed(2)} ms of work)` : '') +
+        `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
     } });
     governor.addKnob({ name: 'resolution', kind: 'pixels', levels: RES_STEPS.length, level: engine.resLevel,
-      loss: [1, 1.5, 2.5, 4, 6, 9], apply: l => engine.setResolution(l) });
-    governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.8,
+      loss: [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, apply: l => engine.setResolution(l) });
+    governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
       apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
-    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 0, loss: [7, 10], gain: 2.0, apply: l => engine.sim.setSchedule(l) });
+    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 0, loss: [7, 10], gain: 1.2, apply: l => engine.sim.setSchedule(l) });
     if (params.has('sched')) governor.force('simulation', +params.get('sched'));
     if (params.has('nogov')) governor.enabled = false;
 
@@ -102,7 +104,22 @@ async function play(placeId) {
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset();
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-    for (let i = 0; i < 4; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
+    // The same frames carry a burst of pure load, which makes the phone clock its GPU right up: how long the
+    // reference stage takes now is its time at full clock, the yardstick the governor reads the clock from later.
+    const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 28 : 5;
+    const cal = { ref: [], unit: [] };
+    if (engine.timer) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
+    engine.loadUnits = burst;
+    for (let i = 0; i < calFrames; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
+    engine.loadUnits = 0;
+    await new Promise(r => setTimeout(r, 80));
+    const mid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
+    calibration.ref = mid(cal.ref); calibration.unit = mid(cal.unit);
+    governor.setReference(calibration.ref);
+    if (engine.timer) engine.timer.onResult = (no, ms, busy) => {
+      stat.busy.push(busy); governor.workSample(busy, ms[engine.clockSlot]);
+      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy);
+    };
     shell.loaded(); shell.inGame(true); touch.layout();
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.pause(false);
     pacer.start(frame);
@@ -168,6 +185,7 @@ function frame(t, interval) {
     const c = engine.counts;
     shell.meter(`${(1000 / stat.interval.mean(30)).toFixed(1)} fps  late ${stat.late}\n` +
       `page ${stat.js.mean(30).toFixed(1)} ms  gpu done ${stat.total.mean(30).toFixed(1)} ms  at work ${stat.busy.mean(30).toFixed(1)} ms\n` +
+      `clock ${Math.round(governor.clock * 100)}%  work ${governor.work.toFixed(1)} of ${governor.cap.toFixed(1)} ms\n` +
       `${engine.renderW}x${engine.renderH} (${engine.megapixels().toFixed(2)} MP)\n` +
       `passes ${c.passes}+${c.stages} draws ${c.draws} tris ${(c.tris / 1000).toFixed(0)}k  quality ${governor.describe()}`);
   }
@@ -186,6 +204,14 @@ async function startBenchmark(quick) {
     governor,
     parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)].slice(0, +(params.get('benchparts') || 99)),
     timerNames: engine.timer ? engine.timer.names : [],
+    clockSlot: engine.timer ? engine.clockSlot : -1, unitSlot: engine.timer ? engine._tUnit : -1,
+    setUnits: n => { engine.loadUnits = n; },
+    // for the ladder and the parts table: the governor stands aside and quality is put at its starting levels
+    fixQuality: on => {
+      if (on) { governor.enabled = false; governor.force('resolution', 2); governor.force('particles', 0); governor.force('simulation', 0); }
+      else { governor.settle(); governor.enabled = !params.has('nogov'); }
+    },
+    levels: () => { benchLevels[0] = governor.knob('particles').level; benchLevels[1] = governor.knob('simulation').level; return benchLevels; },
     setPart: (name, on) => {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
@@ -194,6 +220,7 @@ async function startBenchmark(quick) {
     mark: label => events.mark(label),
     info: () => ({
       build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
+      ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
@@ -203,7 +230,7 @@ async function startBenchmark(quick) {
     }),
   });
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
-  bench.start(performance.now());
+  bench.start();
 }
 function finishBenchmark() {
   const text = bench.report();

@@ -1,57 +1,62 @@
-// Simulated phone: checks that the governor finds a steady state, reacts to heat, and puts back useless savings.
-// Run: node tools/tests/governor.test.mjs
+// A simulated phone that behaves like the real one in the first benchmark: it clocks its GPU down when the load
+// is light (so the finish time sits on a plateau), and its top clock drops when it is warm.
+// Checks that the governor is not fooled by the plateau, finds the ceiling, follows the heat, and leaves the GPU
+// knobs alone when the page is what is slow. Run: node tools/tests/governor.test.mjs [-v]
 import { Governor } from '../../src/core/governor.js';
 
-function run({ name, frames, model, expect }) {
-  const log = [];
-  const g = new Governor({ limit: 28.5, budget: 25, comfort: 21, onChange: (k, from, to, why, info) => log.push(`${g.frame}: ${k.name} ${from}->${to} ${why}${info ? ' ' + JSON.stringify(info) : ''}`) });
-  const scale = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5];
-  const st = { res: 0, clouds: 0, particles: 0, sim: 0 };
-  g.addKnob({ name: 'resolution', kind: 'pixels', levels: 6, loss: [1, 1.5, 2.5, 4, 6], apply: l => (st.res = l) });
-  g.addKnob({ name: 'clouds', kind: 'pixels', levels: 3, loss: [2, 5], apply: l => (st.clouds = l) });
-  g.addKnob({ name: 'particles', kind: 'work', levels: 3, loss: [3, 7], apply: l => (st.particles = l) });
-  g.addKnob({ name: 'sim', kind: 'work', levels: 3, loss: [8, 12], apply: l => (st.sim = l) });
-  let late = 0, lateAfterWarm = 0, seed = 1;
-  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const totals = [];
-  for (let f = 0; f < frames; f++) {
-    const m = model(f, st, scale, rnd);
-    const total = m.js + m.gpu;
-    // a frame that is not finished in time takes a whole extra refresh (or more)
-    const interval = total <= 31 ? 33.333 : 33.333 + 16.667 * Math.ceil((total - 31) / 16.667);
-    if (interval > 34) { late++; if (f > 600) lateAfterWarm++; }
-    g.update(interval, m.js, total);
-    totals.push(total);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+class Phone {
+  constructor() { this.f = 0.3; this.fmax = 1; }
+  frame(W, js, rnd) {
+    const want = clamp(W / (0.44 * 33.333), 0.3, this.fmax);          // the phone's own rule: busy for about 44 % of the frame
+    this.f = Math.min(this.fmax, this.f + clamp(want - this.f, -0.04, 0.10));
+    const busy = W / this.f * (1 + (rnd() - 0.5) * 0.06);
+    const total = js + busy + 7 + rnd() * 1.5;                        // 7 ms: queueing and the late "finished" signal
+    const interval = total <= 34.5 ? 33.333 : 33.333 + 16.667 * Math.ceil((total - 34.5) / 16.667);
+    return { busy, total, interval, refMs: 0.6 / this.f * (1 + (rnd() - 0.5) * 0.1) };
   }
-  const tail = totals.slice(-300); const avg = tail.reduce((a, b) => a + b, 0) / tail.length;
-  const res = { name, late, lateAfterWarm, changes: g.changes, final: g.describe(), tailAvg: +avg.toFixed(1) };
+}
+
+function run({ name, frames, cap, extra = 0, js = 1, heat = false, stopwatch = true, expect }) {
+  const log = [];
+  const g = new Governor({ cap, onChange: (k, from, to, why, info) => log.push(`${g.frame}: ${k.name} ${from}->${to} ${why}${info ? ' ' + JSON.stringify(info) : ''}`) });
+  const scale = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+  const st = { res: 0, particles: 0, sim: 0 };
+  g.addKnob({ name: 'resolution', kind: 'pixels', levels: 7, level: 2, loss: [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, apply: l => (st.res = l) });
+  g.addKnob({ name: 'particles', kind: 'work', levels: 3, loss: [3, 6], gain: 0.4, apply: l => (st.particles = l) });
+  g.addKnob({ name: 'simulation', kind: 'work', levels: 3, loss: [7, 10], gain: 1.3, apply: l => (st.sim = l) });
+  if (stopwatch) g.setReference(0.6);
+  const phone = new Phone();
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  let late = 0, lateWarm = 0; const works = [], utils = [];
+  for (let f = 0; f < frames; f++) {
+    if (heat) phone.fmax = 1 - 0.45 * clamp((f - 2000) / 4000, 0, 1);
+    const W = 2 + 4 * scale[st.res] ** 2 + [1.0, 0.6, 0.3][st.particles] + [4.2, 2.9, 1.2][st.sim] + extra;
+    const r = phone.frame(W, js, rnd);
+    if (r.interval > 34) { late++; if (f > 400) lateWarm++; }
+    if (stopwatch) g.workSample(r.busy, r.refMs);
+    g.update(r.interval, js, r.total);
+    works.push(W); utils.push(r.busy / 33.333);
+  }
+  const tail = a => a.slice(-300).reduce((x, y) => x + y, 0) / 300;
+  const res = { name, late, lateWarm, changes: g.changes, final: g.describe(), work: +tail(works).toFixed(1), util: +tail(utils).toFixed(2), cap: +g.cap.toFixed(1), clock: +g.clock.toFixed(2) };
   const ok = expect(res, st);
   console.log((ok ? 'PASS ' : 'FAIL ') + JSON.stringify(res));
-  if (!ok || process.argv.includes('-v')) console.log(log.slice(0, 60).join('\n'));
+  if (!ok || process.argv.includes('-v')) console.log(log.slice(0, 50).join('\n'));
   return ok;
 }
 
-const pixelModel = heat => (f, st, scale, rnd) => {
-  const h = heat ? 1 + 0.35 * Math.min(1, Math.max(0, (f - 3000) / 6000)) : 1;   // phone warms from frame 3000
-  const px = scale[st.res] ** 2;
-  const gpu = h * (4 + 14 * px + [5, 3, 1.5][st.clouds] * px + [3, 2, 1][st.particles] + [4, 2.5, 1.5][st.sim]) + rnd() * 1.2;
-  return { js: 3 + rnd() * 0.6, gpu };
-};
 let ok = true;
-// 1. Starts too heavy: must come down fast and then stay without late frames.
-ok &= run({ name: 'heavy start', frames: 3000, model: pixelModel(false), expect: r => r.lateAfterWarm === 0 && r.tailAvg < 26 && r.tailAvg > 17 });
-// 2. Heat: cost grows 35% over five minutes; no more than a handful of late frames on the way down.
-ok &= run({ name: 'heat', frames: 12000, model: pixelModel(true), expect: r => r.lateAfterWarm <= 3 && r.tailAvg < 26 });
-// 3. Cost that pixels cannot cure (work-bound): resolution must be put back, work knobs must go down.
-ok &= run({ name: 'work-bound', frames: 3000,
-  model: (f, st, scale, rnd) => ({ js: 3, gpu: 6 + 2 * scale[st.res] ** 2 + [14, 8, 4][st.particles] + [8, 5, 3][st.sim] + rnd() }),
-  expect: (r, st) => st.particles > 0 && r.lateAfterWarm === 0 });
-// 4. Slow page work: GPU knobs must stay where they are.
-ok &= run({ name: 'page-bound', frames: 1500,
-  model: (f, st, scale, rnd) => ({ js: 19 + rnd(), gpu: 8 + 3 * scale[st.res] ** 2 }),
-  expect: (r, st) => st.res === 0 && st.clouds === 0 && st.particles === 0 && st.sim === 0 });
-// 5. Light load: must climb back to full quality and sit there.
-ok &= run({ name: 'light', frames: 3000,
-  model: (f, st, scale, rnd) => ({ js: 2.5, gpu: 3 + 8 * scale[st.res] ** 2 + [3, 2, 1][st.clouds] + rnd() }),
-  expect: (r, st) => st.res === 0 && st.clouds === 0 && r.late === 0 });
+// 1. Light load on the plateau: must not give quality away; must climb to the best the ceiling allows and stay.
+ok &= run({ name: 'plateau, roomy ceiling', frames: 3000, cap: 20, expect: (r, st) => st.res === 0 && st.particles === 0 && st.sim === 0 && r.late === 0 });
+// 2. Ceiling guessed low: settles just under it, well above the floor, no flapping.
+ok &= run({ name: 'plateau, cautious ceiling', frames: 3000, cap: 11, expect: (r, st) => r.work <= 11 * 0.9 + 0.2 && r.work > 7 && st.sim === 0 && r.late === 0 && r.changes < 12 });
+// 3. Far too heavy: finds the real ceiling from the GPU running out of clock, and stops being late.
+ok &= run({ name: 'too heavy', frames: 3000, cap: 30, extra: 16, expect: r => r.lateWarm <= 2 && r.util < 0.63 });
+// 4. Heat: the top clock falls by 45 % over two minutes; quality follows it down with hardly a late frame.
+ok &= run({ name: 'heat', frames: 9000, cap: 20, extra: 4, heat: true, expect: r => r.lateWarm <= 3 && r.util < 0.6 });
+// 5. Slow page work: GPU knobs stay where they are.
+ok &= run({ name: 'page-bound', frames: 1500, cap: 20, js: 19, expect: (r, st) => st.res <= 2 && st.particles === 0 && st.sim === 0 });
+// 6. No stopwatch: the plateau must be recognised from savings that save nothing, not chased to the floor.
+ok &= run({ name: 'no stopwatch', frames: 4000, cap: 20, stopwatch: false, extra: 6, expect: (r, st) => st.sim < 2 && st.res < 6 && r.lateWarm <= 2 });
 process.exit(ok ? 0 : 1);
