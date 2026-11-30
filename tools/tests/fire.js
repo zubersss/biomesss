@@ -11,13 +11,13 @@ await h.run(30);
 const S0 = await h.read('S');
 const fuel0 = (() => { let s = 0; for (let k = 2; k < S0.length; k += 4) s += half(S0[k]); return s; })();
 const wetBand = half(S0[(Math.floor(Z / cell) * n + Math.floor((X + 45) / cell)) * 4]);
-h.look(X - 30, Z + 80, 0.5, 0.42, 22);
+h.look(X - 10, Z + 34, 0.4, 0.3, 9);
 // light it
 h.brush(0, { kind: 2, x: X, z: Z, r: 5.5, s: 9000 });
 await h.run(14);
 h.clearBrushes();
 const out = { fuelCells0: Math.round(fuel0), wetnessOfBand: +wetBand.toFixed(2), frames: [] };
-for (const t of [3, 10, 20, 35]) {
+for (const t of [3, 10, 20, 35, 60]) {
   await h.run(Math.round(t * 30) - (out.frames.length ? Math.round(out.frames[out.frames.length - 1].t * 30) : 0));
   const S = await h.read('S'); const Xf = await h.read('X');
   let burning = 0, minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, charred = 0, maxT = 0, beyond = 0;

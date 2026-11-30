@@ -1,0 +1,54 @@
+// The benchmark's route over the test ground: about ten minutes, every power in every form, on every material,
+// with three stops where each part of the engine is switched off alone to measure what it costs.
+// A segment: { name, dur (s), at: [x, z] (jump there first), yaw, face (direction to look when standing),
+//              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here),
+//              casts: [{ t, power, hold (s; none = tap), pitch, yaw, sweep, jump }] }
+// Powers: 0 wind, 1 fire, 2 water, 3 gravity. Pitch: > 0 looks down (0.06 aims about 50 m ahead), < 0 at the sky.
+const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3;
+
+export function testScript(totalSeconds = 600) {
+  const s = [
+    { name: 'start, calm (parts measured)', dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, cost: true },
+    { name: 'walk, run, jump', dur: 25, go: [[1520, 1525, 'walk'], [1490, 1600], [1440, 1640, 'sprint']], jumpEvery: 4,
+      casts: [{ t: 6, power: WIND }, { t: 14, power: GRAV }, { t: 20, power: WATER }] },
+    { name: 'hollow: water, gravity, wind', dur: 45, at: [1440, 1650], yaw: 0.4, face: 0.4,
+      casts: [{ t: 1, power: WATER, hold: 16, pitch: 0.06 }, { t: 19, power: GRAV, hold: 8, pitch: 0.06 }, { t: 29, power: WIND, hold: 8, pitch: 0.06, sweep: 0.3 },
+              { t: 39, power: GRAV, pitch: 0.06 }, { t: 41, power: FIRE, hold: 3, pitch: 0.06 }] },
+    { name: 'dunes: wind, whirl, slam, glass', dur: 75, at: [2300, 1300], yaw: 1.3, go: [[2380, 1310, 'sprint'], [2440, 1270, 'sprint']], face: 1.3,
+      casts: [{ t: 12, power: WIND, hold: 10, pitch: 0.05, sweep: 0.35 }, { t: 24, power: WIND, hold: 9, pitch: 0.07 }, { t: 35, power: GRAV, pitch: 0.06 },
+              { t: 38, power: WATER, hold: 6, pitch: 0.08 }, { t: 46, power: FIRE, hold: 8, pitch: 0.08 }, { t: 56, power: GRAV, hold: 9, pitch: 0.07 }, { t: 67, power: WIND }, { t: 70, power: WIND }] },
+    { name: 'meadow: fire, wind, water, rain', dur: 80, at: [900, 2150], yaw: 3.0, face: 3.0, go: [[900, 2170, 'walk']],
+      casts: [{ t: 3, power: FIRE, pitch: 0.09 }, { t: 6, power: FIRE, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 20, power: WIND, hold: 10, pitch: 0.06, sweep: 0.2 },
+              { t: 34, power: GRAV, hold: 6, pitch: 0.07 }, { t: 44, power: WATER, hold: 9, pitch: 0.07, sweep: 0.4 }, { t: 56, power: WATER, hold: 10, pitch: -0.55 }, { t: 70, power: FIRE, hold: 6, pitch: 0.05, sweep: 0.6 }] },
+    { name: 'meadow, busy (parts measured)', dur: 2, face: 3.0, cost: true },
+    { name: 'snow slope: slam, heat, blizzard', dur: 75, at: [1536, 800], yaw: 0, face: 0, go: [[1536, 770, 'run']],
+      casts: [{ t: 4, power: GRAV, pitch: -0.02 }, { t: 12, power: FIRE, hold: 9, pitch: 0.0 }, { t: 24, power: WIND, hold: 10, pitch: -0.02, sweep: 0.4 },
+              { t: 37, power: WATER, hold: 6, pitch: 0.0 }, { t: 46, power: GRAV, hold: 9, pitch: 0.0 }, { t: 58, power: GRAV, pitch: -0.05 }, { t: 62, power: WATER, hold: 9, pitch: -0.6 }] },
+    { name: 'lake: waves, gather, rain', dur: 60, at: [905, 1500], yaw: -1.57, face: -1.57, go: [[880, 1500, 'run']],
+      casts: [{ t: 4, power: WIND, hold: 9, pitch: 0.05, sweep: 0.3 }, { t: 15, power: GRAV, hold: 11, pitch: 0.05 }, { t: 28, power: WATER, pitch: 0.06 },
+              { t: 31, power: WATER, hold: 8, pitch: -0.6 }, { t: 42, power: FIRE, hold: 8, pitch: 0.05 }, { t: 52, power: GRAV, pitch: 0.05 }] },
+    { name: 'everything at once', dur: 110, at: [860, 2300], yaw: 2.4, jumpEvery: 5,
+      go: [[900, 2330, 'sprint'], [960, 2300, 'sprint'], [960, 2240, 'sprint'], [900, 2210, 'sprint'], [850, 2250, 'sprint'], [880, 2320, 'sprint'], [950, 2330, 'sprint'], [980, 2260, 'sprint'], [920, 2200, 'sprint'], [860, 2240, 'sprint'], [900, 2300, 'run']],
+      casts: [{ t: 2, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.6 }, { t: 10, power: WIND, hold: 9, pitch: 0.05, sweep: 0.4 }, { t: 21, power: WATER, hold: 8, pitch: -0.55 },
+              { t: 31, power: GRAV, hold: 8, pitch: 0.06 }, { t: 41, power: FIRE, hold: 7, pitch: 0.05, sweep: 0.7 }, { t: 50, power: WIND, hold: 10, pitch: 0.06 }, { t: 62, power: GRAV },
+              { t: 65, power: WATER, hold: 8, pitch: 0.07, sweep: 0.3 }, { t: 75, power: FIRE, hold: 8, pitch: 0.06, sweep: 0.5 }, { t: 85, power: WIND, hold: 9, pitch: 0.04, sweep: 0.5 },
+              { t: 96, power: GRAV, hold: 8, pitch: 0.05 }, { t: 106, power: WIND }] },
+    { name: 'end, warm (parts measured)', dur: 2, cost: true },
+  ];
+  // the rest of the time: a long sprint back toward the start with the powers still going, so the heat keeps building
+  const used = s.reduce((a, x) => a + x.dur, 0) + 3 * 21;
+  const rest = Math.max(20, totalSeconds - used);
+  const casts = [];
+  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: i % 4 === WATER ? -0.5 : 0.06, sweep: 0.4 });
+  s.push({ name: 'long run home', dur: rest, go: [[1000, 2150, 'sprint'], [1200, 1900, 'sprint'], [1400, 1700, 'sprint'], [1536, 1500, 'sprint'], [1700, 1400, 'sprint'], [1900, 1350, 'sprint'], [2150, 1320, 'sprint'], [2400, 1300, 'sprint']], jumpEvery: 6, casts });
+  return s;
+}
+
+// A half-minute version for trying the benchmark itself.
+export function quickScript() {
+  return [
+    { name: 'calm (parts measured)', dur: 1, cost: true },
+    { name: 'a bit of everything', dur: 12, go: [[0, 0, 'run']], relative: true,
+      casts: [{ t: 1, power: WIND, hold: 2, pitch: 0.06 }, { t: 4, power: WATER, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07 }] },
+  ];
+}

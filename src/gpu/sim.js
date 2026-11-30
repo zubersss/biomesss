@@ -5,8 +5,8 @@
 // then flips. Stages may run every frame or every 2nd or 4th frame (slow fields take turns so every frame carries
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
-import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, halfArray } from './util.js';
-import { SIM_FLOATS, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE } from './wgsl/sim.js';
+import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
+import { SIM_FLOATS, SIM_HEAD, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL } from './wgsl/sim.js';
 
 const F32 = 'rgba32float', F16 = 'rgba16float';
 const UNF = 'unfilterable-float';
@@ -14,9 +14,15 @@ export const MAX_BRUSHES = 8;
 const CYCLE = 8;               // steps after which the pattern of current copies repeats (periods 1, 2, 4)
 
 class Field {
-  constructor(device, name, n, format, period = 1, phase = 0) {
-    this.name = name; this.n = n; this.format = format; this.period = period; this.phase = phase;
-    this.tex = [texture2D(device, name + ' a', n, n, format, USE.sim), texture2D(device, name + ' b', n, n, format, USE.sim)];
+  // n: cells per side; depth > 1 makes it a box (a 3D texture)
+  constructor(device, name, n, format, period = 1, phase = 0, depth = 1) {
+    this.name = name; this.n = n; this.depth = depth; this.format = format; this.period = period; this.phase = phase;
+    this.dims = [n, n, depth];
+    this.tex = [0, 1].map(i => {
+      const t = device.createTexture({ label: name + ' ' + 'ab'[i], size: this.dims, dimension: depth > 1 ? '3d' : '2d', format, usage: USE.sim });
+      t.view = t.createView();
+      return t;
+    });
   }
   // Index of the current copy at the start of step s.
   curAt(s) { return s <= this.phase ? 0 : Math.ceil((s - this.phase) / this.period) & 1; }
@@ -31,15 +37,15 @@ export class Sim {
     this.off = new Set();          // stages switched off (for measuring what each one costs)
   }
 
-  field(name, n, format, period = 1, phase = 0) { return (this.fields[name] = new Field(this.device, name, n, format, period, phase)); }
+  field(name, n, format, period = 1, phase = 0, depth = 1) { return (this.fields[name] = new Field(this.device, name, n, format, period, phase, depth)); }
 
   // inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field
   async stage(name, code, inputs, outputs, { period = 1, phase = 0, samplers = 0, buffer = null, dispatch = 0 } = {}) {
     const entries = []; let b = 0;
     for (const o of outputs) if (o.period !== period || o.phase !== phase) throw new Error(`stage "${name}" and field "${o.name}" disagree on when they run`);
-    for (const i of inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF)));
+    for (const i of inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.f.depth > 1 ? '3d' : '2d'));
     for (let k = 0; k < samplers; k++) entries.push(L.samp(b++, 'c'));
-    for (const o of outputs) entries.push(L.store(b++, o.format));
+    for (const o of outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
     if (buffer) entries.push(L.buf(b++, 'c'));
     const lay = layout(this.device, name, entries);
     const pipeline = await computePipeline(this.device, name, [this.lU, lay], code.replaceAll('STAGE_PERIOD', period.toFixed(1)));
@@ -52,7 +58,9 @@ export class Sim {
       if (buffer) res.push(buffer);
       groups.push(bindGroup(this.device, name + ' ' + s, lay, res));
     }
-    const st = { name, pipeline, groups, outputs, period, phase, count: dispatch || (outputs.length ? Math.ceil(outputs[0].n / 8) : 1) };
+    const o0 = outputs[0];
+    const st = { name, pipeline, groups, outputs, period, phase,
+      dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1] };
     this.stages.push(st);
     return st;
   }
@@ -66,6 +74,10 @@ export class Sim {
     const S = this.field('S', n, F16), X = this.field('X', n, F16), A = this.field('A', n, F16), M = this.field('M', n, F16);
     const nw = Math.max(64, n >> 2);                 // wind and gravity: 4 cells of the map to one of theirs
     const Wind = this.field('wind', nw, F16), Grav = this.field('grav', nw, F16);
+    // the air above: a box twice the map's width, 24 layers; stepped every 4th frame, and the map of what it
+    // does to the ground (rain, shadow) one frame later
+    const nc = n >= 1024 ? 96 : 48;
+    const C = this.field('C', nc, F16, 4, 1, 24), K = this.field('K', nc, F16, 4, 2);
 
     this.ubo = uniformBuffer(device, 'sim', SIM_FLOATS);
     this.lU = layout(device, 'sim uniforms', [L.ubo(0, 'c')]);
@@ -73,19 +85,32 @@ export class Sim {
     const G = { f: this.tGround, type: UNF };
 
     // The order matters only for reading: every stage reads the old copies (except where marked fresh).
+    const fresh = f => ({ f, fresh: true });
     progress(0.1, 'Preparing gravity and wind');
     await this.stage('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
     await this.stage('wind', WIND, [{ f: Wind }, G, { f: Lf }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     progress(0.3, 'Preparing the water');
     await this.stage('water flux', WATER_FLUX, [G, { f: Lf }, { f: W }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
-    await this.stage('water depth', WATER_DEPTH, [G, { f: Lf }, { f: W }, { f: F, fresh: true }, { f: S }, { f: M }, { f: Grav }], [W], { samplers: 1 });
+    await this.stage('water depth', WATER_DEPTH, [G, { f: Lf }, { f: W }, { f: F, fresh: true }, { f: S }, { f: M }, { f: Grav }, { f: K }], [W], { samplers: 1 });
     progress(0.6, 'Preparing sand and snow');
-    await this.stage('sand and snow', GRANULAR, [G, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }], [Lf, A, M], { samplers: 1 });
+    await this.stage('sand and snow', GRANULAR, [G, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }], [Lf, A, M], { samplers: 1 });
     progress(0.8, 'Preparing fire and weather');
-    await this.stage('ground state', GROUND, [G, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: Wind }], [S, X], { samplers: 1 });
+    await this.stage('ground state', GROUND, [G, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }], [S, X], { samplers: 1 });
+    progress(0.9, 'Preparing the sky');
+    await this.stage('clouds', CLOUDS, [{ f: C }, G, { f: W }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1, period: 4, phase: 1 });
+    await this.stage('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1, period: 4, phase: 2 });
+
+    // the fine window that follows the player
+    const Fi = this.field('Fi', FINE_N, F16);
+    this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
+    await this.stage('fine detail', FINE, [{ f: Fi }, { f: W }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
+
+    // particles: what can be seen of the air
+    this.maxParticles = 65536; this.particleCount = this.maxParticles;
+    this.particleBuf = device.createBuffer({ label: 'particles', size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.particleStage = await this.stage('particles', PARTICLES, [G, fresh(Lf), fresh(W), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffer: this.particleBuf });
 
     // what the game reads back: the fields at the player and at the aim point, as they are after this step
-    const fresh = f => ({ f, fresh: true });
     this.probeBuf = device.createBuffer({ label: 'probe', size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
@@ -94,27 +119,32 @@ export class Sim {
     this.reset();
   }
 
-  // Puts every field back to how the map was built.
+  // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
     const { device, map } = this; const n = this.n;
     // The air cools with height so that it freezes exactly at the map's snow line.
     this.lapse = map.meta.airTemp / map.meta.snowLine;
-    const Ld = new Float32Array(n * n * 4), Wd = new Float32Array(n * n * 4), Sd = new Float32Array(n * n * 4), Xd = new Float32Array(n * n * 4);
-    for (let k = 0; k < n * n; k++) {
-      Ld[k * 4] = map.layers[k * 4]; Ld[k * 4 + 1] = map.layers[k * 4 + 1]; Ld[k * 4 + 2] = map.layers[k * 4 + 2];
-      Wd[k * 4] = map.layers[k * 4 + 3];
-      Sd[k * 4] = map.soil[k * 4 + 2]; Sd[k * 4 + 1] = map.meta.airTemp - Math.max(0, map.ground[k]) * this.lapse; Sd[k * 4 + 2] = map.soil[k * 4];
-      Xd[k * 4 + 1] = map.soil[k * 4 + 3];
-    }
-    const nw = this.fields.wind.n, wind = new Float32Array(nw * nw * 4), grav = new Float32Array(nw * nw * 4);
-    for (let k = 0; k < nw * nw; k++) { wind[k * 4] = map.meta.wind[0]; wind[k * 4 + 1] = map.meta.wind[1]; grav[k * 4] = 1; }
-    const init = { L: Ld, W: Wd, S: halfArray(Sd), X: halfArray(Xd), wind: halfArray(wind), grav: halfArray(grav) };
+    const make = {
+      L: () => { const d = new Float32Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = map.layers[k * 4]; d[k * 4 + 1] = map.layers[k * 4 + 1]; d[k * 4 + 2] = map.layers[k * 4 + 2]; } return d; },
+      W: () => { const d = new Float32Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4] = map.layers[k * 4 + 3]; return d; },
+      S: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(map.soil[k * 4 + 2]); d[k * 4 + 1] = toHalf(map.meta.airTemp - Math.max(0, map.ground[k]) * this.lapse); d[k * 4 + 2] = toHalf(map.soil[k * 4]); } return d; },
+      X: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map.soil[k * 4 + 3]); return d; },
+      wind: f => { const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let k = 0; k < f.n * f.n; k++) { d[k * 4] = wx; d[k * 4 + 1] = wz; } return d; },
+      grav: f => { const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1); for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one; return d; },
+    };
     for (const f of Object.values(this.fields)) {
-      const bytes = f.format === F32 ? 16 : 8;
-      const data = init[f.name] || (f.format === F32 ? new Float32Array(f.n * f.n * 4) : new Uint16Array(f.n * f.n * 4));
-      for (const t of f.tex) device.queue.writeTexture({ texture: t }, data, { bytesPerRow: f.n * bytes }, [f.n, f.n]);
+      const bytes = f.format === F32 ? 16 : 8, cells = f.n * f.n * f.depth;
+      const data = make[f.name] ? make[f.name](f) : (f.format === F32 ? new Float32Array(cells * 4) : new Uint16Array(cells * 4));
+      for (const t of f.tex) device.queue.writeTexture({ texture: t }, data, { bytesPerRow: f.n * bytes, rowsPerImage: f.n }, f.dims);
     }
-    this.steps = 0;
+    if (this.particleBuf) device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
+    this.steps = 0; this.probeReady = false;
+  }
+
+  destroy() {
+    for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
+    this.tGround?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy();
+    for (const r of this.probeRead || []) r.buf.destroy();
   }
 
   // The current copy of a field once `steps` steps have been taken.
@@ -132,13 +162,24 @@ export class Sim {
     u[8] = world.wind[0]; u[9] = world.wind[1]; u[10] = world.gust || 0; u[11] = world.rain || 0;
     u[12] = world.sunDir[0]; u[13] = world.sunDir[1]; u[14] = world.sunDir[2]; u[15] = 1;
     u[16] = world.sea.tide; u[17] = world.sea.swell; u[18] = world.sea.period; u[19] = world.sea.dir;
-    u.set(world.brushes, 24);
+    const cam = world.cam;
+    u[20] = cam.x; u[21] = cam.y; u[22] = cam.z; u[24] = cam.dx; u[25] = cam.dy; u[26] = cam.dz;
+    u[28] = world.sky.cloudiness; u[29] = world.sky.humidity; u[30] = world.sky.rainCall; u[31] = world.sky.rainRadius;
+    u[32] = world.sky.rainX; u[33] = world.sky.rainZ;
+    // the fine window keeps the player in its middle
+    const pl = world.player;
+    this.finePrev[0] = this.fineOrigin[0]; this.finePrev[1] = this.fineOrigin[1];
+    this.fineOrigin[0] = Math.floor(pl.x / FINE_CELL) - FINE_N / 2; this.fineOrigin[1] = Math.floor(pl.z / FINE_CELL) - FINE_N / 2;
+    if (this.steps === 0) { this.finePrev[0] = this.fineOrigin[0] + 2 * FINE_N; }       // first step: everything is new
+    u[36] = this.fineOrigin[0]; u[37] = this.fineOrigin[1]; u[38] = this.finePrev[0]; u[39] = this.finePrev[1];
+    u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0;
+    u.set(world.brushes, SIM_HEAD);
     const src = this.map.sources;
     for (let i = 0; i < 4; i++) {
-      const o = 24 + MAX_BRUSHES * 12 + i * 4, s = src[i];
+      const o = SIM_HEAD + MAX_BRUSHES * 12 + i * 4, s = src[i];
       if (s) { u[o] = s.x; u[o + 1] = s.z; u[o + 2] = s.rate; u[o + 3] = s.radius; } else { u[o + 3] = 0; }
     }
-    const po = 24 + MAX_BRUSHES * 12 + 16;
+    const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
     this.device.queue.writeBuffer(this.ubo, 0, u);
   }
@@ -150,7 +191,7 @@ export class Sim {
     // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
     for (const st of this.stages) {
       if (this.off.has(st.name) && s % st.period === st.phase) {
-        for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s) }, { texture: o.fresh(s) }, [o.n, o.n]);
+        for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s) }, { texture: o.fresh(s) }, o.dims);
       }
     }
     const pass = enc.beginComputePass();
@@ -159,7 +200,8 @@ export class Sim {
     for (const st of this.stages) {
       if (s % st.period !== st.phase || this.off.has(st.name)) continue;
       pass.setPipeline(st.pipeline); pass.setBindGroup(1, st.groups[c]);
-      if (st.outputs.length) pass.dispatchWorkgroups(st.count, st.count); else pass.dispatchWorkgroups(1);
+      if (st === this.particleStage) pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
+      else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       n++;
     }
     pass.end();

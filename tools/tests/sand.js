@@ -12,7 +12,7 @@ const res = { sand0_m3: Math.round(t0.sand), sandAfter3sCalm_m3: Math.round(t1.s
   settledVolume_m3: Math.round(moved * cell * cell / 2), biggestSettle_m: +maxMove.toFixed(2) };
 // blow hard across a dune crest for 6 s
 const lab = g.map.meta.id === "lab"; const X = lab ? 630 : 2450, Z = lab ? 400 : 1300;
-h.look(X - 60, Z + 90, 0.9, 0.3, 18);
+h.look(X - 40, Z + 50, 0.6, 0.22, 9);
 await h.shot('0-dune');
 h.brush(0, { kind: 1, x: X - 170, z: Z, x0: X + 60, z0: Z, r: 40, dx: -1, dz: 0, s: 40 });
 await h.run(180);

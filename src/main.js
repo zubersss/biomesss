@@ -10,6 +10,8 @@ import { FollowCamera } from './game/camera.js';
 import { Powers } from './game/powers.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
+import { Benchmark } from './core/bench.js';
+import { testScript, quickScript } from './game/benchscript.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view');
@@ -22,12 +24,16 @@ const camera = new FollowCamera();
 
 const AVAILABLE = new Set(['test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null;
-let playing = false, paused = false, lastHint = '';
+let playing = false, paused = false, lastHint = '', lastStep = 0;
+let bench = null;
+const benchIdx = new Int32Array(64).fill(-1);
+const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
 const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0 };
 const brushes = new Float32Array(8 * 12);
-const world = { time: 0, dt: 1 / 30, brushes, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 } };
+const world = { time: 0, dt: 1 / 30, brushes, cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
+  sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
 const setCharge = (i, v) => touch.setCharge(i, v);
 const scene = {
@@ -47,12 +53,14 @@ const heightAt = (x, z) => map.solidAt(x, z);
 
 async function play(placeId) {
   try {
+    bench = null; touch.setEnabled(true);
     shell.hideStart();
     shell.loading('Loading', 0.02, 'Starting the graphics');
     await shell.enterPlay();
     if (!gpu) {
       gpu = await initGPU(canvas, { present: params.get('present'), onError: (kind, text) => {
         events.mark('gpu ' + kind);
+        if (bench) bench.errors.push('graphics ' + kind + ': ' + text.slice(0, 200));
         problem(new Problem(kind === 'lost' ? 'The graphics stopped' : 'A graphics error', kind === 'lost'
           ? 'The phone took the graphics chip away from the page. Reload to carry on.' : 'The graphics chip reported an error. Please send the text below to Claude.', text));
       } });
@@ -67,15 +75,27 @@ async function play(placeId) {
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total; stat.total.push(total);
+      if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    governor = new Governor({ onChange: (k, from, to, why) => events.mark(`governor: ${k.name} ${from}>${to} (${why})`) });
+    governor = new Governor({ onChange: (k, from, to, why, info) => {
+      events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
+      if (bench && bench.running && why !== 'kept') bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== undefined ? ` (${info.gain.toFixed(1)} ms)` : ''));
+    } });
     governor.addKnob({ name: 'resolution', kind: 'pixels', levels: RES_STEPS.length, level: engine.resLevel,
       loss: [1, 1.5, 2.5, 4, 6, 9], apply: l => engine.setResolution(l) });
+    governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.8,
+      apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
     player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
+    // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
+    // on first use happens now and not as a hitch in play.
+    shell.loading('Loading', 0.99, 'Warming up');
+    world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset();
+    camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+    for (let i = 0; i < 4; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
     shell.loaded(); shell.inGame(true); touch.layout();
     playing = true; paused = false; stat.frames = 0; stat.late = 0;
     pacer.start(frame);
@@ -84,26 +104,39 @@ async function play(placeId) {
 
 function frame(t, interval) {
   if (!playing || paused) return;
+  // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
+  if (gpu.readback && gpu.readback.busy) return;
   const t0 = performance.now();
   const dt = Math.min(0.1, Math.max(0.001, interval / 1000));
   stat.frames++;
   frameStart[(engine.frameNo + 1) & 63] = t;
 
   // What is under and around the player, as the simulation had it a frame or two ago.
+  // the thumbs, or the benchmark standing in for them
+  let input = touch;
+  if (bench) {
+    if (bench.running) input = bench.frame(dt, t0, player, camera) || touch;
+    if (!bench.running) { finishBenchmark(); return; }
+  }
   const sim = engine.sim, pr = sim.probe;
   if (sim.probeReady) {
     around.solid = pr[0]; around.water = pr[1]; around.windX = pr[4]; around.windZ = pr[5]; around.gravity = pr[6];
     around.pullX = pr[8]; around.pullY = pr[9]; around.pullZ = pr[10];
   } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; }
-  player.update(dt, touch, camera.yaw, around);
-  camera.update(dt, touch.lookDX, touch.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-  const hint = powers.update(dt, touch, player, camera.aim, setCharge);
-  if (hint !== lastHint) { lastHint = hint; shell.hint(hint); }
-  touch.take(t0);
+  player.update(dt, input, camera.yaw, around);
+  camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  const hint = powers.update(dt, input, player, camera.aim, setCharge);
+  if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
+  world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ;
+  // feet: a print each time one comes down, and a stir when wading
+  const stepNo = Math.floor(player.stride / 0.72);
+  const side = (stepNo & 1) ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
+  world.footX = player.x + cy * side; world.footZ = player.z + sy * side;
+  world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
+  world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
+  input.take(t0);
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
 
-  // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
-  if (gpu.readback && gpu.readback.busy) return;
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
   engine.frame(scene);
 
@@ -111,6 +144,10 @@ function frame(t, interval) {
   stat.interval.push(interval); stat.js.push(js);
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
   governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
+  if (bench && bench.running) {
+    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0);
+    if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration; shell.hint(`benchmark ${Math.floor(e / 60)}:${String(Math.floor(e % 60)).padStart(2, '0')} of about ${Math.round(d / 60)} min`); }
+  }
   if (shell.meterOn && (stat.frames % 15) === 0) {
     const c = engine.counts;
     shell.meter(`${(1000 / stat.interval.mean(30)).toFixed(1)} fps  late ${stat.late}\n` +
@@ -121,7 +158,44 @@ function frame(t, interval) {
 }
 
 shell.onChoose = id => play(id);
-shell.onBenchmark = () => shell.toast('The benchmark comes with the next build.');
+// ---- the benchmark
+async function startBenchmark(quick) {
+  await play(quick && params.get('place') ? params.get('place') : 'test');
+  if (!playing) return;
+  touch.setEnabled(false);
+  const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
+  const drawParts = ['terrain', 'figure', 'sky', 'particles', 'clouds'];
+  const script = quick ? quickScript() : testScript(+(params.get('benchsecs') || 600));
+  bench = new Benchmark(script, {
+    governor,
+    parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)],
+    setPart: (name, on) => {
+      if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
+      else engine.parts[name.slice(6)] = on;
+    },
+    teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.probeReady = false; },
+    mark: label => events.mark(label),
+    info: () => ({
+      build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
+      lines: [
+        'ua: ' + navigator.userAgent,
+        `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
+        `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`,
+      ],
+      counts: `passes ${engine.counts.passes} (1 of them compute with ${engine.counts.stages} stages), draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
+    }),
+  });
+  if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
+  bench.start(performance.now());
+}
+function finishBenchmark() {
+  const text = bench.report();
+  bench = null; playing = false; pacer.stop(); touch.setEnabled(true); shell.hint('');
+  shell.leavePlay();
+  shell.report('Benchmark finished', text);
+  window.__benchReport = text;
+}
+shell.onBenchmark = () => startBenchmark(false);
 shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; }
@@ -129,11 +203,12 @@ shell.onMenu = act => {
   else if (act === 'quit') { playing = false; pacer.stop(); shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { events.mark('page hidden'); } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
+  if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
 });
 
 // For automated checks during development.
 window.__game = { powers, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
-if (params.has('place')) play(params.get('place'));
+if (params.has('bench')) startBenchmark(params.get('bench') === 'quick');
+else if (params.has('place')) play(params.get('place'));

@@ -1,5 +1,6 @@
 import { FRAME, FIELD_READ, SKY } from './common.js';
 import { GRID } from '../terrainlod.js';
+import { CLOUD_SAMPLE } from './clouds.js';
 
 // The ground and the water on it are one surface, drawn plainly: grey land, and each material in its own flat
 // colour so the physics can be seen. Shading is from the true shape of the triangles (no normal maps yet).
@@ -11,13 +12,19 @@ ${FRAME}
 @group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
 @group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
 @group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
+@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
+@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
+@group(1) @binding(9) var sRep : sampler;
 ${FIELD_READ}
 ${SKY}
+${CLOUD_SAMPLE}
 
 struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) water : f32,        // water depth at this vertex
+  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
 }
 
 fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
@@ -40,6 +47,18 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   o.world = vec3f(xz.x, s.x, xz.y);
   o.water = s.y;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
+  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
+  let seg = o.world - F.cam.xyz; let len = length(seg);
+  var T = 1.0; var C = vec3f(0.0);
+  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
+  for (var i = 0; i < 4; i++) {
+    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
+    let dens = c.y + c.z * 0.5;
+    let dT = exp(-dens * 0.011 * len * 0.25);
+    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
+    T *= dT;
+  }
+  o.haze = vec4f(C, T);
   return o;
 }
 
@@ -47,6 +66,19 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   if (n.y < 0.0) { n = -n; }
   let xz = v.world.xz;
+  // near the player: footprints and ripples from the fine window tilt the surface a little
+  let fuv = xz / F.fine.x;
+  let near = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
+  var tread = 0.0;
+  if (near > 0.0) {
+    let e = 0.25 / F.fine.x;
+    let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
+    let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
+    let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
+    tread = f0.x * near;
+    let d = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
+    n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
+  }
   let uv = xz / F.map.x;
   let L = fieldBilinear(tL, xz);
   let W = fieldBilinear(tW, xz);
@@ -69,12 +101,15 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   c = mix(c, vec3f(0.62, 0.30, 0.10), smoothstep(0.0, 0.04, L.z));   // fallen leaves
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.0, 0.03, L.w));   // ash
   c = mix(c, vec3f(0.93, 0.95, 0.98), smoothstep(0.0, 0.12, L.y));   // snow
+  c *= 1.0 - 0.3 * tread * clamp((L.x + L.y) * 8.0 + S.x, 0.0, 1.0);  // footprints show in sand, snow and wet ground
   c *= 1.0 - 0.45 * clamp(S.x, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.1, L.y));   // wet is darker
   c = mix(c, vec3f(0.72, 0.86, 0.94), smoothstep(0.0, 0.08, W.a));   // ice
 
-  let sun = max(dot(n, F.sunDir.xyz), 0.0);
+  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
   let sky = 0.5 + 0.5 * n.y;
-  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, sky) * 0.5);
+  let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
+  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
 
   // water: deeper is bluer and darker; the sky shows on it at a glancing angle
   let view = normalize(F.cam.xyz - v.world);
@@ -97,6 +132,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   let dist = distance(F.cam.xyz, v.world);
   let fogAmt = 1.0 - exp(-dist * F.fog.a);
   col = mix(col, skyColor(-view) * 0.9 + F.fog.rgb * 0.1, fogAmt);
+  col = col * v.haze.a + v.haze.rgb;
   return vec4f(col, 1.0);
 }
 `;
@@ -104,6 +140,9 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 export const SKY_PASS = /* wgsl */`
 ${FRAME}
 ${SKY}
+@group(1) @binding(0) var tCloud : texture_2d<f32>;    // the cloud pass: light added (rgb), sky showing through (a)
+@group(1) @binding(1) var sLin : sampler;
+@group(1) @binding(2) var<uniform> CU : vec4f;         // part of the cloud picture in use: scale x, y, max x, y
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -113,7 +152,9 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
   let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
-  return vec4f(skyColor(dir), 1.0);
+  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * CU.xy, CU.zw);
+  let cl = textureSampleLevel(tCloud, sLin, uv, 0.0);
+  return vec4f(skyColor(dir) * cl.a + cl.rgb, 1.0);
 }
 `;
 export { GRID };

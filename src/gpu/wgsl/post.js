@@ -13,7 +13,7 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
 }
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   let uv = min(v.uv * U.scale.xy, U.scale.zw);
-  let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb;
+  let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * 0.72;
   return vec4f(tonemap(c), 1.0);
 }
 `;

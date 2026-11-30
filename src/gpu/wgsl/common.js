@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 80;
+export const FRAME_FLOATS = 88;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -14,7 +14,10 @@ struct Frame {
   viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
   lod : vec4f,          // range of finest level, morph start fraction, -, -
   player : vec4f,       // xyz, facing
-  misc : vec4f,         // frame number, dt, exposure, -
+  misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
+  camRight : vec4f,
+  camUp : vec4f,
+  fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;

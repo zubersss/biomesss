@@ -90,7 +90,7 @@ export class TouchControls {
     this.elStick.style.width = this.elStick.style.height = (this.stickR * 2) + 'px';
   }
 
-  setEnabled(on) { this.enabled = on; this.root.style.display = on ? 'block' : 'none'; if (!on) this.releaseAll(); }
+  setEnabled(on) { this.enabled = on; this.root.style.visibility = on ? 'visible' : 'hidden'; if (!on) this.releaseAll(); }
 
   releaseAll() {
     for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1) this._release(i, performance.now());

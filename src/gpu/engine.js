@@ -8,6 +8,8 @@ import { FRAME_FLOATS } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
+import { PARTICLE_DRAW } from './wgsl/particles.js';
+import { CLOUD_MARCH } from './wgsl/clouds.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
@@ -20,7 +22,7 @@ export class Engine {
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
-    this.parts = { sim: true, terrain: true, figure: true, sky: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true };
     this._afterSubmit = null;
   }
 
@@ -37,6 +39,9 @@ export class Engine {
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
     this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
     this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
+    this.cloudDiv = 3;                               // the cloud picture is a third of the main one along each side
+    this.cloudW = Math.ceil(this.cw / this.cloudDiv); this.cloudH = Math.ceil(this.ch / this.cloudDiv);
+    this.cloudRT = texture2D(device, 'cloud picture', this.cloudW, this.cloudH, 'rgba16float', USE.target);
     if (gpu.readback) this.presentTex = texture2D(device, 'present', this.cw, this.ch, 'rgba8unorm', USE.targetRead);
 
     // ---- the simulation and its fields
@@ -47,6 +52,8 @@ export class Engine {
     // ---- shared uniforms and samplers
     this.frameUBO = uniformBuffer(device, 'frame', FRAME_FLOATS);
     this.sLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.sLinClamp = this.sLin;
+    this.sRep = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
     this.lFrame = layout(device, 'frame', [L.ubo(0, 'vf')]);
     this.bgFrame = bindGroup(device, 'frame', this.lFrame, [this.frameUBO]);
 
@@ -69,11 +76,12 @@ export class Engine {
     this.instVB = device.createBuffer({ label: 'terrain instances', size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'vf', 'unfilterable-float'), L.tex(1, 'vf', 'unfilterable-float'), L.tex(2, 'vf', 'unfilterable-float'),
-      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'f')]);
+      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     this.bgTerrain = [];
     for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, 'terrain fields ' + c, this.lTerrain,
-      [this.sim.tGround.view, this.sim.viewAt('L', c), this.sim.viewAt('W', c), this.sim.viewAt('S', c), this.sim.viewAt('X', c), this.sLin]));
+      [this.sim.tGround.view, this.sim.viewAt('L', c), this.sim.viewAt('W', c), this.sim.viewAt('S', c), this.sim.viewAt('X', c), this.sLin,
+        this.sim.viewAt('K', c), this.sim.viewAt('C', c), this.sim.viewAt('Fi', c), this.sRep]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], TERRAIN, {
       buffers: [
@@ -81,8 +89,17 @@ export class Engine {
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });
     progress(0.6, 'Preparing the sky');
-    this.pSky = await renderPipeline(device, 'sky', [this.lFrame], SKY_PASS, {
+    this.cloudUBO = uniformBuffer(device, 'cloud picture', 4);
+    this.lSky = layout(device, 'sky', [L.tex(0, 'f'), L.samp(1, 'f'), L.ubo(2, 'f')]);
+    this.bgSky = bindGroup(device, 'sky', this.lSky, [this.cloudRT.view, this.sLin, this.cloudUBO]);
+    this.pSky = await renderPipeline(device, 'sky', [this.lFrame, this.lSky], SKY_PASS, {
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
+    // ---- clouds: marched at low resolution into their own small picture
+    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.samp(1, 'f')]);
+    this.bgCloud = [];
+    for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, 'cloud march ' + c, this.lCloud, [this.sim.viewAt('C', c), this.sLinClamp]));
+    this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: 'rgba16float' }] });
+    this._cloudPass = { colorAttachments: [{ view: this.cloudRT.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
 
     // ---- the player's figure
     const fig = buildFigure();
@@ -97,6 +114,14 @@ export class Engine {
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
+
+    // ---- particles
+    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true)]);
+    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf]);
+    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], PARTICLE_DRAW, {
+      topology: 'triangle-strip',
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
     // ---- final pass
     this.postUBO = uniformBuffer(device, 'post', 4);
@@ -135,7 +160,10 @@ export class Engine {
     u[60] = w; u[61] = h; u[62] = 1 / w; u[63] = 1 / h;
     u[64] = this.lod.range0; u[65] = 0.7;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
-    u[72] = this.frameNo; u[73] = scene.dt; u[74] = 1;
+    u[72] = this.frameNo; u[73] = scene.dt; u[74] = 1; u[75] = 2 * Math.tan(cam.fov / 2) / h;
+    // the camera's right and up, for cards that face the eye (rows of the view matrix)
+    u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
+    u[76] = cam.view[0]; u[77] = cam.view[4]; u[78] = cam.view[8]; u[80] = cam.view[1]; u[81] = cam.view[5]; u[82] = cam.view[9];
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -155,6 +183,18 @@ export class Engine {
     // ---- the world moves on by one step
     if (this.parts.sim) { c.stages = this.sim.step(enc, scene.world); c.passes++; }
 
+    // ---- clouds, into their own small picture
+    const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
+    const cu = this.cloudUBO.data;
+    cu[0] = cwv / this.cloudW; cu[1] = chv / this.cloudH; cu[2] = (cwv - 0.5) / this.cloudW; cu[3] = (chv - 0.5) / this.cloudH;
+    device.queue.writeBuffer(this.cloudUBO, 0, cu);
+    if (this.parts.clouds) {
+      const cp = enc.beginRenderPass(this._cloudPass); c.passes++;
+      cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
+      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrame); cp.setBindGroup(1, this.bgCloud[this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
+      cp.end();
+    }
+
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++;
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
@@ -168,7 +208,10 @@ export class Engine {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
-    if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
+    if (this.parts.sky) { mp.setPipeline(this.pSky); mp.setBindGroup(1, this.bgSky); mp.draw(3); c.draws++; c.tris++; }
+    if (this.parts.particles && this.parts.sim) {
+      mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
+    }
     mp.end();
 
     // ---- to the screen
@@ -202,7 +245,7 @@ export class Engine {
   }
 
   destroy() {
-    this.gpu.closing = true;
+    this.sim?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }
