@@ -1,0 +1,4526 @@
+// <define:__WORKERS__>
+var define_WORKERS_default = { mapgen: "mapgen.worker.UO5NF3IH.js" };
+
+// src/ui/shell.js
+var $ = (id) => document.getElementById(id);
+var show = (id, on, mode = "flex") => {
+  $(id).style.display = on ? mode : "none";
+};
+var PLACES = [
+  { id: "desert", name: "Dune desert", line: "Sand, wind, a dry river, an oasis", cls: "c-desert" },
+  { id: "snow", name: "Snow mountain", line: "Drifts, cornices, avalanches, a frozen lake", cls: "c-snow" },
+  { id: "forest", name: "Autumn forest", line: "Leaves, swaying crowns, a brook", cls: "c-forest" },
+  { id: "coast", name: "Tropical coast", line: "Surf, a waterfall, a lagoon, sudden rain", cls: "c-coast" },
+  { id: "test", name: "Test ground", line: "Bare grey land for trying the physics", cls: "c-test" }
+];
+var Shell = class {
+  constructor() {
+    this.onChoose = null;
+    this.onBenchmark = null;
+    this.onMenu = null;
+    this.fullscreen = false;
+    this.meterOn = false;
+    this._toastTimer = 0;
+    this._meterText = "";
+    $("benchBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark());
+    $("fsBtn").addEventListener("click", () => {
+      this.fullscreen = !this.fullscreen;
+      $("fsBtn").textContent = "Full screen: " + (this.fullscreen ? "on" : "off");
+    });
+    $("menuBtn").addEventListener("click", () => this.openMenu(true));
+    $("ver").addEventListener("click", () => this.setMeter(!this.meterOn));
+    $("menu").addEventListener("click", (e) => {
+      const act = e.target && e.target.dataset && e.target.dataset.act;
+      if (!act) {
+        if (e.target === $("menu")) {
+          this.openMenu(false);
+          this.onMenu && this.onMenu("resume");
+        }
+        return;
+      }
+      if (act === "meter") {
+        this.setMeter(!this.meterOn);
+        return;
+      }
+      this.openMenu(false);
+      this.onMenu && this.onMenu(act);
+    });
+    $("reportCopy").addEventListener("click", () => this._copy());
+    $("reportClose").addEventListener("click", () => {
+      show("report", false);
+      this.onMenu && this.onMenu("quit");
+    });
+    const b = window.BUILD || {};
+    $("ver").textContent = `build ${b.build} \xB7 ${b.sha}`;
+  }
+  // available: set of place ids that can be opened now.
+  showStart(available) {
+    const cards = $("cards");
+    cards.textContent = "";
+    for (const p of PLACES) {
+      if (p.id === "test" && !available.has("test")) continue;
+      const ok = available.has(p.id);
+      const el = document.createElement("button");
+      el.className = "card " + p.cls + (ok ? "" : " soon");
+      el.innerHTML = `<b>${p.name}</b><span>${p.line}</span>`;
+      if (ok) el.addEventListener("click", () => this.onChoose && this.onChoose(p.id));
+      cards.appendChild(el);
+    }
+    cards.style.gridTemplateColumns = `repeat(${cards.children.length}, 1fr)`;
+    show("start", true);
+    show("hud", false, "block");
+    show("touch", false, "block");
+    show("loading", false);
+    show("menu", false);
+    show("report", false);
+  }
+  hideStart() {
+    show("start", false);
+  }
+  loading(title, fraction, text) {
+    show("loading", true);
+    $("loadTitle").textContent = title;
+    $("loadBar").style.width = Math.round(Math.max(0, Math.min(1, fraction)) * 100) + "%";
+    $("loadText").textContent = text || "";
+  }
+  loaded() {
+    show("loading", false);
+  }
+  inGame(on) {
+    show("hud", on, "block");
+    show("touch", on, "block");
+  }
+  openMenu(on) {
+    show("menu", on);
+    this.menuOpen = on;
+    if (on && this.onMenu) this.onMenu("pause");
+  }
+  setMeter(on) {
+    this.meterOn = on;
+    $("meter").style.display = on ? "block" : "none";
+    const b = document.querySelector('#menu [data-act="meter"]');
+    if (b) b.textContent = on ? "Hide frame meter" : "Show frame meter";
+  }
+  // Called a few times a second at most; text is only assigned when it changed.
+  meter(text) {
+    if (this.meterOn && text !== this._meterText) {
+      this._meterText = text;
+      $("meter").textContent = text;
+    }
+  }
+  // The name of the power form in use, shown under the aim mark.
+  hint(text) {
+    const el = $("hint");
+    el.textContent = text;
+    el.style.opacity = text ? "1" : "0";
+  }
+  toast(text, ms = 2600) {
+    const t = $("toast");
+    t.textContent = text;
+    t.style.opacity = "1";
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      t.style.opacity = "0";
+    }, ms);
+  }
+  report(title, text) {
+    $("reportTitle").textContent = title;
+    $("reportText").value = text;
+    $("reportNote").textContent = "";
+    show("report", true);
+    show("touch", false);
+    show("hud", false);
+  }
+  async _copy() {
+    const text = $("reportText").value;
+    try {
+      await navigator.clipboard.writeText(text);
+      $("reportNote").textContent = "Copied. Now paste it into the chat.";
+    } catch (e) {
+      const ta = $("reportText");
+      ta.focus();
+      ta.select();
+      try {
+        document.execCommand("copy");
+        $("reportNote").textContent = "Copied. Now paste it into the chat.";
+      } catch (e2) {
+        $("reportNote").textContent = "Press and hold the text, choose Select all, then Copy.";
+      }
+    }
+  }
+  async enterPlay() {
+    if (this.fullscreen && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+      } catch (e) {
+      }
+      try {
+        await screen.orientation.lock("landscape");
+      } catch (e) {
+      }
+    }
+    try {
+      this._wake = await navigator.wakeLock?.request("screen");
+    } catch (e) {
+    }
+  }
+  leavePlay() {
+    try {
+      this._wake?.release();
+    } catch (e) {
+    }
+    this._wake = null;
+    if (document.fullscreenElement) {
+      try {
+        document.exitFullscreen();
+      } catch (e) {
+      }
+    }
+  }
+  // The screen lock is dropped by the browser when the page is hidden; take it again on return.
+  async rewake() {
+    if (this._wake !== void 0 && this._wake !== null && document.visibilityState === "visible") {
+      try {
+        this._wake = await navigator.wakeLock?.request("screen");
+      } catch (e) {
+      }
+    }
+  }
+};
+
+// src/ui/touch.js
+var POWERS = ["wind", "fire", "water", "gravity"];
+var ICONS = {
+  wind: '<path d="M4 9h11a3 3 0 1 0-3-3M4 14h15a3 3 0 1 1-3 3M4 19h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  fire: '<path d="M12 2c1 4 5 5.500 5 10.500A5 5 0 0 1 7 13c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10z" fill="currentColor"/>',
+  water: '<path d="M12 2.500c3 4.500 6 7.500 6 11.500a6 6 0 0 1-12 0c0-4 3-7 6-11.500z" fill="currentColor"/>',
+  gravity: '<circle cx="12" cy="12" r="3.200" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.600 2.600M16.400 16.400L19 19M19 5l-2.600 2.600M7.600 16.400L5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>'
+};
+var MAX_POINTERS = 6;
+var ROLE_NONE = 0;
+var ROLE_STICK = 1;
+var ROLE_LOOK = 2;
+var ROLE_BUTTON = 3;
+var TouchControls = class {
+  constructor(root) {
+    this.root = root;
+    this.enabled = true;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.sprint = false;
+    this.lookDX = 0;
+    this.lookDY = 0;
+    this.jumpPressed = false;
+    this.jumpHeld = false;
+    this.power = POWERS.map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
+    this.anyTouch = false;
+    this._id = new Int32Array(MAX_POINTERS).fill(-1);
+    this._role = new Uint8Array(MAX_POINTERS);
+    this._btn = new Int8Array(MAX_POINTERS).fill(-1);
+    this._x = new Float32Array(MAX_POINTERS);
+    this._y = new Float32Array(MAX_POINTERS);
+    this._stickX = 0;
+    this._stickY = 0;
+    this._keys = /* @__PURE__ */ new Set();
+    this._keyMove = false;
+    this._build();
+    this.layout();
+    const opt = { passive: false };
+    root.addEventListener("pointerdown", (e) => this._down(e), opt);
+    root.addEventListener("pointermove", (e) => this._move(e), opt);
+    root.addEventListener("pointerup", (e) => this._up(e), opt);
+    root.addEventListener("pointercancel", (e) => this._up(e), opt);
+    root.addEventListener("contextmenu", (e) => e.preventDefault());
+    window.addEventListener("resize", () => this.layout());
+    window.addEventListener("blur", () => this.releaseAll());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.releaseAll();
+    });
+    window.addEventListener("keydown", (e) => this._key(e, true));
+    window.addEventListener("keyup", (e) => this._key(e, false));
+  }
+  _build() {
+    const mk = (cls, html = "") => {
+      const d = document.createElement("div");
+      d.className = cls;
+      d.innerHTML = html;
+      this.root.appendChild(d);
+      return d;
+    };
+    this.elStick = mk("tc-stick", '<div class="tc-knob"></div>');
+    this.elKnob = this.elStick.firstChild;
+    this.elAim = mk("tc-aim");
+    const svg = (name) => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
+    this.elJump = mk("tc-btn tc-jump", svg("jump"));
+    this.elPower = POWERS.map((p) => mk("tc-btn tc-power tc-" + p, `<div class="tc-charge"></div>${svg(p)}`));
+    this.buttons = [];
+  }
+  // Places the buttons for the current page size (CSS pixels).
+  layout() {
+    const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
+    this.W = W;
+    this.H = H;
+    const s = Math.min(1.25, Math.max(0.8, H / 330));
+    const rJ = 36 * s, rP = 31 * s, arc = 132 * s;
+    const jx = W - 26 * s - rJ, jy = H - 20 * s - rJ;
+    this.buttons.length = 0;
+    const place = (el, cx, cy, r, kind) => {
+      el.style.width = el.style.height = r * 2 + "px";
+      el.style.left = cx - r + "px";
+      el.style.top = cy - r + "px";
+      this.buttons.push({ el, cx, cy, r, kind });
+    };
+    place(this.elJump, jx, jy, rJ, "jump");
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI * (1.02 + 0.5 * (i / 3) * 0.96);
+      place(this.elPower[i], jx + Math.cos(a) * arc, jy + Math.sin(a) * arc, rP, i);
+    }
+    this.stickR = 58 * s;
+    this.elStick.style.width = this.elStick.style.height = this.stickR * 2 + "px";
+  }
+  setEnabled(on) {
+    this.enabled = on;
+    this.root.style.visibility = on ? "visible" : "hidden";
+    if (!on) this.releaseAll();
+  }
+  releaseAll() {
+    for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1) this._release(i, performance.now());
+    this._keys.clear();
+    this._keyMove = false;
+    this.moveX = this.moveY = 0;
+    this.sprint = false;
+    this.jumpHeld = false;
+  }
+  // Call once per frame after reading: clears the per-frame parts.
+  take(now) {
+    this.lookDX = 0;
+    this.lookDY = 0;
+    this.jumpPressed = false;
+    for (const p of this.power) {
+      p.pressed = false;
+      p.released = false;
+      if (p.down) p.heldMs = now - p.since;
+    }
+  }
+  _slot(id) {
+    for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] === id) return i;
+    return -1;
+  }
+  _hit(x, y) {
+    for (let i = 0; i < this.buttons.length; i++) {
+      const b = this.buttons[i];
+      const dx = x - b.cx, dy = y - b.cy;
+      if (dx * dx + dy * dy < b.r * b.r * 1.3) return i;
+    }
+    return -1;
+  }
+  _down(e) {
+    if (!this.enabled) return;
+    e.preventDefault();
+    const r = this.root.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const s = this._slot(-1);
+    if (s < 0) return;
+    this._id[s] = e.pointerId;
+    this._x[s] = x;
+    this._y[s] = y;
+    this._btn[s] = -1;
+    this.anyTouch = true;
+    try {
+      this.root.setPointerCapture(e.pointerId);
+    } catch (err) {
+    }
+    const hit = this._hit(x, y);
+    const now = performance.now();
+    if (hit >= 0) {
+      this._role[s] = ROLE_BUTTON;
+      this._btn[s] = hit;
+      const b = this.buttons[hit];
+      b.el.classList.add("on");
+      if (b.kind === "jump") {
+        this.jumpPressed = true;
+        this.jumpHeld = true;
+      } else {
+        const p = this.power[b.kind];
+        p.down = true;
+        p.since = now;
+        p.pressed = true;
+        p.released = false;
+        p.heldMs = 0;
+        p.drag = 0;
+      }
+    } else if (x < this.W * 0.42 && !this._hasRole(ROLE_STICK)) {
+      this._role[s] = ROLE_STICK;
+      this._stickX = x;
+      this._stickY = y;
+      this._showStick(x, y, 0, 0);
+    } else {
+      this._role[s] = ROLE_LOOK;
+    }
+  }
+  _hasRole(role) {
+    for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1 && this._role[i] === role) return true;
+    return false;
+  }
+  _move(e) {
+    const s = this._slot(e.pointerId);
+    if (s < 0) return;
+    e.preventDefault();
+    const r = this.root.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const dx = x - this._x[s], dy = y - this._y[s];
+    this._x[s] = x;
+    this._y[s] = y;
+    const role = this._role[s];
+    if (role === ROLE_STICK) {
+      let ox = x - this._stickX, oy = y - this._stickY;
+      const d = Math.hypot(ox, oy), R = this.stickR;
+      if (d > R) {
+        this._stickX += ox * (1 - R / d);
+        this._stickY += oy * (1 - R / d);
+        ox = x - this._stickX;
+        oy = y - this._stickY;
+      }
+      const dead = 0.12;
+      let m = Math.min(1, Math.hypot(ox, oy) / R);
+      const k = m > dead ? (m - dead) / (1 - dead) / (m || 1) : 0;
+      this.moveX = ox / R * k;
+      this.moveY = -(oy / R) * k;
+      this.sprint = m > 0.93;
+      this._showStick(this._stickX, this._stickY, ox, oy);
+    } else if (role === ROLE_LOOK) {
+      this.lookDX += dx;
+      this.lookDY += dy;
+    } else if (role === ROLE_BUTTON) {
+      const b = this.buttons[this._btn[s]];
+      if (b.kind !== "jump") {
+        this.lookDX += dx;
+        this.lookDY += dy;
+        this.power[b.kind].drag += Math.abs(dx) + Math.abs(dy);
+      }
+    }
+  }
+  _up(e) {
+    const s = this._slot(e.pointerId);
+    if (s < 0) return;
+    e.preventDefault();
+    this._release(s, performance.now());
+  }
+  _release(s, now) {
+    const role = this._role[s];
+    if (role === ROLE_STICK) {
+      this.moveX = 0;
+      this.moveY = 0;
+      this.sprint = false;
+      this.elStick.style.opacity = "0";
+    } else if (role === ROLE_BUTTON) {
+      const b = this.buttons[this._btn[s]];
+      b.el.classList.remove("on");
+      if (b.kind === "jump") this.jumpHeld = false;
+      else {
+        const p = this.power[b.kind];
+        if (p.down) {
+          p.down = false;
+          p.released = true;
+          p.heldMs = now - p.since;
+        }
+        this.setCharge(b.kind, 0);
+      }
+    }
+    this._id[s] = -1;
+    this._role[s] = ROLE_NONE;
+    this._btn[s] = -1;
+  }
+  _showStick(bx, by, ox, oy) {
+    const R = this.stickR;
+    this.elStick.style.opacity = "1";
+    this.elStick.style.transform = `translate(${(bx - R).toFixed(1)}px, ${(by - R).toFixed(1)}px)`;
+    this.elKnob.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
+    this.elStick.classList.toggle("sprint", this.sprint);
+  }
+  // 0..1 ring around a power button, showing how far the held form has grown.
+  setCharge(i, v) {
+    const el = this.elPower[i].firstChild;
+    const q = Math.round(v * 40);
+    if (el._q !== q) {
+      el._q = q;
+      el.style.setProperty("--c", q * 9 + "deg");
+      el.style.opacity = q ? "1" : "0";
+    }
+  }
+  _key(e, down) {
+    if (!this.enabled || e.repeat) return;
+    const k = e.key.toLowerCase();
+    const now = performance.now();
+    if (down) this._keys.add(k);
+    else this._keys.delete(k);
+    if ("wasd".includes(k) || k === "shift") {
+      const K = this._keys;
+      const x = (K.has("d") ? 1 : 0) - (K.has("a") ? 1 : 0), y = (K.has("w") ? 1 : 0) - (K.has("s") ? 1 : 0);
+      const l = Math.hypot(x, y) || 1;
+      this.moveX = x / l;
+      this.moveY = y / l;
+      this.sprint = K.has("shift") && (x !== 0 || y !== 0);
+    } else if (k === " ") {
+      if (down) this.jumpPressed = true;
+      this.jumpHeld = down;
+    } else if (k >= "1" && k <= "4") {
+      const p = this.power[+k - 1];
+      if (down && !p.down) {
+        p.down = true;
+        p.since = now;
+        p.pressed = true;
+        p.heldMs = 0;
+        p.drag = 0;
+      } else if (!down && p.down) {
+        p.down = false;
+        p.released = true;
+        p.heldMs = now - p.since;
+        this.setCharge(+k - 1, 0);
+      }
+    }
+  }
+};
+
+// src/core/pacer.js
+var Pacer = class {
+  constructor() {
+    this.refresh = 1e3 / 60;
+    this.target = 1e3 / 30;
+    this.running = false;
+    this.onFrame = null;
+    this.lastFrame = 0;
+    this.frames = 0;
+    this._tick = this._tick.bind(this);
+  }
+  // Measures the refresh period from a short run of animation frames.
+  async calibrate(samples = 40) {
+    const ts = [];
+    for (let i = 0; i < samples; i++) ts.push(await new Promise((r) => requestAnimationFrame(r)));
+    const d = [];
+    for (let i = 5; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
+    d.sort((a, b) => a - b);
+    const m = d[d.length >> 1];
+    if (m > 3 && m < 40) this.refresh = m;
+    this.target = Math.max(1, Math.round(1e3 / 30 / this.refresh)) * this.refresh;
+    return this.refresh;
+  }
+  start(onFrame) {
+    this.onFrame = onFrame;
+    this.lastFrame = 0;
+    if (!this.running) {
+      this.running = true;
+      requestAnimationFrame(this._tick);
+    }
+  }
+  stop() {
+    this.running = false;
+  }
+  _tick(t) {
+    if (!this.running) return;
+    requestAnimationFrame(this._tick);
+    if (this.lastFrame === 0) {
+      this.lastFrame = t - this.target;
+    }
+    const interval = t - this.lastFrame;
+    if (interval < this.target - this.refresh * 0.5) return;
+    this.lastFrame = t;
+    this.frames++;
+    this.onFrame(t, interval);
+  }
+};
+
+// src/core/stats.js
+var Ring = class {
+  constructor(n) {
+    this.a = new Float32Array(n);
+    this.n = n;
+    this.i = 0;
+    this.count = 0;
+    this._scratch = new Float32Array(n);
+  }
+  push(v) {
+    this.a[this.i] = v;
+    this.i = (this.i + 1) % this.n;
+    if (this.count < this.n) this.count++;
+  }
+  clear() {
+    this.i = 0;
+    this.count = 0;
+  }
+  last(k = 0) {
+    return this.a[(this.i - 1 - k + this.n * 2) % this.n];
+  }
+  // Largest of the newest k values.
+  max(k = this.count) {
+    k = Math.min(k, this.count);
+    let m = -Infinity;
+    for (let j = 0; j < k; j++) {
+      const v = this.last(j);
+      if (v > m) m = v;
+    }
+    return k ? m : 0;
+  }
+  mean(k = this.count) {
+    k = Math.min(k, this.count);
+    let s = 0;
+    for (let j = 0; j < k; j++) s += this.last(j);
+    return k ? s / k : 0;
+  }
+  // q in 0..1 over the newest k values (sorts a scratch copy; no allocation).
+  quantile(q, k = this.count) {
+    k = Math.min(k, this.count);
+    if (!k) return 0;
+    const s = this._scratch.subarray(0, k);
+    for (let j = 0; j < k; j++) s[j] = this.last(j);
+    s.sort();
+    return s[Math.min(k - 1, Math.floor(q * k))];
+  }
+};
+var EventLog = class {
+  constructor(n = 256) {
+    this.t = new Float64Array(n);
+    this.label = new Array(n).fill("");
+    this.n = n;
+    this.i = 0;
+    this.count = 0;
+  }
+  mark(label, t = performance.now()) {
+    this.t[this.i] = t;
+    this.label[this.i] = label;
+    this.i = (this.i + 1) % this.n;
+    if (this.count < this.n) this.count++;
+  }
+  // Labels of events within `window` ms before time t.
+  near(t, window2 = 250) {
+    const out = [];
+    for (let j = 0; j < this.count; j++) {
+      const k = (this.i - 1 - j + this.n * 2) % this.n;
+      const dt = t - this.t[k];
+      if (dt >= -20 && dt <= window2) out.push(this.label[k]);
+    }
+    return out.reverse();
+  }
+};
+function summarize(values) {
+  const n = values.length;
+  if (!n) return { n: 0, mean: 0, p50: 0, p95: 0, p99: 0, max: 0, min: 0 };
+  const s = Float64Array.from(values).sort();
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += s[i];
+  const q = (p) => s[Math.min(n - 1, Math.floor(p * n))];
+  return { n, mean: sum / n, min: s[0], p50: q(0.5), p95: q(0.95), p99: q(0.99), max: s[n - 1] };
+}
+
+// src/core/governor.js
+var SETTLE = 8;
+var MEASURE = 20;
+var Governor = class {
+  constructor(opt = {}) {
+    this.target = opt.target ?? 33.333;
+    this.limit = opt.limit ?? 28.5;
+    this.budget = opt.budget ?? 25;
+    this.comfort = opt.comfort ?? 21;
+    this.jsLimit = opt.jsLimit ?? 9;
+    this.onChange = opt.onChange || (() => {
+    });
+    this.enabled = true;
+    this.knobs = [];
+    this.total = new Ring(128);
+    this.js = new Ring(128);
+    this.interval = new Ring(128);
+    this.frame = 0;
+    this.lastLate = -1e9;
+    this.wait = 0;
+    this.trial = null;
+    this.kindBlocked = { pixels: 0, work: 0, page: 0 };
+    this.changes = 0;
+    this.lastReason = "";
+  }
+  // levels: number of levels. loss: array (length levels-1) of visual loss for stepping from level i to i+1.
+  // apply(level): makes it so, without allocating or compiling anything.
+  // gain: optional first guess (ms) of what one step saves.
+  addKnob({ name, kind, levels, level = 0, loss, apply, gain = 2, min = 0 }) {
+    const k = {
+      name,
+      kind,
+      levels,
+      level,
+      min,
+      loss: loss || new Array(levels - 1).fill(1),
+      apply,
+      gainMs: new Float32Array(Math.max(1, levels - 1)).fill(gain),
+      gainKnown: new Uint8Array(Math.max(1, levels - 1)),
+      blockedUntil: 0,
+      backoff: 150,
+      uselessUntil: 0
+    };
+    this.knobs.push(k);
+    apply(level);
+    return k;
+  }
+  knob(name) {
+    return this.knobs.find((k) => k.name === name);
+  }
+  // Sets a knob directly (benchmark part costing, or a fixed setting). The governor leaves trials alone meanwhile.
+  force(name, level) {
+    const k = this.knob(name);
+    if (k && k.level !== level) {
+      k.level = level;
+      k.apply(level);
+    }
+    this.trial = null;
+    this.wait = SETTLE;
+  }
+  // Call once per drawn frame. total may be an estimate from a few frames ago: only windows of it are used.
+  update(interval, js, total, refresh = 16.667) {
+    this.frame++;
+    this.interval.push(interval);
+    this.js.push(js);
+    this.total.push(total);
+    const late = interval > this.target + refresh * 0.5 || total > this.target;
+    if (late) this.lastLate = this.frame;
+    if (!this.enabled) return;
+    if (this.trial) {
+      this._runTrial(late);
+      return;
+    }
+    if (this.wait > 0) {
+      this.wait--;
+      if (!late) return;
+    }
+    if (this.total.count < 12) return;
+    const busy = this.total.quantile(0.9, 24);
+    const peak = this.total.max(6);
+    if (late || peak > this.limit || busy > this.budget) {
+      const why = late ? "late frame" : peak > this.limit ? "near the limit" : "over budget";
+      this._stepDown(why, busy, late || peak > this.limit);
+      return;
+    }
+    if (this.frame - this.lastLate > 150 && this.total.count >= 90) {
+      const p95 = this.total.quantile(0.95, 90);
+      if (p95 < this.comfort) this._stepUp(p95);
+    }
+  }
+  _pageBound() {
+    const js = this.js.quantile(0.9, 24), total = this.total.quantile(0.9, 24);
+    return js > this.jsLimit && js > total * 0.4;
+  }
+  _stepDown(why, busy, urgent) {
+    const pageBound = this._pageBound();
+    let best = null;
+    for (const k of this.knobs) {
+      if (k.level >= k.levels - 1) continue;
+      if (pageBound !== (k.kind === "page")) continue;
+      if (this.kindBlocked[k.kind] > this.frame) continue;
+      if (k.uselessUntil > this.frame) continue;
+      const loss = k.loss[k.level];
+      if (!best || loss < best.loss[best.level]) best = k;
+    }
+    if (!best) {
+      this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
+      for (const k of this.knobs) k.uselessUntil = 0;
+      this.wait = 30;
+      this.lastReason = why + ", nothing left to give up";
+      return;
+    }
+    this._begin(best, best.level + 1, -1, why + (pageBound ? " (page work is slow)" : ""), busy);
+  }
+  _stepUp(p95) {
+    let best = null, bestLoss = -1;
+    for (const k of this.knobs) {
+      if (k.level <= k.min) continue;
+      if (k.blockedUntil > this.frame) continue;
+      const predicted = p95 + k.gainMs[k.level - 1] * 1.25;
+      if (predicted > this.budget - 1) continue;
+      const loss = k.loss[k.level - 1];
+      if (loss > bestLoss) {
+        best = k;
+        bestLoss = loss;
+      }
+    }
+    if (best) this._begin(best, best.level - 1, 1, "spare time", p95);
+    else this.wait = 30;
+  }
+  _begin(knob, to, dir, why, before) {
+    const from = knob.level;
+    knob.level = to;
+    knob.apply(to);
+    this.trial = { knob, from, to, dir, before, start: this.frame, why, lateDuring: 0, peak: 0 };
+    this.changes++;
+    this.onChange(knob, from, to, why, null);
+  }
+  _runTrial(late) {
+    const t = this.trial, k = t.knob;
+    const age = this.frame - t.start;
+    if (age <= SETTLE) return;
+    const v = this.total.last();
+    if (v > t.peak) t.peak = v;
+    if (late) t.lateDuring++;
+    if (t.dir > 0 && (t.lateDuring > 0 || t.peak > this.limit)) {
+      k.level = t.from;
+      k.apply(t.from);
+      k.blockedUntil = this.frame + k.backoff;
+      k.backoff = Math.min(3600, k.backoff * 2);
+      this.onChange(k, t.to, t.from, "step up did not fit", { peak: t.peak });
+      this.trial = null;
+      this.wait = SETTLE + 10;
+      this.changes++;
+      return;
+    }
+    if (age < SETTLE + MEASURE) return;
+    const after = this.total.quantile(0.9, MEASURE);
+    const idx = Math.min(t.from, t.to);
+    if (t.dir < 0) {
+      const gain = t.before - after;
+      if (gain < Math.max(0.5, k.gainMs[idx] * 0.2)) {
+        k.level = t.from;
+        k.apply(t.from);
+        k.uselessUntil = this.frame + 600;
+        this.kindBlocked[k.kind] = this.frame + 300;
+        this.onChange(k, t.to, t.from, "saved nothing, put back", { gain });
+        this.changes++;
+      } else {
+        k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + gain * 0.5 : gain;
+        k.gainKnown[idx] = 1;
+        this.onChange(k, t.from, t.to, "kept", { gain });
+      }
+    } else {
+      const cost = Math.max(0, after - t.before);
+      k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : Math.max(cost, 0.3);
+      k.gainKnown[idx] = 1;
+      k.backoff = 150;
+      this.onChange(k, t.from, t.to, "kept", { cost });
+    }
+    this.trial = null;
+    this.wait = 6;
+  }
+  describe() {
+    return this.knobs.map((k) => `${k.name}=${k.level}`).join(" ");
+  }
+};
+
+// src/world/map.js
+var GameMap = class {
+  constructor(data) {
+    this.meta = data.meta;
+    this.n = data.meta.n;
+    this.size = data.meta.size;
+    this.cell = this.size / this.n;
+    this.ground = data.ground;
+    this.layers = data.layers;
+    this.soil = data.soil;
+    this.sources = data.sources || [];
+    this.cover = new Float32Array(this.n * this.n);
+    for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1];
+  }
+  _bilinear(a, x, z, stride = 1, off = 0) {
+    const n = this.n;
+    let fx = x / this.cell - 0.5, fz = z / this.cell - 0.5;
+    fx = fx < 0 ? 0 : fx > n - 1.001 ? n - 1.001 : fx;
+    fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    const a00 = a[k * stride + off], a10 = a[(k + 1) * stride + off], a01 = a[(k + n) * stride + off], a11 = a[(k + n + 1) * stride + off];
+    return a00 + (a10 - a00) * u + (a01 - a00 + (a11 - a01 - a10 + a00) * u) * v;
+  }
+  groundAt(x, z) {
+    return this._bilinear(this.ground, x, z);
+  }
+  // Solid surface as the map was built: ground plus sand and snow.
+  solidAt(x, z) {
+    return this._bilinear(this.ground, x, z) + this._bilinear(this.cover, x, z);
+  }
+  inside(x, z, margin = 0) {
+    return x >= margin && z >= margin && x <= this.size - margin && z <= this.size - margin;
+  }
+};
+function loadMap(id, onProgress) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL(define_WORKERS_default.mapgen, import.meta.url), { type: "module" });
+    w.onmessage = (e) => {
+      const d = e.data;
+      if (d.error) {
+        w.terminate();
+        reject(new Error(d.error));
+      } else if (d.progress !== void 0) onProgress && onProgress(d.progress);
+      else if (d.done) {
+        w.terminate();
+        resolve(new GameMap(d));
+      }
+    };
+    w.onerror = (e) => {
+      w.terminate();
+      reject(new Error("map builder failed: " + (e.message || "unknown")));
+    };
+    w.postMessage({ id });
+  });
+}
+
+// src/core/math.js
+var clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+var TAU = Math.PI * 2;
+var wrapAngle = (a) => {
+  a = (a + Math.PI) % TAU;
+  if (a < 0) a += TAU;
+  return a - Math.PI;
+};
+var damp = (a, b, rate, dt) => b + (a - b) * Math.exp(-rate * dt);
+var mat4 = () => {
+  const m = new Float32Array(16);
+  m[0] = m[5] = m[10] = m[15] = 1;
+  return m;
+};
+function perspectiveZO(out, fovY, aspect, near, far, reversed = true) {
+  const f = 1 / Math.tan(fovY / 2);
+  out.fill(0);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[11] = -1;
+  if (reversed) {
+    out[10] = near / (far - near);
+    out[14] = far * near / (far - near);
+  } else {
+    out[10] = far / (near - far);
+    out[14] = far * near / (near - far);
+  }
+  return out;
+}
+function perspectiveNO(out, fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY / 2);
+  out.fill(0);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[10] = (far + near) / (near - far);
+  out[11] = -1;
+  out[14] = 2 * far * near / (near - far);
+  return out;
+}
+function lookAt(out, ex, ey, ez, tx, ty, tz, ux = 0, uy = 1, uz = 0) {
+  let zx = ex - tx, zy = ey - ty, zz = ez - tz;
+  let l = Math.hypot(zx, zy, zz) || 1;
+  zx /= l;
+  zy /= l;
+  zz /= l;
+  let xx = uy * zz - uz * zy, xy = uz * zx - ux * zz, xz = ux * zy - uy * zx;
+  l = Math.hypot(xx, xy, xz) || 1;
+  xx /= l;
+  xy /= l;
+  xz /= l;
+  const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+  out[0] = xx;
+  out[1] = yx;
+  out[2] = zx;
+  out[3] = 0;
+  out[4] = xy;
+  out[5] = yy;
+  out[6] = zy;
+  out[7] = 0;
+  out[8] = xz;
+  out[9] = yz;
+  out[10] = zz;
+  out[11] = 0;
+  out[12] = -(xx * ex + xy * ey + xz * ez);
+  out[13] = -(yx * ex + yy * ey + yz * ez);
+  out[14] = -(zx * ex + zy * ey + zz * ez);
+  out[15] = 1;
+  return out;
+}
+function mul(out, a, b) {
+  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
+  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
+  for (let i = 0; i < 4; i++) {
+    const b0 = b[i * 4], b1 = b[i * 4 + 1], b2 = b[i * 4 + 2], b3 = b[i * 4 + 3];
+    out[i * 4] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+    out[i * 4 + 1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+    out[i * 4 + 2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+    out[i * 4 + 3] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+  }
+  return out;
+}
+function invert(out, m) {
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3], a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11], a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12, b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!det) return null;
+  det = 1 / det;
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+// src/game/player.js
+var WALK = 1.9;
+var RUN = 4.8;
+var SPRINT = 8;
+var JUMP = 5.4;
+var G = 9.81;
+var Player = class {
+  constructor() {
+    this.x = 0;
+    this.y = 0;
+    this.z = 0;
+    this.vx = 0;
+    this.vy = 0;
+    this.vz = 0;
+    this.yaw = 0;
+    this.onGround = true;
+    this.speed = 0;
+    this.gait = 0;
+    this.inWater = 0;
+    this.swimming = false;
+    this.airTime = 0;
+    this.stride = 0;
+    this.landed = 0;
+  }
+  place(x, y, z, yaw = 0) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.vx = this.vy = this.vz = 0;
+    this.yaw = yaw;
+    this.onGround = true;
+  }
+  // input: { moveX, moveY, sprint, jumpPressed }     camYaw: direction the camera looks
+  // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ }
+  //   solid   height of the solid surface under the player (ground + sand + snow)
+  //   water   depth of water there
+  //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
+  //   pull    extra acceleration toward a gravity point, m/s2
+  update(dt, input, camYaw, around2) {
+    const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    let wx = input.moveX * cos + input.moveY * sin, wz = input.moveX * sin - input.moveY * cos;
+    const wl = Math.hypot(wx, wz) || 1;
+    wx /= wl;
+    wz /= wl;
+    this.inWater = Math.max(0, around2.solid + around2.water - this.y);
+    this.swimming = around2.water > 1.25 && this.y < around2.solid + around2.water - 1;
+    let top = mag < 0.02 ? 0 : input.sprint ? SPRINT : mag < 0.55 ? WALK * (mag / 0.55) : WALK + (RUN - WALK) * ((mag - 0.55) / 0.38);
+    top = Math.min(top, input.sprint ? SPRINT : RUN);
+    if (around2.water > 0.25) top *= clamp(1.05 - around2.water * 0.55, 0.3, 1);
+    if (this.swimming) top = Math.min(top, 1.7);
+    this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
+    const grip = this.onGround ? 11 : this.swimming ? 3 : 1.6;
+    this.vx = damp(this.vx, wx * top, grip, dt);
+    this.vz = damp(this.vz, wz * top, grip, dt);
+    const rx = around2.windX - this.vx, rz = around2.windZ - this.vz, rs = Math.hypot(rx, rz);
+    const drag = (this.onGround ? 0.012 : 0.06) * rs;
+    this.vx += rx * drag * dt;
+    this.vz += rz * drag * dt;
+    this.vx += around2.pullX * dt;
+    this.vz += around2.pullZ * dt;
+    const g = G * around2.gravity;
+    if (input.jumpPressed && (this.onGround || this.swimming)) {
+      this.vy = JUMP;
+      this.onGround = false;
+    }
+    this.vy += (-g + around2.pullY) * dt;
+    if (this.swimming) {
+      const surface = around2.solid + around2.water - 1.15;
+      this.vy = damp(this.vy, (surface - this.y) * 4, 6, dt);
+    }
+    this.vy = clamp(this.vy, -55, 40);
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.z += this.vz * dt;
+    this.landed = 0;
+    const floor = around2.solid;
+    if (this.y <= floor) {
+      if (!this.onGround && this.vy < -2) this.landed = -this.vy;
+      this.y = floor;
+      if (this.vy < 0) this.vy = 0;
+      this.onGround = true;
+      this.airTime = 0;
+    } else if (this.y > floor + 0.08 || this.vy > 0.5) {
+      if (this.onGround && this.vy <= 0 && this.y - floor < 0.45 && g > 2) {
+        this.y = floor;
+        this.vy = 0;
+      } else {
+        this.onGround = false;
+        this.airTime += dt;
+      }
+    }
+    this.speed = Math.hypot(this.vx, this.vz);
+    if (this.speed > 0.3) {
+      const want = Math.atan2(this.vx, -this.vz);
+      this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10);
+    }
+    if (this.onGround) this.stride += this.speed * dt;
+  }
+};
+
+// src/game/camera.js
+var FollowCamera = class {
+  constructor() {
+    this.yaw = 0;
+    this.pitch = 0.22;
+    this.dist = 6.2;
+    this.fov = 62 * Math.PI / 180;
+    this.near = 0.25;
+    this.far = 9e3;
+    this.x = 0;
+    this.y = 0;
+    this.z = 0;
+    this.tx = 0;
+    this.ty = 0;
+    this.tz = 0;
+    this.dx = 0;
+    this.dy = 0;
+    this.dz = -1;
+    this.view = mat4();
+    this.proj = mat4();
+    this.viewProj = mat4();
+    this.invViewProj = mat4();
+    this.sens = 52e-4;
+    this.aim = { x: 0, y: 0, z: 0, hit: false, dist: 0 };
+    this._d = this.dist;
+    this.zeroToOne = true;
+  }
+  snap(player2) {
+    this.yaw = player2.yaw;
+    this._fx = player2.x;
+    this._fy = player2.y;
+    this._fz = player2.z;
+  }
+  // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
+  update(dt, lookDX, lookDY, player2, aspect, heightAt2) {
+    this.yaw += lookDX * this.sens;
+    this.pitch = clamp(this.pitch + lookDY * this.sens, -1.05, 1.25);
+    if (this._fx === void 0) {
+      this._fx = player2.x;
+      this._fy = player2.y;
+      this._fz = player2.z;
+    }
+    this._fx = damp(this._fx, player2.x, 18, dt);
+    this._fz = damp(this._fz, player2.z, 18, dt);
+    this._fy = damp(this._fy, player2.y, 9, dt);
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), sp = Math.sin(this.pitch), cp = Math.cos(this.pitch);
+    const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
+    this.dx = fx;
+    this.dy = fy;
+    this.dz = fz;
+    const shoulder = 0.55;
+    this.tx = this._fx + rx * shoulder;
+    this.ty = this._fy + 1.72;
+    this.tz = this._fz + rz * shoulder;
+    let want = this.dist * (1 + Math.min(0.5, player2.speed * 0.02));
+    let free = want;
+    for (let i = 1; i <= 8; i++) {
+      const d = want * i / 8, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
+      if (ey < heightAt2(ex, ez) + 0.35) {
+        free = Math.max(0.8, want * (i - 1) / 8);
+        break;
+      }
+    }
+    this._d = free < this._d ? free : damp(this._d, free, 4, dt);
+    this.x = this.tx - fx * this._d;
+    this.y = this.ty - fy * this._d;
+    this.z = this.tz - fz * this._d;
+    const floor = heightAt2(this.x, this.z) + 0.3;
+    if (this.y < floor) this.y = floor;
+    lookAt(this.view, this.x, this.y, this.z, this.x + fx, this.y + fy, this.z + fz);
+    if (this.zeroToOne) perspectiveZO(this.proj, this.fov, aspect, this.near, this.far, true);
+    else perspectiveNO(this.proj, this.fov, aspect, this.near, this.far);
+    mul(this.viewProj, this.proj, this.view);
+    invert(this.invViewProj, this.viewProj);
+    this._findAim(heightAt2);
+  }
+  // Where the middle of the picture meets the ground (or a point in the air if it meets none).
+  _findAim(heightAt2) {
+    const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz;
+    let t = this._d + 0.5, prev = t, step = 0.75;
+    a.hit = false;
+    for (let i = 0; i < 72 && t < 420; i++) {
+      const h = heightAt2(ox + dx * t, oz + dz * t);
+      if (oy + dy * t < h) {
+        let lo = prev, hi = t;
+        for (let k = 0; k < 6; k++) {
+          const m = (lo + hi) * 0.5;
+          if (oy + dy * m < heightAt2(ox + dx * m, oz + dz * m)) hi = m;
+          else lo = m;
+        }
+        t = hi;
+        a.hit = true;
+        break;
+      }
+      prev = t;
+      t += step;
+      step *= 1.07;
+    }
+    if (!a.hit) t = Math.min(t, 160);
+    a.dist = t;
+    a.x = ox + dx * t;
+    a.y = oy + dy * t;
+    a.z = oz + dz * t;
+  }
+};
+
+// src/game/powers.js
+var WIND = 0;
+var FIRE = 1;
+var WATER = 2;
+var TAP_MS = 240;
+var GROW_S = 2.6;
+var REACH = 150;
+var Powers = class {
+  constructor(brushes2) {
+    this.b = brushes2;
+    this.held = [0, 1, 2, 3].map(() => ({ on: false, charge: 0, still: 0, ax: 0, az: 0, px: 0, pz: 0, anchorX: 0, anchorZ: 0, form: "" }));
+    this.pulses = [{ t: 0 }, { t: 0 }];
+    this.springs = [];
+    this.hint = "";
+    this.casts = 0;
+    this.sky = { rainX: 0, rainZ: 0, rain: 0 };
+  }
+  reset() {
+    this.b.fill(0);
+    this.springs.length = 0;
+    for (const p of this.pulses) p.t = 0;
+    for (const h of this.held) {
+      h.on = false;
+      h.charge = 0;
+    }
+  }
+  _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y) {
+    const b = this.b, k = slot * 12;
+    b[k] = x;
+    b[k + 1] = z;
+    b[k + 2] = r;
+    b[k + 3] = kind;
+    b[k + 4] = dx;
+    b[k + 5] = dz;
+    b[k + 6] = s;
+    b[k + 7] = mode;
+    b[k + 8] = x0;
+    b[k + 9] = z0;
+    b[k + 10] = y;
+    b[k + 11] = 0;
+  }
+  _clear(slot) {
+    this.b[slot * 12 + 3] = 0;
+    this.b[slot * 12 + 6] = 0;
+  }
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, x0, z0, y) {
+    let p = this.pulses[0].t <= this.pulses[1].t ? this.pulses[0] : this.pulses[1];
+    p.t = seconds;
+    p.T = seconds;
+    p.args = [x, z, r, kind, dx, dz, s, mode, x0, z0, y];
+  }
+  // input.power[i]: { down, pressed, released, heldMs }.  aim: { x, y, z, hit }.  Returns the name of the form in use.
+  update(dt, input, player2, aim, setCharge2) {
+    let hint = "";
+    let ax = aim.x, az = aim.z;
+    const ay = aim.y;
+    const ddx = ax - player2.x, ddz = az - player2.z, dist = Math.hypot(ddx, ddz);
+    if (dist > REACH) {
+      ax = player2.x + ddx / dist * REACH;
+      az = player2.z + ddz / dist * REACH;
+    }
+    const dirl = Math.max(dist, 1e-3), dx = ddx / dirl, dz = ddz / dirl;
+    const atSky = !aim.hit;
+    this.sky.rain = 0;
+    for (let i = 0; i < 4; i++) {
+      const p = input.power[i], h = this.held[i];
+      if (p.pressed) {
+        h.on = true;
+        h.charge = 0;
+        h.still = 0;
+        h.px = ax;
+        h.pz = az;
+        h.anchorX = ax;
+        h.anchorZ = az;
+        h.form = "";
+        this.casts++;
+      }
+      if (h.on && p.down) {
+        const heldS = p.heldMs / 1e3;
+        if (p.heldMs > TAP_MS) {
+          h.charge = clamp((heldS - TAP_MS / 1e3) / GROW_S, 0, 1);
+          if (Math.hypot(ax - h.anchorX, az - h.anchorZ) > 7 + dist * 0.06) {
+            h.anchorX = ax;
+            h.anchorZ = az;
+            h.still = 0;
+          } else h.still += dt;
+          const c = h.charge;
+          if (i === WIND) {
+            if (h.still > 1.3) {
+              h.form = "Whirl";
+              this._set(0, h.anchorX, h.anchorZ, 22 + 26 * c, 1, 0, 0, 30 + 60 * c, 1, h.anchorX, h.anchorZ, ay);
+            } else {
+              h.form = "Stream";
+              this._set(0, ax, az, 10 + 18 * c, 1, dx, dz, 26 + 60 * c, 0, player2.x + dx * 2, player2.z + dz * 2, ay);
+            }
+          } else if (i === FIRE) {
+            if (h.still > 1) {
+              h.form = "Heat";
+              const g = clamp((h.still - 1) / 3, 0, 1);
+              this._set(1, h.anchorX, h.anchorZ, 8 + 34 * g, 2, 0, 0, 900 + 2600 * g, 1, h.anchorX, h.anchorZ, ay);
+            } else {
+              h.form = "Line of fire";
+              this._set(1, ax, az, 4.5, 2, 0, 0, 7e3, 0, h.px, h.pz, ay);
+            }
+          } else if (i === WATER) {
+            if (atSky) {
+              h.form = "Rain";
+              this._clear(2);
+              this.sky.rain = 0.4 + 0.6 * c;
+              this.sky.rainX = ax;
+              this.sky.rainZ = az;
+            } else {
+              h.form = h.still > 1.6 ? "Spring" : "Jet";
+              this._set(2, ax, az, 6 + 9 * c, 3, 0, 0, 1.4 + 3.2 * c, 0, ax, az, ay);
+              if (h.still > 1.6 && !h.sprung) {
+                h.sprung = true;
+                if (this.springs.length >= 2) this.springs.shift();
+                this.springs.push({ x: h.anchorX, z: h.anchorZ });
+              }
+            }
+          } else {
+            if (h.still > 1.3) {
+              h.form = "Gather";
+              this._set(3, h.anchorX, h.anchorZ, 12 + 14 * c, 4, 0, 0, 5 + 9 * c, 2, h.anchorX, h.anchorZ, ay);
+            } else {
+              h.form = "Lighter";
+              this._set(3, ax, az, 10 + 26 * c, 4, 0, 0, 1.7 + 1 * c, 0, ax, az, ay);
+            }
+          }
+          setCharge2(i, c);
+          hint = h.form;
+        }
+        h.px = ax;
+        h.pz = az;
+      }
+      if (p.released && h.on) {
+        h.on = false;
+        h.sprung = false;
+        this._clear(i);
+        setCharge2(i, 0);
+        if (p.heldMs <= TAP_MS) {
+          if (i === WIND) {
+            this._pulse(0.4, ax, az, 15, 1, dx, dz, 150, 0, player2.x + dx * 2, player2.z + dz * 2, ay);
+            hint = "Gust";
+          } else if (i === FIRE) {
+            this._pulse(0.45, ax, az, 5.5, 2, 0, 0, 9e3, 0, ax, az, ay);
+            hint = "Flame";
+          } else if (i === WATER) {
+            this._pulse(0.6, ax, az, 8, 3, 0, 0, 7, 0, ax, az, ay);
+            hint = "Burst";
+          } else {
+            this._pulse(1.1, ax, az, 24, 4, 0, 0, 4, 1, ax, az, ay);
+            hint = "Slam";
+          }
+        }
+      }
+    }
+    for (let k = 0; k < 2; k++) {
+      const p = this.pulses[k];
+      if (p.t > 0) {
+        const a = p.args, env = Math.min(1, p.t / (p.T * 0.5));
+        this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[8], a[9], a[10]);
+        p.t -= dt;
+      } else this._clear(4 + k);
+    }
+    for (let k = 0; k < 2; k++) {
+      const s = this.springs[k];
+      if (s) this._set(6 + k, s.x, s.z, 5, 3, 0, 0, 0.9, 0, s.x, s.z, 0);
+      else this._clear(6 + k);
+    }
+    this.hint = hint;
+    return hint;
+  }
+};
+
+// src/gpu/device.js
+var Problem = class extends Error {
+  constructor(title, text, detail) {
+    super(text);
+    this.title = title;
+    this.detail = detail || "";
+  }
+};
+var WANTED = ["float32-filterable", "timestamp-query", "rg11b10ufloat-renderable", "float32-blendable"];
+async function initGPU(canvas2, opt = {}) {
+  if (!navigator.gpu) {
+    throw new Problem("This browser has no WebGPU", "The game needs WebGPU, which this browser does not offer. On the phone, use an up-to-date Chrome.");
+  }
+  let adapter = null;
+  try {
+    adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  } catch (e) {
+  }
+  if (!adapter) throw new Problem("The graphics chip was not offered", "The browser has WebGPU but did not hand over the graphics chip. Closing other tabs and reloading sometimes helps.");
+  const info = adapter.info || {};
+  const features = WANTED.filter((f) => adapter.features.has(f));
+  const lim = adapter.limits;
+  const requiredLimits = {
+    maxStorageTexturesPerShaderStage: Math.min(8, lim.maxStorageTexturesPerShaderStage),
+    maxStorageBuffersPerShaderStage: Math.min(10, lim.maxStorageBuffersPerShaderStage),
+    maxColorAttachmentBytesPerSample: Math.min(64, lim.maxColorAttachmentBytesPerSample),
+    maxTextureDimension2D: Math.min(8192, lim.maxTextureDimension2D),
+    maxBufferSize: Math.min(1 << 29, lim.maxBufferSize),
+    maxStorageBufferBindingSize: Math.min(1 << 29, lim.maxStorageBufferBindingSize)
+  };
+  let device;
+  try {
+    device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits });
+  } catch (e) {
+    throw new Problem("The graphics chip refused to start", "WebGPU would not start on this device.", String(e && e.message || e));
+  }
+  const gpu2 = {
+    adapter,
+    device,
+    info,
+    features: new Set(features),
+    limits: device.limits,
+    software: info.architecture === "swiftshader" || !!adapter.isFallbackAdapter || !!info.isFallbackAdapter,
+    canvas: canvas2,
+    format: navigator.gpu.getPreferredCanvasFormat(),
+    context: null,
+    readback: null,
+    lost: false,
+    errors: 0,
+    onError: opt.onError || (() => {
+    }),
+    describe() {
+      return `${info.vendor || "?"} ${info.architecture || ""} ${info.device || ""} ${info.description || ""}`.replace(/\s+/g, " ").trim();
+    }
+  };
+  device.lost.then((i) => {
+    gpu2.lost = true;
+    if (i.reason !== "destroyed" || !gpu2.closing) gpu2.onError("lost", "The graphics chip stopped answering (" + (i.reason || "unknown") + "). " + (i.message || ""));
+  });
+  device.addEventListener("uncapturederror", (e) => {
+    gpu2.errors++;
+    if (gpu2.errors <= 3) gpu2.onError("error", String(e.error && e.error.message || e.error));
+  });
+  const useReadback = opt.present === "readback" || opt.present !== "canvas" && gpu2.software;
+  if (useReadback) {
+    gpu2.readback = { ctx2d: canvas2.getContext("2d"), busy: false, buffer: null, image: null, w: 0, h: 0 };
+    gpu2.format = "rgba8unorm";
+  } else {
+    gpu2.context = canvas2.getContext("webgpu");
+    if (!gpu2.context) throw new Problem("The picture could not be set up", "The browser would not give the page a WebGPU picture.");
+    gpu2.context.configure({ device, format: gpu2.format, alphaMode: "opaque" });
+  }
+  return gpu2;
+}
+function readbackPresent(gpu2, encoder, texture, w, h) {
+  const rb = gpu2.readback;
+  if (!rb || rb.busy) return null;
+  const bpr = Math.ceil(w * 4 / 256) * 256;
+  if (!rb.buffer || rb.w !== w || rb.h !== h) {
+    rb.buffer?.destroy();
+    rb.buffer = gpu2.device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    rb.image = new ImageData(w, h);
+    rb.w = w;
+    rb.h = h;
+  }
+  encoder.copyTextureToBuffer({ texture }, { buffer: rb.buffer, bytesPerRow: bpr }, [w, h, 1]);
+  rb.busy = true;
+  return async () => {
+    try {
+      await rb.buffer.mapAsync(GPUMapMode.READ);
+      const src = new Uint8Array(rb.buffer.getMappedRange()), dst = rb.image.data;
+      for (let y = 0; y < h; y++) dst.set(src.subarray(y * bpr, y * bpr + w * 4), y * w * 4);
+      rb.buffer.unmap();
+      if (gpu2.canvas.width !== w || gpu2.canvas.height !== h) {
+        gpu2.canvas.width = w;
+        gpu2.canvas.height = h;
+      }
+      rb.ctx2d.putImageData(rb.image, 0, 0);
+      gpu2.framesShown = (gpu2.framesShown || 0) + 1;
+    } finally {
+      rb.busy = false;
+    }
+  };
+}
+
+// src/gpu/util.js
+var TU = () => GPUTextureUsage;
+var BU = () => GPUBufferUsage;
+function texture2D(device, label, w, h, format, usage) {
+  const t = device.createTexture({ label, size: [w, h], format, usage });
+  t.view = t.createView();
+  return t;
+}
+var USE = {
+  get sim() {
+    return TU().STORAGE_BINDING | TU().TEXTURE_BINDING | TU().COPY_DST | TU().COPY_SRC;
+  },
+  get sampled() {
+    return TU().TEXTURE_BINDING | TU().COPY_DST;
+  },
+  get target() {
+    return TU().RENDER_ATTACHMENT | TU().TEXTURE_BINDING;
+  },
+  get targetRead() {
+    return TU().RENDER_ATTACHMENT | TU().TEXTURE_BINDING | TU().COPY_SRC;
+  }
+};
+function uniformBuffer(device, label, floats) {
+  const b = device.createBuffer({ label, size: Math.ceil(floats * 4 / 16) * 16, usage: BU().UNIFORM | BU().COPY_DST });
+  b.data = new Float32Array(Math.ceil(floats / 4) * 4);
+  b.u32 = new Uint32Array(b.data.buffer);
+  return b;
+}
+var VIS = { v: 1, f: 2, c: 4, vf: 3 };
+var L = {
+  ubo: (binding, vis) => ({ binding, visibility: VIS[vis], buffer: { type: "uniform" } }),
+  tex: (binding, vis, sampleType = "float", dim = "2d") => ({ binding, visibility: VIS[vis], texture: { sampleType, viewDimension: dim } }),
+  samp: (binding, vis, type = "filtering") => ({ binding, visibility: VIS[vis], sampler: { type } }),
+  store: (binding, format, dim = "2d", access = "write-only") => ({ binding, visibility: 4, storageTexture: { access, format, viewDimension: dim } }),
+  buf: (binding, vis, readOnly = false) => ({ binding, visibility: VIS[vis], buffer: { type: readOnly ? "read-only-storage" : "storage" } })
+};
+var PHONE_LIMITS = { sampledTextures: 16, samplers: 16, storageTextures: 4, storageBuffers: 8, uniformBuffers: 12 };
+function checkLayout(label, entries, limits = PHONE_LIMITS) {
+  const stages = { 1: "vertex", 2: "fragment", 4: "compute" };
+  for (const bit of [1, 2, 4]) {
+    const c = { sampledTextures: 0, samplers: 0, storageTextures: 0, storageBuffers: 0, uniformBuffers: 0 };
+    for (const e of entries) {
+      if (!(e.visibility & bit)) continue;
+      if (e.texture) c.sampledTextures++;
+      else if (e.sampler) c.samplers++;
+      else if (e.storageTexture) c.storageTextures++;
+      else if (e.buffer) {
+        if (e.buffer.type === "uniform") c.uniformBuffers++;
+        else c.storageBuffers++;
+      }
+    }
+    for (const k in c) if (c[k] > limits[k]) throw new Error(`"${label}" uses ${c[k]} ${k} in its ${stages[bit]} shader; the phone allows ${limits[k]}`);
+  }
+}
+function layout(device, label, entries) {
+  checkLayout(label, entries);
+  const l = device.createBindGroupLayout({ label, entries });
+  l.entries = entries;
+  return l;
+}
+function bindGroup(device, label, layout2, resources) {
+  return device.createBindGroup({ label, layout: layout2, entries: resources.map((r, i) => ({
+    binding: layout2.entries[i].binding,
+    resource: r instanceof GPUBuffer ? { buffer: r } : r
+  })) });
+}
+async function shader(device, label, code) {
+  const m = device.createShaderModule({ label, code });
+  const info = await m.getCompilationInfo();
+  const errs = info.messages.filter((x) => x.type === "error");
+  if (errs.length) {
+    const lines = code.split("\n");
+    throw new Error(`shader "${label}": ` + errs.slice(0, 3).map((e) => `line ${e.lineNum}: ${e.message}
+    ${(lines[e.lineNum - 1] || "").trim()}`).join("\n"));
+  }
+  return m;
+}
+async function computePipeline(device, label, layouts, code, entryPoint = "main") {
+  const module = await shader(device, label, code);
+  return device.createComputePipelineAsync({ label, layout: device.createPipelineLayout({ bindGroupLayouts: layouts }), compute: { module, entryPoint } });
+}
+async function renderPipeline(device, label, layouts, code, desc) {
+  const module = await shader(device, label, code);
+  return device.createRenderPipelineAsync({
+    label,
+    layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+    vertex: { module, entryPoint: "vs", buffers: desc.buffers || [] },
+    fragment: desc.targets ? { module, entryPoint: "fs", targets: desc.targets } : void 0,
+    primitive: { topology: desc.topology || "triangle-list", cullMode: desc.cullMode || "none", frontFace: "ccw" },
+    depthStencil: desc.depth,
+    multisample: desc.multisample
+  });
+}
+var _f = new Float32Array(1);
+var _u = new Uint32Array(_f.buffer);
+function toHalf(v) {
+  _f[0] = v;
+  const x = _u[0];
+  const sign = x >>> 16 & 32768;
+  let exp = (x >>> 23 & 255) - 112;
+  let man = x & 8388607;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    man = (man | 8388608) >> 1 - exp;
+    return sign | man + 4096 >> 13;
+  }
+  if (exp >= 31) return sign | 31744;
+  const h = sign | exp << 10 | man + 4096 >> 13;
+  return h;
+}
+
+// src/gpu/terrainlod.js
+var GRID = 16;
+var LEAF = 16;
+var LEVELS = 11;
+var MAX_INST = 3072;
+var TerrainLOD = class {
+  constructor(map2) {
+    const root = LEAF * (1 << LEVELS - 1);
+    this.rootX = map2.size / 2 - root / 2;
+    this.rootZ = map2.size / 2 - root / 2;
+    this.rootSize = root;
+    this.range0 = 44;
+    this.inst = new Float32Array(MAX_INST * 4);
+    this.count = 0;
+    this.yMin = -60;
+    this.yMax = 520;
+    this._stack = new Int32Array(64 * 4);
+    this._planes = new Float32Array(16);
+    this.tris = 0;
+  }
+  setDetail(range0) {
+    this.range0 = range0;
+  }
+  rangeOf(level) {
+    return this.range0 * (1 << level);
+  }
+  _setPlanes(m) {
+    const p = this._planes;
+    const row = (i, s, o) => {
+      p[o] = m[3] + s * m[i];
+      p[o + 1] = m[7] + s * m[4 + i];
+      p[o + 2] = m[11] + s * m[8 + i];
+      p[o + 3] = m[15] + s * m[12 + i];
+    };
+    row(0, 1, 0);
+    row(0, -1, 4);
+    row(1, 1, 8);
+    row(1, -1, 12);
+  }
+  _visible(x0, z0, s) {
+    const p = this._planes, y0 = this.yMin, y1 = this.yMax, x1 = x0 + s, z1 = z0 + s;
+    for (let i = 0; i < 16; i += 4) {
+      const a = p[i], b = p[i + 1], c = p[i + 2];
+      if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+    }
+    return true;
+  }
+  // Squared distance in the ground plane from the camera to a square.
+  _dist2(x0, z0, s, cx, cz) {
+    const dx = cx < x0 ? x0 - cx : cx > x0 + s ? cx - x0 - s : 0, dz = cz < z0 ? z0 - cz : cz > z0 + s ? cz - z0 - s : 0;
+    return dx * dx + dz * dz;
+  }
+  _emit(x0, z0, s, level) {
+    if (this.count >= MAX_INST) return;
+    if (!this._visible(x0, z0, s)) return;
+    const o = this.count++ * 4, inst = this.inst;
+    inst[o] = x0;
+    inst[o + 1] = z0;
+    inst[o + 2] = s / GRID;
+    inst[o + 3] = level;
+  }
+  select(viewProj, cx, cz) {
+    this._setPlanes(viewProj);
+    this.count = 0;
+    this._node(LEVELS - 1, this.rootX, this.rootZ, cx, cz);
+    this.tris = this.count * GRID * GRID * 2;
+    return this.count;
+  }
+  // Returns false when the node lies wholly beyond this level's range (its parent must draw that area).
+  _node(level, x0, z0, cx, cz) {
+    const s = LEAF * (1 << level);
+    const d2 = this._dist2(x0, z0, s, cx, cz);
+    const r = this.rangeOf(level);
+    if (d2 > r * r) return false;
+    if (!this._visible(x0, z0, s)) return true;
+    const h = s / 2;
+    if (level === 0) {
+      this._emit(x0, z0, h, 0);
+      this._emit(x0 + h, z0, h, 0);
+      this._emit(x0, z0 + h, h, 0);
+      this._emit(x0 + h, z0 + h, h, 0);
+      return true;
+    }
+    const rf = this.rangeOf(level - 1);
+    if (d2 > rf * rf) {
+      this._emit(x0, z0, h, level);
+      this._emit(x0 + h, z0, h, level);
+      this._emit(x0, z0 + h, h, level);
+      this._emit(x0 + h, z0 + h, h, level);
+      return true;
+    }
+    if (!this._node(level - 1, x0, z0, cx, cz)) this._emit(x0, z0, h, level);
+    if (!this._node(level - 1, x0 + h, z0, cx, cz)) this._emit(x0 + h, z0, h, level);
+    if (!this._node(level - 1, x0, z0 + h, cx, cz)) this._emit(x0, z0 + h, h, level);
+    if (!this._node(level - 1, x0 + h, z0 + h, cx, cz)) this._emit(x0 + h, z0 + h, h, level);
+    return true;
+  }
+};
+
+// src/gpu/wgsl/sim.js
+var SIM_HEAD = 48;
+var FINE_N = 512;
+var FINE_CELL = 0.25;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4;
+var PROBES = 4;
+var PROBE_FLOATS = 16;
+var SIM_COMMON = (
+  /* wgsl */
+  `
+struct Brush {
+  p : vec4f,      // x, z, radius, kind (0 none, 1 wind, 2 fire, 3 water, 4 gravity)
+  d : vec4f,      // direction x, z, strength, mode
+  e : vec4f,      // previous x, z (for strokes), height of the aim point, spare
+}
+struct Sim {
+  a : vec4f,      // dt, time, cell size, cells per side
+  b : vec4f,      // sea level, air temperature at sea level, cooling per metre of height, frame number
+  wind : vec4f,   // prevailing wind x, z, gustiness, rain everywhere (m/s of water)
+  sun : vec4f,    // direction to the sun xyz, strength 0..1
+  sea : vec4f,    // tide offset (m), swell height (m), swell period (s), swell direction (radians)
+  cam : vec4f,    // the eye: x, y, z
+  camDir : vec4f, // the way it looks: x, y, z
+  sky : vec4f,    // how cloudy the weather is 0..1, humidity 0..1, rain being called down 0..1, its radius (m)
+  rainAt : vec4f, // where rain is being called down: x, z
+  fine : vec4f,   // the fine window: its first cell x, z now, and where it was last step
+  foot : vec4f,   // where the player's feet are: x, z; a foot just put down, how firmly (0 = none); how hard the player stirs water
+  c1 : vec4f,     // 1 while the player is on the ground
+  brushes : array<Brush, 8>,
+  sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
+  probes : array<vec4f, 4>,      // places the game wants to know about: x, z
+}
+@group(0) @binding(0) var<uniform> U : Sim;
+
+const G0 = 9.81;
+fn cellPos(p : vec2i) -> vec2f { return (vec2f(p) + 0.5) * U.a.z; }
+
+// Distance from point q to the stroke of a brush (a segment from its previous to its present position).
+fn strokeDist(b : Brush, q : vec2f) -> f32 {
+  let a = b.e.xy; let ab = b.p.xy - a;
+  let t = clamp(dot(q - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+  return distance(q, a + ab * t);
+}
+fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
+
+// ---- amounts that more than one stage needs (always from the old values)
+// Snow that melts this step (m of snow).
+fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * U.a.x); }
+// Water that soaks into the ground this step (m).
+fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
+  let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
+  return min(depth, 0.0016 * porous * (1.0 - wet) * U.a.x) * step(ice, 0.02);
+}
+// Water that freezes (positive) or ice that thaws (negative) this step (m).
+fn freezeOf(depth : f32, ice : f32, temp : f32) -> f32 {
+  if (temp < 0.0) { return min(depth, -temp * 0.0025 * U.a.x); }
+  return -min(ice, temp * 0.0012 * U.a.x);
+}
+// Water that boils or dries off this step (m).
+fn evapOf(depth : f32, temp : f32) -> f32 {
+  let boil = max(temp - 100.0, 0.0) * 0.004;
+  let dry = max(temp, 0.0) * 0.0000012;
+  return min(depth, (boil + dry) * U.a.x);
+}
+// Leaves torn from the crowns this step (fraction of a full crown).
+fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * U.a.x; }
+// Fallen leaves burnt this step (m).
+fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * U.a.x); }
+// Part of what lies on the ground that a patch of reversed gravity lifts off this step (0..0.5).
+fn liftOf(g : f32) -> f32 { return clamp(-g * U.a.x * 1.5, 0.0, 0.5); }
+// Part of what hangs in the air that comes down this step, given how high it hangs.
+fn settleOf(loft : f32) -> f32 { return (1.0 - smoothstep(0.3, 1.2, loft)) * clamp(U.a.x * 6.0, 0.0, 1.0); }
+fn hash21(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
+fn vnoise(q : vec2f) -> f32 {
+  let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2f(1.0, 0.0)), u.x), mix(hash21(i + vec2f(0.0, 1.0)), hash21(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+// Where a map position falls in the sky map (which spans twice the map's width).
+fn skyUV(q : vec2f) -> vec2f { return q / (2.0 * U.a.z * U.a.w) + 0.25; }
+// Height of the sea at a place and time: tide plus swell.
+fn seaAt(q : vec2f) -> f32 {
+  let dir = vec2f(cos(U.sea.w), sin(U.sea.w));
+  let k = 6.2832 / 95.0;
+  return U.b.x + U.sea.x + U.sea.y * sin(dot(q, dir) * k - U.a.y * 6.2832 / max(U.sea.z, 1.0));
+}
+`
+);
+var NEIGH = (
+  /* wgsl */
+  `
+  let n = i32(U.a.w); let p = vec2i(id.xy);
+  if (p.x >= n || p.y >= n) { return; }
+  let m = vec2i(n - 1);
+  let pL = max(p + vec2i(-1, 0), vec2i(0)); let pR = min(p + vec2i(1, 0), m);
+  let pD = max(p + vec2i(0, -1), vec2i(0)); let pU = min(p + vec2i(0, 1), m);
+  let dt = U.a.x; let cell = U.a.z;
+`
+);
+var WATER_FLUX = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(1) var tL : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tF : texture_2d<f32>;
+@group(1) @binding(4) var tGrav : texture_2d<f32>;
+@group(1) @binding(5) var tWind : texture_2d<f32>;
+@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oF : texture_storage_2d<rgba32float, write>;
+
+fn solidAt(q : vec2i) -> f32 { let l = textureLoad(tL, q, 0); return textureLoad(tGround, q, 0).r + l.x + l.y; }
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  ${NEIGH}
+  let w0 = textureLoad(tW, p, 0);
+  if (w0.r <= 0.0) { textureStore(oF, p, vec4f(0.0)); return; }
+  let wL = textureLoad(tW, pL, 0); let wR = textureLoad(tW, pR, 0); let wD = textureLoad(tW, pD, 0); let wU = textureLoad(tW, pU, 0);
+  let s0 = solidAt(p) + w0.a;
+  let sn = vec4f(solidAt(pL) + wL.a, solidAt(pR) + wR.a, solidAt(pD) + wD.a, solidAt(pU) + wU.a);
+  let dn = vec4f(wL.r, wR.r, wD.r, wU.r);
+  let icen = vec4f(wL.a, wR.a, wD.a, wU.a);
+  let h0 = s0 + w0.r;
+  let uv = (vec2f(p) + 0.5) / f32(n);
+  let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  // (reversed gravity only gently mounds the water up; most of the lifting is water taken into the air)
+  let g = G0 * select(grav.x * 0.2, grav.x, grav.x >= 0.0);
+  let dh = vec4f(h0) - (sn + dn);
+  // the part of this column that stands above the lip toward each neighbour (all of it when gravity is reversed)
+  var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(w0.r));
+  if (g < 0.0) { dflow = vec4f(w0.r); }
+  // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
+  let side = grav.yw * w0.r + wnd * length(wnd) * 0.0003;
+  let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
+  // friction: thin sheets of water drag on the ground, deep water hardly at all
+  let speed = length(w0.yz);
+  let fr = exp(-dt * (0.30 + 0.14 * speed / max(w0.r, 0.04)));
+  var f = textureLoad(tF, p, 0) * fr + dt * (dflow * g * dh + push * step(0.002, w0.r));
+  f = max(f, vec4f(0.0));
+  // ice is a lid: nothing moves where either side is frozen over
+  f *= step(vec4f(w0.a), vec4f(0.04)) * step(icen, vec4f(0.04));
+  // the edge of the map lets nothing through (the sea is held at its level in the next stage)
+  if (p.x == 0) { f.x = 0.0; } if (p.x == n - 1) { f.y = 0.0; } if (p.y == 0) { f.z = 0.0; } if (p.y == n - 1) { f.w = 0.0; }
+  // never send out more than there is
+  let total = (f.x + f.y + f.z + f.w) * dt;
+  let have = w0.r * cell * cell;
+  f *= min(1.0, 0.98 * have / max(total, 1e-9));
+  textureStore(oF, p, f);
+}
+`
+);
+var WATER_DEPTH = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(1) var tL : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tF : texture_2d<f32>;      // the new outflows
+@group(1) @binding(4) var tS : texture_2d<f32>;
+@group(1) @binding(5) var tM : texture_2d<f32>;
+@group(1) @binding(6) var tGrav : texture_2d<f32>;
+@group(1) @binding(7) var tK : texture_2d<f32>;
+@group(1) @binding(8) var sLin : sampler;
+@group(1) @binding(9) var oW : texture_storage_2d<rgba32float, write>;
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  ${NEIGH}
+  let w0 = textureLoad(tW, p, 0);
+  let f0 = textureLoad(tF, p, 0);
+  var inL = textureLoad(tF, pL, 0).y; var inR = textureLoad(tF, pR, 0).x;
+  var inD = textureLoad(tF, pD, 0).w; var inU = textureLoad(tF, pU, 0).z;
+  if (p.x == 0) { inL = 0.0; } if (p.x == n - 1) { inR = 0.0; } if (p.y == 0) { inD = 0.0; } if (p.y == n - 1) { inU = 0.0; }
+  let l = textureLoad(tL, p, 0);
+  let s = textureLoad(tS, p, 0);
+  let q = cellPos(p);
+  var d = w0.r + dt * (inL + inR + inD + inU - f0.x - f0.y - f0.z - f0.w) / (cell * cell);
+  d = max(d, 0.0);
+  // speed of the water through the cell, from what crossed its sides
+  let dm = max(0.5 * (w0.r + d), 0.03);
+  var vel = vec2f((inL - f0.x) + (f0.y - inR), (inD - f0.z) + (f0.w - inU)) * 0.5 / (cell * dm);
+  let vmax = 0.45 * cell / dt;
+  let vl = length(vel); if (vl > vmax) { vel *= vmax / vl; }
+  if (d < 0.0015) { vel *= d / 0.0015; }
+
+  // springs
+  for (var i = 0; i < 4; i++) { let src = U.sources[i]; if (src.w > 0.0) { d += src.z * dt * falloff(distance(q, src.xy), src.w); } }
+  // the water power
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w == 3.0) { d += b.d.z * dt * falloff(strokeDist(b, q), b.p.z); }
+  }
+  // rain (when it is cold it falls as snow instead)
+  let rainHere = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
+  if (s.y > 0.5) { d += rainHere * dt; }
+  // reversed gravity lifts water off; what was lifted comes back down when the lift ends
+  let m0 = textureLoad(tM, p, 0);
+  let g0 = textureSampleLevel(tGrav, sLin, (vec2f(p) + 0.5) / f32(n), 0.0).x;
+  d += m0.w * settleOf(m0.z) - w0.r * liftOf(g0);
+  d = max(d, 0.0);
+  // melting snow becomes water (snow is about a third as dense)
+  d += meltOf(l.y, s.y) * 0.35;
+  // soaking into the ground, drying, boiling
+  d -= soakOf(d, s.x, l.x, w0.a);
+  d -= evapOf(d, s.y);
+  // freezing and thawing
+  var ice = w0.a;
+  let fz = freezeOf(d, ice, s.y);
+  d -= fz; ice += fz;
+  d = max(d, 0.0); ice = max(ice, 0.0);
+
+  // the rim of the map: the sea stands at its level, anything else drains away
+  if (p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1) {
+    let solid = textureLoad(tGround, p, 0).r + l.x + l.y + ice;
+    if (solid < U.b.x) { d = max(seaAt(q) - solid, 0.0); } else { d *= 0.5; }
+  }
+  textureStore(oW, p, vec4f(d, vel, ice));
+}
+`
+);
+var GRANULAR = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(1) var tL : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tX : texture_2d<f32>;
+@group(1) @binding(5) var tA : texture_2d<f32>;
+@group(1) @binding(6) var tM : texture_2d<f32>;
+@group(1) @binding(7) var tWind : texture_2d<f32>;
+@group(1) @binding(8) var tGrav : texture_2d<f32>;
+@group(1) @binding(9) var tK : texture_2d<f32>;
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var oL : texture_storage_2d<rgba32float, write>;
+@group(1) @binding(12) var oA : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(13) var oM : texture_storage_2d<rgba16float, write>;
+
+// Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
+// (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
+fn tanSand(hold : f32, slide : f32, g : f32) -> f32 {
+  let base = mix(0.66, 0.57, slide);
+  return (base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0) / pow(clamp(g, 0.2, 5.0), 0.8);
+}
+fn tanSnow(slide : f32, g : f32) -> f32 { return mix(0.84, 0.34, slide) / pow(clamp(g, 0.2, 5.0), 0.8); }
+fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> f32 {
+  return min(rate * max(hc - hn - cell * tanp, 0.0), depth * 0.24);
+}
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  ${NEIGH}
+  let P = array<vec2i, 5>(p, pL, pR, pD, pU);
+  let E = array<vec2f, 5>(vec2f(0.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
+  var gnd : array<f32, 5>; var lay : array<vec4f, 5>; var mob : array<vec4f, 5>; var hold : array<f32, 5>; var grv : array<f32, 5>; var wat : array<vec4f, 5>;
+  for (var i = 0; i < 5; i++) {
+    gnd[i] = textureLoad(tGround, P[i], 0).r; lay[i] = textureLoad(tL, P[i], 0); mob[i] = textureLoad(tM, P[i], 0);
+    hold[i] = textureLoad(tX, P[i], 0).w; wat[i] = textureLoad(tW, P[i], 0);
+    grv[i] = textureSampleLevel(tGrav, sLin, (vec2f(P[i]) + 0.5) / f32(n), 0.0).x;
+  }
+  let s0 = textureLoad(tS, p, 0);
+  let x0 = textureLoad(tX, p, 0);
+  let uv = (vec2f(p) + 0.5) / f32(n);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let u = length(wnd.xy);
+
+  var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
+  var moveSand = 0.0; var moveSnow = 0.0;
+  let hs0 = gnd[0] + lay[0].x; let hn0 = hs0 + lay[0].y;
+  let wetHere = step(0.05, wat[0].r);
+  for (var i = 1; i < 5; i++) {
+    if (all(P[i] == p)) { continue; }
+    // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
+    let hsn = gnd[i] + lay[i].x;
+    let sl = max(mob[0].x, mob[i].x);
+    let tp = 0.5 * (tanSand(hold[0], sl, grv[0]) + tanSand(hold[i], sl, grv[i]));
+    let rs = 0.05 + 0.10 * sl;
+    let outS = slip(hs0, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn, hs0, lay[i].x, tp, rs, cell);
+    sand += inS - outS; moveSand += inS + outS;
+    // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
+    let hnn = hsn + lay[i].y;
+    let ss = max(mob[0].y, mob[i].y);
+    let ts = 0.5 * (tanSnow(ss, grv[0]) + tanSnow(ss, grv[i]));
+    let rn = 0.04 + 0.19 * ss;
+    let outN = slip(hn0, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn, hn0, lay[i].y, ts, rn, cell);
+    snow += inN - outN; moveSnow += inN + outN;
+    // leaves and ash on water drift with it
+    let vf = dot(0.5 * (wat[0].yz + wat[i].yz), E[i]) * dt / cell;
+    let wetThere = step(0.05, wat[i].r);
+    if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
+    else { leaves += lay[i].z * wetThere * min(-vf, 0.24); ash += lay[i].w * wetThere * min(-vf, 0.24); }
+  }
+
+  // ---- what the wind carries
+  let pull = grav.yw;                                           // sideways pull of a gravity point
+  let back = uv - (wnd.xy + pull * 1.5) * dt / U.a.z / f32(n);
+  let a = textureSampleLevel(tA, sLin, back, 0.0);
+  let mAdv = textureSampleLevel(tM, sLin, back, 0.0);
+  var loft = mAdv.z; var wair = mAdv.w;
+  let g0 = grv[0];
+  if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
+  let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
+
+  let bare = step(wat[0].r, 0.01);
+  let dry = 1.0 - min(s0.x * 1.15, 0.97);
+  // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
+  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5);
+  let es = min(0.2 * pow(max(u - 7.0, 0.0), 2.0) * dt * openSand * dry, sand * 400.0);
+  let ds = a.x * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0)), 0.0, 1.0) * low;
+  // snow
+  let en = min(0.3 * pow(max(u - 5.0, 0.0), 2.0) * dt * bare, snow * 400.0);
+  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - u / 5.0)), 0.0, 1.0) * low;
+  // leaves: off the ground when dry, and torn from the crowns
+  let el = min(1.5 * max(u - 3.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
+  let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 3.5)), 0.0, 1.0) * low;
+  let torn = stripOf(x0.y, u) * 60.0;
+  // reversed gravity lifts what lies on top
+  let lf = liftOf(g0);
+  let ls = sand * lf * openSand; let ln = snow * lf * bare; let ll = leaves * lf;
+  sand += (ds - es) * 0.001 - ls;
+  snow += (dn - en) * 0.001 - ln;
+  leaves += (dl - el) * 0.001 - ll;
+  var air = vec4f(a.x - ds + es + ls * 1000.0, a.y - dn + en + ln * 1000.0, a.z - dl + el + torn + ll * 1000.0, a.w);
+  // embers: thrown up by fire, carried on, dying out
+  air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
+  // lifted water: taken from the water under it, and let down again when the lift ends
+  wair = wair * (1.0 - settleOf(loft)) + wat[0].r * lf;
+
+  // ---- melting, burning, ash
+  snow -= meltOf(lay[0].y, s0.y);
+  let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
+  snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough
+  leaves -= burnLeavesOf(lay[0].z, s0.w);
+  ash += s0.w * 0.0012 * dt;
+  ash -= min(ash, 0.00002 * max(u - 6.0, 0.0) * dt * bare);
+
+  let slideS = max(mob[0].x * exp(-dt * 2.2), clamp(moveSand / 0.006, 0.0, 1.0));
+  let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
+  textureStore(oL, p, max(vec4f(sand, snow, leaves, ash), vec4f(0.0)));
+  textureStore(oA, p, max(air, vec4f(0.0)));
+  textureStore(oM, p, vec4f(slideS, slideN, loft, max(wair, 0.0)));
+}
+`
+);
+var GROUND = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(1) var tL : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tX : texture_2d<f32>;
+@group(1) @binding(5) var tA : texture_2d<f32>;
+@group(1) @binding(6) var tWind : texture_2d<f32>;
+@group(1) @binding(7) var tK : texture_2d<f32>;
+@group(1) @binding(8) var sLin : sampler;
+@group(1) @binding(9) var oS : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(10) var oX : texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  ${NEIGH}
+  let s0 = textureLoad(tS, p, 0);
+  let sn = array<vec4f, 4>(textureLoad(tS, pL, 0), textureLoad(tS, pR, 0), textureLoad(tS, pD, 0), textureLoad(tS, pU, 0));
+  let E = array<vec2f, 4>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
+  let PN = array<vec2i, 4>(pL, pR, pD, pU);
+  let x0 = textureLoad(tX, p, 0);
+  let l0 = textureLoad(tL, p, 0);
+  let w0 = textureLoad(tW, p, 0);
+  let a0 = textureLoad(tA, p, 0);
+  let uv = (vec2f(p) + 0.5) / f32(n);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let u = length(wnd.xy);
+  let q = cellPos(p);
+  let h0 = textureLoad(tGround, p, 0).r + l0.x + l0.y;
+
+  var wet = s0.x; var T = s0.y; var fuel = s0.z; var fire = s0.w;
+  var char = x0.x; var canopy = x0.y; var glass = x0.z;
+  let underWater = step(0.012, w0.r);
+  let snowy = step(0.02, l0.y);
+  let covered = max(underWater, snowy);
+
+  // ---- heat: spreads a little by itself, much more from burning neighbours down the wind and up the slope
+  let Tamb = U.b.y - U.b.z * max(h0, 0.0);
+  var heatIn = 0.0; var lap = 0.0;
+  for (var i = 0; i < 4; i++) {
+    lap += sn[i].y - T;
+    let toMe = -E[i];
+    let hn = textureLoad(tGround, PN[i], 0).r;
+    let climb = max((h0 - hn) / cell, 0.0);
+    heatIn += sn[i].w * (100.0 + 12.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
+  }
+  // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
+  let room = clamp(1.0 - T / 950.0, 0.0, 1.0);
+  T += lap * 0.0015 + heatIn * dt * room;
+  // ---- fire
+  let litter = min(l0.z * 8.0, 1.0);
+  let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
+  let Tign = 280.0 + 600.0 * wet;
+  if (T > Tign && burnable > 0.01) { fire += dt * 1.3 * (1.0 - fire) * min(burnable * 4.0, 1.0); }
+  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet);
+  fire = clamp(fire, 0.0, 1.0);
+  fuel = max(fuel - dt * 0.055 * fire, 0.0);
+  canopy = max(canopy - dt * 0.06 * fire * smoothstep(0.4, 0.8, fire) - stripOf(canopy, u), 0.0);
+  char = min(char + dt * fire * 0.3, 1.0);
+  T += dt * fire * 220.0 * room;
+  // embers that come down on dry fuel start new fires
+  T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered);
+  // the fire power
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w == 2.0) { T += b.d.z * dt * falloff(strokeDist(b, q), b.p.z); }
+  }
+  // cooling toward the air; water boils off heat, snow soaks it up while it melts
+  T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
+  if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
+  if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  if (w0.a > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  T = clamp(T, -60.0, 1600.0);
+  // sand that gets hot enough while dry fuses to glass
+  if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
+
+  // ---- wetness: soaked under water and by rain or melt, dried by air, wind and heat
+  wet += (1.0 - wet) * underWater * min(dt * 4.0, 1.0);
+  let sky = textureSampleLevel(tK, sLin, skyUV(q), 0.0);
+  wet += ((sky.x + U.wind.w) * 400.0 + meltOf(l0.y, s0.y) * 40.0) * dt * (1.0 - wet);
+  wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater);
+  wet -= dt * 0.0004 * max(T - 80.0, 0.0);
+  wet = clamp(wet, 0.0, 1.0);
+  // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
+  let hold = wet * (1.0 - underWater) + glass * 4.0;
+
+  textureStore(oS, p, vec4f(wet, T, fuel, fire));
+  textureStore(oX, p, vec4f(char, canopy, glass, hold));
+}
+`
+);
+var WIND2 = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tWind : texture_2d<f32>;
+@group(1) @binding(1) var tGround : texture_2d<f32>;
+@group(1) @binding(2) var tL : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tX : texture_2d<f32>;
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var oWind : texture_storage_2d<rgba16float, write>;
+
+const C2 = 2500.0;      // square of the speed at which pressure evens out (m2/s2)
+fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest cell)
+  let n = i32(U.a.w);
+  let c = clamp(vec2i(q / U.a.z), vec2i(0), vec2i(n - 1));
+  let l = textureLoad(tL, c, 0);
+  return textureLoad(tGround, c, 0).r + l.x + l.y;
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let nw = i32(textureDimensions(tWind).x); let p = vec2i(id.xy);
+  if (p.x >= nw || p.y >= nw) { return; }
+  let m = vec2i(nw - 1);
+  let dt = U.a.x; let size = U.a.z * U.a.w; let cw = size / f32(nw);
+  let uv = (vec2f(p) + 0.5) / f32(nw);
+  let q = uv * size;
+  let c0 = textureLoad(tWind, p, 0);
+  let cL = textureLoad(tWind, max(p + vec2i(-1, 0), vec2i(0)), 0); let cR = textureLoad(tWind, min(p + vec2i(1, 0), m), 0);
+  let cD = textureLoad(tWind, max(p + vec2i(0, -1), vec2i(0)), 0); let cU = textureLoad(tWind, min(p + vec2i(0, 1), m), 0);
+  // carried along by itself
+  let adv = textureSampleLevel(tWind, sLin, uv - c0.xy * dt / size, 0.0);
+  var v = adv.xy;
+  // pressure keeps air from piling up: it pushes out of crowded cells, and the push spreads at speed sqrt(C2)
+  let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw);
+  v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
+  var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * 0.985 - dt * C2 * div;
+  v = mix(v, 0.25 * (cL.xy + cR.xy + cD.xy + cU.xy), 0.04);
+
+  // the prevailing wind with gusts that travel along it
+  let base = U.wind.xy;
+  let bl = max(length(base), 0.01); let bd = base / bl;
+  let gq = (q - base * U.a.y * 0.8) / 170.0;
+  let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);
+  // the land: faster up the windward side and over the crest, slack in the lee
+  let h0 = heightAt(q);
+  let dirNow = normalize(v + bd * 0.5);
+  let hUp1 = heightAt(q - dirNow * cw * 1.5); let hUp2 = heightAt(q - dirNow * cw * 4.0); let hUp3 = heightAt(q - dirNow * cw * 9.0);
+  let hDn = heightAt(q + dirNow * cw * 1.5);
+  let rise = (hDn - hUp1) / (3.0 * cw);                               // > 0 going uphill
+  let shade = max(max((hUp1 - h0) / (1.5 * cw), (hUp2 - h0) / (4.0 * cw)), (hUp3 - h0) / (9.0 * cw)) - 0.10;
+  let lee = clamp(shade * 3.5, 0.0, 1.0);
+  let speedup = clamp(1.0 + 2.0 * rise, 0.45, 1.7);
+  let want = base * gust * speedup * (1.0 - 0.88 * lee);
+  v += (want - v) * (1.0 - exp(-dt / 2.5));
+  // trees slow the air
+  let canopy = textureSampleLevel(tX, sLin, uv, 0.0).y;
+  v *= exp(-dt * 0.9 * canopy);
+  // fire: hot air rises and the air around is drawn in
+  let Tc = textureSampleLevel(tS, sLin, uv, 0.0).y;
+  let e = 1.0 / f32(nw);
+  let gT = vec2f(textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0).y,
+                 textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
+  v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
+  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0), 0.2);
+
+  // the wind power
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 1.0) { continue; }
+    if (b.d.w < 0.5) {            // a gust or a stream: along its direction, in a band from the caster to the aim
+      let f = falloff(strokeDist(b, q), b.p.z);
+      v += b.d.xy * b.d.z * f * dt;
+    } else {                      // a whirl: round the aim point, drawing in and up
+      let r = q - b.p.xy; let d = length(r); let f = falloff(d, b.p.z);
+      let rn = r / max(d, 0.5);
+      v += (vec2f(-rn.y, rn.x) * 1.0 - rn * 0.35) * b.d.z * f * dt;
+      up += b.d.z * 0.25 * f * dt;
+    }
+  }
+  let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
+  textureStore(oWind, p, vec4f(v, clamp(pr, -4000.0, 4000.0), up));
+}
+`
+);
+var GRAVITY = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tGrav : texture_2d<f32>;
+@group(1) @binding(1) var oGrav : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let ng = i32(textureDimensions(tGrav).x); let p = vec2i(id.xy);
+  if (p.x >= ng || p.y >= ng) { return; }
+  let size = U.a.z * U.a.w;
+  let q = (vec2f(p) + 0.5) / f32(ng) * size;
+  var want = vec4f(1.0, 0.0, 0.0, 0.0);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0) { continue; }
+    let d = distance(q, b.p.xy); let f = falloff(d, b.p.z);
+    if (b.d.w < 0.5) { want.x -= b.d.z * f; }                       // lighter (enough of it lifts)
+    else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
+    else {                                                          // pulled toward a point above the ground
+      let r = b.p.xy - q;
+      let wide = falloff(d, b.p.z * 2.2);
+      want.x -= 1.25 * f + 0.6 * wide * (1.0 - f);
+      let side = r / max(d, 1.0) * b.d.z * wide * (1.0 - f * 0.9);
+      want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
+    }
+  }
+  let prev = textureLoad(tGrav, p, 0);
+  textureStore(oGrav, p, mix(prev, want, 1.0 - exp(-U.a.x * 7.0)));
+}
+`
+);
+var PROBE = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(1) var tL : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tM : texture_2d<f32>;
+@group(1) @binding(5) var tWind : texture_2d<f32>;
+@group(1) @binding(6) var tGrav : texture_2d<f32>;
+@group(1) @binding(7) var sLin : sampler;
+@group(1) @binding(8) var<storage, read_write> outBuf : array<vec4f, 16>;
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(1) fn main() {
+  let size = U.a.z * U.a.w;
+  for (var i = 0; i < 4; i++) {
+    let q = U.probes[i].xy; let uv = q / size;
+    let g = bil(tGround, q).r; let l = bil(tL, q); let w = bil(tW, q);
+    let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
+    let wnd = textureSampleLevel(tWind, sLin, uv, 0.0); let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+    outBuf[i * 4] = vec4f(g + l.x + l.y + w.a, w.r, w.a, s.y);
+    outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
+    outBuf[i * 4 + 2] = vec4f(gr.y, gr.z, gr.w, s.w);
+    outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
+  }
+}
+`
+);
+var PARTICLE_STRUCT = (
+  /* wgsl */
+  `
+struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+`
+);
+var PARTICLES = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+${PARTICLE_STRUCT}
+@group(1) @binding(0) var tGround : texture_2d<f32>;
+@group(1) @binding(1) var tL : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tA : texture_2d<f32>;
+@group(1) @binding(5) var tM : texture_2d<f32>;
+@group(1) @binding(6) var tWind : texture_2d<f32>;
+@group(1) @binding(7) var tGrav : texture_2d<f32>;
+@group(1) @binding(8) var tK : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var<storage, read_write> parts : array<Particle>;
+
+fn pcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+// x: height of the top surface (ground, sand, snow, ice, water), y: water depth, zw: water velocity
+fn surface(q : vec2f) -> vec4f {
+  let l = bil(tL, q); let w = bil(tW, q);
+  return vec4f(bil(tGround, q).r + l.x + l.y + w.a + w.r, w.r, w.yz);
+}
+
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let i = id.x;
+  if (i >= arrayLength(&parts)) { return; }
+  var pt = parts[i];
+  var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
+  let dt = U.a.x; let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
+
+  if (pt.life <= 0.0) {
+    // ---- may be born: look at one random spot
+    seed = pcg(seed); let r1 = f32(seed) / 4294967296.0; seed = pcg(seed); let r2 = f32(seed) / 4294967296.0;
+    seed = pcg(seed); let r3 = f32(seed) / 4294967296.0; seed = pcg(seed); let r4 = f32(seed) / 4294967296.0;
+    seed = pcg(seed); let r5 = f32(seed) / 4294967296.0; seed = pcg(seed); let r6 = f32(seed) / 4294967296.0;
+    let nearby = r6 < 0.35;                                   // some look close to the eye, the rest further ahead
+    var centre = cam.xz + U.camDir.xz * 26.0; var radius = 64.0;
+    if (nearby) { centre = cam.xz + U.camDir.xz * 6.0; radius = 26.0; }
+    let ang = r1 * 6.2832;
+    let q = centre + vec2f(cos(ang), sin(ang)) * sqrt(r2) * radius;
+    pt.life = 0.0; pt.kind = 0.0;
+    if (q.x > 0.0 && q.y > 0.0 && q.x < size && q.y < size) {
+      let uv = q / size;
+      let a = textureSampleLevel(tA, sLin, uv, 0.0);
+      let mm = textureSampleLevel(tM, sLin, uv, 0.0);
+      let s = textureSampleLevel(tS, sLin, uv, 0.0);
+      let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+      let sf = surface(q);
+      let rainNow = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
+      let cold = step(s.y, 0.5);
+      let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
+      let boiling = step(100.0, s.y) * step(0.01, sf.y);
+      var w : array<f32, 11>;
+      w[1] = a.x * 0.10; w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.4; w[4] = rainNow * (1.0 - cold);
+      w[5] = a.w * 0.25; w[6] = fast * 0.35; w[7] = mm.w * 4.0;
+      w[8] = s.w * 0.16; w[9] = s.w * 0.035; w[10] = boiling * 0.25 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.03;
+      var total = 0.0;
+      for (var k = 1; k < 11; k++) { total += w[k]; }
+      if (r3 < total) {
+        var pick = r4 * total; var kind = 1;
+        for (var k = 1; k < 11; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
+        let lofted = smoothstep(0.5, 2.0, mm.z);
+        var hgt = 0.2; var life = 2.0; var v = vec3f(wnd.x, wnd.w, wnd.y);
+        switch kind {
+          case 1 { hgt = mix(0.05 + r5 * 0.9, mm.z * (0.4 + 0.8 * r5), lofted); life = 1.5 + 2.0 * r1; }
+          case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1;
+                   if (a.y * 0.15 < r2 * w[2]) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; } }     // falling from the sky
+          case 3 { hgt = mix(0.2 + r5 * 3.0, mm.z * (0.4 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1; }
+          case 4 { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 16.0; life = 4.0; v = vec3f(wnd.x * 0.6, -9.0, wnd.y * 0.6); }
+          case 5 { hgt = 0.3 + r5; life = 2.0 + 3.0 * r1; v.y += 2.5; }
+          case 6 { hgt = 0.1; life = 0.6 + 0.6 * r1; v = vec3f(sf.z, 2.0 + 2.5 * r5, sf.w) + vec3f(r1 - 0.5, 0.0, r2 - 0.5) * 2.0; }
+          case 7 { hgt = max(mm.z, 0.3) * (0.3 + 0.9 * r5); life = 1.2 + 1.5 * r1; v = vec3f(0.0); }
+          case 8 { hgt = 0.1 + r5 * 0.4; life = 0.45 + 0.5 * r1; v = vec3f(wnd.x * 0.3, 2.5 + 2.0 * r5, wnd.y * 0.3); }
+          case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
+          default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
+        }
+        pt.pos = vec3f(q.x, sf.x + hgt, q.y);
+        pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
+        pt.life = life; pt.kind = f32(kind) + r6 * 0.98;
+      }
+    }
+    parts[i] = pt;
+    return;
+  }
+
+  // ---- alive: ride the wind and the gravity where it is
+  let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
+  let q = pt.pos.xz; let uv = q / size;
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let sf = surface(q);
+  let hag = pt.pos.y - sf.x;
+  var drag = 3.0; var fall = 1.0; var gusty = 0.5;
+  switch kind {
+    case 1 { drag = 5.0; fall = 1.6; gusty = 0.5; }
+    case 2 { drag = 3.0; fall = 0.9; gusty = 0.7; }
+    case 3 { drag = 2.6; fall = 1.1; gusty = 1.4; }
+    case 4 { drag = 3.0; fall = 9.0; gusty = 0.0; }
+    case 5 { drag = 2.0; fall = -1.2; gusty = 0.8; }
+    case 6 { drag = 0.6; fall = 0.0; gusty = 0.0; }
+    case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
+    case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
+    case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
+    default { drag = 1.5; fall = -2.2; gusty = 0.5; }
+  }
+  let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
+  var want = vec3f(wnd.x * higher, wnd.w - fall * gr.x, wnd.y * higher);
+  want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
+  var v = pt.vel + (want - pt.vel) * (1.0 - exp(-drag * dt));
+  if (kind == 6) { v.y -= G0 * gr.x * dt; }
+  if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dt - G0 * max(gr.x, 0.0) * dt * step(mm.z, 0.5); }
+  v += vec3f(gr.y, gr.z, gr.w) * dt;
+  var pos = pt.pos + v * dt;
+  var life = pt.life - dt;
+  if (pos.y < sf.x + 0.02) {
+    if (kind == 3) {                    // a leaf lies where it lands, drifts on water, and is picked up again by a strong wind
+      pos.y = sf.x + 0.03;
+      if (length(wnd.xy) < 4.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
+    } else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
+    else { life = 0.0; }
+  }
+  if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }
+  pt.pos = pos; pt.vel = v; pt.life = life;
+  parts[i] = pt;
+}
+`
+);
+var CLOUD_COMMON = (
+  /* wgsl */
+  `
+const LAYER = 80.0;        // metres per layer
+const LAYERS = 24.0;
+// Map position (metres) of a cell of the box.
+fn boxOrigin() -> f32 { return -0.5 * U.a.z * U.a.w; }
+fn boxSize() -> f32 { return 2.0 * U.a.z * U.a.w; }
+// How much vapour the air can hold at a height (arbitrary units: 1 at sea level).
+fn holds(y : f32) -> f32 { return exp(-y / 520.0); }
+fn hash31(q : vec3f) -> f32 { return fract(sin(dot(q, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
+fn vnoise3(q : vec3f) -> f32 {
+  let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash31(i), hash31(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 0.0)), hash31(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y),
+             mix(mix(hash31(i + vec3f(0.0, 0.0, 1.0)), hash31(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 1.0)), hash31(i + vec3f(1.0, 1.0, 1.0)), u.x), u.y), u.z);
+}
+// The weather that drifts in from outside the box: patches of cloud moving with the prevailing wind.
+fn weatherCloud(pos : vec3f) -> f32 {
+  let q = vec3f(pos.x - U.wind.x * U.a.y * 1.6, pos.y * 2.2, pos.z - U.wind.y * U.a.y * 1.6) / 620.0;
+  let n = vnoise3(q) * 0.65 + vnoise3(q * 2.3 + 5.0) * 0.35;
+  let band = smoothstep(450.0, 700.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
+  return max(n - (1.0 - U.sky.x * 0.75), 0.0) * 4.0 * band;
+}
+`
+);
+var CLOUDS = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+${CLOUD_COMMON}
+@group(1) @binding(0) var tC : texture_3d<f32>;
+@group(1) @binding(1) var tGround : texture_2d<f32>;
+@group(1) @binding(2) var tW : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tWind : texture_2d<f32>;
+@group(1) @binding(5) var tGrav : texture_2d<f32>;
+@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oC : texture_storage_3d<rgba16float, write>;
+
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let dim = vec3i(textureDimensions(tC));
+  let p = vec3i(id);
+  if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
+  let dt = U.a.x * STAGE_PERIOD;
+  let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();
+  let cellH = bs / f32(dim.x);
+  // where this cell is: x, z on the map (may be outside it), y up
+  let pos = vec3f(bo + (f32(p.x) + 0.5) * cellH, (f32(p.z) + 0.5) * LAYER, bo + (f32(p.y) + 0.5) * cellH);
+  let uvm = pos.xz / size;                                        // map uv (clamped by the samplers at the edge)
+  let inMap = step(0.0, uvm.x) * step(uvm.x, 1.0) * step(0.0, uvm.y) * step(uvm.y, 1.0);
+  let mc = clamp(vec2i(pos.xz / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
+  let ground = max(textureLoad(tGround, mc, 0).r, U.b.x);
+  let hag = pos.y - ground;
+  let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
+  let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
+  let st = textureSampleLevel(tS, sLin, uvm, 0.0);
+  let wat = textureLoad(tW, mc, 0);
+  // the wind up here: the ground wind near the ground, the prevailing wind (stronger) higher up
+  let aloft = smoothstep(150.0, 900.0, hag);
+  let horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  let old = textureLoad(tC, p, 0);
+  // rising: over heat, inside growing cloud; sinking where gravity is heavy, rising where it is light
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y;
+  let back = pos - vec3f(horiz.x, rise, horiz.y) * dt;
+  let buv = vec3f((back.x - bo) / bs, (back.z - bo) / bs, back.y / (LAYER * LAYERS));
+  var c = textureSampleLevel(tC, sLin, buv, 0.0);
+  // air that comes in over the edge of the box brings the weather with it
+  let outside = max(max(-buv.x, buv.x - 1.0), max(-buv.y, buv.y - 1.0));
+  let edge = smoothstep(-0.06, 0.0, outside);
+  let wc = weatherCloud(pos);
+  let humid = holds(pos.y) * U.sky.y;
+  c = mix(c, vec4f(humid, wc, 0.0, 1.0), max(max(edge, dt / 240.0), step(U.b.w, 7.5)));     // (the first steps fill the whole box)
+
+  var vap = c.x; var cloud = c.y; var smoke = c.z * exp(-dt * 0.03);
+  if (hag < 0.0) { vap = 0.0; cloud = 0.0; smoke = 0.0; }
+  // the layer just above the ground takes up vapour and smoke from it
+  if (hag >= 0.0 && hag < LAYER && inMap > 0.5) {
+    let open = step(0.01, wat.r);
+    let boil = max(st.y - 100.0, 0.0) * open;
+    vap += dt * ((open * 0.0012 + st.x * 0.0004) * (1.0 + max(st.y, 0.0) * 0.03) + boil * 0.004);
+    smoke += dt * st.w * 0.5;
+  }
+  // rain being called down: the air over that spot is loaded with water
+  let call = U.sky.z * falloff(distance(pos.xz, U.rainAt.xy), U.sky.w) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
+  cloud += call * dt * 0.5;
+  // vapour the air cannot hold turns to cloud; cloud in dry air turns back
+  let cap = holds(pos.y);
+  if (vap > cap) { let k = (vap - cap) * min(dt * 0.6, 1.0); vap -= k; cloud += k; }
+  else { let k = min(cloud, (cap - vap) * min(dt * 0.05, 1.0)); cloud -= k; vap += k; }
+  // heavy cloud rains out (the rain reaching the ground is added up by the next stage)
+  let heavy = max(cloud - 0.55 * (1.0 - 0.6 * call), 0.0);
+  cloud -= heavy * min(dt * 0.25, 1.0);
+  // sunlight: how much gets here through the cloud and smoke toward the sun
+  var through = 0.0;
+  let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);
+  for (var k = 1; k <= 4; k++) {
+    let sp = pos + sdir * (f32(k) * 110.0);
+    let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
+    through += (s.y * 1.6 + s.z * 0.8) * step(sp.y, LAYER * LAYERS);
+  }
+  let light = exp(-through * 0.9);
+  textureStore(oC, p, vec4f(max(vap, 0.0), clamp(cloud, 0.0, 4.0), clamp(smoke, 0.0, 6.0), light));
+}
+`
+);
+var SKY2D = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+${CLOUD_COMMON}
+@group(1) @binding(0) var tC : texture_3d<f32>;
+@group(1) @binding(1) var sLin : sampler;
+@group(1) @binding(2) var oK : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let dim = vec3i(textureDimensions(tC)); let p = vec2i(id.xy);
+  if (p.x >= dim.x || p.y >= dim.y) { return; }
+  let bs = boxSize(); let bo = boxOrigin();
+  let pos = vec2f(bo + (f32(p.x) + 0.5) * bs / f32(dim.x), bo + (f32(p.y) + 0.5) * bs / f32(dim.y));
+  var rain = 0.0; var cloud = 0.0; var smoke = 0.0; var shade = 0.0;
+  let call = U.sky.z * falloff(distance(pos, U.rainAt.xy), U.sky.w);
+  for (var k = 0; k < dim.z; k++) {
+    let c = textureLoad(tC, vec3i(p, k), 0);
+    cloud += c.y; smoke += c.z;
+    rain += max(c.y - 0.55 * (1.0 - 0.6 * call), 0.0);
+    // the shadow falls along the sun's rays, not straight down
+    let y = (f32(k) + 0.5) * LAYER;
+    let sp = vec3f(pos.x + U.sun.x / max(U.sun.y, 0.15) * y, y, pos.y + U.sun.z / max(U.sun.y, 0.15) * y);
+    let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
+    shade += s.y * 1.6 + s.z * 0.8;
+  }
+  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55), cloud, smoke));
+}
+`
+);
+var FINE = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tFi : texture_2d<f32>;
+@group(1) @binding(1) var tW : texture_2d<f32>;
+@group(1) @binding(2) var tK : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+@group(1) @binding(5) var oFi : texture_storage_2d<rgba16float, write>;
+const N = 512;
+const CELL = 0.25;
+fn wrap(v : vec2i) -> vec2i { return ((v % N) + N) % N; }
+fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let p = vec2i(id.xy);
+  if (p.x >= N || p.y >= N) { return; }
+  let dt = U.a.x;
+  let o = vec2i(U.fine.xy); let po = vec2i(U.fine.zw);
+  let c = o + wrap(p - o);                               // which cell of the world this texel holds now
+  if (c.x < po.x || c.y < po.y || c.x >= po.x + N || c.y >= po.y + N) { textureStore(oFi, p, vec4f(0.0)); return; }
+  let q = (vec2f(c) + 0.5) * CELL;
+  let size = U.a.z * U.a.w; let uv = q / size;
+  let f0 = textureLoad(tFi, p, 0);
+  let fL = textureLoad(tFi, wrap(p + vec2i(-1, 0)), 0); let fR = textureLoad(tFi, wrap(p + vec2i(1, 0)), 0);
+  let fD = textureLoad(tFi, wrap(p + vec2i(0, -1)), 0); let fU = textureLoad(tFi, wrap(p + vec2i(0, 1)), 0);
+  let water = textureLoad(tW, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r;
+  let rain = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
+  let wind = length(textureSampleLevel(tWind, sLin, uv, 0.0).xy);
+
+  // footprints: pressed in where a foot comes down; slowly filled by wind, rain and time
+  var tread = f0.x * (1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0));
+  if (U.foot.z > 0.0) { tread = max(tread, U.foot.z * falloff(distance(q, U.foot.xy), 0.24)); }
+  // ripples: a small wave equation on the water, stirred by wading, by rain and by wind
+  var hgt = f0.y; var vel = f0.z;
+  if (water > 0.02) {
+    vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
+    vel *= exp(-dt * 1.1);
+    vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
+    let drop = step(1.0 - min(rain * 900.0, 0.2) * dt * 30.0, hashf(q + U.a.y * 7.13));
+    vel -= drop * 0.9;
+    vel += (hashf(q * 1.7 + U.a.y) - 0.5) * max(wind - 4.0, 0.0) * 0.02;
+    hgt = clamp(hgt + dt * vel, -0.25, 0.25);
+  } else { hgt *= 0.8; vel *= 0.8; }
+  // grass and loose things brushed aside where the player passes
+  let brushed = max(f0.w * (1.0 - dt * 0.7), falloff(distance(q, U.foot.xy), 0.9) * U.c1.x);
+  textureStore(oFi, p, vec4f(tread, hgt, vel, brushed));
+}
+`
+);
+
+// src/gpu/sim.js
+var F32 = "rgba32float";
+var F16 = "rgba16float";
+var UNF = "unfilterable-float";
+var MAX_BRUSHES = 8;
+var CYCLE = 8;
+var Field = class {
+  // n: cells per side; depth > 1 makes it a box (a 3D texture)
+  constructor(device, name, n, format, period = 1, phase = 0, depth = 1) {
+    this.name = name;
+    this.n = n;
+    this.depth = depth;
+    this.format = format;
+    this.period = period;
+    this.phase = phase;
+    this.dims = [n, n, depth];
+    this.tex = [0, 1].map((i) => {
+      const t = device.createTexture({ label: name + " " + "ab"[i], size: this.dims, dimension: depth > 1 ? "3d" : "2d", format, usage: USE.sim });
+      t.view = t.createView();
+      return t;
+    });
+  }
+  // Index of the current copy at the start of step s.
+  curAt(s) {
+    return s <= this.phase ? 0 : Math.ceil((s - this.phase) / this.period) & 1;
+  }
+  old(s) {
+    return this.tex[this.curAt(s)];
+  }
+  fresh(s) {
+    return this.tex[1 - this.curAt(s)];
+  }
+};
+var Sim = class {
+  constructor(gpu2) {
+    this.gpu = gpu2;
+    this.device = gpu2.device;
+    this.steps = 0;
+    this.fields = {};
+    this.stages = [];
+    this.off = /* @__PURE__ */ new Set();
+  }
+  field(name, n, format, period = 1, phase = 0, depth = 1) {
+    return this.fields[name] = new Field(this.device, name, n, format, period, phase, depth);
+  }
+  // inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field
+  async stage(name, code, inputs, outputs, { period = 1, phase = 0, samplers = 0, buffer = null, dispatch = 0 } = {}) {
+    const entries = [];
+    let b = 0;
+    for (const o of outputs) if (o.period !== period || o.phase !== phase) throw new Error(`stage "${name}" and field "${o.name}" disagree on when they run`);
+    for (const i of inputs) entries.push(L.tex(b++, "c", i.type || (i.f.format === F16 ? "float" : UNF), i.f.depth > 1 ? "3d" : "2d"));
+    for (let k = 0; k < samplers; k++) entries.push(L.samp(b++, "c"));
+    for (const o of outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? "3d" : "2d"));
+    if (buffer) entries.push(L.buf(b++, "c"));
+    const lay = layout(this.device, name, entries);
+    const pipeline = await computePipeline(this.device, name, [this.lU, lay], code.replaceAll("STAGE_PERIOD", period.toFixed(1)));
+    const groups = [];
+    for (let s = 0; s < CYCLE; s++) {
+      const res = [];
+      for (const i of inputs) res.push(i.f instanceof Field ? (i.fresh ? i.f.fresh(s) : i.f.old(s)).view : i.f.view);
+      for (let k = 0; k < samplers; k++) res.push(this.sLin);
+      for (const o of outputs) res.push(o.fresh(s).view);
+      if (buffer) res.push(buffer);
+      groups.push(bindGroup(this.device, name + " " + s, lay, res));
+    }
+    const o0 = outputs[0];
+    const st = {
+      name,
+      pipeline,
+      groups,
+      outputs,
+      period,
+      phase,
+      dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1]
+    };
+    this.stages.push(st);
+    return st;
+  }
+  async load(map2, progress = () => {
+  }) {
+    const { device } = this;
+    const n = map2.n;
+    this.n = n;
+    this.map = map2;
+    this.sLin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    this.tGround = texture2D(device, "ground", n, n, "r32float", USE.sampled | GPUTextureUsage.COPY_SRC);
+    device.queue.writeTexture({ texture: this.tGround }, map2.ground, { bytesPerRow: n * 4 }, [n, n]);
+    const Lf = this.field("L", n, F32), W = this.field("W", n, F32), F = this.field("F", n, F32);
+    const S = this.field("S", n, F16), X = this.field("X", n, F16), A = this.field("A", n, F16), M = this.field("M", n, F16);
+    const nw = Math.max(64, n >> 2);
+    const Wind = this.field("wind", nw, F16), Grav = this.field("grav", nw, F16);
+    const nc = n >= 1024 ? 96 : 48;
+    const C = this.field("C", nc, F16, 4, 1, 24), K = this.field("K", nc, F16, 4, 2);
+    this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
+    this.lU = layout(device, "sim uniforms", [L.ubo(0, "c")]);
+    this.bgU = bindGroup(device, "sim uniforms", this.lU, [this.ubo]);
+    const G2 = { f: this.tGround, type: UNF };
+    const fresh = (f) => ({ f, fresh: true });
+    progress(0.1, "Preparing gravity and wind");
+    await this.stage("gravity", GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
+    await this.stage("wind", WIND2, [{ f: Wind }, G2, { f: Lf }, { f: S }, { f: X }], [Wind], { samplers: 1 });
+    progress(0.3, "Preparing the water");
+    await this.stage("water flux", WATER_FLUX, [G2, { f: Lf }, { f: W }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
+    await this.stage("water depth", WATER_DEPTH, [G2, { f: Lf }, { f: W }, { f: F, fresh: true }, { f: S }, { f: M }, { f: Grav }, { f: K }], [W], { samplers: 1 });
+    progress(0.6, "Preparing sand and snow");
+    await this.stage("sand and snow", GRANULAR, [G2, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }], [Lf, A, M], { samplers: 1 });
+    progress(0.8, "Preparing fire and weather");
+    await this.stage("ground state", GROUND, [G2, { f: Lf }, { f: W }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }], [S, X], { samplers: 1 });
+    progress(0.9, "Preparing the sky");
+    await this.stage("clouds", CLOUDS, [{ f: C }, G2, { f: W }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1, period: 4, phase: 1 });
+    await this.stage("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1, period: 4, phase: 2 });
+    const Fi = this.field("Fi", FINE_N, F16);
+    this.fineOrigin = [0, 0];
+    this.finePrev = [0, 0];
+    await this.stage("fine detail", FINE, [{ f: Fi }, { f: W }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
+    this.maxParticles = 65536;
+    this.particleCount = this.maxParticles;
+    this.particleBuf = device.createBuffer({ label: "particles", size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.particleStage = await this.stage("particles", PARTICLES, [G2, fresh(Lf), fresh(W), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffer: this.particleBuf });
+    this.probeBuf = device.createBuffer({ label: "probe", size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.probeRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "probe read " + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.probe = new Float32Array(PROBES * PROBE_FLOATS);
+    this.probeAge = 0;
+    this.probePoints = new Float32Array(PROBES * 2);
+    await this.stage("probe", PROBE, [G2, fresh(Lf), fresh(W), fresh(S), fresh(M), fresh(Wind), fresh(Grav)], [], { samplers: 1, buffer: this.probeBuf });
+    this.reset();
+  }
+  // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
+  reset() {
+    const { device, map: map2 } = this;
+    const n = this.n;
+    this.lapse = map2.meta.airTemp / map2.meta.snowLine;
+    const make = {
+      L: () => {
+        const d = new Float32Array(n * n * 4);
+        for (let k = 0; k < n * n; k++) {
+          d[k * 4] = map2.layers[k * 4];
+          d[k * 4 + 1] = map2.layers[k * 4 + 1];
+          d[k * 4 + 2] = map2.layers[k * 4 + 2];
+        }
+        return d;
+      },
+      W: () => {
+        const d = new Float32Array(n * n * 4);
+        for (let k = 0; k < n * n; k++) d[k * 4] = map2.layers[k * 4 + 3];
+        return d;
+      },
+      S: () => {
+        const d = new Uint16Array(n * n * 4);
+        for (let k = 0; k < n * n; k++) {
+          d[k * 4] = toHalf(map2.soil[k * 4 + 2]);
+          d[k * 4 + 1] = toHalf(map2.meta.airTemp - Math.max(0, map2.ground[k]) * this.lapse);
+          d[k * 4 + 2] = toHalf(map2.soil[k * 4]);
+        }
+        return d;
+      },
+      X: () => {
+        const d = new Uint16Array(n * n * 4);
+        for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map2.soil[k * 4 + 3]);
+        return d;
+      },
+      wind: (f) => {
+        const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map2.meta.wind[0]), wz = toHalf(map2.meta.wind[1]);
+        for (let k = 0; k < f.n * f.n; k++) {
+          d[k * 4] = wx;
+          d[k * 4 + 1] = wz;
+        }
+        return d;
+      },
+      grav: (f) => {
+        const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1);
+        for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one;
+        return d;
+      }
+    };
+    for (const f of Object.values(this.fields)) {
+      const bytes = f.format === F32 ? 16 : 8, cells = f.n * f.n * f.depth;
+      const data = make[f.name] ? make[f.name](f) : f.format === F32 ? new Float32Array(cells * 4) : new Uint16Array(cells * 4);
+      for (const t of f.tex) device.queue.writeTexture({ texture: t }, data, { bytesPerRow: f.n * bytes, rowsPerImage: f.n }, f.dims);
+    }
+    if (this.particleBuf) device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
+    this.steps = 0;
+    this.probeReady = false;
+  }
+  destroy() {
+    for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
+    this.tGround?.destroy();
+    this.particleBuf?.destroy();
+    this.probeBuf?.destroy();
+    this.ubo?.destroy();
+    for (const r of this.probeRead || []) r.buf.destroy();
+  }
+  // The current copy of a field once `steps` steps have been taken.
+  view(name) {
+    const f = this.fields[name];
+    return f.tex[f.curAt(this.steps)].view;
+  }
+  // Index into per-cycle resources (for drawing bind groups) for the present state.
+  get phase() {
+    return this.steps % CYCLE;
+  }
+  static get CYCLE() {
+    return CYCLE;
+  }
+  viewAt(name, s) {
+    const f = this.fields[name];
+    return f.tex[f.curAt(s)].view;
+  }
+  // world: { time, dt, brushes: Float32Array(8*12), wind:[x,z], gust, rain, sunDir, sea:{tide, swell, period, dir} }
+  writeUniforms(world2) {
+    const u = this.ubo.data, m = this.map.meta;
+    u[0] = world2.dt;
+    u[1] = world2.time;
+    u[2] = this.map.cell;
+    u[3] = this.n;
+    u[4] = m.seaLevel;
+    u[5] = m.airTemp;
+    u[6] = this.lapse;
+    u[7] = this.steps;
+    u[8] = world2.wind[0];
+    u[9] = world2.wind[1];
+    u[10] = world2.gust || 0;
+    u[11] = world2.rain || 0;
+    u[12] = world2.sunDir[0];
+    u[13] = world2.sunDir[1];
+    u[14] = world2.sunDir[2];
+    u[15] = 1;
+    u[16] = world2.sea.tide;
+    u[17] = world2.sea.swell;
+    u[18] = world2.sea.period;
+    u[19] = world2.sea.dir;
+    const cam = world2.cam;
+    u[20] = cam.x;
+    u[21] = cam.y;
+    u[22] = cam.z;
+    u[24] = cam.dx;
+    u[25] = cam.dy;
+    u[26] = cam.dz;
+    u[28] = world2.sky.cloudiness;
+    u[29] = world2.sky.humidity;
+    u[30] = world2.sky.rainCall;
+    u[31] = world2.sky.rainRadius;
+    u[32] = world2.sky.rainX;
+    u[33] = world2.sky.rainZ;
+    const pl = world2.player;
+    this.finePrev[0] = this.fineOrigin[0];
+    this.finePrev[1] = this.fineOrigin[1];
+    this.fineOrigin[0] = Math.floor(pl.x / FINE_CELL) - FINE_N / 2;
+    this.fineOrigin[1] = Math.floor(pl.z / FINE_CELL) - FINE_N / 2;
+    if (this.steps === 0) {
+      this.finePrev[0] = this.fineOrigin[0] + 2 * FINE_N;
+    }
+    u[36] = this.fineOrigin[0];
+    u[37] = this.fineOrigin[1];
+    u[38] = this.finePrev[0];
+    u[39] = this.finePrev[1];
+    u[40] = world2.footX;
+    u[41] = world2.footZ;
+    u[42] = world2.footDown;
+    u[43] = world2.wade;
+    u[44] = pl.onGround ? 1 : 0;
+    u.set(world2.brushes, SIM_HEAD);
+    const src = this.map.sources;
+    for (let i = 0; i < 4; i++) {
+      const o = SIM_HEAD + MAX_BRUSHES * 12 + i * 4, s = src[i];
+      if (s) {
+        u[o] = s.x;
+        u[o + 1] = s.z;
+        u[o + 2] = s.rate;
+        u[o + 3] = s.radius;
+      } else {
+        u[o + 3] = 0;
+      }
+    }
+    const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
+    for (let i = 0; i < PROBES; i++) {
+      u[po + i * 4] = this.probePoints[i * 2];
+      u[po + i * 4 + 1] = this.probePoints[i * 2 + 1];
+    }
+    this.device.queue.writeBuffer(this.ubo, 0, u);
+  }
+  // Adds one step of the simulation to the frame's commands.
+  step(enc, world2) {
+    this.writeUniforms(world2);
+    const s = this.steps, c = s % CYCLE;
+    for (const st of this.stages) {
+      if (this.off.has(st.name) && s % st.period === st.phase) {
+        for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s) }, { texture: o.fresh(s) }, o.dims);
+      }
+    }
+    const pass = enc.beginComputePass();
+    pass.setBindGroup(0, this.bgU);
+    let n = 0;
+    for (const st of this.stages) {
+      if (s % st.period !== st.phase || this.off.has(st.name)) continue;
+      pass.setPipeline(st.pipeline);
+      pass.setBindGroup(1, st.groups[c]);
+      if (st === this.particleStage) pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
+      else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
+      n++;
+    }
+    pass.end();
+    this.steps++;
+    this._pending = null;
+    for (const r of this.probeRead) if (!r.busy) {
+      enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, r.buf.size);
+      this._pending = r;
+      break;
+    }
+    return n;
+  }
+  // Call after the frame's commands were submitted: starts reading the probe values back (they arrive a frame or two later).
+  afterSubmit() {
+    const r = this._pending;
+    if (!r) return;
+    this._pending = null;
+    r.busy = true;
+    r.buf.mapAsync(GPUMapMode.READ).then(() => {
+      this.probe.set(new Float32Array(r.buf.getMappedRange()));
+      r.buf.unmap();
+      r.busy = false;
+      this.probeAge = 0;
+      this.probeReady = true;
+    }, () => {
+      r.busy = false;
+    });
+  }
+  // Reads a whole field back to the CPU (for tests and for Reset checks; never during play).
+  async read(name) {
+    const f = this.fields[name];
+    const n = f.n;
+    const bytes = f.format === F32 ? 16 : 8;
+    const buf = this.device.createBuffer({ size: n * n * bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: f.tex[f.curAt(this.steps)] }, { buffer: buf, bytesPerRow: n * bytes }, [n, n]);
+    this.device.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const out = f.format === F32 ? new Float32Array(buf.getMappedRange().slice(0)) : new Uint16Array(buf.getMappedRange().slice(0));
+    buf.unmap();
+    buf.destroy();
+    return out;
+  }
+};
+
+// src/gpu/wgsl/common.js
+var FRAME_FLOATS = 88;
+var FRAME = (
+  /* wgsl */
+  `
+struct Frame {
+  viewProj : mat4x4f,
+  invViewProj : mat4x4f,
+  cam : vec4f,          // eye xyz, time
+  sunDir : vec4f,       // toward the sun
+  sunColor : vec4f,     // rgb, strength
+  skyTop : vec4f,
+  skyHorizon : vec4f,
+  fog : vec4f,          // rgb, density per metre
+  map : vec4f,          // size m, cell m, cells per side, sea level
+  viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
+  lod : vec4f,          // range of finest level, morph start fraction, -, -
+  player : vec4f,       // xyz, facing
+  misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
+  camRight : vec4f,
+  camUp : vec4f,
+  fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
+}
+@group(0) @binding(0) var<uniform> F : Frame;
+`
+);
+var FIELD_READ = (
+  /* wgsl */
+  `
+fn fieldBilinear(t : texture_2d<f32>, xz : vec2f) -> vec4f {
+  let m = vec2i(i32(F.map.z) - 1);
+  let f = xz / F.map.y - 0.5;
+  let fl = floor(f);
+  let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0);
+  let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0);
+  let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`
+);
+var FULLSCREEN_VS = (
+  /* wgsl */
+  `
+struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+`
+);
+var SKY = (
+  /* wgsl */
+  `
+fn skyColor(dir : vec3f) -> vec3f {
+  let up = clamp(dir.y, -0.2, 1.0);
+  var c = mix(F.skyHorizon.rgb, F.skyTop.rgb, pow(max(up, 0.0), 0.55));
+  c = mix(c, F.fog.rgb, smoothstep(0.12, -0.05, up));
+  let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  c += F.sunColor.rgb * (pow(s, 6.0) * 0.18 + pow(s, 48.0) * 0.5 + smoothstep(0.9993, 0.9997, s) * 30.0);
+  return c;
+}
+`
+);
+
+// src/gpu/wgsl/clouds.js
+var CLOUD_SAMPLE = (
+  /* wgsl */
+  `
+const BOX_TOP = 1920.0;
+fn boxUVW(p : vec3f) -> vec3f { let bs = 2.0 * F.map.x; return vec3f((p.x + 0.5 * F.map.x) / bs, (p.z + 0.5 * F.map.x) / bs, p.y / BOX_TOP); }
+`
+);
+var CLOUD_MARCH = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+${CLOUD_SAMPLE}
+@group(1) @binding(0) var tC : texture_3d<f32>;
+@group(1) @binding(1) var sLin : sampler;
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), p);
+}
+const STEPS = 22;
+@fragment fn fs(v : SOut) -> @location(0) vec4f {
+  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
+  let cam = F.cam.xyz;
+  // the stretch of this line of sight that lies inside the box, and above the sea
+  let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
+  let inv = 1.0 / (dir + vec3f(1e-5));
+  let ta = (vec3f(bo, 0.0, bo) - cam) * inv; let tb = (vec3f(bo + bs, BOX_TOP, bo + bs) - cam) * inv;
+  let tmin = min(ta, tb); let tmax = max(ta, tb);
+  let t0 = max(max(max(tmin.x, tmin.y), tmin.z), 0.0);
+  var t1 = min(min(min(tmax.x, tmax.y), tmax.z), 9000.0);
+  if (dir.y < 0.0) { t1 = min(t1, (cam.y - F.map.w) / -dir.y); }
+  if (t1 <= t0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let jit = fract(sin(dot(v.pos.xy + F.misc.x * 0.618, vec2f(12.9898, 78.233))) * 43758.5453);
+  var T = 1.0; var C = vec3f(0.0);
+  let sunL = F.sunColor.rgb * F.sunColor.a; let amb = mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
+  let toward = max(dot(dir, F.sunDir.xyz), 0.0);
+  let glow = 1.0 + 1.6 * pow(toward, 8.0);                     // cloud edges light up toward the sun
+  var tPrev = t0;
+  for (var i = 0; i < STEPS; i++) {
+    // steps grow with distance: fine near the eye, coarse far away
+    let f = (f32(i) + jit) / f32(STEPS);
+    let t = t0 + (t1 - t0) * f * (0.35 + 0.65 * f);
+    let fn1 = (f32(i) + 1.0) / f32(STEPS);
+    let ds = t0 + (t1 - t0) * fn1 * (0.35 + 0.65 * fn1) - tPrev;
+    tPrev += ds;
+    let c = textureSampleLevel(tC, sLin, boxUVW(cam + dir * t), 0.0);
+    let dens = c.y + c.z * 0.5;
+    if (dens > 0.004) {
+      let dT = exp(-dens * 0.011 * ds);
+      let smoky = c.z * 0.5 / dens;
+      let lit = (sunL * c.a * glow * 0.85 + amb) * mix(1.0, 0.10, smoky);
+      // far cloud takes on the colour of the air in between
+      let air = 1.0 - exp(-t * F.fog.a);
+      C += T * (1.0 - dT) * mix(lit, F.fog.rgb * 1.05, air);
+      T *= dT;
+      if (T < 0.02) { break; }
+    }
+  }
+  return vec4f(C, T);
+}
+`
+);
+
+// src/gpu/wgsl/terrain.js
+var TERRAIN = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tGround : texture_2d<f32>;   // ground height (m)
+@group(1) @binding(1) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
+@group(1) @binding(2) var tW : texture_2d<f32>;        // water depth, velocity x, velocity z, ice
+@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
+@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
+@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
+@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
+@group(1) @binding(9) var sRep : sampler;
+${FIELD_READ}
+${SKY}
+${CLOUD_SAMPLE}
+
+struct VOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) water : f32,        // water depth at this vertex
+  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
+}
+
+fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
+  let g = fieldBilinear(tGround, xz).r;
+  let l = fieldBilinear(tL, xz);
+  let w = fieldBilinear(tW, xz);
+  let solid = g + l.x + l.y + w.a;
+  return vec2f(solid + w.r, w.r);
+}
+
+@vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
+  var xz = inst.xy + grid * inst.z;
+  // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
+  let range = F.lod.x * exp2(inst.w);
+  let d = distance(xz, F.cam.xz);
+  let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
+  xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
+  let s = surfaceAt(xz);
+  var o : VOut;
+  o.world = vec3f(xz.x, s.x, xz.y);
+  o.water = s.y;
+  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
+  let seg = o.world - F.cam.xyz; let len = length(seg);
+  var T = 1.0; var C = vec3f(0.0);
+  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
+  for (var i = 0; i < 4; i++) {
+    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
+    let dens = c.y + c.z * 0.5;
+    let dT = exp(-dens * 0.011 * len * 0.25);
+    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
+    T *= dT;
+  }
+  o.haze = vec4f(C, T);
+  return o;
+}
+
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  if (n.y < 0.0) { n = -n; }
+  let xz = v.world.xz;
+  // near the player: footprints and ripples from the fine window tilt the surface a little
+  let fuv = xz / F.fine.x;
+  let near = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
+  var tread = 0.0;
+  if (near > 0.0) {
+    let e = 0.25 / F.fine.x;
+    let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
+    let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
+    let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
+    tread = f0.x * near;
+    let d = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
+    n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
+  }
+  let uv = xz / F.map.x;
+  let L = fieldBilinear(tL, xz);
+  let W = fieldBilinear(tW, xz);
+  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+
+  // what is on top, from the ground up
+  var c = vec3f(0.36, 0.37, 0.39);                                   // bare grey ground
+  // a measuring grid on the test ground: a line every 12 m, a bolder one every 96 m
+  let gw = fwidth(xz);
+  let g12 = abs(fract(xz / 12.0 + 0.5) - 0.5) * 12.0 / max(gw, vec2f(1e-4));
+  let g96 = abs(fract(xz / 96.0 + 0.5) - 0.5) * 96.0 / max(gw, vec2f(1e-4));
+  let fade12 = clamp(1.0 - max(gw.x, gw.y) / 3.0, 0.0, 1.0);
+  let fade96 = clamp(1.0 - max(gw.x, gw.y) / 24.0, 0.0, 1.0);
+  c *= 1.0 - 0.16 * fade12 * (1.0 - clamp(min(g12.x, g12.y), 0.0, 1.0)) - 0.22 * fade96 * (1.0 - clamp(min(g96.x, g96.y) * 0.6, 0.0, 1.0));
+  c = mix(c, vec3f(0.42, 0.43, 0.30), clamp(S.z, 0.0, 1.0) * 0.8);   // dry grass and other fuel
+  c = mix(c, vec3f(0.07, 0.065, 0.06), clamp(X.x, 0.0, 1.0));        // char
+  c = mix(c, vec3f(0.80, 0.66, 0.42), smoothstep(0.0, 0.25, L.x));   // sand
+  c = mix(c, vec3f(0.35, 0.62, 0.58), clamp(X.z, 0.0, 1.0) * smoothstep(0.0, 0.1, L.x));   // glass
+  c = mix(c, vec3f(0.62, 0.30, 0.10), smoothstep(0.0, 0.04, L.z));   // fallen leaves
+  c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.0, 0.03, L.w));   // ash
+  c = mix(c, vec3f(0.93, 0.95, 0.98), smoothstep(0.0, 0.12, L.y));   // snow
+  c *= 1.0 - 0.3 * tread * clamp((L.x + L.y) * 8.0 + S.x, 0.0, 1.0);  // footprints show in sand, snow and wet ground
+  c *= 1.0 - 0.45 * clamp(S.x, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.1, L.y));   // wet is darker
+  c = mix(c, vec3f(0.72, 0.86, 0.94), smoothstep(0.0, 0.08, W.a));   // ice
+
+  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
+  let sky = 0.5 + 0.5 * n.y;
+  let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
+  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+
+  // water: deeper is bluer and darker; the sky shows on it at a glancing angle
+  let view = normalize(F.cam.xyz - v.world);
+  if (W.r > 0.002) {
+    let depth = W.r;
+    let through = exp(-depth * vec3f(0.9, 0.35, 0.22));
+    var wc = col * through + vec3f(0.02, 0.10, 0.14) * (1.0 - through.b) * (0.4 + 0.6 * sun);
+    let fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
+    let refl = skyColor(reflect(-view, n));
+    wc = mix(wc, refl, fres);
+    let speed = length(W.yz);
+    wc += vec3f(0.9) * smoothstep(1.5, 5.0, speed) * 0.35;           // fast water shows white
+    col = mix(col, wc, smoothstep(0.002, 0.03, depth));
+  }
+  // fire glows
+  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
+
+  // air in between
+  let dist = distance(F.cam.xyz, v.world);
+  let fogAmt = 1.0 - exp(-dist * F.fog.a);
+  col = mix(col, skyColor(-view) * 0.9 + F.fog.rgb * 0.1, fogAmt);
+  col = col * v.haze.a + v.haze.rgb;
+  return vec4f(col, 1.0);
+}
+`
+);
+var SKY_PASS = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+@group(1) @binding(0) var tCloud : texture_2d<f32>;    // the cloud pass: light added (rgb), sky showing through (a)
+@group(1) @binding(1) var sLin : sampler;
+@group(1) @binding(2) var<uniform> CU : vec4f;         // part of the cloud picture in use: scale x, y, max x, y
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
+}
+@fragment fn fs(v : SOut) -> @location(0) vec4f {
+  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
+  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * CU.xy, CU.zw);
+  let cl = textureSampleLevel(tCloud, sLin, uv, 0.0);
+  return vec4f(skyColor(dir) * cl.a + cl.rgb, 1.0);
+}
+`
+);
+
+// src/gpu/wgsl/post.js
+var POST = (
+  /* wgsl */
+  `
+${FULLSCREEN_VS}
+struct P { scale : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y
+@group(0) @binding(0) var<uniform> U : P;
+@group(0) @binding(1) var tColor : texture_2d<f32>;
+@group(0) @binding(2) var sLin : sampler;
+fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display gamma
+  let a = x * (2.51 * x + 0.03);
+  let b = x * (2.43 * x + 0.59) + 0.14;
+  return pow(clamp(a / b, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+}
+@fragment fn fs(v : FsOut) -> @location(0) vec4f {
+  let uv = min(v.uv * U.scale.xy, U.scale.zw);
+  let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * 0.72;
+  return vec4f(tonemap(c), 1.0);
+}
+`
+);
+
+// src/gpu/figure.js
+function capsule(out, idx, x, y0, y1, z, r0, r1, part, seg = 10, rings = 4) {
+  const base = out.length / 7;
+  const ring = (y, r, ny) => {
+    for (let i = 0; i <= seg; i++) {
+      const a = i / seg * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), k = Math.sqrt(Math.max(0, 1 - ny * ny));
+      out.push(x + c * r, y, z + s * r, c * k, ny, s * k, part);
+    }
+  };
+  const rows = [];
+  for (let k = rings; k >= 1; k--) {
+    const t = k / rings * Math.PI / 2;
+    rows.push([y0 - Math.sin(t) * r0, Math.cos(t) * r0, -Math.sin(t)]);
+  }
+  rows.push([y0, r0, 0]);
+  rows.push([y1, r1, 0]);
+  for (let k = 1; k <= rings; k++) {
+    const t = k / rings * Math.PI / 2;
+    rows.push([y1 + Math.sin(t) * r1, Math.cos(t) * r1, Math.sin(t)]);
+  }
+  for (const [y, r, ny] of rows) ring(y, r, ny);
+  for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < seg; i++) {
+    const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+}
+function buildFigure() {
+  const v = [], idx = [];
+  capsule(v, idx, 0, 0.98, 1.36, 0, 0.19, 0.23, 0);
+  capsule(v, idx, 0, 1.63, 1.66, 0, 0.14, 0.14, 1, 10, 4);
+  capsule(v, idx, -0.11, 0.1, 0.88, 0, 0.075, 0.1, 2, 8, 2);
+  capsule(v, idx, 0.11, 0.1, 0.88, 0, 0.075, 0.1, 3, 8, 2);
+  capsule(v, idx, -0.31, 0.86, 1.38, 0, 0.055, 0.07, 4, 8, 2);
+  capsule(v, idx, 0.31, 0.86, 1.38, 0, 0.055, 0.07, 5, 8, 2);
+  return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
+}
+var FIGURE = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, -
+@group(1) @binding(0) var<uniform> O : Fig;
+struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @location(1) nrm : vec3f, @location(2) part : f32 }
+
+fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
+  let c = cos(a); let s = sin(a); let y = p.y - pivotY;
+  return vec3f(p.x, pivotY + y * c - p.z * s, y * s + p.z * c);
+}
+@vertex fn vs(@location(0) p : vec3f, @location(1) nrm : vec3f, @location(2) part : f32) -> VOut {
+  let go = clamp(O.anim.y / 3.0, 0.0, 1.0);
+  let ph = O.anim.x * 2.4;
+  let swing = sin(ph) * (0.35 + 0.45 * clamp(O.anim.y / 8.0, 0.0, 1.0)) * go + O.anim.z * 0.25;
+  var q = p; var nn = nrm;
+  if (part > 1.5 && part < 2.5) { q = rotX(q, 0.92, swing); nn = rotX(nn, 0.0, swing); }
+  else if (part > 2.5 && part < 3.5) { q = rotX(q, 0.92, -swing); nn = rotX(nn, 0.0, -swing); }
+  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, -swing * 0.8); nn = rotX(nn, 0.0, -swing * 0.8); }
+  else if (part > 4.5) { q = rotX(q, 1.40, swing * 0.8); nn = rotX(nn, 0.0, swing * 0.8); }
+  // lean into the run, bob with the steps
+  let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0);
+  q = rotX(q, 0.0, lean); nn = rotX(nn, 0.0, lean);
+  q.y += abs(sin(ph)) * 0.05 * go;
+  let c = cos(O.pos.w); let s = sin(O.pos.w);
+  let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
+  var o : VOut;
+  o.world = w; o.nrm = vec3f(c * nn.x - s * nn.z, nn.y, s * nn.x + c * nn.z); o.part = part;
+  o.pos = F.viewProj * vec4f(w, 1.0);
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let n = normalize(v.nrm);
+  var c = vec3f(0.78, 0.30, 0.16);                        // jacket
+  if (v.part > 0.5 && v.part < 1.5) { c = vec3f(0.86, 0.66, 0.52); }      // head
+  else if (v.part > 1.5 && v.part < 3.5) { c = vec3f(0.16, 0.19, 0.26); } // legs
+  let sun = max(dot(n, F.sunDir.xyz), 0.0);
+  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.5);
+  let view = normalize(F.cam.xyz - v.world);
+  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.25;   // a little rim light so it reads against anything
+  return vec4f(col, 1.0);
+}
+`
+);
+
+// src/gpu/wgsl/particles.js
+var PARTICLE_DRAW = (
+  /* wgsl */
+  `
+${FRAME}
+${PARTICLE_STRUCT}
+@group(1) @binding(0) var<storage, read> parts : array<Particle>;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) shape : f32 }
+
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  let pt = parts[ii];
+  var o : VOut;
+  let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
+  if (pt.life <= 0.0 || kind < 1) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  var size = vec2f(0.05); var col = vec4f(1.0); var minPx = 1.6; var shape = 0.0; var lit = 1.0;
+  let fade = smoothstep(0.0, 0.4, pt.life);
+  switch kind {
+    case 1 { size = vec2f(0.035); col = vec4f(0.86, 0.72, 0.50, 0.6); }
+    case 2 { size = vec2f(0.05); col = vec4f(1.0, 1.0, 1.0, 0.85); minPx = 2.0; }
+    case 3 { size = vec2f(0.10, 0.14); shape = 1.0; minPx = 2.5;
+             col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
+    case 4 { size = vec2f(0.018, 0.40); col = vec4f(0.78, 0.86, 1.0, 0.38); shape = 2.0; minPx = 1.2; }
+    case 5 { size = vec2f(0.05); col = vec4f(5.0, 1.7, 0.35, 0.0); lit = 0.0; minPx = 2.0; }
+    case 6 { size = vec2f(0.20); col = vec4f(1.0, 1.0, 1.0, 0.30); }
+    case 7 { size = vec2f(0.24); col = vec4f(0.45, 0.72, 0.90, 0.75); shape = 3.0; }
+    case 8 { size = vec2f(0.35 + pt.life * 0.9); col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.5, 0.0); lit = 0.0; }
+    case 9 { size = vec2f(clamp(4.6 - pt.life * 0.65, 1.0, 4.6)); col = vec4f(0.07, 0.07, 0.08, 0.22); }
+    default { size = vec2f(clamp(3.4 - pt.life * 0.7, 0.8, 3.4)); col = vec4f(0.96, 0.97, 1.0, 0.18); }
+  }
+  col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
+  // keep small things at least a pixel or two wide, and big soft things from filling the screen
+  let centre = F.viewProj * vec4f(pt.pos, 1.0);
+  let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
+  size = clamp(size, vec2f(minPx * px), vec2f(px * F.viewport.y * 0.22));
+  var right = F.camRight.xyz; var up = F.camUp.xyz;
+  if (shape == 2.0) {                           // a streak along the way it falls
+    up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
+    right = normalize(cross(up, F.cam.xyz - pt.pos));
+  } else if (shape == 1.0) {                    // a leaf tumbles
+    let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
+    let c = cos(a); let s = sin(a);
+    let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
+  }
+  let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
+  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.uv = corner;
+  let light = mix(1.0, F.sunColor.a * 0.55 + 0.45, lit);
+  o.color = vec4f(col.rgb * light, col.a);
+  o.shape = shape;
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  var a = 1.0;
+  let r = length(v.uv);
+  if (v.shape == 1.0) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
+  else if (v.shape == 2.0) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
+  else if (v.shape == 3.0) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
+  else { a = smoothstep(1.0, 0.35, r); }
+  if (v.color.a == 0.0) { return vec4f(v.color.rgb * a, 0.0); }        // glow: adds light
+  return vec4f(v.color.rgb * v.color.a * a, v.color.a * a);
+}
+`
+);
+
+// src/gpu/engine.js
+var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+var Engine = class {
+  constructor(gpu2) {
+    this.gpu = gpu2;
+    this.device = gpu2.device;
+    this.resLevel = 2;
+    this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
+    this.frameNo = 0;
+    this.time = 0;
+    this.onGpuDone = null;
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true };
+    this._afterSubmit = null;
+  }
+  async load(map2, progress = () => {
+  }) {
+    const { device, gpu: gpu2 } = this;
+    this.map = map2;
+    progress(0.05, "Sending the land to the graphics chip");
+    const cv = gpu2.canvas;
+    const dpr = Math.min(window.devicePixelRatio || 1, 4);
+    this.cw = Math.max(16, Math.round(cv.clientWidth * dpr));
+    this.ch = Math.max(16, Math.round(cv.clientHeight * dpr));
+    if (!gpu2.readback) {
+      cv.width = this.cw;
+      cv.height = this.ch;
+    }
+    this.hdrFormat = gpu2.features.has("rg11b10ufloat-renderable") ? "rg11b10ufloat" : "rgba16float";
+    this.color = texture2D(device, "picture", this.cw, this.ch, this.hdrFormat, USE.target);
+    this.depth = texture2D(device, "depth", this.cw, this.ch, "depth32float", GPUTextureUsage.RENDER_ATTACHMENT);
+    this.cloudDiv = 3;
+    this.cloudW = Math.ceil(this.cw / this.cloudDiv);
+    this.cloudH = Math.ceil(this.ch / this.cloudDiv);
+    this.cloudRT = texture2D(device, "cloud picture", this.cloudW, this.cloudH, "rgba16float", USE.target);
+    if (gpu2.readback) this.presentTex = texture2D(device, "present", this.cw, this.ch, "rgba8unorm", USE.targetRead);
+    this.sim = new Sim(gpu2);
+    await this.sim.load(map2, (f, text) => progress(0.05 + f * 0.3, text));
+    progress(0.3, "Preparing the picture");
+    this.frameUBO = uniformBuffer(device, "frame", FRAME_FLOATS);
+    this.sLin = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+    this.sLinClamp = this.sLin;
+    this.sRep = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
+    this.lFrame = layout(device, "frame", [L.ubo(0, "vf")]);
+    this.bgFrame = bindGroup(device, "frame", this.lFrame, [this.frameUBO]);
+    this.lod = new TerrainLOD(map2);
+    const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
+    for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) {
+      verts[k++] = i;
+      verts[k++] = j;
+    }
+    const idx = new Uint16Array(GRID * GRID * 6);
+    for (let j = 0, k = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
+      const a = j * (GRID + 1) + i, b = a + 1, c = a + GRID + 1, d = c + 1;
+      if (i + j & 1) {
+        idx[k++] = a;
+        idx[k++] = c;
+        idx[k++] = b;
+        idx[k++] = b;
+        idx[k++] = c;
+        idx[k++] = d;
+      } else {
+        idx[k++] = a;
+        idx[k++] = c;
+        idx[k++] = d;
+        idx[k++] = a;
+        idx[k++] = d;
+        idx[k++] = b;
+      }
+    }
+    this.gridVB = device.createBuffer({ label: "grid", size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.gridVB, 0, verts);
+    this.gridIB = device.createBuffer({ label: "grid index", size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.gridIB, 0, idx);
+    this.gridIndexCount = idx.length;
+    this.instVB = device.createBuffer({ label: "terrain instances", size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.lTerrain = layout(device, "terrain fields", [
+      L.tex(0, "vf", "unfilterable-float"),
+      L.tex(1, "vf", "unfilterable-float"),
+      L.tex(2, "vf", "unfilterable-float"),
+      L.tex(3, "f"),
+      L.tex(4, "f"),
+      L.samp(5, "vf"),
+      L.tex(6, "f"),
+      L.tex(7, "v", "float", "3d"),
+      L.tex(8, "f"),
+      L.samp(9, "f")
+    ]);
+    this.bgTerrain = [];
+    for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
+      device,
+      "terrain fields " + c,
+      this.lTerrain,
+      [
+        this.sim.tGround.view,
+        this.sim.viewAt("L", c),
+        this.sim.viewAt("W", c),
+        this.sim.viewAt("S", c),
+        this.sim.viewAt("X", c),
+        this.sLin,
+        this.sim.viewAt("K", c),
+        this.sim.viewAt("C", c),
+        this.sim.viewAt("Fi", c),
+        this.sRep
+      ]
+    ));
+    const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
+    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], TERRAIN, {
+      buffers: [
+        { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] },
+        { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 1, offset: 0, format: "float32x4" }] }
+      ],
+      targets: [{ format: this.hdrFormat }],
+      depth: depthState,
+      cullMode: "none"
+    });
+    progress(0.6, "Preparing the sky");
+    this.cloudUBO = uniformBuffer(device, "cloud picture", 4);
+    this.lSky = layout(device, "sky", [L.tex(0, "f"), L.samp(1, "f"), L.ubo(2, "f")]);
+    this.bgSky = bindGroup(device, "sky", this.lSky, [this.cloudRT.view, this.sLin, this.cloudUBO]);
+    this.pSky = await renderPipeline(device, "sky", [this.lFrame, this.lSky], SKY_PASS, {
+      targets: [{ format: this.hdrFormat }],
+      depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" }
+    });
+    this.lCloud = layout(device, "cloud march", [L.tex(0, "f", "float", "3d"), L.samp(1, "f")]);
+    this.bgCloud = [];
+    for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, "cloud march " + c, this.lCloud, [this.sim.viewAt("C", c), this.sLinClamp]));
+    this.pCloud = await renderPipeline(device, "cloud march", [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: "rgba16float" }] });
+    this._cloudPass = { colorAttachments: [{ view: this.cloudRT.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
+    const fig = buildFigure();
+    this.figVB = device.createBuffer({ label: "figure", size: fig.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.figVB, 0, fig.vertices);
+    this.figIB = device.createBuffer({ label: "figure index", size: Math.ceil(fig.indices.byteLength / 4) * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.figIB, 0, fig.indices);
+    this.figCount = fig.indices.length;
+    this.figUBO = uniformBuffer(device, "figure", 8);
+    this.lFig = layout(device, "figure", [L.ubo(0, "vf")]);
+    this.bgFig = bindGroup(device, "figure", this.lFig, [this.figUBO]);
+    this.pFig = await renderPipeline(device, "figure", [this.lFrame, this.lFig], FIGURE, {
+      buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32" }] }],
+      targets: [{ format: this.hdrFormat }],
+      depth: depthState,
+      cullMode: "back"
+    });
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true)]);
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf]);
+    this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], PARTICLE_DRAW, {
+      topology: "triangle-strip",
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
+      depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
+    });
+    this.postUBO = uniformBuffer(device, "post", 4);
+    this.lPost = layout(device, "post", [L.ubo(0, "f"), L.tex(1, "f"), L.samp(2, "f")]);
+    this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
+    this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
+    this._mainPass = {
+      colorAttachments: [{ view: this.color.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }],
+      depthStencilAttachment: { view: this.depth.view, depthLoadOp: "clear", depthStoreOp: "discard", depthClearValue: 0 }
+    };
+    this._finalPass = { colorAttachments: [{ view: null, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
+    progress(1, "Ready");
+  }
+  setResolution(level) {
+    this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level));
+  }
+  get renderW() {
+    return Math.max(8, Math.round(this.cw * RES_STEPS[this.resLevel] / 2) * 2);
+  }
+  get renderH() {
+    return Math.max(8, Math.round(this.ch * RES_STEPS[this.resLevel] / 2) * 2);
+  }
+  megapixels() {
+    return this.renderW * this.renderH / 1e6;
+  }
+  // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }
+  frame(scene2) {
+    const { device, gpu: gpu2 } = this;
+    if (gpu2.lost) return;
+    const cam = scene2.camera, w = this.renderW, h = this.renderH;
+    this.frameNo++;
+    this.time += scene2.dt;
+    const u = this.frameUBO.data, sky = scene2.sky;
+    u.set(cam.viewProj, 0);
+    u.set(cam.invViewProj, 16);
+    u[32] = cam.x;
+    u[33] = cam.y;
+    u[34] = cam.z;
+    u[35] = this.time;
+    u[36] = sky.sunDir[0];
+    u[37] = sky.sunDir[1];
+    u[38] = sky.sunDir[2];
+    u[40] = sky.sunColor[0];
+    u[41] = sky.sunColor[1];
+    u[42] = sky.sunColor[2];
+    u[43] = sky.sunColor[3];
+    u[44] = sky.skyTop[0];
+    u[45] = sky.skyTop[1];
+    u[46] = sky.skyTop[2];
+    u[48] = sky.skyHorizon[0];
+    u[49] = sky.skyHorizon[1];
+    u[50] = sky.skyHorizon[2];
+    u[52] = sky.fog[0];
+    u[53] = sky.fog[1];
+    u[54] = sky.fog[2];
+    u[55] = sky.fog[3];
+    u[56] = this.map.size;
+    u[57] = this.map.cell;
+    u[58] = this.map.n;
+    u[59] = this.map.meta.seaLevel;
+    u[60] = w;
+    u[61] = h;
+    u[62] = 1 / w;
+    u[63] = 1 / h;
+    u[64] = this.lod.range0;
+    u[65] = 0.7;
+    u[68] = scene2.player.x;
+    u[69] = scene2.player.y;
+    u[70] = scene2.player.z;
+    u[71] = scene2.player.yaw;
+    u[72] = this.frameNo;
+    u[73] = scene2.dt;
+    u[74] = 1;
+    u[75] = 2 * Math.tan(cam.fov / 2) / h;
+    u[84] = 128;
+    u[85] = (this.sim.fineOrigin[0] + 256) * 0.25;
+    u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
+    u[76] = cam.view[0];
+    u[77] = cam.view[4];
+    u[78] = cam.view[8];
+    u[80] = cam.view[1];
+    u[81] = cam.view[5];
+    u[82] = cam.view[9];
+    device.queue.writeBuffer(this.frameUBO, 0, u);
+    const p = this.postUBO.data;
+    p[0] = w / this.cw;
+    p[1] = h / this.ch;
+    p[2] = (w - 0.5) / this.cw;
+    p[3] = (h - 0.5) / this.ch;
+    device.queue.writeBuffer(this.postUBO, 0, p);
+    const pl = scene2.player, fu = this.figUBO.data;
+    fu[0] = pl.x;
+    fu[1] = pl.y;
+    fu[2] = pl.z;
+    fu[3] = pl.yaw;
+    fu[4] = pl.stride;
+    fu[5] = pl.speed;
+    fu[6] = pl.onGround ? 0 : 1;
+    device.queue.writeBuffer(this.figUBO, 0, fu);
+    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
+    if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
+    const c = this.counts;
+    c.passes = 0;
+    c.draws = 0;
+    c.tris = 0;
+    c.instances = nInst;
+    c.stages = 0;
+    const enc = device.createCommandEncoder();
+    if (this.parts.sim) {
+      c.stages = this.sim.step(enc, scene2.world);
+      c.passes++;
+    }
+    const cwv = Math.max(4, Math.ceil(w / this.cloudDiv)), chv = Math.max(4, Math.ceil(h / this.cloudDiv));
+    const cu = this.cloudUBO.data;
+    cu[0] = cwv / this.cloudW;
+    cu[1] = chv / this.cloudH;
+    cu[2] = (cwv - 0.5) / this.cloudW;
+    cu[3] = (chv - 0.5) / this.cloudH;
+    device.queue.writeBuffer(this.cloudUBO, 0, cu);
+    if (this.parts.clouds) {
+      const cp = enc.beginRenderPass(this._cloudPass);
+      c.passes++;
+      cp.setViewport(0, 0, cwv, chv, 0, 1);
+      cp.setScissorRect(0, 0, cwv, chv);
+      cp.setPipeline(this.pCloud);
+      cp.setBindGroup(0, this.bgFrame);
+      cp.setBindGroup(1, this.bgCloud[this.sim.phase]);
+      cp.draw(3);
+      c.draws++;
+      c.tris++;
+      cp.end();
+    }
+    const mp = enc.beginRenderPass(this._mainPass);
+    c.passes++;
+    mp.setViewport(0, 0, w, h, 0, 1);
+    mp.setScissorRect(0, 0, w, h);
+    mp.setBindGroup(0, this.bgFrame);
+    if (nInst) {
+      mp.setPipeline(this.pTerrain);
+      mp.setBindGroup(1, this.bgTerrain[this.sim.phase]);
+      mp.setVertexBuffer(0, this.gridVB);
+      mp.setVertexBuffer(1, this.instVB);
+      mp.setIndexBuffer(this.gridIB, "uint16");
+      mp.drawIndexed(this.gridIndexCount, nInst);
+      c.draws++;
+      c.tris += this.lod.tris;
+    }
+    if (this.parts.figure) {
+      mp.setPipeline(this.pFig);
+      mp.setBindGroup(1, this.bgFig);
+      mp.setVertexBuffer(0, this.figVB);
+      mp.setIndexBuffer(this.figIB, "uint16");
+      mp.drawIndexed(this.figCount);
+      c.draws++;
+      c.tris += this.figCount / 3;
+    }
+    if (this.parts.sky) {
+      mp.setPipeline(this.pSky);
+      mp.setBindGroup(1, this.bgSky);
+      mp.draw(3);
+      c.draws++;
+      c.tris++;
+    }
+    if (this.parts.particles && this.parts.sim) {
+      mp.setPipeline(this.pParts);
+      mp.setBindGroup(1, this.bgParts);
+      mp.draw(4, this.sim.particleCount);
+      c.draws++;
+      c.tris += this.sim.particleCount * 2;
+    }
+    mp.end();
+    let after = null;
+    this._finalPass.colorAttachments[0].view = gpu2.readback ? this.presentTex.view : gpu2.context.getCurrentTexture().createView();
+    const fp = enc.beginRenderPass(this._finalPass);
+    c.passes++;
+    fp.setPipeline(this.pPost);
+    fp.setBindGroup(0, this.bgPost);
+    fp.draw(3);
+    c.draws++;
+    c.tris++;
+    fp.end();
+    if (gpu2.readback) after = readbackPresent(gpu2, enc, this.presentTex, this.cw, this.ch);
+    device.queue.submit([enc.finish()]);
+    if (this.parts.sim) this.sim.afterSubmit();
+    if (after) after();
+    if (this.onGpuDone) {
+      const t0 = performance.now(), no = this.frameNo;
+      device.queue.onSubmittedWorkDone().then(() => this.onGpuDone(no, performance.now() - t0), () => {
+      });
+    }
+  }
+  // Runs the simulation alone, without drawing (tests, and settling a map while loading).
+  async simulate(steps, world2) {
+    for (let i = 0; i < steps; i++) {
+      const enc = this.device.createCommandEncoder();
+      world2.time += world2.dt;
+      this.sim.step(enc, world2);
+      this.device.queue.submit([enc.finish()]);
+      this.sim.afterSubmit();
+      if ((i & 7) === 7) await this.device.queue.onSubmittedWorkDone();
+    }
+    await this.device.queue.onSubmittedWorkDone();
+  }
+  destroy() {
+    this.sim?.destroy();
+    for (const k of Object.keys(this)) {
+      const v = this[k];
+      if (v && typeof v.destroy === "function" && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy();
+    }
+  }
+};
+
+// src/core/bench.js
+var MAXF = 24e3;
+var COST_SETTLE = 8;
+var COST_MEASURE = 14;
+var BenchDriver = class {
+  constructor() {
+    this.moveX = 0;
+    this.moveY = 0;
+    this.sprint = false;
+    this.jumpPressed = false;
+    this.jumpHeld = false;
+    this.lookDX = 0;
+    this.lookDY = 0;
+    this.power = [0, 1, 2, 3].map(() => ({ down: false, since: 0, pressed: false, released: false, heldMs: 0, drag: 0 }));
+    this.wantPitch = 0.2;
+    this.wp = 0;
+    this.castIdx = 0;
+    this.t = 0;
+  }
+  begin(segment) {
+    this.seg = segment;
+    this.wp = 0;
+    this.castIdx = 0;
+    this.t = 0;
+    this.wantPitch = 0.2;
+    this.sweep = 0;
+    for (const p of this.power) {
+      p.down = false;
+      p.pressed = false;
+      p.released = false;
+    }
+  }
+  take() {
+    this.lookDX = 0;
+    this.lookDY = 0;
+    this.jumpPressed = false;
+    for (const p of this.power) {
+      p.pressed = false;
+      p.released = false;
+    }
+  }
+  setCharge() {
+  }
+  releaseAll() {
+    for (const p of this.power) {
+      if (p.down) {
+        p.down = false;
+        p.released = true;
+      }
+    }
+    this.moveX = this.moveY = 0;
+  }
+  // t: seconds into the segment. Sets this frame's "thumbs".
+  update(t, dt, player2, camera2, nowMs) {
+    const seg = this.seg;
+    this.t = t;
+    let wantYaw = camera2.yaw;
+    const go = seg.go || [];
+    if (this.wp < go.length) {
+      const w = go[this.wp], dx = w[0] - player2.x, dz = w[1] - player2.z, d = Math.hypot(dx, dz);
+      if (d < 6) this.wp++;
+      wantYaw = Math.atan2(dx, -dz);
+      const gait = w[2] || seg.gait || "run";
+      this.moveX = 0;
+      this.moveY = gait === "walk" ? 0.5 : 0.9;
+      this.sprint = gait === "sprint";
+    } else {
+      this.moveX = 0;
+      this.moveY = 0;
+      this.sprint = false;
+      if (seg.face !== void 0) wantYaw = seg.face;
+    }
+    const casts = seg.casts || [];
+    let holding = null;
+    for (let i = 0; i < casts.length; i++) {
+      const c = casts[i], end = c.t + (c.hold || 0.1);
+      if (t >= c.t && t < end) holding = c;
+    }
+    for (let i = 0; i < 4; i++) {
+      const p = this.power[i];
+      const want = holding && holding.power === i;
+      if (want && !p.down) {
+        p.down = true;
+        p.pressed = true;
+        p.since = nowMs;
+        p.heldMs = 0;
+      } else if (!want && p.down) {
+        p.down = false;
+        p.released = true;
+        p.heldMs = nowMs - p.since;
+      }
+      if (p.down) p.heldMs = nowMs - p.since;
+    }
+    if (holding) {
+      this.wantPitch = holding.pitch !== void 0 ? holding.pitch : 0.16;
+      if (holding.yaw !== void 0) wantYaw = holding.yaw;
+      if (holding.sweep) wantYaw += Math.sin((t - holding.t) * 1.6) * holding.sweep;
+      if (holding.jump && Math.floor((t - holding.t) * 2) !== Math.floor((t - dt - holding.t) * 2)) this.jumpPressed = true;
+    } else this.wantPitch = seg.pitch !== void 0 ? seg.pitch : 0.2;
+    if (seg.jumpEvery && Math.floor(t / seg.jumpEvery) !== Math.floor((t - dt) / seg.jumpEvery)) this.jumpPressed = true;
+    const dy = wrapAngle(wantYaw - camera2.yaw), dp = this.wantPitch - camera2.pitch;
+    const k = Math.min(1, dt * 3.5);
+    this.lookDX = dy * k / camera2.sens;
+    this.lookDY = dp * k / camera2.sens;
+  }
+};
+var Benchmark = class {
+  // hooks: { setPart(name, on), parts: [names], teleport(x, z, yaw), governor, info() -> {lines}, resLabel() }
+  constructor(script, hooks) {
+    this.script = script;
+    this.h = hooks;
+    this.interval = new Float32Array(MAXF);
+    this.js = new Float32Array(MAXF);
+    this.total = new Float32Array(MAXF);
+    this.res = new Float32Array(MAXF);
+    this.seg = new Uint8Array(MAXF);
+    this.costing = new Uint8Array(MAXF);
+    this.n = 0;
+    this.running = false;
+    this.driver = new BenchDriver();
+    this.hitches = [];
+    this.costs = [];
+    this.changes = [];
+    this.errors = [];
+    this.segIndex = -1;
+    this.segStart = 0;
+    this.t0 = 0;
+    this.cost = null;
+  }
+  get duration() {
+    return this.script.reduce((a, s) => a + s.dur, 0);
+  }
+  start(nowMs) {
+    this.n = 0;
+    this.running = true;
+    this.t0 = nowMs;
+    this.elapsed = 0;
+    this.segIndex = -1;
+    this.segEnd = 0;
+    this.hitches.length = 0;
+    this.costs.length = 0;
+    this.changes.length = 0;
+    this.errors.length = 0;
+    this.cost = null;
+    this._next();
+  }
+  _next() {
+    this.segIndex++;
+    if (this.segIndex >= this.script.length) {
+      this.running = false;
+      this.driver.releaseAll();
+      return;
+    }
+    const s = this.script[this.segIndex];
+    this.segStart = this.elapsed;
+    this.segEnd = this.elapsed + s.dur;
+    this.driver.begin(s);
+    if (s.at) this.h.teleport(s.at[0], s.at[1], s.yaw || 0);
+    if (s.cost) this._beginCost(s.name);
+    this.h.mark("bench: " + s.name);
+  }
+  // Call at the start of each frame; returns the driver to use as input.
+  frame(dt, nowMs, player2, camera2) {
+    this.elapsed += dt;
+    if (this.elapsed >= this.segEnd && !this.cost) this._next();
+    if (!this.running) return null;
+    this.driver.update(this.elapsed - this.segStart, dt, player2, camera2, nowMs);
+    if (this.cost) this._stepCost();
+    return this.driver;
+  }
+  // Call at the end of each frame with what was measured. total is filled in later by gpuDone().
+  record(interval, js, megapixels, events2, nowMs) {
+    const i = this.n;
+    if (i >= MAXF) return -1;
+    this.interval[i] = interval;
+    this.js[i] = js;
+    this.total[i] = 0;
+    this.res[i] = megapixels;
+    this.seg[i] = this.segIndex;
+    this.costing[i] = this.cost ? 1 : 0;
+    if (interval > 50 && i > 5 && !this.cost) this.hitches.push({ t: this.elapsed, ms: interval, why: events2.near(nowMs, 300).filter((e) => !e.startsWith("bench:")).slice(-3).join("; ") || "no event near it" });
+    this.n++;
+    return i;
+  }
+  gpuDone(i, total) {
+    if (i >= 0 && i < MAXF) {
+      this.total[i] = total;
+      if (this.cost) this.cost.samples.push(total);
+    }
+  }
+  // ---- what each part costs: off alone for a moment, compared with everything on just before and after
+  _beginCost(label) {
+    this.h.governor.enabled = false;
+    this.cost = { label, parts: this.h.parts.slice(), idx: -1, phase: "base", frames: 0, samples: [], base: [], rows: [] };
+  }
+  _stepCost() {
+    const c = this.cost;
+    c.frames++;
+    if (c.frames === COST_SETTLE) c.samples.length = 0;
+    if (c.frames < COST_SETTLE + COST_MEASURE) return;
+    const med = median(c.samples);
+    if (c.phase === "base") {
+      c.base.push(med);
+      c.idx++;
+      if (c.idx >= c.parts.length) {
+        this._endCost();
+        return;
+      }
+      this.h.setPart(c.parts[c.idx], false);
+      c.phase = "off";
+    } else {
+      c.rows.push({ part: c.parts[c.idx], off: med, before: c.base[c.base.length - 1] });
+      this.h.setPart(c.parts[c.idx], true);
+      c.phase = "base";
+    }
+    c.frames = 0;
+    c.samples.length = 0;
+  }
+  _endCost() {
+    const c = this.cost;
+    const rows = c.rows.map((r, i) => ({ part: r.part, ms: (c.base[i] + c.base[i + 1]) / 2 - r.off }));
+    this.costs.push({ label: c.label, at: this.elapsed, base: median(c.base), rows });
+    this.cost = null;
+    this.h.governor.enabled = true;
+    this.segEnd = Math.min(this.segEnd, this.elapsed);
+  }
+  note(text) {
+    this.changes.push({ t: this.elapsed, text });
+  }
+  report() {
+    const n = this.n, info = this.h.info();
+    const pick = (arr, f) => {
+      const out = [];
+      for (let i = 10; i < n; i++) if (f(i)) out.push(arr[i]);
+      return out;
+    };
+    const play2 = (i) => !this.costing[i];
+    const iv = summarize(pick(this.interval, play2)), js = summarize(pick(this.js, play2));
+    const tot = summarize(pick(this.total, (i) => play2(i) && this.total[i] > 0));
+    const target = info.target, refresh = info.refresh;
+    const lateIv = pick(this.interval, play2).filter((v) => v > target + refresh * 0.5).length;
+    const lateGpu = pick(this.total, (i) => play2(i) && this.total[i] > target).length;
+    const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2);
+    const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+    const L2 = [];
+    L2.push(`=== BIOMES BENCH build ${info.build} ${(/* @__PURE__ */ new Date()).toISOString()} ===`);
+    for (const l of info.lines) L2.push(l);
+    const secs = pick(this.interval, play2).reduce((a, b) => a + b, 0) / 1e3;
+    L2.push(`overall: ${f1(secs)} s played, ${iv.n} frames, ${f2(iv.n / secs)} fps; late frames ${lateIv} (${f2(100 * lateIv / Math.max(1, iv.n))} %); GPU not done within ${f1(target)} ms: ${lateGpu} (${f2(100 * lateGpu / Math.max(1, tot.n))} %); hitches over 50 ms: ${this.hitches.length}`);
+    L2.push(`frame interval ms: p50 ${f1(iv.p50)} p95 ${f1(iv.p95)} p99 ${f1(iv.p99)} max ${f1(iv.max)}`);
+    L2.push(`start of frame to GPU finished, ms: p50 ${f1(tot.p50)} p95 ${f1(tot.p95)} p99 ${f1(tot.p99)} max ${f1(tot.max)}`);
+    L2.push(`page work ms: mean ${f2(js.mean)} p95 ${f2(js.p95)} max ${f1(js.max)}`);
+    const hist = /* @__PURE__ */ new Map();
+    let mpSum = 0, mpN = 0;
+    for (let i = 10; i < n; i++) if (play2(i)) {
+      const k = f2(this.res[i]);
+      hist.set(k, (hist.get(k) || 0) + 1);
+      mpSum += this.res[i];
+      mpN++;
+    }
+    L2.push("resolution held (MP: share of time): " + [...hist.entries()].sort((a, b) => b[0] - a[0]).map(([k, v]) => `${k}: ${Math.round(100 * v / mpN)}%`).join("  ") + `  (mean ${f2(mpSum / Math.max(1, mpN))} MP)`);
+    L2.push("-- minute by minute: fps | late % | GPU finished p95 ms | page ms | MP --");
+    let acc = 0, start = 10, minute = 0;
+    for (let i = 10; i <= n; i++) {
+      if (i < n) acc += this.interval[i];
+      if (acc >= 6e4 || i === n) {
+        const a = [], t = [], j = [], r = [];
+        for (let k = start; k < i; k++) if (play2(k)) {
+          a.push(this.interval[k]);
+          if (this.total[k] > 0) t.push(this.total[k]);
+          j.push(this.js[k]);
+          r.push(this.res[k]);
+        }
+        if (a.length > 30) {
+          const sa = summarize(a), st = summarize(t), sj = summarize(j), sr = summarize(r);
+          const late = a.filter((v) => v > target + refresh * 0.5).length;
+          L2.push(`min ${++minute}: ${f2(1e3 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p95)} | ${f2(sj.mean)} | ${f2(sr.mean)}`);
+        }
+        acc = 0;
+        start = i;
+      }
+    }
+    L2.push("-- by part of the route: name | s | fps | late % | GPU finished p50/p95 ms --");
+    for (let s = 0; s < this.script.length; s++) {
+      const a = [], t = [];
+      for (let k = 10; k < n; k++) if (this.seg[k] === s && play2(k)) {
+        a.push(this.interval[k]);
+        if (this.total[k] > 0) t.push(this.total[k]);
+      }
+      if (a.length < 20) continue;
+      const sa = summarize(a), st = summarize(t), late = a.filter((v) => v > target + refresh * 0.5).length;
+      L2.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1e3)} | ${f2(1e3 / sa.mean)} | ${f2(100 * late / a.length)} | ${f1(st.p50)}/${f1(st.p95)}`);
+    }
+    L2.push("-- what each part costs: ms saved (start of frame to GPU finished) when it alone is switched off --");
+    for (const c of this.costs) {
+      L2.push(`[${c.label} at ${mmss(c.at)}, everything on: ${f1(c.base)} ms]`);
+      L2.push("  " + c.rows.map((r) => `${r.part} ${r.ms >= 0 ? "" : "-"}${f1(Math.abs(r.ms))}`).join(" | "));
+    }
+    L2.push("counts: " + info.counts);
+    L2.push(`-- quality changes (${this.changes.length}) --`);
+    for (const c of this.changes.slice(0, 40)) L2.push(`${mmss(c.t)} ${c.text}`);
+    if (this.changes.length > 40) L2.push(`... and ${this.changes.length - 40} more`);
+    L2.push(`-- hitches over 50 ms (${this.hitches.length}) --`);
+    for (const h of this.hitches.slice(0, 30)) L2.push(`${mmss(h.t)} ${Math.round(h.ms)} ms: ${h.why}`);
+    if (this.hitches.length > 30) L2.push(`... and ${this.hitches.length - 30} more`);
+    L2.push("errors: " + (this.errors.length ? this.errors.join(" | ") : "none"));
+    L2.push("=== end ===");
+    return L2.join("\n");
+  }
+};
+function median(a) {
+  if (!a.length) return 0;
+  const b = Float64Array.from(a).sort();
+  return b[b.length >> 1];
+}
+
+// src/game/benchscript.js
+var WIND3 = 0;
+var FIRE2 = 1;
+var WATER2 = 2;
+var GRAV = 3;
+function testScript(totalSeconds = 600) {
+  const s = [
+    { name: "start, calm (parts measured)", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, cost: true },
+    {
+      name: "walk, run, jump",
+      dur: 25,
+      go: [[1520, 1525, "walk"], [1490, 1600], [1440, 1640, "sprint"]],
+      jumpEvery: 4,
+      casts: [{ t: 6, power: WIND3 }, { t: 14, power: GRAV }, { t: 20, power: WATER2 }]
+    },
+    {
+      name: "hollow: water, gravity, wind",
+      dur: 45,
+      at: [1440, 1650],
+      yaw: 0.4,
+      face: 0.4,
+      casts: [
+        { t: 1, power: WATER2, hold: 16, pitch: 0.06 },
+        { t: 19, power: GRAV, hold: 8, pitch: 0.06 },
+        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3 },
+        { t: 39, power: GRAV, pitch: 0.06 },
+        { t: 41, power: FIRE2, hold: 3, pitch: 0.06 }
+      ]
+    },
+    {
+      name: "dunes: wind, whirl, slam, glass",
+      dur: 75,
+      at: [2300, 1300],
+      yaw: 1.3,
+      go: [[2380, 1310, "sprint"], [2440, 1270, "sprint"]],
+      face: 1.3,
+      casts: [
+        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35 },
+        { t: 24, power: WIND3, hold: 9, pitch: 0.07 },
+        { t: 35, power: GRAV, pitch: 0.06 },
+        { t: 38, power: WATER2, hold: 6, pitch: 0.08 },
+        { t: 46, power: FIRE2, hold: 8, pitch: 0.08 },
+        { t: 56, power: GRAV, hold: 9, pitch: 0.07 },
+        { t: 67, power: WIND3 },
+        { t: 70, power: WIND3 }
+      ]
+    },
+    {
+      name: "meadow: fire, wind, water, rain",
+      dur: 80,
+      at: [900, 2150],
+      yaw: 3,
+      face: 3,
+      go: [[900, 2170, "walk"]],
+      casts: [
+        { t: 3, power: FIRE2, pitch: 0.09 },
+        { t: 6, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 },
+        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2 },
+        { t: 34, power: GRAV, hold: 6, pitch: 0.07 },
+        { t: 44, power: WATER2, hold: 9, pitch: 0.07, sweep: 0.4 },
+        { t: 56, power: WATER2, hold: 10, pitch: -0.55 },
+        { t: 70, power: FIRE2, hold: 6, pitch: 0.05, sweep: 0.6 }
+      ]
+    },
+    { name: "meadow, busy (parts measured)", dur: 2, face: 3, cost: true },
+    {
+      name: "snow slope: slam, heat, blizzard",
+      dur: 75,
+      at: [1536, 800],
+      yaw: 0,
+      face: 0,
+      go: [[1536, 770, "run"]],
+      casts: [
+        { t: 4, power: GRAV, pitch: -0.02 },
+        { t: 12, power: FIRE2, hold: 9, pitch: 0 },
+        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4 },
+        { t: 37, power: WATER2, hold: 6, pitch: 0 },
+        { t: 46, power: GRAV, hold: 9, pitch: 0 },
+        { t: 58, power: GRAV, pitch: -0.05 },
+        { t: 62, power: WATER2, hold: 9, pitch: -0.6 }
+      ]
+    },
+    {
+      name: "lake: waves, gather, rain",
+      dur: 60,
+      at: [905, 1500],
+      yaw: -1.57,
+      face: -1.57,
+      go: [[880, 1500, "run"]],
+      casts: [
+        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3 },
+        { t: 15, power: GRAV, hold: 11, pitch: 0.05 },
+        { t: 28, power: WATER2, pitch: 0.06 },
+        { t: 31, power: WATER2, hold: 8, pitch: -0.6 },
+        { t: 42, power: FIRE2, hold: 8, pitch: 0.05 },
+        { t: 52, power: GRAV, pitch: 0.05 }
+      ]
+    },
+    {
+      name: "everything at once",
+      dur: 110,
+      at: [860, 2300],
+      yaw: 2.4,
+      jumpEvery: 5,
+      go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "sprint"], [950, 2330, "sprint"], [980, 2260, "sprint"], [920, 2200, "sprint"], [860, 2240, "sprint"], [900, 2300, "run"]],
+      casts: [
+        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
+        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4 },
+        { t: 21, power: WATER2, hold: 8, pitch: -0.55 },
+        { t: 31, power: GRAV, hold: 8, pitch: 0.06 },
+        { t: 41, power: FIRE2, hold: 7, pitch: 0.05, sweep: 0.7 },
+        { t: 50, power: WIND3, hold: 10, pitch: 0.06 },
+        { t: 62, power: GRAV },
+        { t: 65, power: WATER2, hold: 8, pitch: 0.07, sweep: 0.3 },
+        { t: 75, power: FIRE2, hold: 8, pitch: 0.06, sweep: 0.5 },
+        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5 },
+        { t: 96, power: GRAV, hold: 8, pitch: 0.05 },
+        { t: 106, power: WIND3 }
+      ]
+    },
+    { name: "end, warm (parts measured)", dur: 2, cost: true }
+  ];
+  const used = s.reduce((a, x) => a + x.dur, 0) + 3 * 21;
+  const rest = Math.max(20, totalSeconds - used);
+  const casts = [];
+  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: i % 4 === WATER2 ? -0.5 : 0.06, sweep: 0.4 });
+  s.push({ name: "long run home", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts });
+  return s;
+}
+function quickScript() {
+  return [
+    { name: "calm (parts measured)", dur: 1, cost: true },
+    {
+      name: "a bit of everything",
+      dur: 12,
+      go: [[0, 0, "run"]],
+      relative: true,
+      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07 }]
+    }
+  ];
+}
+
+// src/main.js
+var params = new URLSearchParams(location.search);
+var canvas = document.getElementById("view");
+var shell = new Shell();
+var touch = new TouchControls(document.getElementById("touch"));
+var pacer = new Pacer();
+var events = new EventLog();
+var player = new Player();
+var camera = new FollowCamera();
+var AVAILABLE = /* @__PURE__ */ new Set(["test"]);
+var gpu = null;
+var engine = null;
+var map = null;
+var governor = null;
+var playing = false;
+var paused = false;
+var lastHint = "";
+var lastStep = 0;
+var bench = null;
+var benchIdx = new Int32Array(64).fill(-1);
+var seenForms = /* @__PURE__ */ new Set();
+var frameStart = new Float64Array(64);
+var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
+var around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0 };
+var brushes = new Float32Array(8 * 12);
+var world = {
+  time: 0,
+  dt: 1 / 30,
+  brushes,
+  cam: camera,
+  player,
+  footX: 0,
+  footZ: 0,
+  footDown: 0,
+  wade: 0,
+  wind: [3, 1],
+  gust: 0.3,
+  rain: 0,
+  sunDir: null,
+  sea: { tide: 0, swell: 0, period: 9, dir: 0.4 },
+  sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 }
+};
+var powers = new Powers(brushes);
+var setCharge = (i, v) => touch.setCharge(i, v);
+var scene = {
+  camera,
+  player,
+  dt: 1 / 30,
+  world,
+  sky: { sunDir: norm([0.55, 0.42, 0.42]), sunColor: [1, 0.93, 0.8, 1.55], skyTop: [0.2, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 11e-5] }
+};
+function norm(v) {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+function problem(e) {
+  playing = false;
+  pacer.stop();
+  if (e instanceof Problem) window.showProblem(e.title, e.message, e.detail);
+  else window.showProblem(
+    "Something went wrong",
+    "The game hit an error it could not recover from. Please copy the text below and send it to Claude.",
+    String(e && e.stack || e) + "\nbuild " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?")
+  );
+}
+var heightAt = (x, z) => map.solidAt(x, z);
+async function play(placeId) {
+  try {
+    bench = null;
+    touch.setEnabled(true);
+    shell.hideStart();
+    shell.loading("Loading", 0.02, "Starting the graphics");
+    await shell.enterPlay();
+    if (!gpu) {
+      gpu = await initGPU(canvas, { present: params.get("present"), onError: (kind, text) => {
+        events.mark("gpu " + kind);
+        if (bench) bench.errors.push("graphics " + kind + ": " + text.slice(0, 200));
+        problem(new Problem(kind === "lost" ? "The graphics stopped" : "A graphics error", kind === "lost" ? "The phone took the graphics chip away from the page. Reload to carry on." : "The graphics chip reported an error. Please send the text below to Claude.", text));
+      } });
+    }
+    await pacer.calibrate();
+    shell.loading("Loading", 0.08, "Building the land");
+    map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
+    if (engine) engine.destroy();
+    engine = new Engine(gpu);
+    if (params.has("res")) engine.setResolution(+params.get("res"));
+    await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
+    engine.onGpuDone = (no, ms) => {
+      const total = performance.now() - frameStart[no & 63];
+      stat.lastTotal = total;
+      stat.total.push(total);
+      if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
+    };
+    governor = new Governor({ onChange: (k, from, to, why, info) => {
+      events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
+      if (bench && bench.running && why !== "kept") bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== void 0 ? ` (${info.gain.toFixed(1)} ms)` : ""));
+    } });
+    governor.addKnob({
+      name: "resolution",
+      kind: "pixels",
+      levels: RES_STEPS.length,
+      level: engine.resLevel,
+      loss: [1, 1.5, 2.5, 4, 6, 9],
+      apply: (l) => engine.setResolution(l)
+    });
+    governor.addKnob({
+      name: "particles",
+      kind: "work",
+      levels: 3,
+      level: 0,
+      loss: [3, 6],
+      gain: 0.8,
+      apply: (l) => {
+        engine.sim.particleCount = engine.sim.maxParticles >> l;
+      }
+    });
+    if (params.has("nogov")) governor.enabled = false;
+    const m = map.meta;
+    player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    camera.snap(player);
+    shell.loading("Loading", 0.99, "Warming up");
+    world.sunDir = scene.sky.sunDir;
+    world.time = 0;
+    powers.reset();
+    camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+    for (let i = 0; i < 4; i++) {
+      engine.frame(scene);
+      await gpu.device.queue.onSubmittedWorkDone();
+    }
+    shell.loaded();
+    shell.inGame(true);
+    touch.layout();
+    playing = true;
+    paused = false;
+    stat.frames = 0;
+    stat.late = 0;
+    pacer.start(frame);
+  } catch (e) {
+    problem(e);
+  }
+}
+function frame(t, interval) {
+  if (!playing || paused) return;
+  if (gpu.readback && gpu.readback.busy) return;
+  const t0 = performance.now();
+  const dt = Math.min(0.1, Math.max(1e-3, interval / 1e3));
+  stat.frames++;
+  frameStart[engine.frameNo + 1 & 63] = t;
+  let input = touch;
+  if (bench) {
+    if (bench.running) input = bench.frame(dt, t0, player, camera) || touch;
+    if (!bench.running) {
+      finishBenchmark();
+      return;
+    }
+  }
+  const sim = engine.sim, pr = sim.probe;
+  if (sim.probeReady) {
+    around.solid = pr[0];
+    around.water = pr[1];
+    around.windX = pr[4];
+    around.windZ = pr[5];
+    around.gravity = pr[6];
+    around.pullX = pr[8];
+    around.pullY = pr[9];
+    around.pullZ = pr[10];
+  } else {
+    around.solid = map.solidAt(player.x, player.z);
+    around.water = 0;
+  }
+  player.update(dt, input, camera.yaw, around);
+  camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  const hint = powers.update(dt, input, player, camera.aim, setCharge);
+  if (hint !== lastHint) {
+    lastHint = hint;
+    shell.hint(hint);
+    if (hint && !seenForms.has(hint)) {
+      seenForms.add(hint);
+      events.mark("first use: " + hint);
+    }
+  }
+  world.sky.rainCall = powers.sky.rain;
+  world.sky.rainX = powers.sky.rainX;
+  world.sky.rainZ = powers.sky.rainZ;
+  const stepNo = Math.floor(player.stride / 0.72);
+  const side = stepNo & 1 ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
+  world.footX = player.x + cy * side;
+  world.footZ = player.z + sy * side;
+  world.footDown = stepNo !== lastStep && player.onGround ? 1 : player.landed > 0 ? 1 : 0;
+  lastStep = stepNo;
+  world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
+  input.take(t0);
+  sim.probePoints[0] = player.x;
+  sim.probePoints[1] = player.z;
+  sim.probePoints[2] = camera.aim.x;
+  sim.probePoints[3] = camera.aim.z;
+  scene.dt = 1 / 30;
+  world.dt = 1 / 30;
+  world.time += world.dt;
+  world.sunDir = scene.sky.sunDir;
+  engine.frame(scene);
+  const js = performance.now() - t0;
+  stat.interval.push(interval);
+  stat.js.push(js);
+  if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
+  governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
+  if (bench && bench.running) {
+    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0);
+    if (stat.frames % 30 === 0) {
+      const e = bench.elapsed, d = bench.duration;
+      shell.hint(`benchmark ${Math.floor(e / 60)}:${String(Math.floor(e % 60)).padStart(2, "0")} of about ${Math.round(d / 60)} min`);
+    }
+  }
+  if (shell.meterOn && stat.frames % 15 === 0) {
+    const c = engine.counts;
+    shell.meter(`${(1e3 / stat.interval.mean(30)).toFixed(1)} fps  late ${stat.late}
+page ${stat.js.mean(30).toFixed(1)} ms  gpu done ${stat.total.mean(30).toFixed(1)} ms
+${engine.renderW}x${engine.renderH} (${engine.megapixels().toFixed(2)} MP)
+passes ${c.passes} draws ${c.draws} tris ${(c.tris / 1e3).toFixed(0)}k`);
+  }
+}
+shell.onChoose = (id) => play(id);
+async function startBenchmark(quick) {
+  await play(quick && params.get("place") ? params.get("place") : "test");
+  if (!playing) return;
+  touch.setEnabled(false);
+  const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
+  const drawParts = ["terrain", "figure", "sky", "particles", "clouds"];
+  const script = quick ? quickScript() : testScript(+(params.get("benchsecs") || 600));
+  bench = new Benchmark(script, {
+    governor,
+    parts: [...names.map((n) => "sim: " + n), ...drawParts.map((n) => "draw: " + n)],
+    setPart: (name, on) => {
+      if (name.startsWith("sim: ")) {
+        const n = name.slice(5);
+        if (on) engine.sim.off.delete(n);
+        else engine.sim.off.add(n);
+      } else engine.parts[name.slice(6)] = on;
+    },
+    teleport: (x, z, yaw) => {
+      player.place(x, map.solidAt(x, z), z, yaw);
+      camera.yaw = yaw;
+      camera.snap(player);
+      camera._fx = void 0;
+      engine.sim.probeReady = false;
+    },
+    mark: (label) => events.mark(label),
+    info: () => ({
+      build: window.BUILD ? window.BUILD.build + " (" + window.BUILD.sha + ")" : "?",
+      target: pacer.target,
+      refresh: pacer.refresh,
+      lines: [
+        "ua: " + navigator.userAgent,
+        `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
+        `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`
+      ],
+      counts: `passes ${engine.counts.passes} (1 of them compute with ${engine.counts.stages} stages), draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`
+    })
+  });
+  if (quick) {
+    for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, "run"]];
+  }
+  bench.start(performance.now());
+}
+function finishBenchmark() {
+  const text = bench.report();
+  bench = null;
+  playing = false;
+  pacer.stop();
+  touch.setEnabled(true);
+  shell.hint("");
+  shell.leavePlay();
+  shell.report("Benchmark finished", text);
+  window.__benchReport = text;
+}
+shell.onBenchmark = () => startBenchmark(false);
+shell.onMenu = (act) => {
+  if (act === "pause") {
+    paused = true;
+    touch.releaseAll();
+  } else if (act === "resume") {
+    paused = false;
+    pacer.lastFrame = 0;
+  } else if (act === "reset") {
+    engine.sim.reset();
+    powers.reset();
+    paused = false;
+    pacer.lastFrame = 0;
+    shell.toast("The world is as it was.");
+  } else if (act === "quit") {
+    playing = false;
+    pacer.stop();
+    shell.leavePlay();
+    shell.showStart(AVAILABLE);
+  }
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    events.mark("page hidden");
+    if (bench && bench.running) bench.errors.push("the page was hidden during the run: timings after that are not to be trusted");
+  } else {
+    pacer.lastFrame = 0;
+    shell.rewake();
+    events.mark("page shown");
+  }
+});
+window.__game = { powers, get engine() {
+  return engine;
+}, pause(on) {
+  paused = on;
+  if (!on) pacer.lastFrame = 0;
+}, get map() {
+  return map;
+}, world, brushes, get gpu() {
+  return gpu;
+}, player, camera, touch, stat, events, pacer, get governor() {
+  return governor;
+}, scene };
+shell.showStart(AVAILABLE);
+if (params.has("bench")) startBenchmark(params.get("bench") === "quick");
+else if (params.has("place")) play(params.get("place"));
