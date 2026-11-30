@@ -1,0 +1,79 @@
+// The player's body: walks, runs, sprints, jumps, wades and swims over whatever the world currently is.
+// It does not own the world: each frame it is told what is under and around it (the "surroundings",
+// read back from the GPU fields a frame or two ago) and answers with where it now stands.
+import { clamp, damp, wrapAngle } from '../core/math.js';
+
+export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
+
+export class Player {
+  constructor() {
+    this.x = 0; this.y = 0; this.z = 0;
+    this.vx = 0; this.vy = 0; this.vz = 0;
+    this.yaw = 0;                 // facing, radians (0 looks toward -z)
+    this.onGround = true;
+    this.speed = 0;               // horizontal speed, m/s
+    this.gait = 0;                // 0 idle, 1 walk, 2 run, 3 sprint
+    this.inWater = 0;             // depth of water at the feet, m
+    this.swimming = false;
+    this.airTime = 0;
+    this.stride = 0;              // distance walked, for footsteps and animation
+    this.landed = 0;              // > 0 on the frame of landing: fall speed
+  }
+  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; }
+
+  // input: { moveX, moveY, sprint, jumpPressed }     camYaw: direction the camera looks
+  // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ }
+  //   solid   height of the solid surface under the player (ground + sand + snow)
+  //   water   depth of water there
+  //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
+  //   pull    extra acceleration toward a gravity point, m/s2
+  update(dt, input, camYaw, around) {
+    const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    // stick forward = away from the camera
+    let wx = input.moveX * cos + input.moveY * sin, wz = input.moveX * sin - input.moveY * cos;
+    const wl = Math.hypot(wx, wz) || 1; wx /= wl; wz /= wl;
+
+    this.inWater = Math.max(0, around.solid + around.water - this.y);
+    this.swimming = around.water > 1.25 && this.y < around.solid + around.water - 1.0;
+    let top = mag < 0.02 ? 0 : input.sprint ? SPRINT : mag < 0.55 ? WALK * (mag / 0.55) : WALK + (RUN - WALK) * ((mag - 0.55) / 0.38);
+    top = Math.min(top, input.sprint ? SPRINT : RUN);
+    if (around.water > 0.25) top *= clamp(1.05 - around.water * 0.55, 0.3, 1);          // wading is slow
+    if (this.swimming) top = Math.min(top, 1.7);
+    this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
+
+    const grip = this.onGround ? 11 : this.swimming ? 3 : 1.6;
+    this.vx = damp(this.vx, wx * top, grip, dt); this.vz = damp(this.vz, wz * top, grip, dt);
+
+    // wind pushes: hardly at all in a breeze, hard in a storm, and much more when off the ground
+    const rx = around.windX - this.vx, rz = around.windZ - this.vz, rs = Math.hypot(rx, rz);
+    const drag = (this.onGround ? 0.012 : 0.06) * rs;
+    this.vx += rx * drag * dt; this.vz += rz * drag * dt;
+    // a gravity point pulls sideways too
+    this.vx += around.pullX * dt; this.vz += around.pullZ * dt;
+
+    const g = G * around.gravity;
+    if (input.jumpPressed && (this.onGround || this.swimming)) { this.vy = JUMP; this.onGround = false; }
+    this.vy += (-g + around.pullY) * dt;
+    if (this.swimming) { // float toward the surface
+      const surface = around.solid + around.water - 1.15;
+      this.vy = damp(this.vy, (surface - this.y) * 4, 6, dt);
+    }
+    this.vy = clamp(this.vy, -55, 40);
+
+    this.x += this.vx * dt; this.y += this.vy * dt; this.z += this.vz * dt;
+    this.landed = 0;
+    const floor = around.solid;
+    if (this.y <= floor) {
+      if (!this.onGround && this.vy < -2) this.landed = -this.vy;
+      this.y = floor; if (this.vy < 0) this.vy = 0; this.onGround = true; this.airTime = 0;
+    } else if (this.y > floor + 0.08 || this.vy > 0.5) {
+      // walking down a slope keeps the feet on the ground
+      if (this.onGround && this.vy <= 0 && this.y - floor < 0.45 && g > 2) { this.y = floor; this.vy = 0; }
+      else { this.onGround = false; this.airTime += dt; }
+    }
+    this.speed = Math.hypot(this.vx, this.vz);
+    if (this.speed > 0.3) { const want = Math.atan2(this.vx, -this.vz); this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10); }
+    if (this.onGround) this.stride += this.speed * dt;
+  }
+}

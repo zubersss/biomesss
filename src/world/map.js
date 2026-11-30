@@ -1,0 +1,38 @@
+// A loaded map on the main thread: the arrays from the worker plus quick look-ups for the player and camera.
+export class GameMap {
+  constructor(data) {
+    this.meta = data.meta; this.n = data.meta.n; this.size = data.meta.size; this.cell = this.size / this.n;
+    this.ground = data.ground;       // Float32Array n*n, metres
+    this.layers = data.layers;       // Float32Array n*n*4: sand, snow, leaves, water
+    this.soil = data.soil;           // Float32Array n*n*4: fuel, rock, moisture, canopy
+    this.sources = data.sources || [];
+    // Height of whatever lies on the ground as the game started (sand + snow); the live value comes from the GPU.
+    this.cover = new Float32Array(this.n * this.n);
+    for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1];
+  }
+  _bilinear(a, x, z, stride = 1, off = 0) {
+    const n = this.n; let fx = x / this.cell - 0.5, fz = z / this.cell - 0.5;
+    fx = fx < 0 ? 0 : fx > n - 1.001 ? n - 1.001 : fx; fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    const a00 = a[k * stride + off], a10 = a[(k + 1) * stride + off], a01 = a[(k + n) * stride + off], a11 = a[(k + n + 1) * stride + off];
+    return a00 + (a10 - a00) * u + (a01 - a00 + (a11 - a01 - a10 + a00) * u) * v;
+  }
+  groundAt(x, z) { return this._bilinear(this.ground, x, z); }
+  // Solid surface as the map was built: ground plus sand and snow.
+  solidAt(x, z) { return this._bilinear(this.ground, x, z) + this._bilinear(this.cover, x, z); }
+  inside(x, z, margin = 0) { return x >= margin && z >= margin && x <= this.size - margin && z <= this.size - margin; }
+}
+
+export function loadMap(id, onProgress) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' });
+    w.onmessage = e => {
+      const d = e.data;
+      if (d.error) { w.terminate(); reject(new Error(d.error)); }
+      else if (d.progress !== undefined) onProgress && onProgress(d.progress);
+      else if (d.done) { w.terminate(); resolve(new GameMap(d)); }
+    };
+    w.onerror = e => { w.terminate(); reject(new Error('map builder failed: ' + (e.message || 'unknown'))); };
+    w.postMessage({ id });
+  });
+}

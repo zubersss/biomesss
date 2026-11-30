@@ -1,0 +1,13 @@
+{
+  "name": "biomesss",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "serve": "node tools/serve.mjs 8080 dist",
+    "publish": "tools/publish.sh"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

@@ -1,0 +1,14 @@
+// Builds a map away from the main thread and hands the arrays over without copying.
+import * as test from '../world/places/test.js';
+const places = { test };
+
+self.onmessage = e => {
+  const { id, seed = 7 } = e.data;
+  const place = places[id];
+  if (!place) { self.postMessage({ error: 'unknown place ' + id }); return; }
+  const { n, size } = place.meta;
+  const t0 = performance.now();
+  const out = place.generate(n, size, seed, f => self.postMessage({ progress: f }));
+  self.postMessage({ done: true, meta: place.meta, ms: performance.now() - t0, ...out },
+    [out.ground.buffer, out.layers.buffer, out.soil.buffer]);
+};
