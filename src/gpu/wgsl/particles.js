@@ -22,10 +22,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     case 3 { size = vec2f(0.10, 0.14); shape = 1.0; minPx = 2.5;
              col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
     case 4 { size = vec2f(0.018, 0.40); col = vec4f(0.78, 0.86, 1.0, 0.38); shape = 2.0; minPx = 1.2; }
-    case 5 { size = vec2f(0.05); col = vec4f(5.0, 1.7, 0.35, 0.0); lit = 0.0; minPx = 2.0; }
+    case 5 { size = vec2f(0.05); col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; minPx = 1.6; }
     case 6 { size = vec2f(0.20); col = vec4f(1.0, 1.0, 1.0, 0.30); }
     case 7 { size = vec2f(0.24); col = vec4f(0.45, 0.72, 0.90, 0.75); shape = 3.0; }
-    case 8 { size = vec2f(0.35 + pt.life * 0.9); col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.5, 0.0); lit = 0.0; }
+    case 8 { size = vec2f(0.35 + pt.life * 0.9); col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.3, 0.0); lit = 0.0; }
     case 9 { size = vec2f(clamp(4.6 - pt.life * 0.65, 1.0, 4.6)); col = vec4f(0.07, 0.07, 0.08, 0.22); }
     default { size = vec2f(clamp(3.4 - pt.life * 0.7, 0.8, 3.4)); col = vec4f(0.96, 0.97, 1.0, 0.18); }
   }

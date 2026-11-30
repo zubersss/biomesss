@@ -330,8 +330,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let en = min(0.3 * pow(max(u - 5.0, 0.0), 2.0) * dt * bare, snow * 400.0);
   let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - u / 5.0)), 0.0, 1.0) * low;
   // leaves: off the ground when dry, and torn from the crowns
-  let el = min(1.5 * max(u - 3.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
-  let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 3.5)), 0.0, 1.0) * low;
+  let el = min(1.5 * max(u - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
+  let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 6.5)), 0.0, 1.0) * low;
   let torn = stripOf(x0.y, u) * 60.0;
   // the player running through loose stuff kicks it up
   let kick = falloff(distance(cellPos(p), U.foot.xy), 2.6) * clamp(U.c1.y / 6.0, 0.0, 1.0) * U.c1.x * bare;
@@ -410,7 +410,7 @@ ${SIM_COMMON}
     let toMe = -E[i];
     let hn = textureLoad(tGround, PN[i], 0).r;
     let climb = max((h0 - hn) / cell, 0.0);
-    heatIn += sn[i].w * (100.0 + 12.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
+    heatIn += sn[i].w * (140.0 + 12.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
   }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / 950.0, 0.0, 1.0);
@@ -447,7 +447,7 @@ ${SIM_COMMON}
   let sky = textureSampleLevel(tK, sLin, skyUV(q), 0.0);
   wet += ((sky.x + U.wind.w) * 400.0 + meltOf(l0.y, s0.y) * 40.0) * dt * (1.0 - wet);
   wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater);
-  wet -= dt * 0.0004 * max(T - 80.0, 0.0);
+  wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   let hold = wet * (1.0 - underWater) + glass * 4.0;
@@ -694,9 +694,9 @@ fn surface(q : vec2f) -> vec4f {
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       var w : array<f32, 11>;
-      w[1] = a.x * 0.10 * step(sf.y, 0.05); w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.4; w[4] = rainNow * (1.0 - cold);
-      w[5] = a.w * 0.25; w[6] = fast * 0.35; w[7] = mm.w * 4.0;
-      w[8] = s.w * 0.16; w[9] = s.w * 0.035; w[10] = boiling * 0.25 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.03;
+      w[1] = a.x * 0.10 * step(sf.y, 0.05); w[2] = a.y * 0.15 + rainNow * cold; w[3] = a.z * 0.12; w[4] = rainNow * (1.0 - cold);
+      w[5] = a.w * 0.02; w[6] = fast * 0.35; w[7] = mm.w * 4.0;
+      w[8] = s.w * 0.016; w[9] = s.w * 0.004; w[10] = boiling * 0.25 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.03;
       var total = 0.0;
       for (var k = 1; k < 11; k++) { total += w[k]; }
       if (r3 < total) {
@@ -758,7 +758,7 @@ fn surface(q : vec2f) -> vec4f {
   if (pos.y < sf.x + 0.02) {
     if (kind == 3) {                    // a leaf lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
-      if (length(wnd.xy) < 4.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
+      if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
     } else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
     else { life = 0.0; }
   }
