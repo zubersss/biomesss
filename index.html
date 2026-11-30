@@ -36,7 +36,7 @@
   .c-coast { background: linear-gradient(180deg, #8fd3e8 0%, #5cc0c9 40%, #2b8f9e 62%, #e9d9a6 100%); }
   .c-test { background: linear-gradient(180deg, #8d9299 0%, #6c7178 50%, #4a4e55 100%); }
   #startRow { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-  .pill { padding: 9px 16px; border-radius: 20px; background: #ffffff1a; font-size: 14px; font-weight: 600; }
+  .pill { padding: 9px 16px; border-radius: 20px; background: #ffffff1a; font-size: 14px; font-weight: 600; color: var(--ink); }
   .pill.gold { background: var(--gold); color: #1b1407; }
   .pill:active { background: #ffffff33; }
   #startVer { margin-left: auto; color: #8c9098; font-size: 12px; }
@@ -125,7 +125,7 @@
     <button class="pill gold" id="benchBtn">Run the benchmark (10 min)</button>
     <button class="pill" id="fsBtn">Full screen: off</button>
     <a class="pill" href="probe/" style="text-decoration:none">Phone probe</a>
-    <span id="startVer">build 11 · d729837 · 2026-11-30 03:11</span>
+    <span id="startVer">build 12 · 068a928 · 2026-11-30 03:12</span>
   </div>
 </div>
 
@@ -142,7 +142,7 @@
 
 <script>
 // Anything that goes wrong is shown in plain words, never a blank screen.
-window.BUILD = { build: '11', sha: 'd729837', date: '2026-11-30 03:11' };
+window.BUILD = { build: '12', sha: '068a928', date: '2026-11-30 03:12' };
 window.showProblem = function (title, text, detail) {
   var m = document.getElementById('message'); m.style.display = 'flex'; m.style.zIndex = 60;
   document.getElementById('msgTitle').textContent = title;
@@ -152,12 +152,12 @@ window.showProblem = function (title, text, detail) {
 document.getElementById('msgBtn').onclick = function () { location.reload(); };
 window.addEventListener('error', function (e) {
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 11 d729837' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 12 068a928' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
 });
 window.addEventListener('unhandledrejection', function (e) {
   var r = e.reason || {};
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (r.message || String(r)) + '\nbuild 11 d729837' + (r.stack ? '\n' + r.stack : ''));
+    (r.message || String(r)) + '\nbuild 12 068a928' + (r.stack ? '\n' + r.stack : ''));
 });
 // If a newer build has been published than this (cached) page, load the new one.
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (v) {
