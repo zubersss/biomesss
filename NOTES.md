@@ -63,6 +63,12 @@ leaves, embers | `M` sand sliding, snow sliding, loft height, lifted water | `wi
 Stages: gravity, wind, water flux, water depth, sand and snow, ground state, clouds (every 4th frame),
 rain and shadow (every 4th), fine detail, particles, probe (reads fields at the player and aim point back).
 
+## Sound (src/audio/sound.js)
+All synthesised (filtered noise and a few tones), no recordings. Voices are built once on the first tap; a sound
+is only a change of gain or filter. Loudness follows the probe: wind at the player, and fire, running water,
+slides, sand and snow in the air, rain and boiling added up over 8 x 8 points around the player by the probe
+stage. Footsteps by material under the feet. Levels were set by measuring, not by ear: nobody has listened yet.
+
 ## Local testing facts (this cloud container, not the phone)
 - Headless Chromium runs WebGL 2 and WebGPU on a software GPU with the flags in the tools. Frame rates here
   mean nothing; a frame of the full test map takes over a second.
@@ -80,10 +86,11 @@ rain and shadow (every 4th), fine detail, particles, probe (reads fields at the 
 Nothing yet from this project. Figures from the owner's earlier WebGL 2 game are in the brief.
 
 ## Known gaps (step 2 as published)
-- Not yet done from the brief's physics: waves and surf at the shore (the sea is level), water cutting channels
-  in sand, leaves and crowns as drawn objects (crowns are only a field), grass, trees, tracks as geometry.
+- Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
+  map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
+  drawn objects (crowns are only a field), grass, trees, tracks as geometry.
 - The governor has two knobs only (resolution, particle count). A "coarser simulation" knob needs alternative
   stage sets built at load.
-- The camera and the aim use the map's heights as built plus nothing: after big changes (a dune moved, snow
-  melted) the aim point can be off by the change. The player itself stands on the true surface (probe).
+- The camera and the aim use the ground as built plus what lies on it as read back twice a second on a 12 m
+  grid, so they lag big changes by half a second and smooth small ones. The player stands on the true surface.
 - Heights for drawing are faceted (normals from triangle shape). Fine for the plain look; not for the real one.

@@ -11,6 +11,7 @@ import { Powers } from './game/powers.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { Benchmark } from './core/bench.js';
+import { Sound } from './audio/sound.js';
 import { testScript, quickScript } from './game/benchscript.js';
 
 const params = new URLSearchParams(location.search);
@@ -35,6 +36,8 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+const sound = new Sound();
+const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 const setCharge = (i, v) => touch.setCharge(i, v);
 const scene = {
   camera, player, dt: 1 / 30, world,
@@ -97,7 +100,7 @@ async function play(placeId) {
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
     for (let i = 0; i < 4; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
     shell.loaded(); shell.inGame(true); touch.layout();
-    playing = true; paused = false; stat.frames = 0; stat.late = 0;
+    playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }
 }
@@ -135,6 +138,13 @@ function frame(t, interval) {
   world.footX = player.x + cy * side; world.footZ = player.z + sy * side;
   world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
+  // what is heard: the surroundings as the simulation reports them
+  if (sim.probeReady) {
+    heard.wind = Math.hypot(pr[4], pr[5]); heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
+    for (let i = 0; i < 4; i++) { const hd = powers.held[i]; heard.held[i] = hd.on && input.power[i].heldMs > 240 ? Math.max(0.05, hd.charge) : 0; heard.forms[i] = hd.form; if (input.power[i].released && input.power[i].heldMs <= 240) sound.tap(i); }
+    sound.update(heard);
+    if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
+  }
   input.take(t0);
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
 
@@ -158,7 +168,7 @@ function frame(t, interval) {
   }
 }
 
-shell.onChoose = id => play(id);
+shell.onChoose = id => { sound.start(); play(id); };
 // ---- the benchmark
 async function startBenchmark(quick) {
   await play(quick && params.get('place') ? params.get('place') : 'test');
@@ -191,24 +201,26 @@ async function startBenchmark(quick) {
 }
 function finishBenchmark() {
   const text = bench.report();
-  bench = null; playing = false; pacer.stop(); touch.setEnabled(true); shell.hint('');
+  bench = null; playing = false; pacer.stop(); touch.setEnabled(true); shell.hint(''); sound.pause(true);
   shell.leavePlay();
   shell.report('Benchmark finished', text);
   window.__benchReport = text;
 }
-shell.onBenchmark = () => startBenchmark(false);
+shell.onBenchmark = () => { sound.start(); startBenchmark(false); };
 shell.onMenu = act => {
-  if (act === 'pause') { paused = true; touch.releaseAll(); }
-  else if (act === 'resume') { paused = false; pacer.lastFrame = 0; }
+  if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); }
+  else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
+  else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
   else if (act === 'reset') { engine.sim.reset(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
-  else if (act === 'quit') { playing = false; pacer.stop(); shell.leavePlay(); shell.showStart(AVAILABLE); }
+  else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {
+  sound.pause(document.hidden || paused || !playing);
   if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
 });
 
 // For automated checks during development.
-window.__game = { powers, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') === 'quick');

@@ -28,6 +28,7 @@ export class Shell {
       const act = e.target && e.target.dataset && e.target.dataset.act;
       if (!act) { if (e.target === $('menu')) { this.openMenu(false); this.onMenu && this.onMenu('resume'); } return; }
       if (act === 'meter') { this.setMeter(!this.meterOn); return; }
+      if (act === 'sound') { this.onMenu && this.onMenu('sound'); return; }
       this.openMenu(false);
       this.onMenu && this.onMenu(act);
     });
@@ -71,6 +72,8 @@ export class Shell {
   }
   // Called a few times a second at most; text is only assigned when it changed.
   meter(text) { if (this.meterOn && text !== this._meterText) { this._meterText = text; $('meter').textContent = text; } }
+
+  setSoundLabel(on) { const b = document.querySelector('#menu [data-act="sound"]'); if (b) b.textContent = on ? 'Sound: on' : 'Sound: off'; }
 
   // The name of the power form in use, shown under the aim mark.
   hint(text) { const el = $('hint'); el.textContent = text; el.style.opacity = text ? '1' : '0'; }

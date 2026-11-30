@@ -585,8 +585,10 @@ ${SIM_COMMON}
 @group(1) @binding(4) var tM : texture_2d<f32>;
 @group(1) @binding(5) var tWind : texture_2d<f32>;
 @group(1) @binding(6) var tGrav : texture_2d<f32>;
-@group(1) @binding(7) var sLin : sampler;
-@group(1) @binding(8) var<storage, read_write> outBuf : array<vec4f, 16>;
+@group(1) @binding(7) var tA : texture_2d<f32>;
+@group(1) @binding(8) var tK : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var<storage, read_write> outBuf : array<vec4f, 16>;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -596,7 +598,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 }
 @compute @workgroup_size(1) fn main() {
   let size = U.a.z * U.a.w;
-  for (var i = 0; i < 4; i++) {
+  for (var i = 0; i < 3; i++) {
     let q = U.probes[i].xy; let uv = q / size;
     let g = bil(tGround, q).r; let l = bil(tL, q); let w = bil(tW, q);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
@@ -606,6 +608,22 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     outBuf[i * 4 + 2] = vec4f(gr.y, gr.z, gr.w, s.w);
     outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
   }
+  // The last place is used differently: it is the player's surroundings added up, for the sound.
+  //   fire near, running water near, sliding sand and snow near, sand and snow in the air near | rain here, boiling near, -, -
+  let c = U.probes[0].xy;
+  var fire = 0.0; var water = 0.0; var slide = 0.0; var storm = 0.0; var boil = 0.0;
+  for (var j = 0; j < 8; j++) { for (var i = 0; i < 8; i++) {
+    let off = (vec2f(f32(i), f32(j)) - 3.5) * 9.0;
+    let q = c + off; let uv = q / size;
+    let near = 1.0 / (1.0 + dot(off, off) / 220.0);
+    let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0); let a = textureSampleLevel(tA, sLin, uv, 0.0);
+    let w = textureLoad(tW, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0);
+    fire += s.w * near; slide += (mm.x + mm.y) * near; storm += (a.x + a.y) * near;
+    water += length(w.yz) * step(0.03, w.r) * near;
+    boil += step(100.0, s.y) * step(0.01, w.r) * near;
+  } }
+  outBuf[12] = vec4f(fire, water, slide, storm) / 8.0;
+  outBuf[13] = vec4f(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, boil / 8.0, 0.0, 0.0);
 }
 `;
 

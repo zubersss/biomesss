@@ -122,7 +122,7 @@ export class Sim {
     this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
     this.probeAge = 0; this.probePoints = new Float32Array(PROBES * 2);
-    await this.stage('probe', PROBE, [G, fresh(Lf), fresh(W), fresh(S), fresh(M), fresh(Wind), fresh(Grav)], [], { samplers: 1, buffer: this.probeBuf });
+    await this.stage('probe', PROBE, [G, fresh(Lf), fresh(W), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffer: this.probeBuf });
     this.reset();
   }
 
