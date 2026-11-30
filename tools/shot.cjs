@@ -18,6 +18,7 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
   const ok = await p.waitForFunction(n => {
     const g = window.__game; const msg = document.getElementById('message');
     if (msg && msg.style.display === 'flex') return 'problem';
+    if (document.getElementById('loading').style.display === 'flex') return false;
     return g && g.gpu && (g.gpu.framesShown || 0) >= n ? 'ok' : false;
   }, frames, { timeout: +arg('timeout', 180000) }).then(h => h.jsonValue()).catch(e => 'timeout');
   const pre = arg('eval', '');

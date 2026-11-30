@@ -1,0 +1,239 @@
+// Plants that stand on the land: palms, scrub and tufts of grass. Each is a small mesh drawn many times.
+// Where they stand is fixed when the map is built; everything else they take from the simulation's fields at
+// their own foot, in the vertex shader: the height of the ground (they ride the sand as it comes and goes),
+// the wind (they lean and flutter with it), fuel, canopy and char (they burn down and stay burnt), fire (they
+// glow), and the land's shadow. The fragment shader only hands the colour on: plants cost almost nothing to fill.
+// Vertex: position (3), normal (3), how far it moves with the wind 0..1, part + tone (part 0 trunk, 1 frond,
+// 2 scrub, 3 grass; the fraction is a tone of its own). Instance: x, z, size, a number of its own 0..1.
+import { L, layout, bindGroup, renderPipeline } from './util.js';
+import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
+import { Sim } from './sim.js';
+
+const CROWN = [0.9, 8.2, 0];           // where a palm's fronds spring from, for a palm of size 1
+
+function meshBuilder() {
+  const v = [], idx = [];
+  return {
+    v, idx,
+    vert(x, y, z, nx, ny, nz, wind, part) { const l = Math.hypot(nx, ny, nz) || 1; v.push(x, y, z, nx / l, ny / l, nz / l, wind, part); return v.length / 8 - 1; },
+    tri(a, b, c) { idx.push(a, b, c); },
+    quad(a, b, c, d) { idx.push(a, b, c, a, c, d); },
+  };
+}
+
+function palm() {
+  const m = meshBuilder();
+  // trunk: leaning a little, ringed
+  const rings = 7, sides = 6, at = t => [CROWN[0] * t * t, CROWN[1] * t, 0];
+  for (let j = 0; j < rings; j++) {
+    const t = j / (rings - 1), c = at(t), r = 0.25 - 0.10 * t + 0.10 * Math.max(0, 1 - t * 6);
+    for (let i = 0; i < sides; i++) {
+      const a = i / sides * Math.PI * 2;
+      m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), t * t * 0.3, 0 + ((j & 1) ? 0.75 : 0.25));
+    }
+  }
+  for (let j = 0; j < rings - 1; j++) for (let i = 0; i < sides; i++) {
+    const a = j * sides + i, b = j * sides + (i + 1) % sides;
+    m.quad(a, a + sides, b + sides, b);
+  }
+  // fronds: each a feather that rises from the crown and droops, its two halves folded down along the rib
+  const fronds = 11, segs = 7;
+  for (let f = 0; f < fronds; f++) {
+    const az = f / fronds * Math.PI * 2 + (f % 3) * 0.21;
+    const low = f % 3;                                       // three tiers: up, out, hanging
+    let pitch = [1.05, 0.5, 0.05][low]; const droop = [1.7, 1.75, 1.5][low], len = [3.5, 4.0, 3.6][low];
+    const ca = Math.cos(az), sa = Math.sin(az), tone = (f * 0.37) % 1;
+    let px = CROWN[0], py = CROWN[1], pz = CROWN[2];
+    const first = m.v.length / 8;
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const half = (0.06 + 0.60 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.62)), 0.85)) * (s & 1 ? 0.84 : 1.0) * (u > 0.999 ? 0.05 : 1);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      // the rib's up and side directions here
+      const ux = -sp * ca, uy = cp, uz = -sp * sa, sx = -sa, sz = ca;
+      const fold = half * 0.42, w = 0.3 + 0.7 * u, part = 1 + tone * 0.99;
+      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part);
+      m.vert(px, py, pz, ux, uy, uz, w, part);
+      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part);
+      const step = len / segs;
+      px += cp * ca * step; py += sp * step; pz += cp * sa * step;
+      pitch -= droop / segs * (0.6 + 0.8 * u);
+    }
+    for (let s = 0; s < segs; s++) { const a = first + s * 3; m.quad(a, a + 3, a + 4, a + 1); m.quad(a + 1, a + 4, a + 5, a + 2); }
+  }
+  return m;
+}
+
+function scrub() {
+  const m = meshBuilder();
+  const branches = 9;
+  for (let b = 0; b < branches; b++) {
+    const az = b / branches * Math.PI * 2 + (b % 2) * 0.4, el = 0.55 + ((b * 7) % 5) * 0.16, len = 0.75 + ((b * 3) % 4) * 0.13;
+    const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
+    const tone = 2 + ((b * 0.29) % 1) * 0.99, w0 = 0.035, w1 = 0.11;
+    const a = m.vert(-sx * w0, 0, -sz * w0, dx * -0.3 + sx * 0.2, 0.6, dz * -0.3 + sz * 0.2, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, dx * -0.3 - sx * 0.2, 0.6, dz * -0.3 - sz * 0.2, 0, tone);
+    const mx = dx * len * 0.55, my = dy * len * 0.55, mz = dz * len * 0.55;
+    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.7, -dz * 0.4, 0.4, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.7, -dz * 0.4, 0.4, tone);
+    const t1 = m.vert(dx * len + sx * w1 * 1.6, dy * len * 0.92, dz * len + sz * w1 * 1.6, 0, 1, 0, 1, tone), t2 = m.vert(dx * len * 1.05 - sx * w1 * 1.2, dy * len, dz * len * 1.05 - sz * w1 * 1.2, 0, 1, 0, 1, tone);
+    m.quad(a, bq, c, d); m.tri(d, c, t1); m.tri(d, t1, t2);
+  }
+  return m;
+}
+
+function grass() {
+  // a clump of thin blades, each a single sliver that leans outward
+  const m = meshBuilder();
+  const blades = 9;
+  for (let b = 0; b < blades; b++) {
+    const az = b / blades * Math.PI * 2 + (b % 2) * 0.6, out = 0.05 + ((b * 5) % 4) * 0.045, len = 0.22 + ((b * 3) % 5) * 0.055;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + ((b * 7) % 3) * 0.006, tone = 3 + ((b * 0.31) % 1) * 0.99;
+    const bx = dx * (0.03 + ((b * 11) % 5) * 0.03), bz = dz * (0.03 + ((b * 11) % 5) * 0.03);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const t = m.vert(bx + dx * out * 2.2, len, bz + dz * out * 2.2, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
+    m.tri(a, bb, t);
+  }
+  return m;
+}
+
+const BUILD = { palm, scrub, grass };
+// How far each kind is drawn (m). Grass and scrub shrink away over the last quarter, so nothing pops.
+const REACH = { palm: 3200, scrub: 430, grass: 125 };
+
+export const PLANTS = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tSh : texture_2d<f32>;
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tPaint : texture_2d<f32>;
+${FIELD_READ}
+${SKY}
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
+const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
+
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
+  let base = inst.xy; let size = inst.z; let own = inst.w;
+  let kind = i32(floor(a.y)); let tone = fract(a.y);
+  let uv = base / F.map.x;
+  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  let h = fieldBilinear(tH, base).r;
+  let toCam = distance(base, F.cam.xz);
+  var p = p0; var o : VOut;
+
+  // ---- how much of it is left: grass and scrub by the fuel on the ground, a palm's fronds by its canopy
+  var alive = 1.0; var reach = 1.0e9;
+  if (kind >= 2) {
+    alive = smoothstep(0.012, 0.10, S.z);
+    p.y *= 0.22 + 0.78 * alive;
+    reach = select(${REACH.scrub.toFixed(1)}, ${REACH.grass.toFixed(1)}, kind == 3) * F.air.w;
+  } else if (kind == 1) {
+    alive = clamp(X.y * 3.5, 0.0, 1.0);
+    p = CROWN + (p - CROWN) * mix(0.30, 1.0, alive) - vec3f(0.0, (1.0 - alive) * a.x * 1.2, 0.0);
+  }
+  p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
+  if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  // each stands turned its own way
+  let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
+  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
+  var n = vec3f(ca * n0.x - sa * n0.z, n0.y, sa * n0.x + ca * n0.z);
+
+  // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
+  let sp = length(wnd);
+  let t = F.cam.w;
+  let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * (3.1 + sp * 0.35) + own * 81.0) * 0.4;
+  var limp = 0.5;                                         // metres the tip can be pushed over
+  if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
+  let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
+  let dirW = wnd / max(sp, 0.01);
+  p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
+  if (kind == 1) { p.y += sin(t * (2.0 + sp * 0.5) + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
+
+  let world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  o.pos = F.viewProj * vec4f(world, 1.0);
+
+  // ---- colour
+  var c = vec3f(0.5);
+  let foot = 0.55 + 0.45 * a.x;                           // darker low down, where less light gets in
+  if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
+  else if (kind == 1) { c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * a.x) * (0.85 + 0.3 * own); }
+  else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
+  else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
+  c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
+  c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
+
+  // ---- light: the sun (leaves let it through), the sky, the land's shadow
+  let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
+  let view = normalize(F.cam.xyz - world);
+  var nl = dot(n, sunDir);
+  if (kind >= 1) { nl = abs(nl) * 0.7 + 0.3; } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
+  var lit = 1.0 - smoothstep(0.0, 1.4, Sh.x - world.y);
+  if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }          // in the shade of the palms
+  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
+  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
+  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`;
+
+export class Plants {
+  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; }
+
+  async load(map, hdrFormat, depthState) {
+    const { device, sim, lFrame, sLin, paintTex } = this.engine;
+    const pl = map.plants;
+    if (!pl || !pl.data.length) return false;
+    // one vertex buffer and one index buffer for all kinds
+    const verts = [], idx = [];
+    for (const k of pl.kinds) {
+      const m = BUILD[k.name](); if (!m) continue;
+      this.kinds.push({ name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name] });
+      for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
+    }
+    const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1)); ib.set(idx);
+    this.vb = device.createBuffer({ label: 'plants', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
+    this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
+    this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
+    this.count = pl.data.length / 4; this.half = pl.chunk / 2;
+    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v')]);
+    this.groups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
+      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view]));
+    this.pipeline = await renderPipeline(device, 'plants', [lFrame, this.layout], PLANTS, {
+      buffers: [
+        { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
+        { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }],
+      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    return true;
+  }
+
+  // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
+  draw(pass, cam, seen, scale = 1) {
+    if (!this.pipeline) return;
+    const sim = this.engine.sim, half = this.half;
+    pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
+    let draws = 0, tris = 0;
+    for (const k of this.kinds) {
+      const ch = k.chunks, far = k.reach * (k.name === 'palm' ? 1 : scale) + half * 1.42;
+      for (let i = 0; i < ch.length; i += 4) {
+        const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
+        if (dx * dx + dz * dz > far * far) continue;
+        if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
+        pass.drawIndexed(k.indexCount, ch[i + 1], k.firstIndex, k.baseVertex, ch[i]);
+        draws++; tris += k.indexCount / 3 * ch[i + 1];
+      }
+    }
+    this.draws = draws; this.tris = tris;
+  }
+
+  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); }
+}

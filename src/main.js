@@ -24,7 +24,7 @@ const events = new EventLog();
 const player = new Player();
 const camera = new FollowCamera();
 
-const AVAILABLE = new Set(['test']);   // the 'lab' place is for tests: open it with ?place=lab
+const AVAILABLE = new Set(['desert', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null;
 let playing = false, paused = false, lastHint = '', lastStep = 0;
 let bench = null;
@@ -35,18 +35,31 @@ const benchLevels = [0, 0];
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0 };
+const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
+const EDGE = 150;                 // metres from the map's rim where the storm wall begins
+const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
+let stormSeen = 0;
 const brushes = new Float32Array(8 * 12);
-const world = { time: 0, dt: 1 / 30, brushes, cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
+const world = { time: 0, dt: 1 / 30, brushes, devils: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 const setCharge = (i, v) => touch.setCharge(i, v);
 const scene = {
-  camera, player, dt: 1 / 30, world,
-  sky: { sunDir: norm([0.55, 0.42, 0.42]), sunColor: [1.0, 0.93, 0.80, 1.55], skyTop: [0.20, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 0.00011] },
+  camera, player, dt: 1 / 30, world, storm: 0, devils: new Float32Array(8),
+  sky: null,
 };
+// The light and weather of a place that names none (the test grounds).
+const PLAIN_SKY = { sunDir: [0.55, 0.42, 0.42], sunColor: [1.0, 0.93, 0.80, 1.55], skyTop: [0.20, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 0.00011] };
+const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
+function setPlace(meta) {
+  const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
+  const mid = s.skyMid || [0, 1, 2].map(i => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
+  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72 };
+  world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
+  world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
+}
 function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
 
 function problem(e) {
@@ -79,9 +92,11 @@ async function play(placeId) {
     await pacer.calibrate();
     shell.loading('Loading', 0.08, 'Building the land');
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
+    setPlace(map.meta);
     if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
+    if (params.has('look')) engine.look = params.get('look');
     if (params.has('res')) engine.setResolution(+params.get('res'));
     // (for development: ?schedx=wind:1:0,ground state:2:1 changes when a stage takes its turn in the coarser schedules)
     if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
@@ -102,16 +117,22 @@ async function play(placeId) {
       apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
     // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
     governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
+    if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 3, level: 0, loss: [2, 5], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5][l]; } });
     if (params.has('sched')) governor.force('simulation', +params.get('sched'));
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
     player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
+    // the simulation is asked about the player's own spot from the first step (not the map's corner)
+    engine.sim.jumpTo(player.x, player.z); engine.sim.probeHold = 0;
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset();
+    // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
+    world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
+    if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
     // The same frames carry a burst of pure load, which makes the phone clock its GPU right up: how long the
     // reference stage takes now is its time at full clock, the yardstick the governor reads the clock from later.
@@ -133,6 +154,36 @@ async function play(placeId) {
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }
+}
+
+// Dust devils: small whirls that come up on open sand ahead of the player, wander with the wind, swell and die away.
+// They are a push on the wind field like any other (so they lift sand, bend plants and fan flames); the column
+// that shows them from afar is drawn from the same numbers.
+function updateDevils(dt) {
+  const on = !!map.meta.devils, sd = world.devils, vd = scene.devils;
+  for (let i = 0; i < 2; i++) {
+    const v = devils[i];
+    if (v.life <= 0) {
+      v.wait -= dt;
+      if (on && v.wait <= 0) {
+        v.wait = 2;
+        const a = camera.yaw + (Math.random() - 0.5) * 2.0, r = 110 + Math.random() * 240;
+        const x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
+        if (map.inside(x, z, 260)) {
+          const k = Math.floor(z / map.cell) * map.n + Math.floor(x / map.cell);
+          if (map.layers[k * 4] > 0.4 && map.layers[k * 4 + 3] <= 0 && map.soil[k * 4 + 3] < 0.05) { v.x = x; v.z = z; v.T = 24 + Math.random() * 26; v.life = v.T; v.wob = Math.random() * 6.28; }
+        }
+      }
+    } else {
+      v.life -= dt;
+      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * dt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * dt;
+      v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
+      if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
+    }
+    const s = v.life > 0 ? v.s : 0;
+    sd[i * 4] = v.x; sd[i * 4 + 1] = v.z; sd[i * 4 + 2] = 22; sd[i * 4 + 3] = s * 9;
+    vd[i * 4] = v.x; vd[i * 4 + 1] = v.z; vd[i * 4 + 2] = s > 0 ? map.solidAt(v.x, v.z) : 0; vd[i * 4 + 3] = s;
+  }
 }
 
 let clock = () => performance.now();        // tests may replace the clock to run the benchmark's script in fast motion
@@ -158,7 +209,20 @@ function frame(t, interval) {
     around.solid = pr[0]; around.water = pr[1]; around.windX = pr[4]; around.windZ = pr[5]; around.gravity = pr[6];
     around.pullX = pr[8]; around.pullY = pr[9]; around.pullZ = pr[10];
   } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; }
+  around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
+  around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
   player.update(dt, input, camera.yaw, around);
+  // The rim of the map is a wall of storm: the air closes in and the wind there pushes back, harder the further out.
+  const rim = Math.min(player.x, player.z, map.size - player.x, map.size - player.z), edge = Math.max(0, Math.min(1, 1 - rim / EDGE));
+  if (edge > 0) {
+    const cx = map.size / 2 - player.x, cz = map.size / 2 - player.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
+    player.vx += cx / cl * push; player.vz += cz / cl * push;
+    player.x = Math.max(6, Math.min(map.size - 6, player.x)); player.z = Math.max(6, Math.min(map.size - 6, player.z));
+  }
+  // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
+  const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
+  stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
+  updateDevils(dt);
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, setCharge);
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
@@ -206,12 +270,14 @@ shell.onChoose = id => { sound.start(); play(id); };
 async function startBenchmark(kind) {
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
   const quick = kind === 'quick';
-  await play(quick && params.get('place') ? params.get('place') : 'test');
+  // the quick check runs where the work is: the newest place (the full benchmark stays on the test ground for now)
+  const where = params.get('place') || (kind === 'check' ? 'desert' : 'test');
+  await play(kind === 'full' ? 'test' : where);
   if (!playing) return;
   touch.setEnabled(false);
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
-  const drawParts = ['terrain', 'figure', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript() : testScript(+(params.get('benchsecs') || 600));
+  const drawParts = ['terrain', 'plants', 'figure', 'sky', 'particles', 'clouds'];
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : testScript(+(params.get('benchsecs') || 600));
   bench = new Benchmark(script, {
     governor,
     parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)].slice(0, +(params.get('benchparts') || 99)),
@@ -228,7 +294,7 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.probeReady = false; },
+    teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
       title: kind === 'check' ? 'QUICK CHECK' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
@@ -265,7 +331,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { devils, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

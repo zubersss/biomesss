@@ -33,6 +33,8 @@ ${FRAME}
 ${SKY}
 struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, -
 @group(1) @binding(0) var<uniform> O : Fig;
+@group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
+@group(1) @binding(2) var sLin : sampler;
 struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @location(1) nrm : vec3f, @location(2) part : f32 }
 
 fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
@@ -64,10 +66,13 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
   var c = vec3f(0.78, 0.30, 0.16);                        // jacket
   if (v.part > 0.5 && v.part < 1.5) { c = vec3f(0.86, 0.66, 0.52); }      // head
   else if (v.part > 1.5 && v.part < 3.5) { c = vec3f(0.16, 0.19, 0.26); } // legs
-  let sun = max(dot(n, F.sunDir.xyz), 0.0);
+  // in the land's shadow or under the palms, the sun does not reach
+  let Sh = textureSampleLevel(tSh, sLin, v.world.xz / F.map.x, 0.0);
+  let lit = (1.0 - smoothstep(0.0, 1.2, Sh.x - v.world.y)) * (1.0 - 0.55 * smoothstep(0.0, 2.0, Sh.w - v.world.y));
+  let sun = max(dot(n, F.sunDir.xyz), 0.0) * lit;
   var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.5);
-  let view = normalize(F.cam.xyz - v.world);
+  let toEye = F.cam.xyz - v.world; let dist = length(toEye); let view = toEye / dist;
   col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.25;   // a little rim light so it reads against anything
-  return vec4f(col, 1.0);
+  return vec4f(airBetween(col, v.world, view, dist), 1.0);
 }
 `;

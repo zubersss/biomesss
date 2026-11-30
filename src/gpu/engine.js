@@ -6,6 +6,10 @@ import { TerrainLOD, GRID } from './terrainlod.js';
 import { Sim } from './sim.js';
 import { FRAME_FLOATS } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
+import { TERRAIN_PAINTED } from './wgsl/painted.js';
+import { makeNoise } from './noisetex.js';
+import { Plants } from './plants.js';
+import { DEVILS } from './wgsl/devils.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
@@ -21,11 +25,12 @@ export class Engine {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device;
     this.resLevel = 2;
+    this.plantReach = 1;              // how far grass and scrub are drawn, as a share of their full reach
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true };
     this._afterSubmit = null;
   }
 
@@ -81,21 +86,37 @@ export class Engine {
     device.queue.writeBuffer(this.gridIB, 0, idx);
     this.gridIndexCount = idx.length;
     this.instVB = device.createBuffer({ label: 'terrain instances', size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    // ---- pictures that never change: what the bare ground is (from the map), and a small tiling noise
+    this.painted = (this.look || map.meta.look || 'plain') !== 'plain';
+    const pn = map.paint ? map.n : 1;
+    this.paintTex = texture2D(device, 'ground kinds', pn, pn, 'rgba8unorm', USE.sampled);
+    device.queue.writeTexture({ texture: this.paintTex }, map.paint || new Uint8Array(4), { bytesPerRow: pn * 4 }, [pn, pn]);
+    const noise = makeNoise(256);
+    this.noiseTex = device.createTexture({ label: 'noise', size: [256, 256], format: 'rgba8unorm', mipLevelCount: noise.length, usage: USE.sampled });
+    noise.forEach((d, i) => device.queue.writeTexture({ texture: this.noiseTex, mipLevel: i }, d, { bytesPerRow: (256 >> i) * 4 }, [256 >> i, 256 >> i]));
+    this.noiseTex.view = this.noiseTex.createView();
+    this.sTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
-      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f')]);
+      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
-        this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k)]));
+        this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
-    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], TERRAIN, {
+    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
+    // ---- plants
+    this.plants = new Plants(this);
+    await this.plants.load(map, this.hdrFormat, depthState);
+    this._seen = (x, z, s) => this.lod._visible(x, z, s);
     progress(0.8, 'Preparing the sky');
     this.cloudUBO = uniformBuffer(device, 'cloud picture', 4);
     this.lSky = layout(device, 'sky', [L.tex(0, 'f'), L.samp(1, 'f'), L.ubo(2, 'f')]);
@@ -117,8 +138,9 @@ export class Engine {
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
     this.figUBO = uniformBuffer(device, 'figure', 8);
-    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf')]);
-    this.bgFig = bindGroup(device, 'figure', this.lFig, [this.figUBO]);
+    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f')]);
+    this.bgFig = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin]));
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
@@ -131,8 +153,16 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
+    // ---- dust devils
+    this.lDevil = layout(device, 'devils', [L.tex(0, 'f'), L.samp(1, 'f')]);
+    this.bgDevil = bindGroup(device, 'devils', this.lDevil, [this.noiseTex.view, this.sTri]);
+    this.pDevil = await renderPipeline(device, 'devils', [this.lFrame, this.lDevil], DEVILS, {
+      topology: 'triangle-strip',
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 4);
+    this.postUBO = uniformBuffer(device, 'post', 8);
     this.lPost = layout(device, 'post', [L.ubo(0, 'f'), L.tex(1, 'f'), L.samp(2, 'f')]);
     this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
@@ -189,10 +219,15 @@ export class Engine {
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
     u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
     u[76] = cam.view[0]; u[77] = cam.view[4]; u[78] = cam.view[8]; u[80] = cam.view[1]; u[81] = cam.view[5]; u[82] = cam.view[9];
+    const wnd = scene.world.wind, wsp = Math.hypot(wnd[0], wnd[1]) || 1;
+    u[88] = wnd[0] / wsp; u[89] = wnd[1] / wsp; u[90] = wsp; u[91] = scene.world.gust || 0;
+    u[92] = scene.storm || 0; u[93] = sky.hazeHeight || 260; u[94] = sky.hazeFloor || 0; u[95] = this.plantReach;
+    u[96] = sky.skyMid[0]; u[97] = sky.skyMid[1]; u[98] = sky.skyMid[2];
+    if (scene.devils) u.set(scene.devils, 100);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
-    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch;
+    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = sky.exposure || 0.72;
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -233,14 +268,18 @@ export class Engine {
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
       mp.drawIndexed(this.gridIndexCount, nInst); c.draws++; c.tris += this.lod.tris;
     }
+    if (this.parts.plants && this.plants.count && nInst) {
+      this.plants.draw(mp, cam, this._seen, this.plantReach); c.draws += this.plants.draws; c.tris += this.plants.tris;
+    }
     if (this.parts.figure) {
-      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
+      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.setBindGroup(1, this.bgSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
+    if (scene.devils && (scene.devils[3] > 0 || scene.devils[7] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 2); c.draws++; c.tris += 48; }
     mp.end();
 
     // ---- to the screen
@@ -276,7 +315,7 @@ export class Engine {
   }
 
   destroy() {
-    this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy();
+    this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }

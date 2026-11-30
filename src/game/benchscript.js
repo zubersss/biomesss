@@ -51,7 +51,20 @@ export function testScript(totalSeconds = 600) {
 
 // The quick check, a little over two minutes: no ladder and no parts table, only the places where the last
 // benchmark stuttered or the governor wavered. Enough to tell whether a fix worked.
-export function checkScript() {
+export function checkScript(place = 'test') {
+  if (place === 'desert') return [
+    { name: 'oasis from the rock, then down into the grass', dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, 'walk']] },
+    { name: 'under the palms: wind, fire in the grass, water on it', dur: 32, at: [985, 2140], yaw: -1.0, face: -1.0,
+      casts: [{ t: 2, power: WIND, hold: 6, pitch: 0.05, sweep: 0.4 }, { t: 10, power: FIRE, hold: 5, pitch: 0.10, sweep: 0.5 }, { t: 19, power: WATER, hold: 7, pitch: 0.10, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }] },
+    { name: 'dunes: wind, then water and heat close by', dur: 34, at: [1500, 1420], yaw: 1.2, face: 1.2,
+      casts: [{ t: 3, power: WIND, hold: 7, pitch: 0.05, sweep: 0.35 }, { t: 12, power: WATER, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }] },
+    { name: 'riverbed: a jet, rain, a lift', dur: 30, at: [1010, 1560], yaw: 2.75, face: 2.75,
+      casts: [{ t: 2, power: WATER, hold: 8, pitch: 0.07 }, { t: 12, power: WATER, hold: 8, pitch: -0.55 }, { t: 22, power: GRAV, hold: 6, pitch: 0.07 }] },
+    { name: 'sprint over the dunes with everything', dur: 36, at: [1500, 1420], yaw: 1.2, jumpEvery: 5,
+      go: [[1580, 1390, 'sprint'], [1660, 1420, 'sprint'], [1740, 1380, 'sprint'], [1800, 1320, 'sprint'], [1860, 1290, 'run']],
+      casts: [{ t: 2, power: WIND, hold: 7, pitch: 0.05, sweep: 0.5 }, { t: 11, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.5 }, { t: 19, power: WATER, hold: 7, pitch: 0.07, sweep: 0.3 },
+              { t: 28, power: GRAV, hold: 5, pitch: 0.06 }, { t: 34, power: WIND }] },
+  ];
   return [
     { name: 'calm: standing, then walking', dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, 'walk']] },
     { name: 'dunes: wind, then water and heat close by', dur: 34, at: [2420, 1280], yaw: 1.3, face: 1.3,

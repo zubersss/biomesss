@@ -1,0 +1,257 @@
+import { FRAME, FIELD_READ, SKY } from './common.js';
+import { CLOUD_SAMPLE } from './clouds.js';
+
+// The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
+//   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
+//   - the sun's shadow comes from the light field: the height of the shadow's top over each spot
+//   - sunlit sides are warm, shaded sides take the sky's blue and the warm light thrown back by the sand around
+//   - air between the eye and the ground: thicker low down and far off, glowing toward the sun
+// Per pixel: 7 field reads, 3 reads of a small tiling noise picture, and near the player 3 of the fine window.
+export const TERRAIN_PAINTED = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
+@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
+@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
+@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
+@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, grip
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
+@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
+@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
+@group(1) @binding(9) var sRep : sampler;
+@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
+@group(1) @binding(11) var tSh : texture_2d<f32>;      // light: top of the shadow, its height above the ground, smoothed ground height
+@group(1) @binding(12) var tPaint : texture_2d<f32>;   // what the bare ground is: rock, gravel, cracked mud, how green
+@group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
+@group(1) @binding(14) var sTri : sampler;
+${FIELD_READ}
+${SKY}
+${CLOUD_SAMPLE}
+
+struct VOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
+  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
+  @location(3) water : f32,        // water depth at this vertex
+}
+
+@vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
+  var xz = inst.xy + grid * inst.z;
+  // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
+  let range = F.lod.x * exp2(inst.w);
+  let d = distance(xz, F.cam.xz);
+  let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
+  xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
+  let h = fieldBilinear(tH, xz).r;
+  let depth = fieldBilinear(tD, xz).r;
+  // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
+  let e = max(F.map.y, inst.z * (1.0 + k));
+  let hx0 = fieldBilinear(tH, xz - vec2f(e, 0.0)).r; let hx1 = fieldBilinear(tH, xz + vec2f(e, 0.0)).r;
+  let hz0 = fieldBilinear(tH, xz - vec2f(0.0, e)).r; let hz1 = fieldBilinear(tH, xz + vec2f(0.0, e)).r;
+  var o : VOut;
+  o.world = vec3f(xz.x, h + depth, xz.y);
+  o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
+  o.water = depth;
+  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
+  let seg = o.world - F.cam.xyz; let len = length(seg);
+  var T = 1.0; var C = vec3f(0.0);
+  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
+  for (var i = 0; i < 4; i++) {
+    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
+    let dens = c.y + c.z * 0.5;
+    let dT = exp(-dens * 0.011 * len * 0.25);
+    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
+    T *= dT;
+  }
+  o.haze = vec4f(C, T);
+  return o;
+}
+
+// Distance from p to the segment a-b.
+fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
+  let ab = b - a; let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+  return distance(p, a + ab * t);
+}
+
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let xz = v.world.xz;
+  let uv = xz / F.map.x;
+  let toEye = F.cam.xyz - v.world;
+  let dist = length(toEye);
+  let view = toEye / dist;
+  var n = normalize(v.nrm);
+  let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
+
+  // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
+  let nFar = textureSample(tNoise, sTri, xz / 331.0 + vec2f(0.37, 0.11));
+  let nMid = textureSample(tNoise, sTri, xz / 41.0);
+  let nNear = textureSample(tNoise, sTri, xz / 4.7);
+  let wd = F.wind.xy;
+  let along = dot(xz, wd);
+  // sand ripples: big ones a couple of metres apart that show from afar, fine ones under the feet
+  let ph1 = along / 2.7 + nMid.r * 1.0 + nFar.b * 2.2;
+  let ph2 = along / 0.21 + nNear.r * 0.55 + nMid.g * 1.6;
+  let aa1 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph1));
+  let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
+  let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
+
+  // ---- the fields
+  let L = textureSampleLevel(tL, sLin, uv, 0.0);
+  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let depth = Vw.w;
+  let ground = v.world.y - v.water;                                    // height of the solid surface here
+  let wet = clamp(S.x, 0.0, 1.0);
+
+  // near the player: footprints and ripples on water from the fine window
+  let fuv = xz / F.fine.x;
+  let nearWin = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
+  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0);
+  if (nearWin > 0.0) {
+    let e = 0.25 / F.fine.x;
+    let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
+    let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
+    let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
+    tread = f0.x * nearWin;
+    fineTilt = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 * nearWin;
+    waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
+  }
+
+  // ---- what the bare ground is
+  let grain = nNear.b;
+  // packed earth
+  var c = mix(vec3f(0.36, 0.23, 0.15), vec3f(0.50, 0.36, 0.24), nMid.a) * (0.9 + 0.2 * grain);
+  // gravel of the riverbed: pale and dark stones
+  let pebble = smoothstep(0.42, 0.62, nNear.b) * (1.0 - smoothstep(0.02, 0.12, px));
+  let gravel = mix(vec3f(0.40, 0.31, 0.24), vec3f(0.52, 0.42, 0.33), nMid.r) * (0.80 + 0.45 * pebble + 0.12 * (nNear.g - 0.5));
+  c = mix(c, gravel, P.g);
+  // the playa: pale mud dried into plates, with dark cracks between
+  if (P.b > 0.01) {
+    let lodC = log2(max(px * 256.0 / 1.9, 1.0));
+    let k1 = textureSampleLevel(tNoise, sTri, xz / 1.9, lodC);
+    let k2 = textureSampleLevel(tNoise, sTri, xz / 7.3 + vec2f(0.5, 0.2), lodC - 1.9);
+    let crack = (1.0 - smoothstep(0.012, 0.05 + px * 0.25, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.2, 0.6, px))
+              + (1.0 - smoothstep(0.008, 0.03 + px * 0.06, abs(k2.g - k2.r))) * 0.7;
+    var mud = mix(vec3f(0.66, 0.56, 0.44), vec3f(0.80, 0.72, 0.60), nMid.r) * (0.94 + 0.12 * k1.b);
+    mud *= 1.0 - 0.55 * clamp(crack, 0.0, 1.0);
+    c = mix(c, mud, P.b);
+  }
+  // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
+  let rockAmt = max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b));
+  if (rockAmt > 0.01) {
+    let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
+    let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
+    // (the bands show on faces; level rock is weathered to one tone)
+    let face = smoothstep(0.25, 0.75, slope);
+    var rock = mix(vec3f(0.50, 0.25, 0.14), vec3f(0.72, 0.45, 0.27), tone);
+    rock = mix(rock, vec3f(0.80, 0.60, 0.40), smoothstep(0.75, 0.95, tone) * 0.6);
+    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt);
+    rock = mix(mix(vec3f(0.50, 0.31, 0.20), vec3f(0.60, 0.40, 0.26), nFar.a) * (0.94 + 0.12 * nMid.a), rock, face);
+    let lodS = log2(max(px * 256.0 / 9.0, 1.0));
+    let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
+    let steep = smoothstep(0.7, 1.6, slope);
+    rock *= mix(1.0, 0.62 + 0.6 * streak, steep);
+    rock *= 0.90 + 0.20 * nNear.r * face + 0.08 * grain;
+    c = mix(c, rock, rockAmt);
+    // craggy: the rock's face is not smooth
+    n = normalize(n + (vec3f(nNear.g - 0.5, 0.0, nNear.a - 0.5) * 0.5 + vec3f(nMid.b - 0.5, 0.0, nMid.r - 0.5) * 0.5) * rockAmt * (0.25 + 0.75 * face));
+  }
+  // growth: the ground under grass and scrub, straw-dry or green
+  let turf = mix(vec3f(0.52, 0.42, 0.20), vec3f(0.20, 0.30, 0.09), P.a) * (0.8 + 0.4 * nNear.g);
+  c = mix(c, turf, clamp(S.z * 1.3, 0.0, 1.0) * (0.5 + 0.5 * P.a) * (1.0 - rockAmt));
+
+  // ---- sand
+  let sandCover = smoothstep(0.015, 0.20, L.x);
+  let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
+  var sand = mix(vec3f(0.62, 0.33, 0.15), vec3f(0.78, 0.50, 0.25), clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
+  let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
+  let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0));
+  let r1 = sin(ph1 * 6.2832); let r2 = sin(ph2 * 6.2832);
+  let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
+  sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
+  c = mix(c, sand, sandCover);
+  n = normalize(n + vec3f(wd.x, 0.0, wd.y) * (t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
+
+  // ---- what lies or has happened on top
+  c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0) * (1.0 - 0.3 * sandCover));              // char
+  let glass = clamp(X.z, 0.0, 1.0) * sandCover;
+  c = mix(c, vec3f(0.16, 0.30, 0.26), glass);                                                           // sand fused to glass
+  c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
+  c = mix(c, vec3f(0.26, 0.25, 0.24), smoothstep(0.0, 0.03, L.w));                                      // ash
+  let snow = smoothstep(0.0, 0.12, L.y);
+  c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
+  c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
+  c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
+  let ice = smoothstep(0.0, 0.08, Vw.z);
+  c = mix(c, vec3f(0.70, 0.85, 0.94), ice);
+
+  // ---- light
+  let sunDir = F.sunDir.xyz;
+  let sunC = F.sunColor.rgb * F.sunColor.a;
+  // the land's own shadow, the clouds', and the player's
+  var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
+  lit *= 0.25 + 0.75 * skyMap.y;
+  // under the palms: dappled shade that stirs a little
+  let leafy = smoothstep(0.0, 2.5, Sh.w - ground);
+  lit *= 1.0 - leafy * (0.30 + 0.55 * smoothstep(0.38, 0.62, nNear.r + 0.06 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+  let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
+  let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
+  lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
+  let nl = dot(n, sunDir);
+  let soft = mix(0.0, 0.22, sandCover);                                // sand takes light a little past the edge
+  let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
+  // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
+  let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
+  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
+  var col = c * (sunC * direct + (skyL + bounce) * open);
+  // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
+  let hv = normalize(view + sunDir);
+  let nh = max(dot(n, hv), 0.0);
+  let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
+  col += sunC * lit * sandCover * (1.0 - wet) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  let shine = max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9);
+  col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
+
+  // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky lies on it
+  if (depth > 0.002) {
+    let flow = Vw.xy; let speed = length(flow);
+    // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
+    let t = F.cam.w;
+    let drift = wd * 0.35 + flow * 0.6;
+    let lodW = log2(max(px * 256.0 / 3.1, 1.0));
+    let w1 = textureSampleLevel(tNoise, sTri, (xz - drift * t) / 3.1, lodW).rg - 0.5;
+    let w2 = textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * t) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga - 0.5;
+    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.25 * smoothstep(0.3, 3.0, speed);
+    var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
+    let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
+    let deep = vec3f(0.01, 0.16, 0.19) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
+    var wc = col * through + deep * (1.0 - through.g);
+    let fres = 0.025 + 0.975 * pow(1.0 - max(dot(wn, view), 0.0), 5.0);
+    let rdir = reflect(-view, wn);
+    wc = mix(wc, skyBase(vec3f(rdir.x, abs(rdir.y), rdir.z)), fres);
+    // the sun's glitter
+    let wh = max(dot(wn, hv), 0.0);
+    wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
+    // white where it runs fast, and a thin line of foam at the edge
+    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
+    let foam = smoothstep(1.2, 4.0, speed) * 0.6 * smoothstep(0.3, 0.7, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
+    wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam, 0.0, 1.0));
+    col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
+  }
+  // fire glows, and ground hot enough glows too
+  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
+
+  // ---- the air in between
+  col = airBetween(col, v.world, view, dist);
+  col = col * v.haze.a + v.haze.rgb;
+  return vec4f(col, 1.0);
+}
+`;

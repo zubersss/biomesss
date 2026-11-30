@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -128,6 +128,7 @@ export class Sim {
     const C = this.field('C', nc, F16, 24), K = this.field('K', nc, F16);
     const Fi = this.field('Fi', FINE_N, F16);        // the fine window that follows the player
     const Cover = this.field('cover', nw, F16);      // what lies on the ground, coarsely, for the game to read back
+    const Sh = this.field('Sh', n >> 1, F16);        // shadow of the land, and its smoothed height (for the picture)
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
 
     this.ubo = uniformBuffer(device, 'sim', SIM_FLOATS);
@@ -150,6 +151,7 @@ export class Sim {
     this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: this.probeBytes + CENSUS_SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
     this.probePoints = new Float32Array(PROBES * 2);
+    this.probeHold = 0;
     this.coverRead = { buf: device.createBuffer({ label: 'cover read', size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverN = nw; this.coverFresh = false;
     if (!Sim.halfTable) { const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const sg = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023; t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024); } Sim.halfTable = t; }
@@ -165,6 +167,7 @@ export class Sim {
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V)], [Cover]);
+    this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
     this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
@@ -185,6 +188,8 @@ export class Sim {
       S: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(map.soil[k * 4 + 2]); d[k * 4 + 1] = toHalf(map.meta.airTemp - Math.max(0, map.ground[k]) * this.lapse); d[k * 4 + 2] = toHalf(map.soil[k * 4]); } return d; },
       X: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map.soil[k * 4 + 3]); return d; },
       wind: f => { const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let k = 0; k < f.n * f.n; k++) { d[k * 4] = wx; d[k * 4 + 1] = wz; } return d; },
+      // lit everywhere to begin with; the shadows grow in over the first frames
+      Sh: f => { const d = new Uint16Array(f.n * f.n * 4), k = n / f.n; for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) { const c = (j * k) * n + i * k, h = toHalf(map.ground[c] + map.layers[c * 4] + map.layers[c * 4 + 1]), o = (j * f.n + i) * 4; d[o] = h; d[o + 2] = h; d[o + 3] = h; } return d; },
       grav: f => { const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1); for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one; return d; },
     };
     for (const f of Object.values(this.fields)) {
@@ -238,7 +243,10 @@ export class Sim {
     for (let i = 0; i < 4; i++) {
       const o = SIM_HEAD + MAX_BRUSHES * 12 + i * 4, s = src[i];
       if (s) { u[o] = s.x; u[o + 1] = s.z; u[o + 2] = s.rate; u[o + 3] = s.radius; } else { u[o + 3] = 0; }
+      u[SIM_EXTRA + 8 + i] = s && s.level ? s.level : 0;
     }
+    u[SIM_EXTRA + 12] = world.shed === undefined ? 1 : world.shed;
+    if (world.devils) u.set(world.devils, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
     this.device.queue.writeBuffer(this.ubo, 0, u);
@@ -304,7 +312,9 @@ export class Sim {
       const range = r.buf.getMappedRange();
       this.probe.set(new Float32Array(range, 0, this.probeBytes / 4));
       const c = this.census; c.set(new Uint32Array(range, this.probeBytes, CENSUS_SLOTS));
-      r.buf.unmap(); r.busy = false; this.probeReady = true;
+      r.buf.unmap(); r.busy = false;
+      // after a jump to another place, the answers still on their way are about the old one: let them pass
+      if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;
       // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
       let all = 0; for (let k = 17; k < 27; k++) all += c[k];
       this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
@@ -313,6 +323,9 @@ export class Sim {
       this.smallGate = Math.max(0, Math.min(1, (5 - (this.seeThrough - this.puffs)) / 2));
     }, () => { r.busy = false; });
   }
+
+  // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.
+  jumpTo(x, z) { for (let i = 0; i < PROBES; i++) { this.probePoints[i * 2] = x; this.probePoints[i * 2 + 1] = z; } this.probeReady = false; this.probeHold = 3; }
 
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).
   // Returns { data: Float32Array, ch: numbers per cell }.

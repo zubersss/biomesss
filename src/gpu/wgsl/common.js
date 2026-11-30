@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 88;
+export const FRAME_FLOATS = 108;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -18,6 +18,10 @@ struct Frame {
   camRight : vec4f,
   camUp : vec4f,
   fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
+  wind : vec4f,         // the prevailing wind: direction x, z; speed (m/s); gustiness
+  air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
+  skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop)
+  devils : array<vec4f, 2>,   // dust devils: x, z, height of the ground there, strength 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
@@ -45,14 +49,34 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
 }
 `;
 
-// Sky colour for a view direction: a soft gradient and a big soft sun. Shared by the sky and by fog.
+// Sky colour for a view direction: a soft gradient and a big soft sun. Shared by the sky, the water and the air.
 export const SKY = /* wgsl */`
-fn skyColor(dir : vec3f) -> vec3f {
+fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
   let up = clamp(dir.y, -0.2, 1.0);
-  var c = mix(F.skyHorizon.rgb, F.skyTop.rgb, pow(max(up, 0.0), 0.55));
-  c = mix(c, F.fog.rgb, smoothstep(0.12, -0.05, up));
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  let u0 = max(up, 0.0);
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  c = mix(c, F.fog.rgb, smoothstep(0.06, -0.04, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  c += F.sunColor.rgb * (pow(s, 6.0) * 0.18 + pow(s, 48.0) * 0.5 + smoothstep(0.9993, 0.9997, s) * 30.0);
+  // a big soft sun: a wide warm glow low in the sky, a nearer bright one
+  c += F.sunColor.rgb * (pow(s, 3.0) * 0.10 * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * 0.16 + pow(s, 70.0) * 0.5);
   return c;
+}
+fn skyColor(dir : vec3f) -> vec3f {
+  let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  return skyBase(dir) + F.sunColor.rgb * smoothstep(0.9990, 0.9996, s) * 30.0;
+}
+// The air between the eye and a point: thickest low down, thinning with height, glowing toward the sun.
+// In a sandstorm (F.air.x) it closes in and takes the colour of the dust.
+fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  let H = max(F.air.y, 1.0);
+  let k = (world.y - F.cam.y) / H;
+  var f = 1.0 - k * 0.5;
+  if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
+  let tau = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
+  let amt = 1.0 - exp(-tau);
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * vec3f(0.80, 0.60, 0.40);
+  let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
+  return mix(col, airC, amt);
 }
 `;

@@ -18,9 +18,14 @@ plain messages, decide technical questions yourself, ask only about money, accou
   ten-minute run. Nothing has been made pretty yet, on purpose.
 - **The budget is known now: about 11 ms of GPU work per frame, counted at full clock, is what the warm phone
   sustains.** Everything in step 3 is to be costed against that (table under "Benchmark, build 15").
-- Sound (step 5) was started early while waiting; nobody has listened to it yet. Steps 3 and 4 not started.
-  The owner was asked which biome to finish first (suggested: the dune desert), for their character GLB, and
-  how the game looked, felt and sounded on the phone; no answers yet.
+- **Step 3 (first biome: the dune desert) is under way** (the owner was told it would be the desert unless they
+  prefer another; no answer yet). In place: the map (`src/world/places/desert.js`), the painted look for the
+  ground and water (`src/gpu/wgsl/painted.js`), the land's shadow carried across the map by a simulation stage
+  (`light`), plants drawn as wind-bent meshes (`src/gpu/plants.js`), dust devils, a storm wall at the rim of
+  every map, cliffs that cannot be walked up, and a quick check that runs on the desert. See "The desert".
+  **None of the new look has been on the phone yet**: its cost per pixel is a guess until the quick check says.
+- Sound (step 5) was started early while waiting; nobody has listened to it yet. Step 4 not started.
+  Still wanted from the owner: their character GLB, and how the game looks, feels and sounds on the phone.
 
 ## Publishing
 - One link: https://zubersss.github.io/biomesss/ (probe at `/probe/`). GitHub Pages serves the `gh-pages` branch.
@@ -90,6 +95,61 @@ plain messages, decide technical questions yourself, ask only about money, accou
   hold on one spot = third form. (Wind: gust, stream, whirl. Fire: flame, line, heat. Water: burst, jet, spring;
   at the sky: rain. Gravity: slam (heavy), lighter, gather to a point.) This is a matter of taste: ask the owner.
 
+## The desert (step 3)
+- **Map** (`desert.js`, built by rule in the worker in about 3 s here): a basin 2.4 km across ringed by sandstone
+  cliffs in three bands; a slot canyon in the north-west from which a dry riverbed winds down to a dead-flat
+  playa in the south-east (the bed always falls, so water poured in runs to the playa); an oasis in the
+  south-west (hollow, pool, palms, grass, rock outcrops; the player starts on the rock above it); a dune field
+  with crests across the prevailing wind, slip faces just under the angle of repose, crescent bends and gaps;
+  one great star dune; a mesa. `node tools/mapview.mjs desert out.png` draws any map from above.
+  Besides ground, layers and soil a place may now return `paint` (rock, gravel, cracked mud, how green: for the
+  picture only), `plants` (see below), `meta.sky` (sun, three sky colours, haze, exposure), `meta.weather`
+  (cloudiness, humidity, gustiness, whether crowns shed leaves in a calm) and springs with a `level`.
+- **A spring with a level** wells up only while the water over it stands below that level (a water table).
+  The oasis pool therefore neither floods the basin nor stays empty after the player boils or lifts it away.
+- **The land's shadow** (`LIGHT` stage, field `Sh` at half the map's fineness): each cell holds the height of
+  the top of the shadow over it, handed on from its sunward neighbours (one near, one six cells off) and
+  dropping as the sunlight does. Converges in under half a second, follows any change of the sand or the
+  sun, costs about 10 reads a cell on a 512 grid. The picture compares it with the ground's height, plants
+  with their own height (a palm's crown stands in the sun above a dune's shadow). A second height carries the
+  shade of tree crowns, drawn dappled. The same field keeps a smoothed ground height: hollows are shaded
+  darker and redder than crests.
+- **The painted ground** (`painted.js`; the test grounds keep the plain shader, `?look=desert` forces the new
+  one on any map): smooth normals from heights around each vertex; sand with two sizes of wind ripples (the
+  fine ones only near, both fade out before they would shimmer), swept smooth on slip faces, where wet and
+  where trodden; rock in level bands with dark seams and streaks; pebbly riverbed; cracked playa; sunlit
+  sides warm, shade taking the sky's blue plus warm light thrown back by the sand; glints on dry sand, shine
+  on wet ground and glass; water with the ground showing through, sky and sun glitter on it, foam where it
+  runs; haze that thickens low down and glows toward the sun (`airBetween`, shared by everything drawn).
+  Per pixel: 7 field reads + 3 of a 256 px tiling noise (with smaller copies), + 3 near the player.
+  Exposure is per place (`meta.sky.exposure`), applied in the last pass.
+- **Plants** (`plants.js`): palms (about 340 triangles), scrub and grass clumps (9 triangles), placed by rule
+  (`src/world/scatter.js`) and sorted into 96 m chunks; only chunks in view and in reach are drawn (palms
+  always, scrub to 430 m, grass to 125 m, shrinking away over the last quarter). All their behaviour is in the
+  vertex shader from the fields at their foot: they ride the sand's height, lean and flutter with the wind
+  there, burn down with the fuel or canopy and stay charred, glow while on fire, stand in the land's shadow.
+  The fragment shader only hands the colour on. Reach is a governor knob (`plants`).
+- **Dust devils** (`updateDevils` in `main.js`): up to two, born on open sand ahead of the player, wandering
+  with the wind. Each is a push on the wind field (so it lifts sand and bends plants like any wind) and a thin
+  see-through column drawn from the same numbers so it shows from afar.
+- **The rim of every map is a wall of storm**: within 150 m of the edge the air closes in and the player is
+  pushed back, harder the further out. Anything steeper than about 46 degrees gives no footing (rock faces;
+  sand never lies that steep), so the cliffs are a wall for anyone on foot; a player lifted over them by
+  the gravity power meets the storm instead.
+- The map is settled for 48 steps behind the loading screen (sand left too steep comes to rest, shadows
+  cross the map). Not in the software test browser (too slow there) unless `?settle`.
+- Quick check on the desert: `checkScript('desert')` in `src/game/benchscript.js` (the start screen's quick
+  check now runs there; `?bench=check&place=test` is the old one on the test ground).
+- Looking at it: `tools/tests/views-desert.js` (standpoints; `&views=start,shore` picks some),
+  `tools/tests/desert-powers.js` (fire, storm, steam), `tools/tests/desert.js` (sand at rest, the spring, a
+  devil), all through `tools/phys.cjs ... --url "?place=desert&nogov&res=0"`. A step of the full map takes
+  about half a second here, so these are kept short.
+- A trap that the desert exposed: the simulation's read-back of "what is under the player" was first asked about
+  the map's corner (cliff top here, sea on the test ground), so the player began 80 m up. `sim.jumpTo(x, z)`
+  now points it at the right spot and lets the answers already on their way pass; the benchmark's jumps use it.
+- Not done yet for the desert: sound has not been listened to; the figure does not take the land's shadow;
+  sand streaming off crests in the prevailing wind is faint; no time of day; trunks cannot be bumped into.
+
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
 Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:
 `ground` r32 (static) | `H` r32 solid surface | `D` r32 water depth | `V` water velocity, ice, depth again |
@@ -97,9 +157,10 @@ Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unl
 glass, grip on sand | `A` in the air: sand, snow, leaves, embers | `M` sand sliding, snow sliding, loft height,
 lifted water | `wind`, `grav` at 256 x 256 | `C` air box 96 x 96 x 24 (vapour, cloud, smoke, light), spans twice
 the map | `K` sky map (rain, cloud shadow) | `Fi` fine window 512 x 512 at 0.25 m following the player
-(footprints, ripples, brushed) | `cover` (what lies on the ground, read back twice a second) | particles 65,536.
+(footprints, ripples, brushed) | `cover` (what lies on the ground, read back twice a second) | `Sh` light at half fineness (shadow top, its height
+over the ground, smoothed ground, crown shade) | particles 65,536.
 Stages: gravity, wind, water flux, water depth, sand and snow, ground state, clouds (every 4th frame),
-rain and shadow (every 4th), fine detail, cover (every 4th), particles, probe (reads fields at the player and
+rain and shadow (every 4th), fine detail, cover (every 4th), light, particles, probe (reads fields at the player and
 the aim point back, and adds up the surroundings for the sound).
 
 ## Sound (src/audio/sound.js)

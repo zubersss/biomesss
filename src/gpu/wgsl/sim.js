@@ -17,7 +17,8 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
+export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
 export const CENSUS_SLOTS = 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
 export const SIM_COMMON = /* wgsl */`
@@ -43,6 +44,7 @@ struct Sim {
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
   viewProj : mat4x4f,            // the camera, for counting how much of the picture the particles cover
+  extra : array<vec4f, 4>,       // [0], [1]: dust devils (x, z, radius, strength); [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -80,7 +82,7 @@ fn evapOf(depth : f32, temp : f32) -> f32 {
   return min(depth, (boil + dry) * stepDt());
 }
 // Leaves torn from the crowns this step (fraction of a full crown).
-fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 + 0.012 * max(u - 8.0, 0.0)) * stepDt(); }
+fn stripOf(canopy : f32, u : f32) -> f32 { return canopy * (0.0005 * U.extra[3].x + 0.012 * max(u - 8.0, 0.0)) * stepDt(); }
 // Fallen leaves burnt this step (m).
 fn burnLeavesOf(leaves : f32, fire : f32) -> f32 { return min(leaves, fire * 0.006 * stepDt()); }
 // Part of what lies on the ground that a patch of reversed gravity lifts off this step (0..0.5).
@@ -211,7 +213,14 @@ ${SIM_COMMON}
   if (d < 0.0015) { vel *= d / 0.0015; }
 
   // springs
-  for (var i = 0; i < 4; i++) { let src = U.sources[i]; if (src.w > 0.0) { d += src.z * dt * falloff(distance(q, src.xy), src.w); } }
+  // (a spring with a level wells up only while the water over it stands below that level, as from a water table)
+  for (var i = 0; i < 4; i++) {
+    let src = U.sources[i]; if (src.w <= 0.0) { continue; }
+    let f = falloff(distance(q, src.xy), src.w); if (f <= 0.0) { continue; }
+    var open = 1.0; let lvl = U.extra[2][i];
+    if (lvl != 0.0) { open = clamp((lvl - (textureLoad(tH, p, 0).r + d)) * 3.0, 0.0, 1.0); }
+    d += src.z * dt * f * open;
+  }
   // the water power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
@@ -565,6 +574,14 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
       v += (vec2f(-rn.y, rn.x) * 1.0 - rn * 0.35) * b.d.z * f * dt;
       up += b.d.z * 0.25 * f * dt;
     }
+  }
+  // dust devils: small whirls that wander over the sand, drawing in and up
+  for (var i = 0; i < 2; i++) {
+    let dv = U.extra[i]; if (dv.w <= 0.0) { continue; }
+    let r = q - dv.xy; let d = length(r); let f = falloff(d, dv.z);
+    let rn = r / max(d, 0.5);
+    v += (vec2f(-rn.y, rn.x) - rn * 0.4) * dv.w * f * dt;
+    up += dv.w * 0.5 * f * dt;
   }
   let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
   textureStore(oWind, p, vec4f(v, clamp(pr, -4000.0, 4000.0), up));
@@ -1037,6 +1054,50 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
 
 // What lies on the ground (sand + snow + ice), averaged down to the wind's grid. The game reads this back about
 // twice a second so that the camera and the aim follow dunes that have moved and snow that has gone.
+// Where the sun does not reach, and how open to the sky each spot is. At half the map's fineness.
+//   Sh  rgba16  x: height of the top of the shadow over this spot (m; the ground's own height where it is lit)
+//               y: how far that is above the ground here (m; 0 = lit)
+//               z: the ground's height smoothed over about 25 m (for telling hollows from crests)
+//               w: height of the top of the shade under tree crowns (the ground's own height where there is none)
+// The shadow is handed on from the sunward neighbours, dropping as the sunlight does: a near one (so nothing is
+// missed) and a far one (so a long shadow is there within half a second). Bigger steps cost nothing extra.
+export const LIGHT = /* wgsl */`
+${SIM_COMMON}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tSh : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var sLin : sampler;
+@group(1) @binding(4) var oSh : texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let ns = i32(textureDimensions(tSh).x); let p = vec2i(id.xy);
+  if (p.x >= ns || p.y >= ns) { return; }
+  let n = i32(U.a.w); let k = n / ns; let c = p * k; let m = vec2i(n - 1);
+  let h00 = textureLoad(tH, c, 0).r; let h10 = textureLoad(tH, min(c + vec2i(1, 0), m), 0).r;
+  let h01 = textureLoad(tH, min(c + vec2i(0, 1), m), 0).r; let h11 = textureLoad(tH, min(c + vec2i(1, 1), m), 0).r;
+  let h = 0.25 * (h00 + h10 + h01 + h11);
+  let size = U.a.z * U.a.w; let cs = size / f32(ns);
+  let uv = (vec2f(p) + 0.5) / f32(ns);
+  let sd = normalize(U.sun.xyz);
+  let hl = max(length(sd.xz), 0.001); let dir = sd.xz / hl; let climb = sd.y / hl;
+  let d1 = cs * 1.0; let d2 = cs * 6.0;
+  let v1 = textureSampleLevel(tSh, sLin, uv + dir * (d1 / size), 0.0);
+  let v2 = textureSampleLevel(tSh, sLin, uv + dir * (d2 / size), 0.0);
+  let s1 = v1.x - climb * d1; let s2 = v2.x - climb * d2;
+  // (at the rim of the map nothing lies beyond to cast a shadow)
+  let q = uv + dir * (d1 / size);
+  let inside = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
+  let top = max(h, max(s1, s2) * inside + (1.0 - inside) * -1000.0);
+  let mm = vec2i(ns - 1);
+  let blur = 0.25 * (textureLoad(tSh, max(p - vec2i(1, 0), vec2i(0)), 0).z + textureLoad(tSh, min(p + vec2i(1, 0), mm), 0).z
+                   + textureLoad(tSh, max(p - vec2i(0, 1), vec2i(0)), 0).z + textureLoad(tSh, min(p + vec2i(0, 1), mm), 0).z);
+  // tree crowns: their shade is handed on the same way, but kept apart (it is dappled, not solid)
+  let crown = h + 8.5 * smoothstep(0.10, 0.35, textureLoad(tX, c, 0).y);
+  let shade = max(crown, max(v1.w - climb * d1, v2.w - climb * d2) * inside + (1.0 - inside) * -1000.0);
+  textureStore(oSh, p, vec4f(top, top - h, mix(blur, h, 0.07), shade));
+}
+`;
+
 export const COVER = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tL : texture_2d<f32>;

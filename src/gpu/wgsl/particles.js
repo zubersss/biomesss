@@ -17,32 +17,40 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(0.86, 0.72, 0.50, 0.6); }
-    case 2 { col = vec4f(1.0, 1.0, 1.0, 0.85); }
+    case 1 { col = vec4f(0.66, 0.43, 0.23, 0.5); shape = 4.0; }
+    case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
-    case 4 { col = vec4f(0.78, 0.86, 1.0, 0.38); shape = 2.0; }
+    case 4 { col = vec4f(0.55, 0.62, 0.72, 0.38); shape = 2.0; }
     case 5 { col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; }
-    case 6 { col = vec4f(1.0, 1.0, 1.0, 0.30); }
-    case 7 { col = vec4f(0.45, 0.72, 0.90, 0.75); shape = 3.0; }
+    case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }
+    case 7 { col = vec4f(0.30, 0.52, 0.66, 0.75); shape = 3.0; }
     case 8 { col = vec4f(mix(vec3f(2.6, 0.5, 0.06), vec3f(4.5, 2.2, 0.5), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.3, 0.0); lit = 0.0; }
-    case 9 { col = vec4f(0.07, 0.07, 0.08, 0.30); }
-    default { col = vec4f(0.96, 0.97, 1.0, 0.26); }
+    case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
+    default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
   let lk = particleLook(kind, pt.life);
   let centre = F.viewProj * vec4f(pt.pos, 1.0);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
-  let size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || kind >= 8) { fade *= smoothstep(1.0, 4.0, centre.w); }
+  if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
   if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
     right = normalize(cross(up, F.cam.xyz - pt.pos));
+  } else if (shape == 4.0) {                    // blown sand: a short streak along the way it flies, longer the faster
+    let sp = length(pt.vel);
+    if (sp > 1.5) {
+      up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
+      size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
+    }
+    shape = 0.0;
   } else if (shape == 1.0) {                    // a leaf tumbles
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
@@ -51,7 +59,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
   o.pos = F.viewProj * vec4f(world, 1.0);
   o.uv = corner;
-  let light = mix(1.0, F.sunColor.a * 0.55 + 0.45, lit);
+  // lit by the sun and the sky like everything else (a glow is its own light)
+  let light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
   o.color = vec4f(col.rgb * light, col.a);
   o.shape = shape;
   return o;

@@ -27,6 +27,7 @@ export class Player {
   //   water   depth of water there
   //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
   //   pull    extra acceleration toward a gravity point, m/s2
+  //   slopeX, slopeZ   how the ground rises toward +x and +z (rise over run)
   update(dt, input, camYaw, around) {
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -45,6 +46,14 @@ export class Player {
     const grip = this.onGround ? 11 : this.swimming ? 3 : 1.6;
     this.vx = damp(this.vx, wx * top, grip, dt); this.vz = damp(this.vz, wz * top, grip, dt);
 
+    // too steep to stand on (rock faces: sand never lies this steep): no way up, and a slide down
+    const gx = around.slopeX || 0, gz = around.slopeZ || 0, steep = Math.hypot(gx, gz);
+    if (this.onGround && steep > 1.05 && !this.swimming) {
+      const ux = gx / steep, uz = gz / steep, up = this.vx * ux + this.vz * uz;
+      if (up > 0) { this.vx -= ux * up; this.vz -= uz * up; }
+      const slide = Math.min(1, (steep - 1.05) * 2) * 30 * dt;
+      this.vx -= ux * slide; this.vz -= uz * slide;
+    }
     // wind pushes: hardly at all in a breeze, hard in a storm, and much more when off the ground
     const rx = around.windX - this.vx, rz = around.windZ - this.vz, rs = Math.hypot(rx, rz);
     const drag = (this.onGround ? 0.012 : 0.06) * rs;
