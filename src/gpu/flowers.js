@@ -12,12 +12,12 @@
 // Instance: the four numbers-of-four the simulation writes per flower.
 import { renderPipeline } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL } from './wgsl/sim.js';
+import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
 const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 9.5, mid: 24 };
-const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 34, near: 15, mid: 42 };
+const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
 for (const q of [SMALL, GIANT]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 
 function builder(kind) {
@@ -98,12 +98,12 @@ function ball(m, r, part, detail) {
 function dandelion(detail) {
   const m = builder(1);
   m.stem(0.022, detail);
-  for (let l = 0; l < [6, 3, 0][detail]; l++) {                        // the rosette, flat on the ground
+  for (let l = 0; l < [6, 2, 0][detail]; l++) {                        // the rosette, flat on the ground
     const a = l / [6, 3, 1][detail] * Math.PI * 2 + 0.3, dx = Math.cos(a), dz = Math.sin(a), len = 0.42 + 0.12 * (l % 2);
     m.tri(m.vert(-dz * 0.07, 0.012, dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dz * 0.07, 0.012, -dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dx * len, 0.035, dz * len, 0, 0, 0, 3, 0, 0, 1));
   }
-  if (detail < 2) ball(m, 0.2, 2, 1);                                  // what is left when the down has gone
-  ball(m, 1.0, 1, detail === 0 ? 0 : 1);
+  if (detail === 0) ball(m, 0.2, 2, 1);                                // what is left when the down has gone
+  ball(m, 1.0, 1, detail === 2 ? 1 : 0);                               // (round until far off: with eight faces it reads as a spike)
   return m;
 }
 
@@ -169,8 +169,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);                      // this flower's own number, and another
   let r2 = fract(own * 13.7 + a2.z * 0.61);
   // how tall it stands and how wide its head is: the place's own for its small flowers; the giants are what they are
+  // (spread: stems and leaves are modelled for a plant about two metres tall, and widened for the giants)
   var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
-  if (kind == 1) { tall = 1.9; wide = 0.32; spread = 1.0; } else if (kind == 2) { tall = 1.5; wide = 0.42; spread = 1.0; } else if (kind == 3) { tall = 3.0; wide = 0.50; spread = 1.0; }
+  if (kind == 1) { tall = ${GIANT_TALL[1]}; wide = ${GIANT_HEAD[1]}; spread = 1.4; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; wide = ${GIANT_HEAD[2]}; spread = 1.4; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; wide = ${GIANT_HEAD[3]}; spread = 1.4; }
   // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
@@ -196,8 +197,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     // each petal has its turn to go as they are torn off
     let keep = step(a2.y + r * 0.08, petals * 1.08 + 0.0005);
     if (kind == 1) {
-      // a puffball: its down goes in patches, and what is left draws in a little
-      hl *= keep * (0.72 + 0.28 * petals) * (1.0 - 0.5 * smoothstep(0.3, 0.9, scorch));
+      // a puffball: as its down goes the ball thins and draws in, a little unevenly, until only the knob is left
+      hl *= (0.2 + 0.8 * pow(petals, 0.6)) * (1.0 - 0.4 * (1.0 - petals) * a2.y) * smoothstep(0.0, 0.06, petals) * (1.0 - 0.5 * smoothstep(0.3, 0.9, scorch));
     } else {
       // petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched
       let rad = length(hl.xz);

@@ -1,6 +1,6 @@
 import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
-import { FLORA, FLORA_CELL, GIANT_CELL } from './sim.js';
+import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -275,15 +275,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
       if (kind > 0) {
         cs = ${GIANT_CELL.toFixed(1)}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
-        if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = 0.34; tall = 0.9; }
-        else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = 0.44; tall = 0.7; }
-        else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.6; headR = 0.52; tall = 1.2; }
+        if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
+        else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = ${(GIANT_HEAD[2] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[2] * 0.45).toFixed(2)}; }
+        else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.6; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
         c1 = c0; c2 = c0;
       }
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
       let fine = 1.0 - smoothstep(0.10 * big, 0.28 * big, px); let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       var q = xz;
-      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * tall * select(1.0, 0.45, kind > 0); }
+      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * tall; }
       let tone = floraTone(xz);
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);

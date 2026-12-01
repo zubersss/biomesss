@@ -284,9 +284,11 @@ fn seaAt(q : vec2f) -> f32 {
 // shared by both, and use whole-number arithmetic so that both get exactly the same answers.
 export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.36;
 // Giant flowers (kinds 1 dandelion, 2 daisy, 3 sunflower; kind 0 is the place's own small flowers) stand one to a
-// cell of a metre, in a wider square, and are seen from much further off. Which kind grows where comes from the
+// cell of 1.3 m, in a wider square, and are seen from much further off. Which kind grows where comes from the
 // map (`bloomKind`), as a picture of its own that never changes.
-export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 1.0;
+export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 1.3;
+// How tall each giant stands and how wide its head is (m, at size 1): dandelion, daisy, sunflower.
+export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72];
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -1187,7 +1189,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
           // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
           // (from the head of a giant flower they start as high as it stands; a dandelion's seeds drift for longer)
-          case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = 1.7 + 0.5 * r5; life = 9.0; } else if (fkind == 2) { head = 1.3 + 0.4 * r5; } else if (fkind == 3) { head = 2.6 + 0.7 * r5; }
+          case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = ${GIANT_TALL[1]} * (0.85 + 0.3 * r5); } else if (fkind == 2) { head = ${GIANT_TALL[2]} * (0.85 + 0.25 * r5); } else if (fkind == 3) { head = ${GIANT_TALL[3]} * (0.85 + 0.25 * r5); }
                     hgt = mix(head, max(head, mm.z * (0.3 + 0.8 * r5)), lofted); life = select(5.0, 9.0, fkind == 1) + 6.0 * r1;
                     v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
@@ -1300,6 +1302,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
 // come back only where the ground is watered.
 export const FLOWERS = /* wgsl */`
 ${SIM_COMMON}
+${FLORA}
 @group(1) @binding(0) var tB : texture_2d<f32>;
 @group(1) @binding(1) var tS : texture_2d<f32>;
 @group(1) @binding(2) var tWind : texture_2d<f32>;
