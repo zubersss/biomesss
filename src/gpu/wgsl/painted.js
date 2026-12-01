@@ -25,6 +25,7 @@ ${FRAME}
 @group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
 @group(1) @binding(14) var sTri : sampler;
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
+@group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 ${FIELD_READ}
 ${SKY}
 ${MARK}
@@ -107,6 +108,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let E = textureSampleLevel(tE, sLin, uv, 0.0);
   let depth = Vw.w;
   let ground = v.world.y - v.water;                                    // height of the solid surface here
   let wet = clamp(S.x, 0.0, 1.0);
@@ -194,6 +196,17 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   }
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * (t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
+  // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
+  if (E.x > 0.015) {
+    let lodK = log2(max(px * 256.0 / 2.4, 1.0));
+    let k1 = textureSampleLevel(tNoise, sTri, xz / 2.4 + vec2f(0.13, 0.71), lodK);
+    let k2 = textureSampleLevel(tNoise, sTri, xz / 8.5 + vec2f(0.5, 0.2), lodK - 1.82);
+    let wide = 0.02 + 0.10 * E.x;
+    let lines = max((1.0 - smoothstep(wide * 0.4, wide + px * 0.2, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.25, 0.8, px)),
+                    1.0 - smoothstep(wide * 0.3, wide * 0.8 + px * 0.05, abs(k2.g - k2.r)));
+    c *= 1.0 - 0.8 * lines * smoothstep(0.015, 0.3, E.x) * (1.0 - 0.6 * sandCover);
+  }
+  c *= 1.0 - 0.16 * clamp(E.y * 0.6, 0.0, 1.0);
   // ---- what lies or has happened on top
   c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0) * (1.0 - 0.3 * sandCover));              // char
   let glass = clamp(X.z, 0.0, 1.0) * sandCover;
@@ -258,7 +271,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     // white where it runs fast, and a thin line of foam at the edge
     let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
-    wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam, 0.0, 1.0));
+    // boiling: the surface seethes white
+    let seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, xz / 0.9 + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b);
+    wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too

@@ -34,7 +34,9 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
         async show(k = 2) { g.pause(false); const start = g.gpu.framesShown || 0; await new Promise(r => { const t = setInterval(() => { if ((g.gpu.framesShown || 0) >= start + k) { clearInterval(t); r(); } }, 50); }); g.pause(true); },
         async shot(name) { await h.show(2); await window.__shot(name || ''); },
         look(x, z, yaw, pitch = 0.3, dist) { g.player.x = x; g.player.z = z; g.player.y = g.map.solidAt(x, z); g.player.vx = g.player.vz = g.player.vy = 0; g.player.onGround = true; g.camera._fx = undefined; g.camera.yaw = yaw; g.camera.pitch = pitch; if (dist) g.camera.dist = dist;
-          g.engine.sim.jumpTo(x, z); },
+          g.engine.sim.jumpTo(x, z);
+          // the eye moves at once too (particles are born round where it looks)
+          g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b)); },
         // the same, and waits until what the simulation reports about that spot has come back (a few steps)
         async stand(x, z, yaw, pitch, dist) { h.look(x, z, yaw, pitch, dist); await h.run(4); await new Promise(r => setTimeout(r, 60)); g.player.y = g.engine.sim.probe[0]; },
         brush(i, o) { const b = g.brushes, k = i * 12; b[k] = o.x; b[k + 1] = o.z; b[k + 2] = o.r || 10; b[k + 3] = o.kind; b[k + 4] = o.dx || 0; b[k + 5] = o.dz || 0; b[k + 6] = o.s || 1; b[k + 7] = o.mode || 0; b[k + 8] = o.x0 === undefined ? o.x : o.x0; b[k + 9] = o.z0 === undefined ? o.z : o.z0; b[k + 10] = o.y || 0; b[k + 11] = o.last === undefined ? 1 : o.last; },

@@ -38,6 +38,8 @@ export class Powers {
     this.sky = { rainX: 0, rainZ: 0, rain: 0 };
     // the mark on the ground: where, how wide, which power, which way, how brightly
     this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
+    // the whirl being held, if any: where, how wide, how fast its air turns (0: none)
+    this.whirl = { x: 0, z: 0, r: 0, speed: 0 };
   }
   reset() { this.b.fill(0); for (const p of this.pulses) p.t = 0; this.active = -1; this.charge = 0; }
 
@@ -70,7 +72,7 @@ export class Powers {
     const hasDir = !!c.hasDir;
     if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = Math.hypot(wx, wz) || 1; dx = wx / l; dz = wz / l; }
     let hint = '';
-    this.tapped = -1; this.sky.rain = 0;
+    this.tapped = -1; this.sky.rain = 0; this.whirl.speed = 0;
 
     if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; }
     const i = this.active;
@@ -78,7 +80,12 @@ export class Powers {
       const ch = this.charge = clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1), show = 0.35 + 0.65 * ch;
       if (i === WIND) {
         if (hasDir) { this.form = 'Wind'; this._set(0, mx, mz, R, 1, dx, dz, 12 + 33 * ch, 0, mx, mz, ay, show); }
-        else { this.form = 'Whirl'; this._set(0, mx, mz, R, 1, 0, 0, 14 + 34 * ch, 1, mx, mz, ay, show); }
+        else {
+          // (a whirl over the whole map is one great storm turning round its middle)
+          const wr = whole ? mapSize * 0.6 : R, sp = 16 + 34 * ch;
+          this.form = 'Whirl'; this._set(0, mx, mz, wr, 1, 0, 0, sp, 1, mx, mz, ay, show);
+          const w = this.whirl; w.x = mx; w.z = mz; w.r = wr; w.speed = sp;
+        }
       } else if (i === FIRE) {
         const rate = (700 + 2800 * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? 'Driven fire' : 'Heat';
@@ -93,8 +100,8 @@ export class Powers {
           // up and down on the pad are up and down; left and right pull sideways as the camera sees it
           const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
-          this._set(0, mx, mz, R, 4, cos * px * 15 * s, sin * px * 15 * s, (py > 0 ? 2.5 : 3.2) * s, 3, mx, mz, ay, -py);
-        } else { this.form = 'Gather'; this._set(0, mx, mz, R, 4, 0, 0, 5 + 9 * ch, 2, mx, mz, ay, 0); }
+          this._set(0, mx, mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, -py);
+        } else { this.form = 'Gather'; this._set(0, mx, mz, R, 4, 0, 0, 12 + 22 * ch, 2, mx, mz, ay, 0); }
       }
       hint = this.form;
     }
@@ -105,7 +112,7 @@ export class Powers {
         if (i === WIND) { this._pulse(0.5, mx, mz, R, 1, dx, dz, 55, 0, ay, 1); hint = 'Gust'; }
         else if (i === FIRE) { this._pulse(0.45, mx, mz, R, 2, 0, 0, 9000 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, 1); hint = 'Flame'; }
         else if (i === WATER) { this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst'; }
-        else { this._pulse(1.1, mx, mz, R, 4, 0, 0, 4.0, 1, ay, 0); hint = 'Slam'; }
+        else { this._pulse(1.1, mx, mz, R, 4, 0, 0, 5.5, 1, ay, 0); hint = 'Slam'; }
         this.tapped = i;
       }
       this.active = -1; this.charge = 0;

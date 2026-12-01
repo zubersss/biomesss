@@ -39,14 +39,15 @@ const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, p
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 let stormSeen = 0, lastChange = -1e9;
+const forced = { whirl: null };
 const brushes = new Float32Array(8 * 12);
-const world = { time: 0, dt: 1 / 30, brushes, devils: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
+const world = { time: 0, dt: 1 / 30, brushes, whirls: new Float32Array(16), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 const scene = {
-  camera, player, dt: 1 / 30, world, storm: 0, devils: new Float32Array(8), reticle: new Float32Array(8),
+  camera, player, dt: 1 / 30, world, storm: 0, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), reticle: new Float32Array(8),
   sky: null,
 };
 // The light and weather of a place that names none (the test grounds).
@@ -55,7 +56,7 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
   const mid = s.skyMid || [0, 1, 2].map(i => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
-  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72 };
+  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72, leaf: s.leaf || null };
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
 }
@@ -160,7 +161,7 @@ async function play(placeId) {
 // They are a push on the wind field like any other (so they lift sand, bend plants and fan flames); the column
 // that shows them from afar is drawn from the same numbers.
 function updateDevils(dt) {
-  const on = !!map.meta.devils, sd = world.devils, vd = scene.devils;
+  const on = !!map.meta.devils, sd = world.whirls, vy = scene.whirlY;
   for (let i = 0; i < 2; i++) {
     const v = devils[i];
     if (v.life <= 0) {
@@ -181,9 +182,15 @@ function updateDevils(dt) {
       if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
     }
     const s = v.life > 0 ? v.s : 0;
-    sd[i * 4] = v.x; sd[i * 4 + 1] = v.z; sd[i * 4 + 2] = 22; sd[i * 4 + 3] = s * 9;
-    vd[i * 4] = v.x; vd[i * 4 + 1] = v.z; vd[i * 4 + 2] = s > 0 ? map.solidAt(v.x, v.z) : 0; vd[i * 4 + 3] = s;
+    // (slots 1 and 2 of the whirls; slot 0 is the wind power's own)
+    const k = (i + 1) * 4;
+    sd[k] = v.x; sd[k + 1] = v.z; sd[k + 2] = 9; sd[k + 3] = s * 17; vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
   }
+  const w = forced.whirl || powers.whirl;       // (tests may hold a whirl in place)
+  sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = w.speed > 0 ? map.solidAt(w.x, w.z) : 0;
+  // what the power's whirl stands on, from what the simulation reports at the aim: water, fire, or dry ground
+  const pr = engine.sim.probe;
+  if (engine.sim.probeReady) scene.whirlOn[0] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
 }
 
 let clock = () => performance.now();        // tests may replace the clock to run the benchmark's script in fast motion
@@ -339,7 +346,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { devils, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { devils, forced, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

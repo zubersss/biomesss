@@ -99,14 +99,14 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f'), L.tex(16, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k)]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k)]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -223,8 +223,9 @@ export class Engine {
     u[88] = wnd[0] / wsp; u[89] = wnd[1] / wsp; u[90] = wsp; u[91] = scene.world.gust || 0;
     u[92] = scene.storm || 0; u[93] = sky.hazeHeight || 260; u[94] = sky.hazeFloor || 0; u[95] = this.plantReach;
     u[96] = sky.skyMid[0]; u[97] = sky.skyMid[1]; u[98] = sky.skyMid[2];
-    if (scene.devils) u.set(scene.devils, 100);
-    if (scene.reticle) u.set(scene.reticle, 108);
+    if (scene.whirls) { u.set(scene.whirls, 100); u.set(scene.whirlY, 124); u.set(scene.whirlOn, 128); }
+    if (scene.reticle) u.set(scene.reticle, 116);
+    const lf = sky.leaf || [0.80, 0.40, 0.08, 1]; u[132] = lf[0]; u[133] = lf[1]; u[134] = lf[2]; u[135] = lf[3];
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -280,7 +281,8 @@ export class Engine {
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
-    if (scene.devils && (scene.devils[3] > 0 || scene.devils[7] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 2); c.draws++; c.tris += 48; }
+    const wl = scene.whirls;
+    if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
     mp.end();
 
     // ---- to the screen

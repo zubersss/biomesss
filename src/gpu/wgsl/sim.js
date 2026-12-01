@@ -17,7 +17,8 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
+export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
 export const CENSUS_SLOTS = 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
@@ -44,7 +45,8 @@ struct Sim {
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
   viewProj : mat4x4f,            // the camera, for counting how much of the picture the particles cover
-  extra : array<vec4f, 4>,       // [0], [1]: dust devils (x, z, radius, strength); [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm
+  extra : array<vec4f, 4>,       // [0], [1]: spare; [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm
+  whirls : array<vec4f, 4>,      // whirls (the wind power held still, and dust devils): x, z, radius, speed of the air (m/s; 0: none)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -64,6 +66,27 @@ fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0,
 // How strongly a power acts at distance d from the middle of its area of radius r: full over the inner half,
 // easing to nothing at the rim (so the ring drawn on the ground is where it ends).
 fn areaOf(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.5, 1.0, d / max(r, 0.01)); }
+// A whirl's air at a spot. Most whirls are far too small for the wind's own grid (12 m to a cell) to hold, so
+// everything that feels the wind adds this to it. Returns: sideways velocity x, z (round the middle, fastest a
+// third of the way out, and drawing in); the updraft (m/s); how far inside the core 0..1.
+// (drawIn: 1 to include the air drawn toward the middle, 0 for the turning alone, which neither piles the air up
+// nor thins it, so that what the air carries can be moved by it without any being made or lost.)
+fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32) -> vec4f {
+  let r = q - c; let d = length(r); let f = areaOf(d, R);
+  if (f <= 0.0) { return vec4f(0.0); }
+  let rn = r / max(d, 0.3);
+  let x = d / max(R * 0.33, 0.5);
+  let swirl = speed * x / (0.5 + 0.5 * x * x);
+  let core = (1.0 - smoothstep(0.1, 0.7, d / R)) * f;
+  return vec4f((vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4 * drawIn) * f, speed * 0.5 * core, core * clamp(speed / 30.0, 0.0, 1.5));
+}
+fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
+  var v = vec4f(0.0);
+  for (var i = 0; i < 4; i++) { let w = U.whirls[i]; if (w.w > 0.0) { v += oneWhirl(q, w.xy, w.z, w.w, drawIn); } }
+  return v;
+}
+// Part of the water under a whirl that it draws up into the air this step (a waterspout).
+fn spoutOf(q : vec2f) -> f32 { return clamp(whirlAt(q, 0.0).w * stepDt() * 0.5, 0.0, 0.3); }
 
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
@@ -80,7 +103,7 @@ fn freezeOf(depth : f32, ice : f32, temp : f32) -> f32 {
 }
 // Water that boils or dries off this step (m).
 fn evapOf(depth : f32, temp : f32) -> f32 {
-  let boil = max(temp - 100.0, 0.0) * 0.004;
+  let boil = max(temp - 100.0, 0.0) * 0.0012;
   let dry = max(temp, 0.0) * 0.0000012;
   return min(depth, (boil + dry) * stepDt());
 }
@@ -152,7 +175,7 @@ ${SIM_COMMON}
   let h0 = s0 + d0;
   let uv = (vec2f(p) + 0.5) / f32(n);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy + whirlAt(cellPos(p), 1.0).xy;
   // (reversed gravity only gently mounds the water up; most of the lifting is water taken into the air)
   let g = G0 * select(grav.x * 0.2, grav.x, grav.x >= 0.0);
   let dh = vec4f(h0) - (sn + dn);
@@ -160,7 +183,7 @@ ${SIM_COMMON}
   var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
   if (g < 0.0) { dflow = vec4f(d0); }
   // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
-  var side = grav.yw * d0 + wnd * length(wnd) * 0.0003;
+  var side = grav.yw * d0 + wnd * length(wnd) * 0.0014;
   // the water power sends what it pours (and what is already there) the way it is pointed
   let q = cellPos(p);
   for (var i = 0; i < 8; i++) {
@@ -241,7 +264,7 @@ ${SIM_COMMON}
   // reversed gravity lifts water off; what was lifted comes back down when the lift ends
   let m0 = textureLoad(tM, p, 0);
   let g0 = textureSampleLevel(tGrav, sLin, (vec2f(p) + 0.5) / f32(n), 0.0).x;
-  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0);
+  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0) - d0 * spoutOf(q);
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
   d += meltOf(l.y, s.y) * 0.35;
@@ -311,7 +334,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let depth = v0.w;
   let s0 = textureLoad(tS, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let whirl = whirlAt(cellPos(p), 0.0);       // (the turning alone: see oneWhirl)
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(whirl.xy, 0.0, 0.0);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let g0 = grav.x;                           // gravity here (read once; it changes too gently to matter between neighbours)
   let u = length(wnd.xy);
@@ -355,12 +379,15 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   }
 
   // ---- what the wind carries
-  let pull = grav.yw;                                           // sideways pull of a gravity point
-  let back = uv - (wnd.xy + pull * 1.5) * dt / U.a.z / f32(n);
+  // (Only the wind moves what hangs in the air. A pull toward one point would have to pile it up there, which this
+  // way of moving things cannot do: most of it was lost. What gravity gathers travels on the ground instead.)
+  let back = uv - wnd.xy * dt / U.a.z / f32(n);
   let a = textureSampleLevel(tA, sLin, back, 0.0);
   let mAdv = textureSampleLevel(tM, sLin, back, 0.0);
   var loft = mAdv.z; var wair = mAdv.w;
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
+  // a whirl carries what is in its air up its column
+  if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
   let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
 
   let bare = step(depth, 0.01);
@@ -399,7 +426,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
   // (what comes down is exactly what the water stage adds to the water under it: same amount, same old values)
-  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf;
+  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf + depth * spoutOf(cellPos(p));
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
@@ -433,9 +460,13 @@ ${SIM_COMMON}
 @group(1) @binding(5) var tA : texture_2d<f32>;
 @group(1) @binding(6) var tWind : texture_2d<f32>;
 @group(1) @binding(7) var tK : texture_2d<f32>;
-@group(1) @binding(8) var sLin : sampler;
-@group(1) @binding(9) var oS : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(10) var oX : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(8) var tGround0 : texture_2d<f32>;   // the ground as the map was built
+@group(1) @binding(9) var tE : texture_2d<f32>;         // marks: cracked 0..1, pressed down (m), flattened 0..1
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var oS : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(12) var oX : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(13) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
+@group(1) @binding(14) var oE : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH}
@@ -448,9 +479,11 @@ ${SIM_COMMON}
   let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let a0 = textureLoad(tA, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
-  let u = length(wnd.xy);
   let q = cellPos(p);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(whirlAt(q, 1.0).xy, 0.0, 0.0);
+  let u = length(wnd.xy);
+  // wind feeds a fire: fanned, it catches faster, burns hotter and eats its fuel sooner
+  let fan = clamp(u / 14.0, 0.0, 2.0);
   let h0 = textureLoad(tH, p, 0).r;
 
   var wet = s0.x; var T = s0.y; var fuel = s0.z; var fire = s0.w;
@@ -467,24 +500,25 @@ ${SIM_COMMON}
     let toMe = -E[i];
     let hn = textureLoad(tH, PN[i], 0).r;
     let climb = max((h0 - hn) / cell, 0.0);
-    heatIn += sn[i].w * (140.0 + 12.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
+    heatIn += sn[i].w * (140.0 + 16.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
   }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
-  let room = clamp(1.0 - T / 950.0, 0.0, 1.0);
+  let room = clamp(1.0 - T / (950.0 + 280.0 * min(fan, 1.25)), 0.0, 1.0);
   T += lap * 0.0015 * PERIOD + heatIn * dt * room;
   // ---- fire
   let litter = min(l0.z * 8.0, 1.0);
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
   let Tign = 280.0 + 600.0 * wet;
-  if (T > Tign && burnable > 0.01) { fire += dt * 1.3 * (1.0 - fire) * min(burnable * 4.0, 1.0); }
-  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.12 * max(u - 26.0, 0.0));
+  if (T > Tign && burnable > 0.01) { fire += dt * 1.3 * (1.0 + 0.9 * fan) * (1.0 - fire) * min(burnable * 4.0, 1.0); }
+  // (a hard wind blows a small flame out, but only makes a big one roar)
+  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.25 * max(u - 22.0, 0.0) * (1.0 - smoothstep(0.2, 0.55, fire)));
   fire = clamp(fire, 0.0, 1.0);
-  fuel = max(fuel - dt * 0.055 * fire, 0.0);
+  fuel = max(fuel - dt * 0.055 * (1.0 + 0.6 * fan) * fire, 0.0);
   canopy = max(canopy - dt * 0.06 * fire * smoothstep(0.4, 0.8, fire) - stripOf(canopy, u), 0.0);
   char = min(char + dt * fire * 0.3, 1.0);
-  T += dt * fire * 220.0 * room;
+  T += dt * fire * 220.0 * (1.0 + 0.5 * fan) * room;
   // embers that come down on dry fuel start new fires
-  T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered);
+  T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room;
   // the fire power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
@@ -509,8 +543,28 @@ ${SIM_COMMON}
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   let hold = wet * (1.0 - underWater) + glass * 4.0;
 
+  // ---- gravity made heavy bears down. Soft ground is pressed into a hollow, deeper the harder and longer it is
+  // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
+  // (Read from the power itself, not from the gravity field: that is too coarse for a small crater.)
+  var heavy = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0) { continue; }
+    let f = areaOf(distance(q, b.p.xy), b.p.z);
+    if (b.d.w > 0.5 && b.d.w < 1.5) { heavy += b.d.z * f; } else if (b.d.w > 2.5) { heavy += max(b.e.w, 0.0) * b.d.z * f; }
+  }
+  let e0 = textureLoad(tE, p, 0);
+  let press = max(heavy - 0.6, 0.0);
+  let soft = clamp(0.3 + l0.x * 1.2 + l0.y * 2.0, 0.3, 1.0);
+  let dent = max(e0.y, min(press * soft, e0.y + dt * press * 1.3));
+  let crack = min(e0.x + dt * press * 0.5 * (1.25 - soft), 1.0);
+  let flat = min(e0.z + dt * max(heavy - 1.0, 0.0) * 0.9, 1.0);
+  canopy = min(canopy, 1.0 - 0.9 * flat);
+
   textureStore(oS, p, vec4f(wet, T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
+  textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - dent, 0.0, 0.0, 0.0));
+  textureStore(oE, p, vec4f(crack, dent, flat, 0.0));
 }
 `;
 
@@ -590,26 +644,19 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
       if (b.d.w < 0.5) {
         let f = areaOf(strokeDist(b, q), b.p.z);
         v = mix(v, b.d.xy * b.d.z, f * rate);
-      } else {
-        let r = q - b.p.xy; let d = length(r); let f = areaOf(d, b.p.z);
-        let rn = r / max(d, 0.5);
-        let x = d / max(b.p.z * 0.33, 1.0);
-        let swirl = b.d.z * x / (0.5 + 0.5 * x * x);                 // fastest at a third of the radius
-        v = mix(v, vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.3, f * rate);
-        up += b.d.z * 0.3 * f * dt;
       }
     } else if (b.p.w == 2.0 && dot(b.d.xy, b.d.xy) > 0.01) {
       let f = areaOf(strokeDist(b, q), b.p.z * 1.6);
       v = mix(v, b.d.xy * 13.0, f * (1.0 - exp(-dt * 1.5)));
     }
   }
-  // dust devils: small whirls that wander over the sand, drawing in and up
-  for (var i = 0; i < 2; i++) {
-    let dv = U.extra[i]; if (dv.w <= 0.0) { continue; }
-    let r = q - dv.xy; let d = length(r); let f = falloff(d, dv.z);
-    let rn = r / max(d, 0.5);
-    v += (vec2f(-rn.y, rn.x) - rn * 0.4) * dv.w * f * dt;
-    up += dv.w * 0.5 * f * dt;
+  // whirls: their turning air is worked out directly wherever it is needed (whirlAt); the grid only carries the
+  // rising air over them (for smoke and cloud) and the air drawn in from further off
+  for (var i = 0; i < 4; i++) {
+    let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = q - w.xy; let d = length(r);
+    up += w.w * 0.3 * areaOf(d, max(w.z, cw)) * dt;
+    v -= r / max(d, 1.0) * w.w * 0.25 * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));
   }
   let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
   textureStore(oWind, p, vec4f(v, clamp(pr, -4000.0, 4000.0), up));
@@ -638,11 +685,14 @@ ${SIM_COMMON}
     }
     if (b.d.w < 0.5) { want.x -= b.d.z * f; }                       // lighter (enough of it lifts)
     else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
-    else {                                                          // pulled toward a point above the ground
+    else {
+      // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in);
+      // in the middle third, gravity turned upside down, so that what arrives is lifted and hangs there
       let r = b.p.xy - q;
-      let wide = areaOf(d, b.p.z * 1.6);
-      want.x -= 1.25 * f + 0.6 * wide * (1.0 - f);
-      let side = r / max(d, 1.0) * b.d.z * wide * (1.0 - f * 0.9);
+      let core = 1.0 - smoothstep(0.12, 0.42, d / max(b.p.z, 0.01));
+      let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.03, 0.25, d / max(b.p.z, 0.01));
+      want.x -= 2.8 * core;
+      let side = r / max(d, 0.5) * b.d.z * ring;
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
     }
   }
@@ -682,10 +732,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let solid = bil(tH, q).r; let depth = bil(tD, q).r;
     let l = textureSampleLevel(tL, sLin, uv, 0.0); let v = textureSampleLevel(tV, sLin, uv, 0.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
-    let wnd = textureSampleLevel(tWind, sLin, uv, 0.0); let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+    let wh = whirlAt(q, 1.0);
+    let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(wh.xy, 0.0, 0.0); let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
     outBuf[i * 4] = vec4f(solid, depth, v.z, s.y);
     outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
-    outBuf[i * 4 + 2] = vec4f(gr.y, gr.z, gr.w, s.w);
+    outBuf[i * 4 + 2] = vec4f(gr.y, gr.z + wh.z * 1.4, gr.w, s.w);
     outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
   }
   // The last place is used differently: it is the player's surroundings added up, for the sound.
@@ -793,7 +844,8 @@ fn surface(q : vec2f) -> vec4f {
       let a = textureSampleLevel(tA, sLin, uv, 0.0);
       let mm = textureSampleLevel(tM, sLin, uv, 0.0);
       let s = textureSampleLevel(tS, sLin, uv, 0.0);
-      let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+      let wh0 = whirlAt(q, 1.0);
+      let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(wh0.xy, 0.0, wh0.z);
       let sf = surface(q);
       let rainNow = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
       let cold = step(s.y, 0.5);
@@ -807,21 +859,23 @@ fn surface(q : vec2f) -> vec4f {
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
-        else if (b.p.w == 2.0) { flamy += f * b.e.w; }
+        else if (b.p.w == 2.0) { flamy += f * b.e.w * (1.0 - step(0.01, sf.y)); }
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
         else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
       }
       var w : array<f32, 11>;
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
-        let gate = U.c1.z;
-        w[6] = (fast + splash * 0.35) * gate; w[8] = (s.w * 0.6 + flamy * 0.9) * gate; w[9] = s.w * 0.12 * gate;
-        w[10] = (boiling + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.1) * gate;
+        let gate = U.c1.z * 0.3;
+        let gale = smoothstep(13.0, 30.0, length(wnd.xy));
+        w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; w[8] = (s.w * (0.6 + 0.5 * gale) + flamy * 0.9) * gate; w[9] = s.w * 0.12 * gate;
+        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
-        w[1] = (a.x * 0.25 * step(sf.y, 0.05) + windy * 0.5 + lifting * 0.15) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.12 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 1.6) * few;
+        let onWater = step(0.05, sf.y);
+        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.06 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.02 * few;
-        if (i < ${512 + 3072}u) { w[7] = mm.w * 4.0 * few; }
+        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
       }
       var total = 0.0;
       for (var k = 1; k < 11; k++) { total += w[k]; }
@@ -855,7 +909,8 @@ fn surface(q : vec2f) -> vec4f {
   // ---- alive: ride the wind and the gravity where it is
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let q = pt.pos.xz; let uv = q / size;
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let wh = whirlAt(q, 1.0);
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(wh.xy, 0.0, wh.z);
   let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let sf = surface(q);
   let hag = pt.pos.y - sf.x;
@@ -875,6 +930,9 @@ fn surface(q : vec2f) -> vec4f {
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
   var want = vec3f(wnd.x * higher, wnd.w - fall * gr.x, wnd.y * higher);
   want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
+  // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
+  want += vec3f(gr.y, 0.0, gr.w) * 0.45;
+  if (wh.w > 0.0) { drag = max(drag, 4.5); }
   var v = pt.vel + (want - pt.vel) * (1.0 - exp(-drag * dt));
   if (kind == 6) { v.y -= G0 * gr.x * dt; }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dt - G0 * max(gr.x, 0.0) * dt * step(mm.z, 0.5); }
@@ -1146,7 +1204,8 @@ export const COVER = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tL : texture_2d<f32>;
 @group(1) @binding(1) var tV : texture_2d<f32>;
-@group(1) @binding(2) var oCover : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(2) var tE : texture_2d<f32>;
+@group(1) @binding(3) var oCover : texture_storage_2d<rgba16float, write>;
 // Four fixed reads per coarse cell (the phone's benchmark showed reads inside a counted loop cost many times more).
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let nc = i32(textureDimensions(oCover).x); let p = vec2i(id.xy);
@@ -1154,6 +1213,7 @@ ${SIM_COMMON}
   let k = i32(U.a.w) / nc; let h = k / 2; let q = p * k + vec2i(k / 4);
   let l = textureLoad(tL, q, 0) + textureLoad(tL, q + vec2i(h, 0), 0) + textureLoad(tL, q + vec2i(0, h), 0) + textureLoad(tL, q + vec2i(h, h), 0);
   let w = textureLoad(tV, q, 0) + textureLoad(tV, q + vec2i(h, 0), 0) + textureLoad(tV, q + vec2i(0, h), 0) + textureLoad(tV, q + vec2i(h, h), 0);
-  textureStore(oCover, p, vec4f((l.x + l.y + w.z) * 0.25, w.w * 0.25, 0.0, 0.0));
+  let dent = textureLoad(tE, q, 0).y + textureLoad(tE, q + vec2i(h, 0), 0).y + textureLoad(tE, q + vec2i(0, h), 0).y + textureLoad(tE, q + vec2i(h, h), 0).y;
+  textureStore(oCover, p, vec4f((l.x + l.y + w.z - dent) * 0.25, w.w * 0.25, 0.0, 0.0));
 }
 `;

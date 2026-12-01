@@ -43,7 +43,8 @@ export class Player {
     if (this.swimming) top = Math.min(top, 1.7);
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
 
-    const grip = this.onGround ? 11 : this.swimming ? 3 : 1.6;
+    // a strong sideways pull of gravity takes the feet from under the player
+    const grip = (this.onGround ? 11 : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
     this.vx = damp(this.vx, wx * top, grip, dt); this.vz = damp(this.vz, wz * top, grip, dt);
 
     // too steep to stand on (rock faces: sand never lies this steep): no way up, and a slide down
@@ -56,7 +57,7 @@ export class Player {
     }
     // wind pushes: hardly at all in a breeze, hard in a storm, and much more when off the ground
     const rx = around.windX - this.vx, rz = around.windZ - this.vz, rs = Math.hypot(rx, rz);
-    const drag = (this.onGround ? 0.012 : 0.06) * rs;
+    const drag = (this.onGround ? 0.012 + 0.03 * clamp((rs - 18) / 22, 0, 1) : 0.06) * rs;
     this.vx += rx * drag * dt; this.vz += rz * drag * dt;
     // a gravity point pulls sideways too
     this.vx += around.pullX * dt; this.vz += around.pullZ * dt;

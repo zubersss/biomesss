@@ -20,7 +20,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     case 1 { col = vec4f(0.84, 0.64, 0.42, 0.55); shape = 4.0; }
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
-             col = vec4f(mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), 1.0); }
+             // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
+             col = vec4f(mix(F.leaf.rgb, mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), F.leaf.a) * (0.75 + 0.5 * fract(own * 3.1)), 1.0); }
     case 4 { col = vec4f(0.55, 0.62, 0.72, 0.38); shape = 2.0; }
     case 5 { col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; }
     case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }

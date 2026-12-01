@@ -176,6 +176,46 @@ plain messages, decide technical questions yourself, ask only about money, accou
   when gravity is changed (they read the gravity field at their foot).
 - `tools/tests/powers-phys.js` measures all of this on the small map.
 
+### Interactions, upgraded (2026-11-30, after the owner played build 20)
+The owner: controls "perfect"; but "the gravity is still not strong enough when things gather, same for the crush:
+things should crack and crush under gravity, even trees; the ground should also [dent] based on the strength I'm
+using; sand should also pile up and move based on the power I used; same for the water I spawn in, it should react
+to my powers; heat should interact with water to evaporate it; same for wind making fire stronger; and the whirl
+doesn't whirl anything." What was done, each measured in `tools/tests/interact.js` (numbers from the small map):
+- **Whirls are worked out directly, not on the wind's grid** (`whirlAt` in `SIM_COMMON`). A 15 m whirl turns
+  fastest 5 m from its middle; the wind grid has 12 m cells and held none of it, which is why "the whirl did not
+  whirl anything". Now every stage that feels wind adds the whirl's air itself: sand is picked up and carried
+  round; the *loft* field rises in the core, so sand, snow, leaves and lifted water climb the column (40 m);
+  water under it is drawn up (`spoutOf`, a waterspout) and what stands turns at 4 m/s; fire is fanned and
+  turned; plants lean round it; the player is swept along and lifted. Dust devils are the same thing, small.
+  The game hands the simulation up to four whirls (`world.whirls`), and the picture draws a column for each,
+  tinted for dry ground, water or fire.
+- **What hangs in the air is moved by the wind only, and by a whirl's turning only** (not by its indraft, not by
+  a gravity point's pull). The way air-borne sand is moved cannot pile it up where a flow converges: a gather
+  lost 3.8 % of the map's sand that way. What gravity gathers now travels on the ground (exactly kept).
+- **Gather** (`GRAVITY`, mode 2): a hard pull along the ground all round (12 to 34 m/s2), gravity upside down
+  only in the middle third. Sand streams in, towers up in the middle (+16 m while held) and is left as a mound
+  (+6 m after letting go; sand kept to 0.02 %). Water does the same through its own flow.
+- **Crush**: the ground can now change. `G` is the ground as it is now (the map's ground less what has been
+  pressed out of it), written by the ground-state stage and read by the sand stage in place of the map's own;
+  `E` holds the marks (cracked 0..1, pressed down in m, flattened 0..1). Heavy gravity presses soft ground
+  into a hollow up to as deep as the strength used (5 m in sand, 1.5 m in hard ground), cracks hard ground
+  (drawn as a web of cracks that widen), and flattens what grows: palms are thrown down, grass pressed flat,
+  crowns broken. It is read from the power itself, not the coarse gravity field, so small craters are sharp.
+  All of it stays until Reset. What the game reads back for the camera and aim includes the hollows.
+- **Wind feeds fire** (ground-state stage): fanned, a fire catches faster, burns hotter (up to 1230 degrees
+  instead of 950) and eats fuel sooner; only a small flame is blown out. Same fire, 10 s: still air 42 cells
+  burning and 11 m reach; in a 16 m/s wind 130 cells and 62 m.
+- **Heat on water**: it boils off over a few seconds (937 m3 in a hollow: half gone after 2 s, gone after 5),
+  the surface seethes white, steam rises (and feeds the clouds as before). The oasis spring now wells up
+  slowly (minutes), so the pool can be boiled or lifted away and seen to come back.
+- **Wind on water**: the wind's drag on water is nearly five times stronger; a gale tears spray off it; over
+  water the wind power lifts droplets, not dust.
+- Stronger all round: lift 3 g, crush 5.5 g, sideways pull 26 m/s2; particles drift with a sideways pull; a
+  strong pull takes the player's footing; a storm sweeps the player along.
+- Sliding sand raises dust; the big soft particles are born a third as fast, so the count of what they cover
+  keeps up (the cap had been overshot when a pool boiled).
+
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
 Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:
 `ground` r32 (static) | `H` r32 solid surface | `D` r32 water depth | `V` water velocity, ice, depth again |
@@ -183,7 +223,8 @@ Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unl
 glass, grip on sand | `A` in the air: sand, snow, leaves, embers | `M` sand sliding, snow sliding, loft height,
 lifted water | `wind`, `grav` at 256 x 256 | `C` air box 96 x 96 x 24 (vapour, cloud, smoke, light), spans twice
 the map | `K` sky map (rain, cloud shadow) | `Fi` fine window 512 x 512 at 0.25 m following the player
-(footprints, ripples, brushed) | `cover` (what lies on the ground, read back twice a second) | `Sh` light at half fineness (shadow top, its height
+(footprints, ripples, brushed) | `cover` (what lies on the ground less how far it was pressed down, read back twice a second) | `G` r32 the ground as it
+is now | `E` marks pressed into it (cracked, pressed down, flattened) | `Sh` light at half fineness (shadow top, its height
 over the ground, smoothed ground, crown shade) | particles 65,536.
 Stages: gravity, wind, water flux, water depth, sand and snow, ground state, clouds (every 4th frame),
 rain and shadow (every 4th), fine detail, cover (every 4th), light, particles, probe (reads fields at the player and

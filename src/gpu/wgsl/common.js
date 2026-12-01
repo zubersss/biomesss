@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 116;
+export const FRAME_FLOATS = 136;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -21,9 +21,12 @@ struct Frame {
   wind : vec4f,         // the prevailing wind: direction x, z; speed (m/s); gustiness
   air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
   skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop)
-  devils : array<vec4f, 2>,   // dust devils: x, z, height of the ground there, strength 0..1
+  whirls : array<vec4f, 4>,   // whirls (the wind power's and dust devils): x, z, radius, speed of the air (0: none)
   reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
   reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
+  whirlY : vec4f,       // height of the ground under each whirl
+  whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
+  leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;

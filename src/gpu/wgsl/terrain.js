@@ -17,6 +17,7 @@ ${FRAME}
 @group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
 @group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
 @group(1) @binding(9) var sRep : sampler;
+@group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 ${FIELD_READ}
 ${SKY}
 ${MARK}
@@ -94,6 +95,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   let fade12 = clamp(1.0 - max(gw.x, gw.y) / 3.0, 0.0, 1.0);
   let fade96 = clamp(1.0 - max(gw.x, gw.y) / 24.0, 0.0, 1.0);
   c *= 1.0 - 0.16 * fade12 * (1.0 - clamp(min(g12.x, g12.y), 0.0, 1.0)) - 0.22 * fade96 * (1.0 - clamp(min(g96.x, g96.y) * 0.6, 0.0, 1.0));
+  let E = textureSampleLevel(tE, sLin, uv, 0.0);
+  c *= 1.0 - 0.4 * clamp(E.x, 0.0, 1.0) - 0.15 * clamp(E.y * 0.6, 0.0, 1.0);     // cracked and pressed by heavy gravity
   c = mix(c, vec3f(0.42, 0.43, 0.30), clamp(S.z, 0.0, 1.0) * 0.8);   // dry grass and other fuel
   c = mix(c, vec3f(0.07, 0.065, 0.06), clamp(X.x, 0.0, 1.0));        // char
   c = mix(c, vec3f(0.80, 0.66, 0.42), smoothstep(0.0, 0.25, L.x));   // sand

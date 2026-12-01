@@ -109,6 +109,7 @@ ${FRAME}
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(6) var tPaint : texture_2d<f32>;
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
+@group(1) @binding(8) var tE : texture_2d<f32>;         // marks: cracked, pressed down, flattened 0..1
 ${FIELD_READ}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
@@ -121,7 +122,16 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  var wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  // whirls are too small for the wind's own grid: their turning air is worked out here (as the simulation does)
+  for (var i = 0; i < 4; i++) {
+    let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
+    if (f <= 0.0) { continue; }
+    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
+  }
+  let flat = textureSampleLevel(tE, sLin, uv, 0.0).z;
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   let h = fieldBilinear(tH, base).r;
   let toCam = distance(base, F.cam.xz);
@@ -142,6 +152,15 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
+  // flattened by heavy gravity: a palm is thrown down the way it leaned, small plants are pressed to the ground
+  if (flat > 0.01) {
+    if (kind <= 1) {
+      let fall = flat * 1.42; let cf = cos(fall); let sf = sin(fall);
+      let along = ca * p.x + sa * p.z; let across = -sa * p.x + ca * p.z;
+      let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * flat * a.x);
+      p = vec3f(ca * a2 - sa * across, y2, sa * a2 + ca * across);
+    } else { p = vec3f(p.x * (1.0 + 0.6 * flat), p.y * (1.0 - 0.9 * flat), p.z * (1.0 + 0.6 * flat)); }
+  }
   var n = vec3f(ca * n0.x - sa * n0.z, n0.y, sa * n0.x + ca * n0.z);
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
@@ -208,10 +227,10 @@ export class Plants {
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4; this.half = pl.chunk / 2;
-    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v')]);
+    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v')]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
-      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k)]));
+      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k)]));
     this.pipeline = await renderPipeline(device, 'plants', [lFrame, this.layout], PLANTS, {
       buffers: [
         { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },

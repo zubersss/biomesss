@@ -17,7 +17,7 @@ export const meta = {
   airTemp: 33, snowLine: 6000,
   look: 'desert', devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
-  sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44 },
+  sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.35, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
 };
 
@@ -209,7 +209,8 @@ export function generate(n, size, seed, progress) {
     layers[k * 4] *= smooth(0.85, 0.4, s);
   }
   // The spring wells up only while the pool stands below its level: the water table holds it there.
-  const sources = [{ x: OASIS[0], z: OASIS[1], rate: 1.6, radius: 10, level: meta.poolLevel }];
+  // (It wells up slowly: boiled or lifted away, the pool takes a couple of minutes to come back.)
+  const sources = [{ x: OASIS[0], z: OASIS[1], rate: 0.035, radius: 14, level: meta.poolLevel }];
   // Plants, placed by rule from how thickly each kind stands: x, z, size, a number of its own (0..1)
   const plants = scatter(n, size, [
     { name: 'palm', spacing: 10, of: k => veg[k * 3] / 255 * 0.8, size: [0.78, 1.3], seed: seed + 101 },
