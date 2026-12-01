@@ -22,6 +22,8 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
+- **Build 41 (2026-12-01): fields of giant dandelions, daisies and sunflowers on both places** (see "Giant
+  flowers"). Unmeasured on the phone, like build 36.
 - **Build 36 (2026-12-01): the cast pad is a strength meter, flower fields with flying petals on both places,
   four times the trees and four new kinds of plant.** See "Strength, flowers, more plants". Unmeasured on the
   phone: ask for the quick check (3 min now; it starts on the snow mountain, in the flowers).
@@ -523,6 +525,37 @@ barely move or just smoke, etcetera, for all powers."
   on both places) is what says whether it fits; if not, the first cuts are the flower square (plants knob), then
   grass density.
 - Smoke now rises from fuel that is hot but has not caught (the "just smoke" end of the heat power).
+
+## Giant flowers (2026-12-01, asked for with build 36)
+The owner: "Also add giant dandelion puffball fields that I can blow away, same for giant daisy and sunflower
+fields, away from each other."
+- **Kinds of flower**: the map may give `bloomKind` (Uint8, n x n) beside `bloom`: 0 the place's small flowers,
+  1 giant dandelion, 2 giant daisy, 3 sunflower. It is a picture of its own that never changes (`sim.tKind`,
+  r8, read cell by cell). `src/world/giants.js` makes round fields with ragged rims; a place lists them (`GIANTS`
+  in `desert.js`, `snow.js`, `lab.js`): the ground in a field is cleared (hardly any sand or snow, green turf, no
+  trees or scrub) and the small flowers keep a few metres off.
+  Desert: dandelions south of the oasis (900, 2470), daisies west of the start rock (520, 2300), sunflowers
+  beyond the palms to the north-east (1190, 2010). Snow mountain: dandelions just below the moraine (1329, 1883;
+  180 m from the start), daisies further down (1060, 2099), sunflowers where the valley turns green (900, 2440).
+  Each about 1 to 1.7 ha, 350 m or more from the next.
+- **How each holds on** (`floraHold` in `FLORA`): a dandelion's down starts to go at 8 m/s and is gone in three or
+  four seconds of a 13 m/s wind (at once in a storm), back in a minute; daisies as the small flowers (9 m/s,
+  slowly); sunflowers from 11 m/s, slowest. Everything else (heat, fire, water, frost, lift, crush, black hole)
+  acts on them as on the small flowers, through the same field `B`.
+- **Drawn** from a second square of their own (`giants near` stage, `sim.giantBuf`): 128 x 128 cells of 1.3 m
+  (166 m across, its middle 44 m ahead of the eye), one giant to a cell, so they stand tall out to about 100 m;
+  beyond that the ground shader paints them (a dab each with its middle, then strokes, then a wash) and under them
+  it paints leaves. Sizes in `GIANT_TALL` / `GIANT_HEAD` (dandelion 2.6 m with a ball of down 1 m across, daisy
+  2.2 m, sunflower 4.2 m with a head 1.4 m across). Meshes in `flowers.js` (three levels of detail each; the
+  mesh's kind is in its vertices and the shader drops entries of another kind, so one buffer serves all).
+  A sunflower's head faces the sun, a daisy's leans toward it; a puffball thins and draws in as its down goes.
+- **Seeds and petals** are particle kind 11 with their own number saying what they are (0 to 2 the place's flower
+  colours, 3 a dandelion's seed: a white tuft on a stalk that hardly falls, 4 a daisy's petal, 5 a sunflower's).
+- `tools/tests/lab-giants.js` (all pass): a breeze leaves the down on; a 13 m/s wind clears the dandelions and
+  leaves daisies 70 % and sunflowers 90 % of their petals; a storm strips all three; the down grows back.
+  Pictures: `tools/tests/giants-views.js` (`shots/giants-*.png`, `shots/snowgiants-*.png`).
+- The quick check has a dandelion scene on both places (it is about 3.5 min now). Triangles in the giant fields'
+  views here: 600k to 860k in all. **Not measured on the phone.**
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
