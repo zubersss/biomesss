@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.VWZWTGSN.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.SI5KCW2Z.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -424,25 +424,27 @@ var Powers = class {
     }
     const i = this.active;
     if (i >= 0 && c.down && c.heldMs > TAP_MS) {
-      const ch = this.charge = clamp((c.heldMs - TAP_MS) / 1e3 / GROW_S, 0, 1), show2 = 0.35 + 0.65 * ch;
+      const want = hasDir ? clamp(c.mag === void 0 ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1e3 / GROW_S, 0, 1);
+      this.charge += (want - this.charge) * Math.min(1, dt * 10);
+      const ch = this.charge, show2 = ch;
       if (i === WIND) {
         if (hasDir) {
           this.form = "Wind";
-          this._set(0, mx, mz, R, 1, dx, dz, 12 + 33 * ch, 0, mx, mz, ay, show2);
+          this._set(0, mx, mz, R, 1, dx, dz, 3 + 42 * ch, 0, mx, mz, ay, show2);
         } else {
           this.form = "Whirl";
-          this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 16 + 34 * ch, 1, mx, mz, ay, show2);
+          this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 6 + 44 * ch, 1, mx, mz, ay, show2);
         }
       } else if (i === FIRE) {
-        const rate = (700 + 2800 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? "Driven fire" : "Heat";
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
       } else if (i === WATER) {
-        const rate = (0.35 + 1 * ch) * Math.min(1, Math.pow(10 / Rs, 1.5));
+        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * Math.min(1, Math.pow(10 / Rs, 1.5));
         this.form = Rs > 120 ? hasDir ? "Driving rain" : "Rain" : hasDir ? "Surge" : "Pour";
         this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show2);
       } else if (i === GRAVITY) {
-        const s = 0.5 + 0.5 * ch;
+        const s = ch;
         if (hasDir) {
           const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
@@ -460,7 +462,7 @@ var Powers = class {
         } else {
           this.form = "Gather";
           gathering = true;
-          this._set(0, mx, mz, R, 4, 0, 0, 12 + 22 * ch, 2, mx, mz, ay, 0);
+          this._set(0, mx, mz, R, 4, 0, 0, 4 + 30 * ch, 2, mx, mz, ay, 0);
           if (!whole && R <= HOLE.under) {
             hole.charge += dt;
             if (hole.charge > HOLE.after * 0.4) this.form = "Gather: collapsing";
@@ -477,14 +479,14 @@ var Powers = class {
           }
         }
       } else {
-        const grow = (0.5 + 1 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir && !whole) {
           const len = Math.min(R * 3, 140), wide = Math.max(2.5, R * 0.3);
           this.form = "Ice wall";
-          this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, 0, mx, mz, ay, clamp(R * 0.6, 2.5, 12));
+          this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12) * tall);
         } else {
           this.form = "Freeze";
-          this._set(0, mx, mz, R, 5, 0, 0, grow, 0, mx, mz, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9));
+          this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, (whole ? 0.5 : clamp(R * 0.45, 1.2, 9)) * tall);
         }
       }
       hint = this.form;
@@ -493,28 +495,29 @@ var Powers = class {
     if (c.released && i >= 0) {
       this._clear(0);
       if (c.heldMs <= TAP_MS) {
+        const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === void 0 ? 1 : c.peak, 0, 1) : 1;
         if (i === WIND) {
-          this._pulse(0.5, mx, mz, R, 1, dx, dz, 55, 0, ay, 1);
+          this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
           hint = "Gust";
         } else if (i === FIRE) {
-          this._pulse(0.45, mx, mz, R, 2, 0, 0, 9e3 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, 1);
+          this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9e3 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f);
           hint = "Flame";
         } else if (i === WATER) {
-          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1);
+          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1);
           hint = "Burst";
         } else if (i === GRAVITY) {
           const rr = Math.min(R, CRUSH_REACH);
-          this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5, 1, ay, 0);
+          this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0);
           hint = "Slam";
-          this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1);
+          this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1) * f;
         } else {
-          this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9));
+          this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9));
           hint = "Ice burst";
         }
         this.tapped = i;
       } else if (i === WIND && this.charge > 0.15) {
-        if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (12 + 33 * this.charge) * 0.9, 0, ay, 0.7);
-        else this._pulse(6, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (16 + 34 * this.charge) * 0.9, 1, ay, 0.7);
+        if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
+        else this._pulse(6, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
       }
       this.active = -1;
       this.charge = 0;
@@ -578,6 +581,7 @@ var Powers = class {
 };
 
 // src/ui/touch.js
+var FULL = 1.35;
 var POWERS = ["wind", "fire", "water", "gravity", "ice"];
 var ICONS = {
   wind: '<path d="M4 9h11a3 3 0 1 0-3-3M4 14h15a3 3 0 1 1-3 3M4 19h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
@@ -607,7 +611,7 @@ var TouchControls = class {
     this.jumpHeld = false;
     this.sel = 0;
     this.area = 0.2;
-    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0 };
     this.sizeChangedAt = -1e9;
     this._castX = 0;
     this._castY = 0;
@@ -654,6 +658,7 @@ var TouchControls = class {
     this.elPad = mk("tc-pad tc-" + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
     this.elPadArrow = this.elPad.children[1];
     this.elPadKnob = this.elPad.children[2];
+    this.elMeter = mk("tc-meter");
     this.elSize = mk("tc-size", '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elSizeFill = this.elSize.children[0];
     this.elSizeKnob = this.elSize.children[1];
@@ -683,6 +688,8 @@ var TouchControls = class {
     }
     place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, "jump");
     place(this.elPad, px, py, rPad, "pad");
+    this.elMeter.style.left = px - 30 + "px";
+    this.elMeter.style.top = py - rPad - 24 * s + "px";
     this.padR = rPad;
     const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
     this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
@@ -783,6 +790,8 @@ var TouchControls = class {
     c.dx = 0;
     c.dy = 0;
     c.hasDir = false;
+    c.mag = 0;
+    c.peak = 0;
     this._castX = x;
     this._castY = y;
     this.elPad.classList.add("on");
@@ -794,8 +803,13 @@ var TouchControls = class {
       c.hasDir = true;
       c.dx = ox / d;
       c.dy = -oy / d;
-    } else c.hasDir = false;
-    const k = d > R ? R / d : 1;
+      c.mag = Math.max(0, Math.min(1, (d / R - 0.32) / (FULL - 0.32)));
+      c.peak = Math.max(c.peak, c.mag);
+    } else {
+      c.hasDir = false;
+      c.mag = 0;
+    }
+    const k = (d > R * FULL ? R * FULL / d : 1) / FULL;
     this._showPad(ox * k, oy * k);
   }
   _castEnd(now) {
@@ -927,14 +941,15 @@ var TouchControls = class {
     this.elKnob.style.transform = `translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px)`;
     this.elStick.classList.toggle("sprint", this.sprint);
   }
-  // 0..1 ring around the cast pad, showing how far the held power has grown.
+  // The meter: a ring round the cast pad and a number over it, showing how much of the power is in use (0..1).
   setCharge(v) {
     const el = this.elPad.firstChild;
-    const q = Math.round(v * 40);
+    const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0;
     if (el._q !== q) {
       el._q = q;
       el.style.setProperty("--c", q * 9 + "deg");
       el.style.opacity = q ? "1" : "0";
+      this.elMeter.textContent = q ? Math.round(q * 2.5) + "%" : "";
     }
   }
   // Keyboard stand-ins: WASD and shift to move, space to jump, 1-4 choose a power, [ and ] change the size,
@@ -963,6 +978,7 @@ var TouchControls = class {
       if (down) this._castBegin(now, 0, 0);
       else this._castEnd(now);
     }
+    if (k >= "6" && k <= "9" && down) this._keyMag = (+k - 5) / 4;
     if (k.startsWith("arrow") && this.cast.down) {
       const x = (K.has("arrowright") ? 1 : 0) - (K.has("arrowleft") ? 1 : 0), y = (K.has("arrowup") ? 1 : 0) - (K.has("arrowdown") ? 1 : 0), l = Math.hypot(x, y);
       const c = this.cast;
@@ -970,6 +986,8 @@ var TouchControls = class {
       if (l > 0) {
         c.dx = x / l;
         c.dy = y / l;
+        c.mag = this._keyMag === void 0 ? 1 : this._keyMag;
+        c.peak = Math.max(c.peak, c.mag);
       }
       this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
@@ -1481,6 +1499,7 @@ var GameMap = class {
     this.sources = data.sources || [];
     this.plants = data.plants || null;
     this.ice = data.ice || null;
+    this.bloom = data.bloom || null;
     this.paint = data.paint || null;
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
@@ -2095,7 +2114,8 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 4;
+var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
 var SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
@@ -2131,6 +2151,7 @@ struct Sim {
                                  // its height, how far through its life 0..1, depth of the hole it leaves (m); [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm; y, z, w: 1 while there is a whirl / a driven wind / a lift anywhere
   whirls : array<vec4f, 4>,      // whirls (the wind power held still, and dust devils): x, z, radius, speed of the air (m/s; 0: none)
   streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
+  flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2347,6 +2368,34 @@ fn seaAt(q : vec2f) -> f32 {
   let dir = vec2f(cos(U.sea.w), sin(U.sea.w));
   let k = 6.2832 / 95.0;
   return U.b.x + U.sea.x + U.sea.y * sin(dot(q, dir) * k - U.a.y * 6.2832 / max(U.sea.z, 1.0));
+}
+`
+);
+var FLORA_GRID = 192;
+var FLORA_TILE = 16;
+var FLORA_CELL = 0.36;
+var FLORA = (
+  /* wgsl */
+  `
+fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
+fn flNoise(q : vec2f, k : u32) -> f32 {
+  let f = floor(q); let i = vec2i(f); let u0 = q - f; let u = u0 * u0 * (3.0 - 2.0 * u0);
+  return mix(mix(flHash(i, k), flHash(i + vec2i(1, 0), k), u.x), mix(flHash(i + vec2i(0, 1), k), flHash(i + vec2i(1, 1), k), u.x), u.y);
+}
+// Which colours grow where: broad drifts of one colour running into the next. Of a flower's own number 0..1,
+// below x it is the first colour, below y the second, else the third.
+fn floraTone(q : vec2f) -> vec2f {
+  let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
+  let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
+  let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
+  return vec2f(first, first + second);
+}
+// How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
+fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
+  let sp = length(wnd); let dir = wnd / max(sp, 0.01);
+  let wave = flNoise((q - dir * time * (1.5 + sp * 0.5)) / 6.5, 4u) + 0.35 * flNoise((q - dir * time * (2.4 + sp * 0.8)) / 2.1, 5u);
+  return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
 }
 `
 );
@@ -2795,7 +2844,8 @@ ${SIM_COMMON}
     let b = U.brushes[i];
     if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
     // the ice power: deep cold over its area, and no fire lives in it
-    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); T = mix(T, -45.0, f * (1.0 - exp(-dt * 5.0))); fire = max(fire - fire * f * dt * 6.0, 0.0); }
+    // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
+    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
   }
   // cooling toward the air; water boils off heat, snow soaks it up while it melts
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
@@ -3035,6 +3085,7 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
     case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
+    case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
     default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
   }
 }
@@ -3044,6 +3095,7 @@ var PARTICLES = (
   /* wgsl */
   `
 ${SIM_COMMON}
+${FLORA}
 ${PARTICLE_STRUCT}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tD : texture_2d<f32>;
@@ -3055,9 +3107,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
 @group(1) @binding(8) var tK : texture_2d<f32>;
 @group(1) @binding(9) var tX : texture_2d<f32>;
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(12) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
+@group(1) @binding(11) var sLin : sampler;
+@group(1) @binding(12) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(13) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -3139,17 +3192,19 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
-        else if (b.p.w == 2.0) { flamy += f * b.e.w * (1.0 - step(0.01, sf.y)); flamyAll += f * b.e.w; }
+        else if (b.p.w == 2.0) { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
-        else if (b.p.w == 5.0) { frosty += f; }
+        else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
       }
-      var w : array<f32, 11>;
+      var w : array<f32, 12>;
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
         let gale = smoothstep(13.0, 30.0, length(wnd.xy));
-        w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; w[9] = s.w * 0.12 * gate;
+        w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; 
+        // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
+        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
         w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
       } else {
@@ -3160,13 +3215,26 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
         w[8] = (s.w * 0.4 + flamy * 0.3) * few;
+        // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
+        // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
+        // field in a storm cannot use up every particle there is.
+        if (i >= 20000u) {
+          let fb = textureSampleLevel(tB, sLin, uv, 0.0);
+          let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
+          if (bloom > 0.003) {
+            let uw = length(wnd.xy);
+            let tearP = max(uw - 9.0, 0.0) * 0.012 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
+            // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
+            w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
+          }
+        }
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
       }
       var total = 0.0;
-      for (var k = 1; k < 11; k++) { total += w[k]; }
+      for (var k = 1; k < 12; k++) { total += w[k]; }
       if (r3 < total) {
         var pick = r4 * total; var kind = 1;
-        for (var k = 1; k < 11; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
+        for (var k = 1; k < 12; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
         let lofted = smoothstep(0.5, 2.0, mm.z);
         var hgt = 0.2; var life = 2.0; var v = vec3f(wnd.x, wnd.w, wnd.y);
         switch kind {
@@ -3182,12 +3250,17 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           // (mostly at the ground; some higher where it is fierce; and up in the crown where a tree is burning)
           case 8 { hgt = 0.05 + r5 * 0.5 + step(0.8, r4) * r5 * 1.5 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 1.6 + 2.2 * r5, wnd.y * 0.45); }
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
+          // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
+          case 11 { hgt = mix(0.12 + r5 * 0.35, mm.z * (0.3 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1;
+                    v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
-        pt.life = life; pt.kind = f32(kind) + r6 * 0.98;
+        var own = r6 * 0.98;
+        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; } own = (ci + r6 * 0.98) / 3.0; }
+        pt.life = life; pt.kind = f32(kind) + own;
       }
     }
     parts[i] = pt;
@@ -3214,6 +3287,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
+    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; }
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
@@ -3223,6 +3297,13 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (fall < 0.0) { pullDown = fall * clamp(2.0 - gr.x, 0.15, 3.5); }
   var want = vec3f(wnd.x * higher, wnd.w - pullDown, wnd.y * higher);
   want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
+  // a petal in a storm is carried slower than the air itself moves (it tumbles and catches), is tossed up, and
+  // swirls every which way: so a field's petals stay in the air, and in view, for a while
+  if (kind == 11) {
+    let ws = length(wnd.xy); let k = mix(1.0, 0.42, smoothstep(10.0, 40.0, ws));
+    want = vec3f(want.x * k, want.y + smoothstep(8.0, 30.0, ws) * (1.2 + 2.2 * sin(time * 2.3 + own * 40.0 + pt.pos.x * 0.2)), want.z * k);
+    want += vec3f(sin(time * 3.1 + own * 17.0 + pt.pos.z * 0.4), 0.0, cos(time * 2.7 + own * 29.0 + pt.pos.x * 0.4)) * min(ws * 0.12, 4.0);
+  }
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
   if (wh.w > 0.0) { drag = max(drag, 5.0); }
@@ -3240,13 +3321,17 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   }
   var v = pt.vel + (want - pt.vel) * (1.0 - exp(-drag * dt));
   if (kind == 6) { v.y -= G0 * gr.x * dt; }
+  // a petal that drifts into a fire, or over ground hot enough to burn it, shrivels and is gone
+  var burntUp = false;
+  if (kind == 11) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < 6.0; }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dt - G0 * max(gr.x, 0.0) * dt * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dt;
   var pos = pt.pos + v * dt;
   var life = pt.life - dt;
   if (gone) { life = 0.0; }
+  if (burntUp) { life = min(life, 0.25); }
   if (pos.y < sf.x + 0.02) {
-    if (kind == 3) {                    // a leaf lies where it lands, drifts on water, and is picked up again by a strong wind
+    if (kind == 3 || kind == 11) {      // a leaf or a petal lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
       if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
     } else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
@@ -3265,6 +3350,137 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       atomicAdd(&census[16 + kind], u32(4.0 * px.x * px.y / (U.c1.w * U.camDir.w) * 65536.0));
     }
   }
+}
+`
+);
+var FLOWERS = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tB : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tWind : texture_2d<f32>;
+@group(1) @binding(3) var tGrav : texture_2d<f32>;
+@group(1) @binding(4) var tV : texture_2d<f32>;
+@group(1) @binding(5) var tH : texture_2d<f32>;
+@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oB : texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let n = i32(U.a.w); let p = vec2i(id.xy);
+  if (p.x >= n || p.y >= n) { return; }
+  let b0 = textureLoad(tB, p, 0);
+  // (most of the map grows no flowers: there is nothing to work out there)
+  if (b0.x <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
+  let dt = stepDt(); let q = cellPos(p); let uv = (vec2f(p) + 0.5) / f32(n);
+  let s = textureLoad(tS, p, 0);            // wetness, temperature, fuel, fire
+  let v = textureLoad(tV, p, 0);            // water velocity x, z, ice, depth
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
+  let u = length(pw.v + wh.xy);
+  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w;
+
+  // ---- what tears petals off (share of a full head per second)
+  var tear = max(u - 9.0, 0.0) * 0.012 + pw.clash * 0.05 + wh.z * 0.03;
+  tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
+  let bh = U.extra[0];
+  var rip = 0.0;
+  if (bh.w > 0.0) { rip = bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0); tear += rip * 3.0; }
+  tear += s.w * 3.0 + smoothstep(0.2, 0.6, v.w) * (0.1 + length(v.xy) * 0.2);
+  tear += smoothstep(0.6, 1.0, frost) * 0.06;                     // frost-bitten, they drop them one by one
+  petals = max(petals - tear * dt, 0.0);
+
+  // ---- heat: hot air wilts and dries them (as far as a half); fire and flame heat char them
+  if (scorch < 0.5) { scorch = min(scorch + smoothstep(55.0, 120.0, s.y) * dt * 0.25, 0.5); }
+  scorch = min(scorch + (s.w * 1.6 + smoothstep(220.0, 420.0, s.y) * 0.8) * dt, 1.0);
+  // ---- cold: they are hardened to their own climate, not to a power's cold
+  let Tamb = U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0);
+  let bite = min(0.5, Tamb - 8.0);
+  frost = clamp(frost + (smoothstep(bite, bite - 14.0, s.y) * 0.9 - smoothstep(bite, bite + 4.0, s.y) * 0.07) * dt, 0.0, 1.0);
+  frost = max(frost, smoothstep(0.03, 0.25, v.z));                // under ice
+
+  // ---- left in peace they come back
+  let calm = step(tear, 0.001) * (1.0 - smoothstep(0.25, 0.5, scorch)) * (1.0 - smoothstep(0.2, 0.5, frost));
+  petals = min(petals + calm * dt / 80.0, 1.0);
+  let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
+  scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
+  // ---- the black hole tears them out by the roots, and they do not come back
+  grow = max(grow - rip * dt * 1.1, 0.0);
+  if (grow <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
+  textureStore(oB, p, vec4f(grow, dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
+}
+`
+);
+var FLOWERS_NEAR = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+${FLORA}
+struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tB : texture_2d<f32>;
+@group(1) @binding(2) var tS : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tGrav : texture_2d<f32>;
+@group(1) @binding(5) var tE : texture_2d<f32>;
+@group(1) @binding(6) var tM : texture_2d<f32>;
+@group(1) @binding(7) var tSh : texture_2d<f32>;
+@group(1) @binding(8) var tV : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var<storage, read_write> flowers : array<Flower>;
+const GRID = ${FLORA_GRID};
+const TILE = ${FLORA_TILE};
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let c = vec2i(id.xy);
+  if (c.x >= GRID || c.y >= GRID) { return; }
+  let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
+  var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
+  let g = vec2i(i32(U.flora.x), i32(U.flora.y)) + c;        // which cell of the whole map's lattice of flower cells
+  let cs = U.flora.z; let size = U.a.z * U.a.w;
+  let r1 = flHash(g, 11u); let r2 = flHash(g, 12u); let r3 = flHash(g, 13u); let r4 = flHash(g, 14u);
+  let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
+  let uv = q / size;
+  if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
+  let b = textureSampleLevel(tB, sLin, uv, 0.0);
+  // the thicker they grow here, the likelier this cell has a clump (from about half thickness up, every cell has one)
+  if (smoothstep(0.0, 0.45, b.x) <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
+  let s = textureSampleLevel(tS, sLin, uv, 0.0);
+  let e = textureSampleLevel(tE, sLin, uv, 0.0);
+  let v = textureSampleLevel(tV, sLin, uv, 0.0);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
+  let wnd = pw.v + wh.xy;
+  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  let mm = textureSampleLevel(tM, sLin, uv, 0.0);
+  let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let h = bil(tH, q).r;
+  // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
+  let mid = (vec2f(f32(U.flora.x), f32(U.flora.y)) + f32(GRID) * 0.5) * cs;
+  let rim = U.flora.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  var scale = (0.72 + 0.6 * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(0.3, 7.0, rim);
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(0.08, 0.4, v.w + v.z));            // torn out; under water or ice
+  if (scale <= 0.02) { flowers[slot] = o; return; }
+  // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
+  let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
+  let heavy = heavyAt(q).x;
+  let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
+  let lean = floraLean(q, wnd, U.a.y) + vec2f(gr.y, gr.w) * 0.02;
+  let y = h + hang;
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.3))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  let tone = floraTone(q);
+  o.a = vec4f(q.x, y, q.y, scale);
+  o.b = vec4f(lean, flat, lit);
+  o.c = vec4f(b.y, b.z, b.w, s.w);
+  o.d = vec4f(tone, r4, clamp(1.0 - gr.x, -1.0, 2.5));
+  flowers[slot] = o;
 }
 `
 );
@@ -3523,7 +3739,7 @@ var BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
 var UNF = "unfilterable-float";
 var MAX_BRUSHES = 8;
 var CYCLE = 8;
-var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3] };
+var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3] };
 var SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, "sand and snow": [2, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [2, 1] },
@@ -3661,6 +3877,11 @@ var Sim = class _Sim {
     const Sh = this.field("Sh", n >> 1, F16);
     const Gd = this.field("G", n, R32);
     const E = this.field("E", n, F16);
+    const B = this.field("B", n, F16);
+    this.hasFlowers = !!map2.bloom;
+    this.floraOn = false;
+    this.flora = new Float32Array(4);
+    this.flowerBuf = device.createBuffer({ label: "flowers near", size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
@@ -3708,7 +3929,9 @@ var Sim = class _Sim {
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }], [B], { samplers: 1 });
+    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V)], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
@@ -3770,6 +3993,17 @@ var Sim = class _Sim {
         return d;
       },
       G: () => new Float32Array(map2.ground),
+      // flowers: as thick as the map says, with all their petals
+      B: () => {
+        const d = new Uint16Array(n * n * 4), bl = map2.bloom, one = toHalf(1);
+        if (bl) {
+          for (let k = 0; k < n * n; k++) if (bl[k]) {
+            d[k * 4] = toHalf(bl[k] / 255);
+            d[k * 4 + 1] = one;
+          }
+        }
+        return d;
+      },
       // lit everywhere to begin with; the shadows grow in over the first frames
       Sh: (f) => {
         const d = new Uint16Array(f.n * f.n * 4), k = n / f.n;
@@ -3801,6 +4035,7 @@ var Sim = class _Sim {
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy();
+    this.flowerBuf?.destroy();
     this.particleBuf?.destroy();
     this.probeBuf?.destroy();
     this.ubo?.destroy();
@@ -3935,6 +4170,7 @@ var Sim = class _Sim {
     u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0;
     u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
+    u.set(this.flora, SIM_FLORA);
     u[35] = heavy;
     if (world2.hole) u.set(world2.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -3958,6 +4194,7 @@ var Sim = class _Sim {
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
+      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn)) continue;
       if (this.off.has(st.name)) {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
@@ -3968,6 +4205,7 @@ var Sim = class _Sim {
       pass.setPipeline(st.pipeline);
       pass.setBindGroup(1, st.groups[c]);
       if (st.name === "particles") pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
+      else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end();
       n++;
@@ -4021,7 +4259,7 @@ var Sim = class _Sim {
       if (this.probeHold > 0) this.probeHold--;
       else this.probeReady = true;
       let all = 0;
-      for (let k = 17; k < 27; k++) all += c[k];
+      for (let k = 17; k < 28; k++) all += c[k];
       this.seeThrough = all / 65536;
       this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
@@ -4065,7 +4303,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 224;
+var FRAME_FLOATS = 248;
 var FRAME = (
   /* wgsl */
   `
@@ -4102,6 +4340,11 @@ struct Frame {
   // 3 earth dark, 4 earth light, 5 sand dark, 6 sand light, 7 gravel dark, 8 gravel light, 9 turf dry, 10 turf green,
   // 11 dust in a storm
   pal : array<vec4f, 12>,
+  // this place's flowers: 0, 1, 2: the three colours of their petals (0.w: 1 if any grow here; 1.w: how upright the
+  // petals stand, 0 open like a daisy .. 1 a cup; 2.w: half the width of a flower's head, m); 3: the colour of the
+  // head's middle (w: how tall they stand, m); 4: the stems and leaves (w: -); 5: where the flowers drawn one by one
+  // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
+  flora : array<vec4f, 6>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -4449,10 +4692,31 @@ ${FRAME}
 @group(1) @binding(14) var sTri : sampler;
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
+@group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
 ${FIELD_READ}
 ${SKY}
 ${MARK}
 ${CLOUD_SAMPLE}
+${FLORA}
+// The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
+// simulation works them in (they are too small for the wind's own grid).
+fn flWind(base : vec2f, field : vec2f) -> vec2f {
+  var wnd = field; var Sx = vec2f(0.0); var Fx = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
+  }
+  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
+  for (var i = 0; i < 4; i++) {
+    let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
+    if (f <= 0.0) { continue; }
+    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
+  }
+  return wnd;
+}
 
 struct VOut {
   @builtin(position) pos : vec4f,
@@ -4661,6 +4925,65 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c = mix(c, vec3f(0.92, 0.94, 0.98), snow * smoothstep(0.42, 0.68, nMid.r + (nNear.g - 0.5) * 0.2) * 0.85);
   }
 
+  // ---- flowers. Near the eye they are drawn one by one; everywhere else they are painted here: each clump a dab
+  // of its colour where it stands (the same clumps, by the same numbers, as the ones drawn one by one), running
+  // together into strokes of colour further off and into a wash of the field's mixed colour far away. The dabs
+  // lean with the wind as the flowers do, so a far field ripples as the wind passes over it.
+  if (F.flora[0].w > 0.5) {
+    let B = textureSampleLevel(tB, sLin, uv, 0.0);
+    if (B.x > 0.004) {
+      let fine = 1.0 - smoothstep(0.10, 0.28, px); let strokes = 1.0 - smoothstep(0.6, 1.7, px);
+      var q = xz;
+      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * F.flora[3].w * 0.9; }
+      let tone = floraTone(xz);
+      let c0 = F.flora[0].rgb; let c1 = F.flora[1].rgb; let c2 = F.flora[2].rgb;
+      // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
+      var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
+      var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
+      if (strokes > 0.0) {
+        // nearer: strokes of single colours, about a metre across
+        let k = smoothstep(0.22, 0.78, flNoise(q / 0.95, 21u));
+        var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
+        sc *= 0.84 + 0.32 * flNoise(q / 0.31, 23u);
+        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / 0.6, 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
+        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
+      }
+      if (fine > 0.0) {
+        // nearer still: every clump its own dab
+        let cs = ${FLORA_CELL};
+        let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
+        var dcol = vec3f(0.0); var dcov = 0.0;
+        for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
+          let g = g0 + vec2i(i, j);
+          if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u)) { continue; }
+          let r4 = flHash(g, 14u);
+          let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u), 0.1 + 0.8 * flHash(g, 12u))) * cs;
+          let rad = (F.flora[2].w * 1.1 + 0.05) * (0.72 + 0.6 * r4);
+          let a = 1.0 - smoothstep(rad * 0.7, rad, distance(q, mid));
+          if (a <= dcov) { continue; }
+          let r = fract(r4 * 7.31 + 0.13);
+          var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
+          dcol = dc * (0.80 + 0.30 * fract(r4 * 13.7)); dcov = a;
+        } }
+        fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
+      }
+      // their state: petals gone (stems and leaves are left), dried, charred, frosted
+      let stems = F.flora[4].rgb * 0.8;
+      // right at the feet a dab is the plant's leaves on the ground, not its flowers (those stand above it there)
+      let atFeet = (1.0 - smoothstep(5.0, 15.0, dist)) * smoothstep(0.3, 7.0, F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y)));
+      fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
+      fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;
+      fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
+      fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));
+      fcol = mix(fcol, vec3f(0.82, 0.90, 1.0), B.w * 0.7);
+      // where they are drawn one by one, less is painted under them (enough that the ground between them is never bare); none under water or ice, or where they were torn out
+      let rim = F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y));
+      cover *= 1.0 - 0.5 * smoothstep(0.3, 7.0, rim);
+      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
+      c = mix(c, fcol, clamp(cover, 0.0, 1.0));
+    }
+  }
+
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;
@@ -4801,9 +5124,9 @@ function meshBuilder() {
     }
   };
 }
-function palm() {
+function palm(rings = 7, sides = 6, fronds = 11, segs = 7, roots = true) {
   const m = meshBuilder();
-  const rings = 7, sides = 6, at = (t) => [CROWN[0] * t * t, CROWN[1] * t, 0];
+  const at = (t) => [CROWN[0] * t * t, CROWN[1] * t, 0];
   for (let j = 0; j < rings; j++) {
     const t = j / (rings - 1), c = at(t), r = 0.25 - 0.1 * t + 0.1 * Math.max(0, 1 - t * 6);
     for (let i = 0; i < sides; i++) {
@@ -4815,7 +5138,7 @@ function palm() {
     const a = j * sides + i, b = j * sides + (i + 1) % sides;
     m.quad(a, a + sides, b + sides, b);
   }
-  for (let r = 0; r < 5; r++) {
+  for (let r = 0; r < (roots ? 5 : 0); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 0.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 0.1);
     const c = m.vert(ca * 0.55, -0.55, sa * 0.55, ca, 0.3, sa, 0, 0.1), d = m.vert(ca * (0.95 + 0.2 * (r % 2)), -1.25 - 0.2 * (r % 3), sa * (0.95 + 0.2 * (r % 2)), ca, 0.3, sa, 0, 0.1);
@@ -4823,7 +5146,6 @@ function palm() {
     m.tri(a, c, d);
     m.tri(b, c, d);
   }
-  const fronds = 11, segs = 7;
   for (let f = 0; f < fronds; f++) {
     const az = f / fronds * Math.PI * 2 + f % 3 * 0.21;
     const low = f % 3;
@@ -4885,15 +5207,15 @@ function grass() {
   }
   return m;
 }
-function pine() {
+function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
   const m = meshBuilder();
-  const sides = 6, H = 9;
+  const H = 9;
   for (let j = 0; j < 2; j++) for (let i = 0; i < sides; i++) {
     const a = i / sides * Math.PI * 2, r = j ? 0.07 : 0.24, y = j ? H * 0.82 : 0;
     m.vert(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), j ? 0.5 : 0, 4.3);
   }
   for (let i = 0; i < sides; i++) m.quad(i, sides + i, sides + (i + 1) % sides, (i + 1) % sides);
-  for (let r = 0; r < 5; r++) {
+  for (let r = 0; r < (roots ? 5 : 0); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 4.1);
     const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.1, -1.1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 4.1);
@@ -4901,7 +5223,6 @@ function pine() {
     m.tri(a, c, d);
     m.tri(b, c, d);
   }
-  const tiers = 5, seg = 7;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
     const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
@@ -4914,8 +5235,104 @@ function pine() {
   }
   return m;
 }
-var BUILD = { palm, scrub, grass, pine };
-var REACH2 = { palm: 3200, scrub: 430, grass: 125, pine: 3200 };
+function thorn() {
+  const m = meshBuilder();
+  const sides = 5, fork = [0.35, 2.5, 0.1];
+  const ring = (c, r, wind, tone) => {
+    const first = m.v.length / 8;
+    for (let i = 0; i < sides; i++) {
+      const a = i / sides * Math.PI * 2;
+      m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), wind, 6 + tone);
+    }
+    return first;
+  };
+  const tube = (a, b) => {
+    for (let i = 0; i < sides; i++) m.quad(a + i, b + i, b + (i + 1) % sides, a + (i + 1) % sides);
+  };
+  const r0 = ring([0, 0, 0], 0.26, 0, 0.3), r1 = ring(fork, 0.17, 0.12, 0.6);
+  tube(r0, r1);
+  for (let r = 0; r < 5; r++) {
+    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 6.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 6.1);
+    const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 6.1), d = m.vert(ca * 1.1, -1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 6.1);
+    m.tri(a, b, c);
+    m.tri(a, c, d);
+    m.tri(b, c, d);
+  }
+  const limbs = [[-1.5, 4.5, 0.5], [1.7, 4.7, -0.6], [0.3, 4.9, 1.6]];
+  for (const e of limbs) {
+    const tip = m.vert(e[0], e[1], e[2], 0, 1, 0, 0.4, 6.75);
+    for (let i = 0; i < sides; i++) m.tri(r1 + i, tip, r1 + (i + 1) % sides);
+  }
+  const tops = [[-1.2, 4.6, 0.4, 2.3], [1.4, 4.8, -0.5, 2.5], [0.2, 5.4, 1, 2.9]];
+  tops.forEach((c, t) => {
+    const seg = 8, top = m.vert(c[0], c[1] + 0.55, c[2], 0, 1, 0, 0.6, 7.2 + 0.1 * t), under = m.vert(c[0], c[1] - 0.15, c[2], 0, -1, 0, 0.5, 7.05);
+    const first = m.v.length / 8;
+    for (let i = 0; i < seg; i++) {
+      const a = i / seg * Math.PI * 2 + t * 0.5, r = c[3] * (i % 2 ? 0.8 : 1);
+      m.vert(c[0] + Math.cos(a) * r, c[1] + (i % 2 ? 0.12 : -0.05), c[2] + Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 1, 7 + 0.5 + 0.45 * ((i * 0.37 + t * 0.29) % 1));
+    }
+    for (let i = 0; i < seg; i++) {
+      m.tri(top, first + i, first + (i + 1) % seg);
+      m.tri(under, first + (i + 1) % seg, first + i);
+    }
+  });
+  return m;
+}
+function aloe() {
+  const m = meshBuilder();
+  const leaves = 10;
+  for (let b = 0; b < leaves; b++) {
+    const az = b / leaves * Math.PI * 2 + b % 2 * 0.3, el = 0.45 + b * 7 % 5 * 0.2, len = 0.42 + b * 3 % 4 * 0.08;
+    const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
+    const tone = 8 + b * 0.29 % 1 * 0.99, w0 = 0.05, w1 = 0.07;
+    const a = m.vert(-sx * w0, 0, -sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone);
+    const mx = dx * len * 0.45, my = dy * len * 0.45, mz = dz * len * 0.45;
+    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone);
+    const t = m.vert(dx * len, dy * len * 1.05, dz * len, 0, 1, 0, 0.4, tone);
+    m.quad(a, bq, c, d);
+    m.tri(d, c, t);
+  }
+  return m;
+}
+function reed() {
+  const m = meshBuilder();
+  const blades = 8;
+  for (let b = 0; b < blades; b++) {
+    const az = b / blades * Math.PI * 2 + b % 2 * 0.5, len = 0.95 + b * 3 % 5 * 0.16, out = 0.05 + b * 5 % 4 * 0.035;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.022, tone = 3 + b * 0.31 % 1 * 0.99;
+    const bx = dx * (0.04 + b * 11 % 5 * 0.045), bz = dz * (0.04 + b * 11 % 5 * 0.045);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const tx = bx + dx * out * len * 2.4, tz = bz + dz * out * len * 2.4;
+    const t = m.vert(tx, len, tz, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
+    m.tri(a, bb, t);
+    if (b % 3 === 0) {
+      const hx = bx + dx * out * len * 2, hz = bz + dz * out * len * 2, hy = len * 0.86;
+      const p = m.vert(hx - sx * 0.035, hy, hz - sz * 0.035, 0, 1, 0, 0.9, 3.05), q = m.vert(hx + sx * 0.035, hy, hz + sz * 0.035, 0, 1, 0, 0.9, 3.05);
+      m.tri(p, q, m.vert(hx, hy + 0.2, hz, 0, 1, 0, 1, 3.05));
+      m.tri(q, p, m.vert(hx, hy - 0.1, hz, 0, 1, 0, 0.85, 3.05));
+    }
+  }
+  return m;
+}
+function shrub() {
+  const m = meshBuilder();
+  const tiers = 3, seg = 6;
+  for (let t = 0; t < tiers; t++) {
+    const u = t / (tiers - 1), y0 = 0.02 + u * 0.28, y1 = y0 + 0.42 - u * 0.1, rad = 0.85 - u * 0.5, cx = (t - 1) * 0.12, cz = t % 2 * 0.1;
+    const tip = m.vert(cx, y1, cz, 0, 1, 0, 0.5 + 0.5 * u, 9 + 0.15 + 0.2 * (t % 2));
+    const first = m.v.length / 8;
+    for (let i = 0; i < seg; i++) {
+      const a = i / seg * Math.PI * 2 + t * 0.6, r = rad * (i % 2 ? 0.78 : 1);
+      m.vert(cx + Math.cos(a) * r, y0 * (i % 2 ? 1 : 0.4), cz + Math.sin(a) * r, Math.cos(a) * 0.6, 0.8, Math.sin(a) * 0.6, 0.3 + 0.5 * u, 9 + 0.5 + 0.45 * ((i * 0.37 + t * 0.21) % 1));
+    }
+    for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+  }
+  return m;
+}
+var BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub };
+var FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 150 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
+var REACH2 = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430 };
 var PLANTS = (
   /* wgsl */
   `
@@ -4939,7 +5356,9 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let base = inst.xy; let size = inst.z; let own = inst.w;
   // (a pine's trunk and needles, parts 4 and 5, behave as a palm's trunk and fronds, parts 0 and 1)
   let part = i32(floor(a.y)); let tone = fract(a.y);
-  let pine = part >= 4; var kind = part; if (pine) { kind = part - 4; }
+  // (a thorn tree's trunk and crown, parts 6 and 7, likewise; aloes and shrubs, parts 8 and 9, behave as scrub, part 2)
+  let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7; let straight = pine || thorn;
+  var kind = part; if (pine) { kind = part - 4; } else if (thorn) { kind = part - 6; } else if (part >= 8) { kind = 2; }
   let uv = base / F.map.x;
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
@@ -4978,7 +5397,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     reach = select(${REACH2.scrub.toFixed(1)}, ${REACH2.grass.toFixed(1)}, kind == 3) * F.air.w;
   } else if (kind == 1) {
     alive = clamp(X.y * 3.5, 0.0, 1.0);
-    if (pine) {
+    if (straight) {
       let k = mix(0.18, 1.0, alive) * (1.0 - burnt);
       p = vec3f(p.x * k, p.y * mix(1.0, 0.10, burnt), p.z * k);
     } else {
@@ -4987,8 +5406,11 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     }
   } else if (p.y > 0.0) {
     let tt = clamp(p.y / CROWN.y, 0.0, 1.0);
-    p = vec3f(p.x - CROWN.x * tt * tt * burnt * select(1.0, 0.0, pine), p.y * mix(1.0, 0.10, burnt), p.z);
+    p = vec3f(p.x - CROWN.x * tt * tt * burnt * select(1.0, 0.0, straight), p.y * mix(1.0, 0.10, burnt), p.z);
   }
+  // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
+  // the forest, thick as it is now, does not fill the picture with a single tree)
+  if (pine && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
   if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   // each stands turned its own way
@@ -5015,7 +5437,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let t = F.cam.w;
   let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * (3.1 + sp * 0.35) + own * 81.0) * 0.4;
   var limp = 0.5;                                         // metres the tip can be pushed over
-  if (pine) { limp = select(1.3, 0.6, kind == 0) * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
+  if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
@@ -5045,8 +5467,19 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
       c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.86, 1.08, tone + n0.y * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.8);
     }
   }
+  else if (thorn) {
+    if (kind == 0) { c = mix(vec3f(0.20, 0.15, 0.11), vec3f(0.36, 0.28, 0.20), tone); }
+    // (a thorn tree's crown: olive and grey-green, paler on top)
+    else { c = mix(mix(vec3f(0.10, 0.16, 0.05), vec3f(0.26, 0.31, 0.11), tone), vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.75 + 0.35 * clamp(n0.y, 0.0, 1.0)); }
+  }
   else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
   else if (kind == 1) { c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * a.x) * (0.85 + 0.3 * own); }
+  else if (part == 8) { c = mix(vec3f(0.16, 0.30, 0.20), vec3f(0.34, 0.47, 0.30), tone) * (0.7 + 0.3 * a.x + 0.25 * foot) * (0.85 + 0.3 * own); }        // an aloe: blue-green
+  else if (part == 9) {
+    // a juniper: dark, and snow lies on it where it is cold
+    c = mix(vec3f(0.04, 0.09, 0.05), vec3f(0.10, 0.17, 0.08), tone) * (0.8 + 0.3 * own) * foot;
+    c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.80, 1.05, tone + n0.y * 0.25) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.85);
+  }
   else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
   else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
@@ -5085,9 +5518,16 @@ var Plants = class {
     for (const k of pl.kinds) {
       const m = BUILD[k.name]();
       if (!m) continue;
-      this.kinds.push({ name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH2[k.name] });
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH2[k.name], far: null };
+      this.kinds.push(kind);
       for (const x of m.v) verts.push(x);
       for (const i of m.idx) idx.push(i);
+      if (FAR[k.name]) {
+        const f = FAR[k.name].build();
+        kind.far = { firstIndex: idx.length, indexCount: f.idx.length, baseVertex: verts.length / 8, beyond: FAR[k.name].beyond };
+        for (const x of f.v) verts.push(x);
+        for (const i of f.idx) idx.push(i);
+      }
     }
     const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1));
     ib.set(idx);
@@ -5134,9 +5574,10 @@ var Plants = class {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
         if (dx * dx + dz * dz > far * far) continue;
         if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
-        pass.drawIndexed(k.indexCount, ch[i + 1], k.firstIndex, k.baseVertex, ch[i]);
+        const m = k.far && dx * dx + dz * dz > k.far.beyond * k.far.beyond ? k.far : k;
+        pass.drawIndexed(m.indexCount, ch[i + 1], m.firstIndex, m.baseVertex, ch[i]);
         draws++;
-        tris += k.indexCount / 3 * ch[i + 1];
+        tris += m.indexCount / 3 * ch[i + 1];
       }
     }
     this.draws = draws;
@@ -5146,6 +5587,250 @@ var Plants = class {
     this.vb?.destroy();
     this.ib?.destroy();
     this.inst?.destroy();
+  }
+};
+
+// src/gpu/flowers.js
+var AHEAD = 15;
+var NEAR = 9.5;
+var MID = 24;
+var TILE_M = FLORA_TILE * FLORA_CELL;
+var TILES = FLORA_GRID / FLORA_TILE;
+var HALF = TILES * TILE_M / 2;
+function single() {
+  const v = [], idx = [];
+  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => {
+    v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone);
+    return v.length / 10 - 1;
+  };
+  idx.push(vert(-0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0, 0.9, 0, 0, 0, 0, 0, 0, 0, 1));
+  const rim = [0, 1, 2, 3, 4].map((j) => vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j, 0, 0.75));
+  idx.push(rim[0], rim[1], rim[2], rim[0], rim[2], rim[3], rim[0], rim[3], rim[4]);
+  return { v, idx };
+}
+function clump(plain) {
+  const v = [], idx = [];
+  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => {
+    v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone);
+    return v.length / 10 - 1;
+  };
+  const tri = (a, b, c) => idx.push(a, b, c);
+  const stand = plain ? [[0.02, -0.03, 1], [-0.09, 0.1, 0.8]] : [[0, 0, 1], [0.115, 0.06, 0.76], [-0.07, 0.125, 0.88]];
+  stand.forEach(([ox, oz, hRel], f) => {
+    const w = 0.011;
+    if (plain) {
+      tri(vert(ox - w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), vert(ox + w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), vert(ox, hRel, oz, 0, 0, 0, 0, 0, f, 1));
+    } else {
+      const rows = [0, 0.55 * hRel, hRel].map((t) => [vert(ox - w, t, oz, 0, 0, 0, 0, 0, f, t), vert(ox + w, t, oz, 0, 0, 0, 0, 0, f, t)]);
+      for (let k = 0; k < 2; k++) {
+        tri(rows[k][0], rows[k][1], rows[k + 1][1]);
+        tri(rows[k][0], rows[k + 1][1], rows[k + 1][0]);
+      }
+    }
+    for (let l = 0; l < (plain ? f === 0 ? 1 : 0 : 2); l++) {
+      const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
+      tri(vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
+    }
+    for (let j = 0; j < 5; j++) {
+      const a = j / 5 * Math.PI * 2 + f * 0.7;
+      const at = (da, r, tone) => vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j, f, tone);
+      if (plain) tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
+      else {
+        const c = at(0, 0.05, 0), l = at(-0.38, 0.6, 0.55), t = at(0, 1, 1), r = at(0.38, 0.6, 0.55);
+        tri(c, l, t);
+        tri(c, t, r);
+      }
+    }
+    if (plain) tri(vert(ox, hRel, oz, 0.3, 0.06, 0, 2, 0, f, 0.5), vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
+    else {
+      const top = vert(ox, hRel, oz, 0, 0.12, 0, 2, 0, f, 1), rim = [0, 1, 2, 3].map((k) => vert(ox, hRel, oz, Math.cos(k * Math.PI / 2 + 0.6) * 0.3, 0.03, Math.sin(k * Math.PI / 2 + 0.6) * 0.3, 2, 0, f, 0.3));
+      for (let k = 0; k < 4; k++) tri(top, rim[k], rim[(k + 1) % 4]);
+    }
+  });
+  return { v, idx };
+}
+var FLOWER_DRAW = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
+@vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
+              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f) -> VOut {
+  var o : VOut;
+  let scale = i0.w;
+  if (scale <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let part = i32(a2.x + 0.5); let own = i3.z; let t = a0.y;
+  let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);                      // this flower's own number, and another
+  let r2 = fract(own * 13.7 + a2.z * 0.61);
+  // the clump stands turned its own way
+  let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
+  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * 1.15;
+  var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
+  let petals = i2.x; let scorch = i2.y; let frost = i2.z;
+  let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
+  let hgt = F.flora[3].w * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
+  // ---- the stem: it leans with the wind it was given (bending more toward the top), nods a little by itself,
+  // and hangs its head its own way when wilted
+  let time = F.cam.w;
+  var lean = i1.xy;
+  lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0);
+  lean += vec2f(cos(r * 6.2832), sin(r * 6.2832)) * wilt * 0.45;
+  let l2 = min(dot(lean, lean), 1.3);
+  var side = lean * hgt * t * t;
+  var y = hgt * t * (1.0 - 0.42 * l2 * t);
+  // flattened: it lies where it fell
+  let flat = i1.z;
+  side = mix(side, vec2f(cos(r * 6.2832 + 1.0), sin(r * 6.2832 + 1.0)) * hgt * t, flat); y *= 1.0 - 0.93 * flat;
+  // ---- the head: petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched,
+  // and are gone one by one as they are torn off
+  let head = F.flora[2].w * scale * (0.85 + 0.3 * r2);
+  if (part == 1) {
+    let keep = step((a2.y + r) / 5.0, petals + 0.0005);
+    let rad = length(hl.xz);
+    let cup = clamp(F.flora[1].w + frost * 0.5, 0.0, 1.0);
+    hl = vec3f(hl.x * (1.0 - 0.5 * cup), rad * (cup - wilt * 0.7), hl.z * (1.0 - 0.5 * cup)) * keep * (1.0 - 0.45 * smoothstep(0.3, 0.9, scorch));
+  }
+  if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
+  let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
+  o.pos = F.viewProj * vec4f(world, 1.0);
+
+  // ---- colour: the place's three flower colours, each flower one of them, every petal a little lighter at its tip
+  var c = F.flora[4].rgb * (0.62 + 0.5 * t + 0.25 * a2.w * f32(part == 3));
+  if (part == 1) {
+    var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
+    c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
+  } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
+  c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
+  c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
+  // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
+  let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
+  let view = normalize(F.cam.xyz - world);
+  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
+  let skyL = F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22;
+  var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
+  col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
+  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`
+);
+function inView(p, x0, z0, s, y0, y1) {
+  const x1 = x0 + s, z1 = z0 + s;
+  for (let i = 0; i < 16; i += 4) {
+    const a = p[i], b = p[i + 1], c = p[i + 2];
+    if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+  }
+  return true;
+}
+var Flowers = class {
+  constructor(engine2) {
+    this.engine = engine2;
+    this.count = 0;
+    this.draws = 0;
+    this.tris = 0;
+    this.mid = [0, 0];
+    this.fade = HALF;
+  }
+  async load(map2, hdrFormat, depthState) {
+    const { device, lFrame } = this.engine;
+    this.map = map2;
+    if (!map2.bloom) return false;
+    const full = clump(false), plain = clump(true), one = single();
+    const verts = new Float32Array([...full.v, ...plain.v, ...one.v]);
+    const all = [...full.idx, ...plain.idx, ...one.idx], ib = new Uint16Array(all.length + (all.length & 1));
+    ib.set(all);
+    this.mesh = [
+      { first: 0, count: full.idx.length, base: 0 },
+      { first: full.idx.length, count: plain.idx.length, base: full.v.length / 10 },
+      { first: full.idx.length + plain.idx.length, count: one.idx.length, base: (full.v.length + plain.v.length) / 10 }
+    ];
+    this.vb = device.createBuffer({ label: "flowers", size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.vb, 0, verts);
+    this.ib = device.createBuffer({ label: "flowers index", size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.ib, 0, ib);
+    this.pipeline = await renderPipeline(device, "flowers", [lFrame], FLOWER_DRAW, {
+      buffers: [
+        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }] },
+        { arrayStride: 64, stepMode: "instance", attributes: [
+          { shaderLocation: 3, offset: 0, format: "float32x4" },
+          { shaderLocation: 4, offset: 16, format: "float32x4" },
+          { shaderLocation: 5, offset: 32, format: "float32x4" },
+          { shaderLocation: 6, offset: 48, format: "float32x4" }
+        ] }
+      ],
+      targets: [{ format: hdrFormat }],
+      depth: depthState,
+      cullMode: "none"
+    });
+    this.list = new Int32Array(TILES * TILES * 2);
+    return true;
+  }
+  // Does any flower grow in this square of the map (as the map was built)?
+  _grows(x0, z0, s) {
+    const m = this.map, n = m.n, bl = m.bloom, c = m.cell;
+    const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
+    const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) return true;
+    return false;
+  }
+  // Before the frame: places the square of flower cells a little ahead of the eye, and lists the tiles of it that
+  // grow something and are in view. Tells the simulation where the square is (it works out the clumps), and whether
+  // there is anything to work out at all. reach: 1 = the full square; less draws a smaller one (the governor's knob).
+  prepare(cam, look, planes, reach = 1) {
+    this.count = 0;
+    this.draws = 0;
+    this.tris = 0;
+    const sim = this.engine.sim;
+    if (!this.pipeline) {
+      sim.floraOn = false;
+      return;
+    }
+    const hl = Math.hypot(look.dx, look.dz) || 1;
+    const tx = Math.floor((cam.x + look.dx / hl * AHEAD) / TILE_M) - TILES / 2, tz = Math.floor((cam.z + look.dz / hl * AHEAD) / TILE_M) - TILES / 2;
+    const mx = (tx + TILES / 2) * TILE_M, mz = (tz + TILES / 2) * TILE_M, fade = HALF * reach;
+    this.mid[0] = mx;
+    this.mid[1] = mz;
+    this.fade = fade;
+    sim.flora[0] = tx * FLORA_TILE;
+    sim.flora[1] = tz * FLORA_TILE;
+    sim.flora[2] = FLORA_CELL;
+    sim.flora[3] = fade;
+    let k = 0;
+    for (let j = 0; j < TILES; j++) for (let i = 0; i < TILES; i++) {
+      const x0 = (tx + i) * TILE_M, z0 = (tz + j) * TILE_M, cx = x0 + TILE_M / 2, cz = z0 + TILE_M / 2;
+      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - TILE_M / 2 > fade) continue;
+      if (!this._grows(x0, z0, TILE_M)) continue;
+      const g = this.map.solidAt(cx, cz);
+      if (!inView(planes, x0, z0, TILE_M, g - 5, g + 14)) continue;
+      this.list[k++] = (j * TILES + i) * FLORA_TILE * FLORA_TILE;
+      const far = Math.hypot(cx - cam.x, cz - cam.z);
+      this.list[k++] = far < NEAR ? 0 : far < MID ? 1 : 2;
+    }
+    this.count = k / 2;
+    sim.floraOn = this.count > 0;
+  }
+  draw(pass) {
+    this.draws = 0;
+    this.tris = 0;
+    if (!this.count) return;
+    pass.setPipeline(this.pipeline);
+    pass.setVertexBuffer(0, this.vb);
+    pass.setVertexBuffer(1, this.engine.sim.flowerBuf);
+    pass.setIndexBuffer(this.ib, "uint16");
+    const per = FLORA_TILE * FLORA_TILE;
+    for (let k = 0; k < this.count; k++) {
+      const m = this.mesh[this.list[k * 2 + 1]];
+      pass.drawIndexed(m.count, per, m.first, m.base, this.list[k * 2]);
+      this.tris += m.count / 3 * per;
+    }
+    this.draws = this.count;
+  }
+  destroy() {
+    this.vb?.destroy();
+    this.ib?.destroy();
   }
 };
 
@@ -5376,6 +6061,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
              col = vec4f(mix(mix(vec3f(1.05, 0.10, 0.008), vec3f(1.9, 0.55, 0.045), smoothstep(0.1, 0.45, age)), vec3f(2.0, 1.0, 0.22), smoothstep(0.55, 0.98, age)) * 0.16, 0.0); lit = 0.0;
              fade = smoothstep(0.0, 0.15, pt.life); }
     case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
+    // a petal: one of the place's three flower colours (its own number says which), a little lighter or darker each
+    case 11 { shape = 5.0; let ci = i32(floor(own * 3.0)); let r = fract(own * 3.0);
+              col = vec4f(F.flora[min(ci, 2)].rgb * (0.82 + 0.36 * fract(r * 7.3)), 1.0); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
@@ -5385,7 +6073,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
   // big soft puffs fade out right in front of the eye instead of filling the picture
-  if (kind == 6 || kind >= 8) { fade *= smoothstep(1.0, 4.0, centre.w); }
+  if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
@@ -5400,7 +6088,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
     }
     shape = 0.0;
-  } else if (shape == 1.0) {                    // a leaf tumbles
+  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
@@ -5409,7 +6097,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   o.pos = F.viewProj * vec4f(world, 1.0);
   o.uv = corner;
   // lit by the sun and the sky like everything else (a glow is its own light)
-  let light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
+  var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
+  if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
   o.color = vec4f(col.rgb * light, col.a);
   o.shape = shape; o.own = own;
   return o;
@@ -5419,6 +6108,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let r = length(v.uv);
   let sh = i32(v.shape + 0.5);
   if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
+  else if (sh == 5) { a = step(v.uv.x * v.uv.x + v.uv.y * v.uv.y * (0.75 + 0.5 * step(0.0, v.uv.y)), 1.0); }       // a petal: broad at one end
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
   else { a = smoothstep(1.0, 0.35, r); }
@@ -5626,6 +6316,18 @@ var Engine = class {
       this.palette[i * 4 + 2] = c[2];
       this.palette[i * 4 + 3] = c[3] || 0;
     });
+    const fw = map2.bloom ? map2.meta.flowers || {} : null;
+    this.flora = new Float32Array(24);
+    if (fw) {
+      const fc = fw.colors || [[1, 0.72, 0.1], [0.8, 0.16, 0.5], [0.98, 0.93, 0.78]];
+      for (let i = 0; i < 3; i++) this.flora.set(fc[i], i * 4);
+      this.flora[3] = 1;
+      this.flora[7] = fw.cup === void 0 ? 0.2 : fw.cup;
+      this.flora[11] = fw.head || 0.085;
+      this.flora.set(fw.centre || [0.45, 0.25, 0.05], 12);
+      this.flora[15] = fw.height || 0.34;
+      this.flora.set(fw.stem || [0.2, 0.3, 0.1], 16);
+    }
     this.lod = new TerrainLOD(map2);
     {
       let lo = 1e9, hi = -1e9;
@@ -5693,7 +6395,8 @@ var Engine = class {
       L.tex(13, "f"),
       L.samp(14, "f"),
       L.tex(15, "f"),
-      L.tex(16, "f")
+      L.tex(16, "f"),
+      L.tex(17, "f")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -5717,7 +6420,8 @@ var Engine = class {
         this.noiseTex.view,
         this.sTri,
         this.sim.viewAt("wind", c, k),
-        this.sim.viewAt("E", c, k)
+        this.sim.viewAt("E", c, k),
+        this.sim.viewAt("B", c, k)
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -5732,6 +6436,8 @@ var Engine = class {
     });
     this.plants = new Plants(this);
     await this.plants.load(map2, this.hdrFormat, depthState);
+    this.flowers = new Flowers(this);
+    await this.flowers.load(map2, this.hdrFormat, depthState);
     this._seen = (x, z, s) => this.lod._visible(x, z, s);
     progress(0.8, "Preparing the sky");
     this.cloudUBO = uniformBuffer(device, "cloud picture", 4);
@@ -5832,6 +6538,13 @@ var Engine = class {
     const cam = scene2.camera, w = this.renderW, h = this.renderH;
     this.frameNo++;
     this.time += scene2.dt;
+    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
+    if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
+    if (this.parts.plants && nInst) this.flowers.prepare(cam, scene2.world.cam, this.lod._planes, this.plantReach);
+    else {
+      this.flowers.count = 0;
+      this.sim.floraOn = false;
+    }
     const u = this.frameUBO.data, sky = scene2.sky;
     u.set(cam.viewProj, 0);
     u.set(cam.invViewProj, 16);
@@ -5909,6 +6622,10 @@ var Engine = class {
     u.set(this.sim.streams, 136);
     if (scene2.hole) u.set(scene2.hole, 168);
     u.set(this.palette, 176);
+    u.set(this.flora, 224);
+    u[244] = this.flowers.mid[0];
+    u[245] = this.flowers.mid[1];
+    u[246] = this.flowers.fade;
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -5926,8 +6643,6 @@ var Engine = class {
     fu[5] = pl.speed;
     fu[6] = pl.onGround ? 0 : 1;
     device.queue.writeBuffer(this.figUBO, 0, fu);
-    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
-    if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     const c = this.counts;
     c.passes = 0;
     c.draws = 0;
@@ -5983,6 +6698,11 @@ var Engine = class {
       this.plants.draw(mp, cam, this._seen, this.plantReach);
       c.draws += this.plants.draws;
       c.tris += this.plants.tris;
+    }
+    if (this.flowers.count) {
+      this.flowers.draw(mp);
+      c.draws += this.flowers.draws;
+      c.tris += this.flowers.tris;
     }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig);
@@ -6063,6 +6783,7 @@ var Engine = class {
     this.timer?.destroy();
     this.unit?.destroy();
     this.plants?.destroy();
+    this.flowers?.destroy();
     for (const k of Object.keys(this)) {
       const v = this[k];
       if (v && typeof v.destroy === "function" && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy();
@@ -6088,7 +6809,7 @@ var BenchDriver = class {
     this.lookDY = 0;
     this.sel = 0;
     this.area = 0.2;
-    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1 };
     this.wantPitch = 0.2;
     this.wp = 0;
     this.t = 0;
@@ -6124,6 +6845,7 @@ var BenchDriver = class {
   }
   // t: seconds into the segment. Sets this frame's "thumbs".
   // A cast: { t, power, hold (s; none = tap), area (0..1 on the size slider; 0.2 if none), dir: [right, up] on the pad (none: thumb stays put),
+  //           str (how far it slides, 0..1; 1 if none),
   //           pitch, yaw, sweep, jump }
   update(t, dt, player2, camera2, nowMs) {
     const seg = this.seg;
@@ -6166,6 +6888,7 @@ var BenchDriver = class {
         p.hasDir = !!holding.dir;
         p.dx = holding.dir ? holding.dir[0] : 0;
         p.dy = holding.dir ? holding.dir[1] : 0;
+        p.mag = p.peak = holding.str === void 0 ? 1 : holding.str;
         this._casting = holding;
       } else this._casting = null;
     }
@@ -6893,7 +7616,22 @@ function testScript(totalSeconds = 600) {
 }
 function checkScript(place = "test") {
   if (place === "snow") return [
-    { name: "from the moraine: the lake and the peak, then down onto the ice", dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, "walk"]] },
+    { name: "from the moraine: the lake and the peak", dur: 8, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1410, 1690, "walk"]] },
+    // (str: how far the thumb slides on the pad, which is how much of the power is used)
+    {
+      name: "in the snow flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
+      dur: 34,
+      at: [1392, 1716],
+      yaw: 0.72,
+      face: 0.72,
+      casts: [
+        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
+        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
+        { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
+        { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
+      ]
+    },
     {
       name: "on the ice: heat, wind over the melt, a crush",
       dur: 30,
@@ -6930,7 +7668,21 @@ function checkScript(place = "test") {
     }
   ];
   if (place === "desert") return [
-    { name: "oasis from the rock, then down into the grass", dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, "walk"]] },
+    { name: "oasis from the rock", dur: 8, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[760, 2210, "walk"]] },
+    {
+      name: "in the desert flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
+      dur: 34,
+      at: [1080, 2230],
+      yaw: 1.2,
+      face: 1.2,
+      casts: [
+        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
+        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
+        { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
+        { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
+      ]
+    },
     {
       name: "under the palms: wind, fire in the grass, water on it",
       dur: 32,
