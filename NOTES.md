@@ -22,7 +22,7 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
-- **Build 34 (2026-12-01): the cast pad is a strength meter, flower fields with flying petals on both places,
+- **Build 36 (2026-12-01): the cast pad is a strength meter, flower fields with flying petals on both places,
   four times the trees and four new kinds of plant.** See "Strength, flowers, more plants". Unmeasured on the
   phone: ask for the quick check (3 min now; it starts on the snow mountain, in the flowers).
 - **Since build 20 the work has been the powers** (three rounds of the owner's feedback: controls, then how the
