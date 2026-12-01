@@ -451,29 +451,40 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   }
 
   // ---- what the wind carries
-  // (Only the wind moves what hangs in the air. A pull toward one point would have to pile it up there, which this
-  // way of moving things cannot do: most of it was lost. What gravity gathers travels on the ground instead.)
-  let back = uv - wnd.xy * dt / U.a.z / f32(n);
-  var a = textureSampleLevel(tA, sLin, back, 0.0);
-  let mAdv0 = textureSampleLevel(tM, sLin, back, 0.0);
-  // Where the air runs together, what it carries is crowded together too (and thinned where it spreads). Moving
-  // things by looking back up wind does not do that by itself: sand that two winds drove at each other simply
-  // vanished, and a wide storm lost a fifth of what it lifted where it slowed down. So the crowding of the air is
-  // worked out (only where something is in the air) and applied.
-  var crowding = 1.0;
-  if (a.x + a.y + a.z + a.w + mAdv0.w > 0.02) {
-    let q0 = cellPos(p); let e = 1.0 / f32(n);
-    var wE = textureSampleLevel(tWind, sLin, uv + vec2f(e, 0.0), 0.0).xy; var wW = textureSampleLevel(tWind, sLin, uv - vec2f(e, 0.0), 0.0).xy;
-    var wS = textureSampleLevel(tWind, sLin, uv + vec2f(0.0, e), 0.0).xy; var wN = textureSampleLevel(tWind, sLin, uv - vec2f(0.0, e), 0.0).xy;
+  // It is moved from cell to cell by what crosses each side between them: what leaves one cell is exactly what
+  // the next receives, so that nothing is made or lost however the winds run together or apart. (Moving it by
+  // looking back up wind lost a fifth of what a storm lifted, and made sand out of nothing where two winds met.)
+  // Only the wind moves what hangs in the air; what gravity gathers travels on the ground.
+  // Nothing leaves a cell that is under water (there the sand rides the water), but it may be blown in.
+  let aC = textureLoad(tA, p, 0);
+  let aL = textureLoad(tA, pL, 0); let aR = textureLoad(tA, pR, 0); let aD = textureLoad(tA, pD, 0); let aU = textureLoad(tA, pU, 0);
+  var a = aC;
+  let dryC = step(depth, 0.05);
+  if (dot(aC + aL + aR + aD + aU, vec4f(1.0)) > 0.02) {
+    let q0 = cellPos(p); let e = 0.5 / f32(n); let hc = 0.5 * cell;
+    // the wind at the middle of each side (both cells that share a side work it out at the same spot)
+    var wL = textureSampleLevel(tWind, sLin, uv - vec2f(e, 0.0), 0.0).xy; var wR = textureSampleLevel(tWind, sLin, uv + vec2f(e, 0.0), 0.0).xy;
+    var wD = textureSampleLevel(tWind, sLin, uv - vec2f(0.0, e), 0.0).xy; var wU = textureSampleLevel(tWind, sLin, uv + vec2f(0.0, e), 0.0).xy;
     if (U.streams[0].w + U.streams[2].w + U.streams[4].w + U.streams[6].w > 0.0) {
-      wE = powerWind(q0 + vec2f(cell, 0.0), wE).v; wW = powerWind(q0 - vec2f(cell, 0.0), wW).v;
-      wS = powerWind(q0 + vec2f(0.0, cell), wS).v; wN = powerWind(q0 - vec2f(0.0, cell), wN).v;
+      wL = powerWind(q0 - vec2f(hc, 0.0), wL).v; wR = powerWind(q0 + vec2f(hc, 0.0), wR).v;
+      wD = powerWind(q0 - vec2f(0.0, hc), wD).v; wU = powerWind(q0 + vec2f(0.0, hc), wU).v;
     }
-    crowding = clamp(1.0 - dt * (wE.x - wW.x + wS.y - wN.y) / (2.0 * cell), 0.3, 2.5);
-    a *= crowding;
+    if (U.whirls[0].w + U.whirls[1].w + U.whirls[2].w + U.whirls[3].w > 0.0) {
+      wL += whirlAt(q0 - vec2f(hc, 0.0), 0.0).xy; wR += whirlAt(q0 + vec2f(hc, 0.0), 0.0).xy;
+      wD += whirlAt(q0 - vec2f(0.0, hc), 0.0).xy; wU += whirlAt(q0 + vec2f(0.0, hc), 0.0).xy;
+    }
+    // no more than 0.45 of a cell a step each way, so that a cell can never send out more than it has
+    let lim = 0.45 * cell / dt; let k = dt / cell;
+    let fL = clamp(wL.x, -lim, lim); let fR = clamp(wR.x, -lim, lim); let fD = clamp(wD.y, -lim, lim); let fU = clamp(wU.y, -lim, lim);
+    let dryN = vec4f(step(textureLoad(tV, pL, 0).w, 0.05), step(textureLoad(tV, pR, 0).w, 0.05), step(textureLoad(tV, pD, 0).w, 0.05), step(textureLoad(tV, pU, 0).w, 0.05));
+    // (at the rim of the map nothing comes in, and what goes out is gone)
+    let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
+    a = aC + k * (max(fL, 0.0) * aL * dryN.x * inL + max(-fR, 0.0) * aR * dryN.y * inR + max(fD, 0.0) * aD * dryN.z * inD + max(-fU, 0.0) * aU * dryN.w * inU
+                - (max(-fL, 0.0) + max(fR, 0.0) + max(-fD, 0.0) + max(fU, 0.0)) * aC * dryC);
   }
-  let mAdv = mAdv0;
-  var loft = mAdv.z; var wair = mAdv.w * crowding;
+  // (how high things hang, and the water that has been lifted, drift with the wind the old way: looked up a step up wind)
+  let mAdv = textureSampleLevel(tM, sLin, uv - wnd.xy * dt / U.a.z / f32(n), 0.0);
+  var loft = mAdv.z; var wair = mAdv.w;
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
   // where winds clash, what they carry is thrown up
   if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 14.0)); }
@@ -487,7 +498,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let under = step(0.05, depth);
   let vw = v0.xy; let sw = length(vw);
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
-  let carried = mix(a.x, aWater, under);
+  let carried = mix(a.x, aWater + (a.x - aC.x), under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
   let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02);     // (not under snow, glass or ice)
   var es = min(0.2 * pow(max(u - 7.0, 0.0), 2.0) * dt * openSand * dry, sand * 400.0);
