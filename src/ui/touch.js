@@ -36,7 +36,8 @@ export class TouchControls {
     this.sel = 0;                        // the chosen power, 0..3
     this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
     // the cast pad: dx, dy is the way the thumb has slid from where it landed (dx right, dy up), if it has
-    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
+    // mag: how far it has slid, 0 (just past the still zone in the middle) .. 1 (at the pad's rim): how much of the power is used
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0 };
     this.sizeChangedAt = -1e9;           // when the size or the power was last changed (the ring on the ground lights up)
     this._castX = 0; this._castY = 0;
     this.anyTouch = false;
@@ -76,6 +77,7 @@ export class TouchControls {
     this.elSel = POWERS.map(p => mk('tc-btn tc-sel tc-' + p, svg(p)));
     this.elPad = mk('tc-pad tc-' + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
     this.elPadArrow = this.elPad.children[1]; this.elPadKnob = this.elPad.children[2];
+    this.elMeter = mk('tc-meter');
     this.elSize = mk('tc-size', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
     this._icons = POWERS.map(p => svg(p));
@@ -100,6 +102,7 @@ export class TouchControls {
     for (let i = 0; i < POWERS.length; i++) { const a = angles[i] * Math.PI / 180; place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i); }
     place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, 'jump');
     place(this.elPad, px, py, rPad, 'pad');
+    this.elMeter.style.left = (px - 30) + 'px'; this.elMeter.style.top = (py - rPad - 24 * s) + 'px';
     this.padR = rPad;
     // the size slider: upright at the right edge, above the powers
     const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
@@ -152,14 +155,14 @@ export class TouchControls {
 
   _castBegin(now, x, y) {
     const c = this.cast; if (c.down) return;
-    c.down = true; c.since = now; c.pressed = true; c.released = false; c.heldMs = 0; c.dx = 0; c.dy = 0; c.hasDir = false;
+    c.down = true; c.since = now; c.pressed = true; c.released = false; c.heldMs = 0; c.dx = 0; c.dy = 0; c.hasDir = false; c.mag = 0;
     this._castX = x; this._castY = y;
     this.elPad.classList.add('on'); this._showPad(0, 0);
   }
   _castMove(x, y) {
     // the way the thumb has slid from where it landed: once past a third of the pad it gives a direction
     const c = this.cast, R = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
-    if (d > R * (c.hasDir ? 0.16 : 0.32)) { c.hasDir = true; c.dx = ox / d; c.dy = -oy / d; } else c.hasDir = false;
+    if (d > R * (c.hasDir ? 0.16 : 0.32)) { c.hasDir = true; c.dx = ox / d; c.dy = -oy / d; c.mag = Math.max(0, Math.min(1, (d / R - 0.32) / 0.68)); } else { c.hasDir = false; c.mag = 0; }
     const k = d > R ? R / d : 1; this._showPad(ox * k, oy * k);
   }
   _castEnd(now) {
@@ -256,11 +259,11 @@ export class TouchControls {
     this.elStick.classList.toggle('sprint', this.sprint);
   }
 
-  // 0..1 ring around the cast pad, showing how far the held power has grown.
+  // The meter: a ring round the cast pad and a number over it, showing how much of the power is in use (0..1).
   setCharge(v) {
     const el = this.elPad.firstChild;
-    const q = Math.round(v * 40);
-    if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; }
+    const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0;
+    if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5) + '%' : ''; }
   }
 
   // Keyboard stand-ins: WASD and shift to move, space to jump, 1-4 choose a power, [ and ] change the size,
@@ -279,9 +282,10 @@ export class TouchControls {
     else if (k >= '1' && k <= '5') { if (down) this.setSel(+k - 1); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
     else if (k === 'f') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
+    if (k >= '6' && k <= '9' && down) this._keyMag = (+k - 5) / 4;           // (keyboard: 6..9 set how far the thumb is slid)
     if (k.startsWith('arrow') && this.cast.down) {
       const x = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), y = (K.has('arrowup') ? 1 : 0) - (K.has('arrowdown') ? 1 : 0), l = Math.hypot(x, y);
-      const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; }
+      const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; c.mag = this._keyMag === undefined ? 1 : this._keyMag; }
       this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
   }

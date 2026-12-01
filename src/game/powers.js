@@ -10,7 +10,9 @@
 //   Gravity  everything drawn to the middle, lifted  up: lifts   down: crushes   sideways: pulls      a slam
 //   Ice      ice grows over the area, deep cold      a wall of ice thrown up that way                 a burst of ice
 //
-// Holding makes it grow for a couple of seconds. On the pad, up is away from the eye; for gravity up is up.
+// How much of the power is used: slid, it is how far the thumb has slid (just past the still zone: so little that
+// things barely stir, fire only smokes, water trickles; at the rim: all of it). Not slid, it builds up while held,
+// over a couple of seconds. The meter round the pad shows it. On the pad, up is away from the eye; for gravity up is up.
 // - A wind let go keeps blowing for a few seconds and dies away, so a second wind can be sent against it.
 // - Crushing reaches 50 m at most.
 // - A gather held on the smallest area (under 5 m) for a couple of seconds collapses into a black hole: for some
@@ -87,21 +89,24 @@ export class Powers {
     if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; }
     const i = this.active;
     if (i >= 0 && c.down && c.heldMs > TAP_MS) {
-      const ch = this.charge = clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1), show = 0.35 + 0.65 * ch;
+      const want = hasDir ? clamp(c.mag === undefined ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
+      this.charge += (want - this.charge) * Math.min(1, dt * 10);
+      const ch = this.charge, show = ch;
       if (i === WIND) {
-        if (hasDir) { this.form = 'Wind'; this._set(0, mx, mz, R, 1, dx, dz, 12 + 33 * ch, 0, mx, mz, ay, show); }
+        if (hasDir) { this.form = 'Wind'; this._set(0, mx, mz, R, 1, dx, dz, 3 + 42 * ch, 0, mx, mz, ay, show); }
         // (a whirl over the whole map is one great storm turning round its middle)
-        else { this.form = 'Whirl'; this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 16 + 34 * ch, 1, mx, mz, ay, show); }
+        else { this.form = 'Whirl'; this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 6 + 44 * ch, 1, mx, mz, ay, show); }
       } else if (i === FIRE) {
-        const rate = (700 + 2800 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        // (at the low end the ground only warms and what can burn only smokes; it takes about a tenth to set light to it)
+        const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? 'Driven fire' : 'Heat';
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show);
       } else if (i === WATER) {
-        const rate = (0.35 + 1.0 * ch) * Math.min(1, Math.pow(10 / Rs, 1.5));
+        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * Math.min(1, Math.pow(10 / Rs, 1.5));
         this.form = Rs > 120 ? (hasDir ? 'Driving rain' : 'Rain') : hasDir ? 'Surge' : 'Pour';
         this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show);
       } else if (i === GRAVITY) {
-        const s = 0.5 + 0.5 * ch;
+        const s = ch;
         if (hasDir) {
           // up and down on the pad are up and down; left and right pull sideways as the camera sees it
           const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
@@ -115,7 +120,7 @@ export class Powers {
           this.form = 'Black hole'; this._clear(0);
         } else {
           this.form = 'Gather'; gathering = true;
-          this._set(0, mx, mz, R, 4, 0, 0, 12 + 22 * ch, 2, mx, mz, ay, 0);
+          this._set(0, mx, mz, R, 4, 0, 0, 4 + 30 * ch, 2, mx, mz, ay, 0);
           // held on the smallest area it falls in on itself
           if (!whole && R <= HOLE.under) {
             hole.charge += dt;
@@ -124,12 +129,13 @@ export class Powers {
           }
         }
       } else {
-        const grow = (0.5 + 1.0 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        // (the brush's mode carries how much of the power is used: at the low end there is frost and no ice to speak of)
+        const grow = (0.05 + 1.45 * ch) * Math.min(1, Math.sqrt(12 / Rs));
         if (hasDir && !whole) {
           // a wall thrown up from the aim the way it is sent: three times as long as the area is wide
           const len = Math.min(R * 3, 140), wide = Math.max(2.5, R * 0.3);
-          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, 0, mx, mz, ay, clamp(R * 0.6, 2.5, 12));
-        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, 0, mx, mz, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); }
+          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12));
+        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); }
       }
       hint = this.form;
     }
@@ -142,12 +148,12 @@ export class Powers {
         else if (i === FIRE) { this._pulse(0.45, mx, mz, R, 2, 0, 0, 9000 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, 1); hint = 'Flame'; }
         else if (i === WATER) { this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst'; }
         else if (i === GRAVITY) { const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1); }
-        else { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
+        else { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * Math.min(1, Math.sqrt(12 / Rs)), 1, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
         this.tapped = i;
       } else if (i === WIND && this.charge > 0.15) {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
-        if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (12 + 33 * this.charge) * 0.9, 0, ay, 0.7);
-        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (16 + 34 * this.charge) * 0.9, 1, ay, 0.7);
+        if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
+        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
       }
       this.active = -1; this.charge = 0;
     }

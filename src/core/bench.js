@@ -24,7 +24,7 @@ export class BenchDriver {
     this.lookDX = 0; this.lookDY = 0;
     // the powers, as the touch controls offer them: which, how big an area, and the cast pad
     this.sel = 0; this.area = 0.2;
-    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false };
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1 };
     this.wantPitch = 0.2; this.wp = 0; this.t = 0;
   }
   begin(segment) { this.seg = segment; this.wp = 0; this.t = 0; this.wantPitch = 0.2; const c = this.cast; c.down = false; c.pressed = false; c.released = false; this._casting = null; }
@@ -34,6 +34,7 @@ export class BenchDriver {
 
   // t: seconds into the segment. Sets this frame's "thumbs".
   // A cast: { t, power, hold (s; none = tap), area (0..1 on the size slider; 0.2 if none), dir: [right, up] on the pad (none: thumb stays put),
+  //           str (how far it slides, 0..1; 1 if none),
   //           pitch, yaw, sweep, jump }
   update(t, dt, player, camera, nowMs) {
     const seg = this.seg; this.t = t;
@@ -61,7 +62,7 @@ export class BenchDriver {
         // choose the power and the size first, then press
         this.sel = holding.power; this.area = holding.area === undefined ? 0.2 : holding.area;
         p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0;
-        p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0;
+        p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0; p.mag = holding.str === undefined ? 1 : holding.str;
         this._casting = holding;
       } else this._casting = null;
     }

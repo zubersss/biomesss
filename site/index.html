@@ -91,11 +91,14 @@
   .tc-pad.on { background: color-mix(in srgb, var(--pc) 22%, #101318cc); border-color: var(--pc); }
   .tc-padknob { position: absolute; left: 50%; top: 50%; width: 52%; height: 52%; margin: -26% 0 0 -26%; border-radius: 50%; box-sizing: border-box; padding: 16%;
     background: color-mix(in srgb, var(--pc) 85%, #fff); color: #10131a; will-change: transform; display: flex; align-items: center; justify-content: center; }
+  /* the still zone in the middle: a thumb that stays inside it sends the power nowhere (whirl, heat, pour, gather, freeze) */
+  .tc-pad::after { content: ""; position: absolute; left: 34%; top: 34%; width: 32%; height: 32%; border-radius: 50%; border: 1px dashed #ffffff55; box-sizing: border-box; }
+  .tc-meter { position: absolute; width: 60px; text-align: center; font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000c; pointer-events: none; }
   .tc-padarrow { position: absolute; inset: 0; opacity: 0; will-change: transform; }
   .tc-padarrow::before { content: ""; position: absolute; left: 50%; top: -9px; margin-left: -9px; border: 9px solid transparent; border-bottom: 13px solid var(--pc); border-top: 0; }
-  .tc-charge { position: absolute; inset: -6px; border-radius: 50%; opacity: 0; pointer-events: none;
-    background: conic-gradient(currentColor var(--c, 0deg), transparent 0); -webkit-mask: radial-gradient(closest-side, transparent 88%, #000 90%);
-    mask: radial-gradient(closest-side, transparent 88%, #000 90%); }
+  .tc-charge { position: absolute; inset: -9px; border-radius: 50%; opacity: 0; pointer-events: none;
+    background: conic-gradient(currentColor var(--c, 0deg), #ffffff2e 0); -webkit-mask: radial-gradient(closest-side, transparent 83%, #000 85%);
+    mask: radial-gradient(closest-side, transparent 83%, #000 85%); }
   /* how big an area: an upright slider, small at the bottom, the whole map at the top */
   .tc-size { position: absolute; border-radius: 999px; box-sizing: border-box; background: #10131880; border: 2px solid #ffffff40; pointer-events: none; }
   .tc-sizefill { position: absolute; left: 3px; right: 3px; bottom: 3px; border-radius: 999px; background: #ffffff2e; }
