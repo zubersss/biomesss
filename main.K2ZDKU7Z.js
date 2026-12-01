@@ -311,13 +311,15 @@ var WIND = 0;
 var FIRE = 1;
 var WATER = 2;
 var GRAVITY = 3;
-var NAMES = ["Wind", "Fire", "Water", "Gravity"];
+var NAMES = ["Wind", "Fire", "Water", "Gravity", "Ice"];
 var TAP_MS = 240;
 var GROW_S = 2.2;
 var REACH = 150;
 var R_MIN = 4;
 var R_MAX = 1500;
 var WHOLE = 0.95;
+var CRUSH_REACH = 50;
+var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };
 function radiusOf(area) {
   return R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1));
 }
@@ -329,7 +331,7 @@ function sizeLabel(area) {
 var Powers = class {
   constructor(brushes2) {
     this.b = brushes2;
-    this.pulses = [{ t: 0, T: 1, args: null }, { t: 0, T: 1, args: null }, { t: 0, T: 1, args: null }];
+    this.pulses = [0, 1, 2].map(() => ({ t: 0, T: 1, args: new Float32Array(10) }));
     this.active = -1;
     this.charge = 0;
     this.tapped = -1;
@@ -338,13 +340,17 @@ var Powers = class {
     this.casts = 0;
     this.sky = { rainX: 0, rainZ: 0, rain: 0 };
     this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
-    this.whirl = { x: 0, z: 0, r: 0, speed: 0 };
+    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
+    this.shake = 0;
   }
   reset() {
     this.b.fill(0);
     for (const p of this.pulses) p.t = 0;
     this.active = -1;
     this.charge = 0;
+    this.hole.on = false;
+    this.hole.charge = 0;
+    this.hole.pull = 0;
   }
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
     const b = this.b, k = slot * 12;
@@ -370,7 +376,6 @@ var Powers = class {
     for (const q of this.pulses) if (q.t < p.t) p = q;
     p.t = seconds;
     p.T = seconds;
-    if (!p.args) p.args = new Float32Array(10);
     const a = p.args;
     a[0] = x;
     a[1] = z;
@@ -383,7 +388,7 @@ var Powers = class {
     a[8] = y;
     a[9] = last;
   }
-  // input: { sel: 0..3, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir } }   (dx right, dy up on the pad)
+  // input: { sel: 0..4, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
   update(dt, input, player2, aim, camYaw, mapSize) {
     const c = input.cast, sel = input.sel, area = input.area;
@@ -405,10 +410,13 @@ var Powers = class {
       dx = wx / l;
       dz = wz / l;
     }
-    let hint = "";
+    let hint = "", ringR = whole ? 0 : R;
+    const hole = this.hole;
     this.tapped = -1;
     this.sky.rain = 0;
-    this.whirl.speed = 0;
+    this.shake = 0;
+    hole.born = false;
+    let gathering = false;
     if (c.pressed) {
       this.active = sel;
       this.charge = 0;
@@ -422,14 +430,8 @@ var Powers = class {
           this.form = "Wind";
           this._set(0, mx, mz, R, 1, dx, dz, 12 + 33 * ch, 0, mx, mz, ay, show2);
         } else {
-          const wr = whole ? mapSize * 0.6 : R, sp = 16 + 34 * ch;
           this.form = "Whirl";
-          this._set(0, mx, mz, wr, 1, 0, 0, sp, 1, mx, mz, ay, show2);
-          const w = this.whirl;
-          w.x = mx;
-          w.z = mz;
-          w.r = wr;
-          w.speed = sp;
+          this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 16 + 34 * ch, 1, mx, mz, ay, show2);
         }
       } else if (i === FIRE) {
         const rate = (700 + 2800 * ch) * Math.min(1, Math.sqrt(12 / Rs));
@@ -439,19 +441,55 @@ var Powers = class {
         const rate = (0.35 + 1 * ch) * Math.min(1, Math.pow(10 / Rs, 1.5));
         this.form = Rs > 120 ? hasDir ? "Driving rain" : "Rain" : hasDir ? "Surge" : "Pour";
         this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show2);
-      } else {
+      } else if (i === GRAVITY) {
         const s = 0.5 + 0.5 * ch;
         if (hasDir) {
           const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
+          const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
-          this._set(0, mx, mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, -py);
+          const rr = crush ? Math.min(R, CRUSH_REACH) : R;
+          if (crush) {
+            ringR = rr;
+            this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1) * s;
+            if (R > CRUSH_REACH) this.form = "Crush (50 m at most)";
+          }
+          this._set(0, crush ? ax : mx, crush ? az : mz, rr, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, -py);
+        } else if (hole.on) {
+          this.form = "Black hole";
+          this._clear(0);
         } else {
           this.form = "Gather";
+          gathering = true;
           this._set(0, mx, mz, R, 4, 0, 0, 12 + 22 * ch, 2, mx, mz, ay, 0);
+          if (!whole && R <= HOLE.under) {
+            hole.charge += dt;
+            if (hole.charge > HOLE.after * 0.4) this.form = "Gather: collapsing";
+            if (hole.charge >= HOLE.after) {
+              hole.on = true;
+              hole.born = true;
+              hole.age = 0;
+              hole.x = mx;
+              hole.z = mz;
+              hole.y = ay + 4.5;
+              hole.charge = 0;
+              this._clear(0);
+            }
+          }
+        }
+      } else {
+        const grow = (0.5 + 1 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        if (hasDir && !whole) {
+          const len = Math.min(R * 3, 140), wide = Math.max(2.5, R * 0.3);
+          this.form = "Ice wall";
+          this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, 0, mx, mz, ay, clamp(R * 0.6, 2.5, 12));
+        } else {
+          this.form = "Freeze";
+          this._set(0, mx, mz, R, 5, 0, 0, grow, 0, mx, mz, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9));
         }
       }
       hint = this.form;
     }
+    if (!gathering) hole.charge = 0;
     if (c.released && i >= 0) {
       this._clear(0);
       if (c.heldMs <= TAP_MS) {
@@ -464,11 +502,19 @@ var Powers = class {
         } else if (i === WATER) {
           this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1);
           hint = "Burst";
-        } else {
-          this._pulse(1.1, mx, mz, R, 4, 0, 0, 5.5, 1, ay, 0);
+        } else if (i === GRAVITY) {
+          const rr = Math.min(R, CRUSH_REACH);
+          this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5, 1, ay, 0);
           hint = "Slam";
+          this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1);
+        } else {
+          this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9));
+          hint = "Ice burst";
         }
         this.tapped = i;
+      } else if (i === WIND && this.charge > 0.15) {
+        if (this.form === "Wind") this._pulse(5, mx, mz, R, 1, dx, dz, (12 + 33 * this.charge) * 0.9, 0, ay, 0.7);
+        else this._pulse(4, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (16 + 34 * this.charge) * 0.9, 1, ay, 0.7);
       }
       this.active = -1;
       this.charge = 0;
@@ -481,10 +527,24 @@ var Powers = class {
         p.t -= dt;
       } else this._clear(4 + k);
     }
+    if (hole.on) {
+      hole.age += dt;
+      const a = hole.age, L2 = HOLE.life;
+      hole.pull = clamp(a / 0.8, 0, 1) * clamp((L2 - a) / 0.35, 0, 1);
+      hole.flash = clamp(1 - (L2 - a) / 0.5, 0, 1);
+      hole.eventR = 0.6 + 1.9 * clamp(a / 2.5, 0, 1);
+      this.shake = Math.max(this.shake, clamp(1 - Math.hypot(hole.x - player2.x, hole.z - player2.z) / (HOLE.reach * 1.5), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
+      if (a >= L2) {
+        hole.on = false;
+        hole.pull = 0;
+        hole.flash = 0;
+      }
+      if (!hint) hint = "Black hole";
+    }
     const m = this.reticle;
     m.x = ax;
     m.z = az;
-    m.r = whole ? 0 : R;
+    m.r = ringR;
     m.kind = (i >= 0 ? i : sel) + 1;
     const showDir = hasDir && !((i >= 0 ? i : sel) === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
     m.dx = dx;
@@ -497,12 +557,13 @@ var Powers = class {
 };
 
 // src/ui/touch.js
-var POWERS = ["wind", "fire", "water", "gravity"];
+var POWERS = ["wind", "fire", "water", "gravity", "ice"];
 var ICONS = {
   wind: '<path d="M4 9h11a3 3 0 1 0-3-3M4 14h15a3 3 0 1 1-3 3M4 19h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   fire: '<path d="M12 2c1 4 5 5.500 5 10.500A5 5 0 0 1 7 13c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10z" fill="currentColor"/>',
   water: '<path d="M12 2.500c3 4.500 6 7.500 6 11.500a6 6 0 0 1-12 0c0-4 3-7 6-11.500z" fill="currentColor"/>',
   gravity: '<circle cx="12" cy="12" r="3.200" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.600 2.600M16.400 16.400L19 19M19 5l-2.600 2.600M7.600 16.400L5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  ice: '<path d="M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M12 5.500l-2.300-2M12 5.500l2.300-2M12 18.500l-2.300 2M12 18.500l2.300 2" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round"/>',
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>'
 };
 var MAX_POINTERS = 6;
@@ -585,7 +646,7 @@ var TouchControls = class {
     this.W = W;
     this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));
-    const rPad = 46 * s, rJ = 29 * s, rS = 22 * s;
+    const rPad = 46 * s, rJ = 29 * s, rS = 19 * s;
     const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
@@ -594,15 +655,15 @@ var TouchControls = class {
       el.style.top = cy - r + "px";
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    const arc = 104 * s, angles = [203, 231, 259, 287];
-    for (let i = 0; i < 4; i++) {
+    const arc = 100 * s, angles = [200, 224, 248, 272, 296];
+    for (let i = 0; i < POWERS.length; i++) {
       const a = angles[i] * Math.PI / 180;
       place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i);
     }
     place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, "jump");
     place(this.elPad, px, py, rPad, "pad");
     this.padR = rPad;
-    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(287 * Math.PI / 180) * arc - rS - 12 * s;
+    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
     this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style;
     e.left = this.size.x + "px";
@@ -629,7 +690,7 @@ var TouchControls = class {
     this._showSize();
   }
   _showSel() {
-    for (let i = 0; i < 4; i++) this.elSel[i].classList.toggle("sel", i === this.sel);
+    for (let i = 0; i < POWERS.length; i++) this.elSel[i].classList.toggle("sel", i === this.sel);
     this.elPad.className = "tc-pad tc-" + POWERS[this.sel] + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._icons[this.sel];
   }
@@ -873,7 +934,7 @@ var TouchControls = class {
     } else if (k === " ") {
       if (down) this.jumpPressed = true;
       this.jumpHeld = down;
-    } else if (k >= "1" && k <= "4") {
+    } else if (k >= "1" && k <= "5") {
       if (down) this.setSel(+k - 1);
     } else if (k === "[" || k === "]") {
       if (down) this.setArea(this.area + (k === "]" ? 0.05 : -0.05));
@@ -1497,6 +1558,7 @@ var Player = class {
   //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
   //   pull    extra acceleration toward a gravity point, m/s2
   //   slopeX, slopeZ   how the ground rises toward +x and +z (rise over run)
+  //   ice     thickness of ice underfoot, m
   update(dt, input, camYaw, around2) {
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -1511,7 +1573,7 @@ var Player = class {
     if (around2.water > 0.25) top *= clamp(1.05 - around2.water * 0.55, 0.3, 1);
     if (this.swimming) top = Math.min(top, 1.7);
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
-    const grip = (this.onGround ? 11 : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around2.pullX, around2.pullZ) * 0.2);
+    const grip = (this.onGround ? around2.ice > 0.04 ? 1.4 : 11 : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around2.pullX, around2.pullZ) * 0.2);
     this.vx = damp(this.vx, wx * top, grip, dt);
     this.vz = damp(this.vz, wz * top, grip, dt);
     const gx = around2.slopeX || 0, gz = around2.slopeZ || 0, steep = Math.hypot(gx, gz);
@@ -1616,7 +1678,8 @@ var FollowCamera = class {
     this._fx = damp(this._fx, player2.x, 18, dt);
     this._fz = damp(this._fz, player2.z, 18, dt);
     this._fy = damp(this._fy, player2.y, 9, dt);
-    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), sp = Math.sin(this.pitch), cp = Math.cos(this.pitch);
+    const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
+    const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
     const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
     this.dx = fx;
     this.dy = fy;
@@ -2010,7 +2073,8 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
+var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
 var SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
 var CENSUS_SLOTS = 32;
@@ -2033,7 +2097,7 @@ struct Sim {
   cam : vec4f,    // the eye: x, y, z; metres that one pixel spans at one metre away
   camDir : vec4f, // the way it looks: x, y, z; height of the picture in pixels
   sky : vec4f,    // how cloudy the weather is 0..1, humidity 0..1, rain being called down 0..1, its radius (m)
-  rainAt : vec4f, // where rain is being called down: x, z; how freely small particles may be born 0..1
+  rainAt : vec4f, // where rain is being called down: x, z; how freely small particles may be born 0..1; 1 while a power makes gravity heavy somewhere
   fine : vec4f,   // the fine window: its first cell x, z now, and where it was last step
   foot : vec4f,   // where the player's feet are: x, z; a foot just put down, how firmly (0 = none); how hard the player stirs water
   c1 : vec4f,     // 1 while the player is on the ground; the player's speed (m/s); how freely big puffs may be born 0..1; width of the picture in pixels
@@ -2041,8 +2105,10 @@ struct Sim {
   sources : array<vec4f, 4>,     // springs: x, z, metres of water per second, radius
   probes : array<vec4f, 4>,      // places the game wants to know about: x, z
   viewProj : mat4x4f,            // the camera, for counting how much of the picture the particles cover
-  extra : array<vec4f, 4>,       // [0], [1]: spare; [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm
+  extra : array<vec4f, 4>,       // [0]: the black hole: x, z, how far it pulls (m), strength 0..1; [1]: radius inside which things are gone,
+                                 // its height, how far through its life 0..1, depth of the hole it leaves (m); [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm
   whirls : array<vec4f, 4>,      // whirls (the wind power held still, and dust devils): x, z, radius, speed of the air (m/s; 0: none)
+  streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2080,6 +2146,57 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
   var v = vec4f(0.0);
   for (var i = 0; i < 4; i++) { let w = U.whirls[i]; if (w.w > 0.0) { v += oneWhirl(q, w.xy, w.z, w.w, drawIn); } }
   return v;
+}
+// The wind a power drives, at a spot (most such winds are far smaller than the wind grid's 12 m cells, so, like the
+// whirls, they are worked out wherever wind is felt). Inside a stream's area the air is brought to the stream's speed
+// and direction. Where streams overlap, each counts by how firmly it holds there; what they cancel of each other
+// does not vanish: it goes up, and churns (a wall of rising air where two winds meet head on).
+struct PWind { v : vec2f, up : f32, clash : f32 }
+fn powerWind(q : vec2f, field : vec2f) -> PWind {
+  var S = vec2f(0.0); var F = 0.0; var M = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
+    let f = areaOf(distance(q, a.xy), a.z);
+    if (f <= 0.0) { continue; }
+    S += U.streams[i * 2 + 1].xy * (a.w * f); F += f; M += a.w * f;
+  }
+  var o : PWind; o.v = field; o.up = 0.0; o.clash = 0.0;
+  if (F > 0.0) {
+    let hold = min(F, 1.0);
+    // against the wind that is already there it has to fight too
+    let mean = S / F; let ml = length(mean);
+    let against = max(-dot(field, mean) / max(ml, 0.1), 0.0) * (1.0 - hold) * hold * 2.0;
+    o.clash = ((M - length(S)) / F) * hold + against;
+    o.v = mix(field, mean, hold);
+    o.up = o.clash * 0.55;
+    let t = U.a.y;
+    o.v += vec2f(vnoise(q / 6.0 + vec2f(t * 1.7, 0.0)) - 0.5, vnoise(q / 6.0 + vec2f(3.1, t * 1.9)) - 0.5) * o.clash * 1.5;
+  }
+  return o;
+}
+// Gravity made heavy by a power, read from the power itself (the gravity field is too coarse for a small crater):
+// x: how hard it bears down here, in g beyond normal; y: the same just outside its rim (where the ground is pushed up).
+fn heavyAt(q : vec2f) -> vec2f {
+  var h = vec2f(0.0);
+  if (U.rainAt.w <= 0.0) { return h; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0) { continue; }
+    var s = 0.0;
+    if (b.d.w > 0.5 && b.d.w < 1.5) { s = b.d.z; } else if (b.d.w > 2.5) { s = max(b.e.w, 0.0) * b.d.z; }
+    if (s <= 0.0) { continue; }
+    let d = distance(q, b.p.xy) / max(b.p.z, 0.01);
+    h += vec2f(s * (1.0 - smoothstep(0.5, 1.0, d)), s * smoothstep(0.8, 1.05, d) * (1.0 - smoothstep(1.05, 1.5, d)));
+  }
+  return h;
+}
+// Ice broken up by heavy gravity this step (m of ice): it lies where it was, as rubble.
+fn shatterOf(q : vec2f, ice : f32) -> f32 { return ice * clamp((heavyAt(q).x - 0.8) * stepDt() * 2.5, 0.0, 0.6); }
+// The black hole: the share of whatever lies or stands at a spot that it swallows this step.
+fn swallowOf(q : vec2f) -> f32 {
+  let h = U.extra[0]; if (h.w <= 0.0) { return 0.0; }
+  let r = U.extra[1].x * 3.0 + 3.0;
+  return clamp(stepDt() * 5.0 * h.w * (1.0 - distance(q, h.xy) / r), 0.0, 0.5);
 }
 // Part of the water under a whirl that it draws up into the air this step (a waterspout).
 fn spoutOf(q : vec2f) -> f32 { return clamp(whirlAt(q, 0.0).w * stepDt() * 0.5, 0.0, 0.3); }
@@ -2172,7 +2289,7 @@ ${SIM_COMMON}
   let h0 = s0 + d0;
   let uv = (vec2f(p) + 0.5) / f32(n);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy + whirlAt(cellPos(p), 1.0).xy;
+  let wnd = powerWind(cellPos(p), textureSampleLevel(tWind, sLin, uv, 0.0).xy).v + whirlAt(cellPos(p), 1.0).xy;
   // (reversed gravity only gently mounds the water up; most of the lifting is water taken into the air)
   let g = G0 * select(grav.x * 0.2, grav.x, grav.x >= 0.0);
   let dh = vec4f(h0) - (sn + dn);
@@ -2180,12 +2297,14 @@ ${SIM_COMMON}
   var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
   if (g < 0.0) { dflow = vec4f(d0); }
   // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
-  var side = grav.yw * d0 + wnd * length(wnd) * 0.0014;
+  var side = grav.yw * d0 + wnd * length(wnd) * 0.004;
   // the water power sends what it pours (and what is already there) the way it is pointed
   let q = cellPos(p);
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) > 0.01) { side += b.d.xy * 24.0 * min(d0, 1.5) * areaOf(strokeDist(b, q), b.p.z * 1.6); }
+    // heavy gravity presses the water out from under it
+    if (b.p.w == 4.0 && ((b.d.w > 0.5 && b.d.w < 1.5) || (b.d.w > 2.5 && b.e.w > 0.0))) { let r = q - b.p.xy; side += r / max(length(r), 0.5) * b.d.z * 2.5 * min(d0, 1.5) * areaOf(length(r), b.p.z); }
   }
   let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
   // friction: thin sheets of water drag on the ground, deep water hardly at all
@@ -2273,6 +2392,20 @@ ${SIM_COMMON}
   var ice = v0.z;
   let fz = freezeOf(d, ice, s.y);
   d -= fz; ice += fz;
+  // the ice power: ice grows out of the ground or over the water, up to a set height
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w == 5.0) { ice += b.d.z * dt * areaOf(strokeDist(b, q), b.p.z) * (1.0 - smoothstep(b.e.w * 0.7, b.e.w, ice)); }
+  }
+  if (ice > 0.0) {
+    // warm air melts it slowly (a slab lasts minutes in the desert); heavy gravity breaks it up
+    let warm = max(U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0), 0.0);
+    let melt = min(ice, warm * 0.00012 * dt);
+    ice -= melt; d += melt;
+    ice -= shatterOf(q, v0.z);
+  }
+  let eaten = swallowOf(q);
+  d *= 1.0 - eaten; ice *= 1.0 - eaten;
   d = max(d, 0.0); ice = max(ice, 0.0);
 
   // the rim of the map: the sea stands at its level, anything else drains away
@@ -2331,7 +2464,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let s0 = textureLoad(tS, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
   let whirl = whirlAt(cellPos(p), 0.0);       // (the turning alone: see oneWhirl)
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(whirl.xy, 0.0, 0.0);
+  let wField = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(cellPos(p), wField.xy);
+  let wnd = vec4f(pw.v + whirl.xy, wField.z, wField.w + pw.up);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let g0 = grav.x;                           // gravity here (read once; it changes too gently to matter between neighbours)
   let u = length(wnd.xy);
@@ -2375,13 +2510,43 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   }
 
   // ---- what the wind carries
-  // (Only the wind moves what hangs in the air. A pull toward one point would have to pile it up there, which this
-  // way of moving things cannot do: most of it was lost. What gravity gathers travels on the ground instead.)
-  let back = uv - wnd.xy * dt / U.a.z / f32(n);
-  let a = textureSampleLevel(tA, sLin, back, 0.0);
-  let mAdv = textureSampleLevel(tM, sLin, back, 0.0);
+  // It is moved from cell to cell by what crosses each side between them: what leaves one cell is exactly what
+  // the next receives, so that nothing is made or lost however the winds run together or apart. (Moving it by
+  // looking back up wind lost a fifth of what a storm lifted, and made sand out of nothing where two winds met.)
+  // Only the wind moves what hangs in the air; what gravity gathers travels on the ground.
+  // Nothing leaves a cell that is under water (there the sand rides the water), but it may be blown in.
+  let aC = textureLoad(tA, p, 0);
+  let aL = textureLoad(tA, pL, 0); let aR = textureLoad(tA, pR, 0); let aD = textureLoad(tA, pD, 0); let aU = textureLoad(tA, pU, 0);
+  var a = aC;
+  let dryC = step(depth, 0.05);
+  if (dot(aC + aL + aR + aD + aU, vec4f(1.0)) > 0.02) {
+    let q0 = cellPos(p); let e = 0.5 / f32(n); let hc = 0.5 * cell;
+    // the wind at the middle of each side (both cells that share a side work it out at the same spot)
+    var wL = textureSampleLevel(tWind, sLin, uv - vec2f(e, 0.0), 0.0).xy; var wR = textureSampleLevel(tWind, sLin, uv + vec2f(e, 0.0), 0.0).xy;
+    var wD = textureSampleLevel(tWind, sLin, uv - vec2f(0.0, e), 0.0).xy; var wU = textureSampleLevel(tWind, sLin, uv + vec2f(0.0, e), 0.0).xy;
+    if (U.streams[0].w + U.streams[2].w + U.streams[4].w + U.streams[6].w > 0.0) {
+      wL = powerWind(q0 - vec2f(hc, 0.0), wL).v; wR = powerWind(q0 + vec2f(hc, 0.0), wR).v;
+      wD = powerWind(q0 - vec2f(0.0, hc), wD).v; wU = powerWind(q0 + vec2f(0.0, hc), wU).v;
+    }
+    if (U.whirls[0].w + U.whirls[1].w + U.whirls[2].w + U.whirls[3].w > 0.0) {
+      wL += whirlAt(q0 - vec2f(hc, 0.0), 0.0).xy; wR += whirlAt(q0 + vec2f(hc, 0.0), 0.0).xy;
+      wD += whirlAt(q0 - vec2f(0.0, hc), 0.0).xy; wU += whirlAt(q0 + vec2f(0.0, hc), 0.0).xy;
+    }
+    // no more than 0.45 of a cell a step each way, so that a cell can never send out more than it has
+    let lim = 0.45 * cell / dt; let k = dt / cell;
+    let fL = clamp(wL.x, -lim, lim); let fR = clamp(wR.x, -lim, lim); let fD = clamp(wD.y, -lim, lim); let fU = clamp(wU.y, -lim, lim);
+    let dryN = vec4f(step(textureLoad(tV, pL, 0).w, 0.05), step(textureLoad(tV, pR, 0).w, 0.05), step(textureLoad(tV, pD, 0).w, 0.05), step(textureLoad(tV, pU, 0).w, 0.05));
+    // (at the rim of the map nothing comes in, and what goes out is gone)
+    let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
+    a = aC + k * (max(fL, 0.0) * aL * dryN.x * inL + max(-fR, 0.0) * aR * dryN.y * inR + max(fD, 0.0) * aD * dryN.z * inD + max(-fU, 0.0) * aU * dryN.w * inU
+                - (max(-fL, 0.0) + max(fR, 0.0) + max(-fD, 0.0) + max(fU, 0.0)) * aC * dryC);
+  }
+  // (how high things hang, and the water that has been lifted, drift with the wind the old way: looked up a step up wind)
+  let mAdv = textureSampleLevel(tM, sLin, uv - wnd.xy * dt / U.a.z / f32(n), 0.0);
   var loft = mAdv.z; var wair = mAdv.w;
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
+  // where winds clash, what they carry is thrown up
+  if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 14.0)); }
   // a whirl carries what is in its air up its column
   if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
   let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
@@ -2392,11 +2557,12 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let under = step(0.05, depth);
   let vw = v0.xy; let sw = length(vw);
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
-  let carried = mix(a.x, aWater, under);
+  let carried = mix(a.x, aWater + (a.x - aC.x), under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
-  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5);
+  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02);     // (not under snow, glass or ice)
   var es = min(0.2 * pow(max(u - 7.0, 0.0), 2.0) * dt * openSand * dry, sand * 400.0);
-  var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0)), 0.0, 1.0) * low;
+  // (a heavy load cannot stay up: it is dumped close to where it was lifted, which is what builds a bank down wind)
+  var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0) + min(carried / 30.0, 1.5) * max(0.0, 1.0 - u / 26.0)), 0.0, 1.0) * low;
   if (under > 0.5) {      // running water: scours above about 0.7 m/s, drops its load below about 0.4 m/s
     es = min(14.0 * pow(max(sw - 0.7, 0.0), 2.0) * dt * step(x0.z, 0.5), sand * 400.0);
     ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
@@ -2432,6 +2598,11 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   ash += s0.w * 0.0012 * dt;
   ash -= min(ash, 0.00002 * max(u - 6.0, 0.0) * dt * bare);
 
+  // ice broken by heavy gravity lies where it was as rubble (counted with the snow)
+  snow += shatterOf(cellPos(p), v0.z) * 0.6;
+  // the black hole swallows what reaches it: sand, snow, leaves, ash, and what hangs in the air over it
+  let eaten = swallowOf(cellPos(p));
+  if (eaten > 0.0) { sand *= 1.0 - eaten; snow *= 1.0 - eaten; leaves *= 1.0 - eaten; ash *= 1.0 - eaten; air *= 1.0 - eaten; wair *= 1.0 - eaten; }
   let slideS = max(mob[0].x * exp(-dt * 2.2), clamp(moveSand / 0.006, 0.0, 1.0));
   let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
@@ -2476,7 +2647,8 @@ ${SIM_COMMON}
   let a0 = textureLoad(tA, p, 0);
   let uv = (vec2f(p) + 0.5) / f32(n);
   let q = cellPos(p);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(whirlAt(q, 1.0).xy, 0.0, 0.0);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let wnd = vec4f(powerWind(q, wF.xy).v + whirlAt(q, 1.0).xy, wF.z, wF.w);
   let u = length(wnd.xy);
   // wind feeds a fire: fanned, it catches faster, burns hotter and eats its fuel sooner
   let fan = clamp(u / 14.0, 0.0, 2.0);
@@ -2519,6 +2691,8 @@ ${SIM_COMMON}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
+    // the ice power: deep cold over its area, and no fire lives in it
+    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); T = mix(T, -45.0, f * (1.0 - exp(-dt * 5.0))); fire = max(fire - fire * f * dt * 6.0, 0.0); }
   }
   // cooling toward the air; water boils off heat, snow soaks it up while it melts
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
@@ -2542,25 +2716,36 @@ ${SIM_COMMON}
   // ---- gravity made heavy bears down. Soft ground is pressed into a hollow, deeper the harder and longer it is
   // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
   // (Read from the power itself, not from the gravity field: that is too coarse for a small crater.)
-  var heavy = 0.0;
-  for (var i = 0; i < 8; i++) {
-    let b = U.brushes[i];
-    if (b.p.w != 4.0) { continue; }
-    let f = areaOf(distance(q, b.p.xy), b.p.z);
-    if (b.d.w > 0.5 && b.d.w < 1.5) { heavy += b.d.z * f; } else if (b.d.w > 2.5) { heavy += max(b.e.w, 0.0) * b.d.z * f; }
-  }
+  let hv = heavyAt(q); let heavy = hv.x;
   let e0 = textureLoad(tE, p, 0);
   let press = max(heavy - 0.6, 0.0);
   let soft = clamp(0.3 + l0.x * 1.2 + l0.y * 2.0, 0.3, 1.0);
-  let dent = max(e0.y, min(press * soft, e0.y + dt * press * 1.3));
-  let crack = min(e0.x + dt * press * 0.5 * (1.25 - soft), 1.0);
+  // (the second mark is how far down the ground has gone; where it was pushed up round a hollow, it is below nought)
+  var down = e0.y;
+  if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
+  else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
+  let crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2), 1.0);
   let flat = min(e0.z + dt * max(heavy - 1.0, 0.0) * 0.9, 1.0);
   canopy = min(canopy, 1.0 - 0.9 * flat);
+  // pressed flat, a fire has no air: it gutters out
+  fire = max(fire - dt * fire * heavy * 1.5, 0.0);
 
+  // the black hole: what grows in its reach is torn out (first near it, then further off) and what burns is put out;
+  // under it the ground itself goes, deeper the longer it lasts: a wide hole is what it leaves
+  var taken = e0.w;
+  let bh = U.extra[0];
+  if (bh.w > 0.0) {
+    let dh = distance(q, bh.xy); let k = clamp(1.0 - dh / bh.z, 0.0, 1.0);
+    let rip = bh.w * k * dt * 1.1;
+    taken = min(taken + rip, 1.0);
+    canopy = max(canopy - rip, 0.0); fuel = max(fuel - rip * 0.7, 0.0); fire = max(fire - rip * 2.0, 0.0);
+    let bowl = 1.0 - smoothstep(0.0, 0.55, dh / bh.z);
+    down = max(down, U.extra[1].w * bowl * bowl * U.extra[1].z);
+  }
   textureStore(oS, p, vec4f(wet, T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
-  textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - dent, 0.0, 0.0, 0.0));
-  textureStore(oE, p, vec4f(crack, dent, flat, 0.0));
+  textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - down, 0.0, 0.0, 0.0));
+  textureStore(oE, p, vec4f(crack, down, flat, taken));
 }
 `
 );
@@ -2630,21 +2815,11 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0), 0.2);
 
-  // the wind power: inside its area the air is driven toward a speed and direction (a stream), or round the
-  // middle (a whirl, fastest a third of the way out, drawing in and up). The fire power sends a draft the same way.
-  for (var i = 0; i < 8; i++) {
-    let b = U.brushes[i];
-    if (b.p.w == 1.0) {
-      let rate = 1.0 - exp(-dt * 3.5);
-      if (b.d.w < 0.5) {
-        let f = areaOf(strokeDist(b, q), b.p.z);
-        v = mix(v, b.d.xy * b.d.z, f * rate);
-      }
-    } else if (b.p.w == 2.0 && dot(b.d.xy, b.d.xy) > 0.01) {
-      let f = areaOf(strokeDist(b, q), b.p.z * 1.6);
-      v = mix(v, b.d.xy * 13.0, f * (1.0 - exp(-dt * 1.5)));
-    }
-  }
+  // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
+  // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
+  let pw = powerWind(q, v);
+  v = mix(v, pw.v, 1.0 - exp(-dt * 3.5));
+  up += pw.up * dt * 3.0;
   // whirls: their turning air is worked out directly wherever it is needed (whirlAt); the grid only carries the
   // rising air over them (for smoke and cloud) and the air drawn in from further off
   for (var i = 0; i < 4; i++) {
@@ -2691,6 +2866,13 @@ ${SIM_COMMON}
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
     }
   }
+  // the black hole: a pull toward it over its whole reach, far harder than any other, and gravity upside down near it
+  let bh = U.extra[0];
+  if (bh.w > 0.0) {
+    let r = bh.xy - q; let d = length(r); let k = clamp(1.0 - d / bh.z, 0.0, 1.0);
+    let side = r / max(d, 0.5) * 65.0 * bh.w * pow(k, 1.3) * smoothstep(0.0, 4.0, d);
+    want = vec4f(want.x - 3.2 * bh.w * smoothstep(0.45, 0.9, k), want.y + side.x, want.z, want.w + side.y);
+  }
   let prev = textureLoad(tGrav, p, 0);
   textureStore(oGrav, p, mix(prev, want, 1.0 - exp(-stepDt() * 7.0)));
 }
@@ -2727,10 +2909,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let l = textureSampleLevel(tL, sLin, uv, 0.0); let v = textureSampleLevel(tV, sLin, uv, 0.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
     let wh = whirlAt(q, 1.0);
-    let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(wh.xy, 0.0, 0.0); let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+    let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w); let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
     outBuf[i * 4] = vec4f(solid, depth, v.z, s.y);
     outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
-    outBuf[i * 4 + 2] = vec4f(gr.y, gr.z + wh.z * 1.4, gr.w, s.w);
+    outBuf[i * 4 + 2] = vec4f(gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w, s.w);
     outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
   }
   // The last place is used differently: it is the player's surroundings added up, for the sound.
@@ -2807,6 +2990,27 @@ fn surface(q : vec2f) -> vec4f {
   return vec4f(bil(tH, q).r + depth, depth, textureSampleLevel(tV, sLin, q / (U.a.z * U.a.w), 0.0).xy);
 }
 
+// A whirl as a particle feels it: drawn to the wall of a funnel (narrow at the ground, widening with height),
+// carried round it, and up. q: where it is on the map; hag: how high above the ground.
+// Returns its velocity sideways (x, z), upward, and how far inside the whirl it is.
+fn funnel(q : vec2f, hag : f32) -> vec4f {
+  var o = vec4f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = q - w.xy; let d = length(r); let R = w.z;
+    let f = areaOf(d, R * 1.15);
+    if (f <= 0.0) { continue; }
+    let t = clamp(hag / clamp(R * 2.6, 16.0, 260.0), 0.0, 1.2);
+    let ring = R * 0.33 * (0.5 + 2.1 * t);
+    let rn = r / max(d, 0.2);
+    let round = w.w * min(d / max(ring, 0.3), ring / max(d, 0.3));
+    let inout = clamp((ring - d) * 3.0, -w.w * 0.7, w.w * 0.7);
+    let rise = w.w * 0.42 * (1.0 - 0.75 * smoothstep(0.7, 1.15, t));
+    o += vec4f((vec2f(-rn.y, rn.x) * round + rn * inout) * f, rise * f, f);
+  }
+  return o;
+}
+
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }
@@ -2830,23 +3034,30 @@ fn surface(q : vec2f) -> vec4f {
       let a = textureSampleLevel(tA, sLin, uv, 0.0);
       let mm = textureSampleLevel(tM, sLin, uv, 0.0);
       let s = textureSampleLevel(tS, sLin, uv, 0.0);
-      let wh0 = whirlAt(q, 1.0);
-      let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(wh0.xy, 0.0, wh0.z);
+      let wh0 = funnel(q, 0.3);
+      let wF0 = textureSampleLevel(tWind, sLin, uv, 0.0); let pw0 = powerWind(q, wF0.xy);
+      let wnd = vec4f(pw0.v + wh0.xy, wF0.z, wF0.w + pw0.up + wh0.z);
       let sf = surface(q);
       let rainNow = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
       let cold = step(s.y, 0.5);
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
-      var windy = 0.0; var flamy = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0;
+      var windy = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
+      // heavy gravity throws up dust (most at its rim); the black hole tears loose whatever is round it
+      let hvy = heavyAt(q);
+      let bh = U.extra[0];
+      let torn = bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0);
+      lifting += hvy.x * 0.5 + hvy.y * 2.0 + torn * 3.0;
       for (var k = 0; k < 8; k++) {
         let b = U.brushes[k];
         if (b.p.w == 0.0) { continue; }
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
-        else if (b.p.w == 2.0) { flamy += f * b.e.w * (1.0 - step(0.01, sf.y)); }
+        else if (b.p.w == 2.0) { flamy += f * b.e.w * (1.0 - step(0.01, sf.y)); flamyAll += f * b.e.w; }
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
+        else if (b.p.w == 5.0) { frosty += f; }
         else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
       }
       var w : array<f32, 11>;
@@ -2855,12 +3066,15 @@ fn surface(q : vec2f) -> vec4f {
         let gate = U.c1.z * 0.3;
         let gale = smoothstep(13.0, 30.0, length(wnd.xy));
         w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; w[8] = (s.w * (0.6 + 0.5 * gale) + flamy * 0.9) * gate; w[9] = s.w * 0.12 * gate;
-        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3) * gate;
+        let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
+        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
-        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.15 + rainNow * cold) * few; w[3] = a.z * 0.06 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
-        w[5] = a.w * 0.02 * few;
+        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.15 + rainNow * cold + frosty * 0.0012 + hvy.x * step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) * 2.0) * few; w[3] = a.z * 0.06 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
+        w[5] = a.w * 0.002 * few;
+        // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
+        if (i < 1536u) { w[8] = (s.w * (0.6 + 0.5 * smoothstep(13.0, 30.0, length(wnd.xy))) + flamy * 0.9) * U.c1.z * 0.5; }
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
       }
       var total = 0.0;
@@ -2872,17 +3086,19 @@ fn surface(q : vec2f) -> vec4f {
         var hgt = 0.2; var life = 2.0; var v = vec3f(wnd.x, wnd.w, wnd.y);
         switch kind {
           case 1 { hgt = mix(0.05 + r5 * 0.9, mm.z * (0.4 + 0.8 * r5), lofted); life = 1.5 + 2.0 * r1; }
-          case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1;
-                   if (a.y * 0.15 < r2 * w[2]) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; } }     // falling from the sky
+          case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1; v.y += hvy.x * (2.0 + 5.0 * r4);       // (shards of shattered ice leap up)
+                   if (r2 * w[2] < rainNow * cold * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; } }     // falling from the sky
           case 3 { hgt = mix(0.2 + r5 * 3.0, mm.z * (0.4 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1; }
           case 4 { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 16.0; life = 4.0; v = vec3f(wnd.x * 0.6, -9.0, wnd.y * 0.6); }
           case 5 { hgt = 0.3 + r5; life = 2.0 + 3.0 * r1; v.y += 2.5; }
           case 6 { hgt = 0.1; life = 0.6 + 0.6 * r1; v = vec3f(sf.z, 2.0 + 2.5 * r5, sf.w) + vec3f(r1 - 0.5, 0.0, r2 - 0.5) * 2.0; }
           case 7 { hgt = max(mm.z, 0.3) * (0.3 + 0.9 * r5); life = 1.2 + 1.5 * r1; v = vec3f(0.0); }
-          case 8 { hgt = 0.1 + r5 * 0.4; life = 0.45 + 0.5 * r1; v = vec3f(wnd.x * 0.3, 2.5 + 2.0 * r5, wnd.y * 0.3); }
+          // flames: most at the ground, some higher where the fire is fierce (what burns has height); they lean with the wind
+          case 8 { hgt = 0.1 + r5 * 0.4 + step(0.88, r4) * r5 * 2.2 * clamp(s.w, 0.0, 1.0); life = 0.5 + 0.55 * r1; v = vec3f(wnd.x * 0.45, 2.5 + 2.0 * r5, wnd.y * 0.45); }
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
+        if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         pt.life = life; pt.kind = f32(kind) + r6 * 0.98;
@@ -2895,11 +3111,12 @@ fn surface(q : vec2f) -> vec4f {
   // ---- alive: ride the wind and the gravity where it is
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let q = pt.pos.xz; let uv = q / size;
-  let wh = whirlAt(q, 1.0);
-  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0) + vec4f(wh.xy, 0.0, wh.z);
   let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let sf = surface(q);
   let hag = pt.pos.y - sf.x;
+  let wh = funnel(q, hag);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+  let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w + pw.up + wh.z);
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   switch kind {
     case 1 { drag = 5.0; fall = 1.6; gusty = 0.5; }
@@ -2914,17 +3131,34 @@ fn surface(q : vec2f) -> vec4f {
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
-  var want = vec3f(wnd.x * higher, wnd.w - fall * gr.x, wnd.y * higher);
+  // (what rises of itself, flame and smoke and steam, leaps up where a power makes things light and is pressed flat
+  // where it makes them heavy)
+  var pullDown = fall * gr.x;
+  if (fall < 0.0) { pullDown = fall * clamp(2.0 - gr.x, 0.15, 3.5); }
+  var want = vec3f(wnd.x * higher, wnd.w - pullDown, wnd.y * higher);
   want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
-  if (wh.w > 0.0) { drag = max(drag, 4.5); }
+  if (wh.w > 0.0) { drag = max(drag, 5.0); }
+  // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
+  var gone = false;
+  let bh = U.extra[0];
+  if (bh.w > 0.0) {
+    let to = vec3f(bh.x, U.extra[1].y, bh.y) - pt.pos; let dist = length(to);
+    if (dist < bh.z) {
+      let k = 1.0 - dist / bh.z; let dirn = to / max(dist, 0.1);
+      want = mix(want, dirn * (8.0 + 55.0 * k) + cross(vec3f(0.0, 1.0, 0.0), dirn) * 26.0 * k, clamp(bh.w * (0.3 + k), 0.0, 1.0));
+      drag = max(drag, 3.0 + 7.0 * k);
+      gone = dist < U.extra[1].x * 1.3 + 0.4;
+    }
+  }
   var v = pt.vel + (want - pt.vel) * (1.0 - exp(-drag * dt));
   if (kind == 6) { v.y -= G0 * gr.x * dt; }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dt - G0 * max(gr.x, 0.0) * dt * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dt;
   var pos = pt.pos + v * dt;
   var life = pt.life - dt;
+  if (gone) { life = 0.0; }
   if (pos.y < sf.x + 0.02) {
     if (kind == 3) {                    // a leaf lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
@@ -3363,6 +3597,7 @@ var Sim = class _Sim {
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);
     this.probePoints = new Float32Array(PROBES * 2);
     this.probeHold = 0;
+    this.streams = new Float32Array(32);
     this.coverRead = { buf: device.createBuffer({ label: "cover read", size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw);
     this.coverWater = new Float32Array(nw * nw);
@@ -3579,6 +3814,32 @@ var Sim = class _Sim {
     }
     u[SIM_EXTRA + 12] = world2.shed === void 0 ? 1 : world2.shed;
     if (world2.whirls) u.set(world2.whirls, SIM_WHIRLS);
+    const b = world2.brushes, st = this.streams;
+    let ns = 0, heavy = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) {
+      const k = i * 12, kind = b[k + 3], o = ns * 8;
+      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) {
+        st[o] = b[k];
+        st[o + 1] = b[k + 1];
+        st[o + 2] = b[k + 2];
+        st[o + 3] = b[k + 6];
+        st[o + 4] = b[k + 4];
+        st[o + 5] = b[k + 5];
+        ns++;
+      } else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) {
+        st[o] = b[k];
+        st[o + 1] = b[k + 1];
+        st[o + 2] = b[k + 2] * 1.6;
+        st[o + 3] = 13;
+        st[o + 4] = b[k + 4];
+        st[o + 5] = b[k + 5];
+        ns++;
+      } else if (kind === 4 && (b[k + 7] > 0.5 && b[k + 7] < 1.5 || b[k + 7] > 2.5 && b[k + 11] > 0) && b[k + 6] > 0) heavy = 1;
+    }
+    for (let i = ns; i < 4; i++) st[i * 8 + 3] = 0;
+    u.set(st, SIM_STREAMS);
+    u[35] = heavy;
+    if (world2.hole) u.set(world2.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) {
       u[po + i * 4] = this.probePoints[i * 2];
@@ -3707,7 +3968,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 136;
+var FRAME_FLOATS = 176;
 var FRAME = (
   /* wgsl */
   `
@@ -3737,6 +3998,9 @@ struct Frame {
   whirlY : vec4f,       // height of the ground under each whirl
   whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
   leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
+  streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
+  hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
+  hole2 : vec4f,        // its radius of no return (m), how far it pulls (m), how far through its life 0..1, its last flash 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -3764,7 +4028,7 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   let kind = i32(F.reticle.w);
   if (kind == 0) { return vec4f(0.0); }
   var c = vec3f(0.56, 0.89, 0.82);
-  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); }
+  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
   let glow = F.reticle2.w;
   let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
   let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
@@ -4233,7 +4497,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(vec3f(0.62, 0.33, 0.15), vec3f(0.78, 0.50, 0.25), clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
-  let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0));
+  let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0)) * (1.0 - smoothstep(0.0, 0.06, Vw.z));
   let r1 = sin(ph1 * 6.2832); let r2 = sin(ph2 * 6.2832);
   let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
   sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
@@ -4275,8 +4539,18 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
-  let ice = smoothstep(0.0, 0.08, Vw.z);
-  c = mix(c, vec3f(0.70, 0.85, 0.94), ice);
+  // rime where the ground is bitterly cold
+  c = mix(c, vec3f(0.86, 0.92, 0.98), (1.0 - smoothstep(-28.0, -3.0, S.y)) * 0.45 * (1.0 - snow));
+  // ice: frost-white where it is thin, bluer the thicker it is, with pale veins and bubbles in it
+  let ice = smoothstep(0.0, 0.06, Vw.z);
+  if (ice > 0.0) {
+    let lodI = log2(max(px * 256.0 / 3.3, 1.0));
+    let ki = textureSampleLevel(tNoise, sTri, xz / 3.3 + vec2f(0.21, 0.63), lodI);
+    let veins = (1.0 - smoothstep(0.012, 0.05 + px * 0.2, abs(ki.r - ki.g))) * (1.0 - smoothstep(0.3, 1.0, px));
+    var iceC = mix(vec3f(0.78, 0.89, 0.96), vec3f(0.16, 0.44, 0.70), 1.0 - exp(-Vw.z * 0.5));
+    iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
+    c = mix(c, iceC, ice);
+  }
 
   // ---- light
   let sunDir = F.sunDir.xyz;
@@ -4303,7 +4577,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
   col += sunC * lit * sandCover * (1.0 - wet) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
-  let shine = max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9);
+  let shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9), ice * 0.85);
   col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
 
   // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky lies on it
@@ -4335,7 +4609,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  // (the glow of the fire on the ground flickers)
+  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
 
   // ---- the air in between
@@ -4519,6 +4794,14 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   var wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  // winds a power drives are worked out here as the simulation does: brought to the stream's speed inside its area
+  var Sx = vec2f(0.0); var Fx = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
+  }
+  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
   // whirls are too small for the wind's own grid: their turning air is worked out here (as the simulation does)
   for (var i = 0; i < 4; i++) {
     let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
@@ -4527,7 +4810,8 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
     wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
   }
-  let flat = textureSampleLevel(tE, sLin, uv, 0.0).z;
+  let marks = textureSampleLevel(tE, sLin, uv, 0.0);
+  let flat = marks.z; let taken = marks.w;        // flattened by heavy gravity; torn out by a black hole
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   let h = fieldBilinear(tH, base).r;
   let toCam = distance(base, F.cam.xz);
@@ -4574,7 +4858,14 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let give = limp * a.x * a.x;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
 
-  let world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  var world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  // torn out by a black hole: it is drawn toward the hole, thinning as it goes, and does not come back
+  if (taken > 0.0) {
+    let k = taken * taken;
+    world = mix(world, mix(vec3f(base.x, h, base.y), F.hole.xyz, step(0.001, F.hole.w)), k);
+    world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
+    if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  }
   o.pos = F.viewProj * vec4f(world, 1.0);
 
   // ---- colour
@@ -4702,8 +4993,8 @@ const LEVELS = 13u;
   let R = min(d.z, 400.0);
   let t = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
   let height = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
-  // narrow at the foot, where the air turns fastest; flaring out at the top
-  let width = R * (0.20 + 0.25 * t + 0.75 * t * t);
+  // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward
+  let width = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
@@ -4731,6 +5022,38 @@ const LEVELS = 13u;
   col = mix(col, vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7), clamp(v.on - 1.0, 0.0, 1.0));
   col = airBetween(col, v.world, toEye / dist, dist);
   return vec4f(col * a, a);
+}
+`
+);
+var HOLE2 = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tNoise : texture_2d<f32>;
+@group(1) @binding(1) var sTri : sampler;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
+const SPAN = 7.0;                              // the card is this many radii of no return across, each way
+@vertex fn vs(@builtin(vertex_index) vi : u32) -> VOut {
+  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  let half = F.hole2.x * SPAN * (1.0 + 2.5 * F.hole2.w);
+  let world = F.hole.xyz + (F.camRight.xyz * corner.x + F.camUp.xyz * corner.y) * half;
+  var o : VOut; o.pos = F.viewProj * vec4f(world, 1.0); o.uv = corner;
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let flash = F.hole2.w; let pull = F.hole.w;
+  let r = length(v.uv) * SPAN * (1.0 + 2.5 * flash);          // distance from the middle, in radii of no return
+  let ang = atan2(v.uv.y, v.uv.x);
+  let t = F.cam.w;
+  // what falls in: streaks that wind inward, faster nearer
+  let n = textureSample(tNoise, sTri, vec2f(ang * 0.4775 + t * 0.35 + 1.4 / max(r, 0.3), log(max(r, 0.2)) * 0.55 - t * 0.5));
+  let disc = (1.0 - smoothstep(1.05, 4.6, r)) * smoothstep(1.0, 1.25, r);
+  let glow = disc * (0.25 + 1.6 * n.r * n.g) * pull;
+  let ring = exp(-pow((r - 1.12) / 0.07, 2.0)) * pull;
+  var col = vec3f(4.2, 2.0, 0.7) * glow * (1.0 - smoothstep(1.2, 4.0, r) * 0.6) + vec3f(1.0, 0.5, 1.6) * glow * smoothstep(1.6, 4.4, r) + vec3f(9.0, 7.5, 6.0) * ring;
+  col += vec3f(10.0, 9.0, 12.0) * flash * exp(-r * 0.6);
+  let dark = (1.0 - smoothstep(0.98, 1.06, r)) * min(pull * 3.0, 1.0) * (1.0 - flash);
+  return vec4f(col * (1.0 - dark), dark);
 }
 `
 );
@@ -4852,7 +5175,9 @@ var PARTICLE_DRAW = (
 ${FRAME}
 ${PARTICLE_STRUCT}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) shape : f32 }
+@group(1) @binding(1) var tNoise : texture_2d<f32>;
+@group(1) @binding(2) var sTri : sampler;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) own : f32 }
 
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
   let pt = parts[ii];
@@ -4869,10 +5194,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
              col = vec4f(mix(F.leaf.rgb, mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), F.leaf.a) * (0.75 + 0.5 * fract(own * 3.1)), 1.0); }
     case 4 { col = vec4f(0.55, 0.62, 0.72, 0.38); shape = 2.0; }
-    case 5 { col = vec4f(3.0, 1.0, 0.2, 0.0); lit = 0.0; }
+    case 5 { col = vec4f(1.6, 0.34, 0.03, 0.0); lit = 0.0; }
     case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }
     case 7 { col = vec4f(0.30, 0.52, 0.66, 0.75); shape = 3.0; }
-    case 8 { col = vec4f(mix(vec3f(2.4, 0.32, 0.03), vec3f(4.2, 1.5, 0.20), clamp(pt.life * 1.6, 0.0, 1.0)) * 0.24, 0.0); lit = 0.0; }
+    case 8 { col = vec4f(vec3f(0.55 + 0.45 * clamp(pt.life * 2.0, 0.0, 1.0)), 0.0); lit = 0.0; shape = 5.0; }
     case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
@@ -4898,6 +5223,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
     }
     shape = 0.0;
+  } else if (shape == 5.0) {                    // a flame: a tongue standing the way it rises, leaning with the wind, taller than wide
+    up = normalize(pt.vel * vec3f(0.5, 0.35, 0.5) + vec3f(0.0, 2.0, 0.0)); right = normalize(cross(up, F.cam.xyz - pt.pos));
+    size = vec2f(size.x * 1.7, size.y * 1.9);
   } else if (shape == 1.0) {                    // a leaf tumbles
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
@@ -4909,15 +5237,36 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // lit by the sun and the sky like everything else (a glow is its own light)
   let light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
   o.color = vec4f(col.rgb * light, col.a);
-  o.shape = shape;
+  o.shape = shape; o.own = own;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var a = 1.0;
   let r = length(v.uv);
-  if (v.shape == 1.0) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
-  else if (v.shape == 2.0) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
-  else if (v.shape == 3.0) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
+  let sh = i32(v.shape + 0.5);
+  if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
+  else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
+  else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
+  else if (sh == 5) {
+    // a tongue of flame: wide at the foot and drawn to a point, its edge eaten away by noise that streams upward
+    // (more toward the tip); yellow at the heart, orange, then red at the edge and the tip. It covers what is
+    // behind it rather than adding to it: many flames together stay the colour of fire instead of burning out to white.
+    let y = v.uv.y * 0.5 + 0.5; let t = F.cam.w;
+    // (the noise is read coarsely: a flame is only some tens of pixels across, and fine noise would speckle it)
+    let n1 = textureSampleLevel(tNoise, sTri, vec2f(v.uv.x * 0.025 + v.own * 7.0, y * 0.04 - t * (0.10 + 0.06 * v.own) + v.own * 3.0), 2.0).r;
+    let n2 = textureSampleLevel(tNoise, sTri, vec2f(v.uv.x * 0.09 + v.own * 3.0, y * 0.13 - t * 0.30), 1.0).a;
+    // it licks from side to side, more toward the tip
+    let x = v.uv.x + sin(y * 4.5 - t * (6.0 + 3.0 * v.own) + v.own * 40.0) * 0.20 * y * y + (n1 - 0.5) * 0.7 * y;
+    // a teardrop: a rounded foot, widest a fifth of the way up, drawn out to a point
+    let w = 0.60 * smoothstep(0.0, 0.2, y) * pow(max(1.0 - y, 0.0), 0.75) + 0.04 * (1.0 - y);
+    let edge = w - abs(x) - (n2 - 0.45) * (0.10 + 0.90 * y) * 0.40;
+    let body = smoothstep(0.0, 0.10, edge);
+    let core = smoothstep(0.08, 0.42, edge) * (1.0 - y * 0.75);
+    var c = mix(vec3f(1.1, 0.06, 0.004), vec3f(2.2, 0.38, 0.02), smoothstep(0.0, 0.5, core + (1.0 - y) * 0.25));
+    c = mix(c, vec3f(2.8, 1.0, 0.10), smoothstep(0.6, 1.0, core));
+    let al = body * v.color.r * 0.8;
+    return vec4f(c * al, al);
+  }
   else { a = smoothstep(1.0, 0.35, r); }
   if (v.color.a == 0.0) { return vec4f(v.color.rgb * a, 0.0); }        // glow: adds light
   return vec4f(v.color.rgb * v.color.a * a, v.color.a * a);
@@ -5227,8 +5576,8 @@ var Engine = class {
       depth: depthState,
       cullMode: "back"
     });
-    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true)]);
-    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf]);
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f"), L.samp(2, "f")]);
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri]);
     this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], PARTICLE_DRAW, {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
@@ -5237,6 +5586,11 @@ var Engine = class {
     this.lDevil = layout(device, "devils", [L.tex(0, "f"), L.samp(1, "f")]);
     this.bgDevil = bindGroup(device, "devils", this.lDevil, [this.noiseTex.view, this.sTri]);
     this.pDevil = await renderPipeline(device, "devils", [this.lFrame, this.lDevil], DEVILS, {
+      topology: "triangle-strip",
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
+      depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
+    });
+    this.pHole = await renderPipeline(device, "black hole", [this.lFrame, this.lDevil], HOLE2, {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
@@ -5366,6 +5720,8 @@ var Engine = class {
     u[133] = lf[1];
     u[134] = lf[2];
     u[135] = lf[3];
+    u.set(this.sim.streams, 136);
+    if (scene2.hole) u.set(scene2.hole, 168);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -5463,6 +5819,13 @@ var Engine = class {
       mp.draw(4, this.sim.particleCount);
       c.draws++;
       c.tris += this.sim.particleCount * 2;
+    }
+    if (scene2.hole && scene2.hole[3] > 0) {
+      mp.setPipeline(this.pHole);
+      mp.setBindGroup(1, this.bgDevil);
+      mp.draw(4);
+      c.draws++;
+      c.tris += 2;
     }
     const wl = scene2.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) {
@@ -6196,6 +6559,7 @@ var Sound = class {
     if (i === 0) this._hit("tap", 900, 0.8, 0.7, 0.45);
     else if (i === 1) this._hit("tap", 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit("tap", 700, 0.9, 0.6, 0.5);
+    else if (i === 4) this._hit("tap", 4200, 3, 0.5, 0.22);
     else {
       this._hit("tap", 90, 2, 0.9, 0.7);
       const t = this.ctx.currentTime;
@@ -6211,6 +6575,7 @@ var WIND3 = 0;
 var FIRE2 = 1;
 var WATER2 = 2;
 var GRAV = 3;
+var ICE = 4;
 var LADDER2 = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
 function testScript(totalSeconds = 600) {
   const s = [
@@ -6333,7 +6698,7 @@ function testScript(totalSeconds = 600) {
   const rest = Math.max(20, totalSeconds - used);
   const casts = [];
   const ways = [[0, 1], void 0, [1, 0], [0, -1], [-1, 0]];
-  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
+  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 5, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
   s.push({ name: "long run", dur: rest, go: [[1e3, 2150, "sprint"], [1200, 1900, "sprint"], [1400, 1700, "sprint"], [1536, 1500, "sprint"], [1700, 1400, "sprint"], [1900, 1350, "sprint"], [2150, 1320, "sprint"], [2400, 1300, "sprint"]], jumpEvery: 6, casts });
   s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
   return s;
@@ -6358,27 +6723,33 @@ function checkScript(place = "test") {
       casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
     },
     {
-      name: "riverbed: a jet, rain, a lift",
-      dur: 30,
+      name: "riverbed: a jet, ice on it, heat on the ice, a crush",
+      dur: 34,
       at: [1010, 1560],
       yaw: 2.75,
       face: 2.75,
-      casts: [{ t: 2, power: WATER2, hold: 8, pitch: 0.07, dir: [0, 1] }, { t: 12, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 22, power: GRAV, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.4 }]
+      casts: [
+        { t: 2, power: WATER2, hold: 7, pitch: 0.07, dir: [0, 1] },
+        { t: 10, power: ICE, hold: 6, pitch: 0.07, area: 0.25 },
+        { t: 17, power: FIRE2, hold: 6, pitch: 0.07 },
+        { t: 24, power: ICE, hold: 4, pitch: 0.07, dir: [0, 1] },
+        { t: 29, power: GRAV, hold: 4, pitch: 0.07, dir: [0, -1], area: 0.3 }
+      ]
     },
     {
-      name: "sprint over the dunes with everything",
-      dur: 36,
+      name: "dunes: two winds against each other, a whirl, a black hole",
+      dur: 40,
       at: [1500, 1420],
       yaw: 1.2,
-      jumpEvery: 5,
-      go: [[1580, 1390, "sprint"], [1660, 1420, "sprint"], [1740, 1380, "sprint"], [1800, 1320, "sprint"], [1860, 1290, "run"]],
+      face: 1.2,
       casts: [
-        { t: 2, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.5, dir: [0, 1] },
-        { t: 11, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
-        { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
-        { t: 27, power: GRAV, hold: 5, pitch: 0.06, dir: [0, -1], area: 0.3 },
-        { t: 33, power: FIRE2 },
-        { t: 34.5, power: WATER2 }
+        { t: 2, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 7.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.06, area: 0.2 },
+        { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 },
+        { t: 34, power: FIRE2 },
+        { t: 36, power: WATER2 },
+        { t: 38, power: ICE }
       ]
     }
   ];
@@ -6465,18 +6836,19 @@ var benchLevels = [0, 0];
 var seenForms = /* @__PURE__ */ new Set();
 var frameStart = new Float64Array(64);
 var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-var around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
+var around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
 var EDGE = 150;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 var stormSeen = 0;
 var lastChange = -1e9;
-var forced = { whirl: null };
+var forced = { whirl: null, hole: null };
 var brushes = new Float32Array(8 * 12);
 var world = {
   time: 0,
   dt: 1 / 30,
   brushes,
   whirls: new Float32Array(16),
+  hole: new Float32Array(8),
   cam: camera,
   player,
   footX: 0,
@@ -6502,6 +6874,7 @@ var scene = {
   whirls: world.whirls,
   whirlY: new Float32Array(4),
   whirlOn: new Float32Array(4),
+  hole: new Float32Array(8),
   reticle: new Float32Array(8),
   sky: null
 };
@@ -6659,7 +7032,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     problem(e);
   }
 }
-function updateDevils(dt) {
+function updateWhirls(dt) {
   const on = !!map.meta.devils, sd = world.whirls, vy = scene.whirlY;
   for (let i = 0; i < 2; i++) {
     const v = devils[i];
@@ -6698,14 +7071,48 @@ function updateDevils(dt) {
     sd[k + 3] = s * 17;
     vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
   }
-  const w = forced.whirl || powers.whirl;
-  sd[0] = w.x;
-  sd[1] = w.z;
-  sd[2] = w.r;
-  sd[3] = w.speed;
-  vy[0] = w.speed > 0 ? map.solidAt(w.x, w.z) : 0;
+  sd[3] = 0;
+  sd[15] = 0;
+  let slot = 0;
+  for (let i = 0; i < 8 && slot < 2; i++) {
+    const k = i * 12;
+    if (brushes[k + 3] === 1 && brushes[k + 7] > 0.5 && brushes[k + 6] > 0) {
+      const o = slot === 0 ? 0 : 12;
+      sd[o] = brushes[k];
+      sd[o + 1] = brushes[k + 1];
+      sd[o + 2] = brushes[k + 2];
+      sd[o + 3] = brushes[k + 6];
+      vy[slot === 0 ? 0 : 3] = map.solidAt(brushes[k], brushes[k + 1]);
+      slot++;
+    }
+  }
+  if (forced.whirl) {
+    const w = forced.whirl;
+    sd[0] = w.x;
+    sd[1] = w.z;
+    sd[2] = w.r;
+    sd[3] = w.speed;
+    vy[0] = map.solidAt(w.x, w.z);
+  }
   const pr = engine.sim.probe;
-  if (engine.sim.probeReady) scene.whirlOn[0] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  if (engine.sim.probeReady) scene.whirlOn[0] = scene.whirlOn[3] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
+  wh[0] = h.x;
+  wh[1] = h.z;
+  wh[2] = h.reach;
+  wh[3] = h.pull;
+  wh[4] = h.eventR;
+  wh[5] = h.y;
+  wh[6] = Math.min(1, h.age / 7.5);
+  wh[7] = h.deep;
+  sh[0] = h.x;
+  sh[1] = h.y;
+  sh[2] = h.z;
+  sh[3] = h.pull;
+  sh[4] = h.eventR;
+  sh[5] = h.reach;
+  sh[6] = wh[6];
+  sh[7] = h.flash;
 }
 var clock = () => performance.now();
 function frame(t, interval) {
@@ -6731,6 +7138,7 @@ function frame(t, interval) {
   if (sim.probeReady) {
     around.solid = pr[0];
     around.water = pr[1];
+    around.ice = pr[2];
     around.windX = pr[4];
     around.windZ = pr[5];
     around.gravity = pr[6];
@@ -6755,10 +7163,15 @@ function frame(t, interval) {
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5);
   scene.storm = stormSeen;
-  updateDevils(dt);
+  camera.shake = powers.shake;
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
+  updateWhirls(dt);
+  if (powers.hole.born) {
+    shell.toast("Black hole", 1800);
+    events.mark("black hole");
+  }
   const rt = powers.reticle, rv = scene.reticle;
   rv[0] = rt.x;
   rv[1] = rt.z;
@@ -6801,6 +7214,11 @@ function frame(t, interval) {
     for (let i = 0; i < 4; i++) {
       heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0;
       heard.forms[i] = powers.active === i ? powers.form : "";
+    }
+    if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;
+    if (powers.hole.on) {
+      heard.held[3] = Math.max(heard.held[3], powers.hole.pull);
+      heard.forms[3] = "Gather";
     }
     if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);
