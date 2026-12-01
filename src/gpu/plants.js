@@ -311,14 +311,17 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // lifted: where gravity is turned upward, everything that grows comes out of the ground and hangs at its own height
   let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
   // (only what has been pulled out hangs: where what is in the air hangs high, and the plant has come loose)
-  let hang = textureSampleLevel(tM, sLin, uv, 0.0).z * smoothstep(0.05, 0.5, flat) * (0.25 + 0.45 * fract(own * 7.3));
+  // (a lift loosens small plants only: its mark goes no further than 0.45, and a tree stands until the mark is past a
+  // half, which only heavy gravity brings it to)
+  let felled = smoothstep(0.5, 1.0, flat);
+  let hang = textureSampleLevel(tM, sLin, uv, 0.0).z * select(smoothstep(0.05, 0.5, flat), felled, kind <= 1) * (0.25 + 0.45 * fract(own * 7.3));
   let afloat = clamp(hang / 1.5, 0.0, 1.0);
   // flattened by heavy gravity, or pulled out by the lift and let fall: a palm lies the way it leaned, small plants lie flat
   if (flat > 0.01) {
     if (kind <= 1) {
-      let fall = flat * (1.0 - 0.75 * afloat) * 1.42; let cf = cos(fall); let sf = sin(fall);
+      let fall = felled * (1.0 - 0.75 * afloat) * 1.42; let cf = cos(fall); let sf = sin(fall);
       let along = ca * p.x + sa * p.z; let across = -sa * p.x + ca * p.z;
-      let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * flat * a.x);
+      let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * felled * a.x);
       p = vec3f(ca * a2 - sa * across, y2, sa * a2 + ca * across);
     } else { p = vec3f(p.x * (1.0 + 0.6 * flat), p.y * (1.0 - 0.9 * flat), p.z * (1.0 + 0.6 * flat)); }
   }

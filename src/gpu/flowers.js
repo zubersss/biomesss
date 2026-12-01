@@ -12,13 +12,15 @@
 // Instance: the four numbers-of-four the simulation writes per flower.
 import { renderPipeline } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './wgsl/sim.js';
+import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
 const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 9.5, mid: 24 };
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
-for (const q of [SMALL, GIANT]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
+// The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 8, mid: 21 };
+for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 
 function builder(kind) {
   const v = [], idx = [];
@@ -151,7 +153,26 @@ function sunflower(detail) {
   disc(m, 0.62, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
   return m;
 }
-const BUILD = [small, dandelion, daisy, sunflower];
+// ---- tall grass: a clump of blades fanning out from one foot. Full: eight blades, each bent once; plainer: seven
+// straight slivers; plainest: four broad ones (far off, breadth stands in for number). The tone says how far up the
+// blade a corner is (the tips are paler, and carry the seed heads' colour where the grass is tallest).
+function grassClump(detail) {
+  const m = builder(GRASS_KIND);
+  const blades = [8, 7, 4][detail], wide = [0.022, 0.026, 0.05][detail];
+  for (let b = 0; b < blades; b++) {
+    const az = b / blades * Math.PI * 2 + (b % 2) * 0.5, out = 0.10 + ((b * 5) % 4) * 0.06, len = 0.72 + ((b * 3) % 5) * 0.07;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
+    const bx = dx * (0.02 + ((b * 11) % 5) * 0.022), bz = dz * (0.02 + ((b * 11) % 5) * 0.022);
+    const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
+    const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
+    if (detail === 0) {
+      const e = m.vert(bx + dx * out * 0.8 - sx * wide * 0.8, len * 0.55, bz + dz * out * 0.8 - sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55), f = m.vert(bx + dx * out * 0.8 + sx * wide * 0.8, len * 0.55, bz + dz * out * 0.8 + sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55);
+      m.tri(a, c, f); m.tri(a, f, e); m.tri(e, f, tip);
+    } else m.tri(a, c, tip);
+  }
+  return m;
+}
+const BUILD = [small, dandelion, daisy, sunflower, grassClump];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -171,10 +192,13 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // how tall it stands and how wide its head is: the place's own for its small flowers; the giants are what they are
   // (spread: stems and leaves are modelled for a plant about two metres tall, and widened for the giants)
   var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
+  // (a clump of grass is as tall as it was given, and spreads with its height)
+  if (kind == ${GRASS_KIND}) { tall = 1.0; spread = 1.0; }
   if (kind == 1) { tall = ${GIANT_TALL[1]}; wide = ${GIANT_HEAD[1]}; spread = 1.4; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; wide = ${GIANT_HEAD[2]}; spread = 1.4; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; wide = ${GIANT_HEAD[3]}; spread = 1.4; }
   // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
-  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
+  var foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
+  if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
   var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
@@ -230,6 +254,13 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
       var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  } else if (kind == ${GRASS_KIND}) {
+    // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
+    // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
+    let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
+    c = green * (0.42 + 0.72 * t) * (0.86 + 0.28 * r2);
+    c = mix(c, F.grass[1].rgb * 1.25, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
+    c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -280,12 +311,13 @@ export class Flowers {
     this.engine = engine; this.count = 0; this.count2 = 0; this.draws = 0; this.tris = 0;
     this.mid = [0, 0]; this.fade = SMALL.half;            // the small flowers' square: its middle, and half the width it fades within
     this.mid2 = [0, 0]; this.fade2 = GIANT.half;          // the giants'
+    this.mid3 = [0, 0]; this.fade3 = GRASS.half; this.count3 = 0;       // the tall grass's
   }
 
   async load(map, hdrFormat, depthState) {
     const { device, lFrame } = this.engine;
     this.map = map;
-    if (!map.bloom) return false;
+    if (!map.bloom && !map.tall) return false;
     // every kind's three meshes in one pair of buffers: mesh[kind * 3 + detail]
     const verts = [], all = []; this.mesh = [];
     for (let kind = 0; kind < BUILD.length; kind++) for (let detail = 0; detail < 3; detail++) {
@@ -304,21 +336,23 @@ export class Flowers {
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
     // per tile to draw: first entry in the buffer, which mesh (the giants' tiles may be listed once per kind in them)
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
+    this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
     return true;
   }
 
-  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind.
+  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind (and one for tall grass).
   _kinds(x0, z0, s) {
     const m = this.map, n = m.n, bl = m.bloom, kd = m.bloomKind, c = m.cell;
     const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
     const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
-    let bits = 0;
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0);
+    let bits = 0; const tl = m.tall;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (bl && bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0); if (tl && tl[j * n + i] > 5) bits |= 1 << GRASS_KIND; }
     return bits;
   }
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
-  _square(q, list, giants, cam, look, planes, fade, mid, simArr) {
+  _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
+    const giants = sort === 1, first = [0, 1, GRASS_KIND][sort], last = [0, 3, GRASS_KIND][sort];
     const hl = Math.hypot(look.dx, look.dz) || 1;
     const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
     const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
@@ -328,12 +362,12 @@ export class Flowers {
     for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
       const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
       if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
-      const bits = this._kinds(x0, z0, q.tileM) & (giants ? 14 : 1);
+      const bits = this._kinds(x0, z0, q.tileM) & [1, 14, 1 << GRASS_KIND][sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
       const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
-      for (let kind = giants ? 1 : 0; kind <= (giants ? 3 : 0); kind++) if (bits & (1 << kind)) { list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
+      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
     }
     return k / 2;
   }
@@ -341,25 +375,27 @@ export class Flowers {
   // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
   // whether there is anything to work out at all. reach: 1 = the full squares; less draws smaller ones (the governor's knob).
   prepare(cam, look, planes, reach = 1) {
-    this.count = 0; this.count2 = 0; this.draws = 0; this.tris = 0;
+    this.count = 0; this.count2 = 0; this.count3 = 0; this.draws = 0; this.tris = 0;
     const sim = this.engine.sim;
-    if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; return; }
-    this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
-    this.count = this._square(SMALL, this.list, false, cam, look, planes, this.fade, this.mid, sim.flora);
-    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, true, cam, look, planes, this.fade2, this.mid2, sim.flora2);
-    sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0;
+    if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; return; }
+    this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach); this.fade3 = GRASS.half * reach;
+    if (this.map.bloom) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
+    if (this.map.tall) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
+    sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
 
   draw(pass) {
     this.draws = 0; this.tris = 0;
-    if (!this.count && !this.count2) return;
+    if (!this.count && !this.count2 && !this.count3) return;
     pass.setPipeline(this.pipeline);
     pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, 'uint16');
     const sim = this.engine.sim;
-    for (let pass2 = 0; pass2 < 2; pass2++) {
-      const count = pass2 ? this.count2 : this.count; if (!count) continue;
-      const list = pass2 ? this.list2 : this.list, per = pass2 ? GIANT.tile * GIANT.tile : SMALL.tile * SMALL.tile;
-      pass.setVertexBuffer(1, pass2 ? sim.giantBuf : sim.flowerBuf);
+    const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
+    for (const [count, list, buf, q] of sets) {
+      if (!count) continue;
+      const per = q.tile * q.tile;
+      pass.setVertexBuffer(1, buf);
       for (let k = 0; k < count; k++) {
         const m = this.mesh[list[k * 2 + 1]];
         pass.drawIndexed(m.count, per, m.first, m.base, list[k * 2]);

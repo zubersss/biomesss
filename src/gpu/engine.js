@@ -86,6 +86,9 @@ export class Engine {
       this.flora.set(fw.centre || [0.45, 0.25, 0.05], 12); this.flora[15] = fw.height || 0.34;
       this.flora.set(fw.stem || [0.20, 0.30, 0.10], 16);
     }
+    // ---- this place's tall grass: green and dry (none: none grows here)
+    this.grass = new Float32Array(8);
+    if (map.tall) { const gs = map.meta.grass || {}; this.grass.set(gs.green || [0.16, 0.30, 0.07], 0); this.grass.set(gs.dry || [0.56, 0.50, 0.22], 4); this.grass[7] = 1; }
     // ---- terrain
     this.lod = new TerrainLOD(map);
     { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; } this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
@@ -117,7 +120,7 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f', 'unfilterable-float')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
@@ -232,7 +235,7 @@ export class Engine {
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
-    if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; }
+    if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; }
     const u = this.frameUBO.data, sky = scene.sky;
     u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
     u[32] = cam.x; u[33] = cam.y; u[34] = cam.z; u[35] = this.time;
@@ -261,6 +264,7 @@ export class Engine {
     u.set(this.palette, 176);
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
+    u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -305,7 +309,7 @@ export class Engine {
     if (this.parts.plants && this.plants.count && nInst) {
       this.plants.draw(mp, cam, this._seen, this.plantReach); c.draws += this.plants.draws; c.tris += this.plants.tris;
     }
-    if (this.flowers.count || this.flowers.count2) { this.flowers.draw(mp); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
+    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;

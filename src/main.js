@@ -24,7 +24,7 @@ const events = new EventLog();
 const player = new Player();
 const camera = new FollowCamera();
 
-const AVAILABLE = new Set(['desert', 'snow', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
+const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null;
 let playing = false, paused = false, lastHint = '', lastStep = 0;
 let bench = null;
@@ -305,7 +305,7 @@ async function startBenchmark(kind) {
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
   const quick = kind === 'quick';
   // the quick check runs where the work is: the newest place (the full benchmark stays on the test ground for now)
-  const where = params.get('benchplace') || params.get('place') || (kind === 'check' ? 'snow' : 'test');
+  const where = params.get('benchplace') || params.get('place') || (kind === 'check' ? 'prairie' : 'test');
   await play(kind === 'full' ? 'test' : where);
   if (!playing) return;
   touch.setEnabled(false);

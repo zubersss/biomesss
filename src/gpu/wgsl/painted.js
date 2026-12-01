@@ -219,6 +219,21 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
     c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
   }
+  // ---- tall grass (the prairie's): from afar the ground is its colour, green or straw in broad swathes, and the
+  // wind's waves pass over it as paler bands (the same waves the grass near the eye leans in). Near the eye, where
+  // the clumps themselves are drawn, it is the shaded ground between them. Burnt, it is gone (the char shows).
+  if (F.grass[1].w > 0.5) {
+    let gk = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+    if (gk > 0.02) {
+      let alive = smoothstep(0.012, 0.10, S.z);
+      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
+      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.72 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
+      gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.cam.w)), 1.0);
+      let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
+      gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover));
+    }
+  }
   // (wind-packed snow has the big ripples too, fainter)
   let rippleSnow = snowCover * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - smoothstep(0.0, 0.06, Vw.z)) * 0.6;
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));

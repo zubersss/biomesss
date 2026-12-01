@@ -17,6 +17,7 @@ export function generate(n, size, seed, progress) {
   const ground = new Float32Array(n * n), layers = new Float32Array(n * n * 4), soil = new Float32Array(n * n * 4);
   const bloom = new Uint8Array(n * n);            // how thickly flowers grow: all over the meadow in the south-west
   const bloomKind = new Uint8Array(n * n);        // which kind grows there (0: small flowers)
+  const tall = new Uint8Array(n * n);             // how tall grass grows: a belt of it round the meadow, for the tests
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
     const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
@@ -55,8 +56,9 @@ export function generate(n, size, seed, progress) {
     soil[k * 4] = Math.max(meadow * 0.8, smooth(2, 5, h) * smooth(70, 50, h) * (1 - dune) * 0.3) * (snow > 0.05 ? 0 : 1);
     soil[k * 4 + 1] = mt * mt; soil[k * 4 + 2] = water > 0 ? 1 : 0; soil[k * 4 + 3] = grove;
     bloom[k] = water > 0 || snow > 0.05 ? 0 : Math.round(255 * meadow * (0.35 + 0.65 * smooth(-0.2, 0.2, fbm(x / 40, z / 40, 3, seed + 61))));
+    tall[k] = water > 0 || snow > 0.05 ? 0 : Math.round(255 * 0.8 * smooth(0.0, 0.2, meadow) * smooth(0.95, 0.6, meadow));
     const gf = water > 0 || snow > 0.05 || meadow < 0.5 ? null : giantField(GIANTS, x, z, noise2(x / 20, z / 20, seed + 63));
     if (gf) { if (gf[1] > 0.02) { bloom[k] = Math.round(255 * gf[1]); bloomKind[k] = gf[0]; } else bloom[k] = Math.round(bloom[k] * (1 - gf[2])); }
   }
-  return { ground, layers, soil, sources: [], bloom, bloomKind };
+  return { ground, layers, soil, sources: [], bloom, bloomKind, tall };
 }

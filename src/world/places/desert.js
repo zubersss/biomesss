@@ -8,7 +8,6 @@
 // Heights are metres; the basin floor lies between 12 and 34 m, the cliff tops near 130 m.
 import { fbm, noise2, smooth } from '../noise.js';
 import { scatter } from '../scatter.js';
-import { giantField } from '../giants.js';
 
 export const meta = {
   id: 'desert', name: 'Dune desert', size: 3072, n: 1024, seaLevel: -500,
@@ -20,15 +19,10 @@ export const meta = {
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
   sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.35, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
-  // the desert in bloom: desert gold, sand verbena's magenta, the pale cream of dune primrose; open, low, on grey-green stems
-  flowers: { colors: [[1.0, 0.70, 0.08], [0.82, 0.15, 0.50], [0.99, 0.93, 0.76]], centre: [0.42, 0.22, 0.04], stem: [0.30, 0.36, 0.17], cup: 0.16, head: 0.10, height: 0.33 },
 };
 
 const WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
 const OASIS = [900, 2080], PLAYA = [2350, 2440], STAR = [1960, 1240], MESA = [1560, 660];
-// Fields of giant flowers, each kind by itself, hundreds of metres apart round the oasis: dandelions (1) south of it,
-// daisies (2) west of the rock where the game opens, sunflowers (3) beyond the palms to the north-east.
-const GIANTS = [{ kind: 1, x: 900, z: 2470, r: 72 }, { kind: 2, x: 520, z: 2300, r: 66 }, { kind: 3, x: 1190, z: 2010, r: 74 }];
 const BUTTES = [[640, 1930, 58, 46], [548, 2046, 36, 30], [730, 2240, 46, 27], [2640, 1690, 64, 56], [1250, 1150, 34, 26]];   // x, z, radius, height
 
 // Points along the wadi (a smooth curve through WADI), each with its distance along the bed.
@@ -61,8 +55,6 @@ export function generate(n, size, seed, progress) {
   const soil = new Float32Array(n * n * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(n * n * 4);        // for the picture: rock, gravel, cracked mud, how green
   const veg = new Uint8Array(n * n * 6);          // how thickly plants stand: palms, scrub, grass, thorn trees, aloes, reeds
-  const bloom = new Uint8Array(n * n);            // how thickly flowers grow
-  const bloomKind = new Uint8Array(n * n);        // which kind: 0 the desert's small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
   const wl = Math.hypot(meta.wind[0], meta.wind[1]), wx = meta.wind[0] / wl, wz = meta.wind[1] / wl;
 
   // ---- the wadi: distance to it and distance along it, worked out on a coarse grid and blended between
@@ -85,7 +77,7 @@ export function generate(n, size, seed, progress) {
   };
   const nFloor = slow(620, 4, seed), nRimA = slow(520, 3, seed + 11), nTop = slow(500, 3, seed + 19), nPlaya = slow(170, 3, seed + 47);
   const nErg = slow(760, 3, seed + 61), nWarp = slow(430, 3, seed + 63), nLife = slow(900, 2, seed + 69), nGully = slow(200, 2, seed + 15), nBend = slow(330, 2, seed + 77);
-  const nBloom = slow(190, 3, seed + 93), nThorn = slow(72, 2, seed + 87);       // where flowers drift over the open desert; where thorn trees stand
+  const nThorn = slow(72, 2, seed + 87);       // where thorn trees stand
   const MOUTH = 400;                              // metres along the bed where the canyon opens into the basin
   const bedAt = s => s < MOUTH ? 74 - 41 * smooth(0, MOUTH, s) : 33 - 20.4 * ((s - MOUTH) / (wlen - MOUTH));
 
@@ -201,17 +193,7 @@ export function generate(n, size, seed, progress) {
       const aloe = smooth(0.18, 0.40, fbm(x / 26, z / 26, 2, seed + 89)) * Math.min(1, smooth(0.02, 0.2, rock) * smooth(0.6, 0.3, rock) + gravel * 0.5 + 0.22 * smooth(0.8, 0.3, sand) * flatRock) * (1 - playa) * (1 - bedMask);
       // reeds: a belt of them round the pool, in the shallows and on the wet margin
       const reed = smooth(104, 86, od) * smooth(56, 70, od) * (0.5 + 0.5 * smooth(-0.3, 0.2, patch));
-      // ---- flowers: the desert in bloom. Carpets round the oasis and along the wadi's banks, and drifts of them over
-      // the thin sand between the dunes; none on rock, in the riverbed, on the playa or on deep sand
-      const drift = smooth(-0.10, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
-      const bloomAt = Math.max(smooth(540, 260, od) * smooth(56, 86, od), smooth(hw + 150, hw + 40, dWadi) * smooth(hw - 2, hw + 10, dWadi) * (sWadi > MOUTH - 200 ? 0.9 : 0),
-        smooth(0.06, 0.32, nBloom(x, z)) * 0.9);
-      const bloomHere = Math.min(1, bloomAt * (0.30 + 0.90 * drift)) * smooth(2.6, 1.0, sand) * flatRock * (1 - playa) * (1 - bedMask);
-      // ---- the fields of giant flowers: level green ground with hardly any sand on it, and nothing else growing tall
-      const gf = rock > 0.3 || playa > 0.05 || bedMask > 0.05 ? null : giantField(GIANTS, x, z, patch);
-      const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;          // off: 0 in and round a field, 1 away from it
-      sand *= 1 - 0.93 * giant;
-      const fuel = Math.max(Math.min(1, Math.max(grass * 0.9, scrub * off, tufts * off, aloe * 0.3 * off, reed * 0.5, bloomHere * 0.42 * off)) * (1 - smooth(0.3, 0.6, rock)), giant * 0.55);
+      const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts, aloe * 0.3, reed * 0.5)) * (1 - smooth(0.3, 0.6, rock));
 
       // ---- water: the oasis pool, filled to the level its spring holds
       let water = 0;
@@ -221,15 +203,14 @@ export function generate(n, size, seed, progress) {
       layers[k * 4] = Math.max(0, sand); layers[k * 4 + 3] = water;
       soil[k * 4] = water > 0 ? 0 : fuel; soil[k * 4 + 1] = rock;
       soil[k * 4 + 2] = water > 0 ? 1 : Math.max(smooth(150, 60, od) * 0.75, 0);
-      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palms, thorn * 0.55)) * off;
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palms, thorn * 0.55));
       const dry = water > 0 || rock > 0.4 ? 0 : 1;
-      veg[k * 6] = Math.round(255 * Math.min(1, palms) * dry * off); veg[k * 6 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry * off);
-      veg[k * 6 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09 * off, giant * 0.3)) * dry);
-      veg[k * 6 + 3] = Math.round(255 * Math.min(1, thorn) * dry * off); veg[k * 6 + 4] = Math.round(255 * Math.min(1, aloe) * dry * off);
+      veg[k * 6] = Math.round(255 * Math.min(1, palms) * dry); veg[k * 6 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry);
+      veg[k * 6 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+      veg[k * 6 + 3] = Math.round(255 * Math.min(1, thorn) * dry); veg[k * 6 + 4] = Math.round(255 * Math.min(1, aloe) * dry);
       veg[k * 6 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
-      bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bloomHere * off) * dry); bloomKind[k] = giant > 0.02 ? gf[0] : 0;
       paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
-      paint[k * 4 + 2] = Math.round(255 * mud); paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5, giant * 0.95)));
+      paint[k * 4 + 2] = Math.round(255 * mud); paint[k * 4 + 3] = Math.round(255 * Math.min(1, lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5));
     }
   }
   // Sand does not lie on rock too steep to hold it: take it off the cliffs, so nothing is sliding when the game opens.
@@ -250,6 +231,6 @@ export function generate(n, size, seed, progress) {
     { name: 'reed', spacing: 1.25, of: k => veg[k * 6 + 5] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
     { name: 'grass', spacing: 1.25, of: k => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
   ]);
-  return { ground, layers, soil, paint, sources, plants, bloom, bloomKind };
+  return { ground, layers, soil, paint, sources, plants };
 }
 meta.poolLevel = 22.9;

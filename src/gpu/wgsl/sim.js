@@ -17,7 +17,7 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 8;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
@@ -53,6 +53,7 @@ struct Sim {
   streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
   flora2 : vec4f,                // the same for the giant flowers, which have a wider square of bigger cells
+  flora3 : vec4f,                // and for the tall grass, which has the finest cells
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -289,6 +290,9 @@ export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.36;
 export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 1.3;
 // How tall each giant stands and how wide its head is (m, at size 1): dandelion, daisy, sunflower.
 export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72];
+// Tall grass (the prairie's): a clump to every cell of 0.3 m in a square round the eye; how tall it grows where
+// comes from the map (`tall`), in the same never-changing picture as the kinds of flower (its second number).
+export const GRASS_GRID = 256, GRASS_TILE = 16, GRASS_CELL = 0.3, GRASS_KIND = 4;
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -806,8 +810,11 @@ ${SIM_COMMON}
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
   let crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12) + broke, 1.0);
-  let flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + lt.x * 0.35), 1.0);
-  canopy = min(canopy, 1.0 - 0.9 * flat);
+  // (the third mark: up to 0.45, loosened by a lift: small plants come out of the ground, trees stand; beyond a
+  // half, flattened by heavy gravity: trees fall too)
+  var flat = min(e0.z + dt * max(heavy - 1.0, 0.0) * 0.9, 1.0);
+  if (lt.x > 0.0) { flat = max(flat, min(e0.z + dt * lt.x * 0.35, 0.45)); }
+  canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat));
   // pressed flat, a fire has no air: it gutters out
   fire = max(fire - dt * fire * heavy * 1.5, 0.0);
 
@@ -1446,6 +1453,88 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 }
 `;
 export const FLOWERS_NEAR = flowersNear(false), GIANTS_NEAR = flowersNear(true);
+
+// Tall grass near the eye, clump by clump, written in the same form as the flowers (so the picture draws it with
+// the same code): every cell of the square has a clump where the map grows grass. Its height comes from the map,
+// what is left of it from the fuel on the ground (a fire burns it down to black stubble), its lean from the wind
+// passing over in waves (the same waves the flowers lean in), and round the player's feet it is pushed aside.
+//   a: x, y, z of its foot; height in m (0: none)       b: lean x, z (share of its height); flattened 0..1; in the light 0..1
+//   c: -, charred 0..1, -, on fire                      d: how dry (straw) or green 0..1; -; 4 + its own number; how weightless
+export const GRASS_NEAR = /* wgsl */`
+${SIM_COMMON}
+${FLORA}
+struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tGrav : texture_2d<f32>;
+@group(1) @binding(5) var tE : texture_2d<f32>;
+@group(1) @binding(6) var tM : texture_2d<f32>;
+@group(1) @binding(7) var tSh : texture_2d<f32>;
+@group(1) @binding(8) var tV : texture_2d<f32>;
+@group(1) @binding(9) var tKind : texture_2d<f32>;       // x: kind of flower; y: how tall grass grows here 0..1 (from the map)
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var<storage, read_write> grass : array<Flower>;
+const GRID = ${GRASS_GRID};
+const TILE = ${GRASS_TILE};
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let c = vec2i(id.xy);
+  if (c.x >= GRID || c.y >= GRID) { return; }
+  let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
+  var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
+  let sq = U.flora3;
+  let g = vec2i(i32(sq.x), i32(sq.y)) + c;
+  let cs = sq.z; let size = U.a.z * U.a.w;
+  let r1 = flHash(g, 51u); let r2 = flHash(g, 52u); let r3 = flHash(g, 53u); let r4 = flHash(g, 54u);
+  let q = (vec2f(g) + vec2f(r1, r2)) * cs;
+  let uv = q / size;
+  if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
+  let tallHere = textureSampleLevel(tKind, sLin, uv, 0.0).y;
+  // (thin only where it is very short: everywhere else every cell has its clump)
+  if (smoothstep(0.02, 0.10, tallHere) <= r3) { grass[slot] = o; return; }
+  let s = textureSampleLevel(tS, sLin, uv, 0.0);
+  let x = textureSampleLevel(tX, sLin, uv, 0.0);
+  let e = textureSampleLevel(tE, sLin, uv, 0.0);
+  let v = textureSampleLevel(tV, sLin, uv, 0.0);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
+  let wnd = pw.v + wh.xy;
+  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  let mm = textureSampleLevel(tM, sLin, uv, 0.0);
+  let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let h = bil(tH, q).r;
+  let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
+  let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  // what the fire has left of it: burnt, it is stubble
+  let alive = smoothstep(0.012, 0.10, s.z);
+  var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));           // torn out by the black hole; under water or ice
+  if (tall <= 0.03) { grass[slot] = o; return; }
+  let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
+  var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
+  var lean = floraLean(q, wnd, U.a.y) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
+  // round the player's feet it is pushed aside and trodden down a little
+  let away = q - U.foot.xy; let da = length(away);
+  if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
+  let y = h + hang;
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  // broad swathes of greener and of drier, straw-coloured grass
+  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25, 0.0, 1.0);
+  o.a = vec4f(q.x, y, q.y, tall);
+  o.b = vec4f(lean, flat, lit);
+  o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
+  o.d = vec4f(dry, smoothstep(0.55, 0.95, tallHere), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  grass[slot] = o;
+}
+`;
 
 // ---------------------------------------------------------------------------------------------------------
 // The air above: a box of cells holding water vapour, cloud water, smoke, and how much sunlight reaches each cell.

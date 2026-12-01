@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -139,10 +139,15 @@ export class Sim {
     // giant flowers have a square of their own (wider, of bigger cells), and the map says which kind grows where
     this.giantsOn = false; this.flora2 = new Float32Array(4);
     this.giantBuf = device.createBuffer({ label: 'giants near', size: GIANT_GRID * GIANT_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
-    const kn = map.bloomKind ? n : 1;
-    this.tKind = texture2D(device, 'flower kinds', kn, kn, 'r8unorm', USE.sampled);
-    device.queue.writeTexture({ texture: this.tKind }, map.bloomKind || new Uint8Array(1), { bytesPerRow: kn }, [kn, kn]);
-    const Kind = { f: this.tKind, type: UNF };
+    // the tall grass has the finest square of all; how tall it grows where is the second number of the kinds picture
+    this.hasGrass = !!map.tall; this.grassOn = false; this.flora3 = new Float32Array(4);
+    this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    const kn = map.bloomKind || map.tall ? n : 1;
+    this.tKind = texture2D(device, 'flower kinds and grass', kn, kn, 'rg8unorm', USE.sampled);
+    { const d = new Uint8Array(kn * kn * 2), bk = map.bloomKind, tl = map.tall;
+      if (kn > 1) for (let k = 0; k < n * n; k++) { if (bk) d[k * 2] = bk[k]; if (tl) d[k * 2 + 1] = tl[k]; }
+      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 2 }, [kn, kn]); }
+    const Kind = { f: this.tKind, type: 'float' };
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
 
     this.ubo = uniformBuffer(device, 'sim', SIM_FLOATS);
@@ -186,6 +191,7 @@ export class Sim {
     this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind], [B], { samplers: 1 });
     this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.flowerBuf] });
     this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.giantBuf] });
+    this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.grassBuf] });
     this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
@@ -224,7 +230,7 @@ export class Sim {
 
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
-    this.tGround?.destroy(); this.tKind?.destroy(); this.giantBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
+    this.tGround?.destroy(); this.tKind?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
     this.coverRead?.buf.destroy();
   }
@@ -286,7 +292,7 @@ export class Sim {
     const wl = world.whirls;
     u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
-    u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4);
+    u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4); u.set(this.flora3, SIM_FLORA + 8);
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -307,7 +313,7 @@ export class Sim {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
       // flowers: nothing to do on a map that grows none, nor one by one when none are near
-      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn)) || (st.name === 'giants near' && !(this.hasFlowers && this.giantsOn))) continue;
+      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn)) || (st.name === 'giants near' && !(this.hasFlowers && this.giantsOn)) || (st.name === 'grass near' && !(this.hasGrass && this.grassOn))) continue;
       if (this.off.has(st.name)) {
         // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
@@ -320,6 +326,7 @@ export class Sim {
       if (st.name === 'particles') pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
       else if (st.name === 'flowers near') pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === 'giants near') pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
+      else if (st.name === 'grass near') pass.dispatchWorkgroups(GRASS_GRID / 8, GRASS_GRID / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end(); n++;
     }

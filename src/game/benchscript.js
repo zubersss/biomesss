@@ -57,13 +57,7 @@ export function testScript(totalSeconds = 600) {
 // benchmark stuttered or the governor wavered. Enough to tell whether a fix worked.
 export function checkScript(place = 'test') {
   if (place === 'snow') return [
-    { name: 'from the moraine: the lake and the peak', dur: 8, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1410, 1690, 'walk']] },
-    // (str: how far the thumb slides on the pad, which is how much of the power is used)
-    { name: 'in the snow flowers: a breeze, a storm, a whirl, a touch of heat, a lift', dur: 34, at: [1392, 1716], yaw: 0.72, face: 0.72,
-      casts: [{ t: 1, power: WIND, hold: 5, pitch: 0.10, dir: [1, 0], area: 0.3, str: 0.15 }, { t: 7, power: WIND, hold: 6, pitch: 0.10, dir: [1, 0], area: 0.3, str: 1 }, { t: 14, power: WIND, hold: 6, pitch: 0.10, area: 0.22 },
-              { t: 21, power: FIRE, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 }, { t: 27, power: GRAV, hold: 5, pitch: 0.10, dir: [0, 1], area: 0.25, str: 0.9 }] },
-    { name: 'giant dandelions: a moderate wind blows them away, then a storm', dur: 16, at: [1355, 1813], yaw: -2.78, face: -2.78,
-      casts: [{ t: 2, power: WIND, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }] },
+    { name: 'from the moraine: the lake and the peak, then down onto the ice', dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, 'walk']] },
     { name: 'on the ice: heat, wind over the melt, a crush', dur: 30, at: [1560, 1500], yaw: 0.9, face: 0.9,
       casts: [{ t: 2, power: FIRE, hold: 6, pitch: 0.08 }, { t: 10, power: WIND, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE, hold: 4, pitch: 0.08, dir: [0, 1] }] },
     { name: 'among the pines: fire, wind into it, water on it, a lift', dur: 36, at: [1010, 2240], yaw: 0.6, face: 0.6,
@@ -74,13 +68,25 @@ export function checkScript(place = 'test') {
       go: [[1340, 1790, 'walk'], [1250, 1920, 'sprint'], [1150, 2060, 'sprint'], [1040, 2200, 'sprint']],
       casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.10, area: 0 }, { t: 14, power: ICE }, { t: 16, power: FIRE }, { t: 18, power: WATER }] },
   ];
-  if (place === 'desert') return [
-    { name: 'oasis from the rock', dur: 8, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[760, 2210, 'walk']] },
-    { name: 'in the desert flowers: a breeze, a storm, a whirl, a touch of heat, a lift', dur: 34, at: [1080, 2230], yaw: 1.2, face: 1.2,
+  // the prairie: tall grass, flowers and the giant fields. (str: how far the thumb slides on the pad, which is how much of the power is used)
+  if (place === 'prairie') return [
+    { name: 'from the hill: grass and flowers, then a walk into them', dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, 'walk']] },
+    { name: 'in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift', dur: 34, at: [1560, 1536], yaw: 0.785, face: 0.785,
       casts: [{ t: 1, power: WIND, hold: 5, pitch: 0.10, dir: [1, 0], area: 0.3, str: 0.15 }, { t: 7, power: WIND, hold: 6, pitch: 0.10, dir: [1, 0], area: 0.3, str: 1 }, { t: 14, power: WIND, hold: 6, pitch: 0.10, area: 0.22 },
               { t: 21, power: FIRE, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 }, { t: 27, power: GRAV, hold: 5, pitch: 0.10, dir: [0, 1], area: 0.25, str: 0.9 }] },
-    { name: 'giant dandelions: a moderate wind blows them away, then a storm', dur: 16, at: [900, 2562], yaw: 0, face: 0,
+    { name: 'giant dandelions: a moderate wind blows them away, then a storm', dur: 16, at: [1752, 1662], yaw: 2.03, face: 2.03,
       casts: [{ t: 2, power: WIND, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }] },
+    { name: 'tall grass: fire with the wind behind it, then water on it', dur: 36, at: [1250, 1560], yaw: -1.2, face: -1.2,
+      casts: [{ t: 2, power: FIRE, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE, hold: 4, pitch: 0.08 }] },
+    { name: 'among the sunflowers: a crush, two winds against each other, a black hole', dur: 36, at: [1600, 1496], yaw: 0.785, face: 0.785,
+      casts: [{ t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 }, { t: 8, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 13.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+              { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 }, { t: 32, power: WATER }, { t: 34, power: ICE }] },
+    { name: 'a run through the tall grass to the pond', dur: 30, at: [1536, 1700], yaw: 3.3, jumpEvery: 6,
+      go: [[1520, 1760, 'sprint'], [1500, 1820, 'sprint'], [1490, 1870, 'run'], [1484, 1890, 'walk']],
+      casts: [{ t: 8, power: WIND, hold: 5, pitch: 0.06, area: 0.3 }, { t: 18, power: FIRE }, { t: 22, power: GRAV, hold: 4, pitch: 0.06, dir: [0, 1], area: 0.3 }] },
+  ];
+  if (place === 'desert') return [
+    { name: 'oasis from the rock, then down into the grass', dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, 'walk']] },
     { name: 'under the palms: wind, fire in the grass, water on it', dur: 32, at: [985, 2140], yaw: -1.0, face: -1.0,
       casts: [{ t: 2, power: WIND, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE, hold: 5, pitch: 0.10, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER, hold: 7, pitch: 0.10, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }] },
     { name: 'dunes: wind, then water and heat close by', dur: 34, at: [1500, 1420], yaw: 1.2, face: 1.2,

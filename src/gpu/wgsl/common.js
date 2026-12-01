@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 252;
+export const FRAME_FLOATS = 264;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -38,8 +38,10 @@ struct Frame {
   // petals stand, 0 open like a daisy .. 1 a cup; 2.w: half the width of a flower's head, m); 3: the colour of the
   // head's middle (w: how tall they stand, m); 4: the stems and leaves (w: -); 5: where the flowers drawn one by one
   // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
-  // 6: the same for the giant flowers' wider square
-  flora : array<vec4f, 7>,
+  // 6: the same for the giant flowers' wider square; 7: and for the tall grass's
+  flora : array<vec4f, 8>,
+  // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
+  grass : array<vec4f, 2>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
