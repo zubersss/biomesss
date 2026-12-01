@@ -293,7 +293,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
           if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u)) { continue; }
           let r4 = flHash(g, 14u);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u), 0.1 + 0.8 * flHash(g, 12u))) * cs;
-          let rad = (F.flora[2].w * 1.1 + 0.07) * (0.72 + 0.6 * r4);
+          let rad = (F.flora[2].w * 1.1 + 0.05) * (0.72 + 0.6 * r4);
           let a = 1.0 - smoothstep(rad * 0.7, rad, distance(q, mid));
           if (a <= dcov) { continue; }
           let r = fract(r4 * 7.31 + 0.13);
@@ -304,6 +304,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       }
       // their state: petals gone (stems and leaves are left), dried, charred, frosted
       let stems = F.flora[4].rgb * 0.8;
+      // right at the feet a dab is the plant's leaves on the ground, not its flowers (those stand above it there)
+      let atFeet = (1.0 - smoothstep(5.0, 15.0, dist)) * smoothstep(0.3, 7.0, F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y)));
+      fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
       fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
       fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));

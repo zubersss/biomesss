@@ -12,8 +12,18 @@ import { FRAME, SKY } from './wgsl/common.js';
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL } from './wgsl/sim.js';
 
 const AHEAD = 15;            // the square's middle lies this far ahead of the eye (m): little of it is wasted behind
-const NEAR = 12.5;           // tiles nearer than this are drawn with the full mesh, the rest with the plain one
+const NEAR = 9.5, MID = 24;  // tiles nearer than NEAR are drawn with the full mesh, to MID with a plain one, beyond with a single head
 const TILE_M = FLORA_TILE * FLORA_CELL, TILES = FLORA_GRID / FLORA_TILE, HALF = TILES * TILE_M / 2;
+
+// Far off, a clump is one flower with a bigger head: a stem and a five-cornered head, four triangles in all.
+function single() {
+  const v = [], idx = [];
+  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => { v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone); return v.length / 10 - 1; };
+  idx.push(vert(-0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0, 0.9, 0, 0, 0, 0, 0, 0, 0, 1));
+  const rim = [0, 1, 2, 3, 4].map(j => vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j, 0, 0.75));
+  idx.push(rim[0], rim[1], rim[2], rim[0], rim[2], rim[3], rim[0], rim[3], rim[4]);
+  return { v, idx };
+}
 
 // A clump: three flowers (two in the plain one) of different heights, each a stem, leaves, five petals and a middle.
 function clump(plain) {
@@ -133,10 +143,11 @@ export class Flowers {
     const { device, lFrame } = this.engine;
     this.map = map;
     if (!map.bloom) return false;
-    const full = clump(false), plain = clump(true);
-    const verts = new Float32Array([...full.v, ...plain.v]);
-    const all = [...full.idx, ...plain.idx], ib = new Uint16Array(all.length + (all.length & 1)); ib.set(all);
-    this.mesh = [{ first: 0, count: full.idx.length, base: 0 }, { first: full.idx.length, count: plain.idx.length, base: full.v.length / 10 }];
+    const full = clump(false), plain = clump(true), one = single();
+    const verts = new Float32Array([...full.v, ...plain.v, ...one.v]);
+    const all = [...full.idx, ...plain.idx, ...one.idx], ib = new Uint16Array(all.length + (all.length & 1)); ib.set(all);
+    this.mesh = [{ first: 0, count: full.idx.length, base: 0 }, { first: full.idx.length, count: plain.idx.length, base: full.v.length / 10 },
+      { first: full.idx.length + plain.idx.length, count: one.idx.length, base: (full.v.length + plain.v.length) / 10 }];
     this.vb = device.createBuffer({ label: 'flowers', size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, verts);
     this.ib = device.createBuffer({ label: 'flowers index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.pipeline = await renderPipeline(device, 'flowers', [lFrame], FLOWER_DRAW, {
@@ -162,7 +173,7 @@ export class Flowers {
   // grow something and are in view. Tells the simulation where the square is (it works out the clumps), and whether
   // there is anything to work out at all. reach: 1 = the full square; less draws a smaller one (the governor's knob).
   prepare(cam, look, planes, reach = 1) {
-    this.count = 0;
+    this.count = 0; this.draws = 0; this.tris = 0;
     const sim = this.engine.sim;
     if (!this.pipeline) { sim.floraOn = false; return; }
     const hl = Math.hypot(look.dx, look.dz) || 1;
@@ -178,7 +189,8 @@ export class Flowers {
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, TILE_M, g - 5, g + 14)) continue;
       this.list[k++] = (j * TILES + i) * FLORA_TILE * FLORA_TILE;
-      this.list[k++] = Math.hypot(cx - cam.x, cz - cam.z) < NEAR ? 0 : 1;
+      const far = Math.hypot(cx - cam.x, cz - cam.z);
+      this.list[k++] = far < NEAR ? 0 : far < MID ? 1 : 2;
     }
     this.count = k / 2;
     sim.floraOn = this.count > 0;
