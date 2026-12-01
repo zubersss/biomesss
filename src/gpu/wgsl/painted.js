@@ -130,10 +130,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // ---- what the bare ground is
   let grain = nNear.b;
   // packed earth
-  var c = mix(vec3f(0.36, 0.23, 0.15), vec3f(0.50, 0.36, 0.24), nMid.a) * (0.9 + 0.2 * grain);
+  var c = mix(F.pal[3].rgb, F.pal[4].rgb, nMid.a) * (0.9 + 0.2 * grain);
   // gravel of the riverbed: pale and dark stones
   let pebble = smoothstep(0.42, 0.62, nNear.b) * (1.0 - smoothstep(0.02, 0.12, px));
-  let gravel = mix(vec3f(0.40, 0.31, 0.24), vec3f(0.52, 0.42, 0.33), nMid.r) * (0.80 + 0.45 * pebble + 0.12 * (nNear.g - 0.5));
+  let gravel = mix(F.pal[7].rgb, F.pal[8].rgb, nMid.r) * (0.80 + 0.45 * pebble + 0.12 * (nNear.g - 0.5));
   c = mix(c, gravel, P.g);
   // the playa: pale mud dried into plates, with dark cracks between
   if (P.b > 0.01) {
@@ -153,10 +153,11 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
     // (the bands show on faces; level rock is weathered to one tone)
     let face = smoothstep(0.25, 0.75, slope);
-    var rock = mix(vec3f(0.50, 0.25, 0.14), vec3f(0.72, 0.45, 0.27), tone);
-    rock = mix(rock, vec3f(0.80, 0.60, 0.40), smoothstep(0.75, 0.95, tone) * 0.6);
-    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt);
-    rock = mix(mix(vec3f(0.50, 0.31, 0.20), vec3f(0.60, 0.40, 0.26), nFar.a) * (0.94 + 0.12 * nMid.a), rock, face);
+    let rockMid = mix(F.pal[0].rgb, F.pal[1].rgb, 0.5);
+    var rock = mix(rockMid, mix(F.pal[0].rgb, F.pal[1].rgb, tone), F.pal[0].w);
+    rock = mix(rock, F.pal[2].rgb, smoothstep(0.75, 0.95, tone) * 0.6 * F.pal[0].w);
+    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w;
+    rock = mix(mix(rockMid * 0.9, rockMid * 1.1, nFar.a) * (0.94 + 0.12 * nMid.a), rock, face);
     let lodS = log2(max(px * 256.0 / 9.0, 1.0));
     let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
     let steep = smoothstep(0.7, 1.6, slope);
@@ -167,13 +168,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     n = normalize(n + (vec3f(nNear.g - 0.5, 0.0, nNear.a - 0.5) * 0.5 + vec3f(nMid.b - 0.5, 0.0, nMid.r - 0.5) * 0.5) * rockAmt * (0.25 + 0.75 * face));
   }
   // growth: the ground under grass and scrub, straw-dry or green
-  let turf = mix(vec3f(0.52, 0.42, 0.20), vec3f(0.20, 0.30, 0.09), P.a) * (0.8 + 0.4 * nNear.g);
+  let turf = mix(F.pal[9].rgb, F.pal[10].rgb, P.a) * (0.8 + 0.4 * nNear.g);
   c = mix(c, turf, clamp(S.z * 1.3, 0.0, 1.0) * (0.5 + 0.5 * P.a) * (1.0 - rockAmt));
 
   // ---- sand
   let sandCover = smoothstep(0.015, 0.20, L.x);
+  let snowCover = smoothstep(0.0, 0.12, L.y);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
-  var sand = mix(vec3f(0.62, 0.33, 0.15), vec3f(0.78, 0.50, 0.25), clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
+  var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
   let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0)) * (1.0 - smoothstep(0.0, 0.06, Vw.z));
   let r1 = sin(ph1 * 6.2832); let r2 = sin(ph2 * 6.2832);
@@ -194,7 +196,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
     c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
   }
-  n = normalize(n + vec3f(wd.x, 0.0, wd.y) * (t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
+  // (wind-packed snow has the big ripples too, fainter)
+  let rippleSnow = snowCover * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - smoothstep(0.0, 0.06, Vw.z)) * 0.6;
+  n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
   // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
   if (E.x > 0.015) {
@@ -208,12 +212,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   }
   c *= 1.0 - 0.16 * clamp(E.y * 0.6, 0.0, 1.0);
   // ---- what lies or has happened on top
-  c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0) * (1.0 - 0.3 * sandCover));              // char
+  c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0));                                         // char
   let glass = clamp(X.z, 0.0, 1.0) * sandCover;
-  c = mix(c, vec3f(0.16, 0.30, 0.26), glass);                                                           // sand fused to glass
+  c = mix(c, mix(vec3f(0.07, 0.15, 0.13), vec3f(0.24, 0.30, 0.19), nMid.a), glass);                    // sand fused to glass: dark, green-brown
   c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
-  c = mix(c, vec3f(0.26, 0.25, 0.24), smoothstep(0.0, 0.03, L.w));                                      // ash
-  let snow = smoothstep(0.0, 0.12, L.y);
+  // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
+  c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
+  c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
+  let snow = snowCover;
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
@@ -228,6 +234,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     var iceC = mix(vec3f(0.78, 0.89, 0.96), vec3f(0.16, 0.44, 0.70), 1.0 - exp(-Vw.z * 0.5));
     iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
     c = mix(c, iceC, ice);
+    // a dusting of snow on the ice lies in drifts
+    c = mix(c, vec3f(0.92, 0.94, 0.98), snow * smoothstep(0.42, 0.68, nMid.r + (nNear.g - 0.5) * 0.2) * 0.85);
   }
 
   // ---- light
@@ -243,7 +251,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
   let nl = dot(n, sunDir);
-  let soft = mix(0.0, 0.22, sandCover);                                // sand takes light a little past the edge
+  let soft = mix(0.0, 0.22, max(sandCover, snow));                     // sand and snow take light a little past the edge
   let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
@@ -254,9 +262,11 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
-  col += sunC * lit * sandCover * (1.0 - wet) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  col += sunC * lit * max(sandCover * (1.0 - wet), snow) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
   let shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9), ice * 0.85);
   col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
+  // glass mirrors the sky at a glancing angle
+  col = mix(col, skyBase(reflect(-view, n) * vec3f(1.0, -1.0, 1.0) * vec3f(1.0, sign(reflect(-view, n).y) * -1.0, 1.0)), glass * (0.06 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0)));
 
   // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky lies on it
   if (depth > 0.002) {

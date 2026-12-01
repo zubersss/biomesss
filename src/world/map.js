@@ -7,10 +7,11 @@ export class GameMap {
     this.soil = data.soil;           // Float32Array n*n*4: fuel, rock, moisture, canopy
     this.sources = data.sources || [];
     this.plants = data.plants || null;   // { data: Float32Array (x, z, size, own number), kinds: [{ name, chunks }], chunk }
+    this.ice = data.ice || null;         // Float32Array n*n: ice lying on the ground as the place opens (m), or none
     this.paint = data.paint || null; // Uint8Array n*n*4 for the picture: rock, gravel, cracked mud, how green (none: plain ground)
     // Height of whatever lies on the ground as the game started (sand + snow); the live value comes from the GPU.
     this.cover = new Float32Array(this.n * this.n);
-    for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1];
+    for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
     this.live = null; this.liveN = 0;       // what lies on the ground now, coarsely, read back from the GPU
   }
   // Takes over the latest read-back of what lies on the ground (a coarse grid of sand + snow + ice depths).

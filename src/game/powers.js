@@ -146,8 +146,8 @@ export class Powers {
         this.tapped = i;
       } else if (i === WIND && this.charge > 0.15) {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
-        if (this.form === 'Wind') this._pulse(5.0, mx, mz, R, 1, dx, dz, (12 + 33 * this.charge) * 0.9, 0, ay, 0.7);
-        else this._pulse(4.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (16 + 34 * this.charge) * 0.9, 1, ay, 0.7);
+        if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (12 + 33 * this.charge) * 0.9, 0, ay, 0.7);
+        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (16 + 34 * this.charge) * 0.9, 1, ay, 0.7);
       }
       this.active = -1; this.charge = 0;
     }
@@ -156,6 +156,23 @@ export class Powers {
       const p = this.pulses[k];
       if (p.t > 0) { const a = p.args, env = Math.min(1, p.t / (p.T * 0.5)); this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[0], a[1], a[8], a[9]); p.t -= dt; }
       else this._clear(4 + k);
+    }
+    // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off
+    const b = this.b;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12;
+      if (b[o + 3] !== 1 || b[o + 7] < 0.5 || b[o + 6] <= 0) continue;
+      let wx = 0, wz = 0;
+      for (let j = 0; j < 8; j++) {
+        const q = j * 12;
+        if (j === k || b[q + 3] !== 1 || b[q + 7] > 0.5 || b[q + 6] <= 0) continue;
+        const d = Math.hypot(b[o] - b[q], b[o + 1] - b[q + 1]) / Math.max(b[q + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
+        wx += b[q + 4] * b[q + 6] * f; wz += b[q + 5] * b[q + 6] * f;
+      }
+      const w = Math.hypot(wx, wz);
+      if (w <= 0) continue;
+      b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
+      if (k >= 4) { const a = this.pulses[k - 4].args; a[0] += wx * dt * 0.6; a[1] += wz * dt * 0.6; }
     }
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
     if (hole.on) {

@@ -36,6 +36,13 @@ function palm() {
     const a = j * sides + i, b = j * sides + (i + 1) % sides;
     m.quad(a, a + sides, b + sides, b);
   }
+  // roots: five strands spreading down from the foot (under the ground until the tree is pulled out)
+  for (let r = 0; r < 5; r++) {
+    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 0.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 0.1);
+    const c = m.vert(ca * 0.55, -0.55, sa * 0.55, ca, 0.3, sa, 0, 0.1), d = m.vert(ca * (0.95 + 0.2 * (r % 2)), -1.25 - 0.2 * (r % 3), sa * (0.95 + 0.2 * (r % 2)), ca, 0.3, sa, 0, 0.1);
+    m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
+  }
   // fronds: each a feather that rises from the crown and droops, its two halves folded down along the rib
   const fronds = 11, segs = 7;
   for (let f = 0; f < fronds; f++) {
@@ -95,9 +102,39 @@ function grass() {
   return m;
 }
 
-const BUILD = { palm, scrub, grass };
+// A pine: a straight trunk and five tiers of drooping boughs, each a cone. Parts 4 (trunk) and 5 (needles):
+// in the shader they behave as a palm's trunk and fronds do, with a pine's own shape and colour.
+function pine() {
+  const m = meshBuilder();
+  const sides = 6, H = 9.0;
+  for (let j = 0; j < 2; j++) for (let i = 0; i < sides; i++) {
+    const a = i / sides * Math.PI * 2, r = j ? 0.07 : 0.24, y = j ? H * 0.82 : 0;
+    m.vert(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), j ? 0.5 : 0, 4.3);
+  }
+  for (let i = 0; i < sides; i++) m.quad(i, sides + i, sides + (i + 1) % sides, (i + 1) % sides);
+  for (let r = 0; r < 5; r++) {            // roots
+    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 4.1);
+    const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.1, -1.1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 4.1);
+    m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
+  }
+  const tiers = 5, seg = 7;
+  for (let t = 0; t < tiers; t++) {
+    const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
+    const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
+    const first = m.v.length / 8;
+    for (let i = 0; i < seg; i++) {
+      const a = i / seg * Math.PI * 2 + tw, r = rad * (i % 2 ? 0.86 : 1.0);
+      m.vert(Math.cos(a) * r, y0 - 0.35 * (i % 2 ? 0 : 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.83, Math.sin(a) * 0.55, 0.5 + 0.5 * u, 5 + 0.55 + 0.4 * ((i * 0.37 + t * 0.21) % 1));
+    }
+    for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+  }
+  return m;
+}
+
+const BUILD = { palm, scrub, grass, pine };
 // How far each kind is drawn (m). Grass and scrub shrink away over the last quarter, so nothing pops.
-const REACH = { palm: 3200, scrub: 430, grass: 125 };
+const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200 };
 
 export const PLANTS = /* wgsl */`
 ${FRAME}
@@ -110,6 +147,7 @@ ${FRAME}
 @group(1) @binding(6) var tPaint : texture_2d<f32>;
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
 @group(1) @binding(8) var tE : texture_2d<f32>;         // marks: cracked, pressed down, flattened 0..1
+@group(1) @binding(9) var tM : texture_2d<f32>;         // z: how high what has been lifted hangs here (m)
 ${FIELD_READ}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
@@ -117,7 +155,9 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
   let base = inst.xy; let size = inst.z; let own = inst.w;
-  let kind = i32(floor(a.y)); let tone = fract(a.y);
+  // (a pine's trunk and needles, parts 4 and 5, behave as a palm's trunk and fronds, parts 0 and 1)
+  let part = i32(floor(a.y)); let tone = fract(a.y);
+  let pine = part >= 4; var kind = part; if (pine) { kind = part - 4; }
   let uv = base / F.map.x;
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
@@ -148,23 +188,39 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
   // ---- how much of it is left: grass and scrub by the fuel on the ground, a palm's fronds by its canopy
   var alive = 1.0; var reach = 1.0e9;
+  // burnt down: where the ground is charred and nothing of the crown is left, the trunk is a stump and the rest is gone
+  let burnt = smoothstep(0.7, 1.0, X.x) * (1.0 - clamp(X.y * 6.0, 0.0, 1.0));
   if (kind >= 2) {
     alive = smoothstep(0.012, 0.10, S.z);
-    p.y *= 0.22 + 0.78 * alive;
+    p.y *= (0.22 + 0.78 * alive) * (1.0 - 0.9 * smoothstep(0.5, 1.0, X.x) * (1.0 - alive));
     reach = select(${REACH.scrub.toFixed(1)}, ${REACH.grass.toFixed(1)}, kind == 3) * F.air.w;
   } else if (kind == 1) {
     alive = clamp(X.y * 3.5, 0.0, 1.0);
-    p = CROWN + (p - CROWN) * mix(0.30, 1.0, alive) - vec3f(0.0, (1.0 - alive) * a.x * 1.2, 0.0);
+    if (pine) {
+      let k = mix(0.18, 1.0, alive) * (1.0 - burnt);
+      p = vec3f(p.x * k, p.y * mix(1.0, 0.10, burnt), p.z * k);
+    } else {
+      let crown = vec3f(CROWN.x * (1.0 - burnt), CROWN.y * mix(1.0, 0.10, burnt), 0.0);
+      p = crown + (p - CROWN) * mix(0.30, 1.0, alive) * (1.0 - burnt) - vec3f(0.0, (1.0 - alive) * a.x * 1.2 * (1.0 - burnt), 0.0);
+    }
+  } else if (p.y > 0.0) {
+    let tt = clamp(p.y / CROWN.y, 0.0, 1.0);
+    p = vec3f(p.x - CROWN.x * tt * tt * burnt * select(1.0, 0.0, pine), p.y * mix(1.0, 0.10, burnt), p.z);
   }
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
   if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
-  // flattened by heavy gravity: a palm is thrown down the way it leaned, small plants are pressed to the ground
+  // lifted: where gravity is turned upward, everything that grows comes out of the ground and hangs at its own height
+  let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  // (only what has been pulled out hangs: where what is in the air hangs high, and the plant has come loose)
+  let hang = textureSampleLevel(tM, sLin, uv, 0.0).z * smoothstep(0.05, 0.5, flat) * (0.25 + 0.45 * fract(own * 7.3));
+  let afloat = clamp(hang / 1.5, 0.0, 1.0);
+  // flattened by heavy gravity, or pulled out by the lift and let fall: a palm lies the way it leaned, small plants lie flat
   if (flat > 0.01) {
     if (kind <= 1) {
-      let fall = flat * 1.42; let cf = cos(fall); let sf = sin(fall);
+      let fall = flat * (1.0 - 0.75 * afloat) * 1.42; let cf = cos(fall); let sf = sin(fall);
       let along = ca * p.x + sa * p.z; let across = -sa * p.x + ca * p.z;
       let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * flat * a.x);
       p = vec3f(ca * a2 - sa * across, y2, sa * a2 + ca * across);
@@ -177,17 +233,16 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let t = F.cam.w;
   let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * (3.1 + sp * 0.35) + own * 81.0) * 0.4;
   var limp = 0.5;                                         // metres the tip can be pushed over
-  if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
+  if (pine) { limp = select(1.3, 0.6, kind == 0) * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
   if (kind == 1) { p.y += sin(t * (2.0 + sp * 0.5) + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
   // gravity changed by a power: made lighter they float up, heavier they sag, and a sideways pull drags them over
-  let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
   let give = limp * a.x * a.x;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
 
-  var world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8 + own * 30.0) * 0.25 * afloat, h + p.y + hang, base.y + p.z + cos(F.cam.w * 0.7 + own * 17.0) * 0.25 * afloat);
   // torn out by a black hole: it is drawn toward the hole, thinning as it goes, and does not come back
   if (taken > 0.0) {
     let k = taken * taken;
@@ -200,7 +255,15 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // ---- colour
   var c = vec3f(0.5);
   let foot = 0.55 + 0.45 * a.x;                           // darker low down, where less light gets in
-  if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
+  if (pine) {
+    if (kind == 0) { c = mix(vec3f(0.16, 0.11, 0.08), vec3f(0.28, 0.20, 0.14), tone); }
+    else {
+      // dark needles, and snow lying on the boughs where it is cold (most at their tips and on their upper sides)
+      c = mix(mix(vec3f(0.035, 0.085, 0.045), vec3f(0.08, 0.15, 0.07), tone), vec3f(0.30, 0.20, 0.10), 1.0 - alive) * (0.8 + 0.3 * own);
+      c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.66, 0.95, tone + n0.y * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.75);
+    }
+  }
+  else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
   else if (kind == 1) { c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * a.x) * (0.85 + 0.3 * own); }
   else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
   else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
@@ -243,10 +306,10 @@ export class Plants {
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4; this.half = pl.chunk / 2;
-    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v')]);
+    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v')]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
-      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k)]));
+      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k)]));
     this.pipeline = await renderPipeline(device, 'plants', [lFrame, this.layout], PLANTS, {
       buffers: [
         { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
@@ -263,7 +326,7 @@ export class Plants {
     pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
     let draws = 0, tris = 0;
     for (const k of this.kinds) {
-      const ch = k.chunks, far = k.reach * (k.name === 'palm' ? 1 : scale) + half * 1.42;
+      const ch = k.chunks, far = k.reach * (k.reach > 1000 ? 1 : scale) + half * 1.42;
       for (let i = 0; i < ch.length; i += 4) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
         if (dx * dx + dz * dz > far * far) continue;

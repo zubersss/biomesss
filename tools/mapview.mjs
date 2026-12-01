@@ -8,7 +8,7 @@ const { n, size } = place.meta, cell = size / n;
 const t0 = Date.now();
 const m = place.generate(n, size, 7, () => {});
 const ms = Date.now() - t0;
-const top = k => m.ground[k] + m.layers[k * 4] + m.layers[k * 4 + 1];
+const top = k => m.ground[k] + m.layers[k * 4] + m.layers[k * 4 + 1] + (m.ice ? m.ice[k] : 0);
 const i0 = X0 ? Math.floor(+X0 / cell) : 0, j0 = Z0 ? Math.floor(+Z0 / cell) : 0, i1 = X1 ? Math.ceil(+X1 / cell) : n, j1 = Z1 ? Math.ceil(+Z1 / cell) : n;
 const w = i1 - i0, h = j1 - j0, px = Buffer.alloc((w * 3 + 1) * h);
 const sun = place.meta.sky ? place.meta.sky.sunDir : [0.55, 0.42, 0.42], sl = Math.hypot(...sun);
@@ -34,6 +34,7 @@ for (let j = j0; j < j1; j++) {
     c = mix(c, [0.62, 0.40, 0.30], P[0]); c = mix(c, [0.60, 0.56, 0.50], P[1]); c = mix(c, [0.80, 0.76, 0.68], P[2]);
     c = mix(c, [0.93, 0.74, 0.46], Math.min(1, sand * 3));
     c = mix(c, [0.55, 0.62, 0.25], Math.min(1, fuel)); c = mix(c, [0.10, 0.40, 0.15], Math.min(1, palms));
+    c = mix(c, [0.93, 0.95, 0.98], Math.min(1, m.layers[k * 4 + 1] * 4)); if (m.ice && m.ice[k] > 0) c = mix(c, [0.55, 0.78, 0.92], 0.8);
     const sh = 0.35 + 1.0 * light;
     c = [c[0] * sh, c[1] * sh, c[2] * sh];
     if (water > 0.01) c = mix(c, [0.05, 0.35, 0.55], Math.min(1, 0.5 + water * 0.3));
@@ -47,4 +48,5 @@ const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4
 fs.writeFileSync(out, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(px)), chunk('IEND', Buffer.alloc(0))]));
 const at = (x, z) => { const k = Math.floor(z / cell) * n + Math.floor(x / cell); return { ground: +m.ground[k].toFixed(1), sand: +m.layers[k * 4].toFixed(2), water: +m.layers[k * 4 + 3].toFixed(2) }; };
 console.log(JSON.stringify({ place: id, builtInMs: ms, heights: [+lo.toFixed(1), +hi.toFixed(1)], sand_m3: Math.round(sandVol), water_m3: Math.round(waterVol),
+  snow_m3: Math.round(m.layers.reduce((t, v, i) => i % 4 === 1 ? t + v : t, 0) * cell * cell), plants: m.plants ? m.plants.kinds.map(q => q.name + ' ' + [...q.chunks].filter((v, i) => i % 4 === 1).reduce((a, b) => a + b, 0)).join(', ') : '',
   sandCellsSteeperThanItHolds: steepSand, steepestDeepSand: +maxSandSlope.toFixed(2), start: at(...place.meta.start), sources: m.sources, out }));

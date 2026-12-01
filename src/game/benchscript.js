@@ -56,6 +56,18 @@ export function testScript(totalSeconds = 600) {
 // The quick check, a little over two minutes: no ladder and no parts table, only the places where the last
 // benchmark stuttered or the governor wavered. Enough to tell whether a fix worked.
 export function checkScript(place = 'test') {
+  if (place === 'snow') return [
+    { name: 'from the moraine: the lake and the peak, then down onto the ice', dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, 'walk']] },
+    { name: 'on the ice: heat, wind over the melt, a crush', dur: 30, at: [1560, 1500], yaw: 0.9, face: 0.9,
+      casts: [{ t: 2, power: FIRE, hold: 6, pitch: 0.08 }, { t: 10, power: WIND, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE, hold: 4, pitch: 0.08, dir: [0, 1] }] },
+    { name: 'among the pines: fire, wind into it, water on it, a lift', dur: 36, at: [1010, 2240], yaw: 0.6, face: 0.6,
+      casts: [{ t: 2, power: FIRE, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }] },
+    { name: 'on the slope: a slam for a slide, a whirl in the snow, two winds', dur: 36, at: [1820, 1560], yaw: -0.9, face: -0.9, pitch: 0.0,
+      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER, hold: 6, pitch: 0.04, area: 0.3 }] },
+    { name: 'a gather that falls in on itself, and a run down the valley', dur: 34, at: [1392, 1716], yaw: 3.9, jumpEvery: 6,
+      go: [[1340, 1790, 'walk'], [1250, 1920, 'sprint'], [1150, 2060, 'sprint'], [1040, 2200, 'sprint']],
+      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.10, area: 0 }, { t: 14, power: ICE }, { t: 16, power: FIRE }, { t: 18, power: WATER }] },
+  ];
   if (place === 'desert') return [
     { name: 'oasis from the rock, then down into the grass', dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, 'walk']] },
     { name: 'under the palms: wind, fire in the grass, water on it', dur: 32, at: [985, 2140], yaw: -1.0, face: -1.0,

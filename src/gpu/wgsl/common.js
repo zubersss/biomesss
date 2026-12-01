@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 176;
+export const FRAME_FLOATS = 224;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -30,6 +30,10 @@ struct Frame {
   streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
   hole2 : vec4f,        // its radius of no return (m), how far it pulls (m), how far through its life 0..1, its last flash 0..1
+  // the colours of this place's bare land: 0 rock dark (w: how strongly it is banded), 1 rock light, 2 rock pale,
+  // 3 earth dark, 4 earth light, 5 sand dark, 6 sand light, 7 gravel dark, 8 gravel light, 9 turf dry, 10 turf green,
+  // 11 dust in a storm
+  pal : array<vec4f, 12>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
@@ -112,7 +116,7 @@ fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
   let tau = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
   let amt = 1.0 - exp(-tau);
-  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * vec3f(0.80, 0.60, 0.40);
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
   let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
   return mix(col, airC, amt);
 }

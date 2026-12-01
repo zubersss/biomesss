@@ -154,7 +154,10 @@ export class Benchmark {
     this.topSlot[i] = top; this.topMs[i] = ms[top] || 0;
     if (this.mode[i] !== PLAY) return;
     // times are also added up as work at full clock (time x how fast the GPU was clocked on that frame)
-    const ref = this.h.info().ref, clock = ref > 0 && this.refMs[i] > 0 ? Math.min(1, ref / this.refMs[i]) : 1;
+    // (the reference stage takes turns with others: on a frame without it, its last reading stands. Build 25's report
+    // counted such frames at full clock, which overstated every stage that runs on them.)
+    if (this.refMs[i] > 0) this._lastRef = this.refMs[i];
+    const ref = this.h.info().ref, clock = ref > 0 && this._lastRef > 0 ? Math.min(1, ref / this._lastRef) : 1;
     this.slotFrames++;
     for (let k = 0; k < this.slotSum.length; k++) if (ms[k] > 0) { this.slotSum[k] += ms[k]; this.slotWork[k] += ms[k] * clock; this.slotRuns[k]++; }
   }

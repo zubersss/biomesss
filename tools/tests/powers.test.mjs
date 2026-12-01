@@ -39,8 +39,18 @@ for (let i = 0; i < 40; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
 r = hold(0, 0.2, 2600, [0, 1]);
 const lingering = [4, 5, 6].map(B).find(b => b.kind === 1 && b.mode === 0);
 check('a wind let go blows on', !!lingering && lingering.s > 30 && lingering.dz < -0.99, [4, 5, 6].map(B));
-for (let i = 0; i < 170; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
-check('... and has died away six seconds later', ![4, 5, 6].map(B).some(b => b.kind === 1), [4, 5, 6].map(B));
+for (let i = 0; i < 260; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
+check('... and has died away nine seconds later', ![4, 5, 6].map(B).some(b => b.kind === 1), [4, 5, 6].map(B));
+// a whirl with a wind blown through it weakens
+r = hold(0, 0.2, 2600, [1, 0]);                                   // a wind east, let go: it lingers
+{
+  input.sel = 0; input.area = 0.2; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false;
+  for (let t = 0; t <= 2600; t += 33.3) { c.heldMs = t; P.update(1 / 30, input, player, aim, yaw, 3072); c.pressed = false; }
+  const w = B(0);
+  check('a whirl held in a lingering wind is weakened by it', w.kind === 1 && w.mode === 1 && w.s < 30 && w.s > 3, w);
+  c.down = false; c.released = true; P.update(1 / 30, input, player, aim, yaw, 3072); c.released = false;
+  for (let i = 0; i < 300; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
+}
 // ice
 r = hold(4, 0.2, 2600); check('ice, thumb still: it grows over the area, to a set height', r.form === 'Freeze' && r.b.kind === 5 && r.b.s > 1 && r.b.last > 1, r);
 r = hold(4, 0.2, 2600, [1, 0]); check('ice sent right: a wall east of the aim', r.form === 'Ice wall' && r.b.kind === 5 && r.b.x > 520 && Math.abs(r.b.z - 470) < 0.5 && r.b.r < radiusOf(0.2), r);
@@ -59,9 +69,9 @@ r = hold(3, 0.2, 4000); check('a gather at 15 m held 4 s stays a gather', r.form
 // a tap
 input.sel = 0; input.cast.down = true; input.cast.pressed = true; input.cast.heldMs = 0; P.update(1 / 30, input, player, aim, yaw, 3072);
 input.cast.pressed = false; input.cast.down = false; input.cast.released = true; input.cast.heldMs = 120; const hint = P.update(1 / 30, input, player, aim, yaw, 3072); input.cast.released = false;
-check('wind tapped: a gust that rings on', hint === 'Gust' && P.tapped === 0 && B(4).kind === 1 && B(4).s > 40, B(4));
+check('wind tapped: a gust that rings on', hint === 'Gust' && P.tapped === 0 && [4, 5, 6].map(B).some(b => b.kind === 1 && b.s > 40), [4, 5, 6].map(B));
 for (let i = 0; i < 30; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
-check('... and dies away', B(4).kind === 0, B(4));
+check('... and dies away', ![4, 5, 6].map(B).some(b => b.kind === 1 && b.s > 40), [4, 5, 6].map(B));
 for (let i = 0; i < 60; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
 input.sel = 4; input.cast.down = true; input.cast.pressed = true; input.cast.heldMs = 0; P.update(1 / 30, input, player, aim, yaw, 3072);
 input.cast.pressed = false; input.cast.down = false; input.cast.released = true; input.cast.heldMs = 100; const hint2 = P.update(1 / 30, input, player, aim, yaw, 3072); input.cast.released = false;

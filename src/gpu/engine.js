@@ -69,8 +69,15 @@ export class Engine {
     this.lFrame = layout(device, 'frame', [L.ubo(0, 'vf')]);
     this.bgFrame = bindGroup(device, 'frame', this.lFrame, [this.frameUBO]);
 
+    // ---- the colours of this place's bare land (the desert's, where a place names none), and of its storms
+    const P = map.meta.palette || {}, dustC = (map.meta.sky && map.meta.sky.dust) || [0.80, 0.60, 0.40];
+    const pal = [[...(P.rockDark || [0.50, 0.25, 0.14]), P.banding === undefined ? 1 : P.banding], P.rockLight || [0.72, 0.45, 0.27], P.rockPale || [0.80, 0.60, 0.40],
+      P.earthDark || [0.36, 0.23, 0.15], P.earthLight || [0.50, 0.36, 0.24], P.sandDark || [0.62, 0.33, 0.15], P.sandLight || [0.78, 0.50, 0.25],
+      P.gravelDark || [0.40, 0.31, 0.24], P.gravelLight || [0.52, 0.42, 0.33], P.turfDry || [0.52, 0.42, 0.20], P.turfGreen || [0.20, 0.30, 0.09], dustC];
+    this.palette = new Float32Array(48); pal.forEach((c, i) => { this.palette[i * 4] = c[0]; this.palette[i * 4 + 1] = c[1]; this.palette[i * 4 + 2] = c[2]; this.palette[i * 4 + 3] = c[3] || 0; });
     // ---- terrain
     this.lod = new TerrainLOD(map);
+    { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; } this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
     const idx = new Uint16Array(GRID * GRID * 6);
@@ -234,6 +241,7 @@ export class Engine {
     const lf = sky.leaf || [0.80, 0.40, 0.08, 1]; u[132] = lf[0]; u[133] = lf[1]; u[134] = lf[2]; u[135] = lf[3];
     u.set(this.sim.streams, 136);
     if (scene.hole) u.set(scene.hole, 168);
+    u.set(this.palette, 176);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;

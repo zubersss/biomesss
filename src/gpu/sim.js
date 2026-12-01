@@ -171,7 +171,7 @@ export class Sim {
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
@@ -186,8 +186,8 @@ export class Sim {
       L: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(map.layers[k * 4]); d[k * 4 + 1] = toHalf(map.layers[k * 4 + 1]); d[k * 4 + 2] = toHalf(map.layers[k * 4 + 2]); } return d; },
       D: () => { const d = new Float32Array(n * n); for (let k = 0; k < n * n; k++) d[k] = map.layers[k * 4 + 3]; return d; },
       // the solid surface must agree exactly with what the 16-bit sand and snow hold
-      H: () => { const d = new Float32Array(n * n), t = Sim.halfTable; for (let k = 0; k < n * n; k++) d[k] = map.ground[k] + t[toHalf(map.layers[k * 4])] + t[toHalf(map.layers[k * 4 + 1])]; return d; },
-      V: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4 + 3] = toHalf(map.layers[k * 4 + 3]); return d; },
+      H: () => { const d = new Float32Array(n * n), t = Sim.halfTable, ice = map.ice; for (let k = 0; k < n * n; k++) d[k] = map.ground[k] + t[toHalf(map.layers[k * 4])] + t[toHalf(map.layers[k * 4 + 1])] + (ice ? t[toHalf(ice[k])] : 0); return d; },
+      V: () => { const d = new Uint16Array(n * n * 4), ice = map.ice; for (let k = 0; k < n * n; k++) { d[k * 4 + 3] = toHalf(map.layers[k * 4 + 3]); if (ice) d[k * 4 + 2] = toHalf(ice[k]); } return d; },
       S: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(map.soil[k * 4 + 2]); d[k * 4 + 1] = toHalf(map.meta.airTemp - Math.max(0, map.ground[k]) * this.lapse); d[k * 4 + 2] = toHalf(map.soil[k * 4]); } return d; },
       X: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map.soil[k * 4 + 3]); return d; },
       wind: f => { const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let k = 0; k < f.n * f.n; k++) { d[k * 4] = wx; d[k * 4 + 1] = wz; } return d; },
@@ -226,7 +226,7 @@ export class Sim {
     u[0] = world.dt; u[1] = world.time; u[2] = this.map.cell; u[3] = this.n;
     u[4] = m.seaLevel; u[5] = m.airTemp; u[6] = this.lapse; u[7] = this.steps;
     u[8] = world.wind[0]; u[9] = world.wind[1]; u[10] = world.gust || 0; u[11] = world.rain || 0;
-    u[12] = world.sunDir[0]; u[13] = world.sunDir[1]; u[14] = world.sunDir[2]; u[15] = 1;
+    u[12] = world.sunDir[0]; u[13] = world.sunDir[1]; u[14] = world.sunDir[2];
     u[16] = world.sea.tide; u[17] = world.sea.swell; u[18] = world.sea.period; u[19] = world.sea.dir;
     const cam = world.cam;
     u[20] = cam.x; u[21] = cam.y; u[22] = cam.z; u[24] = cam.dx; u[25] = cam.dy; u[26] = cam.dz;
@@ -261,6 +261,13 @@ export class Sim {
       else if (kind === 4 && ((b[k + 7] > 0.5 && b[k + 7] < 1.5) || (b[k + 7] > 2.5 && b[k + 11] > 0)) && b[k + 6] > 0) heavy = 1;
     }
     for (let i = ns; i < 4; i++) st[i * 8 + 3] = 0;
+    // (a power is changing gravity somewhere: any gravity brush, or the black hole)
+    let gravOn = world.hole && world.hole[3] > 0 ? 1 : 0; for (let i = 0; i < MAX_BRUSHES; i++) if (b[i * 12 + 3] === 4 && b[i * 12 + 6] > 0) gravOn = 1;
+    u[15] = gravOn;
+    // flags, so that the stages need not look for what is not there
+    let light = 0; for (let i = 0; i < MAX_BRUSHES; i++) if (b[i * 12 + 3] === 4 && b[i * 12 + 7] > 2.5 && b[i * 12 + 11] < 0 && b[i * 12 + 6] > 0) light = 1;
+    const wl = world.whirls;
+    u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);
