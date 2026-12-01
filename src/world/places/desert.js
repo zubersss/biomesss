@@ -19,6 +19,8 @@ export const meta = {
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
   sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.35, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
+  // the desert in bloom: desert gold, sand verbena's magenta, the pale cream of dune primrose; open, low, on grey-green stems
+  flowers: { colors: [[1.0, 0.70, 0.08], [0.82, 0.15, 0.50], [0.99, 0.93, 0.76]], centre: [0.42, 0.22, 0.04], stem: [0.30, 0.36, 0.17], cup: 0.16, head: 0.088, height: 0.33 },
 };
 
 const WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
@@ -54,7 +56,8 @@ export function generate(n, size, seed, progress) {
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves, water (depths in m)
   const soil = new Float32Array(n * n * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(n * n * 4);        // for the picture: rock, gravel, cracked mud, how green
-  const veg = new Uint8Array(n * n * 3);          // how thickly plants stand: palms, scrub, grass
+  const veg = new Uint8Array(n * n * 6);          // how thickly plants stand: palms, scrub, grass, thorn trees, aloes, reeds
+  const bloom = new Uint8Array(n * n);            // how thickly flowers grow
   const wl = Math.hypot(meta.wind[0], meta.wind[1]), wx = meta.wind[0] / wl, wz = meta.wind[1] / wl;
 
   // ---- the wadi: distance to it and distance along it, worked out on a coarse grid and blended between
@@ -182,9 +185,23 @@ export function generate(n, size, seed, progress) {
       const grass = lush * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
       const scrub = smooth(hw - 3, hw + 6, dWadi) * smooth(hw + 60, hw + 16, dWadi) * smooth(0.02, 0.32, patch + 0.12) * (1 - playa) * (sWadi > MOUTH - 150 ? 1 : 0) * 0.7;
       const tufts = smooth(0.26, 0.42, fbm(x / 21, z / 21, 2, seed + 83)) * smooth(1.2, 0.35, sand) * flatRock * (1 - playa) * 0.28;
-      const palms = smooth(52, 68, od) * smooth(185, 115, od) * smooth(-0.12, 0.22, fbm(x / 48, z / 48, 2, seed + 85) + 0.08)
-        + smooth(hw + 34, hw + 10, dWadi) * smooth(hw - 2, hw + 8, dWadi) * smooth(MOUTH + 260, MOUTH + 60, sWadi) * smooth(MOUTH - 120, MOUTH + 20, sWadi) * smooth(0.0, 0.3, patch) * 0.8;
-      const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts)) * (1 - smooth(0.3, 0.6, rock));
+      // (palms: a thick grove round the pool thinning outward, and a long line of them down the wadi from its mouth)
+      const palms = smooth(52, 68, od) * smooth(250, 120, od) * smooth(-0.22, 0.14, fbm(x / 48, z / 48, 2, seed + 85) + 0.08)
+        + smooth(hw + 40, hw + 10, dWadi) * smooth(hw - 2, hw + 8, dWadi) * smooth(MOUTH + 760, MOUTH + 260, sWadi) * smooth(MOUTH - 120, MOUTH + 20, sWadi) * smooth(-0.1, 0.3, patch) * 0.8;
+      // thorn trees: flat-topped, standing apart on the plain round the oasis and back from the wadi's banks
+      const thorn = (smooth(hw + 170, hw + 50, dWadi) * smooth(hw + 6, hw + 24, dWadi) * (sWadi > MOUTH - 100 ? 0.7 : 0) + smooth(600, 320, od) * smooth(170, 250, od) * 0.65)
+        * smooth(0.0, 0.34, fbm(x / 72, z / 72, 2, seed + 87) + 0.12) * smooth(1.6, 0.6, sand) * flatRock * (1 - playa);
+      // aloes: rosettes of thick leaves on stony ground and at the foot of the rocks
+      const aloe = smooth(0.18, 0.40, fbm(x / 26, z / 26, 2, seed + 89)) * Math.min(1, smooth(0.02, 0.2, rock) * smooth(0.6, 0.3, rock) + gravel * 0.5 + 0.22 * smooth(0.8, 0.3, sand) * flatRock) * (1 - playa) * (1 - bedMask);
+      // reeds: a belt of them round the pool, in the shallows and on the wet margin
+      const reed = smooth(104, 86, od) * smooth(56, 70, od) * (0.5 + 0.5 * smooth(-0.3, 0.2, patch));
+      // ---- flowers: the desert in bloom. Carpets round the oasis and along the wadi's banks, and drifts of them over
+      // the thin sand between the dunes; none on rock, in the riverbed, on the playa or on deep sand
+      const drift = smooth(-0.10, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
+      const bloomAt = Math.max(smooth(540, 260, od) * smooth(56, 86, od), smooth(hw + 150, hw + 40, dWadi) * smooth(hw - 2, hw + 10, dWadi) * (sWadi > MOUTH - 200 ? 0.9 : 0),
+        smooth(0.06, 0.32, fbm(x / 190, z / 190, 3, seed + 93)) * 0.9);
+      const bloomHere = Math.min(1, bloomAt * (0.22 + 0.78 * drift)) * smooth(2.6, 1.0, sand) * flatRock * (1 - playa) * (1 - bedMask);
+      const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts, aloe * 0.3, reed * 0.5, bloomHere * 0.42)) * (1 - smooth(0.3, 0.6, rock));
 
       // ---- water: the oasis pool, filled to the level its spring holds
       let water = 0;
@@ -194,10 +211,13 @@ export function generate(n, size, seed, progress) {
       layers[k * 4] = Math.max(0, sand); layers[k * 4 + 3] = water;
       soil[k * 4] = water > 0 ? 0 : fuel; soil[k * 4 + 1] = rock;
       soil[k * 4 + 2] = water > 0 ? 1 : Math.max(smooth(150, 60, od) * 0.75, 0);
-      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, palms);
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palms, thorn * 0.55));
       const dry = water > 0 || rock > 0.4 ? 0 : 1;
-      veg[k * 3] = Math.round(255 * Math.min(1, palms) * dry); veg[k * 3 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry);
-      veg[k * 3 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+      veg[k * 6] = Math.round(255 * Math.min(1, palms) * dry); veg[k * 6 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry);
+      veg[k * 6 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+      veg[k * 6 + 3] = Math.round(255 * Math.min(1, thorn) * dry); veg[k * 6 + 4] = Math.round(255 * Math.min(1, aloe) * dry);
+      veg[k * 6 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
+      bloom[k] = Math.round(255 * bloomHere * dry);
       paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
       paint[k * 4 + 2] = Math.round(255 * mud); paint[k * 4 + 3] = Math.round(255 * Math.min(1, lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5));
     }
@@ -213,10 +233,13 @@ export function generate(n, size, seed, progress) {
   const sources = [{ x: OASIS[0], z: OASIS[1], rate: 0.035, radius: 14, level: meta.poolLevel }];
   // Plants, placed by rule from how thickly each kind stands: x, z, size, a number of its own (0..1)
   const plants = scatter(n, size, [
-    { name: 'palm', spacing: 10, of: k => veg[k * 3] / 255 * 0.8, size: [0.78, 1.3], seed: seed + 101 },
-    { name: 'scrub', spacing: 4.2, of: k => veg[k * 3 + 1] / 255, size: [0.7, 1.5], seed: seed + 103 },
-    { name: 'grass', spacing: 1.2, of: k => veg[k * 3 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
+    { name: 'palm', spacing: 7, of: k => veg[k * 6] / 255 * 0.85, size: [0.6, 1.4], seed: seed + 101 },
+    { name: 'thorn', spacing: 15, of: k => veg[k * 6 + 3] / 255 * 0.8, size: [0.7, 1.35], seed: seed + 107 },
+    { name: 'scrub', spacing: 3.4, of: k => veg[k * 6 + 1] / 255, size: [0.7, 1.6], seed: seed + 103 },
+    { name: 'aloe', spacing: 3.6, of: k => veg[k * 6 + 4] / 255 * 0.8, size: [0.7, 1.7], seed: seed + 109 },
+    { name: 'reed', spacing: 0.8, of: k => veg[k * 6 + 5] / 255 * 0.85, size: [0.8, 1.5], seed: seed + 111 },
+    { name: 'grass', spacing: 1.1, of: k => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
   ]);
-  return { ground, layers, soil, paint, sources, plants };
+  return { ground, layers, soil, paint, sources, plants, bloom };
 }
 meta.poolLevel = 22.9;

@@ -1,5 +1,6 @@
 import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
+import { FLORA, FLORA_CELL } from './sim.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -26,10 +27,31 @@ ${FRAME}
 @group(1) @binding(14) var sTri : sampler;
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
+@group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
 ${FIELD_READ}
 ${SKY}
 ${MARK}
 ${CLOUD_SAMPLE}
+${FLORA}
+// The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
+// simulation works them in (they are too small for the wind's own grid).
+fn flWind(base : vec2f, field : vec2f) -> vec2f {
+  var wnd = field; var Sx = vec2f(0.0); var Fx = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
+  }
+  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
+  for (var i = 0; i < 4; i++) {
+    let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
+    if (f <= 0.0) { continue; }
+    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
+  }
+  return wnd;
+}
 
 struct VOut {
   @builtin(position) pos : vec4f,
@@ -236,6 +258,62 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c = mix(c, iceC, ice);
     // a dusting of snow on the ice lies in drifts
     c = mix(c, vec3f(0.92, 0.94, 0.98), snow * smoothstep(0.42, 0.68, nMid.r + (nNear.g - 0.5) * 0.2) * 0.85);
+  }
+
+  // ---- flowers. Near the eye they are drawn one by one; everywhere else they are painted here: each clump a dab
+  // of its colour where it stands (the same clumps, by the same numbers, as the ones drawn one by one), running
+  // together into strokes of colour further off and into a wash of the field's mixed colour far away. The dabs
+  // lean with the wind as the flowers do, so a far field ripples as the wind passes over it.
+  if (F.flora[0].w > 0.5) {
+    let B = textureSampleLevel(tB, sLin, uv, 0.0);
+    if (B.x > 0.004) {
+      let fine = 1.0 - smoothstep(0.10, 0.28, px); let strokes = 1.0 - smoothstep(0.6, 1.7, px);
+      var q = xz;
+      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * F.flora[3].w * 0.9; }
+      let tone = floraTone(xz);
+      let c0 = F.flora[0].rgb; let c1 = F.flora[1].rgb; let c2 = F.flora[2].rgb;
+      // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
+      var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
+      var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
+      if (strokes > 0.0) {
+        // nearer: strokes of single colours, about a metre across
+        let k = smoothstep(0.22, 0.78, flNoise(q / 0.95, 21u));
+        var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
+        sc *= 0.84 + 0.32 * flNoise(q / 0.31, 23u);
+        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / 0.6, 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
+        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
+      }
+      if (fine > 0.0) {
+        // nearer still: every clump its own dab
+        let cs = ${FLORA_CELL};
+        let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
+        var dcol = vec3f(0.0); var dcov = 0.0;
+        for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
+          let g = g0 + vec2i(i, j);
+          if (B.x <= 0.02 + 0.9 * flHash(g, 13u)) { continue; }
+          let r4 = flHash(g, 14u);
+          let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u), 0.1 + 0.8 * flHash(g, 12u))) * cs;
+          let rad = (F.flora[2].w * 1.1 + 0.07) * (0.72 + 0.6 * r4);
+          let a = 1.0 - smoothstep(rad * 0.7, rad, distance(q, mid));
+          if (a <= dcov) { continue; }
+          let r = fract(r4 * 7.31 + 0.13);
+          var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
+          dcol = dc * (0.80 + 0.30 * fract(r4 * 13.7)); dcov = a;
+        } }
+        fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
+      }
+      // their state: petals gone (stems and leaves are left), dried, charred, frosted
+      let stems = F.flora[4].rgb * 0.8;
+      fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;
+      fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
+      fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));
+      fcol = mix(fcol, vec3f(0.82, 0.90, 1.0), B.w * 0.7);
+      // where they are drawn one by one, little is painted under them; none under water or ice, or where they were torn out
+      let rim = F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y));
+      cover *= 1.0 - 0.78 * smoothstep(0.3, 7.0, rim);
+      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
+      c = mix(c, fcol, clamp(cover, 0.0, 1.0));
+    }
   }
 
   // ---- light

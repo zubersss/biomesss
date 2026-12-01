@@ -21,10 +21,11 @@ function meshBuilder() {
   };
 }
 
-function palm() {
+// (With fewer rings, sides, fronds and segments, and no roots, the same shape serves for palms seen from afar.)
+function palm(rings = 7, sides = 6, fronds = 11, segs = 7, roots = true) {
   const m = meshBuilder();
   // trunk: leaning a little, ringed
-  const rings = 7, sides = 6, at = t => [CROWN[0] * t * t, CROWN[1] * t, 0];
+  const at = t => [CROWN[0] * t * t, CROWN[1] * t, 0];
   for (let j = 0; j < rings; j++) {
     const t = j / (rings - 1), c = at(t), r = 0.25 - 0.10 * t + 0.10 * Math.max(0, 1 - t * 6);
     for (let i = 0; i < sides; i++) {
@@ -37,14 +38,13 @@ function palm() {
     m.quad(a, a + sides, b + sides, b);
   }
   // roots: five strands spreading down from the foot (under the ground until the tree is pulled out)
-  for (let r = 0; r < 5; r++) {
+  for (let r = 0; r < (roots ? 5 : 0); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 0.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 0.1);
     const c = m.vert(ca * 0.55, -0.55, sa * 0.55, ca, 0.3, sa, 0, 0.1), d = m.vert(ca * (0.95 + 0.2 * (r % 2)), -1.25 - 0.2 * (r % 3), sa * (0.95 + 0.2 * (r % 2)), ca, 0.3, sa, 0, 0.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
   // fronds: each a feather that rises from the crown and droops, its two halves folded down along the rib
-  const fronds = 11, segs = 7;
   for (let f = 0; f < fronds; f++) {
     const az = f / fronds * Math.PI * 2 + (f % 3) * 0.21;
     const low = f % 3;                                       // three tiers: up, out, hanging
@@ -104,21 +104,20 @@ function grass() {
 
 // A pine: a straight trunk and five tiers of drooping boughs, each a cone. Parts 4 (trunk) and 5 (needles):
 // in the shader they behave as a palm's trunk and fronds do, with a pine's own shape and colour.
-function pine() {
+function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
   const m = meshBuilder();
-  const sides = 6, H = 9.0;
+  const H = 9.0;
   for (let j = 0; j < 2; j++) for (let i = 0; i < sides; i++) {
     const a = i / sides * Math.PI * 2, r = j ? 0.07 : 0.24, y = j ? H * 0.82 : 0;
     m.vert(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), j ? 0.5 : 0, 4.3);
   }
   for (let i = 0; i < sides; i++) m.quad(i, sides + i, sides + (i + 1) % sides, (i + 1) % sides);
-  for (let r = 0; r < 5; r++) {            // roots
+  for (let r = 0; r < (roots ? 5 : 0); r++) {            // roots
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 4.1);
     const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.1, -1.1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 4.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
-  const tiers = 5, seg = 7;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
     const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
@@ -132,9 +131,101 @@ function pine() {
   return m;
 }
 
-const BUILD = { palm, scrub, grass, pine };
-// How far each kind is drawn (m). Grass and scrub shrink away over the last quarter, so nothing pops.
-const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200 };
+// A thorn tree (an acacia): a leaning trunk that forks into three limbs under a wide flat crown in layers.
+// Parts 6 (trunk and limbs) and 7 (crown): they behave as a pine's do, with their own shape and colours.
+function thorn() {
+  const m = meshBuilder();
+  const sides = 5, fork = [0.35, 2.5, 0.1];
+  const ring = (c, r, wind, tone) => { const first = m.v.length / 8; for (let i = 0; i < sides; i++) { const a = i / sides * Math.PI * 2; m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), wind, 6 + tone); } return first; };
+  const tube = (a, b) => { for (let i = 0; i < sides; i++) m.quad(a + i, b + i, b + (i + 1) % sides, a + (i + 1) % sides); };
+  const r0 = ring([0, 0, 0], 0.26, 0, 0.3), r1 = ring(fork, 0.17, 0.12, 0.6);
+  tube(r0, r1);
+  for (let r = 0; r < 5; r++) {            // roots
+    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 6.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 6.1);
+    const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 6.1), d = m.vert(ca * 1.1, -1.0 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 6.1);
+    m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
+  }
+  const limbs = [[-1.5, 4.5, 0.5], [1.7, 4.7, -0.6], [0.3, 4.9, 1.6]];
+  for (const e of limbs) {
+    const tip = m.vert(e[0], e[1], e[2], 0, 1, 0, 0.4, 6.75);
+    for (let i = 0; i < sides; i++) m.tri(r1 + i, tip, r1 + (i + 1) % sides);
+  }
+  // the crown: three flat umbrellas, each a shallow cone of ragged edge, over the limbs and one above them all
+  const tops = [[-1.2, 4.6, 0.4, 2.3], [1.4, 4.8, -0.5, 2.5], [0.2, 5.4, 1.0, 2.9]];
+  tops.forEach((c, t) => {
+    const seg = 8, top = m.vert(c[0], c[1] + 0.55, c[2], 0, 1, 0, 0.6, 7.2 + 0.1 * t), under = m.vert(c[0], c[1] - 0.15, c[2], 0, -1, 0, 0.5, 7.05);
+    const first = m.v.length / 8;
+    for (let i = 0; i < seg; i++) {
+      const a = i / seg * Math.PI * 2 + t * 0.5, r = c[3] * (i % 2 ? 0.80 : 1.0);
+      m.vert(c[0] + Math.cos(a) * r, c[1] + (i % 2 ? 0.12 : -0.05), c[2] + Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 1.0, 7 + 0.5 + 0.45 * ((i * 0.37 + t * 0.29) % 1));
+    }
+    for (let i = 0; i < seg; i++) { m.tri(top, first + i, first + (i + 1) % seg); m.tri(under, first + (i + 1) % seg, first + i); }
+  });
+  return m;
+}
+
+// An aloe: a rosette of thick pointed leaves. Part 8: it behaves as scrub does, stiffer, in its own blue-green.
+function aloe() {
+  const m = meshBuilder();
+  const leaves = 10;
+  for (let b = 0; b < leaves; b++) {
+    const az = b / leaves * Math.PI * 2 + (b % 2) * 0.3, el = 0.45 + ((b * 7) % 5) * 0.2, len = 0.42 + ((b * 3) % 4) * 0.08;
+    const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
+    const tone = 8 + ((b * 0.29) % 1) * 0.99, w0 = 0.05, w1 = 0.07;
+    const a = m.vert(-sx * w0, 0, -sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone);
+    const mx = dx * len * 0.45, my = dy * len * 0.45, mz = dz * len * 0.45;
+    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone);
+    const t = m.vert(dx * len, dy * len * 1.05, dz * len, 0, 1, 0, 0.4, tone);
+    m.quad(a, bq, c, d); m.tri(d, c, t);
+  }
+  return m;
+}
+
+// Reeds: a stand of tall thin blades, some with a seed head. Part 3: they behave and are coloured as grass is.
+function reed() {
+  const m = meshBuilder();
+  const blades = 8;
+  for (let b = 0; b < blades; b++) {
+    const az = b / blades * Math.PI * 2 + (b % 2) * 0.5, len = 0.95 + ((b * 3) % 5) * 0.16, out = 0.05 + ((b * 5) % 4) * 0.035;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.022, tone = 3 + ((b * 0.31) % 1) * 0.99;
+    const bx = dx * (0.04 + ((b * 11) % 5) * 0.045), bz = dz * (0.04 + ((b * 11) % 5) * 0.045);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const tx = bx + dx * out * len * 2.4, tz = bz + dz * out * len * 2.4;
+    const t = m.vert(tx, len, tz, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
+    m.tri(a, bb, t);
+    if (b % 3 === 0) {                     // a seed head near the top
+      const hx = bx + dx * out * len * 2.0, hz = bz + dz * out * len * 2.0, hy = len * 0.86;
+      const p = m.vert(hx - sx * 0.035, hy, hz - sz * 0.035, 0, 1, 0, 0.9, 3.05), q = m.vert(hx + sx * 0.035, hy, hz + sz * 0.035, 0, 1, 0, 0.9, 3.05);
+      m.tri(p, q, m.vert(hx, hy + 0.2, hz, 0, 1, 0, 1, 3.05)); m.tri(q, p, m.vert(hx, hy - 0.1, hz, 0, 1, 0, 0.85, 3.05));
+    }
+  }
+  return m;
+}
+
+// A low shrub (juniper): a dark mound in three ragged tiers. Part 9: it behaves as scrub does, evergreen, and
+// carries snow where it is cold.
+function shrub() {
+  const m = meshBuilder();
+  const tiers = 3, seg = 6;
+  for (let t = 0; t < tiers; t++) {
+    const u = t / (tiers - 1), y0 = 0.02 + u * 0.28, y1 = y0 + 0.42 - u * 0.1, rad = 0.85 - u * 0.5, cx = (t - 1) * 0.12, cz = (t % 2) * 0.1;
+    const tip = m.vert(cx, y1, cz, 0, 1, 0, 0.5 + 0.5 * u, 9 + 0.15 + 0.2 * (t % 2));
+    const first = m.v.length / 8;
+    for (let i = 0; i < seg; i++) {
+      const a = i / seg * Math.PI * 2 + t * 0.6, r = rad * (i % 2 ? 0.78 : 1.0);
+      m.vert(cx + Math.cos(a) * r, y0 * (i % 2 ? 1 : 0.4), cz + Math.sin(a) * r, Math.cos(a) * 0.6, 0.8, Math.sin(a) * 0.6, 0.3 + 0.5 * u, 9 + 0.5 + 0.45 * ((i * 0.37 + t * 0.21) % 1));
+    }
+    for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+  }
+  return m;
+}
+
+const BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub };
+// Trees are many now: beyond a set distance a chunk of them is drawn with a plainer mesh of the same outline.
+const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 150 }, pine: { build: () => pine(3, 3, 5, false), beyond: 260 } };
+// How far each kind is drawn (m). Small plants shrink away over the last quarter, so nothing pops.
+const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430 };
 
 export const PLANTS = /* wgsl */`
 ${FRAME}
@@ -157,7 +248,9 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let base = inst.xy; let size = inst.z; let own = inst.w;
   // (a pine's trunk and needles, parts 4 and 5, behave as a palm's trunk and fronds, parts 0 and 1)
   let part = i32(floor(a.y)); let tone = fract(a.y);
-  let pine = part >= 4; var kind = part; if (pine) { kind = part - 4; }
+  // (a thorn tree's trunk and crown, parts 6 and 7, likewise; aloes and shrubs, parts 8 and 9, behave as scrub, part 2)
+  let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7; let straight = pine || thorn;
+  var kind = part; if (pine) { kind = part - 4; } else if (thorn) { kind = part - 6; } else if (part >= 8) { kind = 2; }
   let uv = base / F.map.x;
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
@@ -196,7 +289,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     reach = select(${REACH.scrub.toFixed(1)}, ${REACH.grass.toFixed(1)}, kind == 3) * F.air.w;
   } else if (kind == 1) {
     alive = clamp(X.y * 3.5, 0.0, 1.0);
-    if (pine) {
+    if (straight) {
       let k = mix(0.18, 1.0, alive) * (1.0 - burnt);
       p = vec3f(p.x * k, p.y * mix(1.0, 0.10, burnt), p.z * k);
     } else {
@@ -205,7 +298,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     }
   } else if (p.y > 0.0) {
     let tt = clamp(p.y / CROWN.y, 0.0, 1.0);
-    p = vec3f(p.x - CROWN.x * tt * tt * burnt * select(1.0, 0.0, pine), p.y * mix(1.0, 0.10, burnt), p.z);
+    p = vec3f(p.x - CROWN.x * tt * tt * burnt * select(1.0, 0.0, straight), p.y * mix(1.0, 0.10, burnt), p.z);
   }
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
   if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
@@ -233,7 +326,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let t = F.cam.w;
   let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * (3.1 + sp * 0.35) + own * 81.0) * 0.4;
   var limp = 0.5;                                         // metres the tip can be pushed over
-  if (pine) { limp = select(1.3, 0.6, kind == 0) * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
+  if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
@@ -263,8 +356,19 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
       c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.86, 1.08, tone + n0.y * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.8);
     }
   }
+  else if (thorn) {
+    if (kind == 0) { c = mix(vec3f(0.20, 0.15, 0.11), vec3f(0.36, 0.28, 0.20), tone); }
+    // (a thorn tree's crown: olive and grey-green, paler on top)
+    else { c = mix(mix(vec3f(0.10, 0.16, 0.05), vec3f(0.26, 0.31, 0.11), tone), vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.75 + 0.35 * clamp(n0.y, 0.0, 1.0)); }
+  }
   else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
   else if (kind == 1) { c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * a.x) * (0.85 + 0.3 * own); }
+  else if (part == 8) { c = mix(vec3f(0.16, 0.30, 0.20), vec3f(0.34, 0.47, 0.30), tone) * (0.7 + 0.3 * a.x + 0.25 * foot) * (0.85 + 0.3 * own); }        // an aloe: blue-green
+  else if (part == 9) {
+    // a juniper: dark, and snow lies on it where it is cold
+    c = mix(vec3f(0.04, 0.09, 0.05), vec3f(0.10, 0.17, 0.08), tone) * (0.8 + 0.3 * own) * foot;
+    c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.80, 1.05, tone + n0.y * 0.25) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.85);
+  }
   else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
   else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
@@ -298,8 +402,14 @@ export class Plants {
     const verts = [], idx = [];
     for (const k of pl.kinds) {
       const m = BUILD[k.name](); if (!m) continue;
-      this.kinds.push({ name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name] });
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null };
+      this.kinds.push(kind);
       for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
+      if (FAR[k.name]) {
+        const f = FAR[k.name].build();
+        kind.far = { firstIndex: idx.length, indexCount: f.idx.length, baseVertex: verts.length / 8, beyond: FAR[k.name].beyond };
+        for (const x of f.v) verts.push(x); for (const i of f.idx) idx.push(i);
+      }
     }
     const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1)); ib.set(idx);
     this.vb = device.createBuffer({ label: 'plants', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
@@ -331,8 +441,9 @@ export class Plants {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
         if (dx * dx + dz * dz > far * far) continue;
         if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
-        pass.drawIndexed(k.indexCount, ch[i + 1], k.firstIndex, k.baseVertex, ch[i]);
-        draws++; tris += k.indexCount / 3 * ch[i + 1];
+        const m = k.far && dx * dx + dz * dz > k.far.beyond * k.far.beyond ? k.far : k;
+        pass.drawIndexed(m.indexCount, ch[i + 1], m.firstIndex, m.baseVertex, ch[i]);
+        draws++; tris += m.indexCount / 3 * ch[i + 1];
       }
     }
     this.draws = draws; this.tris = tris;

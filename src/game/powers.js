@@ -130,12 +130,12 @@ export class Powers {
         }
       } else {
         // (the brush's mode carries how much of the power is used: at the low end there is frost and no ice to speak of)
-        const grow = (0.05 + 1.45 * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir && !whole) {
           // a wall thrown up from the aim the way it is sent: three times as long as the area is wide
           const len = Math.min(R * 3, 140), wide = Math.max(2.5, R * 0.3);
-          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12));
-        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); }
+          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12) * tall);
+        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, (whole ? 0.5 : clamp(R * 0.45, 1.2, 9)) * tall); }
       }
       hint = this.form;
     }

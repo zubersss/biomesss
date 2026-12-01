@@ -17,7 +17,8 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 4;
+export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
@@ -50,6 +51,7 @@ struct Sim {
                                  // its height, how far through its life 0..1, depth of the hole it leaves (m); [2]: the level each spring fills to (0: no limit); [3]: x how readily crowns shed leaves in a calm; y, z, w: 1 while there is a whirl / a driven wind / a lift anywhere
   whirls : array<vec4f, 4>,      // whirls (the wind power held still, and dust devils): x, z, radius, speed of the air (m/s; 0: none)
   streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
+  flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -714,7 +716,8 @@ ${SIM_COMMON}
     let b = U.brushes[i];
     if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
     // the ice power: deep cold over its area, and no fire lives in it
-    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); T = mix(T, -45.0, f * (1.0 - exp(-dt * 5.0))); fire = max(fire - fire * f * dt * 6.0, 0.0); }
+    // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
+    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
   }
   // cooling toward the air; water boils off heat, snow soaks it up while it melts
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
@@ -941,7 +944,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 // dead particle looks at a random spot near the player every frame and may be born there as whatever the fields
 // say is in the air at that spot: blown sand, drifting snow, leaves, rain, embers, flames, smoke, steam, spray,
 // or water held up by reversed gravity. Alive, it rides the same wind and gravity fields as everything else.
-// kind: 1 sand 2 snow 3 leaf 4 rain 5 ember 6 spray 7 lifted water 8 flame 9 smoke 10 steam   (fraction = its own random number)
+// kind: 1 sand 2 snow 3 leaf 4 rain 5 ember 6 spray 7 lifted water 8 flame 9 smoke 10 steam 11 petal   (fraction = its own random number;
+// a petal's says which of the place's three flower colours it is)
 export const PARTICLE_STRUCT = /* wgsl */`
 struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
 // How big a particle of each kind is: half-size in metres, the fewest pixels it may be drawn at, and the most,
@@ -959,6 +963,7 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
     case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
+    case 11 { return Look(vec2f(0.055, 0.08), 2.0, 0.02); }
     default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
   }
 }
@@ -973,6 +978,7 @@ fn particleLook(kind : i32, life : f32) -> Look {
 export const BIG_POOL = 512, BLOB_POOL = 3072;
 export const PARTICLES = /* wgsl */`
 ${SIM_COMMON}
+${FLORA}
 ${PARTICLE_STRUCT}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tD : texture_2d<f32>;
@@ -984,9 +990,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
 @group(1) @binding(8) var tK : texture_2d<f32>;
 @group(1) @binding(9) var tX : texture_2d<f32>;
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(12) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
+@group(1) @binding(11) var sLin : sampler;
+@group(1) @binding(12) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(13) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -1068,17 +1075,19 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
-        else if (b.p.w == 2.0) { flamy += f * b.e.w * (1.0 - step(0.01, sf.y)); flamyAll += f * b.e.w; }
+        else if (b.p.w == 2.0) { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
-        else if (b.p.w == 5.0) { frosty += f; }
+        else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
       }
-      var w : array<f32, 11>;
+      var w : array<f32, 12>;
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
         let gale = smoothstep(13.0, 30.0, length(wnd.xy));
-        w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; w[9] = s.w * 0.12 * gate;
+        w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; 
+        // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
+        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
         w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
       } else {
@@ -1089,13 +1098,25 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
         w[8] = (s.w * 0.4 + flamy * 0.3) * few;
+        // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
+        // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
+        // field in a storm cannot use up every particle there is.
+        if (i >= 20000u) {
+          let fb = textureSampleLevel(tB, sLin, uv, 0.0);
+          let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
+          if (bloom > 0.003) {
+            let uw = length(wnd.xy);
+            let tearP = max(uw - 9.0, 0.0) * 0.035 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
+            w[11] = bloom * (tearP * 0.6 + 0.0025 * smoothstep(3.0, 7.0, uw)) * few;
+          }
+        }
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
       }
       var total = 0.0;
-      for (var k = 1; k < 11; k++) { total += w[k]; }
+      for (var k = 1; k < 12; k++) { total += w[k]; }
       if (r3 < total) {
         var pick = r4 * total; var kind = 1;
-        for (var k = 1; k < 11; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
+        for (var k = 1; k < 12; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
         let lofted = smoothstep(0.5, 2.0, mm.z);
         var hgt = 0.2; var life = 2.0; var v = vec3f(wnd.x, wnd.w, wnd.y);
         switch kind {
@@ -1111,12 +1132,17 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           // (mostly at the ground; some higher where it is fierce; and up in the crown where a tree is burning)
           case 8 { hgt = 0.05 + r5 * 0.5 + step(0.8, r4) * r5 * 1.5 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 1.6 + 2.2 * r5, wnd.y * 0.45); }
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
+          // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
+          case 11 { hgt = mix(0.12 + r5 * 0.35, mm.z * (0.3 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1;
+                    v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
-        pt.life = life; pt.kind = f32(kind) + r6 * 0.98;
+        var own = r6 * 0.98;
+        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; } own = (ci + r6 * 0.98) / 3.0; }
+        pt.life = life; pt.kind = f32(kind) + own;
       }
     }
     parts[i] = pt;
@@ -1143,6 +1169,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
+    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; }
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
@@ -1175,7 +1202,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   var life = pt.life - dt;
   if (gone) { life = 0.0; }
   if (pos.y < sf.x + 0.02) {
-    if (kind == 3) {                    // a leaf lies where it lands, drifts on water, and is picked up again by a strong wind
+    if (kind == 3 || kind == 11) {      // a leaf or a petal lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
       if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
     } else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
@@ -1194,6 +1221,177 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       atomicAdd(&census[16 + kind], u32(4.0 * px.x * px.y / (U.c1.w * U.camDir.w) * 65536.0));
     }
   }
+}
+`;
+
+// ---------------------------------------------------------------------------------------------------------
+// Flowers. A field of their own, B, at the map's 3 m cells:
+//   B  rgba16  x: how thickly flowers grow here 0..1 (from the map; it only ever goes down: torn out by the black hole)
+//              y: how many of their petals they still have 0..1
+//              z: scorched 0..1 (up to a half: wilted by heat, dry and brown; beyond: charred)
+//              w: frosted 0..1
+// The flowers themselves are not stored: where each one stands, which colour it is and how it leans follow from
+// numbers worked out from its place, the same in the simulation (which hands the ones near the eye to the picture
+// one by one) and in the picture (which paints the far ones onto the ground as dabs). So these few functions are
+// shared by both, and use whole-number arithmetic so that both get exactly the same answers.
+export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.42;
+export const FLORA = /* wgsl */`
+fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
+fn flNoise(q : vec2f, k : u32) -> f32 {
+  let f = floor(q); let i = vec2i(f); let u0 = q - f; let u = u0 * u0 * (3.0 - 2.0 * u0);
+  return mix(mix(flHash(i, k), flHash(i + vec2i(1, 0), k), u.x), mix(flHash(i + vec2i(0, 1), k), flHash(i + vec2i(1, 1), k), u.x), u.y);
+}
+// Which colours grow where: broad drifts of one colour running into the next. Of a flower's own number 0..1,
+// below x it is the first colour, below y the second, else the third.
+fn floraTone(q : vec2f) -> vec2f {
+  let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
+  let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
+  let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
+  return vec2f(first, first + second);
+}
+// How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
+fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
+  let sp = length(wnd); let dir = wnd / max(sp, 0.01);
+  let wave = flNoise((q - dir * time * (1.5 + sp * 0.5)) / 6.5, 4u) + 0.35 * flNoise((q - dir * time * (2.4 + sp * 0.8)) / 2.1, 5u);
+  return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
+}
+`;
+// The field's own stage (every 4th frame). Petals are torn off by a hard wind (a breeze only sways them), by winds
+// meeting, by a whirl, by gravity turned up, down or sideways, by fire and by running water; heat wilts and fire
+// chars; a power's cold frosts them. Left alone they grow their petals back in a minute or two; scorched ones
+// come back only where the ground is watered.
+export const FLOWERS = /* wgsl */`
+${SIM_COMMON}
+@group(1) @binding(0) var tB : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tWind : texture_2d<f32>;
+@group(1) @binding(3) var tGrav : texture_2d<f32>;
+@group(1) @binding(4) var tV : texture_2d<f32>;
+@group(1) @binding(5) var tH : texture_2d<f32>;
+@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oB : texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let n = i32(U.a.w); let p = vec2i(id.xy);
+  if (p.x >= n || p.y >= n) { return; }
+  let b0 = textureLoad(tB, p, 0);
+  // (most of the map grows no flowers: there is nothing to work out there)
+  if (b0.x <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
+  let dt = stepDt(); let q = cellPos(p); let uv = (vec2f(p) + 0.5) / f32(n);
+  let s = textureLoad(tS, p, 0);            // wetness, temperature, fuel, fire
+  let v = textureLoad(tV, p, 0);            // water velocity x, z, ice, depth
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
+  let u = length(pw.v + wh.xy);
+  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w;
+
+  // ---- what tears petals off (share of a full head per second)
+  var tear = max(u - 9.0, 0.0) * 0.035 + pw.clash * 0.05 + wh.z * 0.03;
+  tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
+  let bh = U.extra[0];
+  var rip = 0.0;
+  if (bh.w > 0.0) { rip = bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0); tear += rip * 3.0; }
+  tear += s.w * 3.0 + smoothstep(0.2, 0.6, v.w) * (0.1 + length(v.xy) * 0.2);
+  tear += smoothstep(0.6, 1.0, frost) * 0.06;                     // frost-bitten, they drop them one by one
+  petals = max(petals - tear * dt, 0.0);
+
+  // ---- heat: hot air wilts and dries them (as far as a half); fire and flame heat char them
+  if (scorch < 0.5) { scorch = min(scorch + smoothstep(55.0, 120.0, s.y) * dt * 0.25, 0.5); }
+  scorch = min(scorch + (s.w * 1.6 + smoothstep(220.0, 420.0, s.y) * 0.8) * dt, 1.0);
+  // ---- cold: they are hardened to their own climate, not to a power's cold
+  let Tamb = U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0);
+  let bite = min(0.5, Tamb - 8.0);
+  frost = clamp(frost + (smoothstep(bite, bite - 14.0, s.y) * 0.9 - smoothstep(bite, bite + 4.0, s.y) * 0.07) * dt, 0.0, 1.0);
+  frost = max(frost, smoothstep(0.03, 0.25, v.z));                // under ice
+
+  // ---- left in peace they come back
+  let calm = step(tear, 0.001) * (1.0 - smoothstep(0.25, 0.5, scorch)) * (1.0 - smoothstep(0.2, 0.5, frost));
+  petals = min(petals + calm * dt / 80.0, 1.0);
+  let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
+  scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
+  // ---- the black hole tears them out by the roots, and they do not come back
+  grow = max(grow - rip * dt * 1.1, 0.0);
+  if (grow <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
+  textureStore(oB, p, vec4f(grow, dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
+}
+`;
+// The flowers near the eye, one by one: a square of cells that follows the camera (a little ahead of it), each cell
+// with one clump whose place within the cell, size and colours follow from the cell's own number. Every frame this
+// stage reads the fields at each clump's foot once and writes what the picture needs to draw it: where it stands,
+// how it leans in the wind (waves pass over the field), how many petals it has, and whether it is scorched,
+// frosted, flattened, lifted or on fire. Cells are stored tile by tile (16 x 16 cells) so that the picture can
+// leave out the tiles that are out of view or grow nothing.
+//   a: x, y, z of its foot; size (0: no flower here)      b: lean x, z (share of its height); flattened 0..1; in the light 0..1
+//   c: petals 0..1; scorched 0..1; frosted 0..1; on fire   d: where its first and second colours end; its own number; how weightless
+export const FLOWERS_NEAR = /* wgsl */`
+${SIM_COMMON}
+${FLORA}
+struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tB : texture_2d<f32>;
+@group(1) @binding(2) var tS : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tGrav : texture_2d<f32>;
+@group(1) @binding(5) var tE : texture_2d<f32>;
+@group(1) @binding(6) var tM : texture_2d<f32>;
+@group(1) @binding(7) var tSh : texture_2d<f32>;
+@group(1) @binding(8) var tV : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var<storage, read_write> flowers : array<Flower>;
+const GRID = ${FLORA_GRID};
+const TILE = ${FLORA_TILE};
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let c = vec2i(id.xy);
+  if (c.x >= GRID || c.y >= GRID) { return; }
+  let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
+  var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
+  let g = vec2i(i32(U.flora.x), i32(U.flora.y)) + c;        // which cell of the whole map's lattice of flower cells
+  let cs = U.flora.z; let size = U.a.z * U.a.w;
+  let r1 = flHash(g, 11u); let r2 = flHash(g, 12u); let r3 = flHash(g, 13u); let r4 = flHash(g, 14u);
+  let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
+  let uv = q / size;
+  if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
+  let b = textureSampleLevel(tB, sLin, uv, 0.0);
+  // the thicker they grow here, the likelier this cell has a clump
+  if (b.x <= 0.02 + 0.9 * r3) { flowers[slot] = o; return; }
+  let s = textureSampleLevel(tS, sLin, uv, 0.0);
+  let e = textureSampleLevel(tE, sLin, uv, 0.0);
+  let v = textureSampleLevel(tV, sLin, uv, 0.0);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
+  let wnd = pw.v + wh.xy;
+  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  let mm = textureSampleLevel(tM, sLin, uv, 0.0);
+  let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let h = bil(tH, q).r;
+  // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
+  let mid = (vec2f(f32(U.flora.x), f32(U.flora.y)) + f32(GRID) * 0.5) * cs;
+  let rim = U.flora.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  var scale = (0.72 + 0.6 * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(0.3, 7.0, rim);
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(0.08, 0.4, v.w + v.z));            // torn out; under water or ice
+  if (scale <= 0.02) { flowers[slot] = o; return; }
+  // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
+  let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
+  let heavy = heavyAt(q).x;
+  let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
+  let lean = floraLean(q, wnd, U.a.y) + vec2f(gr.y, gr.w) * 0.02;
+  let y = h + hang;
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.3))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  let tone = floraTone(q);
+  o.a = vec4f(q.x, y, q.y, scale);
+  o.b = vec4f(lean, flat, lit);
+  o.c = vec4f(b.y, b.z, b.w, s.w);
+  o.d = vec4f(tone, r4, clamp(1.0 - gr.x, -1.0, 2.5));
+  flowers[slot] = o;
 }
 `;
 

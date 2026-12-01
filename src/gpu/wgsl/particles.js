@@ -33,6 +33,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
              col = vec4f(mix(mix(vec3f(1.05, 0.10, 0.008), vec3f(1.9, 0.55, 0.045), smoothstep(0.1, 0.45, age)), vec3f(2.0, 1.0, 0.22), smoothstep(0.55, 0.98, age)) * 0.16, 0.0); lit = 0.0;
              fade = smoothstep(0.0, 0.15, pt.life); }
     case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
+    // a petal: one of the place's three flower colours (its own number says which), a little lighter or darker each
+    case 11 { shape = 5.0; let ci = i32(floor(own * 3.0)); let r = fract(own * 3.0);
+              col = vec4f(F.flora[min(ci, 2)].rgb * (0.82 + 0.36 * fract(r * 7.3)), 1.0); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
@@ -42,7 +45,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
   // big soft puffs fade out right in front of the eye instead of filling the picture
-  if (kind == 6 || kind >= 8) { fade *= smoothstep(1.0, 4.0, centre.w); }
+  if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
@@ -57,7 +60,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
     }
     shape = 0.0;
-  } else if (shape == 1.0) {                    // a leaf tumbles
+  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
@@ -66,7 +69,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   o.pos = F.viewProj * vec4f(world, 1.0);
   o.uv = corner;
   // lit by the sun and the sky like everything else (a glow is its own light)
-  let light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
+  var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
+  if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
   o.color = vec4f(col.rgb * light, col.a);
   o.shape = shape; o.own = own;
   return o;
@@ -76,6 +80,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let r = length(v.uv);
   let sh = i32(v.shape + 0.5);
   if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
+  else if (sh == 5) { a = step(v.uv.x * v.uv.x + v.uv.y * v.uv.y * (0.75 + 0.5 * step(0.0, v.uv.y)), 1.0); }       // a petal: broad at one end
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
   else { a = smoothstep(1.0, 0.35, r); }

@@ -11,6 +11,7 @@ export const meta = {
 export function generate(n, size, seed, progress) {
   const cell = size / n;
   const ground = new Float32Array(n * n), layers = new Float32Array(n * n * 4), soil = new Float32Array(n * n * 4);
+  const bloom = new Uint8Array(n * n);            // how thickly flowers grow: all over the meadow in the south-west
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
     const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
@@ -48,6 +49,7 @@ export function generate(n, size, seed, progress) {
     layers[k * 4] = Math.max(0, sand); layers[k * 4 + 1] = Math.max(0, snow); layers[k * 4 + 2] = grove * 0.07; layers[k * 4 + 3] = water;
     soil[k * 4] = Math.max(meadow * 0.8, smooth(2, 5, h) * smooth(70, 50, h) * (1 - dune) * 0.3) * (snow > 0.05 ? 0 : 1);
     soil[k * 4 + 1] = mt * mt; soil[k * 4 + 2] = water > 0 ? 1 : 0; soil[k * 4 + 3] = grove;
+    bloom[k] = water > 0 || snow > 0.05 ? 0 : Math.round(255 * meadow * (0.35 + 0.65 * smooth(-0.2, 0.2, fbm(x / 40, z / 40, 3, seed + 61))));
   }
-  return { ground, layers, soil, sources: [] };
+  return { ground, layers, soil, sources: [], bloom };
 }

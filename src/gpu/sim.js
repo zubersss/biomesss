@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, FLOWERS, FLOWERS_NEAR, FLORA_GRID, FLORA_CELL, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -25,7 +25,7 @@ const CYCLE = 8;               // steps after which the pattern of current copie
 // made fire run faster down wind (the fire test caught it).
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
-const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3] };
+const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3] };
 export const SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, 'sand and snow': [2, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [2, 1] },
@@ -131,6 +131,11 @@ export class Sim {
     const Sh = this.field('Sh', n >> 1, F16);        // shadow of the land, and its smoothed height (for the picture)
     const Gd = this.field('G', n, R32);              // the ground as it is now (the map's ground less what gravity has pressed out of it)
     const E = this.field('E', n, F16);               // marks: cracked 0..1, pressed down (m), flattened 0..1
+    const B = this.field('B', n, F16);               // flowers: how thickly they grow, petals left, scorched, frosted
+    this.hasFlowers = !!map.bloom;                   // (a map that grows none never runs their stages)
+    this.floraOn = false;                            // set each frame by the picture: are any near enough to draw one by one?
+    this.flora = new Float32Array(4);                // first cell of their square x, z; cell size; half the width they fade within
+    this.flowerBuf = device.createBuffer({ label: 'flowers near', size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
 
     this.ubo = uniformBuffer(device, 'sim', SIM_FLOATS);
@@ -171,7 +176,9 @@ export class Sim {
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }], [B], { samplers: 1 });
+    this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V)], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
@@ -192,6 +199,8 @@ export class Sim {
       X: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map.soil[k * 4 + 3]); return d; },
       wind: f => { const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let k = 0; k < f.n * f.n; k++) { d[k * 4] = wx; d[k * 4 + 1] = wz; } return d; },
       G: () => new Float32Array(map.ground),
+      // flowers: as thick as the map says, with all their petals
+      B: () => { const d = new Uint16Array(n * n * 4), bl = map.bloom, one = toHalf(1); if (bl) for (let k = 0; k < n * n; k++) if (bl[k]) { d[k * 4] = toHalf(bl[k] / 255); d[k * 4 + 1] = one; } return d; },
       // lit everywhere to begin with; the shadows grow in over the first frames
       Sh: f => { const d = new Uint16Array(f.n * f.n * 4), k = n / f.n; for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) { const c = (j * k) * n + i * k, h = toHalf(map.ground[c] + map.layers[c * 4] + map.layers[c * 4 + 1]), o = (j * f.n + i) * 4; d[o] = h; d[o + 2] = h; d[o + 3] = h; } return d; },
       grav: f => { const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1); for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one; return d; },
@@ -207,7 +216,7 @@ export class Sim {
 
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
-    this.tGround?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
+    this.tGround?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
     this.coverRead?.buf.destroy();
   }
@@ -269,6 +278,7 @@ export class Sim {
     const wl = world.whirls;
     u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
+    u.set(this.flora, SIM_FLORA);
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -288,6 +298,8 @@ export class Sim {
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
+      // flowers: nothing to do on a map that grows none, nor one by one when none are near
+      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn))) continue;
       if (this.off.has(st.name)) {
         // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
@@ -298,6 +310,7 @@ export class Sim {
       pass.setBindGroup(0, this.bgU);
       pass.setPipeline(st.pipeline); pass.setBindGroup(1, st.groups[c]);
       if (st.name === 'particles') pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
+      else if (st.name === 'flowers near') pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end(); n++;
     }
@@ -340,7 +353,7 @@ export class Sim {
       // after a jump to another place, the answers still on their way are about the old one: let them pass
       if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;
       // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
-      let all = 0; for (let k = 17; k < 27; k++) all += c[k];
+      let all = 0; for (let k = 17; k < 28; k++) all += c[k];
       this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       // ... and capped: new puffs are born freely up to one screen's worth, and not at all from two and a half.
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));

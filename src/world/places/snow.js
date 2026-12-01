@@ -20,6 +20,8 @@ export const meta = {
   sky: { sunDir: [-0.70, 0.50, 0.42], sunColor: [1.0, 0.90, 0.78, 2.3], skyTop: [0.10, 0.27, 0.62], skyMid: [0.50, 0.68, 0.88], skyHorizon: [0.92, 0.80, 0.74],
     fog: [0.80, 0.86, 0.94, 0.00022], hazeHeight: 320, hazeFloor: 30, exposure: 0.42, leaf: [0.10, 0.17, 0.10, 0.15], dust: [0.94, 0.96, 1.0] },
   weather: { cloudiness: 0.50, humidity: 0.80, gust: 0.5, shed: 0 },
+  // flowers of the cold: gentian blue, snowdrop white, the violet of crocus; small cups on short dark stems, a yellow eye
+  flowers: { colors: [[0.13, 0.26, 0.86], [0.95, 0.97, 1.0], [0.60, 0.33, 0.82]], centre: [0.98, 0.76, 0.12], stem: [0.12, 0.26, 0.10], cup: 0.72, head: 0.075, height: 0.24 },
   // the colours of the bare land here (see the palette in the frame's numbers): granite, scree, cold turf
   palette: { rockDark: [0.20, 0.21, 0.23], rockLight: [0.42, 0.43, 0.45], rockPale: [0.58, 0.58, 0.58], banding: 0.25,
     earthDark: [0.17, 0.15, 0.12], earthLight: [0.30, 0.27, 0.22], sandDark: [0.42, 0.38, 0.32], sandLight: [0.58, 0.54, 0.46],
@@ -52,7 +54,8 @@ export function generate(n, size, seed, progress) {
   const soil = new Float32Array(n * n * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(n * n * 4);        // for the picture: rock, scree, -, how green
   const ice = new Float32Array(n * n);            // ice lying on the ground as the place opens (the lake)
-  const veg = new Uint8Array(n * n * 2);          // how thickly plants stand: pines, grass
+  const veg = new Uint8Array(n * n * 3);          // how thickly plants stand: pines, grass, low shrubs
+  const bloom = new Uint8Array(n * n);            // how thickly flowers grow
   const wl = Math.hypot(meta.wind[0], meta.wind[1]), wx = meta.wind[0] / wl, wz = meta.wind[1] / wl;
 
   // ---- the valley: distance to its line and distance along it, on a coarse grid and blended between
@@ -137,23 +140,35 @@ export function generate(n, size, seed, progress) {
       const patch = fbm(x / 40, z / 40, 3, seed + 31);
       const green = low * smooth(0.5, 0.2, slope) * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
       // ---- plants: pines from the valley mouth up to the tree line, on ground that is not too steep; grass low down
-      const treeBand = smooth(16, 30, h) * smooth(175, 120, h);
-      const pines = treeBand * smooth(0.62, 0.35, slope) * smooth(-0.10, 0.22, fbm(x / 85, z / 85, 3, seed + 33) + 0.05) * (iceHere > 0 ? 0 : 1) * smooth(8, 22, d + (s > sLake + 150 ? 0 : 100));
-      const grass = green * smooth(10, 20, d + (s > sLake + 150 ? 0 : 100));
+      // (a thick forest low down, thinning to the tree line at about 200 m; the stream's bed is kept clear)
+      const clear = smooth(8, 22, d + (s > sLake + 150 ? 0 : 100));
+      const treeBand = smooth(16, 30, h) * smooth(205, 135, h);
+      const pines = treeBand * smooth(0.66, 0.36, slope) * smooth(-0.24, 0.10, fbm(x / 85, z / 85, 3, seed + 33) + 0.05) * (iceHere > 0 ? 0 : 1) * clear;
+      const grass = green * clear;
+      // low shrubs: dark mounds of juniper among and above the trees, up to where only snow and rock are left
+      const shrub = smooth(20, 40, h) * smooth(250, 190, h) * smooth(0.6, 0.3, slope) * smooth(0.10, 0.34, fbm(x / 30, z / 30, 2, seed + 35) + 0.1) * (iceHere > 0 ? 0 : 1) * clear;
+      // ---- flowers: alpine meadows in the low valley; higher up, the flowers that come up through the snow, on the
+      // gentle ground of the valley floor and round the lake
+      const drift = smooth(-0.12, 0.2, fbm(x / 52, z / 52, 3, seed + 41));
+      const halfW = 150 + 60 * smooth(0, vlen * 0.5, s) + nWide(x, z) * 45;
+      const snowBloom = cold * smooth(0.36, 0.14, slope) * smooth(235, 175, h) * smooth(halfW * 1.5, halfW * 0.7, d);
+      const bloomHere = Math.min(1, Math.max(green * smooth(0.45, 0.2, slope), snowBloom * 0.9) * (0.2 + 0.8 * drift)) * (1 - rock) * (1 - Math.min(1, scree)) * (iceHere > 0 ? 0 : 1) * clear;
       ground[k] = h;
       layers[k * 4 + 1] = snow; ice[k] = iceHere;
-      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5) * (snow > 0.3 ? 0.4 : 1) * (iceHere > 0 ? 0 : 1);
+      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5 + bloomHere * 0.3) * (snow > 0.3 ? 0.4 : 1) * (iceHere > 0 ? 0 : 1);
       soil[k * 4 + 1] = rock; soil[k * 4 + 2] = low * 0.4; soil[k * 4 + 3] = Math.min(1, pines);
-      veg[k * 2] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1)); veg[k * 2 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
+      veg[k * 3] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1)); veg[k * 3 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
+      veg[k * 3 + 2] = Math.round(255 * Math.min(1, shrub) * (rock > 0.4 ? 0 : 1)); bloom[k] = Math.round(255 * bloomHere);
       paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree)); paint[k * 4 + 3] = Math.round(255 * Math.min(1, green));
     }
   }
   const plants = scatter(n, size, [
-    { name: 'pine', spacing: 7.5, of: k => veg[k * 2] / 255 * 0.85, size: [0.7, 1.35], seed: seed + 101 },
-    { name: 'grass', spacing: 1.5, of: k => veg[k * 2 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 },
+    { name: 'pine', spacing: 5.2, of: k => veg[k * 3] / 255 * 0.9, size: [0.4, 1.5], seed: seed + 101 },
+    { name: 'shrub', spacing: 3.3, of: k => veg[k * 3 + 2] / 255 * 0.8, size: [0.6, 1.5], seed: seed + 107 },
+    { name: 'grass', spacing: 1.25, of: k => veg[k * 3 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 },
   ]);
   // The melt water gathers below the moraine: a spring where the stream begins.
   let sx = 0, sz = 0; { let best = 1e9; for (let k = 0; k < vs.length; k += 3) { const dd = Math.abs(vs[k + 2] - (sLake + 215)); if (dd < best) { best = dd; sx = vs[k]; sz = vs[k + 1]; } } }
   const sources = [{ x: sx, z: sz, rate: 0.30, radius: 7 }];
-  return { ground, layers, soil, paint, ice, sources, plants };
+  return { ground, layers, soil, paint, ice, sources, plants, bloom };
 }
