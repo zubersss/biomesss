@@ -260,7 +260,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     else {
       // dark needles, and snow lying on the boughs where it is cold (most at their tips and on their upper sides)
       c = mix(mix(vec3f(0.035, 0.085, 0.045), vec3f(0.08, 0.15, 0.07), tone), vec3f(0.30, 0.20, 0.10), 1.0 - alive) * (0.8 + 0.3 * own);
-      c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.66, 0.95, tone + n0.y * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.75);
+      c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.86, 1.08, tone + n0.y * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.8);
     }
   }
   else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }

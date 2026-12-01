@@ -133,11 +133,12 @@ fn gravityWant(q : vec2f) -> vec4f {
     else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
     else {
       // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in);
-      // in the middle third, gravity turned upside down, so that what arrives is lifted and hangs there
+      // in the middle third next to no weight at all, so that what arrives piles up into a spire far steeper than it
+      // could otherwise stand (it is not lifted into the air: there it would only hang as dust)
       let r = b.p.xy - q;
       let core = 1.0 - smoothstep(0.12, 0.42, d / max(b.p.z, 0.01));
       let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.03, 0.25, d / max(b.p.z, 0.01));
-      want.x -= 2.8 * core;
+      want.x -= 0.85 * core;
       let side = r / max(d, 0.5) * b.d.z * ring;
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
     }
@@ -626,7 +627,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
   let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
   textureStore(oL, p, stored);
-  textureStore(oA, p, max(air, vec4f(0.0)));
+  // (what is in the air is stored as 16-bit floats too, rounded at random: a dune's worth hanging over one cell
+  // would otherwise lose every small amount added to it)
+  let airS = max(air, vec4f(0.0));
+  textureStore(oA, p, vec4f(dither16(airS.x, cellRand(p, 4u)), dither16(airS.y, cellRand(p, 5u)), dither16(airS.z, cellRand(p, 6u)), airS.w));
   textureStore(oM, p, vec4f(slideS, slideN, loft, max(wair, 0.0)));
   // the solid surface everything else stands on, flows over and is drawn from
   textureStore(oH, p, vec4f(gnd[0] + stored.x + stored.y + v0.z, 0.0, 0.0, 0.0));
@@ -1084,7 +1088,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         w[5] = a.w * 0.002 * few;
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
-        w[8] = (s.w * 0.4 + flamy * 0.7) * few;
+        w[8] = (s.w * 0.4 + flamy * 0.3) * few;
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
       }
       var total = 0.0;

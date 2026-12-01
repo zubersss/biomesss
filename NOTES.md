@@ -18,10 +18,13 @@ plain messages, decide technical questions yourself, ask only about money, accou
   ten-minute run. Nothing has been made pretty yet, on purpose.
 - **The budget is known now: about 11 ms of GPU work per frame, counted at full clock, is what the warm phone
   sustains.** Everything in step 3 is to be costed against that (table under "Benchmark, build 15").
+- **The desert has been measured on the phone** (quick check, build 25, see "What the phone measured"): 30.00 fps,
+  no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
+- **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 27; see "The snow
+  mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
 - **Since build 20 the work has been the powers** (three rounds of the owner's feedback: controls, then how the
   powers act on the world and each other, then "physics pass 3"). See "The powers in the simulation". The
-  owner has still not run the quick check on the phone: **nothing since build 15 has been measured there**, and
-  a great deal has been added. Ask for it at every checkpoint until it comes.
+  first quick check came with build 25. Pass 4 and the snow mountain (build 27) are unmeasured: ask again.
 - **Step 3 (first biome: the dune desert) is under way** (the owner was told it would be the desert unless they
   prefer another; no answer yet). In place: the map (`src/world/places/desert.js`), the painted look for the
   ground and water (`src/gpu/wgsl/painted.js`), the land's shadow carried across the map by a simulation stage
@@ -282,6 +285,53 @@ out the sand and move water out of the way." Measured in `tools/tests/pass3.js` 
   white-yellow at the heart, red at the edge), standing the way they rise and leaning with the wind, some of
   them high where the fire is fierce; the glow on the ground flickers. Steam rises where heat meets ice.
 
+### Physics pass 4 (2026-12-01, after the owner played build 25)
+The owner: "the physics of it is still off. I want the wind to move the sand, the water and everything else
+involved; it should also collide with each other and disrupt each other if they are going opposite directions; and
+the fire should just be particles, not really animated, it doesn't look good animated; the fire should leave soot
+behind as well, at least fully burn down the trees, and turn sand into glass at high temperature that can be
+shattered by gravity back to sand; and the lift should lift everything off the floor, even tree roots and sand and
+water, and it should distend the land, at least under 10 meters. Work on the next biome as well."
+Measured in `tools/tests/pass4.js` (small map):
+- **Gravity is worked out exactly at each spot while a power changes it** (`gravityAt` / `gravityWant` in
+  `SIM_COMMON`; the flag is `U.sun.w`). The gravity field has 12 m cells: a lift, gather or pull a few metres wide
+  fell between them and did nothing to sand or water (which is why "lift" lifted nothing on small areas). The
+  field still carries the easing back to normal after release, and the clouds still read it.
+- **Lift**: draws the land itself up into a dome (`lightAt`; up to 9 m where the area is under about 10 m wide:
+  5.5 m at 8 m radius; lower over wider areas: 4 m at 50 m), cracks it, and pulls what grows there out by the
+  roots (plants have roots now; they hang at their own heights while lifted and lie fallen afterwards). Sand,
+  snow, leaves and water are lifted as before, now also on small areas. The dome stays; a crush flattens it.
+- **Wind digs three times as fast in a storm** (2.4 m in 3 s at 45 m/s), and where winds clash the clash itself
+  tears things up (sand, snow, leaves; water thrown into the air: 640 m3 from the pond in 3 s). Wind's drag on
+  water is half as strong again. A wind let go lingers 8 s, a whirl 6 s. **A whirl with a wind blown through it
+  is weakened by it** and, once let go, carried off (`powers.js`).
+- **Fire is plain particles**: many small glows, yellow when new, orange, then red as they die (the tongues of
+  pass 3 are gone: "it doesn't look good animated"). Flames rise into the crown where a tree burns.
+- **Fire burns trees down**: a crown burns away in about 6 s, then the trunk is a charred stump (plants: `burnt`
+  from char and what is left of the crown). **Soot**: ash falls out of the smoke down wind, a thin fall of it
+  blackens the ground, thick ash is grey; char shows fully on sand too.
+- **Glass**: heat above 1000 degrees fuses dry sand (as before); **heavy gravity breaks it back to sand**, with
+  shards and cracks. Its look is darker and mirrors the sky.
+- Flags (`U.extra[3].yzw`, `U.sun.w`, `U.rainAt.w`) tell the stages when there is no whirl, driven wind, lift,
+  gravity power or heavy gravity anywhere, so that they do not loop over the powers on every cell.
+- The benchmark's stopwatch table had counted frames without the reference stage at full clock (build 25's
+  "as work at full clock" column is too high for every stage; the minute table and the governor were right).
+
+## The snow mountain (step 4, first version)
+- **Map** (`snow.js`): a glacial valley climbing from the south-west (18 m, below the snow line: turf, scree, a
+  stream, pines) past a frozen lake behind a moraine (121 m; the start is on the moraine) to a cirque under the
+  peak in the north-east; ridges to about 650 m. Freezing begins 70 m up (`airTemp` 5, `snowLine` 70). Snow lies
+  deepest on gentle ground and on the lee of the ridges (ready to slide), none where it is too steep (rock).
+  A place may now give `ice` (ice lying as it opens: the lake is a slab of ice), a `palette` for its bare land
+  (rock, earth, sand, gravel, turf: the frame's `pal`; the desert's colours are the default), the colour of its
+  storms (`sky.dust`: white here) and of its torn leaves.
+- **Pines** (`plants.js`): parts 4 and 5 behave as a palm's trunk and fronds (burn down, are uprooted, are torn
+  out by a black hole), with their own shape, stiffness and colour, and snow on the boughs where it is cold.
+- The ground shader gives snow the big wind ripples, light past the edge, sparkle, and drifts on the lake ice.
+- The prevailing wind is just under the 5 m/s that moves loose snow on the flat, so it smokes off the ridges.
+- Not done yet: cornices as shapes, falling snow tuned, avalanche tracks, the stream checked over minutes,
+  sound, a route for the full benchmark. Only looked at here; **not yet on the phone**.
+
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
 Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:
 `ground` r32 (static) | `H` r32 solid surface | `D` r32 water depth | `V` water velocity, ice, depth again |
@@ -385,6 +435,19 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   faster clock left"; the phone sits above that all the time. It lowered its ceiling to 6 to 7.7 ms at a third
   of the clock and stepped quality down and up in turns. Late frames outside the stutter were few.
 - Also: the `cover` stage was far too slow for what it does (texture reads inside loops of unknown length).
+### Quick check, build 25 (the desert, every power), 2026-12-01, page 2746 x 1093 at 59.9 Hz
+- **155.8 s, 4674 frames, 30.00 fps; no late frame; no hitch over 50 ms.** Frame interval p99 33.4, max 33.5 ms.
+  Page work 1.27 ms. Only 5 quality changes. See-through cover at most 3.2 screens (0.13 % of frames over 3).
+- GPU busy 58 % of the frame at a clock of 41 %; **work about 8.0 ms at full clock** (ceiling 11; the governor
+  fills to 8.8). Resolution 1.92 MP for 29 % of the time, 1.55 MP for 71 %.
+- By part, in ms of work at full clock per frame (the table's own second column was wrong, see pass 4; these are
+  its first column x 0.41): simulation 3.85 (sand and snow 1.93, i.e. **3.9 per run**, twice what it was in
+  build 15; ground state 0.50; water depth 0.40; wind 0.25; particles 0.21; water flux 0.18; light 0.14), the
+  picture 3.4 at 1.66 MP = **2.0 ms per megapixel** (the plain look was 1.35), to the screen 0.6, clouds 0.2.
+- What it says: the stutter and the wavering are gone; the painted look costs half as much again per pixel as
+  the plain one; the simulation is over its budget of 3 because of the sand stage. Candidates there: the loops
+  over whirls and driven winds on every cell (now skipped when there are none), the five loads for what is in
+  the air, the branch for it. Measure before cutting further.
 ### Build 16: what was changed in answer
 - See-through layers counted and capped (see Decisions). The steam test now ends with 2.1 screens of puffs and
   1.5 of sand in view, and runs in under a minute here.

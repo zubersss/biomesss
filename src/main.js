@@ -305,7 +305,7 @@ async function startBenchmark(kind) {
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
   const quick = kind === 'quick';
   // the quick check runs where the work is: the newest place (the full benchmark stays on the test ground for now)
-  const where = params.get('place') || (kind === 'check' ? 'snow' : 'test');
+  const where = params.get('benchplace') || params.get('place') || (kind === 'check' ? 'snow' : 'test');
   await play(kind === 'full' ? 'test' : where);
   if (!playing) return;
   touch.setEnabled(false);
