@@ -281,7 +281,8 @@ var meta3 = {
   look: "desert",
   devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
-  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 17e-5], hazeHeight: 200, hazeFloor: 18, exposure: 0.44 },
+  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 17e-5], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },
+  // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.35, shed: 0 }
   // shed: how readily crowns drop leaves in a calm (palms do not)
 };
@@ -464,7 +465,7 @@ function generate3(n, size, seed, progress) {
     const g = ground[k], s = Math.max(Math.abs(ground[k + 1] - g), Math.abs(ground[k - 1] - g), Math.abs(ground[k + n] - g), Math.abs(ground[k - n] - g)) / cell;
     layers[k * 4] *= smooth(0.85, 0.4, s);
   }
-  const sources = [{ x: OASIS[0], z: OASIS[1], rate: 1.6, radius: 10, level: meta3.poolLevel }];
+  const sources = [{ x: OASIS[0], z: OASIS[1], rate: 0.035, radius: 14, level: meta3.poolLevel }];
   const plants = scatter(n, size, [
     { name: "palm", spacing: 10, of: (k) => veg[k * 3] / 255 * 0.8, size: [0.78, 1.3], seed: seed + 101 },
     { name: "scrub", spacing: 4.2, of: (k) => veg[k * 3 + 1] / 255, size: [0.7, 1.5], seed: seed + 103 },
