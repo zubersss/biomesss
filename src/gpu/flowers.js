@@ -16,10 +16,10 @@ import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL,
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
-const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 8, mid: 22 };
+const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18 };
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
-const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 6.5, mid: 17 };
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14 };
 for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 
 function builder(kind) {
@@ -158,11 +158,11 @@ function sunflower(detail) {
 // blade a corner is (the tips are paler, and carry the seed heads' colour where the grass is tallest).
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [8, 7, 4][detail], wide = [0.022, 0.026, 0.05][detail];
+  const blades = [9, 7, 4][detail], wide = [0.026, 0.032, 0.062][detail];
   for (let b = 0; b < blades; b++) {
-    const az = b / blades * Math.PI * 2 + (b % 2) * 0.5, out = 0.10 + ((b * 5) % 4) * 0.06, len = 0.72 + ((b * 3) % 5) * 0.07;
+    const az = b / blades * Math.PI * 2 + (b % 2) * 0.5, out = 0.13 + ((b * 5) % 4) * 0.07, len = 0.72 + ((b * 3) % 5) * 0.07;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
-    const bx = dx * (0.02 + ((b * 11) % 5) * 0.022), bz = dz * (0.02 + ((b * 11) % 5) * 0.022);
+    const bx = dx * (0.03 + ((b * 11) % 5) * 0.03), bz = dz * (0.03 + ((b * 11) % 5) * 0.03);
     const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
     const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
     if (detail === 0) {
@@ -341,6 +341,8 @@ export class Flowers {
     // per tile to draw: first entry in the buffer, which mesh (the giants' tiles may be listed once per kind in them)
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
+    const most = Math.max(this.list.length, this.list2.length, this.list3.length);
+    this._far = new Float32Array(most / 2); this._ord = new Uint32Array(most / 2); this._tmp = new Int32Array(most);
     return true;
   }
 
@@ -371,9 +373,15 @@ export class Flowers {
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
       const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
-      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
+      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { this._far[k / 2] = far; list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
     }
-    return k / 2;
+    // nearest first: what is near hides what is behind it, and the GPU then skips drawing what is hidden
+    const nT = k / 2, ord = this._ord, tmp = this._tmp;
+    for (let t = 0; t < nT; t++) ord[t] = t;
+    ord.subarray(0, nT).sort((a, b) => this._far[a] - this._far[b]);
+    for (let t = 0; t < nT; t++) { tmp[t * 2] = list[ord[t] * 2]; tmp[t * 2 + 1] = list[ord[t] * 2 + 1]; }
+    list.set(tmp.subarray(0, nT * 2));
+    return nT;
   }
 
   // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
@@ -389,7 +397,8 @@ export class Flowers {
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
 
-  draw(pass) {
+  // show: { flowers, grass }: which sets to draw (the benchmark switches them off one at a time to see what each costs)
+  draw(pass, show = { flowers: true, grass: true }) {
     this.draws = 0; this.tris = 0;
     if (!this.count && !this.count2 && !this.count3) return;
     pass.setPipeline(this.pipeline);
@@ -397,7 +406,7 @@ export class Flowers {
     const sim = this.engine.sim;
     const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
     for (const [count, list, buf, q] of sets) {
-      if (!count) continue;
+      if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
       const per = q.tile * q.tile;
       pass.setVertexBuffer(1, buf);
       for (let k = 0; k < count; k++) {

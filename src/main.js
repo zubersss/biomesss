@@ -117,7 +117,7 @@ async function play(placeId) {
       apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
     // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
     governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
-    if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 3, level: 0, loss: [2, 5], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5][l]; } });
+    if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5, 0.36][l]; } });
     if (params.has('sched')) governor.force('simulation', +params.get('sched'));
     if (params.has('nogov')) governor.enabled = false;
 
@@ -255,7 +255,7 @@ function frame(t, interval) {
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
   rv[4] = rt.dx; rv[5] = rt.dz; rv[6] = rt.arrow; rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
   // a word on what was just chosen
-  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area), 1100); }
+  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100); }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ;
   // feet: a print each time one comes down, and a stir when wading

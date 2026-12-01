@@ -209,7 +209,9 @@ export class Governor {
       const gain = t.before - after;
       if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
         k.level = t.from; k.apply(t.from);
-        k.uselessUntil = this.frame + 900;
+        // (left alone for half a minute, then a minute, two... : the prairie's quick check tried the particles every
+        // three seconds for a minute, saving nothing each time)
+        k.uselessFor = Math.min(7200, (k.uselessFor || 450) * 2); k.uselessUntil = this.frame + k.uselessFor;
         this.onChange(k, t.to, t.from, 'saved nothing, put back', { gain });
         this.changes++;
       } else {
@@ -315,10 +317,10 @@ export class Governor {
       if (!best || k.loss[k.level] < best.loss[best.level]) best = k;
     }
     if (!best) {
-      // Nothing left that is known to help: forget what was ruled out, so a later call can try again.
+      // Nothing left that is known to help: what was ruled out stays ruled out until its time is up (it was found
+      // to save nothing), and the governor waits a while before looking again.
       this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
-      for (const k of this.knobs) k.uselessUntil = 0;
-      this.wait = 60; this.lastReason = why + ', nothing left to give up';
+      this.wait = 240; this.lastReason = why + ', nothing left to give up';
       return false;
     }
     // A knob that has to come down soon after it went up waits longer before it goes up again.

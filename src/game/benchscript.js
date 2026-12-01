@@ -71,6 +71,8 @@ export function checkScript(place = 'test') {
   // the prairie: tall grass, flowers and the giant fields. (str: how far the thumb slides on the pad, which is how much of the power is used)
   if (place === 'prairie') return [
     { name: 'from the hill: grass and flowers, then a walk into them', dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, 'walk']] },
+    // (quality held at its starting levels while each part of the picture is switched off alone: what each costs)
+    { name: 'what each part of the picture costs, in the flowers', dur: 1, cost: true, parts: ['draw: grass', 'draw: flowers', 'draw: terrain', 'draw: plants', 'draw: particles', 'sim: grass near', 'sim: flowers near'] },
     { name: 'in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift', dur: 34, at: [1560, 1536], yaw: 0.785, face: 0.785,
       casts: [{ t: 1, power: WIND, hold: 5, pitch: 0.10, dir: [1, 0], area: 0.3, str: 0.15 }, { t: 7, power: WIND, hold: 6, pitch: 0.10, dir: [1, 0], area: 0.3, str: 1 }, { t: 14, power: WIND, hold: 6, pitch: 0.10, area: 0.22 },
               { t: 21, power: FIRE, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 }, { t: 27, power: GRAV, hold: 5, pitch: 0.10, dir: [0, 1], area: 0.25, str: 0.9 }] },

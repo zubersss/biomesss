@@ -102,7 +102,7 @@ export class Benchmark {
     this.cost = null;      // a parts-measuring block in progress
     this.ladder = null;    // a ladder in progress
   }
-  get duration() { return this.script.reduce((a, s) => a + s.dur + (s.cost ? 21 : 0) + (s.ladder ? s.ladder.length * (s.rung || 4) : 0), 0); }
+  get duration() { return this.script.reduce((a, s) => a + s.dur + (s.cost ? (s.parts ? s.parts.length * 1.6 + 1 : 21) : 0) + (s.ladder ? s.ladder.length * (s.rung || 4) : 0), 0); }
 
   start() {
     this.n = 0; this.running = true; this.elapsed = 0; this.segIndex = -1; this.segEnd = 0;
@@ -118,7 +118,7 @@ export class Benchmark {
     this.segStart = this.elapsed; this.segEnd = this.elapsed + s.dur;
     this.driver.begin(s);
     if (s.at) this.h.teleport(s.at[0], s.at[1], s.yaw || 0);
-    if (s.cost) this._beginCost(s.name);
+    if (s.cost) this._beginCost(s.name, s.parts);
     if (s.ladder) this._beginLadder(s);
     this.h.mark('bench: ' + s.name);
   }
@@ -164,9 +164,9 @@ export class Benchmark {
   }
 
   // ---- what each part costs: off alone for a moment, compared with everything on just before and after
-  _beginCost(label) {
+  _beginCost(label, parts) {
     this.h.fixQuality(true);
-    this.cost = { label, parts: this.h.parts.slice(), idx: -1, phase: 'base', frames: 0, samples: [], base: [], rows: [] };
+    this.cost = { label, parts: (parts || this.h.parts).slice(), idx: -1, phase: 'base', frames: 0, samples: [], base: [], rows: [] };
   }
   _stepCost() {
     const c = this.cost; c.frames++;

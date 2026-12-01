@@ -31,7 +31,7 @@ export class Engine {
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true };
     this._afterSubmit = null;
   }
 
@@ -301,15 +301,17 @@ export class Engine {
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
+    // (what stands on the land first, nearest first, and the land after it: the land's painting is the dearest
+    // per pixel, and every pixel already covered by grass or a flower is then skipped)
+    if (this.parts.plants && this.plants.count && nInst) {
+      this.plants.draw(mp, cam, this._seen, this.plantReach); c.draws += this.plants.draws; c.tris += this.plants.tris;
+    }
+    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
       mp.drawIndexed(this.gridIndexCount, nInst); c.draws++; c.tris += this.lod.tris;
     }
-    if (this.parts.plants && this.plants.count && nInst) {
-      this.plants.draw(mp, cam, this._seen, this.plantReach); c.draws += this.plants.draws; c.tris += this.plants.tris;
-    }
-    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;

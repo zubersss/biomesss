@@ -283,7 +283,7 @@ fn seaAt(q : vec2f) -> f32 {
 // numbers worked out from its place, the same in the simulation (which hands the ones near the eye to the picture
 // one by one) and in the picture (which paints the far ones onto the ground as dabs). So these few functions are
 // shared by both, and use whole-number arithmetic so that both get exactly the same answers.
-export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.36;
+export const FLORA_GRID = 160, FLORA_TILE = 16, FLORA_CELL = 0.44;
 // Giant flowers (kinds 1 dandelion, 2 daisy, 3 sunflower; kind 0 is the place's own small flowers) stand one to a
 // cell of 1.3 m, in a wider square, and are seen from much further off. Which kind grows where comes from the
 // map (`bloomKind`), as a picture of its own that never changes.
@@ -292,7 +292,7 @@ export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 1.3;
 export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72];
 // Tall grass (the prairie's): a clump to every cell of 0.3 m in a square round the eye; how tall it grows where
 // comes from the map (`tall`), in the same never-changing picture as the kinds of flower (its second number).
-export const GRASS_GRID = 256, GRASS_TILE = 16, GRASS_CELL = 0.3, GRASS_KIND = 4;
+export const GRASS_GRID = 176, GRASS_TILE = 16, GRASS_CELL = 0.44, GRASS_KIND = 4;
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
