@@ -20,11 +20,11 @@ plain messages, decide technical questions yourself, ask only about money, accou
   sustains.** Everything in step 3 is to be costed against that (table under "Benchmark, build 15").
 - **The desert has been measured on the phone** (quick check, build 25, see "What the phone measured"): 30.00 fps,
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
-- **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 27; see "The snow
+- **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
 - **Since build 20 the work has been the powers** (three rounds of the owner's feedback: controls, then how the
   powers act on the world and each other, then "physics pass 3"). See "The powers in the simulation". The
-  first quick check came with build 25. Pass 4 and the snow mountain (build 27) are unmeasured: ask again.
+  first quick check came with build 25. Pass 4 and the snow mountain (build 28) are unmeasured: ask again.
 - **Step 3 (first biome: the dune desert) is under way** (the owner was told it would be the desert unless they
   prefer another; no answer yet). In place: the map (`src/world/places/desert.js`), the painted look for the
   ground and water (`src/gpu/wgsl/painted.js`), the land's shadow carried across the map by a simulation stage
