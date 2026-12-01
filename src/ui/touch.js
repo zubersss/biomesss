@@ -9,7 +9,8 @@
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
 import { sizeLabel } from '../game/powers.js';
 
-export const POWERS = ['wind', 'fire', 'water', 'gravity', 'ice'];
+export const FULL = 1.35;          // the slide, in pad radii from where the thumb landed, that uses all of a power
+const POWERS = ['wind', 'fire', 'water', 'gravity', 'ice'];
 
 const ICONS = {
   wind: '<path d="M4 9h11a3 3 0 1 0-3-3M4 14h15a3 3 0 1 1-3 3M4 19h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
@@ -37,7 +38,7 @@ export class TouchControls {
     this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
     // the cast pad: dx, dy is the way the thumb has slid from where it landed (dx right, dy up), if it has
     // mag: how far it has slid, 0 (just past the still zone in the middle) .. 1 (at the pad's rim): how much of the power is used
-    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0 };
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0 };
     this.sizeChangedAt = -1e9;           // when the size or the power was last changed (the ring on the ground lights up)
     this._castX = 0; this._castY = 0;
     this.anyTouch = false;
@@ -155,15 +156,17 @@ export class TouchControls {
 
   _castBegin(now, x, y) {
     const c = this.cast; if (c.down) return;
-    c.down = true; c.since = now; c.pressed = true; c.released = false; c.heldMs = 0; c.dx = 0; c.dy = 0; c.hasDir = false; c.mag = 0;
+    c.down = true; c.since = now; c.pressed = true; c.released = false; c.heldMs = 0; c.dx = 0; c.dy = 0; c.hasDir = false; c.mag = 0; c.peak = 0;
     this._castX = x; this._castY = y;
     this.elPad.classList.add('on'); this._showPad(0, 0);
   }
   _castMove(x, y) {
     // the way the thumb has slid from where it landed: once past a third of the pad it gives a direction
+    // and how far it has slid is how much of the power is used: all of it a little way outside the pad (FULL pad radii),
+    // so there is a good length of slide to judge by. The knob shows it to scale: at the pad's rim it is all of it.
     const c = this.cast, R = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
-    if (d > R * (c.hasDir ? 0.16 : 0.32)) { c.hasDir = true; c.dx = ox / d; c.dy = -oy / d; c.mag = Math.max(0, Math.min(1, (d / R - 0.32) / 0.68)); } else { c.hasDir = false; c.mag = 0; }
-    const k = d > R ? R / d : 1; this._showPad(ox * k, oy * k);
+    if (d > R * (c.hasDir ? 0.16 : 0.32)) { c.hasDir = true; c.dx = ox / d; c.dy = -oy / d; c.mag = Math.max(0, Math.min(1, (d / R - 0.32) / (FULL - 0.32))); c.peak = Math.max(c.peak, c.mag); } else { c.hasDir = false; c.mag = 0; }
+    const k = (d > R * FULL ? R * FULL / d : 1) / FULL; this._showPad(ox * k, oy * k);
   }
   _castEnd(now) {
     const c = this.cast; if (!c.down) return;
@@ -285,7 +288,7 @@ export class TouchControls {
     if (k >= '6' && k <= '9' && down) this._keyMag = (+k - 5) / 4;           // (keyboard: 6..9 set how far the thumb is slid)
     if (k.startsWith('arrow') && this.cast.down) {
       const x = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), y = (K.has('arrowup') ? 1 : 0) - (K.has('arrowdown') ? 1 : 0), l = Math.hypot(x, y);
-      const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; c.mag = this._keyMag === undefined ? 1 : this._keyMag; }
+      const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; c.mag = this._keyMag === undefined ? 1 : this._keyMag; c.peak = Math.max(c.peak, c.mag); }
       this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
   }

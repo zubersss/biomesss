@@ -62,7 +62,7 @@ export class BenchDriver {
         // choose the power and the size first, then press
         this.sel = holding.power; this.area = holding.area === undefined ? 0.2 : holding.area;
         p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0;
-        p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0; p.mag = holding.str === undefined ? 1 : holding.str;
+        p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0; p.mag = p.peak = holding.str === undefined ? 1 : holding.str;
         this._casting = holding;
       } else this._casting = null;
     }

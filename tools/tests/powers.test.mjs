@@ -3,12 +3,12 @@
 import { Powers, radiusOf, sizeLabel, WHOLE, CRUSH_REACH } from '../../src/game/powers.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
-const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false } };
+const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
 const B = k => ({ x: brushes[k * 12], z: brushes[k * 12 + 1], r: +brushes[k * 12 + 2].toFixed(1), kind: brushes[k * 12 + 3], dx: +brushes[k * 12 + 4].toFixed(2), dz: +brushes[k * 12 + 5].toFixed(2), s: +brushes[k * 12 + 6].toFixed(3), mode: brushes[k * 12 + 7], last: +brushes[k * 12 + 11].toFixed(2) });
 // hold a power for `ms`, with the thumb slid (dx right, dy up) or not; returns the brush near the end and the form's name
-function hold(sel, area, ms, dir) {
+function hold(sel, area, ms, dir, str) {
   input.sel = sel; input.area = area; const c = input.cast;
-  c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = !!dir; c.dx = dir ? dir[0] : 0; c.dy = dir ? dir[1] : 0;
+  c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = !!dir; c.dx = dir ? dir[0] : 0; c.dy = dir ? dir[1] : 0; c.mag = c.peak = str === undefined ? 1 : str;
   let hint = '', b = null;
   for (let t = 0; t <= ms; t += 33.3) { c.heldMs = t; hint = P.update(1 / 30, input, player, aim, yaw, 3072) || hint; c.pressed = false; b = B(0); }
   const reticle = { ...P.reticle };
@@ -65,6 +65,25 @@ r = hold(3, 0.2, 4000); check('a gather at 15 m held 4 s stays a gather', r.form
   let maxPull = 0, flashed = 0, lasted = 0;
   for (let i = 0; i < 300 && P.hole.on; i++) { P.update(1 / 30, input, player, aim, yaw, 3072); maxPull = Math.max(maxPull, P.hole.pull); flashed = Math.max(flashed, P.hole.flash); lasted++; }
   check('... it runs its course by itself, flashes and is gone', maxPull > 0.99 && flashed > 0.9 && !P.hole.on && lasted > 150 && lasted < 260 && P.hole.pull === 0, { maxPull, flashed, lasted });
+}
+// the meter: how far the thumb has slid is how much of the power is used
+r = hold(0, 0.2, 1500, [0, 1], 0.05); check('wind, slid a hair: a breath (under 6 m/s)', r.form === 'Wind' && r.b.s > 3 && r.b.s < 6, r);
+r = hold(0, 0.2, 1500, [0, 1], 0.5); check('wind, slid half way: half a storm', r.b.s > 20 && r.b.s < 28, r);
+r = hold(1, 0.2, 1500, [0, 1], 0.05); check('fire, slid a hair: warmth, a fiftieth of the full heat', r.form === 'Driven fire' && r.b.s > 20 && r.b.s < 80, r);
+{ const full = hold(1, 0.2, 1500, [0, 1], 1).b.s; check('fire, slid all the way: all of it', full > 3000, full); }
+r = hold(2, 0.2, 1500, [0, 1], 0.05); check('water, slid a hair: a trickle', r.b.s > 0.01 && r.b.s < 0.05, r);
+r = hold(3, 0.2, 1500, [0, 1], 0.1); check('lift, slid a little: a tenth of it', r.form === 'Lift' && r.b.s > 0.2 && r.b.s < 0.4, r);
+r = hold(3, 0.2, 1500, [0, -1], 0.5); check('crush, slid half way: half of it', r.form === 'Crush' && r.b.s > 2.4 && r.b.s < 3.1, r);
+r = hold(4, 0.2, 1500, [1, 0], 0.1); check('ice wall, slid a little: thin, and the brush says how little', r.form === 'Ice wall' && r.b.mode > 0.05 && r.b.mode < 0.15, r);
+r = hold(0, 0.2, 500); check('held still, it builds up with time: little after half a second', r.form === 'Whirl' && r.b.s < 14, r);
+for (let i = 0; i < 300; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
+// a flick: as much of it as the flick was long
+{
+  const flick = (sel, str) => { input.sel = sel; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.mag = c.peak = 0; P.update(1 / 30, input, player, aim, yaw, 3072);
+    c.pressed = false; c.down = false; c.released = true; c.heldMs = 120; c.hasDir = true; c.dx = 0; c.dy = 1; c.mag = c.peak = str; const h = P.update(1 / 30, input, player, aim, yaw, 3072); c.released = false; c.hasDir = false;
+    const got = [4, 5, 6].map(B).filter(b => b.kind > 0).sort((a, b) => b.s - a.s)[0]; for (let i = 0; i < 300; i++) P.update(1 / 30, input, player, aim, yaw, 3072); return { h, got }; };
+  const a = flick(0, 0.1), b = flick(0, 1);
+  check('wind flicked a little: a puff; flicked far: a gust', a.h === 'Gust' && a.got.s < 14 && b.got.s > 50 && b.got.dz < -0.99, { a, b });
 }
 // a tap
 input.sel = 0; input.cast.down = true; input.cast.pressed = true; input.cast.heldMs = 0; P.update(1 / 30, input, player, aim, yaw, 3072);

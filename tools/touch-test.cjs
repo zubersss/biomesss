@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
   const of = k => lay.btn.find(x => x.kind === k);
   const frames = async n => { const s = await p.evaluate(() => window.__game.gpu.framesShown); await p.waitForFunction(v => window.__game.gpu.framesShown >= v, s + n, { timeout: 180000 }); };
   const state = () => p.evaluate(() => { const g = window.__game, b = g.brushes, t = g.touch; const o = { sel: t.sel, area: +t.area.toFixed(2), label: t.elSizeLabel.textContent, hint: g.powers.hint, form: g.powers.form, charge: +g.powers.charge.toFixed(2),
-      cast: { down: t.cast.down, hasDir: t.cast.hasDir, dx: +t.cast.dx.toFixed(2), dy: +t.cast.dy.toFixed(2) }, move: [+t.moveX.toFixed(2), +t.moveY.toFixed(2)], yaw: +g.camera.yaw.toFixed(3), reticle: Array.from(g.scene.reticle).map(v => +v.toFixed(1)), slots: [] };
+      cast: { down: t.cast.down, hasDir: t.cast.hasDir, mag: +t.cast.mag.toFixed(2), dx: +t.cast.dx.toFixed(2), dy: +t.cast.dy.toFixed(2) }, move: [+t.moveX.toFixed(2), +t.moveY.toFixed(2)], yaw: +g.camera.yaw.toFixed(3), reticle: Array.from(g.scene.reticle).map(v => +v.toFixed(1)), slots: [] };
     for (let i = 0; i < 8; i++) if (b[i * 12 + 3] > 0) o.slots.push({ slot: i, kind: b[i * 12 + 3], mode: b[i * 12 + 7], r: +b[i * 12 + 2].toFixed(1), s: +b[i * 12 + 6].toFixed(2), dir: [+b[i * 12 + 4].toFixed(2), +b[i * 12 + 5].toFixed(2)] }); return o; });
   // waits until the game shows a form by name (frames are slow in the software browser: waiting a fixed time is not enough)
   const form = name => p.waitForFunction(n => window.__game.powers.form === n && window.__game.powers.charge > 0, name, { timeout: 30000 }).catch(() => {});
@@ -42,6 +42,16 @@ const { chromium } = require('playwright');
   want('slid up and right: a stream', res.windSlid.form === 'Wind' && res.windSlid.cast.hasDir && res.windSlid.cast.dx > 0.5 && res.windSlid.cast.dy > 0.5 && res.windSlid.slots.some(s => s.kind === 1 && s.mode === 0));
   want('the ring and arrow are on the ground', res.windSlid.reticle[3] === 1 && res.windSlid.reticle[6] > 0 && res.windSlid.reticle[7] > 0.5);
   await p.screenshot({ path: out.replace(/\.png$/, '-casting.png') });
+  // the meter: how far the thumb has slid is how much of the power is used
+  // (waits for the meter to stop moving: the same over three frames in a row)
+  const settle = async () => { let last = -1, same = 0; for (let i = 0; i < 80 && same < 3; i++) { const c = await p.evaluate(() => window.__game.powers.charge); same = Math.abs(c - last) < 0.003 ? same + 1 : 0; last = c; await frames(1); } };
+  await settle(); res.meterMid = await state(); res.meterMid.text = await p.evaluate(() => window.__game.touch.elMeter.textContent);
+  want('slid part of the way: that much of the power', res.meterMid.charge > 0.25 && res.meterMid.charge < 0.55 && /%$/.test(res.meterMid.text));
+  await touch('touchMove', [[pad.x + 6 + lay.padR * 0.45, pad.y - 4, 1]]); await frames(1); await settle(); res.meterLow = await state();
+  want('slid a little: a breath of wind', res.meterLow.form === 'Wind' && res.meterLow.charge < 0.25 && res.meterLow.slots.some(s => s.slot === 0 && s.kind === 1 && s.s < 12));
+  await touch('touchMove', [[pad.x + 6 - lay.padR * 1.36, pad.y - 4, 1]]); await frames(1); await settle(); res.meterFull = await state(); res.meterFull.text = await p.evaluate(() => window.__game.touch.elMeter.textContent);
+  want('slid to the end: all of it', res.meterFull.charge > 0.95 && res.meterFull.text === '100%' && res.meterFull.slots.some(s => s.slot === 0 && s.kind === 1 && s.s > 43));
+  await touch('touchMove', [[pad.x + 6 + lay.padR * 0.5, pad.y - 4 - lay.padR * 0.5, 1]]); await frames(1);
   // the left thumb walks and a third finger looks while the pad is held
   await touch('touchStart', [[pad.x + 6 + lay.padR * 0.5, pad.y - 4 - lay.padR * 0.5, 1], [150, 200, 2]]); await touch('touchMove', [[pad.x + 6 + lay.padR * 0.5, pad.y - 4 - lay.padR * 0.5, 1], [150, 150, 2]]);
   await frames(1); res.walkingWhileCasting = await state(); want('can walk while casting', res.walkingWhileCasting.move[1] > 0.3 && res.walkingWhileCasting.cast.down);

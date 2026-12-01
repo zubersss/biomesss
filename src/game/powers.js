@@ -143,12 +143,13 @@ export class Powers {
     if (c.released && i >= 0) {
       this._clear(0);
       if (c.heldMs <= TAP_MS) {
-        // the quick form
-        if (i === WIND) { this._pulse(0.5, mx, mz, R, 1, dx, dz, 55, 0, ay, 1); hint = 'Gust'; }
-        else if (i === FIRE) { this._pulse(0.45, mx, mz, R, 2, 0, 0, 9000 * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, 1); hint = 'Flame'; }
-        else if (i === WATER) { this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst'; }
-        else if (i === GRAVITY) { const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1); }
-        else { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * Math.min(1, Math.sqrt(12 / Rs)), 1, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
+        // the quick form. A plain tap is all of it; a flick is as much of it as the flick was long (a short one: a puff)
+        const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === undefined ? 1 : c.peak, 0, 1) : 1;
+        if (i === WIND) { this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1); hint = 'Gust'; }
+        else if (i === FIRE) { this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9000 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f); hint = 'Flame'; }
+        else if (i === WATER) { this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst'; }
+        else if (i === GRAVITY) { const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f; }
+        else { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
         this.tapped = i;
       } else if (i === WIND && this.charge > 0.15) {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
