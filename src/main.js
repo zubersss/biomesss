@@ -47,7 +47,7 @@ const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // what the newer powers show: bolts, meteors, fog banks, a bolt's flash (filled from the powers each frame)
-const fx = { bolts: null, meteors: null, fogs: null, flash: 0, fogY: new Float32Array(4), streaks: false };
+const fx = { bolts: powers.bolts, meteors: powers.meteors, fogs: powers.fogs, flash: 0, fogY: new Float32Array(4), streaks: false };
 const scene = {
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,

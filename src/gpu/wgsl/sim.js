@@ -283,9 +283,9 @@ fn shockAt(q : vec2f) -> vec3f {
     if (b.p.w != 15.0 || b.d.z <= 0.0) { continue; }
     let rel = q - b.p.xy; let d = length(rel);
     var band = (1.0 - smoothstep(0.0, 3.2, abs(d - b.d.w))) * (1.0 - 0.6 * clamp(d / max(b.p.z, 1.0), 0.0, 1.0)) * (1.0 - smoothstep(b.p.z, b.p.z * 1.1, d)) * b.d.z;
-    let out = rel / max(d, 0.3);
-    if (b.e.w > 0.0) { band *= smoothstep(b.e.w - 0.12, b.e.w + 0.02, dot(out, b.d.xy)); }
-    o += vec3f(out * band, band);
+    let away = rel / max(d, 0.3);
+    if (b.e.w > 0.0) { band *= smoothstep(b.e.w - 0.12, b.e.w + 0.02, dot(away, b.d.xy)); }
+    o += vec3f(away * band, band);
   }
   return o;
 }
@@ -1422,7 +1422,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         var hgt = 0.2; var life = 2.0; var v = vec3f(wnd.x, wnd.w, wnd.y);
         switch kind {
           case 1 { hgt = mix(0.05 + r5 * 0.9, mm.z * (0.4 + 0.8 * r5), lofted); life = 1.5 + 2.0 * r1;
-                   if (r2 * w[1] < skySand * few) { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 14.0; v.y = -7.0; life = 3.5; } }   // pouring from the sky
+                   if (r2 * w[1] < skySand * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 14.0; v.y = -7.0; life = 3.5; } }   // pouring from the sky
           case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1; v.y += hvy.x * (2.0 + 5.0 * r4);       // (shards of shattered ice leap up)
                    if (r2 * w[2] < (rainNow * cold + skySnow) * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; life = 9.0; } }     // falling from the sky
           case 3 { hgt = mix(0.2 + r5 * 3.0, mm.z * (0.4 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1; }
@@ -1440,11 +1440,11 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
                     hgt = mix(head, max(head, mm.z * (0.3 + 0.8 * r5)), lofted); life = select(5.0, 9.0, fkind == 1) + 6.0 * r1;
                     v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
           // sparks of a bolt fly fast and die at once; motes of growth rise slowly and glow a while
-          case 12 { if (r2 * w[12] < sparks * few) { hgt = 0.2 + r5; life = 0.25 + 0.35 * r1; v = vec3f(cos(r5 * 6.28), 0.6 + r4, sin(r5 * 6.28)) * (4.0 + 7.0 * r1); }
+          case 12 { if (r2 * w[12] < sparks * U.rainAt.z) { hgt = 0.2 + r5; life = 0.25 + 0.35 * r1; v = vec3f(cos(r5 * 6.28), 0.6 + r4, sin(r5 * 6.28)) * (4.0 + 7.0 * r1); }
                     else { hgt = 0.1 + r5 * 0.8; life = 2.0 + 2.0 * r1; v = vec3f(wnd.x * 0.2, 0.5 + 0.8 * r5, wnd.y * 0.2); } }
           // chunks of rock leap out of rising and breaking ground; red-hot ones out of a crater or welling lava
           case 13 { hgt = 0.2 + r5 * 0.6; life = 3.0;
-                    let up = select(3.0 + 6.0 * r5, 7.0 + 14.0 * r5, r2 * w[13] >= rubble * few);
+                    let up = select(3.0 + 6.0 * r5, 7.0 + 14.0 * r5, r2 * w[13] >= rubble * U.rainAt.z);
                     v = vec3f(cos(r1 * 6.28) * (1.0 + 6.0 * r4), up, sin(r1 * 6.28) * (1.0 + 6.0 * r4)); }
           // a geyser's water leaves its vent fast enough to reach the jet's height, leaning the way it is sent
           case 14 { hgt = 0.2; life = 6.0; let vu = sqrt(2.0 * G0 * max(jetH, 2.0)) * (0.75 + 0.3 * r5);
@@ -1459,8 +1459,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         // (a spark's own number says what made it: under a third a bolt, else growth; a chunk's whether it is red hot)
-        if (kind == 12) { own = select(0.34 + r6 * 0.3, r6 * 0.32, r2 * w[12] < sparks * few); }
-        if (kind == 13) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, r2 * w[13] >= rubble * few); }
+        if (kind == 12) { own = select(0.34 + r6 * 0.3, r6 * 0.32, r2 * w[12] < sparks * U.rainAt.z); }
+        if (kind == 13) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, r2 * w[13] >= rubble * U.rainAt.z); }
         pt.life = life; pt.kind = f32(kind) + own;
       }
     }
@@ -1849,8 +1849,8 @@ fn runOf(da : f32, Ta : f32, ha : f32, hb : f32, push : f32) -> f32 {
     // lava sent one way is driven that way (read at the side the two cells share)
     var push = 0.0;
     if (U.more.z > 0.0) { push = dot(lavaAt(q + E[i] * 0.5 * cell).yz, E[i]) * 1.6; }
-    let out = runOf(c.x, c.z, h0, hn, push); let inn = runOf(N[i].x, N[i].z, hn, h0, -push);
-    mol += inn - out; heat += inn * N[i].z - out * c.z;
+    let gone = runOf(c.x, c.z, h0, hn, push); let came = runOf(N[i].x, N[i].z, hn, h0, -push);
+    mol += came - gone; heat += came * N[i].z - gone * c.z;
   }
   // poured out by the power, at 1150 degrees
   mol += src.x * dt; heat += src.x * dt * 1150.0;
@@ -1859,9 +1859,9 @@ fn runOf(da : f32, Ta : f32, ha : f32, hb : f32, push : f32) -> f32 {
   let water = textureLoad(tV, p, 0).w;
   T -= dt * ((T - 30.0) * (0.004 + 0.003 / max(mol, 0.15)) + 500.0 * smoothstep(0.01, 0.25, water) / max(mol, 0.2));
   // what has cooled too far to run sets hard as rock (a thin smear at once)
-  let set = mol * clamp((820.0 - T) / 140.0, 0.0, 1.0) * min(1.0, dt * 0.7) + mol * step(mol, 0.002);
-  mol -= set;
-  var rock = c.y + set;
+  let hard = mol * clamp((820.0 - T) / 140.0, 0.0, 1.0) * min(1.0, dt * 0.7) + mol * step(mol, 0.002);
+  mol -= hard;
+  var rock = c.y + hard;
   // the black hole swallows lava as it swallows sand
   let eaten = swallowOf(q);
   mol *= 1.0 - eaten;

@@ -79,6 +79,9 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   if (kind == 0) { return vec4f(0.0); }
   var c = vec3f(0.56, 0.89, 0.82);
   if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
+  else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.79, 0.64, 0.42); } else if (kind == 8) { c = vec3f(1.0, 0.35, 0.16); }
+  else if (kind == 9) { c = vec3f(0.50, 0.88, 0.42); } else if (kind == 10) { c = vec3f(0.95, 0.97, 1.0); } else if (kind == 11) { c = vec3f(0.94, 0.78, 0.48); }
+  else if (kind == 12) { c = vec3f(0.50, 0.91, 1.0); } else if (kind == 13) { c = vec3f(1.0, 0.70, 0.42); } else if (kind == 14) { c = vec3f(0.77, 0.80, 0.85); } else if (kind == 15) { c = vec3f(1.0, 0.54, 0.85); }
   let glow = F.reticle2.w;
   let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
   let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
