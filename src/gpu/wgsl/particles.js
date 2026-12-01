@@ -34,8 +34,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
              fade = smoothstep(0.0, 0.15, pt.life); }
     case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
     // a petal: one of the place's three flower colours (its own number says which), a little lighter or darker each
-    case 11 { shape = 5.0; let ci = i32(floor(own * 3.0)); let r = fract(own * 3.0);
-              col = vec4f(F.flora[min(ci, 2)].rgb * (0.82 + 0.36 * fract(r * 7.3)), 1.0); }
+    case 11 { shape = 5.0; let ci = i32(floor(own * 6.0)); let r = fract(own * 6.0);
+              var pc = F.flora[min(ci, 2)].rgb;
+              if (ci == 3) { pc = vec3f(0.95, 0.96, 0.98); shape = 6.0; }            // a dandelion's seed: a tuft of white down
+              else if (ci == 4) { pc = vec3f(0.99, 0.99, 0.96); }                    // a daisy's petal
+              else if (ci >= 5) { pc = vec3f(1.0, 0.76, 0.06); }                     // a sunflower's
+              col = vec4f(pc * (0.82 + 0.36 * fract(r * 7.3)), select(1.0, 0.85, ci == 3)); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
@@ -81,6 +85,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let sh = i32(v.shape + 0.5);
   if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
   else if (sh == 5) { a = step(v.uv.x * v.uv.x + v.uv.y * v.uv.y * (0.75 + 0.5 * step(0.0, v.uv.y)), 1.0); }       // a petal: broad at one end
+  // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
+  else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
   else { a = smoothstep(1.0, 0.35, r); }

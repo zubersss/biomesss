@@ -1,64 +1,157 @@
-// Flowers near the eye, drawn one by one. Where each clump stands and what state it is in is worked out by the
-// simulation every frame ('flowers near' in wgsl/sim.js) and handed over as a buffer of clumps, tile by tile; here
-// a small mesh is drawn once per clump. The vertex shader bends the stems with the wind they were given, drops
-// petals one at a time as they are torn off, wilts, chars, frosts and flattens them, and lights them. It reads no
-// fields itself, so a field of thousands of flowers costs little. Far flowers are painted onto the ground instead
-// (wgsl/painted.js); the two meet at the rim of the square, where these shrink away.
-// Vertex: where on its stem (clump x, share of the stem's height, clump z), offset from the middle of its head
-// (in head-widths), and: part (0 stem, 1 petal, 2 the head's middle, 3 leaf), which petal 0..4, which flower of the
-// clump, a tone 0..1. Instance: the four numbers-of-four the simulation writes per clump.
+// Flowers near the eye, drawn one by one. Where each one stands and what state it is in is worked out by the
+// simulation every frame ('flowers near' and 'giants near' in wgsl/sim.js) and handed over as a buffer, tile by
+// tile; here a small mesh is drawn once per entry. The vertex shader bends the stems with the wind they were given,
+// drops petals (or a dandelion's seeds) bit by bit as they are torn off, wilts, chars, frosts and flattens them,
+// and lights them. It reads no fields itself, so a field of thousands of flowers costs little. Far flowers are
+// painted onto the ground instead (wgsl/painted.js); the two meet at the rim of the square, where these shrink away.
+// There are two squares: one of small cells for the place's own small flowers (kind 0), and a wider one of metre
+// cells for the giants (kind 1 dandelion, 2 daisy, 3 sunflower), which are seen from much further off.
+// Vertex: where on its stem (x, share of the stem's height, z), offset from the middle of its head (in head
+// radii), and: part + 4 x the kind this mesh is of (part 0 stem, 1 petal or down, 2 the head's middle, 3 leaf),
+// the petal's turn to fall 0..1, which flower of the clump, a tone 0..1.
+// Instance: the four numbers-of-four the simulation writes per flower.
 import { renderPipeline } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { FLORA_GRID, FLORA_TILE, FLORA_CELL } from './wgsl/sim.js';
+import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL } from './wgsl/sim.js';
 
-const AHEAD = 15;            // the square's middle lies this far ahead of the eye (m): little of it is wasted behind
-const NEAR = 9.5, MID = 24;  // tiles nearer than NEAR are drawn with the full mesh, to MID with a plain one, beyond with a single head
-const TILE_M = FLORA_TILE * FLORA_CELL, TILES = FLORA_GRID / FLORA_TILE, HALF = TILES * TILE_M / 2;
+// The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
+// near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
+const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 9.5, mid: 24 };
+const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 34, near: 15, mid: 42 };
+for (const q of [SMALL, GIANT]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 
-// Far off, a clump is one flower with a bigger head: a stem and a five-cornered head, four triangles in all.
-function single() {
+function builder(kind) {
   const v = [], idx = [];
-  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => { v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone); return v.length / 10 - 1; };
-  idx.push(vert(-0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0, 0.9, 0, 0, 0, 0, 0, 0, 0, 1));
-  const rim = [0, 1, 2, 3, 4].map(j => vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j, 0, 0.75));
-  idx.push(rim[0], rim[1], rim[2], rim[0], rim[2], rim[3], rim[0], rim[3], rim[4]);
-  return { v, idx };
+  const m = {
+    v, idx,
+    // ox, oz: metres from the foot; t: share of the stem's height; h: offset from the head's middle, in head radii
+    vert(ox, t, oz, hx, hy, hz, part, order, flower, tone) { v.push(ox, t, oz, hx, hy, hz, part + 4 * kind, order, flower, tone); return v.length / 10 - 1; },
+    tri(a, b, c) { idx.push(a, b, c); },
+    // a stem: a three-sided column in two lengths (full), a flat strip, or one sliver
+    stem(w, detail, flower = 0, ox = 0, oz = 0, top = 1) {
+      if (detail === 2) { m.tri(m.vert(ox - w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox + w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox, top, oz, 0, 0, 0, 0, 0, flower, 1)); return; }
+      const rows = detail === 0 ? [0, 0.5 * top, top] : [0, top], sides = detail === 0 ? 3 : 2;
+      const ring = rows.map(t => { const o = []; for (let i = 0; i < sides; i++) { const a = i / sides * Math.PI * 2; o.push(m.vert(ox + Math.cos(a) * w, t, oz + Math.sin(a) * w, 0, 0, 0, 0, 0, flower, t / top)); } return o; });
+      for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < (sides === 2 ? 1 : sides); i++) {
+        const a = ring[k][i], b = ring[k][(i + 1) % sides], c = ring[k + 1][(i + 1) % sides], d = ring[k + 1][i];
+        m.tri(a, b, c); m.tri(a, c, d);
+      }
+    },
+  };
+  return m;
 }
 
-// A clump: three flowers (two in the plain one) of different heights, each a stem, leaves, five petals and a middle.
-function clump(plain) {
-  const v = [], idx = [];
-  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => { v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone); return v.length / 10 - 1; };
-  const tri = (a, b, c) => idx.push(a, b, c);
+// ---- the place's small flowers: a clump of three (two in the plain one), each a stem, leaves, five petals and a
+// middle; far off, one flower with a bigger five-cornered head
+function small(detail) {
+  const m = builder(0);
+  if (detail === 2) {
+    m.stem(0.013, 2, 0, 0, 0, 0.9);
+    const rim = [0, 1, 2, 3, 4].map(j => m.vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j / 5, 0, 0.75));
+    m.tri(rim[0], rim[1], rim[2]); m.tri(rim[0], rim[2], rim[3]); m.tri(rim[0], rim[3], rim[4]);
+    return m;
+  }
+  const plain = detail === 1;
   const stand = plain ? [[0.02, -0.03, 1.0], [-0.09, 0.10, 0.80]] : [[0, 0, 1.0], [0.115, 0.06, 0.76], [-0.07, 0.125, 0.88]];
   stand.forEach(([ox, oz, hRel], f) => {
     const w = 0.011;
-    if (plain) {
-      tri(vert(ox - w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), vert(ox + w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), vert(ox, hRel, oz, 0, 0, 0, 0, 0, f, 1));
-    } else {
-      const rows = [0, 0.55 * hRel, hRel].map(t => [vert(ox - w, t, oz, 0, 0, 0, 0, 0, f, t), vert(ox + w, t, oz, 0, 0, 0, 0, 0, f, t)]);
-      for (let k = 0; k < 2; k++) { tri(rows[k][0], rows[k][1], rows[k + 1][1]); tri(rows[k][0], rows[k + 1][1], rows[k + 1][0]); }
-    }
-    // leaves at the foot
-    for (let l = 0; l < (plain ? (f === 0 ? 1 : 0) : 2); l++) {
-      const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
-      tri(vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), vert(ox + dx * 0.11, 0.30 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
-    }
-    // the head: five petals round a middle
-    for (let j = 0; j < 5; j++) {
-      const a = j / 5 * Math.PI * 2 + f * 0.7;
-      const at = (da, r, tone) => vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j, f, tone);
-      if (plain) tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
-      else { const c = at(0, 0.05, 0), l = at(-0.38, 0.60, 0.55), t = at(0, 1.0, 1.0), r = at(0.38, 0.60, 0.55); tri(c, l, t); tri(c, t, r); }
-    }
-    if (plain) tri(vert(ox, hRel, oz, 0.30, 0.06, 0, 2, 0, f, 0.5), vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
+    if (plain) m.tri(m.vert(ox - w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), m.vert(ox + w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), m.vert(ox, hRel, oz, 0, 0, 0, 0, 0, f, 1));
     else {
-      const top = vert(ox, hRel, oz, 0, 0.12, 0, 2, 0, f, 1), rim = [0, 1, 2, 3].map(k => vert(ox, hRel, oz, Math.cos(k * Math.PI / 2 + 0.6) * 0.30, 0.03, Math.sin(k * Math.PI / 2 + 0.6) * 0.30, 2, 0, f, 0.3));
-      for (let k = 0; k < 4; k++) tri(top, rim[k], rim[(k + 1) % 4]);
+      const rows = [0, 0.55 * hRel, hRel].map(t => [m.vert(ox - w, t, oz, 0, 0, 0, 0, 0, f, t), m.vert(ox + w, t, oz, 0, 0, 0, 0, 0, f, t)]);
+      for (let k = 0; k < 2; k++) { m.tri(rows[k][0], rows[k][1], rows[k + 1][1]); m.tri(rows[k][0], rows[k + 1][1], rows[k + 1][0]); }
+    }
+    for (let l = 0; l < (plain ? (f === 0 ? 1 : 0) : 2); l++) {       // leaves at the foot
+      const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
+      m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.30 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
+    }
+    for (let j = 0; j < 5; j++) {                                      // the head: five petals round a middle
+      const a = j / 5 * Math.PI * 2 + f * 0.7;
+      const at = (da, r, tone) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j / 5, f, tone);
+      if (plain) m.tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
+      else { const c = at(0, 0.05, 0), l = at(-0.38, 0.60, 0.55), t = at(0, 1.0, 1.0), r = at(0.38, 0.60, 0.55); m.tri(c, l, t); m.tri(c, t, r); }
+    }
+    if (plain) m.tri(m.vert(ox, hRel, oz, 0.30, 0.06, 0, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
+    else {
+      const top = m.vert(ox, hRel, oz, 0, 0.12, 0, 2, 0, f, 1), rim = [0, 1, 2, 3].map(k => m.vert(ox, hRel, oz, Math.cos(k * Math.PI / 2 + 0.6) * 0.30, 0.03, Math.sin(k * Math.PI / 2 + 0.6) * 0.30, 2, 0, f, 0.3));
+      for (let k = 0; k < 4; k++) m.tri(top, rim[k], rim[(k + 1) % 4]);
     }
   });
-  return { v, idx };
+  return m;
 }
+
+// A ball: twenty faces (full) or eight. Each corner has its own turn to go (a puffball loses its down in patches).
+function ball(m, r, part, detail) {
+  let P, T;
+  if (detail === 0) {
+    const t = (1 + Math.sqrt(5)) / 2;
+    P = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+    T = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  } else {
+    P = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    T = [[2, 4, 0], [2, 0, 5], [2, 5, 1], [2, 1, 4], [3, 0, 4], [3, 5, 0], [3, 1, 5], [3, 4, 1]];
+  }
+  const ids = P.map((p, i) => { const l = Math.hypot(p[0], p[1], p[2]); return m.vert(0, 1, 0, p[0] / l * r, p[1] / l * r, p[2] / l * r, part, (i * 0.618 + 0.11) % 1, 0, 0.5 + 0.5 * p[1] / l); });
+  for (const t of T) m.tri(ids[t[0]], ids[t[1]], ids[t[2]]);
+}
+
+// ---- a giant dandelion: a tall bare stem from a rosette of leaves, and a ball of down
+function dandelion(detail) {
+  const m = builder(1);
+  m.stem(0.022, detail);
+  for (let l = 0; l < [6, 3, 0][detail]; l++) {                        // the rosette, flat on the ground
+    const a = l / [6, 3, 1][detail] * Math.PI * 2 + 0.3, dx = Math.cos(a), dz = Math.sin(a), len = 0.42 + 0.12 * (l % 2);
+    m.tri(m.vert(-dz * 0.07, 0.012, dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dz * 0.07, 0.012, -dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dx * len, 0.035, dz * len, 0, 0, 0, 3, 0, 0, 1));
+  }
+  if (detail < 2) ball(m, 0.2, 2, 1);                                  // what is left when the down has gone
+  ball(m, 1.0, 1, detail === 0 ? 0 : 1);
+  return m;
+}
+
+// A flat head of ray petals round a middle, facing up (the shader turns it toward the sun).
+function rays(m, count, inner, side, detail) {
+  for (let j = 0; j < count; j++) {
+    const a = j / count * Math.PI * 2, half = Math.PI / count;
+    const at = (da, r, tone, y = 0) => m.vert(0, 1, 0, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, (j * 0.618) % 1, 0, tone);
+    if (detail === 0) { const c = at(0, inner, 0.1, 0.02), l = at(-half * 0.82, side, 0.6), t = at(0, 1.0, 1.0, -0.03), r = at(half * 0.82, side, 0.6); m.tri(c, l, t); m.tri(c, t, r); }
+    else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.97, 0.85), at(half * 0.92, 0.97, 0.85));
+  }
+}
+function disc(m, r, rise, sides) {
+  const top = m.vert(0, 1, 0, 0, rise, 0, 2, 0, 0, 0), rim = [];
+  for (let k = 0; k < sides; k++) rim.push(m.vert(0, 1, 0, Math.cos(k / sides * Math.PI * 2 + 0.3) * r, 0.03, Math.sin(k / sides * Math.PI * 2 + 0.3) * r, 2, 0, 0, 1));
+  for (let k = 0; k < sides; k++) m.tri(top, rim[k], rim[(k + 1) % sides]);
+}
+// A leaf on the stem: out to one side at a given height.
+function stemLeaf(m, t, a, len, wide, lobes) {
+  const dx = Math.cos(a), dz = Math.sin(a), sx = -dz, sz = dx;
+  const base = m.vert(dx * 0.02, t, dz * 0.02, 0, 0, 0, 3, 0, 0, 0.2), tip = m.vert(dx * len, t + 0.02, dz * len, 0, 0, 0, 3, 0, 0, 1);
+  if (!lobes) { m.tri(base, m.vert(dx * len * 0.45 + sx * wide, t + 0.04, dz * len * 0.45 + sz * wide, 0, 0, 0, 3, 0, 0, 0.6), tip); return; }
+  const l = m.vert(dx * len * 0.4 + sx * wide, t + 0.05, dz * len * 0.4 + sz * wide, 0, 0, 0, 3, 0, 0, 0.6), r = m.vert(dx * len * 0.4 - sx * wide, t + 0.05, dz * len * 0.4 - sz * wide, 0, 0, 0, 3, 0, 0, 0.6);
+  m.tri(base, l, tip); m.tri(base, tip, r);
+}
+
+// ---- a giant daisy: white rays round a yellow middle, on a leafy stem
+function daisy(detail) {
+  const m = builder(2);
+  m.stem(0.024, detail);
+  if (detail === 0) { stemLeaf(m, 0.22, 0.5, 0.34, 0.07, true); stemLeaf(m, 0.42, 3.4, 0.30, 0.06, true); stemLeaf(m, 0.60, 1.9, 0.22, 0.05, false); }
+  else if (detail === 1) stemLeaf(m, 0.3, 0.5, 0.32, 0.08, false);
+  rays(m, [13, 8, 5][detail], 0.24, 0.66, detail);
+  disc(m, 0.31, [0.15, 0.12, 0.10][detail], [6, 4, 3][detail]);
+  return m;
+}
+
+// ---- a sunflower: a thick stem with broad leaves, short rays round a wide dark middle
+function sunflower(detail) {
+  const m = builder(3);
+  m.stem(0.05, detail);
+  if (detail === 0) { stemLeaf(m, 0.28, 0.4, 0.62, 0.20, true); stemLeaf(m, 0.44, 3.3, 0.58, 0.19, true); stemLeaf(m, 0.60, 1.8, 0.50, 0.16, true); stemLeaf(m, 0.74, 4.9, 0.40, 0.13, true); }
+  else if (detail === 1) { stemLeaf(m, 0.32, 0.4, 0.6, 0.2, false); stemLeaf(m, 0.56, 3.3, 0.52, 0.18, false); }
+  rays(m, [16, 9, 6][detail], 0.56, 0.80, detail);
+  disc(m, 0.62, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
+  return m;
+}
+const BUILD = [small, dandelion, daisy, sunflower];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -68,22 +161,28 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f) -> VOut {
   var o : VOut;
   let scale = i0.w;
-  if (scale <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let part = i32(a2.x + 0.5); let own = i3.z; let t = a0.y;
+  let code = i32(a2.x + 0.5); let part = code % 4;
+  let kind = i32(floor(i3.z)); let own = fract(i3.z) / 0.99;
+  // (nothing here, or this mesh is of another kind of flower than the one that stands here)
+  if (scale <= 0.0 || code / 4 != kind) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let t = a0.y;
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);                      // this flower's own number, and another
   let r2 = fract(own * 13.7 + a2.z * 0.61);
-  // the clump stands turned its own way
+  // how tall it stands and how wide its head is: the place's own for its small flowers; the giants are what they are
+  var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
+  if (kind == 1) { tall = 1.9; wide = 0.32; spread = 1.0; } else if (kind == 2) { tall = 1.5; wide = 0.42; spread = 1.0; } else if (kind == 3) { tall = 3.0; wide = 0.50; spread = 1.0; }
+  // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
-  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * 1.15;
+  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
   var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
-  let hgt = F.flora[3].w * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
+  let hgt = tall * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
   // ---- the stem: it leans with the wind it was given (bending more toward the top), nods a little by itself,
   // and hangs its head its own way when wilted
   let time = F.cam.w;
   var lean = i1.xy;
-  lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0);
+  lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0) * select(1.0, 0.5, kind > 0);
   lean += vec2f(cos(r * 6.2832), sin(r * 6.2832)) * wilt * 0.45;
   let l2 = min(dot(lean, lean), 1.3);
   var side = lean * hgt * t * t;
@@ -91,25 +190,64 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // flattened: it lies where it fell
   let flat = i1.z;
   side = mix(side, vec2f(cos(r * 6.2832 + 1.0), sin(r * 6.2832 + 1.0)) * hgt * t, flat); y *= 1.0 - 0.93 * flat;
-  // ---- the head: petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched,
-  // and are gone one by one as they are torn off
-  let head = F.flora[2].w * scale * (0.85 + 0.3 * r2);
+  // ---- the head
+  let head = wide * scale * (0.85 + 0.3 * r2);
   if (part == 1) {
-    let keep = step((a2.y + r) / 5.0, petals + 0.0005);
-    let rad = length(hl.xz);
-    let cup = clamp(F.flora[1].w + frost * 0.5, 0.0, 1.0);
-    hl = vec3f(hl.x * (1.0 - 0.5 * cup), rad * (cup - wilt * 0.7), hl.z * (1.0 - 0.5 * cup)) * keep * (1.0 - 0.45 * smoothstep(0.3, 0.9, scorch));
+    // each petal has its turn to go as they are torn off
+    let keep = step(a2.y + r * 0.08, petals * 1.08 + 0.0005);
+    if (kind == 1) {
+      // a puffball: its down goes in patches, and what is left draws in a little
+      hl *= keep * (0.72 + 0.28 * petals) * (1.0 - 0.5 * smoothstep(0.3, 0.9, scorch));
+    } else {
+      // petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched
+      let rad = length(hl.xz);
+      var cup = F.flora[1].w; if (kind > 0) { cup = 0.10; }
+      cup = clamp(cup + frost * 0.5, 0.0, 1.0);
+      hl = vec3f(hl.x * (1.0 - 0.5 * cup), hl.y + rad * (cup - wilt * 0.7), hl.z * (1.0 - 0.5 * cup)) * keep * (1.0 - 0.45 * smoothstep(0.3, 0.9, scorch));
+    }
+  }
+  if ((part == 1 || part == 2) && kind >= 2) {
+    // a sunflower's head faces the sun squarely, a daisy's a little, each a bit its own way; wilted, it hangs
+    let sun2 = F.sunDir.xz / max(length(F.sunDir.xz), 0.01);
+    let turn = (r2 - 0.5) * 0.7; let ct = cos(turn); let st = sin(turn);
+    let f = vec2f(sun2.x * ct - sun2.y * st, sun2.x * st + sun2.y * ct);
+    let tilt = select(0.45, 1.05, kind == 3) + wilt * 0.9;
+    let al = dot(hl.xz, f); let ac = hl.xz - f * al;
+    let al2 = al * cos(tilt) + hl.y * sin(tilt);
+    hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
   }
   if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
   o.pos = F.viewProj * vec4f(world, 1.0);
 
-  // ---- colour: the place's three flower colours, each flower one of them, every petal a little lighter at its tip
-  var c = F.flora[4].rgb * (0.62 + 0.5 * t + 0.25 * a2.w * f32(part == 3));
-  if (part == 1) {
-    var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
-    c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
-  } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  // ---- colour
+  var c = vec3f(0.5);
+  if (kind == 0) {
+    // the place's three flower colours, each flower one of them, every petal a little lighter at its tip
+    c = F.flora[4].rgb * (0.62 + 0.5 * t + 0.25 * a2.w * f32(part == 3));
+    if (part == 1) {
+      var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
+      c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
+    } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  } else if (kind == 1) {
+    // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
+    if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
+    else if (part == 3) { c = vec3f(0.16, 0.38, 0.09) * (0.75 + 0.4 * a2.w); }
+    else if (part == 1) { c = vec3f(0.94, 0.96, 0.98) * (0.66 + 0.38 * a2.w) * (0.92 + 0.12 * r2); }
+    else { c = vec3f(0.66, 0.62, 0.42) * (0.7 + 0.4 * a2.w); }
+  } else if (kind == 2) {
+    // daisy: white rays, a yellow middle
+    if (part == 0) { c = vec3f(0.22, 0.42, 0.14) * (0.7 + 0.4 * a2.w); }
+    else if (part == 3) { c = vec3f(0.17, 0.38, 0.11) * (0.75 + 0.4 * a2.w); }
+    else if (part == 1) { c = vec3f(0.99, 0.99, 0.96) * mix(0.74, 1.04, a2.w); }
+    else { c = mix(vec3f(1.0, 0.80, 0.10), vec3f(0.92, 0.56, 0.03), a2.w); }
+  } else {
+    // sunflower: deep yellow rays, a dark middle with a lighter ring
+    if (part == 0) { c = vec3f(0.25, 0.40, 0.12) * (0.7 + 0.4 * a2.w); }
+    else if (part == 3) { c = vec3f(0.14, 0.33, 0.08) * (0.75 + 0.45 * a2.w); }
+    else if (part == 1) { c = vec3f(1.0, 0.70, 0.03) * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
+    else { c = mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w); }
+  }
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
@@ -137,18 +275,25 @@ function inView(p, x0, z0, s, y0, y1) {
 }
 
 export class Flowers {
-  constructor(engine) { this.engine = engine; this.count = 0; this.draws = 0; this.tris = 0; this.mid = [0, 0]; this.fade = HALF; }
+  constructor(engine) {
+    this.engine = engine; this.count = 0; this.count2 = 0; this.draws = 0; this.tris = 0;
+    this.mid = [0, 0]; this.fade = SMALL.half;            // the small flowers' square: its middle, and half the width it fades within
+    this.mid2 = [0, 0]; this.fade2 = GIANT.half;          // the giants'
+  }
 
   async load(map, hdrFormat, depthState) {
     const { device, lFrame } = this.engine;
     this.map = map;
     if (!map.bloom) return false;
-    const full = clump(false), plain = clump(true), one = single();
-    const verts = new Float32Array([...full.v, ...plain.v, ...one.v]);
-    const all = [...full.idx, ...plain.idx, ...one.idx], ib = new Uint16Array(all.length + (all.length & 1)); ib.set(all);
-    this.mesh = [{ first: 0, count: full.idx.length, base: 0 }, { first: full.idx.length, count: plain.idx.length, base: full.v.length / 10 },
-      { first: full.idx.length + plain.idx.length, count: one.idx.length, base: (full.v.length + plain.v.length) / 10 }];
-    this.vb = device.createBuffer({ label: 'flowers', size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, verts);
+    // every kind's three meshes in one pair of buffers: mesh[kind * 3 + detail]
+    const verts = [], all = []; this.mesh = [];
+    for (let kind = 0; kind < BUILD.length; kind++) for (let detail = 0; detail < 3; detail++) {
+      const m = BUILD[kind](detail);
+      this.mesh.push({ first: all.length, count: m.idx.length, base: verts.length / 10 });
+      for (const x of m.v) verts.push(x); for (const i of m.idx) all.push(i);
+    }
+    const vb = new Float32Array(verts), ib = new Uint16Array(all.length + (all.length & 1)); ib.set(all);
+    this.vb = device.createBuffer({ label: 'flowers', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: 'flowers index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.pipeline = await renderPipeline(device, 'flowers', [lFrame], FLOWER_DRAW, {
       buffers: [
@@ -156,60 +301,72 @@ export class Flowers {
         { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
           { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
-    this.list = new Int32Array(TILES * TILES * 2);        // per tile to draw: first clump, which mesh
+    // per tile to draw: first entry in the buffer, which mesh (the giants' tiles may be listed once per kind in them)
+    this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     return true;
   }
 
-  // Does any flower grow in this square of the map (as the map was built)?
-  _grows(x0, z0, s) {
-    const m = this.map, n = m.n, bl = m.bloom, c = m.cell;
+  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind.
+  _kinds(x0, z0, s) {
+    const m = this.map, n = m.n, bl = m.bloom, kd = m.bloomKind, c = m.cell;
     const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
     const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) return true;
-    return false;
+    let bits = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0);
+    return bits;
   }
 
-  // Before the frame: places the square of flower cells a little ahead of the eye, and lists the tiles of it that
-  // grow something and are in view. Tells the simulation where the square is (it works out the clumps), and whether
-  // there is anything to work out at all. reach: 1 = the full square; less draws a smaller one (the governor's knob).
-  prepare(cam, look, planes, reach = 1) {
-    this.count = 0; this.draws = 0; this.tris = 0;
-    const sim = this.engine.sim;
-    if (!this.pipeline) { sim.floraOn = false; return; }
+  // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
+  _square(q, list, giants, cam, look, planes, fade, mid, simArr) {
     const hl = Math.hypot(look.dx, look.dz) || 1;
-    const tx = Math.floor((cam.x + look.dx / hl * AHEAD) / TILE_M) - TILES / 2, tz = Math.floor((cam.z + look.dz / hl * AHEAD) / TILE_M) - TILES / 2;
-    const mx = (tx + TILES / 2) * TILE_M, mz = (tz + TILES / 2) * TILE_M, fade = HALF * reach;
-    this.mid[0] = mx; this.mid[1] = mz; this.fade = fade;
-    sim.flora[0] = tx * FLORA_TILE; sim.flora[1] = tz * FLORA_TILE; sim.flora[2] = FLORA_CELL; sim.flora[3] = fade;
+    const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
+    const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
+    mid[0] = mx; mid[1] = mz;
+    simArr[0] = tx * q.tile; simArr[1] = tz * q.tile; simArr[2] = q.cell; simArr[3] = fade;
     let k = 0;
-    for (let j = 0; j < TILES; j++) for (let i = 0; i < TILES; i++) {
-      const x0 = (tx + i) * TILE_M, z0 = (tz + j) * TILE_M, cx = x0 + TILE_M / 2, cz = z0 + TILE_M / 2;
-      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - TILE_M / 2 > fade) continue;
-      if (!this._grows(x0, z0, TILE_M)) continue;
+    for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
+      const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
+      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
+      const bits = this._kinds(x0, z0, q.tileM) & (giants ? 14 : 1);
+      if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
-      if (!inView(planes, x0, z0, TILE_M, g - 5, g + 14)) continue;
-      this.list[k++] = (j * TILES + i) * FLORA_TILE * FLORA_TILE;
-      const far = Math.hypot(cx - cam.x, cz - cam.z);
-      this.list[k++] = far < NEAR ? 0 : far < MID ? 1 : 2;
+      if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
+      const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
+      for (let kind = giants ? 1 : 0; kind <= (giants ? 3 : 0); kind++) if (bits & (1 << kind)) { list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
     }
-    this.count = k / 2;
-    sim.floraOn = this.count > 0;
+    return k / 2;
+  }
+
+  // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
+  // whether there is anything to work out at all. reach: 1 = the full squares; less draws smaller ones (the governor's knob).
+  prepare(cam, look, planes, reach = 1) {
+    this.count = 0; this.count2 = 0; this.draws = 0; this.tris = 0;
+    const sim = this.engine.sim;
+    if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; return; }
+    this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
+    this.count = this._square(SMALL, this.list, false, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, true, cam, look, planes, this.fade2, this.mid2, sim.flora2);
+    sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0;
   }
 
   draw(pass) {
     this.draws = 0; this.tris = 0;
-    if (!this.count) return;
+    if (!this.count && !this.count2) return;
     pass.setPipeline(this.pipeline);
-    pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.engine.sim.flowerBuf); pass.setIndexBuffer(this.ib, 'uint16');
-    const per = FLORA_TILE * FLORA_TILE;
-    for (let k = 0; k < this.count; k++) {
-      const m = this.mesh[this.list[k * 2 + 1]];
-      pass.drawIndexed(m.count, per, m.first, m.base, this.list[k * 2]);
-      this.tris += m.count / 3 * per;
+    pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, 'uint16');
+    const sim = this.engine.sim;
+    for (let pass2 = 0; pass2 < 2; pass2++) {
+      const count = pass2 ? this.count2 : this.count; if (!count) continue;
+      const list = pass2 ? this.list2 : this.list, per = pass2 ? GIANT.tile * GIANT.tile : SMALL.tile * SMALL.tile;
+      pass.setVertexBuffer(1, pass2 ? sim.giantBuf : sim.flowerBuf);
+      for (let k = 0; k < count; k++) {
+        const m = this.mesh[list[k * 2 + 1]];
+        pass.drawIndexed(m.count, per, m.first, m.base, list[k * 2]);
+        this.tris += m.count / 3 * per;
+      }
+      this.draws += count;
     }
-    this.draws = this.count;
   }
 
   destroy() { this.vb?.destroy(); this.ib?.destroy(); }
 }
-export const FLOWER_HALF = HALF;

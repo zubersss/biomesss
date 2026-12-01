@@ -17,7 +17,7 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 4;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 8;
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
@@ -52,6 +52,7 @@ struct Sim {
   whirls : array<vec4f, 4>,      // whirls (the wind power held still, and dust devils): x, z, radius, speed of the air (m/s; 0: none)
   streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
+  flora2 : vec4f,                // the same for the giant flowers, which have a wider square of bigger cells
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -282,6 +283,10 @@ fn seaAt(q : vec2f) -> f32 {
 // one by one) and in the picture (which paints the far ones onto the ground as dabs). So these few functions are
 // shared by both, and use whole-number arithmetic so that both get exactly the same answers.
 export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.36;
+// Giant flowers (kinds 1 dandelion, 2 daisy, 3 sunflower; kind 0 is the place's own small flowers) stand one to a
+// cell of a metre, in a wider square, and are seen from much further off. Which kind grows where comes from the
+// map (`bloomKind`), as a picture of its own that never changes.
+export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 1.0;
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -296,6 +301,15 @@ fn floraTone(q : vec2f) -> vec2f {
   let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
   let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
   return vec2f(first, first + second);
+}
+// Which kind of flower grows at a spot (from the map): 0 the place's small flowers, 1 giant dandelion, 2 giant daisy, 3 sunflower.
+// (This needs a picture called tKind where it is used.)
+// What it takes to tear at each kind: x: the wind speed above which it loses petals (m/s); y: how fast per m/s over
+// that (a dandelion's seeds go in a moderate wind, at once in a storm; a sunflower holds on longest); z: seconds to grow back.
+fn floraHold(kind : i32) -> vec3f {
+  if (kind == 1) { return vec3f(8.0, 0.06, 60.0); }
+  if (kind == 3) { return vec3f(11.0, 0.010, 90.0); }
+  return vec3f(9.0, 0.012, 80.0);
 }
 // How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
 fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
@@ -1025,9 +1039,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(8) var tK : texture_2d<f32>;
 @group(1) @binding(9) var tX : texture_2d<f32>;
 @group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
-@group(1) @binding(11) var sLin : sampler;
-@group(1) @binding(12) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(13) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(11) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
+@group(1) @binding(12) var sLin : sampler;
+@group(1) @binding(13) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(14) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -1115,6 +1130,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
       }
       var w : array<f32, 12>;
+      var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
@@ -1140,7 +1156,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
           if (bloom > 0.003) {
             let uw = length(wnd.xy);
-            let tearP = max(uw - 9.0, 0.0) * 0.012 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
+            fkind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
+            let hold = floraHold(fkind);
+            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
             // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
             w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
@@ -1168,7 +1186,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           case 8 { hgt = 0.05 + r5 * 0.5 + step(0.8, r4) * r5 * 1.5 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 1.6 + 2.2 * r5, wnd.y * 0.45); }
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
           // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
-          case 11 { hgt = mix(0.12 + r5 * 0.35, mm.z * (0.3 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1;
+          // (from the head of a giant flower they start as high as it stands; a dandelion's seeds drift for longer)
+          case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = 1.7 + 0.5 * r5; life = 9.0; } else if (fkind == 2) { head = 1.3 + 0.4 * r5; } else if (fkind == 3) { head = 2.6 + 0.7 * r5; }
+                    hgt = mix(head, max(head, mm.z * (0.3 + 0.8 * r5)), lofted); life = select(5.0, 9.0, fkind == 1) + 6.0 * r1;
                     v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
@@ -1176,7 +1196,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
-        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; } own = (ci + r6 * 0.98) / 3.0; }
+        // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
+        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
+          if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         pt.life = life; pt.kind = f32(kind) + own;
       }
     }
@@ -1204,7 +1226,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
-    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; }
+    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
@@ -1284,8 +1306,9 @@ ${SIM_COMMON}
 @group(1) @binding(3) var tGrav : texture_2d<f32>;
 @group(1) @binding(4) var tV : texture_2d<f32>;
 @group(1) @binding(5) var tH : texture_2d<f32>;
-@group(1) @binding(6) var sLin : sampler;
-@group(1) @binding(7) var oB : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(6) var tKind : texture_2d<f32>;       // which kind of flower grows here (from the map)
+@group(1) @binding(7) var sLin : sampler;
+@group(1) @binding(8) var oB : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let n = i32(U.a.w); let p = vec2i(id.xy);
@@ -1303,7 +1326,8 @@ ${SIM_COMMON}
   var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w;
 
   // ---- what tears petals off (share of a full head per second)
-  var tear = max(u - 9.0, 0.0) * 0.012 + pw.clash * 0.05 + wh.z * 0.03;
+  let hold = floraHold(i32(textureLoad(tKind, p, 0).r * 255.0 + 0.5));
+  var tear = max(u - hold.x, 0.0) * hold.y + pw.clash * 0.05 + wh.z * 0.03;
   tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
   let bh = U.extra[0];
   var rip = 0.0;
@@ -1323,7 +1347,7 @@ ${SIM_COMMON}
 
   // ---- left in peace they come back
   let calm = step(tear, 0.001) * (1.0 - smoothstep(0.25, 0.5, scorch)) * (1.0 - smoothstep(0.2, 0.5, frost));
-  petals = min(petals + calm * dt / 80.0, 1.0);
+  petals = min(petals + calm * dt / hold.z, 1.0);
   let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
   scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
   // ---- the black hole tears them out by the roots, and they do not come back
@@ -1340,7 +1364,8 @@ ${SIM_COMMON}
 // leave out the tiles that are out of view or grow nothing.
 //   a: x, y, z of its foot; size (0: no flower here)      b: lean x, z (share of its height); flattened 0..1; in the light 0..1
 //   c: petals 0..1; scorched 0..1; frosted 0..1; on fire   d: where its first and second colours end; its own number; how weightless
-export const FLOWERS_NEAR = /* wgsl */`
+// (One piece of code makes both stages: the small flowers' square, and the giants' wider square of bigger cells.)
+const flowersNear = giant => /* wgsl */`
 ${SIM_COMMON}
 ${FLORA}
 struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
@@ -1353,10 +1378,12 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(6) var tM : texture_2d<f32>;
 @group(1) @binding(7) var tSh : texture_2d<f32>;
 @group(1) @binding(8) var tV : texture_2d<f32>;
-@group(1) @binding(9) var sLin : sampler;
-@group(1) @binding(10) var<storage, read_write> flowers : array<Flower>;
-const GRID = ${FLORA_GRID};
-const TILE = ${FLORA_TILE};
+@group(1) @binding(9) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var<storage, read_write> flowers : array<Flower>;
+const GRID = ${giant ? GIANT_GRID : FLORA_GRID};
+const TILE = ${giant ? GIANT_TILE : FLORA_TILE};
+const SEED = ${giant ? 20 : 0}u;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -1369,14 +1396,18 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (c.x >= GRID || c.y >= GRID) { return; }
   let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
   var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
-  let g = vec2i(i32(U.flora.x), i32(U.flora.y)) + c;        // which cell of the whole map's lattice of flower cells
-  let cs = U.flora.z; let size = U.a.z * U.a.w;
-  let r1 = flHash(g, 11u); let r2 = flHash(g, 12u); let r3 = flHash(g, 13u); let r4 = flHash(g, 14u);
+  let sq = ${giant ? 'U.flora2' : 'U.flora'};
+  let g = vec2i(i32(sq.x), i32(sq.y)) + c;                  // which cell of the whole map's lattice of flower cells
+  let cs = sq.z; let size = U.a.z * U.a.w;
+  let r1 = flHash(g, 11u + SEED); let r2 = flHash(g, 12u + SEED); let r3 = flHash(g, 13u + SEED); let r4 = flHash(g, 14u + SEED);
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
+  // this square is for the small flowers, or for the giants: the other kind is left to the other square
+  let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
+  if (${giant ? 'kind == 0' : 'kind != 0'}) { flowers[slot] = o; return; }
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
-  // the thicker they grow here, the likelier this cell has a clump (from about half thickness up, every cell has one)
+  // the thicker they grow here, the likelier this cell has one (from about half thickness up, every cell has one)
   if (smoothstep(0.0, 0.45, b.x) <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
@@ -1389,26 +1420,29 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
   // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
-  let mid = (vec2f(f32(U.flora.x), f32(U.flora.y)) + f32(GRID) * 0.5) * cs;
-  let rim = U.flora.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
-  var scale = (0.72 + 0.6 * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(0.3, 7.0, rim);
-  scale *= (1.0 - e.w) * (1.0 - smoothstep(0.08, 0.4, v.w + v.z));            // torn out; under water or ice
+  let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
+  let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? '0.5, 14.0' : '0.3, 7.0'}, rim);
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z));            // torn out; under water or ice
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   let heavy = heavyAt(q).x;
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
-  let lean = floraLean(q, wnd, U.a.y) + vec2f(gr.y, gr.w) * 0.02;
+  // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
+  var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
+  let lean = floraLean(q, wnd, U.a.y) * stiff + vec2f(gr.y, gr.w) * 0.02;
   let y = h + hang;
-  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.3))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? '1.2' : '0.3'}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q);
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(b.y, b.z, b.w, s.w);
-  o.d = vec4f(tone, r4, clamp(1.0 - gr.x, -1.0, 2.5));
+  o.d = vec4f(tone, f32(kind) + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));         // (its kind, and after the point its own number)
   flowers[slot] = o;
 }
 `;
+export const FLOWERS_NEAR = flowersNear(false), GIANTS_NEAR = flowersNear(true);
 
 // ---------------------------------------------------------------------------------------------------------
 // The air above: a box of cells holding water vapour, cloud water, smoke, and how much sunlight reaches each cell.

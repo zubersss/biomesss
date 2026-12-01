@@ -9,6 +9,7 @@ export class GameMap {
     this.plants = data.plants || null;   // { data: Float32Array (x, z, size, own number), kinds: [{ name, chunks }], chunk }
     this.ice = data.ice || null;         // Float32Array n*n: ice lying on the ground as the place opens (m), or none
     this.bloom = data.bloom || null;     // Uint8Array n*n: how thickly flowers grow (none: no flowers here)
+    this.bloomKind = data.bloomKind || null;   // Uint8Array n*n: which kind grows there: 0 the place's small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
     this.paint = data.paint || null; // Uint8Array n*n*4 for the picture: rock, gravel, cracked mud, how green (none: plain ground)
     // Height of whatever lies on the ground as the game started (sand + snow); the live value comes from the GPU.
     this.cover = new Float32Array(this.n * this.n);
