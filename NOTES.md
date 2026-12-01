@@ -516,7 +516,7 @@ barely move or just smoke, etcetera, for all powers."
   without fire, water brings them back, frost, thaw, lift, crush, regrowth, fire).
 - **More plants**: palms 265 to 1400 (a thick grove and a line down the wadi), new thorn trees (335), aloes,
   a belt of reeds round the pool (16,000), more scrub; pines 2,600 to 10,700 with young ones among them, juniper
-  shrubs (5,700). Palms and pines beyond 150 m and 260 m are drawn with plainer meshes (`FAR` in `plants.js`).
+  shrubs (5,700). Palms and pines beyond 150 m and 200 m are drawn with plainer meshes (`FAR` in `plants.js`).
   Parts 6 and 7 are a thorn tree's trunk and crown (behave as a pine's), 8 an aloe and 9 a shrub (behave as scrub).
 - **Triangles went up**: about 650k to 900k in the heaviest views here (plants up to 400k, flowers about 200k),
   where build 28 was near 300k. **Not measured on the phone**: the quick check (now 3 min, with a flower scene

@@ -80,6 +80,7 @@ export function generate(n, size, seed, progress) {
   };
   const nFloor = slow(620, 4, seed), nRimA = slow(520, 3, seed + 11), nTop = slow(500, 3, seed + 19), nPlaya = slow(170, 3, seed + 47);
   const nErg = slow(760, 3, seed + 61), nWarp = slow(430, 3, seed + 63), nLife = slow(900, 2, seed + 69), nGully = slow(200, 2, seed + 15), nBend = slow(330, 2, seed + 77);
+  const nBloom = slow(190, 3, seed + 93), nThorn = slow(72, 2, seed + 87);       // where flowers drift over the open desert; where thorn trees stand
   const MOUTH = 400;                              // metres along the bed where the canyon opens into the basin
   const bedAt = s => s < MOUTH ? 74 - 41 * smooth(0, MOUTH, s) : 33 - 20.4 * ((s - MOUTH) / (wlen - MOUTH));
 
@@ -190,7 +191,7 @@ export function generate(n, size, seed, progress) {
         + smooth(hw + 40, hw + 10, dWadi) * smooth(hw - 2, hw + 8, dWadi) * smooth(MOUTH + 760, MOUTH + 260, sWadi) * smooth(MOUTH - 120, MOUTH + 20, sWadi) * smooth(-0.1, 0.3, patch) * 0.8;
       // thorn trees: flat-topped, standing apart on the plain round the oasis and back from the wadi's banks
       const thorn = (smooth(hw + 170, hw + 50, dWadi) * smooth(hw + 6, hw + 24, dWadi) * (sWadi > MOUTH - 100 ? 0.7 : 0) + smooth(600, 320, od) * smooth(170, 250, od) * 0.65)
-        * smooth(0.0, 0.34, fbm(x / 72, z / 72, 2, seed + 87) + 0.12) * smooth(1.6, 0.6, sand) * flatRock * (1 - playa);
+        * smooth(0.0, 0.34, nThorn(x, z) + 0.12) * smooth(1.6, 0.6, sand) * flatRock * (1 - playa);
       // aloes: rosettes of thick leaves on stony ground and at the foot of the rocks
       const aloe = smooth(0.18, 0.40, fbm(x / 26, z / 26, 2, seed + 89)) * Math.min(1, smooth(0.02, 0.2, rock) * smooth(0.6, 0.3, rock) + gravel * 0.5 + 0.22 * smooth(0.8, 0.3, sand) * flatRock) * (1 - playa) * (1 - bedMask);
       // reeds: a belt of them round the pool, in the shallows and on the wet margin
@@ -199,7 +200,7 @@ export function generate(n, size, seed, progress) {
       // the thin sand between the dunes; none on rock, in the riverbed, on the playa or on deep sand
       const drift = smooth(-0.10, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
       const bloomAt = Math.max(smooth(540, 260, od) * smooth(56, 86, od), smooth(hw + 150, hw + 40, dWadi) * smooth(hw - 2, hw + 10, dWadi) * (sWadi > MOUTH - 200 ? 0.9 : 0),
-        smooth(0.06, 0.32, fbm(x / 190, z / 190, 3, seed + 93)) * 0.9);
+        smooth(0.06, 0.32, nBloom(x, z)) * 0.9);
       const bloomHere = Math.min(1, bloomAt * (0.30 + 0.90 * drift)) * smooth(2.6, 1.0, sand) * flatRock * (1 - playa) * (1 - bedMask);
       const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts, aloe * 0.3, reed * 0.5, bloomHere * 0.42)) * (1 - smooth(0.3, 0.6, rock));
 
@@ -238,7 +239,7 @@ export function generate(n, size, seed, progress) {
     { name: 'scrub', spacing: 3.4, of: k => veg[k * 6 + 1] / 255, size: [0.7, 1.6], seed: seed + 103 },
     { name: 'aloe', spacing: 3.6, of: k => veg[k * 6 + 4] / 255 * 0.8, size: [0.7, 1.7], seed: seed + 109 },
     { name: 'reed', spacing: 1.25, of: k => veg[k * 6 + 5] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
-    { name: 'grass', spacing: 1.1, of: k => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
+    { name: 'grass', spacing: 1.25, of: k => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
   ]);
   return { ground, layers, soil, paint, sources, plants, bloom };
 }

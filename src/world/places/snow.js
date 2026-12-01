@@ -167,7 +167,7 @@ export function generate(n, size, seed, progress) {
   const plants = scatter(n, size, [
     { name: 'pine', spacing: 5.2, of: k => veg[k * 3] / 255 * 0.9, size: [0.4, 1.5], seed: seed + 101 },
     { name: 'shrub', spacing: 3.3, of: k => veg[k * 3 + 2] / 255 * 0.8, size: [0.6, 1.5], seed: seed + 107 },
-    { name: 'grass', spacing: 1.25, of: k => veg[k * 3 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 },
+    { name: 'grass', spacing: 1.5, of: k => veg[k * 3 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 },
   ]);
   // The melt water gathers below the moraine: a spring where the stream begins.
   let sx = 0, sz = 0; { let best = 1e9; for (let k = 0; k < vs.length; k += 3) { const dd = Math.abs(vs[k + 2] - (sLake + 215)); if (dd < best) { best = dd; sx = vs[k]; sz = vs[k + 1]; } } }
