@@ -271,6 +271,40 @@ fn seaAt(q : vec2f) -> f32 {
 }
 `;
 
+// ---------------------------------------------------------------------------------------------------------
+// Flowers. A field of their own, B, at the map's 3 m cells:
+//   B  rgba16  x: how thickly flowers grow here 0..1 (from the map; it only ever goes down: torn out by the black hole)
+//              y: how many of their petals they still have 0..1
+//              z: scorched 0..1 (up to a half: wilted by heat, dry and brown; beyond: charred)
+//              w: frosted 0..1
+// The flowers themselves are not stored: where each one stands, which colour it is and how it leans follow from
+// numbers worked out from its place, the same in the simulation (which hands the ones near the eye to the picture
+// one by one) and in the picture (which paints the far ones onto the ground as dabs). So these few functions are
+// shared by both, and use whole-number arithmetic so that both get exactly the same answers.
+export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.36;
+export const FLORA = /* wgsl */`
+fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
+fn flNoise(q : vec2f, k : u32) -> f32 {
+  let f = floor(q); let i = vec2i(f); let u0 = q - f; let u = u0 * u0 * (3.0 - 2.0 * u0);
+  return mix(mix(flHash(i, k), flHash(i + vec2i(1, 0), k), u.x), mix(flHash(i + vec2i(0, 1), k), flHash(i + vec2i(1, 1), k), u.x), u.y);
+}
+// Which colours grow where: broad drifts of one colour running into the next. Of a flower's own number 0..1,
+// below x it is the first colour, below y the second, else the third.
+fn floraTone(q : vec2f) -> vec2f {
+  let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
+  let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
+  let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
+  return vec2f(first, first + second);
+}
+// How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
+fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
+  let sp = length(wnd); let dir = wnd / max(sp, 0.01);
+  let wave = flNoise((q - dir * time * (1.5 + sp * 0.5)) / 6.5, 4u) + 0.35 * flNoise((q - dir * time * (2.4 + sp * 0.8)) / 2.1, 5u);
+  return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
+}
+`;
+
 const NEIGH = /* wgsl */`
   let n = i32(U.a.w); let p = vec2i(id.xy);
   if (p.x >= n || p.y >= n) { return; }
@@ -1107,7 +1141,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           if (bloom > 0.003) {
             let uw = length(wnd.xy);
             let tearP = max(uw - 9.0, 0.0) * 0.035 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
-            w[11] = bloom * (tearP * 0.6 + 0.0025 * smoothstep(3.0, 7.0, uw)) * few;
+            w[11] = bloom * (tearP * 0.6 + 0.0025 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
         }
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
@@ -1196,11 +1230,15 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   }
   var v = pt.vel + (want - pt.vel) * (1.0 - exp(-drag * dt));
   if (kind == 6) { v.y -= G0 * gr.x * dt; }
+  // a petal that drifts into a fire, or over ground hot enough to burn it, shrivels and is gone
+  var burntUp = false;
+  if (kind == 11) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < 6.0; }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dt - G0 * max(gr.x, 0.0) * dt * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dt;
   var pos = pt.pos + v * dt;
   var life = pt.life - dt;
   if (gone) { life = 0.0; }
+  if (burntUp) { life = min(life, 0.25); }
   if (pos.y < sf.x + 0.02) {
     if (kind == 3 || kind == 11) {      // a leaf or a petal lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
@@ -1225,38 +1263,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
 `;
 
 // ---------------------------------------------------------------------------------------------------------
-// Flowers. A field of their own, B, at the map's 3 m cells:
-//   B  rgba16  x: how thickly flowers grow here 0..1 (from the map; it only ever goes down: torn out by the black hole)
-//              y: how many of their petals they still have 0..1
-//              z: scorched 0..1 (up to a half: wilted by heat, dry and brown; beyond: charred)
-//              w: frosted 0..1
-// The flowers themselves are not stored: where each one stands, which colour it is and how it leans follow from
-// numbers worked out from its place, the same in the simulation (which hands the ones near the eye to the picture
-// one by one) and in the picture (which paints the far ones onto the ground as dabs). So these few functions are
-// shared by both, and use whole-number arithmetic so that both get exactly the same answers.
-export const FLORA_GRID = 192, FLORA_TILE = 16, FLORA_CELL = 0.42;
-export const FLORA = /* wgsl */`
-fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
-fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
-fn flNoise(q : vec2f, k : u32) -> f32 {
-  let f = floor(q); let i = vec2i(f); let u0 = q - f; let u = u0 * u0 * (3.0 - 2.0 * u0);
-  return mix(mix(flHash(i, k), flHash(i + vec2i(1, 0), k), u.x), mix(flHash(i + vec2i(0, 1), k), flHash(i + vec2i(1, 1), k), u.x), u.y);
-}
-// Which colours grow where: broad drifts of one colour running into the next. Of a flower's own number 0..1,
-// below x it is the first colour, below y the second, else the third.
-fn floraTone(q : vec2f) -> vec2f {
-  let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
-  let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
-  let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
-  return vec2f(first, first + second);
-}
-// How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
-fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
-  let sp = length(wnd); let dir = wnd / max(sp, 0.01);
-  let wave = flNoise((q - dir * time * (1.5 + sp * 0.5)) / 6.5, 4u) + 0.35 * flNoise((q - dir * time * (2.4 + sp * 0.8)) / 2.1, 5u);
-  return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
-}
-`;
+// Flowers: their field's own stage, and the one that works out the flowers near the eye (see FLORA above).
 // The field's own stage (every 4th frame). Petals are torn off by a hard wind (a breeze only sways them), by winds
 // meeting, by a whirl, by gravity turned up, down or sideways, by fire and by running water; heat wilts and fire
 // chars; a power's cold frosts them. Left alone they grow their petals back in a minute or two; scorched ones
@@ -1361,8 +1368,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
-  // the thicker they grow here, the likelier this cell has a clump
-  if (b.x <= 0.02 + 0.9 * r3) { flowers[slot] = o; return; }
+  // the thicker they grow here, the likelier this cell has a clump (from about half thickness up, every cell has one)
+  if (smoothstep(0.0, 0.45, b.x) <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
   let v = textureSampleLevel(tV, sLin, uv, 0.0);

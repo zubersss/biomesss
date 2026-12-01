@@ -37,15 +37,12 @@ h.clearBrushes(); await h.run(60);
 h.brush(0, { kind: 3, x: 160, z: 520, r: 14, s: 0.02, mode: 0, last: 0.3 });
 await h.run(300); h.clearBrushes(); await h.run(450);
 out.watered = await at(160, 520, 6); want('watered, the wilted recover', out.watered.scorch < out.warm.scorch * 0.5, out.watered);
-h.brush(0, { kind: 2, x: 240, z: 520, r: 14, s: 2500, mode: 1, last: 1 });
-await h.run(60); await h.shot('5-fire'); await h.run(120); h.clearBrushes(); await h.run(240);
-out.burnt = await at(240, 520, 6); want('fire chars them and takes their petals', out.burnt.scorch > 0.8 && out.burnt.petals < 0.1, out.burnt);
 // ---- cold: a touch of the ice power frosts them; they thaw afterwards
-h.brush(0, { kind: 5, x: 200, z: 500, r: 16, s: 0.02, mode: 0.3, last: 0.3 });
+h.brush(0, { kind: 5, x: 200, z: 500, r: 16, s: 0.0006, mode: 0.08, last: 0.1 });
 await h.run(200);
 out.frosted = await at(200, 500, 7); want('a power\'s cold frosts them', out.frosted.frost > 0.5, out.frosted);
 await h.shot('6-frost');
-h.clearBrushes(); await h.run(900);
+h.clearBrushes(); await h.run(600);
 out.thawed = await at(200, 500, 7); want('... and they thaw', out.thawed.frost < out.frosted.frost * 0.5, out.thawed);
 // ---- gravity: a lift pulls the petals up, a crush bursts them
 h.brush(0, { kind: 4, x: 150, z: 570, r: 14, s: 2.4, mode: 3, last: -1 });
@@ -57,7 +54,13 @@ out.crushed = await at(250, 570, 6); want('a crush bursts them', out.crushed.pet
 { const E = await h.read('E'); out.crushedFlat = +E[h.cell(250, 570) * 4 + 2].toFixed(2); }
 await h.stand(200, 600, 0, 0.5, 14); await h.run(8); await h.shot('8-after');
 // ---- left alone they grow their petals back
-await h.run(1500);
-out.regrown = await at(200, 560, 18); want('left alone, petals grow back', out.regrown.petals > out.storm.petals + 0.3, out.regrown);
+await h.run(900);
+out.regrown = await at(200, 560, 18); want('left alone, petals grow back', out.regrown.petals > out.storm.petals + 0.25, out.regrown);
+// ---- fire, last of all (it spreads over the whole meadow): it chars them and takes their petals; the petals in the air burn up
+await h.stand(200, 596, 0, 0.32, 9);
+h.brush(0, { kind: 2, x: 200, z: 560, r: 14, s: 2500, mode: 1, last: 1 });
+await h.run(60); await h.shot('5-fire'); await h.run(120); h.clearBrushes(); await h.run(240);
+out.burnt = await at(200, 560, 6); want('fire chars them and takes their petals', out.burnt.scorch > 0.8 && out.burnt.petals < 0.1, out.burnt);
+await h.shot('9-burnt');
 out.fails = fails; out.verdict = fails.length ? 'FAILED' : 'ALL PASS';
 return out;

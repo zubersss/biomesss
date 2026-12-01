@@ -290,7 +290,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
         var dcol = vec3f(0.0); var dcov = 0.0;
         for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
           let g = g0 + vec2i(i, j);
-          if (B.x <= 0.02 + 0.9 * flHash(g, 13u)) { continue; }
+          if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u)) { continue; }
           let r4 = flHash(g, 14u);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u), 0.1 + 0.8 * flHash(g, 12u))) * cs;
           let rad = (F.flora[2].w * 1.1 + 0.07) * (0.72 + 0.6 * r4);
@@ -308,9 +308,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
       fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));
       fcol = mix(fcol, vec3f(0.82, 0.90, 1.0), B.w * 0.7);
-      // where they are drawn one by one, little is painted under them; none under water or ice, or where they were torn out
+      // where they are drawn one by one, less is painted under them (enough that the ground between them is never bare); none under water or ice, or where they were torn out
       let rim = F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y));
-      cover *= 1.0 - 0.78 * smoothstep(0.3, 7.0, rim);
+      cover *= 1.0 - 0.5 * smoothstep(0.3, 7.0, rim);
       cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }

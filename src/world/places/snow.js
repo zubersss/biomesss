@@ -21,7 +21,7 @@ export const meta = {
     fog: [0.80, 0.86, 0.94, 0.00022], hazeHeight: 320, hazeFloor: 30, exposure: 0.42, leaf: [0.10, 0.17, 0.10, 0.15], dust: [0.94, 0.96, 1.0] },
   weather: { cloudiness: 0.50, humidity: 0.80, gust: 0.5, shed: 0 },
   // flowers of the cold: gentian blue, snowdrop white, the violet of crocus; small cups on short dark stems, a yellow eye
-  flowers: { colors: [[0.13, 0.26, 0.86], [0.95, 0.97, 1.0], [0.60, 0.33, 0.82]], centre: [0.98, 0.76, 0.12], stem: [0.12, 0.26, 0.10], cup: 0.72, head: 0.075, height: 0.24 },
+  flowers: { colors: [[0.13, 0.26, 0.86], [0.95, 0.97, 1.0], [0.60, 0.33, 0.82]], centre: [0.98, 0.76, 0.12], stem: [0.12, 0.26, 0.10], cup: 0.72, head: 0.085, height: 0.24 },
   // the colours of the bare land here (see the palette in the frame's numbers): granite, scree, cold turf
   palette: { rockDark: [0.20, 0.21, 0.23], rockLight: [0.42, 0.43, 0.45], rockPale: [0.58, 0.58, 0.58], banding: 0.25,
     earthDark: [0.17, 0.15, 0.12], earthLight: [0.30, 0.27, 0.22], sandDark: [0.42, 0.38, 0.32], sandLight: [0.58, 0.54, 0.46],
@@ -152,7 +152,7 @@ export function generate(n, size, seed, progress) {
       const drift = smooth(-0.12, 0.2, fbm(x / 52, z / 52, 3, seed + 41));
       const halfW = 150 + 60 * smooth(0, vlen * 0.5, s) + nWide(x, z) * 45;
       const snowBloom = cold * smooth(0.36, 0.14, slope) * smooth(235, 175, h) * smooth(halfW * 1.5, halfW * 0.7, d);
-      const bloomHere = Math.min(1, Math.max(green * smooth(0.45, 0.2, slope), snowBloom * 0.9) * (0.2 + 0.8 * drift)) * (1 - rock) * (1 - Math.min(1, scree)) * (iceHere > 0 ? 0 : 1) * clear;
+      const bloomHere = Math.min(1, Math.max(green * smooth(0.45, 0.2, slope), snowBloom * 0.9) * (0.28 + 0.9 * drift)) * (1 - rock) * (1 - Math.min(1, scree)) * (iceHere > 0 ? 0 : 1) * clear;
       ground[k] = h;
       layers[k * 4 + 1] = snow; ice[k] = iceHere;
       soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5 + bloomHere * 0.3) * (snow > 0.3 ? 0.4 : 1) * (iceHere > 0 ? 0 : 1);

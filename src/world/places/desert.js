@@ -20,7 +20,7 @@ export const meta = {
   sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.35, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
   // the desert in bloom: desert gold, sand verbena's magenta, the pale cream of dune primrose; open, low, on grey-green stems
-  flowers: { colors: [[1.0, 0.70, 0.08], [0.82, 0.15, 0.50], [0.99, 0.93, 0.76]], centre: [0.42, 0.22, 0.04], stem: [0.30, 0.36, 0.17], cup: 0.16, head: 0.088, height: 0.33 },
+  flowers: { colors: [[1.0, 0.70, 0.08], [0.82, 0.15, 0.50], [0.99, 0.93, 0.76]], centre: [0.42, 0.22, 0.04], stem: [0.30, 0.36, 0.17], cup: 0.16, head: 0.10, height: 0.33 },
 };
 
 const WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
@@ -200,7 +200,7 @@ export function generate(n, size, seed, progress) {
       const drift = smooth(-0.10, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
       const bloomAt = Math.max(smooth(540, 260, od) * smooth(56, 86, od), smooth(hw + 150, hw + 40, dWadi) * smooth(hw - 2, hw + 10, dWadi) * (sWadi > MOUTH - 200 ? 0.9 : 0),
         smooth(0.06, 0.32, fbm(x / 190, z / 190, 3, seed + 93)) * 0.9);
-      const bloomHere = Math.min(1, bloomAt * (0.22 + 0.78 * drift)) * smooth(2.6, 1.0, sand) * flatRock * (1 - playa) * (1 - bedMask);
+      const bloomHere = Math.min(1, bloomAt * (0.30 + 0.90 * drift)) * smooth(2.6, 1.0, sand) * flatRock * (1 - playa) * (1 - bedMask);
       const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts, aloe * 0.3, reed * 0.5, bloomHere * 0.42)) * (1 - smooth(0.3, 0.6, rock));
 
       // ---- water: the oasis pool, filled to the level its spring holds
