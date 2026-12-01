@@ -11,6 +11,7 @@ import { makeNoise } from './noisetex.js';
 import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
 import { DEVILS, HOLE } from './wgsl/devils.js';
+import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
@@ -120,14 +121,14 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Lv', c, k)]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -183,6 +184,13 @@ export class Engine {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+
+    // ---- bolts of lightning and falling meteors: ribbons that face the eye, added to the picture
+    this.pStreaks = await renderPipeline(device, 'bolts and meteors', [this.lFrame], STREAKS, {
+      topology: 'triangle-strip',
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+    this._rings = new Float32Array(16);
 
     // ---- the black hole: one card that faces the eye
     this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
@@ -262,13 +270,19 @@ export class Engine {
     u.set(this.sim.streams, 136);
     if (scene.hole) u.set(scene.hole, 168);
     u.set(this.palette, 176);
+    // the newer powers: bolts, meteors, fog banks, a bolt's flash, rings of force (from the brushes), the ground under the fog
+    const fx = scene.fx;
+    if (fx) { u.set(fx.bolts, 264); u.set(fx.meteors, 280); u.set(fx.fogs, 312); u[328] = fx.flash; u.set(fx.fogY, 348); }
+    { const r = this._rings, b = scene.world.brushes; r.fill(0); let n = 0;
+      for (let i = 0; i < 8 && n < 4; i++) { const k = i * 12; if (b[k + 3] === 15 && b[k + 6] > 0) { r[n * 4] = b[k]; r[n * 4 + 1] = b[k + 1]; r[n * 4 + 2] = b[k + 7]; r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1))); n++; } }
+      u.set(r, 332); }
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
-    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = sky.exposure || 0.72;
+    p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0));
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -320,6 +334,7 @@ export class Engine {
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
+    if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), 12); c.draws++; c.tris += 12 * STREAK_SEG * 2; }
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }

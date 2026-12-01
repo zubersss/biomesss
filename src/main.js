@@ -46,8 +46,10 @@ const world = { time: 0, dt: 1 / 30, brushes, whirls: new Float32Array(16), hole
 const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
+// what the newer powers show: bolts, meteors, fog banks, a bolt's flash (filled from the powers each frame)
+const fx = { bolts: null, meteors: null, fogs: null, flash: 0, fogY: new Float32Array(4), streaks: false };
 const scene = {
-  camera, player, dt: 1 / 30, world, storm: 0, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
+  camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
 };
 // The light and weather of a place that names none (the test grounds).
@@ -92,6 +94,7 @@ async function play(placeId) {
     await pacer.calibrate();
     shell.loading('Loading', 0.08, 'Building the land');
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
+    powers.setMap(map); powers.reset();
     setPlace(map.meta);
     if (engine) engine.destroy();
     engine = new Engine(gpu);
@@ -257,7 +260,13 @@ function frame(t, interval) {
   // a word on what was just chosen
   if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100); }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
-  world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ;
+  world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
+  // what the newer powers show: bolts, meteors, fog banks (and the ground under each), a bolt's flash; and what is heard of them
+  fx.bolts = powers.bolts; fx.meteors = powers.meteors; fx.fogs = powers.fogs; fx.flash = powers.flash; world.fogs = powers.fogs;
+  for (let i = 0; i < 4; i++) fx.fogY[i] = powers.fogs[i * 4 + 3] > 0 ? map.solidAt(powers.fogs[i * 4], powers.fogs[i * 4 + 1]) : 0;
+  fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + powers.meteors[3] + powers.meteors[11] + powers.meteors[19] + powers.meteors[27] > 0;
+  for (const t of powers.thunder) sound.thunder(Math.hypot(t.x - player.x, t.z - player.z), t.power);
+  for (const m of powers.impacts) sound.thunder(Math.hypot(m.x - player.x, m.z - player.z), Math.min(1, m.size / 6), 1.6);
   // feet: a print each time one comes down, and a stir when wading
   const stepNo = Math.floor(player.stride / 0.72);
   const side = (stepNo & 1) ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);

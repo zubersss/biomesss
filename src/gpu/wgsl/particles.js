@@ -40,6 +40,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
               else if (ci == 4) { pc = vec3f(0.99, 0.99, 0.96); }                    // a daisy's petal
               else if (ci >= 5) { pc = vec3f(1.0, 0.76, 0.06); }                     // a sunflower's
               col = vec4f(pc * (0.82 + 0.36 * fract(r * 7.3)), select(1.0, 0.85, ci == 3)); }
+    // a spark of a bolt (blue-white) or a mote of growth (green-gold): glows
+    case 12 { lit = 0.0; col = select(vec4f(0.45, 0.95, 0.20, 0.0) * 0.5, vec4f(1.3, 1.5, 2.6, 0.0) * 0.8, own < 0.33); fade = smoothstep(0.0, 0.25, pt.life); }
+    // a chunk of rock; a red-hot one glows, darker as it cools
+    case 13 { shape = 1.0; if (own < 0.5) { col = vec4f(0.20, 0.18, 0.16, 1.0); } else { lit = 0.0; col = vec4f(mix(vec3f(0.6, 0.08, 0.01), vec3f(2.2, 0.7, 0.12), clamp(pt.life / 3.0, 0.0, 1.0)), 0.0) * 0.7; } }
+    // a drop of a geyser's jet
+    case 14 { col = vec4f(0.62, 0.76, 0.88, 0.7); shape = 3.0; }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,

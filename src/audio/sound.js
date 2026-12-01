@@ -63,6 +63,8 @@ export class Sound {
     voice('stepA', 'white', 'bandpass', 900, 1.0);
     voice('stepB', 'white', 'bandpass', 900, 1.0);
     voice('tap', 'pink', 'bandpass', 600, 1.0);
+    voice('boom', 'brown', 'lowpass', 180, 0.7);           // thunder, a meteor's strike, a ring of force
+    voice('crack', 'white', 'bandpass', 2600, 0.8);         // the crack of a bolt close by
     // gravity: a low hum of two tones a little apart
     const hum = ctx.createGain(); hum.gain.value = 0; hum.connect(out);
     this.humOsc = [55, 57.4, 110.6].map((hz, i) => { const o = ctx.createOscillator(); o.type = i === 2 ? 'triangle' : 'sine'; o.frequency.value = hz; const g = ctx.createGain(); g.gain.value = i === 2 ? 0.25 : 0.6; o.connect(g); g.connect(hum); o.start(); return o; });
@@ -114,13 +116,28 @@ export class Sound {
     else if (material === 'wet') this._hit(name, 800, 1.0, 0.24 * k, 0.12);
     else this._hit(name, 340, 1.4, 0.26 * k, 0.07);
   }
-  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity
+  // Thunder (and a meteor striking, a ring of force): a sharp crack when near, then a long low roll. It comes as late
+  // as sound takes to cover the distance, and the further, the softer and the lower.
+  thunder(dist, power = 1, roll = 2.4) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.v.boom) return;
+    const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900));
+    const b = this.v.boom; b.f.frequency.setValueAtTime(90 + 260 * near, t); b.g.gain.cancelScheduledValues(t); b.g.gain.setValueAtTime(0.0001, t);
+    b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near)); b.g.gain.exponentialRampToValueAtTime(0.0001, t + roll * (0.6 + 0.6 * (1 - near)));
+    if (near > 0.2) { const c = this.v.crack; c.g.gain.cancelScheduledValues(t); c.g.gain.setValueAtTime(0.0001, t); c.g.gain.linearRampToValueAtTime(0.8 * near * k, t + 0.004); c.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18); }
+  }
+  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, and the newer ones
   tap(i) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     if (i === 0) this._hit('tap', 900, 0.8, 0.7, 0.45);
     else if (i === 1) this._hit('tap', 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit('tap', 700, 0.9, 0.6, 0.5);
     else if (i === 4) this._hit('tap', 4200, 3.0, 0.5, 0.22);
+    else if (i === 5 || i === 12) return;                    // (a bolt and a meteor make their own sound when they strike)
+    else if (i === 6 || i === 14) this.thunder(8, 0.7, 1.2);
+    else if (i === 7 || i === 11) this._hit('tap', 300, 0.7, 0.7, 0.6);
+    else if (i === 8) this._hit('tap', 3000, 2.0, 0.35, 0.5);
+    else if (i === 9 || i === 13) this._hit('tap', 1800, 0.6, 0.4, 0.6);
+    else if (i === 10) this._hit('tap', 1200, 0.5, 0.5, 0.5);
     else { this._hit('tap', 90, 2.0, 0.9, 0.7); const t = this.ctx.currentTime; this.hum.gain.cancelScheduledValues(t); this.hum.gain.setValueAtTime(0.7, t); this.hum.gain.exponentialRampToValueAtTime(0.0001, t + 0.8); }
   }
 }

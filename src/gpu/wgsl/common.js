@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 264;
+export const FRAME_FLOATS = 352;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -42,6 +42,16 @@ struct Frame {
   flora : array<vec4f, 8>,
   // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
   grass : array<vec4f, 2>,
+  // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
+  // meteors falling, two entries each (x, y, z where they will strike, how far through their fall 0..1 | the way they
+  // come from x, z, how big (m), 1 if grazing); fog banks (x, z, radius, how thick 0..1); fx: x the flash of a bolt
+  // 0..1; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the ground's height under each fog bank
+  bolts : array<vec4f, 4>,
+  meteors : array<vec4f, 8>,
+  fogs : array<vec4f, 4>,
+  fx : vec4f,
+  rings : array<vec4f, 4>,
+  fogY : vec4f,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
@@ -126,6 +136,25 @@ fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   let amt = 1.0 - exp(-tau);
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
   let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
-  return mix(col, airC, amt);
+  return fogBanks(mix(col, airC, amt), view, dist);
+}
+// Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
+// to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
+// behind it to the fog's own colour, lit by the sun and the sky.
+fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
+  if (F.fogs[0].w + F.fogs[1].w + F.fogs[2].w + F.fogs[3].w <= 0.0) { return col; }
+  let ro = F.cam.xyz; let rd = -view;
+  var tau = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
+    let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
+    let disc = b * b - a * c; if (disc <= 0.0) { continue; }
+    let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
+    if (t1 <= t0) { continue; }
+    let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - F.fogY[i];
+    tau += (t1 - t0) * f.w * 0.11 * (1.0 - smoothstep(6.0, 20.0, ymid));
+  }
+  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+  return mix(fogC, col, exp(-tau));
 }
 `;

@@ -159,7 +159,7 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * CU.xy, CU.zw);
   let cl = textureSampleLevel(tCloud, sLin, uv, 0.0);
-  return vec4f(skyColor(dir) * cl.a + cl.rgb, 1.0);
+  return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
 }
 `;
 export { GRID };

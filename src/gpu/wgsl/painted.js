@@ -28,6 +28,7 @@ ${FRAME}
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
+@group(1) @binding(19) var tLv : texture_2d<f32>;      // lava: molten (m), set hard as rock (m), heat of the molten lava
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 ${FIELD_READ}
 ${SKY}
@@ -170,7 +171,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c = mix(c, mud, P.b);
   }
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
-  let rockAmt = max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b));
+  // (and the ground the earth power drew up: fresh rock)
+  let rockAmt = max(max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
     let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
@@ -249,6 +251,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c *= 1.0 - 0.8 * lines * smoothstep(0.015, 0.3, E.x) * (1.0 - 0.6 * sandCover);
   }
   c *= 1.0 - 0.16 * clamp(E.y * 0.6, 0.0, 1.0);
+  c *= mix(1.0, 0.28, smoothstep(1.5, 7.0, E.y));                       // a chasm's depths are dark
   // ---- what lies or has happened on top
   c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0));                                         // char
   let glass = clamp(X.z, 0.0, 1.0) * sandCover;
@@ -350,6 +353,29 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     }
   }
 
+  // ---- lava: where it set it is black rock, rough; molten it glows, and as it cools a dark crust closes over it,
+  // cracked, with the glow showing in the cracks
+  let lv = textureSampleLevel(tLv, sLin, uv, 0.0);
+  var lavaGlow = vec3f(0.0);
+  if (lv.x + lv.y > 0.004) {
+    let rk = smoothstep(0.005, 0.12, lv.y + lv.x);
+    c = mix(c, vec3f(0.055, 0.05, 0.055) * (0.75 + 0.5 * nNear.r + 0.2 * nMid.g), rk);
+    n = normalize(n + vec3f(nNear.g - 0.5, 0.0, nNear.a - 0.5) * 0.6 * rk);
+    if (lv.x > 0.004) {
+      let m = smoothstep(0.004, 0.05, lv.x); let hot = smoothstep(780.0, 1150.0, lv.z);
+      let lodL = log2(max(px * 256.0 / 2.6, 1.0));
+      let fl = textureSampleLevel(tNoise, sTri, xz / 2.6 + vec2f(F.cam.w * 0.03, F.cam.w * 0.02), lodL);
+      let cracks = 1.0 - smoothstep(0.02, 0.10 + px * 0.2, abs(fl.r - fl.g));
+      let crust = smoothstep(0.30, 0.80, (1.0 - hot) + 0.25 * (nMid.r - 0.5));
+      c = mix(c, vec3f(0.04, 0.03, 0.03), m * crust);
+      lavaGlow = mix(vec3f(1.6, 0.22, 0.02), vec3f(4.5, 1.6, 0.25), hot) * m * mix(1.0, cracks * 0.8, crust) * (0.8 + 0.4 * fl.b);
+    }
+  }
+  // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
+  var ringDust = 0.0;
+  for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
+  c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
+
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;
@@ -412,6 +438,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // (the glow of the fire on the ground flickers)
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
+  col += lavaGlow;
+  // a bolt lights the ground round where it strikes, blue-white, for its moment
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
 
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
