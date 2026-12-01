@@ -22,6 +22,9 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
+- **Build 46 (2026-12-01): flowers live only on a new fifth place, the prairie** (tall dense grass, flower
+  drifts, the giant fields); the desert and the snow mountain have none; a lift leaves trees standing. See "The
+  prairie". The quick check runs on the prairie. Unmeasured on the phone.
 - **Build 41 (2026-12-01): fields of giant dandelions, daisies and sunflowers on both places** (see "Giant
   flowers"). Unmeasured on the phone, like build 36.
 - **Build 36 (2026-12-01): the cast pad is a strength meter, flower fields with flying petals on both places,
@@ -471,6 +474,7 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   each hitch whether the page, the GPU (and which part) or neither was busy.
 
 ## Strength, flowers, more plants (2026-12-01, after the owner played build 28)
+(Since build 46 the flowers described here grow only on the prairie: see "The prairie". The mechanism is unchanged.)
 The owner: "Refine the physics even further, and trees as well: make more of them, more density, different plants
 as well, like flower fields I can move with the wind, with petals flying in different directions; make sure the
 flowers are biome specific, like dune ones and the snow ones for now; the flowers should reflect the environment and
@@ -527,6 +531,7 @@ barely move or just smoke, etcetera, for all powers."
 - Smoke now rises from fuel that is hot but has not caught (the "just smoke" end of the heat power).
 
 ## Giant flowers (2026-12-01, asked for with build 36)
+(Since build 46 the giant fields are on the prairie only, six of them: see "The prairie". The mechanism is unchanged.)
 The owner: "Also add giant dandelion puffball fields that I can blow away, same for giant daisy and sunflower
 fields, away from each other."
 - **Kinds of flower**: the map may give `bloomKind` (Uint8, n x n) beside `bloom`: 0 the place's small flowers,
@@ -556,6 +561,42 @@ fields, away from each other."
   Pictures: `tools/tests/giants-views.js` (`shots/giants-*.png`, `shots/snowgiants-*.png`).
 - The quick check has a dandelion scene on both places (it is about 3.5 min now). Triangles in the giant fields'
   views here: 600k to 860k in all. **Not measured on the phone.**
+
+## The prairie, and flowers nowhere else (2026-12-01, asked for with build 41)
+The owner: "Never mind, actually make the flowers a map-only one: make it its own biome called prairie, with a bunch
+of flowers and tall, very dense grass, but get rid of it for everything else: no more flowers for other biomes. And
+also make the lift not pick up trees any more."
+- **The prairie** (`src/world/places/prairie.js`, a fifth place; card on the start screen; the quick check runs
+  there now, `checkScript('prairie')`): rolling grassland 31 to 72 m, a summer afternoon, a steady 5.5 m/s wind.
+  Tall grass over the whole map; small flowers (bluebonnet blue, paintbrush red, coreopsis yellow) in broad
+  drifts and a carpet round the start; six giant fields, two of each kind (`GIANTS`: sunflowers 150 m ahead in
+  the opening view at 1642, 1454; dandelions at 1830, 1700; daisies at 1290, 1300; one more of each further
+  out); three ponds held by springs, with reeds; six rocky knolls; thorn trees alone and in groves.
+- **The desert and the snow mountain have no flowers any more** (no `bloom`, no `bloomKind`, no `meta.flowers`;
+  their flower and dandelion scenes are out of the quick check). Their new trees and plants stay. The lab keeps
+  flowers, giants and a belt of tall grass, for the tests.
+- **Tall grass** is not scattered when the map is built (it covers nine square kilometres): the map gives `tall`
+  (Uint8, n x n: how tall it grows; it is the second number of the kinds picture `sim.tKind`, now rg8 and read
+  smoothly). Three things show it:
+  1. `grass near` stage, every frame: a square of 256 x 256 cells of 0.3 m round the eye (77 m across, its middle
+     22 m ahead), a clump to every cell, written in the flowers' form (`sim.grassBuf`), kind 4. Height from the
+     map (0.2 to 1.65 m; shorter among flowers, short turf under the giants), what is left of it from the fuel
+     on the ground (a fire burns it to black stubble: char), its lean from the same waves of wind the flowers
+     lean in, and round the player's feet it is pushed aside and trodden.
+  2. `flowers.js` draws it with the flowers' pipeline (a third square; meshes of eight bent blades, seven
+     slivers, four broad ones by distance). Colours from `meta.grass` (green, dry) in swathes by `flNoise`.
+  3. Beyond the square the ground shader paints it: the same swathes of colour, and the wind's waves as paler
+     bands passing over. Under the clumps it paints their shade.
+  Loose dry grass lies on the ground as the "leaves" layer, so a storm lifts chaff (`sky.leaf` is straw here).
+  Everything burns: a fire with a wind behind it crosses the prairie. Ponds and knolls are the only breaks.
+- **A lift no longer pulls trees out.** The third mark (`E.z`) now has two ranges: a lift raises it to 0.45 at
+  most (small plants, flowers and grass come loose and hang), and only heavy gravity takes it past a half, where
+  trees fall (`felled` in `plants.js`; crowns thin by the same measure). The lift still lifts sand, snow, water
+  and the land's dome. `tools/tests/lab-grass.js` (all pass): grass drawn, burnt away by fire, a lift held 8 s
+  leaves mark 0.45 and whole crowns, a crush fells them.
+- Triangles in the prairie's views here: 550k (tall grass alone) to 890k (flowers, giants and grass together).
+  **Not measured on the phone**: the quick check is what says. First cuts if it does not fit: the plants knob
+  (it shrinks all three squares), then `near`/`mid` in `flowers.js`.
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the

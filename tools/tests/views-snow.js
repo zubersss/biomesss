@@ -7,8 +7,6 @@ const views = {
   pines: [1010, 2240, 0.6, 0.05, 6.2],           // among the pines, looking up the valley
   ridge: [1900, 1500, -0.9, 0.16, 8],            // high on the eastern flank, looking across
   mouth: [520, 2780, 0.75, 0.03, 6.2],           // from the valley mouth
-  flowers: [1392, 1716, 0.72, 0.40, 4.0],        // snow flowers at the feet on the moraine
-  meadow: [700, 2700, 0.6, 0.14, 6.2],          // the alpine meadow in the low valley
 };
 const out = {};
 await h.run(45);

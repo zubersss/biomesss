@@ -27,7 +27,7 @@ export const meta = {
   // the small flowers: bluebonnet blue, paintbrush red, coreopsis yellow; open heads standing as high as the short grass round them
   flowers: { colors: [[0.20, 0.27, 0.90], [0.96, 0.27, 0.09], [1.0, 0.80, 0.10]], centre: [0.30, 0.16, 0.05], stem: [0.17, 0.35, 0.10], cup: 0.25, head: 0.12, height: 0.66 },
   // the tall grass: where it is green, and where it is dry (and its tips)
-  grass: { green: [0.15, 0.30, 0.07], dry: [0.58, 0.52, 0.23] },
+  grass: { green: [0.11, 0.27, 0.045], dry: [0.50, 0.45, 0.17] },
 };
 
 // Fields of giant flowers (1 dandelion, 2 daisy, 3 sunflower): three near the start, three further out.

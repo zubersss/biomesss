@@ -227,7 +227,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
-      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.72 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
+      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
       gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.cam.w)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);

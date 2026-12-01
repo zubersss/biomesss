@@ -16,10 +16,10 @@ import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL,
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
-const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 9.5, mid: 24 };
+const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 8, mid: 22 };
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
-const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 8, mid: 21 };
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 6.5, mid: 17 };
 for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 
 function builder(kind) {
@@ -242,6 +242,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
   }
   if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
+  // a giant's head right in front of the eye draws in, so that walking among them does not fill the picture with one
+  if ((part == 1 || part == 2) && kind >= 1 && kind <= 3) {
+    hl *= smoothstep(1.1, 3.2, distance(vec3f(i0.x + foot.x + side.x, i0.y + y, i0.z + foot.y + side.y), F.cam.xyz));
+  }
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
   o.pos = F.viewProj * vec4f(world, 1.0);
 
@@ -258,7 +262,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
     // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    c = green * (0.42 + 0.72 * t) * (0.86 + 0.28 * r2);
+    c = green * (0.26 + 0.86 * t * (0.4 + 0.6 * t)) * (0.84 + 0.32 * r2);
     c = mix(c, F.grass[1].rgb * 1.25, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
     c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
