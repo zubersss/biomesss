@@ -18,6 +18,10 @@ plain messages, decide technical questions yourself, ask only about money, accou
   ten-minute run. Nothing has been made pretty yet, on purpose.
 - **The budget is known now: about 11 ms of GPU work per frame, counted at full clock, is what the warm phone
   sustains.** Everything in step 3 is to be costed against that (table under "Benchmark, build 15").
+- **Since build 20 the work has been the powers** (three rounds of the owner's feedback: controls, then how the
+  powers act on the world and each other, then "physics pass 3"). See "The powers in the simulation". The
+  owner has still not run the quick check on the phone: **nothing since build 15 has been measured there**, and
+  a great deal has been added. Ask for it at every checkpoint until it comes.
 - **Step 3 (first biome: the dune desert) is under way** (the owner was told it would be the desert unless they
   prefer another; no answer yet). In place: the map (`src/world/places/desert.js`), the painted look for the
   ground and water (`src/gpu/wgsl/painted.js`), the land's shadow carried across the map by a simulation stage
@@ -232,10 +236,18 @@ out the sand and move water out of the way." Measured in `tools/tests/pass3.js` 
   firmly each holds; what they cancel of each other goes up and churns (`clash`). **A wind let go blows on for
   five seconds**, dying away, so a second can be sent against it. Two 35 m/s winds head on: each scours its own
   ground (-0.6 m) and a ridge is thrown up where they meet (+1.1 m).
-- **What the air carries is crowded where driven winds run together** (the sand stage works out how much the
-  driven air converges and scales what is carried by it). Without that, sand two winds drove at each other
-  vanished (0.3 % of the map in five seconds). And a heavy load is dumped close by: a wind now leaves a trench
-  where it blew (-1.7 m) and a bank just down wind (+0.7 m).
+- **What hangs in the air is moved cell to cell by what crosses each side** (flux form, in the sand stage): what
+  leaves one cell is exactly what the next receives, so nothing is made or lost however winds meet or part. It
+  replaced "look back up wind and take what is there", which lost a fifth of what a wide storm lifted (where the
+  air slowed down) and, once corrected for that, made sand out of nothing where two winds met head on. Both
+  cells that share a side work out the wind at the same spot (grid wind + driven winds + whirls' turning).
+  At most 0.45 of a cell crosses a side in one step, so air-borne sand travels at up to 40 m/s with the
+  simulation every frame, 20 in turns of 2, 10 in turns of 4 (the particles that show it fly at the wind's own
+  speed). Nothing leaves a cell that is under water (there the sand rides the water) but it may be blown in.
+  Measured: a 90 m storm of 40 m/s for 6 s moves 10,000 m3 of sand 110 m down wind and keeps it to 0.003 %;
+  two 35 m/s winds head on scour their own ground (-0.6 m) and throw up a ridge where they meet (+1.0 m),
+  sand kept to 0.007 %. A heavy load is dumped close by: a wind leaves a trench where it blew (-1.6 m) and a
+  bank just down wind (+0.9 m). How high things hang, and lifted water, still drift the old way.
 - **Wind shoves water aside**: drag on water nearly three times stronger again. A 40 m/s wind over the pond:
   0.85 m of water down to 0.23 m on the windward side, 1.06 up to 1.72 m on the lee side.
 - **The whirl is a funnel** for what it carries (`funnel` in the particle stage): particles are drawn to a wall

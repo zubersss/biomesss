@@ -1022,7 +1022,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
-        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.15 + rainNow * cold + frosty * 0.02 + hvy.x * step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) * 2.0) * few; w[3] = a.z * 0.06 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
+        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.15 + rainNow * cold + frosty * 0.0012 + hvy.x * step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) * 2.0) * few; w[3] = a.z * 0.06 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         if (i < 1536u) { w[8] = (s.w * (0.6 + 0.5 * smoothstep(13.0, 30.0, length(wnd.xy))) + flamy * 0.9) * U.c1.z * 0.5; }

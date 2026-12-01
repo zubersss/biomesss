@@ -18,6 +18,8 @@ const { chromium } = require('playwright');
   const state = () => p.evaluate(() => { const g = window.__game, b = g.brushes, t = g.touch; const o = { sel: t.sel, area: +t.area.toFixed(2), label: t.elSizeLabel.textContent, hint: g.powers.hint, form: g.powers.form, charge: +g.powers.charge.toFixed(2),
       cast: { down: t.cast.down, hasDir: t.cast.hasDir, dx: +t.cast.dx.toFixed(2), dy: +t.cast.dy.toFixed(2) }, move: [+t.moveX.toFixed(2), +t.moveY.toFixed(2)], yaw: +g.camera.yaw.toFixed(3), reticle: Array.from(g.scene.reticle).map(v => +v.toFixed(1)), slots: [] };
     for (let i = 0; i < 8; i++) if (b[i * 12 + 3] > 0) o.slots.push({ slot: i, kind: b[i * 12 + 3], mode: b[i * 12 + 7], r: +b[i * 12 + 2].toFixed(1), s: +b[i * 12 + 6].toFixed(2), dir: [+b[i * 12 + 4].toFixed(2), +b[i * 12 + 5].toFixed(2)] }); return o; });
+  // waits until the game shows a form by name (frames are slow in the software browser: waiting a fixed time is not enough)
+  const form = name => p.waitForFunction(n => window.__game.powers.form === n && window.__game.powers.charge > 0, name, { timeout: 30000 }).catch(() => {});
   const res = {}; const fails = [];
   const want = (name, cond) => { if (!cond) fails.push(name); };
   res.layout = { page: [lay.W, lay.H], buttons: lay.btn.map(q => `${q.kind}@${Math.round(q.x)},${Math.round(q.y)} r${Math.round(q.r)}`), slider: [lay.size.x, lay.size.y, lay.size.w, lay.size.h].map(Math.round) };
@@ -34,9 +36,9 @@ const { chromium } = require('playwright');
   // choose wind; hold the pad without sliding -> a whirl; slide up-right -> a stream that way
   await touch('touchStart', [[of(0).x, of(0).y, 1]]); await touch('touchEnd', []);
   const pad = of('pad');
-  await touch('touchStart', [[pad.x + 6, pad.y - 4, 1]]); await p.waitForTimeout(900); await frames(2); res.windHeldStill = await state();
+  await touch('touchStart', [[pad.x + 6, pad.y - 4, 1]]); await p.waitForTimeout(600); await form('Whirl'); res.windHeldStill = await state();
   want('held still: a whirl', res.windHeldStill.form === 'Whirl' && res.windHeldStill.slots.some(s => s.kind === 1 && s.mode === 1));
-  await touch('touchMove', [[pad.x + 6 + lay.padR * 0.5, pad.y - 4 - lay.padR * 0.5, 1]]); await frames(2); res.windSlid = await state();
+  await touch('touchMove', [[pad.x + 6 + lay.padR * 0.5, pad.y - 4 - lay.padR * 0.5, 1]]); await form('Wind'); res.windSlid = await state();
   want('slid up and right: a stream', res.windSlid.form === 'Wind' && res.windSlid.cast.hasDir && res.windSlid.cast.dx > 0.5 && res.windSlid.cast.dy > 0.5 && res.windSlid.slots.some(s => s.kind === 1 && s.mode === 0));
   want('the ring and arrow are on the ground', res.windSlid.reticle[3] === 1 && res.windSlid.reticle[6] > 0 && res.windSlid.reticle[7] > 0.5);
   await p.screenshot({ path: out.replace(/\.png$/, '-casting.png') });
@@ -50,7 +52,7 @@ const { chromium } = require('playwright');
   want('gravity tapped: a slam', res.gravityTap.sel === 3 && res.gravityTap.slots.some(s => s.kind === 4 && s.mode === 1));
   // the fifth power: ice
   await touch('touchStart', [[of(4).x, of(4).y, 1]]); await touch('touchEnd', []);
-  await touch('touchStart', [[pad.x, pad.y, 1]]); await p.waitForTimeout(900); await frames(4); res.iceHeld = await state();
+  await touch('touchStart', [[pad.x, pad.y, 1]]); await p.waitForTimeout(600); await form('Freeze'); res.iceHeld = await state();
   want('ice chosen and held: it freezes', res.iceHeld.sel === 4 && res.iceHeld.form === 'Freeze' && res.iceHeld.slots.some(s => s.kind === 5));
   await touch('touchEnd', []); await frames(2);
   // dragging on the open picture still looks around
