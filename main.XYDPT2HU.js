@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.SI5KCW2Z.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.DK5H2MTI.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -1500,6 +1500,7 @@ var GameMap = class {
     this.plants = data.plants || null;
     this.ice = data.ice || null;
     this.bloom = data.bloom || null;
+    this.bloomKind = data.bloomKind || null;
     this.paint = data.paint || null;
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
@@ -2114,7 +2115,7 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 4;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 8;
 var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
@@ -2152,6 +2153,7 @@ struct Sim {
   whirls : array<vec4f, 4>,      // whirls (the wind power held still, and dust devils): x, z, radius, speed of the air (m/s; 0: none)
   streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
+  flora2 : vec4f,                // the same for the giant flowers, which have a wider square of bigger cells
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2374,6 +2376,11 @@ fn seaAt(q : vec2f) -> f32 {
 var FLORA_GRID = 192;
 var FLORA_TILE = 16;
 var FLORA_CELL = 0.36;
+var GIANT_GRID = 128;
+var GIANT_TILE = 16;
+var GIANT_CELL = 1.3;
+var GIANT_TALL = [0, 2.6, 2.2, 4.2];
+var GIANT_HEAD = [0, 0.48, 0.6, 0.72];
 var FLORA = (
   /* wgsl */
   `
@@ -2390,6 +2397,15 @@ fn floraTone(q : vec2f) -> vec2f {
   let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
   let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
   return vec2f(first, first + second);
+}
+// Which kind of flower grows at a spot (from the map): 0 the place's small flowers, 1 giant dandelion, 2 giant daisy, 3 sunflower.
+// (This needs a picture called tKind where it is used.)
+// What it takes to tear at each kind: x: the wind speed above which it loses petals (m/s); y: how fast per m/s over
+// that (a dandelion's seeds go in a moderate wind, at once in a storm; a sunflower holds on longest); z: seconds to grow back.
+fn floraHold(kind : i32) -> vec3f {
+  if (kind == 1) { return vec3f(8.0, 0.06, 60.0); }
+  if (kind == 3) { return vec3f(11.0, 0.010, 90.0); }
+  return vec3f(9.0, 0.012, 80.0);
 }
 // How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
 fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
@@ -3108,9 +3124,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(8) var tK : texture_2d<f32>;
 @group(1) @binding(9) var tX : texture_2d<f32>;
 @group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
-@group(1) @binding(11) var sLin : sampler;
-@group(1) @binding(12) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(13) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(11) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
+@group(1) @binding(12) var sLin : sampler;
+@group(1) @binding(13) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(14) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -3198,6 +3215,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
       }
       var w : array<f32, 12>;
+      var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
@@ -3223,7 +3241,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
           if (bloom > 0.003) {
             let uw = length(wnd.xy);
-            let tearP = max(uw - 9.0, 0.0) * 0.012 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
+            fkind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
+            let hold = floraHold(fkind);
+            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
             // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
             w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
@@ -3251,7 +3271,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           case 8 { hgt = 0.05 + r5 * 0.5 + step(0.8, r4) * r5 * 1.5 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 1.6 + 2.2 * r5, wnd.y * 0.45); }
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
           // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
-          case 11 { hgt = mix(0.12 + r5 * 0.35, mm.z * (0.3 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1;
+          // (from the head of a giant flower they start as high as it stands; a dandelion's seeds drift for longer)
+          case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = ${GIANT_TALL[1]} * (0.85 + 0.3 * r5); } else if (fkind == 2) { head = ${GIANT_TALL[2]} * (0.85 + 0.25 * r5); } else if (fkind == 3) { head = ${GIANT_TALL[3]} * (0.85 + 0.25 * r5); }
+                    hgt = mix(head, max(head, mm.z * (0.3 + 0.8 * r5)), lofted); life = select(5.0, 9.0, fkind == 1) + 6.0 * r1;
                     v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
@@ -3259,7 +3281,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
-        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; } own = (ci + r6 * 0.98) / 3.0; }
+        // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
+        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
+          if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         pt.life = life; pt.kind = f32(kind) + own;
       }
     }
@@ -3287,7 +3311,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
-    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; }
+    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
@@ -3357,14 +3381,16 @@ var FLOWERS = (
   /* wgsl */
   `
 ${SIM_COMMON}
+${FLORA}
 @group(1) @binding(0) var tB : texture_2d<f32>;
 @group(1) @binding(1) var tS : texture_2d<f32>;
 @group(1) @binding(2) var tWind : texture_2d<f32>;
 @group(1) @binding(3) var tGrav : texture_2d<f32>;
 @group(1) @binding(4) var tV : texture_2d<f32>;
 @group(1) @binding(5) var tH : texture_2d<f32>;
-@group(1) @binding(6) var sLin : sampler;
-@group(1) @binding(7) var oB : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(6) var tKind : texture_2d<f32>;       // which kind of flower grows here (from the map)
+@group(1) @binding(7) var sLin : sampler;
+@group(1) @binding(8) var oB : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let n = i32(U.a.w); let p = vec2i(id.xy);
@@ -3382,7 +3408,8 @@ ${SIM_COMMON}
   var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w;
 
   // ---- what tears petals off (share of a full head per second)
-  var tear = max(u - 9.0, 0.0) * 0.012 + pw.clash * 0.05 + wh.z * 0.03;
+  let hold = floraHold(i32(textureLoad(tKind, p, 0).r * 255.0 + 0.5));
+  var tear = max(u - hold.x, 0.0) * hold.y + pw.clash * 0.05 + wh.z * 0.03;
   tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
   let bh = U.extra[0];
   var rip = 0.0;
@@ -3402,7 +3429,7 @@ ${SIM_COMMON}
 
   // ---- left in peace they come back
   let calm = step(tear, 0.001) * (1.0 - smoothstep(0.25, 0.5, scorch)) * (1.0 - smoothstep(0.2, 0.5, frost));
-  petals = min(petals + calm * dt / 80.0, 1.0);
+  petals = min(petals + calm * dt / hold.z, 1.0);
   let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
   scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
   // ---- the black hole tears them out by the roots, and they do not come back
@@ -3412,7 +3439,7 @@ ${SIM_COMMON}
 }
 `
 );
-var FLOWERS_NEAR = (
+var flowersNear = (giant) => (
   /* wgsl */
   `
 ${SIM_COMMON}
@@ -3427,10 +3454,12 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(6) var tM : texture_2d<f32>;
 @group(1) @binding(7) var tSh : texture_2d<f32>;
 @group(1) @binding(8) var tV : texture_2d<f32>;
-@group(1) @binding(9) var sLin : sampler;
-@group(1) @binding(10) var<storage, read_write> flowers : array<Flower>;
-const GRID = ${FLORA_GRID};
-const TILE = ${FLORA_TILE};
+@group(1) @binding(9) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var<storage, read_write> flowers : array<Flower>;
+const GRID = ${giant ? GIANT_GRID : FLORA_GRID};
+const TILE = ${giant ? GIANT_TILE : FLORA_TILE};
+const SEED = ${giant ? 20 : 0}u;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -3443,14 +3472,18 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (c.x >= GRID || c.y >= GRID) { return; }
   let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
   var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
-  let g = vec2i(i32(U.flora.x), i32(U.flora.y)) + c;        // which cell of the whole map's lattice of flower cells
-  let cs = U.flora.z; let size = U.a.z * U.a.w;
-  let r1 = flHash(g, 11u); let r2 = flHash(g, 12u); let r3 = flHash(g, 13u); let r4 = flHash(g, 14u);
+  let sq = ${giant ? "U.flora2" : "U.flora"};
+  let g = vec2i(i32(sq.x), i32(sq.y)) + c;                  // which cell of the whole map's lattice of flower cells
+  let cs = sq.z; let size = U.a.z * U.a.w;
+  let r1 = flHash(g, 11u + SEED); let r2 = flHash(g, 12u + SEED); let r3 = flHash(g, 13u + SEED); let r4 = flHash(g, 14u + SEED);
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
+  // this square is for the small flowers, or for the giants: the other kind is left to the other square
+  let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
+  if (${giant ? "kind == 0" : "kind != 0"}) { flowers[slot] = o; return; }
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
-  // the thicker they grow here, the likelier this cell has a clump (from about half thickness up, every cell has one)
+  // the thicker they grow here, the likelier this cell has one (from about half thickness up, every cell has one)
   if (smoothstep(0.0, 0.45, b.x) <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
@@ -3463,27 +3496,31 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
   // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
-  let mid = (vec2f(f32(U.flora.x), f32(U.flora.y)) + f32(GRID) * 0.5) * cs;
-  let rim = U.flora.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
-  var scale = (0.72 + 0.6 * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(0.3, 7.0, rim);
-  scale *= (1.0 - e.w) * (1.0 - smoothstep(0.08, 0.4, v.w + v.z));            // torn out; under water or ice
+  let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
+  let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  var scale = (${giant ? "0.82 + 0.36" : "0.72 + 0.6"} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? "0.5, 14.0" : "0.3, 7.0"}, rim);
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z));            // torn out; under water or ice
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   let heavy = heavyAt(q).x;
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
-  let lean = floraLean(q, wnd, U.a.y) + vec2f(gr.y, gr.w) * 0.02;
+  // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
+  var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
+  let lean = floraLean(q, wnd, U.a.y) * stiff + vec2f(gr.y, gr.w) * 0.02;
   let y = h + hang;
-  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.3))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? "1.2" : "0.3"}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q);
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(b.y, b.z, b.w, s.w);
-  o.d = vec4f(tone, r4, clamp(1.0 - gr.x, -1.0, 2.5));
+  o.d = vec4f(tone, f32(kind) + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));         // (its kind, and after the point its own number)
   flowers[slot] = o;
 }
 `
 );
+var FLOWERS_NEAR = flowersNear(false);
+var GIANTS_NEAR = flowersNear(true);
 var CLOUD_COMMON = (
   /* wgsl */
   `
@@ -3882,6 +3919,13 @@ var Sim = class _Sim {
     this.floraOn = false;
     this.flora = new Float32Array(4);
     this.flowerBuf = device.createBuffer({ label: "flowers near", size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.giantsOn = false;
+    this.flora2 = new Float32Array(4);
+    this.giantBuf = device.createBuffer({ label: "giants near", size: GIANT_GRID * GIANT_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    const kn = map2.bloomKind ? n : 1;
+    this.tKind = texture2D(device, "flower kinds", kn, kn, "r8unorm", USE.sampled);
+    device.queue.writeTexture({ texture: this.tKind }, map2.bloomKind || new Uint8Array(1), { bytesPerRow: kn }, [kn, kn]);
+    const Kind = { f: this.tKind, type: UNF };
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
@@ -3929,9 +3973,10 @@ var Sim = class _Sim {
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }], [B], { samplers: 1 });
-    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V)], [], { samplers: 1, buffers: [this.flowerBuf] });
-    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind], [B], { samplers: 1 });
+    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.giantBuf] });
+    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
@@ -4035,6 +4080,8 @@ var Sim = class _Sim {
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy();
+    this.tKind?.destroy();
+    this.giantBuf?.destroy();
     this.flowerBuf?.destroy();
     this.particleBuf?.destroy();
     this.probeBuf?.destroy();
@@ -4171,6 +4218,7 @@ var Sim = class _Sim {
     u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
     u.set(this.flora, SIM_FLORA);
+    u.set(this.flora2, SIM_FLORA + 4);
     u[35] = heavy;
     if (world2.hole) u.set(world2.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -4194,7 +4242,7 @@ var Sim = class _Sim {
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
-      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn)) continue;
+      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn) || st.name === "giants near" && !(this.hasFlowers && this.giantsOn)) continue;
       if (this.off.has(st.name)) {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
@@ -4206,6 +4254,7 @@ var Sim = class _Sim {
       pass.setBindGroup(1, st.groups[c]);
       if (st.name === "particles") pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
       else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
+      else if (st.name === "giants near") pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end();
       n++;
@@ -4303,7 +4352,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 248;
+var FRAME_FLOATS = 252;
 var FRAME = (
   /* wgsl */
   `
@@ -4344,7 +4393,8 @@ struct Frame {
   // petals stand, 0 open like a daisy .. 1 a cup; 2.w: half the width of a flower's head, m); 3: the colour of the
   // head's middle (w: how tall they stand, m); 4: the stems and leaves (w: -); 5: where the flowers drawn one by one
   // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
-  flora : array<vec4f, 6>,
+  // 6: the same for the giant flowers' wider square
+  flora : array<vec4f, 7>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -4693,6 +4743,7 @@ ${FRAME}
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
+@group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 ${FIELD_READ}
 ${SKY}
 ${MARK}
@@ -4925,60 +4976,75 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c = mix(c, vec3f(0.92, 0.94, 0.98), snow * smoothstep(0.42, 0.68, nMid.r + (nNear.g - 0.5) * 0.2) * 0.85);
   }
 
-  // ---- flowers. Near the eye they are drawn one by one; everywhere else they are painted here: each clump a dab
-  // of its colour where it stands (the same clumps, by the same numbers, as the ones drawn one by one), running
+  // ---- flowers. Near the eye they are drawn one by one; everywhere else they are painted here: each one a dab
+  // of its colour where it stands (the same ones, by the same numbers, as those drawn one by one), running
   // together into strokes of colour further off and into a wash of the field's mixed colour far away. The dabs
-  // lean with the wind as the flowers do, so a far field ripples as the wind passes over it.
+  // lean with the wind as the flowers do, so a far field ripples as the wind passes over it. The giants (dandelion,
+  // daisy, sunflower) are painted the same way, a metre to a flower, in their own colours.
   if (F.flora[0].w > 0.5) {
     let B = textureSampleLevel(tB, sLin, uv, 0.0);
     if (B.x > 0.004) {
-      let fine = 1.0 - smoothstep(0.10, 0.28, px); let strokes = 1.0 - smoothstep(0.6, 1.7, px);
+      let kind = i32(textureLoad(tKind, clamp(vec2i(xz / F.map.y), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
+      var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
+      var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
+      var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
+      if (kind > 0) {
+        cs = ${GIANT_CELL.toFixed(1)}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
+        if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
+        else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = ${(GIANT_HEAD[2] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[2] * 0.45).toFixed(2)}; }
+        else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.6; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
+        c1 = c0; c2 = c0;
+      }
+      let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
+      let fine = 1.0 - smoothstep(0.10 * big, 0.28 * big, px); let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       var q = xz;
-      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * F.flora[3].w * 0.9; }
+      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * tall; }
       let tone = floraTone(xz);
-      let c0 = F.flora[0].rgb; let c1 = F.flora[1].rgb; let c2 = F.flora[2].rgb;
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
+      if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
       var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
-        let k = smoothstep(0.22, 0.78, flNoise(q / 0.95, 21u));
+        let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
-        sc *= 0.84 + 0.32 * flNoise(q / 0.31, 23u);
-        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / 0.6, 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
+        sc *= 0.84 + 0.32 * flNoise(q / (0.31 * big), 23u);
+        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
       }
       if (fine > 0.0) {
-        // nearer still: every clump its own dab
-        let cs = ${FLORA_CELL};
+        // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
         var dcol = vec3f(0.0); var dcov = 0.0;
         for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
           let g = g0 + vec2i(i, j);
-          if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u)) { continue; }
-          let r4 = flHash(g, 14u);
-          let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u), 0.1 + 0.8 * flHash(g, 12u))) * cs;
-          let rad = (F.flora[2].w * 1.1 + 0.05) * (0.72 + 0.6 * r4);
-          let a = 1.0 - smoothstep(rad * 0.7, rad, distance(q, mid));
+          if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
+          let r4 = flHash(g, 14u + seed);
+          let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
+          let rad = headR * (0.72 + 0.6 * r4);
+          let dd = distance(q, mid);
+          let a = 1.0 - smoothstep(rad * 0.7, rad, dd);
           if (a <= dcov) { continue; }
           let r = fract(r4 * 7.31 + 0.13);
           var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
-          dcol = dc * (0.80 + 0.30 * fract(r4 * 13.7)); dcov = a;
+          dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;
         } }
         fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
       }
       // their state: petals gone (stems and leaves are left), dried, charred, frosted
-      let stems = F.flora[4].rgb * 0.8;
-      // right at the feet a dab is the plant's leaves on the ground, not its flowers (those stand above it there)
-      let atFeet = (1.0 - smoothstep(5.0, 15.0, dist)) * smoothstep(0.3, 7.0, F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y)));
+      // (where they are drawn one by one a dab is the plant's leaves on the ground, not its flowers: those stand above
+      // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
+      let rim = sq.z - max(abs(xz.x - sq.x), abs(xz.y - sq.y));
+      let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
+      let atFeet = inSquare * select(1.0 - smoothstep(5.0, 15.0, dist), 1.0, kind > 0);
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
       fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
       fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));
       fcol = mix(fcol, vec3f(0.82, 0.90, 1.0), B.w * 0.7);
-      // where they are drawn one by one, less is painted under them (enough that the ground between them is never bare); none under water or ice, or where they were torn out
-      let rim = F.flora[5].z - max(abs(xz.x - F.flora[5].x), abs(xz.y - F.flora[5].y));
-      cover *= 1.0 - 0.5 * smoothstep(0.3, 7.0, rim);
+      // less is painted under those drawn one by one (enough that the ground between them is never bare);
+      // none under water or ice, or where they were torn out
+      cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
       cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
@@ -5591,64 +5657,177 @@ var Plants = class {
 };
 
 // src/gpu/flowers.js
-var AHEAD = 15;
-var NEAR = 9.5;
-var MID = 24;
-var TILE_M = FLORA_TILE * FLORA_CELL;
-var TILES = FLORA_GRID / FLORA_TILE;
-var HALF = TILES * TILE_M / 2;
-function single() {
-  const v = [], idx = [];
-  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => {
-    v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone);
-    return v.length / 10 - 1;
-  };
-  idx.push(vert(-0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0.02, 0, 0, 0, 0, 0, 0, 0, 0, 0), vert(0, 0.9, 0, 0, 0, 0, 0, 0, 0, 1));
-  const rim = [0, 1, 2, 3, 4].map((j) => vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j, 0, 0.75));
-  idx.push(rim[0], rim[1], rim[2], rim[0], rim[2], rim[3], rim[0], rim[3], rim[4]);
-  return { v, idx };
+var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 9.5, mid: 24 };
+var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
+for (const q of [SMALL, GIANT]) {
+  q.tileM = q.tile * q.cell;
+  q.tiles = q.grid / q.tile;
+  q.half = q.tiles * q.tileM / 2;
 }
-function clump(plain) {
+function builder(kind) {
   const v = [], idx = [];
-  const vert = (ox, t, oz, hx, hy, hz, part, petal, flower, tone) => {
-    v.push(ox, t, oz, hx, hy, hz, part, petal, flower, tone);
-    return v.length / 10 - 1;
+  const m = {
+    v,
+    idx,
+    // ox, oz: metres from the foot; t: share of the stem's height; h: offset from the head's middle, in head radii
+    vert(ox, t, oz, hx, hy, hz, part, order, flower, tone) {
+      v.push(ox, t, oz, hx, hy, hz, part + 4 * kind, order, flower, tone);
+      return v.length / 10 - 1;
+    },
+    tri(a, b, c) {
+      idx.push(a, b, c);
+    },
+    // a stem: a three-sided column in two lengths (full), a flat strip, or one sliver
+    stem(w, detail, flower = 0, ox = 0, oz = 0, top = 1) {
+      if (detail === 2) {
+        m.tri(m.vert(ox - w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox + w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox, top, oz, 0, 0, 0, 0, 0, flower, 1));
+        return;
+      }
+      const rows = detail === 0 ? [0, 0.5 * top, top] : [0, top], sides = detail === 0 ? 3 : 2;
+      const ring = rows.map((t) => {
+        const o = [];
+        for (let i = 0; i < sides; i++) {
+          const a = i / sides * Math.PI * 2;
+          o.push(m.vert(ox + Math.cos(a) * w, t, oz + Math.sin(a) * w, 0, 0, 0, 0, 0, flower, t / top));
+        }
+        return o;
+      });
+      for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < (sides === 2 ? 1 : sides); i++) {
+        const a = ring[k][i], b = ring[k][(i + 1) % sides], c = ring[k + 1][(i + 1) % sides], d = ring[k + 1][i];
+        m.tri(a, b, c);
+        m.tri(a, c, d);
+      }
+    }
   };
-  const tri = (a, b, c) => idx.push(a, b, c);
+  return m;
+}
+function small(detail) {
+  const m = builder(0);
+  if (detail === 2) {
+    m.stem(0.013, 2, 0, 0, 0, 0.9);
+    const rim = [0, 1, 2, 3, 4].map((j) => m.vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j / 5, 0, 0.75));
+    m.tri(rim[0], rim[1], rim[2]);
+    m.tri(rim[0], rim[2], rim[3]);
+    m.tri(rim[0], rim[3], rim[4]);
+    return m;
+  }
+  const plain = detail === 1;
   const stand = plain ? [[0.02, -0.03, 1], [-0.09, 0.1, 0.8]] : [[0, 0, 1], [0.115, 0.06, 0.76], [-0.07, 0.125, 0.88]];
   stand.forEach(([ox, oz, hRel], f) => {
     const w = 0.011;
-    if (plain) {
-      tri(vert(ox - w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), vert(ox + w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), vert(ox, hRel, oz, 0, 0, 0, 0, 0, f, 1));
-    } else {
-      const rows = [0, 0.55 * hRel, hRel].map((t) => [vert(ox - w, t, oz, 0, 0, 0, 0, 0, f, t), vert(ox + w, t, oz, 0, 0, 0, 0, 0, f, t)]);
+    if (plain) m.tri(m.vert(ox - w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), m.vert(ox + w * 1.6, 0, oz, 0, 0, 0, 0, 0, f, 0), m.vert(ox, hRel, oz, 0, 0, 0, 0, 0, f, 1));
+    else {
+      const rows = [0, 0.55 * hRel, hRel].map((t) => [m.vert(ox - w, t, oz, 0, 0, 0, 0, 0, f, t), m.vert(ox + w, t, oz, 0, 0, 0, 0, 0, f, t)]);
       for (let k = 0; k < 2; k++) {
-        tri(rows[k][0], rows[k][1], rows[k + 1][1]);
-        tri(rows[k][0], rows[k + 1][1], rows[k + 1][0]);
+        m.tri(rows[k][0], rows[k][1], rows[k + 1][1]);
+        m.tri(rows[k][0], rows[k + 1][1], rows[k + 1][0]);
       }
     }
     for (let l = 0; l < (plain ? f === 0 ? 1 : 0 : 2); l++) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
-      tri(vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
+      m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
     for (let j = 0; j < 5; j++) {
       const a = j / 5 * Math.PI * 2 + f * 0.7;
-      const at = (da, r, tone) => vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j, f, tone);
-      if (plain) tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
+      const at = (da, r, tone) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j / 5, f, tone);
+      if (plain) m.tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
       else {
         const c = at(0, 0.05, 0), l = at(-0.38, 0.6, 0.55), t = at(0, 1, 1), r = at(0.38, 0.6, 0.55);
-        tri(c, l, t);
-        tri(c, t, r);
+        m.tri(c, l, t);
+        m.tri(c, t, r);
       }
     }
-    if (plain) tri(vert(ox, hRel, oz, 0.3, 0.06, 0, 2, 0, f, 0.5), vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
+    if (plain) m.tri(m.vert(ox, hRel, oz, 0.3, 0.06, 0, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
     else {
-      const top = vert(ox, hRel, oz, 0, 0.12, 0, 2, 0, f, 1), rim = [0, 1, 2, 3].map((k) => vert(ox, hRel, oz, Math.cos(k * Math.PI / 2 + 0.6) * 0.3, 0.03, Math.sin(k * Math.PI / 2 + 0.6) * 0.3, 2, 0, f, 0.3));
-      for (let k = 0; k < 4; k++) tri(top, rim[k], rim[(k + 1) % 4]);
+      const top = m.vert(ox, hRel, oz, 0, 0.12, 0, 2, 0, f, 1), rim = [0, 1, 2, 3].map((k) => m.vert(ox, hRel, oz, Math.cos(k * Math.PI / 2 + 0.6) * 0.3, 0.03, Math.sin(k * Math.PI / 2 + 0.6) * 0.3, 2, 0, f, 0.3));
+      for (let k = 0; k < 4; k++) m.tri(top, rim[k], rim[(k + 1) % 4]);
     }
   });
-  return { v, idx };
+  return m;
 }
+function ball(m, r, part, detail) {
+  let P, T;
+  if (detail === 0) {
+    const t = (1 + Math.sqrt(5)) / 2;
+    P = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+    T = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  } else {
+    P = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    T = [[2, 4, 0], [2, 0, 5], [2, 5, 1], [2, 1, 4], [3, 0, 4], [3, 5, 0], [3, 1, 5], [3, 4, 1]];
+  }
+  const ids = P.map((p, i) => {
+    const l = Math.hypot(p[0], p[1], p[2]);
+    return m.vert(0, 1, 0, p[0] / l * r, p[1] / l * r, p[2] / l * r, part, (i * 0.618 + 0.11) % 1, 0, 0.5 + 0.5 * p[1] / l);
+  });
+  for (const t of T) m.tri(ids[t[0]], ids[t[1]], ids[t[2]]);
+}
+function dandelion(detail) {
+  const m = builder(1);
+  m.stem(0.022, detail);
+  for (let l = 0; l < [6, 2, 0][detail]; l++) {
+    const a = l / [6, 3, 1][detail] * Math.PI * 2 + 0.3, dx = Math.cos(a), dz = Math.sin(a), len = 0.42 + 0.12 * (l % 2);
+    m.tri(m.vert(-dz * 0.07, 0.012, dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dz * 0.07, 0.012, -dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dx * len, 0.035, dz * len, 0, 0, 0, 3, 0, 0, 1));
+  }
+  if (detail === 0) ball(m, 0.2, 2, 1);
+  ball(m, 1, 1, detail === 2 ? 1 : 0);
+  return m;
+}
+function rays(m, count, inner, side, detail) {
+  for (let j = 0; j < count; j++) {
+    const a = j / count * Math.PI * 2, half = Math.PI / count;
+    const at = (da, r, tone, y = 0) => m.vert(0, 1, 0, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j * 0.618 % 1, 0, tone);
+    if (detail === 0) {
+      const c = at(0, inner, 0.1, 0.02), l = at(-half * 0.82, side, 0.6), t = at(0, 1, 1, -0.03), r = at(half * 0.82, side, 0.6);
+      m.tri(c, l, t);
+      m.tri(c, t, r);
+    } else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.97, 0.85), at(half * 0.92, 0.97, 0.85));
+  }
+}
+function disc(m, r, rise, sides) {
+  const top = m.vert(0, 1, 0, 0, rise, 0, 2, 0, 0, 0), rim = [];
+  for (let k = 0; k < sides; k++) rim.push(m.vert(0, 1, 0, Math.cos(k / sides * Math.PI * 2 + 0.3) * r, 0.03, Math.sin(k / sides * Math.PI * 2 + 0.3) * r, 2, 0, 0, 1));
+  for (let k = 0; k < sides; k++) m.tri(top, rim[k], rim[(k + 1) % sides]);
+}
+function stemLeaf(m, t, a, len, wide, lobes) {
+  const dx = Math.cos(a), dz = Math.sin(a), sx = -dz, sz = dx;
+  const base = m.vert(dx * 0.02, t, dz * 0.02, 0, 0, 0, 3, 0, 0, 0.2), tip = m.vert(dx * len, t + 0.02, dz * len, 0, 0, 0, 3, 0, 0, 1);
+  if (!lobes) {
+    m.tri(base, m.vert(dx * len * 0.45 + sx * wide, t + 0.04, dz * len * 0.45 + sz * wide, 0, 0, 0, 3, 0, 0, 0.6), tip);
+    return;
+  }
+  const l = m.vert(dx * len * 0.4 + sx * wide, t + 0.05, dz * len * 0.4 + sz * wide, 0, 0, 0, 3, 0, 0, 0.6), r = m.vert(dx * len * 0.4 - sx * wide, t + 0.05, dz * len * 0.4 - sz * wide, 0, 0, 0, 3, 0, 0, 0.6);
+  m.tri(base, l, tip);
+  m.tri(base, tip, r);
+}
+function daisy(detail) {
+  const m = builder(2);
+  m.stem(0.024, detail);
+  if (detail === 0) {
+    stemLeaf(m, 0.22, 0.5, 0.34, 0.07, true);
+    stemLeaf(m, 0.42, 3.4, 0.3, 0.06, true);
+    stemLeaf(m, 0.6, 1.9, 0.22, 0.05, false);
+  } else if (detail === 1) stemLeaf(m, 0.3, 0.5, 0.32, 0.08, false);
+  rays(m, [13, 8, 5][detail], 0.24, 0.66, detail);
+  disc(m, 0.31, [0.15, 0.12, 0.1][detail], [6, 4, 3][detail]);
+  return m;
+}
+function sunflower(detail) {
+  const m = builder(3);
+  m.stem(0.05, detail);
+  if (detail === 0) {
+    stemLeaf(m, 0.28, 0.4, 0.62, 0.2, true);
+    stemLeaf(m, 0.44, 3.3, 0.58, 0.19, true);
+    stemLeaf(m, 0.6, 1.8, 0.5, 0.16, true);
+    stemLeaf(m, 0.74, 4.9, 0.4, 0.13, true);
+  } else if (detail === 1) {
+    stemLeaf(m, 0.32, 0.4, 0.6, 0.2, false);
+    stemLeaf(m, 0.56, 3.3, 0.52, 0.18, false);
+  }
+  rays(m, [16, 9, 6][detail], 0.56, 0.8, detail);
+  disc(m, 0.62, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
+  return m;
+}
+var BUILD2 = [small, dandelion, daisy, sunflower];
 var FLOWER_DRAW = (
   /* wgsl */
   `
@@ -5659,22 +5838,29 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f) -> VOut {
   var o : VOut;
   let scale = i0.w;
-  if (scale <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let part = i32(a2.x + 0.5); let own = i3.z; let t = a0.y;
+  let code = i32(a2.x + 0.5); let part = code % 4;
+  let kind = i32(floor(i3.z)); let own = fract(i3.z) / 0.99;
+  // (nothing here, or this mesh is of another kind of flower than the one that stands here)
+  if (scale <= 0.0 || code / 4 != kind) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let t = a0.y;
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);                      // this flower's own number, and another
   let r2 = fract(own * 13.7 + a2.z * 0.61);
-  // the clump stands turned its own way
+  // how tall it stands and how wide its head is: the place's own for its small flowers; the giants are what they are
+  // (spread: stems and leaves are modelled for a plant about two metres tall, and widened for the giants)
+  var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
+  if (kind == 1) { tall = ${GIANT_TALL[1]}; wide = ${GIANT_HEAD[1]}; spread = 1.4; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; wide = ${GIANT_HEAD[2]}; spread = 1.4; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; wide = ${GIANT_HEAD[3]}; spread = 1.4; }
+  // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
-  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * 1.15;
+  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
   var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
-  let hgt = F.flora[3].w * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
+  let hgt = tall * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
   // ---- the stem: it leans with the wind it was given (bending more toward the top), nods a little by itself,
   // and hangs its head its own way when wilted
   let time = F.cam.w;
   var lean = i1.xy;
-  lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0);
+  lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0) * select(1.0, 0.5, kind > 0);
   lean += vec2f(cos(r * 6.2832), sin(r * 6.2832)) * wilt * 0.45;
   let l2 = min(dot(lean, lean), 1.3);
   var side = lean * hgt * t * t;
@@ -5682,25 +5868,64 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // flattened: it lies where it fell
   let flat = i1.z;
   side = mix(side, vec2f(cos(r * 6.2832 + 1.0), sin(r * 6.2832 + 1.0)) * hgt * t, flat); y *= 1.0 - 0.93 * flat;
-  // ---- the head: petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched,
-  // and are gone one by one as they are torn off
-  let head = F.flora[2].w * scale * (0.85 + 0.3 * r2);
+  // ---- the head
+  let head = wide * scale * (0.85 + 0.3 * r2);
   if (part == 1) {
-    let keep = step((a2.y + r) / 5.0, petals + 0.0005);
-    let rad = length(hl.xz);
-    let cup = clamp(F.flora[1].w + frost * 0.5, 0.0, 1.0);
-    hl = vec3f(hl.x * (1.0 - 0.5 * cup), rad * (cup - wilt * 0.7), hl.z * (1.0 - 0.5 * cup)) * keep * (1.0 - 0.45 * smoothstep(0.3, 0.9, scorch));
+    // each petal has its turn to go as they are torn off
+    let keep = step(a2.y + r * 0.08, petals * 1.08 + 0.0005);
+    if (kind == 1) {
+      // a puffball: as its down goes the ball thins and draws in, a little unevenly, until only the knob is left
+      hl *= (0.2 + 0.8 * pow(petals, 0.6)) * (1.0 - 0.4 * (1.0 - petals) * a2.y) * smoothstep(0.0, 0.06, petals) * (1.0 - 0.5 * smoothstep(0.3, 0.9, scorch));
+    } else {
+      // petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched
+      let rad = length(hl.xz);
+      var cup = F.flora[1].w; if (kind > 0) { cup = 0.10; }
+      cup = clamp(cup + frost * 0.5, 0.0, 1.0);
+      hl = vec3f(hl.x * (1.0 - 0.5 * cup), hl.y + rad * (cup - wilt * 0.7), hl.z * (1.0 - 0.5 * cup)) * keep * (1.0 - 0.45 * smoothstep(0.3, 0.9, scorch));
+    }
+  }
+  if ((part == 1 || part == 2) && kind >= 2) {
+    // a sunflower's head faces the sun squarely, a daisy's a little, each a bit its own way; wilted, it hangs
+    let sun2 = F.sunDir.xz / max(length(F.sunDir.xz), 0.01);
+    let turn = (r2 - 0.5) * 0.7; let ct = cos(turn); let st = sin(turn);
+    let f = vec2f(sun2.x * ct - sun2.y * st, sun2.x * st + sun2.y * ct);
+    let tilt = select(0.45, 1.05, kind == 3) + wilt * 0.9;
+    let al = dot(hl.xz, f); let ac = hl.xz - f * al;
+    let al2 = al * cos(tilt) + hl.y * sin(tilt);
+    hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
   }
   if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
   o.pos = F.viewProj * vec4f(world, 1.0);
 
-  // ---- colour: the place's three flower colours, each flower one of them, every petal a little lighter at its tip
-  var c = F.flora[4].rgb * (0.62 + 0.5 * t + 0.25 * a2.w * f32(part == 3));
-  if (part == 1) {
-    var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
-    c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
-  } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  // ---- colour
+  var c = vec3f(0.5);
+  if (kind == 0) {
+    // the place's three flower colours, each flower one of them, every petal a little lighter at its tip
+    c = F.flora[4].rgb * (0.62 + 0.5 * t + 0.25 * a2.w * f32(part == 3));
+    if (part == 1) {
+      var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
+      c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
+    } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  } else if (kind == 1) {
+    // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
+    if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
+    else if (part == 3) { c = vec3f(0.16, 0.38, 0.09) * (0.75 + 0.4 * a2.w); }
+    else if (part == 1) { c = vec3f(0.94, 0.96, 0.98) * (0.66 + 0.38 * a2.w) * (0.92 + 0.12 * r2); }
+    else { c = vec3f(0.66, 0.62, 0.42) * (0.7 + 0.4 * a2.w); }
+  } else if (kind == 2) {
+    // daisy: white rays, a yellow middle
+    if (part == 0) { c = vec3f(0.22, 0.42, 0.14) * (0.7 + 0.4 * a2.w); }
+    else if (part == 3) { c = vec3f(0.17, 0.38, 0.11) * (0.75 + 0.4 * a2.w); }
+    else if (part == 1) { c = vec3f(0.99, 0.99, 0.96) * mix(0.74, 1.04, a2.w); }
+    else { c = mix(vec3f(1.0, 0.80, 0.10), vec3f(0.92, 0.56, 0.03), a2.w); }
+  } else {
+    // sunflower: deep yellow rays, a dark middle with a lighter ring
+    if (part == 0) { c = vec3f(0.25, 0.40, 0.12) * (0.7 + 0.4 * a2.w); }
+    else if (part == 3) { c = vec3f(0.14, 0.33, 0.08) * (0.75 + 0.45 * a2.w); }
+    else if (part == 1) { c = vec3f(1.0, 0.70, 0.03) * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
+    else { c = mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w); }
+  }
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
@@ -5729,26 +5954,30 @@ var Flowers = class {
   constructor(engine2) {
     this.engine = engine2;
     this.count = 0;
+    this.count2 = 0;
     this.draws = 0;
     this.tris = 0;
     this.mid = [0, 0];
-    this.fade = HALF;
+    this.fade = SMALL.half;
+    this.mid2 = [0, 0];
+    this.fade2 = GIANT.half;
   }
   async load(map2, hdrFormat, depthState) {
     const { device, lFrame } = this.engine;
     this.map = map2;
     if (!map2.bloom) return false;
-    const full = clump(false), plain = clump(true), one = single();
-    const verts = new Float32Array([...full.v, ...plain.v, ...one.v]);
-    const all = [...full.idx, ...plain.idx, ...one.idx], ib = new Uint16Array(all.length + (all.length & 1));
+    const verts = [], all = [];
+    this.mesh = [];
+    for (let kind = 0; kind < BUILD2.length; kind++) for (let detail = 0; detail < 3; detail++) {
+      const m = BUILD2[kind](detail);
+      this.mesh.push({ first: all.length, count: m.idx.length, base: verts.length / 10 });
+      for (const x of m.v) verts.push(x);
+      for (const i of m.idx) all.push(i);
+    }
+    const vb = new Float32Array(verts), ib = new Uint16Array(all.length + (all.length & 1));
     ib.set(all);
-    this.mesh = [
-      { first: 0, count: full.idx.length, base: 0 },
-      { first: full.idx.length, count: plain.idx.length, base: full.v.length / 10 },
-      { first: full.idx.length + plain.idx.length, count: one.idx.length, base: (full.v.length + plain.v.length) / 10 }
-    ];
-    this.vb = device.createBuffer({ label: "flowers", size: verts.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.vb, 0, verts);
+    this.vb = device.createBuffer({ label: "flowers", size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: "flowers index", size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.ib, 0, ib);
     this.pipeline = await renderPipeline(device, "flowers", [lFrame], FLOWER_DRAW, {
@@ -5765,68 +5994,86 @@ var Flowers = class {
       depth: depthState,
       cullMode: "none"
     });
-    this.list = new Int32Array(TILES * TILES * 2);
+    this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2);
+    this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     return true;
   }
-  // Does any flower grow in this square of the map (as the map was built)?
-  _grows(x0, z0, s) {
-    const m = this.map, n = m.n, bl = m.bloom, c = m.cell;
+  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind.
+  _kinds(x0, z0, s) {
+    const m = this.map, n = m.n, bl = m.bloom, kd = m.bloomKind, c = m.cell;
     const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
     const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) return true;
-    return false;
+    let bits = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0);
+    return bits;
   }
-  // Before the frame: places the square of flower cells a little ahead of the eye, and lists the tiles of it that
-  // grow something and are in view. Tells the simulation where the square is (it works out the clumps), and whether
-  // there is anything to work out at all. reach: 1 = the full square; less draws a smaller one (the governor's knob).
+  // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
+  _square(q, list, giants, cam, look, planes, fade, mid, simArr) {
+    const hl = Math.hypot(look.dx, look.dz) || 1;
+    const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
+    const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
+    mid[0] = mx;
+    mid[1] = mz;
+    simArr[0] = tx * q.tile;
+    simArr[1] = tz * q.tile;
+    simArr[2] = q.cell;
+    simArr[3] = fade;
+    let k = 0;
+    for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
+      const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
+      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
+      const bits = this._kinds(x0, z0, q.tileM) & (giants ? 14 : 1);
+      if (!bits) continue;
+      const g = this.map.solidAt(cx, cz);
+      if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
+      const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
+      for (let kind = giants ? 1 : 0; kind <= (giants ? 3 : 0); kind++) if (bits & 1 << kind) {
+        list[k++] = (j * q.tiles + i) * q.tile * q.tile;
+        list[k++] = kind * 3 + detail;
+      }
+    }
+    return k / 2;
+  }
+  // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
+  // whether there is anything to work out at all. reach: 1 = the full squares; less draws smaller ones (the governor's knob).
   prepare(cam, look, planes, reach = 1) {
     this.count = 0;
+    this.count2 = 0;
     this.draws = 0;
     this.tris = 0;
     const sim = this.engine.sim;
     if (!this.pipeline) {
       sim.floraOn = false;
+      sim.giantsOn = false;
       return;
     }
-    const hl = Math.hypot(look.dx, look.dz) || 1;
-    const tx = Math.floor((cam.x + look.dx / hl * AHEAD) / TILE_M) - TILES / 2, tz = Math.floor((cam.z + look.dz / hl * AHEAD) / TILE_M) - TILES / 2;
-    const mx = (tx + TILES / 2) * TILE_M, mz = (tz + TILES / 2) * TILE_M, fade = HALF * reach;
-    this.mid[0] = mx;
-    this.mid[1] = mz;
-    this.fade = fade;
-    sim.flora[0] = tx * FLORA_TILE;
-    sim.flora[1] = tz * FLORA_TILE;
-    sim.flora[2] = FLORA_CELL;
-    sim.flora[3] = fade;
-    let k = 0;
-    for (let j = 0; j < TILES; j++) for (let i = 0; i < TILES; i++) {
-      const x0 = (tx + i) * TILE_M, z0 = (tz + j) * TILE_M, cx = x0 + TILE_M / 2, cz = z0 + TILE_M / 2;
-      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - TILE_M / 2 > fade) continue;
-      if (!this._grows(x0, z0, TILE_M)) continue;
-      const g = this.map.solidAt(cx, cz);
-      if (!inView(planes, x0, z0, TILE_M, g - 5, g + 14)) continue;
-      this.list[k++] = (j * TILES + i) * FLORA_TILE * FLORA_TILE;
-      const far = Math.hypot(cx - cam.x, cz - cam.z);
-      this.list[k++] = far < NEAR ? 0 : far < MID ? 1 : 2;
-    }
-    this.count = k / 2;
+    this.fade = SMALL.half * reach;
+    this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
+    this.count = this._square(SMALL, this.list, false, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, true, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     sim.floraOn = this.count > 0;
+    sim.giantsOn = this.count2 > 0;
   }
   draw(pass) {
     this.draws = 0;
     this.tris = 0;
-    if (!this.count) return;
+    if (!this.count && !this.count2) return;
     pass.setPipeline(this.pipeline);
     pass.setVertexBuffer(0, this.vb);
-    pass.setVertexBuffer(1, this.engine.sim.flowerBuf);
     pass.setIndexBuffer(this.ib, "uint16");
-    const per = FLORA_TILE * FLORA_TILE;
-    for (let k = 0; k < this.count; k++) {
-      const m = this.mesh[this.list[k * 2 + 1]];
-      pass.drawIndexed(m.count, per, m.first, m.base, this.list[k * 2]);
-      this.tris += m.count / 3 * per;
+    const sim = this.engine.sim;
+    for (let pass2 = 0; pass2 < 2; pass2++) {
+      const count = pass2 ? this.count2 : this.count;
+      if (!count) continue;
+      const list = pass2 ? this.list2 : this.list, per = pass2 ? GIANT.tile * GIANT.tile : SMALL.tile * SMALL.tile;
+      pass.setVertexBuffer(1, pass2 ? sim.giantBuf : sim.flowerBuf);
+      for (let k = 0; k < count; k++) {
+        const m = this.mesh[list[k * 2 + 1]];
+        pass.drawIndexed(m.count, per, m.first, m.base, list[k * 2]);
+        this.tris += m.count / 3 * per;
+      }
+      this.draws += count;
     }
-    this.draws = this.count;
   }
   destroy() {
     this.vb?.destroy();
@@ -6062,8 +6309,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
              fade = smoothstep(0.0, 0.15, pt.life); }
     case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
     // a petal: one of the place's three flower colours (its own number says which), a little lighter or darker each
-    case 11 { shape = 5.0; let ci = i32(floor(own * 3.0)); let r = fract(own * 3.0);
-              col = vec4f(F.flora[min(ci, 2)].rgb * (0.82 + 0.36 * fract(r * 7.3)), 1.0); }
+    case 11 { shape = 5.0; let ci = i32(floor(own * 6.0)); let r = fract(own * 6.0);
+              var pc = F.flora[min(ci, 2)].rgb;
+              if (ci == 3) { pc = vec3f(0.95, 0.96, 0.98); shape = 6.0; }            // a dandelion's seed: a tuft of white down
+              else if (ci == 4) { pc = vec3f(0.99, 0.99, 0.96); }                    // a daisy's petal
+              else if (ci >= 5) { pc = vec3f(1.0, 0.76, 0.06); }                     // a sunflower's
+              col = vec4f(pc * (0.82 + 0.36 * fract(r * 7.3)), select(1.0, 0.85, ci == 3)); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
@@ -6109,6 +6360,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let sh = i32(v.shape + 0.5);
   if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
   else if (sh == 5) { a = step(v.uv.x * v.uv.x + v.uv.y * v.uv.y * (0.75 + 0.5 * step(0.0, v.uv.y)), 1.0); }       // a petal: broad at one end
+  // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
+  else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
   else { a = smoothstep(1.0, 0.35, r); }
@@ -6396,7 +6649,8 @@ var Engine = class {
       L.samp(14, "f"),
       L.tex(15, "f"),
       L.tex(16, "f"),
-      L.tex(17, "f")
+      L.tex(17, "f"),
+      L.tex(18, "f", "unfilterable-float")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -6421,7 +6675,8 @@ var Engine = class {
         this.sTri,
         this.sim.viewAt("wind", c, k),
         this.sim.viewAt("E", c, k),
-        this.sim.viewAt("B", c, k)
+        this.sim.viewAt("B", c, k),
+        this.sim.tKind.view
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -6543,7 +6798,9 @@ var Engine = class {
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene2.world.cam, this.lod._planes, this.plantReach);
     else {
       this.flowers.count = 0;
+      this.flowers.count2 = 0;
       this.sim.floraOn = false;
+      this.sim.giantsOn = false;
     }
     const u = this.frameUBO.data, sky = scene2.sky;
     u.set(cam.viewProj, 0);
@@ -6626,6 +6883,9 @@ var Engine = class {
     u[244] = this.flowers.mid[0];
     u[245] = this.flowers.mid[1];
     u[246] = this.flowers.fade;
+    u[248] = this.flowers.mid2[0];
+    u[249] = this.flowers.mid2[1];
+    u[250] = this.flowers.fade2;
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -6699,7 +6959,7 @@ var Engine = class {
       c.draws += this.plants.draws;
       c.tris += this.plants.tris;
     }
-    if (this.flowers.count) {
+    if (this.flowers.count || this.flowers.count2) {
       this.flowers.draw(mp);
       c.draws += this.flowers.draws;
       c.tris += this.flowers.tris;
@@ -7633,6 +7893,14 @@ function checkScript(place = "test") {
       ]
     },
     {
+      name: "giant dandelions: a moderate wind blows them away, then a storm",
+      dur: 16,
+      at: [1355, 1813],
+      yaw: -2.78,
+      face: -2.78,
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
+    },
+    {
       name: "on the ice: heat, wind over the melt, a crush",
       dur: 30,
       at: [1560, 1500],
@@ -7682,6 +7950,14 @@ function checkScript(place = "test") {
         { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
         { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
       ]
+    },
+    {
+      name: "giant dandelions: a moderate wind blows them away, then a storm",
+      dur: 16,
+      at: [900, 2562],
+      yaw: 0,
+      face: 0,
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
     },
     {
       name: "under the palms: wind, fire in the grass, water on it",

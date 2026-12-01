@@ -142,11 +142,11 @@
   <p class="sub">Four small places. Wind, fire, water and gravity are yours to play with.</p>
   <div id="cards"></div>
   <div id="startRow">
-    <button class="pill gold" id="checkBtn">Quick check (3 min)</button>
+    <button class="pill gold" id="checkBtn">Quick check (3½ min)</button>
     <button class="pill" id="benchBtn">Full benchmark (10 min)</button>
     <button class="pill" id="fsBtn">Full screen: off</button>
     <a class="pill" href="probe/" style="text-decoration:none">Phone probe</a>
-    <span id="startVer">build 36 · bfb7f92 · 2026-12-01 08:51</span>
+    <span id="startVer">build 41 · 7fc791d · 2026-12-01 09:32</span>
   </div>
 </div>
 
@@ -163,7 +163,7 @@
 
 <script>
 // Anything that goes wrong is shown in plain words, never a blank screen.
-window.BUILD = { build: '36', sha: 'bfb7f92', date: '2026-12-01 08:51' };
+window.BUILD = { build: '41', sha: '7fc791d', date: '2026-12-01 09:32' };
 window.showProblem = function (title, text, detail) {
   var m = document.getElementById('message'); m.style.display = 'flex'; m.style.zIndex = 60;
   document.getElementById('msgTitle').textContent = title;
@@ -173,12 +173,12 @@ window.showProblem = function (title, text, detail) {
 document.getElementById('msgBtn').onclick = function () { location.reload(); };
 window.addEventListener('error', function (e) {
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 36 bfb7f92' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 41 7fc791d' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
 });
 window.addEventListener('unhandledrejection', function (e) {
   var r = e.reason || {};
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (r.message || String(r)) + '\nbuild 36 bfb7f92' + (r.stack ? '\n' + r.stack : ''));
+    (r.message || String(r)) + '\nbuild 41 7fc791d' + (r.stack ? '\n' + r.stack : ''));
 });
 // If a newer build has been published than this (cached) page, load the new one.
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (v) {
@@ -188,6 +188,6 @@ fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
   }
 }).catch(function () {});
 </script>
-<script type="module" src="main.VZUXTJOX.js"></script>
+<script type="module" src="main.XYDPT2HU.js"></script>
 </body>
 </html>
