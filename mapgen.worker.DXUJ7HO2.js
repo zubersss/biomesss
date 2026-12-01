@@ -195,6 +195,7 @@ function generate2(n, size, seed, progress) {
   const ground = new Float32Array(n * n), layers = new Float32Array(n * n * 4), soil = new Float32Array(n * n * 4);
   const bloom = new Uint8Array(n * n);
   const bloomKind = new Uint8Array(n * n);
+  const tall = new Uint8Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
     const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
@@ -234,6 +235,7 @@ function generate2(n, size, seed, progress) {
     soil[k * 4 + 2] = water > 0 ? 1 : 0;
     soil[k * 4 + 3] = grove;
     bloom[k] = water > 0 || snow > 0.05 ? 0 : Math.round(255 * meadow * (0.35 + 0.65 * smooth(-0.2, 0.2, fbm(x / 40, z / 40, 3, seed + 61))));
+    tall[k] = water > 0 || snow > 0.05 ? 0 : Math.round(255 * 0.8 * smooth(0, 0.2, meadow) * smooth(0.95, 0.6, meadow));
     const gf = water > 0 || snow > 0.05 || meadow < 0.5 ? null : giantField(GIANTS, x, z, noise2(x / 20, z / 20, seed + 63));
     if (gf) {
       if (gf[1] > 0.02) {
@@ -242,7 +244,7 @@ function generate2(n, size, seed, progress) {
       } else bloom[k] = Math.round(bloom[k] * (1 - gf[2]));
     }
   }
-  return { ground, layers, soil, sources: [], bloom, bloomKind };
+  return { ground, layers, soil, sources: [], bloom, bloomKind, tall };
 }
 
 // src/world/places/desert.js
@@ -307,17 +309,14 @@ var meta3 = {
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
   sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 17e-5], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },
   // leaf: torn palm fronds are green, a few straw
-  weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.35, shed: 0 },
+  weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.35, shed: 0 }
   // shed: how readily crowns drop leaves in a calm (palms do not)
-  // the desert in bloom: desert gold, sand verbena's magenta, the pale cream of dune primrose; open, low, on grey-green stems
-  flowers: { colors: [[1, 0.7, 0.08], [0.82, 0.15, 0.5], [0.99, 0.93, 0.76]], centre: [0.42, 0.22, 0.04], stem: [0.3, 0.36, 0.17], cup: 0.16, head: 0.1, height: 0.33 }
 };
 var WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
 var OASIS = [900, 2080];
 var PLAYA = [2350, 2440];
 var STAR = [1960, 1240];
 var MESA = [1560, 660];
-var GIANTS2 = [{ kind: 1, x: 900, z: 2470, r: 72 }, { kind: 2, x: 520, z: 2300, r: 66 }, { kind: 3, x: 1190, z: 2010, r: 74 }];
 var BUTTES = [[640, 1930, 58, 46], [548, 2046, 36, 30], [730, 2240, 46, 27], [2640, 1690, 64, 56], [1250, 1150, 34, 26]];
 function wadiSamples() {
   const P = WADI, out = [];
@@ -347,8 +346,6 @@ function generate3(n, size, seed, progress) {
   const soil = new Float32Array(n * n * 4);
   const paint = new Uint8Array(n * n * 4);
   const veg = new Uint8Array(n * n * 6);
-  const bloom = new Uint8Array(n * n);
-  const bloomKind = new Uint8Array(n * n);
   const wl = Math.hypot(meta3.wind[0], meta3.wind[1]), wx = meta3.wind[0] / wl, wz = meta3.wind[1] / wl;
   const ws = wadiSamples(), wlen = ws[ws.length - 1];
   const cn = 257, cstep = size / (cn - 1), wd = new Float32Array(cn * cn), wa = new Float32Array(cn * cn);
@@ -376,7 +373,7 @@ function generate3(n, size, seed, progress) {
   };
   const nFloor = slow(620, 4, seed), nRimA = slow(520, 3, seed + 11), nTop = slow(500, 3, seed + 19), nPlaya = slow(170, 3, seed + 47);
   const nErg = slow(760, 3, seed + 61), nWarp = slow(430, 3, seed + 63), nLife = slow(900, 2, seed + 69), nGully = slow(200, 2, seed + 15), nBend = slow(330, 2, seed + 77);
-  const nBloom = slow(190, 3, seed + 93), nThorn = slow(72, 2, seed + 87);
+  const nThorn = slow(72, 2, seed + 87);
   const MOUTH = 400;
   const bedAt = (s) => s < MOUTH ? 74 - 41 * smooth(0, MOUTH, s) : 33 - 20.4 * ((s - MOUTH) / (wlen - MOUTH));
   for (let j = 0; j < n; j++) {
@@ -472,17 +469,7 @@ function generate3(n, size, seed, progress) {
       const thorn = (smooth(hw + 170, hw + 50, dWadi) * smooth(hw + 6, hw + 24, dWadi) * (sWadi > MOUTH - 100 ? 0.7 : 0) + smooth(600, 320, od) * smooth(170, 250, od) * 0.65) * smooth(0, 0.34, nThorn(x, z) + 0.12) * smooth(1.6, 0.6, sand) * flatRock * (1 - playa);
       const aloe = smooth(0.18, 0.4, fbm(x / 26, z / 26, 2, seed + 89)) * Math.min(1, smooth(0.02, 0.2, rock) * smooth(0.6, 0.3, rock) + gravel * 0.5 + 0.22 * smooth(0.8, 0.3, sand) * flatRock) * (1 - playa) * (1 - bedMask);
       const reed = smooth(104, 86, od) * smooth(56, 70, od) * (0.5 + 0.5 * smooth(-0.3, 0.2, patch));
-      const drift = smooth(-0.1, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
-      const bloomAt = Math.max(
-        smooth(540, 260, od) * smooth(56, 86, od),
-        smooth(hw + 150, hw + 40, dWadi) * smooth(hw - 2, hw + 10, dWadi) * (sWadi > MOUTH - 200 ? 0.9 : 0),
-        smooth(0.06, 0.32, nBloom(x, z)) * 0.9
-      );
-      const bloomHere = Math.min(1, bloomAt * (0.3 + 0.9 * drift)) * smooth(2.6, 1, sand) * flatRock * (1 - playa) * (1 - bedMask);
-      const gf = rock > 0.3 || playa > 0.05 || bedMask > 0.05 ? null : giantField(GIANTS2, x, z, patch);
-      const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
-      sand *= 1 - 0.93 * giant;
-      const fuel = Math.max(Math.min(1, Math.max(grass * 0.9, scrub * off, tufts * off, aloe * 0.3 * off, reed * 0.5, bloomHere * 0.42 * off)) * (1 - smooth(0.3, 0.6, rock)), giant * 0.55);
+      const fuel = Math.min(1, Math.max(grass * 0.9, scrub, tufts, aloe * 0.3, reed * 0.5)) * (1 - smooth(0.3, 0.6, rock));
       let water = 0;
       if (od < 110 && h < meta3.poolLevel) water = meta3.poolLevel - h;
       ground[k] = h;
@@ -491,20 +478,18 @@ function generate3(n, size, seed, progress) {
       soil[k * 4] = water > 0 ? 0 : fuel;
       soil[k * 4 + 1] = rock;
       soil[k * 4 + 2] = water > 0 ? 1 : Math.max(smooth(150, 60, od) * 0.75, 0);
-      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palms, thorn * 0.55)) * off;
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palms, thorn * 0.55));
       const dry = water > 0 || rock > 0.4 ? 0 : 1;
-      veg[k * 6] = Math.round(255 * Math.min(1, palms) * dry * off);
-      veg[k * 6 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry * off);
-      veg[k * 6 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09 * off, giant * 0.3)) * dry);
-      veg[k * 6 + 3] = Math.round(255 * Math.min(1, thorn) * dry * off);
-      veg[k * 6 + 4] = Math.round(255 * Math.min(1, aloe) * dry * off);
+      veg[k * 6] = Math.round(255 * Math.min(1, palms) * dry);
+      veg[k * 6 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry);
+      veg[k * 6 + 2] = Math.round(255 * Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+      veg[k * 6 + 3] = Math.round(255 * Math.min(1, thorn) * dry);
+      veg[k * 6 + 4] = Math.round(255 * Math.min(1, aloe) * dry);
       veg[k * 6 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
-      bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bloomHere * off) * dry);
-      bloomKind[k] = giant > 0.02 ? gf[0] : 0;
       paint[k * 4] = Math.round(255 * rock);
       paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
       paint[k * 4 + 2] = Math.round(255 * mud);
-      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5, giant * 0.95)));
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5));
     }
   }
   for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
@@ -522,7 +507,7 @@ function generate3(n, size, seed, progress) {
     { name: "reed", spacing: 1.25, of: (k) => veg[k * 6 + 5] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
     { name: "grass", spacing: 1.25, of: (k) => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 }
   ]);
-  return { ground, layers, soil, paint, sources, plants, bloom, bloomKind };
+  return { ground, layers, soil, paint, sources, plants };
 }
 meta3.poolLevel = 22.9;
 
@@ -564,9 +549,6 @@ var meta4 = {
     dust: [0.94, 0.96, 1]
   },
   weather: { cloudiness: 0.5, humidity: 0.8, gust: 0.5, shed: 0 },
-  // flowers of the cold: gentian blue, the rose of alpine primrose, the violet of crocus (colours that show on snow);
-  // small cups on short dark stems, a yellow eye
-  flowers: { colors: [[0.13, 0.26, 0.86], [0.97, 0.6, 0.74], [0.58, 0.3, 0.84]], centre: [0.98, 0.76, 0.12], stem: [0.12, 0.26, 0.1], cup: 0.62, head: 0.105, height: 0.26 },
   // the colours of the bare land here (see the palette in the frame's numbers): granite, scree, cold turf
   palette: {
     rockDark: [0.2, 0.21, 0.23],
@@ -586,7 +568,6 @@ var meta4 = {
 var VALLEY = [[2420, 560], [2160, 800], [1900, 1080], [1660, 1340], [1500, 1560], [1340, 1790], [1150, 2060], [930, 2330], [700, 2600], [440, 2860], [150, 3110]];
 var LAKE = [1560, 1470];
 var PEAK = [2620, 420];
-var GIANTS3 = [{ kind: 1, x: 1329, z: 1883, r: 58 }, { kind: 2, x: 1060, z: 2099, r: 58 }, { kind: 3, x: 900, z: 2440, r: 62 }];
 function valleySamples() {
   const P = VALLEY, out = [];
   let s = 0, px = P[0][0], pz = P[0][1];
@@ -612,8 +593,6 @@ function generate4(n, size, seed, progress) {
   const paint = new Uint8Array(n * n * 4);
   const ice = new Float32Array(n * n);
   const veg = new Uint8Array(n * n * 3);
-  const bloom = new Uint8Array(n * n);
-  const bloomKind = new Uint8Array(n * n);
   const wl = Math.hypot(meta4.wind[0], meta4.wind[1]), wx = meta4.wind[0] / wl, wz = meta4.wind[1] / wl;
   const vs = valleySamples(), vlen = vs[vs.length - 1];
   const cn = 257, cstep = size / (cn - 1), vd = new Float32Array(cn * cn), va = new Float32Array(cn * cn);
@@ -706,28 +685,19 @@ function generate4(n, size, seed, progress) {
       const pines = treeBand * smooth(0.66, 0.36, slope) * smooth(-0.24, 0.1, fbm(x / 85, z / 85, 3, seed + 33) + 0.05) * (iceHere > 0 ? 0 : 1) * clear;
       const grass = green * clear;
       const shrub = smooth(20, 40, h) * smooth(250, 190, h) * smooth(0.6, 0.3, slope) * smooth(0.1, 0.34, fbm(x / 30, z / 30, 2, seed + 35) + 0.1) * (iceHere > 0 ? 0 : 1) * clear;
-      const drift = smooth(-0.12, 0.2, fbm(x / 52, z / 52, 3, seed + 41));
-      const halfW = 150 + 60 * smooth(0, vlen * 0.5, s) + nWide(x, z) * 45;
-      const snowBloom = cold * smooth(0.36, 0.14, slope) * smooth(235, 175, h) * smooth(halfW * 1.5, halfW * 0.7, d);
-      const gf = rock > 0.3 || slope > 0.5 || iceHere > 0 ? null : giantField(GIANTS3, x, z, patch);
-      const giant = gf ? gf[1] * smooth(4, 11, d + (s > sLake + 150 ? 0 : 100)) : 0, off = gf ? 1 - gf[2] : 1;
-      snow *= 1 - 0.94 * giant;
-      const bloomHere = Math.min(1, Math.max(green * smooth(0.45, 0.2, slope), snowBloom) * (0.42 + 0.85 * drift)) * (1 - rock) * (1 - Math.min(1, scree)) * (iceHere > 0 ? 0 : 1) * smooth(3, 9, d + (s > sLake + 150 ? 0 : 100));
       ground[k] = h;
       layers[k * 4 + 1] = snow;
       ice[k] = iceHere;
-      soil[k * 4] = Math.max(Math.min(1, grass * 0.8 + (pines * 0.5 + shrub * 0.5 + bloomHere * 0.3) * off) * (snow > 0.3 ? 0.4 : 1) * (iceHere > 0 ? 0 : 1), giant * 0.55);
+      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5) * (snow > 0.3 ? 0.4 : 1) * (iceHere > 0 ? 0 : 1);
       soil[k * 4 + 1] = rock;
       soil[k * 4 + 2] = low * 0.4;
-      soil[k * 4 + 3] = Math.min(1, pines) * off;
-      veg[k * 3] = Math.round(255 * Math.min(1, pines) * off * (rock > 0.4 ? 0 : 1));
-      veg[k * 3 + 1] = Math.round(255 * Math.min(1, Math.max(grass, giant * 0.45)) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
-      veg[k * 3 + 2] = Math.round(255 * Math.min(1, shrub) * off * (rock > 0.4 ? 0 : 1));
-      bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bloomHere * off));
-      bloomKind[k] = giant > 0.02 ? gf[0] : 0;
+      soil[k * 4 + 3] = Math.min(1, pines);
+      veg[k * 3] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1));
+      veg[k * 3 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
+      veg[k * 3 + 2] = Math.round(255 * Math.min(1, shrub) * (rock > 0.4 ? 0 : 1));
       paint[k * 4] = Math.round(255 * rock);
-      paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree) * (1 - giant));
-      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)));
+      paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree));
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, green));
     }
   }
   const plants = scatter(n, size, [
@@ -748,11 +718,174 @@ function generate4(n, size, seed, progress) {
     }
   }
   const sources = [{ x: sx, z: sz, rate: 0.3, radius: 7 }];
-  return { ground, layers, soil, paint, ice, sources, plants, bloom, bloomKind };
+  return { ground, layers, soil, paint, ice, sources, plants };
+}
+
+// src/world/places/prairie.js
+var prairie_exports = {};
+__export(prairie_exports, {
+  generate: () => generate5,
+  meta: () => meta5
+});
+var meta5 = {
+  id: "prairie",
+  name: "Prairie",
+  size: 3072,
+  n: 1024,
+  seaLevel: -500,
+  start: [1536, 1560],
+  startYaw: 0.785,
+  // on a low hill, looking north-east over the flowers to the sunflowers
+  wind: [5.4, 1.4],
+  // a steady wind from the west, m/s: the grass waves in it; under what tears petals off (9)
+  // or lifts a dandelion's down (8)
+  airTemp: 24,
+  snowLine: 6e3,
+  look: "prairie",
+  // a summer afternoon: the sun high in the south-west behind the opening view, a tall blue sky, white clouds
+  sky: {
+    sunDir: [-0.52, 0.66, 0.42],
+    sunColor: [1, 0.95, 0.84, 2.3],
+    skyTop: [0.11, 0.31, 0.72],
+    skyMid: [0.46, 0.67, 0.9],
+    skyHorizon: [0.8, 0.88, 0.95],
+    fog: [0.72, 0.82, 0.93, 16e-5],
+    hazeHeight: 300,
+    hazeFloor: 20,
+    exposure: 0.47,
+    leaf: [0.55, 0.5, 0.22, 0.25],
+    dust: [0.74, 0.68, 0.52]
+  },
+  // leaf: what a storm tears loose here is dry grass
+  weather: { cloudiness: 0.42, humidity: 0.55, gust: 0.6, shed: 0 },
+  palette: {
+    rockDark: [0.3, 0.28, 0.26],
+    rockLight: [0.52, 0.5, 0.46],
+    rockPale: [0.66, 0.64, 0.58],
+    banding: 0.3,
+    earthDark: [0.2, 0.15, 0.1],
+    earthLight: [0.34, 0.26, 0.17],
+    sandDark: [0.55, 0.47, 0.33],
+    sandLight: [0.72, 0.64, 0.46],
+    gravelDark: [0.36, 0.34, 0.3],
+    gravelLight: [0.56, 0.53, 0.47],
+    turfDry: [0.5, 0.46, 0.22],
+    turfGreen: [0.18, 0.32, 0.09]
+  },
+  // the small flowers: bluebonnet blue, paintbrush red, coreopsis yellow; open heads standing as high as the short grass round them
+  flowers: { colors: [[0.2, 0.27, 0.9], [0.96, 0.27, 0.09], [1, 0.8, 0.1]], centre: [0.3, 0.16, 0.05], stem: [0.17, 0.35, 0.1], cup: 0.25, head: 0.12, height: 0.66 },
+  // the tall grass: where it is green, and where it is dry (and its tips)
+  grass: { green: [0.11, 0.27, 0.045], dry: [0.5, 0.45, 0.17] }
+};
+var GIANTS2 = [
+  { kind: 3, x: 1642, z: 1454, r: 66 },
+  { kind: 1, x: 1830, z: 1700, r: 62 },
+  { kind: 2, x: 1290, z: 1300, r: 60 },
+  { kind: 3, x: 2360, z: 2250, r: 74 },
+  { kind: 1, x: 900, z: 1900, r: 70 },
+  { kind: 2, x: 2250, z: 900, r: 66 }
+];
+var PONDS = [[1480, 1900, 44], [820, 1050, 60], [2620, 1560, 55]];
+var KNOLLS = [[1150, 1650, 60, 14], [2080, 1180, 80, 22], [1700, 2350, 70, 18], [2500, 620, 90, 26], [560, 560, 80, 24], [700, 2500, 80, 20]];
+function generate5(n, size, seed, progress) {
+  const cell = size / n;
+  const ground = new Float32Array(n * n);
+  const layers = new Float32Array(n * n * 4);
+  const soil = new Float32Array(n * n * 4);
+  const paint = new Uint8Array(n * n * 4);
+  const veg = new Uint8Array(n * n * 4);
+  const bloom = new Uint8Array(n * n);
+  const bloomKind = new Uint8Array(n * n);
+  const tall = new Uint8Array(n * n);
+  const cn = 257, cstep = size / (cn - 1);
+  const coarse = (a, x, z) => {
+    const fx = Math.min(cn - 1.001, Math.max(0, x / cstep)), fz = Math.min(cn - 1.001, Math.max(0, z / cstep)), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * cn + i;
+    return a[k] + (a[k + 1] - a[k]) * u + (a[k + cn] - a[k] + (a[k + cn + 1] - a[k + cn] - a[k + 1] + a[k]) * u) * v;
+  };
+  const slow = (scale, octaves, sd) => {
+    const a = new Float32Array(cn * cn);
+    for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) a[j * cn + i] = fbm(i * cstep / scale, j * cstep / scale, octaves, sd);
+    return (x, z) => coarse(a, x, z);
+  };
+  const nBig = slow(850, 3, seed + 3), nMid = slow(240, 3, seed + 5), nBloom = slow(190, 3, seed + 93), nTree = slow(260, 2, seed + 87), nTall = slow(170, 3, seed + 41);
+  const roll = (x, z) => 42 + nBig(x, z) * 28 + nMid(x, z) * 7 + 9 * smooth(300, 0, Math.hypot(x - meta5.start[0], z - meta5.start[1]));
+  const ponds = PONDS.map((p) => ({ x: p[0], z: p[1], r: p[2], level: roll(p[0], p[1]) - 1.6 }));
+  for (let j = 0; j < n; j++) {
+    if (progress && (j & 63) === 0) progress(j / n);
+    for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
+      let h = roll(x, z) + fbm(x / 60, z / 60, 3, seed + 7) * 1.2;
+      let rock = 0, gravel = 0, water = 0, wetNear = 0, shore = 0;
+      for (const b of KNOLLS) {
+        const d = Math.hypot(x - b[0], z - b[1]);
+        if (d < b[2] * 1.5) {
+          const w = smooth(b[2] * 1.25, b[2] * 0.25, d + fbm(x / 22, z / 22, 3, seed + 11) * b[2] * 0.3);
+          if (w > 0) {
+            const st = Math.floor(w * 3) / 3 + smooth(0.55, 1, w * 3 % 1) / 3;
+            h += (w * 0.45 + st * 0.55) * b[3];
+            rock = Math.max(rock, smooth(0.1, 0.34, w));
+          }
+        }
+      }
+      for (const p of ponds) {
+        const d = Math.hypot(x - p.x, z - p.z) + fbm(x / 34, z / 34, 2, seed + 13) * p.r * 0.22;
+        if (d < p.r * 2.4) {
+          const lvl = smooth(p.r * 2.4, p.r * 1.15, d);
+          h = h * (1 - lvl) + (p.level + 0.5) * lvl;
+          h -= smooth(p.r * 1.05, p.r * 0.2, d) * 3.4;
+          if (d < p.r * 1.3 && h < p.level) water = p.level - h;
+          wetNear = Math.max(wetNear, smooth(p.r * 2.6, p.r * 1.1, d));
+          shore = Math.max(shore, smooth(p.r * 1.45, p.r * 1.1, d) * smooth(p.r * 0.8, p.r * 1.02, d));
+          gravel = Math.max(gravel, smooth(p.r * 1.22, p.r * 1.04, d) * 0.7);
+        }
+      }
+      const open = (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1);
+      const patch = fbm(x / 34, z / 34, 3, seed + 81);
+      const gf = open < 0.5 || wetNear > 0.6 ? null : giantField(GIANTS2, x, z, patch);
+      const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
+      const drift = smooth(-0.1, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
+      const dStart = Math.hypot(x - meta5.start[0], z - meta5.start[1]);
+      const bloomHere = Math.min(1, Math.max(smooth(0.08, 0.36, nBloom(x, z)) * (0.3 + 0.9 * drift), smooth(190, 70, dStart) * (0.55 + 0.6 * drift))) * open * off * (1 - shore);
+      let grass = (0.52 + 0.48 * smooth(-0.25, 0.3, nTall(x, z))) * (0.85 + 0.15 * smooth(-0.3, 0.3, patch));
+      grass *= 1 - 0.62 * Math.min(1, bloomHere * 1.4);
+      grass = grass * (1 - giant) + 0.1 * giant;
+      grass *= open * (1 - 0.7 * shore) * (1 - 0.55 * smooth(0.02, 0.2, rock));
+      const thorn = Math.max(smooth(0.04, 0.34, nTree(x, z)) * 0.8, wetNear * smooth(0.95, 0.5, wetNear) * 2.2 * smooth(-0.2, 0.2, patch)) * open * off;
+      const reed = shore * (0.5 + 0.5 * smooth(-0.3, 0.2, patch)) * (water > 0.5 ? 0 : 1);
+      const about = smooth(0, 0.12, rock) * smooth(0.6, 0.25, rock);
+      const shrub = about * smooth(0, 0.3, patch + 0.1) * off, scrub = about * smooth(0.1, -0.2, patch) * off;
+      ground[k] = h;
+      layers[k * 4] = shore * 0.12 * (1 - gravel);
+      layers[k * 4 + 2] = water > 0 ? 0 : grass * 3e-3;
+      layers[k * 4 + 3] = water;
+      soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bloomHere * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6));
+      soil[k * 4 + 1] = rock;
+      soil[k * 4 + 2] = water > 0 ? 1 : Math.max(0.12, wetNear * 0.7);
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55);
+      veg[k * 4] = Math.round(255 * Math.min(1, thorn));
+      veg[k * 4 + 1] = Math.round(255 * Math.min(1, reed));
+      veg[k * 4 + 2] = Math.round(255 * Math.min(1, shrub));
+      veg[k * 4 + 3] = Math.round(255 * Math.min(1, scrub));
+      bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bloomHere));
+      bloomKind[k] = giant > 0.02 ? gf[0] : 0;
+      tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
+      paint[k * 4] = Math.round(255 * rock);
+      paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(0.45 + 0.35 * smooth(-0.3, 0.3, nTall(x, z)) + wetNear * 0.3, giant * 0.95)));
+    }
+  }
+  const sources = ponds.map((p) => ({ x: p.x, z: p.z, rate: 0.03, radius: 12, level: p.level }));
+  const plants = scatter(n, size, [
+    { name: "thorn", spacing: 17, of: (k) => veg[k * 4] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
+    { name: "reed", spacing: 1.25, of: (k) => veg[k * 4 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
+    { name: "shrub", spacing: 4, of: (k) => veg[k * 4 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
+    { name: "scrub", spacing: 3.6, of: (k) => veg[k * 4 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 }
+  ]);
+  return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall };
 }
 
 // src/workers/mapgen.worker.js
-var places = { test: test_exports, lab: lab_exports, desert: desert_exports, snow: snow_exports };
+var places = { test: test_exports, lab: lab_exports, desert: desert_exports, snow: snow_exports, prairie: prairie_exports };
 self.onmessage = (e) => {
   const { id, seed = 7 } = e.data;
   const place = places[id];
@@ -765,6 +898,6 @@ self.onmessage = (e) => {
   const out = place.generate(n, size, seed, (f) => self.postMessage({ progress: f }));
   self.postMessage(
     { done: true, meta: place.meta, ms: performance.now() - t0, ...out },
-    [out.ground.buffer, out.layers.buffer, out.soil.buffer, ...out.paint ? [out.paint.buffer] : [], ...out.plants ? [out.plants.data.buffer] : [], ...out.ice ? [out.ice.buffer] : [], ...out.bloom ? [out.bloom.buffer] : [], ...out.bloomKind ? [out.bloomKind.buffer] : []]
+    [out.ground.buffer, out.layers.buffer, out.soil.buffer, ...out.paint ? [out.paint.buffer] : [], ...out.plants ? [out.plants.data.buffer] : [], ...out.ice ? [out.ice.buffer] : [], ...out.bloom ? [out.bloom.buffer] : [], ...out.bloomKind ? [out.bloomKind.buffer] : [], ...out.tall ? [out.tall.buffer] : []]
   );
 };

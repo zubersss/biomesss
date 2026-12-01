@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.DK5H2MTI.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.DXUJ7HO2.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -9,6 +9,7 @@ var show = (id, on, mode = "flex") => {
 var PLACES = [
   { id: "desert", name: "Dune desert", line: "Sand, wind, a dry river, an oasis", cls: "c-desert" },
   { id: "snow", name: "Snow mountain", line: "Drifts, cornices, avalanches, a frozen lake", cls: "c-snow" },
+  { id: "prairie", name: "Prairie", line: "Tall grass, wild flowers, giant blooms", cls: "c-prairie" },
   { id: "forest", name: "Autumn forest", line: "Leaves, swaying crowns, a brook", cls: "c-forest" },
   { id: "coast", name: "Tropical coast", line: "Surf, a waterfall, a lagoon, sudden rain", cls: "c-coast" },
   { id: "test", name: "Test ground", line: "Bare grey land for trying the physics", cls: "c-test" }
@@ -1501,6 +1502,7 @@ var GameMap = class {
     this.ice = data.ice || null;
     this.bloom = data.bloom || null;
     this.bloomKind = data.bloomKind || null;
+    this.tall = data.tall || null;
     this.paint = data.paint || null;
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
@@ -2115,7 +2117,7 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 8;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
@@ -2154,6 +2156,7 @@ struct Sim {
   streams : array<vec4f, 8>,     // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
   flora2 : vec4f,                // the same for the giant flowers, which have a wider square of bigger cells
+  flora3 : vec4f,                // and for the tall grass, which has the finest cells
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2381,6 +2384,10 @@ var GIANT_TILE = 16;
 var GIANT_CELL = 1.3;
 var GIANT_TALL = [0, 2.6, 2.2, 4.2];
 var GIANT_HEAD = [0, 0.48, 0.6, 0.72];
+var GRASS_GRID = 256;
+var GRASS_TILE = 16;
+var GRASS_CELL = 0.3;
+var GRASS_KIND = 4;
 var FLORA = (
   /* wgsl */
   `
@@ -2900,8 +2907,11 @@ ${SIM_COMMON}
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
   let crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12) + broke, 1.0);
-  let flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + lt.x * 0.35), 1.0);
-  canopy = min(canopy, 1.0 - 0.9 * flat);
+  // (the third mark: up to 0.45, loosened by a lift: small plants come out of the ground, trees stand; beyond a
+  // half, flattened by heavy gravity: trees fall too)
+  var flat = min(e0.z + dt * max(heavy - 1.0, 0.0) * 0.9, 1.0);
+  if (lt.x > 0.0) { flat = max(flat, min(e0.z + dt * lt.x * 0.35, 0.45)); }
+  canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat));
   // pressed flat, a fire has no air: it gutters out
   fire = max(fire - dt * fire * heavy * 1.5, 0.0);
 
@@ -3228,7 +3238,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
-        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few; w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
+        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
@@ -3347,7 +3357,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (kind == 6) { v.y -= G0 * gr.x * dt; }
   // a petal that drifts into a fire, or over ground hot enough to burn it, shrivels and is gone
   var burntUp = false;
-  if (kind == 11) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < 6.0; }
+  // (leaves and dry grass likewise: over a fire they burn, they do not rise from it in a cloud)
+  if (kind == 11 || kind == 3) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < select(6.0, 14.0, kind == 3); }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dt - G0 * max(gr.x, 0.0) * dt * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dt;
   var pos = pt.pos + v * dt;
@@ -3521,6 +3532,84 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 );
 var FLOWERS_NEAR = flowersNear(false);
 var GIANTS_NEAR = flowersNear(true);
+var GRASS_NEAR = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+${FLORA}
+struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tGrav : texture_2d<f32>;
+@group(1) @binding(5) var tE : texture_2d<f32>;
+@group(1) @binding(6) var tM : texture_2d<f32>;
+@group(1) @binding(7) var tSh : texture_2d<f32>;
+@group(1) @binding(8) var tV : texture_2d<f32>;
+@group(1) @binding(9) var tKind : texture_2d<f32>;       // x: kind of flower; y: how tall grass grows here 0..1 (from the map)
+@group(1) @binding(10) var sLin : sampler;
+@group(1) @binding(11) var<storage, read_write> grass : array<Flower>;
+const GRID = ${GRASS_GRID};
+const TILE = ${GRASS_TILE};
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let c = vec2i(id.xy);
+  if (c.x >= GRID || c.y >= GRID) { return; }
+  let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
+  var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
+  let sq = U.flora3;
+  let g = vec2i(i32(sq.x), i32(sq.y)) + c;
+  let cs = sq.z; let size = U.a.z * U.a.w;
+  let r1 = flHash(g, 51u); let r2 = flHash(g, 52u); let r3 = flHash(g, 53u); let r4 = flHash(g, 54u);
+  let q = (vec2f(g) + vec2f(r1, r2)) * cs;
+  let uv = q / size;
+  if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
+  let tallHere = textureSampleLevel(tKind, sLin, uv, 0.0).y;
+  // (thin only where it is very short: everywhere else every cell has its clump)
+  if (smoothstep(0.02, 0.10, tallHere) <= r3) { grass[slot] = o; return; }
+  let s = textureSampleLevel(tS, sLin, uv, 0.0);
+  let x = textureSampleLevel(tX, sLin, uv, 0.0);
+  let e = textureSampleLevel(tE, sLin, uv, 0.0);
+  let v = textureSampleLevel(tV, sLin, uv, 0.0);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
+  let wnd = pw.v + wh.xy;
+  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  let mm = textureSampleLevel(tM, sLin, uv, 0.0);
+  let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let h = bil(tH, q).r;
+  let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
+  let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  // what the fire has left of it: burnt, it is stubble
+  let alive = smoothstep(0.012, 0.10, s.z);
+  var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));           // torn out by the black hole; under water or ice
+  if (tall <= 0.03) { grass[slot] = o; return; }
+  let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
+  var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
+  var lean = floraLean(q, wnd, U.a.y) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
+  // round the player's feet it is pushed aside and trodden down a little
+  let away = q - U.foot.xy; let da = length(away);
+  if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
+  let y = h + hang;
+  let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
+  // broad swathes of greener and of drier, straw-coloured grass
+  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25, 0.0, 1.0);
+  o.a = vec4f(q.x, y, q.y, tall);
+  o.b = vec4f(lean, flat, lit);
+  o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
+  o.d = vec4f(dry, smoothstep(0.55, 0.95, tallHere), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  grass[slot] = o;
+}
+`
+);
 var CLOUD_COMMON = (
   /* wgsl */
   `
@@ -3922,10 +4011,21 @@ var Sim = class _Sim {
     this.giantsOn = false;
     this.flora2 = new Float32Array(4);
     this.giantBuf = device.createBuffer({ label: "giants near", size: GIANT_GRID * GIANT_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
-    const kn = map2.bloomKind ? n : 1;
-    this.tKind = texture2D(device, "flower kinds", kn, kn, "r8unorm", USE.sampled);
-    device.queue.writeTexture({ texture: this.tKind }, map2.bloomKind || new Uint8Array(1), { bytesPerRow: kn }, [kn, kn]);
-    const Kind = { f: this.tKind, type: UNF };
+    this.hasGrass = !!map2.tall;
+    this.grassOn = false;
+    this.flora3 = new Float32Array(4);
+    this.grassBuf = device.createBuffer({ label: "grass near", size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    const kn = map2.bloomKind || map2.tall ? n : 1;
+    this.tKind = texture2D(device, "flower kinds and grass", kn, kn, "rg8unorm", USE.sampled);
+    {
+      const d = new Uint8Array(kn * kn * 2), bk = map2.bloomKind, tl = map2.tall;
+      if (kn > 1) for (let k = 0; k < n * n; k++) {
+        if (bk) d[k * 2] = bk[k];
+        if (tl) d[k * 2 + 1] = tl[k];
+      }
+      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 2 }, [kn, kn]);
+    }
+    const Kind = { f: this.tKind, type: "float" };
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
@@ -3976,6 +4076,7 @@ var Sim = class _Sim {
     this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind], [B], { samplers: 1 });
     this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.flowerBuf] });
     this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.giantBuf] });
+    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.grassBuf] });
     this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
@@ -4082,6 +4183,7 @@ var Sim = class _Sim {
     this.tGround?.destroy();
     this.tKind?.destroy();
     this.giantBuf?.destroy();
+    this.grassBuf?.destroy();
     this.flowerBuf?.destroy();
     this.particleBuf?.destroy();
     this.probeBuf?.destroy();
@@ -4219,6 +4321,7 @@ var Sim = class _Sim {
     u.set(st, SIM_STREAMS);
     u.set(this.flora, SIM_FLORA);
     u.set(this.flora2, SIM_FLORA + 4);
+    u.set(this.flora3, SIM_FLORA + 8);
     u[35] = heavy;
     if (world2.hole) u.set(world2.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -4242,7 +4345,7 @@ var Sim = class _Sim {
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
-      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn) || st.name === "giants near" && !(this.hasFlowers && this.giantsOn)) continue;
+      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn) || st.name === "giants near" && !(this.hasFlowers && this.giantsOn) || st.name === "grass near" && !(this.hasGrass && this.grassOn)) continue;
       if (this.off.has(st.name)) {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
@@ -4255,6 +4358,7 @@ var Sim = class _Sim {
       if (st.name === "particles") pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
       else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === "giants near") pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
+      else if (st.name === "grass near") pass.dispatchWorkgroups(GRASS_GRID / 8, GRASS_GRID / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end();
       n++;
@@ -4352,7 +4456,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 252;
+var FRAME_FLOATS = 264;
 var FRAME = (
   /* wgsl */
   `
@@ -4393,8 +4497,10 @@ struct Frame {
   // petals stand, 0 open like a daisy .. 1 a cup; 2.w: half the width of a flower's head, m); 3: the colour of the
   // head's middle (w: how tall they stand, m); 4: the stems and leaves (w: -); 5: where the flowers drawn one by one
   // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
-  // 6: the same for the giant flowers' wider square
-  flora : array<vec4f, 7>,
+  // 6: the same for the giant flowers' wider square; 7: and for the tall grass's
+  flora : array<vec4f, 8>,
+  // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
+  grass : array<vec4f, 2>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -4934,6 +5040,21 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
     c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
   }
+  // ---- tall grass (the prairie's): from afar the ground is its colour, green or straw in broad swathes, and the
+  // wind's waves pass over it as paler bands (the same waves the grass near the eye leans in). Near the eye, where
+  // the clumps themselves are drawn, it is the shaded ground between them. Burnt, it is gone (the char shows).
+  if (F.grass[1].w > 0.5) {
+    let gk = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+    if (gk > 0.02) {
+      let alive = smoothstep(0.012, 0.10, S.z);
+      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
+      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
+      gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.cam.w)), 1.0);
+      let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
+      gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover));
+    }
+  }
   // (wind-packed snow has the big ripples too, fainter)
   let rippleSnow = snowCover * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - smoothstep(0.0, 0.06, Vw.z)) * 0.6;
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
@@ -5397,7 +5518,7 @@ function shrub() {
   return m;
 }
 var BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub };
-var FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 150 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
+var FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
 var REACH2 = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430 };
 var PLANTS = (
   /* wgsl */
@@ -5485,14 +5606,17 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // lifted: where gravity is turned upward, everything that grows comes out of the ground and hangs at its own height
   let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
   // (only what has been pulled out hangs: where what is in the air hangs high, and the plant has come loose)
-  let hang = textureSampleLevel(tM, sLin, uv, 0.0).z * smoothstep(0.05, 0.5, flat) * (0.25 + 0.45 * fract(own * 7.3));
+  // (a lift loosens small plants only: its mark goes no further than 0.45, and a tree stands until the mark is past a
+  // half, which only heavy gravity brings it to)
+  let felled = smoothstep(0.5, 1.0, flat);
+  let hang = textureSampleLevel(tM, sLin, uv, 0.0).z * select(smoothstep(0.05, 0.5, flat), felled, kind <= 1) * (0.25 + 0.45 * fract(own * 7.3));
   let afloat = clamp(hang / 1.5, 0.0, 1.0);
   // flattened by heavy gravity, or pulled out by the lift and let fall: a palm lies the way it leaned, small plants lie flat
   if (flat > 0.01) {
     if (kind <= 1) {
-      let fall = flat * (1.0 - 0.75 * afloat) * 1.42; let cf = cos(fall); let sf = sin(fall);
+      let fall = felled * (1.0 - 0.75 * afloat) * 1.42; let cf = cos(fall); let sf = sin(fall);
       let along = ca * p.x + sa * p.z; let across = -sa * p.x + ca * p.z;
-      let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * flat * a.x);
+      let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * felled * a.x);
       p = vec3f(ca * a2 - sa * across, y2, sa * a2 + ca * across);
     } else { p = vec3f(p.x * (1.0 + 0.6 * flat), p.y * (1.0 - 0.9 * flat), p.z * (1.0 + 0.6 * flat)); }
   }
@@ -5657,9 +5781,10 @@ var Plants = class {
 };
 
 // src/gpu/flowers.js
-var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 9.5, mid: 24 };
+var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 8, mid: 22 };
 var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
-for (const q of [SMALL, GIANT]) {
+var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 6.5, mid: 17 };
+for (const q of [SMALL, GIANT, GRASS]) {
   q.tileM = q.tile * q.cell;
   q.tiles = q.grid / q.tile;
   q.half = q.tiles * q.tileM / 2;
@@ -5827,7 +5952,25 @@ function sunflower(detail) {
   disc(m, 0.62, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
   return m;
 }
-var BUILD2 = [small, dandelion, daisy, sunflower];
+function grassClump(detail) {
+  const m = builder(GRASS_KIND);
+  const blades = [8, 7, 4][detail], wide = [0.022, 0.026, 0.05][detail];
+  for (let b = 0; b < blades; b++) {
+    const az = b / blades * Math.PI * 2 + b % 2 * 0.5, out = 0.1 + b * 5 % 4 * 0.06, len = 0.72 + b * 3 % 5 * 0.07;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
+    const bx = dx * (0.02 + b * 11 % 5 * 0.022), bz = dz * (0.02 + b * 11 % 5 * 0.022);
+    const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
+    const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
+    if (detail === 0) {
+      const e = m.vert(bx + dx * out * 0.8 - sx * wide * 0.8, len * 0.55, bz + dz * out * 0.8 - sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55), f = m.vert(bx + dx * out * 0.8 + sx * wide * 0.8, len * 0.55, bz + dz * out * 0.8 + sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55);
+      m.tri(a, c, f);
+      m.tri(a, f, e);
+      m.tri(e, f, tip);
+    } else m.tri(a, c, tip);
+  }
+  return m;
+}
+var BUILD2 = [small, dandelion, daisy, sunflower, grassClump];
 var FLOWER_DRAW = (
   /* wgsl */
   `
@@ -5848,10 +5991,13 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // how tall it stands and how wide its head is: the place's own for its small flowers; the giants are what they are
   // (spread: stems and leaves are modelled for a plant about two metres tall, and widened for the giants)
   var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
+  // (a clump of grass is as tall as it was given, and spreads with its height)
+  if (kind == ${GRASS_KIND}) { tall = 1.0; spread = 1.0; }
   if (kind == 1) { tall = ${GIANT_TALL[1]}; wide = ${GIANT_HEAD[1]}; spread = 1.4; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; wide = ${GIANT_HEAD[2]}; spread = 1.4; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; wide = ${GIANT_HEAD[3]}; spread = 1.4; }
   // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
-  let foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
+  var foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
+  if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
   var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
@@ -5895,6 +6041,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
   }
   if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
+  // a giant's head right in front of the eye draws in, so that walking among them does not fill the picture with one
+  if ((part == 1 || part == 2) && kind >= 1 && kind <= 3) {
+    hl *= smoothstep(1.1, 3.2, distance(vec3f(i0.x + foot.x + side.x, i0.y + y, i0.z + foot.y + side.y), F.cam.xyz));
+  }
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
   o.pos = F.viewProj * vec4f(world, 1.0);
 
@@ -5907,6 +6057,13 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
       var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
+  } else if (kind == ${GRASS_KIND}) {
+    // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
+    // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
+    let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
+    c = green * (0.26 + 0.86 * t * (0.4 + 0.6 * t)) * (0.84 + 0.32 * r2);
+    c = mix(c, F.grass[1].rgb * 1.25, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
+    c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -5961,11 +6118,14 @@ var Flowers = class {
     this.fade = SMALL.half;
     this.mid2 = [0, 0];
     this.fade2 = GIANT.half;
+    this.mid3 = [0, 0];
+    this.fade3 = GRASS.half;
+    this.count3 = 0;
   }
   async load(map2, hdrFormat, depthState) {
     const { device, lFrame } = this.engine;
     this.map = map2;
-    if (!map2.bloom) return false;
+    if (!map2.bloom && !map2.tall) return false;
     const verts = [], all = [];
     this.mesh = [];
     for (let kind = 0; kind < BUILD2.length; kind++) for (let detail = 0; detail < 3; detail++) {
@@ -5996,19 +6156,25 @@ var Flowers = class {
     });
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2);
     this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
+    this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
     return true;
   }
-  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind.
+  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind (and one for tall grass).
   _kinds(x0, z0, s) {
     const m = this.map, n = m.n, bl = m.bloom, kd = m.bloomKind, c = m.cell;
     const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
     const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
     let bits = 0;
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0);
+    const tl = m.tall;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (bl && bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0);
+      if (tl && tl[j * n + i] > 5) bits |= 1 << GRASS_KIND;
+    }
     return bits;
   }
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
-  _square(q, list, giants, cam, look, planes, fade, mid, simArr) {
+  _square(q, list, sort, cam, look, planes, fade, mid, simArr) {
+    const giants = sort === 1, first = [0, 1, GRASS_KIND][sort], last = [0, 3, GRASS_KIND][sort];
     const hl = Math.hypot(look.dx, look.dz) || 1;
     const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
     const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
@@ -6022,12 +6188,12 @@ var Flowers = class {
     for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
       const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
       if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
-      const bits = this._kinds(x0, z0, q.tileM) & (giants ? 14 : 1);
+      const bits = this._kinds(x0, z0, q.tileM) & [1, 14, 1 << GRASS_KIND][sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
       const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
-      for (let kind = giants ? 1 : 0; kind <= (giants ? 3 : 0); kind++) if (bits & 1 << kind) {
+      for (let kind = first; kind <= last; kind++) if (bits & 1 << kind) {
         list[k++] = (j * q.tiles + i) * q.tile * q.tile;
         list[k++] = kind * 3 + detail;
       }
@@ -6039,34 +6205,39 @@ var Flowers = class {
   prepare(cam, look, planes, reach = 1) {
     this.count = 0;
     this.count2 = 0;
+    this.count3 = 0;
     this.draws = 0;
     this.tris = 0;
     const sim = this.engine.sim;
     if (!this.pipeline) {
       sim.floraOn = false;
       sim.giantsOn = false;
+      sim.grassOn = false;
       return;
     }
     this.fade = SMALL.half * reach;
     this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
-    this.count = this._square(SMALL, this.list, false, cam, look, planes, this.fade, this.mid, sim.flora);
-    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, true, cam, look, planes, this.fade2, this.mid2, sim.flora2);
+    this.fade3 = GRASS.half * reach;
+    if (this.map.bloom) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
+    if (this.map.tall) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     sim.floraOn = this.count > 0;
     sim.giantsOn = this.count2 > 0;
+    sim.grassOn = this.count3 > 0;
   }
   draw(pass) {
     this.draws = 0;
     this.tris = 0;
-    if (!this.count && !this.count2) return;
+    if (!this.count && !this.count2 && !this.count3) return;
     pass.setPipeline(this.pipeline);
     pass.setVertexBuffer(0, this.vb);
     pass.setIndexBuffer(this.ib, "uint16");
     const sim = this.engine.sim;
-    for (let pass2 = 0; pass2 < 2; pass2++) {
-      const count = pass2 ? this.count2 : this.count;
+    const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
+    for (const [count, list, buf, q] of sets) {
       if (!count) continue;
-      const list = pass2 ? this.list2 : this.list, per = pass2 ? GIANT.tile * GIANT.tile : SMALL.tile * SMALL.tile;
-      pass.setVertexBuffer(1, pass2 ? sim.giantBuf : sim.flowerBuf);
+      const per = q.tile * q.tile;
+      pass.setVertexBuffer(1, buf);
       for (let k = 0; k < count; k++) {
         const m = this.mesh[list[k * 2 + 1]];
         pass.drawIndexed(m.count, per, m.first, m.base, list[k * 2]);
@@ -6581,6 +6752,13 @@ var Engine = class {
       this.flora[15] = fw.height || 0.34;
       this.flora.set(fw.stem || [0.2, 0.3, 0.1], 16);
     }
+    this.grass = new Float32Array(8);
+    if (map2.tall) {
+      const gs = map2.meta.grass || {};
+      this.grass.set(gs.green || [0.16, 0.3, 0.07], 0);
+      this.grass.set(gs.dry || [0.56, 0.5, 0.22], 4);
+      this.grass[7] = 1;
+    }
     this.lod = new TerrainLOD(map2);
     {
       let lo = 1e9, hi = -1e9;
@@ -6650,7 +6828,7 @@ var Engine = class {
       L.tex(15, "f"),
       L.tex(16, "f"),
       L.tex(17, "f"),
-      L.tex(18, "f", "unfilterable-float")
+      L.tex(18, "f")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -6799,8 +6977,10 @@ var Engine = class {
     else {
       this.flowers.count = 0;
       this.flowers.count2 = 0;
+      this.flowers.count3 = 0;
       this.sim.floraOn = false;
       this.sim.giantsOn = false;
+      this.sim.grassOn = false;
     }
     const u = this.frameUBO.data, sky = scene2.sky;
     u.set(cam.viewProj, 0);
@@ -6886,6 +7066,10 @@ var Engine = class {
     u[248] = this.flowers.mid2[0];
     u[249] = this.flowers.mid2[1];
     u[250] = this.flowers.fade2;
+    u[252] = this.flowers.mid3[0];
+    u[253] = this.flowers.mid3[1];
+    u[254] = this.flowers.fade3;
+    u.set(this.grass, 256);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -6959,7 +7143,7 @@ var Engine = class {
       c.draws += this.plants.draws;
       c.tris += this.plants.tris;
     }
-    if (this.flowers.count || this.flowers.count2) {
+    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) {
       this.flowers.draw(mp);
       c.draws += this.flowers.draws;
       c.tris += this.flowers.tris;
@@ -7876,30 +8060,7 @@ function testScript(totalSeconds = 600) {
 }
 function checkScript(place = "test") {
   if (place === "snow") return [
-    { name: "from the moraine: the lake and the peak", dur: 8, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1410, 1690, "walk"]] },
-    // (str: how far the thumb slides on the pad, which is how much of the power is used)
-    {
-      name: "in the snow flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
-      dur: 34,
-      at: [1392, 1716],
-      yaw: 0.72,
-      face: 0.72,
-      casts: [
-        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
-        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
-        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
-        { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
-        { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
-      ]
-    },
-    {
-      name: "giant dandelions: a moderate wind blows them away, then a storm",
-      dur: 16,
-      at: [1355, 1813],
-      yaw: -2.78,
-      face: -2.78,
-      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
-    },
+    { name: "from the moraine: the lake and the peak, then down onto the ice", dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, "walk"]] },
     {
       name: "on the ice: heat, wind over the melt, a crush",
       dur: 30,
@@ -7935,14 +8096,14 @@ function checkScript(place = "test") {
       casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
     }
   ];
-  if (place === "desert") return [
-    { name: "oasis from the rock", dur: 8, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[760, 2210, "walk"]] },
+  if (place === "prairie") return [
+    { name: "from the hill: grass and flowers, then a walk into them", dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, "walk"]] },
     {
-      name: "in the desert flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
+      name: "in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
       dur: 34,
-      at: [1080, 2230],
-      yaw: 1.2,
-      face: 1.2,
+      at: [1560, 1536],
+      yaw: 0.785,
+      face: 0.785,
       casts: [
         { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
         { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
@@ -7954,11 +8115,46 @@ function checkScript(place = "test") {
     {
       name: "giant dandelions: a moderate wind blows them away, then a storm",
       dur: 16,
-      at: [900, 2562],
-      yaw: 0,
-      face: 0,
+      at: [1752, 1662],
+      yaw: 2.03,
+      face: 2.03,
       casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
     },
+    {
+      name: "tall grass: fire with the wind behind it, then water on it",
+      dur: 36,
+      at: [1250, 1560],
+      yaw: -1.2,
+      face: -1.2,
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE, hold: 4, pitch: 0.08 }]
+    },
+    {
+      name: "among the sunflowers: a crush, two winds against each other, a black hole",
+      dur: 36,
+      at: [1600, 1496],
+      yaw: 0.785,
+      face: 0.785,
+      casts: [
+        { t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 },
+        { t: 8, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 13.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 },
+        { t: 32, power: WATER2 },
+        { t: 34, power: ICE }
+      ]
+    },
+    {
+      name: "a run through the tall grass to the pond",
+      dur: 30,
+      at: [1536, 1700],
+      yaw: 3.3,
+      jumpEvery: 6,
+      go: [[1520, 1760, "sprint"], [1500, 1820, "sprint"], [1490, 1870, "run"], [1484, 1890, "walk"]],
+      casts: [{ t: 8, power: WIND3, hold: 5, pitch: 0.06, area: 0.3 }, { t: 18, power: FIRE2 }, { t: 22, power: GRAV, hold: 4, pitch: 0.06, dir: [0, 1], area: 0.3 }]
+    }
+  ];
+  if (place === "desert") return [
+    { name: "oasis from the rock, then down into the grass", dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, "walk"]] },
     {
       name: "under the palms: wind, fire in the grass, water on it",
       dur: 32,
@@ -8072,7 +8268,7 @@ var pacer = new Pacer();
 var events = new EventLog();
 var player = new Player();
 var camera = new FollowCamera();
-var AVAILABLE = /* @__PURE__ */ new Set(["desert", "snow", "test"]);
+var AVAILABLE = /* @__PURE__ */ new Set(["desert", "snow", "prairie", "test"]);
 var gpu = null;
 var engine = null;
 var map = null;
@@ -8516,7 +8712,7 @@ async function startBenchmark(kind) {
   if (kind === true) kind = "quick";
   else if (!kind) kind = "full";
   const quick = kind === "quick";
-  const where = params.get("benchplace") || params.get("place") || (kind === "check" ? "snow" : "test");
+  const where = params.get("benchplace") || params.get("place") || (kind === "check" ? "prairie" : "test");
   await play(kind === "full" ? "test" : where);
   if (!playing) return;
   touch.setEnabled(false);
