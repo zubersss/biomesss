@@ -997,7 +997,7 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
     case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
-    case 11 { return Look(vec2f(0.055, 0.08), 2.0, 0.02); }
+    case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
     default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
   }
 }
@@ -1140,8 +1140,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
           if (bloom > 0.003) {
             let uw = length(wnd.xy);
-            let tearP = max(uw - 9.0, 0.0) * 0.035 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
-            w[11] = bloom * (tearP * 0.6 + 0.0025 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
+            let tearP = max(uw - 9.0, 0.0) * 0.012 + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
+            // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
+            w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
         }
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
@@ -1213,6 +1214,13 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (fall < 0.0) { pullDown = fall * clamp(2.0 - gr.x, 0.15, 3.5); }
   var want = vec3f(wnd.x * higher, wnd.w - pullDown, wnd.y * higher);
   want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
+  // a petal in a storm is carried slower than the air itself moves (it tumbles and catches), is tossed up, and
+  // swirls every which way: so a field's petals stay in the air, and in view, for a while
+  if (kind == 11) {
+    let ws = length(wnd.xy); let k = mix(1.0, 0.42, smoothstep(10.0, 40.0, ws));
+    want = vec3f(want.x * k, want.y + smoothstep(8.0, 30.0, ws) * (1.2 + 2.2 * sin(time * 2.3 + own * 40.0 + pt.pos.x * 0.2)), want.z * k);
+    want += vec3f(sin(time * 3.1 + own * 17.0 + pt.pos.z * 0.4), 0.0, cos(time * 2.7 + own * 29.0 + pt.pos.x * 0.4)) * min(ws * 0.12, 4.0);
+  }
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
   if (wh.w > 0.0) { drag = max(drag, 5.0); }
@@ -1295,7 +1303,7 @@ ${SIM_COMMON}
   var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w;
 
   // ---- what tears petals off (share of a full head per second)
-  var tear = max(u - 9.0, 0.0) * 0.035 + pw.clash * 0.05 + wh.z * 0.03;
+  var tear = max(u - 9.0, 0.0) * 0.012 + pw.clash * 0.05 + wh.z * 0.03;
   tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
   let bh = U.extra[0];
   var rip = 0.0;

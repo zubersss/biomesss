@@ -22,6 +22,9 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
+- **Build 34 (2026-12-01): the cast pad is a strength meter, flower fields with flying petals on both places,
+  four times the trees and four new kinds of plant.** See "Strength, flowers, more plants". Unmeasured on the
+  phone: ask for the quick check (3 min now; it starts on the snow mountain, in the flowers).
 - **Since build 20 the work has been the powers** (three rounds of the owner's feedback: controls, then how the
   powers act on the world and each other, then "physics pass 3"). See "The powers in the simulation". The
   first quick check came with build 25. Pass 4 and the snow mountain (build 28) are unmeasured: ask again.
@@ -464,6 +467,62 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
 - The benchmark has a **quick check** (start screen, or `?bench=check`): a little over two minutes, no ladder,
   only the places that went wrong. Reports now give the see-through cover per part of the route and say for
   each hitch whether the page, the GPU (and which part) or neither was busy.
+
+## Strength, flowers, more plants (2026-12-01, after the owner played build 28)
+The owner: "Refine the physics even further, and trees as well: make more of them, more density, different plants
+as well, like flower fields I can move with the wind, with petals flying in different directions; make sure the
+flowers are biome specific, like dune ones and the snow ones for now; the flowers should reflect the environment and
+should also be highly dense and interactive with the powers. I want the flowers moving in the wind to look like a
+painting, with the thousands of petals flying with the wind when I control them too; otherwise they are natural
+flowers unless moved by strong winds or other powers. And also make it so the controls for the powers all have
+meters where the further I flick forward the more of the power is used, for the slower the less, and so things
+barely move or just smoke, etcetera, for all powers."
+- **Strength meter** (`touch.js`, `powers.js`): how far the thumb slides on the cast pad is how much of the power
+  is used: nothing just past the still zone (the dashed ring, a third of the pad), all of it 1.35 pad radii from
+  where the thumb landed (`FULL`). The ring round the pad and a percentage over it show it. Held without sliding
+  (whirl, heat, pour, gather, freeze) it builds up over 2.2 s as before. A quick flick is as strong as it was long;
+  a plain tap is all of it. Ranges: wind 3 to 45 m/s, whirl 6 to 50; heat 40 to 3500 degrees a second (under about
+  a tenth nothing catches: the ground warms, what could burn smokes, flowers wilt); water 0.02 to 1.35 m/s; lift
+  0 to 3 g, crush 0 to 5.5 g (under a tenth nothing is pressed), pull 0 to 26; gather 4 to 34; ice 0.01 to 1.5 m/s
+  and its height in proportion (the brush's mode carries the strength: a touch is frost, about -4 degrees, all of
+  it -45). Benchmark casts may say `str`. Keyboard: 6 to 9 set it while an arrow key gives the direction.
+- **Flowers** are a field of their own, `B` (how thickly they grow, petals left, scorched, frosted), from the
+  map's new `bloom` (Uint8, n x n), and three ways of showing them that agree with each other because each
+  clump's place, size and colours follow from whole-number hashes of its cell (`FLORA` in `wgsl/sim.js`, shared
+  by the simulation and the ground shader):
+  1. `flowers` stage, every 4th frame: what tears petals off (wind over 9 m/s: a full storm strips a field in two or three seconds, a wind of 15 in 15; clashing winds, a whirl, lift,
+     crush, sideways gravity, the black hole, fire, running water, frost), heat that wilts (to a half) and fire
+     that chars, a power's cold that frosts (they are hardened to their own climate), regrowth (petals in about
+     80 s of calm; wilted ones recover, faster when watered; charred ones only when watered). Cells without
+     flowers return at once, so it costs next to nothing over most of the map.
+  2. `flowers near` stage, every frame: a square of 192 x 192 cells of 0.36 m that follows the camera (its middle
+     15 m ahead), one clump per cell, written to a buffer the picture draws from (`src/gpu/flowers.js`): foot,
+     size, lean (the wind passes over a field in waves: `floraLean`), flattened, lit, petals, scorch, frost, on
+     fire, colours, weightlessness. The drawing reads no fields at all. Three meshes by distance (three flowers
+     with petals as kites, two plain ones, one head: 54, 15 and 3 triangles); tiles of 16 x 16 cells that grow
+     nothing or are out of view are skipped; the governor's plants knob shrinks the square.
+  3. Beyond the square (and faintly under it) the ground shader paints them (`painted.js`): each clump a dab,
+     then strokes of one colour about a metre across, then a wash of the field's mixed colour, leaning with the
+     wind like the flowers. Right at the feet a dab is the plant's leaves instead.
+  **Petals are particle kind 11**: born where flowers still have petals and something tears at them (and one now
+  and then on a breeze), each its own way at first, then with the wind; coloured as the flowers are there; they
+  lie where they land and are picked up again; one that drifts into fire is gone. Slots under 20000 never become
+  petals. A place gives `meta.flowers` (three petal colours, the middle, stems, how cupped, head size, height).
+- **Desert**: desert gold, sand verbena magenta, cream primrose; carpets round the oasis and along the wadi,
+  drifts over the thin sand between the dunes (130 ha). **Snow mountain**: gentian blue, rose, crocus violet,
+  small cups; alpine meadows low down and flowers coming up through the snow on the valley floor and round the
+  lake, the start among them (55 ha). The lab has a meadow of them for `tools/tests/lab-flowers.js` (all pass:
+  a breeze keeps the petals, a storm strips them with over a thousand in the air in view, a touch of heat wilts
+  without fire, water brings them back, frost, thaw, lift, crush, regrowth, fire).
+- **More plants**: palms 265 to 1400 (a thick grove and a line down the wadi), new thorn trees (335), aloes,
+  a belt of reeds round the pool (16,000), more scrub; pines 2,600 to 10,700 with young ones among them, juniper
+  shrubs (5,700). Palms and pines beyond 150 m and 260 m are drawn with plainer meshes (`FAR` in `plants.js`).
+  Parts 6 and 7 are a thorn tree's trunk and crown (behave as a pine's), 8 an aloe and 9 a shrub (behave as scrub).
+- **Triangles went up**: about 650k to 900k in the heaviest views here (plants up to 400k, flowers about 200k),
+  where build 28 was near 300k. **Not measured on the phone**: the quick check (now 3 min, with a flower scene
+  on both places) is what says whether it fits; if not, the first cuts are the flower square (plants knob), then
+  grass density.
+- Smoke now rises from fuel that is hot but has not caught (the "just smoke" end of the heat power).
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the

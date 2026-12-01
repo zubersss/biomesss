@@ -237,7 +237,7 @@ export function generate(n, size, seed, progress) {
     { name: 'thorn', spacing: 15, of: k => veg[k * 6 + 3] / 255 * 0.8, size: [0.7, 1.35], seed: seed + 107 },
     { name: 'scrub', spacing: 3.4, of: k => veg[k * 6 + 1] / 255, size: [0.7, 1.6], seed: seed + 103 },
     { name: 'aloe', spacing: 3.6, of: k => veg[k * 6 + 4] / 255 * 0.8, size: [0.7, 1.7], seed: seed + 109 },
-    { name: 'reed', spacing: 0.8, of: k => veg[k * 6 + 5] / 255 * 0.85, size: [0.8, 1.5], seed: seed + 111 },
+    { name: 'reed', spacing: 1.25, of: k => veg[k * 6 + 5] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
     { name: 'grass', spacing: 1.1, of: k => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
   ]);
   return { ground, layers, soil, paint, sources, plants, bloom };

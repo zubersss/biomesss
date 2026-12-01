@@ -44,12 +44,12 @@ h.clearBrushes(); await h.run(120);
 
 // ---- 4. ice: grown on the sand, a wall, melted by heat, shattered by a crush
 await h.stand(560, 330, 1.57, 0.12, 9);
-h.brush(0, { kind: 5, x: 590, z: 330, r: 12, s: 1.2, mode: 0, last: 5 });
+h.brush(0, { kind: 5, x: 590, z: 330, r: 12, s: 1.2, mode: 1, last: 5 });
 await h.run(120);
 let V1 = await h.read('V'), H1 = await h.read('H'), S1 = await h.read('S');
 out.ice = { grown4s: { thickness_m: +V1[idx(590, 330) * 4 + 2].toFixed(2), atRim_m: +V1[idx(600, 330) * 4 + 2].toFixed(2), groundTemp: Math.round(S1[idx(590, 330) * 4 + 1]) } };
 h.clearBrushes();
-h.brush(0, { kind: 5, x: 590 + 40, z: 300, r: 4, dx: 1, dz: 0, s: 2.0, mode: 0, x0: 590, z0: 300, last: 7 });
+h.brush(0, { kind: 5, x: 590 + 40, z: 300, r: 4, dx: 1, dz: 0, s: 2.0, mode: 1, x0: 590, z0: 300, last: 7 });
 await h.run(90); h.clearBrushes();
 V1 = await h.read('V');
 out.ice.wall = { along_m: [590, 600, 610, 620, 630].map(x => +V1[idx(x, 300) * 4 + 2].toFixed(1)), beside_m: +V1[idx(610, 312) * 4 + 2].toFixed(1) };

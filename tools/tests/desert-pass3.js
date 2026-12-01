@@ -10,7 +10,7 @@ await h.run(16); h.clearBrushes(); await h.run(110);
 await h.shot('1-fire');
 // the pool frozen over
 await h.stand(962, 2120, -1.0, 0.12, 8);
-h.brush(0, { kind: 5, x: 925, z: 2096, r: 30, s: 0.8, mode: 0, last: 3 });
+h.brush(0, { kind: 5, x: 925, z: 2096, r: 30, s: 0.8, mode: 1, last: 3 });
 await h.run(100); h.clearBrushes();
 await h.shot('2-frozen-pool');
 // a black hole among the palms
