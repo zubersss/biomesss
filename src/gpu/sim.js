@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -154,6 +154,7 @@ export class Sim {
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
     this.probePoints = new Float32Array(PROBES * 2);
     this.probeHold = 0;
+    this.streams = new Float32Array(32);          // winds a power is driving now: x, z, radius, speed | direction x, z, -, - (four of them)
     this.coverRead = { buf: device.createBuffer({ label: 'cover read', size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverN = nw; this.coverFresh = false;
     if (!Sim.halfTable) { const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const sg = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023; t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024); } Sim.halfTable = t; }
@@ -250,6 +251,19 @@ export class Sim {
     }
     u[SIM_EXTRA + 12] = world.shed === undefined ? 1 : world.shed;
     if (world.whirls) u.set(world.whirls, SIM_WHIRLS);
+    // the winds a power drives, picked out of the brushes (a wind sent one way; a fire's draft), and whether any
+    // power is making gravity heavy (so that the stages need not look when none is)
+    const b = world.brushes, st = this.streams; let ns = 0, heavy = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) {
+      const k = i * 12, kind = b[k + 3], o = ns * 8;
+      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
+      else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
+      else if (kind === 4 && ((b[k + 7] > 0.5 && b[k + 7] < 1.5) || (b[k + 7] > 2.5 && b[k + 11] > 0)) && b[k + 6] > 0) heavy = 1;
+    }
+    for (let i = ns; i < 4; i++) st[i * 8 + 3] = 0;
+    u.set(st, SIM_STREAMS);
+    u[35] = heavy;
+    if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
     this.device.queue.writeBuffer(this.ubo, 0, u);

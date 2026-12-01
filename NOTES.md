@@ -91,6 +91,7 @@ plain messages, decide technical questions yourself, ask only about money, accou
 - **The same load on every frame.** Build 12's run showed frames finishing 8 ms apart while the simulation's
   slow stages took turns unevenly. Now: every stage every frame at level 0; the coarser levels are arranged so
   each frame of the round carries about the same work; the air box does a quarter of itself each frame.
+- (Since build 22 there are five powers: ice was added, as a fifth small button on the same arc.)
 - **Power controls, second version** (2026-11-30, after the owner played build 18 and said: "I don't like the
   controls for the powers: make it so I can easily choose what ability I want to use, how much of an area I want
   it to cover from a small area to the whole map, and what direction I'm sending that power"). The first version
@@ -215,6 +216,50 @@ doesn't whirl anything." What was done, each measured in `tools/tests/interact.j
   strong pull takes the player's footing; a storm sweeps the player along.
 - Sliding sand raises dust; the big soft particles are born a third as fast, so the count of what they cover
   keeps up (the cap had been overshot when a pool boiled).
+
+### Physics pass 3 (2026-12-01, after the owner played build 21)
+The owner: "Make the crush not work after 50 meters but make the physics of it even better. I want the wind to
+overlap and interact when forced against each other, and the swirl isn't still correct, refine it. The gather as
+well: after holding on the gather for a bit it should form a black hole, but only if the gather hole is smaller
+than 5 meters, and the black hole should suck in everything, even the trees, for a bit before leaving a wide hole
+where a bunch of stuff is gone, even sand and whatever other elements are around. The powers are not interacting
+enough yet. The fire doesn't look right: give it a better look and make it more interactive with the other
+elements. Also add ice abilities: the ice should melt from heat and shatter under gravity. Wind should also shape
+out the sand and move water out of the way." Measured in `tools/tests/pass3.js` (small map):
+- **Winds a power drives are worked out directly** (`powerWind` in `SIM_COMMON`, like the whirls): inside a
+  stream's area the air is the stream's, at the fineness of whoever asks (sand cells, particles, plants). Before,
+  a 15 m wind was one or two cells of the wind grid and a 4 m one often none. Streams that overlap count by how
+  firmly each holds; what they cancel of each other goes up and churns (`clash`). **A wind let go blows on for
+  five seconds**, dying away, so a second can be sent against it. Two 35 m/s winds head on: each scours its own
+  ground (-0.6 m) and a ridge is thrown up where they meet (+1.1 m).
+- **What the air carries is crowded where driven winds run together** (the sand stage works out how much the
+  driven air converges and scales what is carried by it). Without that, sand two winds drove at each other
+  vanished (0.3 % of the map in five seconds). And a heavy load is dumped close by: a wind now leaves a trench
+  where it blew (-1.7 m) and a bank just down wind (+0.7 m).
+- **Wind shoves water aside**: drag on water nearly three times stronger again. A 40 m/s wind over the pond:
+  0.85 m of water down to 0.23 m on the windward side, 1.06 up to 1.72 m on the lee side.
+- **The whirl is a funnel** for what it carries (`funnel` in the particle stage): particles are drawn to a wall
+  that is narrow at the ground and widens with height, carried round it and up, instead of converging on the
+  axis into a straight jet. The drawn column follows the same shape.
+- **Crush reaches 50 m at most** (`CRUSH_REACH`), wherever the slider stands, and is always at the aim. It now
+  pushes the ground up in a rim round the hollow (+1.4 m round a 3.3 m hollow in sand), squeezes water out from
+  under it, snuffs fire, throws up dust (most at the rim), shatters ice, and shakes the view.
+- **The black hole**: a gather held for 2.2 s on an area under 5.2 m collapses (`HOLE` in `powers.js`). For 7.5 s,
+  whatever the thumbs do, it pulls from 46 m (65 m/s2 near it, gravity upside down close in): sand streams in and
+  is swallowed near it (`swallowOf`: sand, snow, leaves, ash, water, ice, what hangs in the air), plants are torn
+  out for good (the fourth mark in `E`; drawn stretching into it), fire goes out, particles spiral in and are
+  gone, the player is dragged. The ground under it goes too, deeper the longer it lasts: an 8 m deep, 45 m wide
+  hole and 14,000 m3 of sand gone on the small map's dunes. It ends in a flash. Sand and water are destroyed
+  here on purpose: the one place the simulation does not keep what it has.
+- **Ice, a fifth power** (brush kind 5). Thumb still: ice grows over the area up to a set height (it is solid: it
+  is part of the surface everything stands on and flows round), and the ground is driven to -45 degrees, so water
+  there freezes too and no fire lives. Slid: a wall thrown up from the aim, three times as long as the area is
+  wide. Tap: a burst. Heat melts it into water (0.7 m in 3 s, with steam); warm air melts it slowly (minutes);
+  heavy gravity shatters it (`shatterOf`) into rubble that lies as snow, with shards flying; a black hole
+  swallows it. There is little grip on it. Rime shows where the ground is bitterly cold.
+- **Fire's look**: flames are tongues cut out of noise that streams upward (wide at the foot, drawn to a point,
+  white-yellow at the heart, red at the edge), standing the way they rise and leaning with the wind, some of
+  them high where the fire is fierce; the glow on the ground flickers. Steam rises where heat meets ice.
 
 ## The simulation (src/gpu/wgsl/sim.js), one step = 1/30 s
 Fields over the whole map (1024 x 1024, 3 m cells) unless noted; rgba16float unless marked r32:

@@ -120,6 +120,7 @@ export class Sound {
     if (i === 0) this._hit('tap', 900, 0.8, 0.7, 0.45);
     else if (i === 1) this._hit('tap', 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit('tap', 700, 0.9, 0.6, 0.5);
+    else if (i === 4) this._hit('tap', 4200, 3.0, 0.5, 0.22);
     else { this._hit('tap', 90, 2.0, 0.9, 0.7); const t = this.ctx.currentTime; this.hum.gain.cancelScheduledValues(t); this.hum.gain.setValueAtTime(0.7, t); this.hum.gain.exponentialRampToValueAtTime(0.0001, t + 0.8); }
   }
 }

@@ -17,8 +17,8 @@ const LEVELS = 13u;
   let R = min(d.z, 400.0);
   let t = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
   let height = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
-  // narrow at the foot, where the air turns fastest; flaring out at the top
-  let width = R * (0.20 + 0.25 * t + 0.75 * t * t);
+  // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward
+  let width = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
@@ -46,5 +46,37 @@ const LEVELS = 13u;
   col = mix(col, vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7), clamp(v.on - 1.0, 0.0, 1.0));
   col = airBetween(col, v.world, toEye / dist, dist);
   return vec4f(col * a, a);
+}
+`;
+
+// The black hole: a disc that nothing comes back from, a thin bright ring round it, and the glow of what is
+// falling in, turning. In its last moment it flares.
+export const HOLE = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tNoise : texture_2d<f32>;
+@group(1) @binding(1) var sTri : sampler;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
+const SPAN = 7.0;                              // the card is this many radii of no return across, each way
+@vertex fn vs(@builtin(vertex_index) vi : u32) -> VOut {
+  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  let half = F.hole2.x * SPAN * (1.0 + 2.5 * F.hole2.w);
+  let world = F.hole.xyz + (F.camRight.xyz * corner.x + F.camUp.xyz * corner.y) * half;
+  var o : VOut; o.pos = F.viewProj * vec4f(world, 1.0); o.uv = corner;
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let flash = F.hole2.w; let pull = F.hole.w;
+  let r = length(v.uv) * SPAN * (1.0 + 2.5 * flash);          // distance from the middle, in radii of no return
+  let ang = atan2(v.uv.y, v.uv.x);
+  let t = F.cam.w;
+  // what falls in: streaks that wind inward, faster nearer
+  let n = textureSample(tNoise, sTri, vec2f(ang * 0.4775 + t * 0.35 + 1.4 / max(r, 0.3), log(max(r, 0.2)) * 0.55 - t * 0.5));
+  let disc = (1.0 - smoothstep(1.05, 4.6, r)) * smoothstep(1.0, 1.25, r);
+  let glow = disc * (0.25 + 1.6 * n.r * n.g) * pull;
+  let ring = exp(-pow((r - 1.12) / 0.07, 2.0)) * pull;
+  var col = vec3f(4.2, 2.0, 0.7) * glow * (1.0 - smoothstep(1.2, 4.0, r) * 0.6) + vec3f(1.0, 0.5, 1.6) * glow * smoothstep(1.6, 4.4, r) + vec3f(9.0, 7.5, 6.0) * ring;
+  col += vec3f(10.0, 9.0, 12.0) * flash * exp(-r * 0.6);
+  let dark = (1.0 - smoothstep(0.98, 1.06, r)) * min(pull * 3.0, 1.0) * (1.0 - flash);
+  return vec4f(col * (1.0 - dark), dark);
 }
 `;

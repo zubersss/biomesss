@@ -4,10 +4,10 @@
 // A segment: { name, dur (s), at: [x, z] (jump there first), yaw, face (direction to look when standing),
 //              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here), ladder: [units...], rung (s),
 //              casts: [{ t, power, hold (s; none = tap), area, dir, pitch, yaw, sweep, jump }] }
-// Powers: 0 wind, 1 fire, 2 water, 3 gravity. area: place on the size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about
+// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice. area: place on the size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about
 // 13 m) if none. dir: the way the thumb slides on the cast pad, [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
-const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3;
+const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4;
 
 // Units of pure load added per frame on each rung of the ladder (one unit is about 0.14 ms of work at full clock).
 const LADDER = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
@@ -47,7 +47,7 @@ export function testScript(totalSeconds = 600) {
   const casts = [];
   // every power in turn, at growing sizes, sent a different way each time
   const ways = [[0, 1], undefined, [1, 0], [0, -1], [-1, 0]];
-  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 4, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
+  for (let t = 3, i = 0; t < rest - 8; t += 11, i++) casts.push({ t, power: i % 5, hold: 7, pitch: 0.06, sweep: 0.4, area: 0.15 + 0.12 * (i % 6), dir: ways[i % 5] });
   s.push({ name: 'long run', dur: rest, go: [[1000, 2150, 'sprint'], [1200, 1900, 'sprint'], [1400, 1700, 'sprint'], [1536, 1500, 'sprint'], [1700, 1400, 'sprint'], [1900, 1350, 'sprint'], [2150, 1320, 'sprint'], [2400, 1300, 'sprint']], jumpEvery: 6, casts });
   s.push({ name: 'ladder, warm', dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER, rung: 4 });
   return s;
@@ -62,12 +62,12 @@ export function checkScript(place = 'test') {
       casts: [{ t: 2, power: WIND, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE, hold: 5, pitch: 0.10, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER, hold: 7, pitch: 0.10, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }] },
     { name: 'dunes: wind, then water and heat close by', dur: 34, at: [1500, 1420], yaw: 1.2, face: 1.2,
       casts: [{ t: 3, power: WIND, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }] },
-    { name: 'riverbed: a jet, rain, a lift', dur: 30, at: [1010, 1560], yaw: 2.75, face: 2.75,
-      casts: [{ t: 2, power: WATER, hold: 8, pitch: 0.07, dir: [0, 1] }, { t: 12, power: WATER, hold: 8, pitch: 0.06, area: 0.72 }, { t: 22, power: GRAV, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.4 }] },
-    { name: 'sprint over the dunes with everything', dur: 36, at: [1500, 1420], yaw: 1.2, jumpEvery: 5,
-      go: [[1580, 1390, 'sprint'], [1660, 1420, 'sprint'], [1740, 1380, 'sprint'], [1800, 1320, 'sprint'], [1860, 1290, 'run']],
-      casts: [{ t: 2, power: WIND, hold: 7, pitch: 0.05, sweep: 0.5, dir: [0, 1] }, { t: 11, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.5 }, { t: 19, power: WATER, hold: 7, pitch: 0.07, sweep: 0.3 },
-              { t: 27, power: GRAV, hold: 5, pitch: 0.06, dir: [0, -1], area: 0.3 }, { t: 33, power: FIRE }, { t: 34.5, power: WATER }] },
+    { name: 'riverbed: a jet, ice on it, heat on the ice, a crush', dur: 34, at: [1010, 1560], yaw: 2.75, face: 2.75,
+      casts: [{ t: 2, power: WATER, hold: 7, pitch: 0.07, dir: [0, 1] }, { t: 10, power: ICE, hold: 6, pitch: 0.07, area: 0.25 }, { t: 17, power: FIRE, hold: 6, pitch: 0.07 },
+              { t: 24, power: ICE, hold: 4, pitch: 0.07, dir: [0, 1] }, { t: 29, power: GRAV, hold: 4, pitch: 0.07, dir: [0, -1], area: 0.3 }] },
+    { name: 'dunes: two winds against each other, a whirl, a black hole', dur: 40, at: [1500, 1420], yaw: 1.2, face: 1.2,
+      casts: [{ t: 2, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 7.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 }, { t: 14, power: WIND, hold: 6, pitch: 0.06, area: 0.2 },
+              { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 }, { t: 34, power: FIRE }, { t: 36, power: WATER }, { t: 38, power: ICE }] },
   ];
   return [
     { name: 'calm: standing, then walking', dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, 'walk']] },

@@ -1,7 +1,7 @@
 // Touch controls for landscape play.
 //   Left thumb : a stick that appears where the thumb lands. Push a little to walk, more to run, to the rim to sprint.
 //   Right thumb: drag anywhere to look and aim (the aim is the mark in the middle of the picture, and the ring on the ground).
-//   Powers     : four small buttons choose the power (it stays chosen); a slider sets how big an area it covers,
+//   Powers     : five small buttons choose the power (it stays chosen); a slider sets how big an area it covers,
 //                from a few metres at the bottom to the whole map at the top; the big pad casts it. Tap the pad
 //                for the quick form, hold for the form that grows, and slide the thumb while holding to send it
 //                that way (up is away from you; for gravity up is up).
@@ -9,13 +9,14 @@
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
 import { sizeLabel } from '../game/powers.js';
 
-export const POWERS = ['wind', 'fire', 'water', 'gravity'];
+export const POWERS = ['wind', 'fire', 'water', 'gravity', 'ice'];
 
 const ICONS = {
   wind: '<path d="M4 9h11a3 3 0 1 0-3-3M4 14h15a3 3 0 1 1-3 3M4 19h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   fire: '<path d="M12 2c1 4 5 5.500 5 10.500A5 5 0 0 1 7 13c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10z" fill="currentColor"/>',
   water: '<path d="M12 2.500c3 4.500 6 7.500 6 11.500a6 6 0 0 1-12 0c0-4 3-7 6-11.500z" fill="currentColor"/>',
   gravity: '<circle cx="12" cy="12" r="3.200" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.600 2.600M16.400 16.400L19 19M19 5l-2.600 2.600M7.600 16.400L5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  ice: '<path d="M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M12 5.500l-2.300-2M12 5.500l2.300-2M12 18.500l-2.300 2M12 18.500l2.300 2" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round"/>',
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 
@@ -86,7 +87,7 @@ export class TouchControls {
     const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
     this.W = W; this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));       // scale with the height of the page
-    const rPad = 46 * s, rJ = 29 * s, rS = 22 * s;
+    const rPad = 46 * s, rJ = 29 * s, rS = 20 * s;
     const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
@@ -94,14 +95,14 @@ export class TouchControls {
       el.style.left = (cx - r) + 'px'; el.style.top = (cy - r) + 'px';
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    // the four powers on an arc over the pad, from its left round to above its right side
-    const arc = 104 * s, angles = [203, 231, 259, 287];
-    for (let i = 0; i < 4; i++) { const a = angles[i] * Math.PI / 180; place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i); }
+    // the powers on an arc over the pad, from its left round to above its right side
+    const arc = 100 * s, angles = [200, 224, 248, 272, 296];
+    for (let i = 0; i < POWERS.length; i++) { const a = angles[i] * Math.PI / 180; place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i); }
     place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, 'jump');
     place(this.elPad, px, py, rPad, 'pad');
     this.padR = rPad;
     // the size slider: upright at the right edge, above the powers
-    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(287 * Math.PI / 180) * arc - rS - 12 * s;
+    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
     this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style; e.left = this.size.x + 'px'; e.top = this.size.y + 'px'; e.width = this.size.w + 'px'; e.height = this.size.h + 'px';
     this.stickR = 58 * s;
@@ -113,7 +114,7 @@ export class TouchControls {
   setSel(i) { if (i === this.sel) return; this.sel = i; this.sizeChangedAt = performance.now(); this._showSel(); }
   setArea(a) { a = Math.max(0, Math.min(1, a)); if (a === this.area) return; this.area = a; this.sizeChangedAt = performance.now(); this._showSize(); }
   _showSel() {
-    for (let i = 0; i < 4; i++) this.elSel[i].classList.toggle('sel', i === this.sel);
+    for (let i = 0; i < POWERS.length; i++) this.elSel[i].classList.toggle('sel', i === this.sel);
     this.elPad.className = 'tc-pad tc-' + POWERS[this.sel] + (this.cast.down ? ' on' : '');
     this.elPadKnob.innerHTML = this._icons[this.sel];
   }
@@ -275,7 +276,7 @@ export class TouchControls {
       const l = Math.hypot(x, y) || 1;
       this.moveX = x / l; this.moveY = y / l; this.sprint = K.has('shift') && (x !== 0 || y !== 0);
     } else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
-    else if (k >= '1' && k <= '4') { if (down) this.setSel(+k - 1); }
+    else if (k >= '1' && k <= '5') { if (down) this.setSel(+k - 1); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
     else if (k === 'f') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
     if (k.startsWith('arrow') && this.cast.down) {

@@ -9,7 +9,7 @@ import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { TERRAIN_PAINTED } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
 import { Plants } from './plants.js';
-import { DEVILS } from './wgsl/devils.js';
+import { DEVILS, HOLE } from './wgsl/devils.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
@@ -146,8 +146,8 @@ export class Engine {
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
 
     // ---- particles
-    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true)]);
-    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf]);
+    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f')]);
+    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri]);
     this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], PARTICLE_DRAW, {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
@@ -157,6 +157,12 @@ export class Engine {
     this.lDevil = layout(device, 'devils', [L.tex(0, 'f'), L.samp(1, 'f')]);
     this.bgDevil = bindGroup(device, 'devils', this.lDevil, [this.noiseTex.view, this.sTri]);
     this.pDevil = await renderPipeline(device, 'devils', [this.lFrame, this.lDevil], DEVILS, {
+      topology: 'triangle-strip',
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+
+    // ---- the black hole: one card that faces the eye
+    this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
@@ -226,6 +232,8 @@ export class Engine {
     if (scene.whirls) { u.set(scene.whirls, 100); u.set(scene.whirlY, 124); u.set(scene.whirlOn, 128); }
     if (scene.reticle) u.set(scene.reticle, 116);
     const lf = sky.leaf || [0.80, 0.40, 0.08, 1]; u[132] = lf[0]; u[133] = lf[1]; u[134] = lf[2]; u[135] = lf[3];
+    u.set(this.sim.streams, 136);
+    if (scene.hole) u.set(scene.hole, 168);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -281,6 +289,7 @@ export class Engine {
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
+    if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
     mp.end();

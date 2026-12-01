@@ -123,6 +123,14 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   var wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  // winds a power drives are worked out here as the simulation does: brought to the stream's speed inside its area
+  var Sx = vec2f(0.0); var Fx = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
+  }
+  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
   // whirls are too small for the wind's own grid: their turning air is worked out here (as the simulation does)
   for (var i = 0; i < 4; i++) {
     let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
@@ -131,7 +139,8 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
     wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
   }
-  let flat = textureSampleLevel(tE, sLin, uv, 0.0).z;
+  let marks = textureSampleLevel(tE, sLin, uv, 0.0);
+  let flat = marks.z; let taken = marks.w;        // flattened by heavy gravity; torn out by a black hole
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   let h = fieldBilinear(tH, base).r;
   let toCam = distance(base, F.cam.xz);
@@ -178,7 +187,14 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let give = limp * a.x * a.x;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
 
-  let world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  var world = vec3f(base.x + p.x, h + p.y, base.y + p.z);
+  // torn out by a black hole: it is drawn toward the hole, thinning as it goes, and does not come back
+  if (taken > 0.0) {
+    let k = taken * taken;
+    world = mix(world, mix(vec3f(base.x, h, base.y), F.hole.xyz, step(0.001, F.hole.w)), k);
+    world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
+    if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  }
   o.pos = F.viewProj * vec4f(world, 1.0);
 
   // ---- colour

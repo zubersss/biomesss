@@ -175,7 +175,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(vec3f(0.62, 0.33, 0.15), vec3f(0.78, 0.50, 0.25), clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
-  let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0));
+  let ripple = sandCover * (1.0 - 0.85 * wet) * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - clamp(X.z, 0.0, 1.0)) * (1.0 - smoothstep(0.0, 0.06, Vw.z));
   let r1 = sin(ph1 * 6.2832); let r2 = sin(ph2 * 6.2832);
   let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
   sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
@@ -217,8 +217,18 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
-  let ice = smoothstep(0.0, 0.08, Vw.z);
-  c = mix(c, vec3f(0.70, 0.85, 0.94), ice);
+  // rime where the ground is bitterly cold
+  c = mix(c, vec3f(0.86, 0.92, 0.98), (1.0 - smoothstep(-28.0, -3.0, S.y)) * 0.45 * (1.0 - snow));
+  // ice: frost-white where it is thin, bluer the thicker it is, with pale veins and bubbles in it
+  let ice = smoothstep(0.0, 0.06, Vw.z);
+  if (ice > 0.0) {
+    let lodI = log2(max(px * 256.0 / 3.3, 1.0));
+    let ki = textureSampleLevel(tNoise, sTri, xz / 3.3 + vec2f(0.21, 0.63), lodI);
+    let veins = (1.0 - smoothstep(0.012, 0.05 + px * 0.2, abs(ki.r - ki.g))) * (1.0 - smoothstep(0.3, 1.0, px));
+    var iceC = mix(vec3f(0.78, 0.89, 0.96), vec3f(0.16, 0.44, 0.70), 1.0 - exp(-Vw.z * 0.5));
+    iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
+    c = mix(c, iceC, ice);
+  }
 
   // ---- light
   let sunDir = F.sunDir.xyz;
@@ -245,7 +255,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
   col += sunC * lit * sandCover * (1.0 - wet) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
-  let shine = max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9);
+  let shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9), ice * 0.85);
   col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
 
   // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky lies on it
@@ -277,7 +287,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  // (the glow of the fire on the ground flickers)
+  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
 
   // ---- the air in between

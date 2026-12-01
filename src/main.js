@@ -35,19 +35,19 @@ const benchLevels = [0, 0];
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-const around = { solid: 0, water: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
+const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 let stormSeen = 0, lastChange = -1e9;
-const forced = { whirl: null };
+const forced = { whirl: null, hole: null };
 const brushes = new Float32Array(8 * 12);
-const world = { time: 0, dt: 1 / 30, brushes, whirls: new Float32Array(16), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
+const world = { time: 0, dt: 1 / 30, brushes, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 const scene = {
-  camera, player, dt: 1 / 30, world, storm: 0, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), reticle: new Float32Array(8),
+  camera, player, dt: 1 / 30, world, storm: 0, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
 };
 // The light and weather of a place that names none (the test grounds).
@@ -160,7 +160,7 @@ async function play(placeId) {
 // Dust devils: small whirls that come up on open sand ahead of the player, wander with the wind, swell and die away.
 // They are a push on the wind field like any other (so they lift sand, bend plants and fan flames); the column
 // that shows them from afar is drawn from the same numbers.
-function updateDevils(dt) {
+function updateWhirls(dt) {
   const on = !!map.meta.devils, sd = world.whirls, vy = scene.whirlY;
   for (let i = 0; i < 2; i++) {
     const v = devils[i];
@@ -182,15 +182,30 @@ function updateDevils(dt) {
       if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
     }
     const s = v.life > 0 ? v.s : 0;
-    // (slots 1 and 2 of the whirls; slot 0 is the wind power's own)
+    // (slots 1 and 2 of the whirls; slots 0 and 3 are the wind power's own)
     const k = (i + 1) * 4;
     sd[k] = v.x; sd[k + 1] = v.z; sd[k + 2] = 9; sd[k + 3] = s * 17; vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
   }
-  const w = forced.whirl || powers.whirl;       // (tests may hold a whirl in place)
-  sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = w.speed > 0 ? map.solidAt(w.x, w.z) : 0;
+  // the wind power's whirls: the one being held, and one let go that is still dying away (from the brushes)
+  sd[3] = 0; sd[15] = 0;
+  let slot = 0;
+  for (let i = 0; i < 8 && slot < 2; i++) {
+    const k = i * 12;
+    if (brushes[k + 3] === 1 && brushes[k + 7] > 0.5 && brushes[k + 6] > 0) {
+      const o = slot === 0 ? 0 : 12;
+      sd[o] = brushes[k]; sd[o + 1] = brushes[k + 1]; sd[o + 2] = brushes[k + 2]; sd[o + 3] = brushes[k + 6]; vy[slot === 0 ? 0 : 3] = map.solidAt(brushes[k], brushes[k + 1]);
+      slot++;
+    }
+  }
+  if (forced.whirl) { const w = forced.whirl; sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = map.solidAt(w.x, w.z); }     // (tests may hold a whirl in place)
   // what the power's whirl stands on, from what the simulation reports at the aim: water, fire, or dry ground
   const pr = engine.sim.probe;
-  if (engine.sim.probeReady) scene.whirlOn[0] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  if (engine.sim.probeReady) scene.whirlOn[0] = scene.whirlOn[3] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  // the black hole, for the simulation (x, z, reach, pull | radius of no return, height, how far through, depth it leaves)
+  // and for the picture (x, y, z, pull | radius of no return, reach, how far through, its last flash)
+  const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
+  wh[0] = h.x; wh[1] = h.z; wh[2] = h.reach; wh[3] = h.pull; wh[4] = h.eventR; wh[5] = h.y; wh[6] = Math.min(1, h.age / 7.5); wh[7] = h.deep;
+  sh[0] = h.x; sh[1] = h.y; sh[2] = h.z; sh[3] = h.pull; sh[4] = h.eventR; sh[5] = h.reach; sh[6] = wh[6]; sh[7] = h.flash;
 }
 
 let clock = () => performance.now();        // tests may replace the clock to run the benchmark's script in fast motion
@@ -213,7 +228,7 @@ function frame(t, interval) {
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
   if (sim.probeReady) {
-    around.solid = pr[0]; around.water = pr[1]; around.windX = pr[4]; around.windZ = pr[5]; around.gravity = pr[6];
+    around.solid = pr[0]; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; around.gravity = pr[6];
     around.pullX = pr[8]; around.pullY = pr[9]; around.pullZ = pr[10];
   } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; }
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
@@ -229,10 +244,12 @@ function frame(t, interval) {
   // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
-  updateDevils(dt);
+  camera.shake = powers.shake;
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
+  updateWhirls(dt);
+  if (powers.hole.born) { shell.toast('Black hole', 1800); events.mark('black hole'); }
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
   const rt = powers.reticle, rv = scene.reticle;
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
@@ -251,6 +268,8 @@ function frame(t, interval) {
   if (sim.probeReady) {
     heard.wind = Math.hypot(pr[4], pr[5]); heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
     for (let i = 0; i < 4; i++) { heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0; heard.forms[i] = powers.active === i ? powers.form : ''; }
+    if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;          // ice: a thin hiss of cold air
+    if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; }
     if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);
     if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));

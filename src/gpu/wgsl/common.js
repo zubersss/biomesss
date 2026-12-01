@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 136;
+export const FRAME_FLOATS = 176;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -27,6 +27,9 @@ struct Frame {
   whirlY : vec4f,       // height of the ground under each whirl
   whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
   leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
+  streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
+  hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
+  hole2 : vec4f,        // its radius of no return (m), how far it pulls (m), how far through its life 0..1, its last flash 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
@@ -53,7 +56,7 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   let kind = i32(F.reticle.w);
   if (kind == 0) { return vec4f(0.0); }
   var c = vec3f(0.56, 0.89, 0.82);
-  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); }
+  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
   let glow = F.reticle2.w;
   let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
   let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel

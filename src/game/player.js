@@ -28,6 +28,7 @@ export class Player {
   //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
   //   pull    extra acceleration toward a gravity point, m/s2
   //   slopeX, slopeZ   how the ground rises toward +x and +z (rise over run)
+  //   ice     thickness of ice underfoot, m
   update(dt, input, camYaw, around) {
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -44,7 +45,8 @@ export class Player {
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
 
     // a strong sideways pull of gravity takes the feet from under the player
-    const grip = (this.onGround ? 11 : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
+    // ... and there is little grip on ice
+    const grip = (this.onGround ? (around.ice > 0.04 ? 1.4 : 11) : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
     this.vx = damp(this.vx, wx * top, grip, dt); this.vz = damp(this.vz, wz * top, grip, dt);
 
     // too steep to stand on (rock faces: sand never lies this steep): no way up, and a slide down

@@ -25,7 +25,9 @@ export class FollowCamera {
     // follow the player a little softly, so footsteps do not shake the picture
     if (this._fx === undefined) { this._fx = player.x; this._fy = player.y; this._fz = player.z; }
     this._fx = damp(this._fx, player.x, 18, dt); this._fz = damp(this._fz, player.z, 18, dt); this._fy = damp(this._fy, player.y, 9, dt);
-    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), sp = Math.sin(this.pitch), cp = Math.cos(this.pitch);
+    // (a shake, when the ground nearby is being crushed: the view trembles, the aim does not wander)
+    const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
+    const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
     // forward (view direction), right
     const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
     this.dx = fx; this.dy = fy; this.dz = fz;
