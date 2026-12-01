@@ -2,7 +2,7 @@
 // node tools/phys.cjs tools/tests/desert-bloom.js --url "?place=desert&nogov" --out shots/bloom.png --w 1204 --h 540
 // (on the snow mountain: --url "?place=snow&nogov&at=snow")
 const snow = g.map.meta.id === 'snow';
-const [px, pz, yaw] = snow ? [1420, 1700, 0.72] : [1080, 2230, 1.2];
+const [px, pz, yaw] = snow ? [1385, 1722, 0.2] : [1080, 2230, 1.2];
 const ax = px + Math.sin(yaw) * 15, az = pz - Math.cos(yaw) * 15;          // where the powers are aimed: 15 m ahead
 const out = {};
 const petals = () => g.engine.sim.census[11];

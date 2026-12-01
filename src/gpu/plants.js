@@ -300,6 +300,9 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
     let tt = clamp(p.y / CROWN.y, 0.0, 1.0);
     p = vec3f(p.x - CROWN.x * tt * tt * burnt * select(1.0, 0.0, straight), p.y * mix(1.0, 0.10, burnt), p.z);
   }
+  // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
+  // the forest, thick as it is now, does not fill the picture with a single tree)
+  if (pine && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
   if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   // each stands turned its own way
