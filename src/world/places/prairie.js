@@ -114,7 +114,7 @@ export function generate(n, size, seed, progress) {
       const shrub = about * smooth(0.0, 0.3, patch + 0.1) * off, scrub = about * smooth(0.1, -0.2, patch) * off;
 
       ground[k] = h;
-      layers[k * 4] = shore * 0.12 * (1 - gravel); layers[k * 4 + 2] = water > 0 ? 0 : grass * 0.006; layers[k * 4 + 3] = water;
+      layers[k * 4] = shore * 0.12 * (1 - gravel); layers[k * 4 + 2] = water > 0 ? 0 : grass * 0.003; layers[k * 4 + 3] = water;
       soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bloomHere * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6));
       soil[k * 4 + 1] = rock; soil[k * 4 + 2] = water > 0 ? 1 : Math.max(0.12, wetNear * 0.7); soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55);
       veg[k * 4] = Math.round(255 * Math.min(1, thorn)); veg[k * 4 + 1] = Math.round(255 * Math.min(1, reed));

@@ -223,7 +223,7 @@ function shrub() {
 
 const BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub };
 // Trees are many now: beyond a set distance a chunk of them is drawn with a plainer mesh of the same outline.
-const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 150 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
+const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
 // How far each kind is drawn (m). Small plants shrink away over the last quarter, so nothing pops.
 const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430 };
 

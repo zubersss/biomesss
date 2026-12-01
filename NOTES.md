@@ -22,7 +22,7 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
-- **Build 46 (2026-12-01): flowers live only on a new fifth place, the prairie** (tall dense grass, flower
+- **Build 44 (2026-12-01): flowers live only on a new fifth place, the prairie** (tall dense grass, flower
   drifts, the giant fields); the desert and the snow mountain have none; a lift leaves trees standing. See "The
   prairie". The quick check runs on the prairie. Unmeasured on the phone.
 - **Build 41 (2026-12-01): fields of giant dandelions, daisies and sunflowers on both places** (see "Giant
@@ -474,7 +474,7 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   each hitch whether the page, the GPU (and which part) or neither was busy.
 
 ## Strength, flowers, more plants (2026-12-01, after the owner played build 28)
-(Since build 46 the flowers described here grow only on the prairie: see "The prairie". The mechanism is unchanged.)
+(Since build 44 the flowers described here grow only on the prairie: see "The prairie". The mechanism is unchanged.)
 The owner: "Refine the physics even further, and trees as well: make more of them, more density, different plants
 as well, like flower fields I can move with the wind, with petals flying in different directions; make sure the
 flowers are biome specific, like dune ones and the snow ones for now; the flowers should reflect the environment and
@@ -522,7 +522,7 @@ barely move or just smoke, etcetera, for all powers."
   without fire, water brings them back, frost, thaw, lift, crush, regrowth, fire).
 - **More plants**: palms 265 to 1400 (a thick grove and a line down the wadi), new thorn trees (335), aloes,
   a belt of reeds round the pool (16,000), more scrub; pines 2,600 to 10,700 with young ones among them, juniper
-  shrubs (5,700). Palms and pines beyond 150 m and 200 m are drawn with plainer meshes (`FAR` in `plants.js`).
+  shrubs (5,700). Palms and pines beyond 90 m and 200 m are drawn with plainer meshes (`FAR` in `plants.js`).
   Parts 6 and 7 are a thorn tree's trunk and crown (behave as a pine's), 8 an aloe and 9 a shrub (behave as scrub).
 - **Triangles went up**: about 650k to 900k in the heaviest views here (plants up to 400k, flowers about 200k),
   where build 28 was near 300k. **Not measured on the phone**: the quick check (now 3 min, with a flower scene
@@ -531,7 +531,7 @@ barely move or just smoke, etcetera, for all powers."
 - Smoke now rises from fuel that is hot but has not caught (the "just smoke" end of the heat power).
 
 ## Giant flowers (2026-12-01, asked for with build 36)
-(Since build 46 the giant fields are on the prairie only, six of them: see "The prairie". The mechanism is unchanged.)
+(Since build 44 the giant fields are on the prairie only, six of them: see "The prairie". The mechanism is unchanged.)
 The owner: "Also add giant dandelion puffball fields that I can blow away, same for giant daisy and sunflower
 fields, away from each other."
 - **Kinds of flower**: the map may give `bloomKind` (Uint8, n x n) beside `bloom`: 0 the place's small flowers,
