@@ -325,7 +325,7 @@ fn geyserAt(q : vec2f) -> vec3f {
     let b = U.brushes[i];
     if (b.p.w != 12.0 || b.d.z <= 0.0) { continue; }
     o.x += b.d.z * areaOf(distance(q, b.p.xy), b.p.z);
-    o.y = max(o.y, min(b.d.z * 2.0, 1.0) * (1.0 - smoothstep(0.0, max(1.6, b.p.z * 0.35), distance(q, b.e.xy))));
+    o.y = max(o.y, min(b.d.z * 2.0, 1.0) * (1.0 - smoothstep(0.0, max(3.2, b.p.z * 0.45), distance(q, b.e.xy))));
     o.z = max(o.z, b.e.w);
   }
   return o;
@@ -699,7 +699,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     var rs = (0.05 + 0.10 * sl) * PERIOD;
     // a quake shakes the slopes loose: both cells read it at the side they share, so neither makes or loses sand
     var qk = 0.0;
-    if (U.more.x > 0.0) { qk = quakeAt(cellPos(p) + E[i] * 0.5 * cell); tp *= 1.0 - 0.62 * min(qk, 1.0); rs *= 1.0 + 2.0 * qk; }
+    // (faster, but never faster than a cell can pass on without overshooting: a fifth of the difference a step)
+    if (U.more.x > 0.0) { qk = quakeAt(cellPos(p) + E[i] * 0.5 * cell); tp *= 1.0 - 0.62 * min(qk, 1.0); rs = min(rs * (1.0 + 2.0 * qk), max(rs, 0.2)); }
     // (a sideways pull of gravity is the same to them as ground tilted that way)
     let lean = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
     let outS = slip(hs0 + lean, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x, tp, rs, cell);
@@ -708,7 +709,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
     let ts = tanSnow(ss, gi.x) * (1.0 - 0.68 * min(qk, 1.0));
-    let rn = (0.04 + 0.19 * ss) * PERIOD * (1.0 + 2.5 * qk);
+    let rn0 = (0.04 + 0.19 * ss) * PERIOD; let rn = min(rn0 * (1.0 + 2.5 * qk), max(rn0, 0.2));
     let outN = slip(hn0 + lean, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn - lean, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
@@ -961,7 +962,7 @@ ${SIM_COMMON}
     char = min(char + crater.x * dt * 4.0, 1.0);
     // a ring of force blows a fire out (a small one; a big one it only fans), and strips leaves from the crowns
     fire = max(fire - fire * shock * dt * 7.0 * (1.0 - smoothstep(0.5, 0.9, fire)), 0.0);
-    canopy = max(canopy - canopy * shock * dt * 1.2, 0.0);
+    canopy = max(canopy - canopy * min(shock * dt * 5.0, 1.0), 0.0);
     // snow poured out chills the ground; a geyser's vent boils
     let snowing = fallAt(q, 10.0);
     T = mix(T, min(T, -6.0), clamp((snowing.x + snowing.y) * 300.0 * dt, 0.0, 1.0));
@@ -1007,7 +1008,7 @@ ${SIM_COMMON}
   if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
   else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
   // glass breaks under the weight and is sand again (and in a ring of force)
-  let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 2.5));
+  let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
   glass -= broke; hold = wet * (1.0 - underWater) + glass * 4.0;
   // the lift draws the land itself up into a dome (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
@@ -1021,7 +1022,7 @@ ${SIM_COMMON}
   // (the third mark: up to 0.45, loosened by a lift: small plants come out of the ground, trees stand; beyond a
   // half, flattened by heavy gravity: trees fall too)
   // (a quake at full strength, a ring of force, a meteor's strike and a chasm opening under them fell trees too)
-  var flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + max(earth.x - 0.8, 0.0) * 3.0 + shock * 2.5 + (crater.x + crater.y) * 6.0 + step(1.0, earth.z) * 2.0), 1.0);
+  var flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + max(earth.x - 0.8, 0.0) * 3.0 + shock * 12.0 + (crater.x + crater.y) * 6.0 + step(1.0, earth.z) * 2.0), 1.0);
   if (lt.x > 0.0) { flat = max(flat, min(e0.z + dt * lt.x * 0.35, 0.45)); }
   canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat));
   // pressed flat, a fire has no air: it gutters out
@@ -1364,7 +1365,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 9.0) { motes += f * b.d.z * 0.25; }
         else if (b.p.w == 10.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySnow += f * min(b.d.z * 60.0, 3.0); } }
         else if (b.p.w == 11.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySand += f * min(b.d.z * 60.0, 3.0); } }
-        else if (b.p.w == 12.0) { let vd = distance(q, b.e.xy); let vr = max(1.6, b.p.z * 0.35); if (vd < vr) { jet += min(b.d.z * 6.0, 4.0); jetDir = b.d.xy * select(0.0, 1.0, b.d.w > 0.5 && b.d.w < 1.5); jetH = b.e.w; } }
+        else if (b.p.w == 12.0) { let vd = distance(q, b.e.xy); let vr = max(2.2, b.p.z * 0.3); if (vd < vr) { jet += min(b.d.z * 6.0, 4.0); jetDir = b.d.xy * select(0.0, 1.0, b.d.w > 0.5 && b.d.w < 1.5); jetH = b.e.w; } }
       }
       // a meteor's strike throws out rubble, red hot; a ring of force raises dust as it runs
       if (U.more.y > 0.0) { let cr = craterAt(q); hotRubble += (cr.x + cr.y) * 6.0; dusty += shockAt(q).z * 1.2 + cr.y * 2.0; }

@@ -7,7 +7,7 @@
 // Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice. area: place on the size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about
 // 13 m) if none. dir: the way the thumb slides on the cast pad, [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
-const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4;
+const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4, BOLT = 5, EARTH = 6, LAVA = 7, GROW = 8, SNOW = 9, SAND = 10, GEYSER = 11, METEOR = 12, MIST = 13, SHOCK = 14;
 
 // Units of pure load added per frame on each rung of the ladder (one unit is about 0.14 ms of work at full clock).
 const LADDER = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
@@ -83,9 +83,10 @@ export function checkScript(place = 'test') {
     { name: 'among the sunflowers: a crush, two winds against each other, a black hole', dur: 36, at: [1600, 1496], yaw: 0.785, face: 0.785,
       casts: [{ t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 }, { t: 8, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 13.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
               { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 }, { t: 32, power: WATER }, { t: 34, power: ICE }] },
-    { name: 'a run through the tall grass to the pond', dur: 30, at: [1536, 1700], yaw: 3.3, jumpEvery: 6,
-      go: [[1520, 1760, 'sprint'], [1500, 1820, 'sprint'], [1490, 1870, 'run'], [1484, 1890, 'walk']],
-      casts: [{ t: 8, power: WIND, hold: 5, pitch: 0.06, area: 0.3 }, { t: 18, power: FIRE }, { t: 22, power: GRAV, hold: 4, pitch: 0.06, dir: [0, 1], area: 0.3 }] },
+    { name: 'the newer powers at the pond: a thunderstorm, a meteor, lava, a geyser, mist, a shockwave, a chasm, growth', dur: 40, at: [1480, 1838], yaw: 3.14, face: 3.14,
+      casts: [{ t: 1, power: BOLT, hold: 5, pitch: 0.10, area: 0.8 }, { t: 7.5, power: METEOR, pitch: 0.12, area: 0.6 }, { t: 11, power: LAVA, hold: 5, pitch: 0.16, area: 0.5 },
+              { t: 17.5, power: GEYSER, hold: 4, pitch: 0.08, area: 0.5 }, { t: 22.5, power: MIST, hold: 4, pitch: 0.10, area: 0.8 }, { t: 28, power: SHOCK, pitch: 0.12, area: 0.9 },
+              { t: 31, power: EARTH, pitch: 0.14, area: 0.6 }, { t: 34, power: GROW, hold: 4, pitch: 0.16, area: 0.6 }] },
   ];
   if (place === 'desert') return [
     { name: 'oasis from the rock, then down into the grass', dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, 'walk']] },

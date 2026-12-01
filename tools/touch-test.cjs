@@ -68,6 +68,21 @@ const { chromium } = require('playwright');
   // dragging on the open picture still looks around
   const yaw0 = res.gravityTap.yaw;
   await touch('touchStart', [[480, 120, 1]]); await touch('touchMove', [[540, 120, 1]]); await frames(1); await touch('touchEnd', []); res.looked = await state(); want('drag on the picture looks', Math.abs(res.looked.yaw - yaw0) > 0.05);
+  // the page button turns to the next five powers: the first button there is lightning; its slider tops out at 50 m
+  const pg = lay.btn.find(q => q.kind === 'page');
+  want('there is a page button', !!pg, lay.btn.map(q => q.kind));
+  if (pg) {
+    await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await frames(1);
+    await touch('touchStart', [[of(0).x, of(0).y, 1]]); await touch('touchEnd', []); await frames(1);
+    res.page2 = await p.evaluate(() => ({ page: window.__game.touch.page, sel: window.__game.touch.sel, icon: window.__game.touch.elSel[0].className }));
+    want('page two, first button: lightning', res.page2.page === 1 && res.page2.sel === 5 && /lightning/.test(res.page2.icon), res.page2);
+    const sz2 = lay.size;
+    await touch('touchStart', [[sz2.x + sz2.w / 2, sz2.y + 2, 1]]); await touch('touchEnd', []); await frames(1);
+    res.boltTop = await p.evaluate(() => window.__game.touch.elSizeLabel.textContent);
+    want('lightning: the slider tops out at 50 m', res.boltTop === '50 m', res.boltTop);
+    await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await frames(1);
+    res.page0 = await p.evaluate(() => window.__game.touch.page); want('three pages: back to the first', res.page0 === 0, res.page0);
+  }
   // the menu button must be reachable
   await p.touchscreen.tap(27, 25); await p.waitForTimeout(300);
   res.menuOpen = await p.evaluate(() => document.getElementById('menu').style.display); want('menu opens', res.menuOpen === 'flex');

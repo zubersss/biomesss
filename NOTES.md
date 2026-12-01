@@ -22,6 +22,8 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
+- **Build NEXT (2026-12-01): fifteen powers (ten new), every power but the wind limited to 50 m, the prairie made
+  cheaper, the governor no longer retries useless knobs.** See "Fifteen powers". Unmeasured on the phone.
 - **Build 44 (2026-12-01): flowers live only on a new fifth place, the prairie** (tall dense grass, flower
   drifts, the giant fields); the desert and the snow mountain have none; a lift leaves trees standing. See "The
   prairie". The quick check runs on the prairie. Unmeasured on the phone.
@@ -443,6 +445,17 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
   faster clock left"; the phone sits above that all the time. It lowered its ceiling to 6 to 7.7 ms at a third
   of the clock and stepped quality down and up in turns. Late frames outside the stutter were few.
 - Also: the `cover` stage was far too slow for what it does (texture reads inside loops of unknown length).
+### Quick check, build 44 (the prairie), 2026-12-01, page 2746 x 1093 at 59.9 Hz
+- 163.7 s, 29.99 fps, 2 late frames (0.04 %), 1 hitch (83 ms, a particles trial). GPU at work 21.3 ms a frame
+  (64 %) at a clock of 42 to 52 %: work at full clock 10.8 ms, at the 11 ms ceiling.
+- **Only by giving up sharpness**: 0.75 MP (the lowest step) 95 % of the time; plants knob at 2, simulation in
+  turns of 4. The picture pass: 13.6 ms as it ran, 6.9 ms at full clock, at 0.79 MP: about 9 ms per megapixel
+  (the desert: about 2). The start view was worst: 16 ms of work on average, 25.8 in its busiest second.
+- Simulation 4.0 ms as it ran (sand and snow 2.15, water depth 1.09); the new flower and grass stages cost little
+  (0.18, 0.06, 0.03, 0.20 ms as they ran).
+- The governor flapped on the particles knob (17 trials in a minute, each "saved nothing"): fixed in the next build.
+- Triangles at the end 331k (plants at level 2).
+
 ### Quick check, build 25 (the desert, every power), 2026-12-01, page 2746 x 1093 at 59.9 Hz
 - **155.8 s, 4674 frames, 30.00 fps; no late frame; no hitch over 50 ms.** Frame interval p99 33.4, max 33.5 ms.
   Page work 1.27 ms. Only 5 quality changes. See-through cover at most 3.2 screens (0.13 % of frames over 3).
@@ -597,6 +610,62 @@ also make the lift not pick up trees any more."
 - Triangles in the prairie's views here: 550k (tall grass alone) to 890k (flowers, giants and grass together).
   **Not measured on the phone**: the quick check is what says. First cuts if it does not fit: the plants knob
   (it shrinks all three squares), then `near`/`mid` in `flowers.js`.
+
+## Fifteen powers, 50 m, a cheaper prairie (2026-12-01, after the owner's quick check of build 44)
+The owner: "Only allow wind for whole map, every other power gets 50 meters, and also add 10 other unique elemental
+or non-technology based powers", with the quick check of build 44 on the prairie (below, "What the phone measured").
+- **Sizes** (`radiusOf(area, power)` / `sizeLabel(area, power)` in `powers.js`): the wind's slider runs from 4 m to
+  the whole map as before; every other power's runs from 4 m to 50 m over the whole slider (`LIMIT`). The water's
+  "rain over a wide area" form is gone with it (the thunderstorm calls rain now).
+- **Fifteen powers on three pages** (`touch.js`: the round button above the arc turns the page; keys Tab/P on a
+  keyboard). Index = brush kind - 1: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 earth, 7 lava,
+  8 growth, 9 snow, 10 sand, 11 geyser, 12 meteor, 13 mist, 14 shockwave. Taps, strikes, impacts and winds let go
+  ring on in brush slots 1..7 (`pulses`; a pulse may have its mode grow: a ring's radius). Held still / slid / tap:
+  - Lightning: thunderstorm (rain called over the area, bolts at a rate set by strength, each striking the highest
+    thing near: a crown, a crest) / chain of strikes walking that way / one bolt. A strike is a 0.2 s brush of
+    about 26,000 degrees a second over 2 to 5 m: it sets alight, fuses dry sand to glass, boils water. Drawn as a
+    jagged ribbon from 140 m up with a wide glow (`wgsl/streaks.js`), a flash of the whole picture, light on the
+    ground, thunder delayed by distance (`sound.thunder`).
+  - Earth: quake (slopes give way: sand and snow hold about a third of their angle and slide faster, read at the
+    side two cells share so nothing is made or lost; dust, leaves shaken off, cracks; at over 0.8 trees fall) /
+    a ridge of rock rises along the slide (up to 12 m, rough) / a chasm opens across the aim (up to 12 m deep).
+    Both stay (the pressed-down mark, `E.y`).
+  - Lava: a field of its own `Lv` (molten m, set m, heat) and stage `lava` (every 2nd frame): runs downhill while
+    hot (the cooler the thicker; a fifth of a cell's lava at most leaves toward one side per step; both cells work
+    the flow out alike, so none is made or lost), cools to the air and fast under water, sets as rock below about
+    820 degrees. Set rock is part of the ground (`G` adds `Lv.y`); molten lava is part of the surface (`H`). Its
+    heat reaches the ground state: it sets alight, boils water off (the under-water clamp of the ground's heat is
+    lifted where lava is), melts snow and ice, fuses sand. Painted with a cracked crust and glowing cracks.
+  - Growth: fuel and crowns grow back to what the map had (`sim.tOrig`, rgba8: fuel, crowns, flowers as built),
+    char and soot weather away, flattened plants stand up, trees the black hole tore out come back, flowers come
+    back where they grew (only there: no flowers anywhere but the prairie). Green motes rise.
+  - Snow / Sand: falls from the sky over the area (up to 5 cm a second) / blizzard or sandblast: carried in the air
+    on a wind that way and dropped down wind in drifts (a stream is added for it) / a burst.
+  - Geyser: boiling water from a vent (water lands round it, the vent is 112 degrees: steam, scalded plants),
+    drops thrown up to the jet's height (up to 36 m) / the jet leans that way and the water lands there / a spout.
+  - Meteor: seen falling for 1.25 s, then a crater (bowl up to about 10 m deep at 25 m, a raised rim, red-hot
+    rubble, the rim burning) and a ring of force from it / held: a shower of small ones / slid: a grazing one
+    that ploughs a trench toward the aim / tap: one.
+  - Mist: fog banks (up to four, `powers.fogs`): in the picture they dim what is behind them (`fogBanks` in
+    `common.js`, also over the sky); in the simulation they damp and cool the ground and gutter fires. Held: a
+    bank that stays 25 s after; slid: it drifts that way; tap: a puff for 10 s.
+  - Shockwave: a ring of force running out at 42 m/s (a band about 3 m wide, weakening as it goes): it throws sand,
+    snow, leaves and water up and out, strips crowns, blows small fires out, shatters glass and ice, tears petals,
+    fells trees when strong; a band of dust shows where it runs. Held: a ring every 1.3 s; slid: a cone.
+  The stages read the powers through helpers in `SIM_COMMON` (`earthAt`, `quakeAt`, `strikeAt`, `craterAt`,
+  `shockAt`, `splashOf`, `growAt`, `fallAt`, `geyserAt`, `lavaAt`, `fogAt`), each skipped at once when nothing of
+  its sort is anywhere (`U.more`). New particle kinds: 12 spark (bolt) or mote (growth), 13 chunk of rock (cold or
+  red hot), 14 a geyser's drop. `tools/tests/lab-powers2.js` measures each power in the fields.
+- **The prairie was too dear** (see the quick check of build 44: the picture cost about 9 ms per megapixel at
+  full clock, four times the desert's, and the governor held the lowest sharpness all along). Done: grass and
+  flowers are drawn before the land, nearest tiles first, so the land's painting (the dearest per pixel) is
+  skipped wherever grass covers it; grass cells 0.3 m to 0.44 m (half as many clumps) and small flowers 0.36 m to
+  0.44 m (two thirds); full and plain detail nearer in; a fourth plants level (0.36 of the reach). The quick check
+  now switches the grass, flowers, land, plants, particles and the two near stages off one at a time at the start
+  (quality held) and reports what each saves: that table says what to cut next.
+- **The governor** retried the particles every three seconds for a minute, saving nothing each time: when no knob is
+  left that is known to help, it no longer forgets what it learned (it waits 8 s), and a knob that saved nothing is
+  left alone for 30 s, then 60, 120... (`uselessFor`).
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the

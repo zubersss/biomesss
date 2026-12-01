@@ -230,7 +230,7 @@ export class Powers {
       } else if (i === EARTH) {
         if (hasDir) {
           // a ridge of rock rises from the aim the way it is sent
-          const len = Math.min(R * 1.5, LIMIT), wide = Math.max(2.2, R * 0.16);
+          const len = Math.min(R * 1.5, LIMIT), wide = Math.max(2.8, R * 0.16);
           this.form = 'Rock ridge'; this._set(0, mx + dx * len, mz + dz * len, wide, 7, dx, dz, 0.4 + 2.6 * ch, 1, mx, mz, ay, 1.5 + 10.5 * ch);
         } else {
           // the ground quakes: slopes give way, sand and snow run, cracks open, trees shake (and fall, at full strength)
@@ -306,7 +306,7 @@ export class Powers {
         else if (i === EARTH) {
           // a chasm opens across the aim, along the way the camera looks (or the way it was flicked)
           const len = Math.min(R * 1.6, LIMIT) * (0.4 + 0.6 * f);
-          this._pulse(1.4, mx + dx * len * 0.5, mz + dz * len * 0.5, Math.max(1.2, R * 0.07), 7, dx, dz, 1.5 + 2.5 * f, 2, ay, 3 + 9 * f, mx - dx * len * 0.5, mz - dz * len * 0.5, 0, true);
+          this._pulse(1.4, mx + dx * len * 0.5, mz + dz * len * 0.5, Math.max(2.6, R * 0.09), 7, dx, dz, 1.5 + 2.5 * f, 2, ay, 3 + 9 * f, mx - dx * len * 0.5, mz - dz * len * 0.5, 0, true);
           this.shake = Math.max(this.shake, clamp(1 - Math.hypot(mx - player.x, mz - player.z) / (len + 20), 0, 1) * 0.7 * f); hint = 'Chasm';
         }
         else if (i === LAVA) { this._pulse(0.5, mx, mz, Math.max(1.5, Math.min(R * 0.3, 5)), 8, 0, 0, 1.2 * f, 2, ay, 1); hint = 'Lava bomb'; }
