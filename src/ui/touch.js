@@ -87,7 +87,7 @@ export class TouchControls {
     const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
     this.W = W; this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));       // scale with the height of the page
-    const rPad = 46 * s, rJ = 29 * s, rS = 20 * s;
+    const rPad = 46 * s, rJ = 29 * s, rS = 19 * s;
     const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {

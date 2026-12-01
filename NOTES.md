@@ -257,6 +257,15 @@ out the sand and move water out of the way." Measured in `tools/tests/pass3.js` 
   wide. Tap: a burst. Heat melts it into water (0.7 m in 3 s, with steam); warm air melts it slowly (minutes);
   heavy gravity shatters it (`shatterOf`) into rubble that lies as snow, with shards flying; a black hole
   swallows it. There is little grip on it. Rime shows where the ground is bitterly cold.
+- What rises of itself (flame, smoke, steam) leaps up where a power makes things light and is pressed flat where it
+  makes them heavy; flames and embers caught in a whirl live long enough to climb it (a whirl of fire); ice is a
+  lid on the sand under it.
+- **A trap worth remembering**: a number handed from the vertex to the fragment shader to say "which shape" must be
+  marked `@interpolate(flat)`. Left to be blended across the card it arrived as 4.9999995 on most pixels, the
+  test `== 5.0` failed, and the flames were drawn as plain white glow in a screen-door pattern. (Shapes 1 to 3
+  had been going through the same lottery.)
+- The cloud container restarts the session if it is starved: three test browsers at once did it. Tests now run
+  two at a time from a script in the background, and unfinished work is committed to the branch first.
 - **Fire's look**: flames are tongues cut out of noise that streams upward (wide at the foot, drawn to a point,
   white-yellow at the heart, red at the edge), standing the way they rise and leaning with the wind, some of
   them high where the fire is fierce; the glow on the ground flickers. Steam rises where heat meets ice.

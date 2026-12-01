@@ -50,7 +50,7 @@ const { chromium } = require('playwright');
   want('gravity tapped: a slam', res.gravityTap.sel === 3 && res.gravityTap.slots.some(s => s.kind === 4 && s.mode === 1));
   // the fifth power: ice
   await touch('touchStart', [[of(4).x, of(4).y, 1]]); await touch('touchEnd', []);
-  await touch('touchStart', [[pad.x, pad.y, 1]]); await p.waitForTimeout(700); await frames(2); res.iceHeld = await state();
+  await touch('touchStart', [[pad.x, pad.y, 1]]); await p.waitForTimeout(900); await frames(4); res.iceHeld = await state();
   want('ice chosen and held: it freezes', res.iceHeld.sel === 4 && res.iceHeld.form === 'Freeze' && res.iceHeld.slots.some(s => s.kind === 5));
   await touch('touchEnd', []); await frames(2);
   // dragging on the open picture still looks around

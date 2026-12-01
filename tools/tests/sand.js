@@ -14,7 +14,8 @@ const res = { sand0_m3: Math.round(t0.sand), sandAfter3sCalm_m3: Math.round(t1.s
 const lab = g.map.meta.id === "lab"; const X = lab ? 630 : 2450, Z = lab ? 400 : 1300;
 h.look(X - 40, Z + 50, 0.6, 0.22, 9);
 await h.shot('0-dune');
-h.brush(0, { kind: 1, x: X - 170, z: Z, x0: X + 60, z0: Z, r: 40, dx: -1, dz: 0, s: 40 });
+// (as the wind power casts it now: an area, the air inside driven to a speed and direction)
+h.brush(0, { kind: 1, x: X - 20, z: Z, r: 90, dx: -1, dz: 0, s: 40 });
 await h.run(180);
 const W = await h.read('wind');
 const nw = Math.sqrt(W.length / 4), kw = (Math.floor(Z / (g.map.size / nw)) * nw + Math.floor(X / (g.map.size / nw))) * 4;

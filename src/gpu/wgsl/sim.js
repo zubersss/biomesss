@@ -455,17 +455,25 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // way of moving things cannot do: most of it was lost. What gravity gathers travels on the ground instead.)
   let back = uv - wnd.xy * dt / U.a.z / f32(n);
   var a = textureSampleLevel(tA, sLin, back, 0.0);
-  // Where winds driven by a power run together, what they carry is crowded together too (and thinned where they
-  // part). Moving it by looking back up wind does not do that by itself: sand that two winds drove at each other
-  // simply vanished. So the crowding of the driven air is worked out here and applied.
-  if (U.streams[0].w + U.streams[2].w + U.streams[4].w + U.streams[6].w > 0.0) {
-    let q0 = cellPos(p);
-    let crowd = (powerWind(q0 + vec2f(cell, 0.0), wField.xy).v.x - powerWind(q0 - vec2f(cell, 0.0), wField.xy).v.x
-               + powerWind(q0 + vec2f(0.0, cell), wField.xy).v.y - powerWind(q0 - vec2f(0.0, cell), wField.xy).v.y) / (2.0 * cell);
-    a *= clamp(1.0 - dt * crowd, 0.3, 2.5);
+  let mAdv0 = textureSampleLevel(tM, sLin, back, 0.0);
+  // Where the air runs together, what it carries is crowded together too (and thinned where it spreads). Moving
+  // things by looking back up wind does not do that by itself: sand that two winds drove at each other simply
+  // vanished, and a wide storm lost a fifth of what it lifted where it slowed down. So the crowding of the air is
+  // worked out (only where something is in the air) and applied.
+  var crowding = 1.0;
+  if (a.x + a.y + a.z + a.w + mAdv0.w > 0.02) {
+    let q0 = cellPos(p); let e = 1.0 / f32(n);
+    var wE = textureSampleLevel(tWind, sLin, uv + vec2f(e, 0.0), 0.0).xy; var wW = textureSampleLevel(tWind, sLin, uv - vec2f(e, 0.0), 0.0).xy;
+    var wS = textureSampleLevel(tWind, sLin, uv + vec2f(0.0, e), 0.0).xy; var wN = textureSampleLevel(tWind, sLin, uv - vec2f(0.0, e), 0.0).xy;
+    if (U.streams[0].w + U.streams[2].w + U.streams[4].w + U.streams[6].w > 0.0) {
+      wE = powerWind(q0 + vec2f(cell, 0.0), wE).v; wW = powerWind(q0 - vec2f(cell, 0.0), wW).v;
+      wS = powerWind(q0 + vec2f(0.0, cell), wS).v; wN = powerWind(q0 - vec2f(0.0, cell), wN).v;
+    }
+    crowding = clamp(1.0 - dt * (wE.x - wW.x + wS.y - wN.y) / (2.0 * cell), 0.3, 2.5);
+    a *= crowding;
   }
-  let mAdv = textureSampleLevel(tM, sLin, back, 0.0);
-  var loft = mAdv.z; var wair = mAdv.w;
+  let mAdv = mAdv0;
+  var loft = mAdv.z; var wair = mAdv.w * crowding;
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
   // where winds clash, what they carry is thrown up
   if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 14.0)); }
@@ -481,7 +489,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
   let carried = mix(a.x, aWater, under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
-  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5);
+  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02);     // (not under snow, glass or ice)
   var es = min(0.2 * pow(max(u - 7.0, 0.0), 2.0) * dt * openSand * dry, sand * 400.0);
   // (a heavy load cannot stay up: it is dumped close to where it was lifted, which is what builds a bank down wind)
   var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0) + min(carried / 30.0, 1.5) * max(0.0, 1.0 - u / 26.0)), 0.0, 1.0) * low;
@@ -1030,6 +1038,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
+        if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         pt.life = life; pt.kind = f32(kind) + r6 * 0.98;
@@ -1062,7 +1071,11 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
-  var want = vec3f(wnd.x * higher, wnd.w - fall * gr.x, wnd.y * higher);
+  // (what rises of itself, flame and smoke and steam, leaps up where a power makes things light and is pressed flat
+  // where it makes them heavy)
+  var pullDown = fall * gr.x;
+  if (fall < 0.0) { pullDown = fall * clamp(2.0 - gr.x, 0.15, 3.5); }
+  var want = vec3f(wnd.x * higher, wnd.w - pullDown, wnd.y * higher);
   want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
