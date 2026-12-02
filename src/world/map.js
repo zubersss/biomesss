@@ -11,6 +11,7 @@ export class GameMap {
     this.bloom = data.bloom || null;     // Uint8Array n*n: how thickly flowers grow (none: no flowers here)
     this.bloomKind = data.bloomKind || null;   // Uint8Array n*n: which kind grows there: 0 the place's small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
     this.tall = data.tall || null;       // Uint8Array n*n: how tall grass grows (the prairie's; none: no tall grass here)
+    this.damp = data.damp || null;       // Uint8Array n*n: the water table, the least wetness each cell keeps (0..255 = 0..1; none: dries out freely)
     this.paint = data.paint || null; // Uint8Array n*n*4 for the picture: rock, gravel, cracked mud, how green (none: plain ground)
     // Height of whatever lies on the ground as the game started (sand + snow); the live value comes from the GPU.
     this.cover = new Float32Array(this.n * this.n);
