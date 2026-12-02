@@ -785,6 +785,34 @@ On the CPU (a helper agent, `powers.js`, `main.js`, `player.js`; 141 checks in `
 - The **lift** holds the player some 20 to 30 m up (no flinging into the sky); **currents** carry a wading or
   swimming player; a **ring of force** knocks the player back; a whirl on a fire tightens and spins up.
 
+## The world's own physics, refined (2026-12-02, owner: "refine the physics 10x, the maps and how they react")
+Two read-only reviews (the simulation's own processes; the maps' data against the rules) and a long-run test
+(`tools/tests/soak-map.js`: a map left to itself; sand, snow (with what is in the air), water, ice, rim build-up,
+towers, non-numbers, how far the land moves). The simulation's side:
+- **Wind** goes round high steep ground and is led along valleys (the part of its way that runs up a steep rise is
+  turned aside); faster up a hillside, but it stalls against a cliff (no racing up the face). The sand stage's own
+  speed-up counts only slopes too small for the 12 m wind grid (it was counted twice: windward faces scoured about
+  five times too fast; the desert's airborne sand halved).
+- **Blown sand and snow** cannot climb a cliff or a butte's wall (they pile against it as a ramp; only what a whirl
+  or a lift holds high goes over); at the map's rim nothing goes out (what reaches it stays under the storm wall).
+- **Snow**: wind-packed snow needs about 6 m/s to lift (not 5); wet snow near melting sticks; a running avalanche
+  throws a powder cloud (2 % of its snow); a footstep sets a loaded slope or a slip face going.
+- **Water**: ice slows its own growth as it thickens and running water hardly freezes; springs run at about 4 C;
+  water keeps its heat; soaked ground still drains slowly; damp sand dries far slower than bare ground; the ground
+  stays at least as damp as the map's water table (`map.damp`, in the kinds picture's blue channel).
+- **Heat**: the sun warms the ground it falls on (slopes facing it most; the land's shadow, cloud and snow keep it
+  cool; up to about 11 degrees over the air on sunny sand).
+- **Fire**: burnt ground greens again over some minutes (faster where damp), the char weathers away.
+- **Clouds** cap the windward side of mountains (air pushed up a slope rises with it; the lee clears).
+- **Water ripples** run as short crests across the wind over open water, none under ice.
+- **Coherent waves**: grass, flowers, trees, gusts and clouds move with one pattern carried by how far the wind
+  has travelled (`world.drift`, summed each frame), so they no longer drift apart into shimmer over minutes; water
+  ripples use two copies that take turns.
+- **Weather** turns over minutes (wind strength and direction, clouds) with a squall every five minutes (by the
+  clock, not chance, so a benchmark sees the same weather); dust devils rise only in lulls.
+- **The player**: deep snow is heavy going (about half speed at knee depth), soft sand gives going uphill; tall grass
+  stays bent along the trail walked for a minute and a half.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
