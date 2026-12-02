@@ -1361,7 +1361,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // motes of growth, snow and sand falling from the sky, a geyser's jet
         else if (b.p.w == 6.0) { sparks += b.d.z * (1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0; }
         else if (b.p.w == 7.0) { if (b.d.w < 0.5) { dusty += f * b.d.z * 0.6; } else { let band = 1.0 - smoothstep(0.4, 1.2, strokeDist(b, q) / max(b.p.z, 0.5)); rubble += band * b.d.z * 0.8; dusty += band * 0.5; } }
-        else if (b.p.w == 8.0) { bombs += f * min(b.d.z * 6.0, 2.0); }
+        else if (b.p.w == 8.0) { bombs += f * min(b.d.z * 1.2, 0.35); }
         else if (b.p.w == 9.0) { motes += f * b.d.z * 0.25; }
         else if (b.p.w == 10.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySnow += f * min(b.d.z * 60.0, 3.0); } }
         else if (b.p.w == 11.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySand += f * min(b.d.z * 60.0, 3.0); } }
@@ -1710,7 +1710,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? '0.5, 14.0' : '0.3, 7.0'}, rim);
   let lvh = textureSampleLevel(tLv, sLin, uv, 0.0);
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
-  scale *= 1.0 - smoothstep(1.2, 2.5, abs(e.y)) * step(0.3, e.x);
+  scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z)) * (1.0 - smoothstep(0.01, 0.06, lvh.x + lvh.y));    // torn out; under water, ice or lava
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
@@ -1796,7 +1796,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let alive = smoothstep(0.012, 0.10, s.z);
   var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
   let lvh = textureSampleLevel(tLv, sLin, uv, 0.0);
-  tall *= 1.0 - smoothstep(1.2, 2.5, abs(e.y)) * step(0.3, e.x);
+  tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z)) * (1.0 - smoothstep(0.01, 0.06, lvh.x + lvh.y));   // torn out; under water, ice or lava
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);

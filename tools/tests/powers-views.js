@@ -25,7 +25,7 @@ const views = {
     const after = await cast(5, tx, tz, 0.8, 60); await after(1, 'lightning'); },
   async meteor() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 45); await at(sx, sz, y, -0.05);
     const after = await cast(12, tx, tz, 0.9, 60); await after(20, 'meteor-falling'); await after(16, 'meteor-strike'); await after(60, 'meteor-crater'); },
-  async lava() { const y = -0.4, [tx, tz] = ahead(sx, sz, y, 24); await at(sx, sz, y, 0.22);
+  async lava() { const y = -0.4, [tx, tz] = ahead(sx, sz, y, 24); await at(sx, sz, y, 0.38, 9);
     const after = await cast(7, tx, tz, 0.5, 5000, [0, -1], 0.8); await after(60, 'lava'); },
   async geyser() { const y = 2.4, [tx, tz] = ahead(sx, sz, y, 22); await at(sx, sz, y, 0.0);
     await cast(11, tx, tz, 0.5, 3500, null, 1, 3300, 'geyser'); },
