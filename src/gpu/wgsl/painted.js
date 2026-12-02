@@ -158,7 +158,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
   var E = textureSampleLevel(tE, sLin, uv, 0.0);
   // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
-  if (F.farMat.y > 0.0 && px > 0.35 && !beyond) {
+  if (F.farMat.y > 0.0 && px > 0.12 && !beyond) {
     let o = 0.9 / F.map.z;
     L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(o, -o), 0.0).y
                 + textureSampleLevel(tL, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(-o, -o), 0.0).y);
@@ -174,9 +174,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
   // lying across the wind beyond the desert, broken ground elsewhere)
   if (bk > 0.0) {
-    n = normalize(n + (vec3f(nFar.g - 0.5, 0.0, nFar.b - 0.5) * 0.5 + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.3) * bk);
-    let dune = sin(dot(xz, F.wind.xy) / 55.0 + nFar.r * 8.0);
-    n = normalize(n + vec3f(F.wind.x, 0.0, F.wind.y) * dune * 0.35 * bk * step(0.5, F.farMat.x));
+    n = normalize(n + (vec3f(nFar.g - 0.5, 0.0, nFar.b - 0.5) * 0.55 + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.12) * bk);
+    let dune = sin(dot(xz, F.wind.xy) / 55.0 + nFar.r * 8.0 + nFar.a * 5.0);
+    n = normalize(n + vec3f(F.wind.x, 0.0, F.wind.y) * dune * 0.28 * smoothstep(0.25, 0.75, nFar.a) * bk * step(0.5, F.farMat.x));
   }
   let depth = Vw.w;
   let ground = v.world.y - v.water;                                    // height of the solid surface here
@@ -356,6 +356,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
+      // (a field of giants seen from above is their heads and their leaves between them, not one colour)
+      if (kind > 0) { fcol = mix(fcol, stems, 0.3 * smoothstep(0.3, 0.9, view.y)) * (0.8 + 0.4 * nNear.r); }
       var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
@@ -364,7 +366,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
         sc *= 0.84 + 0.32 * flNoise(q / (0.31 * big), 23u);
         // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
         if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.3, 0.9, view.y)); }
-        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
+        // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
+        // field they hide it)
+        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.9 / max(view.y, 0.14)));
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
       }
       if (kind > 0) { cover *= mix(1.0, 0.6, smoothstep(0.4, 0.95, view.y)); }
