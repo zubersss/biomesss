@@ -44,6 +44,12 @@ export class Player {
     top = Math.min(top, input.sprint ? SPRINT : RUN);
     if (around.water > 0.25) top *= clamp(1.05 - around.water * 0.55, 0.3, 1);          // wading is slow
     if (this.swimming) top = Math.min(top, 1.7);
+    // deep snow is heavy going (at knee depth about half speed); soft sand gives underfoot going uphill
+    if (this.onGround && !this.swimming) {
+      const snow = around.snow || 0, sand = around.sand || 0;
+      if (snow > 0.05) top /= 1 + 1.4 * Math.min(snow, 0.8);
+      if (sand > 0.2) { const uphill = Math.max(0, wx * (around.slopeX || 0) + wz * (around.slopeZ || 0)); top *= 1 - Math.min(0.45, uphill * 1.2); }
+    }
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
 
     // a strong sideways pull of gravity takes the feet from under the player

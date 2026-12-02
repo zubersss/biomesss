@@ -262,7 +262,10 @@ export class Engine {
     u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
     u[76] = cam.view[0]; u[77] = cam.view[4]; u[78] = cam.view[8]; u[80] = cam.view[1]; u[81] = cam.view[5]; u[82] = cam.view[9];
     const wnd = scene.world.wind, wsp = Math.hypot(wnd[0], wnd[1]) || 1;
-    u[88] = wnd[0] / wsp; u[89] = wnd[1] / wsp; u[90] = wsp; u[91] = scene.world.gust || 0;
+    // (the way the sand ripples lie is the prevailing wind's: they form over hours, not with each shift of the breeze)
+    const wb = scene.world.windBase || wnd, wbl = Math.hypot(wb[0], wb[1]) || 1;
+    u[88] = wb[0] / wbl; u[89] = wb[1] / wbl; u[90] = wsp; u[91] = scene.world.gust || 0;
+    if (scene.world.drift) u.set(scene.world.drift, 364);
     u[92] = scene.storm || 0; u[93] = sky.hazeHeight || 260; u[94] = sky.hazeFloor || 0; u[95] = this.plantReach;
     u[96] = sky.skyMid[0]; u[97] = sky.skyMid[1]; u[98] = sky.skyMid[2];
     if (scene.whirls) { u.set(scene.whirls, 100); u.set(scene.whirlY, 124); u.set(scene.whirlOn, 128); }

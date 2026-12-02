@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 364;
+export const FRAME_FLOATS = 368;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -55,6 +55,7 @@ struct Frame {
   rings : array<vec4f, 4>,
   portals : array<vec4f, 2>,
   times : array<vec4f, 4>,
+  drift : vec4f,        // how far the waves over grass and water have travelled (x, z, m) | how far the wind has blown (x, z, m)
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;

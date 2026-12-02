@@ -40,10 +40,29 @@ const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pul
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
+// The weather turns: over minutes the wind strengthens and slackens and veers a little, and every five minutes or so
+// a squall blows through (eight seconds building, twenty-five at full strength, fifteen easing). It follows the
+// clock, not chance, so that a benchmark sees the same weather every time.
+const weather = { clock: 0, gust: 0.3, cloud: 0.5, squall: 0, lull: true };
+function turnWeather(dt) {
+  const W = weather; W.clock += dt; const t = W.clock;
+  const ph = (t - 200) % 300, sq = t < 200 ? 0 : ph < 8 ? ph / 8 : ph < 33 ? 1 : ph < 48 ? 1 - (ph - 33) / 15 : 0;
+  const f = 1 + 0.15 * Math.sin(t / 47 + 1.1) + 0.08 * Math.sin(t / 17.3 + 4) + 0.25 * sq;
+  const turn = 0.20 * Math.sin(t / 83 + 0.4) + 0.06 * Math.sin(t / 29) + 0.25 * sq;
+  const b = world.windBase || world.wind, c = Math.cos(turn), s = Math.sin(turn);
+  world.wind[0] = (b[0] * c - b[1] * s) * f; world.wind[1] = (b[0] * s + b[1] * c) * f;
+  world.gust = W.gust * (1 + 0.6 * sq);
+  world.sky.cloudiness = Math.max(0, Math.min(1, W.cloud + 0.12 * Math.sin(t / 61 + 2) + 0.2 * sq));
+  W.squall = sq; W.lull = f < 1;
+  // how far the waves over grass and water, and the wind itself, have travelled (one pattern crossing the whole map)
+  const wl = Math.hypot(world.wind[0], world.wind[1]) || 1, d = world.drift;
+  d[0] += world.wind[0] / wl * (1.5 + 0.5 * wl) * dt; d[1] += world.wind[1] / wl * (1.5 + 0.5 * wl) * dt;
+  d[2] += world.wind[0] * dt; d[3] += world.wind[1] * dt;
+}
 let stormSeen = 0, lastChange = -1e9;
 const forced = { whirl: null, hole: null };
 const brushes = new Float32Array(8 * 12);
-const world = { time: 0, dt: 1 / 30, brushes, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
+const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
 const sound = new Sound();
@@ -67,6 +86,8 @@ function setPlace(meta) {
   scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72, leaf: s.leaf || null };
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
+  // the place's own weather, about which the day's weather turns
+  world.windBase = [meta.wind[0], meta.wind[1]]; weather.gust = w.gust; weather.cloud = w.cloudiness; weather.clock = 0; world.drift.fill(0);
 }
 function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
 
@@ -175,7 +196,8 @@ function updateWhirls(dt) {
     const v = devils[i];
     if (v.life <= 0) {
       v.wait -= dt;
-      if (on && v.wait <= 0) {
+      // (dust devils rise from hot ground in a lull, not while the wind blows hard)
+      if (on && v.wait <= 0 && weather.lull) {
         v.wait = 2;
         const a = camera.yaw + (Math.random() - 0.5) * 2.0, r = 110 + Math.random() * 240;
         const x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
@@ -247,6 +269,7 @@ function frame(t, interval) {
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
   } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
+  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
   around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
   // The lift has a ceiling: from 18 m to 28 m above the ground what lifts the player (light gravity, a whirl's
@@ -271,6 +294,7 @@ function frame(t, interval) {
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
+  turnWeather(dt);
   updateWhirls(dt);
   if (powers.hole.born) { shell.toast('Black hole', 1800); events.mark('black hole'); }
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
