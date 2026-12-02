@@ -312,37 +312,68 @@ var WIND = 0;
 var FIRE = 1;
 var WATER = 2;
 var GRAVITY = 3;
-var NAMES = ["Wind", "Fire", "Water", "Gravity", "Ice"];
+var ICE = 4;
+var LIGHTNING = 5;
+var EARTH = 6;
+var LAVA = 7;
+var GROWTH = 8;
+var SNOW = 9;
+var SAND = 10;
+var GEYSER = 11;
+var METEOR = 12;
+var MIST = 13;
+var NAMES = ["Wind", "Fire", "Water", "Gravity", "Ice", "Lightning", "Earth", "Lava", "Growth", "Snow", "Sand", "Geyser", "Meteor", "Mist", "Shockwave"];
 var TAP_MS = 240;
 var GROW_S = 2.2;
 var REACH = 150;
 var R_MIN = 4;
 var R_MAX = 1500;
+var LIMIT = 50;
 var WHOLE = 0.95;
 var CRUSH_REACH = 50;
 var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };
-function radiusOf(area) {
-  return R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1));
+function radiusOf(area, power = 0) {
+  return power === 0 ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1));
 }
-function sizeLabel(area) {
-  if (area >= WHOLE) return "whole map";
-  const r = radiusOf(area);
+function sizeLabel(area, power = 0) {
+  if (power === 0 && area >= WHOLE) return "whole map";
+  const r = radiusOf(area, power);
   return r < 10 ? r.toFixed(0) + " m" : r < 100 ? Math.round(r / 5) * 5 + " m" : Math.round(r / 50) * 50 + " m";
 }
+var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
+var STRIKE_S = 0.2;
+var FALL_S = 1.25;
+var RING_SPEED = 42;
+var rnd = () => Math.random();
 var Powers = class {
   constructor(brushes2) {
     this.b = brushes2;
-    this.pulses = [0, 1, 2].map(() => ({ t: 0, T: 1, args: new Float32Array(10) }));
+    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, args: new Float32Array(12) }));
     this.active = -1;
     this.charge = 0;
     this.tapped = -1;
     this.form = "";
     this.hint = "";
     this.casts = 0;
-    this.sky = { rainX: 0, rainZ: 0, rain: 0 };
+    this.sky = { rainX: 0, rainZ: 0, rain: 0, radius: 90 };
     this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
     this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
     this.shake = 0;
+    this.bolts = new Float32Array(16);
+    this.meteors = new Float32Array(32);
+    this.fogs = new Float32Array(16);
+    this.flash = 0;
+    this._bolts = [];
+    this._meteors = [];
+    this._fogs = [];
+    this.thunder = [];
+    this.impacts = [];
+    this._next = 0;
+    this._chain = null;
+    this.map = null;
+  }
+  setMap(map2) {
+    this.map = map2;
   }
   reset() {
     this.b.fill(0);
@@ -352,6 +383,15 @@ var Powers = class {
     this.hole.on = false;
     this.hole.charge = 0;
     this.hole.pull = 0;
+    this._bolts.length = 0;
+    this._meteors.length = 0;
+    this._fogs.length = 0;
+    this._chain = null;
+    this._held = null;
+    this.flash = 0;
+    this.bolts.fill(0);
+    this.meteors.fill(0);
+    this.fogs.fill(0);
   }
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
     const b = this.b, k = slot * 12;
@@ -372,11 +412,15 @@ var Powers = class {
     this.b[slot * 12 + 3] = 0;
     this.b[slot * 12 + 6] = 0;
   }
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last) {
+  // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
+  // mode grows this much a second (a shockwave's ring). x0, z0: where a stroke starts (none: a round area).
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false) {
     let p = this.pulses[0];
     for (const q of this.pulses) if (q.t < p.t) p = q;
     p.t = seconds;
     p.T = seconds;
+    p.grow = grow;
+    p.keep = keep;
     const a = p.args;
     a[0] = x;
     a[1] = z;
@@ -388,12 +432,55 @@ var Powers = class {
     a[7] = mode;
     a[8] = y;
     a[9] = last;
+    a[10] = x0 === void 0 ? x : x0;
+    a[11] = z0 === void 0 ? z : z0;
+    return p;
   }
-  // input: { sel: 0..4, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir } }   (dx right, dy up on the pad)
+  _height(x, z) {
+    return this.map ? this.map.solidAt(x, z) : 0;
+  }
+  // ---- lightning: a bolt strikes the highest thing near where it is aimed (a crown, a crest, a rock)
+  _strike(x, z, power, look = 6) {
+    let bx = x, bz = z, best = -1e9;
+    if (this.map && look > 0) {
+      const m = this.map, n = m.n;
+      for (let k = 0; k < 7; k++) {
+        const a = rnd() * 6.2832, d = k ? Math.sqrt(rnd()) * look : 0, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+        const i = Math.max(0, Math.min(n - 1, Math.floor(px / m.cell))), j = Math.max(0, Math.min(n - 1, Math.floor(pz / m.cell)));
+        const h = m.solidAt(px, pz) + 9 * m.soil[(j * n + i) * 4 + 3] - d * 0.35;
+        if (h > best) {
+          best = h;
+          bx = px;
+          bz = pz;
+        }
+      }
+    }
+    const y = this._height(bx, bz);
+    this._pulse(STRIKE_S, bx, bz, 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
+    this._bolts.push({ x: bx, y, z: bz, age: 0 });
+    if (this._bolts.length > 4) this._bolts.shift();
+    this.flash = Math.max(this.flash, 0.4 + 0.6 * power);
+    this.thunder.push({ x: bx, z: bz, power });
+  }
+  // ---- meteors: seen falling for a moment, then they strike. from: the way they come from (x, z); low: a
+  // grazing one that ploughs a trench toward where it was aimed
+  _meteor(x, z, size, power, fromX, fromZ, low = false) {
+    this._meteors.push({ x, z, y: this._height(x, z), t: 0, size, power, fx: fromX, fz: fromZ, low });
+    if (this._meteors.length > 4) this._meteors.shift();
+  }
+  _impact(m) {
+    const len = m.low ? m.size * 3.2 : 0, x0 = m.x + m.fx * len, z0 = m.z + m.fz * len;
+    this._pulse(0.45, m.x, m.z, m.size, 13, -m.fx, -m.fz, m.power, m.low ? 1 : 0, m.y, 1, x0, z0);
+    this._pulse(Math.min(1.6, m.size * 3.5 / RING_SPEED + 0.25), m.x, m.z, m.size * 3.5, 15, 0, 0, m.power * 0.8, 0, m.y, 0, void 0, void 0, RING_SPEED);
+    this.impacts.push({ x: m.x, z: m.z, size: m.size });
+    this.flash = Math.max(this.flash, 0.25 * m.power);
+  }
+  // input: { sel: 0..14, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
   update(dt, input, player2, aim, camYaw, mapSize) {
     const c = input.cast, sel = input.sel, area = input.area;
-    const whole = area >= WHOLE;
+    const pw = this.active >= 0 && !c.pressed ? this.active : sel;
+    const whole = pw === WIND && area >= WHOLE;
     let ax = aim.x, az = aim.z;
     const ay = aim.y;
     const ddx = ax - player2.x, ddz = az - player2.z, dist = Math.hypot(ddx, ddz);
@@ -401,7 +488,7 @@ var Powers = class {
       ax = player2.x + ddx / dist * REACH;
       az = player2.z + ddz / dist * REACH;
     }
-    const R = whole ? 1e5 : radiusOf(area), Rs = whole ? R_MAX : R;
+    const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     let dx = sin, dz = -cos;
@@ -417,11 +504,14 @@ var Powers = class {
     this.sky.rain = 0;
     this.shake = 0;
     hole.born = false;
+    this.thunder.length = 0;
+    this.impacts.length = 0;
     let gathering = false;
     if (c.pressed) {
       this.active = sel;
       this.charge = 0;
       this.casts++;
+      this._next = 0.15;
     }
     const i = this.active;
     if (i >= 0 && c.down && c.heldMs > TAP_MS) {
@@ -442,7 +532,7 @@ var Powers = class {
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
       } else if (i === WATER) {
         const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * Math.min(1, Math.pow(10 / Rs, 1.5));
-        this.form = Rs > 120 ? hasDir ? "Driving rain" : "Rain" : hasDir ? "Surge" : "Pour";
+        this.form = hasDir ? "Surge" : "Pour";
         this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show2);
       } else if (i === GRAVITY) {
         const s = ch;
@@ -450,13 +540,8 @@ var Powers = class {
           const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
-          const rr = crush ? Math.min(R, CRUSH_REACH) : R;
-          if (crush) {
-            ringR = rr;
-            this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1) * s;
-            if (R > CRUSH_REACH) this.form = "Crush (50 m at most)";
-          }
-          this._set(0, crush ? ax : mx, crush ? az : mz, rr, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, -py);
+          if (crush) this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (R + 30), 0, 1) * s;
+          this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, -py);
         } else if (hole.on) {
           this.form = "Black hole";
           this._clear(0);
@@ -464,7 +549,7 @@ var Powers = class {
           this.form = "Gather";
           gathering = true;
           this._set(0, mx, mz, R, 4, 0, 0, 4 + 30 * ch, 2, mx, mz, ay, 0);
-          if (!whole && R <= HOLE.under) {
+          if (R <= HOLE.under) {
             hole.charge += dt;
             if (hole.charge > HOLE.after * 0.4) this.form = "Gather: collapsing";
             if (hole.charge >= HOLE.after) {
@@ -479,15 +564,120 @@ var Powers = class {
             }
           }
         }
-      } else {
+      } else if (i === ICE) {
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
-        if (hasDir && !whole) {
-          const len = Math.min(R * 3, 140), wide = Math.max(2.5, R * 0.3);
+        if (hasDir) {
+          const len = Math.min(R * 3, LIMIT), wide = Math.max(2.5, R * 0.3);
           this.form = "Ice wall";
           this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12) * tall);
         } else {
           this.form = "Freeze";
-          this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, (whole ? 0.5 : clamp(R * 0.45, 1.2, 9)) * tall);
+          this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, clamp(R * 0.45, 1.2, 9) * tall);
+        }
+      } else if (i === LIGHTNING) {
+        this._clear(0);
+        if (hasDir) {
+          this.form = "Chain lightning";
+          if (!this._chain) this._chain = { x: mx, z: mz, d: 0, wait: 0 };
+          const ch2 = this._chain;
+          ch2.wait -= dt;
+          if (ch2.wait <= 0 && ch2.d <= R * 2) {
+            this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 2);
+            ch2.d += 3 + 3 * ch;
+            ch2.wait = 0.16 - 0.08 * ch;
+          }
+          if (ch2.d > R * 2) {
+            ch2.d = 0;
+            ch2.x = mx;
+            ch2.z = mz;
+            ch2.wait = 0.5;
+          }
+        } else {
+          this.form = "Thunderstorm";
+          this.sky.rain = 0.25 + 0.75 * ch;
+          this.sky.rainX = mx;
+          this.sky.rainZ = mz;
+          this.sky.radius = Math.max(R, 12);
+          this._next -= dt;
+          if (this._next <= 0) {
+            const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9;
+            this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, 0.4 + 0.6 * ch);
+            this._next = 2.4 - 2 * ch + rnd() * 0.5;
+          }
+        }
+      } else if (i === EARTH) {
+        if (hasDir) {
+          const len = Math.min(R * 1.5, LIMIT), wide = Math.max(2.8, R * 0.16);
+          this.form = "Rock ridge";
+          this._set(0, mx + dx * len, mz + dz * len, wide, 7, dx, dz, 0.4 + 2.6 * ch, 1, mx, mz, ay, 1.5 + 10.5 * ch);
+        } else {
+          this.form = "Quake";
+          this._set(0, mx, mz, R, 7, 0, 0, ch, 0, mx, mz, ay, show2);
+          this.shake = Math.max(this.shake, clamp(1 - Math.hypot(mx - player2.x, mz - player2.z) / (R + 20), 0, 1) * (0.25 + 0.75 * ch));
+        }
+      } else if (i === LAVA) {
+        const rate = (0.03 + 0.55 * Math.pow(ch, 1.3)) * Math.min(1, Math.pow(6 / Math.max(Rs * 0.35, 1.5), 1.5));
+        this.form = hasDir ? "Lava flow" : "Magma";
+        this._set(0, mx, mz, Math.max(1.5, R * 0.35), 8, hasDir ? dx : 0, hasDir ? dz : 0, rate, hasDir ? 1 : 0, mx, mz, ay, show2);
+      } else if (i === GROWTH) {
+        if (hasDir) {
+          const len = Math.min(R * 2, LIMIT);
+          this.form = "Wild growth";
+          this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show2);
+        } else {
+          this.form = "Bloom";
+          this._set(0, mx, mz, R, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show2);
+        }
+      } else if (i === SNOW || i === SAND) {
+        const rate = (2e-3 + 0.05 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
+        const snow = i === SNOW;
+        this.form = hasDir ? snow ? "Blizzard" : "Sandblast" : snow ? "Snowfall" : "Sandfall";
+        this._set(0, mx, mz, R, snow ? 10 : 11, hasDir ? dx : 0, hasDir ? dz : 0, rate, hasDir ? 1 : 0, mx, mz, ay, show2);
+      } else if (i === GEYSER) {
+        const height = 6 + 30 * ch, land = hasDir ? Math.min(height * 0.7, LIMIT) : 0;
+        this.form = hasDir ? "Leaning geyser" : "Geyser";
+        this._set(0, mx + dx * land, mz + dz * land, Math.max(2, Math.min(R * 0.5, 3 + height * 0.25)), 12, hasDir ? dx : 0, hasDir ? dz : 0, 0.06 + 0.9 * ch, hasDir ? 1 : 0, mx, mz, ay, height);
+      } else if (i === METEOR) {
+        this._clear(0);
+        this._next -= dt;
+        if (hasDir) {
+          this.form = "Grazing meteor";
+          if (this._next <= 0) {
+            this._meteor(mx, mz, Math.max(2, R * 0.35) * (0.5 + 0.5 * ch), 0.5 + 0.5 * ch, -dx, -dz, true);
+            this._next = 99;
+          }
+        } else {
+          this.form = "Meteor shower";
+          if (this._next <= 0) {
+            const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9;
+            this._meteor(mx + Math.cos(a) * d, mz + Math.sin(a) * d, 1.2 + 2.8 * ch * (0.5 + rnd()), 0.4 + 0.5 * ch, sin, -cos);
+            this._next = 1.1 - 0.8 * ch + rnd() * 0.3;
+          }
+        }
+      } else if (i === MIST) {
+        this._clear(0);
+        let f = this._held;
+        if (!f || !this._fogs.includes(f)) {
+          f = this._held = { x: mx, z: mz, r: R, d: 0, vx: 0, vz: 0, life: 30, T: 30 };
+          this._fogs.push(f);
+          if (this._fogs.length > 4) this._fogs.shift();
+        }
+        f.x += (mx - f.x) * Math.min(1, dt * 2);
+        f.z += (mz - f.z) * Math.min(1, dt * 2);
+        f.r = R;
+        f.d += (0.3 + 0.7 * ch - f.d) * Math.min(1, dt * 0.9);
+        f.life = f.T;
+        f.vx = hasDir ? dx * (1.5 + 4 * ch) : 0;
+        f.vz = hasDir ? dz * (1.5 + 4 * ch) : 0;
+        this.form = hasDir ? "Fog bank" : "Mist";
+      } else {
+        this._clear(0);
+        this._next -= dt;
+        this.form = hasDir ? "Shock cone" : "Shockwaves";
+        if (this._next <= 0) {
+          this._pulse(R / RING_SPEED + 0.25, mx, mz, R, 15, dx, dz, 0.3 + 0.7 * ch, 0, ay, hasDir ? 0.8 : 0, void 0, void 0, RING_SPEED);
+          this.shake = Math.max(this.shake, 0.3 * ch);
+          this._next = hasDir ? 0.7 : 1.3;
         }
       }
       hint = this.form;
@@ -495,6 +685,11 @@ var Powers = class {
     if (!gathering) hole.charge = 0;
     if (c.released && i >= 0) {
       this._clear(0);
+      if (i === MIST && this._held) {
+        this._held.T = this._held.life = 25;
+        this._held = null;
+      }
+      this._chain = null;
       if (c.heldMs <= TAP_MS) {
         const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === void 0 ? 1 : c.peak, 0, 1) : 1;
         if (i === WIND) {
@@ -511,9 +706,41 @@ var Powers = class {
           this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0);
           hint = "Slam";
           this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1) * f;
-        } else {
-          this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, whole ? 0.5 : clamp(R * 0.45, 1.2, 9));
+        } else if (i === ICE) {
+          this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, clamp(R * 0.45, 1.2, 9));
           hint = "Ice burst";
+        } else if (i === LIGHTNING) {
+          this._strike(mx, mz, 0.3 + 0.7 * f, Math.min(R, 8));
+          hint = "Bolt";
+        } else if (i === EARTH) {
+          const len = Math.min(R * 1.6, LIMIT) * (0.4 + 0.6 * f);
+          this._pulse(1.4, mx + dx * len * 0.5, mz + dz * len * 0.5, Math.max(2.6, R * 0.09), 7, dx, dz, 1.5 + 2.5 * f, 2, ay, 3 + 9 * f, mx - dx * len * 0.5, mz - dz * len * 0.5, 0, true);
+          this.shake = Math.max(this.shake, clamp(1 - Math.hypot(mx - player2.x, mz - player2.z) / (len + 20), 0, 1) * 0.7 * f);
+          hint = "Chasm";
+        } else if (i === LAVA) {
+          this._pulse(0.5, mx, mz, Math.max(1.5, Math.min(R * 0.3, 5)), 8, 0, 0, 1.2 * f, 2, ay, 1);
+          hint = "Lava bomb";
+        } else if (i === GROWTH) {
+          this._pulse(0.7, mx, mz, R, 9, 0, 0, f, 2, ay, 1);
+          hint = "Burst of bloom";
+        } else if (i === SNOW || i === SAND) {
+          this._pulse(0.7, mx, mz, Math.max(2, R * 0.5), i === SNOW ? 10 : 11, 0, 0, 0.12 * f * Math.min(1, Math.sqrt(12 / Rs)), 2, ay, 1);
+          hint = i === SNOW ? "Snow burst" : "Sand burst";
+        } else if (i === GEYSER) {
+          this._pulse(1.4, mx, mz, Math.max(2, Math.min(R * 0.5, 8)), 12, 0, 0, 1 * f, 2, ay, 8 + 26 * f, mx, mz, 0, true);
+          hint = "Spout";
+        } else if (i === METEOR) {
+          this._meteor(mx, mz, Math.max(2, R * 0.55) * (0.5 + 0.5 * f), 0.5 + 0.5 * f, sin, -cos);
+          hint = "Meteor";
+        } else if (i === MIST) {
+          const fg = { x: mx, z: mz, r: Math.max(4, R * 0.7), d: 0.75 * f, vx: hasDir ? dx * 3 : 0, vz: hasDir ? dz * 3 : 0, life: 10, T: 10 };
+          this._fogs.push(fg);
+          if (this._fogs.length > 4) this._fogs.shift();
+          hint = "Puff of mist";
+        } else {
+          this._pulse(R / RING_SPEED + 0.25, mx, mz, R, 15, dx, dz, f, 0, ay, hasDir ? 0.8 : 0, void 0, void 0, RING_SPEED);
+          hint = "Shockwave";
+          this.shake = Math.max(this.shake, 0.35 * f);
         }
         this.tapped = i;
       } else if (i === WIND && this.charge > 0.15) {
@@ -523,13 +750,13 @@ var Powers = class {
       this.active = -1;
       this.charge = 0;
     }
-    for (let k = 0; k < this.pulses.length; k++) {
-      const p = this.pulses[k];
+    for (const p of this.pulses) {
       if (p.t > 0) {
-        const a = p.args, env = Math.min(1, p.t / (p.T * 0.5));
-        this._set(4 + k, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[0], a[1], a[8], a[9]);
+        const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
+        a[7] += p.grow * dt;
+        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[9]);
         p.t -= dt;
-      } else this._clear(4 + k);
+      } else this._clear(p.slot);
     }
     const b = this.b;
     for (let k = 0; k < 8; k++) {
@@ -546,10 +773,10 @@ var Powers = class {
       const w = Math.hypot(wx, wz);
       if (w <= 0) continue;
       b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
-      if (k >= 4) {
-        const a = this.pulses[k - 4].args;
-        a[0] += wx * dt * 0.6;
-        a[1] += wz * dt * 0.6;
+      const p = this.pulses.find((q) => q.slot === k);
+      if (p && p.t > 0) {
+        p.args[0] += wx * dt * 0.6;
+        p.args[1] += wz * dt * 0.6;
       }
     }
     if (hole.on) {
@@ -566,6 +793,35 @@ var Powers = class {
       }
       if (!hint) hint = "Black hole";
     }
+    for (const bt of this._bolts) bt.age += dt / 0.3;
+    while (this._bolts.length && this._bolts[0].age >= 1) this._bolts.shift();
+    this.bolts.fill(0);
+    this._bolts.forEach((bt, k) => this.bolts.set([bt.x, bt.y, bt.z, Math.max(bt.age, 1e-3)], k * 4));
+    this.flash = Math.max(0, this.flash - dt * 4);
+    for (const m2 of this._meteors) {
+      m2.t += dt / FALL_S;
+      if (m2.t >= 1 && !m2.done) {
+        m2.done = true;
+        this._impact(m2);
+        this.shake = Math.max(this.shake, clamp(1 - Math.hypot(m2.x - player2.x, m2.z - player2.z) / (m2.size * 8 + 20), 0, 1) * Math.min(1, m2.size / 8));
+      }
+    }
+    this._meteors = this._meteors.filter((m2) => !m2.done);
+    this.meteors.fill(0);
+    this._meteors.forEach((m2, k) => {
+      this.meteors.set([m2.x, m2.y, m2.z, Math.max(m2.t, 1e-3), m2.fx, m2.fz, m2.size, m2.low ? 1 : 0], k * 8);
+    });
+    for (const f of this._fogs) {
+      if (f !== this._held) {
+        f.life -= dt;
+        f.x += f.vx * dt;
+        f.z += f.vz * dt;
+        f.r += dt * 0.4;
+      }
+    }
+    this._fogs = this._fogs.filter((f) => f === this._held || f.life > 0);
+    this.fogs.fill(0);
+    this._fogs.forEach((f, k) => this.fogs.set([f.x, f.z, f.r, f === this._held ? f.d : f.d * Math.min(1, f.life / (f.T * 0.6))], k * 4));
     const m = this.reticle;
     m.x = ax;
     m.z = az;
@@ -583,13 +839,25 @@ var Powers = class {
 
 // src/ui/touch.js
 var FULL = 1.35;
-var POWERS = ["wind", "fire", "water", "gravity", "ice"];
+var POWERS = ["wind", "fire", "water", "gravity", "ice", "lightning", "earth", "lava", "growth", "snow", "sand", "geyser", "meteor", "mist", "shock"];
+var PER_PAGE = 5;
+var PAGES = POWERS.length / PER_PAGE;
 var ICONS = {
   wind: '<path d="M4 9h11a3 3 0 1 0-3-3M4 14h15a3 3 0 1 1-3 3M4 19h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   fire: '<path d="M12 2c1 4 5 5.500 5 10.500A5 5 0 0 1 7 13c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-10z" fill="currentColor"/>',
   water: '<path d="M12 2.500c3 4.500 6 7.500 6 11.500a6 6 0 0 1-12 0c0-4 3-7 6-11.500z" fill="currentColor"/>',
   gravity: '<circle cx="12" cy="12" r="3.200" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.600 2.600M16.400 16.400L19 19M19 5l-2.600 2.600M7.600 16.400L5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   ice: '<path d="M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M12 5.500l-2.300-2M12 5.500l2.300-2M12 18.500l-2.300 2M12 18.500l2.300 2" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round"/>',
+  lightning: '<path d="M13.500 2L5 13.500h5.500L9 22l9-12.500h-5.500z" fill="currentColor"/>',
+  earth: '<path d="M2 20l6-9 3.500 4.500L15 9l7 11z" fill="currentColor"/><path d="M14.200 13.500l1.300 2.200-1.600 1.200 1.300 2.300" fill="none" stroke="#10131a" stroke-width="1.300" stroke-linecap="round"/>',
+  lava: '<path d="M3 21l5-11h2l1.500-4h1L14 10h2l5 11z" fill="currentColor"/><path d="M11 3.500c.6-.9 1.400-.9 2 0M9 2.600c.6-.4 1-.4 1.500 0" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"/>',
+  growth: '<path d="M12 21V11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12C12 7 8 4 3 4c0 5 3.500 8 9 8zM12 14c0-4 3-7 8-7 0 4-3 7-8 7z" fill="currentColor"/>',
+  snow: '<path d="M6 11a4 4 0 0 1 1.500-7.700A5 5 0 0 1 17 4a3.500 3.500 0 0 1 1 7z" fill="currentColor"/><circle cx="7" cy="15" r="1.300" fill="currentColor"/><circle cx="12" cy="17" r="1.300" fill="currentColor"/><circle cx="17" cy="15" r="1.300" fill="currentColor"/><circle cx="9" cy="20.500" r="1.300" fill="currentColor"/><circle cx="15" cy="20.500" r="1.300" fill="currentColor"/>',
+  sand: '<path d="M2 19c4-6 7-8 10-8s5 3 10 8z" fill="currentColor"/><path d="M3 8c3-2 5 1 8-1M9 4.500c3-2 5 1 8-1M13 11c2.500-1.500 4 .8 7-.6" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/>',
+  geyser: '<path d="M10.500 21l.8-11h1.400l.8 11z" fill="currentColor"/><path d="M12 10c-3-1-6-1-8 1M12 10c3-1 6-1 8 1M12 9c-1.500-2.500-1-5 0-7 1 2 1.500 4.500 0 7" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/><path d="M4 21h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  meteor: '<circle cx="15.500" cy="15.500" r="5" fill="currentColor"/><path d="M12 12L3 3M14 9.500L8 3.500M9.500 14L3.500 8" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>',
+  mist: '<path d="M3 7h13M6 11h15M3 15h14M7 19h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  shock: '<circle cx="12" cy="12" r="2.400" fill="currentColor"/><path d="M7.500 7.500a6.400 6.400 0 0 0 0 9M16.500 7.500a6.400 6.400 0 0 1 0 9M4.300 4.300a11 11 0 0 0 0 15.400M19.700 4.300a11 11 0 0 1 0 15.400" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>',
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>'
 };
 var MAX_POINTERS = 6;
@@ -611,6 +879,7 @@ var TouchControls = class {
     this.jumpPressed = false;
     this.jumpHeld = false;
     this.sel = 0;
+    this.page = 0;
     this.area = 0.2;
     this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0 };
     this.sizeChangedAt = -1e9;
@@ -655,7 +924,8 @@ var TouchControls = class {
     this.elAim = mk("tc-aim");
     const svg = (name) => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
     this.elJump = mk("tc-btn tc-jump", svg("jump"));
-    this.elSel = POWERS.map((p) => mk("tc-btn tc-sel tc-" + p, svg(p)));
+    this.elSel = [0, 1, 2, 3, 4].map((i) => mk("tc-btn tc-sel tc-" + POWERS[i], svg(POWERS[i])));
+    this.elPage = mk("tc-btn tc-page", '<div class="tc-dots"><i></i><i></i><i></i></div>');
     this.elPad = mk("tc-pad tc-" + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
     this.elPadArrow = this.elPad.children[1];
     this.elPadKnob = this.elPad.children[2];
@@ -683,9 +953,13 @@ var TouchControls = class {
       this.buttons.push({ el, cx, cy, r, kind });
     };
     const arc = 100 * s, angles = [200, 224, 248, 272, 296];
-    for (let i = 0; i < POWERS.length; i++) {
+    for (let i = 0; i < PER_PAGE; i++) {
       const a = angles[i] * Math.PI / 180;
       place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i);
+    }
+    {
+      const a = 236 * Math.PI / 180, rr = 138 * s;
+      place(this.elPage, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, "page");
     }
     place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, "jump");
     place(this.elPad, px, py, rPad, "pad");
@@ -704,12 +978,19 @@ var TouchControls = class {
     this._showSel();
     this._showSize();
   }
-  // Chooses a power (0..3).
+  // Turns the page of power buttons (the chosen power stays chosen).
+  setPage(p) {
+    this.page = (p % PAGES + PAGES) % PAGES;
+    this._showSel();
+  }
+  // Chooses a power (0..14).
   setSel(i) {
     if (i === this.sel) return;
     this.sel = i;
     this.sizeChangedAt = performance.now();
     this._showSel();
+    this.elSize._q = -1;
+    this._showSize();
   }
   setArea(a) {
     a = Math.max(0, Math.min(1, a));
@@ -719,7 +1000,17 @@ var TouchControls = class {
     this._showSize();
   }
   _showSel() {
-    for (let i = 0; i < POWERS.length; i++) this.elSel[i].classList.toggle("sel", i === this.sel);
+    for (let i = 0; i < PER_PAGE; i++) {
+      const p = this.page * PER_PAGE + i, el = this.elSel[i];
+      if (el._p !== p) {
+        el._p = p;
+        el.className = "tc-btn tc-sel tc-" + POWERS[p];
+        el.innerHTML = this._icons[p];
+      }
+      el.classList.toggle("sel", p === this.sel);
+    }
+    const dots = this.elPage.firstChild.children;
+    for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? "on" : "";
     this.elPad.className = "tc-pad tc-" + POWERS[this.sel] + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._icons[this.sel];
   }
@@ -729,7 +1020,7 @@ var TouchControls = class {
     this.elSize._q = q;
     this.elSizeFill.style.height = 4 + a * 96 + "%";
     this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
-    const label = sizeLabel(a);
+    const label = sizeLabel(a, this.sel);
     if (this.elSizeLabel.textContent !== label) this.elSizeLabel.textContent = label;
     this.elSize.classList.toggle("whole", label === "whole map");
   }
@@ -860,7 +1151,8 @@ var TouchControls = class {
       if (b.kind === "jump") {
         this.jumpPressed = true;
         this.jumpHeld = true;
-      } else this.setSel(b.kind);
+      } else if (b.kind === "page") this.setPage(this.page + 1);
+      else this.setSel(this.page * PER_PAGE + b.kind);
     } else if (this._inSize(x, y)) {
       this._role[s] = ROLE_SIZE;
       this._sizeFrom(y);
@@ -972,7 +1264,9 @@ var TouchControls = class {
       if (down) this.jumpPressed = true;
       this.jumpHeld = down;
     } else if (k >= "1" && k <= "5") {
-      if (down) this.setSel(+k - 1);
+      if (down) this.setSel(this.page * PER_PAGE + (+k - 1));
+    } else if (k === "tab" || k === "p") {
+      if (down) this.setPage(this.page + 1);
     } else if (k === "[" || k === "]") {
       if (down) this.setArea(this.area + (k === "]" ? 0.05 : -0.05));
     } else if (k === "f") {
@@ -1339,7 +1633,8 @@ var Governor = class {
       if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
         k.level = t.from;
         k.apply(t.from);
-        k.uselessUntil = this.frame + 900;
+        k.uselessFor = Math.min(7200, (k.uselessFor || 450) * 2);
+        k.uselessUntil = this.frame + k.uselessFor;
         this.onChange(k, t.to, t.from, "saved nothing, put back", { gain });
         this.changes++;
       } else {
@@ -1462,8 +1757,7 @@ var Governor = class {
     }
     if (!best) {
       this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
-      for (const k of this.knobs) k.uselessUntil = 0;
-      this.wait = 60;
+      this.wait = 240;
       this.lastReason = why + ", nothing left to give up";
       return false;
     }
@@ -1515,18 +1809,18 @@ var GameMap = class {
     this.liveN = n;
   }
   _coarse(a, n, x, z) {
-    let fx = x / this.size * n - 0.5, fz = z / this.size * n - 0.5;
-    fx = fx < 0 ? 0 : fx > n - 1.001 ? n - 1.001 : fx;
+    let fx2 = x / this.size * n - 0.5, fz = z / this.size * n - 0.5;
+    fx2 = fx2 < 0 ? 0 : fx2 > n - 1.001 ? n - 1.001 : fx2;
     fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
-    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    const i = fx2 | 0, j = fz | 0, u = fx2 - i, v = fz - j, k = j * n + i;
     return a[k] + (a[k + 1] - a[k]) * u + (a[k + n] - a[k] + (a[k + n + 1] - a[k + n] - a[k + 1] + a[k]) * u) * v;
   }
   _bilinear(a, x, z, stride = 1, off = 0) {
     const n = this.n;
-    let fx = x / this.cell - 0.5, fz = z / this.cell - 0.5;
-    fx = fx < 0 ? 0 : fx > n - 1.001 ? n - 1.001 : fx;
+    let fx2 = x / this.cell - 0.5, fz = z / this.cell - 0.5;
+    fx2 = fx2 < 0 ? 0 : fx2 > n - 1.001 ? n - 1.001 : fx2;
     fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
-    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    const i = fx2 | 0, j = fz | 0, u = fx2 - i, v = fz - j, k = j * n + i;
     const a00 = a[k * stride + off], a10 = a[(k + 1) * stride + off], a01 = a[(k + n) * stride + off], a11 = a[(k + n + 1) * stride + off];
     return a00 + (a10 - a00) * u + (a01 - a00 + (a11 - a01 - a10 + a00) * u) * v;
   }
@@ -1724,8 +2018,8 @@ var FollowCamera = class {
     this._fy = damp(this._fy, player2.y, 9, dt);
     const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
     const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
-    const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
-    this.dx = fx;
+    const fx2 = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
+    this.dx = fx2;
     this.dy = fy;
     this.dz = fz;
     const shoulder = 0.55;
@@ -1735,19 +2029,19 @@ var FollowCamera = class {
     let want = this.dist * (1 + Math.min(0.5, player2.speed * 0.02));
     let free = want;
     for (let i = 1; i <= 8; i++) {
-      const d = want * i / 8, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
+      const d = want * i / 8, ex = this.tx - fx2 * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
       if (ey < heightAt2(ex, ez) + 0.35) {
         free = Math.max(0.8, want * (i - 1) / 8);
         break;
       }
     }
     this._d = free < this._d ? free : damp(this._d, free, 4, dt);
-    this.x = this.tx - fx * this._d;
+    this.x = this.tx - fx2 * this._d;
     this.y = this.ty - fy * this._d;
     this.z = this.tz - fz * this._d;
     const floor = heightAt2(this.x, this.z) + 0.3;
     if (this.y < floor) this.y = floor;
-    lookAt(this.view, this.x, this.y, this.z, this.x + fx, this.y + fy, this.z + fz);
+    lookAt(this.view, this.x, this.y, this.z, this.x + fx2, this.y + fy, this.z + fz);
     if (this.zeroToOne) perspectiveZO(this.proj, this.fov, aspect, this.near, this.far, true);
     else perspectiveNO(this.proj, this.fov, aspect, this.near, this.far);
     mul(this.viewProj, this.proj, this.view);
@@ -2117,7 +2411,9 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 16 + 4;
+var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
+var SIM_MORE = SIM_FOGS + 16;
 var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
@@ -2157,6 +2453,9 @@ struct Sim {
   flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
   flora2 : vec4f,                // the same for the giant flowers, which have a wider square of bigger cells
   flora3 : vec4f,                // and for the tall grass, which has the finest cells
+  fogs : array<vec4f, 4>,        // fog banks the mist power has laid: x, z, radius, how thick 0..1 (0: none)
+  more : vec4f,                  // 1 while there is anywhere: x an earth power, y a bolt, a meteor's strike or a ring of force,
+                                 // z lava, growth, snow, sand or a geyser being poured out, w a fog bank
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2323,6 +2622,131 @@ fn swallowOf(q : vec2f) -> f32 {
 // Part of the water under a whirl that it draws up into the air this step (a waterspout).
 fn spoutOf(q : vec2f) -> f32 { return clamp(whirlAt(q, 0.0).w * stepDt() * 0.5, 0.0, 0.3); }
 
+// ---- the newer powers, read from the powers themselves wherever they act (like the lift and the crush)
+// Earth: x how hard the ground quakes here 0..1; y how high a ridge is being drawn up here (m); z how deep a chasm
+// is opening here (m); w how fast either is moving (m/s).
+fn earthAt(q : vec2f) -> vec4f {
+  var o = vec4f(0.0);
+  if (U.more.x <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 7.0 || b.d.z <= 0.0) { continue; }
+    if (b.d.w < 0.5) { o.x += b.d.z * areaOf(distance(q, b.p.xy), b.p.z); continue; }
+    let f = 1.0 - smoothstep(0.3, 1.0, strokeDist(b, q) / max(b.p.z, 0.5));
+    if (f <= 0.0) { continue; }
+    let rough = 0.72 + 0.56 * vnoise(q / 3.1 + vec2f(b.d.w * 7.0, 0.0));
+    if (b.d.w < 1.5) { o.y = max(o.y, b.e.w * f * rough); } else { o.z = max(o.z, b.e.w * f * rough); }
+    o.w = max(o.w, b.d.z * f);
+  }
+  return o;
+}
+// How hard the ground quakes here (the quake alone, for the sand and snow stage, which asks for it often).
+fn quakeAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  if (U.more.x <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) { let b = U.brushes[i]; if (b.p.w == 7.0 && b.d.w < 0.5) { o += b.d.z * areaOf(distance(q, b.p.xy), b.p.z); } }
+  return min(o, 1.2);
+}
+// A bolt of lightning striking here, 0..1: its heat is what it does.
+fn strikeAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  if (U.more.y <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) { let b = U.brushes[i]; if (b.p.w == 6.0) { o += b.d.z * (1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))); } }
+  return o;
+}
+// A meteor striking: x its bowl here 0..1, y its rim 0..1, z how deep the bowl goes (m). (A grazing one ploughs a
+// trench: its crater is a stroke from where it came in to where it was aimed.)
+fn craterAt(q : vec2f) -> vec3f {
+  var o = vec3f(0.0);
+  if (U.more.y <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 13.0 || b.d.z <= 0.0) { continue; }
+    let d = strokeDist(b, q) / max(b.p.z, 0.5);
+    if (d > 1.6) { continue; }
+    let bowl = 1.0 - smoothstep(0.0, 1.0, d);
+    o = vec3f(max(o.x, bowl * bowl * (3.0 - 2.0 * bowl)), max(o.y, smoothstep(0.75, 1.0, d) * (1.0 - smoothstep(1.0, 1.55, d))), max(o.z, b.p.z * (0.35 + 0.15 * b.d.z)));
+  }
+  return o;
+}
+// Rings of force (shockwaves, and what a meteor's strike sends out): x, y the way they push here (outward) times
+// how hard; z how hard the ring bears here 0..1+. A ring is a band about three metres wide running outward; it
+// weakens as it goes. A cone covers only its own side.
+fn shockAt(q : vec2f) -> vec3f {
+  var o = vec3f(0.0);
+  if (U.more.y <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 15.0 || b.d.z <= 0.0) { continue; }
+    let rel = q - b.p.xy; let d = length(rel);
+    var band = (1.0 - smoothstep(0.0, 3.2, abs(d - b.d.w))) * (1.0 - 0.6 * clamp(d / max(b.p.z, 1.0), 0.0, 1.0)) * (1.0 - smoothstep(b.p.z, b.p.z * 1.1, d)) * b.d.z;
+    let away = rel / max(d, 0.3);
+    if (b.e.w > 0.0) { band *= smoothstep(b.e.w - 0.12, b.e.w + 0.02, dot(away, b.d.xy)); }
+    o += vec3f(away * band, band);
+  }
+  return o;
+}
+// Part of the water lying here that a ring of force or a meteor's strike throws up this step (the water stage takes
+// exactly this, and the sand and snow stage puts it in the air: same function, same old values).
+fn splashOf(q : vec2f) -> f32 {
+  if (U.more.y <= 0.0) { return 0.0; }
+  let c = craterAt(q);
+  return clamp((shockAt(q).z * 0.8 + (c.x + c.y) * 3.0) * stepDt(), 0.0, 0.4);
+}
+// How hard growth works here 0..1 (round over its area; run out a strip the way it is sent).
+fn growAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  if (U.more.z <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) { let b = U.brushes[i]; if (b.p.w == 9.0) { o += b.d.z * areaOf(strokeDist(b, q), b.p.z); } }
+  return min(o, 1.0);
+}
+// Snow (kind 10) or sand (11) the powers pour out here (m a second): x falling from the sky, y blown along in the air
+// (a blizzard, a sandblast).
+fn fallAt(q : vec2f, k : f32) -> vec2f {
+  var o = vec2f(0.0);
+  if (U.more.z <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != k) { continue; }
+    let f = b.d.z * areaOf(distance(q, b.p.xy), b.p.z);
+    if (b.d.w > 0.5 && b.d.w < 1.5) { o.y += f; } else { o.x += f; }
+  }
+  return o;
+}
+// A geyser: x water coming down here (m a second: where the jet falls), y how near its vent 0..1 (the vent is
+// boiling hot), z how high its jet goes (m).
+fn geyserAt(q : vec2f) -> vec3f {
+  var o = vec3f(0.0);
+  if (U.more.z <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 12.0 || b.d.z <= 0.0) { continue; }
+    o.x += b.d.z * areaOf(distance(q, b.p.xy), b.p.z);
+    o.y = max(o.y, min(b.d.z * 2.0, 1.0) * (1.0 - smoothstep(0.0, max(3.2, b.p.z * 0.45), distance(q, b.e.xy))));
+    o.z = max(o.z, b.e.w);
+  }
+  return o;
+}
+// Lava the power pours out here: x m a second; y, z the way it is driven times how hard.
+fn lavaAt(q : vec2f) -> vec3f {
+  var o = vec3f(0.0);
+  if (U.more.z <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 8.0) { continue; }
+    let f = areaOf(distance(q, b.p.xy), b.p.z);
+    o += vec3f(b.d.z * f, b.d.xy * f * select(0.0, 1.0, b.d.w > 0.5 && b.d.w < 1.5));
+  }
+  return o;
+}
+// How thick the fog the mist power laid is here 0..1.
+fn fogAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  if (U.more.w <= 0.0) { return o; }
+  for (var i = 0; i < 4; i++) { let f = U.fogs[i]; if (f.w > 0.0) { o += f.w * areaOf(distance(q, f.xy), f.z); } }
+  return min(o, 1.0);
+}
+
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
 fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt()); }
@@ -2376,17 +2800,17 @@ fn seaAt(q : vec2f) -> f32 {
 }
 `
 );
-var FLORA_GRID = 192;
+var FLORA_GRID = 160;
 var FLORA_TILE = 16;
-var FLORA_CELL = 0.36;
+var FLORA_CELL = 0.44;
 var GIANT_GRID = 128;
 var GIANT_TILE = 16;
 var GIANT_CELL = 1.3;
 var GIANT_TALL = [0, 2.6, 2.2, 4.2];
 var GIANT_HEAD = [0, 0.48, 0.6, 0.72];
-var GRASS_GRID = 256;
+var GRASS_GRID = 176;
 var GRASS_TILE = 16;
-var GRASS_CELL = 0.3;
+var GRASS_CELL = 0.44;
 var GRASS_KIND = 4;
 var FLORA = (
   /* wgsl */
@@ -2549,7 +2973,9 @@ ${SIM_COMMON}
   // reversed gravity lifts water off; what was lifted comes back down when the lift ends
   let m0 = textureLoad(tM, p, 0);
   let g0 = gravityAt(q, textureSampleLevel(tGrav, sLin, (vec2f(p) + 0.5) / f32(n), 0.0)).x;
-  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0) - d0 * spoutOf(q) - d0 * clashLiftOf(q);
+  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0) - d0 * spoutOf(q) - d0 * clashLiftOf(q) - d0 * splashOf(q);
+  // a geyser's water comes down round it
+  d += geyserAt(q).x * dt;
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
   d += meltOf(l.y, s.y) * 0.35;
@@ -2600,11 +3026,12 @@ ${SIM_COMMON}
 @group(1) @binding(7) var tWind : texture_2d<f32>;
 @group(1) @binding(8) var tGrav : texture_2d<f32>;
 @group(1) @binding(9) var tK : texture_2d<f32>;
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var oL : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(12) var oA : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(13) var oM : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(14) var oH : texture_storage_2d<r32float, write>;
+@group(1) @binding(10) var tLv : texture_2d<f32>;       // lava: molten lava is part of the surface others flow over
+@group(1) @binding(11) var sLin : sampler;
+@group(1) @binding(12) var oL : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(13) var oA : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(14) var oM : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(15) var oH : texture_storage_2d<r32float, write>;
 
 // Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
@@ -2659,8 +3086,12 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let hsn = gnd[i] + lay[i].x;
     let sl = max(mob[0].x, mob[i].x);
     let gi = gF[i];
-    let tp = 0.5 * (tanSand(hold[0], sl, gi.x) + tanSand(hold[i], sl, gi.x));
-    let rs = (0.05 + 0.10 * sl) * PERIOD;
+    var tp = 0.5 * (tanSand(hold[0], sl, gi.x) + tanSand(hold[i], sl, gi.x));
+    var rs = (0.05 + 0.10 * sl) * PERIOD;
+    // a quake shakes the slopes loose: both cells read it at the side they share, so neither makes or loses sand
+    var qk = 0.0;
+    // (faster, but never faster than a cell can pass on without overshooting: a fifth of the difference a step)
+    if (U.more.x > 0.0) { qk = quakeAt(cellPos(p) + E[i] * 0.5 * cell); tp *= 1.0 - 0.62 * min(qk, 1.0); rs = min(rs * (1.0 + 2.0 * qk), max(rs, 0.2)); }
     // (a sideways pull of gravity is the same to them as ground tilted that way)
     let lean = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
     let outS = slip(hs0 + lean, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x, tp, rs, cell);
@@ -2668,8 +3099,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
-    let ts = tanSnow(ss, gi.x);
-    let rn = (0.04 + 0.19 * ss) * PERIOD;
+    let ts = tanSnow(ss, gi.x) * (1.0 - 0.68 * min(qk, 1.0));
+    let rn0 = (0.04 + 0.19 * ss) * PERIOD; let rn = min(rn0 * (1.0 + 2.5 * qk), max(rn0, 0.2));
     let outN = slip(hn0 + lean, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn - lean, hn0, lay[i].y, ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
@@ -2759,7 +3190,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
   // (what comes down is exactly what the water stage adds to the water under it: same amount, same old values)
-  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf + depth * spoutOf(cellPos(p)) + depth * clashLiftOf(cellPos(p));
+  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf + depth * spoutOf(cellPos(p)) + depth * clashLiftOf(cellPos(p)) + depth * splashOf(cellPos(p));
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
@@ -2772,6 +3203,34 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   // ice broken by heavy gravity lies where it was as rubble (counted with the snow)
   snow += shatterOf(cellPos(p), v0.z) * 0.6;
+  // ---- the newer powers
+  if (U.more.x + U.more.y + U.more.z > 0.0) {
+    let qc = cellPos(p);
+    // snow and sand poured from the sky land here; sent one way they go into the air and come down in drifts
+    let fs = fallAt(qc, 10.0); let fa = fallAt(qc, 11.0);
+    snow += fs.x * dt; sand += fa.x * dt;
+    air.y += fs.y * dt * 1000.0; air.x += fa.y * dt * 1000.0;
+    // a quake shakes dust off the ground, snow off the slopes, and leaves off the trees
+    let qk = quakeAt(qc);
+    if (qk > 0.0) {
+      let shook = min(sand * openSand * dry, qk * qk * 0.0025 * dt); sand -= shook; air.x += shook * 1000.0;
+      let shookN = min(snow * bare, qk * qk * 0.004 * dt); snow -= shookN; air.y += shookN * 1000.0;
+      air.z += stripOf(x0.y, 6.0 + 14.0 * qk) * 60.0;
+      loft = max(loft, min(loft + qk * dt * 2.0, 2.0));
+    }
+    // a ring of force throws up what lies loose, and a meteor's strike blasts its crater out
+    let sh = shockAt(qc).z; let cr = craterAt(qc);
+    let blast = clamp(sh * dt * 3.0 + cr.x * dt * 8.0, 0.0, 0.6);
+    if (blast > 0.0) {
+      let bs = sand * blast * step(x0.z, 0.5); let bn = snow * blast; let bl = leaves * blast;
+      sand -= bs; snow -= bn; leaves -= bl;
+      air += vec4f(bs, bn, bl, 0.0) * 1000.0;
+      loft = max(loft, min(sh * 2.5 + cr.x * 6.0, 7.0));
+    }
+    // growth: soot and dead leaves go back into the soil
+    let gr = growAt(qc);
+    ash -= ash * min(1.0, dt * gr * 0.6); leaves -= leaves * min(1.0, dt * gr * 0.08);
+  }
   // the black hole swallows what reaches it: sand, snow, leaves, ash, and what hangs in the air over it
   let eaten = swallowOf(cellPos(p));
   if (eaten > 0.0) { sand *= 1.0 - eaten; snow *= 1.0 - eaten; leaves *= 1.0 - eaten; ash *= 1.0 - eaten; air *= 1.0 - eaten; wair *= 1.0 - eaten; }
@@ -2786,7 +3245,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   textureStore(oA, p, vec4f(dither16(airS.x, cellRand(p, 4u)), dither16(airS.y, cellRand(p, 5u)), dither16(airS.z, cellRand(p, 6u)), airS.w));
   textureStore(oM, p, vec4f(slideS, slideN, loft, max(wair, 0.0)));
   // the solid surface everything else stands on, flows over and is drawn from
-  textureStore(oH, p, vec4f(gnd[0] + stored.x + stored.y + v0.z, 0.0, 0.0, 0.0));
+  textureStore(oH, p, vec4f(gnd[0] + stored.x + stored.y + v0.z + textureLoad(tLv, p, 0).x, 0.0, 0.0, 0.0));
 }
 `
 );
@@ -2804,11 +3263,13 @@ ${SIM_COMMON}
 @group(1) @binding(7) var tK : texture_2d<f32>;
 @group(1) @binding(8) var tGround0 : texture_2d<f32>;   // the ground as the map was built
 @group(1) @binding(9) var tE : texture_2d<f32>;         // marks: cracked 0..1, pressed down (m), flattened 0..1
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var oS : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(12) var oX : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(13) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
-@group(1) @binding(14) var oE : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(10) var tLv : texture_2d<f32>;       // lava: molten (m), set hard as rock (m), heat of the molten lava
+@group(1) @binding(11) var tOrig : texture_2d<f32>;     // as the map was built: fuel, crowns, flowers, - (what growth brings back)
+@group(1) @binding(12) var sLin : sampler;
+@group(1) @binding(13) var oS : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(14) var oX : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(15) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
+@group(1) @binding(16) var oE : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH}
@@ -2872,9 +3333,46 @@ ${SIM_COMMON}
   }
   // cooling toward the air; water boils off heat, snow soaks it up while it melts
   T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
-  if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
+  let lv = textureLoad(tLv, p, 0);
+  let molten = smoothstep(0.004, 0.05, lv.x);
+  if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0) * (1.0 - molten); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  // molten lava heats the ground under it to its own heat (it boils water off, melts snow and ice, burns what grows)
+  if (molten > 0.0) { T = mix(T, max(T, lv.z), molten * min(1.0, dt * 4.0)); }
+  // ---- the newer powers
+  let newer = U.more.x + U.more.y + U.more.z + U.more.w;
+  var earth = vec4f(0.0); var crater = vec3f(0.0); var shock = 0.0; var grow = 0.0; var fogHere = 0.0;
+  if (newer > 0.0) {
+    // a bolt of lightning: a few thousand degrees for a moment (it sets alight, fuses sand to glass, boils water)
+    let st = strikeAt(q);
+    T += st * 26000.0 * dt; char = min(char + st * dt * 3.0 * (1.0 - covered), 1.0);
+    earth = earthAt(q); crater = craterAt(q); shock = shockAt(q).z; grow = growAt(q); fogHere = fogAt(q);
+    // a meteor's strike: the bowl is blasted hot, its rim set burning
+    T += (crater.x * 5000.0 + crater.y * 1800.0) * dt * min(crater.z, 6.0) / 6.0;
+    char = min(char + crater.x * dt * 4.0, 1.0);
+    // a ring of force blows a fire out (a small one; a big one it only fans), and strips leaves from the crowns
+    fire = max(fire - fire * shock * dt * 7.0 * (1.0 - smoothstep(0.5, 0.9, fire)), 0.0);
+    canopy = max(canopy - canopy * min(shock * dt * 5.0, 1.0), 0.0);
+    // snow poured out chills the ground; a geyser's vent boils
+    let snowing = fallAt(q, 10.0);
+    T = mix(T, min(T, -6.0), clamp((snowing.x + snowing.y) * 300.0 * dt, 0.0, 1.0));
+    let gy = geyserAt(q);
+    T = mix(T, max(T, 112.0), clamp(gy.y * dt * 4.0, 0.0, 1.0));
+    wet += (1.0 - wet) * clamp(gy.y * dt * 4.0 + gy.x * dt * 20.0, 0.0, 1.0);
+    // fog: everything it lies on is damp and cool, and fires gutter in it
+    wet += (1.0 - wet) * fogHere * dt * 0.35;
+    T = mix(T, min(T, Tamb - 3.0), fogHere * min(1.0, dt * 0.3));
+    fire = max(fire - fire * fogHere * dt * 1.2, 0.0);
+    // growth: what grew here grows back, the crowns of burnt trees too, and char and soot weather away
+    if (grow > 0.0) {
+      let orig = textureLoad(tOrig, p, 0);
+      fuel = max(fuel, mix(fuel, orig.x, min(1.0, dt * grow * 1.2)));
+      canopy = max(canopy, mix(canopy, orig.y, min(1.0, dt * grow * 0.7) * (1.0 - step(0.1, fire))));
+      char = char * (1.0 - min(1.0, dt * grow * 0.9));
+      wet = min(wet + grow * dt * 0.2, 1.0);
+    }
+  }
   T = clamp(T, -60.0, 1600.0);
   // sand that gets hot enough while dry fuses to glass
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
@@ -2900,16 +3398,22 @@ ${SIM_COMMON}
   var down = e0.y;
   if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
   else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
-  // glass breaks under the weight and is sand again
-  let broke = min(glass, dt * max(heavy - 0.8, 0.0) * 1.6);
+  // glass breaks under the weight and is sand again (and in a ring of force)
+  let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
   glass -= broke; hold = wet * (1.0 - underWater) + glass * 4.0;
   // the lift draws the land itself up into a dome (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
-  let crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12) + broke, 1.0);
+  // the earth power: a ridge of rock drawn up, a chasm opening (both stay); a meteor's crater and its raised rim
+  if (earth.y > 0.0) { down = min(down, max(-earth.y, down - dt * earth.w * 3.0)); }
+  if (earth.z > 0.0) { down = max(down, min(earth.z, down + dt * earth.w * 4.0)); }
+  if (crater.x > 0.0) { down = max(down, min(crater.z * crater.x, down + dt * crater.z * 14.0)); }
+  if (crater.y > 0.0 && down <= 0.05) { down = min(down, max(-crater.z * 0.28 * crater.y, down - dt * crater.z * 6.0)); }
+  var crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12 + earth.x * 0.12 + min(earth.y + earth.z, 1.0) * 0.04 + (crater.x + crater.y) * 3.0 + shock * 0.3) + broke, 1.0);
   // (the third mark: up to 0.45, loosened by a lift: small plants come out of the ground, trees stand; beyond a
   // half, flattened by heavy gravity: trees fall too)
-  var flat = min(e0.z + dt * max(heavy - 1.0, 0.0) * 0.9, 1.0);
+  // (a quake at full strength, a ring of force, a meteor's strike and a chasm opening under them fell trees too)
+  var flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + max(earth.x - 0.8, 0.0) * 3.0 + shock * 12.0 + (crater.x + crater.y) * 6.0 + step(1.0, earth.z) * 2.0), 1.0);
   if (lt.x > 0.0) { flat = max(flat, min(e0.z + dt * lt.x * 0.35, 0.45)); }
   canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat));
   // pressed flat, a fire has no air: it gutters out
@@ -2927,9 +3431,12 @@ ${SIM_COMMON}
     let bowl = 1.0 - smoothstep(0.0, 0.55, dh / bh.z);
     down = max(down, U.extra[1].w * bowl * bowl * U.extra[1].z);
   }
-  textureStore(oS, p, vec4f(wet, T, fuel, fire));
+  // growth stands flattened plants up again and brings back trees the black hole tore out; cracks close over
+  if (grow > 0.0) { let k = min(1.0, dt * grow * 0.8); flat *= 1.0 - k; taken *= 1.0 - k * 0.6; crack *= 1.0 - k * 0.4; }
+  textureStore(oS, p, vec4f(clamp(wet, 0.0, 1.0), T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
-  textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - down, 0.0, 0.0, 0.0));
+  // (lava set hard is rock: it is part of the ground now)
+  textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - down + lv.y, 0.0, 0.0, 0.0));
   textureStore(oE, p, vec4f(crack, down, flat, taken));
 }
 `
@@ -3112,6 +3619,9 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
     case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
     case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
+    case 12 { return Look(vec2f(0.035), 1.6, 0.008); }
+    case 13 { return Look(vec2f(0.11), 2.0, 0.02); }
+    case 14 { return Look(vec2f(0.13), 1.6, 0.03); }
     default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
   }
 }
@@ -3135,9 +3645,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(9) var tX : texture_2d<f32>;
 @group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
 @group(1) @binding(11) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
-@group(1) @binding(12) var sLin : sampler;
-@group(1) @binding(13) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(14) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(12) var tLv : texture_2d<f32>;         // lava: molten, set, heat
+@group(1) @binding(13) var sLin : sampler;
+@group(1) @binding(14) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(15) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -3208,6 +3719,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
       var windy = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
+      var sparks = 0.0; var dusty = 0.0; var rubble = 0.0; var hotRubble = 0.0; var bombs = 0.0; var motes = 0.0; var skySnow = 0.0; var skySand = 0.0;
+      var jet = 0.0; var jetDir = vec2f(0.0); var jetH = 0.0;
       // heavy gravity throws up dust (most at its rim); the black hole tears loose whatever is round it
       let hvy = heavyAt(q);
       let bh = U.extra[0];
@@ -3222,9 +3735,23 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 2.0) { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
         else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
-        else if (b.d.w < 0.5 || b.d.w > 1.5) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
+        else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
+        // the newer powers show themselves: sparks where a bolt strikes, rubble where the earth moves, lava thrown up,
+        // motes of growth, snow and sand falling from the sky, a geyser's jet
+        else if (b.p.w == 6.0) { sparks += b.d.z * (1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0; }
+        else if (b.p.w == 7.0) { if (b.d.w < 0.5) { dusty += f * b.d.z * 0.6; } else { let band = 1.0 - smoothstep(0.4, 1.2, strokeDist(b, q) / max(b.p.z, 0.5)); rubble += band * b.d.z * 0.8; dusty += band * 0.5; } }
+        else if (b.p.w == 8.0) { bombs += f * min(b.d.z * 0.25, 0.06); }
+        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.25; }
+        else if (b.p.w == 10.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySnow += f * min(b.d.z * 60.0, 3.0); } }
+        else if (b.p.w == 11.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySand += f * min(b.d.z * 60.0, 3.0); } }
+        else if (b.p.w == 12.0) { let vd = distance(q, b.e.xy); let vr = max(2.2, b.p.z * 0.3); if (vd < vr) { jet += min(b.d.z * 6.0, 4.0); jetDir = b.d.xy * select(0.0, 1.0, b.d.w > 0.5 && b.d.w < 1.5); jetH = b.e.w; } }
       }
-      var w : array<f32, 12>;
+      // a meteor's strike throws out rubble, red hot; a ring of force raises dust as it runs
+      if (U.more.y > 0.0) { let cr = craterAt(q); hotRubble += cr.x * 0.4 + cr.y * 0.9; dusty += shockAt(q).z * 0.5 + cr.y * 0.8; }
+      // molten lava throws embers and smokes
+      let lvp = textureSampleLevel(tLv, sLin, uv, 0.0);
+      let lavaHot = step(0.02, lvp.x) * smoothstep(850.0, 1100.0, lvp.z);
+      var w : array<f32, 15>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
@@ -3234,12 +3761,18 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
         w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
-        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
+        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5 + jet * 0.4) * gate;
+        w[9] += lavaHot * 0.03 * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
         w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
-        w[5] = a.w * 0.002 * few;
+        w[5] = (a.w * 0.002 + lavaHot * 0.05 + bombs * 0.3) * few;
+        w[1] += (dusty * 0.5 + skySand) * (1.0 - onWater) * few;
+        w[2] += skySnow * few;
+        w[12] = (sparks + motes) * few;
+        w[13] = (rubble + hotRubble + bombs) * few;
+        if (i < ${512 + 3072}u) { w[14] = jet * few; }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
         w[8] = (s.w * 0.4 + flamy * 0.3) * few;
@@ -3261,16 +3794,17 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
       }
       var total = 0.0;
-      for (var k = 1; k < 12; k++) { total += w[k]; }
+      for (var k = 1; k < 15; k++) { total += w[k]; }
       if (r3 < total) {
         var pick = r4 * total; var kind = 1;
-        for (var k = 1; k < 12; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
+        for (var k = 1; k < 15; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
         let lofted = smoothstep(0.5, 2.0, mm.z);
         var hgt = 0.2; var life = 2.0; var v = vec3f(wnd.x, wnd.w, wnd.y);
         switch kind {
-          case 1 { hgt = mix(0.05 + r5 * 0.9, mm.z * (0.4 + 0.8 * r5), lofted); life = 1.5 + 2.0 * r1; }
+          case 1 { hgt = mix(0.05 + r5 * 0.9, mm.z * (0.4 + 0.8 * r5), lofted); life = 1.5 + 2.0 * r1;
+                   if (r2 * w[1] < skySand * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 14.0; v.y = -7.0; life = 3.5; } }   // pouring from the sky
           case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1; v.y += hvy.x * (2.0 + 5.0 * r4);       // (shards of shattered ice leap up)
-                   if (r2 * w[2] < rainNow * cold * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; } }     // falling from the sky
+                   if (r2 * w[2] < (rainNow * cold + skySnow) * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; life = 9.0; } }     // falling from the sky
           case 3 { hgt = mix(0.2 + r5 * 3.0, mm.z * (0.4 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1; }
           case 4 { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 16.0; life = 4.0; v = vec3f(wnd.x * 0.6, -9.0, wnd.y * 0.6); }
           case 5 { hgt = 0.3 + r5; life = 2.0 + 3.0 * r1; v.y += 2.5; }
@@ -3285,6 +3819,16 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = ${GIANT_TALL[1]} * (0.85 + 0.3 * r5); } else if (fkind == 2) { head = ${GIANT_TALL[2]} * (0.85 + 0.25 * r5); } else if (fkind == 3) { head = ${GIANT_TALL[3]} * (0.85 + 0.25 * r5); }
                     hgt = mix(head, max(head, mm.z * (0.3 + 0.8 * r5)), lofted); life = select(5.0, 9.0, fkind == 1) + 6.0 * r1;
                     v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
+          // sparks of a bolt fly fast and die at once; motes of growth rise slowly and glow a while
+          case 12 { if (r2 * w[12] < sparks * U.rainAt.z) { hgt = 0.2 + r5; life = 0.25 + 0.35 * r1; v = vec3f(cos(r5 * 6.28), 0.6 + r4, sin(r5 * 6.28)) * (4.0 + 7.0 * r1); }
+                    else { hgt = 0.1 + r5 * 0.8; life = 2.0 + 2.0 * r1; v = vec3f(wnd.x * 0.2, 0.5 + 0.8 * r5, wnd.y * 0.2); } }
+          // chunks of rock leap out of rising and breaking ground; red-hot ones out of a crater or welling lava
+          case 13 { hgt = 0.2 + r5 * 0.6; life = 1.8;
+                    let up = select(3.0 + 6.0 * r5, 5.0 + 9.0 * r5, r2 * w[13] >= rubble * U.rainAt.z);
+                    v = vec3f(cos(r1 * 6.28) * (1.0 + 6.0 * r4), up, sin(r1 * 6.28) * (1.0 + 6.0 * r4)); }
+          // a geyser's water leaves its vent fast enough to reach the jet's height, leaning the way it is sent
+          case 14 { hgt = 0.2; life = 6.0; let vu = sqrt(2.0 * G0 * max(jetH, 2.0)) * (0.75 + 0.3 * r5);
+                    v = vec3f(jetDir.x * vu * 0.5 + (r1 - 0.5) * 2.5, vu, jetDir.y * vu * 0.5 + (r2 - 0.5) * 2.5); }
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
@@ -3294,6 +3838,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
         if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
+        // (a spark's own number says what made it: under a third a bolt, else growth; a chunk's whether it is red hot)
+        if (kind == 12) { own = select(0.34 + r6 * 0.3, r6 * 0.32, r2 * w[12] < sparks * U.rainAt.z); }
+        if (kind == 13) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, r2 * w[13] >= rubble * U.rainAt.z); }
         pt.life = life; pt.kind = f32(kind) + own;
       }
     }
@@ -3322,6 +3869,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
     case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
+    case 12 { drag = select(1.2, 0.8, own < 0.33); fall = select(-0.3, 1.5, own < 0.33); gusty = 0.6; }
+    case 13 { drag = 0.15; fall = 0.0; gusty = 0.0; }
+    case 14 { drag = 0.2; fall = 0.0; gusty = 0.1; }
     default { drag = 1.5; fall = -2.2; gusty = 0.5; }
   }
   let higher = 1.0 + min(max(hag, 0.0), 30.0) / 60.0;
@@ -3338,6 +3888,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     want = vec3f(want.x * k, want.y + smoothstep(8.0, 30.0, ws) * (1.2 + 2.2 * sin(time * 2.3 + own * 40.0 + pt.pos.x * 0.2)), want.z * k);
     want += vec3f(sin(time * 3.1 + own * 17.0 + pt.pos.z * 0.4), 0.0, cos(time * 2.7 + own * 29.0 + pt.pos.x * 0.4)) * min(ws * 0.12, 4.0);
   }
+  // a ring of force throws what flies outward and up
+  if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x * 16.0, length(sk.xy) * 2.5, sk.y * 16.0); }
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
   if (wh.w > 0.0) { drag = max(drag, 5.0); }
@@ -3354,7 +3906,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     }
   }
   var v = pt.vel + (want - pt.vel) * (1.0 - exp(-drag * dt));
-  if (kind == 6) { v.y -= G0 * gr.x * dt; }
+  if (kind == 6 || kind == 13 || kind == 14) { v.y -= G0 * gr.x * dt; }
   // a petal that drifts into a fire, or over ground hot enough to burn it, shrivels and is gone
   var burntUp = false;
   // (leaves and dry grass likewise: over a fire they burn, they do not rise from it in a cloud)
@@ -3400,15 +3952,20 @@ ${FLORA}
 @group(1) @binding(4) var tV : texture_2d<f32>;
 @group(1) @binding(5) var tH : texture_2d<f32>;
 @group(1) @binding(6) var tKind : texture_2d<f32>;       // which kind of flower grows here (from the map)
-@group(1) @binding(7) var sLin : sampler;
-@group(1) @binding(8) var oB : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(7) var tOrig : texture_2d<f32>;       // as the map was built: z how thickly flowers grew (what growth brings back)
+@group(1) @binding(8) var tLv : texture_2d<f32>;         // lava: where it runs or has set, nothing grows
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var oB : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let n = i32(U.a.w); let p = vec2i(id.xy);
   if (p.x >= n || p.y >= n) { return; }
   let b0 = textureLoad(tB, p, 0);
+  // growth brings flowers back where they grew when the map was made (and nowhere else)
+  var regrow = 0.0;
+  if (U.more.z > 0.0) { regrow = growAt(cellPos(p)); }
   // (most of the map grows no flowers: there is nothing to work out there)
-  if (b0.x <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
+  if (b0.x <= 0.004 && regrow <= 0.0) { textureStore(oB, p, vec4f(0.0)); return; }
   let dt = stepDt(); let q = cellPos(p); let uv = (vec2f(p) + 0.5) / f32(n);
   let s = textureLoad(tS, p, 0);            // wetness, temperature, fuel, fire
   let v = textureLoad(tV, p, 0);            // water velocity x, z, ice, depth
@@ -3427,6 +3984,8 @@ ${FLORA}
   if (bh.w > 0.0) { rip = bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0); tear += rip * 3.0; }
   tear += s.w * 3.0 + smoothstep(0.2, 0.6, v.w) * (0.1 + length(v.xy) * 0.2);
   tear += smoothstep(0.6, 1.0, frost) * 0.06;                     // frost-bitten, they drop them one by one
+  // rings of force, a meteor's strike, a quake (hard)
+  if (U.more.x + U.more.y > 0.0) { let cr = craterAt(q); tear += shockAt(q).z * 3.0 + (cr.x + cr.y) * 8.0 + max(quakeAt(q) - 0.5, 0.0) * 0.6; rip += cr.x * 2.0; }
   petals = max(petals - tear * dt, 0.0);
 
   // ---- heat: hot air wilts and dries them (as far as a half); fire and flame heat char them
@@ -3443,8 +4002,15 @@ ${FLORA}
   petals = min(petals + calm * dt / hold.z, 1.0);
   let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
   scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
-  // ---- the black hole tears them out by the roots, and they do not come back
-  grow = max(grow - rip * dt * 1.1, 0.0);
+  // ---- the black hole tears them out by the roots, and so does a meteor's strike; under lava nothing is left
+  let lvh = textureLoad(tLv, p, 0);
+  grow = max(grow - rip * dt * 1.1 - step(0.02, lvh.x + lvh.y) * dt * 3.0, 0.0);
+  // ---- growth: they come back where they grew, with all their petals, fresh
+  if (regrow > 0.0) {
+    let k = min(1.0, dt * regrow * 1.5);
+    grow = mix(grow, max(grow, textureLoad(tOrig, p, 0).z), k);
+    petals = mix(petals, 1.0, k); scorch = scorch * (1.0 - k); frost = frost * (1.0 - k);
+  }
   if (grow <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
   textureStore(oB, p, vec4f(grow, dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
 }
@@ -3466,8 +4032,9 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(7) var tSh : texture_2d<f32>;
 @group(1) @binding(8) var tV : texture_2d<f32>;
 @group(1) @binding(9) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> flowers : array<Flower>;
+@group(1) @binding(10) var tLv : texture_2d<f32>;        // lava: nothing stands where it runs or has set
+@group(1) @binding(11) var sLin : sampler;
+@group(1) @binding(12) var<storage, read_write> flowers : array<Flower>;
 const GRID = ${giant ? GIANT_GRID : FLORA_GRID};
 const TILE = ${giant ? GIANT_TILE : FLORA_TILE};
 const SEED = ${giant ? 20 : 0}u;
@@ -3510,7 +4077,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
   let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
   var scale = (${giant ? "0.82 + 0.36" : "0.72 + 0.6"} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? "0.5, 14.0" : "0.3, 7.0"}, rim);
-  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z));            // torn out; under water or ice
+  let lvh = textureSampleLevel(tLv, sLin, uv, 0.0);
+  // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
+  scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z)) * (1.0 - smoothstep(0.01, 0.06, lvh.x + lvh.y));    // torn out; under water, ice or lava
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -3548,8 +4118,9 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(7) var tSh : texture_2d<f32>;
 @group(1) @binding(8) var tV : texture_2d<f32>;
 @group(1) @binding(9) var tKind : texture_2d<f32>;       // x: kind of flower; y: how tall grass grows here 0..1 (from the map)
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> grass : array<Flower>;
+@group(1) @binding(10) var tLv : texture_2d<f32>;        // lava: no grass where it runs or has set
+@group(1) @binding(11) var sLin : sampler;
+@group(1) @binding(12) var<storage, read_write> grass : array<Flower>;
 const GRID = ${GRASS_GRID};
 const TILE = ${GRASS_TILE};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
@@ -3590,7 +4161,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
   var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
-  tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));           // torn out by the black hole; under water or ice
+  let lvh = textureSampleLevel(tLv, sLin, uv, 0.0);
+  tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
+  tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z)) * (1.0 - smoothstep(0.01, 0.06, lvh.x + lvh.y));   // torn out; under water, ice or lava
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
@@ -3607,6 +4180,58 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
   o.d = vec4f(dry, smoothstep(0.55, 0.95, tallHere), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
   grass[slot] = o;
+}
+`
+);
+var LAVA2 = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tLv : texture_2d<f32>;
+@group(1) @binding(1) var tH : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
+@group(1) @binding(3) var oLv : texture_storage_2d<rgba16float, write>;
+fn fluid(T : f32) -> f32 { return smoothstep(760.0, 1120.0, T); }
+fn runOf(da : f32, Ta : f32, ha : f32, hb : f32, push : f32) -> f32 {
+  let f = fluid(Ta);
+  return min(stepDt() * 0.8 * f * max(ha - hb + push - 0.22 * (1.0 - f) - 0.03, 0.0), da * 0.2);
+}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  ${NEIGH}
+  let c = textureLoad(tLv, p, 0);
+  let N = array<vec4f, 4>(textureLoad(tLv, pL, 0), textureLoad(tLv, pR, 0), textureLoad(tLv, pD, 0), textureLoad(tLv, pU, 0));
+  let q = cellPos(p);
+  let src = lavaAt(q);
+  // (nearly all the map has no lava near it: nothing to work out)
+  if (c.x + N[0].x + N[1].x + N[2].x + N[3].x <= 0.0005 && src.x <= 0.0) { textureStore(oLv, p, vec4f(0.0, c.y, 0.0, 0.0)); return; }
+  let PN = array<vec2i, 4>(pL, pR, pD, pU);
+  let E = array<vec2f, 4>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
+  let h0 = textureLoad(tH, p, 0).r;
+  var mol = c.x; var heat = c.x * c.z;
+  for (var i = 0; i < 4; i++) {
+    if (all(PN[i] == p)) { continue; }
+    let hn = textureLoad(tH, PN[i], 0).r;
+    // lava sent one way is driven that way (read at the side the two cells share)
+    var push = 0.0;
+    if (U.more.z > 0.0) { push = dot(lavaAt(q + E[i] * 0.5 * cell).yz, E[i]) * 1.6; }
+    let gone = runOf(c.x, c.z, h0, hn, push); let came = runOf(N[i].x, N[i].z, hn, h0, -push);
+    mol += came - gone; heat += came * N[i].z - gone * c.z;
+  }
+  // poured out by the power, at 1150 degrees
+  mol += src.x * dt; heat += src.x * dt * 1150.0;
+  var T = heat / max(mol, 1e-5);
+  // cooling: to the air (thin lava faster), and fast under water
+  let water = textureLoad(tV, p, 0).w;
+  T -= dt * ((T - 30.0) * (0.004 + 0.003 / max(mol, 0.15)) + 500.0 * smoothstep(0.01, 0.25, water) / max(mol, 0.2));
+  // what has cooled too far to run sets hard as rock (a thin smear at once)
+  let hard = mol * clamp((820.0 - T) / 140.0, 0.0, 1.0) * min(1.0, dt * 0.7) + mol * step(mol, 0.002);
+  mol -= hard;
+  var rock = c.y + hard;
+  // the black hole swallows lava as it swallows sand
+  let eaten = swallowOf(q);
+  mol *= 1.0 - eaten;
+  if (mol <= 0.0) { T = 0.0; }
+  textureStore(oLv, p, vec4f(dither16(max(mol, 0.0), cellRand(p, 71u)), dither16(rock, cellRand(p, 72u)), clamp(T, 0.0, 1300.0), 0.0));
 }
 `
 );
@@ -3865,7 +4490,7 @@ var BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
 var UNF = "unfilterable-float";
 var MAX_BRUSHES = 8;
 var CYCLE = 8;
-var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3] };
+var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3], "lava": [2, 0] };
 var SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, "sand and snow": [2, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [2, 1] },
@@ -4004,6 +4629,18 @@ var Sim = class _Sim {
     const Gd = this.field("G", n, R32);
     const E = this.field("E", n, F16);
     const B = this.field("B", n, F16);
+    const Lv = this.field("Lv", n, F16);
+    this.tOrig = texture2D(device, "as built", n, n, "rgba8unorm", USE.sampled);
+    {
+      const d = new Uint8Array(n * n * 4), so = map2.soil, bl = map2.bloom;
+      for (let k = 0; k < n * n; k++) {
+        d[k * 4] = Math.round(255 * Math.min(1, so[k * 4]));
+        d[k * 4 + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3]));
+        d[k * 4 + 2] = bl ? bl[k] : 0;
+      }
+      device.queue.writeTexture({ texture: this.tOrig }, d, { bytesPerRow: n * 4 }, [n, n]);
+    }
+    const Orig = { f: this.tOrig, type: "float" };
     this.hasFlowers = !!map2.bloom;
     this.floraOn = false;
     this.flora = new Float32Array(4);
@@ -4066,18 +4703,19 @@ var Sim = class _Sim {
     this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }], [D, V], { samplers: 1 });
-    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }], [Lf, A, M, H], { samplers: 1 });
-    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }], [S, X, Gd, E], { samplers: 1 });
+    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, { f: Lv }], [Lf, A, M, H], { samplers: 1 });
+    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }, { f: Lv }, Orig], [S, X, Gd, E], { samplers: 1 });
+    this.declare("lava", LAVA2, [{ f: Lv }, { f: H }, { f: V }], [Lv]);
     this.declare("clouds", CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind], [B], { samplers: 1 });
-    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.flowerBuf] });
-    this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind], [], { samplers: 1, buffers: [this.grassBuf] });
-    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Lv }], [B], { samplers: 1 });
+    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.giantBuf] });
+    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.grassBuf] });
+    this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
@@ -4182,6 +4820,7 @@ var Sim = class _Sim {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy();
     this.tKind?.destroy();
+    this.tOrig?.destroy();
     this.giantBuf?.destroy();
     this.grassBuf?.destroy();
     this.flowerBuf?.destroy();
@@ -4298,6 +4937,14 @@ var Sim = class _Sim {
         st[o + 4] = b[k + 4];
         st[o + 5] = b[k + 5];
         ns++;
+      } else if ((kind === 10 || kind === 11) && b[k + 7] > 0.5 && b[k + 7] < 1.5 && b[k + 6] > 0 && ns < 4) {
+        st[o] = b[k];
+        st[o + 1] = b[k + 1];
+        st[o + 2] = b[k + 2] * 1.3;
+        st[o + 3] = 9 + 30 * b[k + 11];
+        st[o + 4] = b[k + 4];
+        st[o + 5] = b[k + 5];
+        ns++;
       } else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) {
         st[o] = b[k];
         st[o + 1] = b[k + 1];
@@ -4322,6 +4969,28 @@ var Sim = class _Sim {
     u.set(this.flora, SIM_FLORA);
     u.set(this.flora2, SIM_FLORA + 4);
     u.set(this.flora3, SIM_FLORA + 8);
+    const fg = world2.fogs;
+    let anyFog = 0;
+    for (let i = 0; i < 4; i++) {
+      const d = fg ? fg[i * 4 + 3] : 0;
+      u[SIM_FOGS + i * 4] = fg ? fg[i * 4] : 0;
+      u[SIM_FOGS + i * 4 + 1] = fg ? fg[i * 4 + 1] : 0;
+      u[SIM_FOGS + i * 4 + 2] = fg ? fg[i * 4 + 2] : 0;
+      u[SIM_FOGS + i * 4 + 3] = d;
+      if (d > 0) anyFog = 1;
+    }
+    let mEarth = 0, mStrike = 0, mPour = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) {
+      const kind = b[i * 12 + 3];
+      if (b[i * 12 + 6] <= 0) continue;
+      if (kind === 7) mEarth = 1;
+      else if (kind === 6 || kind === 13 || kind === 15) mStrike = 1;
+      else if (kind >= 8 && kind <= 12) mPour = 1;
+    }
+    u[SIM_MORE] = mEarth;
+    u[SIM_MORE + 1] = mStrike;
+    u[SIM_MORE + 2] = mPour;
+    u[SIM_MORE + 3] = anyFog;
     u[35] = heavy;
     if (world2.hole) u.set(world2.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -4412,7 +5081,7 @@ var Sim = class _Sim {
       if (this.probeHold > 0) this.probeHold--;
       else this.probeReady = true;
       let all = 0;
-      for (let k = 17; k < 28; k++) all += c[k];
+      for (let k = 17; k < 31; k++) all += c[k];
       this.seeThrough = all / 65536;
       this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
@@ -4456,7 +5125,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 264;
+var FRAME_FLOATS = 352;
 var FRAME = (
   /* wgsl */
   `
@@ -4501,6 +5170,16 @@ struct Frame {
   flora : array<vec4f, 8>,
   // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
   grass : array<vec4f, 2>,
+  // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
+  // meteors falling, two entries each (x, y, z where they will strike, how far through their fall 0..1 | the way they
+  // come from x, z, how big (m), 1 if grazing); fog banks (x, z, radius, how thick 0..1); fx: x the flash of a bolt
+  // 0..1; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the ground's height under each fog bank
+  bolts : array<vec4f, 4>,
+  meteors : array<vec4f, 8>,
+  fogs : array<vec4f, 4>,
+  fx : vec4f,
+  rings : array<vec4f, 4>,
+  fogY : vec4f,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -4529,6 +5208,9 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   if (kind == 0) { return vec4f(0.0); }
   var c = vec3f(0.56, 0.89, 0.82);
   if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
+  else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.79, 0.64, 0.42); } else if (kind == 8) { c = vec3f(1.0, 0.35, 0.16); }
+  else if (kind == 9) { c = vec3f(0.50, 0.88, 0.42); } else if (kind == 10) { c = vec3f(0.95, 0.97, 1.0); } else if (kind == 11) { c = vec3f(0.94, 0.78, 0.48); }
+  else if (kind == 12) { c = vec3f(0.50, 0.91, 1.0); } else if (kind == 13) { c = vec3f(1.0, 0.70, 0.42); } else if (kind == 14) { c = vec3f(0.77, 0.80, 0.85); } else if (kind == 15) { c = vec3f(1.0, 0.54, 0.85); }
   let glow = F.reticle2.w;
   let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
   let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
@@ -4589,7 +5271,26 @@ fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   let amt = 1.0 - exp(-tau);
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
   let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
-  return mix(col, airC, amt);
+  return fogBanks(mix(col, airC, amt), view, dist);
+}
+// Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
+// to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
+// behind it to the fog's own colour, lit by the sun and the sky.
+fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
+  if (F.fogs[0].w + F.fogs[1].w + F.fogs[2].w + F.fogs[3].w <= 0.0) { return col; }
+  let ro = F.cam.xyz; let rd = -view;
+  var tau = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
+    let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
+    let disc = b * b - a * c; if (disc <= 0.0) { continue; }
+    let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
+    if (t1 <= t0) { continue; }
+    let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - F.fogY[i];
+    tau += (t1 - t0) * f.w * 0.11 * (1.0 - smoothstep(6.0, 20.0, ymid));
+  }
+  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+  return mix(fogC, col, exp(-tau));
 }
 `
 );
@@ -4821,7 +5522,7 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * CU.xy, CU.zw);
   let cl = textureSampleLevel(tCloud, sLin, uv, 0.0);
-  return vec4f(skyColor(dir) * cl.a + cl.rgb, 1.0);
+  return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
 }
 `
 );
@@ -4849,6 +5550,7 @@ ${FRAME}
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
+@group(1) @binding(19) var tLv : texture_2d<f32>;      // lava: molten (m), set hard as rock (m), heat of the molten lava
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 ${FIELD_READ}
 ${SKY}
@@ -4991,7 +5693,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c = mix(c, mud, P.b);
   }
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
-  let rockAmt = max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b));
+  // (and the ground the earth power drew up: fresh rock)
+  let rockAmt = max(max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
     let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
@@ -5052,7 +5755,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.cam.w)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover));
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -5070,6 +5773,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     c *= 1.0 - 0.8 * lines * smoothstep(0.015, 0.3, E.x) * (1.0 - 0.6 * sandCover);
   }
   c *= 1.0 - 0.16 * clamp(E.y * 0.6, 0.0, 1.0);
+  c *= mix(1.0, 0.28, smoothstep(1.5, 7.0, E.y));                       // a chasm's depths are dark
   // ---- what lies or has happened on top
   c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0));                                         // char
   let glass = clamp(X.z, 0.0, 1.0) * sandCover;
@@ -5167,9 +5871,34 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       // none under water or ice, or where they were torn out
       cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
       cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
+      cover *= (1.0 - rockAmt) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));   // (none on rock, cliffs, fresh rock walls, chasms)
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
   }
+
+  // ---- lava: where it set it is black rock, rough; molten it glows, and as it cools a dark crust closes over it,
+  // cracked, with the glow showing in the cracks
+  let lv = textureSampleLevel(tLv, sLin, uv, 0.0);
+  var lavaGlow = vec3f(0.0);
+  if (lv.x + lv.y > 0.004) {
+    let rk = smoothstep(0.005, 0.12, lv.y + lv.x);
+    c = mix(c, vec3f(0.055, 0.05, 0.055) * (0.75 + 0.5 * nNear.r + 0.2 * nMid.g), rk);
+    n = normalize(n + vec3f(nNear.g - 0.5, 0.0, nNear.a - 0.5) * 0.6 * rk);
+    if (lv.x > 0.004) {
+      let m = smoothstep(0.004, 0.05, lv.x); let hot = smoothstep(780.0, 1150.0, lv.z);
+      let lodL = log2(max(px * 256.0 / 2.6, 1.0));
+      let fl = textureSampleLevel(tNoise, sTri, xz / 2.6 + vec2f(F.cam.w * 0.03, F.cam.w * 0.02), lodL);
+      let cracks = 1.0 - smoothstep(0.02, 0.10 + px * 0.2, abs(fl.r - fl.g));
+      // (a crust closes over it almost at once; only the hottest, freshest lava shows open, and the glow is orange-red)
+      let crust = smoothstep(0.05, 0.45, (1.0 - hot) + 0.3 * (nMid.r - 0.5) + 0.12);
+      c = mix(c, vec3f(0.04, 0.03, 0.03), m * crust);
+      lavaGlow = mix(vec3f(0.7, 0.08, 0.008), vec3f(2.3, 0.62, 0.06), hot) * m * mix(1.0, cracks * 0.9, crust) * (0.75 + 0.5 * fl.b);
+    }
+  }
+  // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
+  var ringDust = 0.0;
+  for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
+  c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   // ---- light
   let sunDir = F.sunDir.xyz;
@@ -5233,6 +5962,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // (the glow of the fire on the ground flickers)
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
+  col += lavaGlow;
+  // a bolt lights the ground round where it strikes, blue-white, for its moment
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
 
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
@@ -5248,7 +5980,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 // src/gpu/noisetex.js
 function makeNoise(N2 = 256) {
   let seed = 12345;
-  const rnd = () => {
+  const rnd2 = () => {
     seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
     return seed / 4294967296;
   };
@@ -5258,11 +5990,11 @@ function makeNoise(N2 = 256) {
     let amp = 1, total = 0;
     for (const P of periods) {
       const g = new Float32Array(P * P);
-      for (let i = 0; i < g.length; i++) g[i] = rnd();
+      for (let i = 0; i < g.length; i++) g[i] = rnd2();
       for (let y = 0; y < N2; y++) {
         const fy = y * P / N2, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
         for (let x = 0; x < N2; x++) {
-          const fx = x * P / N2, x0 = Math.floor(fx), u = fade(fx - x0), xa = x0 % P, xb = (x0 + 1) % P;
+          const fx2 = x * P / N2, x0 = Math.floor(fx2), u = fade(fx2 - x0), xa = x0 % P, xb = (x0 + 1) % P;
           const a = g[ya + xa] + (g[ya + xb] - g[ya + xa]) * u, b = g[yb + xa] + (g[yb + xb] - g[yb + xa]) * u;
           out[y * N2 + x] += (a + (b - a) * v) * amp;
         }
@@ -5781,9 +6513,9 @@ var Plants = class {
 };
 
 // src/gpu/flowers.js
-var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 8, mid: 22 };
+var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18 };
 var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
-var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 6.5, mid: 17 };
+var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14 };
 for (const q of [SMALL, GIANT, GRASS]) {
   q.tileM = q.tile * q.cell;
   q.tiles = q.grid / q.tile;
@@ -5954,11 +6686,11 @@ function sunflower(detail) {
 }
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [8, 7, 4][detail], wide = [0.022, 0.026, 0.05][detail];
+  const blades = [9, 7, 4][detail], wide = [0.026, 0.032, 0.062][detail];
   for (let b = 0; b < blades; b++) {
-    const az = b / blades * Math.PI * 2 + b % 2 * 0.5, out = 0.1 + b * 5 % 4 * 0.06, len = 0.72 + b * 3 % 5 * 0.07;
+    const az = b / blades * Math.PI * 2 + b % 2 * 0.5, out = 0.13 + b * 5 % 4 * 0.07, len = 0.72 + b * 3 % 5 * 0.07;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
-    const bx = dx * (0.02 + b * 11 % 5 * 0.022), bz = dz * (0.02 + b * 11 % 5 * 0.022);
+    const bx = dx * (0.03 + b * 11 % 5 * 0.03), bz = dz * (0.03 + b * 11 % 5 * 0.03);
     const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
     const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
     if (detail === 0) {
@@ -6157,6 +6889,10 @@ var Flowers = class {
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2);
     this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
+    const most = Math.max(this.list.length, this.list2.length, this.list3.length);
+    this._far = new Float32Array(most / 2);
+    this._ord = new Uint32Array(most / 2);
+    this._tmp = new Int32Array(most);
     return true;
   }
   // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind (and one for tall grass).
@@ -6194,11 +6930,20 @@ var Flowers = class {
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
       const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
       for (let kind = first; kind <= last; kind++) if (bits & 1 << kind) {
+        this._far[k / 2] = far;
         list[k++] = (j * q.tiles + i) * q.tile * q.tile;
         list[k++] = kind * 3 + detail;
       }
     }
-    return k / 2;
+    const nT = k / 2, ord = this._ord, tmp = this._tmp;
+    for (let t = 0; t < nT; t++) ord[t] = t;
+    ord.subarray(0, nT).sort((a, b) => this._far[a] - this._far[b]);
+    for (let t = 0; t < nT; t++) {
+      tmp[t * 2] = list[ord[t] * 2];
+      tmp[t * 2 + 1] = list[ord[t] * 2 + 1];
+    }
+    list.set(tmp.subarray(0, nT * 2));
+    return nT;
   }
   // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
   // whether there is anything to work out at all. reach: 1 = the full squares; less draws smaller ones (the governor's knob).
@@ -6225,7 +6970,8 @@ var Flowers = class {
     sim.giantsOn = this.count2 > 0;
     sim.grassOn = this.count3 > 0;
   }
-  draw(pass) {
+  // show: { flowers, grass }: which sets to draw (the benchmark switches them off one at a time to see what each costs)
+  draw(pass, show2 = { flowers: true, grass: true }) {
     this.draws = 0;
     this.tris = 0;
     if (!this.count && !this.count2 && !this.count3) return;
@@ -6235,7 +6981,7 @@ var Flowers = class {
     const sim = this.engine.sim;
     const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
     for (const [count, list, buf, q] of sets) {
-      if (!count) continue;
+      if (!count || !(q === GRASS ? show2.grass : show2.flowers)) continue;
       const per = q.tile * q.tile;
       pass.setVertexBuffer(1, buf);
       for (let k = 0; k < count; k++) {
@@ -6331,6 +7077,65 @@ const SPAN = 7.0;                              // the card is this many radii of
   col += vec3f(10.0, 9.0, 12.0) * flash * exp(-r * 0.6);
   let dark = (1.0 - smoothstep(0.98, 1.06, r)) * min(pull * 3.0, 1.0) * (1.0 - flash);
   return vec4f(col * (1.0 - dark), dark);
+}
+`
+);
+
+// src/gpu/wgsl/streaks.js
+var STREAK_SEG = 14;
+var STREAKS = (
+  /* wgsl */
+  `
+${FRAME}
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) across : f32 }
+const SEG = ${STREAK_SEG};
+fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
+
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0); o.color = vec3f(0.0); o.across = 0.0;
+  let k = f32(vi / 2u) / f32(SEG);                       // 0 at the top (or a meteor's head), 1 at the ground (or its tail's end)
+  let side = f32(vi & 1u) * 2.0 - 1.0;
+  var p = vec3f(0.0); var tang = vec3f(0.0, -1.0, 0.0); var width = 0.0; var col = vec3f(0.0);
+  if (ii < 8u) {
+    let b = F.bolts[ii % 4u];
+    if (b.w <= 0.0 || b.w >= 1.0) { return o; }
+    // a jagged path from a cloud a hundred and forty metres up down to where it strikes; the kinks are its own
+    let seed = b.x * 0.137 + b.z * 0.311;
+    let top = vec3f(b.x + (h1(seed) - 0.5) * 30.0, b.y + 140.0, b.z + (h1(seed + 1.0) - 0.5) * 30.0);
+    let base = vec3f(b.x, b.y, b.z);
+    let kink = (1.0 - k * 0.8) * 9.0;
+    let jit = vec3f(h1(seed + k * 37.0) - 0.5, 0.0, h1(seed + k * 53.0 + 9.0) - 0.5) * kink * step(0.01, k) * step(k, 0.99);
+    p = mix(top, base, k) + jit;
+    let kn = min(k + 1.0 / f32(SEG), 1.0);
+    let jn = vec3f(h1(seed + kn * 37.0) - 0.5, 0.0, h1(seed + kn * 53.0 + 9.0) - 0.5) * (1.0 - kn * 0.8) * 9.0 * step(kn, 0.99);
+    tang = normalize(mix(top, base, kn) + jn - p + vec3f(0.0, -0.01, 0.0));
+    // it flickers: bright, dim, bright again, then gone
+    let flick = (1.0 - b.w) * (0.55 + 0.45 * step(0.5, fract(b.w * 6.0 + 0.2)));
+    if (ii < 4u) { width = 0.35; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick; }
+    else { width = 3.2; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick; }
+  } else {
+    let m0 = F.meteors[(ii - 8u) * 2u]; let m1 = F.meteors[(ii - 8u) * 2u + 1u];
+    if (m0.w <= 0.0 || m0.w >= 1.0) { return o; }
+    // it comes in from high up on the far side (a grazing one low and long), and strikes at the end of its fall
+    // (about thirty degrees up: steep enough to read as falling, low enough to be seen coming from the far side)
+    let come = normalize(vec3f(m1.x, select(0.6, 0.22, m1.w > 0.5), m1.y));
+    let travel = select(320.0, 300.0, m1.w > 0.5);
+    let head = vec3f(m0.x, m0.y, m0.z) + come * travel * (1.0 - m0.w);
+    let tail = 24.0 + m1.z * 4.0;
+    p = head + come * tail * k * k;
+    tang = come;
+    width = (0.6 + m1.z * 0.28) * mix(1.6, 0.15, k);
+    col = mix(vec3f(4.0, 3.2, 2.2) * 3.0, vec3f(2.2, 0.55, 0.08), smoothstep(0.0, 0.35, k)) * (1.0 - k);
+  }
+  let toEye = normalize(F.cam.xyz - p);
+  let across = normalize(cross(tang, toEye));
+  o.pos = F.viewProj * vec4f(p + across * side * width, 1.0);
+  o.color = col; o.across = side;
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let a = 1.0 - abs(v.across);
+  return vec4f(v.color * a * a, 0.0);
 }
 `
 );
@@ -6465,7 +7270,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(0.84, 0.64, 0.42, 0.55); shape = 4.0; }
+    case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0; }            // (dust is the colour of the place's storms)
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
@@ -6486,6 +7291,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
               else if (ci == 4) { pc = vec3f(0.99, 0.99, 0.96); }                    // a daisy's petal
               else if (ci >= 5) { pc = vec3f(1.0, 0.76, 0.06); }                     // a sunflower's
               col = vec4f(pc * (0.82 + 0.36 * fract(r * 7.3)), select(1.0, 0.85, ci == 3)); }
+    // a spark of a bolt (blue-white) or a mote of growth (green-gold): glows
+    case 12 { lit = 0.0; col = select(vec4f(0.45, 0.95, 0.20, 0.0) * 0.5, vec4f(1.3, 1.5, 2.6, 0.0) * 0.8, own < 0.33); fade = smoothstep(0.0, 0.25, pt.life); }
+    // a chunk of rock; a red-hot one glows, darker as it cools
+    case 13 { shape = 1.0; if (own < 0.5) { col = vec4f(0.20, 0.18, 0.16, 1.0); } else { lit = 0.0; col = vec4f(mix(vec3f(0.6, 0.08, 0.01), vec3f(2.2, 0.7, 0.12), clamp(pt.life / 3.0, 0.0, 1.0)), 0.0) * 0.7; } }
+    // a drop of a geyser's jet
+    case 14 { col = vec4f(0.62, 0.76, 0.88, 0.7); shape = 3.0; }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
@@ -6683,7 +7494,7 @@ var Engine = class {
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true };
     this._afterSubmit = null;
   }
   async load(map2, progress = () => {
@@ -6828,7 +7639,8 @@ var Engine = class {
       L.tex(15, "f"),
       L.tex(16, "f"),
       L.tex(17, "f"),
-      L.tex(18, "f")
+      L.tex(18, "f"),
+      L.tex(19, "f")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -6854,7 +7666,8 @@ var Engine = class {
         this.sim.viewAt("wind", c, k),
         this.sim.viewAt("E", c, k),
         this.sim.viewAt("B", c, k),
-        this.sim.tKind.view
+        this.sim.tKind.view,
+        this.sim.viewAt("Lv", c, k)
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -6915,6 +7728,12 @@ var Engine = class {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
+    this.pStreaks = await renderPipeline(device, "bolts and meteors", [this.lFrame], STREAKS, {
+      topology: "triangle-strip",
+      targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
+      depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
+    });
+    this._rings = new Float32Array(16);
     this.pHole = await renderPipeline(device, "black hole", [this.lFrame, this.lDevil], HOLE2, {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
@@ -7059,6 +7878,30 @@ var Engine = class {
     u.set(this.sim.streams, 136);
     if (scene2.hole) u.set(scene2.hole, 168);
     u.set(this.palette, 176);
+    const fx2 = scene2.fx;
+    if (fx2) {
+      u.set(fx2.bolts, 264);
+      u.set(fx2.meteors, 280);
+      u.set(fx2.fogs, 312);
+      u[328] = fx2.flash;
+      u.set(fx2.fogY, 348);
+    }
+    {
+      const r = this._rings, b = scene2.world.brushes;
+      r.fill(0);
+      let n = 0;
+      for (let i = 0; i < 8 && n < 4; i++) {
+        const k = i * 12;
+        if (b[k + 3] === 15 && b[k + 6] > 0) {
+          r[n * 4] = b[k];
+          r[n * 4 + 1] = b[k + 1];
+          r[n * 4 + 2] = b[k + 7];
+          r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1)));
+          n++;
+        }
+      }
+      u.set(r, 332);
+    }
     u.set(this.flora, 224);
     u[244] = this.flowers.mid[0];
     u[245] = this.flowers.mid[1];
@@ -7076,7 +7919,7 @@ var Engine = class {
     p[1] = h / this.ch;
     p[2] = (w - 0.5) / this.cw;
     p[3] = (h - 0.5) / this.ch;
-    p[4] = sky.exposure || 0.72;
+    p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -7128,6 +7971,16 @@ var Engine = class {
     mp.setViewport(0, 0, w, h, 0, 1);
     mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
+    if (this.parts.plants && this.plants.count && nInst) {
+      this.plants.draw(mp, cam, this._seen, this.plantReach);
+      c.draws += this.plants.draws;
+      c.tris += this.plants.tris;
+    }
+    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) {
+      this.flowers.draw(mp, this.parts);
+      c.draws += this.flowers.draws;
+      c.tris += this.flowers.tris;
+    }
     if (nInst) {
       mp.setPipeline(this.pTerrain);
       mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
@@ -7137,16 +7990,6 @@ var Engine = class {
       mp.drawIndexed(this.gridIndexCount, nInst);
       c.draws++;
       c.tris += this.lod.tris;
-    }
-    if (this.parts.plants && this.plants.count && nInst) {
-      this.plants.draw(mp, cam, this._seen, this.plantReach);
-      c.draws += this.plants.draws;
-      c.tris += this.plants.tris;
-    }
-    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) {
-      this.flowers.draw(mp);
-      c.draws += this.flowers.draws;
-      c.tris += this.flowers.tris;
     }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig);
@@ -7170,6 +8013,12 @@ var Engine = class {
       mp.draw(4, this.sim.particleCount);
       c.draws++;
       c.tris += this.sim.particleCount * 2;
+    }
+    if (scene2.fx && scene2.fx.streaks) {
+      mp.setPipeline(this.pStreaks);
+      mp.draw(2 * (STREAK_SEG + 1), 12);
+      c.draws++;
+      c.tris += 12 * STREAK_SEG * 2;
     }
     if (scene2.hole && scene2.hole[3] > 0) {
       mp.setPipeline(this.pHole);
@@ -7389,7 +8238,7 @@ var Benchmark = class {
     this.ladder = null;
   }
   get duration() {
-    return this.script.reduce((a, s) => a + s.dur + (s.cost ? 21 : 0) + (s.ladder ? s.ladder.length * (s.rung || 4) : 0), 0);
+    return this.script.reduce((a, s) => a + s.dur + (s.cost ? s.parts ? s.parts.length * 1.6 + 1 : 21 : 0) + (s.ladder ? s.ladder.length * (s.rung || 4) : 0), 0);
   }
   start() {
     this.n = 0;
@@ -7422,7 +8271,7 @@ var Benchmark = class {
     this.segEnd = this.elapsed + s.dur;
     this.driver.begin(s);
     if (s.at) this.h.teleport(s.at[0], s.at[1], s.yaw || 0);
-    if (s.cost) this._beginCost(s.name);
+    if (s.cost) this._beginCost(s.name, s.parts);
     if (s.ladder) this._beginLadder(s);
     this.h.mark("bench: " + s.name);
   }
@@ -7488,9 +8337,9 @@ var Benchmark = class {
     }
   }
   // ---- what each part costs: off alone for a moment, compared with everything on just before and after
-  _beginCost(label) {
+  _beginCost(label, parts) {
     this.h.fixQuality(true);
-    this.cost = { label, parts: this.h.parts.slice(), idx: -1, phase: "base", frames: 0, samples: [], base: [], rows: [] };
+    this.cost = { label, parts: (parts || this.h.parts).slice(), idx: -1, phase: "base", frames: 0, samples: [], base: [], rows: [] };
   }
   _stepCost() {
     const c = this.cost;
@@ -7825,6 +8674,8 @@ var Sound = class {
     voice("stepA", "white", "bandpass", 900, 1);
     voice("stepB", "white", "bandpass", 900, 1);
     voice("tap", "pink", "bandpass", 600, 1);
+    voice("boom", "brown", "lowpass", 180, 0.7);
+    voice("crack", "white", "bandpass", 2600, 0.8);
     const hum = ctx.createGain();
     hum.gain.value = 0;
     hum.connect(out);
@@ -7908,13 +8759,38 @@ var Sound = class {
     else if (material === "wet") this._hit(name, 800, 1, 0.24 * k, 0.12);
     else this._hit(name, 340, 1.4, 0.26 * k, 0.07);
   }
-  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity
+  // Thunder (and a meteor striking, a ring of force): a sharp crack when near, then a long low roll. It comes as late
+  // as sound takes to cover the distance, and the further, the softer and the lower.
+  thunder(dist, power = 1, roll = 2.4) {
+    if (!this.ctx || this.ctx.state !== "running" || !this.v.boom) return;
+    const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900));
+    const b = this.v.boom;
+    b.f.frequency.setValueAtTime(90 + 260 * near, t);
+    b.g.gain.cancelScheduledValues(t);
+    b.g.gain.setValueAtTime(1e-4, t);
+    b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near));
+    b.g.gain.exponentialRampToValueAtTime(1e-4, t + roll * (0.6 + 0.6 * (1 - near)));
+    if (near > 0.2) {
+      const c = this.v.crack;
+      c.g.gain.cancelScheduledValues(t);
+      c.g.gain.setValueAtTime(1e-4, t);
+      c.g.gain.linearRampToValueAtTime(0.8 * near * k, t + 4e-3);
+      c.g.gain.exponentialRampToValueAtTime(1e-4, t + 0.18);
+    }
+  }
+  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, and the newer ones
   tap(i) {
     if (!this.ctx || this.ctx.state !== "running") return;
     if (i === 0) this._hit("tap", 900, 0.8, 0.7, 0.45);
     else if (i === 1) this._hit("tap", 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit("tap", 700, 0.9, 0.6, 0.5);
     else if (i === 4) this._hit("tap", 4200, 3, 0.5, 0.22);
+    else if (i === 5 || i === 12) return;
+    else if (i === 6 || i === 14) this.thunder(8, 0.7, 1.2);
+    else if (i === 7 || i === 11) this._hit("tap", 300, 0.7, 0.7, 0.6);
+    else if (i === 8) this._hit("tap", 3e3, 2, 0.35, 0.5);
+    else if (i === 9 || i === 13) this._hit("tap", 1800, 0.6, 0.4, 0.6);
+    else if (i === 10) this._hit("tap", 1200, 0.5, 0.5, 0.5);
     else {
       this._hit("tap", 90, 2, 0.9, 0.7);
       const t = this.ctx.currentTime;
@@ -7930,7 +8806,15 @@ var WIND3 = 0;
 var FIRE2 = 1;
 var WATER2 = 2;
 var GRAV = 3;
-var ICE = 4;
+var ICE2 = 4;
+var BOLT = 5;
+var EARTH2 = 6;
+var LAVA3 = 7;
+var GROW = 8;
+var GEYSER2 = 11;
+var METEOR2 = 12;
+var MIST2 = 13;
+var SHOCK = 14;
 var LADDER2 = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
 function testScript(totalSeconds = 600) {
   const s = [
@@ -8067,7 +8951,7 @@ function checkScript(place = "test") {
       at: [1560, 1500],
       yaw: 0.9,
       face: 0.9,
-      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND3, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE, hold: 4, pitch: 0.08, dir: [0, 1] }]
+      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND3, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE2, hold: 4, pitch: 0.08, dir: [0, 1] }]
     },
     {
       name: "among the pines: fire, wind into it, water on it, a lift",
@@ -8093,11 +8977,13 @@ function checkScript(place = "test") {
       yaw: 3.9,
       jumpEvery: 6,
       go: [[1340, 1790, "walk"], [1250, 1920, "sprint"], [1150, 2060, "sprint"], [1040, 2200, "sprint"]],
-      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
+      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE2 }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
     }
   ];
   if (place === "prairie") return [
     { name: "from the hill: grass and flowers, then a walk into them", dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, "walk"]] },
+    // (quality held at its starting levels while each part of the picture is switched off alone: what each costs)
+    { name: "what each part of the picture costs, in the flowers", dur: 1, cost: true, parts: ["draw: grass", "draw: flowers", "draw: terrain", "draw: plants", "draw: particles", "sim: grass near", "sim: flowers near"] },
     {
       name: "in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift",
       dur: 34,
@@ -8126,7 +9012,7 @@ function checkScript(place = "test") {
       at: [1250, 1560],
       yaw: -1.2,
       face: -1.2,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE, hold: 4, pitch: 0.08 }]
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE2, hold: 4, pitch: 0.08 }]
     },
     {
       name: "among the sunflowers: a crush, two winds against each other, a black hole",
@@ -8140,17 +9026,25 @@ function checkScript(place = "test") {
         { t: 13.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
         { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 },
         { t: 32, power: WATER2 },
-        { t: 34, power: ICE }
+        { t: 34, power: ICE2 }
       ]
     },
     {
-      name: "a run through the tall grass to the pond",
-      dur: 30,
-      at: [1536, 1700],
-      yaw: 3.3,
-      jumpEvery: 6,
-      go: [[1520, 1760, "sprint"], [1500, 1820, "sprint"], [1490, 1870, "run"], [1484, 1890, "walk"]],
-      casts: [{ t: 8, power: WIND3, hold: 5, pitch: 0.06, area: 0.3 }, { t: 18, power: FIRE2 }, { t: 22, power: GRAV, hold: 4, pitch: 0.06, dir: [0, 1], area: 0.3 }]
+      name: "the newer powers at the pond: a thunderstorm, a meteor, lava, a geyser, mist, a shockwave, a chasm, growth",
+      dur: 40,
+      at: [1480, 1838],
+      yaw: 3.14,
+      face: 3.14,
+      casts: [
+        { t: 1, power: BOLT, hold: 5, pitch: 0.1, area: 0.8 },
+        { t: 7.5, power: METEOR2, pitch: 0.12, area: 0.6 },
+        { t: 11, power: LAVA3, hold: 5, pitch: 0.16, area: 0.5 },
+        { t: 17.5, power: GEYSER2, hold: 4, pitch: 0.08, area: 0.5 },
+        { t: 22.5, power: MIST2, hold: 4, pitch: 0.1, area: 0.8 },
+        { t: 28, power: SHOCK, pitch: 0.12, area: 0.9 },
+        { t: 31, power: EARTH2, pitch: 0.14, area: 0.6 },
+        { t: 34, power: GROW, hold: 4, pitch: 0.16, area: 0.6 }
+      ]
     }
   ];
   if (place === "desert") return [
@@ -8179,9 +9073,9 @@ function checkScript(place = "test") {
       face: 2.75,
       casts: [
         { t: 2, power: WATER2, hold: 7, pitch: 0.07, dir: [0, 1] },
-        { t: 10, power: ICE, hold: 6, pitch: 0.07, area: 0.25 },
+        { t: 10, power: ICE2, hold: 6, pitch: 0.07, area: 0.25 },
         { t: 17, power: FIRE2, hold: 6, pitch: 0.07 },
-        { t: 24, power: ICE, hold: 4, pitch: 0.07, dir: [0, 1] },
+        { t: 24, power: ICE2, hold: 4, pitch: 0.07, dir: [0, 1] },
         { t: 29, power: GRAV, hold: 4, pitch: 0.07, dir: [0, -1], area: 0.3 }
       ]
     },
@@ -8198,7 +9092,7 @@ function checkScript(place = "test") {
         { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 },
         { t: 34, power: FIRE2 },
         { t: 36, power: WATER2 },
-        { t: 38, power: ICE }
+        { t: 38, power: ICE2 }
       ]
     }
   ];
@@ -8314,12 +9208,14 @@ var world = {
 var powers = new Powers(brushes);
 var sound = new Sound();
 var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
+var fx = { bolts: powers.bolts, meteors: powers.meteors, fogs: powers.fogs, flash: 0, fogY: new Float32Array(4), streaks: false };
 var scene = {
   camera,
   player,
   dt: 1 / 30,
   world,
   storm: 0,
+  fx,
   whirls: world.whirls,
   whirlY: new Float32Array(4),
   whirlOn: new Float32Array(4),
@@ -8378,6 +9274,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     await pacer.calibrate();
     shell.loading("Loading", 0.08, "Building the land");
     map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
+    powers.setMap(map);
+    powers.reset();
     setPlace(map.meta);
     if (engine) engine.destroy();
     engine = new Engine(gpu);
@@ -8420,8 +9318,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       }
     });
     governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine.sim.setSchedule(l) });
-    if (engine.plants.count) governor.addKnob({ name: "plants", kind: "work", levels: 3, level: 0, loss: [2, 5], gain: 0.4, apply: (l) => {
-      engine.plantReach = [1, 0.72, 0.5][l];
+    if (engine.plants.count) governor.addKnob({ name: "plants", kind: "work", levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: (l) => {
+      engine.plantReach = [1, 0.72, 0.5, 0.36][l];
     } });
     if (params.has("sched")) governor.force("simulation", +params.get("sched"));
     if (params.has("nogov")) governor.enabled = false;
@@ -8632,7 +9530,7 @@ function frame(t, interval) {
   rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
   if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
     lastChange = input.sizeChangedAt;
-    shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area), 1100);
+    shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel), 1100);
   }
   if (hint !== lastHint) {
     lastHint = hint;
@@ -8645,6 +9543,16 @@ function frame(t, interval) {
   world.sky.rainCall = powers.sky.rain;
   world.sky.rainX = powers.sky.rainX;
   world.sky.rainZ = powers.sky.rainZ;
+  world.sky.rainRadius = powers.sky.radius || 90;
+  fx.bolts = powers.bolts;
+  fx.meteors = powers.meteors;
+  fx.fogs = powers.fogs;
+  fx.flash = powers.flash;
+  world.fogs = powers.fogs;
+  for (let i = 0; i < 4; i++) fx.fogY[i] = powers.fogs[i * 4 + 3] > 0 ? map.solidAt(powers.fogs[i * 4], powers.fogs[i * 4 + 1]) : 0;
+  fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + powers.meteors[3] + powers.meteors[11] + powers.meteors[19] + powers.meteors[27] > 0;
+  for (const t2 of powers.thunder) sound.thunder(Math.hypot(t2.x - player.x, t2.z - player.z), t2.power);
+  for (const m of powers.impacts) sound.thunder(Math.hypot(m.x - player.x, m.z - player.z), Math.min(1, m.size / 6), 1.6);
   const stepNo = Math.floor(player.stride / 0.72);
   const side = stepNo & 1 ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
   world.footX = player.x + cy * side;
