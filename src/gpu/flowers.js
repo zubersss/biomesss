@@ -321,7 +321,9 @@ export class Flowers {
   async load(map, hdrFormat, depthState) {
     const { device, lFrame } = this.engine;
     this.map = map;
-    if (!map.bloom && !map.tall) return false;
+    // where the bloom power has grown flowers and grass since the map was built: one byte per block of the map
+    // (bit 0 small flowers, bit GRASS_KIND tall grass), so that those squares are drawn too
+    this.block = 12; this.nb = Math.ceil(map.size / this.block); this.grown = new Uint8Array(this.nb * this.nb);
     // every kind's three meshes in one pair of buffers: mesh[kind * 3 + detail]
     const verts = [], all = []; this.mesh = [];
     for (let kind = 0; kind < BUILD.length; kind++) for (let detail = 0; detail < 3; detail++) {
@@ -346,15 +348,47 @@ export class Flowers {
     return true;
   }
 
-  // Which kinds of flower grow in this square of the map (as the map was built): one bit per kind (and one for tall grass).
+  // Which kinds of flower grow in this square of the map (as the map was built, and where bloom has grown them since):
+  // one bit per kind (and one for tall grass).
   _kinds(x0, z0, s) {
     const m = this.map, n = m.n, bl = m.bloom, kd = m.bloomKind, c = m.cell;
-    const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
-    const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
     let bits = 0; const tl = m.tall;
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (bl && bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0); if (tl && tl[j * n + i] > 5) bits |= 1 << GRASS_KIND; }
+    if (bl || tl) {
+      const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
+      const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (bl && bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0); if (tl && tl[j * n + i] > 5) bits |= 1 << GRASS_KIND; }
+    }
+    if (this.anyGrown) {
+      const B = this.block, nb = this.nb, g = this.grown;
+      const a0 = Math.max(0, Math.floor(x0 / B)), a1 = Math.min(nb - 1, Math.floor((x0 + s) / B));
+      const b0 = Math.max(0, Math.floor(z0 / B)), b1 = Math.min(nb - 1, Math.floor((z0 + s) / B));
+      for (let j = b0; j <= b1; j++) for (let i = a0; i <= a1; i++) bits |= g[j * nb + i];
+    }
     return bits;
   }
+
+  // Marks where the bloom power is at work (brushes of kind 9): flowers and grass may stand there from now on.
+  markGrown(brushes) {
+    if (!this.grown) return;
+    const B = this.block, nb = this.nb, g = this.grown, mark = 1 | (1 << GRASS_KIND);
+    for (let k = 0; k < brushes.length; k += 12) {
+      if (brushes[k + 3] !== 9 || brushes[k + 6] <= 0) continue;
+      const x = brushes[k], z = brushes[k + 1], r = brushes[k + 2] + B;
+      // (a strip: the slid form works from where it started to where it is)
+      const x0 = brushes[k + 8] || x, z0 = brushes[k + 9] || z;
+      const lo = [Math.min(x, x0) - r, Math.min(z, z0) - r], hi = [Math.max(x, x0) + r, Math.max(z, z0) + r];
+      for (let j = Math.max(0, Math.floor(lo[1] / B)); j <= Math.min(nb - 1, Math.floor(hi[1] / B)); j++)
+        for (let i = Math.max(0, Math.floor(lo[0] / B)); i <= Math.min(nb - 1, Math.floor(hi[0] / B)); i++) {
+          const cx = (i + 0.5) * B, cz = (j + 0.5) * B;
+          // distance from the block's middle to the segment from where it started to where it is
+          const sx = x - x0, sz = z - z0, l2 = sx * sx + sz * sz, t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * sx + (cz - z0) * sz) / l2)) : 0;
+          if (Math.hypot(cx - (x0 + sx * t), cz - (z0 + sz * t)) <= r) { g[j * nb + i] |= mark; this.anyGrown = true; }
+        }
+    }
+  }
+
+  // Back to the map as built (a new place, or the world reset).
+  clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; }
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
   _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
@@ -391,9 +425,9 @@ export class Flowers {
     const sim = this.engine.sim;
     if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; return; }
     this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach); this.fade3 = GRASS.half * reach;
-    if (this.map.bloom) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (this.map.bloom || this.anyGrown) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
-    if (this.map.tall) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
+    if (this.map.tall || this.anyGrown) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
 

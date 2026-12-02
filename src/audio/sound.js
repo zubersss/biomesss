@@ -125,19 +125,27 @@ export class Sound {
     b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near)); b.g.gain.exponentialRampToValueAtTime(0.0001, t + roll * (0.6 + 0.6 * (1 - near)));
     if (near > 0.2) { const c = this.v.crack; c.g.gain.cancelScheduledValues(t); c.g.gain.setValueAtTime(0.0001, t); c.g.gain.linearRampToValueAtTime(0.8 * near * k, t + 0.004); c.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18); }
   }
-  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, and the newer ones
+  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space
   tap(i) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     if (i === 0) this._hit('tap', 900, 0.8, 0.7, 0.45);
     else if (i === 1) this._hit('tap', 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit('tap', 700, 0.9, 0.6, 0.5);
     else if (i === 4) this._hit('tap', 4200, 3.0, 0.5, 0.22);
-    else if (i === 5 || i === 12) return;                    // (a bolt and a meteor make their own sound when they strike)
-    else if (i === 6 || i === 14) this.thunder(8, 0.7, 1.2);
-    else if (i === 7 || i === 11) this._hit('tap', 300, 0.7, 0.7, 0.6);
-    else if (i === 8) this._hit('tap', 3000, 2.0, 0.35, 0.5);
-    else if (i === 9 || i === 13) this._hit('tap', 1800, 0.6, 0.4, 0.6);
-    else if (i === 10) this._hit('tap', 1200, 0.5, 0.5, 0.5);
+    else if (i === 5) return;                                 // (a bolt makes its own sound when it strikes)
+    else if (i === 6) this._hit('tap', 1800, 0.6, 0.4, 0.6);  // a soft breath of mist
+    else if (i === 7) this._hit('tap', 3000, 2.0, 0.35, 0.5); // bloom: a bright rustle
+    else if (i === 8) { this._hit('tap', 5200, 9.0, 0.55, 0.09); const t = this.ctx.currentTime, v = this.v.stepA;   // time stops: a tick, and a tock
+      v.f.frequency.setValueAtTime(3600, t + 0.32); v.f.Q.setValueAtTime(9, t + 0.32); v.g.gain.setValueAtTime(0.0001, t + 0.32); v.g.gain.linearRampToValueAtTime(0.4, t + 0.326); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42); }
+    else if (i === 9) this.whoosh(0.7);
     else { this._hit('tap', 90, 2.0, 0.9, 0.7); const t = this.ctx.currentTime; this.hum.gain.cancelScheduledValues(t); this.hum.gain.setValueAtTime(0.7, t); this.hum.gain.exponentialRampToValueAtTime(0.0001, t + 0.8); }
   }
+  // Something passing through space (a blink, a walk through a hole): a rising rush of air.
+  whoosh(strength = 1) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const v = this.v.tap, t = this.ctx.currentTime;
+    v.f.frequency.cancelScheduledValues(t); v.f.frequency.setValueAtTime(260, t); v.f.frequency.exponentialRampToValueAtTime(2600, t + 0.38); v.f.Q.setValueAtTime(1.4, t);
+    v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0.0001, t); v.g.gain.linearRampToValueAtTime(0.7 * strength, t + 0.12); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+  }
+
 }

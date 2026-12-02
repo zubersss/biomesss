@@ -28,7 +28,7 @@ ${FRAME}
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
-@group(1) @binding(19) var tLv : texture_2d<f32>;      // lava: molten (m), set hard as rock (m), heat of the molten lava
+@group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 ${FIELD_READ}
 ${SKY}
@@ -221,11 +221,12 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
     c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
   }
-  // ---- tall grass (the prairie's): from afar the ground is its colour, green or straw in broad swathes, and the
-  // wind's waves pass over it as paler bands (the same waves the grass near the eye leans in). Near the eye, where
-  // the clumps themselves are drawn, it is the shaded ground between them. Burnt, it is gone (the char shows).
-  if (F.grass[1].w > 0.5) {
-    let gk = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+  // ---- tall grass (the prairie's, and wherever bloom grows it): from afar the ground is its colour, green or straw
+  // in broad swathes, and the wind's waves pass over it as paler bands (the same waves the grass near the eye leans
+  // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
+  // wind or burnt, it is gone (the char shows).
+  {
+    let gk = textureSampleLevel(tGr, sLin, uv, 0.0).x;
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
@@ -354,25 +355,6 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     }
   }
 
-  // ---- lava: where it set it is black rock, rough; molten it glows, and as it cools a dark crust closes over it,
-  // cracked, with the glow showing in the cracks
-  let lv = textureSampleLevel(tLv, sLin, uv, 0.0);
-  var lavaGlow = vec3f(0.0);
-  if (lv.x + lv.y > 0.004) {
-    let rk = smoothstep(0.005, 0.12, lv.y + lv.x);
-    c = mix(c, vec3f(0.055, 0.05, 0.055) * (0.75 + 0.5 * nNear.r + 0.2 * nMid.g), rk);
-    n = normalize(n + vec3f(nNear.g - 0.5, 0.0, nNear.a - 0.5) * 0.6 * rk);
-    if (lv.x > 0.004) {
-      let m = smoothstep(0.004, 0.05, lv.x); let hot = smoothstep(780.0, 1150.0, lv.z);
-      let lodL = log2(max(px * 256.0 / 2.6, 1.0));
-      let fl = textureSampleLevel(tNoise, sTri, xz / 2.6 + vec2f(F.cam.w * 0.03, F.cam.w * 0.02), lodL);
-      let cracks = 1.0 - smoothstep(0.02, 0.10 + px * 0.2, abs(fl.r - fl.g));
-      // (a crust closes over it almost at once; only the hottest, freshest lava shows open, and the glow is orange-red)
-      let crust = smoothstep(0.05, 0.45, (1.0 - hot) + 0.3 * (nMid.r - 0.5) + 0.12);
-      c = mix(c, vec3f(0.04, 0.03, 0.03), m * crust);
-      lavaGlow = mix(vec3f(0.7, 0.08, 0.008), vec3f(2.3, 0.62, 0.06), hot) * m * mix(1.0, cracks * 0.9, crust) * (0.75 + 0.5 * fl.b);
-    }
-  }
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
   var ringDust = 0.0;
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
@@ -440,9 +422,43 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // (the glow of the fire on the ground flickers)
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
-  col += lavaGlow;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
+
+  // ---- the holes of space and time bent: shown on the ground they lie on
+  if (F.fx.w > 0.0) {
+    for (var i = 0; i < 2; i++) {
+      let h = F.portals[i]; if (h.w <= 0.0) { continue; }
+      let o = xz - h.xz; let d = length(o) / h.w;
+      if (d < 1.2) {
+        // a hole: dark arms turning into it (the way in one way, the way out the other), a bright rim
+        let spin = select(1.0, -1.0, i == 1);
+        let arms = 0.5 + 0.5 * sin(atan2(o.y, o.x) * 3.0 + spin * F.cam.w * 2.5 + d * 9.0 * spin);
+        let hue = select(vec3f(0.55, 0.30, 1.0), vec3f(0.20, 0.85, 0.80), i == 1);
+        let inside = (1.0 - smoothstep(0.90, 1.0, d)) * (0.55 + 0.4 * F.fx.y);
+        col = mix(col, mix(vec3f(0.012, 0.006, 0.024), hue * 0.45, arms * smoothstep(0.05, 0.95, d)), inside);
+        col += hue * 1.6 * (1.0 - smoothstep(0.0, 0.05 + px / h.w, abs(d - 0.97)));
+      }
+    }
+    for (var i = 0; i < 4; i++) {
+      let t = F.times[i]; if (t.w <= 0.0) { continue; }
+      let d = distance(xz, t.xy) / max(t.z, 0.5);
+      if (d < 1.05) {
+        // slowed: cold and pale; stopped: almost grey; sped up: warm; turned back: old, like a faded photograph
+        let what = i32(floor(t.w)); let shown = (0.35 + 0.65 * fract(t.w)) * (1.0 - smoothstep(0.5, 1.0, d));
+        let grey = vec3f(dot(col, vec3f(0.30, 0.59, 0.11)));
+        var hue = vec3f(0.55, 0.80, 1.0);
+        if (what == 1) { col = mix(col, grey * vec3f(0.82, 0.94, 1.18), shown * 0.55); }
+        else if (what == 2) { col = mix(col, col * vec3f(1.18, 1.03, 0.78), shown * 0.6); hue = vec3f(1.0, 0.80, 0.35); }
+        else if (what == 3) { col = mix(col, grey * vec3f(1.14, 0.96, 0.72), shown * 0.7); hue = vec3f(1.0, 0.62, 0.40); }
+        else { col = mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.88)); hue = vec3f(0.85, 0.90, 1.0); }
+        // its rim: a thin ring of light in twelve ticks, like a clock's face
+        let ang = atan2(xz.y - t.y, xz.x - t.x) * 1.9098593;
+        let tick = 0.45 + 0.55 * (1.0 - smoothstep(0.08, 0.16, abs(fract(ang) - 0.5)));
+        col += hue * (1.0 - smoothstep(0.0, 0.012 + px / t.z, abs(d - 1.0))) * tick * 0.9;
+      }
+    }
+  }
 
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);

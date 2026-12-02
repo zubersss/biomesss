@@ -77,8 +77,8 @@ export class Engine {
       P.earthDark || [0.36, 0.23, 0.15], P.earthLight || [0.50, 0.36, 0.24], P.sandDark || [0.62, 0.33, 0.15], P.sandLight || [0.78, 0.50, 0.25],
       P.gravelDark || [0.40, 0.31, 0.24], P.gravelLight || [0.52, 0.42, 0.33], P.turfDry || [0.52, 0.42, 0.20], P.turfGreen || [0.20, 0.30, 0.09], dustC];
     this.palette = new Float32Array(48); pal.forEach((c, i) => { this.palette[i * 4] = c[0]; this.palette[i * 4 + 1] = c[1]; this.palette[i * 4 + 2] = c[2]; this.palette[i * 4 + 3] = c[3] || 0; });
-    // ---- this place's flowers: three petal colours, the head's middle, stems (none: no flowers grow here)
-    const fw = map.bloom ? (map.meta.flowers || {}) : null;
+    // ---- this place's flowers: three petal colours, the head's middle, stems (every place has them: bloom grows them anywhere)
+    const fw = map.meta.flowers || {};
     this.flora = new Float32Array(24);
     if (fw) {
       const fc = fw.colors || [[1.0, 0.72, 0.10], [0.80, 0.16, 0.50], [0.98, 0.93, 0.78]];
@@ -87,9 +87,9 @@ export class Engine {
       this.flora.set(fw.centre || [0.45, 0.25, 0.05], 12); this.flora[15] = fw.height || 0.34;
       this.flora.set(fw.stem || [0.20, 0.30, 0.10], 16);
     }
-    // ---- this place's tall grass: green and dry (none: none grows here)
+    // ---- this place's tall grass: green and dry (every place: bloom grows it anywhere)
     this.grass = new Float32Array(8);
-    if (map.tall) { const gs = map.meta.grass || {}; this.grass.set(gs.green || [0.16, 0.30, 0.07], 0); this.grass.set(gs.dry || [0.56, 0.50, 0.22], 4); this.grass[7] = 1; }
+    { const gs = map.meta.grass || {}; this.grass.set(gs.green || [0.16, 0.30, 0.07], 0); this.grass.set(gs.dry || [0.56, 0.50, 0.22], 4); this.grass[7] = 1; }
     // ---- terrain
     this.lod = new TerrainLOD(map);
     { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; } this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
@@ -128,7 +128,7 @@ export class Engine {
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Lv', c, k)]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k)]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -185,12 +185,12 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
-    // ---- bolts of lightning and falling meteors: ribbons that face the eye, added to the picture
-    this.pStreaks = await renderPipeline(device, 'bolts and meteors', [this.lFrame], STREAKS, {
+    // ---- bolts of lightning and the rims of the holes of space: ribbons that face the eye, added to the picture
+    this.pStreaks = await renderPipeline(device, 'bolts and portals', [this.lFrame], STREAKS, {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
-    this._rings = new Float32Array(16);
+    this._rings = new Float32Array(16); this._times = new Float32Array(16);
 
     // ---- the black hole: one card that faces the eye
     this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
@@ -243,6 +243,7 @@ export class Engine {
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
+    this.flowers.markGrown(scene.world.brushes);
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; }
     const u = this.frameUBO.data, sky = scene.sky;
     u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
@@ -270,12 +271,22 @@ export class Engine {
     u.set(this.sim.streams, 136);
     if (scene.hole) u.set(scene.hole, 168);
     u.set(this.palette, 176);
-    // the newer powers: bolts, meteors, fog banks, a bolt's flash, rings of force (from the brushes), the ground under the fog
+    // the newer powers: bolts, mist and the height of its floors, a bolt's flash, rings of force and time bent (from
+    // the brushes), the holes of space
     const fx = scene.fx;
-    if (fx) { u.set(fx.bolts, 264); u.set(fx.meteors, 280); u.set(fx.fogs, 312); u[328] = fx.flash; u.set(fx.fogY, 348); }
-    { const r = this._rings, b = scene.world.brushes; r.fill(0); let n = 0;
-      for (let i = 0; i < 8 && n < 4; i++) { const k = i * 12; if (b[k + 3] === 15 && b[k + 6] > 0) { r[n * 4] = b[k]; r[n * 4 + 1] = b[k + 1]; r[n * 4 + 2] = b[k + 7]; r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1))); n++; } }
-      u.set(r, 332); }
+    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); }
+    { const r = this._rings, t = this._times, b = scene.world.brushes; r.fill(0); t.fill(0); let n = 0, m = 0;
+      for (let i = 0; i < 8; i++) {
+        const k = i * 12;
+        if (b[k + 3] === 15 && b[k + 6] > 0 && n < 4) { r[n * 4] = b[k]; r[n * 4 + 1] = b[k + 1]; r[n * 4 + 2] = b[k + 7]; r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1))); n++; }
+        else if (b[k + 3] === 16 && b[k + 6] > 0 && m < 4) {
+          // how much: slowed or stopped 0..1 as it is; sped up up to eight times as fast, shown as a part of that; turned back as it is
+          const md = Math.round(b[k + 7]), s = b[k + 6], how = md === 1 ? s / 7 : s;
+          t[m * 4] = b[k]; t[m * 4 + 1] = b[k + 1]; t[m * 4 + 2] = b[k + 2]; t[m * 4 + 3] = (md === 3 ? 4 : md + 1) + Math.min(0.999, Math.max(0.001, how)); m++;
+        }
+      }
+      u.set(r, 324); u.set(t, 348);
+      u[323] = m > 0 || (fx && fx.portals && (fx.portals[3] > 0 || fx.portals[7] > 0)) ? 1 : 0; }
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);

@@ -46,8 +46,12 @@ const world = { time: 0, dt: 1 / 30, brushes, whirls: new Float32Array(16), hole
 const powers = new Powers(brushes);
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
-// what the newer powers show: bolts, meteors, fog banks, a bolt's flash (filled from the powers each frame)
-const fx = { bolts: powers.bolts, meteors: powers.meteors, fogs: powers.fogs, flash: 0, fogY: new Float32Array(4), streaks: false };
+// the mist is blown by the wind as the simulation last reported it (about half a second old)
+powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
+// what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
+// (x, y, z, radius each; filled from the powers each frame)
+const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false };
+let portalWait = 0;           // a moment after passing through a hole of space before it can take the player again
 const scene = {
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
@@ -261,12 +265,34 @@ function frame(t, interval) {
   if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100); }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
-  // what the newer powers show: bolts, meteors, fog banks (and the ground under each), a bolt's flash; and what is heard of them
-  fx.bolts = powers.bolts; fx.meteors = powers.meteors; fx.fogs = powers.fogs; fx.flash = powers.flash; world.fogs = powers.fogs;
-  for (let i = 0; i < 4; i++) fx.fogY[i] = powers.fogs[i * 4 + 3] > 0 ? map.solidAt(powers.fogs[i * 4], powers.fogs[i * 4 + 1]) : 0;
-  fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + powers.meteors[3] + powers.meteors[11] + powers.meteors[19] + powers.meteors[27] > 0;
+  // space: a blink carries the player to where they aimed; walking into the way in brings them out of the way out
+  const moveTo = (x, z) => { x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z)); player.place(x, map.solidAt(x, z), z, player.yaw); camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1); };
+  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z); events.mark('blink'); }
+  portalWait = Math.max(0, portalWait - dt);
+  if (portalWait === 0 && powers.throughPortal) {
+    const to = powers.throughPortal(player.x, player.z);
+    if (to) {
+      // out a little beyond the middle of the way out, the way the player was going, so as not to land on its rim
+      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.cos(player.yaw), uz = sp > 0.3 ? player.vz / sp : Math.sin(player.yaw);
+      const vx = player.vx, vz = player.vz;
+      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5); player.vx = vx; player.vz = vz; portalWait = 1.2; events.mark('through a portal');
+    }
+  }
+  // what the newer powers show: bolts, mist (and the height of its floors: the ground, or as high as the lift has
+  // carried it), a bolt's flash, the holes of space; and what is heard of them
+  fx.bolts = powers.bolts; fx.fogs = powers.fogs; fx.flash = powers.flash;
+  world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals;
+  const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
+  for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
+  { const pt = powers.portals, o = fx.portals; o.fill(0);
+    if (pt && pt[3] > 0) {
+      const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
+      o[0] = pt[0]; o[1] = map.solidAt(pt[0], pt[1]); o[2] = pt[1]; o[3] = r;
+      if (pt[7] > 0) { o[4] = pt[4]; o[5] = map.solidAt(pt[4], pt[5]); o[6] = pt[5]; o[7] = r; }
+    }
+    fx.linked = pt && pt[7] > 0 ? 1 : 0; }
+  fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] > 0;
   for (const t of powers.thunder) sound.thunder(Math.hypot(t.x - player.x, t.z - player.z), t.power);
-  for (const m of powers.impacts) sound.thunder(Math.hypot(m.x - player.x, m.z - player.z), Math.min(1, m.size / 6), 1.6);
   // feet: a print each time one comes down, and a stir when wading
   const stepNo = Math.floor(player.stride / 0.72);
   const side = (stepNo & 1) ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
@@ -365,7 +391,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset') { engine.sim.reset(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset') { engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {

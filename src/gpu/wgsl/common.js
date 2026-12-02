@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 352;
+export const FRAME_FLOATS = 364;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -43,15 +43,18 @@ struct Frame {
   // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
   grass : array<vec4f, 2>,
   // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
-  // meteors falling, two entries each (x, y, z where they will strike, how far through their fall 0..1 | the way they
-  // come from x, z, how big (m), 1 if grazing); fog banks (x, z, radius, how thick 0..1); fx: x the flash of a bolt
-  // 0..1; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the ground's height under each fog bank
+  // puffs of mist (x, z, radius, how thick 0..1) and the height of each one's floor (the ground under it, raised by
+  // as far as the lift has carried it); fx: x the flash of a bolt 0..1, y 1 when the two holes of space are linked,
+  // z 1 when there is any mist; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the holes
+  // of space (x, y, z, radius; 0: none; the first is the way in); time bent (x, z, radius, what: 1 slowed, 2 sped up,
+  // 3 turned back, 4 stopped, and how much as the part after the point; 0: none)
   bolts : array<vec4f, 4>,
-  meteors : array<vec4f, 8>,
-  fogs : array<vec4f, 4>,
+  fogs : array<vec4f, 8>,
+  fogY : array<vec4f, 2>,
   fx : vec4f,
   rings : array<vec4f, 4>,
-  fogY : vec4f,
+  portals : array<vec4f, 2>,
+  times : array<vec4f, 4>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
@@ -79,9 +82,8 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   if (kind == 0) { return vec4f(0.0); }
   var c = vec3f(0.56, 0.89, 0.82);
   if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
-  else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.79, 0.64, 0.42); } else if (kind == 8) { c = vec3f(1.0, 0.35, 0.16); }
-  else if (kind == 9) { c = vec3f(0.50, 0.88, 0.42); } else if (kind == 10) { c = vec3f(0.95, 0.97, 1.0); } else if (kind == 11) { c = vec3f(0.94, 0.78, 0.48); }
-  else if (kind == 12) { c = vec3f(0.50, 0.91, 1.0); } else if (kind == 13) { c = vec3f(1.0, 0.70, 0.42); } else if (kind == 14) { c = vec3f(0.77, 0.80, 0.85); } else if (kind == 15) { c = vec3f(1.0, 0.54, 0.85); }
+  else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.86, 0.91, 0.96); } else if (kind == 8) { c = vec3f(0.50, 0.88, 0.42); }
+  else if (kind == 9) { c = vec3f(1.0, 0.82, 0.45); } else if (kind == 10) { c = vec3f(0.62, 0.52, 1.0); }
   let glow = F.reticle2.w;
   let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
   let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
@@ -145,17 +147,19 @@ fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
 // to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
 // behind it to the fog's own colour, lit by the sun and the sky.
 fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
-  if (F.fogs[0].w + F.fogs[1].w + F.fogs[2].w + F.fogs[3].w <= 0.0) { return col; }
+  if (F.fx.z <= 0.0) { return col; }
   let ro = F.cam.xyz; let rd = -view;
   var tau = 0.0;
-  for (var i = 0; i < 4; i++) {
+  for (var i = 0; i < 8; i++) {
     let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
     let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
     let disc = b * b - a * c; if (disc <= 0.0) { continue; }
     let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
     if (t1 <= t0) { continue; }
-    let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - F.fogY[i];
-    tau += (t1 - t0) * f.w * 0.11 * (1.0 - smoothstep(6.0, 20.0, ymid));
+    // a puff on the ground is a bank about fifteen metres deep; one the lift has carried up is a cloud with a floor
+    let floor = F.fogY[i / 4][i % 4];
+    let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - floor;
+    tau += (t1 - t0) * f.w * 0.11 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
   }
   let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
   return mix(fogC, col, exp(-tau));

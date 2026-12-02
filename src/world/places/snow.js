@@ -24,6 +24,10 @@ export const meta = {
   palette: { rockDark: [0.20, 0.21, 0.23], rockLight: [0.42, 0.43, 0.45], rockPale: [0.58, 0.58, 0.58], banding: 0.25,
     earthDark: [0.17, 0.15, 0.12], earthLight: [0.30, 0.27, 0.22], sandDark: [0.42, 0.38, 0.32], sandLight: [0.58, 0.54, 0.46],
     gravelDark: [0.26, 0.26, 0.27], gravelLight: [0.44, 0.44, 0.45], turfDry: [0.36, 0.33, 0.18], turfGreen: [0.14, 0.22, 0.09] },
+  // none grow here by themselves; these are what the bloom power brings up: alpine flowers (gentian blue, white,
+  // alpenrose pink), and short mountain grass
+  flowers: { colors: [[0.16, 0.30, 0.92], [0.97, 0.97, 0.95], [0.92, 0.36, 0.56]], centre: [0.90, 0.74, 0.20], stem: [0.16, 0.30, 0.12], cup: 0.45, head: 0.08, height: 0.28 },
+  grass: { green: [0.14, 0.28, 0.08], dry: [0.46, 0.44, 0.22] },
 };
 
 const VALLEY = [[2420, 560], [2160, 800], [1900, 1080], [1660, 1340], [1500, 1560], [1340, 1790], [1150, 2060], [930, 2330], [700, 2600], [440, 2860], [150, 3110]];

@@ -1,7 +1,8 @@
 import { FRAME } from './common.js';
-// Bolts of lightning and falling meteors: bright streaks drawn as ribbons that face the eye, added to the picture.
-// Instances 0..3: the bolts' cores (white, thin); 4..7: their glow (blue, wide); 8..11: meteors (a white-hot head and
-// a long tail back along the way they came). Every instance is one triangle strip of 2 x (SEG + 1) corners.
+// Bolts of lightning and the rims of the holes of space: bright streaks drawn as ribbons that face the eye, added to
+// the picture. Instances 0..3: the bolts' cores (white, thin); 4..7: their glow (blue, wide); 8, 9: the rims of the
+// way in (violet) and the way out (teal), a ring standing just off the ground; 10, 11: their wide soft glow.
+// Every instance is one triangle strip of 2 x (SEG + 1) corners (a ring's last corner meets its first).
 export const STREAK_SEG = 14;
 export const STREAKS = /* wgsl */`
 ${FRAME}
@@ -32,18 +33,17 @@ fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
     if (ii < 4u) { width = 0.35; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick; }
     else { width = 3.2; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick; }
   } else {
-    let m0 = F.meteors[(ii - 8u) * 2u]; let m1 = F.meteors[(ii - 8u) * 2u + 1u];
-    if (m0.w <= 0.0 || m0.w >= 1.0) { return o; }
-    // it comes in from high up on the far side (a grazing one low and long), and strikes at the end of its fall
-    // (about thirty degrees up: steep enough to read as falling, low enough to be seen coming from the far side)
-    let come = normalize(vec3f(m1.x, select(0.6, 0.22, m1.w > 0.5), m1.y));
-    let travel = select(320.0, 300.0, m1.w > 0.5);
-    let head = vec3f(m0.x, m0.y, m0.z) + come * travel * (1.0 - m0.w);
-    let tail = 24.0 + m1.z * 4.0;
-    p = head + come * tail * k * k;
-    tang = come;
-    width = (0.6 + m1.z * 0.28) * mix(1.6, 0.15, k);
-    col = mix(vec3f(4.0, 3.2, 2.2) * 3.0, vec3f(2.2, 0.55, 0.08), smoothstep(0.0, 0.35, k)) * (1.0 - k);
+    // a hole of space: a ring of light round its rim, turning slowly, brighter where it is linked to the other
+    let w = ii - 8u; let h = F.portals[w % 2u];
+    if (h.w <= 0.0) { return o; }
+    let a = k * 6.2831853 + F.cam.w * select(0.7, -0.7, (w % 2u) == 1u);
+    let wob = 1.0 + 0.04 * sin(a * 5.0 + F.cam.w * 3.0);
+    p = vec3f(h.x + cos(a) * h.w * wob, h.y + 0.5 + 0.25 * sin(a * 3.0 + F.cam.w * 2.0), h.z + sin(a) * h.w * wob);
+    tang = normalize(vec3f(-sin(a), 0.0, cos(a)));
+    let linked = 0.55 + 0.45 * F.fx.y;
+    let hue = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), (w % 2u) == 1u);
+    if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }
+    else { width = 1.6; col = hue * 0.9 * linked; }
   }
   let toEye = normalize(F.cam.xyz - p);
   let across = normalize(cross(tang, toEye));

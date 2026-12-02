@@ -6,7 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, LAVA, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -25,7 +25,7 @@ const CYCLE = 8;               // steps after which the pattern of current copie
 // made fire run faster down wind (the fire test caught it).
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
-const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3], 'lava': [2, 0] };
+const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3] };
 export const SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, 'sand and snow': [2, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [2, 1] },
@@ -132,13 +132,19 @@ export class Sim {
     const Gd = this.field('G', n, R32);              // the ground as it is now (the map's ground less what gravity has pressed out of it)
     const E = this.field('E', n, F16);               // marks: cracked 0..1, pressed down (m), flattened 0..1
     const B = this.field('B', n, F16);               // flowers: how thickly they grow, petals left, scorched, frosted
-    const Lv = this.field('Lv', n, F16);             // lava: molten (m), set hard as rock (m), heat of the molten lava
-    // as the map was built: fuel, crowns, flowers (what the growth power brings back); never changes
+    const Gr = this.field('Gr', n, F16);             // grass: how tall it stands now 0..1 (bloom grows it, a hard wind mows it, fire burns it)
+    // as the map was built: fuel, crowns, flowers, grass (what bloom and rewind bring back); never changes
     this.tOrig = texture2D(device, 'as built', n, n, 'rgba8unorm', USE.sampled);
-    { const d = new Uint8Array(n * n * 4), so = map.soil, bl = map.bloom; for (let k = 0; k < n * n; k++) { d[k * 4] = Math.round(255 * Math.min(1, so[k * 4])); d[k * 4 + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3])); d[k * 4 + 2] = bl ? bl[k] : 0; }
+    { const d = new Uint8Array(n * n * 4), so = map.soil, bl = map.bloom, tl = map.tall; for (let k = 0; k < n * n; k++) { d[k * 4] = Math.round(255 * Math.min(1, so[k * 4])); d[k * 4 + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3])); d[k * 4 + 2] = bl ? bl[k] : 0; d[k * 4 + 3] = tl ? tl[k] : 0; }
       device.queue.writeTexture({ texture: this.tOrig }, d, { bytesPerRow: n * 4 }, [n, n]); }
     const Orig = { f: this.tOrig, type: 'float' };
-    this.hasFlowers = !!map.bloom;                   // (a map that grows none never runs their stages)
+    // ... and the sand, snow, water and ice as built (what turning time back brings back)
+    this.tL0 = texture2D(device, 'layers as built', n, n, 'rgba16float', USE.sampled);
+    { const d = new Uint16Array(n * n * 4), ly = map.layers, ice = map.ice; for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(ly[k * 4]); d[k * 4 + 1] = toHalf(ly[k * 4 + 1]); d[k * 4 + 2] = toHalf(ly[k * 4 + 3]); d[k * 4 + 3] = ice ? toHalf(ice[k]) : 0; }
+      device.queue.writeTexture({ texture: this.tL0 }, d, { bytesPerRow: n * 8 }, [n, n]); }
+    const L0 = { f: this.tL0, type: 'float' };
+    // flowers can be grown anywhere now (the bloom power), so their stages run on every map
+    this.hasFlowers = true;
     this.floraOn = false;                            // set each frame by the picture: are any near enough to draw one by one?
     this.flora = new Float32Array(4);                // first cell of their square x, z; cell size; half the width they fade within
     this.flowerBuf = device.createBuffer({ label: 'flowers near', size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
@@ -146,9 +152,9 @@ export class Sim {
     this.giantsOn = false; this.flora2 = new Float32Array(4);
     this.giantBuf = device.createBuffer({ label: 'giants near', size: GIANT_GRID * GIANT_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     // the tall grass has the finest square of all; how tall it grows where is the second number of the kinds picture
-    this.hasGrass = !!map.tall; this.grassOn = false; this.flora3 = new Float32Array(4);
+    this.hasGrass = true; this.grassOn = false; this.flora3 = new Float32Array(4);
     this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
-    const kn = map.bloomKind || map.tall ? n : 1;
+    const kn = n;
     this.tKind = texture2D(device, 'flower kinds and grass', kn, kn, 'rg8unorm', USE.sampled);
     { const d = new Uint8Array(kn * kn * 2), bk = map.bloomKind, tl = map.tall;
       if (kn > 1) for (let k = 0; k < n * n; k++) { if (bk) d[k * 2] = bk[k]; if (tl) d[k * 2 + 1] = tl[k]; }
@@ -179,27 +185,26 @@ export class Sim {
     this.probeHold = 0;
     this.streams = new Float32Array(32);          // winds a power is driving now: x, z, radius, speed | direction x, z, -, - (four of them)
     this.coverRead = { buf: device.createBuffer({ label: 'cover read', size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
-    this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverN = nw; this.coverFresh = false;
+    this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverWind = new Float32Array(nw * nw * 2); this.coverN = nw; this.coverFresh = false;
     if (!Sim.halfTable) { const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const sg = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023; t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024); } Sim.halfTable = t; }
 
     // Every stage reads the old copies of the fields, except inputs marked fresh.
     this.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
-    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }], [D, V], { samplers: 1 });
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, { f: Lv }], [Lf, A, M, H], { samplers: 1 });
-    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, { f: Lv }, Orig], [S, X, Gd, E], { samplers: 1 });
-    this.declare('lava', LAVA, [{ f: Lv }, { f: H }, { f: V }], [Lv]);
+    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1 });
+    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0], [Lf, A, M, H], { samplers: 1 });
+    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig], [S, X, Gd, E], { samplers: 1 });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
-    this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E)], [Cover]);
+    this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
-    this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Lv }], [B], { samplers: 1 });
-    this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.flowerBuf] });
-    this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.grassBuf] });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, { f: Lv }], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B, Gr], { samplers: 1 });
+    this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
+    this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.grassBuf] });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
     this.reset();
@@ -224,6 +229,7 @@ export class Sim {
       B: () => { const d = new Uint16Array(n * n * 4), bl = map.bloom, one = toHalf(1); if (bl) for (let k = 0; k < n * n; k++) if (bl[k]) { d[k * 4] = toHalf(bl[k] / 255); d[k * 4 + 1] = one; } return d; },
       // lit everywhere to begin with; the shadows grow in over the first frames
       Sh: f => { const d = new Uint16Array(f.n * f.n * 4), k = n / f.n; for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) { const c = (j * k) * n + i * k, h = toHalf(map.ground[c] + map.layers[c * 4] + map.layers[c * 4 + 1]), o = (j * f.n + i) * 4; d[o] = h; d[o + 2] = h; d[o + 3] = h; } return d; },
+      Gr: () => { const d = new Uint16Array(n * n * 4), tl = map.tall; if (tl) for (let k = 0; k < n * n; k++) if (tl[k]) d[k * 4] = toHalf(tl[k] / 255); return d; },
       grav: f => { const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1); for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one; return d; },
     };
     for (const f of Object.values(this.fields)) {
@@ -237,7 +243,7 @@ export class Sim {
 
   destroy() {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
-    this.tGround?.destroy(); this.tKind?.destroy(); this.tOrig?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
+    this.tGround?.destroy(); this.tKind?.destroy(); this.tOrig?.destroy(); this.tL0?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
     this.coverRead?.buf.destroy();
   }
@@ -287,8 +293,6 @@ export class Sim {
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], o = ns * 8;
       if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
-      // (a blizzard or a sandblast blows the way it is sent, harder the more of it is used)
-      else if ((kind === 10 || kind === 11) && b[k + 7] > 0.5 && b[k + 7] < 1.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.3; st[o + 3] = 9 + 30 * b[k + 11]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
       else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
       else if (kind === 4 && ((b[k + 7] > 0.5 && b[k + 7] < 1.5) || (b[k + 7] > 2.5 && b[k + 11] > 0)) && b[k + 6] > 0) heavy = 1;
     }
@@ -302,11 +306,24 @@ export class Sim {
     u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
     u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4); u.set(this.flora3, SIM_FLORA + 8);
-    // the newer powers: fog banks, and flags so that the stages need not look for what is not there
-    const fg = world.fogs; let anyFog = 0; for (let i = 0; i < 4; i++) { const d = fg ? fg[i * 4 + 3] : 0; u[SIM_FOGS + i * 4] = fg ? fg[i * 4] : 0; u[SIM_FOGS + i * 4 + 1] = fg ? fg[i * 4 + 1] : 0; u[SIM_FOGS + i * 4 + 2] = fg ? fg[i * 4 + 2] : 0; u[SIM_FOGS + i * 4 + 3] = d; if (d > 0) anyFog = 1; }
-    let mEarth = 0, mStrike = 0, mPour = 0;
-    for (let i = 0; i < MAX_BRUSHES; i++) { const kind = b[i * 12 + 3]; if (b[i * 12 + 6] <= 0) continue; if (kind === 7) mEarth = 1; else if (kind === 6 || kind === 13 || kind === 15) mStrike = 1; else if (kind >= 8 && kind <= 12) mPour = 1; }
-    u[SIM_MORE] = mEarth; u[SIM_MORE + 1] = mStrike; u[SIM_MORE + 2] = mPour; u[SIM_MORE + 3] = anyFog;
+    // the mist: up to eight puffs (x, z, radius, how thick); a puff the lift has carried up no longer touches the ground
+    const fg = world.fogs, fr = world.fogRise; let anyFog = 0;
+    for (let i = 0; i < 8; i++) {
+      const o = SIM_FOGS + i * 4, have = fg && fg.length >= i * 4 + 4;
+      const rise = fr && fr.length > i ? fr[i] : 0, t = Math.min(1, Math.max(0, (rise - 4) / 6)), d = have ? fg[i * 4 + 3] * (1 - t * t * (3 - 2 * t)) : 0;
+      u[o] = have ? fg[i * 4] : 0; u[o + 1] = have ? fg[i * 4 + 1] : 0; u[o + 2] = have ? fg[i * 4 + 2] : 0; u[o + 3] = d > 0 ? d : 0; if (d > 0) anyFog = 1;
+    }
+    // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
+    let mTime = 0, mStrike = 0, mBloom = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) { const kind = b[i * 12 + 3]; if (b[i * 12 + 6] <= 0) continue; if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1; }
+    u[SIM_MORE] = mTime; u[SIM_MORE + 1] = mStrike; u[SIM_MORE + 2] = mBloom; u[SIM_MORE + 3] = anyFog;
+    // the two holes of space: what falls in at the first comes out at the second, a whole number of cells away
+    const pt = world.portals, cell = this.map.cell;
+    if (pt && pt[3] > 0 && pt[7] > 0) {
+      const di = Math.round((pt[4] - pt[0]) / cell), dj = Math.round((pt[5] - pt[1]) / cell);
+      u[SIM_PORTAL] = pt[0]; u[SIM_PORTAL + 1] = pt[1]; u[SIM_PORTAL + 2] = pt[2]; u[SIM_PORTAL + 3] = di || dj ? Math.min(1, pt[3]) : 0;
+      u[SIM_PORTAL + 4] = pt[4]; u[SIM_PORTAL + 5] = pt[5]; u[SIM_PORTAL + 6] = di; u[SIM_PORTAL + 7] = dj;
+    } else { for (let i = 0; i < 8; i++) u[SIM_PORTAL + i] = 0; }
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -368,8 +385,8 @@ export class Sim {
     if (cr.pending) {
       cr.pending = false; cr.busy = true;
       cr.buf.mapAsync(GPUMapMode.READ).then(() => {
-        const src = new Uint16Array(cr.buf.getMappedRange()), t = Sim.halfTable, a = this.cover, b = this.coverWater;
-        for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; }
+        const src = new Uint16Array(cr.buf.getMappedRange()), t = Sim.halfTable, a = this.cover, b = this.coverWater, w = this.coverWind;
+        for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
         cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
       }, () => { cr.busy = false; });
     }
@@ -389,6 +406,13 @@ export class Sim {
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
       this.smallGate = Math.max(0, Math.min(1, (5 - (this.seeThrough - this.puffs)) / 2));
     }, () => { r.busy = false; });
+  }
+
+  // The wind at a spot as the simulation last reported it (about half a second old), m/s along x and z.
+  windAt(x, z) {
+    const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
+    const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
+    return this.coverFresh ? [w[k], w[k + 1]] : [this.map.meta.wind[0], this.map.meta.wind[1]];
   }
 
   // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.
