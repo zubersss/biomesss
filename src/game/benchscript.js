@@ -4,10 +4,11 @@
 // A segment: { name, dur (s), at: [x, z] (jump there first), yaw, face (direction to look when standing),
 //              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here), ladder: [units...], rung (s),
 //              casts: [{ t, power, hold (s; none = tap), area, dir, pitch, yaw, sweep, jump }] }
-// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice. area: place on the size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about
-// 13 m) if none. dir: the way the thumb slides on the cast pad, [right, up]; none = the thumb stays put.
+// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space. area: place on the
+// size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about 13 m) if none. dir: the way the thumb slides on the cast pad,
+// [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
-const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4, BOLT = 5, EARTH = 6, LAVA = 7, GROW = 8, SNOW = 9, SAND = 10, GEYSER = 11, METEOR = 12, MIST = 13, SHOCK = 14;
+const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4, BOLT = 5, MIST = 6, GROW = 7, TIME = 8, SPACE = 9;
 
 // Units of pure load added per frame on each rung of the ladder (one unit is about 0.14 ms of work at full clock).
 const LADDER = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
@@ -83,10 +84,13 @@ export function checkScript(place = 'test') {
     { name: 'among the sunflowers: a crush, two winds against each other, a black hole', dur: 36, at: [1600, 1496], yaw: 0.785, face: 0.785,
       casts: [{ t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 }, { t: 8, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 13.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
               { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 }, { t: 32, power: WATER }, { t: 34, power: ICE }] },
-    { name: 'the newer powers at the pond: a thunderstorm, a meteor, lava, a geyser, mist, a shockwave, a chasm, growth', dur: 40, at: [1480, 1838], yaw: 3.14, face: 3.14,
-      casts: [{ t: 1, power: BOLT, hold: 5, pitch: 0.10, area: 0.8 }, { t: 7.5, power: METEOR, pitch: 0.12, area: 0.6 }, { t: 11, power: LAVA, hold: 5, pitch: 0.16, area: 0.5 },
-              { t: 17.5, power: GEYSER, hold: 4, pitch: 0.08, area: 0.5 }, { t: 22.5, power: MIST, hold: 4, pitch: 0.10, area: 0.8 }, { t: 28, power: SHOCK, pitch: 0.12, area: 0.9 },
-              { t: 31, power: EARTH, pitch: 0.14, area: 0.6 }, { t: 34, power: GROW, hold: 4, pitch: 0.16, area: 0.6 }] },
+    // (a thunderstorm; mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
+    // blink, and water poured into the entrance. The blink is held 0.15 s, still a tap, while the view tips down:
+    // a hop of a few metres that stays out of the entrance, so the water at the same aim as the pair falls into it)
+    { name: 'lightning, mist, bloom, time and space at the pond', dur: 40, at: [1480, 1838], yaw: 3.14, face: 3.14,
+      casts: [{ t: 1, power: BOLT, hold: 5, pitch: 0.10, area: 0.8 }, { t: 6.5, power: MIST, hold: 4, pitch: 0.10, area: 0.8 }, { t: 11.5, power: WIND, hold: 4.5, pitch: 0.10, dir: [1, 0], area: 0.6, str: 0.7 },
+              { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 }, { t: 22.5, power: TIME, hold: 3, pitch: 0.12, area: 0.6 }, { t: 27, power: TIME, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
+              { t: 31.5, power: SPACE, hold: 2, pitch: 0.12, dir: [0, 1], str: 0.6, area: 0.3 }, { t: 35, power: SPACE, hold: 0.15, pitch: 1.2 }, { t: 36.5, power: WATER, hold: 3, pitch: 0.12 }] },
   ];
   if (place === 'desert') return [
     { name: 'oasis from the rock, then down into the grass', dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, 'walk']] },
