@@ -721,12 +721,12 @@ var Powers = class {
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;
     const whole = pw === WIND && area >= WHOLE;
     let ax = aim.x, az = aim.z;
-    const ay = aim.y;
     const ddx = ax - player2.x, ddz = az - player2.z, dist = Math.hypot(ddx, ddz);
     if (dist > REACH) {
       ax = player2.x + ddx / dist * REACH;
       az = player2.z + ddz / dist * REACH;
     }
+    const ay = player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -1078,7 +1078,9 @@ var ICONS = {
   mist: '<path d="M3 7h13M6 11h15M3 15h14M7 19h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   time: '<path d="M6 3h12M6 21h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.500 3c0 4.500 4.500 6 4.500 9s-4.500 4.500-4.500 9M16.500 3c0 4.500-4.500 6-4.500 9s4.500 4.500 4.500 9" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/><path d="M9.400 6.500h5.200c-.6 1.600-2.600 2.400-2.600 3.800 0-1.400-2-2.200-2.600-3.800zM8.700 20.200c.8-2.600 3.300-3 3.300-5 0 2 2.500 2.400 3.300 5z" fill="currentColor"/>',
   space: '<circle cx="12" cy="12" r="8.600" fill="none" stroke="currentColor" stroke-width="2.200"/><path d="M12 6.800l1.300 3.900 3.900 1.300-3.900 1.300L12 17.200l-1.300-3.900L6.800 12l3.900-1.300z" fill="currentColor"/>',
-  jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>'
+  jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
+  // a wing: three feathers fanning up and out from the shoulder
+  fly: '<path d="M3.500 18.500Q7.500 7 20.500 3.500Q17.500 12.500 3.500 18.500zM5 20Q12 12.500 21.500 10.500Q16.500 17 5 20zM7 21.500Q13 17.500 20 17Q14.500 21 7 21.500z" fill="currentColor"/>'
 };
 var MAX_POINTERS = 6;
 var ROLE_NONE = 0;
@@ -1098,6 +1100,9 @@ var TouchControls = class {
     this.lookDY = 0;
     this.jumpPressed = false;
     this.jumpHeld = false;
+    this.flyPressed = false;
+    this.descend = false;
+    this.flying = false;
     this.sel = 0;
     this.page = 0;
     this.area = 0.2;
@@ -1144,6 +1149,7 @@ var TouchControls = class {
     this.elAim = mk("tc-aim");
     const svg = (name) => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
     this.elJump = mk("tc-btn tc-jump", svg("jump"));
+    this.elFly = mk("tc-btn tc-fly", svg("fly"));
     this.elSel = [0, 1, 2, 3, 4].map((i) => mk("tc-btn tc-sel tc-" + POWERS[i], svg(POWERS[i])));
     this.elPage = mk("tc-btn tc-page", '<div class="tc-dots">' + "<i></i>".repeat(PAGES) + "</div>");
     this.elPad = mk("tc-pad tc-" + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
@@ -1163,7 +1169,7 @@ var TouchControls = class {
     this.W = W;
     this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));
-    const rPad = 46 * s, rJ = 29 * s, rS = 19 * s;
+    const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
     const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
@@ -1181,7 +1187,9 @@ var TouchControls = class {
       const a = 236 * Math.PI / 180, rr = 138 * s;
       place(this.elPage, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, "page");
     }
-    place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, "jump");
+    const jx = px - rPad - 16 * s - rJ;
+    place(this.elJump, jx, H - 16 * s - rJ, rJ, "jump");
+    place(this.elFly, jx - rJ - 12 * s - rF, H - 16 * s - rF, rF, "fly");
     place(this.elPad, px, py, rPad, "pad");
     this.elMeter.style.left = px - 30 + "px";
     this.elMeter.style.top = py - rPad - 24 * s + "px";
@@ -1249,6 +1257,14 @@ var TouchControls = class {
     this.root.style.visibility = on ? "visible" : "hidden";
     if (!on) this.releaseAll();
   }
+  // The game says whether the player is flying: the fly button is lit while they are.
+  setFlying(on) {
+    on = !!on;
+    if (on === this.flying) return;
+    this.flying = on;
+    this.elFly.classList.toggle("flying", on);
+    if (this._keys.size) this._keyMoves();
+  }
   releaseAll() {
     for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1) this._release(i, performance.now());
     this._keys.clear();
@@ -1256,6 +1272,7 @@ var TouchControls = class {
     this.moveX = this.moveY = 0;
     this.sprint = false;
     this.jumpHeld = false;
+    this.descend = false;
     if (this.cast.down) this._castEnd(performance.now());
   }
   // Call once per frame after reading: clears the per-frame parts.
@@ -1263,6 +1280,7 @@ var TouchControls = class {
     this.lookDX = 0;
     this.lookDY = 0;
     this.jumpPressed = false;
+    this.flyPressed = false;
     const c = this.cast;
     c.pressed = false;
     if (c.released) {
@@ -1371,7 +1389,8 @@ var TouchControls = class {
       if (b.kind === "jump") {
         this.jumpPressed = true;
         this.jumpHeld = true;
-      } else if (b.kind === "page") this.setPage(this.page + 1);
+      } else if (b.kind === "fly") this.flyPressed = true;
+      else if (b.kind === "page") this.setPage(this.page + 1);
       else this.setSel(this.page * PER_PAGE + b.kind);
     } else if (this._inSize(x, y)) {
       this._role[s] = ROLE_SIZE;
@@ -1465,8 +1484,9 @@ var TouchControls = class {
       this.elMeter.textContent = q ? Math.round(q * 2.5) + "%" : "";
     }
   }
-  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-4 choose a power, [ and ] change the size,
-  // F casts, and the arrow keys held with F send it that way.
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, [ and ] change the size,
+  // E casts, and the arrow keys held with E send it that way. F takes off or stops flying; in flight space rises and
+  // shift or C sinks.
   _key(e, down) {
     if (!this.enabled || e.repeat) return;
     const k = e.key.toLowerCase();
@@ -1474,13 +1494,8 @@ var TouchControls = class {
     if (down) this._keys.add(k);
     else this._keys.delete(k);
     const K = this._keys;
-    if ("wasd".includes(k) || k === "shift") {
-      const x = (K.has("d") ? 1 : 0) - (K.has("a") ? 1 : 0), y = (K.has("w") ? 1 : 0) - (K.has("s") ? 1 : 0);
-      const l = Math.hypot(x, y) || 1;
-      this.moveX = x / l;
-      this.moveY = y / l;
-      this.sprint = K.has("shift") && (x !== 0 || y !== 0);
-    } else if (k === " ") {
+    if ("wasd".includes(k) || k === "shift" || k === "c") this._keyMoves();
+    else if (k === " ") {
       if (down) this.jumpPressed = true;
       this.jumpHeld = down;
     } else if (k >= "1" && k <= "5") {
@@ -1489,9 +1504,11 @@ var TouchControls = class {
       if (down) this.setPage(this.page + 1);
     } else if (k === "[" || k === "]") {
       if (down) this.setArea(this.area + (k === "]" ? 0.05 : -0.05));
-    } else if (k === "f") {
+    } else if (k === "e") {
       if (down) this._castBegin(now, 0, 0);
       else this._castEnd(now);
+    } else if (k === "f") {
+      if (down) this.flyPressed = true;
     }
     if (k >= "6" && k <= "9" && down) this._keyMag = (+k - 5) / 4;
     if (k.startsWith("arrow") && this.cast.down) {
@@ -1506,6 +1523,16 @@ var TouchControls = class {
       }
       this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
+  }
+  // WASD from the keys held; shift sprints on foot, and in flight shift (or C) sinks instead
+  _keyMoves() {
+    const K = this._keys;
+    const x = (K.has("d") ? 1 : 0) - (K.has("a") ? 1 : 0), y = (K.has("w") ? 1 : 0) - (K.has("s") ? 1 : 0);
+    const l = Math.hypot(x, y) || 1;
+    this.moveX = x / l;
+    this.moveY = y / l;
+    this.sprint = !this.flying && K.has("shift") && (x !== 0 || y !== 0);
+    this.descend = this.flying && (K.has("shift") || K.has("c"));
   }
 };
 
@@ -2084,6 +2111,26 @@ var RUN = 4.8;
 var SPRINT = 8;
 var JUMP = 5.4;
 var G = 9.81;
+var FLY = {
+  takeOff: 7.5,
+  // the leap up into flight, m/s (it slows to a hover about four metres up)
+  boost: 1.6,
+  // the stick pushed to its rim (or sprint) flies this many times faster
+  respond: 1.6,
+  // how quickly the flight answers the stick (the speed wanted is reached in a second or two)
+  accel: 28,
+  // ... but never changing speed by more than this, m/s each second
+  low: 0.6,
+  // the feet skim no lower than this over the ground, m
+  level: 0.05,
+  // the camera this close to level (radians) flies level, so holding a height is easy
+  top: 1400
+  // no higher than this, m (the game sets it for each map)
+};
+function flySpeed(h) {
+  h = Math.max(0, h);
+  return h < 100 ? 10 + 0.15 * h : Math.min(60, 25 + (h - 100) * 35 / 300);
+}
 var Player = class {
   constructor() {
     this.x = 0;
@@ -2101,6 +2148,10 @@ var Player = class {
     this.airTime = 0;
     this.stride = 0;
     this.landed = 0;
+    this.flying = false;
+    this.flyBlend = 0;
+    this.altitude = 0;
+    this.airSpeed = 0;
   }
   place(x, y, z, yaw = 0) {
     this.x = x;
@@ -2109,8 +2160,24 @@ var Player = class {
     this.vx = this.vy = this.vz = 0;
     this.yaw = yaw;
     this.onGround = true;
+    this.flying = false;
+    this.altitude = 0;
   }
-  // input: { moveX, moveY, sprint, jumpPressed }     camYaw: direction the camera looks
+  // Takes off: a leap up into flight (from the ground, from the water, or in mid-air).
+  takeOff() {
+    this.flying = true;
+    this.onGround = false;
+    this.swimming = false;
+    this.airTime = 0;
+    this.vy = Math.max(this.vy, FLY.takeOff);
+  }
+  // Stops flying: the player falls as from a jump, keeping the way they were going.
+  stopFlying() {
+    this.flying = false;
+    this.airTime = 0;
+  }
+  // input: { moveX, moveY, sprint, jumpPressed, jumpHeld, flyPressed, descend }     camYaw: direction the camera looks
+  // camPitch: how far it looks down (radians; below 0 looks up). Only flying uses it.
   // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ, ... }
   //   solid   height of the solid surface under the player (ground + sand + snow)
   //   water   depth of water there
@@ -2120,7 +2187,18 @@ var Player = class {
   //   ice     thickness of ice underfoot, m
   //   flowX, flowZ     the water's current there, m/s (0 if not known)
   //   shockX, shockZ   the push of a ring of force running past: which way, by how hard (about 0..1; 0 if none)
-  update(dt, input, camYaw, around2) {
+  //   heightAt(x, z)   the solid surface anywhere (for flying: the ground under where the flight has just taken them)
+  //   top     the highest a flyer may go, m
+  update(dt, input, camYaw, around2, camPitch = 0) {
+    if (input.flyPressed) {
+      if (this.flying) this.stopFlying();
+      else this.takeOff();
+    }
+    this.flyBlend = clamp(this.flyBlend + (this.flying ? dt : -dt) * 2, 0, 1);
+    if (this.flying) {
+      this._fly(dt, input, camYaw, camPitch, around2);
+      return;
+    }
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     let wx = input.moveX * cos + input.moveY * sin, wz = input.moveX * sin - input.moveY * cos;
@@ -2210,10 +2288,120 @@ var Player = class {
       this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10);
     }
     if (this.onGround) this.stride += this.speed * dt;
+    this.altitude = Math.max(0, this.y - floor - Math.max(0, around2.water));
+    this.airSpeed = Math.hypot(this.vx, this.vy, this.vz);
+  }
+  // Flying: no gravity. Forward on the stick flies the way the camera looks, up or down with it (look down and push
+  // to dive, look up to climb); sideways goes sideways, level. The jump button held rises straight up (on a keyboard
+  // Space rises, Shift or C sinks). Let go of everything and the flight slows to a hover. The ground cannot be flown
+  // into (the flight slides along it), nor the sky above `top`. Water flown into ends the flight in a swim.
+  // What pushes a walker pushes a flyer more: a strong wind carries them off, the powers' gravity lifts, crushes and
+  // draws them in (near the ground: high above it the powers' gravity does not reach).
+  _fly(dt, input, camYaw, camPitch, around2) {
+    const solidHere = around2.heightAt ? around2.heightAt(this.x, this.z) : around2.solid;
+    const water = Math.max(0, around2.water || 0);
+    const h = this.y - solidHere - water, cruise = flySpeed(h);
+    const top = around2.top === void 0 ? FLY.top : around2.top;
+    const p = Math.sign(camPitch) * Math.max(0, Math.abs(camPitch) - FLY.level);
+    const sy = Math.sin(camYaw), cy = Math.cos(camYaw), sp = Math.sin(p), cp = Math.cos(p);
+    const fx2 = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
+    const mx = clamp(input.moveX || 0, -1, 1), my = clamp(input.moveY || 0, -1, 1), mag = Math.hypot(mx, my), k = mag > 1 ? 1 / mag : 1;
+    const go = cruise * (input.sprint ? FLY.boost : 1) * k;
+    let wx = (my * fx2 + mx * rx) * go, wy = my * fy * go, wz = (my * fz + mx * rz) * go;
+    const climb = Math.max(5, 0.6 * cruise);
+    if (input.jumpHeld) wy += climb;
+    if (input.descend) wy -= climb;
+    wy = Math.min(wy, (top - this.y) * 1.5);
+    const wind = Math.hypot(around2.windX, around2.windZ), carried = Math.min(0.6, wind * 0.015);
+    wx += around2.windX * carried;
+    wz += around2.windZ * carried;
+    const a = 1 - Math.exp(-FLY.respond * dt);
+    let ax = (wx - this.vx) * a, ay = (wy - this.vy) * a, az = (wz - this.vz) * a;
+    const al = Math.hypot(ax, ay, az), lim = FLY.accel * dt;
+    if (al > lim) {
+      ax *= lim / al;
+      ay *= lim / al;
+      az *= lim / al;
+    }
+    this.vx += ax;
+    this.vy += ay;
+    this.vz += az;
+    const near = 1 - smoothstep(30, 60, h);
+    this.vx += (around2.pullX + 20 * (around2.shockX || 0)) * near * dt;
+    this.vz += (around2.pullZ + 20 * (around2.shockZ || 0)) * near * dt;
+    this.vy += (-G * (around2.gravity - 1) + around2.pullY) * near * dt;
+    this.vx = clamp(this.vx, -150, 150);
+    this.vy = clamp(this.vy, -120, 120);
+    this.vz = clamp(this.vz, -150, 150);
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.z += this.vz * dt;
+    const solid = around2.heightAt ? around2.heightAt(this.x, this.z) : around2.solid, floor = solid + FLY.low;
+    if (this.y < floor) {
+      this.y = floor;
+      let gx = around2.slopeX || 0, gz = around2.slopeZ || 0;
+      if (around2.heightAt) {
+        gx = (around2.heightAt(this.x + 0.7, this.z) - around2.heightAt(this.x - 0.7, this.z)) / 1.4;
+        gz = (around2.heightAt(this.x, this.z + 0.7) - around2.heightAt(this.x, this.z - 0.7)) / 1.4;
+      }
+      const nl = Math.hypot(gx, 1, gz), nx = -gx / nl, ny = 1 / nl, nz = -gz / nl;
+      const into = this.vx * nx + this.vy * ny + this.vz * nz;
+      if (into < 0) {
+        this.vx -= into * nx;
+        this.vy -= into * ny;
+        this.vz -= into * nz;
+      }
+    }
+    if (this.y > top) {
+      this.y = top;
+      if (this.vy > 0) this.vy = 0;
+    }
+    this.onGround = false;
+    this.landed = 0;
+    this.airTime = 0;
+    this.gait = 0;
+    this.inWater = 0;
+    this.swimming = false;
+    this.speed = Math.hypot(this.vx, this.vz);
+    this.airSpeed = Math.hypot(this.vx, this.vy, this.vz);
+    this.altitude = Math.max(0, this.y - solid - water);
+    const want = this.speed > 2 ? Math.atan2(this.vx, -this.vz) : camYaw;
+    this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * (this.speed > 2 ? 6 : 2));
+    if (water > 0.3 && this.y < around2.solid + water - 0.25 && this.vy < 0.5) this.stopFlying();
+  }
+  // The rim of the map is a wall of storm: within `zone` metres of the edge the air closes in and the wind there pushes
+  // back toward the middle, harder the further out. A flyer meets it head on: the air thickens against flying
+  // outward, so even at full speed they are stopped short of the edge. Returns how far into the storm the player
+  // is, 0..1.
+  stormWall(dt, size, zone = 150) {
+    const rim = Math.min(this.x, this.z, size - this.x, size - this.z), edge = Math.max(0, Math.min(1, 1 - rim / zone));
+    if (edge > 0) {
+      const cx = size / 2 - this.x, cz = size / 2 - this.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
+      this.vx += cx / cl * push;
+      this.vz += cz / cl * push;
+      if (this.flying) {
+        const out = -(this.vx * cx + this.vz * cz) / cl;
+        if (out > 0) {
+          const cut = out * (1 - Math.exp(-4 * edge * dt));
+          this.vx += cx / cl * cut;
+          this.vz += cz / cl * cut;
+        }
+      }
+      this.x = Math.max(6, Math.min(size - 6, this.x));
+      this.z = Math.max(6, Math.min(size - 6, this.z));
+      if (this.flying) {
+        if (this.x <= 6 && this.vx < 0 || this.x >= size - 6 && this.vx > 0) this.vx = 0;
+        if (this.z <= 6 && this.vz < 0 || this.z >= size - 6 && this.vz > 0) this.vz = 0;
+      }
+    }
+    return edge;
   }
 };
 
 // src/game/camera.js
+var PITCH_DOWN = 1.25;
+var PITCH_DOWN_FLYING = 1.55;
+var PITCH_UP = -1.05;
 var FollowCamera = class {
   constructor() {
     this.yaw = 0;
@@ -2239,6 +2427,11 @@ var FollowCamera = class {
     this.aim = { x: 0, y: 0, z: 0, hit: false, dist: 0 };
     this._d = this.dist;
     this.zeroToOne = true;
+    this.fly = 0;
+    this.flyDist = 8;
+    this.altitude = 0;
+    this._flying = false;
+    this._level = 0;
   }
   snap(player2) {
     this.yaw = player2.yaw;
@@ -2248,32 +2441,50 @@ var FollowCamera = class {
   }
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player2, aspect, heightAt2) {
+    const flying = !!player2.flying;
+    if (flying && !this._flying && !(player2.flyBlend >= 1)) this._level = 1;
+    this._flying = flying;
+    if (this._level > 0) {
+      this._level = flying ? this._level - dt : 0;
+      if (lookDX === 0 && lookDY === 0 && this.pitch > 0) this.pitch = damp(this.pitch, 0, 3, dt);
+      else this._level = 0;
+    }
+    this.fly = clamp(this.fly + (flying ? dt : -dt) * 1.5, 0, 1);
     this.yaw += lookDX * this.sens;
-    this.pitch = clamp(this.pitch + lookDY * this.sens, -1.05, 1.25);
+    const was = this.pitch;
+    this.pitch = Math.max(PITCH_UP, this.pitch + lookDY * this.sens);
+    if (flying) this.pitch = Math.min(this.pitch, PITCH_DOWN_FLYING);
+    else if (this.pitch > PITCH_DOWN) this.pitch = was > PITCH_DOWN ? Math.max(PITCH_DOWN, Math.min(this.pitch, damp(was, PITCH_DOWN - 0.02, 3, dt))) : PITCH_DOWN;
     if (this._fx === void 0) {
       this._fx = player2.x;
       this._fy = player2.y;
       this._fz = player2.z;
     }
-    this._fx = damp(this._fx, player2.x, 18, dt);
-    this._fz = damp(this._fz, player2.z, 18, dt);
-    this._fy = damp(this._fy, player2.y, 9, dt);
+    const follow = 18 + 22 * this.fly;
+    this._fx = damp(this._fx, player2.x, follow, dt);
+    this._fz = damp(this._fz, player2.z, follow, dt);
+    this._fy = damp(this._fy, player2.y, 9 + 31 * this.fly, dt);
     const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
     const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
     const fx2 = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
     this.dx = fx2;
     this.dy = fy;
     this.dz = fz;
-    const shoulder = 0.55;
+    const speed = player2.airSpeed === void 0 ? player2.speed : player2.airSpeed;
+    const far = clamp(0.55 * smoothstep(0, 300, player2.altitude || 0) + 0.45 * clamp(speed / 60, 0, 1), 0, 1);
+    this.flyDist = damp(this.flyDist, 8 + 22 * far, 1.5, dt);
+    const back = this.dist + (this.flyDist - this.dist) * this.fly;
+    const shoulder = 0.55, lift = 0.12 * back * this.fly;
     this.tx = this._fx + rx * shoulder;
-    this.ty = this._fy + 1.72;
+    this.ty = this._fy + 1.72 + lift;
     this.tz = this._fz + rz * shoulder;
-    let want = this.dist * (1 + Math.min(0.5, player2.speed * 0.02));
+    let want = back * (1 + Math.min(0.5, player2.speed * 0.02) * (1 - this.fly));
     let free = want;
-    for (let i = 1; i <= 8; i++) {
-      const d = want * i / 8, ex = this.tx - fx2 * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
-      if (ey < heightAt2(ex, ez) + 0.35) {
-        free = Math.max(0.8, want * (i - 1) / 8);
+    const steps = this.fly > 0 ? 16 : 8;
+    for (let i = 1; i <= steps; i++) {
+      const d = want * i / steps, ex = this.tx - fx2 * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
+      if (ey < heightAt2(ex, ez) + 0.35 + 0.4 * this.fly) {
+        free = Math.max(0.8, want * (i - 1) / steps);
         break;
       }
     }
@@ -2281,25 +2492,28 @@ var FollowCamera = class {
     this.x = this.tx - fx2 * this._d;
     this.y = this.ty - fy * this._d;
     this.z = this.tz - fz * this._d;
-    const floor = heightAt2(this.x, this.z) + 0.3;
+    const ground = heightAt2(this.x, this.z), floor = ground + 0.3 + 0.4 * this.fly;
     if (this.y < floor) this.y = floor;
-    lookAt(this.view, this.x, this.y, this.z, this.x + fx2, this.y + fy, this.z + fz);
+    this.altitude = this.y - ground;
+    lookAt(this.view, this.x, this.y, this.z, this.x + fx2, this.y + fy, this.z + fz, sy * sp, cp, -cy * sp);
     if (this.zeroToOne) perspectiveZO(this.proj, this.fov, aspect, this.near, this.far, true);
     else perspectiveNO(this.proj, this.fov, aspect, this.near, this.far);
     mul(this.viewProj, this.proj, this.view);
     invert(this.invViewProj, this.viewProj);
-    this._findAim(heightAt2);
+    this._findAim(heightAt2, flying ? this.altitude : 0);
   }
-  // Where the middle of the picture meets the ground (or a point in the air if it meets none).
-  _findAim(heightAt2) {
+  // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks
+  // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
+  _findAim(heightAt2, high = 0) {
     const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz;
+    const reach = high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
     let t = this._d + 0.5, prev = t, step = 0.75;
     a.hit = false;
-    for (let i = 0; i < 72 && t < 420; i++) {
+    for (let i = 0; i < tries && t < reach; i++) {
       const h = heightAt2(ox + dx * t, oz + dz * t);
       if (oy + dy * t < h) {
         let lo = prev, hi = t;
-        for (let k = 0; k < 6; k++) {
+        for (let k = 0; k < halve; k++) {
           const m = (lo + hi) * 0.5;
           if (oy + dy * m < heightAt2(ox + dx * m, oz + dz * m)) hi = m;
           else lo = m;
@@ -5584,7 +5798,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 368;
+var FRAME_FLOATS = 380;
 var FRAME = (
   /* wgsl */
   `
@@ -5643,6 +5857,11 @@ struct Frame {
   portals : array<vec4f, 2>,
   times : array<vec4f, 4>,
   drift : vec4f,        // how far the waves over grass and water have travelled (x, z, m) | how far the wind has blown (x, z, m)
+  crown : vec4f,        // the colour of this place's tree crowns seen from afar (rgb); 1 if any trees grow here
+  farLand : vec4f,      // the land beyond the map's edge: its height (m), how high its hills rise (m), how wide they are (m),
+                        // how sharp their crests 0..1 (0 height: none, the map's edge goes on as it is)
+  farMat : vec4f,       // what lies on the land beyond: sand (m), snow (m, off the steep faces), how much grows 0..1, how much
+                        // of the map's forest is borrowed (mirrored out from the edge) 0..1
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -6073,6 +6292,28 @@ struct VOut {
   @location(3) water : f32,        // water depth at this vertex
 }
 
+// Beyond the map's edge the land goes on to the horizon: hills of the place's own kind (low dunes and mesas past the
+// desert, mountains round the snow, rolling ground round the prairie), from noise, rising out of the map's own edge
+// over a few hundred metres. (Stretching the edge outward made a flat plain with straight seams running off it.)
+fn outsideBy(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
+fn farHeight(xz : vec2f) -> f32 {
+  let q = xz / F.farLand.z;
+  let a = textureSampleLevel(tNoise, sTri, q * 0.37 + vec2f(0.13, 0.71), 0.0);
+  let b = textureSampleLevel(tNoise, sTri, q + vec2f(0.41, 0.27), 0.0);
+  let c = textureSampleLevel(tNoise, sTri, q * 2.7 + vec2f(0.77, 0.05), 0.0);
+  var n = a.r * 0.55 + b.g * 0.30 + c.b * 0.15;
+  n = mix(n, 1.0 - abs(n * 2.0 - 1.0), F.farLand.w);
+  return F.farLand.x + (n - 0.35) * F.farLand.y;
+}
+fn landAt(xz : vec2f) -> f32 {
+  let h = fieldBilinear(tH, xz).r;
+  let o = outsideBy(xz);
+  if (o <= 0.0 || F.farLand.z <= 0.0) { return h; }
+  return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
+}
+// (where the land beyond borrows what lies on it: the map's own ground, mirrored out from its edge)
+fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
+
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
@@ -6080,12 +6321,12 @@ struct VOut {
   let d = distance(xz, F.cam.xz);
   let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
-  let h = fieldBilinear(tH, xz).r;
-  let depth = fieldBilinear(tD, xz).r;
+  let h = landAt(xz);
+  let depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
-  let hx0 = fieldBilinear(tH, xz - vec2f(e, 0.0)).r; let hx1 = fieldBilinear(tH, xz + vec2f(e, 0.0)).r;
-  let hz0 = fieldBilinear(tH, xz - vec2f(0.0, e)).r; let hz1 = fieldBilinear(tH, xz + vec2f(0.0, e)).r;
+  let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
+  let hz0 = landAt(xz - vec2f(0.0, e)); let hz1 = landAt(xz + vec2f(0.0, e));
   var o : VOut;
   o.world = vec3f(xz.x, h + depth, xz.y);
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
@@ -6114,7 +6355,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
-  let uv = xz / F.map.x;
+  let beyond = F.farLand.z > 0.0 && outsideBy(xz) > 0.0;
+  let uv = select(xz / F.map.x, mirrorUV(xz / F.map.x), beyond);
   let toEye = F.cam.xyz - v.world;
   let dist = length(toEye);
   let view = toEye / dist;
@@ -6135,14 +6377,36 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
 
   // ---- the fields
-  let L = textureSampleLevel(tL, sLin, uv, 0.0);
-  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
-  let S = textureSampleLevel(tS, sLin, uv, 0.0);
-  let X = textureSampleLevel(tX, sLin, uv, 0.0);
-  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
-  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  var L = textureSampleLevel(tL, sLin, uv, 0.0);
+  var Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  var S = textureSampleLevel(tS, sLin, uv, 0.0);
+  var X = textureSampleLevel(tX, sLin, uv, 0.0);
+  var P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
+  var Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
-  let E = textureSampleLevel(tE, sLin, uv, 0.0);
+  var E = textureSampleLevel(tE, sLin, uv, 0.0);
+  // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
+  if (F.farMat.y > 0.0 && px > 0.12 && !beyond) {
+    let o = 0.9 / F.map.z;
+    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(o, -o), 0.0).y
+                + textureSampleLevel(tL, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(-o, -o), 0.0).y);
+  }
+  // (beyond the edge: plain ground of the place's own kind, nothing that has happened, none of the map's landmarks;
+  // across a band at the edge the map's own ground turns into it, so that no straight line shows where the map ends)
+  let bk = select(0.0, smoothstep(-80.0, 40.0, outsideBy(xz)), F.farLand.z > 0.0);
+  if (bk > 0.0) {
+    L = mix(L, vec4f(F.farMat.x, F.farMat.y * (1.0 - smoothstep(0.8, 1.3, slope)), 0.0, 0.0), bk);
+    S.z = mix(S.z, F.farMat.z, bk); X.y = mix(X.y, X.y * F.farMat.w, bk);
+  }
+  if (beyond) { Vw = vec4f(0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
+  // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
+  // lying across the wind beyond the desert, broken ground elsewhere)
+  if (bk > 0.0) {
+    n = normalize(n + (vec3f(nFar.g - 0.5, 0.0, nFar.b - 0.5) * 0.55 + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.12) * bk);
+    let dune = sin(dot(xz, F.wind.xy) / 55.0 + nFar.r * 8.0 + nFar.a * 5.0);
+    n = normalize(n + vec3f(F.wind.x, 0.0, F.wind.y) * dune * 0.28 * smoothstep(0.25, 0.75, nFar.a) * bk * step(0.5, F.farMat.x));
+  }
   let depth = Vw.w;
   let ground = v.world.y - v.water;                                    // height of the solid surface here
   let wet = clamp(S.x, 0.0, 1.0);
@@ -6208,7 +6472,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 
   // ---- sand
   let sandCover = smoothstep(0.015, 0.20, L.x);
-  let snowCover = smoothstep(0.0, 0.12, L.y);
+  // (from afar thin snow is a grey-white blend, mottled: a hard edge at a set depth turned the 3 m cells into specks)
+  let farK = smoothstep(0.6, 2.5, px);
+  // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
+  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + (nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
@@ -6296,9 +6563,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // lean with the wind as the flowers do, so a far field ripples as the wind passes over it. The giants (dandelion,
   // daisy, sunflower) are painted the same way, a metre to a flower, in their own colours.
   if (F.flora[0].w > 0.5) {
-    let B = textureSampleLevel(tB, sLin, uv, 0.0);
+    var B = textureSampleLevel(tB, sLin, uv, 0.0);
+    if (beyond) { B.x = 0.0; }
     if (B.x > 0.004) {
-      let kind = i32(textureLoad(tKind, clamp(vec2i(xz / F.map.y), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
+      let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
       var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
       var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
@@ -6317,15 +6585,22 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
+      // (a field of giants seen from above is their heads and their leaves between them, not one colour)
+      if (kind > 0) { fcol = mix(fcol, stems, 0.3 * smoothstep(0.3, 0.9, view.y)) * (0.8 + 0.4 * nNear.r); }
       var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
         sc *= 0.84 + 0.32 * flNoise(q / (0.31 * big), 23u);
-        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
+        // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
+        if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.3, 0.9, view.y)); }
+        // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
+        // field they hide it)
+        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.9 / max(view.y, 0.14)));
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
       }
+      if (kind > 0) { cover *= mix(1.0, 0.6, smoothstep(0.4, 0.95, view.y)); }
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
@@ -6365,6 +6640,24 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     }
   }
 
+  // ---- tree crowns seen from afar: where the trees are too far off to draw one by one (a few pixels each), the
+  // forest is painted as its crowns: clumps of the place's leaf colour, darker in the gaps between them
+  if (F.crown.w > 0.5) {
+    let farW = smoothstep(0.7, 1.8, dist * F.misc.w);
+    let o = 1.2 / F.map.z;
+    var xb = 0.0;
+    if (farW > 0.0) {
+      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(o, -o), 0.0).y
+                 + textureSampleLevel(tX, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(-o, -o), 0.0).y);
+      if (beyond) { xb *= F.farMat.w; }
+    }
+    if (xb > 0.02) {
+      let clump = smoothstep(0.35, 0.65, nMid.g * 0.6 + nNear.r * 0.4);
+      let cover = smoothstep(0.04, 0.45, xb) * mix(0.6, 1.0, clump) * farW;
+      c = mix(c, F.crown.rgb * (0.75 + 0.5 * nMid.b) * mix(0.7, 1.15, clump), cover);
+      n = normalize(n + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.6 * cover);
+    }
+  }
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
   var ringDust = 0.0;
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
@@ -6376,8 +6669,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
   lit *= 0.25 + 0.75 * skyMap.y;
-  // under the palms: dappled shade that stirs a little
-  let leafy = smoothstep(0.0, 2.5, Sh.w - ground);
+  // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
+  let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w));
   lit *= 1.0 - leafy * (0.30 + 0.55 * smoothstep(0.38, 0.62, nNear.r + 0.06 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
@@ -6808,7 +7101,8 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let flat = marks.z; let taken = marks.w;        // flattened by heavy gravity; torn out by a black hole
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   let h = fieldBilinear(tH, base).r;
-  let toCam = distance(base, F.cam.xz);
+  // (how far it is from the eye, height and all: seen from high up a plant is far away however near it stands below)
+  let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   var p = p0; var o : VOut;
 
   // ---- how much of it is left: grass and scrub by the fuel on the ground, a palm's fronds by its canopy
@@ -6835,8 +7129,12 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
   // the forest, thick as it is now, does not fill the picture with a single tree)
   if (pine && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
-  p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
-  if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  // (a tree too small to see as a tree, a few pixels across, is let go: the ground's painting shows the forest's crowns
+  // from there, soft, where the tiny trees would only flicker into a crosshatch)
+  let pxSize = select(1.2, 7.0, kind <= 1) * size / max(toCam * F.misc.w, 1e-4);
+  let shown = smoothstep(2.5, 5.0, pxSize);
+  p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
+  if (toCam > reach || shown <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
@@ -6988,7 +7286,7 @@ var Plants = class {
     return true;
   }
   // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
-  draw(pass, cam, seen, scale = 1) {
+  draw(pass, cam, seen, scale = 1, above = 0) {
     if (!this.pipeline) return;
     const sim = this.engine.sim, half = this.half;
     pass.setPipeline(this.pipeline);
@@ -7001,7 +7299,7 @@ var Plants = class {
       const ch = k.chunks, far = k.reach * (k.reach > 1e3 ? 1 : scale) + half * 1.42;
       for (let i = 0; i < ch.length; i += 4) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
-        if (dx * dx + dz * dz > far * far) continue;
+        if (dx * dx + dz * dz + (k.reach > 1e3 ? 0 : above * above) > far * far) continue;
         if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
         const m = k.far && dx * dx + dz * dz > k.far.beyond * k.far.beyond ? k.far : k;
         pass.drawIndexed(m.indexCount, ch[i + 1], m.firstIndex, m.baseVertex, ch[i]);
@@ -7503,6 +7801,17 @@ var Flowers = class {
       sim.grassOn = false;
       return;
     }
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 14) / 26));
+    if (low <= 0) {
+      sim.floraOn = false;
+      sim.giantsOn = false;
+      sim.grassOn = false;
+      this.fade = 0;
+      this.fade2 = 0;
+      this.fade3 = 0;
+      return;
+    }
+    reach *= low;
     this.fade = SMALL.half * reach;
     this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
     this.fade3 = GRASS.half * reach;
@@ -7745,7 +8054,7 @@ var FIGURE = (
   `
 ${FRAME}
 ${SKY}
-struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, -
+struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, flying 0..1
 @group(1) @binding(0) var<uniform> O : Fig;
 @group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
 @group(1) @binding(2) var sLin : sampler;
@@ -7756,17 +8065,23 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
   return vec3f(p.x, pivotY + y * c - p.z * s, y * s + p.z * c);
 }
 @vertex fn vs(@location(0) p : vec3f, @location(1) nrm : vec3f, @location(2) part : f32) -> VOut {
-  let go = clamp(O.anim.y / 3.0, 0.0, 1.0);
+  let fly = clamp(O.anim.w, 0.0, 1.0);
+  let go = clamp(O.anim.y / 3.0, 0.0, 1.0) * (1.0 - fly);
   let ph = O.anim.x * 2.4;
-  let swing = sin(ph) * (0.35 + 0.45 * clamp(O.anim.y / 8.0, 0.0, 1.0)) * go + O.anim.z * 0.25;
+  let swing = sin(ph) * (0.35 + 0.45 * clamp(O.anim.y / 8.0, 0.0, 1.0)) * go + O.anim.z * 0.25 * (1.0 - fly);
+  // flying: hovering upright with the arms a little out and the legs hanging loose; faster, lying out along the way
+  // it goes with the arms reaching ahead and the legs trailing (anim.y is then the speed through the air)
+  let spd = clamp(O.anim.y / 30.0, 0.0, 1.0) * fly;
+  let drift = sin(F.cam.w * 3.1) * 0.10 * fly;
+  let legA = mix(swing, drift, fly); let armA = mix(-swing * 0.8, mix(0.45, 2.75, spd) + drift * 0.5, fly);
   var q = p; var nn = nrm;
-  if (part > 1.5 && part < 2.5) { q = rotX(q, 0.92, swing); nn = rotX(nn, 0.0, swing); }
-  else if (part > 2.5 && part < 3.5) { q = rotX(q, 0.92, -swing); nn = rotX(nn, 0.0, -swing); }
-  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, -swing * 0.8); nn = rotX(nn, 0.0, -swing * 0.8); }
-  else if (part > 4.5) { q = rotX(q, 1.40, swing * 0.8); nn = rotX(nn, 0.0, swing * 0.8); }
-  // lean into the run, bob with the steps
-  let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0);
-  q = rotX(q, 0.0, lean); nn = rotX(nn, 0.0, lean);
+  if (part > 1.5 && part < 2.5) { q = rotX(q, 0.92, legA); nn = rotX(nn, 0.0, legA); }
+  else if (part > 2.5 && part < 3.5) { q = rotX(q, 0.92, -legA * mix(1.0, 0.6, fly)); nn = rotX(nn, 0.0, -legA * mix(1.0, 0.6, fly)); }
+  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, armA); nn = rotX(nn, 0.0, armA); }
+  else if (part > 4.5) { let a = mix(swing * 0.8, armA, fly); q = rotX(q, 1.40, a); nn = rotX(nn, 0.0, a); }
+  // lean into the run, bob with the steps (in flight: lie along the way it goes, about the hips)
+  let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0) * (1.0 - fly) - mix(0.12, 1.35, spd) * fly;
+  q = rotX(q, 0.95 * fly, lean); nn = rotX(nn, 0.0, lean);
   q.y += abs(sin(ph)) * 0.05 * go;
   let c = cos(O.pos.w); let s = sin(O.pos.w);
   let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
@@ -8108,6 +8423,26 @@ var Engine = class {
       this.flora[15] = fw.height || 0.34;
       this.flora.set(fw.stem || [0.2, 0.3, 0.1], 16);
     }
+    this.farView = new Float32Array(12);
+    {
+      const id = map2.meta.id, kinds = { desert: [[0.17, 0.27, 0.08], 70, 750, 0.25, [2, 0, 0, 0]], snow: [[0.05, 0.1, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 22, 900, 0, [0, 0, 0.8, 1]] }, kd = kinds[id];
+      if (kd) {
+        const n = map2.n, g = map2.ground, ly = map2.layers, band = Math.max(2, Math.round(n * 0.02));
+        let sum = 0, cnt = 0;
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i < band || j < band || i >= n - band || j >= n - band) {
+          const k = j * n + i;
+          sum += g[k] + ly[k * 4] + ly[k * 4 + 1];
+          cnt++;
+        }
+        this.farView.set(kd[0], 0);
+        this.farView[3] = 1;
+        this.farView[4] = sum / cnt;
+        this.farView[5] = kd[1];
+        this.farView[6] = kd[2];
+        this.farView[7] = kd[3];
+        this.farView.set(kd[4], 8);
+      }
+    }
     this.grass = new Float32Array(8);
     {
       const gs = map2.meta.grass || {};
@@ -8179,8 +8514,8 @@ var Engine = class {
       L.tex(10, "f"),
       L.tex(11, "f"),
       L.tex(12, "f"),
-      L.tex(13, "f"),
-      L.samp(14, "f"),
+      L.tex(13, "vf"),
+      L.samp(14, "vf"),
       L.tex(15, "f"),
       L.tex(16, "f"),
       L.tex(17, "f"),
@@ -8339,6 +8674,11 @@ var Engine = class {
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene2.world.brushes);
+    if (!(this.parts.plants && nInst)) {
+      this.flowers.fade = 0;
+      this.flowers.fade2 = 0;
+      this.flowers.fade3 = 0;
+    }
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene2.world.cam, this.lod._planes, this.plantReach);
     else {
       this.flowers.count = 0;
@@ -8474,6 +8814,7 @@ var Engine = class {
     u[253] = this.flowers.mid3[1];
     u[254] = this.flowers.fade3;
     u.set(this.grass, 256);
+    u.set(this.farView, 368);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -8488,8 +8829,9 @@ var Engine = class {
     fu[2] = pl.z;
     fu[3] = pl.yaw;
     fu[4] = pl.stride;
-    fu[5] = pl.speed;
+    fu[5] = pl.flying ? pl.airSpeed || 0 : pl.speed;
     fu[6] = pl.onGround ? 0 : 1;
+    fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
     const c = this.counts;
     c.passes = 0;
@@ -8533,7 +8875,7 @@ var Engine = class {
     mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
     if (this.parts.plants && this.plants.count && nInst) {
-      this.plants.draw(mp, cam, this._seen, this.plantReach);
+      this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)));
       c.draws += this.plants.draws;
       c.tris += this.plants.tris;
     }
@@ -9520,6 +9862,101 @@ function testScript(totalSeconds = 600) {
   s.push({ name: "ladder, warm", dur: 2, at: [1536, 1500], yaw: 0.6, face: 0.6, ladder: LADDER2, rung: 4 });
   return s;
 }
+var FLIGHT_NAME = "flight: climb to 300 m, across the map, look down, dive";
+function flight(from, to, back) {
+  const yaw = Math.atan2(to[0] - from[0], -(to[1] - from[1]));
+  return { name: FLIGHT_NAME, dur: 48, at: from, yaw, face: yaw, pitch: 0.1, fly: { to, back, high: 300 } };
+}
+var FlightPilot = class {
+  constructor(seg) {
+    this.seg = seg;
+    this.step = "take off";
+    this.since = 0;
+    this.pressedAt = -1e9;
+    this.t = -1;
+    this.low = 0;
+  }
+  // t: seconds into the scene. input: the driver standing in for the thumbs (its fields are overwritten).
+  drive(t, dt, input, player2, camera2) {
+    if (t < this.t) {
+      this.step = "take off";
+      this.since = 0;
+      this.pressedAt = -1e9;
+      this.low = 0;
+    }
+    this.t = t;
+    this.since += dt;
+    const f = this.seg.fly, high = f.high || 300, to = f.to, back = f.back || f.to;
+    const toward = (p) => Math.atan2(p[0] - player2.x, -(p[1] - player2.z));
+    const next = (step) => {
+      this.step = step;
+      this.since = 0;
+    };
+    let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
+    const tap = () => {
+      if (t - this.pressedAt > 1) {
+        press = true;
+        this.pressedAt = t;
+      }
+    };
+    switch (this.step) {
+      case "take off":
+        if (!player2.flying && this.since > 0.3) tap();
+        if (player2.flying && this.since > 1) next("climb");
+        break;
+      case "climb":
+        pitch = -0.35;
+        moveY = 1;
+        sprint = true;
+        rise = player2.altitude < high - 60;
+        if (player2.altitude > high - 10) next("across");
+        break;
+      case "across": {
+        pitch = clamp((player2.altitude - high) / 80, -0.35, 0.35);
+        moveY = 1;
+        sprint = true;
+        if (Math.hypot(to[0] - player2.x, to[1] - player2.z) < 120 || this.since > 12) {
+          this.down = toward(back);
+          next("hover");
+        }
+        break;
+      }
+      case "hover":
+        yaw = this.down;
+        pitch = 1.3;
+        if (this.since > 5) next("dive");
+        break;
+      case "dive":
+        yaw = this.down;
+        pitch = 0.62;
+        moveY = 1;
+        sprint = true;
+        if (player2.altitude < 15) next("skim");
+        break;
+      case "skim":
+        yaw = this.down;
+        pitch = player2.altitude > 3 ? 0.45 : 0.06;
+        moveY = 0.7;
+        this.low = player2.altitude < 4 ? this.low + dt : 0;
+        if (this.low > 1.5 || this.since > 8) next("land");
+        break;
+      default:
+        yaw = camera2.yaw;
+        pitch = 0.2;
+        if (player2.flying) tap();
+    }
+    input.moveX = 0;
+    input.moveY = moveY;
+    input.sprint = sprint;
+    input.jumpHeld = rise;
+    input.jumpPressed = false;
+    input.flyPressed = press;
+    input.descend = false;
+    const k = Math.min(1, dt * 3.5);
+    input.lookDX = wrapAngle(yaw - camera2.yaw) * k / camera2.sens;
+    input.lookDY = (pitch - camera2.pitch) * k / camera2.sens;
+  }
+};
 function checkScript(place = "test") {
   if (place === "snow") return [
     { name: "from the moraine: the lake and the peak, then down onto the ice", dur: 16, at: [1392, 1716], yaw: 0.72, face: 0.72, pitch: 0.04, go: [[1450, 1640, "walk"]] },
@@ -9556,7 +9993,8 @@ function checkScript(place = "test") {
       jumpEvery: 6,
       go: [[1340, 1790, "walk"], [1250, 1920, "sprint"], [1150, 2060, "sprint"], [1040, 2200, "sprint"]],
       casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE2 }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
-    }
+    },
+    flight([1300, 1900], [1800, 1150], [1560, 1500])
   ];
   if (place === "prairie") return [
     { name: "from the hill: grass and flowers, then a walk into them", dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, "walk"]] },
@@ -9627,7 +10065,8 @@ function checkScript(place = "test") {
         { t: 35, power: SPACE2, hold: 0.15, pitch: 1.2 },
         { t: 36.5, power: WATER2, hold: 3, pitch: 0.12 }
       ]
-    }
+    },
+    flight([1e3, 1536], [2100, 1536], [1536, 1536])
   ];
   if (place === "desert") return [
     { name: "oasis from the rock, then down into the grass", dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, "walk"]] },
@@ -9676,7 +10115,8 @@ function checkScript(place = "test") {
         { t: 36, power: WATER2 },
         { t: 38, power: ICE2 }
       ]
-    }
+    },
+    flight([1e3, 1536], [2100, 1536], [1536, 1536])
   ];
   return [
     { name: "calm: standing, then walking", dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, "walk"]] },
@@ -9718,7 +10158,8 @@ function checkScript(place = "test") {
         { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
         { t: 35, power: GRAV }
       ]
-    }
+    },
+    flight([1536, 2050], [1536, 1e3], [1536, 1500])
   ];
 }
 function quickScript(seconds = 12) {
@@ -9761,9 +10202,30 @@ var benchLevels = [0, 0];
 var seenForms = /* @__PURE__ */ new Set();
 var frameStart = new Float64Array(64);
 var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-var around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0 };
+var around = {
+  solid: 0,
+  water: 0,
+  ice: 0,
+  windX: 0,
+  windZ: 0,
+  gravity: 1,
+  pullX: 0,
+  pullY: 0,
+  pullZ: 0,
+  slopeX: 0,
+  slopeZ: 0,
+  flowX: 0,
+  flowZ: 0,
+  shockX: 0,
+  shockZ: 0,
+  heightAt: (x, z) => map.solidAt(x, z),
+  top: 1400
+};
 var lifted = { gravity: 1, up: 0 };
 var EDGE = 150;
+var SKY2 = 1400;
+var pilot = null;
+var flown = false;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 var weather = { clock: 0, gust: 0.3, cloud: 0.5, squall: 0, lull: true };
 function turnWeather(dt) {
@@ -9890,6 +10352,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     powers.setMap(map);
     powers.reset();
     setPlace(map.meta);
+    around.top = Math.max(0, map.meta.seaLevel) + SKY2;
     if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has("notimer");
@@ -10093,6 +10556,11 @@ function frame(t, interval) {
       finishBenchmark();
       return;
     }
+    const seg = bench.script[bench.segIndex];
+    if (seg && seg.fly && input !== touch) {
+      if (!pilot || pilot.seg !== seg) pilot = new FlightPilot(seg);
+      pilot.drive(bench.elapsed - bench.segStart, dt, input, player, camera);
+    }
   }
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) {
@@ -10126,17 +10594,19 @@ function frame(t, interval) {
     const high = smoothstep(18, 28, player.y - around.solid), g = lifted.gravity, up = lifted.up;
     around.gravity = g < 1 ? g + (1 - g) * high : g;
     around.pullY = up > 0 ? up * (1 - high) : up;
-    if ((g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt);
+    if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt);
   }
-  player.update(dt, input, camera.yaw, around);
-  const rim = Math.min(player.x, player.z, map.size - player.x, map.size - player.z), edge = Math.max(0, Math.min(1, 1 - rim / EDGE));
-  if (edge > 0) {
-    const cx = map.size / 2 - player.x, cz = map.size / 2 - player.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
-    player.vx += cx / cl * push;
-    player.vz += cz / cl * push;
-    player.x = Math.max(6, Math.min(map.size - 6, player.x));
-    player.z = Math.max(6, Math.min(map.size - 6, player.z));
+  const wasFlying = player.flying;
+  player.update(dt, input, camera.yaw, around, camera.pitch);
+  if (player.flying !== wasFlying) {
+    events.mark(player.flying ? "take off" : "stop flying");
+    if (player.flying && !flown && !bench) {
+      flown = true;
+      shell.toast("Flying \xB7 the stick goes where you look \xB7 hold jump to rise \xB7 tap the wing to land", 6e3);
+    }
   }
+  touch.setFlying(player.flying);
+  const edge = player.stormWall(dt, map.size, EDGE);
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5);
   scene.storm = stormSeen;
@@ -10178,11 +10648,15 @@ function frame(t, interval) {
   const moveTo = (x, z) => {
     x = Math.max(8, Math.min(map.size - 8, x));
     z = Math.max(8, Math.min(map.size - 8, z));
-    const vx = player.vx, vy = player.vy, vz = player.vz;
+    const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw);
     player.vx = vx;
     player.vy = vy;
     player.vz = vz;
+    if (flying) {
+      player.flying = true;
+      player.onGround = false;
+    }
     camera.snap(player);
     engine.sim.jumpTo(x, z);
     sound.whoosh(1);
@@ -10245,14 +10719,13 @@ function frame(t, interval) {
   world.footDown = stepNo !== lastStep && player.onGround ? 1 : player.landed > 0 ? 1 : 0;
   lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
+  if (player.flying || player.y - around.solid > 2) {
+    world.footX = world.footZ = -1e4;
+    world.footDown = 0;
+    world.wade = 0;
+  }
   if (sim.probeReady) {
-    heard.wind = Math.hypot(pr[4], pr[5]);
-    heard.fire = pr[48];
-    heard.water = pr[49];
-    heard.slide = pr[50];
-    heard.storm = pr[51];
-    heard.rain = pr[52];
-    heard.boil = pr[53];
+    heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);
     for (let i = 0; i < 4; i++) {
       heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0;
       heard.forms[i] = powers.active === i ? powers.form : "";
@@ -10267,6 +10740,7 @@ function frame(t, interval) {
     if (world.footDown) sound.footstep(pr[1] > 0.04 ? "water" : pr[13] > 0.03 ? "snow" : pr[14] > 0.01 ? "leaves" : pr[12] > 0.05 ? "sand" : pr[7] > 0.5 ? "wet" : "ground", player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
   }
   input.take(t0);
+  if (input !== touch) input.flyPressed = false;
   sim.probePoints[0] = player.x;
   sim.probePoints[1] = player.z;
   sim.probePoints[2] = camera.aim.x;
