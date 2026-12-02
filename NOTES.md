@@ -812,6 +812,23 @@ towers, non-numbers, how far the land moves). The simulation's side:
   clock, not chance, so a benchmark sees the same weather); dust devils rise only in lulls.
 - **The player**: deep snow is heavy going (about half speed at knee depth), soft sand gives going uphill; tall grass
   stays bent along the trail walked for a minute and a half.
+The maps' side (a helper agent; `tools/tests/maps-stats.mjs [desert|snow|prairie]` checks each against the rules):
+- **Settle** (`src/world/settle.js`, a work list): no loose layer stands steeper than the simulation lets it (desert
+  sand 3,683 cells over tan 0.66 and four lone towers, snow 17,870 cells over 0.84: both now none), so nothing
+  slumps or avalanches by itself at load.
+- **Snow mountain**: wind 4.5, 1.0 gust 0.35 (was 5.02 m/s, over the snow's pick-up); snow scaled by its exposure to
+  the wind (thinner on windward faces, deeper in shelter); thinned toward the down-wind rims; lake ice 0.4 to 1.5 m
+  over a raised bed (was solid to 5 m); the stream is fed from a spring down the valley where it is above freezing
+  (1 m3/s), in a carved bed that falls all the way off the map, frozen where it is cold; the start stands on its bank.
+- **Desert**: wind 6.0, 1.7 gust 0.3 (sand on the flat over its pick-up 11 % of the time, was 39 %); the star dune's
+  windward arms run out long and low (it gave a fifth of all the desert's blown sand, now 3 %); the wadi and the slot
+  canyon fall all the way to the playa (every hollow on the bed filled toward it), so rain or a pour can run as a
+  flash flood; the canyon floor climbs to the map edge.
+- **Prairie**: a creek spills from the north-west pond, winds round the daisies and through the start's pond, and
+  runs off the south edge (spring about 1 m3/s); litter under tall grass is sheltered (it no longer all blows away in
+  the first gusts).
+- **Water table** (`map.damp`): the ground by the oasis, the ponds, the creek, the swales and the snow stream stays
+  damp (it governs catching fire, sand lifting, bloom).
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
