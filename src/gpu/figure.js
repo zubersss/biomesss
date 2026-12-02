@@ -31,7 +31,7 @@ export function buildFigure() {
 export const FIGURE = /* wgsl */`
 ${FRAME}
 ${SKY}
-struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, -
+struct Fig { pos : vec4f, anim : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, flying 0..1
 @group(1) @binding(0) var<uniform> O : Fig;
 @group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
 @group(1) @binding(2) var sLin : sampler;
@@ -42,17 +42,23 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
   return vec3f(p.x, pivotY + y * c - p.z * s, y * s + p.z * c);
 }
 @vertex fn vs(@location(0) p : vec3f, @location(1) nrm : vec3f, @location(2) part : f32) -> VOut {
-  let go = clamp(O.anim.y / 3.0, 0.0, 1.0);
+  let fly = clamp(O.anim.w, 0.0, 1.0);
+  let go = clamp(O.anim.y / 3.0, 0.0, 1.0) * (1.0 - fly);
   let ph = O.anim.x * 2.4;
-  let swing = sin(ph) * (0.35 + 0.45 * clamp(O.anim.y / 8.0, 0.0, 1.0)) * go + O.anim.z * 0.25;
+  let swing = sin(ph) * (0.35 + 0.45 * clamp(O.anim.y / 8.0, 0.0, 1.0)) * go + O.anim.z * 0.25 * (1.0 - fly);
+  // flying: hovering upright with the arms a little out and the legs hanging loose; faster, lying out along the way
+  // it goes with the arms reaching ahead and the legs trailing (anim.y is then the speed through the air)
+  let spd = clamp(O.anim.y / 30.0, 0.0, 1.0) * fly;
+  let drift = sin(F.cam.w * 3.1) * 0.10 * fly;
+  let legA = mix(swing, drift, fly); let armA = mix(-swing * 0.8, mix(0.45, 2.75, spd) + drift * 0.5, fly);
   var q = p; var nn = nrm;
-  if (part > 1.5 && part < 2.5) { q = rotX(q, 0.92, swing); nn = rotX(nn, 0.0, swing); }
-  else if (part > 2.5 && part < 3.5) { q = rotX(q, 0.92, -swing); nn = rotX(nn, 0.0, -swing); }
-  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, -swing * 0.8); nn = rotX(nn, 0.0, -swing * 0.8); }
-  else if (part > 4.5) { q = rotX(q, 1.40, swing * 0.8); nn = rotX(nn, 0.0, swing * 0.8); }
-  // lean into the run, bob with the steps
-  let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0);
-  q = rotX(q, 0.0, lean); nn = rotX(nn, 0.0, lean);
+  if (part > 1.5 && part < 2.5) { q = rotX(q, 0.92, legA); nn = rotX(nn, 0.0, legA); }
+  else if (part > 2.5 && part < 3.5) { q = rotX(q, 0.92, -legA * mix(1.0, 0.6, fly)); nn = rotX(nn, 0.0, -legA * mix(1.0, 0.6, fly)); }
+  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, armA); nn = rotX(nn, 0.0, armA); }
+  else if (part > 4.5) { let a = mix(swing * 0.8, armA, fly); q = rotX(q, 1.40, a); nn = rotX(nn, 0.0, a); }
+  // lean into the run, bob with the steps (in flight: lie along the way it goes, about the hips)
+  let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0) * (1.0 - fly) - mix(0.12, 1.35, spd) * fly;
+  q = rotX(q, 0.95 * fly, lean); nn = rotX(nn, 0.0, lean);
   q.y += abs(sin(ph)) * 0.05 * go;
   let c = cos(O.pos.w); let s = sin(O.pos.w);
   let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
