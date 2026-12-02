@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.Q5RZUWBL.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.CHAXJOQW.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -2017,6 +2017,7 @@ var GameMap = class {
     this.bloom = data.bloom || null;
     this.bloomKind = data.bloomKind || null;
     this.tall = data.tall || null;
+    this.damp = data.damp || null;
     this.paint = data.paint || null;
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
@@ -2132,6 +2133,14 @@ var Player = class {
     top = Math.min(top, input.sprint ? SPRINT : RUN);
     if (around2.water > 0.25) top *= clamp(1.05 - around2.water * 0.55, 0.3, 1);
     if (this.swimming) top = Math.min(top, 1.7);
+    if (this.onGround && !this.swimming) {
+      const snow = around2.snow || 0, sand = around2.sand || 0;
+      if (snow > 0.05) top /= 1 + 1.4 * Math.min(snow, 0.8);
+      if (sand > 0.2) {
+        const uphill = Math.max(0, wx * (around2.slopeX || 0) + wz * (around2.slopeZ || 0));
+        top *= 1 - Math.min(0.45, uphill * 1.2);
+      }
+    }
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
     const grip = (this.onGround ? around2.ice > 0.04 ? 1.4 : 11 : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around2.pullX, around2.pullZ) * 0.2);
     const carry = this.inWater > 0.1 ? this.swimming ? 1 : 0.7 * clamp((this.inWater - 0.1) / 1.1, 0, 1) : 0;
@@ -2644,10 +2653,11 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4;
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
 var SIM_PORTAL = SIM_MORE + 4;
+var SIM_DRIFT = SIM_PORTAL + 8;
 var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
@@ -2691,6 +2701,9 @@ struct Sim {
   more : vec4f,                  // 1 while there is anywhere: x the time power, y a bolt or a ring of force, z bloom, w fog
   portal : array<vec4f, 2>,      // the space power's portals: entrance x, z, radius, how far open 0..1 | exit x, z; the exit's
                                  // offset from the entrance in whole cells x, z (what falls into the one comes out of the other)
+  drift : vec4f,                 // how far the waves over grass and water have travelled (x, z, m) | how far the prevailing wind
+                                 // has blown (x, z, m): summed a frame at a time, so a pattern carried by them moves smoothly
+                                 // however the wind changes (a product of wind and clock jumps when the wind does)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2978,11 +2991,13 @@ fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(sn
 // Water that soaks into the ground this step (m).
 fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
   let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
-  return min(depth, 0.0016 * porous * (1.0 - wet) * stepDt()) * step(ice, 0.02);
+  // (soaked ground still passes water down, slowly: a pool on a dune sinks away over minutes, a flood loses some to its bed)
+  return min(depth, (0.0016 * (1.0 - wet) + 0.00015) * porous * stepDt()) * step(ice, 0.02);
 }
 // Water that freezes (positive) or ice that thaws (negative) this step (m).
-fn freezeOf(depth : f32, ice : f32, temp : f32) -> f32 {
-  if (temp < 0.0) { return min(depth, -temp * 0.0025 * stepDt()); }
+fn freezeOf(depth : f32, ice : f32, temp : f32, speed : f32) -> f32 {
+  // (ice slows its own growth as it thickens, and running water hardly freezes)
+  if (temp < 0.0) { return min(depth, -temp * 0.0025 / (1.0 + 12.0 * ice) * (1.0 - smoothstep(0.15, 0.6, speed)) * stepDt()); }
   return -min(ice, temp * 0.0012 * stepDt());
 }
 // Water that boils or dries off this step (m).
@@ -3064,9 +3079,12 @@ fn floraHold(kind : i32) -> vec3f {
   return vec3f(9.0, 0.012, 80.0);
 }
 // How far over a flower leans (as a share of its height, x and z): the wind passes over a field in waves.
-fn floraLean(q : vec2f, wnd : vec2f, time : f32) -> vec2f {
+// (drift: how far the waves have travelled, summed a frame at a time by the game: one pattern that crosses the whole
+// field at the speed of the gusts. Worked out from the local wind and the clock, neighbours drift apart as the game
+// runs on, and after a few minutes the waves turn to shimmer.)
+fn floraLean(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
   let sp = length(wnd); let dir = wnd / max(sp, 0.01);
-  let wave = flNoise((q - dir * time * (1.5 + sp * 0.5)) / 6.5, 4u) + 0.35 * flNoise((q - dir * time * (2.4 + sp * 0.8)) / 2.1, 5u);
+  let wave = flNoise((q - drift) / 6.5, 4u) + 0.35 * flNoise((q - drift * 1.6) / 2.1, 5u);
   return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
 }
 `
@@ -3250,7 +3268,7 @@ ${SIM_COMMON}
   d -= evapOf(d, s.y);
   // freezing and thawing
   var ice = v0.z;
-  let fz = freezeOf(d, ice, s.y);
+  let fz = freezeOf(d, ice, s.y, length(vel));
   d -= fz; ice += fz;
   // the ice power: ice grows out of the ground or over the water, up to a set height
   for (var i = 0; i < 8; i++) {
@@ -3362,7 +3380,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     if (all(P[i] == p)) { continue; }
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
     let hsn = gnd[i] + lay[i].x;
-    let sl = max(mob[0].x, mob[i].x);
+    // (the player's foot on a slip face or a loaded slope sets it going: read at the side both cells share)
+    var trig = 0.0;
+    if (U.c1.x > 0.5) { trig = falloff(distance(cellPos(p) + E[i] * 0.5 * cell, U.foot.xy), 2.5) * clamp(U.c1.y / 3.0, 0.4, 1.0); }
+    let sl = max(max(mob[0].x, mob[i].x), trig);
     let gi = gF[i];
     var tp = 0.5 * (tanSand(hold[0], sl, gi.x) + tanSand(hold[i], sl, gi.x));
     // (no more than a fifth of the difference a step: beyond a quarter the update overshoots, and a heap breaks up
@@ -3380,7 +3401,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
-    let ss = max(mob[0].y, mob[i].y);
+    let ss = max(max(mob[0].y, mob[i].y), trig * 0.5);
     let ts = tanSnow(ss, gi.x);
     let rn = min((0.04 + 0.19 * ss) * PERIOD, 0.2) * side;
     let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
@@ -3434,12 +3455,21 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let lim = limS * cell / baseDt(); let k = baseDt() / cell;
     var tsd = vec4f(1.0);
     if (U.more.x > 0.0) { tsd = min(vec4f(timeAt(q0 - vec2f(hc, 0.0)).x, timeAt(q0 + vec2f(hc, 0.0)).x, timeAt(q0 - vec2f(0.0, hc)).x, timeAt(q0 + vec2f(0.0, hc)).x), vec4f(1.0)); }
-    let fL = clamp(wL.x, -lim.x, lim.x) * tsd.x; let fR = clamp(wR.x, -lim.y, lim.y) * tsd.y; let fD = clamp(wD.y, -lim.z, lim.z) * tsd.z; let fU = clamp(wU.y, -lim.w, lim.w) * tsd.w;
+    let fL0 = clamp(wL.x, -lim.x, lim.x) * tsd.x; let fR0 = clamp(wR.x, -lim.y, lim.y) * tsd.y; let fD0 = clamp(wD.y, -lim.z, lim.z) * tsd.z; let fU0 = clamp(wU.y, -lim.w, lim.w) * tsd.w;
+    // (what blows along near the ground cannot climb a cliff or a butte's wall: it piles against it into a ramp;
+    // only what a whirl or a lift holds high goes over. Both cells of a side see the same two heights and lofts.)
+    let hC = gnd[0] + lay[0].x + lay[0].y;
+    let hN = vec4f(gnd[1] + lay[1].x + lay[1].y, gnd[2] + lay[2].x + lay[2].y, gnd[3] + lay[3].x + lay[3].y, gnd[4] + lay[4].x + lay[4].y);
+    let lf4 = vec4f(max(mob[0].z, mob[1].z), max(mob[0].z, mob[2].z), max(mob[0].z, mob[3].z), max(mob[0].z, mob[4].z));
+    let climb = vec4f((hC - hN.x) * sign(fL0), (hN.y - hC) * sign(fR0), (hC - hN.z) * sign(fD0), (hN.w - hC) * sign(fU0));
+    let over = 1.0 - smoothstep(vec4f(0.8 * cell), vec4f(1.4 * cell), climb) * (1.0 - smoothstep(vec4f(2.0), vec4f(6.0), lf4));
+    let fL = fL0 * over.x; let fR = fR0 * over.y; let fD = fD0 * over.z; let fU = fU0 * over.w;
     let dryN = vec4f(step(textureLoad(tV, pL, 0).w, 0.05), step(textureLoad(tV, pR, 0).w, 0.05), step(textureLoad(tV, pD, 0).w, 0.05), step(textureLoad(tV, pU, 0).w, 0.05));
-    // (at the rim of the map nothing comes in, and what goes out is gone)
+    // (at the rim of the map nothing comes in and nothing goes out: what the wind brings to the rim stays there,
+    // under the wall of storm, so that a long blow does not carry the map's sand and snow away)
     let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
     a = aC + k * (max(fL, 0.0) * aL * dryN.x * inL + max(-fR, 0.0) * aR * dryN.y * inR + max(fD, 0.0) * aD * dryN.z * inD + max(-fU, 0.0) * aU * dryN.w * inU
-                - (max(-fL, 0.0) + max(fR, 0.0) + max(-fD, 0.0) + max(fU, 0.0)) * aC * dryC);
+                - (max(-fL, 0.0) * inL + max(fR, 0.0) * inR + max(-fD, 0.0) * inD + max(fU, 0.0) * inU) * aC * dryC);
   }
   // (how high things hang, and the water that has been lifted, drift with the wind the old way: looked up a step up wind)
   let mAdv = textureSampleLevel(tM, sLin, uv - wnd.xy * dt / U.a.z / f32(n), 0.0);
@@ -3469,9 +3499,11 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let h1 = textureLoad(tHs, clamp(p + upw, vec2i(0), m), 0).r;
     let h3 = textureLoad(tHs, clamp(p + upw * 3, vec2i(0), m), 0).r;
     let hd = textureLoad(tHs, clamp(p - upw, vec2i(0), m), 0).r;
-    let rise = (hd - h1) / (2.0 * cell);
+    let hd3 = textureLoad(tHs, clamp(p - upw * 3, vec2i(0), m), 0).r;
+    // (only the slope too small for the 12 m wind grid to see: the grid already speeds the air up over hills)
+    let riseFine = (hd - h1) / (2.0 * cell) - (hd3 - h3) / (6.0 * cell);
     let shade = max((h1 - h0s) / cell, (h3 - h0s) / (3.0 * cell)) - 0.12;
-    uS = u * clamp(1.0 + 1.3 * rise, 0.6, 1.7) * (1.0 - 0.8 * clamp(shade * 3.5, 0.0, 1.0));
+    uS = u * clamp(1.0 + 1.3 * riseFine, 0.75, 1.35) * (1.0 - 0.8 * clamp(shade * 3.5, 0.0, 1.0));
   }
   // (what counts for picking things up: the wind, or how hard winds are clashing here; a storm digs three times as fast)
   let uLift = max(uS, pw.clash * 0.9);
@@ -3486,7 +3518,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
   }
   // snow
-  let en = min(0.3 * pow(max(uLift - 5.0, 0.0), 2.0) * dt * bare, snow * 400.0);
+  // (snow that has lain a while is packed by the wind: a breeze that would lift fresh snow only smokes it off the
+  // crests; a storm still strips it)
+  var en = min(0.3 * pow(max(uLift - 6.0, 0.0), 2.0) * dt * bare, snow * 400.0);
+  en *= (1.0 - smoothstep(-1.5, 0.0, s0.y)) * (1.0 - min(s0.x * 2.0, 1.0));     // (wet snow, near melting, sticks: it does not blow)
   let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
   // leaves: off the ground when dry, and torn from the crowns
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
@@ -3566,6 +3601,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   sand = finiteOr(sand, lay[0].x); snow = finiteOr(snow, lay[0].y); leaves = finiteOr(leaves, lay[0].z); ash = finiteOr(ash, lay[0].w);
   air = vec4f(finiteOr(air.x, 0.0), finiteOr(air.y, 0.0), finiteOr(air.z, 0.0), finiteOr(air.w, 0.0));
   let slideS = max(mob[0].x * exp(-dt * 2.2), clamp(moveSand / 0.006, 0.0, 1.0));
+  // (snow that is running throws up a cloud of powder: an avalanche smokes)
+  let powder = min(max(snow, 0.0), moveSnow * 0.02 * step(0.3, mob[0].y));     // (a small share of the snow: the cloud is mostly air)
+  if (powder > 0.0) { snow -= powder; air.y += powder * 1000.0; loft = max(loft, 3.0); }
   let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
   let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
@@ -3596,11 +3634,13 @@ ${SIM_COMMON}
 @group(1) @binding(9) var tE : texture_2d<f32>;         // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(10) var tOrig : texture_2d<f32>;     // as the map was built: fuel, crowns, flowers, grass (what bloom and rewind bring back)
 @group(1) @binding(11) var tM : texture_2d<f32>;        // how high what is in the air hangs (embers light only where they come down)
-@group(1) @binding(12) var sLin : sampler;
-@group(1) @binding(13) var oS : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(14) var oX : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(15) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
-@group(1) @binding(16) var oE : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(12) var tKind : texture_2d<f32>;     // b: how damp the water under it keeps the ground (it never dries below that)
+@group(1) @binding(13) var tSh : texture_2d<f32>;       // the land's shadow: y how far the top that shades a spot stands above it
+@group(1) @binding(14) var sLin : sampler;
+@group(1) @binding(15) var oS : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(16) var oX : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(17) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
+@group(1) @binding(18) var oE : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH_T}
@@ -3629,11 +3669,12 @@ ${SIM_COMMON}
 
   // ---- heat: spreads a little by itself, much more from burning neighbours down the wind and up the slope
   let Tamb = U.b.y - U.b.z * max(h0, 0.0);
+  let hN4 = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
   var heatIn = 0.0; var lap = 0.0;
   for (var i = 0; i < 4; i++) {
     lap += sn[i].y - T;
     let toMe = -E[i];
-    let hn = textureLoad(tH, PN[i], 0).r;
+    let hn = hN4[i];
     let climb = max((h0 - hn) / cell, 0.0);
     heatIn += sn[i].w * (140.0 + 16.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
   }
@@ -3659,6 +3700,12 @@ ${SIM_COMMON}
   canopy = max(canopy - dt * 0.18 * fire * smoothstep(0.4, 0.8, fire) - stripOf(canopy, u), 0.0);
   char = min(char + dt * fire * 0.3, 1.0);
   T += dt * fire * 220.0 * (1.0 + 0.5 * fan) * room;
+  // burnt ground greens again over some minutes, faster where it is damp; the char weathers away as it does
+  if (char > 0.02 && fire < 0.01 && T < Tamb + 20.0) {
+    let o = textureLoad(tOrig, p, 0);
+    fuel = min(fuel + max(o.x - fuel, 0.0) * dt / 240.0 * (0.4 + 0.6 * wet), max(o.x, fuel));
+    char = max(char - dt / 600.0 * smoothstep(0.3, 0.8, fuel / max(o.x, 0.05)), 0.0);
+  }
   // embers that come down on dry fuel start new fires
   T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));
   // the fire power
@@ -3669,8 +3716,15 @@ ${SIM_COMMON}
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
   }
-  // cooling toward the air; water boils off heat, snow soaks it up while it melts
-  T += (Tamb - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u)));
+  // the sun warms what it falls on, most on slopes that face it; the land's shadow, cloud and snow keep it cool
+  let nrm = normalize(vec3f((hN4.x - hN4.y) / (2.0 * cell), 1.0, (hN4.z - hN4.w) / (2.0 * cell)));
+  let sunOn = max(dot(nrm, normalize(U.sun.xyz)), 0.0) * (1.0 - smoothstep(0.3, 1.5, textureSampleLevel(tSh, sLin, uv, 0.0).y))
+            * textureSampleLevel(tK, sLin, skyUV(q), 0.0).y;
+  let Tsun = Tamb - 1.5 + 16.0 * sunOn * mix(0.8 - 0.4 * wet, 0.15, max(snowy, step(0.02, v0.z))) * (1.0 - 0.7 * underWater);
+  // cooling toward the air (water keeps its heat far longer); water boils off heat, snow soaks it up while it melts
+  T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater)));
+  // (a spring's water comes out of the ground at about four degrees, whatever the air)
+  for (var i = 0; i < 4; i++) { let sp = U.sources[i]; if (sp.w > 0.0) { T = max(T, 4.0 * falloff(distance(q, sp.xy), sp.w * 1.5)); } }
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
@@ -3721,8 +3775,11 @@ ${SIM_COMMON}
   wet += (1.0 - wet) * underWater * min(dt * 4.0, 1.0);
   let sky = textureSampleLevel(tK, sLin, skyUV(q), 0.0);
   wet += ((sky.x + U.wind.w) * 400.0 + meltOf(l0.y, s0.y) * 40.0) * dt * (1.0 - wet);
-  wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater);
+  wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
+  // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
+  // shore, a wet swale; strong heat still bakes it dry)
+  wet = max(wet, textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T)));
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
@@ -3835,7 +3892,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   // the prevailing wind with gusts that travel along it
   let base = U.wind.xy;
   let bl = max(length(base), 0.01); let bd = base / bl;
-  let gq = (q - base * U.a.y * 0.8) / 170.0;
+  let gq = (q - U.drift.zw * 0.8) / 170.0;
   let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);
   // the land: faster up the windward side and over the crest, slack in the lee
   let h0 = heightAt(q);
@@ -3845,8 +3902,16 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let rise = (hDn - hUp1) / (3.0 * cw);                               // > 0 going uphill
   let shade = max(max((hUp1 - h0) / (1.5 * cw), (hUp2 - h0) / (4.0 * cw)), (hUp3 - h0) / (9.0 * cw)) - 0.10;
   let lee = clamp(shade * 3.5, 0.0, 1.0);
-  let speedup = clamp(1.0 + 2.0 * rise, 0.45, 1.7);
-  let want = base * gust * speedup * (1.0 - 0.88 * lee);
+  // (air goes round high steep ground rather than over it, and is led along a valley by its walls: where the land
+  // rises steeply across its way, the part of its way that runs uphill is turned aside)
+  let perp = vec2f(-dirNow.y, dirNow.x);
+  let grad = dirNow * rise + perp * (heightAt(q + perp * cw * 1.5) - heightAt(q - perp * cw * 1.5)) / (3.0 * cw);
+  let gl = length(grad); var wd = bd;
+  if (gl > 0.25) { let gn = grad / gl; let t = bd - gn * max(dot(bd, gn), 0.0) * smoothstep(0.25, 0.8, gl); wd = t / max(length(t), 1e-3); }
+  // (faster up a hillside and over its crest, but against a cliff it stalls: it does not race up the face)
+  let riseW = dot(wd, grad);
+  let speedup = clamp(1.0 + 2.0 * riseW - 3.5 * max(riseW - 0.4, 0.0), 0.45, 1.6);
+  let want = wd * bl * gust * speedup * (1.0 - 0.88 * lee);
   v += (want - v) * (1.0 - exp(-dt / 2.5));
   // trees slow the air
   let canopy = textureSampleLevel(tX, sLin, uv, 0.0).y;
@@ -4115,7 +4180,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
-        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
+        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         w[1] += dusty * 0.5 * (1.0 - onWater) * few;
         w[12] = (sparks + motes + glints) * few;
@@ -4473,7 +4538,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
   // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
-  let lean = floraLean(q, wnd, U.a.y) * stiff + vec2f(gr.y, gr.w) * 0.02;
+  let lean = floraLean(q, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? "1.2" : "0.3"}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q);
@@ -4504,8 +4569,9 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(8) var tV : texture_2d<f32>;
 @group(1) @binding(9) var tKind : texture_2d<f32>;       // x: kind of flower; y: how tall grass grows here 0..1 (from the map)
 @group(1) @binding(10) var tGr : texture_2d<f32>;        // grass: how tall it stands now 0..1 (it grows, is mowed and burnt)
-@group(1) @binding(11) var sLin : sampler;
-@group(1) @binding(12) var<storage, read_write> grass : array<Flower>;
+@group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside
+@group(1) @binding(12) var sLin : sampler;
+@group(1) @binding(13) var<storage, read_write> grass : array<Flower>;
 const GRID = ${GRASS_GRID};
 const TILE = ${GRASS_TILE};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
@@ -4551,10 +4617,16 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
-  var lean = floraLean(q, wnd, U.a.y) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
+  var lean = floraLean(q, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
   // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
+  // where the player has walked, it stays bent for a minute and more: a trail through the grass
+  let fc = vec2i(floor(q / ${FINE_CELL})); let fo = vec2i(U.fine.xy);
+  if (all(fc >= fo) && all(fc < fo + vec2i(${FINE_N}))) {
+    let tr = textureLoad(tFi, ((fc % ${FINE_N}) + ${FINE_N}) % ${FINE_N}, 0).w;
+    flat = max(flat, 0.6 * tr); lean *= 1.0 - 0.5 * tr;
+  }
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
@@ -4585,7 +4657,7 @@ fn vnoise3(q : vec3f) -> f32 {
 }
 // The weather that drifts in from outside the box: patches of cloud moving with the prevailing wind.
 fn weatherCloud(pos : vec3f) -> f32 {
-  let q = vec3f(pos.x - U.wind.x * U.a.y * 1.6, pos.y * 2.2, pos.z - U.wind.y * U.a.y * 1.6) / 620.0;
+  let q = vec3f(pos.x - U.drift.z * 1.6, pos.y * 2.2, pos.z - U.drift.w * 1.6) / 620.0;
   let n = vnoise3(q) * 0.65 + vnoise3(q * 2.3 + 5.0) * 0.35;
   let band = smoothstep(450.0, 700.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
   // fair-weather cloud: never heavy enough to rain by itself (rain needs more water: steam, rising damp air, or a call)
@@ -4634,6 +4706,13 @@ ${CLOUD_COMMON}
   let old = textureLoad(tC, p, 0);
   // rising: over heat, inside growing cloud; sinking where gravity is heavy, rising where it is light
   var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y;
+  // (wind pushed up a mountainside lifts the air with it: damp air cools into a cap of cloud on the windward side,
+  // which may snow there; down the lee it sinks and clears)
+  let hl = length(horiz);
+  if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
+    let upc = clamp(vec2i((pos.xz - horiz / hl * cellH) / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
+    rise += hl * clamp((ground - max(textureLoad(tH, upc, 0).r, U.b.x)) / cellH, -0.5, 0.5) * exp(-max(hag, 0.0) / 350.0);
+  }
   let back = pos - vec3f(horiz.x, rise, horiz.y) * dt;
   let buv = vec3f((back.x - bo) / bs, (back.z - bo) / bs, back.y / (LAYER * LAYERS));
   var c = textureSampleLevel(tC, sLin, buv, 0.0);
@@ -4731,9 +4810,10 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   let f0 = textureLoad(tFi, p, 0);
   let fL = textureLoad(tFi, wrap(p + vec2i(-1, 0)), 0); let fR = textureLoad(tFi, wrap(p + vec2i(1, 0)), 0);
   let fD = textureLoad(tFi, wrap(p + vec2i(0, -1)), 0); let fU = textureLoad(tFi, wrap(p + vec2i(0, 1)), 0);
-  let water = textureSampleLevel(tV, sLin, uv, 0.0).w;
+  let vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  let water = vw.w * step(vw.z, 0.01);                 // (open water: none ripples under ice)
   let rain = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
-  let wind = length(textureSampleLevel(tWind, sLin, uv, 0.0).xy);
+  let wnd2 = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wind = length(wnd2);
 
   // footprints: pressed in where a foot comes down; slowly filled by wind, rain and time
   var tread = f0.x * (1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0));
@@ -4746,11 +4826,14 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
     let drop = step(1.0 - min(rain * 900.0, 0.2) * dt * 30.0, hashf(q + U.a.y * 7.13));
     vel -= drop * 0.9;
-    vel += (hashf(q * 1.7 + U.a.y) - 0.5) * max(wind - 4.0, 0.0) * 0.02;
+    // (the wind raises short crests that lie across it and run down wind, bigger over open water, not a random fizz)
+    let crest = sin(dot(q - U.fine.xy * ${FINE_CELL}, wnd2 / max(wind, 0.1)) * 5.2 - U.a.y * 10.1 + 4.0 * vnoise(q * 0.45));
+    vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;
     hgt = clamp(hgt + dt * vel, -0.25, 0.25);
   } else { hgt *= 0.8; vel *= 0.8; }
   // grass and loose things brushed aside where the player passes
-  let brushed = max(f0.w * (1.0 - dt * 0.7), falloff(distance(q, U.foot.xy), 0.9) * U.c1.x);
+  // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
+  let brushed = max(f0.w * exp(-dt / 90.0), falloff(distance(q, U.foot.xy), 0.7) * U.c1.x);
   textureStore(oFi, p, vec4f(tread, hgt, vel, brushed));
 }
 `
@@ -5000,14 +5083,15 @@ var Sim = class _Sim {
     this.flora3 = new Float32Array(4);
     this.grassBuf = device.createBuffer({ label: "grass near", size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     const kn = n;
-    this.tKind = texture2D(device, "flower kinds and grass", kn, kn, "rg8unorm", USE.sampled);
+    this.tKind = texture2D(device, "flower kinds, grass, damp", kn, kn, "rgba8unorm", USE.sampled);
     {
-      const d = new Uint8Array(kn * kn * 2), bk = map2.bloomKind, tl = map2.tall;
-      if (kn > 1) for (let k = 0; k < n * n; k++) {
-        if (bk) d[k * 2] = bk[k];
-        if (tl) d[k * 2 + 1] = tl[k];
+      const d = new Uint8Array(kn * kn * 4), bk = map2.bloomKind, tl = map2.tall, dp = map2.damp;
+      for (let k = 0; k < n * n; k++) {
+        if (bk) d[k * 4] = bk[k];
+        if (tl) d[k * 4 + 1] = tl[k];
+        if (dp) d[k * 4 + 2] = dp[k];
       }
-      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 2 }, [kn, kn]);
+      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 4 }, [kn, kn]);
     }
     const Kind = { f: this.tKind, type: "float" };
     this.fineOrigin = [0, 0];
@@ -5052,7 +5136,7 @@ var Sim = class _Sim {
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1 });
     this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
-    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }, Orig, { f: M }], [S, X, Gd, E], { samplers: 1 });
+    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1 });
     this.declare("clouds", CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
@@ -5061,7 +5145,7 @@ var Sim = class _Sim {
     this.declare("flowers", FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B, Gr], { samplers: 1 });
     this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf] });
     this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.grassBuf] });
+    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf] });
     this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     await this.build(progress);
@@ -5353,6 +5437,11 @@ var Sim = class _Sim {
     } else {
       for (let i = 0; i < 8; i++) u[SIM_PORTAL + i] = 0;
     }
+    const dr = world2.drift;
+    u[SIM_DRIFT] = dr ? dr[0] : 0;
+    u[SIM_DRIFT + 1] = dr ? dr[1] : 0;
+    u[SIM_DRIFT + 2] = dr ? dr[2] : 0;
+    u[SIM_DRIFT + 3] = dr ? dr[3] : 0;
     u[35] = heavy;
     if (world2.hole) u.set(world2.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
@@ -5495,7 +5584,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 364;
+var FRAME_FLOATS = 368;
 var FRAME = (
   /* wgsl */
   `
@@ -5553,6 +5642,7 @@ struct Frame {
   rings : array<vec4f, 4>,
   portals : array<vec4f, 2>,
   times : array<vec4f, 4>,
+  drift : vec4f,        // how far the waves over grass and water have travelled (x, z, m) | how far the wind has blown (x, z, m)
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `
@@ -6151,7 +6241,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       let alive = smoothstep(0.012, 0.10, S.z);
       let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
-      gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.cam.w)), 1.0);
+      gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.drift.xy)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
       c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
@@ -6222,7 +6312,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
       let fine = 1.0 - smoothstep(0.10 * big, 0.28 * big, px); let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       var q = xz;
-      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.cam.w) * tall; }
+      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.drift.xy) * tall; }
       let tone = floraTone(xz);
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
@@ -6317,8 +6407,13 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let t = F.cam.w;
     let drift = wd * 0.35 + flow * 0.6;
     let lodW = log2(max(px * 256.0 / 3.1, 1.0));
-    let w1 = textureSampleLevel(tNoise, sTri, (xz - drift * t) / 3.1, lodW).rg - 0.5;
-    let w2 = textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * t) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga - 0.5;
+    // (two copies of each layer take turns, each sliding for three seconds and fading out before it jumps back: the
+    // current differs from place to place, and slid for the whole game the ripples of neighbours would drift apart)
+    let ph = fract(t / 3.0); let ph2 = fract(t / 3.0 + 0.5); let wA = 1.0 - abs(2.0 * ph - 1.0);
+    let w1 = mix(textureSampleLevel(tNoise, sTri, (xz - drift * ph2 * 3.0) / 3.1 + vec2f(0.31, 0.17), lodW).rg,
+                 textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1, lodW).rg, wA) - 0.5;
+    let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + vec2f(0.71, 0.23), lodW + 1.25).ga,
+                 textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
     let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
@@ -6767,13 +6862,15 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
   let sp = length(wnd);
   let t = F.cam.w;
-  let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * (3.1 + sp * 0.35) + own * 81.0) * 0.4;
+  // (a flutter at its own steady pace, stronger as the wind rises: a pace that grew with the wind would, over the
+  // minutes of a game, set each crown shaking at a rate of its own)
+  let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * 3.6 + own * 81.0) * 0.4 * (0.5 + 0.5 * smoothstep(2.0, 12.0, sp));
   var limp = 0.5;                                         // metres the tip can be pushed over
   if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
-  if (kind == 1) { p.y += sin(t * (2.0 + sp * 0.5) + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
+  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
   // gravity changed by a power: made lighter they float up, heavier they sag, and a sideways pull drags them over
   let give = limp * a.x * a.x;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
@@ -8303,10 +8400,12 @@ var Engine = class {
     u[81] = cam.view[5];
     u[82] = cam.view[9];
     const wnd = scene2.world.wind, wsp = Math.hypot(wnd[0], wnd[1]) || 1;
-    u[88] = wnd[0] / wsp;
-    u[89] = wnd[1] / wsp;
+    const wb = scene2.world.windBase || wnd, wbl = Math.hypot(wb[0], wb[1]) || 1;
+    u[88] = wb[0] / wbl;
+    u[89] = wb[1] / wbl;
     u[90] = wsp;
     u[91] = scene2.world.gust || 0;
+    if (scene2.world.drift) u.set(scene2.world.drift, 364);
     u[92] = scene2.storm || 0;
     u[93] = sky.hazeHeight || 260;
     u[94] = sky.hazeFloor || 0;
@@ -9666,6 +9765,27 @@ var around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX
 var lifted = { gravity: 1, up: 0 };
 var EDGE = 150;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
+var weather = { clock: 0, gust: 0.3, cloud: 0.5, squall: 0, lull: true };
+function turnWeather(dt) {
+  const W = weather;
+  W.clock += dt;
+  const t = W.clock;
+  const ph = (t - 200) % 300, sq = t < 200 ? 0 : ph < 8 ? ph / 8 : ph < 33 ? 1 : ph < 48 ? 1 - (ph - 33) / 15 : 0;
+  const f = 1 + 0.15 * Math.sin(t / 47 + 1.1) + 0.08 * Math.sin(t / 17.3 + 4) + 0.25 * sq;
+  const turn = 0.2 * Math.sin(t / 83 + 0.4) + 0.06 * Math.sin(t / 29) + 0.25 * sq;
+  const b = world.windBase || world.wind, c = Math.cos(turn), s = Math.sin(turn);
+  world.wind[0] = (b[0] * c - b[1] * s) * f;
+  world.wind[1] = (b[0] * s + b[1] * c) * f;
+  world.gust = W.gust * (1 + 0.6 * sq);
+  world.sky.cloudiness = Math.max(0, Math.min(1, W.cloud + 0.12 * Math.sin(t / 61 + 2) + 0.2 * sq));
+  W.squall = sq;
+  W.lull = f < 1;
+  const wl = Math.hypot(world.wind[0], world.wind[1]) || 1, d = world.drift;
+  d[0] += world.wind[0] / wl * (1.5 + 0.5 * wl) * dt;
+  d[1] += world.wind[1] / wl * (1.5 + 0.5 * wl) * dt;
+  d[2] += world.wind[0] * dt;
+  d[3] += world.wind[1] * dt;
+}
 var stormSeen = 0;
 var lastChange = -1e9;
 var forced = { whirl: null, hole: null };
@@ -9674,6 +9794,8 @@ var world = {
   time: 0,
   dt: 1 / 30,
   brushes,
+  drift: new Float32Array(4),
+  windBase: null,
   whirls: new Float32Array(16),
   hole: new Float32Array(8),
   cam: camera,
@@ -9720,6 +9842,11 @@ function setPlace(meta) {
   world.sky.cloudiness = w.cloudiness;
   world.sky.humidity = w.humidity;
   world.shed = w.shed === void 0 ? 1 : w.shed;
+  world.windBase = [meta.wind[0], meta.wind[1]];
+  weather.gust = w.gust;
+  weather.cloud = w.cloudiness;
+  weather.clock = 0;
+  world.drift.fill(0);
 }
 function norm(v) {
   const l = Math.hypot(v[0], v[1], v[2]);
@@ -9871,7 +9998,7 @@ function updateWhirls(dt) {
     const v = devils[i];
     if (v.life <= 0) {
       v.wait -= dt;
-      if (on && v.wait <= 0) {
+      if (on && v.wait <= 0 && weather.lull) {
         v.wait = 2;
         const a = camera.yaw + (Math.random() - 0.5) * 2, r = 110 + Math.random() * 240;
         const x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
@@ -9991,6 +10118,8 @@ function frame(t, interval) {
     around.water = 0;
     around.flowX = around.flowZ = around.shockX = around.shockZ = 0;
   }
+  around.snow = sim.probeReady ? pr[13] : 0;
+  around.sand = sim.probeReady ? pr[12] : 0;
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
   around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
   {
@@ -10015,6 +10144,7 @@ function frame(t, interval) {
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
+  turnWeather(dt);
   updateWhirls(dt);
   if (powers.hole.born) {
     shell.toast("Black hole", 1800);
