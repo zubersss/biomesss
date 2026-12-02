@@ -83,8 +83,20 @@ plain messages, decide technical questions yourself, ask only about money, accou
   queries, `src/gpu/timer.js`). A compute pass costs nothing by itself on this kind of GPU.
 - **Land and water are one surface** drawn by one shader from the fields (no transparent water pass, no reading
   of the depth buffer): the tile-based GPU never has to leave the main picture and come back.
-- **Three render passes and one compute pass per frame**: clouds at a third of the size, the main picture,
-  the stretch to the screen. Dynamic resolution is a viewport inside fixed-size targets (nothing is reallocated).
+- **Four render passes and one compute pass per frame**: the clouds marched at a quarter of the size, settled into
+  their history (with their shadow map), the main picture, the stretch to the screen. Dynamic resolution is a
+  viewport inside fixed-size targets (nothing is reallocated).
+- **The clouds** (`src/gpu/wgsl/clouds.js`, `src/gpu/cloudnoise.js`): one layer over the whole world, marched the
+  Nubis/Horizon way from a weather map (where clouds stand, what kind) and two small tiling 3D noises made on the
+  GPU while loading, plus the simulation's air box (steam, smoke, the cloud a lift or a storm makes). 30/22/15
+  steps along each ray (the governor's `clouds` knob), 2 to 3 toward the sun, a different start along the ray
+  every frame, settled into a history (reprojected by the cloud's mean distance, clamped to what the new march
+  finds around the pixel). The picture holds where along the ray the cloud starts and how deep its mass lies, so
+  every shader puts clouds in front of or behind what it draws itself (`cloudsBetween` in `common.js`), and a
+  256-texel shadow map round the eye (90 m texels, in world metres) darkens the land under them. The powers act
+  on it: a held thunderstorm grows a tower with an anvil and rain shafts, whirls turn and draw it in, the black
+  hole winds it into a spiral, driven winds push it, bent time holds it back (`_skyPowers` in `engine.js`, F.sky
+  slots listed at the top of `clouds.js`). Each place's clouds are set in `CLOUDS` in `main.js`.
 - **Frame pacing**: draw on every second refresh; after a slow frame draw on the very next refresh.
 - **The governor steers on work at full clock, not on time** (`src/core/governor.js`, third version, from the
   build 12 and build 15 benchmarks). The phone clocks its GPU down when the load is light, so "time until the

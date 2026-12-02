@@ -15,12 +15,17 @@ import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
-import { CLOUD_MARCH } from './wgsl/clouds.js';
+import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW } from './wgsl/clouds.js';
+import { makeCloudNoise } from './cloudnoise.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+// The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
+// (texels a side, metres a texel).
+export const CLOUD_STEPS = [30, 22, 15];
+const SHADOW_N = 256, SHADOW_TEXEL = 90;
 const MAX_CANVAS_PIXELS = 3.0e6;
 
 export class Engine {
@@ -53,9 +58,20 @@ export class Engine {
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
     this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
     this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
-    this.cloudDiv = 3;                               // the cloud picture is a third of the main one along each side
+    // the clouds' picture: marched at a quarter of the main one's size along each side (two layers: light and
+    // see-through, distance), settled into one of two histories that take turns (three layers: the same two, and
+    // the shadow map), which everything drawn afterwards reads
+    this.cloudDiv = 4;
     this.cloudW = Math.ceil(this.cw / this.cloudDiv); this.cloudH = Math.ceil(this.ch / this.cloudDiv);
-    this.cloudRT = texture2D(device, 'cloud picture', this.cloudW, this.cloudH, 'rgba16float', USE.target);
+    this.histW = Math.max(this.cloudW, SHADOW_N); this.histH = Math.max(this.cloudH, SHADOW_N);
+    const layered = (label, w, h, n) => {
+      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target });
+      t.layers = []; for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: '2d', baseArrayLayer: l, arrayLayerCount: 1 }));
+      t.view = t.createView({ dimension: '2d-array' }); return t;
+    };
+    this.cloudMarch = layered('cloud march', this.cloudW, this.cloudH, 2);
+    this.cloudHist = [layered('clouds a', this.histW, this.histH, 3), layered('clouds b', this.histW, this.histH, 3)];
+    this.cloudCur = 0; this.cloudPrev = null; this.cloudQuality = 0;
     if (gpu.readback) this.presentTex = texture2D(device, 'present', this.cw, this.ch, 'rgba8unorm', USE.targetRead);
 
     // ---- the simulation and its fields
@@ -68,8 +84,11 @@ export class Engine {
     this.sLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.sLinClamp = this.sLin;
     this.sRep = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
-    this.lFrame = layout(device, 'frame', [L.ubo(0, 'vf')]);
-    this.bgFrame = bindGroup(device, 'frame', this.lFrame, [this.frameUBO]);
+    // (the frame's group also carries the clouds' picture: one bind group for each of the two histories)
+    this.sCloudPic = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.lFrame = layout(device, 'frame', [L.ubo(0, 'vf'), L.tex(1, 'vf', 'float', '2d-array'), L.samp(2, 'vf')]);
+    this.bgFrames = this.cloudHist.map((t, i) => bindGroup(device, 'frame ' + i, this.lFrame, [this.frameUBO, t.view, this.sCloudPic]));
+    this.bgFrame = this.bgFrames[0];
 
     // ---- the colours of this place's bare land (the desert's, where a place names none), and of its storms
     const P = map.meta.palette || {}, dustC = (map.meta.sky && map.meta.sky.dust) || [0.80, 0.60, 0.40];
@@ -153,17 +172,30 @@ export class Engine {
     await this.flowers.load(map, this.hdrFormat, depthState);
     this._seen = (x, z, s) => this.lod._visible(x, z, s);
     progress(0.8, 'Preparing the sky');
-    this.cloudUBO = uniformBuffer(device, 'cloud picture', 4);
-    this.lSky = layout(device, 'sky', [L.tex(0, 'f'), L.samp(1, 'f'), L.ubo(2, 'f')]);
-    this.bgSky = bindGroup(device, 'sky', this.lSky, [this.cloudRT.view, this.sLin, this.cloudUBO]);
-    this.pSky = await renderPipeline(device, 'sky', [this.lFrame, this.lSky], SKY_PASS, {
+    this.pSky = await renderPipeline(device, 'sky', [this.lFrame], SKY_PASS, {
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
-    // ---- clouds: marched at low resolution into their own small picture
-    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.samp(1, 'f')]);
+    // ---- clouds: the noise they are made of, the march, the settling into the history, their shadow
+    this.cloudNoise = await makeCloudNoise(device);
+    // (the ground's height the clouds stand over: the map's mean)
+    { let sum = 0; const g = map.ground; for (let k = 0; k < g.length; k += 13) sum += g[k]; this.groundMean = Math.max(sum / Math.ceil(g.length / 13), map.meta.seaLevel || 0); }
+    this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
+    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f')]);
     this.bgCloud = [];
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, [this.sim.viewAt('C', c, k), this.sLinClamp]));
-    this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: 'rgba16float' }] });
-    this._cloudPass = { label: 'clouds', colorAttachments: [{ view: this.cloudRT.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
+    const cn = this.cloudNoise;
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud,
+      [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri]));
+    const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
+    this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [f16, f16] });
+    this.cloudUBO = uniformBuffer(device, 'cloud history', 32);
+    this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
+    this.bgResolve = bindGroup(device, 'cloud history', this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
+    this.pResolve = await renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] });
+    this.pShadow = await renderPipeline(device, 'cloud shadow', [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] });
+    this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
+    this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
+    this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
+    this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0];
+    this.cloudDrift = [0, 0];
 
     // ---- the player's figure
     const fig = buildFigure();
@@ -225,11 +257,12 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
-      this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3;
+      for (const d of this._resolvePass) this.timer.attach(d, nS + 4);
+      this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: water depth');
     }
@@ -306,6 +339,8 @@ export class Engine {
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
+    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
+    this._skyUniforms(u, scene, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -326,17 +361,27 @@ export class Engine {
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
-    // ---- clouds, into their own small picture
-    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
-    const cu = this.cloudUBO.data;
-    cu[0] = cwv / this.cloudW; cu[1] = chv / this.cloudH; cu[2] = (cwv - 0.5) / this.cloudW; cu[3] = (chv - 0.5) / this.cloudH;
-    device.queue.writeBuffer(this.cloudUBO, 0, cu);
+    // ---- clouds: marched into their own small picture, then settled into this frame's history (with their shadow)
+    const cur = this.cloudCur, prev = 1 - cur;
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
-      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrame); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
+      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
       cp.end();
     }
+    {
+      // (switched off, the history is only cleared: no cloud, no shadow)
+      const rp = enc.beginRenderPass(this._resolvePass[cur]); c.passes++; if (timer) timer.mark(this._tResolve);
+      if (this.parts.clouds) {
+        rp.setBindGroup(0, this.bgFrames[prev]);
+        rp.setViewport(0, 0, cwv, chv, 0, 1); rp.setScissorRect(0, 0, cwv, chv);
+        rp.setPipeline(this.pResolve); rp.setBindGroup(1, this.bgResolve); rp.draw(3); c.draws++;
+        rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1); rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
+        rp.setPipeline(this.pShadow); rp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
+      }
+      rp.end();
+    }
+    this.bgFrame = this.bgFrames[cur]; this.cloudCur = prev;
 
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
@@ -357,7 +402,7 @@ export class Engine {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
-    if (this.parts.sky) { mp.setPipeline(this.pSky); mp.setBindGroup(1, this.bgSky); mp.draw(3); c.draws++; c.tris++; }
+    if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
@@ -384,6 +429,76 @@ export class Engine {
       const t0 = performance.now(), no = this.frameNo;
       device.queue.onSubmittedWorkDone().then(() => this.onGpuDone(no, performance.now() - t0), () => {});
     }
+  }
+
+  // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
+  _skyUniforms(u, scene, cwv, chv) {
+    const cam = scene.camera, sky = scene.sky, cl = sky.clouds || {}, wsky = scene.world.sky || {}, fx = this.skyFx;
+    const W = this.histW, H = this.histH, wx = u[380], wz = u[381];
+    // 0: the part of the history in use
+    u[384] = cwv / W; u[385] = chv / H; u[386] = (cwv - 0.5) / W; u[387] = (chv - 0.5) / H;
+    // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
+    const base = this.groundMean + (cl.base || 900), sd = sky.sunDir, k = Math.max(base - cam.y, 0) / Math.max(sd[1], 0.12);
+    const half = SHADOW_N * SHADOW_TEXEL / 2;
+    const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
+    u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
+    // 2: how far the clouds have drifted (with the prevailing wind, faster up there), how much sky they cover, what kind
+    const wb = scene.world.windBase || scene.world.wind, wl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(scene.world.wind[0], scene.world.wind[1]) * 1.6 + 1.5;
+    const dr = this.cloudDrift, dt = scene.dt || 1 / 30;
+    dr[0] = (dr[0] + wb[0] / wl * sp * dt) % 32768; dr[1] = (dr[1] + wb[1] / wl * sp * dt) % 32768;
+    u[392] = dr[0]; u[393] = dr[1];
+    const cloudy = wsky.cloudiness === undefined ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
+    u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
+    u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
+    // 3: the base, how thick heaped cloud grows, how dense, steps along a ray
+    u[396] = base; u[397] = cl.thick || 900; u[398] = cl.sigma || 0.03; u[399] = CLOUD_STEPS[this.cloudQuality] || CLOUD_STEPS[0];
+    // 4..7: the powers: the storm, the whirls' turn, the winds' push, bent time's lag
+    this._skyPowers(scene.world, dt, sp, wx, wz);
+    u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
+    u.set(fx.whirl, 404); u.set(fx.push, 408); u.set(fx.lag, 412);
+    // the history's own: last frame's camera, the window's move since, how much of each new march to take
+    const r = this.cloudUBO.data;
+    const moved = Math.hypot(cam.x - this._prevCam[0], cam.y - this._prevCam[1], cam.z - this._prevCam[2]);
+    const shiftX = wx - this._prevWorld[0], shiftZ = wz - this._prevWorld[1];
+    const fresh = !this.cloudPrev || moved > 400 + Math.hypot(shiftX, shiftZ);
+    r.set(this._prevVP, 0); r.set(this._prevCU, 16);
+    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.12; r[23] = fresh ? 0 : 1;
+    r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
+    r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = 0;
+    this.device.queue.writeBuffer(this.cloudUBO, 0, r);
+    this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
+    this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
+    this.cloudPrev = true;
+  }
+
+  // What the powers have done to the clouds over them, summed a frame at a time: the storm the lightning power
+  // builds (it grows while held and dies away slowly after; kept in world metres, so the window may move under it),
+  // how far each whirl has turned the clouds, each driven wind pushed them, and each bubble of bent time held them
+  // back (each kept with its slot: a power let go keeps the slot it had, or takes the first one, as the held one did).
+  _skyPowers(world, dt, sp, wx, wz) {
+    const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm;
+    const rc = sk.rainCall || 0;
+    if (rc > 0) {
+      const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
+      if (st[3] < 0.01) { st[0] = x; st[1] = z; } else { const k = Math.min(1, dt * 0.4); st[0] += (x - st[0]) * k; st[1] += (z - st[1]) * k; }
+      st[2] = 1300;
+      st[3] = st[3] < rc ? Math.min(rc, st[3] + dt * 0.12) : Math.max(rc, st[3] - dt / 40);
+    } else st[3] = Math.max(0, st[3] - dt / 40);
+    const wl = world.whirls;
+    for (let i = 0; i < 4; i++) { const v = wl ? wl[i * 4 + 3] : 0; fx.whirl[i] = v > 0 ? (fx.whirl[i] + dt * 0.22 * Math.min(v / 25, 1.6)) % 1000 : 0; }
+    let ns = 0, m = 0;
+    for (let i = 0; i < 8; i++) {
+      const k = i * 12, kind = b[k + 3], s = b[k + 6];
+      if (s <= 0) continue;
+      if (kind === 1 && b[k + 7] < 0.5 && ns < 4) { fx.push[ns] = Math.min(fx.push[ns] + s * 0.7 * dt, 2500); ns++; }
+      else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && ns < 4) { fx.push[ns] = 0; ns++; }
+      else if (kind === 16 && m < 4) {
+        const md = Math.round(b[k + 7]), rate = md === 0 ? s : md === 1 ? -s : md === 2 ? 1 + 1.5 * s : 0.98;
+        fx.lag[m] = Math.max(-3000, Math.min(3000, fx.lag[m] + sp * rate * dt)); m++;
+      }
+    }
+    for (let i = ns; i < 4; i++) fx.push[i] = 0;
+    for (let i = m; i < 4; i++) fx.lag[i] = 0;
   }
 
   // Runs the simulation alone, without drawing (tests, and settling a map while loading).
