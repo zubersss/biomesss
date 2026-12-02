@@ -364,7 +364,7 @@ function frame(t, interval) {
   if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; }
   // what is heard: the surroundings as the simulation reports them
   if (sim.probeReady) {
-    heard.wind = Math.hypot(pr[4], pr[5]); heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
+    heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);   // (flying fast, the air rushes past) heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
     for (let i = 0; i < 4; i++) { heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0; heard.forms[i] = powers.active === i ? powers.form : ''; }
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;          // ice: a thin hiss of cold air
     if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; }

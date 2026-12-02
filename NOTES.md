@@ -830,6 +830,30 @@ The maps' side (a helper agent; `tools/tests/maps-stats.mjs [desert|snow|prairie
 - **Water table** (`map.damp`): the ground by the oasis, the ponds, the creek, the swales and the snow stream stays
   damp (it governs catching fire, sand lifting, bloom).
 
+## Flight, and the view from high up (2026-12-02, owner: "make things 10x better looking from high up in the sky and add a flight ability")
+- **Flight** (a helper agent; `player.js`, `camera.js`, `touch.js`, `main.js`; `tools/tests/flight.test.mjs`, 59 checks):
+  a round wing button left of jump (lit while flying); keyboard F (casting moved to E), Space up, Shift or C down.
+  The stick flies where the camera looks (pitch included); jump held rises; let go, it eases to a hover. Speed 10 m/s
+  near the ground, 25 at 100 m, 60 from 400 m (1.6 times at the stick's rim), changing by at most 28 m/s a second.
+  Skims at least 0.6 m over the ground, slides along slopes, creeps up cliffs; ceiling 1400 m; into water it ends in
+  a swim; a storm carries a flyer far more than a walker; gravity powers act on a flyer within 30 to 60 m of the
+  ground. Through a portal and a blink it keeps its speed. Camera: 8 m back at a hover up to about 30 m fast and high,
+  can look straight down (pitch to 1.55). No foot effects while flying or more than 2 m up. The figure lies out
+  along the way it flies with its arms ahead (`player.flyBlend`, `airSpeed` to `figure.js`). The quick check has a
+  48 s flight scene at its end (climb to 300 m across the map, look down, dive); the check is now about 5 minutes.
+- **What looked wrong from high up** (`tools/tests/views-high.js`: pictures at 60, 250/300, 700/900 m): tiny trees,
+  bushes, flowers and grass clumps drawn one by one aliased into crosshatching and long stripes; groves stored a
+  crown to a cell showed the grid; the land beyond the map was its edge stretched out (a flat plain with straight
+  seams); thin snow showed the 3 m cells as steps; giant flower fields were flat discs.
+- **Done**: trees and small plants let go once a few pixels across (`plants.js`: size over distance including height),
+  and the ground paints the forest as its crowns (blurred over a few cells; `F.crown` per place); near flowers and
+  grass are not drawn one by one when the eye is more than 15 to 40 m above the ground (and their simulation stages
+  rest: cheaper while flying); the land goes on to the horizon (`painted.js` `landAt`: hills of the place's kind from
+  noise, `F.farLand`, rising out of the map's rim over 400 m; plain ground of the place's kind, `F.farMat`, borrowing
+  the map's forests mirrored; dunes across the wind and broken ground given by the light; an 80 m band at the edge
+  blends the map into it); thin snow is read over a few cells from afar and its edge mottled; giant fields show
+  their dark middles and leaves from above; a rushing-air sound with flying speed.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
