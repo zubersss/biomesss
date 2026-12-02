@@ -342,9 +342,12 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wk);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
-      let dry = clamp(flNoise((xz + F.world.xy) / 31.0, 55u) * 0.7 + flNoise((xz + F.world.xy) / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
-      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
-      gc *= 0.80 + 0.55 * min(length(floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)), 1.0);
+      let gw = xz + F.world.xy;
+      // (broad swathes of green and gold a few hundred metres across, a little variety within them: patches of
+      // the same size as the eye's distance to them read as blotches. Golden on the crests, green in the swales.)
+      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 + clamp(hollow * 0.08, -0.25, 0.25), 0.0, 1.0);
+      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
+      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wv), F.drift.xy)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
       c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
@@ -515,7 +518,11 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   lit *= 0.25 + 0.75 * skyMap.y;
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
   let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w));
-  lit *= 1.0 - leafy * (0.30 + 0.55 * smoothstep(0.38, 0.62, nNear.r + 0.06 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+  // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
+  if (leafy > 0.001) {
+    let nL = textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g;
+    lit *= 1.0 - leafy * (0.28 + 0.42 * smoothstep(0.36, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+  }
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);

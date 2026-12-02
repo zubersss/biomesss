@@ -898,12 +898,35 @@ whole (1024 cells of 21 m). This overrides the brief's "nothing streams in" (wri
 - **Tests:** `node tools/tests/maps-stats.mjs <place>` measures the home window as before (its checks must keep
   passing: the home map is unchanged inside) and then windows elsewhere and the coarse whole; `node
   tools/mapview.mjs <place> out.png world` draws the whole world from above (`home`, or `x0,z0` for a window).
-- **The game (engine side):** the window moves by STEP when the player is more than a STEP from its middle; the
-  strip that comes in is built in a worker ahead of time, the fields are shifted on the GPU (one frame), the strip
-  is filled; what leaves is read back and kept where it differs from how it was built (tiles of 64 cells), and put
-  back when it comes in again (changes last until Reset). The far land comes from the coarse world (height and
-  what lies on it), blended into the window over its last cells. Places that are not worlds (lab, test) are one
-  window that never moves.
+- **The game (engine side), as built** (`src/world/stream.js`, `Sim.shift`, `Engine.shift`, `followWindow` in
+  `main.js`; try it on `?place=proto`, a plain test world):
+  - Tiles of 128 cells (one STEP) are built ahead in a pool of workers (1 to 3, by core count; at most 72 kept),
+    nearest first, for the strips the window would take in next. The window moves when the player is more than a
+    STEP from its middle *and* those tiles are ready (a fast flyer is held 160 m inside the window's edge until
+    then).
+  - A move takes three frames: the change census (below) and its copies; then the slow CPU part (springs and the
+    plants re-sorted into chunks: `prepare`, ~9 ms in node); then the move itself (~15 ms in node): the CPU arrays
+    shift (`copyWithin`), every GPU field is copied into its other copy offset by the step and back, the incoming
+    strips are written from the map, the static textures go through a scratch texture per format, particles are
+    moved by a compute pass (those that leave die), the fine window (wraps) only moves its origin, and the player,
+    camera, powers, whirls and devils shift by the same metres.
+  - Patterns stay put in the world: every noise the picture and the simulation use is laid out in world metres
+    (`wuv()` in the shaders adds `fract(world / scale)`; the flower and grass lattices hash world cells; their cell
+    sizes divide 384). Tested: the same spot looked at before and after a move differs no more than two pictures
+    taken with time passing and no move (`tools/tests/world-walk.js`).
+  - The rim of the window holds the water as built there (rivers crossing it keep flowing in; what flows out is
+    gone into the world beyond) and lets blown sand and snow out. Single maps keep their old rim.
+  - What the player changed is kept: a census on the GPU (`CHANGES` in `wgsl/sim.js`: every other cell against the
+    world as built: height, water, ice, fuel, fire, char, glass, crowns, ash, flowers, grass, cracks, dents) counts
+    changed cells per tile; before a move the changed tiles about to leave are copied out of ten fields (L, D, H, V,
+    S, X, G, E, B, Gr: 1.1 MB a tile, at most 48 kept, the oldest dropped) and written back over the rebuilt tile
+    when the window takes it in again. Tiles that leave unchanged are forgotten. Reset forgets all. Tested: a burnt
+    patch and a poured pond come back exactly (`tools/tests/world-keep.js`).
+  - Beyond the window the land comes from the coarse world (`worldTex`, rgba32uint: height, water, and 8 bytes of
+    what lies there and grows there), drawn by the same terrain shader with one more LOD level (to 32 km); over the
+    window's last 64 m the window's own land runs into it, and everything that would smear the window's edge outward
+    (sand, snow, crowns, grass, flowers, marks) is blended to the coarse world there too.
+  - Places that are not worlds (lab, test) are one window that never moves.
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the

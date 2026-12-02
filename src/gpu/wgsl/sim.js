@@ -2033,7 +2033,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
   // (golden on the crests, green down in the swales where the damp gathers)
-  let dry = clamp(flNoise((q + U.world.xy) / 31.0, 55u) * 0.7 + flNoise((q + U.world.xy) / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);
+  let gq = q + U.world.xy;
+  let dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);

@@ -264,8 +264,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
     // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
     c = green * (0.18 + 0.90 * t * (0.4 + 0.6 * t)) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
-    c = mix(c, F.grass[1].rgb * 1.3, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
-    c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
+    c = mix(c, F.grass[1].rgb * 1.15, smoothstep(0.84, 1.0, t) * i3.y * 0.4);
+    c *= 1.0 + 0.25 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
