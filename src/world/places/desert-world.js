@@ -154,7 +154,7 @@ export function macro(x, z, seed, sd) {
   const q = mesaQ(x, z, sd); if (q > -0.06) h += mesaH(x, z, sd) * (terrace(SM(0, 0.07, q), 2) * 0.9 + 0.1 * SM(-0.05, 0.01, q));
   h += rangeH(x, z, sd, re);
   const v = edgeV(x, z, sd);
-  if (v > -0.1) { const s = edgeSandy(ergW(x, z, sd)); h = Math.max(h, L + (1 - 0.6 * s) * edgeRock(x, z, v, sd), L + s * edgeSand(x, z, v, sd)); }
+  if (v > -0.1) { const s = edgeSandy(ergW(x, z, sd)); h = Math.max(h, L + (1 - s) * edgeRock(x, z, v, sd), L + s * edgeSand(x, z, v, sd)); }
   return h;
 }
 
@@ -411,7 +411,7 @@ export function worldGrid(v, seed, coarse) {
     } else { o[7] = 0; o[8] = 0; o[9] = 0; }
     const ev = edgeV(x, z, sd);
     if (ev > -0.1) {
-      const s = edgeSandy(e), k = 1 - 0.6 * s, ep = edgeParts(x, z, ev, sd);
+      const s = edgeSandy(e), k = 1 - s, ep = edgeParts(x, z, ev, sd);
       o[18] = ep[0]; o[19] = k * ep[1]; o[10] = k * ep[2]; o[11] = s > 0 ? s * edgeSand(x, z, ev, sd) : 0;
     } else { o[10] = 0; o[11] = 0; o[18] = 0; o[19] = 0; }
     o[12] = fbm(x / 300, z / 300, 2, sd + 60);
