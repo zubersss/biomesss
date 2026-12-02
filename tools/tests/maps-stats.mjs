@@ -262,6 +262,23 @@ async function measure(id) {
       want(`${id}: window at ${x0}, ${z0} has no lone towers`, tw === 0, tw);
       want(`${id}: window at ${x0}, ${z0} builds in under 6 s`, ms1 < 6000, ms1.toFixed(0));
     }
+    // seams: two windows that overlap (as the game's window does after a move) must agree where they do
+    {
+      const { STEP } = await import(path.join(root, 'src/world/region.js'));
+      const A = buildView(place, view(hv.x0 + STEP, hv.z0, n, cell), 7, 64, false), B = buildView(place, view(hv.x0 + 2 * STEP, hv.z0 + STEP, n, cell), 7, 64, false);
+      const di = STEP / cell, dj = STEP / cell;
+      const top = (w, k) => w.ground[k] + w.layers[k * 4] + w.layers[k * 4 + 1] + (w.ice ? w.ice[k] : 0);
+      let most = 0, over = 0, wat = 0, cnt = 0;
+      for (let j = dj; j < n; j++) for (let i = di; i < n; i++) {
+        const ka = j * n + i, kb = (j - dj) * n + (i - di), d = Math.abs(top(A, ka) - top(B, kb));
+        cnt++; if (d > most) most = d; if (d > 0.05) over++;
+        if (Math.abs(A.layers[ka * 4 + 3] - B.layers[kb * 4 + 3]) > 0.05) wat++;
+      }
+      say(`seams: two windows a step apart agree on ${cnt} cells: height differs by up to ${f2(most)} m, by over 5 cm on ${pct(over, cnt)}; water by over 5 cm on ${pct(wat, cnt)}`);
+      want(`${id}: windows agree where they overlap (height within 0.3 m)`, most < 0.3, f2(most));
+      want(`${id}: windows agree where they overlap (over 5 cm on under 0.2 % of cells)`, over / cnt < 0.002, pct(over, cnt));
+      want(`${id}: windows agree where they overlap (water)`, wat / cnt < 0.002, pct(wat, cnt));
+    }
     const t2 = performance.now(), cw = buildView(place, view(0, 0, 1024, WORLD / 1024), 7, 0, true), ms2 = performance.now() - t2;
     let bad = 0, lo = Infinity, hi = -Infinity; for (let k = 0; k < 1024 * 1024; k++) { const t = cw.ground[k] + cw.layers[k * 4] + cw.layers[k * 4 + 1]; if (!Number.isFinite(t)) bad++; else { lo = Math.min(lo, t); hi = Math.max(hi, t); } }
     say(`the whole world, 1024 cells of ${f1(WORLD / 1024)} m: built in ${ms2.toFixed(0)} ms; heights ${f1(lo)} to ${f1(hi)} m; not numbers ${bad}`);
