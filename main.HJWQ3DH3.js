@@ -352,7 +352,7 @@ var areaOf = (d, r) => 1 - smoothstep(0.5, 1, d / Math.max(r, 0.01));
 var Powers = class {
   constructor(brushes2) {
     this.b = brushes2;
-    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, args: new Float32Array(12) }));
+    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, args: new Float32Array(12) }));
     this.active = -1;
     this.charge = 0;
     this.tapped = -1;
@@ -379,6 +379,8 @@ var Powers = class {
     this._hold = null;
     this.blink = null;
     this._next = 0;
+    this._t = 0;
+    this._rang = false;
     this._chain = null;
     this.map = null;
   }
@@ -387,8 +389,12 @@ var Powers = class {
   }
   reset() {
     this.b.fill(0);
-    for (const p of this.pulses) p.t = 0;
+    for (const p of this.pulses) {
+      p.t = 0;
+      p.vx = p.vz = 0;
+    }
     this.active = -1;
+    this._rang = false;
     this.charge = 0;
     this.hole.on = false;
     this.hole.charge = 0;
@@ -429,6 +435,7 @@ var Powers = class {
   }
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
+  // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
   _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false) {
     let p = this.pulses[0];
     for (const q of this.pulses) if (q.t < p.t) p = q;
@@ -436,6 +443,9 @@ var Powers = class {
     p.T = seconds;
     p.grow = grow;
     p.keep = keep;
+    p.vx = 0;
+    p.vz = 0;
+    p.wob = rnd() * 6.2832;
     const a = p.args;
     a[0] = x;
     a[1] = z;
@@ -456,6 +466,13 @@ var Powers = class {
   }
   _cell() {
     return this.map && this.map.cell ? this.map.cell : 1;
+  }
+  // how thick the tree crowns are at a spot 0..1 (as the map was built: the CPU does not see them burn)
+  _crown(x, z) {
+    const m = this.map;
+    if (!m || !m.soil || !m.n) return 0;
+    const n = m.n, i = clamp(Math.floor(x / m.cell), 0, n - 1), j = clamp(Math.floor(z / m.cell), 0, n - 1);
+    return m.soil[(j * n + i) * 4 + 3] || 0;
   }
   // How time runs at a spot, read from the time brushes as the simulation reads them: scale is its pace (1 as
   // usual, under 1 slowed, 0.02 stopped, over 1 fast forward); rewind 0..1 is how hard the spot is drawn back.
@@ -482,15 +499,27 @@ var Powers = class {
     const cell = this._cell();
     return [x + this.portalCells[0] * cell, z + this.portalCells[1] * cell];
   }
-  // ---- lightning: a bolt strikes the highest thing near where it is aimed (a crown, a crest, a rock)
+  // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
+  // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
+  // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
+  // costs a third of a metre, 20 m off nearly six).
   _strike(x, z, power, look = 6) {
-    let bx = x, bz = z, best = -1e9;
+    let bx = x, bz = z;
     if (this.map && look > 0) {
-      const m = this.map, n = m.n;
-      for (let k = 0; k < 7; k++) {
-        const a = rnd() * 6.2832, d = k ? Math.sqrt(rnd()) * look : 0, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
-        const i = Math.max(0, Math.min(n - 1, Math.floor(px / m.cell))), j = Math.max(0, Math.min(n - 1, Math.floor(pz / m.cell)));
-        const h = m.solidAt(px, pz) + 9 * m.soil[(j * n + i) * 4 + 3] - d * 0.35;
+      const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
+      let best = score(x, z);
+      const a0 = rnd() * 6.2832;
+      for (let k = 0; k < 40; k++) {
+        const d = Math.sqrt((k + 0.5) / 40) * look, a = a0 + k * 2.39996, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d, h = score(px, pz);
+        if (h > best) {
+          best = h;
+          bx = px;
+          bz = pz;
+        }
+      }
+      const near = 0.15 * look;
+      for (let k = 0; k < 6; k++) {
+        const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * near, px = bx + Math.cos(a) * d, pz = bz + Math.sin(a) * d, h = score(px, pz);
         if (h > best) {
           best = h;
           bx = px;
@@ -556,6 +585,9 @@ var Powers = class {
             const v = s * q / (0.5 + 0.5 * q * q) * at;
             wx += (-nz - 0.15 * nx) * v;
             wz += (nx - 0.15 * nz) * v;
+            const core = 1 - smoothstep(0.1, 0.6, d / Math.max(b[o + 2], 0.01));
+            lift += 0.25 * s * core * at;
+            thin += 0.02 * s * core * over;
           }
         } else if (kind === 2) {
           if (b[o + 4] || b[o + 5]) {
@@ -592,13 +624,31 @@ var Powers = class {
       }
       const u = Math.hypot(wx, wz);
       if (u > 8) {
-        thin += (u - 8) * 0.04;
+        thin += (u - 8) * 0.02;
         spread += (u - 8) * 0.25;
+      }
+      if (p.rise < 1 && this.map) {
+        const e = Math.max(3, p.r * 0.4), h = (x, z) => this.map.solidAt(x, z);
+        const sx = (h(p.x + e, p.z) - h(p.x - e, p.z)) / (2 * e), sz = (h(p.x, p.z + e) - h(p.x, p.z - e)) / (2 * e);
+        if (Number.isFinite(sx) && Number.isFinite(sz)) {
+          gx -= clamp(sx * 8, -3, 3);
+          gz -= clamp(sz * 8, -3, 3);
+          const sl = Math.hypot(sx, sz), upw = wx * sx + wz * sz;
+          if (upw > 0 && sl > 1e-4) {
+            const k = clamp(upw / 3, 0, 0.8) * (1 - smoothstep(8, 16, u)), up = upw / sl;
+            wx -= sx / sl * up * k;
+            wz -= sz / sl * up * k;
+          }
+        }
       }
       const sdt = dt * slow;
       p.x += (0.8 * wx + p.vx + gx) * sdt;
       p.z += (0.8 * wz + p.vz + gz) * sdt;
-      p.r = Math.min(FOG.widest, p.r + spread * dt * pace);
+      const grow = (0.4 * Math.max(0, p.d) + spread) * dt * pace, r1 = Math.min(FOG.widest, p.r + grow);
+      if (r1 > p.r) {
+        p.d *= (p.r / r1) ** 2;
+        p.r = r1;
+      }
       p.d -= dt * (thin * pace + (fast > 1 ? 0.05 * fast : 0) + 0.6 * t.rewind);
       if (lift > 0) p.rise += lift * sdt;
       else p.rise = Math.max(0, p.rise - sdt);
@@ -637,11 +687,12 @@ var Powers = class {
     e.x = from.x + e.di * cell;
     e.z = from.z + e.dj * cell;
   }
-  // The portals open, last their time once let go, close over their last moments, and are written out.
+  // The portals open, last their time once let go (at the pace time runs at the way in), close over their last
+  // moments, and are written out.
   _portals(dt) {
     const E = this._ends, P = this.portals;
     if (!this._hold && E.length) {
-      this._plife -= dt;
+      this._plife -= dt * this.timeAt(E[0].x, E[0].z).scale;
       if (this._plife <= 0) E.length = 0;
     }
     if (!E.length) {
@@ -702,6 +753,7 @@ var Powers = class {
       this._next = 0.15;
       this._hold = null;
       this.form = "";
+      this._rang = false;
     }
     const i = this.active;
     if (i >= 0 && c.down && c.heldMs > TAP_MS) {
@@ -731,7 +783,11 @@ var Powers = class {
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
           if (crush) this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (R + 30), 0, 1) * s;
-          this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, -py);
+          this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);
+          if (crush && s >= 0.3 && !this._rang) {
+            this._rang = true;
+            this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, void 0, void 0, RING_SPEED);
+          }
         } else if (hole.on) {
           this.form = "Black hole";
           this._clear(0);
@@ -757,9 +813,9 @@ var Powers = class {
       } else if (i === ICE) {
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir) {
-          const len = Math.min(R * 3, LIMIT), wide = Math.max(2.5, R * 0.3);
+          const len = Math.min(R * 3, LIMIT), wide = Math.max(4.5, R * 0.3);
           this.form = "Ice wall";
-          this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12) * tall);
+          this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
         } else {
           this.form = "Freeze";
           this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, clamp(R * 0.45, 1.2, 9) * tall);
@@ -772,7 +828,7 @@ var Powers = class {
           const ch2 = this._chain;
           ch2.wait -= dt;
           if (ch2.wait <= 0 && ch2.d <= R * 2) {
-            this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 2);
+            this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 4);
             ch2.d += 3 + 3 * ch;
             ch2.wait = 0.16 - 0.08 * ch;
           }
@@ -790,10 +846,14 @@ var Powers = class {
           this.sky.radius = Math.max(R, 12);
           this._next -= dt;
           if (this._next <= 0) {
-            const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9;
-            this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, 0.4 + 0.6 * ch);
+            const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9, pw2 = 0.4 + 0.6 * ch;
+            this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pw2, 14 + 22 * pw2);
             this._next = 2.4 - 2 * ch + rnd() * 0.5;
           }
+          this._t += dt;
+          const w = this.windAt(mx, mz) || [0, 0], wl = Math.hypot(w[0] || 0, w[1] || 0), ux = wl > 0.3 ? w[0] / wl : 1, uz = wl > 0.3 ? w[1] / wl : 0;
+          const gust = 0.55 + 0.45 * Math.sin(this._t * 0.9) * Math.sin(this._t * 0.37 + 1);
+          this._set(0, mx, mz, Math.max(R, 12) * 1.5, 1, ux, uz, 5 + (4 + 16 * ch) * gust, 0, mx, mz, ay, 0.3);
         }
       } else if (i === MIST) {
         this._clear(0);
@@ -801,7 +861,7 @@ var Powers = class {
         this._next -= dt;
         if (this._next <= 0) {
           const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.8, v = hasDir ? 1.5 + 4 * ch : 0;
-          this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, Math.max(4, R * 0.45), 0.3 + 0.6 * ch, FOG.life, dx * v, dz * v);
+          this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, Math.max(4, R * 0.45), 0.4 + 0.8 * ch, FOG.life, dx * v, dz * v);
           this._next = FOG.every;
         }
       } else if (i === BLOOM) {
@@ -870,28 +930,39 @@ var Powers = class {
       this._hold = null;
       if (c.heldMs <= TAP_MS) {
         const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === void 0 ? 1 : c.peak, 0, 1) : 1;
+        const fan = hasDir ? 0.3 : 0;
         if (i === WIND) {
-          this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
+          if (whole) this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
+          else {
+            const sp = 25 + 20 * f, run = Math.min(1.4 * R, 2.6 * sp), back = run / 2;
+            const p = this._pulse(0.4 + run / sp, mx - dx * back, mz - dz * back, Math.max(4, R * 0.6), 1, dx, dz, 55 * f, 0, ay, 1);
+            p.vx = dx * sp;
+            p.vz = dz * sp;
+            this._pulse(run / RING_SPEED + 0.2, mx - dx * back, mz - dz * back, Math.min(R * 1.8, run + 40), 15, dx, dz, 0.4 * f, 0, ay, 0.55, void 0, void 0, RING_SPEED);
+          }
           hint = "Gust";
         } else if (i === FIRE) {
           this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9e3 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f);
           hint = "Flame";
+          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.3 * f, 0, ay, fan, void 0, void 0, RING_SPEED);
         } else if (i === WATER) {
           this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1);
           hint = "Burst";
+          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, void 0, void 0, RING_SPEED);
         } else if (i === GRAVITY) {
           const rr = Math.min(R, CRUSH_REACH);
           this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0);
           hint = "Slam";
           this.shake = clamp(1 - Math.hypot(ax - player2.x, az - player2.z) / (rr + 30), 0, 1) * f;
+          this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, void 0, void 0, RING_SPEED);
         } else if (i === ICE) {
           this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, clamp(R * 0.45, 1.2, 9));
           hint = "Ice burst";
         } else if (i === LIGHTNING) {
-          this._strike(mx, mz, 0.3 + 0.7 * f, Math.min(R, 8));
+          this._strike(mx, mz, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25)));
           hint = "Bolt";
         } else if (i === MIST) {
-          this._puff(mx, mz, Math.max(4, R * 0.6), 0.75 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0);
+          this._puff(mx, mz, Math.max(4, R * 0.6), 0.9 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0);
           hint = "Puff of mist";
         } else if (i === BLOOM) {
           this._pulse(0.7, mx, mz, R, 9, 0, 0, f, 2, ay, 1);
@@ -918,9 +989,19 @@ var Powers = class {
     for (const p of this.pulses) {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
-        a[7] += p.grow * dt;
+        const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
+        if (p.vx || p.vz) {
+          a[0] += p.vx * sdt;
+          a[1] += p.vz * sdt;
+        }
+        if (a[3] === 1 && a[7] >= 0.5) {
+          const w = this.windAt(a[0], a[1]) || [0, 0], age = p.T - p.t + p.wob;
+          a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt;
+          a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
+        }
+        a[7] += p.grow * sdt;
         this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[9]);
-        p.t -= dt;
+        p.t -= sdt;
       } else this._clear(p.slot);
     }
     const b = this.b;
@@ -945,7 +1026,7 @@ var Powers = class {
       }
     }
     if (hole.on) {
-      hole.age += dt;
+      hole.age += dt * this.timeAt(hole.x, hole.z).scale;
       const a = hole.age, L2 = HOLE.life;
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L2 - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L2 - a) / 0.5, 0, 1);
@@ -2029,13 +2110,15 @@ var Player = class {
     this.onGround = true;
   }
   // input: { moveX, moveY, sprint, jumpPressed }     camYaw: direction the camera looks
-  // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ }
+  // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ, ... }
   //   solid   height of the solid surface under the player (ground + sand + snow)
   //   water   depth of water there
   //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
   //   pull    extra acceleration toward a gravity point, m/s2
   //   slopeX, slopeZ   how the ground rises toward +x and +z (rise over run)
   //   ice     thickness of ice underfoot, m
+  //   flowX, flowZ     the water's current there, m/s (0 if not known)
+  //   shockX, shockZ   the push of a ring of force running past: which way, by how hard (about 0..1; 0 if none)
   update(dt, input, camYaw, around2) {
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -2051,8 +2134,10 @@ var Player = class {
     if (this.swimming) top = Math.min(top, 1.7);
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
     const grip = (this.onGround ? around2.ice > 0.04 ? 1.4 : 11 : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around2.pullX, around2.pullZ) * 0.2);
-    this.vx = damp(this.vx, wx * top, grip, dt);
-    this.vz = damp(this.vz, wz * top, grip, dt);
+    const carry = this.inWater > 0.1 ? this.swimming ? 1 : 0.7 * clamp((this.inWater - 0.1) / 1.1, 0, 1) : 0;
+    const fx2 = carry * (around2.flowX || 0), fz = carry * (around2.flowZ || 0);
+    this.vx = damp(this.vx, wx * top + fx2, grip, dt);
+    this.vz = damp(this.vz, wz * top + fz, grip, dt);
     const gx = around2.slopeX || 0, gz = around2.slopeZ || 0, steep = Math.hypot(gx, gz);
     if (this.onGround && steep > 1.05 && !this.swimming) {
       const ux = gx / steep, uz = gz / steep, up = this.vx * ux + this.vz * uz;
@@ -2068,6 +2153,15 @@ var Player = class {
     const drag = (this.onGround ? 0.012 + 0.03 * clamp((rs - 18) / 22, 0, 1) : 0.06) * rs;
     this.vx += rx * drag * dt;
     this.vz += rz * drag * dt;
+    const shx = around2.shockX || 0, shz = around2.shockZ || 0, sh = Math.hypot(shx, shz);
+    if (sh > 0) {
+      this.vx += shx * 20 * dt;
+      this.vz += shz * 20 * dt;
+      if (this.onGround && sh > 0.25 && !this.swimming) {
+        this.vy = Math.max(this.vy, 3 * Math.min(sh, 1));
+        this.onGround = false;
+      }
+    }
     this.vx += around2.pullX * dt;
     this.vz += around2.pullZ * dt;
     const g = G * around2.gravity;
@@ -2621,6 +2715,9 @@ fn falloff(d : f32, r : f32) -> f32 { let x = clamp(1.0 - d / max(r, 0.01), 0.0,
 // How strongly a power acts at distance d from the middle of its area of radius r: full over the inner half,
 // easing to nothing at the rim (so the ring drawn on the ground is where it ends).
 fn areaOf(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.5, 1.0, d / max(r, 0.01)); }
+// A last guard: a value that is not a number (or is infinite) is replaced. (It tests the bits: a compiler may
+// assume that a number always equals itself and drop a plainer test.)
+fn finiteOr(x : f32, d : f32) -> f32 { return select(d, x, (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u); }
 // A whirl's air at a spot. Most whirls are far too small for the wind's own grid (12 m to a cell) to hold, so
 // everything that feels the wind adds this to it. Returns: sideways velocity x, z (round the middle, fastest a
 // third of the way out, and drawing in); the updraft (m/s); how far inside the core 0..1.
@@ -2684,13 +2781,11 @@ fn gravityWant(q : vec2f) -> vec4f {
     if (b.d.w < 0.5) { want.x -= b.d.z * f; }                       // lighter (enough of it lifts)
     else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
     else {
-      // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in);
-      // in the middle third next to no weight at all, so that what arrives piles up into a spire far steeper than it
-      // could otherwise stand (it is not lifted into the air: there it would only hang as dust)
+      // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in, and
+      // dying away toward the middle, where the pulls from all sides meet and cancel). What arrives keeps its
+      // weight, so it heaps up as loose stuff does: a cone at its own angle of rest, not a spire
       let r = b.p.xy - q;
-      let core = 1.0 - smoothstep(0.12, 0.42, d / max(b.p.z, 0.01));
-      let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.03, 0.25, d / max(b.p.z, 0.01));
-      want.x -= 0.85 * core;
+      let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.05, 0.4, d / max(b.p.z, 0.01));
       let side = r / max(d, 0.5) * b.d.z * ring;
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
     }
@@ -2699,8 +2794,9 @@ fn gravityWant(q : vec2f) -> vec4f {
   let bh = U.extra[0];
   if (bh.w > 0.0) {
     let r = bh.xy - q; let d = length(r); let k = clamp(1.0 - d / bh.z, 0.0, 1.0);
-    let side = r / max(d, 0.5) * 65.0 * bh.w * pow(k, 1.3) * smoothstep(0.0, 4.0, d);
-    want = vec4f(want.x - 3.2 * bh.w * smoothstep(0.45, 0.9, k), want.y + side.x, want.z, want.w + side.y);
+    // (what falls in turns as it falls, faster the nearer: sand runs in spiral arms, water as a whirlpool)
+    let side = (r + vec2f(r.y, -r.x) * 0.4 * smoothstep(0.15, 0.6, k)) / max(d, 0.5) * 65.0 * bh.w * pow(k, 1.3) * smoothstep(0.0, 4.0, d);
+    want = vec4f(want.x - 3.2 * bh.w * smoothstep(0.75, 0.95, k), want.y + side.x, want.z, want.w + side.y);
   }
   return want;
 }
@@ -2725,8 +2821,9 @@ fn streamClash(q : vec2f) -> f32 {
 }
 // Part of the water under clashing winds that is thrown up into the air this step.
 fn clashLiftOf(q : vec2f) -> f32 { return clamp(streamClash(q) * stepDt() * 0.02, 0.0, 0.25); }
-// Gravity turned upward by the lift: x: how hard it lifts here (g); y: how high the land itself may be drawn up
-// here (m): a dome over the area, up to 9 m high where the area is under about 10 m wide, lower over wider ones.
+// Gravity turned upward by the lift: x: how hard it lifts here (g); y: how far the ground itself heaves up here (m):
+// bedrock does not float, so only a little: a low swell over the area, under a metre, cracked (what is loose on it
+// is what the lift carries up).
 fn lightAt(q : vec2f) -> vec2f {
   var o = vec2f(0.0);
   if (U.extra[3].w <= 0.0) { return o; }
@@ -2736,7 +2833,7 @@ fn lightAt(q : vec2f) -> vec2f {
     let R = max(b.p.z, 0.5); let x = distance(q, b.p.xy) / R;
     if (x >= 1.0) { continue; }
     let dome = (1.0 - x * x) * (1.0 - x * x);
-    let cap = clamp(R * 0.7, 2.0, 9.0) * min(1.0, sqrt(10.0 / R));
+    let cap = clamp(R * 0.05, 0.25, 0.8);
     o = max(o, vec2f(-b.e.w * b.d.z * (1.0 - smoothstep(0.5, 1.0, x)), cap * dome));
   }
   return o;
@@ -2755,10 +2852,15 @@ fn heavyAt(q : vec2f) -> vec2f {
     let d = distance(q, b.p.xy) / max(b.p.z, 0.01);
     h += vec2f(s * (1.0 - smoothstep(0.5, 1.0, d)), s * smoothstep(0.8, 1.05, d) * (1.0 - smoothstep(1.05, 1.5, d)));
   }
-  return h;
+  return min(h, vec2f(5.5));          // (slams tapped one on another do not add up without end)
 }
 // Ice broken up by heavy gravity this step (m of ice): it lies where it was, as rubble.
-fn shatterOf(q : vec2f, ice : f32) -> f32 { return ice * clamp((heavyAt(q).x - 0.8) * stepDt() * 2.5, 0.0, 0.6); }
+// (a ring of force or a bolt breaks it too, and a lift prises it loose)
+fn shatterOf(q : vec2f, ice : f32) -> f32 {
+  if (ice <= 0.0) { return 0.0; }
+  let hit = heavyAt(q).x - 0.8 + 3.0 * shockAt(q).z + 2.0 * strikeAt(q) + 0.5 * lightAt(q).x;
+  return ice * clamp(hit * stepDt() * 2.5, 0.0, 0.6);
+}
 // The black hole: the share of whatever lies or stands at a spot that it swallows this step.
 fn swallowOf(q : vec2f) -> f32 {
   let h = U.extra[0]; if (h.w <= 0.0) { return 0.0; }
@@ -2795,8 +2897,35 @@ fn portalIn(q : vec2f) -> f32 {
 }
 // The cell of the entrance that comes out at cell p of the exit (p itself if p is not in the exit).
 fn portalFrom(p : vec2i) -> vec2i { return p - vec2i(i32(U.portal[1].z), i32(U.portal[1].w)); }
-// Part of what lies at a spot of the entrance that falls through this step (the same for every layer)
-fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 2.2, 0.0, 0.5) * portalIn(q); }
+// Part of what lies at a spot of the entrance that falls through this step (the same for every layer). Gently:
+// about a sixth a second, so that what pours out of the exit can run off and spread instead of stacking.
+fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 1.1, 0.0, 0.25) * portalIn(q); }
+// The air gravity powers move along the ground: heavy air pressed down by a crush or a slam spreads out from under
+// it (a downburst); a lift is a rising column that draws air in toward its foot. m/s.
+fn gravAir(q : vec2f) -> vec2f {
+  if (U.rainAt.w <= 0.0 && U.extra[3].w <= 0.0) { return vec2f(0.0); }
+  var v = vec2f(0.0);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w < 0.5 || (b.d.w > 1.5 && b.d.w < 2.5)) { continue; }
+    let s = select(b.d.z, b.e.w * b.d.z, b.d.w > 2.5); let r = q - b.p.xy; let d = length(r); let R = max(b.p.z, 1.0);
+    // (the downburst is strong; the draw of a lift is a gentle breeze in, or it would sweep a dune into its middle)
+    v += r / max(d, 0.5) * s * select(0.8, 3.0, s > 0.0) * smoothstep(0.3, 1.0, d / R) * (1.0 - smoothstep(1.0, 2.5, d / R));
+  }
+  return v;
+}
+// The air the two holes move: it rushes in at the way in (strongest at the rim) and blows out of the way out,
+// carrying dust, leaves and spray with it, m/s.
+fn portalWind(q : vec2f) -> vec2f {
+  if (U.portal[0].w <= 0.0) { return vec2f(0.0); }
+  let r = max(U.portal[0].z, 0.5);
+  var v = vec2f(0.0);
+  let a = q - U.portal[0].xy; let da = length(a);
+  if (da < 2.0 * r && da > 0.01) { v -= a / da * 6.0 * smoothstep(0.0, 0.8, da / r) * (1.0 - smoothstep(1.0, 2.0, da / r)); }
+  let b = q - (U.portal[0].xy + U.portal[1].zw * U.a.z); let db = length(b);
+  if (db < 2.4 * r && db > 0.01) { v += b / db * 10.0 * smoothstep(0.0, 0.5, db / r) * (1.0 - smoothstep(1.1, 2.4, db / r)); }
+  return v * U.portal[0].w;
+}
 
 // A bolt of lightning striking here, 0..1: its heat is what it does.// A bolt of lightning striking here, 0..1: its heat is what it does.
 fn strikeAt(q : vec2f) -> f32 {
@@ -3003,23 +3132,31 @@ ${SIM_COMMON}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) > 0.01) { side += b.d.xy * 24.0 * min(d0, 1.5) * areaOf(strokeDist(b, q), b.p.z * 1.6); }
+    // poured water lands with speed: it spreads out from where it falls as a running sheet (and what comes out of
+    // a portal rushes out of it)
+    if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) <= 0.01) { let r = q - b.p.xy; let dr = length(r);
+      side += r / max(dr, 0.5) * 9.0 * clamp(b.e.w, 0.3, 1.0) * min(d0, 1.0) * areaOf(dr, b.p.z * 1.3) * smoothstep(0.0, 0.4 * b.p.z, dr); }
     // heavy gravity presses the water out from under it
     if (b.p.w == 4.0 && ((b.d.w > 0.5 && b.d.w < 1.5) || (b.d.w > 2.5 && b.e.w > 0.0))) { let r = q - b.p.xy; side += r / max(length(r), 0.5) * b.d.z * 2.5 * min(d0, 1.5) * areaOf(length(r), b.p.z); }
+  }
+  if (U.portal[0].w > 0.0) {
+    let ex = U.portal[0].xy + U.portal[1].zw * U.a.z; let r = q - ex; let dr = length(r);
+    side += r / max(dr, 0.5) * 6.0 * U.portal[0].w * min(d0, 1.0) * (1.0 - smoothstep(0.6, 1.2, dr / max(U.portal[0].z, 0.5))) * smoothstep(0.0, 0.3, dr / max(U.portal[0].z, 0.5));
   }
   let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
   // friction: thin sheets of water drag on the ground, deep water hardly at all
   let speed = length(v0.xy);
-  let fr = exp(-dt * (0.30 + 0.14 * speed / max(d0, 0.04)));
-  var f = textureLoad(tF, p, 0) * fr + dt * (dflow * g * dh + push * step(0.002, d0));
+  // (deeper water coasts on for many metres; a thin film still drags)
+  let dmf = max(d0, 0.03);
+  let fr = exp(-dt * (0.12 + 0.5 * (1.0 - smoothstep(0.02, 0.08, d0)) + 0.03 * speed / pow(dmf, 1.333)));
+  // (slowed time: the water keeps its way and only goes slower; hurried time does not hurry it, it could not keep up)
+  let tsw = select(1.0, clamp(timeAt(q).x, 0.0, 1.0), U.more.x > 0.0);
+  var f = textureLoad(tF, p, 0) * pow(fr, tsw) + tsw * dt * (dflow * g * dh + push * step(0.002, d0));
   f = max(f, vec4f(0.0));
-  // ice is a lid: nothing flows out from under it
-  f *= step(v0.z, 0.04);
   // the edge of the map lets nothing through (the sea is held at its level in the next stage)
   if (p.x == 0) { f.x = 0.0; } if (p.x == n - 1) { f.y = 0.0; } if (p.y == 0) { f.z = 0.0; } if (p.y == n - 1) { f.w = 0.0; }
-  // slowed or stopped time slows it (hurried time does not hurry it: the water could not keep up)
-  if (U.more.x > 0.0) { f *= min(timeAt(q).x, 1.0); }
-  // never send out more than there is
-  let total = (f.x + f.y + f.z + f.w) * dt;
+  // never send out more than there is (at the pace of this cell: what it sends this step is f * pace)
+  let total = (f.x + f.y + f.z + f.w) * dt * tsw;
   let have = d0 * cell * cell;
   f *= min(1.0, 0.98 * have / max(total, 1e-9));
   textureStore(oF, p, min(f, vec4f(60000.0)));
@@ -3055,11 +3192,19 @@ ${SIM_COMMON}
   let l = textureLoad(tL, p, 0);
   let s = textureLoad(tS, p, 0);
   let q = cellPos(p);
-  var d = d0 + dt * (inL + inR + inD + inU - f0.x - f0.y - f0.z - f0.w) / (cell * cell);
+  // (each side's flow goes at the pace of the cell it leaves, the same number the sending cell works out)
+  var ts4 = vec4f(1.0); var ts0 = 1.0;
+  if (U.more.x > 0.0) {
+    ts0 = clamp(timeAt(q).x, 0.0, 1.0);
+    ts4 = clamp(vec4f(timeAt(cellPos(pL)).x, timeAt(cellPos(pR)).x, timeAt(cellPos(pD)).x, timeAt(cellPos(pU)).x), vec4f(0.0), vec4f(1.0));
+    inL *= ts4.x; inR *= ts4.y; inD *= ts4.z; inU *= ts4.w;
+  }
+  let f0t = f0 * ts0;
+  var d = d0 + dt * (inL + inR + inD + inU - f0t.x - f0t.y - f0t.z - f0t.w) / (cell * cell);
   d = max(d, 0.0);
   // speed of the water through the cell, from what crossed its sides
   let dm = max(0.5 * (d0 + d), 0.03);
-  var vel = vec2f((inL - f0.x) + (f0.y - inR), (inD - f0.z) + (f0.w - inU)) * 0.5 / (cell * dm);
+  var vel = vec2f((inL - f0t.x) + (f0t.y - inR), (inD - f0t.z) + (f0t.w - inU)) * 0.5 / (cell * dm);
   let vmax = 0.45 * cell / dt;
   let vl = length(vel); if (vl > vmax) { vel *= vmax / vl; }
   if (d < 0.0015) { vel *= d / 0.0015; }
@@ -3088,10 +3233,14 @@ ${SIM_COMMON}
   let g0 = gravityAt(q, textureSampleLevel(tGrav, sLin, (vec2f(p) + 0.5) / f32(n), 0.0)).x;
   d += m0.w * settleOf(m0.z) - d0 * liftOf(g0) - d0 * spoutOf(q) - d0 * clashLiftOf(q) - d0 * splashOf(q);
   // the space power: water at the entrance falls in, and pours out at the same place in the exit
+  // (the two holes are joined at the bottom: water runs from the deeper side to the shallower, either way, until the
+  // two stand alike; both cells of a pair work the same amount out from the same old depths)
   if (U.portal[0].w > 0.0) {
-    d -= d0 * portalTake(q);
-    let pin = portalFrom(p); let tf = portalTake(cellPos(pin));
-    if (tf > 0.0) { d += textureLoad(tD, clamp(pin, vec2i(0), m), 0).r * tf; }
+    let off = vec2i(i32(U.portal[1].z), i32(U.portal[1].w));
+    let tk = portalTake(q); let pout = p + off;
+    if (tk > 0.0 && all(pout == clamp(pout, vec2i(0), m))) { let dOut = textureLoad(tD, pout, 0).r; d -= clamp(0.5 * (d0 - dOut), -dOut, d0) * tk; }
+    let pin = p - off; let tf = portalTake(cellPos(pin));
+    if (tf > 0.0 && all(pin == clamp(pin, vec2i(0), m))) { let dIn = textureLoad(tD, pin, 0).r; d += clamp(0.5 * (dIn - d0), -d0, dIn) * tf; }
   }
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
@@ -3106,7 +3255,11 @@ ${SIM_COMMON}
   // the ice power: ice grows out of the ground or over the water, up to a set height
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w == 5.0) { ice += b.d.z * dt * areaOf(strokeDist(b, q), b.p.z) * (1.0 - smoothstep(b.e.w * 0.7, b.e.w, ice)); }
+    // (it grows highest in the middle of the area and lower toward its rim: a mound or a ridge, not a box)
+    // (water there freezes first, where it lies: a pond turns to ice at its own level; then ice grows on)
+    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z); if (f > 0.0) {
+      let fzw = min(d, b.d.z * dt * f * 3.0); d -= fzw; ice += fzw;
+      let cap = b.e.w * f; ice += b.d.z * dt * f * (1.0 - smoothstep(cap * 0.7, cap, ice)) * (1.0 - smoothstep(0.0, 0.05, d)); } }
   }
   if (ice > 0.0) {
     // warm air melts it slowly (a slab lasts minutes in the desert); heavy gravity breaks it up
@@ -3119,7 +3272,7 @@ ${SIM_COMMON}
   d *= 1.0 - eaten; ice *= 1.0 - eaten;
   // rewind: the water and the ice go back to how they were when the map was made
   if (tq.y > 0.0) { let k = min(1.0, baseDt() * tq.y * 1.2); let l0 = textureLoad(tL0, p, 0); d = mix(d, l0.z, k); ice = mix(ice, l0.w, k); }
-  d = max(d, 0.0); ice = max(ice, 0.0);
+  d = max(finiteOr(d, d0), 0.0); ice = max(finiteOr(ice, v0.z), 0.0);
 
   // the rim of the map: the sea stands at its level, anything else drains away
   if (p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1) {
@@ -3146,17 +3299,19 @@ ${SIM_COMMON}
 @group(1) @binding(8) var tGrav : texture_2d<f32>;
 @group(1) @binding(9) var tK : texture_2d<f32>;
 @group(1) @binding(10) var tL0 : texture_2d<f32>;       // as the map was built: sand, snow, water, ice (what rewind brings back)
-@group(1) @binding(11) var sLin : sampler;
-@group(1) @binding(12) var oL : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(13) var oA : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(14) var oM : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(15) var oH : texture_storage_2d<r32float, write>;
+@group(1) @binding(11) var tHs : texture_2d<f32>;       // the surface as it stood last step (for the wind's shelter and speed-up)
+@group(1) @binding(12) var sLin : sampler;
+@group(1) @binding(13) var oL : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(14) var oA : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(15) var oM : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(16) var oH : texture_storage_2d<r32float, write>;
 
 // Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
 fn tanSand(hold : f32, slide : f32, g : f32) -> f32 {
   let base = mix(0.66, 0.57, slide);
-  return (base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0) / pow(clamp(g, 0.2, 5.0), 0.8);
+  // (fused to glass it stands steep, but not as a pillar: sand dug out round it or blown onto it still slides)
+  return min(base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);
 }
 fn tanSnow(slide : f32, g : f32) -> f32 { return mix(0.84, 0.34, slide) / pow(clamp(g, 0.2, 5.0), 0.8); }
 fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> f32 {
@@ -3180,7 +3335,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let whirl = whirlAt(cellPos(p), 0.0);       // (the turning alone: see oneWhirl)
   let wField = textureSampleLevel(tWind, sLin, uv, 0.0);
   let pw = powerWind(cellPos(p), wField.xy);
-  let wnd = vec4f(pw.v + whirl.xy, wField.z, wField.w + pw.up);
+  let wnd = vec4f(pw.v + whirl.xy + portalWind(cellPos(p)) + gravAir(cellPos(p)), wField.z, wField.w + pw.up);
   let grav = gravityAt(cellPos(p), textureSampleLevel(tGrav, sLin, uv, 0.0));
   let g0 = grav.x;                           // gravity here (read once; it changes too gently to matter between neighbours)
   let u = length(wnd.xy);
@@ -3199,6 +3354,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let hs0 = gnd[0] + lay[0].x; let hn0 = hs0 + lay[0].y;
   let wetHere = step(0.05, depth);
   let drift = v0.xy * dt / cell;               // how far the water here moves this step, in cells
+  // (what falls into a portal this step is not there to slide: each cell of a pair knows the other's share, so the
+  // two agree exactly and nothing is made or lost)
+  var keep = array<f32, 5>(1.0, 1.0, 1.0, 1.0, 1.0);
+  if (U.portal[0].w > 0.0) { for (var j = 0; j < 5; j++) { keep[j] = 1.0 - portalTake(cellPos(P[j])); } }
   for (var i = 1; i < 5; i++) {
     if (all(P[i] == p)) { continue; }
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
@@ -3206,27 +3365,34 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let sl = max(mob[0].x, mob[i].x);
     let gi = gF[i];
     var tp = 0.5 * (tanSand(hold[0], sl, gi.x) + tanSand(hold[i], sl, gi.x));
-    var rs = (0.05 + 0.10 * sl) * PERIOD;
+    // (no more than a fifth of the difference a step: beyond a quarter the update overshoots, and a heap breaks up
+    // into a checkerboard of towers when the simulation runs in turns of 2 or 4)
+    var rs = min((0.05 + 0.10 * sl) * PERIOD, 0.2);
     // slowed or stopped time slows the slide: both cells read it at the side they share, so neither makes or loses sand
     // (hurried time does not hurry it: a cell cannot pass on more in a step than it does)
     var side = 1.0;
     if (U.more.x > 0.0) { side = min(timeAt(cellPos(p) + E[i] * 0.5 * cell).x, 1.0); rs *= side; }
-    // (a sideways pull of gravity is the same to them as ground tilted that way)
-    let lean = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
-    let outS = slip(hs0 + lean, hsn, lay[0].x, tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x, tp, rs, cell);
+    // (a sideways pull of gravity is the same to them as ground tilted that way; but however hard it pulls, loose
+    // stuff can climb no slope much steeper than it can stand: it heaps, it does not build walls)
+    let lean0 = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
+    let lean = clamp(lean0, -cell * (tp + 0.8), cell * (tp + 0.8));
+    let outS = slip(hs0 + lean, hsn, lay[0].x * keep[0], tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x * keep[i], tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(mob[0].y, mob[i].y);
     let ts = tanSnow(ss, gi.x);
-    let rn = (0.04 + 0.19 * ss) * PERIOD * side;
-    let outN = slip(hn0 + lean, hnn, lay[0].y, ts, rn, cell); let inN = slip(hnn - lean, hn0, lay[i].y, ts, rn, cell);
+    let rn = min((0.04 + 0.19 * ss) * PERIOD, 0.2) * side;
+    let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
+    let outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); let inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
     if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
     else { leaves += lay[i].z * wetHere * min(-vf, 0.24); ash += lay[i].w * wetHere * min(-vf, 0.24); }
   }
+  // what falls into the portal here (the exit's cell adds exactly this, read from the same old values)
+  if (keep[0] < 1.0) { sand -= lay[0].x * (1.0 - keep[0]); snow -= lay[0].y * (1.0 - keep[0]); leaves -= lay[0].z * (1.0 - keep[0]); ash -= lay[0].w * (1.0 - keep[0]); }
 
   // ---- what the wind carries
   // It is moved from cell to cell by what crosses each side between them: what leaves one cell is exactly what
@@ -3251,12 +3417,24 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
       wL += whirlAt(q0 - vec2f(hc, 0.0), 0.0).xy; wR += whirlAt(q0 + vec2f(hc, 0.0), 0.0).xy;
       wD += whirlAt(q0 - vec2f(0.0, hc), 0.0).xy; wU += whirlAt(q0 + vec2f(0.0, hc), 0.0).xy;
     }
+    if (U.portal[0].w + U.rainAt.w + U.extra[3].w > 0.0) {
+      wL += portalWind(q0 - vec2f(hc, 0.0)) + gravAir(q0 - vec2f(hc, 0.0)); wR += portalWind(q0 + vec2f(hc, 0.0)) + gravAir(q0 + vec2f(hc, 0.0));
+      wD += portalWind(q0 - vec2f(0.0, hc)) + gravAir(q0 - vec2f(0.0, hc)); wU += portalWind(q0 + vec2f(0.0, hc)) + gravAir(q0 + vec2f(0.0, hc));
+    }
     // no more than 0.45 of a cell a step each way, so that a cell can never send out more than it has
     // (at each side the air moves at the time there: slowed time slows what it carries)
-    let lim = 0.45 * cell / baseDt(); let k = baseDt() / cell;
+    // (by a portal's exit the air blows out on all four sides: there each side gets less, so that the four together
+    // never send out more than the cell holds; both cells of a side work its limit out at the same spot)
+    var limS = vec4f(0.45);
+    if (U.portal[0].w > 0.0) {
+      let ex = U.portal[0].xy + U.portal[1].zw * U.a.z; let rr = max(U.portal[0].z, 0.5);
+      limS -= 0.21 * vec4f(1.0 - smoothstep(1.4, 2.6, distance(q0 - vec2f(hc, 0.0), ex) / rr), 1.0 - smoothstep(1.4, 2.6, distance(q0 + vec2f(hc, 0.0), ex) / rr),
+                           1.0 - smoothstep(1.4, 2.6, distance(q0 - vec2f(0.0, hc), ex) / rr), 1.0 - smoothstep(1.4, 2.6, distance(q0 + vec2f(0.0, hc), ex) / rr));
+    }
+    let lim = limS * cell / baseDt(); let k = baseDt() / cell;
     var tsd = vec4f(1.0);
     if (U.more.x > 0.0) { tsd = min(vec4f(timeAt(q0 - vec2f(hc, 0.0)).x, timeAt(q0 + vec2f(hc, 0.0)).x, timeAt(q0 - vec2f(0.0, hc)).x, timeAt(q0 + vec2f(0.0, hc)).x), vec4f(1.0)); }
-    let fL = clamp(wL.x, -lim, lim) * tsd.x; let fR = clamp(wR.x, -lim, lim) * tsd.y; let fD = clamp(wD.y, -lim, lim) * tsd.z; let fU = clamp(wU.y, -lim, lim) * tsd.w;
+    let fL = clamp(wL.x, -lim.x, lim.x) * tsd.x; let fR = clamp(wR.x, -lim.y, lim.y) * tsd.y; let fD = clamp(wD.y, -lim.z, lim.z) * tsd.z; let fU = clamp(wU.y, -lim.w, lim.w) * tsd.w;
     let dryN = vec4f(step(textureLoad(tV, pL, 0).w, 0.05), step(textureLoad(tV, pR, 0).w, 0.05), step(textureLoad(tV, pD, 0).w, 0.05), step(textureLoad(tV, pU, 0).w, 0.05));
     // (at the rim of the map nothing comes in, and what goes out is gone)
     let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
@@ -3282,18 +3460,34 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let carried = mix(a.x, aWater + (a.x - aC.x), under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
   let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02);     // (not under snow, glass or ice)
+  // (the shape of the ground: the wind speeds up climbing a windward face and drops in the lee of a crest or a wall
+  // for several times its height; so the windward side is scoured and the lee fills: dunes walk, drifts build)
+  var uS = u;
+  if (u > 6.0 || dot(aC.xyz, vec3f(1.0)) > 0.01) {
+    let wd = wnd.xy / max(u, 0.1); let upw = vec2i(i32(round(-wd.x)), i32(round(-wd.y)));
+    let h0s = textureLoad(tHs, p, 0).r;
+    let h1 = textureLoad(tHs, clamp(p + upw, vec2i(0), m), 0).r;
+    let h3 = textureLoad(tHs, clamp(p + upw * 3, vec2i(0), m), 0).r;
+    let hd = textureLoad(tHs, clamp(p - upw, vec2i(0), m), 0).r;
+    let rise = (hd - h1) / (2.0 * cell);
+    let shade = max((h1 - h0s) / cell, (h3 - h0s) / (3.0 * cell)) - 0.12;
+    uS = u * clamp(1.0 + 1.3 * rise, 0.6, 1.7) * (1.0 - 0.8 * clamp(shade * 3.5, 0.0, 1.0));
+  }
   // (what counts for picking things up: the wind, or how hard winds are clashing here; a storm digs three times as fast)
-  let uLift = max(u, pw.clash * 0.9);
+  let uLift = max(uS, pw.clash * 0.9);
   var es = min(0.2 * pow(max(uLift - 7.0, 0.0), 2.0) * (1.0 + 2.0 * smoothstep(12.0, 25.0, uLift)) * dt * openSand * dry, sand * 400.0);
+  // (what grows there holds the sand down: a bloomed patch stands while the bare dune round it blows away; burn it
+  // and it moves again)
+  es *= 1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z);
   // (a heavy load cannot stay up: it is dumped close to where it was lifted, which is what builds a bank down wind)
-  var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - u / 7.0) + min(carried / 30.0, 1.5) * max(0.0, 1.0 - u / 26.0)), 0.0, 1.0) * low;
+  var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - uS / 7.0) + min(carried / 30.0, 1.5) * max(0.0, 1.0 - uS / 26.0)), 0.0, 1.0) * low;
   if (under > 0.5) {      // running water: scours above about 0.7 m/s, drops its load below about 0.4 m/s
     es = min(14.0 * pow(max(sw - 0.7, 0.0), 2.0) * dt * step(x0.z, 0.5), sand * 400.0);
     ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
   }
   // snow
   let en = min(0.3 * pow(max(uLift - 5.0, 0.0), 2.0) * dt * bare, snow * 400.0);
-  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - u / 5.0)), 0.0, 1.0) * low;
+  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
   // leaves: off the ground when dry, and torn from the crowns
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
   let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 6.5)), 0.0, 1.0) * low;
@@ -3324,7 +3518,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   ash -= min(ash, 0.00002 * max(u - 6.0, 0.0) * dt * bare);
 
   // ice broken by heavy gravity lies where it was as rubble (counted with the snow)
-  snow += shatterOf(cellPos(p), v0.z) * 0.6;
+  if (v0.z > 0.0) { snow += shatterOf(cellPos(p), v0.z) * 1.4; }     // (rubble takes more room than the slab it was)
   // ---- the newer powers
   let qc = cellPos(p);
   if (U.more.y + U.more.z + U.more.w > 0.0) {
@@ -3347,15 +3541,30 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // (the exit's cell reads what its entrance cell gives up: the same amount, from the same old values)
   if (U.portal[0].w > 0.0) {
     let tk = portalTake(qc);
-    if (tk > 0.0) { sand -= lay[0].x * tk; snow -= lay[0].y * tk; leaves -= lay[0].z * tk; ash -= lay[0].w * tk; air -= aC * tk; }
+    if (tk > 0.0) { air -= aC * tk; }          // (what lay on the ground here was taken out before the slides)
     let pin = portalFrom(p); let tf = portalTake(cellPos(pin));
-    if (tf > 0.0) { let cf = clamp(pin, vec2i(0), m); let lf2 = textureLoad(tL, cf, 0); sand += lf2.x * tf; snow += lf2.y * tf; leaves += lf2.z * tf; ash += lf2.w * tf; air += textureLoad(tA, cf, 0) * tf; loft = max(loft, 2.5); }
+    if (tf > 0.0 && all(pin == clamp(pin, vec2i(0), m))) {
+      // (it is thrown out into the air, a few metres up, on the wind the hole blows: it lands spread round the exit;
+      // right in the middle, where that wind is still, it is let down at once rather than piling up in the air)
+      let lf2 = textureLoad(tL, pin, 0);
+      air += (vec4f(lf2.xyz, 0.0) * 1000.0 + textureLoad(tA, pin, 0)) * tf; ash += lf2.w * tf;
+      let dx = distance(qc, U.portal[0].xy + U.portal[1].zw * U.a.z) / max(U.portal[0].z, 0.5);
+      loft = max(loft, 4.0 * smoothstep(0.15, 0.5, dx));
+    }
   }
   // ---- rewind: sand, snow and what lay on the ground go back to how they were; what hung in the air is gone
   if (tq.y > 0.0) {
     let k = min(1.0, baseDt() * tq.y * 1.2); let l0 = textureLoad(tL0, p, 0);
     sand = mix(sand, l0.x, k); snow = mix(snow, l0.y, k); leaves *= 1.0 - k; ash *= 1.0 - k; air *= 1.0 - k; wair *= 1.0 - k; loft *= 1.0 - k;
   }
+  // ---- the black hole swallows what lies near it, and what hangs in the air there
+  let eaten = swallowOf(qc);
+  if (eaten > 0.0) { sand *= 1.0 - eaten; snow *= 1.0 - eaten; leaves *= 1.0 - eaten; ash *= 1.0 - eaten; air *= 1.0 - eaten; wair *= 1.0 - eaten; }
+  // ---- more than twenty metres hanging over one cell cannot stay up (and would not fit the 16-bit store): it comes down
+  let spill = max(air.xyz - vec3f(20000.0), vec3f(0.0));
+  air = vec4f(air.xyz - spill, air.w); sand += spill.x * 0.001; snow += spill.y * 0.001; leaves += spill.z * 0.001;
+  sand = finiteOr(sand, lay[0].x); snow = finiteOr(snow, lay[0].y); leaves = finiteOr(leaves, lay[0].z); ash = finiteOr(ash, lay[0].w);
+  air = vec4f(finiteOr(air.x, 0.0), finiteOr(air.y, 0.0), finiteOr(air.z, 0.0), finiteOr(air.w, 0.0));
   let slideS = max(mob[0].x * exp(-dt * 2.2), clamp(moveSand / 0.006, 0.0, 1.0));
   let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
@@ -3386,11 +3595,12 @@ ${SIM_COMMON}
 @group(1) @binding(8) var tGround0 : texture_2d<f32>;   // the ground as the map was built
 @group(1) @binding(9) var tE : texture_2d<f32>;         // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(10) var tOrig : texture_2d<f32>;     // as the map was built: fuel, crowns, flowers, grass (what bloom and rewind bring back)
-@group(1) @binding(11) var sLin : sampler;
-@group(1) @binding(12) var oS : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(13) var oX : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(14) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
-@group(1) @binding(15) var oE : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(11) var tM : texture_2d<f32>;        // how high what is in the air hangs (embers light only where they come down)
+@group(1) @binding(12) var sLin : sampler;
+@group(1) @binding(13) var oS : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(14) var oX : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(15) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
+@group(1) @binding(16) var oE : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH_T}
@@ -3405,7 +3615,7 @@ ${SIM_COMMON}
   let uv = (vec2f(p) + 0.5) / f32(n);
   let q = cellPos(p);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
-  let wnd = vec4f(powerWind(q, wF.xy).v + whirlAt(q, 1.0).xy, wF.z, wF.w);
+  let wnd = vec4f(powerWind(q, wF.xy).v + whirlAt(q, 1.0).xy + portalWind(q) + gravAir(q), wF.z, wF.w);
   let u = length(wnd.xy);
   // wind feeds a fire: fanned, it catches faster, burns hotter and eats its fuel sooner
   let fan = clamp(u / 14.0, 0.0, 2.0);
@@ -3427,6 +3637,13 @@ ${SIM_COMMON}
     let climb = max((h0 - hn) / cell, 0.0);
     heatIn += sn[i].w * (140.0 + 16.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
   }
+  // (fuel and damp differ from spot to spot, so a front runs on ragged, not as a diamond with straight edges; and
+  // beside a front the corners catch too)
+  heatIn *= 0.6 + 0.8 * hash21(vec2f(p) * 0.618 + 17.0);
+  if (T > Tamb + 15.0) {
+    heatIn += 45.0 * (textureLoad(tS, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).w + textureLoad(tS, clamp(p + vec2i(1, -1), vec2i(0), m), 0).w
+                    + textureLoad(tS, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).w + textureLoad(tS, clamp(p + vec2i(1, 1), vec2i(0), m), 0).w);
+  }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / (950.0 + 280.0 * min(fan, 1.25)), 0.0, 1.0);
   T += lap * 0.0015 * PERIOD + heatIn * dt * room;
@@ -3443,7 +3660,7 @@ ${SIM_COMMON}
   char = min(char + dt * fire * 0.3, 1.0);
   T += dt * fire * 220.0 * (1.0 + 0.5 * fan) * room;
   // embers that come down on dry fuel start new fires
-  T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room;
+  T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));
   // the fire power
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
@@ -3464,6 +3681,10 @@ ${SIM_COMMON}
     // a bolt of lightning: a few thousand degrees for a moment (it sets alight, fuses sand to glass, boils water)
     let st = strikeAt(q);
     T += st * 26000.0 * dt; char = min(char + st * dt * 3.0 * (1.0 - covered), 1.0);
+    if (st > 0.0) {
+      fire = max(fire, min(st, 1.0) * smoothstep(0.1, 0.4, canopy) * (1.0 - covered));
+      canopy = max(canopy - canopy * min(st * dt * 3.0, 1.0), 0.0);
+    }
     shock = shockAt(q).z; grow = growAt(q); fogHere = fogAt(q);
     // a ring of force blows a small fire out (a big one it only fans), and strips leaves from the crowns
     fire = max(fire - fire * shock * dt * 7.0 * (1.0 - smoothstep(0.5, 0.9, fire)), 0.0);
@@ -3477,7 +3698,8 @@ ${SIM_COMMON}
     if (grow > 0.0) {
       let orig = textureLoad(tOrig, p, 0);
       let soil = (1.0 - underWater) * (1.0 - step(0.05, v0.z));
-      fuel = max(fuel, mix(fuel, max(orig.x, 0.7 * soil), min(1.0, dt * grow * 1.2)));
+      let thrive = (0.6 + 0.8 * wet) * smoothstep(-8.0, 2.0, T) * (1.0 - smoothstep(50.0, 90.0, T)) * (1.0 - smoothstep(0.02, 0.1, fire));
+      fuel = max(fuel, mix(fuel, max(orig.x, 0.7 * soil), min(1.0, dt * grow * 1.2 * thrive)));
       canopy = max(canopy, mix(canopy, orig.y, min(1.0, dt * grow * 0.7) * (1.0 - step(0.1, fire))));
       char = char * (1.0 - min(1.0, dt * grow * 0.9));
       wet = min(wet + grow * dt * 0.06, 1.0);
@@ -3485,7 +3707,10 @@ ${SIM_COMMON}
     // the space power: heat and wet come through a portal (a fire by the entrance sets the exit's side alight)
     if (U.portal[0].w > 0.0) {
       let pin = portalFrom(p); let k = portalIn(cellPos(pin));
-      if (k > 0.0) { let sf = textureLoad(tS, clamp(pin, vec2i(0), m), 0); T = max(T, mix(T, sf.y, k)); wet = max(wet, sf.x * k); }
+      if (k > 0.0) { let sf = textureLoad(tS, clamp(pin, vec2i(0), m), 0); T = mix(T, sf.y, 0.5 * k); wet = max(wet, sf.x * k); }
+      // (and the other way: what is at the way out is felt at the way in)
+      let kin = portalIn(q); let pout = p + vec2i(i32(U.portal[1].z), i32(U.portal[1].w));
+      if (kin > 0.0) { let sx = textureLoad(tS, clamp(pout, vec2i(0), m), 0); T = mix(T, sx.y, 0.5 * kin); }
     }
   }
   T = clamp(T, -60.0, 1600.0);
@@ -3500,7 +3725,8 @@ ${SIM_COMMON}
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
-  var hold = wet * (1.0 - underWater) + glass * 4.0;
+  // (roots hold it too: ground that grows something stands steeper)
+  var hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + glass * 4.0;
 
   // ---- gravity made heavy bears down. Soft ground is pressed into a hollow, deeper the harder and longer it is
   // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
@@ -3515,8 +3741,8 @@ ${SIM_COMMON}
   else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
   // glass breaks under the weight and is sand again (and in a ring of force)
   let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
-  glass -= broke; hold = wet * (1.0 - underWater) + glass * 4.0;
-  // the lift draws the land itself up into a dome (and cracks it), and pulls what grows there out by the roots
+  glass -= broke; hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + glass * 4.0;
+  // the lift heaves the ground a little (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
   var crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12 + shock * 0.3) + broke, 1.0);
@@ -3543,6 +3769,14 @@ ${SIM_COMMON}
   }
   // growth stands flattened plants up again and brings back trees the black hole tore out; cracks close over
   if (grow > 0.0) { let k = min(1.0, dt * grow * 0.8); flat *= 1.0 - k; taken *= 1.0 - k * 0.6; crack *= 1.0 - k * 0.4; }
+  // ---- the ground pressed down or heaved up changes only so fast against its neighbours: no shaft one cell wide,
+  // no spike (only what changed this step is held back, so this cannot swing to and fro)
+  if (down != e0.y) {
+    let eN = vec4f(textureLoad(tE, pL, 0).y, textureLoad(tE, pR, 0).y, textureLoad(tE, pD, 0).y, textureLoad(tE, pU, 0).y);
+    let stepMax = 1.2 * cell;
+    down = clamp(down, min(e0.y, max(max(eN.x, eN.y), max(eN.z, eN.w)) - stepMax), max(e0.y, min(min(eN.x, eN.y), min(eN.z, eN.w)) + stepMax));
+  }
+  down = finiteOr(down, e0.y);
   // ---- rewind: the spot goes back to how it was when the map was made (cracks close, hollows and domes level, burnt
   // trees stand again, char and glass are gone, the fire is out, the ground's heat is the air's)
   if (tq.y > 0.0) {
@@ -3605,7 +3839,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);
   // the land: faster up the windward side and over the crest, slack in the lee
   let h0 = heightAt(q);
-  let dirNow = normalize(v + bd * 0.5);
+  let dv = v + bd * 0.5; let dirNow = dv / max(length(dv), 1e-3);
   let hUp1 = heightAt(q - dirNow * cw * 1.5); let hUp2 = heightAt(q - dirNow * cw * 4.0); let hUp3 = heightAt(q - dirNow * cw * 9.0);
   let hDn = heightAt(q + dirNow * cw * 1.5);
   let rise = (hDn - hUp1) / (3.0 * cw);                               // > 0 going uphill
@@ -3714,6 +3948,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   } }
   outBuf[12] = vec4f(fire, water, slide, storm) / 8.0;
   outBuf[13] = vec4f(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, boil / 8.0, 0.0, 0.0);
+  outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
 }
 `
 );
@@ -3829,7 +4064,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let s = textureSampleLevel(tS, sLin, uv, 0.0);
       let wh0 = funnel(q, 0.3);
       let wF0 = textureSampleLevel(tWind, sLin, uv, 0.0); let pw0 = powerWind(q, wF0.xy);
-      let wnd = vec4f(pw0.v + wh0.xy, wF0.z, wF0.w + pw0.up + wh0.z);
+      let wnd = vec4f(pw0.v + wh0.xy + portalWind(q) + gravAir(q), wF0.z, wF0.w + pw0.up + wh0.z);
       let sf = surface(q);
       let xx = textureSampleLevel(tX, sLin, uv, 0.0);          // char, crown, glass, grip
       let rainNow = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
@@ -3957,14 +4192,16 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let q = pt.pos.xz; let uv = q / size;
   // the time where it is: slowed or stopped it hangs in the air; rewound it flies back the way it came and fades
-  let tp = timeAt(q); TS = clamp(tp.x, 0.0, 1.5);
+  let tp = timeAt(q); TS = clamp(tp.x, 0.0, 4.0);
   let dtp = stepDt();
-  let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
   let sf = surface(q);
   let hag = pt.pos.y - sf.x;
+  var gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+  // (a lift carries things up some twenty metres and holds them there: it does not fling them into the sky)
+  if (gr.x < 1.0) { gr.x = mix(gr.x, 1.0, smoothstep(18.0, 28.0, hag)); }
   let wh = funnel(q, hag);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
-  let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w + pw.up + wh.z);
+  let wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   switch kind {
     case 1 { drag = 5.0; fall = 1.6; gusty = 0.5; }
@@ -3997,6 +4234,12 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     want = vec3f(want.x * k, want.y + smoothstep(8.0, 30.0, ws) * (1.2 + 2.2 * sin(time * 2.3 + own * 40.0 + pt.pos.x * 0.2)), want.z * k);
     want += vec3f(sin(time * 3.1 + own * 17.0 + pt.pos.z * 0.4), 0.0, cos(time * 2.7 + own * 29.0 + pt.pos.x * 0.4)) * min(ws * 0.12, 4.0);
   }
+  // a fire's own plume: hot ground drives the air above it up, several metres a second over a big blaze; smoke,
+  // embers and light things are drawn up it, and it bends over down wind as it climbs
+  if (kind == 5 || kind == 8 || kind == 9 || kind == 10 || kind == 3 || kind == 11 || kind == 15) {
+    let Tg = textureSampleLevel(tS, sLin, uv, 0.0).y;
+    if (Tg > 90.0) { want.y += clamp((Tg - 90.0) * select(0.012, 0.005, kind == 8), 0.0, select(11.0, 4.0, kind == 8)) * exp(-max(hag, 0.0) / 30.0); }
+  }
   // a ring of force throws what flies outward and up
   if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x * 16.0, length(sk.xy) * 2.5, sk.y * 16.0); }
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
@@ -4009,7 +4252,11 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     let to = vec3f(bh.x, U.extra[1].y, bh.y) - pt.pos; let dist = length(to);
     if (dist < bh.z) {
       let k = 1.0 - dist / bh.z; let dirn = to / max(dist, 0.1);
-      want = mix(want, dirn * (8.0 + 55.0 * k) + cross(vec3f(0.0, 1.0, 0.0), dirn) * 26.0 * k, clamp(bh.w * (0.3 + k), 0.0, 1.0));
+      // falling in, faster the nearer; turning round it, ever faster close in: a disc that winds down into it
+      let swirl = cross(vec3f(0.0, 1.0, 0.0), dirn);
+      let vin = min(55.0, sqrt(18000.0 * max(1.0 / max(dist, 1.0) - 1.0 / bh.z, 0.0)));
+      let vt = min(45.0, 250.0 / (dist + 3.0)) * smoothstep(0.0, 0.3, k);
+      want = mix(want, dirn * (6.0 + 0.45 * vin) + swirl * vt, clamp(bh.w * (0.3 + k), 0.0, 1.0));
       drag = max(drag, 3.0 + 7.0 * k);
       gone = dist < U.extra[1].x * 1.3 + 0.4;
     }
@@ -4023,8 +4270,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dtp - G0 * max(gr.x, 0.0) * dtp * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dtp;
   var life = pt.life - dtp;
-  if (tp.y > 0.05) { v = mix(v, -pt.vel * 1.4, min(tp.y, 1.0)); life -= baseDt() * 2.5 * tp.y; }
+  // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
+  if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
   // through a portal: what comes near the ground at the entrance comes out at the exit, thrown up
   if (U.portal[0].w > 0.5 && (U.portal[1].z != 0.0 || U.portal[1].w != 0.0) && distance(pos.xz, U.portal[0].xy) < U.portal[0].z && pos.y < sf.x + 4.0) {
     pos = vec3f(pos.x + U.portal[1].z * U.a.z, 0.0, pos.z + U.portal[1].w * U.a.z);
@@ -4135,7 +4383,8 @@ ${FLORA}
 
   // ---- bloom: flowers spring up and open, thick, with all their petals; the grass grows tall and dense
   if (bloom > 0.0) {
-    let k = min(1.0, dt * bloom * 1.2) * soil;
+    let thrive = (0.6 + 0.8 * s.x) * smoothstep(-8.0, 2.0, s.y) * (1.0 - smoothstep(50.0, 90.0, s.y)) * (1.0 - smoothstep(0.02, 0.1, s.w));
+    let k = min(1.0, dt * bloom * 1.2 * thrive) * soil;
     grow = mix(grow, max(grow, max(orig.z, 0.85)), k);
     grass = mix(grass, max(grass, 1.0), k * 0.8);
     petals = mix(petals, 1.0, k); scorch = scorch * (1.0 - k); frost = frost * (1.0 - k);
@@ -4802,8 +5051,8 @@ var Sim = class _Sim {
     this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1 });
-    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0], [Lf, A, M, H], { samplers: 1 });
-    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }, Orig], [S, X, Gd, E], { samplers: 1 });
+    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
+    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }, Orig, { f: M }], [S, X, Gd, E], { samplers: 1 });
     this.declare("clouds", CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
@@ -9413,7 +9662,8 @@ var benchLevels = [0, 0];
 var seenForms = /* @__PURE__ */ new Set();
 var frameStart = new Float64Array(64);
 var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-var around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
+var around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0 };
+var lifted = { gravity: 1, up: 0 };
 var EDGE = 150;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 var stormSeen = 0;
@@ -9679,6 +9929,10 @@ function updateWhirls(dt) {
   }
   const pr = engine.sim.probe;
   if (engine.sim.probeReady) scene.whirlOn[0] = scene.whirlOn[3] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  if (!forced.whirl && scene.whirlOn[0] === 2 && sd[3] > 0 && sd[2] < 100) {
+    sd[2] *= 0.75;
+    sd[3] = Math.min(sd[3] * 1.35, 60);
+  }
   const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
   wh[0] = h.x;
   wh[1] = h.z;
@@ -9724,16 +9978,27 @@ function frame(t, interval) {
     around.ice = pr[2];
     around.windX = pr[4];
     around.windZ = pr[5];
-    around.gravity = pr[6];
+    lifted.gravity = pr[6];
     around.pullX = pr[8];
-    around.pullY = pr[9];
+    lifted.up = pr[9];
     around.pullZ = pr[10];
+    around.flowX = clamp(pr[56] || 0, -20, 20);
+    around.flowZ = clamp(pr[57] || 0, -20, 20);
+    around.shockX = clamp(pr[58] || 0, -2, 2);
+    around.shockZ = clamp(pr[59] || 0, -2, 2);
   } else {
     around.solid = map.solidAt(player.x, player.z);
     around.water = 0;
+    around.flowX = around.flowZ = around.shockX = around.shockZ = 0;
   }
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
   around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
+  {
+    const high = smoothstep(18, 28, player.y - around.solid), g = lifted.gravity, up = lifted.up;
+    around.gravity = g < 1 ? g + (1 - g) * high : g;
+    around.pullY = up > 0 ? up * (1 - high) : up;
+    if ((g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt);
+  }
   player.update(dt, input, camera.yaw, around);
   const rim = Math.min(player.x, player.z, map.size - player.x, map.size - player.z), edge = Math.max(0, Math.min(1, 1 - rim / EDGE));
   if (edge > 0) {
@@ -9783,7 +10048,11 @@ function frame(t, interval) {
   const moveTo = (x, z) => {
     x = Math.max(8, Math.min(map.size - 8, x));
     z = Math.max(8, Math.min(map.size - 8, z));
+    const vx = player.vx, vy = player.vy, vz = player.vz;
     player.place(x, map.solidAt(x, z), z, player.yaw);
+    player.vx = vx;
+    player.vy = vy;
+    player.vz = vz;
     camera.snap(player);
     engine.sim.jumpTo(x, z);
     sound.whoosh(1);
@@ -9793,14 +10062,15 @@ function frame(t, interval) {
     events.mark("blink");
   }
   portalWait = Math.max(0, portalWait - dt);
-  if (portalWait === 0 && powers.throughPortal) {
+  if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
     const to = powers.throughPortal(player.x, player.z);
     if (to) {
-      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.cos(player.yaw), uz = sp > 0.3 ? player.vz / sp : Math.sin(player.yaw);
-      const vx = player.vx, vz = player.vz;
+      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
+      const vy = player.vy;
       moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5);
-      player.vx = vx;
-      player.vz = vz;
+      player.vy = Math.max(0, -vy) + 4;
+      player.y += 0.3;
+      player.onGround = false;
       portalWait = 1.2;
       events.mark("through a portal");
     }
