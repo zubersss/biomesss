@@ -45,7 +45,7 @@ const RANGES = [
 const MESAS = [[10600, 3300, 5000, 1800], [6000, 14600, 1700, 2300], [14300, 17600, 1900, 1400], [7400, 7300, 1300, 1000]];
 // Oases beyond the home basin: x, z (world m). Each is a spring-fed pool in a hollow with palms round it, at least
 // 5 km from any other and from the home oasis (so that a window of the game holds at most two springs).
-export const OASES = [[5200, 14200], [10100, 4300], [16150, 7700], [8700, 16350], [18500, 13150]];
+export const OASES = [[4800, 13600], [10000, 4880], [16880, 8140], [8540, 16720], [18340, 13280]];
 
 // ---- the shape of the land, as plain functions of the world's coordinates (sd: the world's own seed)
 
@@ -64,10 +64,10 @@ function rangeE(x, z, sd) {
 // a massif in the middle, toward the edge spurs and lone ridges with valleys of gravel between)
 export function rangeH(x, z, sd, e = rangeE(x, z, sd)) {
   if (e > 1.7) return 0;
-  const core = SM(1.05, 0.35, e), bar = 0.84 - 0.42 * core + 0.1 * SM(1.05, 1.7, e);
+  const core = SM(1.15, 0.4, e), bar = 0.84 - 0.42 * core + 0.1 * SM(1.15, 1.7, e);
   const rid = ridged(x / 1700, z / 1700, 6, sd + 30);
   const up = rid - bar;
-  return (up > 0 ? 880 * Math.pow(up, 1.15) * (0.45 + 0.55 * core) : 0) + 35 * core;
+  return (up > 0 ? 880 * Math.pow(up, 1.15) * (0.45 + 0.55 * core) : 0) + 14 * core;
 }
 // How far a point is outside a playa's rim, as a part of the playa's size (0 inside): its outline wanders
 const playaO = (x, z, sd) => 1.1 * fbm(x / 1600, z / 1600, 3, sd + 64) + 0.3 * fbm(x / 450, z / 450, 2, sd + 65);
@@ -126,14 +126,19 @@ function edgeV(x, z, sd) {
 }
 // in the erg the edge is sand: the erg piled up against it into mountains of sand
 const edgeSandy = Eg => SM(0.2, 0.9, Eg);
-function edgeRock(x, z, v, sd) {
-  if (v <= -0.1) return 0;
+// (as three numbers, so that a lattice can carry them and each cell make its own steps: how far up it is, w 0..1;
+// how high its steps rise all told, A; and what lies on them, B. Its height: A * terrace(w, 3) + B)
+const EP = [0, 0, 0];
+function edgeParts(x, z, v, sd) {
+  if (v <= -0.1) { EP[0] = 0; EP[1] = 0; EP[2] = 0; return EP; }
   // (gorges wind into it where a noise crosses nought, and its steps are broad in some places and narrow in others)
   const n1 = noise2(x / 1300, z / 1300, sd + 57), notch = SM(0.13, 0.02, n1 < 0 ? -n1 : n1) * SM(-0.1, 0.25, v) * SM(1.6, 0.9, v);
   let w = SM(0, 0.95, v + 0.17 * fbm(x / 560, z / 560, 3, sd + 55) + 0.05 * fbm(x / 160, z / 160, 2, sd + 56) - 0.42 * notch);
   w = Math.pow(w, 1 + 0.9 * fbm(x / 1700, z / 1700, 2, sd + 58));
-  return 540 * terrace(w, 3) * (0.8 + 0.35 * fbm(x / 2400, z / 2400, 2, sd + 51)) + 25 * SM(-0.1, 0.05, v) + 110 * w * ridged(x / 900, z / 900, 4, sd + 52);
+  EP[0] = w; EP[1] = 540 * (0.8 + 0.35 * fbm(x / 2400, z / 2400, 2, sd + 51)); EP[2] = 25 * SM(-0.1, 0.05, v) + 110 * w * ridged(x / 900, z / 900, 4, sd + 52);
+  return EP;
 }
+function edgeRock(x, z, v, sd) { const e = edgeParts(x, z, v, sd); return e[1] * terrace(e[0], 3) + e[2]; }
 function edgeSand(x, z, v, sd) {
   if (v <= -0.1) return 0;
   return 230 * Math.pow(SM(-0.1, 1.1, v), 1.4) * (0.8 + 0.2 * Math.sin(z / 830 + 3 * fbm(x / 1500, z / 1500, 2, sd + 54)));
@@ -160,26 +165,30 @@ function starsIn(xa, za, xb, zb, sd) {
     const r = k => rand2(gj, 77, sd + 400 + k * 7919);
     const x = W - 1700 + 1300 * (r(0) - 0.5), z = (gj + 0.1 + 0.8 * r(1)) * 1700;
     if (z < 0 || z > W || ergW(x, z, sd) < 0.5) continue;
-    out.push({ x, z, H: 100 + 120 * r(3), R: 750 + 550 * r(4), n: 3 + Math.floor(r(5) * 2.99), rot: r(6) * 6.283, tw: 300 + 400 * r(7) });
+    const R = 800 + 500 * r(4);
+    out.push({ x, z, H: R * (0.13 + 0.05 * r(3)), R, n: 3 + Math.floor(r(5) * 2.99), rot: r(6) * 6.283, tw: 1.2 * (r(7) - 0.5) });
   }
   for (let gj = Math.floor((za - 1300) / sp); gj <= Math.floor((zb + 1300) / sp); gj++) for (let gi = Math.floor((xa - 1300) / sp); gi <= Math.floor((xb + 1300) / sp); gi++) {
     const r = k => rand2(gi, gj, sd + 300 + k * 7919);
     const x = (gi + 0.2 + 0.6 * r(0)) * sp, z = (gj + 0.2 + 0.6 * r(1)) * sp;
     const e = ergW(x, z, sd), zone = SM(15500, 18500, x) * SM(8000, 11500, z) * SM(15800, 14000, z);
     if (e < 0.8 || r(2) > 0.12 + 0.85 * zone || Math.min(W - x, z, W - z) < 2300) continue;
-    out.push({ x, z, H: 80 + 70 * r(3) * (0.4 + 0.6 * zone), R: 700 + 400 * r(4), n: 3 + Math.floor(r(5) * 2.99), rot: r(6) * 6.283, tw: 300 + 400 * r(7) });
+    const R = 700 + 400 * r(4);
+    out.push({ x, z, H: R * (0.1 + 0.07 * r(3) * (0.4 + 0.6 * zone)), R, n: 3 + Math.floor(r(5) * 2.99), rot: r(6) * 6.283, tw: 1.2 * (r(7) - 0.5) });
   }
   return out;
 }
+// (a rounded peak, and from it n arms, curving, each of its own length, reaching out to R)
 function starH(S, x, z) {
   let h = 0;
   for (let q = 0; q < S.length; q++) {
     const s = S[q], dx = x - s.x, dz = z - s.z, d2 = dx * dx + dz * dz;
-    if (d2 > s.R * s.R * 1.2) continue;
-    const d = Math.sqrt(d2), th = Math.atan2(dz, dx);
-    const arm = 0.5 + 0.5 * Math.cos(s.n * th + s.rot + 0.5 * Math.sin(d / s.tw + s.rot));
-    const t = 1 - d / (s.R * (0.48 + 0.52 * arm * arm * arm + 0.06 * Math.cos((s.n + 2) * th + s.rot)));
-    if (t > 0) h = Math.max(h, s.H * Math.pow(t, 1.35));
+    if (d2 > s.R * s.R) continue;
+    const f = Math.sqrt(d2) / s.R, a = s.n * (Math.atan2(dz, dx) - s.tw * f * f) + s.rot;
+    const k = ((Math.round(a / 6.283185307179586) % s.n) + s.n) % s.n, hk = Math.sin(k * 12.9898 + s.rot * 78.233) * 43758.5453;
+    const c = 0.5 + 0.5 * Math.cos(a), L = 0.5 + 0.5 * c * c * (0.6 + 0.4 * (hk - Math.floor(hk)));
+    const t = 1 - (Math.sqrt(f * f + 0.0064) - 0.08) / L;
+    if (t > 0) { const v = s.H * t * Math.sqrt(t); if (v > h) h = v; }
   }
   return h;
 }
@@ -369,8 +378,17 @@ export function cutAt(d, B, hw) {
 // The lattice of the world's shape over a view (12 m, or the view's cells if coarser):
 //   0 lowland, 1 plateau (> 0 on it), 2 its top, 3 mesas (> 0 on one), 4 their height, 5 ranges' height, 6 erg 0..1,
 //   7 the erg's dunes' swing (m), 8 their height, 9 star dunes' height, 10 the edge's rock, 11 the edge's sand,
-//   12..14 noise of 300, 45 and 72 m, 15 broad swathes (long along the wind), 16 the playas' outlines (playaO)
-export const WCH = 17;
+//   12..14 noise of 300, 45 and 72 m, 15 broad swathes (long along the wind), 16 the playas' outlines (playaO),
+//   17 how much a playa's floor it is (dunes keep off), 18 and 19 the edge's steps (w and A of edgeParts; 10 is B)
+export const WCH = 20;
+function playaIn(x, z, po) {
+  let m = 0;
+  for (let q = 0; q < PLAYAS.length; q++) {
+    const b = PLAYAS[q], dx = x - b.x, dz = z - b.z, u = (dx * b.c + dz * b.s) / b.a, w = (-dx * b.s + dz * b.c) / b.b;
+    const e = u * u + w * w; if (e < 2.6) m = Math.max(m, SM(1.45, 1.0, Math.sqrt(e) + po));
+  }
+  return m;
+}
 const WL = Math.hypot(6, 1.7), WX = 6 / WL, WZ = 1.7 / WL;     // (the wind's way, as the place's meta has it)
 const LA = Math.atan2(1.7, 6) - 0.7, LX = Math.cos(LA), LZ = Math.sin(LA);      // (the long dunes' trend)
 export function worldGrid(v, seed, coarse) {
@@ -391,14 +409,17 @@ export function worldGrid(v, seed, coarse) {
       o[9] = starH(S, x, z);
     } else { o[7] = 0; o[8] = 0; o[9] = 0; }
     const ev = edgeV(x, z, sd);
-    if (ev > -0.1) { const s = edgeSandy(e); o[10] = s < 1 ? (1 - 0.6 * s) * edgeRock(x, z, ev, sd) : 0; o[11] = s > 0 ? s * edgeSand(x, z, ev, sd) : 0; }
-    else { o[10] = 0; o[11] = 0; }
+    if (ev > -0.1) {
+      const s = edgeSandy(e), k = 1 - 0.6 * s, ep = edgeParts(x, z, ev, sd);
+      o[18] = ep[0]; o[19] = k * ep[1]; o[10] = k * ep[2]; o[11] = s > 0 ? s * edgeSand(x, z, ev, sd) : 0;
+    } else { o[10] = 0; o[11] = 0; o[18] = 0; o[19] = 0; }
     o[12] = fbm(x / 300, z / 300, 2, sd + 60);
     o[13] = fbm(x / 45, z / 45, 2, sd + 61);
     o[14] = fbm(x / 72, z / 72, 2, sd + 62);
     const u = x * WX + z * WZ, c = -x * WZ + z * WX;
     o[15] = fbm(u / 4800, c / 1500, 3, sd + 63);
     o[16] = po;
+    o[17] = e > 0.05 ? playaIn(x, z, po) : 0;
   });
 }
 
@@ -420,7 +441,7 @@ function worldLand(r, a, x, z, sd, fine, o) {
     const w = SM(0, 0.08, p + det * 0.008), t = terrace(w, 3);
     h += (Ptop - L) * (t * 0.92 + 0.08 * SM(-0.06, 0.01, p));
     const face = riser(w, 3), on = SM(0.0, 0.1, w);
-    const dx = x - C, dz = z - C, far = SM(2200, 4500, Math.sqrt(dx * dx + dz * dz)), patch = SM(0.05, 0.45, nA) * far * (1 - face);
+    const dx = x - C, dz = z - C, far = SM(1900, 3300, Math.sqrt(dx * dx + dz * dz)), patch = SM(0.05, 0.45, nA) * far * (1 - face);
     rock = Math.max(on * (1 - 0.25 * patch), SM(-0.06, 0.0, p) * 0.5); gravel = gravel * (1 - on) + on * (0.25 * far + 0.6 * patch);
     foot = SM(-0.07, -0.01, p) * SM(0.12, 0.0, w);
     flat = 1 - face;
@@ -432,12 +453,12 @@ function worldLand(r, a, x, z, sd, fine, o) {
   }
   // the ranges, and the gravel fans at their feet
   if (R > 0.5) {
-    h += R + det * 6 * SM(5, 80, R);
-    const on = SM(4, 35, R); rock = Math.max(rock, on); gravel = Math.max(gravel * (1 - on), SM(0, 4, R) * (1 - on) * 0.8); flat = Math.min(flat, 1 - on);
+    h += R + det * 3 * SM(5, 80, R);
+    const on = SM(10, 45, R); rock = Math.max(rock, on); gravel = Math.max(gravel * (1 - on), SM(0, 4, R) * (1 - on) * 0.8); flat = Math.min(flat, 1 - on);
   }
   // the edge of the world
-  const eR = r[a + 10];
-  if (eR > 0.5) { const top = L + eR + det * 8 * SM(10, 100, eR); if (top > h) { const on = SM(2, 25, top - h); h = top; rock = Math.max(rock, on); flat = Math.min(flat, 1 - on); } }
+  const eA = r[a + 19], eR = eA > 0 ? eA * terrace(r[a + 18], 3) + r[a + 10] : r[a + 10];
+  if (eR > 0.5) { const top = L + eR + det * 4 * SM(10, 100, eR); if (top > h) { const on = SM(2, 25, top - h); h = top; rock = Math.max(rock, on); flat = Math.min(flat, 1 - on); } }
   o[0] = h; o[2] = rock; o[3] = gravel; o[18] = flat; o[19] = foot;
 }
 function worldSand(r, a, x, z, wx, wz, sd, fine, o) {
@@ -472,10 +493,10 @@ function worldSand(r, a, x, z, wx, wz, sd, fine, o) {
     // smaller dunes across the wind on their flanks and between them (too fine to see from far off)
     let small = 0;
     if (fine) {
-      const ph2 = (u + 30 * Math.sin(c / 210) + 40 * nB + warp * 0.3) / 110, s2 = ph2 - Math.floor(ph2);
+      const ph2 = (u + 25 * Math.sin(c / 170) + 60 * nA + warp * 0.3) / 110, s2 = ph2 - Math.floor(ph2);
       small = (s2 < 0.74 ? s2 / 0.74 : (1 - s2) / 0.26) * (1 + 3 * body) * SM(-0.1, 0.25, nA) * Eg * (1 - SM(20, 60, star));
     }
-    const low = Eg * (1 - SM(0.3, 0.9, rock));
+    const low = Eg * (1 - SM(0.3, 0.9, rock)) * (1 - r[a + 17]);
     h += D * low;
     sand = (1.5 + 0.045 * D + small) * low;
     // salt flats in some of the corridors between the long dunes
