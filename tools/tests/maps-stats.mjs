@@ -120,10 +120,14 @@ function springs(m, meta) {
 
 async function measure(id) {
   const place = await import(path.join(root, 'src/world/places', id + '.js'));
-  const meta = place.meta, { n, size } = meta, cell = size / n, info = {};
+  const { buildView, homeView } = await import(path.join(root, 'src/world/build.js'));
+  // (a place that is a world is measured on its home window: its old hand-made map, built as the game builds it,
+  // with a margin round it; its other windows and the coarse whole are looked at after)
+  const meta = place.meta, hv = homeView(meta), n = hv.n, cell = hv.cell, size = n * cell;
   const t0 = performance.now();
-  const out = place.generate(n, size, 7, null, info);
+  const out = buildView(place, hv, 7, meta.world ? 64 : 0, false);
   const ms = performance.now() - t0;
+  const info = { beds: out.beds };
   const m = { n, cell, size, ...out }, { ground: g, layers: L, soil: S } = m, ice = m.ice || null, N = n * n;
   const lines = [`== ${id}: built in ${ms.toFixed(0)} ms (from ${root})`];
   const say = s => lines.push('  ' + s);
@@ -231,6 +235,38 @@ async function measure(id) {
     const cb = bed ? bedCheck(H, n, cell, bed, L) : { text: 'bed: none marked', ok: false }; say('creek ' + cb.text);
     want('prairie: a falling way down from all the creek (to the pond below the start, or off the map)', cb.ok);
     if (bed && m.bloomKind) { let gi = 0; for (let k = 0; k < N; k++) if (bed[k] === 1 && m.bloomKind[k] > 0) gi++; say(`creek cells among giant flowers: ${gi}`); }
+  }
+  // ---- a place that is a world: windows elsewhere in it, and the whole of it at a coarse grain
+  if (meta.world) {
+    const { view, WORLD } = await import(path.join(root, 'src/world/region.js'));
+    const spots = [[-1, 0], [1, 1], [0, -2], [2, -1], [-3, 2], [3, -3]];
+    for (const [a, b] of spots) {
+      const x0 = hv.x0 + a * size, z0 = hv.z0 + b * size;
+      if (x0 < 0 || z0 < 0 || x0 + size > WORLD || z0 + size > WORLD) continue;
+      const t1 = performance.now(), w = buildView(place, view(x0, z0, n, cell), 7, 64, false), ms1 = performance.now() - t1;
+      const g2 = w.ground, L2 = w.layers, S2 = w.soil, ice2 = w.ice || null;
+      const T = k => g2[k] + L2[k * 4] + L2[k * 4 + 1] + (ice2 ? ice2[k] : 0);
+      let bad = 0, steep = 0, tw = 0, lo = Infinity, hi = -Infinity, wet = 0, plants = 0;
+      for (let k = 0; k < N; k++) { const t = T(k); if (!Number.isFinite(t) || !Number.isFinite(L2[k * 4 + 3])) bad++; else { lo = Math.min(lo, t); hi = Math.max(hi, t); } if (L2[k * 4 + 3] > 0.01) wet++; }
+      for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+        const k = j * n + i, nb = [k - 1, k + 1, k - n, k + n];
+        if (L2[k * 4] > 0.02) { const hold = Math.min(S2[k * 4 + 2] + 0.5 * smooth(0.2, 0.7, S2[k * 4]), 1), tan = 0.66 * (1 + 2.2 * hold), hs = g2[k] + L2[k * 4];
+          if (nb.some(q => hs - (g2[q] + L2[q * 4]) > tan * cell)) steep++; }
+        if (L2[k * 4 + 1] > 0.05 && nb.some(q => (g2[k] + L2[k * 4] + L2[k * 4 + 1]) - (g2[q] + L2[q * 4] + L2[q * 4 + 1]) > 0.84 * cell)) steep++;
+        if (nb.every(q => T(k) - T(q) > 1.5)) tw++;
+      }
+      if (w.plants) plants = w.plants.data.length / 4;
+      say(`window at ${x0}, ${z0}: built in ${ms1.toFixed(0)} ms; heights ${f1(lo)} to ${f1(hi)} m; water on ${pct(wet, N)}; plants ${plants}; springs ${(w.sources || []).length}; loose stuff too steep ${steep}; towers ${tw}; not numbers ${bad}`);
+      want(`${id}: window at ${x0}, ${z0} has only numbers`, bad === 0, bad);
+      want(`${id}: window at ${x0}, ${z0} has no loose stuff steeper than it stands`, steep === 0, steep);
+      want(`${id}: window at ${x0}, ${z0} has no lone towers`, tw === 0, tw);
+      want(`${id}: window at ${x0}, ${z0} builds in under 6 s`, ms1 < 6000, ms1.toFixed(0));
+    }
+    const t2 = performance.now(), cw = buildView(place, view(0, 0, 1024, WORLD / 1024), 7, 0, true), ms2 = performance.now() - t2;
+    let bad = 0, lo = Infinity, hi = -Infinity; for (let k = 0; k < 1024 * 1024; k++) { const t = cw.ground[k] + cw.layers[k * 4] + cw.layers[k * 4 + 1]; if (!Number.isFinite(t)) bad++; else { lo = Math.min(lo, t); hi = Math.max(hi, t); } }
+    say(`the whole world, 1024 cells of ${f1(WORLD / 1024)} m: built in ${ms2.toFixed(0)} ms; heights ${f1(lo)} to ${f1(hi)} m; not numbers ${bad}`);
+    want(`${id}: the whole world has only numbers`, bad === 0, bad);
+    want(`${id}: the whole world builds in under 6 s`, ms2 < 6000, ms2.toFixed(0));
   }
   console.log(lines.join('\n'));
 }

@@ -1,15 +1,22 @@
-// Draws a map from above (shaded relief, each material in its own colour) and prints a few facts about it.
-// Usage: node tools/mapview.mjs <place> [out.png] [x0 z0 x1 z1]   (the last four cut out a part, in metres)
+// Draws a part of a place from above (shaded relief, each material in its own colour) and prints a few facts about it.
+// Usage: node tools/mapview.mjs <place> [out.png] [home | world | x0,z0[,n,cell]]
+//   home : the place's hand-made map (default); world : the whole world at a coarse grain (1024 cells);
+//   x0,z0 : a window of 1024 cells of 3 m with its corner there (world metres), or n cells of `cell` m
 import zlib from 'node:zlib';
 import fs from 'node:fs';
-const [id = 'desert', out = 'map.png', X0, Z0, X1, Z1] = process.argv.slice(2);
+import { buildView, homeView } from '../src/world/build.js';
+import { view, WORLD } from '../src/world/region.js';
+const [id = 'desert', out = 'map.png', which = 'home'] = process.argv.slice(2);
 const place = await import(`../src/world/places/${id}.js`);
-const { n, size } = place.meta, cell = size / n;
+let v = homeView(place.meta), coarse = false;
+if (which === 'world') { v = view(0, 0, 1024, WORLD / 1024); coarse = true; }
+else if (which !== 'home') { const a = which.split(',').map(Number); v = view(a[0], a[1], a[2] || 1024, a[3] || 3); coarse = (a[3] || 3) > 6; }
+const n = v.n, cell = v.cell, size = n * cell;
 const t0 = Date.now();
-const m = place.generate(n, size, 7, () => {});
+const m = buildView(place, v, 7, coarse || !place.meta.world ? 0 : 64, coarse);
 const ms = Date.now() - t0;
+const i0 = 0, j0 = 0, i1 = n, j1 = n;
 const top = k => m.ground[k] + m.layers[k * 4] + m.layers[k * 4 + 1] + (m.ice ? m.ice[k] : 0);
-const i0 = X0 ? Math.floor(+X0 / cell) : 0, j0 = Z0 ? Math.floor(+Z0 / cell) : 0, i1 = X1 ? Math.ceil(+X1 / cell) : n, j1 = Z1 ? Math.ceil(+Z1 / cell) : n;
 const w = i1 - i0, h = j1 - j0, px = Buffer.alloc((w * 3 + 1) * h);
 const sun = place.meta.sky ? place.meta.sky.sunDir : [0.55, 0.42, 0.42], sl = Math.hypot(...sun);
 let lo = 1e9, hi = -1e9, steepSand = 0, sandVol = 0, waterVol = 0, maxSandSlope = 0;
@@ -49,4 +56,4 @@ fs.writeFileSync(out, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 1
 const at = (x, z) => { const k = Math.floor(z / cell) * n + Math.floor(x / cell); return { ground: +m.ground[k].toFixed(1), sand: +m.layers[k * 4].toFixed(2), water: +m.layers[k * 4 + 3].toFixed(2) }; };
 console.log(JSON.stringify({ place: id, builtInMs: ms, heights: [+lo.toFixed(1), +hi.toFixed(1)], sand_m3: Math.round(sandVol), water_m3: Math.round(waterVol),
   snow_m3: Math.round(m.layers.reduce((t, v, i) => i % 4 === 1 ? t + v : t, 0) * cell * cell), plants: m.plants ? m.plants.kinds.map(q => q.name + ' ' + [...q.chunks].filter((v, i) => i % 4 === 1).reduce((a, b) => a + b, 0)).join(', ') : '',
-  sandCellsSteeperThanItHolds: steepSand, steepestDeepSand: +maxSandSlope.toFixed(2), start: at(...place.meta.start), sources: m.sources, out }));
+  sandCellsSteeperThanItHolds: steepSand, steepestDeepSand: +maxSandSlope.toFixed(2), view: v, sources: m.sources, out }));

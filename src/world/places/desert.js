@@ -38,7 +38,8 @@ function terrace(w, steps) {
   return (f + smooth(0.30, 0.62, r) * 0.9 + r * 0.1) / steps;
 }
 
-export function generate(n, size, seed, progress, info) {
+export function generate(v, seed, progress, info) {
+  const n = v.n, size = v.n * v.cell;           // STOPGAP: still the old map, whatever the view (to be made a world)
   const cell = size / n;
   const ground = new Float32Array(n * n);
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves, water (depths in m)
@@ -224,7 +225,7 @@ export function generate(n, size, seed, progress, info) {
   // (It wells up slowly: boiled or lifted away, the pool takes a couple of minutes to come back.)
   const sources = [{ x: OASIS[0], z: OASIS[1], rate: 0.035, radius: 14, level: meta.poolLevel }];
   // Plants, placed by rule from how thickly each kind stands: x, z, size, a number of its own (0..1)
-  const plants = scatter(n, size, [
+  const plants = scatter({ x0: 0, z0: 0, n, cell: size / n }, [
     { name: 'palm', spacing: 7, of: k => veg[k * 6] / 255 * 0.85, size: [0.6, 1.4], seed: seed + 101 },
     { name: 'thorn', spacing: 15, of: k => veg[k * 6 + 3] / 255 * 0.8, size: [0.7, 1.35], seed: seed + 107 },
     { name: 'scrub', spacing: 3.4, of: k => veg[k * 6 + 1] / 255, size: [0.7, 1.6], seed: seed + 103 },

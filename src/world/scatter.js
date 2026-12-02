@@ -1,36 +1,66 @@
-// Places plants by rule: for each kind a jittered grid, each point kept with the chance its density map gives.
-// The result is sorted into square chunks of the map, so the drawing can skip what is far away or out of view.
-//   kinds: [{ name, spacing (m), of(cellIndex) -> 0..1, size: [min, max], seed }]
-// Returns { data: Float32Array of (x, z, size, own number 0..1) for all kinds one after another,
-//           kinds: [{ name, chunks: Float32Array of (first, count, centre x, centre z) per chunk }], chunk: size in m }
-import { rand01 } from './noise.js';
+// Places plants by rule: for each kind a jittered grid anchored to the world (so the same plant stands in the same
+// spot whichever view of the world is being built), each point kept with the chance its density map gives.
+// The result is sorted into square chunks of the view, so the drawing can skip what is far away or out of view.
+//   v: the view ({ x0, z0, n, cell }); kinds: [{ name, spacing (m), of(cellIndex) -> 0..1, size: [min, max], seed }]
+// Returns { data: Float32Array of (x, z, size, own number 0..1) for all kinds one after another, positions relative to
+//           the view's corner, kinds: [{ name, chunks: Float32Array of (first, count, centre x, centre z) per chunk }],
+//           chunk: size in m }
+import { rand2 } from './region.js';
 export const CHUNK = 96;
 
-export function scatter(n, size, kinds) {
-  const cell = size / n, perRow = Math.ceil(size / CHUNK);
+export function scatter(v, kinds) {
+  const { n, cell } = v, size = n * cell, perRow = Math.ceil(size / CHUNK);
   const all = [], out = [];
   let first = 0;
   for (const kind of kinds) {
-    const buckets = new Map();
-    const g = Math.floor(size / kind.spacing);
-    for (let j = 0; j < g; j++) for (let i = 0; i < g; i++) {
-      const id = j * g + i;
-      const x = (i + rand01(id, kind.seed)) * kind.spacing, z = (j + rand01(id, kind.seed + 1)) * kind.spacing;
+    const buckets = new Map(), sp = kind.spacing, sd = kind.seed;
+    const gi0 = Math.floor(v.x0 / sp), gi1 = Math.ceil((v.x0 + size) / sp), gj0 = Math.floor(v.z0 / sp), gj1 = Math.ceil((v.z0 + size) / sp);
+    for (let gj = gj0; gj < gj1; gj++) for (let gi = gi0; gi < gi1; gi++) {
+      const x = (gi + rand2(gi, gj, sd)) * sp - v.x0, z = (gj + rand2(gi, gj, sd + 1)) * sp - v.z0;
+      if (x < 0 || z < 0 || x >= size || z >= size) continue;
       const k = Math.min(n - 1, Math.floor(z / cell)) * n + Math.min(n - 1, Math.floor(x / cell));
       const d = kind.of(k);
-      if (d <= 0 || rand01(id, kind.seed + 2) > d) continue;
-      const own = rand01(id, kind.seed + 3);
+      if (d <= 0 || rand2(gi, gj, sd + 2) > d) continue;
+      const own = rand2(gi, gj, sd + 3);
       const c = Math.floor(z / CHUNK) * perRow + Math.floor(x / CHUNK);
       let b = buckets.get(c); if (!b) { b = []; buckets.set(c, b); }
-      b.push(x, z, kind.size[0] + (kind.size[1] - kind.size[0]) * rand01(id, kind.seed + 4) * (0.5 + 0.5 * d), own);
+      b.push(x, z, kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d), own);
     }
     const chunks = [];
     for (const [c, b] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
       chunks.push(first, b.length / 4, ((c % perRow) + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK);
-      for (const v of b) all.push(v);
+      for (const val of b) all.push(val);
       first += b.length / 4;
     }
     out.push({ name: kind.name, chunks: new Float32Array(chunks) });
   }
   return { data: new Float32Array(all), kinds: out, chunk: CHUNK };
+}
+
+// Cuts plants made for a bigger view down to a smaller one inside it (its corner `di`, `dj` cells in, `n` cells
+// across): those outside are dropped, the rest moved to the smaller view's corner and put into its chunks again.
+export function cropPlants(pl, cell, di, dj, n) {
+  const size = n * cell, ox = di * cell, oz = dj * cell, perRow = Math.ceil(size / CHUNK);
+  const all = [], kinds = [];
+  let first = 0;
+  for (const kd of pl.kinds) {
+    const buckets = new Map(), ch = kd.chunks;
+    for (let c = 0; c < ch.length; c += 4) {
+      for (let p = ch[c]; p < ch[c] + ch[c + 1]; p++) {
+        const x = pl.data[p * 4] - ox, z = pl.data[p * 4 + 1] - oz;
+        if (x < 0 || z < 0 || x >= size || z >= size) continue;
+        const b2 = Math.floor(z / CHUNK) * perRow + Math.floor(x / CHUNK);
+        let b = buckets.get(b2); if (!b) { b = []; buckets.set(b2, b); }
+        b.push(x, z, pl.data[p * 4 + 2], pl.data[p * 4 + 3]);
+      }
+    }
+    const chunks = [];
+    for (const [c, b] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
+      chunks.push(first, b.length / 4, ((c % perRow) + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK);
+      for (const val of b) all.push(val);
+      first += b.length / 4;
+    }
+    kinds.push({ name: kd.name, chunks: new Float32Array(chunks) });
+  }
+  return { data: new Float32Array(all), kinds, chunk: CHUNK };
 }

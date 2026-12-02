@@ -16,7 +16,8 @@ export const meta = {
   snowLine: 170,              // m
 };
 
-export function generate(n, size, seed, progress) {
+export function generate(v, seed, progress) {
+  const n = v.n, size = v.n * v.cell;           // (a single map: the view is always the whole of it, corner at 0, 0)
   const cell = size / n;
   const ground = new Float32Array(n * n);
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves, water (depths in m)

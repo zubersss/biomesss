@@ -47,7 +47,8 @@ export const CREEK = [[820, 1050], [930, 1045], [1040, 1030], [1130, 1035], [121
   [1370, 1480], [1360, 1580], [1365, 1680], [1415, 1735], [1460, 1800], [1480, 1900], [1470, 1975], [1420, 2050], [1390, 2140], [1385, 2230],
   [1350, 2320], [1310, 2420], [1300, 2560], [1295, 2700], [1285, 2840], [1265, 2960], [1250, 3120]];
 
-export function generate(n, size, seed, progress, info) {
+export function generate(v, seed, progress, info) {
+  const n = v.n, size = v.n * v.cell;           // STOPGAP: still the old map, whatever the view (to be made a world)
   const cell = size / n;
   const ground = new Float32Array(n * n);
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves (here: dry grass lying loose), water (depths in m)
@@ -185,7 +186,7 @@ export function generate(n, size, seed, progress, info) {
   // water a second at its middle), of which a good part dries off along the way (the sun is warm)
   const sources = ponds.map(p => ({ x: p.x, z: p.z, rate: 0.03, radius: 12, level: p.level }));
   { let q = 0; while (q + 3 < cs.length && cs[q + 2] < sOut + 25) q += 3; sources.push({ x: cs[q], z: cs[q + 1], rate: 0.05, radius: 6 }); }   // (about 1.7 m3/s: what the sun and the ground take from the creek on its way is about 0.8)
-  const plants = scatter(n, size, [
+  const plants = scatter({ x0: 0, z0: 0, n, cell: size / n }, [
     { name: 'thorn', spacing: 17, of: k => veg[k * 4] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
     { name: 'reed', spacing: 1.25, of: k => veg[k * 4 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
     { name: 'shrub', spacing: 4, of: k => veg[k * 4 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },

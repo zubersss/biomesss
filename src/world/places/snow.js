@@ -37,7 +37,8 @@ export const meta = {
 export const VALLEY = [[2420, 560], [2160, 800], [1900, 1080], [1660, 1340], [1500, 1560], [1340, 1790], [1150, 2060], [930, 2330], [700, 2600], [440, 2860], [150, 3110]];
 const LAKE = [1560, 1470], PEAK = [2620, 420];
 
-export function generate(n, size, seed, progress, info) {
+export function generate(v, seed, progress, info) {
+  const n = v.n, size = v.n * v.cell;           // STOPGAP: still the old map, whatever the view (to be made a world)
   const cell = size / n;
   const ground = new Float32Array(n * n);
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves, water (depths in m)
@@ -201,7 +202,7 @@ export function generate(n, size, seed, progress, info) {
   if (info) info.beds = { stream: mark };
   // Water running in the bed from the spring down, as it will once the spring has filled it.
   for (let c = 0; c < bed.cells.length; c++) if (mark[bed.cells[c]] === 1 && bed.along[c] >= sSpring) layers[bed.cells[c] * 4 + 3] = 0.08;
-  const plants = scatter(n, size, [
+  const plants = scatter({ x0: 0, z0: 0, n, cell: size / n }, [
     { name: 'pine', spacing: 5.2, of: k => veg[k * 3] / 255 * 0.9, size: [0.4, 1.5], seed: seed + 101 },
     { name: 'shrub', spacing: 3.3, of: k => veg[k * 3 + 2] / 255 * 0.8, size: [0.6, 1.5], seed: seed + 107 },
     { name: 'grass', spacing: 1.5, of: k => veg[k * 3 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 },

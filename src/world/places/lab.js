@@ -12,7 +12,8 @@ export const meta = {
   start: [384, 420], startYaw: 0, wind: [3.0, 1.0], airTemp: 12, snowLine: 60,
 };
 
-export function generate(n, size, seed, progress) {
+export function generate(v, seed, progress) {
+  const n = v.n, size = v.n * v.cell;           // (a single map: the view is always the whole of it, corner at 0, 0)
   const cell = size / n;
   const ground = new Float32Array(n * n), layers = new Float32Array(n * n * 4), soil = new Float32Array(n * n * 4);
   const bloom = new Uint8Array(n * n);            // how thickly flowers grow: all over the meadow in the south-west
