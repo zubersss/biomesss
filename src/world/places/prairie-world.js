@@ -330,8 +330,9 @@ function build(seed) {
     if (rho < 1.03) st.h -= 1.2 * smooth(1.03, 0.93, rho) + L.depth * smooth(0.95, 0.4, rho);
     if (rho < 1.05 && st.h < L.level) { st.water = L.level - st.h; st.level = L.level; }
     st.wetNear = Math.max(st.wetNear, smooth(1.5, 1.02, rho));
-    st.shore = Math.max(st.shore, smooth(1.13, 1.0, rho) * smooth(0.9, 0.99, rho));
-    st.gravel = Math.max(st.gravel, smooth(1.06, 1.0, rho) * smooth(0.97, 1.0, rho) * 0.4);
+    // (a shore some 25 m wide, whatever the lake's size)
+    st.shore = Math.max(st.shore, smooth(1 + 24 / L.r, 1.0, rho) * smooth(1 - 26 / L.r, 1 - 3 / L.r, rho));
+    st.gravel = Math.max(st.gravel, smooth(1 + 12 / L.r, 1.0, rho) * smooth(1 - 8 / L.r, 1.0, rho) * 0.4);
     st.pondLevel = Math.max(st.pondLevel, L.level);
   };
   W.lakeApply = lakeApply;
