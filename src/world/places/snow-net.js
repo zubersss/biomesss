@@ -13,7 +13,7 @@
 //     there: ridges stand where the sides of two valleys meet (the lowest is taken softly, so that the ridge and
 //     everything worked out from the valley a spot falls to change smoothly across it)
 // A spot is looked up among the stretches that can matter to its square of 384 m (worked out once).
-import { WORLD, HOME, rand2, nearEdge } from '../region.js';
+import { WORLD, HOME, rand2 } from '../region.js';
 import { noiseOf, smooth } from './snow-noise.js';
 import { vs as HOME_VS, vlen as HOME_VLEN, floorAt as homeFloorAt, SIZE as HOME_SIZE } from './snow-home.js';
 
@@ -33,19 +33,31 @@ export const LAKES = [
 export const MOUTH = [HOME + 150, HOME + 3110];
 const MOUTH_DIR = (() => { const n = HOME_VS.length; const dx = HOME_VS[n - 3] - HOME_VS[n - 9], dz = HOME_VS[n - 2] - HOME_VS[n - 8], l = Math.hypot(dx, dz); return [dx / l, dz / l]; })();
 const HOME_AREA = 256;                  // the home map drains through its mouth: as much as 256 points of the grid
-const THRESHOLD = 5;                    // a point that drains at least this many is a valley (more near the world's
+const HEAD = 170;                       // how far a valley's head climbs on past the last point that drains enough (m)
+const THRESHOLD = 8;                    // a point that drains at least this many is a valley (more near the world's
                                         // edge, so that the wall of peaks there is not notched by a comb of gullies)
 // a valley's floor half width (m), and the depth (m) and width (m) of its trough, for how much it drains
 export const segProfile = A => { const r = Math.sqrt(A); return [Math.max(3, 6.5 * (r - 1.2)), 50 + 11 * r, 60 + 9 * r]; };
 export const SLOPE = 0.75;              // the open mountainside's slope above the troughs (before the relief)
 const TAU = 9;                          // how softly the lowest is taken (m): ridges rounded by about 6 m
 const TAU_X = 4;                        // how softly what belongs to each valley is blended (m)
-const STRIDE = 16;                      // numbers per stretch (see build)
+const STRIDE = 18;                      // numbers per stretch (see build)
+
+// How near the world's edge (0 within, 1 at the edge, rising over about `width` metres): the band's inner side
+// wanders in and out (by up to about a third of its width), so that the wall of peaks round the world is no frame.
+export function edgeOf(seed) {
+  const N = noiseOf(seed + 511);
+  return (x, z, width) => {
+    const d = Math.min(x, z, WORLD - x, WORLD - z), wd = width * (1 + 0.42 * N.fbm(x / 2600, z / 2600, 2));
+    const t = Math.min(1, Math.max(0, 1 - d / wd));
+    return t * t * (3 - 2 * t);
+  };
+}
 
 // The relief of the range: how much higher than plain the valley sides stand here. Massifs, ridges along the
 // crests of a warped ridged noise, more toward the world's edge. Also gives the ridged noise (for the edge's peaks).
 export function reliefOf(seed) {
-  const N1 = noiseOf(seed + 501), N2 = noiseOf(seed + 503);
+  const N1 = noiseOf(seed + 501), N2 = noiseOf(seed + 503), nearEdge = edgeOf(seed);
   const out = [0, 0, 0, 0];
   return (x, z) => {
     const edge = nearEdge(x, z, 2200);
@@ -73,7 +85,7 @@ function segDist(px, pz, ax, az, bx, bz) {
 
 function build(seed) {
   const t0 = performance.now();
-  const N1 = noiseOf(seed + 401), N2 = noiseOf(seed + 409);
+  const N1 = noiseOf(seed + 401), N2 = noiseOf(seed + 409), nearEdge = edgeOf(seed);
   const N = NG * NG;
   // ---- the routing grid
   const px = new Float64Array(N), pz = new Float64Array(N), blocked = new Uint8Array(N);
@@ -162,8 +174,16 @@ function build(seed) {
   // ends: x, z; floor; floor's half width; trough depth; trough width; distance along the water's way; then the
   // point of the grid that owns it and the chain it belongs to.
   const S = [];
+  // (each point's trough deeper or shallower, wider or narrower than its size alone gives: walls that are not the
+  // same all along a valley)
+  const NJ = noiseOf(seed + 509);
+  const prof = k => {
+    const p = segProfile(A[k]), a = NJ.gn(px[k] / 700, pz[k] / 700), b = NJ.gn(px[k] / 700 + 40.3, pz[k] / 700);
+    const hd = main[k] < 0 && k !== mouth ? 0.5 : 1;       // (a head: its trough shoaling and narrowing towards it)
+    return [p[0] * hd, p[1] * hd * (1 + 0.24 * a + 0.16 * (2 * rand2(k, 1, seed + 13) - 1)), p[2] * (0.4 + 0.6 * hd) * (1 + 0.22 * b + 0.12 * (2 * rand2(k, 2, seed + 13) - 1))];
+  };
   const at = (k, d, a) => {           // a point a of the way from k to d, with everything blended
-    const pk = segProfile(A[k]), pd = segProfile(A[d]);
+    const pk = prof(k), pd = prof(d);
     return [px[k] + (px[d] - px[k]) * a, pz[k] + (pz[d] - pz[k]) * a, floor[k] + (floor[d] - floor[k]) * a,
       pk[0] + (pd[0] - pk[0]) * a, pk[1] + (pd[1] - pk[1]) * a, pk[2] + (pd[2] - pk[2]) * a, dist[k] + (dist[d] - dist[k]) * a];
   };
@@ -174,7 +194,13 @@ function build(seed) {
     const k = order[o], d = down[k];
     if (!isCh(k) || d < 0) continue;
     const q = at(k, d, 0.25), r = at(k, d, 0.75);
-    if (main[k] < 0) { push(at(k, d, 0), q, k); heads++; }
+    if (main[k] < 0) {
+      // (a valley's head: the trough narrows and shoals as its floor climbs on steeply into the mountainside, a gully
+      // up to the ridge rather than a round end)
+      const h0 = at(k, d, 0), l = Math.hypot(px[d] - px[k], pz[d] - pz[k]) || 1, ex = HEAD / l;
+      const top = [px[k] - (px[d] - px[k]) * ex, pz[k] - (pz[d] - pz[k]) * ex, h0[2] + HEAD * 0.62, 2, h0[4] * 0.45, h0[5] * 0.6, h0[6] + HEAD];
+      push(top, h0, k); push(h0, q, k); heads++;
+    }
     push(q, r, k);
     const dd = down[d];
     if (dd < 0) push(r, at(d, d, 0), k);
@@ -188,12 +214,31 @@ function build(seed) {
     const add = cur => { if (last) S.push(last[0], last[1], cur[0], cur[1], last[2], cur[2], last[3], cur[3], last[4], cur[4], last[5], cur[5], last[6], cur[6], mouth, chain[mouth]); last = cur; };
     for (let k = 0; k < HOME_VS.length; k += 6) {
       const s = HOME_VS[k + 2], w = 0.5 * (150 + 60 * smooth(0, HOME_VLEN * 0.5, s)), a = smooth(HOME_VLEN - 900, HOME_VLEN, s);
-      const pm = segProfile(A[mouth]);
+      const pm = prof(mouth);
       add([HOME + HOME_VS[k], HOME + HOME_VS[k + 1], homeFloorAt(s), w + (pm[0] - w) * a, 170 + (pm[1] - 170) * a, 330 + (pm[2] - 330) * a, dist[mouth] + HOME_VLEN - s]);
     }
     add(at(mouth, mouth, 0));
   }
-  const NS = S.length / STRIDE, seg = Float64Array.from(S);
+  // (and per stretch: how fast the floor falls on past its lower end, as the stretch after it in its chain falls, so
+  // that where a level floor reaches past the joint it goes on as the next stretch does)
+  const NS = S.length / 16, seg = new Float64Array(NS * STRIDE), starts = new Map();
+  for (let c = 0; c < NS; c++) { for (let i = 0; i < 16; i++) seg[c * STRIDE + i] = S[c * 16 + i]; starts.set(`${S[c * 16]},${S[c * 16 + 1]},${S[c * 16 + 15]}`, c); }
+  const fallOf = c => { const o = c * STRIDE; return Math.min(0.15, Math.max(0, (seg[o + 4] - seg[o + 5]) / (Math.hypot(seg[o + 2] - seg[o], seg[o + 3] - seg[o + 1]) || 1))); };
+  // (a tributary's last stretch goes on as the stretch of the valley it joins, the one its end lies on, falls)
+  const tails = [];
+  for (let c = 0; c < NS; c++) {
+    const o = c * STRIDE, nx = starts.get(`${seg[o + 2]},${seg[o + 3]},${seg[o + 15]}`);
+    // (and no lower than where that next stretch ends)
+    if (nx !== undefined) { seg[o + 16] = fallOf(nx); seg[o + 17] = Math.min(seg[o + 5], seg[nx * STRIDE + 5]); }
+    else { seg[o + 16] = 0; seg[o + 17] = seg[o + 5]; tails.push(c); }   // (none: a lake's bottom)
+  }
+  for (const c of tails) {
+    const o = c * STRIDE, x = seg[o + 2], z = seg[o + 3];
+    for (let c2 = 0; c2 < NS; c2++) {
+      const o2 = c2 * STRIDE;
+      if (seg[o2 + 15] !== seg[o + 15] && segDist(x, z, seg[o2], seg[o2 + 1], seg[o2 + 2], seg[o2 + 3]) < 1 && Math.hypot(x - seg[o2 + 2], z - seg[o2 + 3]) > 1) { seg[o + 16] = fallOf(c2); seg[o + 17] = Math.min(seg[o + 5], seg[o2 + 5]); break; }
+    }
+  }
 
   // ---- for every square of 384 m, the stretches that can be the lowest anywhere in it: none whose lowest possible
   // side anywhere in the square stands above the highest the lowest can be there (with the relief there at its
@@ -244,7 +289,7 @@ function envHi(seg, c, d, amp) {
   return f + amp * side(Math.max(0, d - w), Math.max(seg[o + 8], seg[o + 9]), Math.min(seg[o + 10], seg[o + 11]));
 }
 function envLo(seg, c, d, amp) {
-  const o = c * STRIDE, w = Math.max(seg[o + 6], seg[o + 7]), f = Math.min(seg[o + 4], seg[o + 5]) - 3;
+  const o = c * STRIDE, w = Math.max(seg[o + 6], seg[o + 7]), f = Math.min(seg[o + 4], seg[o + 5] - Math.min(seg[o + 5] - seg[o + 17], seg[o + 16] * w) - 0.5, seg[o + 5] - 3);
   return f + amp * side(Math.max(0, d - w), Math.min(seg[o + 8], seg[o + 9]), Math.max(seg[o + 10], seg[o + 11]));
 }
 
@@ -296,8 +341,8 @@ export function lowest(net, x, z, amp, out, extra = null) {
     const u = d > w ? d - w : 0;
     let tf = t;
     if (d < w) { const sh = Math.min(w, Math.sqrt(w * w - d * d)) / Math.sqrt(l2); tf = fb < fa ? t + sh : t - sh; }
-    let f = fa + (fb - fa) * tf;
-    if (f < (fa < fb ? fa : fb) - 3) f = (fa < fb ? fa : fb) - 3;
+    let f = tf > 1 ? Math.max(seg[o + 17], fb - seg[o + 16] * (tf - 1) * Math.sqrt(l2)) : fa + (fb - fa) * tf;
+    if (f < (fa < fb ? fa : fb) - 3 && tf <= 1) f = (fa < fb ? fa : fb) - 3;
     const e = f + amp * side(u, seg[o + 8] + (seg[o + 9] - seg[o + 8]) * t, seg[o + 10] + (seg[o + 11] - seg[o + 10]) * t);
     E[q] = e; F[q] = f; U[q] = u; DD[q] = d; WW[q] = w; T0[q] = t0; LAT[q] = rx * uz - rz * ux; LEN[q] = l2;
     if (e < best) { best = e; bq = q; }
@@ -310,7 +355,12 @@ export function lowest(net, x, z, amp, out, extra = null) {
     e2 = E[q]; q2 = q;
   }
   let e = best, w1 = 1, w2 = 0;
-  if (q2 >= 0) { const k = Math.exp((best - e2) / TAU); e = best - TAU * Math.log(1 + k); w2 = k / (1 + k); w1 = 1 - w2; }
+  // (softly where the two meet up a mountainside, rounding the ridge; all but sharply down on a valley's floor, where
+  // a tributary's floor lies level with the valley's it joins and taking them softly would sink a dimple there)
+  if (q2 >= 0) {
+    const fl = F[bq] < F[q2] ? F[bq] : F[q2], tau = TAU * (0.06 + 0.94 * smooth(4, 45, best - fl));
+    const k = Math.exp((best - e2) / tau); e = best - tau * Math.log(1 + k); w2 = k / (1 + k); w1 = 1 - w2;
+  }
   const j = q2 >= 0 ? q2 : bq;
   out[0] = e; out[1] = w1 * F[bq] + w2 * F[j]; out[2] = w1 * U[bq] + w2 * U[j]; out[3] = along(seg, list, bq);
   out[4] = seg[ob + 14]; out[5] = DD[bq]; out[7] = w1 * WW[bq] + w2 * WW[j];
@@ -319,8 +369,10 @@ export function lowest(net, x, z, amp, out, extra = null) {
   let gl = -Infinity;
   for (let q = 0; q < nq; q++) {
     const over = E[q] - best; if (over >= 5 * TAU) continue;
-    const o = list[q] * STRIDE, t = T0[q] < 0 ? 0 : T0[q] > 1 ? 1 : T0[q], g = U[q] / 110, th = 9 + 0.26 * WW[q];
-    const v = seg[o + 4] + (seg[o + 5] - seg[o + 4]) * t + (th < 45 ? th : 45) * (1 - g * g) - 4.2 * (over > 15 ? over - 15 : 0);
+    // (past the stretch's lower end its level goes on falling, so that it does not stand as a dome round the joint)
+    const o = list[q] * STRIDE, fa = seg[o + 4], fb = seg[o + 5], t0 = T0[q], g = U[q] / 110, th = 9 + 0.26 * WW[q];
+    const lv = t0 > 1 ? Math.max(seg[o + 17], fb - seg[o + 16] * (t0 - 1) * Math.sqrt(LEN[q])) : fa + (fb - fa) * (t0 < 0 ? 0 : t0);
+    const v = lv + (th < 45 ? th : 45) * (1 - g * g) - 4.2 * (over > 15 ? over - 15 : 0);
     if (v > gl) gl = v;
   }
   out[6] = gl;
