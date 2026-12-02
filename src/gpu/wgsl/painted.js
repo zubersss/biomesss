@@ -63,6 +63,28 @@ struct VOut {
   @location(3) water : f32,        // water depth at this vertex
 }
 
+// Beyond the map's edge the land goes on to the horizon: hills of the place's own kind (low dunes and mesas past the
+// desert, mountains round the snow, rolling ground round the prairie), from noise, rising out of the map's own edge
+// over a few hundred metres. (Stretching the edge outward made a flat plain with straight seams running off it.)
+fn outsideBy(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
+fn farHeight(xz : vec2f) -> f32 {
+  let q = xz / F.farLand.z;
+  let a = textureSampleLevel(tNoise, sTri, q * 0.37 + vec2f(0.13, 0.71), 0.0);
+  let b = textureSampleLevel(tNoise, sTri, q + vec2f(0.41, 0.27), 0.0);
+  let c = textureSampleLevel(tNoise, sTri, q * 2.7 + vec2f(0.77, 0.05), 0.0);
+  var n = a.r * 0.55 + b.g * 0.30 + c.b * 0.15;
+  n = mix(n, 1.0 - abs(n * 2.0 - 1.0), F.farLand.w);
+  return F.farLand.x + (n - 0.35) * F.farLand.y;
+}
+fn landAt(xz : vec2f) -> f32 {
+  let h = fieldBilinear(tH, xz).r;
+  let o = outsideBy(xz);
+  if (o <= 0.0 || F.farLand.z <= 0.0) { return h; }
+  return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
+}
+// (where the land beyond borrows what lies on it: the map's own ground, mirrored out from its edge)
+fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
+
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
@@ -70,12 +92,12 @@ struct VOut {
   let d = distance(xz, F.cam.xz);
   let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
-  let h = fieldBilinear(tH, xz).r;
-  let depth = fieldBilinear(tD, xz).r;
+  let h = landAt(xz);
+  let depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
-  let hx0 = fieldBilinear(tH, xz - vec2f(e, 0.0)).r; let hx1 = fieldBilinear(tH, xz + vec2f(e, 0.0)).r;
-  let hz0 = fieldBilinear(tH, xz - vec2f(0.0, e)).r; let hz1 = fieldBilinear(tH, xz + vec2f(0.0, e)).r;
+  let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
+  let hz0 = landAt(xz - vec2f(0.0, e)); let hz1 = landAt(xz + vec2f(0.0, e));
   var o : VOut;
   o.world = vec3f(xz.x, h + depth, xz.y);
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
@@ -104,7 +126,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
-  let uv = xz / F.map.x;
+  let beyond = F.farLand.z > 0.0 && outsideBy(xz) > 0.0;
+  let uv = select(xz / F.map.x, mirrorUV(xz / F.map.x), beyond);
   let toEye = F.cam.xyz - v.world;
   let dist = length(toEye);
   let view = toEye / dist;
@@ -125,14 +148,36 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
 
   // ---- the fields
-  let L = textureSampleLevel(tL, sLin, uv, 0.0);
-  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
-  let S = textureSampleLevel(tS, sLin, uv, 0.0);
-  let X = textureSampleLevel(tX, sLin, uv, 0.0);
-  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
-  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  var L = textureSampleLevel(tL, sLin, uv, 0.0);
+  var Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  var S = textureSampleLevel(tS, sLin, uv, 0.0);
+  var X = textureSampleLevel(tX, sLin, uv, 0.0);
+  var P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
+  var Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
-  let E = textureSampleLevel(tE, sLin, uv, 0.0);
+  var E = textureSampleLevel(tE, sLin, uv, 0.0);
+  // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
+  if (F.farMat.y > 0.0 && px > 0.35 && !beyond) {
+    let o = 0.9 / F.map.z;
+    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(o, -o), 0.0).y
+                + textureSampleLevel(tL, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(-o, -o), 0.0).y);
+  }
+  // (beyond the edge: plain ground of the place's own kind, nothing that has happened, none of the map's landmarks;
+  // across a band at the edge the map's own ground turns into it, so that no straight line shows where the map ends)
+  let bk = select(0.0, smoothstep(-80.0, 40.0, outsideBy(xz)), F.farLand.z > 0.0);
+  if (bk > 0.0) {
+    L = mix(L, vec4f(F.farMat.x, F.farMat.y * (1.0 - smoothstep(0.8, 1.3, slope)), 0.0, 0.0), bk);
+    S.z = mix(S.z, F.farMat.z, bk); X.y = mix(X.y, X.y * F.farMat.w, bk);
+  }
+  if (beyond) { Vw = vec4f(0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
+  // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
+  // lying across the wind beyond the desert, broken ground elsewhere)
+  if (bk > 0.0) {
+    n = normalize(n + (vec3f(nFar.g - 0.5, 0.0, nFar.b - 0.5) * 0.5 + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.3) * bk);
+    let dune = sin(dot(xz, F.wind.xy) / 55.0 + nFar.r * 8.0);
+    n = normalize(n + vec3f(F.wind.x, 0.0, F.wind.y) * dune * 0.35 * bk * step(0.5, F.farMat.x));
+  }
   let depth = Vw.w;
   let ground = v.world.y - v.water;                                    // height of the solid surface here
   let wet = clamp(S.x, 0.0, 1.0);
@@ -198,7 +243,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 
   // ---- sand
   let sandCover = smoothstep(0.015, 0.20, L.x);
-  let snowCover = smoothstep(0.0, 0.12, L.y);
+  // (from afar thin snow is a grey-white blend, mottled: a hard edge at a set depth turned the 3 m cells into specks)
+  let farK = smoothstep(0.6, 2.5, px);
+  // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
+  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + (nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
@@ -286,9 +334,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // lean with the wind as the flowers do, so a far field ripples as the wind passes over it. The giants (dandelion,
   // daisy, sunflower) are painted the same way, a metre to a flower, in their own colours.
   if (F.flora[0].w > 0.5) {
-    let B = textureSampleLevel(tB, sLin, uv, 0.0);
+    var B = textureSampleLevel(tB, sLin, uv, 0.0);
+    if (beyond) { B.x = 0.0; }
     if (B.x > 0.004) {
-      let kind = i32(textureLoad(tKind, clamp(vec2i(xz / F.map.y), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
+      let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
       var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
       var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
@@ -313,9 +362,12 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
         sc *= 0.84 + 0.32 * flNoise(q / (0.31 * big), 23u);
+        // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
+        if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.3, 0.9, view.y)); }
         let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-1.3 / max(view.y, 0.14)));
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
       }
+      if (kind > 0) { cover *= mix(1.0, 0.6, smoothstep(0.4, 0.95, view.y)); }
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
@@ -355,6 +407,24 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     }
   }
 
+  // ---- tree crowns seen from afar: where the trees are too far off to draw one by one (a few pixels each), the
+  // forest is painted as its crowns: clumps of the place's leaf colour, darker in the gaps between them
+  if (F.crown.w > 0.5) {
+    let farW = smoothstep(0.7, 1.8, dist * F.misc.w);
+    let o = 1.2 / F.map.z;
+    var xb = 0.0;
+    if (farW > 0.0) {
+      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(o, -o), 0.0).y
+                 + textureSampleLevel(tX, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(-o, -o), 0.0).y);
+      if (beyond) { xb *= F.farMat.w; }
+    }
+    if (xb > 0.02) {
+      let clump = smoothstep(0.35, 0.65, nMid.g * 0.6 + nNear.r * 0.4);
+      let cover = smoothstep(0.04, 0.45, xb) * mix(0.6, 1.0, clump) * farW;
+      c = mix(c, F.crown.rgb * (0.75 + 0.5 * nMid.b) * mix(0.7, 1.15, clump), cover);
+      n = normalize(n + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.6 * cover);
+    }
+  }
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
   var ringDust = 0.0;
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
@@ -366,8 +436,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
   lit *= 0.25 + 0.75 * skyMap.y;
-  // under the palms: dappled shade that stirs a little
-  let leafy = smoothstep(0.0, 2.5, Sh.w - ground);
+  // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
+  let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w));
   lit *= 1.0 - leafy * (0.30 + 0.55 * smoothstep(0.38, 0.62, nNear.r + 0.06 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);

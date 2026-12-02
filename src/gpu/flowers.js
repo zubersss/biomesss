@@ -424,6 +424,12 @@ export class Flowers {
     this.count = 0; this.count2 = 0; this.count3 = 0; this.draws = 0; this.tris = 0;
     const sim = this.engine.sim;
     if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; return; }
+    // (flowers and grass are drawn one by one only near the eye: from high up they are painted on the ground instead,
+    // where tiny ones in rows would only flicker into stripes)
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 14) / 26));
+    // (none drawn one by one: the painting must not leave room for them either)
+    if (low <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; return; }
+    reach *= low;
     this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach); this.fade3 = GRASS.half * reach;
     if (this.map.bloom || this.anyGrown) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);

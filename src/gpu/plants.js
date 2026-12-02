@@ -276,7 +276,8 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let flat = marks.z; let taken = marks.w;        // flattened by heavy gravity; torn out by a black hole
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   let h = fieldBilinear(tH, base).r;
-  let toCam = distance(base, F.cam.xz);
+  // (how far it is from the eye, height and all: seen from high up a plant is far away however near it stands below)
+  let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   var p = p0; var o : VOut;
 
   // ---- how much of it is left: grass and scrub by the fuel on the ground, a palm's fronds by its canopy
@@ -303,8 +304,12 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
   // the forest, thick as it is now, does not fill the picture with a single tree)
   if (pine && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
-  p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam));
-  if (toCam > reach) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  // (a tree too small to see as a tree, a few pixels across, is let go: the ground's painting shows the forest's crowns
+  // from there, soft, where the tiny trees would only flicker into a crosshatch)
+  let pxSize = select(1.2, 7.0, kind <= 1) * size / max(toCam * F.misc.w, 1e-4);
+  let shown = smoothstep(2.5, 5.0, pxSize);
+  p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
+  if (toCam > reach || shown <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
@@ -437,7 +442,7 @@ export class Plants {
   }
 
   // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
-  draw(pass, cam, seen, scale = 1) {
+  draw(pass, cam, seen, scale = 1, above = 0) {
     if (!this.pipeline) return;
     const sim = this.engine.sim, half = this.half;
     pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
@@ -447,7 +452,8 @@ export class Plants {
       const ch = k.chunks, far = k.reach * (k.reach > 1000 ? 1 : scale) + half * 1.42;
       for (let i = 0; i < ch.length; i += 4) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
-        if (dx * dx + dz * dz > far * far) continue;
+        // (height counts too: from high up the small plants below are far away)
+        if (dx * dx + dz * dz + (k.reach > 1000 ? 0 : above * above) > far * far) continue;
         if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
         const m = k.far && dx * dx + dz * dz > k.far.beyond * k.far.beyond ? k.far : k;
         pass.drawIndexed(m.indexCount, ch[i + 1], m.firstIndex, m.baseVertex, ch[i]);

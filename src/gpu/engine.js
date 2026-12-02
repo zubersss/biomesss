@@ -87,6 +87,17 @@ export class Engine {
       this.flora.set(fw.centre || [0.45, 0.25, 0.05], 12); this.flora[15] = fw.height || 0.34;
       this.flora.set(fw.stem || [0.20, 0.30, 0.10], 16);
     }
+    // ---- seen from afar: the colour of this place's tree crowns, and the land beyond the map's edge (its height is
+    // the mean of the map's rim, so that the hills beyond rise out of it)
+    this.farView = new Float32Array(12);
+    // (per place: crown colour; the hills beyond: how high, how wide, how sharp; what lies on them: sand, snow, growth, forest)
+    { const id = map.meta.id, kinds = { desert: [[0.17, 0.27, 0.08], 70, 750, 0.25, [2.0, 0, 0, 0]], snow: [[0.05, 0.10, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 22, 900, 0, [0, 0, 0.8, 1]] }, kd = kinds[id];
+      if (kd) {
+        const n = map.n, g = map.ground, ly = map.layers, band = Math.max(2, Math.round(n * 0.02)); let sum = 0, cnt = 0;
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i < band || j < band || i >= n - band || j >= n - band) { const k = j * n + i; sum += g[k] + ly[k * 4] + ly[k * 4 + 1]; cnt++; }
+        this.farView.set(kd[0], 0); this.farView[3] = 1;
+        this.farView[4] = sum / cnt; this.farView[5] = kd[1]; this.farView[6] = kd[2]; this.farView[7] = kd[3]; this.farView.set(kd[4], 8);
+      } }
     // ---- this place's tall grass: green and dry (every place: bloom grows it anywhere)
     this.grass = new Float32Array(8);
     { const gs = map.meta.grass || {}; this.grass.set(gs.green || [0.16, 0.30, 0.07], 0); this.grass.set(gs.dry || [0.56, 0.50, 0.22], 4); this.grass[7] = 1; }
@@ -121,7 +132,7 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'f'), L.samp(14, 'f'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
@@ -244,6 +255,7 @@ export class Engine {
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene.world.brushes);
+    if (!(this.parts.plants && nInst)) { this.flowers.fade = 0; this.flowers.fade2 = 0; this.flowers.fade3 = 0; }
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; }
     const u = this.frameUBO.data, sky = scene.sky;
     u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
@@ -293,6 +305,7 @@ export class Engine {
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
+    u.set(this.farView, 368);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -332,7 +345,7 @@ export class Engine {
     // (what stands on the land first, nearest first, and the land after it: the land's painting is the dearest
     // per pixel, and every pixel already covered by grass or a flower is then skipped)
     if (this.parts.plants && this.plants.count && nInst) {
-      this.plants.draw(mp, cam, this._seen, this.plantReach); c.draws += this.plants.draws; c.tris += this.plants.tris;
+      this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z))); c.draws += this.plants.draws; c.tris += this.plants.tris;
     }
     if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     if (nInst) {
