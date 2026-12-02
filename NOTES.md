@@ -22,7 +22,7 @@ plain messages, decide technical questions yourself, ask only about money, accou
   no late frame, no hitch, about 8 ms of work of the 11 ms ceiling, the picture at 1.55 to 1.92 MP.
 - **Step 4 has begun: the snow mountain** (`src/world/places/snow.js`, first version in build 28; see "The snow
   mountain"). The start screen's quick check now runs there; `?bench=check&place=desert` is the desert's.
-- **Build NEXT (2026-12-01): fifteen powers (ten new), every power but the wind limited to 50 m, the prairie made
+- **Build 54 (2026-12-02): fifteen powers (ten new), every power but the wind limited to 50 m, the prairie made
   cheaper, the governor no longer retries useless knobs.** See "Fifteen powers". Unmeasured on the phone.
 - **Build 44 (2026-12-01): flowers live only on a new fifth place, the prairie** (tall dense grass, flower
   drifts, the giant fields); the desert and the snow mountain have none; a lift leaves trees standing. See "The
