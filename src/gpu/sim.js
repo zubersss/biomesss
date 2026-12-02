@@ -155,10 +155,12 @@ export class Sim {
     this.hasGrass = true; this.grassOn = false; this.flora3 = new Float32Array(4);
     this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     const kn = n;
-    this.tKind = texture2D(device, 'flower kinds and grass', kn, kn, 'rg8unorm', USE.sampled);
-    { const d = new Uint8Array(kn * kn * 2), bk = map.bloomKind, tl = map.tall;
-      if (kn > 1) for (let k = 0; k < n * n; k++) { if (bk) d[k * 2] = bk[k]; if (tl) d[k * 2 + 1] = tl[k]; }
-      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 2 }, [kn, kn]); }
+    // r: which kind of flower grows here; g: how tall the grass grew; b: how damp the ground is kept by the water
+    // under it (a water table: the ground never dries below it); a: -
+    this.tKind = texture2D(device, 'flower kinds, grass, damp', kn, kn, 'rgba8unorm', USE.sampled);
+    { const d = new Uint8Array(kn * kn * 4), bk = map.bloomKind, tl = map.tall, dp = map.damp;
+      for (let k = 0; k < n * n; k++) { if (bk) d[k * 4] = bk[k]; if (tl) d[k * 4 + 1] = tl[k]; if (dp) d[k * 4 + 2] = dp[k]; }
+      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 4 }, [kn, kn]); }
     const Kind = { f: this.tKind, type: 'float' };
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
 
@@ -194,7 +196,7 @@ export class Sim {
     this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
     this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1 });
     this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
-    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }], [S, X, Gd, E], { samplers: 1 });
+    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind], [S, X, Gd, E], { samplers: 1 });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });

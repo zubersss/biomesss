@@ -860,7 +860,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
   }
   // snow
-  let en = min(0.3 * pow(max(uLift - 5.0, 0.0), 2.0) * dt * bare, snow * 400.0);
+  // (snow that has lain a while is packed by the wind: a breeze that would lift fresh snow only smokes it off the
+  // crests; a storm still strips it)
+  let en = min(0.3 * pow(max(uLift - 6.0, 0.0), 2.0) * dt * bare, snow * 400.0);
   let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
   // leaves: off the ground when dry, and torn from the crowns
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
@@ -970,11 +972,12 @@ ${SIM_COMMON}
 @group(1) @binding(9) var tE : texture_2d<f32>;         // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(10) var tOrig : texture_2d<f32>;     // as the map was built: fuel, crowns, flowers, grass (what bloom and rewind bring back)
 @group(1) @binding(11) var tM : texture_2d<f32>;        // how high what is in the air hangs (embers light only where they come down)
-@group(1) @binding(12) var sLin : sampler;
-@group(1) @binding(13) var oS : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(14) var oX : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(15) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
-@group(1) @binding(16) var oE : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(12) var tKind : texture_2d<f32>;     // b: how damp the water under it keeps the ground (it never dries below that)
+@group(1) @binding(13) var sLin : sampler;
+@group(1) @binding(14) var oS : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(15) var oX : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(16) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
+@group(1) @binding(17) var oE : texture_storage_2d<rgba16float, write>;
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   ${NEIGH_T}
@@ -1097,6 +1100,9 @@ ${SIM_COMMON}
   wet += ((sky.x + U.wind.w) * 400.0 + meltOf(l0.y, s0.y) * 40.0) * dt * (1.0 - wet);
   wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater);
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
+  // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
+  // shore, a wet swale; strong heat still bakes it dry)
+  wet = max(wet, textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T)));
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)

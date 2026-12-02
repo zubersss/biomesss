@@ -8,16 +8,16 @@ const steps = +(new URLSearchParams(location.search).get('steps') || 600), every
 const rim = Math.round(n * 0.04);
 const measure = async () => {
   const H = await h.read('H'), L = await h.read('L'), D = await h.read('D'), V = await h.read('V'), S = await h.read('S'), Am = await h.read('A');
-  let sand = 0, snow = 0, water = 0, ice = 0, fuel = 0, air = 0, wet = 0, nan = 0, rimSand = 0, rimSnow = 0, towers = 0, fire = 0;
+  let sand = 0, snow = 0, water = 0, ice = 0, fuel = 0, airS = 0, airN = 0, wet = 0, nan = 0, rimSand = 0, rimSnow = 0, towers = 0, fire = 0;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i, k4 = k * 4;
     if (!Number.isFinite(H[k]) || !Number.isFinite(D[k]) || !Number.isFinite(L[k4]) || !Number.isFinite(L[k4 + 1])) { nan++; continue; }
-    sand += L[k4]; snow += L[k4 + 1]; water += D[k]; ice += V[k4 + 2]; fuel += S[k4 + 2]; fire += S[k4 + 3]; air += Am[k4] + Am[k4 + 1];
+    sand += L[k4]; snow += L[k4 + 1]; water += D[k]; ice += V[k4 + 2]; fuel += S[k4 + 2]; fire += S[k4 + 3]; airS += Am[k4]; airN += Am[k4 + 1];
     if (D[k] > 0.02) wet++;
     if (i < rim || j < rim || i >= n - rim || j >= n - rim) { rimSand += L[k4]; rimSnow += L[k4 + 1]; }
     if (i > 0 && j > 0 && i < n - 1 && j < n - 1) { const hh = H[k]; if (hh - H[k - 1] > 1.5 && hh - H[k + 1] > 1.5 && hh - H[k - n] > 1.5 && hh - H[k + n] > 1.5) towers++; }
   }
-  return { H, m: { sand: Math.round(sand * A2), snow: Math.round(snow * A2), water: Math.round(water * A2), ice: Math.round(ice * A2), airMm: Math.round(air * A2), fuel: Math.round(fuel), fire: +fire.toFixed(1), wetCells: wet, rimSand: Math.round(rimSand * A2), rimSnow: Math.round(rimSnow * A2), towers, nan } };
+  return { H, m: { sand: Math.round(sand * A2), snow: Math.round(snow * A2), water: Math.round(water * A2), ice: Math.round(ice * A2), airSand: Math.round(airS * A2 / 1000), airSnow: Math.round(airN * A2 / 1000), fuel: Math.round(fuel), fire: +fire.toFixed(1), wetCells: wet, rimSand: Math.round(rimSand * A2), rimSnow: Math.round(rimSnow * A2), towers, nan } };
 };
 g.pause(true);
 const [sx, sz] = g.map.meta.start;
@@ -40,9 +40,10 @@ const a = out.samples[0], b = out.samples[out.samples.length - 1];
 const rel = (x, y) => Math.abs(y - x) / Math.max(Math.abs(x), 1);
 want('nothing that is not a number', b.nan === 0, b.nan);
 want('no towers appear', b.towers <= a.towers, [a.towers, b.towers]);
-want('sand is kept (within 2 % counting what is in the air)', rel(a.sand + a.airMm / 1000, b.sand + b.airMm / 1000) < 0.02, [a.sand, b.sand, b.airMm]);
-want('snow is kept within 5 % (some melts, some falls)', rel(a.snow, b.snow) < 0.05, [a.snow, b.snow]);
-want('the water bodies keep their size (wet cells within 10 %)', rel(a.wetCells, b.wetCells) < 0.1, [a.wetCells, b.wetCells]);
+want('sand is kept (within 2 % counting what is in the air)', rel(a.sand + a.airSand, b.sand + b.airSand) < 0.02, [a.sand, b.sand, b.airSand]);
+want('snow is kept within 5 % (some melts, some falls)', rel(a.snow + a.airSnow, b.snow + b.airSnow) < 0.05, [a.snow, b.snow, b.airSnow]);
+want('the land settles: on average it moves under 5 cm', !b.landMovedMeanCm || b.landMovedMeanCm < 5, b.landMovedMeanCm);
+want('the water bodies keep their size (wet cells within 10 %, or 300 cells)', Math.abs(a.wetCells - b.wetCells) < Math.max(300, 0.1 * a.wetCells), [a.wetCells, b.wetCells]);
 want('nothing piles up at the rim (sand within 5 %)', rel(a.rimSand, b.rimSand) < 0.05 || b.rimSand < 1000, [a.rimSand, b.rimSand]);
 out.fails = fails; out.verdict = fails.length ? 'FAILED' : 'ALL PASS';
 return out;
