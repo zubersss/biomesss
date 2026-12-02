@@ -742,6 +742,34 @@ the shaders. No non-numbers were seen in the test; the mountains were physical:
   thick and no taller than 1.5 times that. **Glass** stands steep but is no pillar. A **sideways pull** neither
   lifts nor crushes.
 
+## Physics of the powers, refined (2026-12-02, same request: "refine the physics of the powers 10x")
+A read-only review listed what was physically unconvincing; nearly all of it was done. In the shaders:
+- **Water** coasts and sloshes (friction 0.12/s plus a depth-scaled drag; thin films still drag hard): a surge runs
+  on past its area, a burst spreads as a sheet. Poured water lands with speed (a radial push under the pour).
+- **Ice** freezes the water first, at its own level (a pond under Freeze is a sheet of ice, not water perched on
+  a pillar); the "lid" that stopped water on ice from moving is gone. Bolts and rings shatter ice too; rubble takes
+  1.4 times the slab's room.
+- **Time**: slowed water keeps its way (the stored flow is no longer scaled down every step; each side's flow goes
+  at the pace of the cell it leaves, both cells agreeing); rewound particles retrace their paths at their old speed
+  (before, the speed flipped sign every frame and grew); particles' pace reaches 4 times in fast forward.
+- **Gravity**: the black hole spirals (sand in arms, water a whirlpool, particles a disc); a crush or a slam
+  spreads its air out along the ground and a lift draws air in at its foot (`gravAir`, felt by sand, dust,
+  particles and fire); the lift holds things some 20 m up rather than flinging them away.
+- **Fire**: a plume of its own over hot ground (smoke, embers, petals, leaves and grass blades drawn up it); fronts
+  run ragged (fuel varies from spot to spot) and catch at corners beside a front; embers light the ground only
+  where they come down (not under where they hang high).
+- **Wind** feels the ground: up to 1.7 times faster climbing a windward face, down to a fifth in the lee of a crest
+  or a wall (several times its height); so the windward side is scoured and the lee fills: dunes walk with slip
+  faces, drifts build behind walls (GRANULAR reads last step's surface, `tHs`).
+- **Bloom**: plants hold the sand (a bloomed patch stands while the bare dune round it blows away; burnt, it moves
+  again) and roots let slopes stand steeper; growth thrives where damp and mild, not in fire, on scorched or
+  frozen ground.
+- **Lightning** sets a struck crown alight and tears it.
+- **Space**: water runs through the holes from the deeper side to the shallower, either way (a pair from a lake
+  to a dry floor fills it until both stand alike; one from dry to a lake no longer pumps); what comes out rushes
+  out; heat and cold are felt both ways.
+- The probe reports the water's flow and the push of rings of force where the player stands (pr[56..59]).
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as

@@ -72,7 +72,9 @@ const run = async (name, where, fn) => {
   out.rows.push(row);
   want(name + ': all numbers are numbers', row.nan === 0, row);
   want(name + ': no lone towers', b.towers <= a.towers, row);
-  want(name + ': no cliff much steeper than before', b.steep <= Math.max(a.steep * 1.3, a.steep + 1.0), row);
+  // (an ice wall is meant to stand as a wall: it may be as steep as it is tall over one cell)
+  const steepOk = name.startsWith('4 ice wall') ? b.steep <= 4.6 : b.steep <= Math.max(a.steep * 1.3, a.steep + 1.0);
+  want(name + ': no cliff much steeper than before', steepOk, row);
 };
 for (const [name, sel, where, area, ms, dir, after] of S) await run(name, where, async () => { const f = await cast(sel, where[0], where[1], area, ms, dir); await f(after); });
 for (const [name, fn] of COMBOS) await run(name, SAND, fn);
