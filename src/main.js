@@ -13,7 +13,7 @@ import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
-import { testScript, quickScript, checkScript } from './game/benchscript.js';
+import { testScript, quickScript, checkScript, FlightPilot } from './game/benchscript.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -36,9 +36,12 @@ const benchLevels = [0, 0];
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0 };
+const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
+  heightAt: (x, z) => map.solidAt(x, z), top: 1400 };
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
+const SKY = 1400;                 // a flyer goes no higher than this over the sea (or over 0 m on a map without one)
+let pilot = null, flown = false;  // the quick check's flight flies itself; whether the player has flown yet
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 // The weather turns: over minutes the wind strengthens and slackens and veers a little, and every five minutes or so
 // a squall blows through (eight seconds building, twenty-five at full strength, fifteen easing). It follows the
@@ -123,6 +126,7 @@ async function play(placeId) {
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     powers.setMap(map); powers.reset();
     setPlace(map.meta);
+    around.top = Math.max(0, map.meta.seaLevel) + SKY;
     if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
@@ -259,6 +263,9 @@ function frame(t, interval) {
   if (bench) {
     if (bench.running) input = bench.frame(dt, t0, player, camera) || touch;
     if (!bench.running) { finishBenchmark(); return; }
+    // (a flight scene flies itself: the pilot takes over the driver's thumbs)
+    const seg = bench.script[bench.segIndex];
+    if (seg && seg.fly && input !== touch) { if (!pilot || pilot.seg !== seg) pilot = new FlightPilot(seg); pilot.drive(bench.elapsed - bench.segStart, dt, input, player, camera); }
   }
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
@@ -278,15 +285,17 @@ function frame(t, interval) {
   { const high = smoothstep(18, 28, player.y - around.solid), g = lifted.gravity, up = lifted.up;
     around.gravity = g < 1 ? g + (1 - g) * high : g;
     around.pullY = up > 0 ? up * (1 - high) : up;
-    if ((g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
-  player.update(dt, input, camera.yaw, around);
-  // The rim of the map is a wall of storm: the air closes in and the wind there pushes back, harder the further out.
-  const rim = Math.min(player.x, player.z, map.size - player.x, map.size - player.z), edge = Math.max(0, Math.min(1, 1 - rim / EDGE));
-  if (edge > 0) {
-    const cx = map.size / 2 - player.x, cz = map.size / 2 - player.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
-    player.vx += cx / cl * push; player.vz += cz / cl * push;
-    player.x = Math.max(6, Math.min(map.size - 6, player.x)); player.z = Math.max(6, Math.min(map.size - 6, player.z));
+    // (a flyer's own flight steadies them there; this is for those carried up)
+    if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
+  const wasFlying = player.flying;
+  player.update(dt, input, camera.yaw, around, camera.pitch);
+  if (player.flying !== wasFlying) {
+    events.mark(player.flying ? 'take off' : 'stop flying');
+    if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing to land', 6000); }
   }
+  touch.setFlying(player.flying);
+  // The rim of the map is a wall of storm: the air closes in and the wind there pushes back, harder the further out.
+  const edge = player.stormWall(dt, map.size, EDGE);
   // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
@@ -309,8 +318,9 @@ function frame(t, interval) {
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
   const moveTo = (x, z) => {
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
-    const vx = player.vx, vy = player.vy, vz = player.vz;
+    const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw); player.vx = vx; player.vy = vy; player.vz = vz;
+    if (flying) { player.flying = true; player.onGround = false; }       // (a flyer keeps flying)
     camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1);
   };
   if (powers.blink) { moveTo(powers.blink.x, powers.blink.z); events.mark('blink'); }
@@ -350,6 +360,8 @@ function frame(t, interval) {
   world.footX = player.x + cy * side; world.footZ = player.z + sy * side;
   world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
+  // flying (or high in the air after it), the feet touch nothing: no prints, no stir, no grass pushed aside
+  if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; }
   // what is heard: the surroundings as the simulation reports them
   if (sim.probeReady) {
     heard.wind = Math.hypot(pr[4], pr[5]); heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
@@ -361,6 +373,7 @@ function frame(t, interval) {
     if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
   }
   input.take(t0);
+  if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
 
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;

@@ -1,9 +1,22 @@
-// The player's body: walks, runs, sprints, jumps, wades and swims over whatever the world currently is.
+// The player's body: walks, runs, sprints, jumps, wades and swims over whatever the world currently is, and flies.
 // It does not own the world: each frame it is told what is under and around it (the "surroundings",
 // read back from the GPU fields a frame or two ago) and answers with where it now stands.
-import { clamp, damp, wrapAngle } from '../core/math.js';
+import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
 
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
+
+// Flying. The speed grows with the height above the ground, so the whole map can be crossed from high up.
+export const FLY = {
+  takeOff: 7.5,      // the leap up into flight, m/s (it slows to a hover about four metres up)
+  boost: 1.6,        // the stick pushed to its rim (or sprint) flies this many times faster
+  respond: 1.6,      // how quickly the flight answers the stick (the speed wanted is reached in a second or two)
+  accel: 28,         // ... but never changing speed by more than this, m/s each second
+  low: 0.6,          // the feet skim no lower than this over the ground, m
+  level: 0.05,       // the camera this close to level (radians) flies level, so holding a height is easy
+  top: 1400,         // no higher than this, m (the game sets it for each map)
+};
+// Cruising speed at a height above the ground: 10 m/s near it, 25 at 100 m, 60 from 400 m up.
+export function flySpeed(h) { h = Math.max(0, h); return h < 100 ? 10 + 0.15 * h : Math.min(60, 25 + (h - 100) * 35 / 300); }
 
 export class Player {
   constructor() {
@@ -18,10 +31,23 @@ export class Player {
     this.airTime = 0;
     this.stride = 0;              // distance walked, for footsteps and animation
     this.landed = 0;              // > 0 on the frame of landing: fall speed
+    this.flying = false;          // in flight (the fly button): no gravity, the stick flies where the camera looks
+    this.flyBlend = 0;            // 0..1: eases in over half a second after taking off and out after stopping (for the pose)
+    this.altitude = 0;            // height of the feet over the land or the water under them, m
+    this.airSpeed = 0;            // speed in any direction, m/s (speed above is along the ground only)
   }
-  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; }
+  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.altitude = 0; }
 
-  // input: { moveX, moveY, sprint, jumpPressed }     camYaw: direction the camera looks
+  // Takes off: a leap up into flight (from the ground, from the water, or in mid-air).
+  takeOff() {
+    this.flying = true; this.onGround = false; this.swimming = false; this.airTime = 0;
+    this.vy = Math.max(this.vy, FLY.takeOff);
+  }
+  // Stops flying: the player falls as from a jump, keeping the way they were going.
+  stopFlying() { this.flying = false; this.airTime = 0; }
+
+  // input: { moveX, moveY, sprint, jumpPressed, jumpHeld, flyPressed, descend }     camYaw: direction the camera looks
+  // camPitch: how far it looks down (radians; below 0 looks up). Only flying uses it.
   // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ, ... }
   //   solid   height of the solid surface under the player (ground + sand + snow)
   //   water   depth of water there
@@ -31,7 +57,12 @@ export class Player {
   //   ice     thickness of ice underfoot, m
   //   flowX, flowZ     the water's current there, m/s (0 if not known)
   //   shockX, shockZ   the push of a ring of force running past: which way, by how hard (about 0..1; 0 if none)
-  update(dt, input, camYaw, around) {
+  //   heightAt(x, z)   the solid surface anywhere (for flying: the ground under where the flight has just taken them)
+  //   top     the highest a flyer may go, m
+  update(dt, input, camYaw, around, camPitch = 0) {
+    if (input.flyPressed) { if (this.flying) this.stopFlying(); else this.takeOff(); }
+    this.flyBlend = clamp(this.flyBlend + (this.flying ? dt : -dt) * 2, 0, 1);
+    if (this.flying) { this._fly(dt, input, camYaw, camPitch, around); return; }
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     // stick forward = away from the camera
@@ -107,5 +138,90 @@ export class Player {
     this.speed = Math.hypot(this.vx, this.vz);
     if (this.speed > 0.3) { const want = Math.atan2(this.vx, -this.vz); this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10); }
     if (this.onGround) this.stride += this.speed * dt;
+    this.altitude = Math.max(0, this.y - floor - Math.max(0, around.water)); this.airSpeed = Math.hypot(this.vx, this.vy, this.vz);
+  }
+
+  // Flying: no gravity. Forward on the stick flies the way the camera looks, up or down with it (look down and push
+  // to dive, look up to climb); sideways goes sideways, level. The jump button held rises straight up (on a keyboard
+  // Space rises, Shift or C sinks). Let go of everything and the flight slows to a hover. The ground cannot be flown
+  // into (the flight slides along it), nor the sky above `top`. Water flown into ends the flight in a swim.
+  // What pushes a walker pushes a flyer more: a strong wind carries them off, the powers' gravity lifts, crushes and
+  // draws them in (near the ground: high above it the powers' gravity does not reach).
+  _fly(dt, input, camYaw, camPitch, around) {
+    const solidHere = around.heightAt ? around.heightAt(this.x, this.z) : around.solid;
+    const water = Math.max(0, around.water || 0);
+    const h = this.y - solidHere - water, cruise = flySpeed(h);
+    const top = around.top === undefined ? FLY.top : around.top;
+    // the way the camera looks (a little either side of level counts as level)
+    const p = Math.sign(camPitch) * Math.max(0, Math.abs(camPitch) - FLY.level);
+    const sy = Math.sin(camYaw), cy = Math.cos(camYaw), sp = Math.sin(p), cp = Math.cos(p);
+    const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
+    const mx = clamp(input.moveX || 0, -1, 1), my = clamp(input.moveY || 0, -1, 1), mag = Math.hypot(mx, my), k = mag > 1 ? 1 / mag : 1;
+    const go = cruise * (input.sprint ? FLY.boost : 1) * k;
+    let wx = (my * fx + mx * rx) * go, wy = my * fy * go, wz = (my * fz + mx * rz) * go;
+    const climb = Math.max(5, 0.6 * cruise);
+    if (input.jumpHeld) wy += climb;
+    if (input.descend) wy -= climb;
+    // near the top the climb eases off
+    wy = Math.min(wy, (top - this.y) * 1.5);
+    // the wind carries a flyer: hardly in a breeze, more than half its speed in a storm
+    const wind = Math.hypot(around.windX, around.windZ), carried = Math.min(0.6, wind * 0.015);
+    wx += around.windX * carried; wz += around.windZ * carried;
+    // the flight answers smoothly, and never with a jolt
+    const a = 1 - Math.exp(-FLY.respond * dt);
+    let ax = (wx - this.vx) * a, ay = (wy - this.vy) * a, az = (wz - this.vz) * a;
+    const al = Math.hypot(ax, ay, az), lim = FLY.accel * dt;
+    if (al > lim) { ax *= lim / al; ay *= lim / al; az *= lim / al; }
+    this.vx += ax; this.vy += ay; this.vz += az;
+    // the powers' gravity (beyond the ordinary pull, which a flyer does not feel), a gravity point's pull sideways,
+    // and a ring of force running past. They act near the ground: in full up to 30 m over it, not at all from 60 m
+    // (a lift has given out by 28 m already)
+    const near = 1 - smoothstep(30, 60, h);
+    this.vx += (around.pullX + 20 * (around.shockX || 0)) * near * dt; this.vz += (around.pullZ + 20 * (around.shockZ || 0)) * near * dt;
+    this.vy += (-G * (around.gravity - 1) + around.pullY) * near * dt;
+    this.vx = clamp(this.vx, -150, 150); this.vy = clamp(this.vy, -120, 120); this.vz = clamp(this.vz, -150, 150);
+
+    this.x += this.vx * dt; this.y += this.vy * dt; this.z += this.vz * dt;
+    // skim the ground: what would take the flyer into it is taken off, so a slope flown into is slid up or along
+    const solid = around.heightAt ? around.heightAt(this.x, this.z) : around.solid, floor = solid + FLY.low;
+    if (this.y < floor) {
+      this.y = floor;
+      let gx = around.slopeX || 0, gz = around.slopeZ || 0;
+      if (around.heightAt) { gx = (around.heightAt(this.x + 0.7, this.z) - around.heightAt(this.x - 0.7, this.z)) / 1.4; gz = (around.heightAt(this.x, this.z + 0.7) - around.heightAt(this.x, this.z - 0.7)) / 1.4; }
+      const nl = Math.hypot(gx, 1, gz), nx = -gx / nl, ny = 1 / nl, nz = -gz / nl;
+      const into = this.vx * nx + this.vy * ny + this.vz * nz;
+      if (into < 0) { this.vx -= into * nx; this.vy -= into * ny; this.vz -= into * nz; }
+    }
+    if (this.y > top) { this.y = top; if (this.vy > 0) this.vy = 0; }
+    this.onGround = false; this.landed = 0; this.airTime = 0; this.gait = 0; this.inWater = 0; this.swimming = false;
+    this.speed = Math.hypot(this.vx, this.vz); this.airSpeed = Math.hypot(this.vx, this.vy, this.vz);
+    this.altitude = Math.max(0, this.y - solid - water);
+    // facing: the way the flight goes; at a hover, the way the camera looks
+    const want = this.speed > 2 ? Math.atan2(this.vx, -this.vz) : camYaw;
+    this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * (this.speed > 2 ? 6 : 2));
+    // flown down into water (not rising out of it): a swim
+    if (water > 0.3 && this.y < around.solid + water - 0.25 && this.vy < 0.5) this.stopFlying();
+  }
+
+  // The rim of the map is a wall of storm: within `zone` metres of the edge the air closes in and the wind there pushes
+  // back toward the middle, harder the further out. A flyer meets it head on: the air thickens against flying
+  // outward, so even at full speed they are stopped short of the edge. Returns how far into the storm the player
+  // is, 0..1.
+  stormWall(dt, size, zone = 150) {
+    const rim = Math.min(this.x, this.z, size - this.x, size - this.z), edge = Math.max(0, Math.min(1, 1 - rim / zone));
+    if (edge > 0) {
+      const cx = size / 2 - this.x, cz = size / 2 - this.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
+      this.vx += cx / cl * push; this.vz += cz / cl * push;
+      if (this.flying) {
+        const out = -(this.vx * cx + this.vz * cz) / cl;
+        if (out > 0) { const cut = out * (1 - Math.exp(-4 * edge * dt)); this.vx += cx / cl * cut; this.vz += cz / cl * cut; }
+      }
+      this.x = Math.max(6, Math.min(size - 6, this.x)); this.z = Math.max(6, Math.min(size - 6, this.z));
+      if (this.flying) {
+        if ((this.x <= 6 && this.vx < 0) || (this.x >= size - 6 && this.vx > 0)) this.vx = 0;
+        if ((this.z <= 6 && this.vz < 0) || (this.z >= size - 6 && this.vz > 0)) this.vz = 0;
+      }
+    }
+    return edge;
   }
 }

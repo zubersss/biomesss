@@ -338,9 +338,12 @@ export class Powers {
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;           // the power the size is for
     const whole = pw === WIND && area >= WHOLE;
     // the middle of the area: the aim, kept within reach; the whole map has its middle in the middle
-    let ax = aim.x, az = aim.z; const ay = aim.y;
+    // (the reach is measured along the ground, so a flyer a few hundred metres up can cast at the ground below)
+    let ax = aim.x, az = aim.z;
     const ddx = ax - player.x, ddz = az - player.z, dist = Math.hypot(ddx, ddz);
     if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
+    // (flying, an aim at the open sky acts on the ground under it, not up in the air where the flyer is)
+    const ay = player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     // which way: the pad's slide turned to the way the camera looks

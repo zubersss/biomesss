@@ -7,6 +7,8 @@
 //                for the quick form, hold for the form that grows, and slide the thumb while holding to send it
 //                that way (up is away from you; for gravity up is up; time slid toward you runs backward).
 //   Jump       : its own button beside the pad.
+//   Fly        : the round button beside the jump button: tap to take off, tap again to stop flying (it is lit
+//                while flying). In flight the stick flies where the camera looks and the jump button held rises.
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
 import { sizeLabel } from '../game/powers.js';
 
@@ -27,6 +29,8 @@ const ICONS = {
   time: '<path d="M6 3h12M6 21h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.500 3c0 4.500 4.500 6 4.500 9s-4.500 4.500-4.500 9M16.500 3c0 4.500-4.500 6-4.500 9s4.500 4.500 4.500 9" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/><path d="M9.400 6.500h5.200c-.6 1.600-2.600 2.400-2.600 3.800 0-1.400-2-2.200-2.600-3.800zM8.700 20.200c.8-2.600 3.300-3 3.300-5 0 2 2.500 2.400 3.300 5z" fill="currentColor"/>',
   space: '<circle cx="12" cy="12" r="8.600" fill="none" stroke="currentColor" stroke-width="2.200"/><path d="M12 6.800l1.300 3.900 3.900 1.300-3.900 1.300L12 17.200l-1.300-3.900L6.800 12l3.900-1.300z" fill="currentColor"/>',
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
+  // a wing: three feathers fanning up and out from the shoulder
+  fly: '<path d="M3.500 18.500Q7.500 7 20.500 3.500Q17.500 12.500 3.500 18.500zM5 20Q12 12.500 21.500 10.500Q16.500 17 5 20zM7 21.500Q13 17.500 20 17Q14.500 21 7 21.500z" fill="currentColor"/>',
 };
 
 const MAX_POINTERS = 6;
@@ -41,7 +45,10 @@ export class TouchControls {
     this.sprint = false;
     this.lookDX = 0; this.lookDY = 0;    // look drag since last take(), in CSS pixels
     this.jumpPressed = false;            // true once per press
-    this.jumpHeld = false;
+    this.jumpHeld = false;               // (in flight: rise)
+    this.flyPressed = false;             // true once per press of the fly button: take off, or stop flying
+    this.descend = false;                // in flight: sink (keyboard only: Shift or C)
+    this.flying = false;                 // told by the game, to light the fly button
     this.sel = 0;                        // the chosen power, 0..9
     this.page = 0;                       // which five of them the buttons show, 0..1
     this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
@@ -84,6 +91,7 @@ export class TouchControls {
     this.elAim = mk('tc-aim');
     const svg = name => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
     this.elJump = mk('tc-btn tc-jump', svg('jump'));
+    this.elFly = mk('tc-btn tc-fly', svg('fly'));
     this.elSel = [0, 1, 2, 3, 4].map(i => mk('tc-btn tc-sel tc-' + POWERS[i], svg(POWERS[i])));
     this.elPage = mk('tc-btn tc-page', '<div class="tc-dots">' + '<i></i>'.repeat(PAGES) + '</div>');
     this.elPad = mk('tc-pad tc-' + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
@@ -92,7 +100,7 @@ export class TouchControls {
     this.elSize = mk('tc-size', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
     this._icons = POWERS.map(p => svg(p));
-    this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'pad' | index of a power }
+    this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'fly' | 'page' | 'pad' | index of a power }
   }
 
   // Places the buttons for the current page size (CSS pixels).
@@ -100,7 +108,7 @@ export class TouchControls {
     const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
     this.W = W; this.H = H;
     const s = Math.min(1.25, Math.max(0.8, H / 330));       // scale with the height of the page
-    const rPad = 46 * s, rJ = 29 * s, rS = 19 * s;
+    const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
     const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
@@ -113,7 +121,10 @@ export class TouchControls {
     for (let i = 0; i < PER_PAGE; i++) { const a = angles[i] * Math.PI / 180; place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i); }
     // the page button, above the arc on its left (clear of the buttons and the slider)
     { const a = 236 * Math.PI / 180, rr = 138 * s; place(this.elPage, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, 'page'); }
-    place(this.elJump, px - rPad - 16 * s - rJ, H - 16 * s - rJ, rJ, 'jump');
+    const jx = px - rPad - 16 * s - rJ;
+    place(this.elJump, jx, H - 16 * s - rJ, rJ, 'jump');
+    // the fly button: on the same line, left of the jump button
+    place(this.elFly, jx - rJ - 12 * s - rF, H - 16 * s - rF, rF, 'fly');
     place(this.elPad, px, py, rPad, 'pad');
     this.elMeter.style.left = (px - 30) + 'px'; this.elMeter.style.top = (py - rPad - 24 * s) + 'px';
     this.padR = rPad;
@@ -152,16 +163,18 @@ export class TouchControls {
   }
 
   setEnabled(on) { this.enabled = on; this.root.style.visibility = on ? 'visible' : 'hidden'; if (!on) this.releaseAll(); }
+  // The game says whether the player is flying: the fly button is lit while they are.
+  setFlying(on) { on = !!on; if (on === this.flying) return; this.flying = on; this.elFly.classList.toggle('flying', on); if (this._keys.size) this._keyMoves(); }
 
   releaseAll() {
     for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1) this._release(i, performance.now());
-    this._keys.clear(); this._keyMove = false; this.moveX = this.moveY = 0; this.sprint = false; this.jumpHeld = false;
+    this._keys.clear(); this._keyMove = false; this.moveX = this.moveY = 0; this.sprint = false; this.jumpHeld = false; this.descend = false;
     if (this.cast.down) this._castEnd(performance.now());
   }
 
   // Call once per frame after reading: clears the per-frame parts.
   take(now) {
-    this.lookDX = 0; this.lookDY = 0; this.jumpPressed = false;
+    this.lookDX = 0; this.lookDY = 0; this.jumpPressed = false; this.flyPressed = false;
     const c = this.cast; c.pressed = false; if (c.released) { c.released = false; c.hasDir = false; } if (c.down) c.heldMs = now - c.since;
   }
 
@@ -216,6 +229,7 @@ export class TouchControls {
       this._role[s] = ROLE_BUTTON; this._btn[s] = hit;
       b.el.classList.add('on');
       if (b.kind === 'jump') { this.jumpPressed = true; this.jumpHeld = true; }
+      else if (b.kind === 'fly') this.flyPressed = true;
       else if (b.kind === 'page') this.setPage(this.page + 1);
       else this.setSel(this.page * PER_PAGE + b.kind);
     } else if (this._inSize(x, y)) {
@@ -289,28 +303,36 @@ export class TouchControls {
     if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5) + '%' : ''; }
   }
 
-  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-4 choose a power, [ and ] change the size,
-  // F casts, and the arrow keys held with F send it that way.
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, [ and ] change the size,
+  // E casts, and the arrow keys held with E send it that way. F takes off or stops flying; in flight space rises and
+  // shift or C sinks.
   _key(e, down) {
     if (!this.enabled || e.repeat) return;
     const k = e.key.toLowerCase();
     const now = performance.now();
     if (down) this._keys.add(k); else this._keys.delete(k);
     const K = this._keys;
-    if ('wasd'.includes(k) || k === 'shift') {
-      const x = (K.has('d') ? 1 : 0) - (K.has('a') ? 1 : 0), y = (K.has('w') ? 1 : 0) - (K.has('s') ? 1 : 0);
-      const l = Math.hypot(x, y) || 1;
-      this.moveX = x / l; this.moveY = y / l; this.sprint = K.has('shift') && (x !== 0 || y !== 0);
-    } else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
+    if ('wasd'.includes(k) || k === 'shift' || k === 'c') this._keyMoves();
+    else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
     else if (k >= '1' && k <= '5') { if (down) this.setSel(this.page * PER_PAGE + (+k - 1)); }
     else if (k === 'tab' || k === 'p') { if (down) this.setPage(this.page + 1); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
-    else if (k === 'f') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
+    else if (k === 'e') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
+    else if (k === 'f') { if (down) this.flyPressed = true; }
     if (k >= '6' && k <= '9' && down) this._keyMag = (+k - 5) / 4;           // (keyboard: 6..9 set how far the thumb is slid)
     if (k.startsWith('arrow') && this.cast.down) {
       const x = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), y = (K.has('arrowup') ? 1 : 0) - (K.has('arrowdown') ? 1 : 0), l = Math.hypot(x, y);
       const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; c.mag = this._keyMag === undefined ? 1 : this._keyMag; c.peak = Math.max(c.peak, c.mag); }
       this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);
     }
+  }
+
+  // WASD from the keys held; shift sprints on foot, and in flight shift (or C) sinks instead
+  _keyMoves() {
+    const K = this._keys;
+    const x = (K.has('d') ? 1 : 0) - (K.has('a') ? 1 : 0), y = (K.has('w') ? 1 : 0) - (K.has('s') ? 1 : 0);
+    const l = Math.hypot(x, y) || 1;
+    this.moveX = x / l; this.moveY = y / l; this.sprint = !this.flying && K.has('shift') && (x !== 0 || y !== 0);
+    this.descend = this.flying && (K.has('shift') || K.has('c'));
   }
 }

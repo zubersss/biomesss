@@ -1,6 +1,10 @@
 // Third-person camera: follows over the right shoulder, the right thumb turns it, and the middle of the picture
 // is the aim. It stays above the ground and comes closer when something is in the way.
-import { clamp, damp, lookAt, perspectiveZO, perspectiveNO, mul, invert, mat4 } from '../core/math.js';
+// In flight it hangs further back and a little above, further the faster and the higher (8 m at a hover near the
+// ground, about 30 m flying fast high up), so the land below fills the picture; it can look straight down.
+import { clamp, damp, smoothstep, lookAt, perspectiveZO, perspectiveNO, mul, invert, mat4 } from '../core/math.js';
+
+const PITCH_DOWN = 1.25, PITCH_DOWN_FLYING = 1.55, PITCH_UP = -1.05;
 
 export class FollowCamera {
   constructor() {
@@ -15,52 +19,79 @@ export class FollowCamera {
     this.aim = { x: 0, y: 0, z: 0, hit: false, dist: 0 };
     this._d = this.dist;
     this.zeroToOne = true;                     // depth range of the graphics API
+    this.fly = 0;                              // 0 walking .. 1 flying: eases between the two ways of following
+    this.flyDist = 8;                          // how far back it hangs in flight, m
+    this.altitude = 0;                         // height of the eye over the ground under it, m
+    this._flying = false; this._level = 0;
   }
   snap(player) { this.yaw = player.yaw; this._fx = player.x; this._fy = player.y; this._fz = player.z; }
 
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player, aspect, heightAt) {
+    const flying = !!player.flying;
+    // taking off, the camera comes up level behind the player for a second (unless the thumb is turning it), so that
+    // the stick pushed then flies straight ahead and not back down to the ground
+    if (flying && !this._flying && !(player.flyBlend >= 1)) this._level = 1;
+    this._flying = flying;
+    if (this._level > 0) { this._level = flying ? this._level - dt : 0; if (lookDX === 0 && lookDY === 0 && this.pitch > 0) this.pitch = damp(this.pitch, 0, 3, dt); else this._level = 0; }
+    this.fly = clamp(this.fly + (flying ? dt : -dt) * 1.5, 0, 1);
     this.yaw += lookDX * this.sens;
-    this.pitch = clamp(this.pitch + lookDY * this.sens, -1.05, 1.25);
-    // follow the player a little softly, so footsteps do not shake the picture
+    // in flight the camera can look straight down; once landed it eases back into the walking range
+    const was = this.pitch;
+    this.pitch = Math.max(PITCH_UP, this.pitch + lookDY * this.sens);
+    if (flying) this.pitch = Math.min(this.pitch, PITCH_DOWN_FLYING);
+    else if (this.pitch > PITCH_DOWN) this.pitch = was > PITCH_DOWN ? Math.max(PITCH_DOWN, Math.min(this.pitch, damp(was, PITCH_DOWN - 0.02, 3, dt))) : PITCH_DOWN;
+    // follow the player a little softly, so footsteps do not shake the picture (in flight, more closely: at speed a
+    // soft follow would trail far behind)
     if (this._fx === undefined) { this._fx = player.x; this._fy = player.y; this._fz = player.z; }
-    this._fx = damp(this._fx, player.x, 18, dt); this._fz = damp(this._fz, player.z, 18, dt); this._fy = damp(this._fy, player.y, 9, dt);
+    const follow = 18 + 22 * this.fly;
+    this._fx = damp(this._fx, player.x, follow, dt); this._fz = damp(this._fz, player.z, follow, dt); this._fy = damp(this._fy, player.y, 9 + 31 * this.fly, dt);
     // (a shake, when the ground nearby is being crushed: the view trembles, the aim does not wander)
     const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
     const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
     // forward (view direction), right
     const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
     this.dx = fx; this.dy = fy; this.dz = fz;
-    const shoulder = 0.55;
-    this.tx = this._fx + rx * shoulder; this.ty = this._fy + 1.72; this.tz = this._fz + rz * shoulder;
+    // in flight: further back the faster and the higher
+    const speed = player.airSpeed === undefined ? player.speed : player.airSpeed;
+    const far = clamp(0.55 * smoothstep(0, 300, player.altitude || 0) + 0.45 * clamp(speed / 60, 0, 1), 0, 1);
+    this.flyDist = damp(this.flyDist, 8 + 22 * far, 1.5, dt);
+    const back = this.dist + (this.flyDist - this.dist) * this.fly;
+    const shoulder = 0.55, lift = 0.12 * back * this.fly;      // (in flight the point looked at is raised: the eye is a little above)
+    this.tx = this._fx + rx * shoulder; this.ty = this._fy + 1.72 + lift; this.tz = this._fz + rz * shoulder;
     // pull the eye back as far as the ground allows
-    let want = this.dist * (1 + Math.min(0.5, player.speed * 0.02));
+    let want = back * (1 + Math.min(0.5, player.speed * 0.02) * (1 - this.fly));
     let free = want;
-    for (let i = 1; i <= 8; i++) {
-      const d = want * i / 8, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
-      if (ey < heightAt(ex, ez) + 0.35) { free = Math.max(0.8, want * (i - 1) / 8); break; }
+    const steps = this.fly > 0 ? 16 : 8;
+    for (let i = 1; i <= steps; i++) {
+      const d = want * i / steps, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
+      if (ey < heightAt(ex, ez) + 0.35 + 0.4 * this.fly) { free = Math.max(0.8, want * (i - 1) / steps); break; }
     }
     this._d = free < this._d ? free : damp(this._d, free, 4, dt);
     this.x = this.tx - fx * this._d; this.y = this.ty - fy * this._d; this.z = this.tz - fz * this._d;
-    const floor = heightAt(this.x, this.z) + 0.3; if (this.y < floor) this.y = floor;
-    lookAt(this.view, this.x, this.y, this.z, this.x + fx, this.y + fy, this.z + fz);
+    const ground = heightAt(this.x, this.z), floor = ground + 0.3 + 0.4 * this.fly; if (this.y < floor) this.y = floor;
+    this.altitude = this.y - ground;
+    // (the camera's own up, so that looking straight down still has a way up in the picture)
+    lookAt(this.view, this.x, this.y, this.z, this.x + fx, this.y + fy, this.z + fz, sy * sp, cp, -cy * sp);
     if (this.zeroToOne) perspectiveZO(this.proj, this.fov, aspect, this.near, this.far, true);
     else perspectiveNO(this.proj, this.fov, aspect, this.near, this.far);
     mul(this.viewProj, this.proj, this.view);
     invert(this.invViewProj, this.viewProj);
-    this._findAim(heightAt);
+    this._findAim(heightAt, flying ? this.altitude : 0);
   }
 
-  // Where the middle of the picture meets the ground (or a point in the air if it meets none).
-  _findAim(heightAt) {
+  // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks
+  // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
+  _findAim(heightAt, high = 0) {
     const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz;
+    const reach = high > 0 ? Math.min(4000, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
     let t = this._d + 0.5, prev = t, step = 0.75;
     a.hit = false;
-    for (let i = 0; i < 72 && t < 420; i++) {
+    for (let i = 0; i < tries && t < reach; i++) {
       const h = heightAt(ox + dx * t, oz + dz * t);
       if (oy + dy * t < h) { // crossed the surface between prev and t: halve the gap a few times
         let lo = prev, hi = t;
-        for (let k = 0; k < 6; k++) { const m = (lo + hi) * 0.5; if (oy + dy * m < heightAt(ox + dx * m, oz + dz * m)) hi = m; else lo = m; }
+        for (let k = 0; k < halve; k++) { const m = (lo + hi) * 0.5; if (oy + dy * m < heightAt(ox + dx * m, oz + dz * m)) hi = m; else lo = m; }
         t = hi; a.hit = true; break;
       }
       prev = t; t += step; step *= 1.07;

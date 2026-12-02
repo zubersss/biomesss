@@ -8,6 +8,9 @@
 // size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about 13 m) if none. dir: the way the thumb slides on the cast pad,
 // [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
+// fly: { to: [x, z], back: [x, z], high } makes a segment a flight that flies itself (see FlightPilot below).
+import { clamp, wrapAngle } from '../core/math.js';
+
 const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4, BOLT = 5, MIST = 6, GROW = 7, TIME = 8, SPACE = 9;
 
 // Units of pure load added per frame on each rung of the ladder (one unit is about 0.14 ms of work at full clock).
@@ -54,6 +57,70 @@ export function testScript(totalSeconds = 600) {
   return s;
 }
 
+// A flight, the last scene of every quick check: take off, climb to about 300 m over the ground while flying across
+// the middle of the map (from `from` toward `to`), hover there looking steeply down while turning round, then a long
+// dive back toward `back`, down to the ground and a landing.
+export const FLIGHT_NAME = 'flight: climb to 300 m, across the map, look down, dive';
+function flight(from, to, back) {
+  const yaw = Math.atan2(to[0] - from[0], -(to[1] - from[1]));
+  return { name: FLIGHT_NAME, dur: 48, at: from, yaw, face: yaw, pitch: 0.1, fly: { to, back, high: 300 } };
+}
+
+// Flies a flight scene by itself. Each frame, after the benchmark's driver has set its thumbs, the pilot takes over
+// the stick, the jump and fly buttons, and the way the camera looks. It goes on to its next step when the flight has
+// got there (high enough, near enough, low enough), not by the clock, so the same flight works over every map.
+export class FlightPilot {
+  constructor(seg) { this.seg = seg; this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.t = -1; this.low = 0; }
+  // t: seconds into the scene. input: the driver standing in for the thumbs (its fields are overwritten).
+  drive(t, dt, input, player, camera) {
+    if (t < this.t) { this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.low = 0; }   // (the scene began again)
+    this.t = t; this.since += dt;
+    const f = this.seg.fly, high = f.high || 300, to = f.to, back = f.back || f.to;
+    const toward = p => Math.atan2(p[0] - player.x, -(p[1] - player.z));
+    const next = step => { this.step = step; this.since = 0; };
+    let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
+    // (one press of the fly button at a time: a second is only tried if the first did nothing for a second)
+    const tap = () => { if (t - this.pressedAt > 1) { press = true; this.pressedAt = t; } };
+    switch (this.step) {
+      case 'take off':
+        if (!player.flying && this.since > 0.3) tap();
+        if (player.flying && this.since > 1) next('climb');
+        break;
+      case 'climb':           // looking up a little, the stick pushed all the way and the jump button held (let go near the top)
+        pitch = -0.35; moveY = 1; sprint = true; rise = player.altitude < high - 60;
+        if (player.altitude > high - 10) next('across');
+        break;
+      case 'across': {        // level at the height, at full speed
+        pitch = clamp((player.altitude - high) / 80, -0.35, 0.35); moveY = 1; sprint = true;
+        // (the way down is chosen once, as the hover begins, so the camera does not swing round when it is passed)
+        if (Math.hypot(to[0] - player.x, to[1] - player.z) < 120 || this.since > 12) { this.down = toward(back); next('hover'); }
+        break;
+      }
+      case 'hover':           // let go: the flight slows to a hover; the camera looks steeply down and turns round
+        yaw = this.down; pitch = 1.3;
+        if (this.since > 5) next('dive');
+        break;
+      case 'dive':            // a long dive toward `back`, at full speed
+        yaw = this.down; pitch = 0.62; moveY = 1; sprint = true;
+        if (player.altitude < 15) next('skim');
+        break;
+      case 'skim':            // eased down near the ground, then along it for a moment
+        yaw = this.down; pitch = player.altitude > 3 ? 0.45 : 0.06; moveY = 0.7;
+        this.low = player.altitude < 4 ? this.low + dt : 0;
+        if (this.low > 1.5 || this.since > 8) next('land');
+        break;
+      default:                // stop flying: a fall to the ground, then standing
+        yaw = camera.yaw; pitch = 0.2;
+        if (player.flying) tap();
+    }
+    input.moveX = 0; input.moveY = moveY; input.sprint = sprint; input.jumpHeld = rise; input.jumpPressed = false;
+    input.flyPressed = press; input.descend = false;
+    // turning the camera, through the same path a thumb would use (as the driver does)
+    const k = Math.min(1, dt * 3.5);
+    input.lookDX = wrapAngle(yaw - camera.yaw) * k / camera.sens; input.lookDY = (pitch - camera.pitch) * k / camera.sens;
+  }
+}
+
 // The quick check, a little over two minutes: no ladder and no parts table, only the places where the last
 // benchmark stuttered or the governor wavered. Enough to tell whether a fix worked.
 export function checkScript(place = 'test') {
@@ -68,6 +135,7 @@ export function checkScript(place = 'test') {
     { name: 'a gather that falls in on itself, and a run down the valley', dur: 34, at: [1392, 1716], yaw: 3.9, jumpEvery: 6,
       go: [[1340, 1790, 'walk'], [1250, 1920, 'sprint'], [1150, 2060, 'sprint'], [1040, 2200, 'sprint']],
       casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.10, area: 0 }, { t: 14, power: ICE }, { t: 16, power: FIRE }, { t: 18, power: WATER }] },
+    flight([1300, 1900], [1800, 1150], [1560, 1500]),
   ];
   // the prairie: tall grass, flowers and the giant fields. (str: how far the thumb slides on the pad, which is how much of the power is used)
   if (place === 'prairie') return [
@@ -91,6 +159,7 @@ export function checkScript(place = 'test') {
       casts: [{ t: 1, power: BOLT, hold: 5, pitch: 0.10, area: 0.8 }, { t: 6.5, power: MIST, hold: 4, pitch: 0.10, area: 0.8 }, { t: 11.5, power: WIND, hold: 4.5, pitch: 0.10, dir: [1, 0], area: 0.6, str: 0.7 },
               { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 }, { t: 22.5, power: TIME, hold: 3, pitch: 0.12, area: 0.6 }, { t: 27, power: TIME, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
               { t: 31.5, power: SPACE, hold: 2, pitch: 0.12, dir: [0, 1], str: 0.6, area: 0.3 }, { t: 35, power: SPACE, hold: 0.15, pitch: 1.2 }, { t: 36.5, power: WATER, hold: 3, pitch: 0.12 }] },
+    flight([1000, 1536], [2100, 1536], [1536, 1536]),
   ];
   if (place === 'desert') return [
     { name: 'oasis from the rock, then down into the grass', dur: 16, at: [734, 2236], yaw: 0.82, face: 0.82, pitch: 0.16, go: [[790, 2180, 'walk']] },
@@ -104,6 +173,7 @@ export function checkScript(place = 'test') {
     { name: 'dunes: two winds against each other, a whirl, a black hole', dur: 40, at: [1500, 1420], yaw: 1.2, face: 1.2,
       casts: [{ t: 2, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 7.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 }, { t: 14, power: WIND, hold: 6, pitch: 0.06, area: 0.2 },
               { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 }, { t: 34, power: FIRE }, { t: 36, power: WATER }, { t: 38, power: ICE }] },
+    flight([1000, 1536], [2100, 1536], [1536, 1536]),
   ];
   return [
     { name: 'calm: standing, then walking', dur: 14, at: [1536, 1500], yaw: 0.6, face: 0.6, go: [[1522, 1522, 'walk']] },
@@ -117,6 +187,7 @@ export function checkScript(place = 'test') {
       go: [[900, 2330, 'sprint'], [960, 2300, 'sprint'], [960, 2240, 'sprint'], [900, 2210, 'sprint'], [850, 2250, 'sprint'], [880, 2320, 'run']],
       casts: [{ t: 2, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.6 }, { t: 10, power: WIND, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] }, { t: 19, power: WATER, hold: 7, pitch: 0.07, sweep: 0.3 },
               { t: 28, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.5 }, { t: 35, power: GRAV }] },
+    flight([1536, 2050], [1536, 1000], [1536, 1500]),
   ];
 }
 
