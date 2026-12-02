@@ -59,10 +59,15 @@ const run = async (name, where, fn) => {
   const [x, z] = where, R = 90;
   const a = await look(x, z, R);
   await fn();
+  // (a portal's exit may lie outside the box round the aim: look there too)
+  const ex = P.portals[7] > 0 ? [P.portals[4], P.portals[5]] : null;
   P.reset(); g.brushes.fill(0); await h.run(4);
   const b = await look(x, z, R);
   let rise = 0, drop = 0; const [i0, i1, j0, j1] = b.box;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * n + i, d = b.H[k] - a.H[k]; if (d > rise) rise = d; if (-d > drop) drop = -d; }
+  if (ex) { const b2 = await look(ex[0], ex[1], 40); const [e0, e1, f0, f1] = b2.box;
+    for (let j = f0; j <= f1; j++) for (let i = e0; i <= e1; i++) { const k = j * n + i, d = b2.H[k] - a.H[k]; if (d > rise) rise = d; }
+    b.towers += b2.towers; b.steep = Math.max(b.steep, b2.steep); }
   const row = { name, nan: b.nan, rise: +rise.toFixed(2), drop: +drop.toFixed(2), steep: [+a.steep.toFixed(2), +b.steep.toFixed(2)], towers: [a.towers, b.towers], looseM3: Math.round(b.loose - a.loose) };
   out.rows.push(row);
   want(name + ': all numbers are numbers', row.nan === 0, row);

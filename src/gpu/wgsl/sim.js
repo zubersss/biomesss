@@ -148,13 +148,11 @@ fn gravityWant(q : vec2f) -> vec4f {
     if (b.d.w < 0.5) { want.x -= b.d.z * f; }                       // lighter (enough of it lifts)
     else if (b.d.w < 1.5) { want.x += b.d.z * f; }                  // heavier
     else {
-      // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in);
-      // in the middle third next to no weight at all, so that what arrives piles up into a spire far steeper than it
-      // could otherwise stand (it is not lifted into the air: there it would only hang as dust)
+      // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in, and
+      // dying away toward the middle, where the pulls from all sides meet and cancel). What arrives keeps its
+      // weight, so it heaps up as loose stuff does: a cone at its own angle of rest, not a spire
       let r = b.p.xy - q;
-      let core = 1.0 - smoothstep(0.12, 0.42, d / max(b.p.z, 0.01));
-      let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.03, 0.25, d / max(b.p.z, 0.01));
-      want.x -= 0.85 * core;
+      let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.05, 0.4, d / max(b.p.z, 0.01));
       let side = r / max(d, 0.5) * b.d.z * ring;
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
     }
@@ -189,8 +187,9 @@ fn streamClash(q : vec2f) -> f32 {
 }
 // Part of the water under clashing winds that is thrown up into the air this step.
 fn clashLiftOf(q : vec2f) -> f32 { return clamp(streamClash(q) * stepDt() * 0.02, 0.0, 0.25); }
-// Gravity turned upward by the lift: x: how hard it lifts here (g); y: how high the land itself may be drawn up
-// here (m): a dome over the area, up to 9 m high where the area is under about 10 m wide, lower over wider ones.
+// Gravity turned upward by the lift: x: how hard it lifts here (g); y: how far the ground itself heaves up here (m):
+// bedrock does not float, so only a little: a low swell over the area, under a metre, cracked (what is loose on it
+// is what the lift carries up).
 fn lightAt(q : vec2f) -> vec2f {
   var o = vec2f(0.0);
   if (U.extra[3].w <= 0.0) { return o; }
@@ -200,7 +199,7 @@ fn lightAt(q : vec2f) -> vec2f {
     let R = max(b.p.z, 0.5); let x = distance(q, b.p.xy) / R;
     if (x >= 1.0) { continue; }
     let dome = (1.0 - x * x) * (1.0 - x * x);
-    let cap = clamp(R * 0.7, 2.0, 9.0) * min(1.0, sqrt(10.0 / R));
+    let cap = clamp(R * 0.05, 0.25, 0.8);
     o = max(o, vec2f(-b.e.w * b.d.z * (1.0 - smoothstep(0.5, 1.0, x)), cap * dome));
   }
   return o;
@@ -1005,7 +1004,7 @@ ${SIM_COMMON}
   // glass breaks under the weight and is sand again (and in a ring of force)
   let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
   glass -= broke; hold = wet * (1.0 - underWater) + glass * 4.0;
-  // the lift draws the land itself up into a dome (and cracks it), and pulls what grows there out by the roots
+  // the lift heaves the ground a little (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
   var crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12 + shock * 0.3) + broke, 1.0);
