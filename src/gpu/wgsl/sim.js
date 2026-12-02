@@ -1342,7 +1342,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
       if (U.portal[0].w > 0.0) {
         let ra = abs(distance(q, U.portal[0].xy) / max(U.portal[0].z, 0.5) - 0.92); let rb = abs(distance(q, U.portal[1].xy) / max(U.portal[0].z, 0.5) - 0.92);
-        glints += U.portal[0].w * (1.0 - smoothstep(0.0, 0.12, min(ra, select(9.0, rb, U.portal[1].z != 0.0 || U.portal[1].w != 0.0)))) * 3.0;
+        glints += U.portal[0].w * (1.0 - smoothstep(0.0, 0.06, min(ra, select(9.0, rb, U.portal[1].z != 0.0 || U.portal[1].w != 0.0)))) * 0.35;
       }
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
       let blades = grassHere * max(length(wnd.xy) - 15.0, 0.0) * 0.06;

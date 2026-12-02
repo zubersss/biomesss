@@ -39,9 +39,9 @@ const views = {
     const stop = await cast(TIME, tx, tz, 0.6, 60); await stop(10, 'time-stopped'); await stop(80);
     await cast(TIME, tx, tz, 0.6, 1500, null, 1, 1400, 'time-slow');
     await cast(TIME, tx, tz, 0.6, 3000, [0, -1], 1, 2900, 'time-rewind'); },
-  // a pair of holes: the way in by the water, the way out on dry land; water poured in comes out the other side
-  async space() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 26); await at(sx, sz, y, 0.55, 16);
-    const after = await cast(SPACE, tx, tz, 0.5, 1500, [1, 0], 0.3); await after(20, 'portals');
+  // a pair of holes on the dry lake (flat, so both are in view); water poured in at the way in comes out of the way out
+  async space() { const y = 0.785, px = 2350, pz = 2440, x0 = px - Math.sin(y) * 25, z0 = pz + Math.cos(y) * 25; await at(x0, z0, y, 0.4, 14);
+    const after = await cast(SPACE, px, pz, 0.5, 1500, [1, 0], 0.3); await after(20, 'portals');
     const pt = P.portals; const pour = await cast(WATER, pt[0], pt[1], 0.4, 2500); await pour(30, 'portal-water'); },
 };
 g.world.fogs = P.fogs; g.world.fogRise = P.fogRise; g.world.portals = P.portals;

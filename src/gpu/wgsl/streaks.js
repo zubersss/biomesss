@@ -3,7 +3,7 @@ import { FRAME } from './common.js';
 // the picture. Instances 0..3: the bolts' cores (white, thin); 4..7: their glow (blue, wide); 8, 9: the rims of the
 // way in (violet) and the way out (teal), a ring standing just off the ground; 10, 11: their wide soft glow.
 // Every instance is one triangle strip of 2 x (SEG + 1) corners (a ring's last corner meets its first).
-export const STREAK_SEG = 14;
+export const STREAK_SEG = 28;
 export const STREAKS = /* wgsl */`
 ${FRAME}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) across : f32 }
