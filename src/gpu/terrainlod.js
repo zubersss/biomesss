@@ -6,16 +6,20 @@
 
 export const GRID = 16;                // quads along one side of the mesh (one quadrant of a node)
 const LEAF = 16;                       // metres: size of the finest node
-const LEVELS = 11;                     // node sizes 16 m .. 16384 m
+const LEVELS = 11;                     // node sizes 16 m .. 16384 m (12 for a world: up to 32768 m)
 const MAX_INST = 3072;
 
 export class TerrainLOD {
-  constructor(map) {
-    const root = LEAF * (1 << (LEVELS - 1));
+  // world: for a place that is a world, { size (m), x0, z0: the window's corner in it }; the land is then drawn over
+  // the whole world (in window coordinates, which move with the window)
+  constructor(map, world = null) {
+    this.levels = world ? LEVELS + 1 : LEVELS;
+    const root = LEAF * (1 << (this.levels - 1));
     this.rootX = map.size / 2 - root / 2; this.rootZ = map.size / 2 - root / 2; this.rootSize = root;
+    if (world) this.setWindow(world.size, world.x0, world.z0);
     this.range0 = 44;                  // metres within which the finest level is used; each level doubles it
     this.inst = new Float32Array(MAX_INST * 4);    // x0, z0, cell size, level: finest (nearest) pieces first
-    this._tmp = new Float32Array(MAX_INST * 4); this._perLevel = new Int32Array(LEVELS + 1);
+    this._tmp = new Float32Array(MAX_INST * 4); this._perLevel = new Int32Array(this.levels + 1);
     this.count = 0;
     this.yMin = -60; this.yMax = 520;
     this._stack = new Int32Array(64 * 4);
@@ -23,6 +27,9 @@ export class TerrainLOD {
     this.tris = 0;
   }
   setDetail(range0) { this.range0 = range0; }
+  // The root square centred on the world, in the coordinates of the window whose corner is at (x0, z0) in it.
+  // (Every corner is a whole number of leaves: the window moves in steps of 384 m.)
+  setWindow(worldSize, x0, z0) { const pad = (this.rootSize - worldSize) / 2; this.rootX = -x0 - pad; this.rootZ = -z0 - pad; }
   rangeOf(level) { return this.range0 * (1 << level); }
 
   _setPlanes(m) {
@@ -55,10 +62,10 @@ export class TerrainLOD {
   select(viewProj, cx, cz) {
     this._setPlanes(viewProj);
     this.count = 0; this._perLevel.fill(0);
-    this._node(LEVELS - 1, this.rootX, this.rootZ, cx, cz);
+    this._node(this.levels - 1, this.rootX, this.rootZ, cx, cz);
     // Draw the near (fine) pieces first: what lies behind them is then thrown away before it is shaded.
     const start = this._perLevel, tmp = this._tmp, inst = this.inst;
-    for (let l = 1; l <= LEVELS; l++) start[l] += start[l - 1];
+    for (let l = 1; l <= this.levels; l++) start[l] += start[l - 1];
     for (let i = 0; i < this.count; i++) {
       const o = i * 4, d = start[tmp[o + 3]]++ * 4;
       inst[d] = tmp[o]; inst[d + 1] = tmp[o + 1]; inst[d + 2] = tmp[o + 2]; inst[d + 3] = tmp[o + 3];

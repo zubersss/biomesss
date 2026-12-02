@@ -97,13 +97,25 @@ export class Engine {
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i < band || j < band || i >= n - band || j >= n - band) { const k = j * n + i; sum += g[k] + ly[k * 4] + ly[k * 4 + 1]; cnt++; }
         this.farView.set(kd[0], 0); this.farView[3] = 1;
         this.farView[4] = sum / cnt; this.farView[5] = kd[1]; this.farView[6] = kd[2]; this.farView[7] = kd[3]; this.farView.set(kd[4], 8);
+        // (a world draws its own land beyond the window, not hills made up for it)
+        if (map.world) this.farView[6] = 0;
       } }
     // ---- this place's tall grass: green and dry (every place: bloom grows it anywhere)
     this.grass = new Float32Array(8);
     { const gs = map.meta.grass || {}; this.grass.set(gs.green || [0.16, 0.30, 0.07], 0); this.grass.set(gs.dry || [0.56, 0.50, 0.22], 4); this.grass[7] = 1; }
     // ---- terrain
-    this.lod = new TerrainLOD(map);
-    { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; } this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
+    // (a place that is a world: map.world = { size, x0, z0: the window's corner in it, coarse: { n, data } the whole
+    // world at a coarse grain, packed (see stream.js) })
+    const W = map.world || null;
+    this.lod = new TerrainLOD(map, W);
+    { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; }
+      if (W) { const f = new Float32Array(W.coarse.data.buffer); for (let k = 0; k < f.length; k += 4 * 5) { if (f[k] < lo) lo = f[k]; if (f[k] > hi) hi = f[k]; } }
+      this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
+    // the whole world, coarsely, for the land beyond the window (a single cell where the place is one map)
+    { const cn = W ? W.coarse.n : 1;
+      this.worldTex = texture2D(device, 'the world, coarsely', cn, cn, 'rgba32uint', USE.sampled);
+      device.queue.writeTexture({ texture: this.worldTex }, W ? W.coarse.data : new Uint32Array(4), { bytesPerRow: cn * 16 }, [cn, cn]); }
+    this.worldPos = new Float32Array([W ? W.x0 : 0, W ? W.z0 : 0, W ? W.size : 0, W ? 1 : 0]);
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
     const idx = new Uint16Array(GRID * GRID * 6);
@@ -122,7 +134,7 @@ export class Engine {
     // ---- pictures that never change: what the bare ground is (from the map), and a small tiling noise
     this.painted = (this.look || map.meta.look || 'plain') !== 'plain';
     const pn = map.paint ? map.n : 1;
-    this.paintTex = texture2D(device, 'ground kinds', pn, pn, 'rgba8unorm', USE.sampled);
+    this.paintTex = texture2D(device, 'ground kinds', pn, pn, 'rgba8unorm', USE.still);
     device.queue.writeTexture({ texture: this.paintTex }, map.paint || new Uint8Array(4), { bytesPerRow: pn * 4 }, [pn, pn]);
     const noise = makeNoise(256);
     this.noiseTex = device.createTexture({ label: 'noise', size: [256, 256], format: 'rgba8unorm', mipLevelCount: noise.length, usage: USE.sampled });
@@ -132,14 +144,14 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint')]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k)]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -306,6 +318,7 @@ export class Engine {
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
+    u.set(this.worldPos, 380);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -384,6 +397,32 @@ export class Engine {
       const t0 = performance.now(), no = this.frameNo;
       device.queue.onSubmittedWorkDone().then(() => this.onGpuDone(no, performance.now() - t0), () => {});
     }
+  }
+
+  // The window has moved through the world by (dx, dz) metres (the map's arrays are already moved along and
+  // filled): everything on the GPU that is held in window coordinates moves along with it.
+  shift(dx, dz) {
+    const map = this.map, n = map.n, sim = this.sim;
+    sim.shift(dx, dz);
+    // the ground's kinds, as the pictures that never change are moved (through the scratch picture of its format)
+    if (map.paint) {
+      const di = Math.round(dx / map.cell), dj = Math.round(dz / map.cell), enc = this.device.createCommandEncoder({ label: 'ground kinds move' }), sc = sim.scratch['rgba8unorm'];
+      enc.copyTextureToTexture({ texture: this.paintTex, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: sc, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [n - Math.abs(di), n - Math.abs(dj), 1]);
+      enc.copyTextureToTexture({ texture: sc }, { texture: this.paintTex }, [n, n, 1]);
+      this.device.queue.submit([enc.finish()]);
+      const rects = [];
+      if (di > 0) rects.push([n - di, 0, di, n]); else if (di < 0) rects.push([0, 0, -di, n]);
+      if (dj > 0) rects.push([0, n - dj, n, dj]); else if (dj < 0) rects.push([0, 0, n, -dj]);
+      for (const [i0, j0, w, h] of rects) {
+        const d = new Uint8Array(w * h * 4);
+        for (let j = 0; j < h; j++) d.set(map.paint.subarray(((j0 + j) * n + i0) * 4, ((j0 + j) * n + i0 + w) * 4), j * w * 4);
+        this.device.queue.writeTexture({ texture: this.paintTex, origin: [i0, j0, 0] }, d, { bytesPerRow: w * 4 }, [w, h]);
+      }
+    }
+    this.worldPos[0] += dx; this.worldPos[1] += dz;
+    this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    this.plants.reload(map.plants);
+    this.flowers.shift(dx, dz);
   }
 
   // Runs the simulation alone, without drawing (tests, and settling a map while loading).

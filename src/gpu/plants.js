@@ -441,6 +441,20 @@ export class Plants {
     return true;
   }
 
+  // The window has moved: its plants are new (pl: as map.plants). The places are written again (into a bigger
+  // buffer when they no longer fit), and each kind takes its new chunks.
+  reload(pl) {
+    if (!this.pipeline || !pl) return;
+    const { device } = this.engine;
+    if (pl.data.byteLength > this.inst.size) {
+      this.inst.destroy();
+      this.inst = device.createBuffer({ label: 'plants places', size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    }
+    if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
+    this.count = pl.data.length / 4;
+    for (const k of this.kinds) { const nk = pl.kinds.find(q => q.name === k.name); k.chunks = nk ? nk.chunks : new Float32Array(0); }
+  }
+
   // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
   draw(pass, cam, seen, scale = 1, above = 0) {
     if (!this.pipeline) return;

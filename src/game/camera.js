@@ -10,7 +10,7 @@ export class FollowCamera {
   constructor() {
     this.yaw = 0; this.pitch = 0.22;          // pitch > 0 looks down at the player
     this.dist = 6.2; this.fov = 62 * Math.PI / 180;
-    this.near = 0.25; this.far = 9000;
+    this.near = 0.25; this.far = 9000;        // (the game sets it further for a world)
     this.x = 0; this.y = 0; this.z = 0;       // eye
     this.tx = 0; this.ty = 0; this.tz = 0;    // point looked at (a little above and right of the head)
     this.dx = 0; this.dy = 0; this.dz = -1;   // unit view direction
@@ -23,6 +23,11 @@ export class FollowCamera {
     this.flyDist = 8;                          // how far back it hangs in flight, m
     this.altitude = 0;                         // height of the eye over the ground under it, m
     this._flying = false; this._level = 0;
+  }
+  // The window moved through the world: the eye and what it looks at move with everything else.
+  shift(dx, dz) {
+    this.x -= dx; this.z -= dz; this.tx -= dx; this.tz -= dz; this.aim.x -= dx; this.aim.z -= dz;
+    if (this._fx !== undefined) { this._fx -= dx; this._fz -= dz; }
   }
   snap(player) { this.yaw = player.yaw; this._fx = player.x; this._fy = player.y; this._fz = player.z; }
 

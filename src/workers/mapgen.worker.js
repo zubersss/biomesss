@@ -7,13 +7,18 @@ import * as lab from '../world/places/lab.js';
 import * as desert from '../world/places/desert.js';
 import * as snow from '../world/places/snow.js';
 import * as prairie from '../world/places/prairie.js';
+import * as proto from '../world/places/proto.js';
 import { buildView } from '../world/build.js';
-const places = { test, lab, desert, snow, prairie };
+const places = { test, lab, desert, snow, prairie, proto };
 
 self.onmessage = e => {
-  const { id, seed = 7, view = null, margin = 0, coarse = false, tag = null } = e.data;
+  const { id, seed = 7, view = null, coarse = false, tag = null } = e.data;
   const place = places[id];
   if (!place) { self.postMessage({ error: 'unknown place ' + id, tag }); return; }
+  // (a place that is a world is built with a margin round the view, unless told otherwise)
+  const margin = e.data.margin !== undefined ? e.data.margin : place.meta.world && !coarse ? 64 : 0;
+  // (the whole world, coarsely, of a place that is not a world: there is none)
+  if (coarse && !place.meta.world) { self.postMessage({ done: true, none: true, tag, meta: place.meta }); return; }
   try {
     const t0 = performance.now();
     const out = buildView(place, view, seed, margin, coarse, f => self.postMessage({ progress: f, tag }));

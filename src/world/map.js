@@ -1,4 +1,8 @@
 // A loaded map on the main thread: the arrays from the worker plus quick look-ups for the player and camera.
+// For a place that is a world, the map is the window the simulation holds (see stream.js), and `world` is
+// { size, x0, z0: the window's corner in it, coarse: the whole world coarsely, packed }.
+import { packWorld, coarseHeight } from './stream.js';
+import { WORLD } from './region.js';
 export class GameMap {
   constructor(data) {
     this.meta = data.meta; this.n = data.meta.n; this.size = data.meta.size; this.cell = this.size / this.n;
@@ -17,6 +21,7 @@ export class GameMap {
     this.cover = new Float32Array(this.n * this.n);
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
     this.live = null; this.liveN = 0;       // what lies on the ground now, coarsely, read back from the GPU
+    this.world = null;
   }
   // Takes over the latest read-back of what lies on the ground (a coarse grid of sand + snow + ice depths).
   setLive(cover, n) { this.live = cover; this.liveN = n; }
@@ -35,20 +40,31 @@ export class GameMap {
   }
   groundAt(x, z) { return this._bilinear(this.ground, x, z); }
   // Solid surface: ground plus sand and snow (as last read back from the GPU; as built until the first read-back).
-  solidAt(x, z) { return this._bilinear(this.ground, x, z) + (this.live ? this._coarse(this.live, this.liveN, x, z) : this._bilinear(this.cover, x, z)); }
+  // Beyond the window of a world: the world's, coarsely.
+  solidAt(x, z) {
+    if (this.world && (x < 0 || z < 0 || x > this.size || z > this.size)) return coarseHeight(this.world.coarse, x + this.world.x0, z + this.world.z0);
+    return this._bilinear(this.ground, x, z) + (this.live ? this._coarse(this.live, this.liveN, x, z) : this._bilinear(this.cover, x, z));
+  }
   inside(x, z, margin = 0) { return x >= margin && z >= margin && x <= this.size - margin && z <= this.size - margin; }
 }
 
+// Builds a place in workers: its map (for a world, the window round its home), and for a world, the whole of it
+// coarsely, side by side.
 export function loadMap(id, onProgress) {
-  return new Promise((resolve, reject) => {
+  const build = (msg, report) => new Promise((resolve, reject) => {
     const w = new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' });
     w.onmessage = e => {
       const d = e.data;
       if (d.error) { w.terminate(); reject(new Error(d.error)); }
-      else if (d.progress !== undefined) onProgress && onProgress(d.progress);
-      else if (d.done) { w.terminate(); resolve(new GameMap(d)); }
+      else if (d.progress !== undefined) report && report(d.progress);
+      else if (d.done) { w.terminate(); resolve(d); }
     };
     w.onerror = e => { w.terminate(); reject(new Error('map builder failed: ' + (e.message || 'unknown'))); };
-    w.postMessage({ id });
+    w.postMessage(msg);
+  });
+  return Promise.all([build({ id }, onProgress), build({ id, coarse: true, view: { x0: 0, z0: 0, n: 1024, cell: WORLD / 1024 } })]).then(([d, c]) => {
+    const map = new GameMap(d);
+    if (!c.none) { const h = d.meta.home || [0, 0]; map.world = { size: d.meta.world, x0: h[0], z0: h[1], coarse: packWorld(c) }; }
+    return map;
   });
 }

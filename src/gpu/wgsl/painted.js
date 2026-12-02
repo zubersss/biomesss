@@ -30,6 +30,7 @@ ${FRAME}
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
 @group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
+@group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 ${FIELD_READ}
 ${SKY}
 ${MARK}
@@ -76,9 +77,44 @@ fn farHeight(xz : vec2f) -> f32 {
   n = mix(n, 1.0 - abs(n * 2.0 - 1.0), F.farLand.w);
   return F.farLand.x + (n - 0.35) * F.farLand.y;
 }
+// A place that is a world: beyond the window the land is the world's own, from its coarse map (whole numbers, read
+// by hand): x the height of the top of the land, y the water's depth, a: sand, snow, growth, canopy, b: rock, gravel,
+// tall grass, how green. Over the window's last 64 m the window's own land runs into it.
+struct Far { h : f32, water : f32, a : vec4f, b : vec4f }
+fn worldCell(i : vec2i) -> vec4u { let m = i32(textureDimensions(tWorld).x) - 1; return textureLoad(tWorld, clamp(i, vec2i(0), vec2i(m)), 0); }
+fn worldUV(xz : vec2f) -> vec3f {
+  let f = (xz + F.world.xy) / (F.world.z / f32(textureDimensions(tWorld).x)) - 0.5;
+  return vec3f(f, 0.0);
+}
+fn worldHeight(xz : vec2f) -> vec2f {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
+  let ha = vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)); let hb = vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y));
+  let hc = vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)); let hd = vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y));
+  return mix(mix(ha, hb, u.x), mix(hc, hd, u.x), u.y);
+}
+fn worldAt(xz : vec2f) -> Far {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
+  var o : Far;
+  let hw = mix(mix(vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)), vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y)), u.x),
+               mix(vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)), vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y)), u.x), u.y);
+  o.h = hw.x; o.water = hw.y;
+  o.a = mix(mix(unpack4x8unorm(a.z), unpack4x8unorm(b.z), u.x), mix(unpack4x8unorm(c.z), unpack4x8unorm(d.z), u.x), u.y);
+  o.b = mix(mix(unpack4x8unorm(a.w), unpack4x8unorm(b.w), u.x), mix(unpack4x8unorm(c.w), unpack4x8unorm(d.w), u.x), u.y);
+  return o;
+}
+// how far the world's own land has taken over from the window's: 0 inside, 1 at the window's edge and beyond
+fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, outsideBy(xz)), F.world.z > 0.0); }
 fn landAt(xz : vec2f) -> f32 {
-  let h = fieldBilinear(tH, xz).r;
   let o = outsideBy(xz);
+  if (F.world.z > 0.0) {
+    if (o < -64.0) { return fieldBilinear(tH, xz).r; }
+    let wh = worldHeight(xz).x;
+    if (o >= 0.0) { return wh; }
+    return mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o));
+  }
+  let h = fieldBilinear(tH, xz).r;
   if (o <= 0.0 || F.farLand.z <= 0.0) { return h; }
   return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
 }
@@ -93,7 +129,9 @@ fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(
   let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
   let h = landAt(xz);
-  let depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
+  var depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
+  let wb = worldBlend(xz);
+  if (wb > 0.0) { depth = mix(select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0), worldHeight(xz).y, wb); }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
   let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
@@ -126,8 +164,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
-  let beyond = F.farLand.z > 0.0 && outsideBy(xz) > 0.0;
-  let uv = select(xz / F.map.x, mirrorUV(xz / F.map.x), beyond);
+  let beyond = (F.farLand.z > 0.0 || F.world.z > 0.0) && outsideBy(xz) > 0.0;
+  let uv = select(xz / F.map.x, mirrorUV(xz / F.map.x), beyond && F.world.z <= 0.0);
   let toEye = F.cam.xyz - v.world;
   let dist = length(toEye);
   let view = toEye / dist;
@@ -170,7 +208,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     L = mix(L, vec4f(F.farMat.x, F.farMat.y * (1.0 - smoothstep(0.8, 1.3, slope)), 0.0, 0.0), bk);
     S.z = mix(S.z, F.farMat.z, bk); X.y = mix(X.y, X.y * F.farMat.w, bk);
   }
-  if (beyond) { Vw = vec4f(0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
+  // (a world: what lies on the land beyond is the world's own, from its coarse map)
+  // (everything else read from the fields there would be their edge smeared outward in straight stripes)
+  let wk = worldBlend(xz);
+  var farTall = 0.0;
+  if (wk > 0.0) {
+    let fw = worldAt(xz);
+    L = mix(L, vec4f(fw.a.x, fw.a.y, 0.0, 0.0), wk);
+    S = mix(S, vec4f(select(0.2, 1.0, fw.water > 0.01), S.y, fw.a.z, 0.0), wk); X = mix(X, vec4f(0.0, fw.a.w, 0.0, X.w), wk);
+    P = mix(P, vec4f(fw.b.x, fw.b.y, 0.0, fw.b.w), wk);
+    Vw = mix(Vw, vec4f(0.0, 0.0, 0.0, fw.water), wk);
+    E = mix(E, vec4f(0.0), wk);
+    farTall = fw.b.z;
+  }
+  if (beyond) { Vw = select(vec4f(0.0), Vw, F.world.z > 0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
   // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
   // lying across the wind beyond the desert, broken ground elsewhere)
   if (bk > 0.0) {
@@ -284,7 +335,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
   {
-    let gk = textureSampleLevel(tGr, sLin, uv, 0.0).x;
+    let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wk);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
@@ -346,6 +397,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   if (F.flora[0].w > 0.5) {
     var B = textureSampleLevel(tB, sLin, uv, 0.0);
     if (beyond) { B.x = 0.0; }
+    B.x *= 1.0 - wk;
     if (B.x > 0.004) {
       let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
       var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
@@ -436,7 +488,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     if (farW > 0.0) {
       xb = 0.25 * (textureSampleLevel(tX, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(o, -o), 0.0).y
                  + textureSampleLevel(tX, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(-o, -o), 0.0).y);
-      if (beyond) { xb *= F.farMat.w; }
+      if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
     }
     if (xb > 0.02) {
       let clump = smoothstep(0.35, 0.65, nMid.g * 0.6 + nNear.r * 0.4);

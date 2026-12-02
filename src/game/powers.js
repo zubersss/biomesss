@@ -109,6 +109,21 @@ export class Powers {
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
   }
   setMap(map) { this.map = map; }
+  // The window the simulation holds has moved through the world by (dx, dz) m: everything held in its coordinates
+  // moves the other way.
+  shift(dx, dz) {
+    const b = this.b;
+    for (let i = 0; i < 8; i++) { const k = i * 12; b[k] -= dx; b[k + 1] -= dz; b[k + 8] -= dx; b[k + 9] -= dz; }
+    for (const p of this.pulses) { p.args[0] -= dx; p.args[1] -= dz; p.args[10] -= dx; p.args[11] -= dz; }
+    this.sky.rainX -= dx; this.sky.rainZ -= dz; this.reticle.x -= dx; this.reticle.z -= dz;
+    this.hole.x -= dx; this.hole.z -= dz;
+    for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; }
+    for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
+    this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
+    for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder]) { o.x -= dx; o.z -= dz; }
+    if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
+    if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
+  }
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;

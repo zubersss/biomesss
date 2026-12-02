@@ -9,6 +9,7 @@ export function texture2D(device, label, w, h, format, usage) {
 export const USE = {
   get sim() { return TU().STORAGE_BINDING | TU().TEXTURE_BINDING | TU().COPY_DST | TU().COPY_SRC; },
   get sampled() { return TU().TEXTURE_BINDING | TU().COPY_DST; },
+  get still() { return TU().TEXTURE_BINDING | TU().COPY_DST | TU().COPY_SRC; },      // a picture that is only moved along with the window
   get target() { return TU().RENDER_ATTACHMENT | TU().TEXTURE_BINDING; },
   get targetRead() { return TU().RENDER_ATTACHMENT | TU().TEXTURE_BINDING | TU().COPY_SRC; },
 };

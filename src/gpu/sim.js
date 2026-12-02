@@ -6,6 +6,7 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
+import { shiftArray } from '../world/stream.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -13,6 +14,21 @@ const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
 const UNF = 'unfilterable-float';
 export const MAX_BRUSHES = 8;
 const CYCLE = 8;               // steps after which the pattern of current copies repeats (periods 1, 2, 4)
+// Moves the particles with the window (those it leaves behind are let go).
+const SHIFT_PARTICLES = /* wgsl */`
+struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+struct U { d : vec4f }
+@group(0) @binding(0) var<uniform> u : U;
+@group(0) @binding(1) var<storage, read_write> parts : array<Particle>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let i = id.x; if (i >= arrayLength(&parts)) { return; }
+  var p = parts[i];
+  if (p.life <= 0.0) { return; }
+  p.pos.x -= u.d.x; p.pos.z -= u.d.y;
+  if (p.pos.x < 0.0 || p.pos.z < 0.0 || p.pos.x > u.d.z || p.pos.z > u.d.z) { p.life = 0.0; }
+  parts[i] = p;
+}
+`;
 
 // How often each stage runs, for each level of "how coarse may the simulation be". [every n frames, on which one].
 // Arranged for the same load on every frame, from what the phone's benchmark measured each stage to cost at
@@ -116,8 +132,7 @@ export class Sim {
   async load(map, progress = () => {}) {
     const { device } = this; const n = map.n; this.n = n; this.map = map;
     this.sLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    this.tGround = texture2D(device, 'ground', n, n, 'r32float', USE.sampled | GPUTextureUsage.COPY_SRC);
-    device.queue.writeTexture({ texture: this.tGround }, map.ground, { bytesPerRow: n * 4 }, [n, n]);
+    this.tGround = texture2D(device, 'ground', n, n, 'r32float', USE.still);
     const Lf = this.field('L', n, F16), D = this.field('D', n, R32), H = this.field('H', n, R32), V = this.field('V', n, F16), F = this.field('F', n, F16);
     const S = this.field('S', n, F16), X = this.field('X', n, F16), A = this.field('A', n, F16), M = this.field('M', n, F16);
     const nw = Math.max(64, n >> 2);                 // wind and gravity: 4 cells of the map to one of theirs
@@ -134,14 +149,10 @@ export class Sim {
     const B = this.field('B', n, F16);               // flowers: how thickly they grow, petals left, scorched, frosted
     const Gr = this.field('Gr', n, F16);             // grass: how tall it stands now 0..1 (bloom grows it, a hard wind mows it, fire burns it)
     // as the map was built: fuel, crowns, flowers, grass (what bloom and rewind bring back); never changes
-    this.tOrig = texture2D(device, 'as built', n, n, 'rgba8unorm', USE.sampled);
-    { const d = new Uint8Array(n * n * 4), so = map.soil, bl = map.bloom, tl = map.tall; for (let k = 0; k < n * n; k++) { d[k * 4] = Math.round(255 * Math.min(1, so[k * 4])); d[k * 4 + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3])); d[k * 4 + 2] = bl ? bl[k] : 0; d[k * 4 + 3] = tl ? tl[k] : 0; }
-      device.queue.writeTexture({ texture: this.tOrig }, d, { bytesPerRow: n * 4 }, [n, n]); }
+    this.tOrig = texture2D(device, 'as built', n, n, 'rgba8unorm', USE.still);
     const Orig = { f: this.tOrig, type: 'float' };
     // ... and the sand, snow, water and ice as built (what turning time back brings back)
-    this.tL0 = texture2D(device, 'layers as built', n, n, 'rgba16float', USE.sampled);
-    { const d = new Uint16Array(n * n * 4), ly = map.layers, ice = map.ice; for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(ly[k * 4]); d[k * 4 + 1] = toHalf(ly[k * 4 + 1]); d[k * 4 + 2] = toHalf(ly[k * 4 + 3]); d[k * 4 + 3] = ice ? toHalf(ice[k]) : 0; }
-      device.queue.writeTexture({ texture: this.tL0 }, d, { bytesPerRow: n * 8 }, [n, n]); }
+    this.tL0 = texture2D(device, 'layers as built', n, n, 'rgba16float', USE.still);
     const L0 = { f: this.tL0, type: 'float' };
     // flowers can be grown anywhere now (the bloom power), so their stages run on every map
     this.hasFlowers = true;
@@ -157,10 +168,10 @@ export class Sim {
     const kn = n;
     // r: which kind of flower grows here; g: how tall the grass grew; b: how damp the ground is kept by the water
     // under it (a water table: the ground never dries below it); a: -
-    this.tKind = texture2D(device, 'flower kinds, grass, damp', kn, kn, 'rgba8unorm', USE.sampled);
-    { const d = new Uint8Array(kn * kn * 4), bk = map.bloomKind, tl = map.tall, dp = map.damp;
-      for (let k = 0; k < n * n; k++) { if (bk) d[k * 4] = bk[k]; if (tl) d[k * 4 + 1] = tl[k]; if (dp) d[k * 4 + 2] = dp[k]; }
-      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 4 }, [kn, kn]); }
+    this.tKind = texture2D(device, 'flower kinds, grass, damp', kn, kn, 'rgba8unorm', USE.still);
+    // (the pictures that never change are filled as the fields are: from the map, a rectangle at a time)
+    this.stills = [{ tex: this.tGround, name: 'ground', bytes: 4 }, { tex: this.tOrig, name: 'orig', bytes: 4 }, { tex: this.tL0, name: 'L0', bytes: 8 }, { tex: this.tKind, name: 'kind', bytes: 4 }];
+    for (const st of this.stills) this.writeRect(st.tex, n, 1, st.bytes, this.makeRect(st.name, n, 1, { i0: 0, j0: 0, w: n, h: n }), { i0: 0, j0: 0, w: n, h: n });
     const Kind = { f: this.tKind, type: 'float' };
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
 
@@ -212,35 +223,127 @@ export class Sim {
     this.reset();
   }
 
+  // What a field (or a picture that never changes) holds as the map was built, over a rectangle of its cells
+  // (r: { i0, j0, w, h }); f: the field's cells per side, depth its layers. Returns the data, or null for all zeros.
+  makeRect(name, fn, depth, r) {
+    const map = this.map, n = this.n, { i0, j0, w, h } = r, W = w * h;
+    const lp = this.lapse, t0 = map.meta.airTemp, cold = map.meta.coldest === undefined ? -40 : map.meta.coldest;
+    const each = (ch, Arr, fn2) => { const d = new Arr(W * ch); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) fn2(d, (j * w + i) * ch, (j0 + j) * n + i0 + i); return d; };
+    const ly = map.layers, so = map.soil, ice = map.ice, g = map.ground, t = Sim.halfTable;
+    switch (name) {
+      case 'L': return each(4, Uint16Array, (d, o, k) => { d[o] = toHalf(ly[k * 4]); d[o + 1] = toHalf(ly[k * 4 + 1]); d[o + 2] = toHalf(ly[k * 4 + 2]); });
+      case 'D': return each(1, Float32Array, (d, o, k) => { d[o] = ly[k * 4 + 3]; });
+      // the solid surface must agree exactly with what the 16-bit sand and snow hold
+      case 'H': return each(1, Float32Array, (d, o, k) => { d[o] = g[k] + t[toHalf(ly[k * 4])] + t[toHalf(ly[k * 4 + 1])] + (ice ? t[toHalf(ice[k])] : 0); });
+      case 'V': return each(4, Uint16Array, (d, o, k) => { d[o + 3] = toHalf(ly[k * 4 + 3]); if (ice) d[o + 2] = toHalf(ice[k]); });
+      // (the air cools with height; on the highest peaks of a world no colder than the place's coldest)
+      case 'S': return each(4, Uint16Array, (d, o, k) => { d[o] = toHalf(so[k * 4 + 2]); d[o + 1] = toHalf(Math.max(cold, t0 - Math.max(0, g[k]) * lp)); d[o + 2] = toHalf(so[k * 4]); });
+      case 'X': return each(4, Uint16Array, (d, o, k) => { d[o + 1] = toHalf(so[k * 4 + 3]); });
+      case 'G': case 'ground': return each(1, Float32Array, (d, o, k) => { d[o] = g[k]; });
+      // flowers: as thick as the map says, with all their petals
+      case 'B': { const bl = map.bloom; if (!bl) return null; const one = toHalf(1); return each(4, Uint16Array, (d, o, k) => { if (bl[k]) { d[o] = toHalf(bl[k] / 255); d[o + 1] = one; } }); }
+      case 'Gr': { const tl = map.tall; if (!tl) return null; return each(4, Uint16Array, (d, o, k) => { if (tl[k]) d[o] = toHalf(tl[k] / 255); }); }
+      case 'wind': { const d = new Uint16Array(W * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let q = 0; q < W; q++) { d[q * 4] = wx; d[q * 4 + 1] = wz; } return d; }
+      case 'grav': { const d = new Uint16Array(W * 4), one = toHalf(1); for (let q = 0; q < W; q++) d[q * 4] = one; return d; }
+      // lit everywhere to begin with; the shadows grow in over the first frames
+      case 'Sh': { const s2 = n / fn, d = new Uint16Array(W * 4);
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const c = ((j0 + j) * s2) * n + (i0 + i) * s2, hh = toHalf(g[c] + ly[c * 4] + ly[c * 4 + 1]), o = (j * w + i) * 4; d[o] = hh; d[o + 2] = hh; d[o + 3] = hh; }
+        return d; }
+      // as built: fuel, crowns, flowers, grass (what bloom and rewind bring back)
+      case 'orig': { const bl = map.bloom, tl = map.tall; return each(4, Uint8Array, (d, o, k) => { d[o] = Math.round(255 * Math.min(1, so[k * 4])); d[o + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3])); d[o + 2] = bl ? bl[k] : 0; d[o + 3] = tl ? tl[k] : 0; }); }
+      // ... and the sand, snow, water and ice as built (what turning time back brings back)
+      case 'L0': return each(4, Uint16Array, (d, o, k) => { d[o] = toHalf(ly[k * 4]); d[o + 1] = toHalf(ly[k * 4 + 1]); d[o + 2] = toHalf(ly[k * 4 + 3]); d[o + 3] = ice ? toHalf(ice[k]) : 0; });
+      // which kind of flower grows here; how tall the grass grew; how damp the water under it keeps the ground
+      case 'kind': { const bk = map.bloomKind, tl = map.tall, dp = map.damp; return each(4, Uint8Array, (d, o, k) => { if (bk) d[o] = bk[k]; if (tl) d[o + 1] = tl[k]; if (dp) d[o + 2] = dp[k]; }); }
+    }
+    return null;
+  }
+  writeRect(tex, fn, depth, bytes, data, r) {
+    if (!data) data = this._zeros(r.w * r.h * depth * bytes);
+    this.device.queue.writeTexture({ texture: tex, origin: [r.i0, r.j0, 0] }, data, { bytesPerRow: r.w * bytes, rowsPerImage: r.h }, [r.w, r.h, depth]);
+  }
+  _zeros(bytes) { if (!this._z || this._z.byteLength < bytes) this._z = new Uint8Array(bytes); return this._z.subarray(0, bytes); }
+  // How many metres one cell of a field covers (the air box and its map on the ground are twice the map's width).
+  _fieldCell(f) { return (f.name === 'C' || f.name === 'K' ? 2 : 1) * this.map.size / f.n; }
+
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
-    const { device, map } = this; const n = this.n;
+    const { map } = this;
     // The air cools with height so that it freezes exactly at the map's snow line.
     this.lapse = map.meta.airTemp / map.meta.snowLine;
-    const make = {
-      L: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(map.layers[k * 4]); d[k * 4 + 1] = toHalf(map.layers[k * 4 + 1]); d[k * 4 + 2] = toHalf(map.layers[k * 4 + 2]); } return d; },
-      D: () => { const d = new Float32Array(n * n); for (let k = 0; k < n * n; k++) d[k] = map.layers[k * 4 + 3]; return d; },
-      // the solid surface must agree exactly with what the 16-bit sand and snow hold
-      H: () => { const d = new Float32Array(n * n), t = Sim.halfTable, ice = map.ice; for (let k = 0; k < n * n; k++) d[k] = map.ground[k] + t[toHalf(map.layers[k * 4])] + t[toHalf(map.layers[k * 4 + 1])] + (ice ? t[toHalf(ice[k])] : 0); return d; },
-      V: () => { const d = new Uint16Array(n * n * 4), ice = map.ice; for (let k = 0; k < n * n; k++) { d[k * 4 + 3] = toHalf(map.layers[k * 4 + 3]); if (ice) d[k * 4 + 2] = toHalf(ice[k]); } return d; },
-      S: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) { d[k * 4] = toHalf(map.soil[k * 4 + 2]); d[k * 4 + 1] = toHalf(map.meta.airTemp - Math.max(0, map.ground[k]) * this.lapse); d[k * 4 + 2] = toHalf(map.soil[k * 4]); } return d; },
-      X: () => { const d = new Uint16Array(n * n * 4); for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map.soil[k * 4 + 3]); return d; },
-      wind: f => { const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let k = 0; k < f.n * f.n; k++) { d[k * 4] = wx; d[k * 4 + 1] = wz; } return d; },
-      G: () => new Float32Array(map.ground),
-      // flowers: as thick as the map says, with all their petals
-      B: () => { const d = new Uint16Array(n * n * 4), bl = map.bloom, one = toHalf(1); if (bl) for (let k = 0; k < n * n; k++) if (bl[k]) { d[k * 4] = toHalf(bl[k] / 255); d[k * 4 + 1] = one; } return d; },
-      // lit everywhere to begin with; the shadows grow in over the first frames
-      Sh: f => { const d = new Uint16Array(f.n * f.n * 4), k = n / f.n; for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) { const c = (j * k) * n + i * k, h = toHalf(map.ground[c] + map.layers[c * 4] + map.layers[c * 4 + 1]), o = (j * f.n + i) * 4; d[o] = h; d[o + 2] = h; d[o + 3] = h; } return d; },
-      Gr: () => { const d = new Uint16Array(n * n * 4), tl = map.tall; if (tl) for (let k = 0; k < n * n; k++) if (tl[k]) d[k * 4] = toHalf(tl[k] / 255); return d; },
-      grav: f => { const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1); for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one; return d; },
-    };
     for (const f of Object.values(this.fields)) {
-      const bytes = BYTES[f.format], cells = f.n * f.n * f.depth;
-      const data = make[f.name] ? make[f.name](f) : (f.format === R32 ? new Float32Array(cells) : new Uint16Array(cells * 4));
-      for (const t of f.tex) device.queue.writeTexture({ texture: t }, data, { bytesPerRow: f.n * bytes, rowsPerImage: f.n }, f.dims);
+      const r = { i0: 0, j0: 0, w: f.n, h: f.n }, data = this.makeRect(f.name, f.n, f.depth, r);
+      for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
     }
-    if (this.particleBuf) device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
+    if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
     this.steps = 0; this.probeReady = false; this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule];
+  }
+
+  // The window has moved through the world by (dx, dz) metres (whole steps; the map's arrays are already moved
+  // along and filled): every field is moved along with it on the GPU, and what comes in is set as the map has it,
+  // as reset() would. Fields are moved within their own two copies (the current one into the other, shifted, then
+  // back whole), the pictures that never change through a scratch picture of their own format.
+  shift(dx, dz) {
+    const { device } = this, n = this.n;
+    const strips = (fn, cellM) => {
+      const di = Math.round(dx / cellM), dj = Math.round(dz / cellM), out = [];
+      if (di > 0) out.push({ i0: fn - di, j0: 0, w: di, h: fn }); else if (di < 0) out.push({ i0: 0, j0: 0, w: -di, h: fn });
+      if (dj > 0) out.push({ i0: 0, j0: fn - dj, w: fn, h: dj }); else if (dj < 0) out.push({ i0: 0, j0: 0, w: fn, h: -dj });
+      return { di, dj, out };
+    };
+    const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
+    const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), fills = [];
+    const s = this.steps, k = this.schedule;
+    for (const f of Object.values(this.fields)) {
+      if (f.name === 'Fi') continue;                  // (the fine window wraps round: a step is a whole number of its widths)
+      const { di, dj, out } = strips(f.n, this._fieldCell(f)), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
+      moved(enc1, cur, oth, f.n, f.depth, di, dj);
+      for (const r of out) fills.push([oth, f, r]);
+      enc2.copyTextureToTexture({ texture: oth }, { texture: cur }, f.dims);
+    }
+    if (!this.scratch) this.scratch = {};
+    const stillFills = [];
+    for (const st of this.stills) {
+      const fmt = st.tex.format;
+      if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: 'scratch ' + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+      const { di, dj, out } = strips(n, this.map.cell);
+      moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
+      enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
+      for (const r of out) stillFills.push([st, r]);
+    }
+    device.queue.submit([enc1.finish()]);
+    for (const [t, f, r] of fills) this.writeRect(t, f.n, f.depth, BYTES[f.format], this.makeRect(f.name, f.n, f.depth, r), r);
+    for (const [st, r] of stillFills) this.writeRect(st.tex, n, 1, st.bytes, this.makeRect(st.name, n, 1, r), r);
+    device.queue.submit([enc2.finish()]);
+    // the particles, the fine window, and what was read back about the ground, moved likewise
+    this._shiftParticles(dx, dz);
+    const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
+    this.fineOrigin[0] -= fc; this.fineOrigin[1] -= fz; this.finePrev[0] -= fc; this.finePrev[1] -= fz;
+    const nw = this.coverN, ci = Math.round(dx / (this.map.size / nw)), cj = Math.round(dz / (this.map.size / nw));
+    const mv = (a, ch) => { shiftArray(a, nw, ch, ci, cj); };
+    mv(this.cover, 1); mv(this.coverWater, 1); mv(this.coverWind, 2);
+    // (what comes in: the cover as built, no water, the place's wind)
+    const m = this.map, cn = m.size / m.cell / nw;
+    for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
+      if (!(ci > 0 ? i >= nw - ci : ci < 0 ? i < -ci : false) && !(cj > 0 ? j >= nw - cj : cj < 0 ? j < -cj : false)) continue;
+      const q = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
+      this.cover[q] = m.cover[mk]; this.coverWater[q] = 0; this.coverWind[q * 2] = m.meta.wind[0]; this.coverWind[q * 2 + 1] = m.meta.wind[1];
+    }
+    this.coverGen = (this.coverGen || 0) + 1;            // (a read-back already on its way is about where the window was)
+    this.probeReady = false; this.probeHold = 3;
+  }
+  _shiftParticles(dx, dz) {
+    const { device } = this;
+    if (!this.pShift) {
+      this.shiftUBO = uniformBuffer(device, 'particles move', 4);
+      const lay = layout(device, 'particles move', [L.ubo(0, 'c'), L.buf(1, 'c')]);
+      this.bgShift = bindGroup(device, 'particles move', lay, [this.shiftUBO, this.particleBuf]);
+      this.pShift = device.createComputePipeline({ label: 'particles move', layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ code: SHIFT_PARTICLES }), entryPoint: 'main' } });
+    }
+    const u = this.shiftUBO.data; u[0] = dx; u[1] = dz; u[2] = this.map.size; device.queue.writeBuffer(this.shiftUBO, 0, u);
+    const enc = device.createCommandEncoder({ label: 'particles move' }), pass = enc.beginComputePass();
+    pass.setPipeline(this.pShift); pass.setBindGroup(0, this.bgShift); pass.dispatchWorkgroups(Math.ceil(this.maxParticles / 64)); pass.end();
+    device.queue.submit([enc.finish()]);
   }
 
   destroy() {
@@ -378,7 +481,7 @@ export class Sim {
     if (s % 16 === 3 && !cr.busy && !this.off.has('cover')) {
       const f = this.fields.cover;
       enc.copyTextureToBuffer({ texture: f.after(s, k) }, { buffer: cr.buf, bytesPerRow: f.n * 8 }, [f.n, f.n]);
-      cr.pending = true;
+      cr.pending = true; cr.gen = this.coverGen || 0;
     }
     return n;
   }
@@ -390,7 +493,8 @@ export class Sim {
       cr.pending = false; cr.busy = true;
       cr.buf.mapAsync(GPUMapMode.READ).then(() => {
         const src = new Uint16Array(cr.buf.getMappedRange()), t = Sim.halfTable, a = this.cover, b = this.coverWater, w = this.coverWind;
-        for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
+        // (read before the window last moved: about somewhere else)
+        if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
         cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
       }, () => { cr.busy = false; });
     }

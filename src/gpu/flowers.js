@@ -390,6 +390,13 @@ export class Flowers {
     }
   }
 
+  // The window has moved by (dx, dz) m: so does where bloom has grown things (what comes in has none).
+  shift(dx, dz) {
+    if (!this.grown) return;
+    const nb = this.nb, g = this.grown, di = Math.round(dx / this.block), dj = Math.round(dz / this.block), o = new Uint8Array(g.length);
+    for (let j = 0; j < nb; j++) for (let i = 0; i < nb; i++) { const si = i + di, sj = j + dj; if (si >= 0 && sj >= 0 && si < nb && sj < nb) o[j * nb + i] = g[sj * nb + si]; }
+    g.set(o);
+  }
   // Back to the map as built (a new place, or the world reset).
   clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; }
 

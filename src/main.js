@@ -5,6 +5,8 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { loadMap } from './world/map.js';
+import { WorldStream } from './world/stream.js';
+import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
 import { Powers, NAMES, sizeLabel } from './game/powers.js';
@@ -26,7 +28,7 @@ const player = new Player();
 const camera = new FollowCamera();
 
 const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
-let gpu = null, engine = null, map = null, governor = null;
+let gpu = null, engine = null, map = null, governor = null, stream = null;
 let playing = false, paused = false, lastHint = '', lastStep = 0;
 let bench = null;
 const gpuErrors = [];
@@ -123,10 +125,19 @@ async function play(placeId) {
     }
     await pacer.calibrate();
     shell.loading('Loading', 0.08, 'Building the land');
+    if (stream) { stream.destroy(); stream = null; }
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     powers.setMap(map); powers.reset();
     setPlace(map.meta);
     around.top = Math.max(0, map.meta.seaLevel) + SKY;
+    // a place that is a world: the window follows the player through it (unless told to stay, for tests), the far
+    // land is drawn to the world's edge, and a flyer may go well over its highest ground
+    camera.far = map.world ? 30000 : 9000;
+    if (map.world) {
+      const f = new Float32Array(map.world.coarse.data.buffer); let hi = -1e9; for (let k = 0; k < f.length; k += 4) if (f[k] > hi) hi = f[k];
+      around.top = Math.max(around.top, hi + 700);
+      if (!params.has('nostream')) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, () => new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' }));
+    }
     if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
@@ -248,6 +259,28 @@ function updateWhirls(dt) {
 }
 
 let clock = () => performance.now();        // tests may replace the clock to run the benchmark's script in fast motion
+
+// The window the simulation holds moves a step through the world once the player is more than a step from its
+// middle and the tiles coming in are built: on one frame the slow part (springs and plants sorted for the window
+// as it will be), on the next the move itself; everything held in window coordinates then moves the other way.
+function followWindow() {
+  stream.update(player.x, player.z);
+  if (stream.error) { events.mark('tiles: ' + String(stream.error).slice(0, 120)); stream.error = null; }
+  const [wx, wz] = stream.wanted(player.x, player.z);
+  if (wx === stream.x0 && wz === stream.z0) return;
+  if (!stream.ready(wx, wz)) return;
+  const pre = stream.prepared;
+  if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) { stream.prepare(map, wx, wz); return; }
+  const t = performance.now();
+  const [dx, dz] = stream.move(map, wx, wz);
+  map.world.x0 = stream.x0; map.world.z0 = stream.z0;
+  engine.shift(dx, dz);
+  player.x -= dx; player.z -= dz;
+  camera.shift(dx, dz); powers.shift(dx, dz);
+  for (const v of devils) { v.x -= dx; v.z -= dz; }
+  for (let i = 0; i < 4; i++) { world.whirls[i * 4] -= dx; world.whirls[i * 4 + 1] -= dz; }
+  events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
+}
 function frame(t, interval) {
   if (!playing || paused) return;
   // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
@@ -294,8 +327,13 @@ function frame(t, interval) {
     if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing to land', 6000); }
   }
   touch.setFlying(player.flying);
-  // The rim of the map is a wall of storm: the air closes in and the wind there pushes back, harder the further out.
-  const edge = player.stormWall(dt, map.size, EDGE);
+  // A world: the window the simulation holds follows the player.
+  if (stream) followWindow();
+  // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes
+  // back, harder the further out.
+  const edge = player.stormWall(dt, map.size, EDGE, stream ? [-stream.x0, -stream.z0, WORLD - stream.x0, WORLD - stream.z0] : null);
+  // (should the builders fall behind a fast flyer, the window's own edge holds them until it catches up)
+  if (stream && !map.inside(player.x, player.z, 160)) { player.x = Math.max(160, Math.min(map.size - 160, player.x)); player.z = Math.max(160, Math.min(map.size - 160, player.z)); }
   // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
@@ -456,7 +494,7 @@ shell.onMenu = act => {
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
   else if (act === 'reset') { engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
-  else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); shell.leavePlay(); shell.showStart(AVAILABLE); }
+  else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {
   sound.pause(document.hidden || paused || !playing);
@@ -464,7 +502,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { devils, forced, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

@@ -207,19 +207,21 @@ export class Player {
   // back toward the middle, harder the further out. A flyer meets it head on: the air thickens against flying
   // outward, so even at full speed they are stopped short of the edge. Returns how far into the storm the player
   // is, 0..1.
-  stormWall(dt, size, zone = 150) {
-    const rim = Math.min(this.x, this.z, size - this.x, size - this.z), edge = Math.max(0, Math.min(1, 1 - rim / zone));
+  // (lo, hi: the square the player is kept in, [x0, z0] to [x1, z1]; a plain number: 0 to it each way)
+  stormWall(dt, size, zone = 150, lo = null) {
+    const x0 = lo ? lo[0] : 0, z0 = lo ? lo[1] : 0, x1 = lo ? lo[2] : size, z1 = lo ? lo[3] : size;
+    const rim = Math.min(this.x - x0, this.z - z0, x1 - this.x, z1 - this.z), edge = Math.max(0, Math.min(1, 1 - rim / zone));
     if (edge > 0) {
-      const cx = size / 2 - this.x, cz = size / 2 - this.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
+      const cx = (x0 + x1) / 2 - this.x, cz = (z0 + z1) / 2 - this.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
       this.vx += cx / cl * push; this.vz += cz / cl * push;
       if (this.flying) {
         const out = -(this.vx * cx + this.vz * cz) / cl;
         if (out > 0) { const cut = out * (1 - Math.exp(-4 * edge * dt)); this.vx += cx / cl * cut; this.vz += cz / cl * cut; }
       }
-      this.x = Math.max(6, Math.min(size - 6, this.x)); this.z = Math.max(6, Math.min(size - 6, this.z));
+      this.x = Math.max(x0 + 6, Math.min(x1 - 6, this.x)); this.z = Math.max(z0 + 6, Math.min(z1 - 6, this.z));
       if (this.flying) {
-        if ((this.x <= 6 && this.vx < 0) || (this.x >= size - 6 && this.vx > 0)) this.vx = 0;
-        if ((this.z <= 6 && this.vz < 0) || (this.z >= size - 6 && this.vz > 0)) this.vz = 0;
+        if ((this.x <= x0 + 6 && this.vx < 0) || (this.x >= x1 - 6 && this.vx > 0)) this.vx = 0;
+        if ((this.z <= z0 + 6 && this.vz < 0) || (this.z >= z1 - 6 && this.vz > 0)) this.vz = 0;
       }
     }
     return edge;
