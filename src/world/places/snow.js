@@ -14,7 +14,7 @@ import { settle, drain } from '../settle.js';
 
 export const meta = {
   id: 'snow', name: 'Snow mountain', size: 3072, n: 1024, seaLevel: -500,
-  start: [1392, 1716], startYaw: 0.72,          // on the moraine below the lake, looking up the valley to the peak
+  start: [1404, 1716], startYaw: 0.72,          // on the moraine below the lake (on the bank of the frozen creek), looking up the valley to the peak
   wind: [4.5, 1.0],           // prevailing wind, m/s (x, z): from the west. Under the 5 m/s that moves loose snow on the
                               // flat but for the gusts, so that it smokes off the ridges and windward slopes, where the air
                               // speeds up, while the valley floor lies still
