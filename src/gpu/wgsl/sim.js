@@ -1361,7 +1361,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // motes of growth, snow and sand falling from the sky, a geyser's jet
         else if (b.p.w == 6.0) { sparks += b.d.z * (1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0; }
         else if (b.p.w == 7.0) { if (b.d.w < 0.5) { dusty += f * b.d.z * 0.6; } else { let band = 1.0 - smoothstep(0.4, 1.2, strokeDist(b, q) / max(b.p.z, 0.5)); rubble += band * b.d.z * 0.8; dusty += band * 0.5; } }
-        else if (b.p.w == 8.0) { bombs += f * min(b.d.z * 1.2, 0.35); }
+        else if (b.p.w == 8.0) { bombs += f * min(b.d.z * 0.25, 0.06); }
         else if (b.p.w == 9.0) { motes += f * b.d.z * 0.25; }
         else if (b.p.w == 10.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySnow += f * min(b.d.z * 60.0, 3.0); } }
         else if (b.p.w == 11.0) { if (b.d.w < 0.5 || b.d.w > 1.5) { skySand += f * min(b.d.z * 60.0, 3.0); } }
