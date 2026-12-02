@@ -84,7 +84,7 @@ export function generate(v, seed, progress, info) {
   const damp = new Uint8Array(N);             // the water table: the least wetness each cell keeps (0..255 = 0..1)
   // (worked out on the way)
   const wat = new Float32Array(N), rel = new Float32Array(N), mid = new Float32Array(N), swl = new Float32Array(N), det = new Float32Array(N), expA = new Float32Array(N);
-  const vmA = new Float32Array(N), vlA = new Float32Array(N), escA = new Float32Array(N), edgeA = new Float32Array(N), hillA = new Float32Array(N), benchA = new Float32Array(N);
+  const vmA = new Float32Array(N), vlA = new Float32Array(N), escA = new Float32Array(N), edgeA = new Float32Array(N), hillA = new Float32Array(N), benchA = new Float32Array(N), footA = new Float32Array(N);
   const rockA = new Float32Array(N), gravA = new Float32Array(N), wetA = new Float32Array(N), shoreA = new Float32Array(N), marshA = new Float32Array(N), pondL = new Float32Array(N).fill(-Infinity);
   const x0v = X0, z0v = Z0, x1v = X0 + size, z1v = Z0 + size;
   const prog = f => { if (progress) progress(f); };
@@ -93,8 +93,8 @@ export function generate(v, seed, progress, info) {
   // of them shows anyway)
   const L1 = grid(v, coarse ? 42 : 12, 2, (x, z, o) => { o[0] = NZ.big(x, z); o[1] = NZ.plat(x, z); });
   const SA = {};
-  const L2 = grid(v, 12, 3, (x, z, o) => { o[0] = NZ.mid(x, z); o[1] = NZ.swell(x, z); W.axisAt(x, z, SA); o[2] = W.needGully(x, z, SA.dAx) ? NZ.gully(x, z) : 0; });
-  const L3 = grid(v, 48, 6, (x, z, o) => { o[0] = NZ.reg(x, z); o[1] = NZ.chr(x, z); o[2] = NZ.msk(x, z); o[3] = NZ.ring(x, z); o[4] = NZ.exp(x, z); o[5] = NZ.ls(x, z); });
+  const L2 = grid(v, coarse ? 42 : 12, 3, (x, z, o) => { o[0] = NZ.mid(x, z); o[1] = NZ.swell(x, z); W.axisAt(x, z, SA); o[2] = W.needGully(x, z, SA.dAx) ? NZ.gully(x, z) : 0; });
+  const L3 = grid(v, coarse ? 96 : 48, 6, (x, z, o) => { o[0] = NZ.reg(x, z); o[1] = NZ.chr(x, z); o[2] = NZ.msk(x, z); o[3] = NZ.ring(x, z); o[4] = NZ.exp(x, z); o[5] = NZ.ls(x, z); });
   const L4 = fine ? grid(v, 6, 1, (x, z, o) => { o[0] = NZ.det(x, z); }) : null;
   prog(0.1);
 
@@ -111,7 +111,7 @@ export function generate(v, seed, progress, info) {
       W.axisAt(x, z, s);
       ground[k] = W.land(x, z, s, o, true);
       rel[k] = o.rel; mid[k] = s.mid; swl[k] = s.swell; det[k] = s.det; expA[k] = B[9];
-      vmA[k] = o.vm; vlA[k] = o.vl; escA[k] = o.esc; edgeA[k] = o.e; hillA[k] = o.hill; benchA[k] = o.bench;
+      vmA[k] = o.vm; vlA[k] = o.vl; escA[k] = o.esc; edgeA[k] = o.e; hillA[k] = o.hill; benchA[k] = o.bench; footA[k] = o.foot;
     }
   }
   prog(0.35);
@@ -132,7 +132,7 @@ export function generate(v, seed, progress, info) {
   const M = 300;
   for (const L of W.lakeB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(L.x, L.z, L.reach, (x, z, k) => W.lakeApply(L, x, z, st, mid[k], swl[k]));
   for (const O of W.oxB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(O.x, O.z, O.reach, (x, z, k) => W.oxApply(O, x, z, st, swl[k]));
-  for (const b of W.knollB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(b.x, b.z, b.r * 1.5, (x, z) => W.knollApply(b, x, z, st));
+  for (const b of W.knollB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(b.x, b.z, b.reach, (x, z) => W.knollApply(b, x, z, st));
   for (const p of W.pondB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(p.x, p.z, p.reach, (x, z) => W.pondApply(p, x, z, st));
   prog(0.45);
 
@@ -181,10 +181,10 @@ export function generate(v, seed, progress, info) {
     }
     // far: the lattice, from the valley's axis (the creek's way without its small swings): a floor as wide as they
     // swing, then broad gentle sides
-    const { VX, VZ, VQ, belt } = c, nv = VX.length;
+    const { VX, VZ, VQ, VB } = c, nv = VX.length;
     const Pq = t => { const a = Math.floor(t), b = Math.min(m - 1, a + 1); return P[a] + (P[b] - P[a]) * (t - a); };
     for (let q = 0; q + 1 < nv; q += 3) {
-      const e = Math.min(nv - 1, q + 3), ax = VX[q], az = VZ[q], bx = VX[e], bz = VZ[e], f0 = blendOf(c, S[Math.floor(VQ[q])]);
+      const e = Math.min(nv - 1, q + 3), ax = VX[q], az = VZ[q], bx = VX[e], bz = VZ[e], f0 = blendOf(c, S[Math.floor(VQ[q])]), belt = Math.max(VB[q], VB[e]);
       if (f0 <= 0) continue;
       const R = 60 + (belt + 420) * f0;
       const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - R - gx0) / GS)), i1 = Math.min(gn - 1, Math.floor((Math.max(ax, bx) + R - gx0) / GS));
@@ -300,15 +300,14 @@ export function generate(v, seed, progress, info) {
   // slopes over its wide cells, so it starts lower)
   const rs0 = coarse ? 0.3 : 0.5, rs1 = coarse ? 0.62 : 0.95;
   const lone = 0.07, oneOver = 1 / (2 * cell), GF = {}, GFL = [GF];
-  for (let j = 0; j < n; j++) {
-    const z = Z0 + (j + 0.5) * cell, jm = j > 0 ? j - 1 : j, jp = j < n - 1 ? j + 1 : j;
-    for (let i = 0; i < n; i++) {
+  // (a cell at a time, in a function of its own: the compiler does better with it than with one loop as long as this)
+  const paintCell = (i, j, z, jm, jp) => {
       const x = X0 + (i + 0.5) * cell, k = j * n + i, im = i > 0 ? i - 1 : i, ip = i < n - 1 ? i + 1 : i;
       const gx = (ground[j * n + ip] - ground[j * n + im]) * oneOver * 2 / (ip - im), gz = (ground[jp * n + i] - ground[jm * n + i]) * oneOver * 2 / (jp - jm);
       const sl = Math.sqrt(gx * gx + gz * gz), h = ground[k];
-      const water = wat[k], e = edgeA[k], esc = escA[k], vm = vmA[k], bluff = 4 * vm * (1 - vm), hill = hillA[k], bench = benchA[k];
+      const water = wat[k], e = edgeA[k], esc = escA[k], vm = vmA[k], bluff = 4 * vm * (1 - vm), hill = hillA[k], bench = benchA[k], foot = footA[k];
       const rS = smooth(rs0, rs1, sl);
-      let rock = Math.max(rockA[k], rS * (0.5 + 0.5 * Math.max(e, esc, bluff)), esc * smooth(rs0 * 0.45, rs0, sl) * 0.85, e * smooth(rs0 * 0.35, rs0 * 0.85, sl) * 0.9);
+      let rock = Math.max(rockA[k], rS * (0.5 + 0.5 * Math.max(e, esc, bluff)), esc * smooth(rs0 * 0.45, rs0, sl) * 0.85 * smooth(-0.1, 0.1, swl[k] + 0.4 * (sl - rs0)), e * smooth(rs0 * 0.35, rs0 * 0.85, sl) * 0.6 * smooth(-0.15, 0.1, swl[k] + 0.5 * (sl - rs0)));
       let gravel = Math.max(gravA[k], e * smooth(rs0 * 0.2, rs0 * 0.6, sl) * 0.45);
       const open = (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1);
       const wetN = wetA[k], marsh = marshA[k], cv = smooth(0.5, 5, cutA[k]), r1 = rel[k] * (1 - vm) * (1 - cv);
@@ -333,7 +332,7 @@ export function generate(v, seed, progress, info) {
       // ---- tall grass: taller and greener in the swales, on the floodplain and by water; in broad expanses of very
       // tall grass and of short; shorter among the flowers, short turf under the giants and on shores and rock
       const ex = expA[k], expanse = smooth(0.0, 0.22, ex), short = smooth(-0.05, -0.25, ex);
-      let grass = Math.min(1, 0.56 + 0.22 * sw - 0.1 * cr + 0.27 * expanse - 0.2 * short + 0.18 * vm + 0.12 * cv + 0.2 * wetN - 0.22 * hill - 0.1 * bench);
+      let grass = Math.min(1, 0.56 + 0.22 * sw - 0.1 * cr + 0.27 * expanse - 0.2 * short + 0.18 * vm + 0.08 * cv + 0.2 * wetN - 0.22 * hill - 0.15 * bench + 0.15 * foot);
       grass *= 1 - 0.62 * Math.min(1, bloomHere * 1.4);
       grass = grass * (1 - giant) + 0.10 * giant;
       grass = Math.max(grass, 0.9 * marsh);
@@ -350,7 +349,7 @@ export function generate(v, seed, progress, info) {
         creekTrees = c.home && sAt < c.sExit ? 0 : 0.75 * smooth(c.half + 2, c.half + 6, cd) * smooth(c.half + 26, c.half + 12, cd) * smooth(-0.15, 0.2, fbm(sAt / 450, 2.7 + c.ci, 2, seed + 123));
         inBed = smooth(c.half + 0.4, c.half - 0.6, cd); bankC = smooth(c.half - 0.7, c.half + 0.3, cd) * smooth(c.half + 5.8, c.half + 1.8, cd);
       }
-      let thorn = Math.max(lone * (1 - e) * (1 - 0.6 * vm), grv[k], riverTrees, creekTrees,
+      let thorn = Math.max(lone * (1 - e) * (1 - 0.6 * vm), grv[k], foot * 0.5 * smooth(-0.15, 0.15, swl[k]), riverTrees, creekTrees,
         wetN * smooth(0.95, 0.5, wetN) * 2.2 * smooth(-0.2, 0.2, patch)) * open * off * (1 - 0.8 * marsh);
       if (cd < Infinity) thorn *= smooth(ckHalf + 1.8, ckHalf + 7.8, cd);
       const pine = Math.min(1, esc * 0.55 * smooth(0.12, 0.4, sl) + e * 0.4 * smooth(0.1, 0.35, sl) * (1 - 0.5 * e) + bluff * 0.3 * smooth(0.12, 0.35, sl) + hill * 0.6 * smooth(0.1, 0.3, sl)) *
@@ -364,7 +363,7 @@ export function generate(v, seed, progress, info) {
       const shrub = about * smooth(0.0, 0.3, patch + 0.1) * off, scrub = Math.max(about * smooth(0.1, -0.2, patch) * off, e * 0.3 * (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1));
       // ---- the water table: wet swales, pond and lake shores (by how little they stand above the water), the
       // floodplain, the creeks' banks; dry crests, drier still in the badlands
-      let wet = water > 0 ? 1 : Math.max(0.05, 0.75 * smooth(1.2, 0.15, h - pondL[k]), 0.45 * smooth(0.05, 0.35, -mid[k]) * (1 - vm), 0.5 * vm, 0.35 * cv, marsh * 0.95,
+      let wet = water > 0 ? 1 : Math.max(0.05, 0.75 * smooth(1.2, 0.15, h - pondL[k]), 0.45 * smooth(0.05, 0.35, -mid[k]) * (1 - vm), 0.5 * vm, 0.35 * cv, 0.5 * foot, marsh * 0.95,
         rd < Infinity ? 0.8 * smooth(rh + 60, rh + 8, rd) : 0, cd < Infinity ? Math.max(0.85 * smooth(1.5, 0.2, above) * smooth(25, 5, cd), inBed) : 0) * (water > 0 ? 1 : 1 - 0.6 * e);
       // ---- what the creek's bed takes away, and gives (pebbles)
       grass *= 1 - inBed; gravel = Math.max(gravel, 0.75 * inBed);
@@ -374,7 +373,7 @@ export function generate(v, seed, progress, info) {
       if (rd < Infinity && water <= 0) sand = Math.max(sand, 0.08 * smooth(rh - 1, rh + 2, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - smooth(0.15, 0.3, sl)), 0.16 * rbar * (1 - smooth(0.12, 0.25, sl)));
       sand *= 1 - inBed;
       const litter = water > 0 ? 0 : grass * 0.003 * (1 - smooth(0.25, 0.6, grass)) * (1 - inBed);
-      const green = Math.min(1, Math.max(0, 0.42 + 0.26 * sw - 0.16 * cr + 0.3 * wetN + 0.22 * vm + 0.18 * cv + 0.3 * marsh + 0.25 * Math.max(inBed, bankC) - 0.3 * e - 0.06 * esc + 0.12 * expanse - 0.14 * hill - 0.1 * bench));
+      const green = Math.min(1, Math.max(0, 0.42 + 0.26 * sw - 0.16 * cr + 0.3 * wetN + 0.22 * vm + 0.1 * cv + 0.3 * marsh + 0.25 * Math.max(inBed, bankC) - 0.3 * e - 0.06 * esc + 0.12 * expanse - 0.14 * hill - 0.18 * bench + 0.25 * foot));
       layers[k * 4] = water > 0 ? 0 : sand; layers[k * 4 + 2] = litter; layers[k * 4 + 3] = water > 0 ? water : 0;
       damp[k] = Math.round(255 * Math.min(1, wet));
       soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, pine * 0.6)) * (1 - inBed);
@@ -385,7 +384,10 @@ export function generate(v, seed, progress, info) {
       tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
       paint[k * 4] = Math.round(255 * Math.min(1, rock)); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
       paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)));
-    }
+  };
+  for (let j = 0; j < n; j++) {
+    const z = Z0 + (j + 0.5) * cell, jm = j > 0 ? j - 1 : j, jp = j < n - 1 ? j + 1 : j;
+    for (let i = 0; i < n; i++) paintCell(i, j, z, jm, jp);
     if ((j & 63) === 0) prog(0.62 + 0.3 * j / n);
   }
 

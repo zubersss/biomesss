@@ -13,7 +13,7 @@
 //   scattered  : ponds (thick in the pothole country), rocky knolls, fields of giant flowers (each kind in a country
 //                of its own), meadows of small flowers, groves of thorn trees; each from a square of the world's own
 //                grid, the same in every view
-import { fbm, ridged, smooth } from '../noise.js';
+import { fbm, ridged, smooth, noise2 } from '../noise.js';
 import { WORLD, HOME, rand2 } from '../region.js';
 import { curve } from '../line.js';
 
@@ -96,7 +96,11 @@ function build(seed) {
     swell: (x, z) => fbm((x - HOME) / 110, (z - HOME) / 110, 2, seed + 17),
     det: (x, z) => fbm((x - HOME) / 60, (z - HOME) / 60, 3, seed + 7),
     plat: (x, z) => fbm(x / 4200, z / 4200, 4, seed + 203),
-    gully: (x, z) => ridged(x / 320, z / 320, 3, seed + 215),
+    // (turned and warped, so that its crests run no way in particular)
+    gully: (x, z) => {
+      const wx = x + 140 * noise2(x / 760, z / 760, seed + 217), wz = z + 140 * noise2(x / 760, z / 760, seed + 219);
+      return ridged((wx * 0.862 - wz * 0.507) / 320, (wx * 0.507 + wz * 0.862) / 320, 3, seed + 215);
+    },
     reg: (x, z) => fbm(x / 6500, z / 6500, 3, seed + 201),
     chr: (x, z) => fbm(x / 5200, z / 5200, 2, seed + 207),
     exp: (x, z) => fbm(x / 2600, z / 2600, 3, seed + 209),
@@ -199,17 +203,20 @@ function build(seed) {
     const sx = x - START[0], sz = z - START[1], s2 = sx * sx + sz * sz;
     if (s2 < 90000) h += 9 * smooth(300, 0, Math.sqrt(s2));          // the low hill where the game opens
     h += s.det * 1.2;
-    o.ow = ow; o.esc = 0; o.bench = 0; o.e = 0; o.hill = 0; o.vm = 0; o.vl = 0;
+    o.ow = ow; o.esc = 0; o.bench = 0; o.foot = 0; o.e = 0; o.hill = 0; o.vm = 0; o.vl = 0;
     if (ow > 0) {
       // broad swells, the fall to the south-east, the land rising away from the river
       let wt = 12 + 55 * s.ls + 40 * (s.reg - REG0) - 0.0005 * (x - HC) - 0.0004 * (z - HC) + 16 * (smooth(250, 5200, s.dAx) - RISE0);
       // plateaus in some country, in one or two steps, each with a steep face under a ledge of rock
       const pm = smooth(0.0, 0.07, s.msk) * smooth(1700, 3400, hd);
       if (pm > 0) {
-        const u1 = (s.plat - 0.10) / 0.009, u2 = (s.plat - 0.25) / 0.009;
-        wt += pm * (20 * cuesta(u1) + 14 * cuesta(u2));
+        // (the faces wander in and out, in spurs and bays some 100-200 m deep)
+        const pl = s.plat + 0.04 * s.mid, u1 = (pl - 0.10) / 0.026, u2 = (pl - 0.25) / 0.026;
+        wt += pm * (22 * cuesta(u1) + 14 * cuesta(u2));
         o.esc = pm * Math.max(0, 1 - Math.abs(u1 + 0.05) / 0.6, 1 - Math.abs(u2 + 0.05) / 0.6);
         o.bench = pm * smooth(-0.2, 1.2, u1);
+        // (and at the foot of each face, where water seeps out: greener, with trees)
+        o.foot = pm * Math.max(smooth(-2.2, -1.1, u1) * smooth(0.0, -0.4, u1), smooth(-2.2, -1.1, u2) * smooth(0.0, -0.4, u2));
       }
       h += wt * ow;
     }
@@ -229,8 +236,9 @@ function build(seed) {
         if (bad > 0) {
           let rb = 48 * smooth(0.12, 0.21, ul + 0.09 * (g - 0.35)) + 60 * smooth(0.22, 1.0, ul) * (0.75 + 0.5 * (s.chr + 0.5))
             - 40 * g * smooth(0.10, 0.34, ul) * (1 - 0.4 * smooth(0.75, 1, ul));
-          const q = rb / 7, fq = Math.floor(q);
-          rh += bad * (fq + smooth(0.4, 0.9, q - fq)) * 7;
+          // (in benches some 11 m high, their edges wandering across the slope)
+          const qo = 1.5 * s.ring, q = rb / 11 + qo, fq = Math.floor(q);
+          rh += bad * (rb + 0.65 * smooth(0.02, 0.12, ul) * ((fq + smooth(0.3, 0.95, q - fq) - qo) * 11 - rb));
         }
         if (bad < 1) {
           const rise = smooth(0.02, 0.55, ul);
@@ -245,7 +253,7 @@ function build(seed) {
       const band = smooth(hw - 90, hw + 30, s.dAx) * smooth(hw + bw + 60, hw + bw - 60, s.dAx);
       const dEff = s.dAx - 110 * (s.gully - 0.4) * band;
       const vm = smooth(hw + bw, hw, dEff);
-      if (vm > 0) { const vl = tab(VL, s.tS); h += (vl + 0.55 * s.det - h) * vm; o.vm = vm; o.vl = vl; }
+      if (vm > 0) { const vl = tab(VL, s.tS); h += (vl + 0.55 * s.det - h) * vm; o.vm = vm; o.vl = vl; o.esc *= 1 - vm; o.bench *= 1 - vm; o.foot *= 1 - vm; }
     }
     return h;
   }
@@ -402,14 +410,16 @@ function build(seed) {
     let sExit = 0; if (c.home) for (const d of D) if (homeDist(d[0], d[1]) < 0) sExit = d[2];
     const lam = 330 + 140 * rnd(ci, 3, 0), amp = 28 + 22 * rnd(ci, 3, 1), ph0 = rnd(ci, 3, 2) * 6.283;
     const lam2 = 1700 + 1000 * rnd(ci, 3, 3), amp2 = 120 + 110 * rnd(ci, 3, 4), ph1 = rnd(ci, 3, 5) * 6.283;
-    const WX = [], WZ = [], VX = [], VZ = [];
+    const WX = [], WZ = [], VX = [], VZ = [], VB = [];
     for (let i = 0; i < D.length; i++) {
       const a = Math.max(0, i - 1), b = Math.min(D.length - 1, i + 1), tx = D[b][0] - D[a][0], tz = D[b][1] - D[a][1], tl = Math.sqrt(tx * tx + tz * tz) || 1, s = D[i][2];
       const taper = smooth(0, 200, s - (c.home ? sExit + 60 : 0)) * smooth(total, total - 160, s);
-      const taper2 = smooth(0, 900, s - (c.home ? sExit + 60 : 0)) * smooth(total, total - 800, s);
+      const taper2 = smooth(0, 900, s - (c.home ? sExit + 60 : 0)) * smooth(total, total - 800, s) * (0.35 + 1.1 * smooth(-0.25, 0.25, n1(s / 2600, 20 + ci)));
+      const ph = s / lam2 * 6.283 + ph1 + 5 * n1(s / 3000, 30 + ci);
       const off = amp * taper * (Math.sin(s / lam * 6.283 + ph0) + 0.45 * Math.sin(s / lam * 15.1 + ph0 * 2)) * (0.7 + 0.6 * n1(s / 1500, 10 + ci))
-        + amp2 * taper2 * Math.sin(s / lam2 * 6.283 + ph1);
-      const off2 = amp2 * taper2 * Math.sin(s / lam2 * 6.283 + ph1);
+        + amp2 * taper2 * Math.sin(ph);
+      const off2 = amp2 * taper2 * Math.sin(ph);
+      VB.push((amp + 14) * (0.55 + 1.3 * smooth(-0.25, 0.25, n1(s / 1400, 40 + ci))));
       WX.push(D[i][0] - tz / tl * off); WZ.push(D[i][1] + tx / tl * off);
       VX.push(D[i][0] - tz / tl * off2); VZ.push(D[i][1] + tx / tl * off2);
     }
@@ -419,7 +429,7 @@ function build(seed) {
       while (next <= acc + l) { const f = (next - acc) / l; X.push(WX[i - 1] + (WX[i] - WX[i - 1]) * f); Z.push(WZ[i - 1] + (WZ[i] - WZ[i - 1]) * f); S.push(next); next += 3; } acc += l; VQ.push(acc / 3); } }
     for (let i = 0; i < VQ.length; i++) VQ[i] = Math.min(VQ[i], X.length - 1);
     const home = !!c.home;
-    return { ci, home, lake: c.lake, X, Z, S, m: X.length, sExit: home ? sExit : -1e9, VX, VZ, VQ, belt: amp + 14,
+    return { ci, home, lake: c.lake, X, Z, S, m: X.length, sExit: home ? sExit : -1e9, VX, VZ, VQ, VB,
       half: home ? 2.2 : 3.0 + 0.8 * rnd(ci, 4, 0), bank: home ? 2 : 2.5, depth: home ? 0.8 : 1.0, fall: home ? 0.0005 : 0.0004, water: home ? 0.06 : 0.08 };
   });
   const creekB = bucket(); W.creekB = creekB;
@@ -433,7 +443,7 @@ function build(seed) {
   const giants = W.giants = H_GIANTS.map(g => ({ ...g, x: g.x + HOME, z: g.z + HOME, home: true }));
   const pondB = bucket(), knollB = bucket(), giantB = bucket();
   for (const p of ponds) { p.reach = p.r * 2.6; pondB.add(p, p.x - p.reach, p.z - p.reach, p.x + p.reach, p.z + p.reach); }
-  for (const b of knolls) knollB.add(b, b.x - b.r * 1.6, b.z - b.r * 1.6, b.x + b.r * 1.6, b.z + b.r * 1.6);
+  for (const b of knolls) { b.reach = b.r * 1.5; knollB.add(b, b.x - b.r * 1.6, b.z - b.r * 1.6, b.x + b.r * 1.6, b.z + b.r * 1.6); }
   for (const g of giants) giantB.add(g, g.x - g.r - 40, g.z - g.r - 40, g.x + g.r + 40, g.z + g.r + 40);
   const SB = {};
   // land, valley and lakes at a spot (what ponds are set into)
@@ -476,10 +486,11 @@ function build(seed) {
       const dens = 0.06 + 0.6 * smooth(0.0, 0.3, fbm(x / 4500, z / 4500, 2, seed + 421));
       if (r0(2) > dens) continue;
       const r = 50 + 75 * r0(3), h = (11 + 14 * r0(4)) * Math.sqrt(r / 90);
-      if (!clear(x, z, r * 1.5)) continue;
-      if (near(pondB, x, z, p => Math.hypot(p.x - x, p.z - z) < p.reach + 1.5 * r + 30)) continue;
-      if (near(knollB, x, z, b => Math.hypot(b.x - x, b.z - z) < 1.5 * (b.r + r) + 40)) continue;
-      const b = { x, z, r, h }; knolls.push(b); knollB.add(b, x - r * 1.6, z - r * 1.6, x + r * 1.6, z + r * 1.6);
+      const el = 0.3 * r0(5), reach = r * 1.55 / (1 - el);
+      if (!clear(x, z, reach)) continue;
+      if (near(pondB, x, z, p => Math.hypot(p.x - x, p.z - z) < p.reach + reach + 30)) continue;
+      if (near(knollB, x, z, b => Math.hypot(b.x - x, b.z - z) < b.reach + reach + 40)) continue;
+      const b = { x, z, r, h, el, a0: r0(6) * 3.1416, reach }; knolls.push(b); knollB.add(b, x - reach - 10, z - reach - 10, x + reach + 10, z + reach + 10);
     }
   }
   // fields of giant flowers: each kind in a country of its own (so that fields of different kinds lie apart), well
@@ -495,7 +506,7 @@ function build(seed) {
       const rm = r * 1.45;
       if (!clear(x, z, rm + 60) || homeDist(x, z) < rm + 400) continue;
       if (near(pondB, x, z, p => Math.hypot(p.x - x, p.z - z) < p.reach + rm + 30)) continue;
-      if (near(knollB, x, z, b => Math.hypot(b.x - x, b.z - z) < 1.5 * b.r + rm + 40)) continue;
+      if (near(knollB, x, z, b => Math.hypot(b.x - x, b.z - z) < b.reach + rm + 40)) continue;
       if (near(giantB, x, z, g => Math.hypot(g.x - x, g.z - z) < (g.kind === kind ? 260 : 420) + (g.rMax || g.r) + rm)) continue;
       let lo = Infinity, hi = -Infinity; for (let k = 0; k < 8; k++) { const h = base2(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r); lo = Math.min(lo, h); hi = Math.max(hi, h); }
       if (hi - lo > 0.12 * r * 2) continue;
@@ -537,13 +548,14 @@ function build(seed) {
 
   // ---- a knoll and a pond in the land (as the home map made them; their noises in the home map's own coordinates)
   const knollApply = (b, x, z, st) => {
-    const dx = x - b.x, dz = z - b.z; if (dx * dx + dz * dz >= b.r * b.r * 2.25) return;
-    const d = Math.sqrt(dx * dx + dz * dz), lx = x - HOME, lz = z - HOME;
+    const dx = x - b.x, dz = z - b.z; if (dx * dx + dz * dz >= b.reach * b.reach) return;
+    let d = Math.sqrt(dx * dx + dz * dz); const lx = x - HOME, lz = z - HOME;
+    if (!b.home) d *= 1 - b.el * Math.cos(2 * (atan2f(dz, dx) - b.a0));
     const w = smooth(b.r * 1.25, b.r * 0.25, d + fbm(lx / 22, lz / 22, 3, seed + 11) * b.r * 0.3);
     if (w > 0) {
       const stp = Math.floor(w * 3) / 3 + smooth(0.55, 1, (w * 3) % 1) / 3; st.h += (w * 0.45 + stp * 0.55) * b.h;
       const ledge = smooth(0.30, 0.75, (w * 3) % 1) * smooth(0.05, 0.25, w);
-      const patchy = smooth(0.02, 0.22, fbm(lx / 13, lz / 13, 3, seed + 23) + (w - 0.55) * 0.35);
+      const patchy = b.home ? smooth(0.02, 0.22, fbm(lx / 13, lz / 13, 3, seed + 23) + (w - 0.55) * 0.35) : smooth(0.1, 0.3, fbm(lx / 13, lz / 13, 3, seed + 23) + (w - 0.65) * 0.35);
       st.rock = Math.max(st.rock, smooth(0.10, 0.34, w) * Math.max(patchy, ledge * 0.85));
     }
   };
