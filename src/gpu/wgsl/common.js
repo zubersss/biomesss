@@ -132,7 +132,26 @@ fn skyColor(dir : vec3f) -> vec3f {
 }
 // The air between the eye and a point: thickest low down, thinning with height, glowing toward the sun.
 // In a sandstorm (F.air.x) it closes in and takes the colour of the dust.
-fn airBetween(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+// Time bent by the power: inside a bubble everything takes its look (slowed cold and pale, stopped almost grey, sped
+// up warm, turned back like an old photograph), fading out toward its rim.
+fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
+  var c = col;
+  for (var i = 0; i < 4; i++) {
+    let t = F.times[i]; if (t.w <= 0.0) { continue; }
+    let d = distance(xz, t.xy) / max(t.z, 0.5);
+    if (d >= 1.0) { continue; }
+    let what = i32(floor(t.w)); let shown = (0.35 + 0.65 * fract(t.w)) * (1.0 - smoothstep(0.6, 1.0, d));
+    let grey = vec3f(dot(c, vec3f(0.30, 0.59, 0.11)));
+    if (what == 1) { c = mix(c, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
+    else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
+    else if (what == 3) { c = mix(c, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
+    else { c = mix(c, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9)); }
+  }
+  return c;
+}
+fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  var col = col0;
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   let H = max(F.air.y, 1.0);
   let k = (world.y - F.cam.y) / H;
   var f = 1.0 - k * 0.5;
@@ -159,7 +178,12 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     // a puff on the ground is a bank about fifteen metres deep; one the lift has carried up is a cloud with a floor
     let floor = F.fogY[i / 4][i % 4];
     let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - floor;
-    tau += (t1 - t0) * f.w * 0.11 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+    // thickest in its middle, thinning to nothing at its rim (so that it has no hard edge): the thickness
+    // 1 - (distance from the middle / radius)^2, summed along the part of the ray inside it
+    let tc = -b / a; let r2 = f.z * f.z; let h2 = max(dot(oc, oc) - b * b / a, 0.0);
+    let e0 = t0 - tc; let e1 = t1 - tc;
+    let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
+    tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
   }
   let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
   return mix(fogC, col, exp(-tau));

@@ -948,7 +948,7 @@ ${SIM_COMMON}
       fuel = max(fuel, mix(fuel, max(orig.x, 0.7 * soil), min(1.0, dt * grow * 1.2)));
       canopy = max(canopy, mix(canopy, orig.y, min(1.0, dt * grow * 0.7) * (1.0 - step(0.1, fire))));
       char = char * (1.0 - min(1.0, dt * grow * 0.9));
-      wet = min(wet + grow * dt * 0.2, 1.0);
+      wet = min(wet + grow * dt * 0.06, 1.0);
     }
     // the space power: heat and wet come through a portal (a fire by the entrance sets the exit's side alight)
     if (U.portal[0].w > 0.0) {
@@ -1336,7 +1336,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
         // the newer powers show themselves: sparks where a bolt strikes (and all over water it strikes), motes of bloom
         else if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); }
-        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.25; }
+        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1; }
       }
       // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }

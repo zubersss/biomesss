@@ -1,5 +1,6 @@
-// Pictures of the ten newer powers at their best moment, on whatever place is open (the prairie by default).
-// node tools/phys.cjs tools/tests/powers-views.js --url "?place=prairie&nogov" --out shots/powers.png --w 1204 --h 540
+// Pictures of the newer powers (lightning, mist, bloom, time, space) at their best moment, on whatever place is open.
+// node tools/phys.cjs tools/tests/powers-views.js --url "?place=desert&nogov" --out shots/powers.png --w 1204 --h 540
+// (?views=mist,time picks some of them)
 const P = g.powers, out = {};
 const only = (new URLSearchParams(location.search).get('views') || '').split(',').filter(Boolean);
 const cast = async (sel, x, z, area, ms, dir, str = 1, shotAt = -1, name = '') => {
@@ -20,28 +21,29 @@ const [sx, sz] = g.map.meta.start;
 const at = async (x, z, yaw, pitch = 0.12, dist = 7) => { await h.stand(x, z, yaw, pitch, dist); await h.run(4); };
 const ahead = (x, z, yaw, d) => [x + Math.sin(yaw) * d, z - Math.cos(yaw) * d];
 g.pause(true); await h.run(45);
+const WIND = 0, FIRE = 1, WATER = 2, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9;
 const views = {
   async lightning() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 40); await at(sx, sz, y, 0.02);
-    const after = await cast(5, tx, tz, 0.8, 60); await after(1, 'lightning'); },
-  async meteor() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 45); await at(sx, sz, y, -0.05);
-    const after = await cast(12, tx, tz, 0.9, 60); await after(20, 'meteor-falling'); await after(16, 'meteor-strike'); await after(60, 'meteor-crater'); },
-  async lava() { const y = -0.4, [tx, tz] = ahead(sx, sz, y, 24); await at(sx, sz, y, 0.38, 9);
-    const after = await cast(7, tx, tz, 0.5, 5000, [0, -1], 0.8); await after(60, 'lava'); },
-  async geyser() { const y = 2.4, [tx, tz] = ahead(sx, sz, y, 22); await at(sx, sz, y, 0.0);
-    await cast(11, tx, tz, 0.5, 3500, null, 1, 3300, 'geyser'); },
-  async mist() { const y = 3.6, [tx, tz] = ahead(sx, sz, y, 30); await at(sx, sz, y, 0.05);
-    const after = await cast(13, tx, tz, 0.85, 3500); await after(60, 'mist'); },
-  async shockwave() { const y = 1.4, [tx, tz] = ahead(sx, sz, y, 20); await at(sx, sz, y, 0.15);
-    const after = await cast(14, tx, tz, 0.9, 60); await after(12, 'shockwave'); await after(40); },
-  async earth() { const y = 5.2, [tx, tz] = ahead(sx, sz, y, 14); await at(sx, sz, y, 0.18);
-    const after = await cast(6, tx, tz, 0.7, 3000, [1, 0], 1); await after(30, 'ridge');
-    const a2 = await cast(6, tx - 10, tz + 6, 0.7, 60); await a2(45, 'chasm'); },
-  async snow() { const y = 0.3, [tx, tz] = ahead(sx, sz, y, 20); await at(sx, sz, y, 0.1);
-    await cast(9, tx, tz, 0.7, 4000, null, 1, 3900, 'snowfall'); },
-  async sand() { const y = 2.0, [tx, tz] = ahead(sx, sz, y, 18); await at(sx, sz, y, 0.1);
-    await cast(10, tx, tz, 0.6, 3000, [1, 0], 1, 2900, 'sandblast'); },
-  async growth() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 16); await at(sx, sz, y, 0.2);
-    const f = await cast(1, tx, tz, 0.6, 2500); await f(200, 'burnt'); await cast(8, tx, tz, 0.6, 5000, null, 1, 4800, 'growth'); },
+    const after = await cast(LIGHTNING, tx, tz, 0.8, 60); await after(1, 'lightning'); },
+  // a bank of mist laid on the ground, then a wind sent through it tears it away
+  async mist() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 45); await at(sx, sz, y, 0.1, 9);
+    const after = await cast(MIST, tx, tz, 0.9, 2500); await after(10, 'mist');
+    await cast(WIND, tx - 40, tz, 0.4, 2500, [1, 0], 1, 2400, 'mist-blown'); },
+  // flowers and tall grass brought up on bare ground, then a hard wind tears the grass and the petals away
+  async bloom() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 18); await at(sx, sz, y, 0.22, 8);
+    const after = await cast(BLOOM, tx, tz, 0.6, 3500); await after(20, 'bloom');
+    await cast(WIND, tx, tz, 0.35, 2000, [1, 0], 1, 1300, 'bloom-torn'); },
+  // a fire, then time stopped over it (it freezes, grey); slowed; turned back (the burnt ground comes back)
+  async time() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 16); await at(sx, sz, y, 0.3, 9);
+    await cast(BLOOM, tx, tz, 0.6, 2500); const f = await cast(FIRE, tx, tz, 0.3, 2000); await f(40, 'time-fire');
+    const stop = await cast(TIME, tx, tz, 0.6, 60); await stop(10, 'time-stopped'); await stop(80);
+    await cast(TIME, tx, tz, 0.6, 1500, null, 1, 1400, 'time-slow');
+    await cast(TIME, tx, tz, 0.6, 3000, [0, -1], 1, 2900, 'time-rewind'); },
+  // a pair of holes: the way in by the water, the way out on dry land; water poured in comes out the other side
+  async space() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 26); await at(sx, sz, y, 0.55, 16);
+    const after = await cast(SPACE, tx, tz, 0.5, 1500, [1, 0], 0.3); await after(20, 'portals');
+    const pt = P.portals; const pour = await cast(WATER, pt[0], pt[1], 0.4, 2500); await pour(30, 'portal-water'); },
 };
-for (const [name, fn] of Object.entries(views)) { if (only.length && !only.includes(name)) continue; g.engine.sim.reset(); P.reset(); await h.run(20); await fn(); out[name] = { tris: g.engine.counts.tris }; }
+g.world.fogs = P.fogs; g.world.fogRise = P.fogRise; g.world.portals = P.portals;
+for (const [name, fn] of Object.entries(views)) { if (only.length && !only.includes(name)) continue; g.engine.sim.reset(); g.engine.flowers.clearGrown(); P.reset(); await h.run(20); await fn(); out[name] = { tris: g.engine.counts.tris }; }
 return out;

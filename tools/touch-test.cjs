@@ -84,8 +84,10 @@ const { chromium } = require('playwright');
     await touch('touchStart', [[sz2.x + sz2.w / 2, sz2.y + 2, 1]]); await touch('touchEnd', []); await frames(1);
     res.boltTop = await p.evaluate(() => window.__game.touch.elSizeLabel.textContent);
     want('lightning: the slider tops out at 50 m', res.boltTop === '50 m', res.boltTop);
-    await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await frames(1);
-    res.page0 = await p.evaluate(() => window.__game.touch.page); want('three pages: back to the first', res.page0 === 0, res.page0);
+    res.page2icons = await p.evaluate(() => window.__game.touch.elSel.map(e => e.className));
+    want('page two holds lightning, mist, bloom, time and space', ['lightning', 'mist', 'growth', 'time', 'space'].every((k, i) => new RegExp(k).test(res.page2icons[i] || '')), res.page2icons);
+    await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await frames(1);
+    res.page0 = await p.evaluate(() => window.__game.touch.page); want('two pages: back to the first', res.page0 === 0, res.page0);
   }
   // the menu button must be reachable
   await p.touchscreen.tap(27, 25); await p.waitForTimeout(300);

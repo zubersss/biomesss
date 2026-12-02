@@ -375,6 +375,7 @@ export class Engine {
     for (let i = 0; i < steps; i++) {
       const enc = this.device.createCommandEncoder();
       world.time += world.dt;
+      this.flowers.markGrown(world.brushes);
       this.sim.step(enc, world);
       this.device.queue.submit([enc.finish()]);
       this.sim.afterSubmit();

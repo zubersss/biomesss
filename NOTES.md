@@ -667,6 +667,54 @@ or non-technology based powers", with the quick check of build 44 on the prairie
   left that is known to help, it no longer forgets what it learned (it waits 8 s), and a knob that saved nothing is
   left alone for 30 s, then 60, 120... (`uselessFor`).
 
+## Ten powers: time and space, and everything acting on everything (2026-12-02, asked for with build 54)
+The owner: "Keep lightning, mist, bloom and add time and space, but different powers, and refine the physics of all
+the powers: they should all be interactive with each other. The mist should get blown away, and bloom should
+actually grow more flowers in an area, denser grass as well, that can be blown away into the wind or left."
+- **Roster** (index = reticle kind - 1; `powers.js`, `touch.js`, two pages): 0 wind, 1 fire, 2 water, 3 gravity,
+  4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space. Earth, lava, snow, sand, geyser, meteor and shockwave are
+  gone (the `lava` stage and field, `meteors`, `impacts`, the meteor streaks). Brush kinds the simulation reads:
+  1 wind, 2 fire, 3 water, 4 gravity, 5 ice, 6 strike, 9 bloom, 15 ring of force (internal: every strike, a blink),
+  16 time. The CPU side was written by a helper agent to a fixed interface; `tools/tests/powers.test.mjs` (109
+  checks) covers it.
+- **Time** (kind 16: x, z, R | -, -, how much, mode). Held still: slow (`how much` = 1 - share of speed); slid away
+  or sideways: fast forward (up to 8 times); slid toward you: rewind; tap: time stops for 3 s. Every stage sets a
+  local pace for its cell first (`timeAt` in `SIM_COMMON`, `TS`, `stepDt()`): what happens in a cell (burning,
+  growing, melting, regrowth, rain) runs at that pace; what moves between two cells (water, sand, snow, air) runs
+  at the slower of the two and never faster than normal, so nothing is made or lost and nothing grows unstable.
+  Particles hang in slow time and fly backwards in rewind. Rewind draws a cell back toward the map as built: sand,
+  snow, water and ice (`sim.tL0`, rgba16f, as built), fuel, crowns, flowers and grass (`sim.tOrig`, rgba8, now with
+  grass in w), and clears char, glass, cracks, dents and fire. Painted: slowed cold and pale, stopped nearly grey,
+  sped up warm, rewound sepia, each with a rim of twelve ticks like a clock face (`F.times`).
+- **Space**: two linked holes (`powers.portals`: ax, az, r, open, bx, bz, life, linked). The exit is always a whole
+  number of cells from the entrance, so a cell at the way in has exactly one cell at the way out
+  (`portalFrom(p) = p - (di, dj)`; uniform `portal[2]`). Each step a share of the water, sand, snow, leaves, ash and
+  dust at the way in leaves (`portalTake`) and the matching cell at the way out takes exactly that share (both
+  read the same old values: nothing made or lost); heat and wet come through to the ground by the exit; particles
+  near the ground at the way in come out of the way out, thrown up; bolts and mist that fall in come out; the
+  player walking in comes out (1.2 s before it can take them again). Held: a hole grows at the aim (first the way
+  in, then the way out); slid: a pair thrown that way (15 to 150 m apart); tap: blink (the player is carried to the
+  aim, with a ring of force where they land). Drawn: a dark turning disc on the ground and a ring of light
+  (`streaks.js` instances 8 to 11; violet the way in, teal the way out); glints rise at the rims.
+- **Mist** (no brush): up to eight puffs (`powers.fogs`, `powers.fogRise`), moved on the CPU by the wind the
+  simulation reports (the `cover` stage now also writes the wind; `sim.windAt(x, z)`, about half a second old) and
+  by the winds and whirls the powers drive; a wind over 8 m/s thins and spreads it; fire burns it off; a lift
+  carries it up (it then touches nothing and is drawn as a cloud with a floor), heavy gravity presses it down, a
+  gather or the black hole pulls it in; ice freezes it out; bolts thin it; time slows, hurries or unmakes it; it
+  goes through portals. On the ground it wets and cools what it lies on and puts fires down, and on frozen ground
+  it falls as snow.
+- **Bloom** grows anywhere now: flowers (the place's own colours; the desert and the snow mountain were given
+  colours for it) and tall grass (`Gr`, a field of its own: how tall the grass stands 0..1). Grass a wind over
+  15 m/s blows on is mowed (the blades fly: particle kind 15, the place's grass colour), fire burns it, it grows
+  back to what the map had over about two and a half minutes. `flowers.markGrown` keeps a coarse map of where
+  bloom has worked so the near squares draw flowers and grass there too.
+- **Lightning**: every strike sends a ring of force; bolts are drawn to a gather or the black hole; a strike in a
+  portal comes out of the other; over water it throws sparks across the surface.
+- `tools/tests/lab-powers3.js` measures the new interactions in the fields (bloom on bare ground, the wind mowing
+  it, time stopped holding a fire back, rewind unburning ground and taking poured water away, fast-forward
+  regrowing grass, water and sand through portals, mist wetting, lifted mist not, mist putting a fire down, mist
+  snowing on frozen ground). `tools/tests/powers-views.js` takes the pictures.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as

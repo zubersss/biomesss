@@ -444,18 +444,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       let t = F.times[i]; if (t.w <= 0.0) { continue; }
       let d = distance(xz, t.xy) / max(t.z, 0.5);
       if (d < 1.05) {
-        // slowed: cold and pale; stopped: almost grey; sped up: warm; turned back: old, like a faded photograph
-        let what = i32(floor(t.w)); let shown = (0.35 + 0.65 * fract(t.w)) * (1.0 - smoothstep(0.5, 1.0, d));
-        let grey = vec3f(dot(col, vec3f(0.30, 0.59, 0.11)));
+        // (the colour inside is the air's business: airBetween tints everything there, ground, plants and water alike)
+        let what = i32(floor(t.w));
         var hue = vec3f(0.55, 0.80, 1.0);
-        if (what == 1) { col = mix(col, grey * vec3f(0.82, 0.94, 1.18), shown * 0.55); }
-        else if (what == 2) { col = mix(col, col * vec3f(1.18, 1.03, 0.78), shown * 0.6); hue = vec3f(1.0, 0.80, 0.35); }
-        else if (what == 3) { col = mix(col, grey * vec3f(1.14, 0.96, 0.72), shown * 0.7); hue = vec3f(1.0, 0.62, 0.40); }
-        else { col = mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.88)); hue = vec3f(0.85, 0.90, 1.0); }
+        if (what == 2) { hue = vec3f(1.0, 0.80, 0.35); } else if (what == 3) { hue = vec3f(1.0, 0.62, 0.40); } else if (what == 4) { hue = vec3f(0.85, 0.90, 1.0); }
         // its rim: a thin ring of light in twelve ticks, like a clock's face
         let ang = atan2(xz.y - t.y, xz.x - t.x) * 1.9098593;
         let tick = 0.45 + 0.55 * (1.0 - smoothstep(0.08, 0.16, abs(fract(ang) - 0.5)));
-        col += hue * (1.0 - smoothstep(0.0, 0.012 + px / t.z, abs(d - 1.0))) * tick * 0.9;
+        col += hue * (1.0 - smoothstep(0.0, 0.006 + 1.2 * px / t.z, abs(d - 1.0))) * tick * 1.1;
       }
     }
   }
