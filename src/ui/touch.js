@@ -1,17 +1,18 @@
 // Touch controls for landscape play.
 //   Left thumb : a stick that appears where the thumb lands. Push a little to walk, more to run, to the rim to sprint.
 //   Right thumb: drag anywhere to look and aim (the aim is the mark in the middle of the picture, and the ring on the ground).
-//   Powers     : fifteen powers on three pages of five small buttons (the round button above them turns the page);
+//   Powers     : ten powers on two pages of five small buttons (the round button above them turns the page);
 //                the chosen power stays chosen. A slider sets how big an area it covers, from a few metres at the
 //                bottom to 50 m at the top (the wind's goes up to the whole map); the big pad casts it. Tap the pad
 //                for the quick form, hold for the form that grows, and slide the thumb while holding to send it
-//                that way (up is away from you; for gravity up is up).
+//                that way (up is away from you; for gravity up is up; time slid toward you runs backward).
 //   Jump       : its own button beside the pad.
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
 import { sizeLabel } from '../game/powers.js';
 
 export const FULL = 1.35;          // the slide, in pad radii from where the thumb landed, that uses all of a power
-export const POWERS = ['wind', 'fire', 'water', 'gravity', 'ice', 'lightning', 'earth', 'lava', 'growth', 'snow', 'sand', 'geyser', 'meteor', 'mist', 'shock'];
+// (the names are the buttons' colours and pictures; 'growth' is Bloom)
+export const POWERS = ['wind', 'fire', 'water', 'gravity', 'ice', 'lightning', 'mist', 'growth', 'time', 'space'];
 const PER_PAGE = 5, PAGES = POWERS.length / PER_PAGE;
 
 const ICONS = {
@@ -21,15 +22,10 @@ const ICONS = {
   gravity: '<circle cx="12" cy="12" r="3.200" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.600 2.600M16.400 16.400L19 19M19 5l-2.600 2.600M7.600 16.400L5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   ice: '<path d="M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M12 5.500l-2.300-2M12 5.500l2.300-2M12 18.500l-2.300 2M12 18.500l2.300 2" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round"/>',
   lightning: '<path d="M13.500 2L5 13.500h5.500L9 22l9-12.500h-5.500z" fill="currentColor"/>',
-  earth: '<path d="M2 20l6-9 3.500 4.500L15 9l7 11z" fill="currentColor"/><path d="M14.200 13.500l1.300 2.200-1.600 1.200 1.300 2.300" fill="none" stroke="#10131a" stroke-width="1.300" stroke-linecap="round"/>',
-  lava: '<path d="M3 21l5-11h2l1.500-4h1L14 10h2l5 11z" fill="currentColor"/><path d="M11 3.500c.6-.9 1.400-.9 2 0M9 2.600c.6-.4 1-.4 1.500 0" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"/>',
   growth: '<path d="M12 21V11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12C12 7 8 4 3 4c0 5 3.500 8 9 8zM12 14c0-4 3-7 8-7 0 4-3 7-8 7z" fill="currentColor"/>',
-  snow: '<path d="M6 11a4 4 0 0 1 1.500-7.700A5 5 0 0 1 17 4a3.500 3.500 0 0 1 1 7z" fill="currentColor"/><circle cx="7" cy="15" r="1.300" fill="currentColor"/><circle cx="12" cy="17" r="1.300" fill="currentColor"/><circle cx="17" cy="15" r="1.300" fill="currentColor"/><circle cx="9" cy="20.500" r="1.300" fill="currentColor"/><circle cx="15" cy="20.500" r="1.300" fill="currentColor"/>',
-  sand: '<path d="M2 19c4-6 7-8 10-8s5 3 10 8z" fill="currentColor"/><path d="M3 8c3-2 5 1 8-1M9 4.500c3-2 5 1 8-1M13 11c2.500-1.500 4 .8 7-.6" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/>',
-  geyser: '<path d="M10.500 21l.8-11h1.400l.8 11z" fill="currentColor"/><path d="M12 10c-3-1-6-1-8 1M12 10c3-1 6-1 8 1M12 9c-1.500-2.500-1-5 0-7 1 2 1.500 4.500 0 7" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/><path d="M4 21h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-  meteor: '<circle cx="15.500" cy="15.500" r="5" fill="currentColor"/><path d="M12 12L3 3M14 9.500L8 3.500M9.500 14L3.500 8" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>',
   mist: '<path d="M3 7h13M6 11h15M3 15h14M7 19h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-  shock: '<circle cx="12" cy="12" r="2.400" fill="currentColor"/><path d="M7.500 7.500a6.400 6.400 0 0 0 0 9M16.500 7.500a6.400 6.400 0 0 1 0 9M4.300 4.300a11 11 0 0 0 0 15.400M19.700 4.300a11 11 0 0 1 0 15.400" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>',
+  time: '<path d="M6 3h12M6 21h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.500 3c0 4.500 4.500 6 4.500 9s-4.500 4.500-4.500 9M16.500 3c0 4.500-4.500 6-4.500 9s4.500 4.500 4.500 9" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/><path d="M9.400 6.500h5.200c-.6 1.600-2.600 2.400-2.600 3.800 0-1.400-2-2.200-2.600-3.800zM8.700 20.200c.8-2.600 3.300-3 3.300-5 0 2 2.500 2.400 3.300 5z" fill="currentColor"/>',
+  space: '<circle cx="12" cy="12" r="8.600" fill="none" stroke="currentColor" stroke-width="2.200"/><path d="M12 6.800l1.300 3.900 3.900 1.300-3.900 1.300L12 17.200l-1.300-3.900L6.800 12l3.900-1.300z" fill="currentColor"/>',
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 
@@ -46,8 +42,8 @@ export class TouchControls {
     this.lookDX = 0; this.lookDY = 0;    // look drag since last take(), in CSS pixels
     this.jumpPressed = false;            // true once per press
     this.jumpHeld = false;
-    this.sel = 0;                        // the chosen power, 0..14
-    this.page = 0;                       // which five of them the buttons show, 0..2
+    this.sel = 0;                        // the chosen power, 0..9
+    this.page = 0;                       // which five of them the buttons show, 0..1
     this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
     // the cast pad: dx, dy is the way the thumb has slid from where it landed (dx right, dy up), if it has
     // mag: how far it has slid, 0 (just past the still zone in the middle) .. 1 (at the pad's rim): how much of the power is used
@@ -89,7 +85,7 @@ export class TouchControls {
     const svg = name => `<svg viewBox="0 0 24 24" width="100%" height="100%">${ICONS[name]}</svg>`;
     this.elJump = mk('tc-btn tc-jump', svg('jump'));
     this.elSel = [0, 1, 2, 3, 4].map(i => mk('tc-btn tc-sel tc-' + POWERS[i], svg(POWERS[i])));
-    this.elPage = mk('tc-btn tc-page', '<div class="tc-dots"><i></i><i></i><i></i></div>');
+    this.elPage = mk('tc-btn tc-page', '<div class="tc-dots">' + '<i></i>'.repeat(PAGES) + '</div>');
     this.elPad = mk('tc-pad tc-' + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
     this.elPadArrow = this.elPad.children[1]; this.elPadKnob = this.elPad.children[2];
     this.elMeter = mk('tc-meter');
@@ -132,7 +128,7 @@ export class TouchControls {
 
   // Turns the page of power buttons (the chosen power stays chosen).
   setPage(p) { this.page = ((p % PAGES) + PAGES) % PAGES; this._showSel(); }
-  // Chooses a power (0..14).
+  // Chooses a power (0..9).
   setSel(i) { if (i === this.sel) return; this.sel = i; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize(); }
   setArea(a) { a = Math.max(0, Math.min(1, a)); if (a === this.area) return; this.area = a; this.sizeChangedAt = performance.now(); this._showSize(); }
   _showSel() {
