@@ -66,6 +66,8 @@ ok &= run({ name: 'as built', frames: 4000, expect: (r, st) => r.late === 0 && r
 ok &= run({ name: 'heavier scene', frames: 4000, extra: 4, expect: (r, st) => r.late === 0 && r.work <= 11 * 0.9 + 0.3 && r.changesInLastMinute <= 2 });
 // 3. Far too heavy: comes down to the floor without being late for long.
 ok &= run({ name: 'far too heavy', frames: 3000, extra: 14, expect: r => r.lateWarm <= 20 });
+// at the floor for minutes (the prairie of build 44): it must not keep trying the same useless savings over and over
+ok &= run({ name: 'at the floor, nothing left', frames: 6000, extra: 9, expect: r => r.changesInLastMinute <= 4 });
 // 4. Heat as the real phone showed it: the top clock halves. At the ceiling of 11 the game must still fit.
 ok &= run({ name: 'heat, top clock halves', frames: 9000, heat: 4, expect: r => r.lateWarm === 0 && r.busy < 0.82 });
 // 5. A hotter phone than the benchmark's (top clock down to 42 %): the ceiling must be learned downward.

@@ -31,10 +31,14 @@ const { chromium } = require('playwright');
   // slide the size up to about two thirds, then to the top (the whole map), then back to small
   const sz = lay.size, sx = sz.x + sz.w / 2;
   await touch('touchStart', [[sx, sz.y + sz.h * 0.8, 1]]); await touch('touchMove', [[sx, sz.y + sz.h * 0.4, 1]]); await frames(1); res.sizeMid = await state();
-  await touch('touchMove', [[sx, sz.y + 2, 1]]); await frames(1); res.sizeTop = await state(); want('top of the slider is the whole map', res.sizeTop.label === 'whole map');
+  await touch('touchMove', [[sx, sz.y + 2, 1]]); await frames(1); res.sizeTop = await state(); want('fire: the top of the slider is 50 m', res.sizeTop.label === '50 m');
   await touch('touchMove', [[sx, sz.y + sz.h * 0.72, 1]]); await touch('touchEnd', []); await frames(1); res.sizeSmall = await state(); want('size came back down', res.sizeSmall.area < 0.4 && res.sizeSmall.area > 0.1);
   // choose wind; hold the pad without sliding -> a whirl; slide up-right -> a stream that way
   await touch('touchStart', [[of(0).x, of(0).y, 1]]); await touch('touchEnd', []);
+  // (the wind alone reaches the whole map at the top of its slider)
+  await touch('touchStart', [[sx, sz.y + 2, 1]]); await touch('touchEnd', []); await frames(1); res.windTop = await state();
+  want('wind: the top of the slider is the whole map', res.windTop.label === 'whole map', res.windTop.label);
+  await touch('touchStart', [[sx, sz.y + sz.h * 0.72, 1]]); await touch('touchEnd', []); await frames(1);
   const pad = of('pad');
   await touch('touchStart', [[pad.x + 6, pad.y - 4, 1]]); await p.waitForTimeout(600); await form('Whirl'); res.windHeldStill = await state();
   want('held still: a whirl', res.windHeldStill.form === 'Whirl' && res.windHeldStill.slots.some(s => s.kind === 1 && s.mode === 1));

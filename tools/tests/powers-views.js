@@ -7,12 +7,14 @@ const cast = async (sel, x, z, area, ms, dir, str = 1, shotAt = -1, name = '') =
   const aim = { x, y: g.map.solidAt(x, z), z };
   for (let t = 0; t <= ms; t += 33.3) {
     input.cast.heldMs = t; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.pressed = false; await h.run(1);
-    if (shotAt >= 0 && Math.abs(t - shotAt) < 17) await h.shot(name);
+    if (shotAt >= 0 && Math.abs(t - shotAt) < 17) await still(name);
   }
   input.cast.down = false; input.cast.released = true; input.cast.heldMs = ms; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.released = false;
   const idle = { sel, area, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false } };
-  return async (steps, shot) => { for (let i = 0; i < steps; i++) { P.update(1 / 30, idle, g.player, aim, g.camera.yaw, g.map.size); await h.run(1); } if (shot) await h.shot(shot); };
+  return async (steps, shot) => { for (let i = 0; i < steps; i++) { P.update(1 / 30, idle, g.player, aim, g.camera.yaw, g.map.size); await h.run(1); } if (shot) await still(shot); };
 };
+// a picture taken while the powers stand still (the frames it takes to draw it would otherwise age a bolt away)
+const still = async name => { const u = P.update; P.update = () => P.hint; try { await h.shot(name); } finally { P.update = u; } };
 const [sx, sz] = g.map.meta.start;
 // stand at a spot and look at a target `d` metres ahead
 const at = async (x, z, yaw, pitch = 0.12, dist = 7) => { await h.stand(x, z, yaw, pitch, dist); await h.run(4); };
@@ -20,7 +22,7 @@ const ahead = (x, z, yaw, d) => [x + Math.sin(yaw) * d, z - Math.cos(yaw) * d];
 g.pause(true); await h.run(45);
 const views = {
   async lightning() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 40); await at(sx, sz, y, 0.02);
-    const after = await cast(5, tx, tz, 0.8, 1200); for (let i = 0; i < 20 && !(P.bolts[3] > 0 && P.bolts[3] < 0.5); i++) await after(1); await h.shot('lightning'); },
+    const after = await cast(5, tx, tz, 0.8, 1200); for (let i = 0; i < 40 && !(P.bolts[3] > 0 && P.bolts[3] < 0.35); i++) await after(1); await still('lightning'); },
   async meteor() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 45); await at(sx, sz, y, -0.05);
     const after = await cast(12, tx, tz, 0.9, 60); await after(24, 'meteor-falling'); await after(16, 'meteor-strike'); await after(60, 'meteor-crater'); },
   async lava() { const y = -0.4, [tx, tz] = ahead(sx, sz, y, 24); await at(sx, sz, y, 0.22);
