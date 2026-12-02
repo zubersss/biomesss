@@ -6,8 +6,8 @@
 //   2. every cell: the home rule near the old map, the world's rule beyond, blended over a few hundred metres
 //      outside the old map's edge; then the wadis and canyons cut, the playas laid flat, the oases hollowed
 //   3. (fine views) the sand settled, the plants placed
-// Heights are metres: playas at 12 to 44 m, the plateau 110 to 150, dunes to about 200, ranges to about 420 and
-// the escarpment at the world's edge to about 650.
+// Heights are metres: playas at 12 to 44 m, the plateau 110 to 160, the erg's floor 35 to 60 with dunes to about
+// 230 on it, the ranges and the jebel to about 540, and the escarpment at the world's edge to about 700.
 import { WORLD, HOME } from '../region.js';
 import { settle } from '../settle.js';
 import { scatterFast } from './desert-kit.js';

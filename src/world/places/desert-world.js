@@ -1,17 +1,18 @@
 // The desert beyond the home basin: a world 21.5 km across (x east, z south), the home basin at its middle.
 //   the central plateau : a rocky table (hamada) about 10 km across round the home basin, 110 to 160 m high, ending
 //                         in an escarpment of stepped cliffs with bays, spurs and outliers; canyons cut back into it
-//   the great erg       : the east third, a sand sea: long linear dunes (60 to 140 m) along the wind in the north
+//   the great erg       : the east third, a sand sea: long linear dunes (60 to 140 m, 1.3 km apart) in the north
 //                         and middle, star dunes in the south-east, great crescent ridges across the wind in the
-//                         south, salt flats between some of the dunes, and a lake
+//                         south, salt flats in some corridors between the dunes, a jebel, and a lake
 //   basins              : the west playa (a great salt pan with a shallow lake), the south, north-east and
 //                         north-west playas; the lowland round them rises gently to the plateau and the ranges, and
 //                         wadis run down to them from the escarpments and the mountains
 //   mesas and buttes    : fields of them in the north, the west-south-west, the north-west and the south-east
 //   ranges              : the north-west and south-west ranges (to about 450 m), and a jebel standing in the erg
 //   oases               : five more, each a spring-fed pool with palms (see OASES)
-//   the world's edge    : a great stepped escarpment rising 500 m and more in its last 1.5 km, and in the east the
-//                         erg piled into mountains of sand near 300 m high (the game adds a storm wall there)
+//   the world's edge    : a great stepped escarpment, cut by gorges, rising 400 to 650 m over the lowland in its
+//                         last 1.5 km or so; in the erg, the sand piled 230 m up against it with a row of great star
+//                         dunes on that (the game adds a storm wall there)
 // Everything is worked out from where it is in the world: noise of the world's coordinates, features made by the
 // square of the world they are in, and a drainage network walked once over the world's own shape.
 import { WORLD, HOME, rand2 } from '../region.js';
@@ -43,8 +44,8 @@ const RANGES = [
 ].map(([x, z, a, b, t]) => ({ x, z, a, b, c: Math.cos(t), s: Math.sin(t) }));
 // Fields of mesas and buttes: x, z, half-axes
 const MESAS = [[10600, 3300, 5000, 1800], [6000, 14600, 1700, 2300], [14300, 17600, 1900, 1400], [7400, 7300, 1300, 1000]];
-// Oases beyond the home basin: x, z (world m). Each is a spring-fed pool in a hollow with palms round it, at least
-// 5 km from any other and from the home oasis (so that a window of the game holds at most two springs).
+// Oases beyond the home basin: x, z (world m). Each is a spring-fed pool in a hollow with palms round it, on level
+// open ground, 4.8 km or more from any other and from the home oasis (so a window of the game holds two at most).
 export const OASES = [[4800, 13600], [10000, 4880], [16880, 8140], [8540, 16720], [18340, 13280]];
 
 // ---- the shape of the land, as plain functions of the world's coordinates (sd: the world's own seed)
