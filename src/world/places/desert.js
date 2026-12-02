@@ -8,43 +8,29 @@
 // Heights are metres; the basin floor lies between 12 and 34 m, the cliff tops near 130 m.
 import { fbm, noise2, smooth } from '../noise.js';
 import { scatter } from '../scatter.js';
+import { curve, nearLine } from '../line.js';
+import { settle, drain } from '../settle.js';
 
 export const meta = {
   id: 'desert', name: 'Dune desert', size: 3072, n: 1024, seaLevel: -500,
   start: [734, 2236], startYaw: 0.82,          // on the rock above the oasis
-  wind: [6.5, 1.85],          // prevailing wind, m/s (x, z): from the west-north-west. Just under what lifts sand on the
-                              // flat (7 m/s), so that it streams off the windward slopes and crests, where the air speeds up
+  wind: [6.0, 1.7],           // prevailing wind, m/s (x, z): from the west-north-west. Under what lifts sand on the flat
+                              // (7 m/s) but for the strongest gusts, so that it streams off the windward slopes and crests,
+                              // where the air speeds up, while the plain between lies still
   airTemp: 33, snowLine: 6000,
   look: 'desert', devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
   sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
-  weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.35, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
+  weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.3, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
   // none grow here by themselves; these are what the bloom power brings up: a desert after rain (poppy orange,
   // sand verbena purple, desert marigold yellow), and bunch grass, dry and pale
   flowers: { colors: [[1.0, 0.52, 0.08], [0.62, 0.30, 0.78], [1.0, 0.86, 0.16]], centre: [0.42, 0.26, 0.06], stem: [0.30, 0.36, 0.16], cup: 0.35, head: 0.10, height: 0.40 },
   grass: { green: [0.30, 0.34, 0.12], dry: [0.70, 0.60, 0.34] },
 };
 
-const WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
+export const WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
 const OASIS = [900, 2080], PLAYA = [2350, 2440], STAR = [1960, 1240], MESA = [1560, 660];
 const BUTTES = [[640, 1930, 58, 46], [548, 2046, 36, 30], [730, 2240, 46, 27], [2640, 1690, 64, 56], [1250, 1150, 34, 26]];   // x, z, radius, height
-
-// Points along the wadi (a smooth curve through WADI), each with its distance along the bed.
-function wadiSamples() {
-  const P = WADI, out = [];
-  let s = 0, px = P[0][0], pz = P[0][1];
-  for (let i = 0; i < P.length - 1; i++) {
-    const a = P[Math.max(0, i - 1)], b = P[i], c = P[i + 1], d = P[Math.min(P.length - 1, i + 2)];
-    for (let k = 0; k < 16; k++) {
-      const t = k / 16, t2 = t * t, t3 = t2 * t;
-      const x = 0.5 * (2 * b[0] + (c[0] - a[0]) * t + (2 * a[0] - 5 * b[0] + 4 * c[0] - d[0]) * t2 + (3 * b[0] - a[0] - 3 * c[0] + d[0]) * t3);
-      const z = 0.5 * (2 * b[1] + (c[1] - a[1]) * t + (2 * a[1] - 5 * b[1] + 4 * c[1] - d[1]) * t2 + (3 * b[1] - a[1] - 3 * c[1] + d[1]) * t3);
-      s += Math.hypot(x - px, z - pz); px = x; pz = z;
-      out.push(x, z, s);
-    }
-  }
-  return out;
-}
 
 // Rock that rises in steps: w 0..1 from foot to top gives cliffs with ledges between them.
 function terrace(w, steps) {
@@ -52,23 +38,22 @@ function terrace(w, steps) {
   return (f + smooth(0.30, 0.62, r) * 0.9 + r * 0.1) / steps;
 }
 
-export function generate(n, size, seed, progress) {
+export function generate(n, size, seed, progress, info) {
   const cell = size / n;
   const ground = new Float32Array(n * n);
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves, water (depths in m)
   const soil = new Float32Array(n * n * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(n * n * 4);        // for the picture: rock, gravel, cracked mud, how green
   const veg = new Uint8Array(n * n * 6);          // how thickly plants stand: palms, scrub, grass, thorn trees, aloes, reeds
+  const damp = new Uint8Array(n * n);             // the water table: the least wetness each cell keeps (0..255 = 0..1)
+  const bed01 = new Uint8Array(n * n);            // the wadi's bed (1) and the playa it runs out onto (2)
   const wl = Math.hypot(meta.wind[0], meta.wind[1]), wx = meta.wind[0] / wl, wz = meta.wind[1] / wl;
 
   // ---- the wadi: distance to it and distance along it, worked out on a coarse grid and blended between
-  const ws = wadiSamples(), wlen = ws[ws.length - 1];
-  const cn = 257, cstep = size / (cn - 1), wd = new Float32Array(cn * cn), wa = new Float32Array(cn * cn);
-  for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) {
-    const x = i * cstep, z = j * cstep; let best = 1e9, along = 0;
-    for (let k = 0; k < ws.length; k += 3) { const d = (x - ws[k]) * (x - ws[k]) + (z - ws[k + 1]) * (z - ws[k + 1]); if (d < best) { best = d; along = ws[k + 2]; } }
-    wd[j * cn + i] = Math.sqrt(best); wa[j * cn + i] = along;
-  }
+  const ws = curve(WADI), wlen = ws[ws.length - 1];
+  const cn = 257, cstep = size / (cn - 1), [wd, wa] = nearLine(ws, size, cn);
+  // (beyond its head, toward the map's edge, the distance along it runs on below nought)
+  const hx = ws[3] - ws[0], hz = ws[4] - ws[1], hl = Math.hypot(hx, hz), headX = hx / hl, headZ = hz / hl;
   const coarse = (a, x, z) => {
     const fx = Math.min(cn - 1.001, Math.max(0, x / cstep)), fz = Math.min(cn - 1.001, Math.max(0, z / cstep)), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * cn + i;
     return a[k] + (a[k + 1] - a[k]) * u + (a[k + cn] - a[k] + (a[k + cn + 1] - a[k + cn] - a[k + 1] + a[k]) * u) * v;
@@ -83,19 +68,25 @@ export function generate(n, size, seed, progress) {
   const nErg = slow(760, 3, seed + 61), nWarp = slow(430, 3, seed + 63), nLife = slow(900, 2, seed + 69), nGully = slow(200, 2, seed + 15), nBend = slow(330, 2, seed + 77);
   const nThorn = slow(72, 2, seed + 87);       // where thorn trees stand
   const MOUTH = 400;                              // metres along the bed where the canyon opens into the basin
-  const bedAt = s => s < MOUTH ? 74 - 41 * smooth(0, MOUTH, s) : 33 - 20.4 * ((s - MOUTH) / (wlen - MOUTH));
+  // the bed falls all the way: down the slot canyon from the map's edge (about 65 m) to its mouth (33 m), then gently
+  // across the basin to the playa (12.6 m)
+  const fallBasin = 20.4 / (wlen - MOUTH);
+  const bedAt = s => 33 - fallBasin * (s - MOUTH) + (s < MOUTH ? 24 * Math.pow((MOUTH - s) / MOUTH, 1.6) : 0);
 
   for (let j = 0; j < n; j++) {
     if (progress && (j & 63) === 0) progress(j / n);
     for (let i = 0; i < n; i++) {
       const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
       const dx = (x - size / 2) / (size / 2), dz = (z - size / 2) / (size / 2);
-      const dWadi = coarse(wd, x, z), sWadi = coarse(wa, x, z);
+      const dWadi = coarse(wd, x, z), s0 = coarse(wa, x, z);
+      const sWadi = s0 < 30 ? Math.min(s0, (x - ws[0]) * headX + (z - ws[1]) * headZ) : s0;
 
       // ---- the basin floor: tilted toward the playa, gently rolling
       const tilt = ((x - 300) + (z - 600)) / 4300;
       let h = 33 - 19 * Math.min(1, Math.max(0, tilt)) + nFloor(x, z) * 9 + fbm(x / 140, z / 140, 3, seed + 3) * 1.6;
       let rock = 0, gravel = 0, mud = 0;
+      // (the slot canyon's floor climbs toward the map's edge: the land round it is raised to it, cliffs and all)
+      if (sWadi < MOUTH + 40 && dWadi < 230) h += smooth(230, 110, dWadi) * smooth(MOUTH + 40, MOUTH - 60, sWadi) * Math.max(0, bedAt(sWadi) + 1 - h);
 
       // ---- the cliffs all round: three bands of sandstone with ledges between, cut by gullies
       const rim = (Math.max(Math.abs(dx), Math.abs(dz)) * 0.42 + Math.hypot(dx, dz) * 0.58) * (size / 2);
@@ -139,13 +130,14 @@ export function generate(n, size, seed, progress) {
       h = h * (1 - playa) + (12.5 - 0.5 * smooth(260, 0, pd)) * playa;
       mud = playa;
 
-      // ---- the wadi: a flat gravel bed between cut banks, always going down
+      // ---- the wadi: a flat gravel bed between cut banks, always going down (the banks are rough, the bed smooth)
       const hw = 15 + 9 * smooth(MOUTH, MOUTH + 600, sWadi) + noise2(sWadi / 90, 3.7, seed + 51) * 5;
       const bed = bedAt(sWadi);
       const inWadi = smooth(hw + 70, hw + 8, dWadi) * (1 - playa);
-      const cut = bed + 3.3 * smooth(hw - 2, hw + 9, dWadi) + 0.25 * noise2(x / 14, z / 14, seed + 53);
-      if (inWadi > 0 && sWadi > 30) { const hc = Math.min(h, cut + (1 - inWadi) * 6); h = h * (1 - inWadi) + hc * inWadi; }
-      const bedMask = smooth(hw + 6, hw - 4, dWadi) * (1 - playa) * (sWadi > 30 ? 1 : 0);
+      const cut = bed + 3.3 * smooth(hw - 2, hw + 9, dWadi) + 0.25 * noise2(x / 14, z / 14, seed + 53) * smooth(hw - 2, hw + 4, dWadi);
+      if (inWadi > 0) { const hc = Math.min(h, cut + (1 - inWadi) * 6); h = h * (1 - inWadi) + hc * inWadi; }
+      const bedMask = smooth(hw + 6, hw - 4, dWadi) * (1 - playa);
+      bed01[k] = playa >= 0.5 ? 2 : bedMask > 0.5 ? 1 : 0;
       gravel = Math.max(bedMask, smooth(0.0, 0.5, inWadi) * 0.45 * (1 - playa));
       rock *= 1 - bedMask;
 
@@ -171,7 +163,9 @@ export function generate(n, size, seed, progress) {
       {
         const sx = x - STAR[0], sz = z - STAR[1], sd = Math.hypot(sx, sz), th = Math.atan2(sz, sx);
         const arms = 1 - 0.34 * Math.cos(3 * th + 0.7 + sd / 260) - 0.08 * Math.cos(5 * th);
-        const star = Math.max(0, 1 - sd * arms / 205);
+        // (the arms that face the wind run out long and low: the wind climbs them gently instead of hitting a wall)
+        const upw = Math.max(0, -(sx * wx + sz * wz) / Math.max(sd, 1));
+        const star = Math.max(0, 1 - sd * arms / (205 * (1 + 1.6 * upw * upw)));
         sand = Math.max(sand, keep * 62 * Math.pow(star, 1.15) + sand * (1 - star));
       }
       // a thin sheet nearly everywhere else; drifts against the foot of the rocks; almost none in the riverbed
@@ -202,11 +196,14 @@ export function generate(n, size, seed, progress) {
       // ---- water: the oasis pool, filled to the level its spring holds
       let water = 0;
       if (od < 110 && h < meta.poolLevel) water = meta.poolLevel - h;
+      // the water table: the ground round the pool stays damp, the more the nearer it lies to the water's level
+      const wetHere = water > 0 ? 1 : 0.8 * smooth(2.5, 0.3, h - meta.poolLevel) * smooth(200, 100, od);
+      damp[k] = Math.round(255 * wetHere);
 
       ground[k] = h;
       layers[k * 4] = Math.max(0, sand); layers[k * 4 + 3] = water;
       soil[k * 4] = water > 0 ? 0 : fuel; soil[k * 4 + 1] = rock;
-      soil[k * 4 + 2] = water > 0 ? 1 : Math.max(smooth(150, 60, od) * 0.75, 0);
+      soil[k * 4 + 2] = damp[k] / 255;
       soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palms, thorn * 0.55));
       const dry = water > 0 || rock > 0.4 ? 0 : 1;
       veg[k * 6] = Math.round(255 * Math.min(1, palms) * dry); veg[k * 6 + 1] = Math.round(255 * Math.min(1, scrub * 1.4) * dry);
@@ -217,12 +214,12 @@ export function generate(n, size, seed, progress) {
       paint[k * 4 + 2] = Math.round(255 * mud); paint[k * 4 + 3] = Math.round(255 * Math.min(1, lush * (0.6 + 0.4 * smooth(-0.2, 0.4, patch)) + palms * 0.5));
     }
   }
-  // Sand does not lie on rock too steep to hold it: take it off the cliffs, so nothing is sliding when the game opens.
-  for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
-    const k = j * n + i; if (layers[k * 4] <= 0) continue;
-    const g = ground[k], s = Math.max(Math.abs(ground[k + 1] - g), Math.abs(ground[k - 1] - g), Math.abs(ground[k + n] - g), Math.abs(ground[k - n] - g)) / cell;
-    layers[k * 4] *= smooth(0.85, 0.4, s);
-  }
+  // The sand comes to rest before the game opens: none stands steeper than it can (0.66 dry; a little under that,
+  // so that a slip face does not start to run the moment the game opens), and none lies on rock too steep to hold it.
+  settle(n, cell, ground, layers, 0, 0.60);
+  // A flash flood in the wadi runs all the way to the playa: every hollow along the bed is filled to its sill.
+  drain(n, cell, ground, layers, null, bed01);
+  if (info) info.beds = { wadi: bed01 };
   // The spring wells up only while the pool stands below its level: the water table holds it there.
   // (It wells up slowly: boiled or lifted away, the pool takes a couple of minutes to come back.)
   const sources = [{ x: OASIS[0], z: OASIS[1], rate: 0.035, radius: 14, level: meta.poolLevel }];
@@ -235,6 +232,6 @@ export function generate(n, size, seed, progress) {
     { name: 'reed', spacing: 1.25, of: k => veg[k * 6 + 5] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
     { name: 'grass', spacing: 1.25, of: k => veg[k * 6 + 2] / 255, size: [0.75, 1.5], seed: seed + 105 },
   ]);
-  return { ground, layers, soil, paint, sources, plants };
+  return { ground, layers, soil, paint, sources, plants, damp };
 }
 meta.poolLevel = 22.9;

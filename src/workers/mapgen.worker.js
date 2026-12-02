@@ -14,5 +14,5 @@ self.onmessage = e => {
   const t0 = performance.now();
   const out = place.generate(n, size, seed, f => self.postMessage({ progress: f }));
   self.postMessage({ done: true, meta: place.meta, ms: performance.now() - t0, ...out },
-    [out.ground.buffer, out.layers.buffer, out.soil.buffer, ...(out.paint ? [out.paint.buffer] : []), ...(out.plants ? [out.plants.data.buffer] : []), ...(out.ice ? [out.ice.buffer] : []), ...(out.bloom ? [out.bloom.buffer] : []), ...(out.bloomKind ? [out.bloomKind.buffer] : []), ...(out.tall ? [out.tall.buffer] : [])]);
+    [out.ground.buffer, out.layers.buffer, out.soil.buffer, ...(out.paint ? [out.paint.buffer] : []), ...(out.plants ? [out.plants.data.buffer] : []), ...(out.ice ? [out.ice.buffer] : []), ...(out.bloom ? [out.bloom.buffer] : []), ...(out.bloomKind ? [out.bloomKind.buffer] : []), ...(out.tall ? [out.tall.buffer] : []), ...(out.damp ? [out.damp.buffer] : [])]);
 };

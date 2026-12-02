@@ -5,10 +5,14 @@
 //   six fields of giant flowers, each kind by itself and well apart: sunflowers, dandelions and daisies near the
 //                start (the sunflowers straight ahead in the opening view), and one more of each further out
 //   three ponds in hollows, ringed with reeds; six rocky knolls; thorn trees standing alone and in small groves
+//   a creek that spills from the north-west pond, winds down to the pond below the start, out over its south rim
+//                and on off the map; reeds and lush wet grass along it
 // Heights are metres: the land rolls between about 15 and 75 m.
 import { fbm, noise2, smooth } from '../noise.js';
 import { scatter } from '../scatter.js';
 import { giantField } from '../giants.js';
+import { curve, carve } from '../line.js';
+import { drain } from '../settle.js';
 
 export const meta = {
   id: 'prairie', name: 'Prairie', size: 3072, n: 1024, seaLevel: -500,
@@ -35,8 +39,13 @@ const GIANTS = [{ kind: 3, x: 1642, z: 1454, r: 66 }, { kind: 1, x: 1830, z: 170
   { kind: 3, x: 2360, z: 2250, r: 74 }, { kind: 1, x: 900, z: 1900, r: 70 }, { kind: 2, x: 2250, z: 900, r: 66 }];
 const PONDS = [[1480, 1900, 44], [820, 1050, 60], [2620, 1560, 55]];                                       // x, z, radius
 const KNOLLS = [[1150, 1650, 60, 14], [2080, 1180, 80, 22], [1700, 2350, 70, 18], [2500, 620, 90, 26], [560, 560, 80, 24], [700, 2500, 80, 20]];   // x, z, radius, height
+// The creek: out of the north-west pond over a notch in its rim, down the low ground (clear of the daisies) into
+// the pond below the start, out of that over its south rim, and on south off the map.
+export const CREEK = [[820, 1050], [930, 1045], [1040, 1030], [1130, 1035], [1210, 1070], [1290, 1130], [1360, 1200], [1400, 1280], [1395, 1380],
+  [1370, 1480], [1360, 1580], [1365, 1680], [1415, 1735], [1460, 1800], [1480, 1900], [1470, 1975], [1420, 2050], [1390, 2140], [1385, 2230],
+  [1350, 2320], [1310, 2420], [1300, 2560], [1295, 2700], [1285, 2840], [1265, 2960], [1250, 3120]];
 
-export function generate(n, size, seed, progress) {
+export function generate(n, size, seed, progress, info) {
   const cell = size / n;
   const ground = new Float32Array(n * n);
   const layers = new Float32Array(n * n * 4);     // sand, snow, leaves (here: dry grass lying loose), water (depths in m)
@@ -46,6 +55,7 @@ export function generate(n, size, seed, progress) {
   const bloom = new Uint8Array(n * n);            // how thickly flowers grow
   const bloomKind = new Uint8Array(n * n);        // which kind: 0 the small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
   const tall = new Uint8Array(n * n);             // how tall the grass grows (0: none)
+  const damp = new Uint8Array(n * n);             // the water table: the least wetness each cell keeps (0..255 = 0..1)
 
   // slow noises on a coarse grid, blended between
   const cn = 257, cstep = size / (cn - 1);
@@ -69,7 +79,7 @@ export function generate(n, size, seed, progress) {
     for (let i = 0; i < n; i++) {
       const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
       let h = roll(x, z) + fbm(x / 60, z / 60, 3, seed + 7) * 1.2;
-      let rock = 0, gravel = 0, water = 0, wetNear = 0, shore = 0;
+      let rock = 0, gravel = 0, water = 0, wetNear = 0, shore = 0, pondLevel = -Infinity;
       // ---- knolls: rock breaking through, in steps
       for (const b of KNOLLS) {
         const d = Math.hypot(x - b[0], z - b[1]);
@@ -89,6 +99,7 @@ export function generate(n, size, seed, progress) {
           wetNear = Math.max(wetNear, smooth(p.r * 2.6, p.r * 1.1, d));
           shore = Math.max(shore, smooth(p.r * 1.45, p.r * 1.1, d) * smooth(p.r * 0.8, p.r * 1.02, d));
           gravel = Math.max(gravel, smooth(p.r * 1.22, p.r * 1.04, d) * 0.7);
+          pondLevel = p.level;
         }
       }
       const open = (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1);          // ground where things can grow
@@ -112,11 +123,16 @@ export function generate(n, size, seed, progress) {
       const reed = shore * (0.5 + 0.5 * smooth(-0.3, 0.2, patch)) * (water > 0.5 ? 0 : 1);
       const about = smooth(0.0, 0.12, rock) * smooth(0.6, 0.25, rock);
       const shrub = about * smooth(0.0, 0.3, patch + 0.1) * off, scrub = about * smooth(0.1, -0.2, patch) * off;
+      // ---- the water table: wet swales between the rolls and wet pond shores (by how little they stand above the
+      // water), dry crests
+      const wet = water > 0 ? 1 : Math.max(0.05, 0.75 * smooth(1.2, 0.15, h - pondLevel), 0.45 * smooth(0.05, 0.35, -nMid(x, z)));
 
       ground[k] = h;
-      layers[k * 4] = shore * 0.12 * (1 - gravel); layers[k * 4 + 2] = water > 0 ? 0 : grass * 0.003; layers[k * 4 + 3] = water;
+      // (dry grass lies loose only where the grass is short: under tall grass it is held in the stems)
+      layers[k * 4] = shore * 0.12 * (1 - gravel); layers[k * 4 + 2] = water > 0 ? 0 : grass * 0.003 * (1 - smooth(0.25, 0.6, grass)); layers[k * 4 + 3] = water;
+      damp[k] = Math.round(255 * wet);
       soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bloomHere * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6));
-      soil[k * 4 + 1] = rock; soil[k * 4 + 2] = water > 0 ? 1 : Math.max(0.12, wetNear * 0.7); soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55);
+      soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55);
       veg[k * 4] = Math.round(255 * Math.min(1, thorn)); veg[k * 4 + 1] = Math.round(255 * Math.min(1, reed));
       veg[k * 4 + 2] = Math.round(255 * Math.min(1, shrub)); veg[k * 4 + 3] = Math.round(255 * Math.min(1, scrub));
       bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bloomHere)); bloomKind[k] = giant > 0.02 ? gf[0] : 0;
@@ -125,13 +141,45 @@ export function generate(n, size, seed, progress) {
       paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(0.45 + 0.35 * smooth(-0.3, 0.3, nTall(x, z)) + wetNear * 0.3, giant * 0.95)));
     }
   }
-  // each pond is held at its level by a spring (boiled, lifted or blown away, it fills again in a few minutes)
+
+  // ---- the creek: a bed 4 m wide and 0.8 m deep that never rises down stream, notched through the rims of the two
+  // ponds at their levels (so that they keep them), and up stream of the pond below the start never under its level
+  const cs = curve(CREEK), alongAt = ([x, z]) => { let best = 1e9, s = 0; for (let k = 0; k < cs.length; k += 3) { const d = Math.hypot(cs[k] - x, cs[k + 1] - z); if (d < best) { best = d; s = cs[k + 2]; } } return s; };
+  const lower = ponds[0], sLower = alongAt([lower.x, lower.z]), sOut = alongAt(CREEK[1]);
+  const creek = carve(n, cell, ground, cs, { half: 2.2, bank: 2, depth: 0.8, side: 0.12, fall: 0.0005,
+    water: k => layers[k * 4 + 3], atLeast: s => s < sLower ? lower.level : -Infinity });
+  const mark = new Uint8Array(n * n);
+  for (let c = 0; c < creek.cells.length; c++) {
+    const k = creek.cells[c], d = creek.dist[c], i = k % n, j = (k - i) / n;
+    if (layers[k * 4 + 3] > 0) { if (creek.along[c] > sOut) mark[k] = 2; continue; }          // (the ponds: left as they are)
+    const above = ground[k] - creek.level[c];
+    // the bed: pebbles, and the creek running in it; reeds and lush wet grass on its banks
+    const inBed = smooth(2.6, 1.6, d), bank = smooth(1.5, 2.5, d) * smooth(8, 4, d);
+    if (d <= 2.5) mark[k] = i === 0 || j === 0 || i === n - 1 || j === n - 1 ? 2 : 1;
+    if (d < 2 && mark[k] === 1) layers[k * 4 + 3] = 0.06;          // (the rim of the map drains at once: none there)
+    const wet = Math.max(damp[k] / 255, 0.85 * smooth(1.5, 0.2, above) * smooth(25, 5, d), inBed);
+    damp[k] = Math.round(255 * wet); soil[k * 4 + 2] = damp[k] / 255;
+    tall[k] = Math.round(tall[k] * (1 - inBed)); bloom[k] = Math.round(bloom[k] * smooth(2, 4, d));
+    layers[k * 4] *= 1 - inBed; layers[k * 4 + 2] *= 1 - inBed;
+    soil[k * 4] *= 1 - inBed;
+    veg[k * 4] = Math.round(veg[k * 4] * smooth(4, 10, d));
+    veg[k * 4 + 1] = Math.max(veg[k * 4 + 1], Math.round(255 * bank * 0.45 * smooth(-0.15, 0.25, fbm(i / 9, j / 9, 2, seed + 115))));
+    paint[k * 4 + 1] = Math.max(paint[k * 4 + 1], Math.round(255 * 0.75 * inBed));
+  }
+  // every hollow along the bed filled to its sill, from where it runs out (the pond below the start, the map's edge)
+  drain(n, cell, ground, layers, null, mark);
+  if (info) info.beds = { creek: mark };
+
+  // each pond is held at its level by a spring (boiled, lifted or blown away, it fills again in a few minutes); the
+  // creek has a spring of its own, just below the north-west pond: about a cubic metre a second (the rate is metres of
+  // water a second at its middle), of which a good part dries off along the way (the sun is warm)
   const sources = ponds.map(p => ({ x: p.x, z: p.z, rate: 0.03, radius: 12, level: p.level }));
+  { let q = 0; while (q + 3 < cs.length && cs[q + 2] < sOut + 25) q += 3; sources.push({ x: cs[q], z: cs[q + 1], rate: 0.03, radius: 6 }); }
   const plants = scatter(n, size, [
     { name: 'thorn', spacing: 17, of: k => veg[k * 4] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
     { name: 'reed', spacing: 1.25, of: k => veg[k * 4 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
     { name: 'shrub', spacing: 4, of: k => veg[k * 4 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
     { name: 'scrub', spacing: 3.6, of: k => veg[k * 4 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 },
   ]);
-  return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall };
+  return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall, damp };
 }
