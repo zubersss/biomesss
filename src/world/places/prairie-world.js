@@ -1,15 +1,18 @@
 // The prairie's world (21.5 km across, the old hand-made map in its middle): the big things that lie across it, worked
 // out once for a seed and kept, and the land as a function of where one stands. prairie.js builds views of it.
-//   the land   : the home map's long rolls and swells carried on over the whole world, with broader swells and a fall
-//                from the north-west to the south-east; plateaus with low escarpments (cuestas) in some country;
-//                toward the rim a ring of badland bluffs, cut in benches and gullies. Round the home map the world's
-//                own shapes fade out (over its last 300 m and the first 1.2 km beyond), so it stays as it was.
+//   the land   : the home map's long rolls and swells carried on over the whole world, with long swells drawn out
+//                north-west to south-east (green in their swales, gold on their crests) and a fall to the south-east;
+//                plateaus with low escarpments (cuestas: a rock lip, pines on the face, a green seep line at the foot)
+//                in some country; toward the rim, in the last 1-3 km, either badlands (a bluff line, then benches and
+//                canyons) or high grassy hills folded by gullies, by country. Round the home map the world's own
+//                shapes fade out (over its last 300 m and the first 1.2 km beyond), so it stays as it was.
 //   the river  : in from the west rim, round the south-west and south of the home map, out at the east rim, in wide
 //                meanders on a floodplain between bluffs, through a gorge in the badlands at either end. Its level
 //                and the floodplain's fall all the way: worked out once along its valley from the land, never from
 //                water flowing in a view. Oxbow lakes and marsh on the floodplain, trees along its banks.
-//   lakes      : five, each at a level its rim holds; creeks out of four of them, one from the far north-east and
-//                one from the south, and the home map's creek, all down to the river
+//   lakes      : five, each at a level its rim holds; creeks out of four of them, one from the far north-east, one
+//                from the south and one from the north-west hills, and the home map's creek, all down to the river,
+//                swinging in long bends, each in a broad valley of its own with a green floor
 //   scattered  : ponds (thick in the pothole country), rocky knolls, fields of giant flowers (each kind in a country
 //                of its own), meadows of small flowers, groves of thorn trees; each from a square of the world's own
 //                grid, the same in every view

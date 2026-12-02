@@ -10,9 +10,9 @@
 //                south, out of the home map, 2 km down to the river
 //   the world  : the river in wide meanders on its floodplain between bluffs, oxbow lakes and marsh, trees along it;
 //                lakes, creeks down to the river with trees along them, ponds (thick in the north-east), knolls,
-//                plateaus with low escarpments and pines on their faces, and toward the rim a ring of badland bluffs
-// Heights are metres: the home map rolls between about 28 and 72 m; the river falls from about 40 m to about 5 m
-// across the world; the uplands reach about 110 m; the badland rim about 230 m.
+//                plateaus with low escarpments and pines on their faces, and toward the rim badlands or high hills
+// Heights are metres: the home map rolls between about 28 and 72 m; the river falls from about 50 m to about 2 m
+// across the world; the uplands reach about 110 m; the rim about 215 m.
 import { fbm, smooth } from '../noise.js';
 import { WORLD, HOME } from '../region.js';
 import { scatter } from '../scatter.js';
@@ -306,16 +306,20 @@ export function generate(v, seed, progress, info) {
       const gx = (ground[j * n + ip] - ground[j * n + im]) * oneOver * 2 / (ip - im), gz = (ground[jp * n + i] - ground[jm * n + i]) * oneOver * 2 / (jp - jm);
       const sl = Math.sqrt(gx * gx + gz * gz), h = ground[k];
       const water = wat[k], e = edgeA[k], esc = escA[k], vm = vmA[k], bluff = 4 * vm * (1 - vm), hill = hillA[k], bench = benchA[k], foot = footA[k];
-      const rS = smooth(rs0, rs1, sl);
-      let rock = Math.max(rockA[k], rS * (0.5 + 0.5 * Math.max(e, esc, bluff)), esc * smooth(rs0 * 0.45, rs0, sl) * 0.85 * smooth(-0.1, 0.1, swl[k] + 0.4 * (sl - rs0)), e * smooth(rs0 * 0.35, rs0 * 0.85, sl) * 0.6 * smooth(-0.15, 0.1, swl[k] + 0.5 * (sl - rs0)));
-      let gravel = Math.max(gravA[k], e * smooth(rs0 * 0.2, rs0 * 0.6, sl) * 0.45);
-      const open = (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1);
-      const wetN = wetA[k], marsh = marshA[k], cv = smooth(0.5, 5, cutA[k]), r1 = rel[k] * (1 - vm) * (1 - cv);
+      // (each term only where it can be more than nothing: most cells need few of them)
+      let rock = rockA[k];
+      if (sl > rs0) rock = Math.max(rock, smooth(rs0, rs1, sl) * (0.5 + 0.5 * Math.max(e, esc, bluff)));
+      if (esc > 0 && sl > rs0 * 0.45) rock = Math.max(rock, esc * smooth(rs0 * 0.45, rs0, sl) * 0.85 * smooth(-0.1, 0.1, swl[k] + 0.4 * (sl - rs0)));
+      if (e > 0 && sl > rs0 * 0.35) rock = Math.max(rock, e * smooth(rs0 * 0.35, rs0 * 0.85, sl) * 0.6 * smooth(-0.15, 0.1, swl[k] + 0.5 * (sl - rs0)));
+      let gravel = gravA[k];
+      if (e > 0 && sl > rs0 * 0.2) gravel = Math.max(gravel, e * smooth(rs0 * 0.2, rs0 * 0.6, sl) * 0.45);
+      const open = water > 0 ? 0 : rock > 0.2 ? 1 - smooth(0.2, 0.5, rock) : 1;
+      const wetN = wetA[k], marsh = marshA[k], cv = cutA[k] > 0.5 ? smooth(0.5, 5, cutA[k]) : 0, r1 = rel[k] * (1 - vm) * (1 - cv);
       // (swales and crests of the long rolls: green in the one, gold on the other, over hundreds of metres)
       const sw = smooth(1, -9, r1), cr = smooth(2, 10, r1);
       let shore = shoreA[k];
       // (a noise of a few tens of metres, only where something needs it: round ponds, about rock, in giant fields)
-      const about = smooth(0.0, 0.12, rock) * smooth(0.6, 0.25, rock);
+      const about = rock > 0 && rock < 0.6 ? smooth(0.0, 0.12, rock) * smooth(0.6, 0.25, rock) : 0;
       const lx = x - HOME, lz = z - HOME;
       const patch = wetN > 0 || about > 0 || shore > 0 || gid[k] >= 0 ? fbm(lx / 34, lz / 34, 3, seed + 81) : 0;
       // ---- the fields of giant flowers: nothing else tall grows in them, and the small flowers keep off
@@ -328,7 +332,7 @@ export function generate(v, seed, progress, info) {
       const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
       // ---- small flowers: in the meadows, and a carpet round the start
       const dsx = x - START[0], dsz = z - START[1], dStart = Math.sqrt(dsx * dsx + dsz * dsz);
-      const bloomHere = Math.min(1, Math.max(mdw[k] * (0.3 + 0.7 * sw), smooth(190, 70, dStart) * 0.85)) * open * off * (1 - shore) * (1 - e) * (1 - 0.8 * marsh);
+      const bloomHere = Math.min(1, Math.max(mdw[k] * (0.3 + 0.7 * sw), dStart < 190 ? smooth(190, 70, dStart) * 0.85 : 0)) * open * off * (1 - shore) * (1 - e) * (1 - 0.8 * marsh);
       // ---- tall grass: taller and greener in the swales, on the floodplain and by water; in broad expanses of very
       // tall grass and of short; shorter among the flowers, short turf under the giants and on shores and rock
       const ex = expA[k], expanse = smooth(0.0, 0.22, ex), short = smooth(-0.05, -0.25, ex);
@@ -337,7 +341,7 @@ export function generate(v, seed, progress, info) {
       grass = grass * (1 - giant) + 0.10 * giant;
       grass = Math.max(grass, 0.9 * marsh);
       const rd = rvD[k], rq = rvQ[k], rh = rd < Infinity ? R.half[Math.floor(rq)] : 0, rbar = rd < Infinity ? rvBar[k] : 0;
-      grass *= open * (1 - 0.7 * shore) * (1 - 0.55 * smooth(0.02, 0.2, rock)) * (1 - 0.7 * e) * (1 - 0.85 * rbar);
+      grass *= open * (1 - 0.7 * shore) * (rock > 0.02 ? 1 - 0.55 * smooth(0.02, 0.2, rock) : 1) * (1 - 0.7 * e) * (1 - 0.85 * rbar);
       // ---- trees: thorn trees alone over the open prairie (thinly, evenly), in groves, round the ponds, in belts
       // along the river and the creeks; pines on escarpment faces, river bluffs and the badlands
       const gallery = rd < Infinity ? smooth(-0.35, 0.05, fbm(rq * R.step / 1100, 5.3, 2, seed + 121)) : 0;
@@ -349,21 +353,26 @@ export function generate(v, seed, progress, info) {
         creekTrees = c.home && sAt < c.sExit ? 0 : 0.75 * smooth(c.half + 2, c.half + 6, cd) * smooth(c.half + 26, c.half + 12, cd) * smooth(-0.15, 0.2, fbm(sAt / 450, 2.7 + c.ci, 2, seed + 123));
         inBed = smooth(c.half + 0.4, c.half - 0.6, cd); bankC = smooth(c.half - 0.7, c.half + 0.3, cd) * smooth(c.half + 5.8, c.half + 1.8, cd);
       }
-      let thorn = Math.max(lone * (1 - e) * (1 - 0.6 * vm), grv[k], foot * 0.5 * smooth(-0.15, 0.15, swl[k]), riverTrees, creekTrees,
-        wetN * smooth(0.95, 0.5, wetN) * 2.2 * smooth(-0.2, 0.2, patch)) * open * off * (1 - 0.8 * marsh);
+      let thorn = Math.max(lone * (1 - e) * (1 - 0.6 * vm), grv[k], foot > 0 ? foot * 0.5 * smooth(-0.15, 0.15, swl[k]) : 0, riverTrees, creekTrees,
+        wetN > 0 ? wetN * smooth(0.95, 0.5, wetN) * 2.2 * smooth(-0.2, 0.2, patch) : 0) * open * off * (1 - 0.8 * marsh);
       if (cd < Infinity) thorn *= smooth(ckHalf + 1.8, ckHalf + 7.8, cd);
-      const pine = Math.min(1, esc * 0.55 * smooth(0.12, 0.4, sl) + e * 0.4 * smooth(0.1, 0.35, sl) * (1 - 0.5 * e) + bluff * 0.3 * smooth(0.12, 0.35, sl) + hill * 0.6 * smooth(0.1, 0.3, sl)) *
-        (1 - smooth(0.45, 0.8, rock)) * (water > 0 ? 0 : 1) * smooth(-0.25, 0.15, det[k] + 0.05 * Math.sin(x * 0.01));
+      let pine = 0;
+      if (sl > 0.1 && water <= 0 && (esc > 0 || e > 0 || bluff > 0 || hill > 0)) {
+        pine = Math.min(1, (esc > 0 ? esc * 0.55 * smooth(0.12, 0.4, sl) : 0) + (e > 0 ? e * 0.4 * smooth(0.1, 0.35, sl) * (1 - 0.5 * e) : 0) +
+          (bluff > 0 ? bluff * 0.3 * smooth(0.12, 0.35, sl) : 0) + (hill > 0 ? hill * 0.6 * smooth(0.1, 0.3, sl) : 0));
+        if (pine > 0) pine *= (1 - smooth(0.45, 0.8, rock)) * smooth(-0.25, 0.15, det[k] + 0.05 * Math.sin(x * 0.01));
+      }
       // reeds on the shores, along the creeks' banks and the river's, and in the marsh
       let reed = shore * (0.5 + 0.5 * smooth(-0.3, 0.2, patch)) * (water > 0.5 ? 0 : 1);
       if (rd < Infinity) reed = Math.max(reed, 0.4 * smooth(rh - 2.5, rh + 0.5, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - rbar) * smooth(0.0, 0.3, fbm(rq * R.step / 160, 9.1, 2, seed + 125)));
       if (marsh > 0) reed = Math.max(reed, marsh * 0.75 * smooth(0.25, -0.05, h - vlA[k] + 0.12) * (water > 0.4 ? 0 : 1));
       if (bankC > 0) reed = Math.max(reed, bankC * 0.45 * smooth(-0.15, 0.25, fbm(lx / 27, lz / 27, 2, seed + 115)));
       // shrubs and dry scrub about rock, scrub thinly over the badlands
-      const shrub = about * smooth(0.0, 0.3, patch + 0.1) * off, scrub = Math.max(about * smooth(0.1, -0.2, patch) * off, e * 0.3 * (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1));
+      const shrub = about > 0 ? about * smooth(0.0, 0.3, patch + 0.1) * off : 0;
+      const scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
       // ---- the water table: wet swales, pond and lake shores (by how little they stand above the water), the
       // floodplain, the creeks' banks; dry crests, drier still in the badlands
-      let wet = water > 0 ? 1 : Math.max(0.05, 0.75 * smooth(1.2, 0.15, h - pondL[k]), 0.45 * smooth(0.05, 0.35, -mid[k]) * (1 - vm), 0.5 * vm, 0.35 * cv, 0.5 * foot, marsh * 0.95,
+      let wet = water > 0 ? 1 : Math.max(0.05, h - pondL[k] < 1.2 ? 0.75 * smooth(1.2, 0.15, h - pondL[k]) : 0, mid[k] < -0.05 ? 0.45 * smooth(0.05, 0.35, -mid[k]) * (1 - vm) : 0, 0.5 * vm, 0.35 * cv, 0.5 * foot, marsh * 0.95,
         rd < Infinity ? 0.8 * smooth(rh + 60, rh + 8, rd) : 0, cd < Infinity ? Math.max(0.85 * smooth(1.5, 0.2, above) * smooth(25, 5, cd), inBed) : 0) * (water > 0 ? 1 : 1 - 0.6 * e);
       // ---- what the creek's bed takes away, and gives (pebbles)
       grass *= 1 - inBed; gravel = Math.max(gravel, 0.75 * inBed);
@@ -372,7 +381,7 @@ export function generate(v, seed, progress, info) {
       let sand = shore * 0.12 * (1 - gravel);
       if (rd < Infinity && water <= 0) sand = Math.max(sand, 0.08 * smooth(rh - 1, rh + 2, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - smooth(0.15, 0.3, sl)), 0.16 * rbar * (1 - smooth(0.12, 0.25, sl)));
       sand *= 1 - inBed;
-      const litter = water > 0 ? 0 : grass * 0.003 * (1 - smooth(0.25, 0.6, grass)) * (1 - inBed);
+      const litter = water > 0 || grass >= 0.6 ? 0 : grass * 0.003 * (1 - smooth(0.25, 0.6, grass)) * (1 - inBed);
       const green = Math.min(1, Math.max(0, 0.42 + 0.26 * sw - 0.16 * cr + 0.3 * wetN + 0.22 * vm + 0.1 * cv + 0.3 * marsh + 0.25 * Math.max(inBed, bankC) - 0.3 * e - 0.06 * esc + 0.12 * expanse - 0.14 * hill - 0.18 * bench + 0.25 * foot));
       layers[k * 4] = water > 0 ? 0 : sand; layers[k * 4 + 2] = litter; layers[k * 4 + 3] = water > 0 ? water : 0;
       damp[k] = Math.round(255 * Math.min(1, wet));
