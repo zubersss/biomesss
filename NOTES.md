@@ -854,6 +854,28 @@ The maps' side (a helper agent; `tools/tests/maps-stats.mjs [desert|snow|prairie
   blends the map into it); thin snow is read over a few cells from afar and its edge mottled; giant fields show
   their dark middles and leaves from above; a rushing-air sound with flying speed.
 
+## The prairie redone (2026-12-02, owner: "the grass maps look bad redo")
+- **A bug on every map, from build 88**: thin snow was given a mottled edge (noise added to the snow depth before
+  deciding how much shows), and on bare ground the noise alone made pale grey-white blotches, most visible
+  between the grass near the eye. The mottling now applies only where there is some snow (`painted.js` snowCover).
+- **Light**: a late summer afternoon, the sun low in the west (to the left of the opening view) and warm, so the
+  swells and the waves in the grass are drawn by light and shade; deeper blue sky, warm haze at the horizon.
+- **Land**: bolder rolls (tens of metres over a kilometre) and swells of a few metres between; it read as flat.
+- **Grass**: a deep green in the swales and gold on the crests (`hollow` in both the painted ground and the clumps);
+  clumps darker at the root, lit through when the sun is behind them; less sky light on them.
+- **Flowers**: smaller heads (0.075), less bright colours, half as dense near the eye and a faint tint from afar
+  (a meadow is grass with colour in it, not confetti). Giant fields from above: stems and leaves show between the
+  heads, less of the field covered by heads the higher the eye.
+- **From the air**: the small flowers painted from afar were solid one-colour blots a metre across at a third of
+  cover, which from 30 m up read as blue-grey camouflage; now speckled, muted toward their mean colour, a fifth of
+  cover. The knolls were one slab of bare rock over the whole top (a grey pad from afar, poured concrete from on
+  it): now grassy steps with rock breaking through in patches and along the risers, warm limestone grey; level rock
+  everywhere (desert mesa tops too) is mottled, jointed faintly and spotted with lichen.
+- **Chaff**: what the wind tears loose where the place's litter is dry grass, needles or twigs (`sky.leaf` alpha
+  under 0.5) flies as a thin blade, not a square flake.
+- Pictures: `tools/tests/views-prairie.js` (start, feet, tallgrass, sunward, pond, sunflowers, dandelions, daisies,
+  knoll; `nograss` drops the clumps) and `views-high.js` with `heights=30,150`.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as

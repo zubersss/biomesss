@@ -227,7 +227,16 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     var rock = mix(rockMid, mix(F.pal[0].rgb, F.pal[1].rgb, tone), F.pal[0].w);
     rock = mix(rock, F.pal[2].rgb, smoothstep(0.75, 0.95, tone) * 0.6 * F.pal[0].w);
     rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w;
-    rock = mix(mix(rockMid * 0.9, rockMid * 1.1, nFar.a) * (0.94 + 0.12 * nMid.a), rock, face);
+    // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
+    // plain, it read as poured concrete)
+    let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
+    let kj = textureSampleLevel(tNoise, sTri, xz / 6.0 + vec2f(0.37, 0.11), lodJ);
+    let joint = (1.0 - smoothstep(0.004, 0.016 + px * 0.12, abs(kj.r - kj.g))) * (1.0 - smoothstep(0.2, 0.8, px)) * smoothstep(0.3, 0.6, kj.b);
+    var flatRock = mix(rockMid * 0.80, rockMid * 1.14, smoothstep(0.2, 0.8, nFar.a * 0.5 + nMid.a * 0.3 + nNear.g * 0.2)) * (0.90 + 0.2 * grain);
+    flatRock *= 1.0 - 0.32 * joint;
+    let lichen = smoothstep(0.62, 0.74, nMid.b * 0.7 + nNear.r * 0.3) * (1.0 - joint);
+    flatRock = mix(flatRock, flatRock * mix(vec3f(0.78, 0.80, 0.66), vec3f(1.12, 1.06, 0.84), nNear.a), lichen * 0.6);
+    rock = mix(flatRock, rock, face);
     let lodS = log2(max(px * 256.0 / 9.0, 1.0));
     let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
     let steep = smoothstep(0.7, 1.6, slope);
@@ -246,7 +255,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // (from afar thin snow is a grey-white blend, mottled: a hard edge at a set depth turned the 3 m cells into specks)
   let farK = smoothstep(0.6, 2.5, px);
   // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
-  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + (nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
+  // (the mottling only where there is some snow: on bare ground it must add none)
+  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + ((nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * smoothstep(0.0, 0.03, L.y)) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
@@ -277,7 +287,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let gk = textureSampleLevel(tGr, sLin, uv, 0.0).x;
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
-      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
+      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
       gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.drift.xy)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
@@ -357,28 +367,34 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
       // (a field of giants seen from above is their heads and their leaves between them, not one colour)
-      if (kind > 0) { fcol = mix(fcol, stems, 0.3 * smoothstep(0.3, 0.9, view.y)) * (0.8 + 0.4 * nNear.r); }
-      var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
+      if (kind > 0) { fcol = mix(fcol, stems, 0.35 * smoothstep(0.05, 0.6, view.y)) * (0.75 + 0.5 * nNear.r); }
+      // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
+      // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
+      if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65); }
+      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.20, 1.0, kind > 0);
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
-        sc *= 0.84 + 0.32 * flNoise(q / (0.31 * big), 23u);
+        sc *= select(0.84, 0.66, kind > 0) + select(0.32, 0.68, kind > 0) * flNoise(q / (0.31 * big), 23u);
+        // (the small flowers' strokes are speckled, a colour leaning one way, not solid blots of one colour a metre
+        // across: from above those read as camouflage)
+        if (kind == 0) { sc = mix(fcol, sc, 0.5); }
         // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
-        if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.3, 0.9, view.y)); }
+        if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.05, 0.6, view.y)); }
         // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
         // field they hide it)
         let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.9 / max(view.y, 0.14)));
-        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
+        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(0.22, 1.0, kind > 0), strokes);
       }
-      if (kind > 0) { cover *= mix(1.0, 0.6, smoothstep(0.4, 0.95, view.y)); }
+      if (kind > 0) { cover *= mix(0.85, 0.6, smoothstep(0.1, 0.9, view.y)); }
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
         var dcol = vec3f(0.0); var dcov = 0.0;
         for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
           let g = g0 + vec2i(i, j);
-          if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
+          if (select(B.x * 0.5, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
           let r4 = flHash(g, 14u + seed);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
           let rad = headR * (0.72 + 0.6 * r4);
@@ -459,7 +475,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
   col += sunC * lit * max(sandCover * (1.0 - wet), snow) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
-  let shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9), ice * 0.85);
+  // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
+  var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
   col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
   // glass mirrors the sky at a glancing angle
   col = mix(col, skyBase(reflect(-view, n) * vec3f(1.0, -1.0, 1.0) * vec3f(1.0, sign(reflect(-view, n).y) * -1.0, 1.0)), glass * (0.06 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0)));

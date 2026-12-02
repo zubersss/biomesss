@@ -8,6 +8,8 @@ const yaw = +(prm.get('yaw') || g.map.meta.startYaw || 0);
 const out = {};
 g.pause(true); await h.run(10);
 if (prm.has('noplants')) g.engine.parts.plants = false;
+if (prm.has('noflowerpaint')) g.engine.flora[3] = 0;
+if (prm.has('dbgflower')) g.engine.flora[3] = 2;
 for (const H of heights) {
   for (const [name, pitch] of [['out', 0.25], ['down', 0.85]]) {
     h.look(sx, sz, yaw, pitch, 24);

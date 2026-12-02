@@ -21,17 +21,19 @@ export const meta = {
                               // or lifts a dandelion's down (8)
   airTemp: 24, snowLine: 6000,
   look: 'prairie',
-  // a summer afternoon: the sun high in the south-west behind the opening view, a tall blue sky, white clouds
-  sky: { sunDir: [-0.52, 0.66, 0.42], sunColor: [1.0, 0.95, 0.84, 2.3], skyTop: [0.11, 0.31, 0.72], skyMid: [0.46, 0.67, 0.90], skyHorizon: [0.80, 0.88, 0.95],
-    fog: [0.72, 0.82, 0.93, 0.00016], hazeHeight: 300, hazeFloor: 20, exposure: 0.47, leaf: [0.55, 0.50, 0.22, 0.25], dust: [0.74, 0.68, 0.52] },      // leaf: what a storm tears loose here is dry grass
+  // a late summer afternoon: the sun low in the west, to the left of the opening view, so the swells of the land
+  // and the waves in the grass are drawn by light and shade; a deep blue sky, warm haze along the horizon
+  sky: { sunDir: [-0.78, 0.34, 0.12], sunColor: [1.0, 0.80, 0.56, 2.6], skyTop: [0.09, 0.27, 0.66], skyMid: [0.46, 0.63, 0.86], skyHorizon: [0.96, 0.84, 0.68],
+    fog: [0.86, 0.80, 0.70, 0.00014], hazeHeight: 260, hazeFloor: 20, exposure: 0.45, leaf: [0.55, 0.50, 0.22, 0.25], dust: [0.74, 0.68, 0.52] },      // leaf: what a storm tears loose here is dry grass
   weather: { cloudiness: 0.42, humidity: 0.55, gust: 0.6, shed: 0 },
-  palette: { rockDark: [0.30, 0.28, 0.26], rockLight: [0.52, 0.50, 0.46], rockPale: [0.66, 0.64, 0.58], banding: 0.3,
+  palette: { rockDark: [0.33, 0.30, 0.26], rockLight: [0.56, 0.52, 0.45], rockPale: [0.70, 0.66, 0.58], banding: 0.45,     // (weathered limestone, warm grey)
     earthDark: [0.20, 0.15, 0.10], earthLight: [0.34, 0.26, 0.17], sandDark: [0.55, 0.47, 0.33], sandLight: [0.72, 0.64, 0.46],
-    gravelDark: [0.36, 0.34, 0.30], gravelLight: [0.56, 0.53, 0.47], turfDry: [0.50, 0.46, 0.22], turfGreen: [0.18, 0.32, 0.09] },
+    gravelDark: [0.30, 0.28, 0.24], gravelLight: [0.46, 0.43, 0.37], turfDry: [0.56, 0.47, 0.20], turfGreen: [0.15, 0.30, 0.07] },
   // the small flowers: bluebonnet blue, paintbrush red, coreopsis yellow; open heads standing as high as the short grass round them
-  flowers: { colors: [[0.20, 0.27, 0.90], [0.96, 0.27, 0.09], [1.0, 0.80, 0.10]], centre: [0.30, 0.16, 0.05], stem: [0.17, 0.35, 0.10], cup: 0.25, head: 0.12, height: 0.66 },
+  // (small and not too bright: from a little way off a meadow is grass with a tint of colour over it, not confetti)
+  flowers: { colors: [[0.30, 0.38, 0.80], [0.86, 0.34, 0.16], [0.95, 0.78, 0.22]], centre: [0.30, 0.16, 0.05], stem: [0.17, 0.35, 0.10], cup: 0.25, head: 0.075, height: 0.55 },
   // the tall grass: where it is green, and where it is dry (and its tips)
-  grass: { green: [0.11, 0.27, 0.045], dry: [0.50, 0.45, 0.17] },
+  grass: { green: [0.10, 0.30, 0.05], dry: [0.52, 0.47, 0.24] },     // (a deep green in the swales, gold on the crests)
 };
 
 // Fields of giant flowers (1 dandelion, 2 daisy, 3 sunflower): three near the start, three further out.
@@ -68,9 +70,11 @@ export function generate(n, size, seed, progress, info) {
     for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) a[j * cn + i] = fbm(i * cstep / scale, j * cstep / scale, octaves, sd);
     return (x, z) => coarse(a, x, z);
   };
-  const nBig = slow(850, 3, seed + 3), nMid = slow(240, 3, seed + 5), nBloom = slow(190, 3, seed + 93), nTree = slow(260, 2, seed + 87), nTall = slow(170, 3, seed + 41);
+  const nBig = slow(850, 3, seed + 3), nMid = slow(240, 3, seed + 5), nSwell = slow(110, 2, seed + 17), nBloom = slow(190, 3, seed + 93), nTree = slow(260, 2, seed + 87), nTall = slow(170, 3, seed + 41);
   // the land itself, before ponds and knolls: long rolls, and a low hill where the game opens
-  const roll = (x, z) => 42 + nBig(x, z) * 28 + nMid(x, z) * 7 + 9 * smooth(300, 0, Math.hypot(x - meta.start[0], z - meta.start[1]));
+  // (bold enough to be seen: rolls of the land some tens of metres high over a kilometre, swells of a few metres
+  // between them; it read as flat with half of that)
+  const roll = (x, z) => 42 + nBig(x, z) * 32 + nMid(x, z) * 16 + nSwell(x, z) * 4.5 + 9 * smooth(300, 0, Math.hypot(x - meta.start[0], z - meta.start[1]));
   // each pond lies a little below the land round it, which is levelled toward its shore
   const ponds = PONDS.map(p => ({ x: p[0], z: p[1], r: p[2], level: roll(p[0], p[1]) - 1.6 }));
 
@@ -80,12 +84,18 @@ export function generate(n, size, seed, progress, info) {
       const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
       let h = roll(x, z) + fbm(x / 60, z / 60, 3, seed + 7) * 1.2;
       let rock = 0, gravel = 0, water = 0, wetNear = 0, shore = 0, pondLevel = -Infinity;
-      // ---- knolls: rock breaking through, in steps
+      // ---- knolls: grassy hills in steps, rock breaking through in ledges and patches (more of it toward the top),
+      // the grass between (one slab of bare rock over the whole top read as a grey pad from afar)
       for (const b of KNOLLS) {
         const d = Math.hypot(x - b[0], z - b[1]);
         if (d < b[2] * 1.5) {
           const w = smooth(b[2] * 1.25, b[2] * 0.25, d + fbm(x / 22, z / 22, 3, seed + 11) * b[2] * 0.3);
-          if (w > 0) { const st = Math.floor(w * 3) / 3 + smooth(0.55, 1, (w * 3) % 1) / 3; h += (w * 0.45 + st * 0.55) * b[3]; rock = Math.max(rock, smooth(0.10, 0.34, w)); }
+          if (w > 0) {
+            const st = Math.floor(w * 3) / 3 + smooth(0.55, 1, (w * 3) % 1) / 3; h += (w * 0.45 + st * 0.55) * b[3];
+            const ledge = smooth(0.30, 0.75, (w * 3) % 1) * smooth(0.05, 0.25, w);               // (the risers of the steps)
+            const patchy = smooth(0.02, 0.22, fbm(x / 13, z / 13, 3, seed + 23) + (w - 0.55) * 0.35);
+            rock = Math.max(rock, smooth(0.10, 0.34, w) * Math.max(patchy, ledge * 0.85));
+          }
         }
       }
       // ---- ponds: a level margin and a bowl of water

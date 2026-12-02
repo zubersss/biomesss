@@ -262,8 +262,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
     // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    c = green * (0.26 + 0.86 * t * (0.4 + 0.6 * t)) * (0.84 + 0.32 * r2);
-    c = mix(c, F.grass[1].rgb * 1.25, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
+    // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
+    c = green * (0.18 + 0.90 * t * (0.4 + 0.6 * t)) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
+    c = mix(c, F.grass[1].rgb * 1.3, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
     c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
@@ -290,8 +291,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
-  let skyL = F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22;
+  // (petals let the sun through, and grass blades too: against a low sun their tips glow gold)
+  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
+  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.0) * 0.9 * t * t; }
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
@@ -426,7 +429,7 @@ export class Flowers {
     if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; return; }
     // (flowers and grass are drawn one by one only near the eye: from high up they are painted on the ground instead,
     // where tiny ones in rows would only flicker into stripes)
-    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 14) / 26));
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 8) / 14));
     // (none drawn one by one: the painting must not leave room for them either)
     if (low <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; return; }
     reach *= low;

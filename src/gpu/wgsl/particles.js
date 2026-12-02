@@ -53,7 +53,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
-  let lk = particleLook(kind, pt.life);
+  var lk = particleLook(kind, pt.life);
+  // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
+  if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
   let centre = F.viewProj * vec4f(pt.pos, 1.0);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));

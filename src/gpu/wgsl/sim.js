@@ -1899,8 +1899,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
   if (${giant ? 'kind == 0' : 'kind != 0'}) { flowers[slot] = o; return; }
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
-  // the thicker they grow here, the likelier this cell has one (from about half thickness up, every cell has one)
-  if (smoothstep(0.0, 0.45, b.x) <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
+  // the thicker they grow here, the likelier this cell has one (the giants: from about half thickness up, every cell;
+  // the small flowers stay sparse even where they grow thickest, the grass between them shows)
+  if (${giant ? 'smoothstep(0.0, 0.45, b.x)' : 'b.x * 0.5'} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
   let v = textureSampleLevel(tV, sLin, uv, 0.0);
@@ -2020,7 +2021,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
-  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25, 0.0, 1.0);
+  // (golden on the crests, green down in the swales where the damp gathers)
+  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);

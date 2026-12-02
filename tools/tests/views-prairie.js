@@ -14,6 +14,7 @@ const views = {
 };
 const out = {};
 await h.run(45);
+if (new URLSearchParams(location.search).has('nograss')) g.engine.parts.grass = false;
 for (const [name, v] of Object.entries(views)) {
   if (only.length && !only.includes(name)) continue;
   await h.stand(v[0], v[1], v[2], v[3], v[4]);
