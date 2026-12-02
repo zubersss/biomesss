@@ -37,7 +37,7 @@ const THRESHOLD = 5;                    // a point that drains at least this man
                                         // edge, so that the wall of peaks there is not notched by a comb of gullies)
 // a valley's floor half width (m), and the depth (m) and width (m) of its trough, for how much it drains
 export const segProfile = A => { const r = Math.sqrt(A); return [Math.max(3, 6.5 * (r - 1.2)), 50 + 11 * r, 60 + 9 * r]; };
-export const SLOPE = 0.55;              // the open mountainside's slope above the troughs (before the relief)
+export const SLOPE = 0.75;              // the open mountainside's slope above the troughs (before the relief)
 const TAU = 9;                          // how softly the lowest is taken (m): ridges rounded by about 6 m
 const TAU_X = 4;                        // how softly what belongs to each valley is blended (m)
 const STRIDE = 16;                      // numbers per stretch (see build)
@@ -156,9 +156,6 @@ function build(seed) {
     if (have > 0) for (let q = 0; q < shore; q++) inc[path[q]] *= want / have;
     settleFloors();
   }
-  // which lake each point drains to while it is near enough to it to be under its water
-  const lakeOf = new Int8Array(N).fill(-1);
-  for (let k = 0; k < N; k++) if (basin[k] >= 0 && dist[k] < LAKES[basin[k]].reach + 300) lakeOf[k] = basin[k];
 
   // ---- the chains of stretches: corners cut (each stretch between two points gives points a quarter and three
   // quarters of the way along), tributaries meeting their main branch on its smoothed line. Per stretch, at both
@@ -239,7 +236,7 @@ function build(seed) {
   let cmax = 0, csum = 0; for (const l of cand) { cmax = Math.max(cmax, l.length); csum += l.length; }
   const stats = { ms: performance.now() - t0, stretches: NS, heads, channelPoints: 0, candMean: csum / cand.length, candMax: cmax };
   for (let k = 0; k < N; k++) if (isCh(k)) stats.channelPoints++;
-  return { seg, NS, cand, candLo, px, pz, A, down, floor, dist, basin, lakeOf, lakeNode, order, no, main, mouth, stats, isCh, relief };
+  return { seg, NS, cand, candLo, px, pz, A, down, floor, dist, basin, lakeNode, order, no, main, mouth, stats, isCh, relief };
 }
 // the highest and the lowest a stretch's valley side can be at a distance from its line (for the bounds)
 function envHi(seg, c, d, amp) {
@@ -247,7 +244,7 @@ function envHi(seg, c, d, amp) {
   return f + amp * side(Math.max(0, d - w), Math.max(seg[o + 8], seg[o + 9]), Math.min(seg[o + 10], seg[o + 11]));
 }
 function envLo(seg, c, d, amp) {
-  const o = c * STRIDE, f = Math.min(seg[o + 4], seg[o + 5]), w = Math.max(seg[o + 6], seg[o + 7]);
+  const o = c * STRIDE, w = Math.max(seg[o + 6], seg[o + 7]), f = Math.min(seg[o + 4], seg[o + 5]) - 3;
   return f + amp * side(Math.max(0, d - w), Math.min(seg[o + 8], seg[o + 9]), Math.max(seg[o + 10], seg[o + 11]));
 }
 
@@ -263,12 +260,27 @@ export function side(u, depth, width) {
 // The lowest of the valley sides at a spot, the sides made `amp` times as high: fills out[0..] with the ground (m),
 // and, blended over the (at most two) valleys it softly falls to: the floor of the valley, how far out from that
 // floor's edge (m), how far along the water's way (of the one it falls to most); then, of the one it falls to most:
-// the point of the grid that owns that stretch, how far from the stretch's line (m), and the floor's half width;
-// and last, blended, extra(along, u) for each valley it falls to (something that belongs to each valley).
+// the point of the grid that owns that stretch, how far from the stretch's line (m); the surface a glacier filling
+// the valleys would have there (its top level across the floor at the floor's level on the line abreast of the spot
+// plus its thickness, curving down to the valley's sides; the highest of the valleys near by); blended: the floor's
+// half width; and last, blended, extra(along, u, chain) for each valley it falls to (something that belongs to each
+// valley; chain: which valley).
 // The lowest is taken softly only between two chains of stretches (one chain is one valley: taking two stretches of
 // it softly would dimple it at every joint). On a valley's level floor a spot lies as low as the floor anywhere
-// within the floor's half width of it (so its height does not depend on where one stretch ends and the next begins).
-const E = new Float64Array(4096), F = new Float64Array(4096), U = new Float64Array(4096), SS = new Float64Array(4096), DD = new Float64Array(4096), WW = new Float64Array(4096);
+// within the floor's half width of it (so its height does not depend on where one stretch ends and the next begins;
+// the floor is carried on past the stretch's end for that, by up to 3 m). Past either end of a stretch how far along goes on
+// round the end (by the angle round it, less the further round), so that what is laid out along the valley's sides,
+// such as couloirs, runs down into the valley round its head and fans out on the spur outside a bend, not in rings
+// round them; two stretches that meet at a bend agree half way round it.
+const E = new Float64Array(4096), F = new Float64Array(4096), U = new Float64Array(4096), DD = new Float64Array(4096), WW = new Float64Array(4096), T0 = new Float64Array(4096), LAT = new Float64Array(4096), LEN = new Float64Array(4096);
+const ROUND = 250;                      // round a stretch's end, how far along a turn counts for (m per radian)
+// how far along the q-th stretch looked at in lowest() the spot is (worked out only for those that need it)
+function along(seg, list, q) {
+  const o = list[q] * STRIDE, t0 = T0[q];
+  if (t0 >= 0 && t0 <= 1) return seg[o + 12] + (seg[o + 13] - seg[o + 12]) * t0;
+  const len = Math.sqrt(LEN[q]);
+  return seg[o + (t0 < 0 ? 12 : 13)] - ROUND * Math.atan2((t0 < 0 ? -t0 : t0 - 1) * len, Math.abs(LAT[q]) / len);
+}
 export function lowest(net, x, z, amp, out, extra = null) {
   const bi = Math.min(NB - 1, Math.max(0, Math.floor(x / BUCKET) + 1)), bj = Math.min(NB - 1, Math.max(0, Math.floor(z / BUCKET) + 1));
   const list = net.cand[bj * NB + bi], lo = net.candLo[bj * NB + bi], seg = net.seg;
@@ -283,11 +295,11 @@ export function lowest(net, x, z, amp, out, extra = null) {
     const fa = seg[o + 4], fb = seg[o + 5], w = seg[o + 6] + (seg[o + 7] - seg[o + 6]) * t;
     const u = d > w ? d - w : 0;
     let tf = t;
-    if (d < w) { const sh = Math.sqrt(w * w - d * d) / Math.sqrt(l2); tf = fb < fa ? t + sh : t - sh; tf = tf < 0 ? 0 : tf > 1 ? 1 : tf; }
-    const f = fa + (fb - fa) * tf;
+    if (d < w) { const sh = Math.min(w, Math.sqrt(w * w - d * d)) / Math.sqrt(l2); tf = fb < fa ? t + sh : t - sh; }
+    let f = fa + (fb - fa) * tf;
+    if (f < (fa < fb ? fa : fb) - 3) f = (fa < fb ? fa : fb) - 3;
     const e = f + amp * side(u, seg[o + 8] + (seg[o + 9] - seg[o + 8]) * t, seg[o + 10] + (seg[o + 11] - seg[o + 10]) * t);
-    // (how far along: carried on past the stretch's ends, so that round a valley's head it does not stand still)
-    E[q] = e; F[q] = f; U[q] = u; SS[q] = seg[o + 12] + (seg[o + 13] - seg[o + 12]) * t0; DD[q] = d; WW[q] = w;
+    E[q] = e; F[q] = f; U[q] = u; DD[q] = d; WW[q] = w; T0[q] = t0; LAT[q] = rx * uz - rz * ux; LEN[q] = l2;
     if (e < best) { best = e; bq = q; }
   }
   // the lowest of any other chain
@@ -300,12 +312,22 @@ export function lowest(net, x, z, amp, out, extra = null) {
   let e = best, w1 = 1, w2 = 0;
   if (q2 >= 0) { const k = Math.exp((best - e2) / TAU); e = best - TAU * Math.log(1 + k); w2 = k / (1 + k); w1 = 1 - w2; }
   const j = q2 >= 0 ? q2 : bq;
-  out[0] = e; out[1] = w1 * F[bq] + w2 * F[j]; out[2] = w1 * U[bq] + w2 * U[j]; out[3] = SS[bq];
-  out[4] = seg[ob + 14]; out[5] = DD[bq]; out[6] = 0; out[7] = WW[bq];
+  out[0] = e; out[1] = w1 * F[bq] + w2 * F[j]; out[2] = w1 * U[bq] + w2 * U[j]; out[3] = along(seg, list, bq);
+  out[4] = seg[ob + 14]; out[5] = DD[bq]; out[7] = w1 * WW[bq] + w2 * WW[j];
+  // (a valley whose sides stand well above the lowest counts for less, and for nothing (its glacier under the ground)
+  // well before it might drop out of those looked at)
+  let gl = -Infinity;
+  for (let q = 0; q < nq; q++) {
+    const over = E[q] - best; if (over >= 5 * TAU) continue;
+    const o = list[q] * STRIDE, t = T0[q] < 0 ? 0 : T0[q] > 1 ? 1 : T0[q], g = U[q] / 110, th = 9 + 0.26 * WW[q];
+    const v = seg[o + 4] + (seg[o + 5] - seg[o + 4]) * t + (th < 45 ? th : 45) * (1 - g * g) - 4.2 * (over > 15 ? over - 15 : 0);
+    if (v > gl) gl = v;
+  }
+  out[6] = gl;
   // (the extra blended over all that come near the lowest: stretches of one chain tie round its joints)
   if (extra) {
     let sw = 0, sx = 0;
-    for (let q = 0; q < nq; q++) { if (E[q] > best + 6 * TAU_X) continue; const wt = Math.exp((best - E[q]) / TAU_X); sw += wt; sx += wt * extra(SS[q], U[q]); }
+    for (let q = 0; q < nq; q++) { if (E[q] > best + 6 * TAU_X) continue; const wt = Math.exp((best - E[q]) / TAU_X); sw += wt; sx += wt * extra(along(seg, list, q), U[q], seg[list[q] * STRIDE + 15]); }
     out[8] = sx / sw;
   } else out[8] = 0;
   return out;

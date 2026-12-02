@@ -11,8 +11,9 @@ import { noiseOf, smooth } from './snow-noise.js';
 import { network, lowest } from './snow-net.js';
 
 // what each lattice node holds
-export const W_H = 0, W_FLOOR = 1, W_U = 2, W_REL = 3, W_LAKE = 4, W_GLACIER = 5, W_EDGE = 6;
-export const W_CHANNELS = 7;
+// (W_GLACIER: a glacier's surface; W_ICE: how far it stands over the ground at the node, 0 or more)
+export const W_H = 0, W_FLOOR = 1, W_U = 2, W_REL = 3, W_LAKE = 4, W_GLACIER = 5, W_EDGE = 6, W_ICE = 7;
+export const W_CHANNELS = 8;
 
 const cache = new Map();
 export function worldOf(seed) {
@@ -25,18 +26,18 @@ function make(seed) {
   const net = network(seed), relief = net.relief;
   const N2 = noiseOf(seed + 503), N3 = noiseOf(seed + 507);
   const tmp = new Float64Array(10);
-  // couloirs down a valley's side: a pattern across the valley's length, bent as it climbs (m deep)
-  let phase = 0;
-  const couloir = (s, u) => {
-    const c = 1 - Math.abs(N2.gn(s / 210 + phase, u / 520));
-    return 46 * c * c * c * smooth(25, 170, u);
+  // couloirs down a valley's side: gullies across the valley's length, each valley with its own, that run straight
+  // down the fall line (they depend on how far along the valley only: round a valley's head and on the spur outside
+  // a bend they fan out), deeper and shallower as they go down (m deep)
+  const couloir = (s, u, chain) => {
+    const c = 1 - Math.abs(N2.gn(s / 210 + (chain % 997) * 0.731, 0.37));
+    return 46 * c * c * c * smooth(25, 170, u) * (0.55 + 0.45 * N3.gn(s / 500, u / 350));
   };
   // node(x, z, out, o): the world's ground and what goes with it at a node
   const node = (x, z, out, o) => {
     const R = relief(x, z), amp = R[0], rg = R[1], edge = R[2], mass = R[3], wx = R.wx, wz = R.wz;
-    phase = 7 * N3.gn(x / 1500 + 9.1, z / 1500);       // (the two sides of a valley get different couloirs)
     lowest(net, x, z, amp, tmp, couloir);
-    const e = tmp[0], f = tmp[1], u = tmp[2], nd = tmp[4], d = tmp[5], w = tmp[7], cou = tmp[8];
+    const e = tmp[0], f = tmp[1], u = tmp[2], nd = tmp[4], cou = tmp[8];
     const rel = e - f;
     let h = e;
     // crags on the mountainsides (more the higher above the floor)
@@ -47,15 +48,15 @@ function make(seed) {
     const lift = edge * edge * (520 + 430 * rg);
     h += lift;
     out[o + W_H] = h; out[o + W_FLOOR] = f + lift; out[o + W_U] = u; out[o + W_REL] = h - f - lift;
-    const lk = net.lakeOf[nd]; out[o + W_LAKE] = lk >= 0 ? lk : -1;
-    // a glacier in a high valley: thickest in the middle of its floor, none toward its sides
-    let gl = 0;
-    const fe = f + lift;
-    if (fe > 430) {
-      const A = net.A[nd], q = d / (w + 40), across = 1 - q * q;
-      if (across > 0) gl = Math.min(45, 7 + 1.7 * Math.sqrt(A)) * smooth(430, 640, fe) * across * (0.75 + 0.25 * across);
-    }
-    out[o + W_GLACIER] = gl; out[o + W_EDGE] = edge;
+    // (the lake the valley drains to: wherever the ground is below its level, its water stands; the floors rise
+    // from each lake, so that is only round it, and in hollows that hold their own pool at its level)
+    out[o + W_LAKE] = net.basin[nd];
+    // a glacier in a high valley: its surface (see lowest), where the floor is high enough; where it stands over the
+    // ground there is ice (so the ice fills the floor's hummocks and steps, and its surface is smooth)
+    const fl = f + lift, gate = smooth(430, 640, fl);
+    const top = (tmp[6] + lift) * gate + (fl - 30) * (1 - gate);
+    out[o + W_GLACIER] = top; out[o + W_ICE] = Math.max(0, top - h);
+    out[o + W_EDGE] = edge;
   };
   return { net, node };
 }

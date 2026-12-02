@@ -29,26 +29,35 @@ export function nearValley(x, z) {
   return [Math.sqrt(best), s];
 }
 
-// How much of the home map shows at a world spot: 1 inside, falling to 0 at its edge over the last `band` metres
-// (there it blends into the world round it).
-export const BAND = 300;
+// How much of the home map shows at a world spot: all of it inside, but for its last `BAND` metres, where it begins to
+// give way to the world round it; outside, its ground carried on (the same valley walls and ridges) gives way to the
+// world's over `OUT` metres more, so that the map's ridges run on into the range and the world's valleys climb to
+// them. (At the valley's mouth the world's valley carries the map's on: there the map's ground, whose valley ends
+// at the mouth, gives way within a few hundred metres.)
+export const BAND = 300, OUT = 1000;
+const MOUTH_H = VALLEY[VALLEY.length - 1];
 export function homeWeight(x, z) {
-  const d = Math.min(x - HOME, z - HOME, HOME + SIZE - x, HOME + SIZE - z);
-  return smooth(0, BAND, d);
+  const dx = Math.max(HOME - x, x - HOME - SIZE), dz = Math.max(HOME - z, z - HOME - SIZE);
+  if (dx >= OUT || dz >= OUT) return 0;
+  const sd = dx <= 0 && dz <= 0 ? -Math.max(dx, dz) : -Math.sqrt(Math.max(dx, 0) ** 2 + Math.max(dz, 0) ** 2);     // (inside > 0)
+  const w = smooth(-OUT, BAND, sd);
+  if (w <= 0) return 0;
+  const mx = x - HOME - MOUTH_H[0], mz = z - HOME - MOUTH_H[1], m2 = mx * mx + mz * mz;
+  return m2 >= 450 * 450 ? w : w * smooth(100, 450, Math.sqrt(m2));
 }
 
-// The slow parts of the home map over the part of a view that it covers, on the lattice it was made on (12 m, in
-// its own coordinates; blended between nodes as it was). Returns null if the view does not reach the home map.
+// The slow parts of the home map over the part of a view within OUT of it, on the lattice it was made on (12 m, in
+// its own coordinates; blended between nodes as it was). Returns null if the view does not come that near.
 export function homeFields(v, seed) {
   const x1 = v.x0 + v.n * v.cell, z1 = v.z0 + v.n * v.cell;
-  if (x1 <= HOME || z1 <= HOME || v.x0 >= HOME + SIZE || v.z0 >= HOME + SIZE) return null;
+  if (x1 <= HOME - OUT || z1 <= HOME - OUT || v.x0 >= HOME + SIZE + OUT || v.z0 >= HOME + SIZE + OUT) return null;
   const st = Math.max(12, v.cell);
-  const ax = Math.max(v.x0, HOME) - HOME, az = Math.max(v.z0, HOME) - HOME, bx = Math.min(x1, HOME + SIZE) - HOME, bz = Math.min(z1, HOME + SIZE) - HOME;
+  const cl = q => Math.min(SIZE + OUT, Math.max(-OUT, q));
+  const ax = cl(v.x0 - HOME), az = cl(v.z0 - HOME), bx = cl(x1 - HOME), bz = cl(z1 - HOME);
   const i0 = Math.floor(ax / st) - 1, j0 = Math.floor(az / st) - 1, ni = Math.ceil(bx / st) + 2 - i0, nj = Math.ceil(bz / st) + 2 - j0;
   const C = 5, a = new Float32Array(ni * nj * C);
   for (let j = 0; j < nj; j++) for (let i = 0; i < ni; i++) {
-    // (nodes outside the map take the values at its edge, as the first map's grid did)
-    const x = Math.min(SIZE, Math.max(0, (i0 + i) * st)), z = Math.min(SIZE, Math.max(0, (j0 + j) * st)), o = (j * ni + i) * C;
+    const x = (i0 + i) * st, z = (j0 + j) * st, o = (j * ni + i) * C;
     const [d, s] = nearValley(x, z);
     a[o] = d; a[o + 1] = s;
     a[o + 2] = ridged(x / 900, z / 900, 5, seed + 3); a[o + 3] = fbm(x / 1100, z / 1100, 3, seed + 5); a[o + 4] = fbm(x / 300, z / 300, 3, seed + 7);

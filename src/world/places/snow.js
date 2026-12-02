@@ -14,10 +14,10 @@
 // map), snow-rivers.js (the running water).
 import { WORLD, HOME, STEP, lattice } from '../region.js';
 import { scatter } from '../scatter.js';
-import { settle, drain } from '../settle.js';
-import { noise2, fbm, smooth, cubicLattice, cubicAt } from './snow-noise.js';
-import { SIZE as HSIZE, BAND, sLake, SPRING, LAKE_LEVEL, homeWeight, homeFields, homeGround, homeLakeIce } from './snow-home.js';
-import { worldOf, W_CHANNELS, W_H, W_U, W_LAKE, W_GLACIER } from './snow-world.js';
+import { drain } from '../settle.js';
+import { fbm, smooth, cubicLattice, cubicAt, noiseOf } from './snow-noise.js';
+import { SIZE as HSIZE, BAND, OUT, sLake, SPRING, LAKE_LEVEL, homeWeight, homeFields, homeGround, homeLakeIce } from './snow-home.js';
+import { worldOf, W_CHANNELS, W_H, W_U, W_LAKE, W_GLACIER, W_ICE } from './snow-world.js';
 import { LAKES } from './snow-net.js';
 import { coursesOf, carveCourses } from './snow-rivers.js';
 
@@ -54,21 +54,22 @@ const needed = (x, z, st) => inside(x, z) < BAND + 3 * st;
 
 // The ground at a spot (world x, z) from its parts: w how much of the home map shows there; hw, u the world's ground
 // there and how far up its valley side (m out from the floor's edge), from its lattice; F the home map's fields.
-// Both get the same fine detail (worked out in the home map's coordinates, so that the two agree where they blend):
-// rough knolls on the slopes, hummocks on the floors. fine = false: the coarse whole (the 110 m noise only).
-function compose(x, z, w, hw, u, F, seed, fine) {
-  const xh = x - HOME, zh = z - HOME;
-  const n110 = fbm(xh / 110, zh / 110, fine ? 4 : 3, seed + 9), n34 = fine ? fbm(xh / 34, zh / 34, 3, seed + 11) : NaN;
+// Both get fine detail of the same kind: rough knolls on the slopes, hummocks on the floors (the home map's from the
+// noise it was made with, the world's from its own, quicker). fine = false: the coarse whole (the 110 m noise only).
+function compose(x, z, w, hw, u, F, seed, fine, D) {
   let h = 0;
   if (w < 1) {
     const t = u / 900;
-    h = hw + n110 * 16 * smooth(0, 0.4, t);
+    h = hw + D.fbm(x / 110, z / 110, fine ? 4 : 3) * 16 * smooth(0, 0.4, t);
     if (fine) {
-      h += n34 * 3.5 * smooth(0.02, 0.3, t);
-      if (t < 0.2) h += fbm(xh / 60, zh / 60, 3, seed + 13) * 2.2 * (1 - smooth(0, 0.2, t));
+      h += D.fbm(x / 34 + 50, z / 34, 3) * 3.5 * smooth(0.02, 0.3, t);
+      if (t < 0.2) h += D.fbm(x / 60 - 70, z / 60, 3) * 2.2 * (1 - smooth(0, 0.2, t));
     }
   }
-  if (w > 0) { const hh = homeGround(F, xh, zh, seed, fine, n110, n34); h = w >= 1 ? hh : h + (hh - h) * w; }
+  if (w > 0) {
+    const xh = x - HOME, zh = z - HOME, hh = homeGround(F, xh, zh, seed, fine, fine ? NaN : fbm(xh / 110, zh / 110, 3, seed + 9));
+    h = w >= 1 ? hh : h + (hh - h) * w;
+  }
   return h;
 }
 
@@ -78,8 +79,8 @@ const points = new Map();
 function pointGround(seed) {
   let g = points.get(seed);
   if (g) return g;
-  const W = worldOf(seed), cache = new Map(), tmp = new Float32Array(W_CHANNELS);
-  const F = homeFields({ x0: HOME, z0: HOME, n: HSIZE / FINE, cell: FINE }, seed);
+  const W = worldOf(seed), cache = new Map(), tmp = new Float32Array(W_CHANNELS), D = noiseOf(seed + 9);
+  const F = homeFields({ x0: HOME - OUT, z0: HOME - OUT, n: (HSIZE + 2 * OUT) / FINE, cell: FINE }, seed);
   const node = (i, j) => {
     const key = (i + 64) * 8192 + j + 64;
     let a = cache.get(key);
@@ -101,26 +102,46 @@ function pointGround(seed) {
       const p = node(i, j)[1], q = node(i + 1, j)[1], r = node(i, j + 1)[1], s = node(i + 1, j + 1)[1];
       u = p + (q - p) * a + (r - p + (s - r - q + p) * a) * b;
     }
-    return compose(x, z, w, hw, u, F, seed, true);
+    return compose(x, z, w, hw, u, F, seed, true, D);
   };
   points.set(seed, g); if (points.size > 4) points.delete(points.keys().next().value);
   return g;
 }
 
-// No lone towers: a cell stands no more than 1.2 m above the highest of its four neighbours (a needle of rock so
-// thin would have broken off; a column of snow so thin would have blown away). Lowers the ground (snow = false) or
-// takes snow off (true); returns how many cells it changed. (Two cells side by side cannot both stand above all
-// their neighbours, and one brought down still stands above the neighbours it stood over: one sweep does it.)
-function untower(n, ground, layers, ice, snow) {
-  const top = k => ground[k] + layers[k * 4] + (snow ? layers[k * 4 + 1] + ice[k] : 0);
-  let changed = 0;
+// No lone towers of rock: a cell stands no more than 1.2 m above the highest of its four neighbours (a needle so
+// thin would have broken off). (Two cells side by side cannot both stand above all their neighbours, and one brought
+// down still stands above the neighbours it stood over: one sweep does it.)
+function untower(n, ground) {
   for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
-    const k = j * n + i, t = top(k), m = Math.max(top(k - 1), top(k + 1), top(k - n), top(k + n));
-    if (t <= m + 1.2) continue;
-    if (!snow) { ground[k] -= t - m - 1.2; changed++; }
-    else if (layers[k * 4 + 1] > 0) { layers[k * 4 + 1] = Math.max(0, layers[k * 4 + 1] - (t - m - 1.2)); changed++; }
+    const k = j * n + i, m = Math.max(ground[k - 1], ground[k + 1], ground[k - n], ground[k + n]);
+    if (ground[k] > m + 1.2) ground[k] = m + 1.2;
   }
-  return changed;
+}
+
+// The snow comes to rest before the game opens: none standing more than tan x cell over any of its four neighbours
+// (the simulation's own rule, as settle.js has it: the tops of ground, sand and snow), and no lone column of it (none
+// more than 1.2 m above the highest of its four neighbours, ice counted: one so thin would blow away). Snow is taken
+// off until both hold, looking again only at the neighbours of a cell that lost some. (The edge of the view holds.)
+function restSnow(n, cell, ground, layers, ice, tan) {
+  const N = n * n, T = tan * cell, list = new Int32Array(N), queued = new Uint8Array(N);
+  let head = 0, count = 0;
+  const add = k => { if (queued[k] || layers[k * 4 + 1] <= 0) return; queued[k] = 1; list[(head + count) % N] = k; count++; };
+  for (let k = 0; k < N; k++) add(k);
+  while (count > 0) {
+    const k = list[head]; head = (head + 1) % N; count--; queued[k] = 0;
+    const i = k % n, j = (k - i) / n;
+    let low = Infinity, high = -Infinity;
+    if (i > 0) { const q = k - 1, t = ground[q] + layers[q * 4] + layers[q * 4 + 1]; if (t < low) low = t; if (t + ice[q] > high) high = t + ice[q]; }
+    if (i < n - 1) { const q = k + 1, t = ground[q] + layers[q * 4] + layers[q * 4 + 1]; if (t < low) low = t; if (t + ice[q] > high) high = t + ice[q]; }
+    if (j > 0) { const q = k - n, t = ground[q] + layers[q * 4] + layers[q * 4 + 1]; if (t < low) low = t; if (t + ice[q] > high) high = t + ice[q]; }
+    if (j < n - 1) { const q = k + n, t = ground[q] + layers[q * 4] + layers[q * 4 + 1]; if (t < low) low = t; if (t + ice[q] > high) high = t + ice[q]; }
+    const base = ground[k] + layers[k * 4];
+    let most = low + T - base;
+    if (i > 0 && j > 0 && i < n - 1 && j < n - 1 && high + 1.2 - base - ice[k] < most) most = high + 1.2 - base - ice[k];
+    if (layers[k * 4 + 1] <= most + 1e-4) continue;
+    layers[k * 4 + 1] = most > 0 ? most : 0;
+    if (i > 0) add(k - 1); if (i < n - 1) add(k + 1); if (j > 0) add(k - n); if (j < n - 1) add(k + n);
+  }
 }
 
 export function generate(v, seed, progress, info) {
@@ -137,7 +158,7 @@ export function generate(v, seed, progress, info) {
   const lapse = meta.airTemp / meta.snowLine;
 
   // ---- the world at large, on its lattice; the home map's fields where the view reaches it
-  const W = worldOf(seed), st = fine ? FINE : COARSE;
+  const W = worldOf(seed), st = fine ? FINE : COARSE, D = noiseOf(seed + 9), M = noiseOf(seed + 21);
   const L = cubicLattice(v, st, (x, z, out, o) => { if (needed(x, z, st)) W.node(x, z, out, o); else out[o + W_LAKE] = -1; }, W_CHANNELS);
   const F = homeFields(v, seed);
   if (progress) progress(0.3);
@@ -150,7 +171,7 @@ export function generate(v, seed, progress, info) {
       const x = x0 + (i + 0.5) * cell, k = j * n + i, w = homeWeight(x, z);
       let hw = 0, u = 0;
       if (w < 1) { hw = L.get(x, z, W_H); u = L.lin(x, z, W_U); }
-      ground[k] = compose(x, z, w, hw, u, F, seed, fine);
+      ground[k] = compose(x, z, w, hw, u, F, seed, fine, D);
       Wt[k] = w;
     }
   }
@@ -162,7 +183,7 @@ export function generate(v, seed, progress, info) {
     courses = coursesOf(seed, W.net, pointGround(seed));
     bed = new Int16Array(N); bedDist = new Float32Array(N).fill(Infinity); bedLevel = new Float32Array(N); bedAlong = new Float32Array(N);
     carveCourses(courses, v, ground, bed, bedDist, bedLevel, bedAlong);
-    untower(n, ground, layers, ice, false);
+    untower(n, ground);
   }
   if (progress) progress(0.6);
 
@@ -191,7 +212,9 @@ export function generate(v, seed, progress, info) {
         }
       }
       // a glacier
-      const gl = L.lin(x, z, W_GLACIER) * (1 - w);
+      // (its surface smooth over the ground's hummocks, but no deeper than it is at the nodes round about: no pockets
+      // of ice on the steep ground between them)
+      const gl = Math.min(60, L.lin(x, z, W_GLACIER) - h, L.lin(x, z, W_ICE) + 3) * (1 - w);
       if (gl > 0.05) { ice[k] = gl; what[k] = 3; }
     }
   }
@@ -228,28 +251,26 @@ export function generate(v, seed, progress, info) {
       if (c && c.home && sAlong < c.springS && on === 0) iceHere = Math.max(iceHere, 0.3 * smooth(4, 1.5, sd) * smooth(66, 76, h) * smooth(0, 30, sAlong));
       // ---- snow: above the snow line, deepest on gentle ground and on the lee of the ridges, little on steep rock
       let snow = 0;
-      const cold = h < 35 ? 0 : h > 109 ? 1 : smooth(meta.snowLine - 22, meta.snowLine + 26, h + noise2(xh / 70, zh / 70, seed + 21) * 12);
+      const cold = h < 35 ? 0 : h > 109 ? 1 : smooth(meta.snowLine - 22, meta.snowLine + 26, h + M.gn(x / 70 + 11.3, z / 70) * 12);
       const holds = smooth(0.95, 0.5, slope);
       if (cold > 0 && holds > 0) {
         const lee = Math.max(0, -(gx * wx + gz * wz));                               // ground falling away down wind
-        snow = cold * holds * (0.7 + 1.5 * smooth(90, 330, h) + 2.6 * smooth(0.12, 0.5, lee) * smooth(150, 260, h) + (fine ? fbm(xh / 45, zh / 45, 3, seed + 23) * 0.5 : 0));
+        snow = cold * holds * (0.7 + 1.5 * smooth(90, 330, h) + 2.6 * smooth(0.12, 0.5, lee) * smooth(150, 260, h) + (fine ? M.fbm(x / 45 - 23.1, z / 45, 3) * 0.5 : 0));
         // the wind takes some off the faces it climbs (a third is left: packed, it holds) and leaves more where it slackens
         const ex = expo ? expo(x, z) : 1;
         snow *= (0.35 + 0.65 * smooth(7.0, 5.0, ex * wl)) * (1 + 0.35 * smooth(0.8, 0.4, ex));
         // none in the beds of running water
         snow *= smooth(3, 10, sd);
       }
-      // on lake ice a dusting, blown into drifts; none on the frozen creek or on open water; on a glacier the snow
-      // lies on its upper reaches, its tongue is bare ice
-      if (on === 1 && sd > 6) snow = 0.06 + 0.10 * Math.max(0, noise2(xh / 25, zh / 25, seed + 25));
+      // on lake ice and glaciers a dusting, blown into drifts; none on the frozen creek or on open water
+      if ((on === 1 || on === 3) && sd > 6) snow = 0.06 + 0.10 * Math.max(0, M.gn(x / 25 + 35.7, z / 25));
       else if (on === 1 || on === 2 || iceHere > 0 && on === 0) snow = 0;
-      else if (on === 3) snow *= smooth(480, 760, h);
       snow = Math.max(0, snow);
       // ---- bare land
-      const rock = slope < 0.5 ? 0 : Math.max(smooth(0.75, 1.15, slope), smooth(0.5, 0.9, slope) * smooth(0.2, 0.6, (fine ? fbm(xh / 38, zh / 38, 3, seed + 27) : 0) + 0.3));
+      const rock = slope < 0.5 ? 0 : Math.max(smooth(0.75, 1.15, slope), smooth(0.5, 0.9, slope) * smooth(0.2, 0.6, (fine ? M.fbm(x / 38 - 47.9, z / 38, 3) : 0) + 0.3));
       const scree = smooth(0.38, 0.62, slope) * (1 - rock) + smooth(10, 3, sd) * 0.9;
       const low = 1 - smooth(meta.snowLine - 30, meta.snowLine + 5, h);
-      const patch = low > 0 && fine ? fbm(xh / 40, zh / 40, 3, seed + 31) : 0;
+      const patch = low > 0 && fine ? M.fbm(x / 40 + 59.5, z / 40, 3) : 0;
       const green = on === 2 ? 0 : low * smooth(0.5, 0.2, slope) * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
       // ---- plants: pines from the valley floors up to the tree line, on ground that is not too steep; grass low down
       // (a thick forest low down, thinning to the tree line at about 200 m; the beds of running water are kept clear,
@@ -258,10 +279,10 @@ export function generate(v, seed, progress, info) {
       if (w > 0) clear += (Math.min(smooth(8, 22, hd + (hs > sLake + 150 ? 0 : 100)), clear) - clear) * w;
       const bare = on === 1 || on === 2 || iceHere > 0 ? 0 : 1;
       const treeBand = smooth(16, 30, h) * smooth(205, 135, h);
-      const pines = treeBand > 0 && slope < 0.66 && bare ? treeBand * smooth(0.66, 0.36, slope) * smooth(-0.24, 0.10, (fine ? fbm(xh / 85, zh / 85, 3, seed + 33) : 0) + 0.05) * clear : 0;
+      const pines = treeBand > 0 && slope < 0.66 && bare ? treeBand * smooth(0.66, 0.36, slope) * smooth(-0.24, 0.10, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
       const grass = green * clear * bare;
       // low shrubs: dark mounds of juniper among and above the trees, up to where only snow and rock are left
-      const shrub = h > 20 && h < 250 && slope < 0.6 && bare ? smooth(20, 40, h) * smooth(250, 190, h) * smooth(0.6, 0.3, slope) * smooth(0.10, 0.34, (fine ? fbm(xh / 30, zh / 30, 2, seed + 35) : 0) + 0.1) * clear : 0;
+      const shrub = h > 20 && h < 250 && slope < 0.6 && bare ? smooth(20, 40, h) * smooth(250, 190, h) * smooth(0.6, 0.3, slope) * smooth(0.10, 0.34, (fine ? M.fbm(x / 30 + 83.1, z / 30, 2) : 0) + 0.1) * clear : 0;
       // ---- the water table: damp low ground, wet along running water and round the lakes (less where frozen)
       const warm = smooth(-0.5, 0.5, meta.airTemp - lapse * h);
       const shore = on === 1 || on === 2 ? 1 : smooth(1.5, 0.2, h - lakeLvl[k]);
@@ -283,11 +304,9 @@ export function generate(v, seed, progress, info) {
   if (progress) progress(0.9);
   if (coarse) return { ground, layers, soil, paint, ice, sources: [], plants: null, damp };
 
-  // The snow comes to rest before the game opens: none steeper than it stands (0.84; a little under that, so that
-  // no slope is on the point of letting go the moment the game opens), and no lone column of it (one so thin would
-  // blow away): taking one off can leave the snow next to it too steep, and the other way round, so until both hold.
-  settle(n, cell, ground, layers, 1, 0.78);
-  for (let r = 0; r < 6 && untower(n, ground, layers, ice, true); r++) settle(n, cell, ground, layers, 1, 0.78);
+  // The snow comes to rest before the game opens (it stands at 0.84; a little under that, so that no slope is on the
+  // point of letting go the moment the game opens).
+  restSnow(n, cell, ground, layers, ice, 0.78);
   if (progress) progress(0.93);
   // The beds run all the way down: every hollow in them filled to its sill, from where the water leaves them (the
   // view's edge, a lake; and, so that any window cut out of the view has its own, every line of the world's grid
@@ -315,13 +334,13 @@ export function generate(v, seed, progress, info) {
   // second (the rate is metres of water a second at its middle). Where a course comes into the window from a spring
   // outside it, the water coming down it wells up where it comes in. (The home map's spring first: the simulation
   // takes the first four.)
-  const sources = [], M = MARGIN * cell;
+  const sources = [], inset = MARGIN * cell;
   const within = (x, z, m) => x >= x0 + m && z >= z0 + m && x < x0 + size - m && z < z0 + size - m;
   const springs = [], entries = [];
   for (const c of courses) {
     const sp = c.home ? [HOME + SPRING[0], HOME + SPRING[1]] : c.spring;
-    if (within(sp[0], sp[1], M)) { const s = { x: sp[0] - x0, z: sp[1] - z0, rate: 0.03, radius: 6 }; if (c.home) springs.unshift(s); else springs.push(s); continue; }
-    for (let q = 0; q < c.X.length; q++) if (c.S[q] >= c.springS && within(c.X[q], c.Z[q], M)) { entries.push({ x: c.X[q] - x0, z: c.Z[q] - z0, rate: 0.03, radius: 6 }); break; }
+    if (within(sp[0], sp[1], inset)) { const s = { x: sp[0] - x0, z: sp[1] - z0, rate: 0.03, radius: 6 }; if (c.home) springs.unshift(s); else springs.push(s); continue; }
+    for (let q = 0; q < c.X.length; q++) if (c.S[q] >= c.springS && within(c.X[q], c.Z[q], inset)) { entries.push({ x: c.X[q] - x0, z: c.Z[q] - z0, rate: 0.03, radius: 6 }); break; }
   }
   for (const s of springs.concat(entries)) sources.push(s);
   return { ground, layers, soil, paint, ice, sources, plants, damp };
