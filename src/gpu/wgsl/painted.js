@@ -366,9 +366,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       let lodL = log2(max(px * 256.0 / 2.6, 1.0));
       let fl = textureSampleLevel(tNoise, sTri, xz / 2.6 + vec2f(F.cam.w * 0.03, F.cam.w * 0.02), lodL);
       let cracks = 1.0 - smoothstep(0.02, 0.10 + px * 0.2, abs(fl.r - fl.g));
-      let crust = smoothstep(0.30, 0.80, (1.0 - hot) + 0.25 * (nMid.r - 0.5));
+      // (a crust closes over it almost at once; only the hottest, freshest lava shows open, and the glow is orange-red)
+      let crust = smoothstep(0.05, 0.45, (1.0 - hot) + 0.3 * (nMid.r - 0.5) + 0.12);
       c = mix(c, vec3f(0.04, 0.03, 0.03), m * crust);
-      lavaGlow = mix(vec3f(1.6, 0.22, 0.02), vec3f(4.5, 1.6, 0.25), hot) * m * mix(1.0, cracks * 0.8, crust) * (0.8 + 0.4 * fl.b);
+      lavaGlow = mix(vec3f(0.7, 0.08, 0.008), vec3f(2.3, 0.62, 0.06), hot) * m * mix(1.0, cracks * 0.9, crust) * (0.75 + 0.5 * fl.b);
     }
   }
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes

@@ -834,7 +834,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
       let bs = sand * blast * step(x0.z, 0.5); let bn = snow * blast; let bl = leaves * blast;
       sand -= bs; snow -= bn; leaves -= bl;
       air += vec4f(bs, bn, bl, 0.0) * 1000.0;
-      loft = max(loft, min(sh * 5.0 + cr.x * 9.0, 12.0));
+      loft = max(loft, min(sh * 2.5 + cr.x * 6.0, 7.0));
     }
     // growth: soot and dead leaves go back into the soil
     let gr = growAt(qc);
@@ -1368,7 +1368,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 12.0) { let vd = distance(q, b.e.xy); let vr = max(2.2, b.p.z * 0.3); if (vd < vr) { jet += min(b.d.z * 6.0, 4.0); jetDir = b.d.xy * select(0.0, 1.0, b.d.w > 0.5 && b.d.w < 1.5); jetH = b.e.w; } }
       }
       // a meteor's strike throws out rubble, red hot; a ring of force raises dust as it runs
-      if (U.more.y > 0.0) { let cr = craterAt(q); hotRubble += (cr.x + cr.y) * 6.0; dusty += shockAt(q).z * 1.2 + cr.y * 2.0; }
+      if (U.more.y > 0.0) { let cr = craterAt(q); hotRubble += (cr.x + cr.y) * 6.0; dusty += shockAt(q).z * 0.5 + cr.y * 1.5; }
       // molten lava throws embers and smokes
       let lvp = textureSampleLevel(tLv, sLin, uv, 0.0);
       let lavaHot = step(0.02, lvp.x) * smoothstep(850.0, 1100.0, lvp.z);
@@ -1510,7 +1510,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     want += vec3f(sin(time * 3.1 + own * 17.0 + pt.pos.z * 0.4), 0.0, cos(time * 2.7 + own * 29.0 + pt.pos.x * 0.4)) * min(ws * 0.12, 4.0);
   }
   // a ring of force throws what flies outward and up
-  if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x, length(sk.xy) * 0.6, sk.y) * 22.0; }
+  if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x * 16.0, length(sk.xy) * 2.5, sk.y * 16.0); }
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
   if (wh.w > 0.0) { drag = max(drag, 5.0); }

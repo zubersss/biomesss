@@ -19,7 +19,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(0.84, 0.64, 0.42, 0.55); shape = 4.0; }
+    case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0; }            // (dust is the colour of the place's storms)
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)

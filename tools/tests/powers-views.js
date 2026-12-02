@@ -43,5 +43,5 @@ const views = {
   async growth() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 16); await at(sx, sz, y, 0.2);
     const f = await cast(1, tx, tz, 0.6, 2500); await f(200, 'burnt'); await cast(8, tx, tz, 0.6, 5000, null, 1, 4800, 'growth'); },
 };
-for (const [name, fn] of Object.entries(views)) { if (only.length && !only.includes(name)) continue; await fn(); out[name] = { tris: g.engine.counts.tris }; }
+for (const [name, fn] of Object.entries(views)) { if (only.length && !only.includes(name)) continue; g.engine.sim.reset(); P.reset(); await h.run(20); await fn(); out[name] = { tris: g.engine.counts.tris }; }
 return out;
