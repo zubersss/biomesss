@@ -1,21 +1,29 @@
-// The prairie: rolling grassland under a big sky. It is the one place where flowers grow.
-//   everywhere : tall, very dense grass, in swathes of taller and shorter, greener and drier, waving in a steady wind
-//   drifts     : wild flowers in broad drifts (bluebonnet blue, paintbrush red, coreopsis yellow), with shorter
-//                grass among them; a carpet of them round the hill where the game opens
-//   six fields of giant flowers, each kind by itself and well apart: sunflowers, dandelions and daisies near the
-//                start (the sunflowers straight ahead in the opening view), and one more of each further out
-//   three ponds in hollows, ringed with reeds; six rocky knolls; thorn trees standing alone and in small groves
-//   a creek that spills from the north-west pond, winds down to the pond below the start, out over its south rim
-//                and on off the map; reeds and lush wet grass along it
-// Heights are metres: the land rolls between about 15 and 75 m.
-import { fbm, noise2, smooth } from '../noise.js';
+// The prairie: rolling grassland under a big sky, a world 21.5 km across. It is the one place where flowers grow.
+// The hand-made map (3 km, where the game opens) lies in the middle, as it was; round it the world goes on (see
+// prairie-world.js for what lies where):
+//   everywhere : tall, very dense grass: greener and taller in the swales, drier and shorter on the crests, in broad
+//                expanses of very tall grass and of short; meadows of small flowers (bluebonnet blue, paintbrush red,
+//                coreopsis yellow) and a carpet of them round the hill where the game opens; fields of giant flowers,
+//                each kind in its own (sunflowers, dandelions, daisies); thorn trees standing alone and in groves
+//   the home   : three ponds in hollows ringed with reeds, six rocky knolls, six fields of giants, and a creek that
+//                spills from the north-west pond, winds down to the pond below the start, out over its south rim and on
+//                south, out of the home map, 2 km down to the river
+//   the world  : the river in wide meanders on its floodplain between bluffs, oxbow lakes and marsh, trees along it;
+//                lakes, creeks down to the river with trees along them, ponds (thick in the north-east), knolls,
+//                plateaus with low escarpments and pines on their faces, and toward the rim badlands or high hills
+// Heights are metres: the home map rolls between about 28 and 72 m; the river falls from about 50 m to about 2 m
+// across the world; the uplands reach about 110 m; the rim about 215 m.
+import { fbm, smooth } from '../noise.js';
+import { WORLD, HOME } from '../region.js';
 import { scatter } from '../scatter.js';
 import { giantField } from '../giants.js';
-import { curve, carve } from '../line.js';
 import { drain } from '../settle.js';
+import { prairieWorld, homeDist, START, CREEK } from './prairie-world.js';
+export { CREEK };
 
 export const meta = {
   id: 'prairie', name: 'Prairie', size: 3072, n: 1024, seaLevel: -500,
+  world: WORLD, home: [HOME, HOME],
   start: [1536, 1560], startYaw: 0.785,          // on a low hill, looking north-east over the flowers to the sunflowers
   wind: [5.4, 1.4],           // a steady wind from the west, m/s: the grass waves in it; under what tears petals off (9)
                               // or lifts a dandelion's down (8)
@@ -36,161 +44,379 @@ export const meta = {
   grass: { green: [0.10, 0.30, 0.05], dry: [0.52, 0.47, 0.24] },     // (a deep green in the swales, gold on the crests)
 };
 
-// Fields of giant flowers (1 dandelion, 2 daisy, 3 sunflower): three near the start, three further out.
-const GIANTS = [{ kind: 3, x: 1642, z: 1454, r: 66 }, { kind: 1, x: 1830, z: 1700, r: 62 }, { kind: 2, x: 1290, z: 1300, r: 60 },
-  { kind: 3, x: 2360, z: 2250, r: 74 }, { kind: 1, x: 900, z: 1900, r: 70 }, { kind: 2, x: 2250, z: 900, r: 66 }];
-const PONDS = [[1480, 1900, 44], [820, 1050, 60], [2620, 1560, 55]];                                       // x, z, radius
-const KNOLLS = [[1150, 1650, 60, 14], [2080, 1180, 80, 22], [1700, 2350, 70, 18], [2500, 620, 90, 26], [560, 560, 80, 24], [700, 2500, 80, 20]];   // x, z, radius, height
-// The creek: out of the north-west pond over a notch in its rim, down the low ground (clear of the daisies) into
-// the pond below the start, out of that over its south rim, and on south off the map.
-export const CREEK = [[820, 1050], [930, 1045], [1040, 1030], [1130, 1035], [1210, 1070], [1290, 1130], [1360, 1200], [1400, 1280], [1395, 1380],
-  [1370, 1480], [1360, 1580], [1365, 1680], [1415, 1735], [1460, 1800], [1480, 1900], [1470, 1975], [1420, 2050], [1390, 2140], [1385, 2230],
-  [1350, 2320], [1310, 2420], [1300, 2560], [1295, 2700], [1285, 2840], [1265, 2960], [1250, 3120]];
+// A lattice of C channels with its nodes at whole multiples of `step` metres of the world (so that every view that
+// holds a spot blends the same nodes there), over the view and a node beyond: fn(x, z, out) fills a node's channels.
+function grid(v, step, C, fn) {
+  const st = Math.max(step, v.cell);
+  const i0 = Math.floor(v.x0 / st) - 1, j0 = Math.floor(v.z0 / st) - 1;
+  const ni = Math.ceil((v.x0 + v.n * v.cell) / st) + 2 - i0, nj = Math.ceil((v.z0 + v.n * v.cell) / st) + 2 - j0;
+  const a = new Float32Array(ni * nj * C), tmp = new Float64Array(C);
+  for (let j = 0; j < nj; j++) for (let i = 0; i < ni; i++) { fn((i0 + i) * st, (j0 + j) * st, tmp); const o = (j * ni + i) * C; for (let c = 0; c < C; c++) a[o + c] = tmp[c]; }
+  return { st, i0, j0, ni, nj, C, a };
+}
+// its channels at a spot, blended between the four nodes round it, into out[o0..]
+function samp(g, x, z, out, o0) {
+  let fx = x / g.st - g.i0, fz = z / g.st - g.j0;
+  fx = fx < 0 ? 0 : fx > g.ni - 1.001 ? g.ni - 1.001 : fx; fz = fz < 0 ? 0 : fz > g.nj - 1.001 ? g.nj - 1.001 : fz;
+  const i = fx | 0, j = fz | 0, u = fx - i, w = fz - j, C = g.C, a = g.a, k = (j * g.ni + i) * C, kx = k + C, kz = k + g.ni * C, kxz = kz + C;
+  for (let c = 0; c < C; c++) { const p = a[k + c], q = a[kx + c], r = a[kz + c], s = a[kxz + c]; out[o0 + c] = p + (q - p) * u + (r - p + (s - r - q + p) * u) * w; }
+}
+function segDist(x, z, ax, az, bx, bz) {
+  const ux = bx - ax, uz = bz - az, ul = ux * ux + uz * uz || 1;
+  let t = ((x - ax) * ux + (z - az) * uz) / ul; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const dx = x - ax - ux * t, dz = z - az - uz * t;
+  SEG_T = t; return Math.sqrt(dx * dx + dz * dz);
+}
+let SEG_T = 0;
 
 export function generate(v, seed, progress, info) {
-  const n = v.n, size = v.n * v.cell;           // STOPGAP: still the old map, whatever the view (to be made a world)
-  const cell = size / n;
-  const ground = new Float32Array(n * n);
-  const layers = new Float32Array(n * n * 4);     // sand, snow, leaves (here: dry grass lying loose), water (depths in m)
-  const soil = new Float32Array(n * n * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
-  const paint = new Uint8Array(n * n * 4);        // for the picture: rock, gravel, -, how green
-  const veg = new Uint8Array(n * n * 4);          // how thickly plants stand: thorn trees, reeds, shrubs, scrub
-  const bloom = new Uint8Array(n * n);            // how thickly flowers grow
-  const bloomKind = new Uint8Array(n * n);        // which kind: 0 the small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
-  const tall = new Uint8Array(n * n);             // how tall the grass grows (0: none)
-  const damp = new Uint8Array(n * n);             // the water table: the least wetness each cell keeps (0..255 = 0..1)
+  const W = prairieWorld(seed), NZ = W.noise;
+  const coarse = !!(info && info.coarse), fine = !coarse;
+  const n = v.n, cell = v.cell, N = n * n, size = n * cell, X0 = v.x0, Z0 = v.z0;
+  const ground = new Float32Array(N);
+  const layers = new Float32Array(N * 4);     // sand, snow, leaves (here: dry grass lying loose), water (depths in m)
+  const soil = new Float32Array(N * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
+  const paint = new Uint8Array(N * 4);        // for the picture: rock, gravel, -, how green
+  const veg = new Uint8Array(N * 5);          // how thickly plants stand: thorn trees, reeds, shrubs, scrub, pines
+  const bloom = new Uint8Array(N);            // how thickly flowers grow
+  const bloomKind = new Uint8Array(N);        // which kind: 0 the small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
+  const tall = new Uint8Array(N);             // how tall the grass grows (0: none)
+  const damp = new Uint8Array(N);             // the water table: the least wetness each cell keeps (0..255 = 0..1)
+  // (worked out on the way)
+  const wat = new Float32Array(N), rel = new Float32Array(N), mid = new Float32Array(N), swl = new Float32Array(N), det = new Float32Array(N), expA = new Float32Array(N);
+  const vmA = new Float32Array(N), vlA = new Float32Array(N), escA = new Float32Array(N), edgeA = new Float32Array(N), hillA = new Float32Array(N), benchA = new Float32Array(N), footA = new Float32Array(N);
+  const rockA = new Float32Array(N), gravA = new Float32Array(N), wetA = new Float32Array(N), shoreA = new Float32Array(N), marshA = new Float32Array(N), pondL = new Float32Array(N).fill(-Infinity);
+  const x0v = X0, z0v = Z0, x1v = X0 + size, z1v = Z0 + size;
+  const prog = f => { if (progress) progress(f); };
 
-  // slow noises on a coarse grid, blended between
-  const cn = 257, cstep = size / (cn - 1);
-  const coarse = (a, x, z) => {
-    const fx = Math.min(cn - 1.001, Math.max(0, x / cstep)), fz = Math.min(cn - 1.001, Math.max(0, z / cstep)), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * cn + i;
-    return a[k] + (a[k + 1] - a[k]) * u + (a[k + cn] - a[k] + (a[k + cn + 1] - a[k + cn] - a[k + 1] + a[k]) * u) * v;
-  };
-  const slow = (scale, octaves, sd) => {
-    const a = new Float32Array(cn * cn);
-    for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) a[j * cn + i] = fbm(i * cstep / scale, j * cstep / scale, octaves, sd);
-    return (x, z) => coarse(a, x, z);
-  };
-  const nBig = slow(850, 3, seed + 3), nMid = slow(240, 3, seed + 5), nSwell = slow(110, 2, seed + 17), nBloom = slow(190, 3, seed + 93), nTree = slow(260, 2, seed + 87), nTall = slow(170, 3, seed + 41);
-  // the land itself, before ponds and knolls: long rolls, and a low hill where the game opens
-  // (bold enough to be seen: rolls of the land some tens of metres high over a kilometre, swells of a few metres
-  // between them; it read as flat with half of that)
-  const roll = (x, z) => 42 + nBig(x, z) * 32 + nMid(x, z) * 16 + nSwell(x, z) * 4.5 + 9 * smooth(300, 0, Math.hypot(x - meta.start[0], z - meta.start[1]));
-  // each pond lies a little below the land round it, which is levelled toward its shore
-  const ponds = PONDS.map(p => ({ x: p[0], z: p[1], r: p[2], level: roll(p[0], p[1]) - 1.6 }));
+  // ---- the noises on lattices anchored to the world (a coarse view: on its own grain where that is finer than any
+  // of them shows anyway)
+  const L1 = grid(v, coarse ? 42 : 12, 2, (x, z, o) => { o[0] = NZ.big(x, z); o[1] = NZ.plat(x, z); });
+  const SA = {};
+  const L2 = grid(v, coarse ? 42 : 12, 3, (x, z, o) => { o[0] = NZ.mid(x, z); o[1] = NZ.swell(x, z); W.axisAt(x, z, SA); o[2] = W.needGully(x, z, SA.dAx) ? NZ.gully(x, z) : 0; });
+  const L3 = grid(v, coarse ? 96 : 48, 6, (x, z, o) => { o[0] = NZ.reg(x, z); o[1] = NZ.chr(x, z); o[2] = NZ.msk(x, z); o[3] = NZ.ring(x, z); o[4] = NZ.exp(x, z); o[5] = NZ.ls(x, z); });
+  const L4 = fine ? grid(v, 6, 1, (x, z, o) => { o[0] = NZ.det(x, z); }) : null;
+  prog(0.1);
 
+  // ---- the land
+  const B = new Float64Array(12), s = {}, o = {};
   for (let j = 0; j < n; j++) {
-    if (progress && (j & 63) === 0) progress(j / n);
+    const z = Z0 + (j + 0.5) * cell;
     for (let i = 0; i < n; i++) {
-      const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
-      let h = roll(x, z) + fbm(x / 60, z / 60, 3, seed + 7) * 1.2;
-      let rock = 0, gravel = 0, water = 0, wetNear = 0, shore = 0, pondLevel = -Infinity;
-      // ---- knolls: grassy hills in steps, rock breaking through in ledges and patches (more of it toward the top),
-      // the grass between (one slab of bare rock over the whole top read as a grey pad from afar)
-      for (const b of KNOLLS) {
-        const d = Math.hypot(x - b[0], z - b[1]);
-        if (d < b[2] * 1.5) {
-          const w = smooth(b[2] * 1.25, b[2] * 0.25, d + fbm(x / 22, z / 22, 3, seed + 11) * b[2] * 0.3);
-          if (w > 0) {
-            const st = Math.floor(w * 3) / 3 + smooth(0.55, 1, (w * 3) % 1) / 3; h += (w * 0.45 + st * 0.55) * b[3];
-            const ledge = smooth(0.30, 0.75, (w * 3) % 1) * smooth(0.05, 0.25, w);               // (the risers of the steps)
-            const patchy = smooth(0.02, 0.22, fbm(x / 13, z / 13, 3, seed + 23) + (w - 0.55) * 0.35);
-            rock = Math.max(rock, smooth(0.10, 0.34, w) * Math.max(patchy, ledge * 0.85));
-          }
-        }
-      }
-      // ---- ponds: a level margin and a bowl of water
-      for (const p of ponds) {
-        const d = Math.hypot(x - p.x, z - p.z) + fbm(x / 34, z / 34, 2, seed + 13) * p.r * 0.22;
-        if (d < p.r * 2.4) {
-          const lvl = smooth(p.r * 2.4, p.r * 1.15, d);
-          h = h * (1 - lvl) + (p.level + 0.5) * lvl;
-          h -= smooth(p.r * 1.05, p.r * 0.2, d) * 3.4;
-          if (d < p.r * 1.3 && h < p.level) water = p.level - h;
-          wetNear = Math.max(wetNear, smooth(p.r * 2.6, p.r * 1.1, d));
-          shore = Math.max(shore, smooth(p.r * 1.45, p.r * 1.1, d) * smooth(p.r * 0.8, p.r * 1.02, d));
-          gravel = Math.max(gravel, smooth(p.r * 1.22, p.r * 1.04, d) * 0.7);
-          pondLevel = p.level;
-        }
-      }
-      const open = (1 - smooth(0.2, 0.5, rock)) * (water > 0 ? 0 : 1);          // ground where things can grow
-      const patch = fbm(x / 34, z / 34, 3, seed + 81);
-
-      // ---- the fields of giant flowers: nothing else tall grows in them, and the small flowers keep off
-      const gf = open < 0.5 || wetNear > 0.6 ? null : giantField(GIANTS, x, z, patch);
-      const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
-      // ---- small flowers: broad drifts over the whole prairie, and a carpet round the start
-      const drift = smooth(-0.10, 0.22, fbm(x / 58, z / 58, 3, seed + 91));
-      const dStart = Math.hypot(x - meta.start[0], z - meta.start[1]);
-      const bloomHere = Math.min(1, Math.max(smooth(0.08, 0.36, nBloom(x, z)) * (0.30 + 0.90 * drift), smooth(190, 70, dStart) * (0.55 + 0.6 * drift))) * open * off * (1 - shore);
-      // ---- tall grass: everywhere things grow; shorter among the flowers, short turf under the giants and on the shores
-      let grass = (0.52 + 0.48 * smooth(-0.25, 0.3, nTall(x, z))) * (0.85 + 0.15 * smooth(-0.3, 0.3, patch));
-      grass *= 1 - 0.62 * Math.min(1, bloomHere * 1.4);
-      grass = grass * (1 - giant) + 0.10 * giant;
-      grass *= open * (1 - 0.7 * shore) * (1 - 0.55 * smooth(0.02, 0.2, rock));
-      // ---- thorn trees: alone on the open prairie, in small groves round the ponds; reeds on the shores; shrubs and
-      // dry scrub about the knolls
-      const thorn = Math.max(smooth(0.04, 0.34, nTree(x, z)) * 0.8, wetNear * smooth(0.95, 0.5, wetNear) * 2.2 * smooth(-0.2, 0.2, patch)) * open * off;
-      const reed = shore * (0.5 + 0.5 * smooth(-0.3, 0.2, patch)) * (water > 0.5 ? 0 : 1);
-      const about = smooth(0.0, 0.12, rock) * smooth(0.6, 0.25, rock);
-      const shrub = about * smooth(0.0, 0.3, patch + 0.1) * off, scrub = about * smooth(0.1, -0.2, patch) * off;
-      // ---- the water table: wet swales between the rolls and wet pond shores (by how little they stand above the
-      // water), dry crests
-      const wet = water > 0 ? 1 : Math.max(0.05, 0.75 * smooth(1.2, 0.15, h - pondLevel), 0.45 * smooth(0.05, 0.35, -nMid(x, z)));
-
-      ground[k] = h;
-      // (dry grass lies loose only where the grass is short: under tall grass it is held in the stems)
-      layers[k * 4] = shore * 0.12 * (1 - gravel); layers[k * 4 + 2] = water > 0 ? 0 : grass * 0.003 * (1 - smooth(0.25, 0.6, grass)); layers[k * 4 + 3] = water;
-      damp[k] = Math.round(255 * wet);
-      soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bloomHere * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6));
-      soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55);
-      veg[k * 4] = Math.round(255 * Math.min(1, thorn)); veg[k * 4 + 1] = Math.round(255 * Math.min(1, reed));
-      veg[k * 4 + 2] = Math.round(255 * Math.min(1, shrub)); veg[k * 4 + 3] = Math.round(255 * Math.min(1, scrub));
-      bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bloomHere)); bloomKind[k] = giant > 0.02 ? gf[0] : 0;
-      tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
-      paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
-      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(0.45 + 0.35 * smooth(-0.3, 0.3, nTall(x, z)) + wetNear * 0.3, giant * 0.95)));
+      const x = X0 + (i + 0.5) * cell, k = j * n + i;
+      samp(L1, x, z, B, 0); samp(L2, x, z, B, 2); samp(L3, x, z, B, 5);
+      s.big = B[0]; s.plat = B[1]; s.mid = B[2]; s.swell = B[3]; s.gully = B[4]; s.reg = B[5]; s.chr = B[6]; s.msk = B[7]; s.ring = B[8];
+      s.ls = B[10];
+      if (L4) { samp(L4, x, z, B, 11); s.det = B[11]; } else s.det = 0;
+      W.axisAt(x, z, s);
+      ground[k] = W.land(x, z, s, o, true);
+      rel[k] = o.rel; mid[k] = s.mid; swl[k] = s.swell; det[k] = s.det; expA[k] = B[9];
+      vmA[k] = o.vm; vlA[k] = o.vl; escA[k] = o.esc; edgeA[k] = o.e; hillA[k] = o.hill; benchA[k] = o.bench; footA[k] = o.foot;
     }
   }
+  prog(0.35);
 
-  // ---- the creek: a bed 4 m wide and 0.8 m deep that never rises down stream, notched through the rims of the two
-  // ponds at their levels (so that they keep them), and up stream of the pond below the start never under its level
-  const cs = curve(CREEK), alongAt = ([x, z]) => { let best = 1e9, s = 0; for (let k = 0; k < cs.length; k += 3) { const d = Math.hypot(cs[k] - x, cs[k + 1] - z); if (d < best) { best = d; s = cs[k + 2]; } } return s; };
-  const lower = ponds[0], sLower = alongAt([lower.x, lower.z]), sOut = alongAt(CREEK[1]);
-  const creek = carve(n, cell, ground, cs, { half: 2.2, bank: 2, depth: 0.8, side: 0.12, fall: 0.0005,
-    water: k => layers[k * 4 + 3], atLeast: s => s < sLower ? lower.level : -Infinity });
-  const mark = new Uint8Array(n * n);
-  for (let c = 0; c < creek.cells.length; c++) {
-    const k = creek.cells[c], d = creek.dist[c], i = k % n, j = (k - i) / n;
-    if (layers[k * 4 + 3] > 0) { if (creek.along[c] > sOut) mark[k] = 2; continue; }          // (the ponds: left as they are)
-    const above = ground[k] - creek.level[c];
-    // the bed: pebbles, and the creek running in it; reeds and lush wet grass on its banks
-    const inBed = smooth(2.6, 1.6, d), bank = smooth(1.5, 2.5, d) * smooth(8, 4, d);
-    if (d <= 2.5) mark[k] = i === 0 || j === 0 || i === n - 1 || j === n - 1 ? 2 : 1;
-    if (d < 2 && mark[k] === 1) layers[k * 4 + 3] = 0.06;          // (the rim of the map drains at once: none there)
-    const wet = Math.max(damp[k] / 255, 0.85 * smooth(1.5, 0.2, above) * smooth(25, 5, d), inBed);
-    damp[k] = Math.round(255 * wet); soil[k * 4 + 2] = damp[k] / 255;
-    tall[k] = Math.round(tall[k] * (1 - inBed)); bloom[k] = Math.round(bloom[k] * smooth(2, 4, d));
-    layers[k * 4] *= 1 - inBed; layers[k * 4 + 2] *= 1 - inBed;
-    soil[k * 4] *= 1 - inBed;
-    veg[k * 4] = Math.round(veg[k * 4] * smooth(4, 10, d));
-    veg[k * 4 + 1] = Math.max(veg[k * 4 + 1], Math.round(255 * bank * 0.45 * smooth(-0.15, 0.25, fbm(i / 9, j / 9, 2, seed + 115))));
-    paint[k * 4 + 1] = Math.max(paint[k * 4 + 1], Math.round(255 * 0.75 * inBed));
+  // ---- lakes, oxbows and marsh, knolls, ponds: each over the cells it reaches
+  const st = {};
+  const stamp = (cx, cz, reach, f) => {
+    const i0 = Math.max(0, Math.floor((cx - reach - X0) / cell)), i1 = Math.min(n - 1, Math.floor((cx + reach - X0) / cell));
+    const j0 = Math.max(0, Math.floor((cz - reach - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((cz + reach - Z0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const k = j * n + i, x = X0 + (i + 0.5) * cell, z = Z0 + (j + 0.5) * cell;
+      st.h = ground[k]; st.water = wat[k]; st.level = 0; st.wetNear = wetA[k]; st.shore = shoreA[k]; st.gravel = gravA[k]; st.rock = rockA[k];
+      st.pondLevel = pondL[k]; st.vm = vmA[k]; st.vl = vlA[k]; st.marsh = marshA[k];
+      f(x, z, k);
+      ground[k] = st.h; wat[k] = st.water; wetA[k] = st.wetNear; shoreA[k] = st.shore; gravA[k] = st.gravel; rockA[k] = st.rock; pondL[k] = st.pondLevel; marshA[k] = st.marsh;
+    }
+  };
+  const M = 300;
+  for (const L of W.lakeB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(L.x, L.z, L.reach, (x, z, k) => W.lakeApply(L, x, z, st, mid[k], swl[k]));
+  for (const O of W.oxB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(O.x, O.z, O.reach, (x, z, k) => W.oxApply(O, x, z, st, swl[k]));
+  for (const b of W.knollB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(b.x, b.z, b.reach, (x, z) => W.knollApply(b, x, z, st));
+  for (const p of W.pondB.over(x0v - M, z0v - M, x1v + M, z1v + M)) stamp(p.x, p.z, p.reach, (x, z) => W.pondApply(p, x, z, st));
+  prog(0.45);
+
+  // ---- the creeks: each cell near one takes the nearest stretch of it (its bed, banks and the trees along it); and
+  // further out, a broad valley cut along it where the land stands higher
+  const ckD = new Float32Array(N).fill(Infinity), ckQ = new Float32Array(N), ckC = new Int8Array(N).fill(-1);
+  const cmin = new Float32Array(N).fill(Infinity);
+  const creeks = W.creeks;
+  // the shape of a creek's valley out from its banks: the home map's creek as it was (sides that climb at 0.12, then
+  // steeply), the others (and the home creek once out of the home map) a ravine and then broad gentle sides, out to
+  // some 400 m before they too steepen
+  const blendOf = (c, sAt) => c.home ? smooth(c.sExit, c.sExit + 400, sAt) : 1;
+  const cut = (u, f) => {
+    if (u <= 0) return 0;
+    const ub = 25.8 + 370 * f;
+    let r = (1 - f) * 0.12 * u + f * (0.22 * Math.min(u, 25) + 0.06 * Math.max(0, u - 25));
+    if (u > ub) r += (u - ub) * (u - ub) * (0.02 * (1 - f) + 0.006 * f);
+    return r;
+  };
+  // (the broad valleys from a lattice of 12 m nodes at multiples of 12 m, in the coarse world the cells themselves)
+  const GS = fine ? 12 : cell, gx0 = fine ? Math.floor(X0 / GS) * GS - GS : X0 + cell / 2, gz0 = fine ? Math.floor(Z0 / GS) * GS - GS : Z0 + cell / 2;
+  const gn = fine ? Math.ceil(size / GS) + 3 : n, lat = new Float32Array(gn * gn).fill(Infinity);
+  for (let ci = 0; ci < creeks.length; ci++) {
+    const c = creeks[ci], { X, Z, P, S, m, half, bank, depth } = c, RN = half + bank + 26;
+    for (let q = 0; q + 1 < m; q++) {
+      const ax = X[q], az = Z[q], bx = X[q + 1], bz = Z[q + 1];
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - RN - X0) / cell)), i1 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + RN - X0) / cell));
+      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - RN - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((Math.max(az, bz) + RN - Z0) / cell));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const k = j * n + i, d = segDist(X0 + (i + 0.5) * cell, Z0 + (j + 0.5) * cell, ax, az, bx, bz);
+        if (d < RN && d < ckD[k]) { ckD[k] = d; ckQ[k] = q + SEG_T; ckC[k] = ci; }
+      }
+    }
+    for (let q = 0; q + 1 < m; q += 10) {
+      const e = Math.min(m - 1, q + 10), ax = X[q], az = Z[q], bx = X[e], bz = Z[e], f0 = blendOf(c, S[q]);
+      // near: every cell
+      let R = 60;
+      let i0 = Math.max(0, Math.floor((Math.min(ax, bx) - R - X0) / cell)), i1 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + R - X0) / cell));
+      let j0 = Math.max(0, Math.floor((Math.min(az, bz) - R - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((Math.max(az, bz) + R - Z0) / cell));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const k = j * n + i, d = segDist(X0 + (i + 0.5) * cell, Z0 + (j + 0.5) * cell, ax, az, bx, bz);
+        if (d >= R) continue;
+        const cand = P[q] + (P[e] - P[q]) * SEG_T + depth + cut(d - half - bank, f0);
+        if (cand < cmin[k]) cmin[k] = cand;
+      }
+    }
+    // far: the lattice, from the valley's axis (the creek's way without its small swings): a floor as wide as they
+    // swing, then broad gentle sides
+    const { VX, VZ, VQ, VB } = c, nv = VX.length;
+    const Pq = t => { const a = Math.floor(t), b = Math.min(m - 1, a + 1); return P[a] + (P[b] - P[a]) * (t - a); };
+    for (let q = 0; q + 1 < nv; q += 3) {
+      const e = Math.min(nv - 1, q + 3), ax = VX[q], az = VZ[q], bx = VX[e], bz = VZ[e], f0 = blendOf(c, S[Math.floor(VQ[q])]), belt = Math.max(VB[q], VB[e]);
+      if (f0 <= 0) continue;
+      const R = 60 + (belt + 420) * f0;
+      const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - R - gx0) / GS)), i1 = Math.min(gn - 1, Math.floor((Math.max(ax, bx) + R - gx0) / GS));
+      const j0 = Math.max(0, Math.ceil((Math.min(az, bz) - R - gz0) / GS)), j1 = Math.min(gn - 1, Math.floor((Math.max(az, bz) + R - gz0) / GS));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const k = j * gn + i, d = segDist(gx0 + i * GS, gz0 + j * GS, ax, az, bx, bz);
+        if (d >= R) continue;
+        const u = d - belt, uo = u - 120, br = u < 0 ? 0.012 * d : 0.012 * belt + 0.07 * u + (uo > 0 ? 0.0012 * uo * uo : 0);
+        const cand = Pq(VQ[q] + (VQ[e] - VQ[q]) * SEG_T) + depth + (1 - f0) * cut(d - half - bank, 0) + f0 * br;
+        if (cand < lat[k]) lat[k] = cand;
+      }
+    }
   }
-  // every hollow along the bed filled to its sill, from where it runs out (the pond below the start, the map's edge)
-  drain(n, cell, ground, layers, null, mark);
-  if (info) info.beds = { creek: mark };
+  if (fine) {
+    for (let j = 0; j < n; j++) {
+      const fz = (Z0 + (j + 0.5) * cell - gz0) / GS, gj = Math.floor(fz), tz = fz - gj;
+      for (let i = 0; i < n; i++) {
+        const fx = (X0 + (i + 0.5) * cell - gx0) / GS, gi = Math.floor(fx), tx = fx - gi, b = gj * gn + gi;
+        const a00 = lat[b], a10 = lat[b + 1], a01 = lat[b + gn], a11 = lat[b + gn + 1];
+        if (a00 === Infinity || a10 === Infinity || a01 === Infinity || a11 === Infinity) continue;
+        const val = (a00 * (1 - tx) + a10 * tx) * (1 - tz) + (a01 * (1 - tx) + a11 * tx) * tz, k = j * n + i;
+        if (val < cmin[k]) cmin[k] = val;
+      }
+    }
+  } else for (let k = 0; k < N; k++) if (lat[k] < cmin[k]) cmin[k] = lat[k];
+  const ckLevel = new Float32Array(N), cutA = new Float32Array(N);
+  for (let k = 0; k < N; k++) {
+    if (wat[k] > 0) continue;                                    // (standing water: left as it is)
+    let g = ground[k];
+    const cm = cmin[k];
+    if (cm < g + 3) {
+      // (the valley's shoulders rounded off, outside the home map)
+      const i = k % n, hx = X0 + (i + 0.5) * cell - HOME, hz = Z0 + ((k - i) / n + 0.5) * cell - HOME;
+      if (hx > 0 && hz > 0 && hx < 3072 && hz < 3072) { if (cm < g) g = cm; }
+      else { const w = Math.max(0, 3 - Math.abs(g - cm)) / 3; g = Math.min(g, cm) - w * w * 0.75; }
+    }
+    if (ckC[k] >= 0) {
+      const c = creeks[ckC[k]], q = Math.floor(ckQ[k]), t = ckQ[k] - q, q1 = Math.min(c.m - 1, q + 1), d = ckD[k];
+      const lv = c.P[q] + (c.P[q1] - c.P[q]) * t, sAt = c.S[q] + (c.S[q1] - c.S[q]) * t;
+      ckLevel[k] = lv;
+      const cand = lv + c.depth * smooth(c.half, c.half + c.bank, d) + cut(d - c.half - c.bank, blendOf(c, sAt));
+      if (d <= c.half + 0.3) g = cand; else if (cand < g) g = cand;
+    }
+    cutA[k] = ground[k] - g; ground[k] = g;
+  }
+  prog(0.55);
 
-  // each pond is held at its level by a spring (boiled, lifted or blown away, it fills again in a few minutes); the
-  // creek has a spring of its own, just below the north-west pond: about a cubic metre a second (the rate is metres of
-  // water a second at its middle), of which a good part dries off along the way (the sun is warm)
-  const sources = ponds.map(p => ({ x: p.x, z: p.z, rate: 0.03, radius: 12, level: p.level }));
-  { let q = 0; while (q + 3 < cs.length && cs[q + 2] < sOut + 25) q += 3; sources.push({ x: cs[q], z: cs[q + 1], rate: 0.05, radius: 6 }); }   // (about 1.7 m3/s: what the sun and the ground take from the creek on its way is about 0.8)
-  const plants = scatter({ x0: 0, z0: 0, n, cell: size / n }, [
-    { name: 'thorn', spacing: 17, of: k => veg[k * 4] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
-    { name: 'reed', spacing: 1.25, of: k => veg[k * 4 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
-    { name: 'shrub', spacing: 4, of: k => veg[k * 4 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
-    { name: 'scrub', spacing: 3.6, of: k => veg[k * 4 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 },
+  // ---- the river: its channel (a flat-bottomed bed under its water) and low banks up to the floodplain; how far
+  // each cell near it is from it (trees stand along it)
+  const R = W.river, rvD = new Float32Array(N).fill(Infinity), rvQ = new Float32Array(N), rvS = new Int8Array(N), rvBar = new Float32Array(N), rvE = new Float32Array(N);
+  for (const c0 of W.riverB.over(x0v - 200, z0v - 200, x1v + 200, z1v + 200)) {
+    for (let q = c0; q < Math.min(R.n - 1, c0 + 8); q += 2) {
+      const q2 = Math.min(R.n - 1, q + 2), RR = R.half[q] + 75;
+      const xa = Math.min(R.X[q], R.X[q + 1], R.X[q2]), xb = Math.max(R.X[q], R.X[q + 1], R.X[q2]), za = Math.min(R.Z[q], R.Z[q + 1], R.Z[q2]), zb = Math.max(R.Z[q], R.Z[q + 1], R.Z[q2]);
+      const i0 = Math.max(0, Math.floor((xa - RR - X0) / cell)), i1 = Math.min(n - 1, Math.floor((xb + RR - X0) / cell));
+      const j0 = Math.max(0, Math.floor((za - RR - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((zb + RR - Z0) / cell));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const k = j * n + i, x = X0 + (i + 0.5) * cell, z = Z0 + (j + 0.5) * cell;
+        for (let r = q; r < q2; r++) { const d = segDist(x, z, R.X[r], R.Z[r], R.X[r + 1], R.Z[r + 1]); if (d < RR && d < rvD[k]) { rvD[k] = d; rvQ[k] = r + SEG_T; rvS[k] = (R.X[r + 1] - R.X[r]) * (z - R.Z[r]) - (R.Z[r + 1] - R.Z[r]) * (x - R.X[r]) > 0 ? 1 : -1; } }
+      }
+    }
+  }
+  for (let k = 0; k < N; k++) {
+    if (rvD[k] === Infinity) continue;
+    const q = Math.floor(rvQ[k]), t = rvQ[k] - q, q1 = Math.min(R.n - 1, q + 1), d = rvD[k];
+    const wl = R.Wl[q] + (R.Wl[q1] - R.Wl[q]) * t, half = R.half[q], K = R.K[q];
+    // (round a bend the water cuts into the outside and leaves a bar of sand on the inside, sloping gently out)
+    const bend = smooth(0.0004, 0.0013, Math.abs(K)), inner = rvS[k] * K > 0, bar = inner ? bend : 0;
+    const dE = d + bar * half * 0.45 - (inner ? 0 : bend * half * 0.12);
+    rvE[k] = dE; rvBar[k] = dE >= half ? bar * smooth(half + 36, half + 6, dE) : 0;
+    if (dE < half) { const g = wl - 0.3 - R.depth * smooth(1, 0.25, dE / half); ground[k] = g; wat[k] = wl - g; }
+    else { const cand = wl + 0.15 + 1.6 * smooth(half, half + 14 + 26 * bar, dE); if (cand < ground[k]) ground[k] = cand; }
+  }
+  prog(0.62);
+
+  // ---- where the creeks' beds are (to drain them, and for the tests): 1 the bed, 2 where its water leaves it (a
+  // pond or lake below the one it spills from, the river, the rim of the view, the rim of the home map)
+  const mark = fine ? new Uint8Array(N) : null;
+  if (fine) for (let k = 0; k < N; k++) {
+    if (ckC[k] < 0) continue;
+    const c = creeks[ckC[k]], d = ckD[k], q = Math.floor(ckQ[k]), sAt = c.S[q];
+    if (wat[k] > 0) { if (sAt > c.sOut && (d <= c.half + 30 || rvD[k] < Infinity)) mark[k] = 2; continue; }
+    if (d > c.half + 0.3) continue;
+    const i = k % n, j = (k - i) / n, x = X0 + (i + 0.5) * cell, z = Z0 + (j + 0.5) * cell;
+    const hx = x - HOME, hz = z - HOME, inHome = hx > 0 && hz > 0 && hx < 3072 && hz < 3072;
+    const rimHome = inHome && (hx < cell || hz < cell || 3072 - hx < cell || 3072 - hz < cell);
+    mark[k] = i === 0 || j === 0 || i === n - 1 || j === n - 1 || rimHome ? 2 : 1;
+    if (d < c.half - 0.2 && mark[k] === 1) wat[k] = c.water;
+  }
+
+  // ---- what grows, and the colours: per cell
+  // giant fields, meadows and groves over the cells they reach
+  const gid = new Int16Array(N).fill(-1), gList = W.giantB.over(x0v - M, z0v - M, x1v + M, z1v + M);
+  gList.forEach((g, gi) => { const r = (g.rMax || g.r) + 30, i0 = Math.max(0, Math.floor((g.x - r - X0) / cell)), i1 = Math.min(n - 1, Math.floor((g.x + r - X0) / cell)), j0 = Math.max(0, Math.floor((g.z - r - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((g.z + r - Z0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * n + i; if (gid[k] < 0) gid[k] = gi; } });
+  const mdw = new Float32Array(N), grv = new Float32Array(N);
+  for (const m of W.meadowB.over(x0v - M, z0v - M, x1v + M, z1v + M)) {
+    const i0 = Math.max(0, Math.floor((m.x - m.reach - X0) / cell)), i1 = Math.min(n - 1, Math.floor((m.x + m.reach - X0) / cell)), j0 = Math.max(0, Math.floor((m.z - m.reach - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((m.z + m.reach - Z0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const k = j * n + i, dx = X0 + (i + 0.5) * cell - m.x, dz = Z0 + (j + 0.5) * cell - m.z, a = (dx * m.ca + dz * m.sa) / m.rx, b = (dz * m.ca - dx * m.sa) / m.rz;
+      const rho = Math.sqrt(a * a + b * b) + 0.12 * mid[k] + 0.08 * swl[k];
+      if (rho < 1) mdw[k] = Math.max(mdw[k], m.dens * smooth(1, 0.5, rho));
+    }
+  }
+  for (const g of W.groveB.over(x0v - M, z0v - M, x1v + M, z1v + M)) {
+    const i0 = Math.max(0, Math.floor((g.x - g.reach - X0) / cell)), i1 = Math.min(n - 1, Math.floor((g.x + g.reach - X0) / cell)), j0 = Math.max(0, Math.floor((g.z - g.reach - Z0) / cell)), j1 = Math.min(n - 1, Math.floor((g.z + g.reach - Z0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const k = j * n + i, dx = X0 + (i + 0.5) * cell - g.x, dz = Z0 + (j + 0.5) * cell - g.z, rho = Math.sqrt(dx * dx + dz * dz) / g.r + 0.3 * swl[k];
+      if (rho < 1) grv[k] = Math.max(grv[k], g.dens * smooth(1, 0.55, rho));
+    }
+  }
+  // (rock where the ground is too steep for turf: bluffs, ledges, badlands, gorge walls; a coarse view sees gentler
+  // slopes over its wide cells, so it starts lower)
+  const rs0 = coarse ? 0.3 : 0.5, rs1 = coarse ? 0.62 : 0.95;
+  const lone = 0.07, oneOver = 1 / (2 * cell), GF = {}, GFL = [GF];
+  // (a cell at a time, in a function of its own: the compiler does better with it than with one loop as long as this)
+  const paintCell = (i, j, z, jm, jp) => {
+      const x = X0 + (i + 0.5) * cell, k = j * n + i, im = i > 0 ? i - 1 : i, ip = i < n - 1 ? i + 1 : i;
+      const gx = (ground[j * n + ip] - ground[j * n + im]) * oneOver * 2 / (ip - im), gz = (ground[jp * n + i] - ground[jm * n + i]) * oneOver * 2 / (jp - jm);
+      const sl = Math.sqrt(gx * gx + gz * gz), h = ground[k];
+      const water = wat[k], e = edgeA[k], esc = escA[k], vm = vmA[k], bluff = 4 * vm * (1 - vm), hill = hillA[k], bench = benchA[k], foot = footA[k];
+      // (each term only where it can be more than nothing: most cells need few of them)
+      let rock = rockA[k];
+      if (sl > rs0) rock = Math.max(rock, smooth(rs0, rs1, sl) * (0.5 + 0.5 * Math.max(e, esc, bluff)));
+      if (esc > 0 && sl > rs0 * 0.45) rock = Math.max(rock, esc * smooth(rs0 * 0.45, rs0, sl) * 0.85 * smooth(-0.1, 0.1, swl[k] + 0.4 * (sl - rs0)));
+      if (e > 0 && sl > rs0 * 0.35) rock = Math.max(rock, e * smooth(rs0 * 0.35, rs0 * 0.85, sl) * 0.6 * smooth(-0.15, 0.1, swl[k] + 0.5 * (sl - rs0)));
+      let gravel = gravA[k];
+      if (e > 0 && sl > rs0 * 0.2) gravel = Math.max(gravel, e * smooth(rs0 * 0.2, rs0 * 0.6, sl) * 0.45);
+      const open = water > 0 ? 0 : rock > 0.2 ? 1 - smooth(0.2, 0.5, rock) : 1;
+      const wetN = wetA[k], marsh = marshA[k], cv = cutA[k] > 0.5 ? smooth(0.5, 5, cutA[k]) : 0, r1 = rel[k] * (1 - vm) * (1 - cv);
+      // (swales and crests of the long rolls: green in the one, gold on the other, over hundreds of metres)
+      const sw = smooth(1, -9, r1), cr = smooth(2, 10, r1);
+      let shore = shoreA[k];
+      // (a noise of a few tens of metres, only where something needs it: round ponds, about rock, in giant fields)
+      const about = rock > 0 && rock < 0.6 ? smooth(0.0, 0.12, rock) * smooth(0.6, 0.25, rock) : 0;
+      const lx = x - HOME, lz = z - HOME;
+      const patch = wetN > 0 || about > 0 || shore > 0 || gid[k] >= 0 ? fbm(lx / 34, lz / 34, 3, seed + 81) : 0;
+      // ---- the fields of giant flowers: nothing else tall grows in them, and the small flowers keep off
+      let gf = null;
+      if (gid[k] >= 0 && open >= 0.5 && wetN <= 0.6) {
+        const g = gList[gid[k]];
+        if (g.lob) { const a = Math.atan2(z - g.z, x - g.x); GF.kind = g.kind; GF.x = g.x; GF.z = g.z; GF.r = g.r * (1 + g.lob[0] * Math.cos(2 * a + g.lob[1]) + g.lob[2] * Math.cos(3 * a + g.lob[3])); gf = giantField(GFL, x, z, patch); }
+        else gf = giantField([g], x, z, patch);
+      }
+      const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
+      // ---- small flowers: in the meadows, and a carpet round the start
+      const dsx = x - START[0], dsz = z - START[1], dStart = Math.sqrt(dsx * dsx + dsz * dsz);
+      const bloomHere = Math.min(1, Math.max(mdw[k] * (0.3 + 0.7 * sw), dStart < 190 ? smooth(190, 70, dStart) * 0.85 : 0)) * open * off * (1 - shore) * (1 - e) * (1 - 0.8 * marsh);
+      // ---- tall grass: taller and greener in the swales, on the floodplain and by water; in broad expanses of very
+      // tall grass and of short; shorter among the flowers, short turf under the giants and on shores and rock
+      const ex = expA[k], expanse = smooth(0.0, 0.22, ex), short = smooth(-0.05, -0.25, ex);
+      let grass = Math.min(1, 0.56 + 0.22 * sw - 0.1 * cr + 0.27 * expanse - 0.2 * short + 0.18 * vm + 0.08 * cv + 0.2 * wetN - 0.22 * hill - 0.15 * bench + 0.15 * foot);
+      grass *= 1 - 0.62 * Math.min(1, bloomHere * 1.4);
+      grass = grass * (1 - giant) + 0.10 * giant;
+      grass = Math.max(grass, 0.9 * marsh);
+      const rd = rvD[k], rq = rvQ[k], rh = rd < Infinity ? R.half[Math.floor(rq)] : 0, rbar = rd < Infinity ? rvBar[k] : 0;
+      grass *= open * (1 - 0.7 * shore) * (rock > 0.02 ? 1 - 0.55 * smooth(0.02, 0.2, rock) : 1) * (1 - 0.7 * e) * (1 - 0.85 * rbar);
+      // ---- trees: thorn trees alone over the open prairie (thinly, evenly), in groves, round the ponds, in belts
+      // along the river and the creeks; pines on escarpment faces, river bluffs and the badlands
+      const gallery = rd < Infinity ? smooth(-0.35, 0.05, fbm(rq * R.step / 1100, 5.3, 2, seed + 121)) : 0;
+      const riverTrees = rd < Infinity ? 0.95 * smooth(rh + 5, rh + 13, rvE[k]) * smooth(rh + 74, rh + 30, rd) * gallery * (1 - rbar) : 0;
+      let creekTrees = 0, inBed = 0, bankC = 0, cd = Infinity, above = 99, ckHalf = 0;
+      if (ckC[k] >= 0) {
+        const c = creeks[ckC[k]]; cd = ckD[k]; ckHalf = c.half; above = h - ckLevel[k];
+        const sAt = c.S[Math.floor(ckQ[k])];
+        creekTrees = c.home && sAt < c.sExit ? 0 : 0.75 * smooth(c.half + 2, c.half + 6, cd) * smooth(c.half + 26, c.half + 12, cd) * smooth(-0.15, 0.2, fbm(sAt / 450, 2.7 + c.ci, 2, seed + 123));
+        inBed = smooth(c.half + 0.4, c.half - 0.6, cd); bankC = smooth(c.half - 0.7, c.half + 0.3, cd) * smooth(c.half + 5.8, c.half + 1.8, cd);
+      }
+      let thorn = Math.max(lone * (1 - e) * (1 - 0.6 * vm), grv[k], foot > 0 ? foot * 0.5 * smooth(-0.15, 0.15, swl[k]) : 0, riverTrees, creekTrees,
+        wetN > 0 ? wetN * smooth(0.95, 0.5, wetN) * 2.2 * smooth(-0.2, 0.2, patch) : 0) * open * off * (1 - 0.8 * marsh);
+      if (cd < Infinity) thorn *= smooth(ckHalf + 1.8, ckHalf + 7.8, cd);
+      let pine = 0;
+      if (sl > 0.1 && water <= 0 && (esc > 0 || e > 0 || bluff > 0 || hill > 0)) {
+        pine = Math.min(1, (esc > 0 ? esc * 0.55 * smooth(0.12, 0.4, sl) : 0) + (e > 0 ? e * 0.4 * smooth(0.1, 0.35, sl) * (1 - 0.5 * e) : 0) +
+          (bluff > 0 ? bluff * 0.3 * smooth(0.12, 0.35, sl) : 0) + (hill > 0 ? hill * 0.6 * smooth(0.1, 0.3, sl) : 0));
+        if (pine > 0) pine *= (1 - smooth(0.45, 0.8, rock)) * smooth(-0.25, 0.15, det[k] + 0.05 * Math.sin(x * 0.01));
+      }
+      // reeds on the shores, along the creeks' banks and the river's, and in the marsh
+      let reed = shore * (0.5 + 0.5 * smooth(-0.3, 0.2, patch)) * (water > 0.5 ? 0 : 1);
+      if (rd < Infinity) reed = Math.max(reed, 0.4 * smooth(rh - 2.5, rh + 0.5, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - rbar) * smooth(0.0, 0.3, fbm(rq * R.step / 160, 9.1, 2, seed + 125)));
+      if (marsh > 0) reed = Math.max(reed, marsh * 0.75 * smooth(0.25, -0.05, h - vlA[k] + 0.12) * (water > 0.4 ? 0 : 1));
+      if (bankC > 0) reed = Math.max(reed, bankC * 0.45 * smooth(-0.15, 0.25, fbm(lx / 27, lz / 27, 2, seed + 115)));
+      // shrubs and dry scrub about rock, scrub thinly over the badlands
+      const shrub = about > 0 ? about * smooth(0.0, 0.3, patch + 0.1) * off : 0;
+      const scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
+      // ---- the water table: wet swales, pond and lake shores (by how little they stand above the water), the
+      // floodplain, the creeks' banks; dry crests, drier still in the badlands
+      let wet = water > 0 ? 1 : Math.max(0.05, h - pondL[k] < 1.2 ? 0.75 * smooth(1.2, 0.15, h - pondL[k]) : 0, mid[k] < -0.05 ? 0.45 * smooth(0.05, 0.35, -mid[k]) * (1 - vm) : 0, 0.5 * vm, 0.35 * cv, 0.5 * foot, marsh * 0.95,
+        rd < Infinity ? 0.8 * smooth(rh + 60, rh + 8, rd) : 0, cd < Infinity ? Math.max(0.85 * smooth(1.5, 0.2, above) * smooth(25, 5, cd), inBed) : 0) * (water > 0 ? 1 : 1 - 0.6 * e);
+      // ---- what the creek's bed takes away, and gives (pebbles)
+      grass *= 1 - inBed; gravel = Math.max(gravel, 0.75 * inBed);
+      let bl = bloomHere; if (cd < Infinity) bl *= smooth(ckHalf - 0.2, ckHalf + 1.8, cd);
+      // sand: a thin skim on the shores and the river's banks (none on the creek's bed)
+      let sand = shore * 0.12 * (1 - gravel);
+      if (rd < Infinity && water <= 0) sand = Math.max(sand, 0.08 * smooth(rh - 1, rh + 2, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - smooth(0.15, 0.3, sl)), 0.16 * rbar * (1 - smooth(0.12, 0.25, sl)));
+      sand *= 1 - inBed;
+      const litter = water > 0 || grass >= 0.6 ? 0 : grass * 0.003 * (1 - smooth(0.25, 0.6, grass)) * (1 - inBed);
+      const green = Math.min(1, Math.max(0, 0.42 + 0.26 * sw - 0.16 * cr + 0.3 * wetN + 0.22 * vm + 0.1 * cv + 0.3 * marsh + 0.25 * Math.max(inBed, bankC) - 0.3 * e - 0.06 * esc + 0.12 * expanse - 0.14 * hill - 0.18 * bench + 0.25 * foot));
+      layers[k * 4] = water > 0 ? 0 : sand; layers[k * 4 + 2] = litter; layers[k * 4 + 3] = water > 0 ? water : 0;
+      damp[k] = Math.round(255 * Math.min(1, wet));
+      soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, pine * 0.6)) * (1 - inBed);
+      soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55 + pine * 0.6);
+      veg[k * 5] = Math.round(255 * Math.min(1, thorn)); veg[k * 5 + 1] = Math.round(255 * Math.min(1, reed));
+      veg[k * 5 + 2] = Math.round(255 * Math.min(1, shrub)); veg[k * 5 + 3] = Math.round(255 * Math.min(1, scrub)); veg[k * 5 + 4] = Math.round(255 * Math.min(1, pine));
+      bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bl)); bloomKind[k] = giant > 0.02 ? gf[0] : 0;
+      tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
+      paint[k * 4] = Math.round(255 * Math.min(1, rock)); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)));
+  };
+  for (let j = 0; j < n; j++) {
+    const z = Z0 + (j + 0.5) * cell, jm = j > 0 ? j - 1 : j, jp = j < n - 1 ? j + 1 : j;
+    for (let i = 0; i < n; i++) paintCell(i, j, z, jm, jp);
+    if ((j & 63) === 0) prog(0.62 + 0.3 * j / n);
+  }
+
+  // every hollow along the creeks' beds filled to its sill (they fall all the way already; this levels what lies dead
+  // flat across them, by a millimetre a cell)
+  if (fine) { drain(n, cell, ground, layers, null, mark); if (info) info.beds = { creek: mark }; }
+
+  // ---- springs (positions from the view's corner): the home map's first, as they were, then the rest by how near
+  // they are to the middle of the view
+  const inView = sp => sp.x >= X0 && sp.z >= Z0 && sp.x < X0 + size && sp.z < Z0 + size;
+  const cx = X0 + size / 2, cz = Z0 + size / 2;
+  const sources = W.springs.filter(inView).map(sp => ({ ...sp, x: sp.x - X0, z: sp.z - Z0, far: sp.home ? -1 : Math.hypot(sp.x - cx, sp.z - cz) }))
+    .sort((a, b) => a.far - b.far).map(({ far, home, ...sp }) => sp);
+  const plants = coarse ? null : scatter(v, [
+    { name: 'thorn', spacing: 17, of: k => veg[k * 5] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
+    { name: 'reed', spacing: 1.25, of: k => veg[k * 5 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
+    { name: 'shrub', spacing: 4, of: k => veg[k * 5 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
+    { name: 'scrub', spacing: 3.6, of: k => veg[k * 5 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 },
+    { name: 'pine', spacing: 8, of: k => veg[k * 5 + 4] / 255 * 0.8, size: [0.6, 1.4], seed: seed + 113 },
   ]);
+  prog(1);
   return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall, damp };
 }
