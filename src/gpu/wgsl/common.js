@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 380;
+export const FRAME_FLOATS = 432;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -61,6 +61,10 @@ struct Frame {
                         // how sharp their crests 0..1 (0 height: none, the map's edge goes on as it is)
   farMat : vec4f,       // what lies on the land beyond: sand (m), snow (m, off the steep faces), how much grows 0..1, how much
                         // of the map's forest is borrowed (mirrored out from the edge) 0..1
+  world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
+                        // place is one map, not a world); 1 when the window can move
+  sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see clouds)
+  worldx : array<vec4f, 4>,  // the far world (slots 416..431)
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 `;
