@@ -174,7 +174,7 @@ export function generate(n, size, seed, progress, info) {
   // creek has a spring of its own, just below the north-west pond: about a cubic metre a second (the rate is metres of
   // water a second at its middle), of which a good part dries off along the way (the sun is warm)
   const sources = ponds.map(p => ({ x: p.x, z: p.z, rate: 0.03, radius: 12, level: p.level }));
-  { let q = 0; while (q + 3 < cs.length && cs[q + 2] < sOut + 25) q += 3; sources.push({ x: cs[q], z: cs[q + 1], rate: 0.03, radius: 6 }); }
+  { let q = 0; while (q + 3 < cs.length && cs[q + 2] < sOut + 25) q += 3; sources.push({ x: cs[q], z: cs[q + 1], rate: 0.05, radius: 6 }); }   // (about 1.7 m3/s: what the sun and the ground take from the creek on its way is about 0.8)
   const plants = scatter(n, size, [
     { name: 'thorn', spacing: 17, of: k => veg[k * 4] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
     { name: 'reed', spacing: 1.25, of: k => veg[k * 4 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
