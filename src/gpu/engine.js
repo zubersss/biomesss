@@ -116,6 +116,7 @@ export class Engine {
       this.worldTex = texture2D(device, 'the world, coarsely', cn, cn, 'rgba32uint', USE.sampled);
       device.queue.writeTexture({ texture: this.worldTex }, W ? W.coarse.data : new Uint32Array(4), { bytesPerRow: cn * 16 }, [cn, cn]); }
     this.worldPos = new Float32Array([W ? W.x0 : 0, W ? W.z0 : 0, W ? W.size : 0, W ? 1 : 0]);
+    this.sim.worldPos = this.worldPos;
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
     const idx = new Uint16Array(GRID * GRID * 6);

@@ -17,11 +17,12 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
 export const SIM_DRIFT = SIM_PORTAL + 8;                                                  // and `drift`
+export const SIM_WORLD = SIM_DRIFT + 4;                                                   // and `world`
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
@@ -65,6 +66,8 @@ struct Sim {
   drift : vec4f,                 // how far the waves over grass and water have travelled (x, z, m) | how far the prevailing wind
                                  // has blown (x, z, m): summed a frame at a time, so a pattern carried by them moves smoothly
                                  // however the wind changes (a product of wind and clock jumps when the wind does)
+  world : vec4f,                 // a place that is a world: the window's corner in it (x, z, m); patterns that must stay put
+                                 // in the world (where flowers stand, their colours, the grass's) are worked out from x + world.xy
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -411,16 +414,16 @@ fn seaAt(q : vec2f) -> f32 {
 // numbers worked out from its place, the same in the simulation (which hands the ones near the eye to the picture
 // one by one) and in the picture (which paints the far ones onto the ground as dabs). So these few functions are
 // shared by both, and use whole-number arithmetic so that both get exactly the same answers.
-export const FLORA_GRID = 160, FLORA_TILE = 16, FLORA_CELL = 0.44;
+export const FLORA_GRID = 160, FLORA_TILE = 16, FLORA_CELL = 384 / 872;     // (cells that divide the window's step of 384 m)
 // Giant flowers (kinds 1 dandelion, 2 daisy, 3 sunflower; kind 0 is the place's own small flowers) stand one to a
 // cell of 1.3 m, in a wider square, and are seen from much further off. Which kind grows where comes from the
 // map (`bloomKind`), as a picture of its own that never changes.
-export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 1.3;
+export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 384 / 295;
 // How tall each giant stands and how wide its head is (m, at size 1): dandelion, daisy, sunflower.
 export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72];
 // Tall grass (the prairie's): a clump to every cell of 0.3 m in a square round the eye; how tall it grows where
 // comes from the map (`tall`), in the same never-changing picture as the kinds of flower (its second number).
-export const GRASS_GRID = 176, GRASS_TILE = 16, GRASS_CELL = 0.44, GRASS_KIND = 4;
+export const GRASS_GRID = 176, GRASS_TILE = 16, GRASS_CELL = 384 / 872, GRASS_KIND = 4;
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -655,10 +658,13 @@ ${SIM_COMMON}
   if (tq.y > 0.0) { let k = min(1.0, baseDt() * tq.y * 1.2); let l0 = textureLoad(tL0, p, 0); d = mix(d, l0.z, k); ice = mix(ice, l0.w, k); }
   d = max(finiteOr(d, d0), 0.0); ice = max(finiteOr(ice, v0.z), 0.0);
 
-  // the rim of the map: the sea stands at its level, anything else drains away
+  // the rim of the map: the sea stands at its level, anything else drains away. (The rim of the window a world is
+  // held through stays as the world was built there: a river that crosses it keeps flowing in, and what flows out
+  // is gone on into the world beyond.)
   if (p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1) {
     let solid = textureLoad(tH, p, 0).r;
-    if (solid < U.b.x) { d = max(seaAt(q) - solid, 0.0); } else { d *= 0.5; }
+    if (U.world.z > 0.0) { d = textureLoad(tL0, p, 0).z; }
+    else if (solid < U.b.x) { d = max(seaAt(q) - solid, 0.0); } else { d *= 0.5; }
   }
   textureStore(oD, p, vec4f(d, 0.0, 0.0, 0.0));
   textureStore(oV, p, vec4f(vel, ice, d));
@@ -832,9 +838,12 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let dryN = vec4f(step(textureLoad(tV, pL, 0).w, 0.05), step(textureLoad(tV, pR, 0).w, 0.05), step(textureLoad(tV, pD, 0).w, 0.05), step(textureLoad(tV, pU, 0).w, 0.05));
     // (at the rim of the map nothing comes in and nothing goes out: what the wind brings to the rim stays there,
     // under the wall of storm, so that a long blow does not carry the map's sand and snow away)
+    // (the rim of a world's window lets it out, on into the world beyond, where it is not followed)
     let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
+    let wo = U.world.z > 0.0;
+    let exL = select(inL, 1.0, wo); let exR = select(inR, 1.0, wo); let exD = select(inD, 1.0, wo); let exU = select(inU, 1.0, wo);
     a = aC + k * (max(fL, 0.0) * aL * dryN.x * inL + max(-fR, 0.0) * aR * dryN.y * inR + max(fD, 0.0) * aD * dryN.z * inD + max(-fU, 0.0) * aU * dryN.w * inU
-                - (max(-fL, 0.0) * inL + max(fR, 0.0) * inR + max(-fD, 0.0) * inD + max(fU, 0.0) * inU) * aC * dryC);
+                - (max(-fL, 0.0) * exL + max(fR, 0.0) * exR + max(-fD, 0.0) * exD + max(fU, 0.0) * exU) * aC * dryC);
   }
   // (how high things hang, and the water that has been lifted, drift with the wind the old way: looked up a step up wind)
   let mAdv = textureSampleLevel(tM, sLin, uv - wnd.xy * dt / U.a.z / f32(n), 0.0);
@@ -1619,7 +1628,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
-        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
+        if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         // (a spark's own number says what made it: under a third a bolt, a third to two thirds bloom, above that a portal)
         if (kind == 12) { let pk = r2 * w[12]; own = select(select(0.67 + r6 * 0.32, 0.34 + r6 * 0.3, pk < (sparks + motes) * U.rainAt.z), r6 * 0.32, pk < sparks * U.rainAt.z); }
@@ -1891,7 +1900,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sq = ${giant ? 'U.flora2' : 'U.flora'};
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;                  // which cell of the whole map's lattice of flower cells
   let cs = sq.z; let size = U.a.z * U.a.w;
-  let r1 = flHash(g, 11u + SEED); let r2 = flHash(g, 12u + SEED); let r3 = flHash(g, 13u + SEED); let r4 = flHash(g, 14u + SEED);
+  let gw = g + vec2i(round(U.world.xy / cs));               // (the same cell of the world wherever the window is)
+  let r1 = flHash(gw, 11u + SEED); let r2 = flHash(gw, 12u + SEED); let r3 = flHash(gw, 13u + SEED); let r4 = flHash(gw, 14u + SEED);
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
@@ -1926,10 +1936,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
   // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
-  let lean = floraLean(q, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
+  let lean = floraLean(q + U.world.xy, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? '1.2' : '0.3'}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
-  let tone = floraTone(q);
+  let tone = floraTone(q + U.world.xy);
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(b.y, b.z, b.w, s.w);
@@ -1980,7 +1990,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sq = U.flora3;
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;
   let cs = sq.z; let size = U.a.z * U.a.w;
-  let r1 = flHash(g, 51u); let r2 = flHash(g, 52u); let r3 = flHash(g, 53u); let r4 = flHash(g, 54u);
+  let gw = g + vec2i(round(U.world.xy / cs));
+  let r1 = flHash(gw, 51u); let r2 = flHash(gw, 52u); let r3 = flHash(gw, 53u); let r4 = flHash(gw, 54u);
   let q = (vec2f(g) + vec2f(r1, r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
@@ -2008,7 +2019,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
-  var lean = floraLean(q, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
+  var lean = floraLean(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
   // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
@@ -2022,7 +2033,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
   // (golden on the crests, green down in the swales where the damp gathers)
-  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);
+  let dry = clamp(flNoise((q + U.world.xy) / 31.0, 55u) * 0.7 + flNoise((q + U.world.xy) / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
@@ -2297,5 +2308,45 @@ ${SIM_COMMON}
   let dent = textureLoad(tE, q, 0).y + textureLoad(tE, q + vec2i(h, 0), 0).y + textureLoad(tE, q + vec2i(0, h), 0).y + textureLoad(tE, q + vec2i(h, h), 0).y;
   let wd = textureLoad(tWind, p, 0).xy;
   textureStore(oCover, p, vec4f((l.x + l.y + w.z - dent) * 0.25, w.w * 0.25, wd.x, wd.y));
+}
+`;
+
+// Which pieces of a world's window the player has changed: every other cell of each piece (TILE cells square) is
+// set against the world as it was built there, and the cells that differ by more than the world's own weather would
+// make them (a drift of sand, a puddle of rain) are counted. A piece with any such cells is kept as the window
+// leaves it, and put back when the window comes back (see Sim.keepReady).
+export const CHANGES = /* wgsl */`
+@group(0) @binding(0) var tH : texture_2d<f32>;
+@group(0) @binding(1) var tD : texture_2d<f32>;
+@group(0) @binding(2) var tV : texture_2d<f32>;
+@group(0) @binding(3) var tL : texture_2d<f32>;
+@group(0) @binding(4) var tS : texture_2d<f32>;
+@group(0) @binding(5) var tX : texture_2d<f32>;
+@group(0) @binding(6) var tE : texture_2d<f32>;
+@group(0) @binding(7) var tB : texture_2d<f32>;
+@group(0) @binding(8) var tGr : texture_2d<f32>;
+@group(0) @binding(9) var tG0 : texture_2d<f32>;     // the ground as built
+@group(0) @binding(10) var tL0 : texture_2d<f32>;    // sand, snow, water, ice as built
+@group(0) @binding(11) var tO : texture_2d<f32>;     // fuel, crowns, flowers, grass as built
+@group(0) @binding(12) var<storage, read_write> tiles : array<atomic<u32>>;
+@group(0) @binding(13) var<uniform> P : vec4u;       // cells across, cells across a piece, pieces across, stride
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id : vec3u) {
+  let p = vec2i(id.xy * P.w);
+  if (p.x >= i32(P.x) || p.y >= i32(P.x)) { return; }
+  let l0 = textureLoad(tL0, p, 0); let o = textureLoad(tO, p, 0);
+  let built = textureLoad(tG0, p, 0).r + l0.x + l0.y + l0.w;
+  let v = textureLoad(tV, p, 0); let s = textureLoad(tS, p, 0); let x = textureLoad(tX, p, 0); let e = textureLoad(tE, p, 0);
+  let l = textureLoad(tL, p, 0); let b = textureLoad(tB, p, 0); let gr = textureLoad(tGr, p, 0);
+  var c = abs(textureLoad(tH, p, 0).r - built) / 0.25;                 // raised, dug, drifted deep, frozen over
+  c = max(c, abs(textureLoad(tD, p, 0).r - l0.z) / 0.3);               // flooded or drained
+  c = max(c, abs(v.z - l0.w) / 0.2);                                   // ice
+  c = max(c, max(max(o.r - s.z, 0.0) / 0.3, s.w / 0.05));               // burnt, or burning
+  c = max(c, max(max(x.x / 0.2, x.z / 0.1), abs(o.g - x.y) / 0.3));     // charred, glass, leaves torn from the trees
+  c = max(c, l.w / 0.05);                                              // ash
+  c = max(c, max(abs(o.b - b.x) / 0.25, b.z / 0.3));                    // flowers torn out, grown, scorched
+  c = max(c, abs(o.a - gr.x) / 0.25);                                  // grass mown, burnt, grown
+  c = max(c, max(max(e.x / 0.2, e.y / 0.2), e.z / 0.3));               // cracked, pressed down, flattened
+  if (c >= 1.0) { let t = vec2u(p) / P.y; atomicAdd(&tiles[t.y * P.z + t.x], 1u); }
 }
 `;

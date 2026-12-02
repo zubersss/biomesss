@@ -6,11 +6,15 @@
 // about the same load), so which copy is current is a fixed function of the step number, and the bind groups for
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
-import { shiftArray } from '../world/stream.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT } from './wgsl/sim.js';
+import { shiftArray, TILE_CELLS } from '../world/stream.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
+// The fields that hold what the player changed in the land (all else settles back by itself within moments), kept
+// for the pieces of a world the window leaves, and the most pieces kept (each is about 1.1 MB).
+const KEEP = ['L', 'D', 'H', 'V', 'S', 'X', 'G', 'E', 'B', 'Gr'];
+const KEEP_MOST = 48;
 const UNF = 'unfilterable-float';
 export const MAX_BRUSHES = 8;
 const CYCLE = 8;               // steps after which the pattern of current copies repeats (periods 1, 2, 4)
@@ -72,6 +76,7 @@ export class Sim {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device; this.steps = 0;
     this.fields = {}; this.specs = []; this.sets = []; this.stages = [];
+    this.kept = new Map();                           // world piece 'i,j' -> { data: { field: bytes }, at } (see keepReady)
     this.schedule = 0; this.wantSchedule = 0;
     this.off = new Set();          // stages switched off (for measuring what each one costs)
   }
@@ -269,6 +274,7 @@ export class Sim {
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
     const { map } = this;
+    this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
     this.lapse = map.meta.airTemp / map.meta.snowLine;
     for (const f of Object.values(this.fields)) {
@@ -292,12 +298,12 @@ export class Sim {
       return { di, dj, out };
     };
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
-    const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), fills = [];
+    const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), fills = [], othOf = {};
     const s = this.steps, k = this.schedule;
     for (const f of Object.values(this.fields)) {
       if (f.name === 'Fi') continue;                  // (the fine window wraps round: a step is a whole number of its widths)
       const { di, dj, out } = strips(f.n, this._fieldCell(f)), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
-      moved(enc1, cur, oth, f.n, f.depth, di, dj);
+      moved(enc1, cur, oth, f.n, f.depth, di, dj); othOf[f.name] = oth;
       for (const r of out) fills.push([oth, f, r]);
       enc2.copyTextureToTexture({ texture: oth }, { texture: cur }, f.dims);
     }
@@ -314,6 +320,8 @@ export class Sim {
     device.queue.submit([enc1.finish()]);
     for (const [t, f, r] of fills) this.writeRect(t, f.n, f.depth, BYTES[f.format], this.makeRect(f.name, f.n, f.depth, r), r);
     for (const [st, r] of stillFills) this.writeRect(st.tex, n, 1, st.bytes, this.makeRect(st.name, n, 1, r), r);
+    // (the pieces coming back that the player had changed: as they were when the window left them)
+    if (this.kept.size) this._restore(dx, dz, othOf);
     device.queue.submit([enc2.finish()]);
     // the particles, the fine window, and what was read back about the ground, moved likewise
     this._shiftParticles(dx, dz);
@@ -346,7 +354,99 @@ export class Sim {
     device.queue.submit([enc.finish()]);
   }
 
+  // ---- What the player changed in a world: kept as the window leaves it, put back when the window returns ----
+  // Before the window moves to (wx, wz) (its corner in the world): counts the changed cells of each piece, then
+  // starts copying out the changed pieces that are about to leave (and forgets those that leave as built). True once
+  // that is under way; until then the window waits (a frame or two).
+  keepReady(wx, wz) {
+    const w = this.map.world, from = w.x0 + ',' + w.z0, key = from + '>' + wx + ',' + wz, job = this._keep;
+    if (job && job.key === key) return job.done;
+    if (job && !job.done) return false;
+    const mine = this._keep = { key, done: false };
+    this._census().then(counts => {
+      if (this._keep !== mine) return;
+      if (this.map.world.x0 + ',' + this.map.world.z0 !== from) { this._keep = null; return; }
+      const T = this.n / TILE_CELLS, step = TILE_CELLS * this.map.cell, ti = Math.round((wx - w.x0) / step), tj = Math.round((wz - w.z0) / step);
+      const bx = w.x0 / step, bz = w.z0 / step;
+      for (let b = 0; b < T; b++) for (let a = 0; a < T; a++) {
+        const leaves = (ti > 0 ? a < ti : ti < 0 ? a >= T + ti : false) || (tj > 0 ? b < tj : tj < 0 ? b >= T + tj : false);
+        if (!leaves) continue;
+        const name = (bx + a) + ',' + (bz + b);
+        if (counts[b * T + a] > 3) this._save(a, b, name); else this.kept.delete(name);
+      }
+      mine.done = true;
+    }).catch(e => { if (this._keep === mine) this._keep = null; console.warn('changes:', e); });
+    return false;
+  }
+  // How many cells of each piece of the window differ from the world as built (every other cell counted).
+  _census() {
+    // (one at a time: the read-back buffer is shared)
+    const run = () => this._census1();
+    return (this._cWait = this._cWait ? this._cWait.then(run, run) : run());
+  }
+  async _census1() {
+    const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
+    if (!this.cPipe) {
+      const ents = [];
+      for (let i = 0; i < 12; i++) ents.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } });
+      ents.push({ binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, { binding: 13, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } });
+      this.cLay = device.createBindGroupLayout({ label: 'changes', entries: ents });
+      this.cPipe = device.createComputePipeline({ label: 'changes', layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: 'changes', code: CHANGES }), entryPoint: 'main' } });
+      this.cBuf = device.createBuffer({ label: 'changes', size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      this.cRead = device.createBuffer({ label: 'changes read', size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      this.cUBO = device.createBuffer({ label: 'changes', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(this.cUBO, 0, new Uint32Array([n, TILE_CELLS, T, 2]));
+    }
+    const views = ['H', 'D', 'V', 'L', 'S', 'X', 'E', 'B', 'Gr'].map(k => this.view(k)).concat([this.tGround.view, this.tL0.view, this.tOrig.view]);
+    const bg = device.createBindGroup({ label: 'changes', layout: this.cLay, entries: views.map((v, i) => ({ binding: i, resource: v })).concat([{ binding: 12, resource: { buffer: this.cBuf } }, { binding: 13, resource: { buffer: this.cUBO } }]) });
+    const enc = device.createCommandEncoder({ label: 'changes' });
+    enc.clearBuffer(this.cBuf);
+    const pass = enc.beginComputePass(); pass.setPipeline(this.cPipe); pass.setBindGroup(0, bg);
+    const g = Math.ceil(n / 2 / 8); pass.dispatchWorkgroups(g, g); pass.end();
+    enc.copyBufferToBuffer(this.cBuf, 0, this.cRead, 0, bytes);
+    device.queue.submit([enc.finish()]);
+    await this.cRead.mapAsync(GPUMapMode.READ);
+    const counts = new Uint32Array(this.cRead.getMappedRange().slice(0));
+    this.cRead.unmap();
+    return counts;
+  }
+  // Copies piece (a, b) of the window out of the fields that hold a change, and keeps it as world piece `name`.
+  _save(a, b, name) {
+    const { device } = this, C = TILE_CELLS, parts = [];
+    let size = 0;
+    for (const k of KEEP) { const f = this.fields[k]; if (!f) continue; const bytes = BYTES[f.format]; parts.push({ k, f, off: size, len: C * C * bytes, bytes }); size += C * C * bytes; }
+    const buf = device.createBuffer({ label: 'kept piece', size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder({ label: 'keep piece' });
+    for (const p of parts) enc.copyTextureToBuffer({ texture: p.f.tex[p.f.curAt(this.steps, this.schedule)], origin: [a * C, b * C, 0] }, { buffer: buf, offset: p.off, bytesPerRow: C * p.bytes, rowsPerImage: C }, [C, C, 1]);
+    device.queue.submit([enc.finish()]);
+    const entry = { data: null, at: performance.now() };
+    this.kept.delete(name); this.kept.set(name, entry);
+    while (this.kept.size > KEEP_MOST) this.kept.delete(this.kept.keys().next().value);      // (the longest kept goes)
+    buf.mapAsync(GPUMapMode.READ).then(() => {
+      const all = buf.getMappedRange(), data = {};
+      for (const p of parts) data[p.k] = new Uint8Array(all.slice(p.off, p.off + p.len));
+      buf.unmap(); buf.destroy();
+      entry.data = data; this.keptBytes = (this.keptBytes || 0) + size;
+    }).catch(() => buf.destroy());
+  }
+  // Puts back the kept pieces that the window (just moved by dx, dz; its new corner already in map.world) takes in
+  // again, into the other copy of each field (copied over the current one after).
+  _restore(dx, dz, othOf) {
+    const C = TILE_CELLS, T = this.n / C, step = C * this.map.cell, ti = Math.round(dx / step), tj = Math.round(dz / step);
+    const w = this.map.world, bx = w.x0 / step, bz = w.z0 / step;
+    for (let b = 0; b < T; b++) for (let a = 0; a < T; a++) {
+      const comes = (ti > 0 ? a >= T - ti : ti < 0 ? a < -ti : false) || (tj > 0 ? b >= T - tj : tj < 0 ? b < -tj : false);
+      if (!comes) continue;
+      const got = this.kept.get((bx + a) + ',' + (bz + b));
+      if (!got || !got.data) continue;
+      const r = { i0: a * C, j0: b * C, w: C, h: C };
+      for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
+      this.restored = (this.restored || 0) + 1;
+    }
+  }
+
   destroy() {
+    this.cBuf?.destroy(); this.cRead?.destroy(); this.cUBO?.destroy();
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy(); this.tKind?.destroy(); this.tOrig?.destroy(); this.tL0?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
@@ -430,6 +530,7 @@ export class Sim {
       u[SIM_PORTAL + 4] = pt[4]; u[SIM_PORTAL + 5] = pt[5]; u[SIM_PORTAL + 6] = di; u[SIM_PORTAL + 7] = dj;
     } else { for (let i = 0; i < 8; i++) u[SIM_PORTAL + i] = 0; }
     // how far the waves and the wind have travelled (summed by the game a frame at a time)
+    if (this.worldPos) { u[SIM_WORLD] = this.worldPos[0]; u[SIM_WORLD + 1] = this.worldPos[1]; u[SIM_WORLD + 2] = this.worldPos[2]; }
     const dr = world.drift; u[SIM_DRIFT] = dr ? dr[0] : 0; u[SIM_DRIFT + 1] = dr ? dr[1] : 0; u[SIM_DRIFT + 2] = dr ? dr[2] : 0; u[SIM_DRIFT + 3] = dr ? dr[3] : 0;
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);

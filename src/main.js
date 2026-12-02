@@ -269,6 +269,8 @@ function followWindow() {
   const [wx, wz] = stream.wanted(player.x, player.z);
   if (wx === stream.x0 && wz === stream.z0) return;
   if (!stream.ready(wx, wz)) return;
+  // (what the player changed in the pieces about to leave is copied out first: a frame or two)
+  if (!engine.sim.keepReady(wx, wz)) return;
   const pre = stream.prepared;
   if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) { stream.prepare(map, wx, wz); return; }
   const t = performance.now();

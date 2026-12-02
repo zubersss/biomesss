@@ -19,7 +19,7 @@ const moveAndWait = async (dx, dz) => {
   return { moved: st.moves - m0, from: [x0, z0], to: [st.x0, st.z0], ms: Math.round(performance.now() - t0), built: st.built, avgTileMs: Math.round(st.buildMs / Math.max(1, st.built)) };
 };
 // a spot in world terms, looked at before and after the move
-const wx = st.x0 + 1536 + 500, wz = st.z0 + 1536;
+const wx = st.x0 + 1536 + 300, wz = st.z0 + 1536 - 100;   // near enough the middle that looking there moves nothing
 await look(wx - st.x0, wz - st.z0, 'before');
 out.east = await moveAndWait(450, 0);
 await look(wx - st.x0, wz - st.z0, 'after');

@@ -119,6 +119,9 @@ fn landAt(xz : vec2f) -> f32 {
   return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
 }
 // (where the land beyond borrows what lies on it: the map's own ground, mirrored out from its edge)
+// Where a tiling noise is read at a spot, at a scale (m): the same wherever the window is in the world (the window's
+// corner is added as the fraction of a tile it is, so the numbers stay small and exact).
+fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
@@ -173,14 +176,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
 
   // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
-  let nFar = textureSample(tNoise, sTri, xz / 331.0 + vec2f(0.37, 0.11));
-  let nMid = textureSample(tNoise, sTri, xz / 41.0);
-  let nNear = textureSample(tNoise, sTri, xz / 4.7);
+  let nFar = textureSample(tNoise, sTri, wuv(xz, 331.0) + vec2f(0.37, 0.11));
+  let nMid = textureSample(tNoise, sTri, wuv(xz, 41.0));
+  let nNear = textureSample(tNoise, sTri, wuv(xz, 4.7));
   let wd = F.wind.xy;
   let along = dot(xz, wd);
   // sand ripples: big ones a couple of metres apart that show from afar, fine ones under the feet
-  let ph1 = along / 2.7 + nMid.r * 1.0 + nFar.b * 2.2;
-  let ph2 = along / 0.21 + nNear.r * 0.55 + nMid.g * 1.6;
+  // (the ripples' phase from the window's corner, a whole number of ripples off: so they stay put as it moves)
+  let ph1 = along / 2.7 + fract(dot(F.world.xy, wd) / 2.7) + nMid.r * 1.0 + nFar.b * 2.2;
+  let ph2 = along / 0.21 + fract(dot(F.world.xy, wd) / 0.21) + nNear.r * 0.55 + nMid.g * 1.6;
   let aa1 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph1));
   let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
@@ -258,8 +262,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // the playa: pale mud dried into plates, with dark cracks between
   if (P.b > 0.01) {
     let lodC = log2(max(px * 256.0 / 1.9, 1.0));
-    let k1 = textureSampleLevel(tNoise, sTri, xz / 1.9, lodC);
-    let k2 = textureSampleLevel(tNoise, sTri, xz / 7.3 + vec2f(0.5, 0.2), lodC - 1.9);
+    let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 1.9), lodC);
+    let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 7.3) + vec2f(0.5, 0.2), lodC - 1.9);
     let crack = (1.0 - smoothstep(0.012, 0.05 + px * 0.25, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.2, 0.6, px))
               + (1.0 - smoothstep(0.008, 0.03 + px * 0.06, abs(k2.g - k2.r))) * 0.7;
     var mud = mix(vec3f(0.66, 0.56, 0.44), vec3f(0.80, 0.72, 0.60), nMid.r) * (0.94 + 0.12 * k1.b);
@@ -281,7 +285,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
     // plain, it read as poured concrete)
     let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
-    let kj = textureSampleLevel(tNoise, sTri, xz / 6.0 + vec2f(0.37, 0.11), lodJ);
+    let kj = textureSampleLevel(tNoise, sTri, wuv(xz, 6.0) + vec2f(0.37, 0.11), lodJ);
     let joint = (1.0 - smoothstep(0.004, 0.016 + px * 0.12, abs(kj.r - kj.g))) * (1.0 - smoothstep(0.2, 0.8, px)) * smoothstep(0.3, 0.6, kj.b);
     var flatRock = mix(rockMid * 0.80, rockMid * 1.14, smoothstep(0.2, 0.8, nFar.a * 0.5 + nMid.a * 0.3 + nNear.g * 0.2)) * (0.90 + 0.2 * grain);
     flatRock *= 1.0 - 0.32 * joint;
@@ -324,8 +328,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let T = 2.6; let f0 = fract(F.cam.w / T); let f1 = fract(F.cam.w / T + 0.5);
     let go = wv * 0.5 * T;
     let lodB = log2(max(px * 256.0 / 6.5, 1.0));
-    let n0 = textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5)) / 6.5, lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5) - wv * 0.12) / 6.5, lodB).r;
-    let n1 = textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5)) / 6.5 + vec2f(0.37, 0.19), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5) - wv * 0.12) / 6.5 + vec2f(0.37, 0.19), lodB).r;
+    let n0 = textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5)) / 6.5 + fract(F.world.xy / 6.5), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5) - wv * 0.12) / 6.5 + fract(F.world.xy / 6.5), lodB).r;
+    let n1 = textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5)) / 6.5 + fract(F.world.xy / 6.5) + vec2f(0.37, 0.19), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5) - wv * 0.12) / 6.5 + fract(F.world.xy / 6.5) + vec2f(0.37, 0.19), lodB).r;
     let w1 = abs(f0 * 2.0 - 1.0);
     let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
     c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
@@ -338,9 +342,9 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wk);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
-      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
+      let dry = clamp(flNoise((xz + F.world.xy) / 31.0, 55u) * 0.7 + flNoise((xz + F.world.xy) / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
-      gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.drift.xy)), 1.0);
+      gc *= 0.80 + 0.55 * min(length(floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
       c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
@@ -353,8 +357,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
   if (E.x > 0.015) {
     let lodK = log2(max(px * 256.0 / 2.4, 1.0));
-    let k1 = textureSampleLevel(tNoise, sTri, xz / 2.4 + vec2f(0.13, 0.71), lodK);
-    let k2 = textureSampleLevel(tNoise, sTri, xz / 8.5 + vec2f(0.5, 0.2), lodK - 1.82);
+    let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 2.4) + vec2f(0.13, 0.71), lodK);
+    let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 8.5) + vec2f(0.5, 0.2), lodK - 1.82);
     let wide = 0.02 + 0.10 * E.x;
     let lines = max((1.0 - smoothstep(wide * 0.4, wide + px * 0.2, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.25, 0.8, px)),
                     1.0 - smoothstep(wide * 0.3, wide * 0.8 + px * 0.05, abs(k2.g - k2.r)));
@@ -380,7 +384,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let ice = smoothstep(0.0, 0.06, Vw.z);
   if (ice > 0.0) {
     let lodI = log2(max(px * 256.0 / 3.3, 1.0));
-    let ki = textureSampleLevel(tNoise, sTri, xz / 3.3 + vec2f(0.21, 0.63), lodI);
+    let ki = textureSampleLevel(tNoise, sTri, wuv(xz, 3.3) + vec2f(0.21, 0.63), lodI);
     let veins = (1.0 - smoothstep(0.012, 0.05 + px * 0.2, abs(ki.r - ki.g))) * (1.0 - smoothstep(0.3, 1.0, px));
     var iceC = mix(vec3f(0.78, 0.89, 0.96), vec3f(0.16, 0.44, 0.70), 1.0 - exp(-Vw.z * 0.5));
     iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
@@ -404,7 +408,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
       if (kind > 0) {
-        cs = ${GIANT_CELL.toFixed(1)}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
+        cs = ${GIANT_CELL}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
         if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
         else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = ${(GIANT_HEAD[2] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[2] * 0.45).toFixed(2)}; }
         else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.6; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
@@ -412,9 +416,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       }
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
       let fine = 1.0 - smoothstep(0.10 * big, 0.28 * big, px); let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
-      var q = xz;
-      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.drift.xy) * tall; }
-      let tone = floraTone(xz);
+      // (in world metres: the same flowers, by the same numbers, wherever the window is)
+      var q = xz + F.world.xy;
+      if (strokes > 0.0) { q = q - floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy) * tall; }
+      let tone = floraTone(xz + F.world.xy);
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
@@ -543,10 +548,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     // (two copies of each layer take turns, each sliding for three seconds and fading out before it jumps back: the
     // current differs from place to place, and slid for the whole game the ripples of neighbours would drift apart)
     let ph = fract(t / 3.0); let ph2 = fract(t / 3.0 + 0.5); let wA = 1.0 - abs(2.0 * ph - 1.0);
-    let w1 = mix(textureSampleLevel(tNoise, sTri, (xz - drift * ph2 * 3.0) / 3.1 + vec2f(0.31, 0.17), lodW).rg,
-                 textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1, lodW).rg, wA) - 0.5;
-    let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + vec2f(0.71, 0.23), lodW + 1.25).ga,
-                 textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
+    let w1 = mix(textureSampleLevel(tNoise, sTri, (xz - drift * ph2 * 3.0) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.31, 0.17), lodW).rg,
+                 textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1 + fract(F.world.xy / 3.1), lodW).rg, wA) - 0.5;
+    let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.71, 0.23), lodW + 1.25).ga,
+                 textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
     let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
@@ -559,10 +564,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let wh = max(dot(wn, hv), 0.0);
     wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
     // white where it runs fast, and a thin line of foam at the edge
-    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
+    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3 + fract(F.world.xy / 2.3), lodW).b;
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
     // boiling: the surface seethes white
-    let seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, xz / 0.9 + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b);
+    let seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
