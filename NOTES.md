@@ -876,6 +876,35 @@ The maps' side (a helper agent; `tools/tests/maps-stats.mjs [desert|snow|prairie
 - Pictures: `tools/tests/views-prairie.js` (start, feet, tallgrass, sunward, pond, sunflowers, dandelions, daisies,
   knoll; `nograss` drops the clumps) and `views-high.js` with `heights=30,150`.
 
+## The big world (2026-12-02, owner: "make every map 50x bigger", with much better clouds that react to the powers)
+Decided (technical, mine): each of the three places becomes a world 21,504 m across (7 old maps a side: 49 times the
+area), its hand-made map at the middle. The simulation stays what the phone was measured with (1024 cells of 3 m,
+3 km): a window that follows the player through the world; beyond it the world is drawn from a coarse map of the
+whole (1024 cells of 21 m). This overrides the brief's "nothing streams in" (written for 3 km maps).
+- **Coordinates.** World metres, 0..21504. A place's hand-made map lies with its corner at `meta.home` (9216, 9216
+  for all three). `meta.start` stays relative to that corner. The window's corner is always a whole multiple of
+  STEP = 384 m (so every grid of the game lines up after a move: 3 m cells, 12 m wind, 6 m light, 64 m air, 96 m
+  plant chunks). Inside the game everything works in window coordinates (0..3072 from the window's corner), and the
+  shaders add the window's corner wherever a pattern must stay put in the world (noise, flowers, grass).
+- **Views** (`src/world/region.js`): `{ x0, z0, n, cell }`. `generate(view, seed, progress, info)` fills n x n cells
+  with cell (i, j) at world x0 + (i + 0.5) cell, z0 + (j + 0.5) cell; positions it returns (plants, springs) are
+  relative to the view's corner. The same spot must come out the same in every view: grids of the place's own
+  (slow noise, distances to a line, plants, scattered features) are anchored to the world (`lattice`, `slowNoise`,
+  `features`, `scatter(view, kinds)`). `build.js` builds a view with a margin (64 cells in the game) and cuts it
+  off, so settling and draining do not see the view's edge. `info.coarse` asks for the whole world at 21 m: plants
+  may be left out (`plants: null`) and slow passes skipped.
+- **Budgets (node, this machine):** a window with its margin (1152 x 1152 cells) under 3 s; the whole world at 21 m
+  under 3 s (the phone is about 2.5 times slower; both are built in a worker while loading, windows while playing).
+- **Tests:** `node tools/tests/maps-stats.mjs <place>` measures the home window as before (its checks must keep
+  passing: the home map is unchanged inside) and then windows elsewhere and the coarse whole; `node
+  tools/mapview.mjs <place> out.png world` draws the whole world from above (`home`, or `x0,z0` for a window).
+- **The game (engine side):** the window moves by STEP when the player is more than a STEP from its middle; the
+  strip that comes in is built in a worker ahead of time, the fields are shifted on the GPU (one frame), the strip
+  is filled; what leaves is read back and kept where it differs from how it was built (tiles of 64 cells), and put
+  back when it comes in again (changes last until Reset). The far land comes from the coarse world (height and
+  what lies on it), blended into the window over its last cells. Places that are not worlds (lab, test) are one
+  window that never moves.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
