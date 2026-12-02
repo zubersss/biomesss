@@ -1,6 +1,7 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
 import { Powers, radiusOf, sizeLabel, WHOLE, CRUSH_REACH, LIMIT, NAMES, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
+import { Player } from '../../src/game/player.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -141,10 +142,10 @@ letGo(); idle(60);
 P.reset();
 press(MIST, 0.5); keep(3000);
 { const f = puffs(), R = radiusOf(0.5, MIST);
-  check('mist held: puffs of fog settle at random over the area, several of them', P.form === 'Mist' && f.length >= 6 && f.every(p => Math.hypot(p.x - 500, p.z - 470) <= R && near(p.r, Math.max(4, R * 0.45), 0.01)), f);
+  check('mist held: puffs of fog settle at random over the area, several of them (each a little wider than it began: it spreads)', P.form === 'Mist' && f.length >= 6 && f.every(p => Math.hypot(p.x - 500, p.z - 470) <= R && p.r >= Math.max(4, R * 0.45) && p.r < Math.max(4, R * 0.45) + 1.5), f);
   check('... with no brush of its own', B(0).kind === 0, B(0));
   keep(3000); const g = puffs();
-  check('... eight at most, the later ones thicker', g.length === 8 && g[7].d > 0.85 && g[7].d <= 0.9 && g.every(p => p.d >= 0.3), g); }
+  check('... eight at most, the later ones thicker (held long, thicker than shows: full)', g.length === 8 && g[7].d > 0.99 && g[0].d < g[7].d && g.every(p => p.d >= 0.3), g); }
 letGo(); idle(300);
 check('... they stay when let go: still there ten seconds later', puffs().length === 8 && puffs().every(p => p.d > 0.2), puffs());
 idle(700);
@@ -154,7 +155,7 @@ press(MIST, 0.5, [1, 0]); keep(1500);
   check('mist sent right: a fog bank, its puffs drifting east at a few metres a second', form === 'Fog bank' && moved > 4.5 && moved < 6 && near(b[b.length - 1].z, a[a.length - 1].z, 0.01), { form, moved }); }
 P.reset();
 { const h = tap(MIST), f = puffs();
-  check('mist tapped: one thick puff at the aim', h === 'Puff of mist' && P.tapped === MIST && f.length === 1 && f[0].x === 500 && f[0].z === 470 && near(f[0].r, radiusOf(0.5, MIST) * 0.6, 0.01) && near(f[0].d, 0.75, 0.005), f);
+  check('mist tapped: one thick puff at the aim', h === 'Puff of mist' && P.tapped === MIST && f.length === 1 && f[0].x === 500 && f[0].z === 470 && near(f[0].r, radiusOf(0.5, MIST) * 0.6, 0.05) && near(f[0].d, 0.9, 0.01), f);
   idle(240); check('... thinning away over its last seconds', puffs().length === 1 && puffs()[0].d < 0.45, puffs());
   idle(70); check('... and gone after ten seconds', puffs().length === 0, puffs()); }
 // the wind carries it
@@ -163,7 +164,7 @@ P._pulse(1.0, 500, 470, 30, 1, 1, 0, 20, 0, 3, 1, undefined, undefined, 0, true)
 idle(15);
 { const f = puffs()[0]; check('a 20 m/s stream over a puff carries it down wind, tears it thin and spreads it', f && f.x > 506 && f.x < 510 && near(f.z, 470, 0.01) && f.d < 0.6 && f.d > 0.4 && f.r > 9.5, f); }
 P.reset(); P.windAt = () => [0, -5]; tap(MIST); idle(30);
-{ const f = puffs()[0]; check('the weather\'s wind carries it too (at 0.8 of its speed); a breeze does not thin it', f && f.z > 465.5 && f.z < 466.5 && f.d === 0.75, f); }
+{ const f = puffs()[0]; check('the weather\'s wind carries it too (at 0.8 of its speed); a breeze does not tear it (it only thins a little as it spreads)', f && f.z > 465.5 && f.z < 466.5 && f.d > 0.8 && f.d < 0.9 && f.r > 8.6, f); }
 P.windAt = () => [0, 0];
 P.reset(); at(510, 470); tap(MIST); at(500, 470); press(WIND, 0.3); keep(1500);
 { const f = puffs()[0], a = Math.atan2(f.z - 470, f.x - 500), d = Math.hypot(f.x - 500, f.z - 470);
@@ -287,6 +288,127 @@ press(SPACE, 0.5); keep(1000); letGo(); tap(MIST); tap(LIGHTNING); tap(SPACE);
 { const before = P.portals[2] > 0 && P.fogs[3] > 0 && P.bolts[3] > 0 && P.blink !== null;
   P.reset();
   check('reset clears portals, the blink, mist and bolts', before && P.portals.every(v => v === 0) && P.portalCells[0] === 0 && P.blink === null && P.fogs.every(v => v === 0) && P.fogRise.every(v => v === 0) && P.bolts.every(v => v === 0), { before }); }
+
+// ---- the finer physics: gusts travel, whirls let go drift, more pushes send rings, bolts seek the tallest thing,
+// the storm's wind, mist that drains downhill and thins as it spreads, and time reaching what runs here
+const soil = new Float32Array(1024 * 1024 * 4);
+const flat = { cell: 3, n: 1024, size: 3072, solidAt: () => 0, soil };
+const slotOf = kind => ALL.find(k => brushes[k * 12 + 3] === kind && brushes[k * 12 + 6] > 0);
+const born = kind => P.pulses.filter(p => p.args[3] === kind && p.t > 0 && p.T - p.t < 0.05).length;   // (pulses started this frame)
+P.setMap(flat); P.reset(); at(500, 470); P.windAt = () => [0, 0];
+// 1. the gust
+{ const R = radiusOf(0.2, WIND); tap(WIND, 0.2);
+  const k = slotOf(1), g0 = B(k), x0 = brushes[k * 12 + 8], z0 = brushes[k * 12 + 9], ring = pulses().find(b => b.kind === 15);
+  idle(6); const g1 = B(k), v = (g0.z - g1.z) * 5;
+  check('wind tapped: a gust that starts behind the aim (0.7 of the area back) and runs north across it at 45 m/s', g0.kind === 1 && g0.mode === 0 && near(g0.z, 470 + 0.7 * R - 1.5, 0.05) && near(v, 45, 0.5) && g1.x === 500 && near(g1.r, Math.max(4, R * 0.6), 0.1) && g1.dz < -0.99, { g0, g1, v });
+  check('... its start stays where it set out (for the dust it raises along its way)', near(x0, 500, 0.01) && near(z0, 470 + 0.7 * R, 0.05) && brushes[k * 12 + 8] === x0 && brushes[k * 12 + 9] === z0, { x0, z0 });
+  check('... with a fan of force running out ahead of it (a ring of force sent one way)', ring && ring.last === 0.55 && ring.dz < -0.99 && near(ring.s, 0.4, 0.01) && near(ring.z, 470 + 0.7 * R, 0.05) && near(ring.r, R * 1.8, 0.1), ring);
+  let last = g1, frames = 6; while (brushes[k * 12 + 3] === 1 && frames < 60) { last = B(k); step(); frames++; }
+  check('... and is spent once it has crossed, well past the aim (37.5 m on from where it set out, in 0.83 s)', brushes[k * 12 + 3] !== 1 && near(last.z, 470 + 0.7 * R - 37.5, 2) && near(frames / 30, 0.4 + 1.4 * R / 45, 0.05), { last, frames }); }
+P.reset(); { input.sel = WIND; input.area = 0.2; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.mag = c.peak = 1; step();
+  c.pressed = false; c.down = false; c.released = true; c.heldMs = 120; c.hasDir = true; c.dx = 1; c.dy = 0; step(); c.released = false; c.hasDir = false;
+  const g0 = B(slotOf(1)); idle(6); const g1 = B(slotOf(1));
+  check('wind flicked right: the gust runs east', g1.x > g0.x + 7 && near(g1.z, 470, 0.01), { g0, g1 }); }
+// 2. a whirl let go drifts with the wind and wanders
+P.reset(); P.windAt = () => [10, 0];
+press(WIND, 0.2); keep(1500); letGo();
+{ const w0 = pulses().find(b => b.kind === 1 && b.mode === 1); idle(60); const w1 = pulses().find(b => b.kind === 1 && b.mode === 1);
+  check('a whirl let go drifts off with the wind (0.7 of 10 m/s east: about 14 m in two seconds), wandering a little', w0 && w1 && near(w1.x - w0.x, 14, 3) && Math.abs(w1.z - w0.z) < 3 && (w1.x - w0.x !== 14 || w1.z !== w0.z), { w0, w1 }); }
+P.reset(); P.windAt = () => [0, 0];
+press(WIND, 0.2); keep(1500); letGo();
+{ const w0 = pulses().find(b => b.kind === 1 && b.mode === 1); idle(90); const w1 = pulses().find(b => b.kind === 1 && b.mode === 1), d = Math.hypot(w1.x - w0.x, w1.z - w0.z);
+  check('... in still air it only wanders about (a few metres at most)', w0 && w1 && d > 0.05 && d < 4.5, { w0, w1, d }); }
+// 3. more pushes send rings of force
+for (const [sel, name, s, rr] of [[FIRE, 'a flame', 0.3, 1.3], [WATER, 'a burst of water', 0.25, 1.3], [GRAVITY, 'a slam', 0.7, 2.4]]) {
+  P.reset(); tap(sel, 0.2);
+  const R = radiusOf(0.2, sel), ring = pulses().find(b => b.kind === 15), m0 = sel === GRAVITY ? 0.8 * R : 0;
+  check(name + ' tapped sends a ring of force (' + s + ', out to ' + rr + ' times the area' + (sel === GRAVITY ? ', from the slam\'s rim' : '') + ')', ring && near(ring.s, s, 0.01) && near(ring.r, R * rr, 0.1) && ring.x === 500 && ring.z === 470 && ring.last === 0 && near(ring.mode, m0 + 42 / 30, 0.05), ring);
+}
+P.reset();
+{ let rings = 0, at3 = -1; press(GRAVITY, 0.2, [0, -1], 1);
+  for (let t = 33.3; t <= 2500; t += 33.3) { input.cast.heldMs = t; step(); const n = born(15); if (n && at3 < 0) at3 = P.charge; rings += n; }
+  const ring = pulses().find(b => b.kind === 15); letGo();
+  check('a crush held sends one ring of force, once it has come down hard (past 0.3)', rings === 1 && at3 >= 0.3 && at3 < 0.6, { rings, at3, ring }); }
+// 4. lightning seeks the tallest thing within its reach
+{ const spike = (cx, cz, h, w) => (x, z) => h * Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (2 * w * w));
+  let low = 99, aside = 0; const sp = spike(512, 466, 20, 2.5);
+  P.setMap({ ...flat, solidAt: sp });
+  for (let i = 0; i < 25; i++) { P.reset(); tap(LIGHTNING, 0.5); const t = lastBolt(); low = Math.min(low, sp(t.x, t.z)); aside += Math.hypot(t.x - 512, t.z - 466) / 25; }
+  check('a bolt tapped strikes the tallest thing within its reach (a 20 m spike 12.6 m from the aim: high up it every time, mostly at its top)', low > 8 && aside < 1.5, { low, aside });
+  P.setMap({ ...flat, solidAt: spike(540, 470, 20, 2.5) }); P.reset(); tap(LIGHTNING, 0.5); const far = lastBolt();
+  check('... one beyond its reach (40 m off) does not draw it: on flat ground it strikes where it is aimed', far.x === 500 && far.z === 470, far);
+  for (let j = 157; j <= 159; j++) for (let i = 167; i <= 169; i++) soil[(j * 1024 + i) * 4 + 3] = 1;      // crowns over 501..510, 471..480
+  P.setMap(flat); P.reset(); tap(LIGHTNING, 0.5); const tree = lastBolt();
+  check('... on flat ground a tree\'s crown draws it', tree.x >= 501 && tree.x < 510 && tree.z >= 471 && tree.z < 480, tree);
+  soil.fill(0);
+  const hill = spike(530, 470, 25, 8); P.setMap({ ...flat, solidAt: hill }); P.reset(); let hit = 0, off = 0, miss = 0;
+  for (let i = 0; i < 20; i++) { P._strike(500, 470, 1, 14 + 22); const t = lastBolt(); if (hill(t.x, t.z) > 10) hit++; off += Math.hypot(t.x - 530, t.z - 470) / 20; }
+  for (let i = 0; i < 20; i++) { P._strike(500, 470, 1, 4); if (Math.hypot(lastBolt().x - 500, lastBolt().z - 470) < 4.01) miss++; }
+  check('... a storm\'s strongest bolts reach 36 m out for a hill (25 m high, 30 m off: struck high up it, near its top); a chain\'s only 4 m', hit === 20 && off < 5 && miss === 20, { hit, off, miss });
+  P.setMap(flat); }
+// 5. a thunderstorm brings a gusty wind
+P.reset(); P.windAt = () => [3, 4];
+{ press(LIGHTNING, 0.5); keep(2500);
+  const w = B(0), R = radiusOf(0.5, LIGHTNING);
+  check('a thunderstorm brings a wind of its own: the wind blowing there (here 3, 4: north-east-ish), over half as wide again as the rain', w.kind === 1 && w.mode === 0 && near(w.dx, 0.6, 0.01) && near(w.dz, 0.8, 0.01) && near(w.r, 1.5 * Math.max(R, 12), 0.1) && w.s >= 5 && w.s <= 25 && w.last === 0.3, w);
+  let lo = 99, hi = 0; for (let i = 0; i < 300; i++) { input.cast.heldMs += 33.3; step(); lo = Math.min(lo, B(0).s); hi = Math.max(hi, B(0).s); }
+  check('... gusting: over ten seconds from a breeze to a gale', lo >= 5 && lo < 12 && hi > 18 && hi <= 25, { lo, hi });
+  letGo(); check('... and gone with the storm', B(0).kind === 0, B(0)); }
+P.windAt = () => [0, 0]; P.reset(); press(LIGHTNING, 0.5); keep(1000);
+check('... in still air it blows from the west', B(0).kind === 1 && B(0).dx === 1 && B(0).dz === 0, B(0));
+letGo();
+// 6. mist drains downhill, pools, a light wind cannot push it uphill; spreading thins it; a whirl draws it up
+P.setMap({ ...flat, solidAt: (x, z) => 0.2 * (x - 500) });          // rising to the east, 1 in 5
+P.reset(); tap(MIST);
+{ const a = puffs()[0]; idle(60); const b = puffs()[0];
+  check('mist on a slope runs down it (1 in 5: 1.6 m/s, west)', b && near(b.x - a.x, -3.2, 0.3) && near(b.z, a.z, 0.01), { a, b }); }
+P.reset(); P.windAt = () => [3, 0]; tap(MIST);
+{ const a = puffs()[0]; idle(60); const b = puffs()[0];
+  P.setMap(flat); P.reset(); tap(MIST); const c = puffs()[0]; idle(60); const d = puffs()[0];
+  check('... a light wind (3 m/s) blowing it up the slope hardly moves it (it would carry it 4.8 m on flat ground)', b && d && b.x - a.x < 1 && b.x - a.x > -1 && near(d.x - c.x, 4.8, 0.1), { up: b.x - a.x, flat: d.x - c.x }); }
+P.setMap({ ...flat, solidAt: (x, z) => 0.2 * (x - 500) }); P.reset(); P.windAt = () => [20, 0]; tap(MIST);
+{ const a = puffs()[0]; idle(15); const b = puffs()[0];
+  check('... a gale carries it up the slope all the same', b && b.x - a.x > 6, { a, b }); }
+P.windAt = () => [0, 0];
+P.setMap({ ...flat, solidAt: (x, z) => 0.3 * Math.abs(x - 500) }); P.reset(); at(512, 470); tap(MIST); idle(240);
+{ const f = puffs()[0]; check('... and gathers in the bottom of a valley (tapped 12 m up its side)', f && Math.abs(f.x - 500) < 1, f); }
+at(500, 470); P.setMap(flat); P.reset(); tap(MIST);
+{ const a = puffs()[0]; idle(90); const b = puffs()[0];
+  check('a puff spreads by itself and thins as it does (as much mist over a wider area)', b && b.r > a.r + 0.6 && near(b.d * b.r * b.r, a.d * a.r * a.r, a.d * a.r * a.r * 0.01), { a, b }); }
+P.reset(); tap(MIST); press(WIND, 0.2); keep(1500);
+{ const f = puffs()[0]; check('a whirl over a puff draws it up its column', f && f.rise > 3, f); }
+letGo();
+// 7. time reaches what runs here
+P.reset(); tap(TIME); tap(LIGHTNING); idle(15);
+{ const strike = P.pulses.find(p => p.args[3] === 6 && p.t > 0), ring = pulses().find(b => b.kind === 15);
+  check('where time is stopped a strike goes on striking (its countdown hardly moves) and its ring hardly grows', strike && strike.t > 0.15 && ring && ring.mode < 1.5, { t: strike && strike.t, ring }); }
+P.reset(); press(GRAVITY, 0); keep(2800); letGo();
+{ const on = P.hole.on; idle(5); const a0 = P.hole.age; tap(TIME); idle(30); const a1 = P.hole.age; idle(90); const a2 = P.hole.age;
+  check('the black hole\'s life stands still where time is stopped, and runs on after (the stop lasts three seconds)', on && P.hole.on && a1 - a0 < 0.1 && a2 - a1 > 0.9 && a2 - a1 < 1.2, { a0, a1, a2 }); }
+idle(300);
+P.reset(); press(SPACE, 0.5, [0, 1], 0.6); keep(1000); letGo(); idle(2);
+{ const l0 = P.portals[6]; tap(TIME); idle(30); const l1 = P.portals[6];
+  check('the portals\' time runs out slowly where time is stopped at the way in', l0 - l1 < 0.1 && l1 > 40, { l0, l1 }); }
+P.reset(); P._pulse(5, 500, 470, 40, 16, 0, 0, 0.95, 0, 3, 1, undefined, undefined, 0, true); tap(WIND, 0.2);       // (slow time held steady over it)
+{ const g = B(slotOf(1)); idle(10); const g1 = B(slotOf(1));
+  check('a gust in slow time runs slow (a twentieth of the pace)', g1 && near((g.z - g1.z) * 3, 45 * (1 - 0.95), 0.6), { g, g1 }); }
+P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
+
+// the player in a current and hit by a ring of force (what the simulation reports there: flowX, flowZ, shockX, shockZ)
+{ const walk = (water, flowX, moveY, fps, secs, shockFor = 0, shock = 0) => {
+    const b = new Player(); b.place(0, 0, 0, 0); let top = 0;
+    for (let i = 0; i < secs * fps; i++) {
+      b.update(1 / fps, { moveX: 0, moveY, sprint: false, jumpPressed: false }, 0, { solid: 0, water, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX, flowZ: 0, shockX: i / fps < shockFor ? shock : 0, shockZ: 0 });
+      top = Math.max(top, b.y);
+    }
+    return { x: b.x, z: b.z, vx: b.vx, vz: b.vz, top };
+  };
+  const ankle = walk(0.3, 3, 0, 30, 3), waist = walk(1.2, 3, 0, 30, 3), deep = walk(2, 3, 0, 30, 3), dry = walk(0, 3, 0, 30, 3);
+  check('a current of 3 m/s carries whoever stands in it: hardly at the ankles, more at the waist, all of it swimming; none on dry ground', near(ankle.vx, 0.38, 0.05) && near(waist.vx, 2.1, 0.05) && near(deep.vx, 3, 0.2) && dry.vx === 0, { ankle, waist, deep, dry });
+  const still = walk(0.8, 0, 1, 30, 3), across = walk(0.8, 3, 1, 30, 3), fast = walk(0.8, 3, 1, 60, 3);
+  check('... still water slows walking no more than wading did; walking across a current is walking on ground that moves (the same at 30 and 60 frames a second)', near(still.vz, -2.92, 0.05) && near(across.vz, still.vz, 0.01) && near(across.vx, 1.33, 0.05) && near(fast.x, across.x, 0.05) && near(fast.z, across.z, 0.05), { still, across, fast });
+  const hit = walk(0, 0, 0, 30, 2, 0.15, 0.7), hit60 = walk(0, 0, 0, 60, 2, 0.15, 0.7), soft = walk(0, 0, 0, 30, 2, 0.15, 0.2);
+  check('a strong ring of force running past shoves the player along it and off their feet a little; a weak one only nudges', hit.x > 0.5 && hit.top > 0.1 && near(hit60.x, hit.x, 0.15) && soft.x > 0.05 && soft.x < 0.3 && soft.top === 0, { hit, hit60, soft }); }
 
 // every power in every form writes only the brushes the simulation knows
 { const seen = new Set(), up = P.update.bind(P);

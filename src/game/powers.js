@@ -5,7 +5,8 @@
 // its gravity changed, is frozen, struck, made to grow, or has its time changed. What happens next is up to the fields.
 //
 //            thumb stays put                         thumb slides: sent that way                      tap
-//   Wind     a whirl round the middle of the area    a stream that way, driven up to a storm          a gust
+//   Wind     a whirl round the middle of the area    a stream that way, driven up to a storm          a gust that runs
+//            (let go, it drifts off with the wind)                                                    across the area
 //   Fire     heat that grows (melts, boils, bakes)   the same, with a draft that drives it that way   a flash of flame
 //   Water    pours down over the area (wide: rain)   what pours is sent that way as a surge           a burst
 //   Gravity  everything drawn to the middle, lifted  up: lifts   down: crushes   sideways: pulls      a slam
@@ -26,12 +27,18 @@
 // - A gather held on the smallest area (under 5 m) for a couple of seconds collapses into a black hole: for some
 //   seconds it draws in everything in a wide reach and swallows it, then it is gone and a wide hole is left.
 // How the powers meet here (the rest is up to the simulation):
-// - A bolt is drawn to a gather being held near it and to the black hole; one that falls in a portal strikes out of
-//   the other; every strike sends out a small ring of force and thins the mist it falls in.
+// - A bolt strikes the tallest thing within its reach (a crown, a crest, a rock); it is drawn to a gather being
+//   held near it and to the black hole; one that falls in a portal strikes out of the other; every strike sends
+//   out a small ring of force and thins the mist it falls in. A thunderstorm brings a gusty wind with it.
+// - A push sends a ring of force out over the ground: a strike, a blink, a gust (ahead of it), a flame, a burst of
+//   water, a slam (from its rim), and a crush once it comes down hard.
 // - Mist rides the wind (the weather's and the powers'), is torn thin by a gale, burnt off by strong heat, frozen
-//   out by ice, raised by a lift, pressed down by a crush, drawn in by a gather or the black hole, and carried
-//   through a portal. In slow time it drifts and thins slowly, in fast forward it thins fast, rewound it fades.
-// - In slow time a bolt fades slowly; stopped, it hangs in the air.
+//   out by ice, raised by a lift or up a whirl, pressed down by a crush, drawn in by a gather or the black hole, and
+//   carried through a portal. On the ground it drains downhill and pools in hollows, and a light wind cannot push
+//   it uphill; as it spreads it thins. In slow time it drifts and thins slowly, in fast forward it thins fast,
+//   rewound it fades.
+// - Time reaches everything here: in slow time a bolt fades slowly (stopped, it hangs in the air), a tap, a ring or
+//   a wind let go runs its course slowly, the black hole lives longer, and the portals stay open longer.
 // A brush is 12 numbers: x, z, radius, kind (1 wind, 2 fire, 3 water, 4 gravity, 5 ice, 6 a lightning strike,
 // 9 bloom, 15 a ring of force, 16 time) | dir x, dir z, strength, mode | start x, z (of a stroke), height, and a
 // last one: how strongly the power shows itself 0..1 (gravity sent one way: up -1 .. down +1; ice: how high it may
@@ -71,7 +78,8 @@ export class Powers {
   constructor(brushes) {
     this.b = brushes;                         // Float32Array(8 * 12), read by the simulation
     // brush slots 1..7: taps, strikes, rings and winds let go, ringing on. args: x, z, r, kind, dx, dz, s, mode, y, last, x0, z0
-    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, args: new Float32Array(12) }));
+    // (vx, vz: how fast it travels, m/s, as a gust does; wob: where a whirl let go is in its wandering)
+    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, args: new Float32Array(12) }));
     this.active = -1;                         // the power being held, or -1
     this.charge = 0;                          // how much of it is used, 0..1
     this.tapped = -1;                         // a power tapped this frame, or -1
@@ -95,12 +103,14 @@ export class Powers {
     this._ends = []; this._pr = 0; this._plife = 0; this._hold = null;      // (the ends, oldest first: [0] the entrance)
     this.blink = null;                        // where the player blinks to, on the frame of the tap: { x, z }
     this._next = 0;                           // seconds until the next strike of a storm, or the next puff of mist
+    this._t = 0;                              // a clock for the storm's gusts, s
+    this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
   }
   setMap(map) { this.map = map; }
   reset() {
-    this.b.fill(0); for (const p of this.pulses) p.t = 0; this.active = -1; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
+    this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
@@ -113,15 +123,23 @@ export class Powers {
   _clear(slot) { this.b[slot * 12 + 3] = 0; this.b[slot * 12 + 6] = 0; }
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
+  // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
   _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false) {
     let p = this.pulses[0]; for (const q of this.pulses) if (q.t < p.t) p = q;
-    p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep;
+    p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep; p.vx = 0; p.vz = 0; p.wob = rnd() * 6.2832;
     const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
     return p;
   }
   _height(x, z) { return this.map ? this.map.solidAt(x, z) : 0; }
   _cell() { return this.map && this.map.cell ? this.map.cell : 1; }
+  // how thick the tree crowns are at a spot 0..1 (as the map was built: the CPU does not see them burn)
+  _crown(x, z) {
+    const m = this.map;
+    if (!m || !m.soil || !m.n) return 0;
+    const n = m.n, i = clamp(Math.floor(x / m.cell), 0, n - 1), j = clamp(Math.floor(z / m.cell), 0, n - 1);
+    return m.soil[(j * n + i) * 4 + 3] || 0;
+  }
 
   // How time runs at a spot, read from the time brushes as the simulation reads them: scale is its pace (1 as
   // usual, under 1 slowed, 0.02 stopped, over 1 fast forward); rewind 0..1 is how hard the spot is drawn back.
@@ -149,15 +167,24 @@ export class Powers {
     return [x + this.portalCells[0] * cell, z + this.portalCells[1] * cell];
   }
 
-  // ---- lightning: a bolt strikes the highest thing near where it is aimed (a crown, a crest, a rock)
+  // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
+  // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
+  // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
+  // costs a third of a metre, 20 m off nearly six).
   _strike(x, z, power, look = 6) {
-    let bx = x, bz = z, best = -1e9;
+    let bx = x, bz = z;
     if (this.map && look > 0) {
-      const m = this.map, n = m.n;
-      for (let k = 0; k < 7; k++) {
-        const a = rnd() * 6.2832, d = k ? Math.sqrt(rnd()) * look : 0, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
-        const i = Math.max(0, Math.min(n - 1, Math.floor(px / m.cell))), j = Math.max(0, Math.min(n - 1, Math.floor(pz / m.cell)));
-        const h = m.solidAt(px, pz) + 9 * m.soil[(j * n + i) * 4 + 3] - d * 0.35;
+      const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
+      let best = score(x, z);
+      const a0 = rnd() * 6.2832;
+      for (let k = 0; k < 40; k++) {
+        const d = Math.sqrt((k + 0.5) / 40) * look, a = a0 + k * 2.39996, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d, h = score(px, pz);
+        if (h > best) { best = h; bx = px; bz = pz; }
+      }
+      // (the spots are about a quarter of the reach apart: a few tries within half that round the best find its top)
+      const near = 0.15 * look;
+      for (let k = 0; k < 6; k++) {
+        const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * near, px = bx + Math.cos(a) * d, pz = bz + Math.sin(a) * d, h = score(px, pz);
         if (h > best) { best = h; bx = px; bz = pz; }
       }
     }
@@ -207,10 +234,13 @@ export class Powers {
         if (kind === 1) {
           if (b[o + 7] < 0.5) { wx += b[o + 4] * s * at; wz += b[o + 5] * s * at; }
           else if (at > 0) {
-            // a whirl: round and round its middle, fastest a third of the way out, drawing in a little
+            // a whirl: round and round its middle, fastest a third of the way out, drawing in a little; its column
+            // draws the fog up off the ground and thins it
             const nx = ox / Math.max(d, 0.3), nz = oz / Math.max(d, 0.3), q = d / Math.max(b[o + 2] * 0.33, 0.5);
             const v = s * q / (0.5 + 0.5 * q * q) * at;
             wx += (-nz - 0.15 * nx) * v; wz += (nx - 0.15 * nz) * v;
+            const core = 1 - smoothstep(0.1, 0.6, d / Math.max(b[o + 2], 0.01));
+            lift += 0.25 * s * core * at; thin += 0.02 * s * core * over;
           }
         } else if (kind === 2) {
           if (b[o + 4] || b[o + 5]) { wx += b[o + 4] * 6 * at; wz += b[o + 5] * 6 * at; }   // the draft of a driven fire
@@ -232,13 +262,30 @@ export class Powers {
         if (d < hole.reach * 1.5 && d > 0.01) { const v = Math.min(15, d / Math.max(dt, 1e-3)); gx += ox / d * v; gz += oz / d * v; }
         if (d < 10) thin += 0.5;
       }
-      // a gale thins it and spreads it out
+      // a gale tears it thin and spreads it out
       const u = Math.hypot(wx, wz);
-      if (u > 8) { thin += (u - 8) * 0.04; spread += (u - 8) * 0.25; }
+      if (u > 8) { thin += (u - 8) * 0.02; spread += (u - 8) * 0.25; }
+      // on the ground it is cold heavy air: it runs down a slope (up to 3 m/s) and gathers in the hollows; and a
+      // light wind blowing it up a slope loses most of its way (a gale carries it up all the same)
+      if (p.rise < 1 && this.map) {
+        const e = Math.max(3, p.r * 0.4), h = (x, z) => this.map.solidAt(x, z);
+        const sx = (h(p.x + e, p.z) - h(p.x - e, p.z)) / (2 * e), sz = (h(p.x, p.z + e) - h(p.x, p.z - e)) / (2 * e);
+        if (Number.isFinite(sx) && Number.isFinite(sz)) {
+          gx -= clamp(sx * 8, -3, 3); gz -= clamp(sz * 8, -3, 3);
+          const sl = Math.hypot(sx, sz), upw = wx * sx + wz * sz;        // (how fast the wind would carry it upward, m/s)
+          if (upw > 0 && sl > 1e-4) {
+            const k = clamp(upw / 3, 0, 0.8) * (1 - smoothstep(8, 16, u)), up = upw / sl;   // up: the wind's speed up the slope
+            wx -= sx / sl * up * k; wz -= sz / sl * up * k;
+          }
+        }
+      }
       // in slow time everything about it is slow; in fast forward it thins fast; rewound, it fades away
       const sdt = dt * slow;
       p.x += (0.8 * wx + p.vx + gx) * sdt; p.z += (0.8 * wz + p.vz + gz) * sdt;
-      p.r = Math.min(FOG.widest, p.r + spread * dt * pace);
+      // it spreads by itself (slower as it thins) and faster in a gale; spread wider it is thinner (as much mist
+      // over a wider area)
+      const grow = (0.4 * Math.max(0, p.d) + spread) * dt * pace, r1 = Math.min(FOG.widest, p.r + grow);
+      if (r1 > p.r) { p.d *= (p.r / r1) ** 2; p.r = r1; }
       p.d -= dt * (thin * pace + (fast > 1 ? 0.05 * fast : 0) + 0.6 * t.rewind);
       if (lift > 0) p.rise += lift * sdt; else p.rise = Math.max(0, p.rise - sdt);      // (it sinks back at 1 m/s)
       if (press > 0) p.rise = Math.max(0, p.rise - press * sdt);
@@ -269,10 +316,11 @@ export class Powers {
     e.di = snap(from.x, x); e.dj = snap(from.z, z);
     e.x = from.x + e.di * cell; e.z = from.z + e.dj * cell;
   }
-  // The portals open, last their time once let go, close over their last moments, and are written out.
+  // The portals open, last their time once let go (at the pace time runs at the way in), close over their last
+  // moments, and are written out.
   _portals(dt) {
     const E = this._ends, P = this.portals;
-    if (!this._hold && E.length) { this._plife -= dt; if (this._plife <= 0) E.length = 0; }
+    if (!this._hold && E.length) { this._plife -= dt * this.timeAt(E[0].x, E[0].z).scale; if (this._plife <= 0) E.length = 0; }
     if (!E.length) { P.fill(0); this.portalCells[0] = this.portalCells[1] = 0; return; }
     for (const e of E) e.open = Math.min(1, e.open + dt / PORTAL.open);
     const a = E[0], linked = E.length === 2, b = linked ? E[1] : a;
@@ -306,7 +354,7 @@ export class Powers {
     this.thunder.length = 0;
     let gathering = false;
 
-    if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; }
+    if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; }
     const i = this.active;
     if (i >= 0 && c.down && c.heldMs > TAP_MS) {
       const want = hasDir ? clamp(c.mag === undefined ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
@@ -334,6 +382,8 @@ export class Powers {
           this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
           if (crush) this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
           this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);   // (a pull sideways neither lifts nor crushes)
+          // a crush coming down hard sends a ring of force out over the ground from its rim, once
+          if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED); }
         } else if (hole.on) {
           this.form = 'Black hole'; this._clear(0);
         } else {
@@ -358,28 +408,38 @@ export class Powers {
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {
-          // bolts strike one after another along the way it is sent, each a few metres on
+          // bolts strike one after another along the way it is sent, each a few metres on (at the tallest thing
+          // within 4 m)
           this.form = 'Chain lightning';
           if (!this._chain) this._chain = { x: mx, z: mz, d: 0, wait: 0 };
           const ch2 = this._chain; ch2.wait -= dt;
-          if (ch2.wait <= 0 && ch2.d <= R * 2) { this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 2); ch2.d += 3 + 3 * ch; ch2.wait = 0.16 - 0.08 * ch; }
+          if (ch2.wait <= 0 && ch2.d <= R * 2) { this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 4); ch2.d += 3 + 3 * ch; ch2.wait = 0.16 - 0.08 * ch; }
           if (ch2.d > R * 2) { ch2.d = 0; ch2.x = mx; ch2.z = mz; ch2.wait = 0.5; }
         } else {
-          // a thunderstorm: rain over the area, and bolts strike in it, more often the stronger it is
+          // a thunderstorm: rain over the area, and bolts strike in it, more often the stronger it is, each at the
+          // tallest thing within its reach (14 m for a weak bolt, 36 m for the strongest)
           this.form = 'Thunderstorm';
           this.sky.rain = 0.25 + 0.75 * ch; this.sky.rainX = mx; this.sky.rainZ = mz; this.sky.radius = Math.max(R, 12);
           this._next -= dt;
-          if (this._next <= 0) { const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9; this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, 0.4 + 0.6 * ch); this._next = 2.4 - 2.0 * ch + rnd() * 0.5; }
+          if (this._next <= 0) { const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9, pw = 0.4 + 0.6 * ch; this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pw, 14 + 22 * pw); this._next = 2.4 - 2.0 * ch + rnd() * 0.5; }
+          // and it brings a gusty wind: the wind blowing there (if there is next to none, from the west), rising to
+          // gusts and easing off again every few seconds, harder the stronger the storm (even at its calmest a
+          // breeze of over 5 m/s)
+          this._t += dt;
+          const w = this.windAt(mx, mz) || [0, 0], wl = Math.hypot(w[0] || 0, w[1] || 0), ux = wl > 0.3 ? w[0] / wl : 1, uz = wl > 0.3 ? w[1] / wl : 0;
+          const gust = 0.55 + 0.45 * Math.sin(this._t * 0.9) * Math.sin(this._t * 0.37 + 1);
+          this._set(0, mx, mz, Math.max(R, 12) * 1.5, 1, ux, uz, 5 + (4 + 16 * ch) * gust, 0, mx, mz, ay, 0.3);
         }
       } else if (i === MIST) {
         // puffs of fog settle at random over the area, one every third of a second or so, thicker the longer it is
-        // held; each lasts half a minute. Sent one way, they drift that way: a fog bank
+        // held (held long, thicker than shows: it spreads and thins as it lies, so it stays thick fog for a good
+        // while); each lasts half a minute. Sent one way, they drift that way: a fog bank
         this._clear(0);
         this.form = hasDir ? 'Fog bank' : 'Mist';
         this._next -= dt;
         if (this._next <= 0) {
           const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.8, v = hasDir ? 1.5 + 4 * ch : 0;
-          this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, Math.max(4, R * 0.45), 0.3 + 0.6 * ch, FOG.life, dx * v, dz * v);
+          this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, Math.max(4, R * 0.45), 0.4 + 0.8 * ch, FOG.life, dx * v, dz * v);
           this._next = FOG.every;
         }
       } else if (i === BLOOM) {
@@ -425,13 +485,34 @@ export class Powers {
       if (c.heldMs <= TAP_MS) {
         // the quick form. A plain tap is all of it; a flick is as much of it as the flick was long (a short one: a puff)
         const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === undefined ? 1 : c.peak, 0, 1) : 1;
-        if (i === WIND) { this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1); hint = 'Gust'; }
-        else if (i === FIRE) { this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9000 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f); hint = 'Flame'; }
-        else if (i === WATER) { this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst'; }
-        else if (i === GRAVITY) { const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f; }
+        // (a push sends a ring of force out over the ground; one flicked a way runs out that way, in a fan)
+        const fan = hasDir ? 0.3 : 0;
+        if (i === WIND) {
+          if (whole) this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
+          else {
+            // a gust: a body of wind that runs across the area the way it is sent (away from the eye if not
+            // slid), at 25 to 45 m/s, from behind the middle to beyond it (never more than about three seconds
+            // of running), with a fan of force running ahead of it that raises the dust
+            const sp = 25 + 20 * f, run = Math.min(1.4 * R, 2.6 * sp), back = run / 2;
+            const p = this._pulse(0.4 + run / sp, mx - dx * back, mz - dz * back, Math.max(4, R * 0.6), 1, dx, dz, 55 * f, 0, ay, 1);
+            p.vx = dx * sp; p.vz = dz * sp;
+            this._pulse(run / RING_SPEED + 0.2, mx - dx * back, mz - dz * back, Math.min(R * 1.8, run + 40), 15, dx, dz, 0.4 * f, 0, ay, 0.55, undefined, undefined, RING_SPEED);
+          }
+          hint = 'Gust';
+        } else if (i === FIRE) {
+          this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9000 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f); hint = 'Flame';
+          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.3 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
+        } else if (i === WATER) {
+          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst';
+          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
+        } else if (i === GRAVITY) {
+          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          // (its ring starts at the slam's rim and runs out from there)
+          this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
+        }
         else if (i === ICE) { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
-        else if (i === LIGHTNING) { this._strike(mx, mz, 0.3 + 0.7 * f, Math.min(R, 8)); hint = 'Bolt'; }
-        else if (i === MIST) { this._puff(mx, mz, Math.max(4, R * 0.6), 0.75 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0); hint = 'Puff of mist'; }
+        else if (i === LIGHTNING) { this._strike(mx, mz, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25))); hint = 'Bolt'; }
+        else if (i === MIST) { this._puff(mx, mz, Math.max(4, R * 0.6), 0.9 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0); hint = 'Puff of mist'; }
         else if (i === BLOOM) { this._pulse(0.7, mx, mz, R, 9, 0, 0, f, 2, ay, 1); hint = 'Burst of bloom'; }
         else if (i === TIME) { this._pulse(3.0, mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
         else {
@@ -451,12 +532,20 @@ export class Powers {
       }
       this.active = -1; this.charge = 0;
     }
-    // taps, strikes, rings and winds let go ring on and fade
+    // taps, strikes, rings and winds let go ring on and fade, at the pace time runs where each is (a stop of time
+    // itself always runs its three seconds). A gust travels (its start, x0 z0, stays where it set out); a whirl let
+    // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
     for (const p of this.pulses) {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
-        a[7] += p.grow * dt;
-        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[9]); p.t -= dt;
+        const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
+        if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
+        if (a[3] === 1 && a[7] >= 0.5) {
+          const w = this.windAt(a[0], a[1]) || [0, 0], age = p.T - p.t + p.wob;
+          a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
+        }
+        a[7] += p.grow * sdt;
+        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[9]); p.t -= sdt;
       } else this._clear(p.slot);
     }
     // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off
@@ -477,8 +566,9 @@ export class Powers {
       const p = this.pulses.find(q => q.slot === k); if (p && p.t > 0) { p.args[0] += wx * dt * 0.6; p.args[1] += wz * dt * 0.6; }
     }
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
+    // (at the pace time runs where it is: slowed, it lasts longer)
     if (hole.on) {
-      hole.age += dt;
+      hole.age += dt * this.timeAt(hole.x, hole.z).scale;
       const a = hole.age, L = HOLE.life;
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
