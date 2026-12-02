@@ -716,6 +716,32 @@ actually grow more flowers in an area, denser grass as well, that can be blown a
   regrowing grass, water and sand through portals, mist wetting, lifted mist not, mist putting a fire down, mist
   snowing on frozen ground). `tools/tests/powers-views.js` takes the pictures.
 
+## Glitch mountains (2026-12-02, owner on build 60: "certain powers cause glitch mountain-like scenes")
+Found by `tools/tests/lab-spikes.js` (every power in every form at full strength on the lab's dunes, snow, meadow
+and pond; checks for non-numbers, lone towers, cliffs steeper than before, loose volume) and a read-only audit of
+the shaders. No non-numbers were seen in the test; the mountains were physical:
+- **Slides were unstable** at coarser schedules: the slide rate per step (`rs`, `rn` in GRANULAR) reached 0.3 to
+  0.9 of the height difference at PERIOD 2 and 4; an explicit update with four neighbours overshoots beyond 0.25,
+  so heaps broke into checkerboards of towers. Now at most 0.2 a step.
+- **Gather** made its middle nearly weightless on purpose (a spire): removed; what it heaps keeps its weight and
+  stands at its angle of rest. The sideways **lean** gravity gives loose stuff is bounded (it can climb no slope
+  much steeper than it stands).
+- **Lift** raised the bedrock into a dome up to 9 m that stayed: now a swell under a metre.
+- **Portal**: the exit stacked a tower (up to 15 % of a cell a step arriving) and the take from old values made
+  sand; now a sixth a second, taken out before the slides (both cells of a pair know it: exact), thrown out into
+  the air on the wind the holes blow (`portalWind`: in at the way in, out at the way out), let down at once in the
+  exit's still middle; by the exit no side may carry more than 0.24 of a cell's air (four together never more
+  than it holds). Nothing is copied where an end pokes past the map's rim.
+- **Black hole**: the swallow had been lost from GRANULAR (sand lifted near it hung in the air without limit and
+  came down as a ring mountain): restored; gravity is upside down only within about 7 m.
+- **Air loads** over 20 m above a cell come down (A is 16-bit: over 65.5 m it would be infinite, then NaN);
+  `finiteOr` guards sand, snow, leaves, ash, air, water, ice and the pressed-down mark.
+- **Slams** tapped one on another add up to 5.5 g at most; the **pressed-down mark** may change by no more than
+  1.2 cells' worth against its neighbours in a step (no one-cell shafts or spikes).
+- **Ice** grows highest in the middle of its area (a mound or a ridge, not a box); the wall is at least 4.5 m
+  thick and no taller than 1.5 times that. **Glass** stands steep but is no pillar. A **sideways pull** neither
+  lifts nor crushes.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
