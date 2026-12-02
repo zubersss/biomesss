@@ -705,8 +705,9 @@ actually grow more flowers in an area, denser grass as well, that can be blown a
   it falls as snow.
 - **Bloom** grows anywhere now: flowers (the place's own colours; the desert and the snow mountain were given
   colours for it) and tall grass (`Gr`, a field of its own: how tall the grass stands 0..1). Grass a wind over
-  15 m/s blows on is mowed (the blades fly: particle kind 15, the place's grass colour), fire burns it, it grows
-  back to what the map had over about two and a half minutes. `flowers.markGrown` keeps a coarse map of where
+  15 m/s blows on is mowed (the blades fly: particle kind 15, the place's grass colour), fire burns it; a gale over
+  30 m/s tears whole flowers out (before, only their petals). Flowers and grass grow back to what the map had over
+  about two and a half minutes (grown by bloom where the map had none, they stay until mowed, burnt or rewound). `flowers.markGrown` keeps a coarse map of where
   bloom has worked so the near squares draw flowers and grass there too.
 - **Lightning**: every strike sends a ring of force; bolts are drawn to a gather or the black hole; a strike in a
   portal comes out of the other; over water it throws sparks across the surface.

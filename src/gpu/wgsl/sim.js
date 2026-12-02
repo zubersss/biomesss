@@ -1569,7 +1569,7 @@ ${FLORA}
   if (U.more.z > 0.0) { bloom = growAt(q); }
   let tq = timeAt(q); TS = tq.x;
   // (most of the map grows neither flowers nor grass, and nothing is making them grow there: nothing to work out)
-  if (b0.x <= 0.004 && g0 <= 0.004 && bloom <= 0.0 && orig.w <= 0.0 && tq.y <= 0.0) { textureStore(oB, p, vec4f(0.0)); textureStore(oGr, p, vec4f(0.0)); return; }
+  if (b0.x <= 0.004 && g0 <= 0.004 && bloom <= 0.0 && orig.w <= 0.0 && orig.z <= 0.0 && tq.y <= 0.0) { textureStore(oB, p, vec4f(0.0)); textureStore(oGr, p, vec4f(0.0)); return; }
   let dt = stepDt(); let uv = (vec2f(p) + 0.5) / f32(n);
   let s = textureLoad(tS, p, 0);            // wetness, temperature, fuel, fire
   let v = textureLoad(tV, p, 0);            // water velocity x, z, ice, depth
@@ -1606,14 +1606,16 @@ ${FLORA}
   petals = min(petals + calm * dt / hold.z, 1.0);
   let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
   scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
-  // ---- a hard wind tears whole flowers out (they fly as petals); the black hole tears them out by the roots
-  grow = max(grow - (rip * 1.1 + max(u - 24.0, 0.0) * 0.015) * dt, 0.0);
+  // ---- a gale tears whole flowers out (they fly as petals); the black hole tears them out by the roots
+  grow = max(grow - (rip * 1.1 + max(u - 30.0, 0.0) * 0.008) * dt, 0.0);
 
   // ---- grass: as tall as the map grew it, and it grows back toward that (slowly) when nothing is at it; a hard
   // wind mows it (the blades fly), fire burns it down, and the black hole tears it out
   let soil = (1.0 - smoothstep(0.05, 0.3, v.w + v.z)) * step(0.02, s.z + orig.w + bloom);
   grass -= (max(u - 15.0, 0.0) * 0.008 * (1.0 - 0.5 * s.x) + s.w * 0.6 + rip * 1.5) * dt;
   grass += (orig.w - grass) * step(grass, orig.w) * calm * soil * dt / 150.0;
+  // (and the flowers the map grew come back too, as slowly)
+  grow += (orig.z - grow) * step(grow, orig.z) * calm * soil * dt / 150.0;
 
   // ---- bloom: flowers spring up and open, thick, with all their petals; the grass grows tall and dense
   if (bloom > 0.0) {
