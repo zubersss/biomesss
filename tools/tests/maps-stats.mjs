@@ -284,6 +284,25 @@ async function measure(id) {
     say(`the whole world, 1024 cells of ${f1(WORLD / 1024)} m: built in ${ms2.toFixed(0)} ms; heights ${f1(lo)} to ${f1(hi)} m; not numbers ${bad}`);
     want(`${id}: the whole world has only numbers`, bad === 0, bad);
     want(`${id}: the whole world builds in under 6 s`, ms2 < 6000, ms2.toFixed(0));
+    // the coarse whole must agree with the fine home window it covers (the far land is blended into the window):
+    // each 21 m cell against the mean of the 7 x 7 cells of 3 m inside it
+    {
+      const cc = WORLD / 1024, r = Math.round(cc / cell), top = k => out.ground[k] + out.layers[k * 4] + out.layers[k * 4 + 1] + (out.ice ? out.ice[k] : 0);
+      const ctop = k => cw.ground[k] + cw.layers[k * 4] + cw.layers[k * 4 + 1] + (cw.ice ? cw.ice[k] : 0);
+      const diffs = []; let wetF = 0, wetC = 0, wetBoth = 0;
+      for (let cj = Math.ceil(hv.z0 / cc); (cj + 1) * cc <= hv.z0 + size; cj++) for (let ci = Math.ceil(hv.x0 / cc); (ci + 1) * cc <= hv.x0 + size; ci++) {
+        const i0 = Math.round((ci * cc - hv.x0) / cell), j0 = Math.round((cj * cc - hv.z0) / cell);
+        let s = 0, w = 0; for (let j = j0; j < j0 + r; j++) for (let i = i0; i < i0 + r; i++) { s += top(j * n + i); w += out.layers[(j * n + i) * 4 + 3]; }
+        const kc = cj * 1024 + ci; diffs.push(Math.abs(ctop(kc) - s / (r * r)));
+        const fw = w / (r * r) > 0.05, cwt = cw.layers[kc * 4 + 3] > 0.05; if (fw) wetF++; if (cwt) wetC++; if (fw && cwt) wetBoth++;
+      }
+      diffs.sort((a, b) => a - b);
+      const mean = diffs.reduce((a, b) => a + b, 0) / diffs.length, p99 = diffs[Math.floor(diffs.length * 0.99)];
+      say(`the whole world over the home window (${diffs.length} cells of ${f1(cc)} m): height differs by ${f2(mean)} m on average, ${f1(p99)} m at the 99th percentile; water on ${wetF} fine / ${wetC} coarse cells, ${wetBoth} both`);
+      want(`${id}: the coarse world agrees with the home window (mean)`, mean < 2, f2(mean));
+      want(`${id}: the coarse world agrees with the home window (99th percentile)`, p99 < 15, f1(p99));
+      want(`${id}: the coarse world has water where the home window has it`, wetF === 0 || wetBoth > 0.5 * wetF, `${wetBoth} of ${wetF}`);
+    }
   }
   console.log(lines.join('\n'));
 }
