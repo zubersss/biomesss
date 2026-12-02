@@ -970,40 +970,44 @@ var meta5 = {
   airTemp: 24,
   snowLine: 6e3,
   look: "prairie",
-  // a summer afternoon: the sun high in the south-west behind the opening view, a tall blue sky, white clouds
+  // a late summer afternoon: the sun low in the west, to the left of the opening view, so the swells of the land
+  // and the waves in the grass are drawn by light and shade; a deep blue sky, warm haze along the horizon
   sky: {
-    sunDir: [-0.52, 0.66, 0.42],
-    sunColor: [1, 0.95, 0.84, 2.3],
-    skyTop: [0.11, 0.31, 0.72],
-    skyMid: [0.46, 0.67, 0.9],
-    skyHorizon: [0.8, 0.88, 0.95],
-    fog: [0.72, 0.82, 0.93, 16e-5],
-    hazeHeight: 300,
+    sunDir: [-0.78, 0.34, 0.12],
+    sunColor: [1, 0.8, 0.56, 2.6],
+    skyTop: [0.09, 0.27, 0.66],
+    skyMid: [0.46, 0.63, 0.86],
+    skyHorizon: [0.96, 0.84, 0.68],
+    fog: [0.86, 0.8, 0.7, 14e-5],
+    hazeHeight: 260,
     hazeFloor: 20,
-    exposure: 0.47,
+    exposure: 0.45,
     leaf: [0.55, 0.5, 0.22, 0.25],
     dust: [0.74, 0.68, 0.52]
   },
   // leaf: what a storm tears loose here is dry grass
   weather: { cloudiness: 0.42, humidity: 0.55, gust: 0.6, shed: 0 },
   palette: {
-    rockDark: [0.3, 0.28, 0.26],
-    rockLight: [0.52, 0.5, 0.46],
-    rockPale: [0.66, 0.64, 0.58],
-    banding: 0.3,
+    rockDark: [0.33, 0.3, 0.26],
+    rockLight: [0.56, 0.52, 0.45],
+    rockPale: [0.7, 0.66, 0.58],
+    banding: 0.45,
+    // (weathered limestone, warm grey)
     earthDark: [0.2, 0.15, 0.1],
     earthLight: [0.34, 0.26, 0.17],
     sandDark: [0.55, 0.47, 0.33],
     sandLight: [0.72, 0.64, 0.46],
-    gravelDark: [0.36, 0.34, 0.3],
-    gravelLight: [0.56, 0.53, 0.47],
-    turfDry: [0.5, 0.46, 0.22],
-    turfGreen: [0.18, 0.32, 0.09]
+    gravelDark: [0.3, 0.28, 0.24],
+    gravelLight: [0.46, 0.43, 0.37],
+    turfDry: [0.56, 0.47, 0.2],
+    turfGreen: [0.15, 0.3, 0.07]
   },
   // the small flowers: bluebonnet blue, paintbrush red, coreopsis yellow; open heads standing as high as the short grass round them
-  flowers: { colors: [[0.2, 0.27, 0.9], [0.96, 0.27, 0.09], [1, 0.8, 0.1]], centre: [0.3, 0.16, 0.05], stem: [0.17, 0.35, 0.1], cup: 0.25, head: 0.12, height: 0.66 },
+  // (small and not too bright: from a little way off a meadow is grass with a tint of colour over it, not confetti)
+  flowers: { colors: [[0.3, 0.38, 0.8], [0.86, 0.34, 0.16], [0.95, 0.78, 0.22]], centre: [0.3, 0.16, 0.05], stem: [0.17, 0.35, 0.1], cup: 0.25, head: 0.075, height: 0.55 },
   // the tall grass: where it is green, and where it is dry (and its tips)
-  grass: { green: [0.11, 0.27, 0.045], dry: [0.5, 0.45, 0.17] }
+  grass: { green: [0.1, 0.3, 0.05], dry: [0.52, 0.47, 0.24] }
+  // (a deep green in the swales, gold on the crests)
 };
 var GIANTS2 = [
   { kind: 3, x: 1642, z: 1454, r: 66 },
@@ -1064,8 +1068,8 @@ function generate5(n, size, seed, progress, info) {
     for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) a[j * cn + i] = fbm(i * cstep / scale, j * cstep / scale, octaves, sd);
     return (x, z) => coarse(a, x, z);
   };
-  const nBig = slow(850, 3, seed + 3), nMid = slow(240, 3, seed + 5), nBloom = slow(190, 3, seed + 93), nTree = slow(260, 2, seed + 87), nTall = slow(170, 3, seed + 41);
-  const roll = (x, z) => 42 + nBig(x, z) * 28 + nMid(x, z) * 7 + 9 * smooth(300, 0, Math.hypot(x - meta5.start[0], z - meta5.start[1]));
+  const nBig = slow(850, 3, seed + 3), nMid = slow(240, 3, seed + 5), nSwell = slow(110, 2, seed + 17), nBloom = slow(190, 3, seed + 93), nTree = slow(260, 2, seed + 87), nTall = slow(170, 3, seed + 41);
+  const roll = (x, z) => 42 + nBig(x, z) * 32 + nMid(x, z) * 16 + nSwell(x, z) * 4.5 + 9 * smooth(300, 0, Math.hypot(x - meta5.start[0], z - meta5.start[1]));
   const ponds = PONDS.map((p) => ({ x: p[0], z: p[1], r: p[2], level: roll(p[0], p[1]) - 1.6 }));
   for (let j = 0; j < n; j++) {
     if (progress && (j & 63) === 0) progress(j / n);
@@ -1080,7 +1084,9 @@ function generate5(n, size, seed, progress, info) {
           if (w > 0) {
             const st = Math.floor(w * 3) / 3 + smooth(0.55, 1, w * 3 % 1) / 3;
             h += (w * 0.45 + st * 0.55) * b[3];
-            rock = Math.max(rock, smooth(0.1, 0.34, w));
+            const ledge = smooth(0.3, 0.75, w * 3 % 1) * smooth(0.05, 0.25, w);
+            const patchy = smooth(0.02, 0.22, fbm(x / 13, z / 13, 3, seed + 23) + (w - 0.55) * 0.35);
+            rock = Math.max(rock, smooth(0.1, 0.34, w) * Math.max(patchy, ledge * 0.85));
           }
         }
       }

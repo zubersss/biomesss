@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.CHAXJOQW.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.N4775QWO.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -4726,8 +4726,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
   if (${giant ? "kind == 0" : "kind != 0"}) { flowers[slot] = o; return; }
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
-  // the thicker they grow here, the likelier this cell has one (from about half thickness up, every cell has one)
-  if (smoothstep(0.0, 0.45, b.x) <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
+  // the thicker they grow here, the likelier this cell has one (the giants: from about half thickness up, every cell;
+  // the small flowers stay sparse even where they grow thickest, the grass between them shows)
+  if (${giant ? "smoothstep(0.0, 0.45, b.x)" : "b.x * 0.5"} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
   let v = textureSampleLevel(tV, sLin, uv, 0.0);
@@ -4844,7 +4845,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
-  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25, 0.0, 1.0);
+  // (golden on the crests, green down in the swales where the damp gathers)
+  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
@@ -6456,7 +6458,16 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     var rock = mix(rockMid, mix(F.pal[0].rgb, F.pal[1].rgb, tone), F.pal[0].w);
     rock = mix(rock, F.pal[2].rgb, smoothstep(0.75, 0.95, tone) * 0.6 * F.pal[0].w);
     rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w;
-    rock = mix(mix(rockMid * 0.9, rockMid * 1.1, nFar.a) * (0.94 + 0.12 * nMid.a), rock, face);
+    // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
+    // plain, it read as poured concrete)
+    let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
+    let kj = textureSampleLevel(tNoise, sTri, xz / 6.0 + vec2f(0.37, 0.11), lodJ);
+    let joint = (1.0 - smoothstep(0.004, 0.016 + px * 0.12, abs(kj.r - kj.g))) * (1.0 - smoothstep(0.2, 0.8, px)) * smoothstep(0.3, 0.6, kj.b);
+    var flatRock = mix(rockMid * 0.80, rockMid * 1.14, smoothstep(0.2, 0.8, nFar.a * 0.5 + nMid.a * 0.3 + nNear.g * 0.2)) * (0.90 + 0.2 * grain);
+    flatRock *= 1.0 - 0.32 * joint;
+    let lichen = smoothstep(0.62, 0.74, nMid.b * 0.7 + nNear.r * 0.3) * (1.0 - joint);
+    flatRock = mix(flatRock, flatRock * mix(vec3f(0.78, 0.80, 0.66), vec3f(1.12, 1.06, 0.84), nNear.a), lichen * 0.6);
+    rock = mix(flatRock, rock, face);
     let lodS = log2(max(px * 256.0 / 9.0, 1.0));
     let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
     let steep = smoothstep(0.7, 1.6, slope);
@@ -6475,7 +6486,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // (from afar thin snow is a grey-white blend, mottled: a hard edge at a set depth turned the 3 m cells into specks)
   let farK = smoothstep(0.6, 2.5, px);
   // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
-  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + (nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
+  // (the mottling only where there is some snow: on bare ground it must add none)
+  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + ((nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * smoothstep(0.0, 0.03, L.y)) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
@@ -6506,7 +6518,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let gk = textureSampleLevel(tGr, sLin, uv, 0.0).x;
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
-      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3, 0.0, 1.0);
+      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
       gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.drift.xy)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
@@ -6586,28 +6598,34 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
       // (a field of giants seen from above is their heads and their leaves between them, not one colour)
-      if (kind > 0) { fcol = mix(fcol, stems, 0.3 * smoothstep(0.3, 0.9, view.y)) * (0.8 + 0.4 * nNear.r); }
-      var cover = 1.0 - exp(-0.55 * B.x / max(view.y, 0.14));
+      if (kind > 0) { fcol = mix(fcol, stems, 0.35 * smoothstep(0.05, 0.6, view.y)) * (0.75 + 0.5 * nNear.r); }
+      // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
+      // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
+      if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65); }
+      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.20, 1.0, kind > 0);
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
-        sc *= 0.84 + 0.32 * flNoise(q / (0.31 * big), 23u);
+        sc *= select(0.84, 0.66, kind > 0) + select(0.32, 0.68, kind > 0) * flNoise(q / (0.31 * big), 23u);
+        // (the small flowers' strokes are speckled, a colour leaning one way, not solid blots of one colour a metre
+        // across: from above those read as camouflage)
+        if (kind == 0) { sc = mix(fcol, sc, 0.5); }
         // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
-        if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.3, 0.9, view.y)); }
+        if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.05, 0.6, view.y)); }
         // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
         // field they hide it)
         let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.9 / max(view.y, 0.14)));
-        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov, strokes);
+        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(0.22, 1.0, kind > 0), strokes);
       }
-      if (kind > 0) { cover *= mix(1.0, 0.6, smoothstep(0.4, 0.95, view.y)); }
+      if (kind > 0) { cover *= mix(0.85, 0.6, smoothstep(0.1, 0.9, view.y)); }
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
         var dcol = vec3f(0.0); var dcov = 0.0;
         for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
           let g = g0 + vec2i(i, j);
-          if (smoothstep(0.0, 0.45, B.x) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
+          if (select(B.x * 0.5, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
           let r4 = flHash(g, 14u + seed);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
           let rad = headR * (0.72 + 0.6 * r4);
@@ -6688,7 +6706,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
   col += sunC * lit * max(sandCover * (1.0 - wet), snow) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
-  let shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35, glass * 0.9), ice * 0.85);
+  // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
+  var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
   col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
   // glass mirrors the sky at a glancing angle
   col = mix(col, skyBase(reflect(-view, n) * vec3f(1.0, -1.0, 1.0) * vec3f(1.0, sign(reflect(-view, n).y) * -1.0, 1.0)), glass * (0.06 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0)));
@@ -7598,8 +7617,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
     // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    c = green * (0.26 + 0.86 * t * (0.4 + 0.6 * t)) * (0.84 + 0.32 * r2);
-    c = mix(c, F.grass[1].rgb * 1.25, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
+    // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
+    c = green * (0.18 + 0.90 * t * (0.4 + 0.6 * t)) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
+    c = mix(c, F.grass[1].rgb * 1.3, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
     c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
@@ -7626,8 +7646,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
-  let skyL = F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22;
+  // (petals let the sun through, and grass blades too: against a low sun their tips glow gold)
+  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
+  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.0) * 0.9 * t * t; }
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
@@ -7801,7 +7823,7 @@ var Flowers = class {
       sim.grassOn = false;
       return;
     }
-    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 14) / 26));
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 8) / 14));
     if (low <= 0) {
       sim.floraOn = false;
       sim.giantsOn = false;
@@ -8161,7 +8183,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
-  let lk = particleLook(kind, pt.life);
+  var lk = particleLook(kind, pt.life);
+  // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
+  if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
   let centre = F.viewProj * vec4f(pt.pos, 1.0);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
@@ -8425,7 +8449,7 @@ var Engine = class {
     }
     this.farView = new Float32Array(12);
     {
-      const id = map2.meta.id, kinds = { desert: [[0.17, 0.27, 0.08], 70, 750, 0.25, [2, 0, 0, 0]], snow: [[0.05, 0.1, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 22, 900, 0, [0, 0, 0.8, 1]] }, kd = kinds[id];
+      const id = map2.meta.id, kinds = { desert: [[0.17, 0.27, 0.08], 70, 750, 0.25, [2, 0, 0, 0]], snow: [[0.05, 0.1, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 45, 900, 0, [0, 0, 0.8, 1]] }, kd = kinds[id];
       if (kd) {
         const n = map2.n, g = map2.ground, ly = map2.layers, band = Math.max(2, Math.round(n * 0.02));
         let sum = 0, cnt = 0;
