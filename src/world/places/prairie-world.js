@@ -102,6 +102,12 @@ function build(seed) {
     exp: (x, z) => fbm(x / 2600, z / 2600, 3, seed + 209),
     msk: (x, z) => fbm(x / 9000, z / 9000, 2, seed + 211),
     ring: (x, z) => fbm(x / 2200, z / 2200, 2, seed + 213),
+    // the long swells: drawn out north-west to south-east (and bent), some 2-3 km long and 600-900 m across
+    ls: (x, z) => {
+      const wx = fbm(x / 5000, z / 5000, 2, seed + 221), wz = fbm(x / 5000, z / 5000, 2, seed + 223);
+      const u = x * 0.8 + z * 0.6 + 2600 * wx, w = z * 0.8 - x * 0.6 + 2600 * wz;
+      return fbm(u / 2600, w / 850, 2, seed + 225);
+    },
   };
   const n1 = (t, k) => fbm(t, 0.37 + k * 3.1, 2, seed + 300 + k);          // slow noise along a line
 
@@ -189,14 +195,14 @@ function build(seed) {
     const hd = homeDist(x, z), ow = 1 - smooth(1200, -300, hd);
     const A = 1 + 1.0 * s.chr * ow;
     let h = 42 + (s.big * 32 + s.mid * 16 + s.swell * 4.5) * A;
-    o.rel = (s.big * 32 + s.mid * 5) * A;
+    o.rel = (s.big * 32 * (1 - 0.45 * ow) + s.mid * 5) * A + 55 * s.ls * ow;
     const sx = x - START[0], sz = z - START[1], s2 = sx * sx + sz * sz;
     if (s2 < 90000) h += 9 * smooth(300, 0, Math.sqrt(s2));          // the low hill where the game opens
     h += s.det * 1.2;
     o.ow = ow; o.esc = 0; o.bench = 0; o.e = 0; o.hill = 0; o.vm = 0; o.vl = 0;
     if (ow > 0) {
       // broad swells, the fall to the south-east, the land rising away from the river
-      let wt = 6 + 40 * (s.reg - REG0) - 0.0005 * (x - HC) - 0.0004 * (z - HC) + 16 * (smooth(250, 5200, s.dAx) - RISE0);
+      let wt = 12 + 55 * s.ls + 40 * (s.reg - REG0) - 0.0005 * (x - HC) - 0.0004 * (z - HC) + 16 * (smooth(250, 5200, s.dAx) - RISE0);
       // plateaus in some country, in one or two steps, each with a steep face under a ledge of rock
       const pm = smooth(0.0, 0.07, s.msk) * smooth(1700, 3400, hd);
       if (pm > 0) {
@@ -249,7 +255,7 @@ function build(seed) {
   // the noises at a spot, exactly
   const sampleExact = (x, z, s) => {
     s.big = NZ.big(x, z); s.mid = NZ.mid(x, z); s.swell = NZ.swell(x, z); s.det = NZ.det(x, z);
-    s.plat = NZ.plat(x, z); s.reg = NZ.reg(x, z); s.chr = NZ.chr(x, z); s.msk = NZ.msk(x, z); s.ring = NZ.ring(x, z);
+    s.plat = NZ.plat(x, z); s.reg = NZ.reg(x, z); s.chr = NZ.chr(x, z); s.msk = NZ.msk(x, z); s.ring = NZ.ring(x, z); s.ls = NZ.ls(x, z);
     axisAt(x, z, s); s.gully = needGully(x, z, s.dAx) ? NZ.gully(x, z) : 0;
   };
   const S0 = {}, O0 = {};
@@ -395,23 +401,29 @@ function build(seed) {
     const total = D[D.length - 1][2];
     let sExit = 0; if (c.home) for (const d of D) if (homeDist(d[0], d[1]) < 0) sExit = d[2];
     const lam = 330 + 140 * rnd(ci, 3, 0), amp = 28 + 22 * rnd(ci, 3, 1), ph0 = rnd(ci, 3, 2) * 6.283;
-    const WX = [], WZ = [];
+    const lam2 = 1700 + 1000 * rnd(ci, 3, 3), amp2 = 120 + 110 * rnd(ci, 3, 4), ph1 = rnd(ci, 3, 5) * 6.283;
+    const WX = [], WZ = [], VX = [], VZ = [];
     for (let i = 0; i < D.length; i++) {
       const a = Math.max(0, i - 1), b = Math.min(D.length - 1, i + 1), tx = D[b][0] - D[a][0], tz = D[b][1] - D[a][1], tl = Math.sqrt(tx * tx + tz * tz) || 1, s = D[i][2];
       const taper = smooth(0, 200, s - (c.home ? sExit + 60 : 0)) * smooth(total, total - 160, s);
-      const off = amp * taper * (Math.sin(s / lam * 6.283 + ph0) + 0.45 * Math.sin(s / lam * 15.1 + ph0 * 2)) * (0.7 + 0.6 * n1(s / 1500, 10 + ci));
+      const taper2 = smooth(0, 900, s - (c.home ? sExit + 60 : 0)) * smooth(total, total - 800, s);
+      const off = amp * taper * (Math.sin(s / lam * 6.283 + ph0) + 0.45 * Math.sin(s / lam * 15.1 + ph0 * 2)) * (0.7 + 0.6 * n1(s / 1500, 10 + ci))
+        + amp2 * taper2 * Math.sin(s / lam2 * 6.283 + ph1);
+      const off2 = amp2 * taper2 * Math.sin(s / lam2 * 6.283 + ph1);
       WX.push(D[i][0] - tz / tl * off); WZ.push(D[i][1] + tx / tl * off);
+      VX.push(D[i][0] - tz / tl * off2); VZ.push(D[i][1] + tx / tl * off2);
     }
-    // every 3 m
-    const X = [0], Z = [0], S = [0]; X[0] = WX[0]; Z[0] = WZ[0];
+    // every 3 m (and for each 10 m point, where it falls among these: the valley's axis takes the levels from it)
+    const X = [0], Z = [0], S = [0], VQ = [0]; X[0] = WX[0]; Z[0] = WZ[0];
     { let acc = 0, next = 3; for (let i = 1; i < WX.length; i++) { const l = Math.sqrt((WX[i] - WX[i - 1]) ** 2 + (WZ[i] - WZ[i - 1]) ** 2);
-      while (next <= acc + l) { const f = (next - acc) / l; X.push(WX[i - 1] + (WX[i] - WX[i - 1]) * f); Z.push(WZ[i - 1] + (WZ[i] - WZ[i - 1]) * f); S.push(next); next += 3; } acc += l; } }
+      while (next <= acc + l) { const f = (next - acc) / l; X.push(WX[i - 1] + (WX[i] - WX[i - 1]) * f); Z.push(WZ[i - 1] + (WZ[i] - WZ[i - 1]) * f); S.push(next); next += 3; } acc += l; VQ.push(acc / 3); } }
+    for (let i = 0; i < VQ.length; i++) VQ[i] = Math.min(VQ[i], X.length - 1);
     const home = !!c.home;
-    return { ci, home, lake: c.lake, X, Z, S, m: X.length, sExit: home ? sExit : -1e9,
+    return { ci, home, lake: c.lake, X, Z, S, m: X.length, sExit: home ? sExit : -1e9, VX, VZ, VQ, belt: amp + 14,
       half: home ? 2.2 : 3.0 + 0.8 * rnd(ci, 4, 0), bank: home ? 2 : 2.5, depth: home ? 0.8 : 1.0, fall: home ? 0.0005 : 0.0004, water: home ? 0.06 : 0.08 };
   });
   const creekB = bucket(); W.creekB = creekB;
-  for (const c of creeks) for (let i = 0; i + 1 < c.m; i += 10) { const e = Math.min(c.m - 1, i + 10); creekB.add([c, i], Math.min(c.X[i], c.X[e]) - 260, Math.min(c.Z[i], c.Z[e]) - 260, Math.max(c.X[i], c.X[e]) + 260, Math.max(c.Z[i], c.Z[e]) + 260); }
+  for (const c of creeks) for (let i = 0; i + 1 < c.m; i += 10) { const e = Math.min(c.m - 1, i + 10); creekB.add([c, i], Math.min(c.X[i], c.X[e]) - 800, Math.min(c.Z[i], c.Z[e]) - 800, Math.max(c.X[i], c.X[e]) + 800, Math.max(c.Z[i], c.Z[e]) + 800); }
   const creekDist = (x, z) => { const l = creekB.at(x, z); if (!l) return Infinity; let best = Infinity; for (const [c, i] of l) for (let r = i; r < Math.min(c.m - 1, i + 10); r += 2) best = Math.min(best, segDist(x, z, c.X[r], c.Z[r], c.X[Math.min(c.m - 1, r + 2)], c.Z[Math.min(c.m - 1, r + 2)])); return best; };
 
   // ---- the home map's ponds and knolls (at its own levels, as they were) and the world's, scattered
@@ -430,7 +442,7 @@ function build(seed) {
     for (const L of lakeB.at(x, z) || []) lakeApply(L, x, z, st, S0.mid, S0.swell);
     return st.h;
   };
-  const clear = (x, z, r) => homeDist(x, z) > r + 150 && edgeDist(x, z) > 2300 + r && minLakeRho(x, z) > 1.85 + r / 400 && creekDist(x, z) > r + 120 && riverClear(x, z, r);
+  const clear = (x, z, r) => homeDist(x, z) > r + 150 && edgeDist(x, z) > 2300 + r && minLakeRho(x, z) > 1.85 + r / 400 && creekDist(x, z) > r + 560 && riverClear(x, z, r);
   const riverClear = (x, z, r) => { const s = {}; axisAt(x, z, s); return s.dAx > tab(HW, s.tS) + tab(BW, s.tS) + r + 60; };
   const near = (B, x, z, f) => { for (const it of B.at(x, z) || []) if (f(it)) return true; return false; };
   // ponds: most in the pothole country (the north-east), a few anywhere; each in the lowest spot of a few tried
@@ -451,7 +463,7 @@ function build(seed) {
       let lo = Infinity, hi = -Infinity;
       for (let k = 0; k < 16; k++) { const a = k / 16 * 6.2832; for (const f of [1.2, 1.8, 2.45, 3.1, 3.7]) { const h = base2(x + Math.cos(a) * r * f, z + Math.sin(a) * r * f); lo = Math.min(lo, h); if (f < 3) hi = Math.max(hi, h); } }
       if (hi - lo > 0.16 * r * 2.4) continue;          // (not on a slope)
-      const p = { x, z, r, level: Math.min(bh - 1.6, lo - 0.45), el: 0.08 + 0.17 * r0(5), a0: r0(6) * 3.1416, a1: r0(7) * 6.283 };
+      const p = { x, z, r, level: Math.min(bh - 1.6, lo - 0.45), el: 0.05 + 0.3 * r0(5), a0: r0(6) * 3.1416, a1: r0(7) * 6.283, l3: 0.03 + 0.15 * r0(8), l4: 0.1 * r0(9) };
       p.reach = r * 3.8; ponds.push(p); pondB.add(p, x - p.reach, z - p.reach, x + p.reach, z + p.reach);
     }
   }
@@ -479,26 +491,29 @@ function build(seed) {
       const x = (gi + 0.15 + 0.7 * r0(0)) * SP, z = (gj + 0.15 + 0.7 * r0(1)) * SP;
       const dens = 0.10 + 0.55 * smooth(-0.05, 0.25, fbm(x / 4000, z / 4000, 2, seed + 431));
       if (r0(2) > dens) continue;
-      const r = 55 + 50 * r0(3), kv = fbm(x / 5200, z / 5200, 2, seed + 433), kind = kv < -0.1 ? 1 : kv < 0.1 ? 2 : 3;
-      if (!clear(x, z, r + 60) || homeDist(x, z) < r + 400) continue;
-      if (near(pondB, x, z, p => Math.hypot(p.x - x, p.z - z) < p.reach + r + 30)) continue;
-      if (near(knollB, x, z, b => Math.hypot(b.x - x, b.z - z) < 1.5 * b.r + r + 40)) continue;
-      if (near(giantB, x, z, g => Math.hypot(g.x - x, g.z - z) < (g.kind === kind ? 260 : 420) + g.r + r)) continue;
+      const r = 85 + 120 * r0(3), kv = fbm(x / 5200, z / 5200, 2, seed + 433), kind = kv < -0.1 ? 1 : kv < 0.1 ? 2 : 3;
+      const rm = r * 1.45;
+      if (!clear(x, z, rm + 60) || homeDist(x, z) < rm + 400) continue;
+      if (near(pondB, x, z, p => Math.hypot(p.x - x, p.z - z) < p.reach + rm + 30)) continue;
+      if (near(knollB, x, z, b => Math.hypot(b.x - x, b.z - z) < 1.5 * b.r + rm + 40)) continue;
+      if (near(giantB, x, z, g => Math.hypot(g.x - x, g.z - z) < (g.kind === kind ? 260 : 420) + (g.rMax || g.r) + rm)) continue;
       let lo = Infinity, hi = -Infinity; for (let k = 0; k < 8; k++) { const h = base2(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r); lo = Math.min(lo, h); hi = Math.max(hi, h); }
       if (hi - lo > 0.12 * r * 2) continue;
-      const g = { kind, x, z, r }; giants.push(g); giantB.add(g, x - r - 40, z - r - 40, x + r + 40, z + r + 40);
+      // (lobed: the rim swings in and out round the middle, two and three times)
+      const g = { kind, x, z, r, lob: [0.12 + 0.14 * r0(5), r0(6) * 6.283, 0.06 + 0.1 * r0(7), r0(8) * 6.283] };
+      g.rMax = r * (1 + g.lob[0] + g.lob[2]); giants.push(g); giantB.add(g, x - g.rMax - 40, z - g.rMax - 40, x + g.rMax + 40, z + g.rMax + 40);
     }
   }
   // meadows of small flowers: broad ovals, mostly in the swales and on gentle ground
   const meadows = W.meadows = [];
   {
-    const SP = 600, NG = Math.ceil(WORLD / SP);
+    const SP = 900, NG = Math.ceil(WORLD / SP);
     for (let gj = 0; gj < NG; gj++) for (let gi = 0; gi < NG; gi++) {
       const r0 = k => rnd(gi, gj, 100 + k);
-      const x = (gi + 0.1 + 0.8 * r0(0)) * SP, z = (gj + 0.1 + 0.8 * r0(1)) * SP;
-      const dens = 0.12 + 0.5 * smooth(-0.1, 0.25, fbm(x / 3800, z / 3800, 2, seed + 441));
-      if (r0(2) > dens || edgeDist(x, z) < 1600) continue;
-      const rx = 110 + 200 * r0(3), rz = rx * (0.4 + 0.5 * r0(4)), a = r0(5) * 3.1416;
+      const x = (gi + 0.15 + 0.7 * r0(0)) * SP, z = (gj + 0.15 + 0.7 * r0(1)) * SP;
+      const dens = 0.10 + 0.55 * smooth(-0.1, 0.25, fbm(x / 3800, z / 3800, 2, seed + 441));
+      if (r0(2) > dens || edgeDist(x, z) < 1600 || homeDist(x, z) < 100) continue;
+      const rx = 220 + 300 * r0(3), rz = rx * (0.35 + 0.45 * r0(4)), a = r0(5) * 3.1416;
       meadows.push({ x, z, rx, rz, ca: Math.cos(a), sa: Math.sin(a), dens: 0.45 + 0.4 * r0(6), reach: rx * 1.25 });
     }
   }
@@ -535,7 +550,7 @@ function build(seed) {
   const pondApply = (p, x, z, st) => {
     const dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz >= p.reach * p.reach) return;
     let d = Math.sqrt(dx * dx + dz * dz) + fbm((x - HOME) / 34, (z - HOME) / 34, 2, seed + 13) * p.r * 0.22;
-    if (!p.home) { const a = atan2f(dz, dx); d *= 1 - p.el * Math.cos(2 * (a - p.a0)) - 0.12 * Math.cos(3 * a + p.a1); }
+    if (!p.home) { const a = atan2f(dz, dx); d *= 1 - p.el * Math.cos(2 * (a - p.a0)) - p.l3 * Math.cos(3 * a + p.a1) - p.l4 * Math.cos(4 * a - p.a1); }
     if (d < p.r * 2.4) {
       const lvl = smooth(p.r * 2.4, p.r * 1.15, d);
       st.h = st.h * (1 - lvl) + (p.level + 0.5) * lvl;
