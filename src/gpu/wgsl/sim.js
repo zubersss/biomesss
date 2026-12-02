@@ -279,7 +279,8 @@ fn gravAir(q : vec2f) -> vec2f {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 0.5 || (b.d.w > 1.5 && b.d.w < 2.5)) { continue; }
     let s = select(b.d.z, b.e.w * b.d.z, b.d.w > 2.5); let r = q - b.p.xy; let d = length(r); let R = max(b.p.z, 1.0);
-    v += r / max(d, 0.5) * s * 3.0 * smoothstep(0.3, 1.0, d / R) * (1.0 - smoothstep(1.0, 2.5, d / R));
+    // (the downburst is strong; the draw of a lift is a gentle breeze in, or it would sweep a dune into its middle)
+    v += r / max(d, 0.5) * s * select(0.8, 3.0, s > 0.0) * smoothstep(0.3, 1.0, d / R) * (1.0 - smoothstep(1.0, 2.5, d / R));
   }
   return v;
 }
