@@ -22,13 +22,15 @@ export class Player {
   place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; }
 
   // input: { moveX, moveY, sprint, jumpPressed }     camYaw: direction the camera looks
-  // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ }
+  // around: { solid, water, windX, windZ, gravity, pullX, pullY, pullZ, ... }
   //   solid   height of the solid surface under the player (ground + sand + snow)
   //   water   depth of water there
   //   wind    m/s            gravity  multiple of normal gravity (1 normal, 0 weightless, negative lifts)
   //   pull    extra acceleration toward a gravity point, m/s2
   //   slopeX, slopeZ   how the ground rises toward +x and +z (rise over run)
   //   ice     thickness of ice underfoot, m
+  //   flowX, flowZ     the water's current there, m/s (0 if not known)
+  //   shockX, shockZ   the push of a ring of force running past: which way, by how hard (about 0..1; 0 if none)
   update(dt, input, camYaw, around) {
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -47,7 +49,12 @@ export class Player {
     // a strong sideways pull of gravity takes the feet from under the player
     // ... and there is little grip on ice
     const grip = (this.onGround ? (around.ice > 0.04 ? 1.4 : 11) : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
-    this.vx = damp(this.vx, wx * top, grip, dt); this.vz = damp(this.vz, wz * top, grip, dt);
+    // a current carries whoever stands in it: hardly at the ankles, more the deeper, all of it swimming. The player
+    // walks or swims against it as on ground that moves (a drag toward the current, never a jump), and still water
+    // slows no more than wading does
+    const carry = this.inWater > 0.1 ? (this.swimming ? 1 : 0.7 * clamp((this.inWater - 0.1) / 1.1, 0, 1)) : 0;
+    const fx = carry * (around.flowX || 0), fz = carry * (around.flowZ || 0);
+    this.vx = damp(this.vx, wx * top + fx, grip, dt); this.vz = damp(this.vz, wz * top + fz, grip, dt);
 
     // too steep to stand on (rock faces: sand never lies this steep): no way up, and a slide down
     const gx = around.slopeX || 0, gz = around.slopeZ || 0, steep = Math.hypot(gx, gz);
@@ -61,6 +68,13 @@ export class Player {
     const rx = around.windX - this.vx, rz = around.windZ - this.vz, rs = Math.hypot(rx, rz);
     const drag = (this.onGround ? 0.012 + 0.03 * clamp((rs - 18) / 22, 0, 1) : 0.06) * rs;
     this.vx += rx * drag * dt; this.vz += rz * drag * dt;
+    // a ring of force running past shoves the player away from where it began; a strong one lifts them off their
+    // feet a little, so the shove is not lost at once to the grip of the ground
+    const shx = around.shockX || 0, shz = around.shockZ || 0, sh = Math.hypot(shx, shz);
+    if (sh > 0) {
+      this.vx += shx * 20 * dt; this.vz += shz * 20 * dt;
+      if (this.onGround && sh > 0.25 && !this.swimming) { this.vy = Math.max(this.vy, 3 * Math.min(sh, 1)); this.onGround = false; }
+    }
     // a gravity point pulls sideways too
     this.vx += around.pullX * dt; this.vz += around.pullZ * dt;
 

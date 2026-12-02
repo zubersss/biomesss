@@ -14,6 +14,7 @@ import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
 import { testScript, quickScript, checkScript } from './game/benchscript.js';
+import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view');
@@ -35,7 +36,8 @@ const benchLevels = [0, 0];
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
-const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0 };
+const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0 };
+const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 let stormSeen = 0, lastChange = -1e9;
@@ -208,6 +210,10 @@ function updateWhirls(dt) {
   // what the power's whirl stands on, from what the simulation reports at the aim: water, fire, or dry ground
   const pr = engine.sim.probe;
   if (engine.sim.probeReady) scene.whirlOn[0] = scene.whirlOn[3] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  // a whirl standing on a fire draws the flames into itself and becomes a fire whirl: tighter and faster (from the
+  // brush's own size and speed, set afresh above each frame, so it does not grow frame on frame; a whirl as wide as a
+  // storm is not drawn into one fire)
+  if (!forced.whirl && scene.whirlOn[0] === 2 && sd[3] > 0 && sd[2] < 100) { sd[2] *= 0.75; sd[3] = Math.min(sd[3] * 1.35, 60); }
   // the black hole, for the simulation (x, z, reach, pull | radius of no return, height, how far through, depth it leaves)
   // and for the picture (x, y, z, pull | radius of no return, reach, how far through, its last flash)
   const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
@@ -235,11 +241,21 @@ function frame(t, interval) {
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
   if (sim.probeReady) {
-    around.solid = pr[0]; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; around.gravity = pr[6];
-    around.pullX = pr[8]; around.pullY = pr[9]; around.pullZ = pr[10];
-  } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; }
+    around.solid = pr[0]; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
+    around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
+    // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
+    around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
+    around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
+  } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
   around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
+  // The lift has a ceiling: from 18 m to 28 m above the ground what lifts the player (light gravity, a whirl's
+  // updraft) fades away, and the air there slows their rise and fall, so they come to float near the top instead of
+  // flying off into the sky
+  { const high = smoothstep(18, 28, player.y - around.solid), g = lifted.gravity, up = lifted.up;
+    around.gravity = g < 1 ? g + (1 - g) * high : g;
+    around.pullY = up > 0 ? up * (1 - high) : up;
+    if ((g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
   player.update(dt, input, camera.yaw, around);
   // The rim of the map is a wall of storm: the air closes in and the wind there pushes back, harder the further out.
   const rim = Math.min(player.x, player.z, map.size - player.x, map.size - player.z), edge = Math.max(0, Math.min(1, 1 - rim / EDGE));
@@ -265,17 +281,28 @@ function frame(t, interval) {
   if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100); }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
-  // space: a blink carries the player to where they aimed; walking into the way in brings them out of the way out
-  const moveTo = (x, z) => { x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z)); player.place(x, map.solidAt(x, z), z, player.yaw); camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1); };
+  // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
+  // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
+  const moveTo = (x, z) => {
+    x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
+    const vx = player.vx, vy = player.vy, vz = player.vz;
+    player.place(x, map.solidAt(x, z), z, player.yaw); player.vx = vx; player.vy = vy; player.vz = vz;
+    camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1);
+  };
   if (powers.blink) { moveTo(powers.blink.x, powers.blink.z); events.mark('blink'); }
   portalWait = Math.max(0, portalWait - dt);
-  if (portalWait === 0 && powers.throughPortal) {
+  // (only near the ground: flying high over a portal does not take the player through it)
+  if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
     const to = powers.throughPortal(player.x, player.z);
     if (to) {
-      // out a little beyond the middle of the way out, the way the player was going, so as not to land on its rim
-      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.cos(player.yaw), uz = sp > 0.3 ? player.vz / sp : Math.sin(player.yaw);
-      const vx = player.vx, vz = player.vz;
-      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5); player.vx = vx; player.vz = vz; portalWait = 1.2; events.mark('through a portal');
+      // out a little beyond the middle of the way out, the way the player was going (or facing), so as not to land
+      // on its rim; thrown up out of it as fast as they fell in, and a little more: a fall into one is a leap out of
+      // the other
+      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
+      const vy = player.vy;
+      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5);
+      player.vy = Math.max(0, -vy) + 4; player.y += 0.3; player.onGround = false;
+      portalWait = 1.2; events.mark('through a portal');
     }
   }
   // what the newer powers show: bolts, mist (and the height of its floors: the ground, or as high as the lift has
