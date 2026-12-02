@@ -333,7 +333,7 @@ export class Powers {
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
           if (crush) this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
-          this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, -py);
+          this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);   // (a pull sideways neither lifts nor crushes)
         } else if (hole.on) {
           this.form = 'Black hole'; this._clear(0);
         } else {
@@ -351,8 +351,9 @@ export class Powers {
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir) {
           // a wall thrown up from the aim the way it is sent: three times as long as the area is wide (50 m at most)
-          const len = Math.min(R * 3, LIMIT), wide = Math.max(2.5, R * 0.3);
-          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, clamp(R * 0.6, 2.5, 12) * tall);
+          // (no thinner than a few cells, and never much taller than it is thick: ice that stands as a blade breaks)
+          const len = Math.min(R * 3, LIMIT), wide = Math.max(4.5, R * 0.3);
+          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
         } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, clamp(R * 0.45, 1.2, 9) * tall); }
       } else if (i === LIGHTNING) {
         this._clear(0);
