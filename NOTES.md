@@ -769,6 +769,21 @@ A read-only review listed what was physically unconvincing; nearly all of it was
   to a dry floor fills it until both stand alike; one from dry to a lake no longer pumps); what comes out rushes
   out; heat and cold are felt both ways.
 - The probe reports the water's flow and the push of rings of force where the player stands (pr[56..59]).
+On the CPU (a helper agent, `powers.js`, `main.js`, `player.js`; 141 checks in `powers.test.mjs`):
+- A **gust** travels through the area with a cone of dust ahead of it; a released **whirl** drifts with the wind
+  and wanders.
+- **Rings of force** from more pushes: the flame tap, the water burst (fans along a flick), the slam (from its rim
+  out), a held crush once it passes a third of its strength.
+- **Bolts seek the tallest thing** within reach (storm 14 + 22 x power m, tap up to 25 m: 40 samples on a spiral,
+  scored height + 9 x crowns - d^2/70); a **thunderstorm** blows gusty wind.
+- **Mist** drains downhill and pools in hollows; a light wind cannot push it uphill (a gale can); spreading thins
+  it (amount x area kept); a whirl draws it up its column.
+- **Time** reaches the CPU's things: pulse countdowns, ring growth, gusts and whirls, the black hole's age, the
+  portals' life.
+- **Space keeps momentum**: through a hole only near the ground; falling into one is a leap out of the other; a
+  blink keeps the player's speed.
+- The **lift** holds the player some 20 to 30 m up (no flinging into the sky); **currents** carry a wading or
+  swimming player; a **ring of force** knocks the player back; a whirl on a fire tightens and spins up.
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
