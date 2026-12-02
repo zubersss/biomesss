@@ -1018,7 +1018,7 @@ ${SIM_COMMON}
   if (earth.z > 0.0) { down = max(down, min(earth.z, down + dt * earth.w * 4.0)); }
   if (crater.x > 0.0) { down = max(down, min(crater.z * crater.x, down + dt * crater.z * 14.0)); }
   if (crater.y > 0.0 && down <= 0.05) { down = min(down, max(-crater.z * 0.28 * crater.y, down - dt * crater.z * 6.0)); }
-  var crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12 + earth.x * 0.12 + (earth.y + earth.z) * 0.15 + (crater.x + crater.y) * 3.0 + shock * 0.3) + broke, 1.0);
+  var crack = min(e0.x + dt * (press * 0.5 * (1.25 - soft) + hv.y * 0.2 + lt.x * 0.12 + earth.x * 0.12 + min(earth.y + earth.z, 1.0) * 0.04 + (crater.x + crater.y) * 3.0 + shock * 0.3) + broke, 1.0);
   // (the third mark: up to 0.45, loosened by a lift: small plants come out of the ground, trees stand; beyond a
   // half, flattened by heavy gravity: trees fall too)
   // (a quake at full strength, a ring of force, a meteor's strike and a chasm opening under them fell trees too)
@@ -1368,7 +1368,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 12.0) { let vd = distance(q, b.e.xy); let vr = max(2.2, b.p.z * 0.3); if (vd < vr) { jet += min(b.d.z * 6.0, 4.0); jetDir = b.d.xy * select(0.0, 1.0, b.d.w > 0.5 && b.d.w < 1.5); jetH = b.e.w; } }
       }
       // a meteor's strike throws out rubble, red hot; a ring of force raises dust as it runs
-      if (U.more.y > 0.0) { let cr = craterAt(q); hotRubble += (cr.x + cr.y) * 6.0; dusty += shockAt(q).z * 0.5 + cr.y * 1.5; }
+      if (U.more.y > 0.0) { let cr = craterAt(q); hotRubble += cr.x * 0.4 + cr.y * 0.9; dusty += shockAt(q).z * 0.5 + cr.y * 0.8; }
       // molten lava throws embers and smokes
       let lvp = textureSampleLevel(tLv, sLin, uv, 0.0);
       let lavaHot = step(0.02, lvp.x) * smoothstep(850.0, 1100.0, lvp.z);
@@ -1444,8 +1444,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           case 12 { if (r2 * w[12] < sparks * U.rainAt.z) { hgt = 0.2 + r5; life = 0.25 + 0.35 * r1; v = vec3f(cos(r5 * 6.28), 0.6 + r4, sin(r5 * 6.28)) * (4.0 + 7.0 * r1); }
                     else { hgt = 0.1 + r5 * 0.8; life = 2.0 + 2.0 * r1; v = vec3f(wnd.x * 0.2, 0.5 + 0.8 * r5, wnd.y * 0.2); } }
           // chunks of rock leap out of rising and breaking ground; red-hot ones out of a crater or welling lava
-          case 13 { hgt = 0.2 + r5 * 0.6; life = 3.0;
-                    let up = select(3.0 + 6.0 * r5, 7.0 + 14.0 * r5, r2 * w[13] >= rubble * U.rainAt.z);
+          case 13 { hgt = 0.2 + r5 * 0.6; life = 1.8;
+                    let up = select(3.0 + 6.0 * r5, 5.0 + 9.0 * r5, r2 * w[13] >= rubble * U.rainAt.z);
                     v = vec3f(cos(r1 * 6.28) * (1.0 + 6.0 * r4), up, sin(r1 * 6.28) * (1.0 + 6.0 * r4)); }
           // a geyser's water leaves its vent fast enough to reach the jet's height, leaning the way it is sent
           case 14 { hgt = 0.2; life = 6.0; let vu = sqrt(2.0 * G0 * max(jetH, 2.0)) * (0.75 + 0.3 * r5);
@@ -1709,6 +1709,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
   var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? '0.5, 14.0' : '0.3, 7.0'}, rim);
   let lvh = textureSampleLevel(tLv, sLin, uv, 0.0);
+  // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
+  scale *= 1.0 - smoothstep(1.2, 2.5, abs(e.y)) * step(0.3, e.x);
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z)) * (1.0 - smoothstep(0.01, 0.06, lvh.x + lvh.y));    // torn out; under water, ice or lava
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
@@ -1794,6 +1796,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let alive = smoothstep(0.012, 0.10, s.z);
   var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
   let lvh = textureSampleLevel(tLv, sLin, uv, 0.0);
+  tall *= 1.0 - smoothstep(1.2, 2.5, abs(e.y)) * step(0.3, e.x);
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z)) * (1.0 - smoothstep(0.01, 0.06, lvh.x + lvh.y));   // torn out; under water, ice or lava
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);

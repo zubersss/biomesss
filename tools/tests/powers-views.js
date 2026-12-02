@@ -22,9 +22,9 @@ const ahead = (x, z, yaw, d) => [x + Math.sin(yaw) * d, z - Math.cos(yaw) * d];
 g.pause(true); await h.run(45);
 const views = {
   async lightning() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 40); await at(sx, sz, y, 0.02);
-    const after = await cast(5, tx, tz, 0.8, 1200); for (let i = 0; i < 40 && !(P.bolts[3] > 0 && P.bolts[3] < 0.35); i++) await after(1); await still('lightning'); },
+    const after = await cast(5, tx, tz, 0.8, 60); await after(1, 'lightning'); },
   async meteor() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 45); await at(sx, sz, y, -0.05);
-    const after = await cast(12, tx, tz, 0.9, 60); await after(24, 'meteor-falling'); await after(16, 'meteor-strike'); await after(60, 'meteor-crater'); },
+    const after = await cast(12, tx, tz, 0.9, 60); await after(20, 'meteor-falling'); await after(16, 'meteor-strike'); await after(60, 'meteor-crater'); },
   async lava() { const y = -0.4, [tx, tz] = ahead(sx, sz, y, 24); await at(sx, sz, y, 0.22);
     const after = await cast(7, tx, tz, 0.5, 5000, [0, -1], 0.8); await after(60, 'lava'); },
   async geyser() { const y = 2.4, [tx, tz] = ahead(sx, sz, y, 22); await at(sx, sz, y, 0.0);

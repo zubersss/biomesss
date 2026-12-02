@@ -35,8 +35,9 @@ fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
     let m0 = F.meteors[(ii - 8u) * 2u]; let m1 = F.meteors[(ii - 8u) * 2u + 1u];
     if (m0.w <= 0.0 || m0.w >= 1.0) { return o; }
     // it comes in from high up on the far side (a grazing one low and long), and strikes at the end of its fall
-    let come = normalize(vec3f(m1.x, select(1.25, 0.32, m1.w > 0.5), m1.y));
-    let travel = select(480.0, 380.0, m1.w > 0.5);
+    // (about thirty degrees up: steep enough to read as falling, low enough to be seen coming from the far side)
+    let come = normalize(vec3f(m1.x, select(0.6, 0.22, m1.w > 0.5), m1.y));
+    let travel = select(320.0, 300.0, m1.w > 0.5);
     let head = vec3f(m0.x, m0.y, m0.z) + come * travel * (1.0 - m0.w);
     let tail = 24.0 + m1.z * 4.0;
     p = head + come * tail * k * k;
