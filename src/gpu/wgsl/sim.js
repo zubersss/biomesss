@@ -259,8 +259,21 @@ fn portalIn(q : vec2f) -> f32 {
 }
 // The cell of the entrance that comes out at cell p of the exit (p itself if p is not in the exit).
 fn portalFrom(p : vec2i) -> vec2i { return p - vec2i(i32(U.portal[1].z), i32(U.portal[1].w)); }
-// Part of what lies at a spot of the entrance that falls through this step (the same for every layer)
-fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 2.2, 0.0, 0.5) * portalIn(q); }
+// Part of what lies at a spot of the entrance that falls through this step (the same for every layer). Gently:
+// about a sixth a second, so that what pours out of the exit can run off and spread instead of stacking.
+fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 1.1, 0.0, 0.25) * portalIn(q); }
+// The air the two holes move: it rushes in at the way in (strongest at the rim) and blows out of the way out,
+// carrying dust, leaves and spray with it, m/s.
+fn portalWind(q : vec2f) -> vec2f {
+  if (U.portal[0].w <= 0.0) { return vec2f(0.0); }
+  let r = max(U.portal[0].z, 0.5);
+  var v = vec2f(0.0);
+  let a = q - U.portal[0].xy; let da = length(a);
+  if (da < 2.0 * r && da > 0.01) { v -= a / da * 6.0 * smoothstep(0.0, 0.8, da / r) * (1.0 - smoothstep(1.0, 2.0, da / r)); }
+  let b = q - (U.portal[0].xy + U.portal[1].zw * U.a.z); let db = length(b);
+  if (db < 2.4 * r && db > 0.01) { v += b / db * 10.0 * smoothstep(0.0, 0.5, db / r) * (1.0 - smoothstep(1.1, 2.4, db / r)); }
+  return v * U.portal[0].w;
+}
 
 // A bolt of lightning striking here, 0..1: its heat is what it does.// A bolt of lightning striking here, 0..1: its heat is what it does.
 fn strikeAt(q : vec2f) -> f32 {
@@ -648,7 +661,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let whirl = whirlAt(cellPos(p), 0.0);       // (the turning alone: see oneWhirl)
   let wField = textureSampleLevel(tWind, sLin, uv, 0.0);
   let pw = powerWind(cellPos(p), wField.xy);
-  let wnd = vec4f(pw.v + whirl.xy, wField.z, wField.w + pw.up);
+  let wnd = vec4f(pw.v + whirl.xy + portalWind(cellPos(p)), wField.z, wField.w + pw.up);
   let grav = gravityAt(cellPos(p), textureSampleLevel(tGrav, sLin, uv, 0.0));
   let g0 = grav.x;                           // gravity here (read once; it changes too gently to matter between neighbours)
   let u = length(wnd.xy);
@@ -718,6 +731,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     if (U.whirls[0].w + U.whirls[1].w + U.whirls[2].w + U.whirls[3].w > 0.0) {
       wL += whirlAt(q0 - vec2f(hc, 0.0), 0.0).xy; wR += whirlAt(q0 + vec2f(hc, 0.0), 0.0).xy;
       wD += whirlAt(q0 - vec2f(0.0, hc), 0.0).xy; wU += whirlAt(q0 + vec2f(0.0, hc), 0.0).xy;
+    }
+    if (U.portal[0].w > 0.0) {
+      wL += portalWind(q0 - vec2f(hc, 0.0)); wR += portalWind(q0 + vec2f(hc, 0.0));
+      wD += portalWind(q0 - vec2f(0.0, hc)); wU += portalWind(q0 + vec2f(0.0, hc));
     }
     // no more than 0.45 of a cell a step each way, so that a cell can never send out more than it has
     // (at each side the air moves at the time there: slowed time slows what it carries)
@@ -815,9 +832,13 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // (the exit's cell reads what its entrance cell gives up: the same amount, from the same old values)
   if (U.portal[0].w > 0.0) {
     let tk = portalTake(qc);
-    if (tk > 0.0) { sand -= lay[0].x * tk; snow -= lay[0].y * tk; leaves -= lay[0].z * tk; ash -= lay[0].w * tk; air -= aC * tk; }
+    if (tk > 0.0) { sand = max(sand - lay[0].x * tk, 0.0); snow = max(snow - lay[0].y * tk, 0.0); leaves = max(leaves - lay[0].z * tk, 0.0); ash = max(ash - lay[0].w * tk, 0.0); air -= aC * tk; }
     let pin = portalFrom(p); let tf = portalTake(cellPos(pin));
-    if (tf > 0.0) { let cf = clamp(pin, vec2i(0), m); let lf2 = textureLoad(tL, cf, 0); sand += lf2.x * tf; snow += lf2.y * tf; leaves += lf2.z * tf; ash += lf2.w * tf; air += textureLoad(tA, cf, 0) * tf; loft = max(loft, 2.5); }
+    if (tf > 0.0) {
+      // (it is thrown out into the air, a few metres up, on the wind the hole blows: it lands spread round the exit)
+      let cf = clamp(pin, vec2i(0), m); let lf2 = textureLoad(tL, cf, 0);
+      air += (vec4f(lf2.xyz, 0.0) * 1000.0 + textureLoad(tA, cf, 0)) * tf; ash += lf2.w * tf; loft = max(loft, 4.0);
+    }
   }
   // ---- rewind: sand, snow and what lay on the ground go back to how they were; what hung in the air is gone
   if (tq.y > 0.0) {
@@ -873,7 +894,7 @@ ${SIM_COMMON}
   let uv = (vec2f(p) + 0.5) / f32(n);
   let q = cellPos(p);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
-  let wnd = vec4f(powerWind(q, wF.xy).v + whirlAt(q, 1.0).xy, wF.z, wF.w);
+  let wnd = vec4f(powerWind(q, wF.xy).v + whirlAt(q, 1.0).xy + portalWind(q), wF.z, wF.w);
   let u = length(wnd.xy);
   // wind feeds a fire: fanned, it catches faster, burns hotter and eats its fuel sooner
   let fan = clamp(u / 14.0, 0.0, 2.0);
@@ -1309,7 +1330,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let s = textureSampleLevel(tS, sLin, uv, 0.0);
       let wh0 = funnel(q, 0.3);
       let wF0 = textureSampleLevel(tWind, sLin, uv, 0.0); let pw0 = powerWind(q, wF0.xy);
-      let wnd = vec4f(pw0.v + wh0.xy, wF0.z, wF0.w + pw0.up + wh0.z);
+      let wnd = vec4f(pw0.v + wh0.xy + portalWind(q), wF0.z, wF0.w + pw0.up + wh0.z);
       let sf = surface(q);
       let xx = textureSampleLevel(tX, sLin, uv, 0.0);          // char, crown, glass, grip
       let rainNow = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
@@ -1444,7 +1465,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   let hag = pt.pos.y - sf.x;
   let wh = funnel(q, hag);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
-  let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w + pw.up + wh.z);
+  let wnd = vec4f(pw.v + wh.xy + portalWind(q), wF.z, wF.w + pw.up + wh.z);
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   switch kind {
     case 1 { drag = 5.0; fall = 1.6; gusty = 0.5; }
