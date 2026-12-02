@@ -309,8 +309,12 @@ var meta3 = {
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
   sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 17e-5], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },
   // leaf: torn palm fronds are green, a few straw
-  weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.35, shed: 0 }
+  weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.35, shed: 0 },
   // shed: how readily crowns drop leaves in a calm (palms do not)
+  // none grow here by themselves; these are what the bloom power brings up: a desert after rain (poppy orange,
+  // sand verbena purple, desert marigold yellow), and bunch grass, dry and pale
+  flowers: { colors: [[1, 0.52, 0.08], [0.62, 0.3, 0.78], [1, 0.86, 0.16]], centre: [0.42, 0.26, 0.06], stem: [0.3, 0.36, 0.16], cup: 0.35, head: 0.1, height: 0.4 },
+  grass: { green: [0.3, 0.34, 0.12], dry: [0.7, 0.6, 0.34] }
 };
 var WADI = [[40, 500], [170, 560], [300, 640], [520, 760], [760, 980], [900, 1250], [1010, 1560], [1120, 1800], [1330, 1960], [1600, 2040], [1880, 2160], [2140, 2330], [2330, 2420]];
 var OASIS = [900, 2080];
@@ -563,7 +567,11 @@ var meta4 = {
     gravelLight: [0.44, 0.44, 0.45],
     turfDry: [0.36, 0.33, 0.18],
     turfGreen: [0.14, 0.22, 0.09]
-  }
+  },
+  // none grow here by themselves; these are what the bloom power brings up: alpine flowers (gentian blue, white,
+  // alpenrose pink), and short mountain grass
+  flowers: { colors: [[0.16, 0.3, 0.92], [0.97, 0.97, 0.95], [0.92, 0.36, 0.56]], centre: [0.9, 0.74, 0.2], stem: [0.16, 0.3, 0.12], cup: 0.45, head: 0.08, height: 0.28 },
+  grass: { green: [0.14, 0.28, 0.08], dry: [0.46, 0.44, 0.22] }
 };
 var VALLEY = [[2420, 560], [2160, 800], [1900, 1080], [1660, 1340], [1500, 1560], [1340, 1790], [1150, 2060], [930, 2330], [700, 2600], [440, 2860], [150, 3110]];
 var LAKE = [1560, 1470];
