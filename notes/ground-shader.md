@@ -22,13 +22,8 @@ merge-1 / afar-4 (far light mirrored at the world's rim), which the coordinator 
   - the sky in wet ground's shine (`skyColor` = skyBase + the disc) only where `shine > 0`, the sky in glass (skyBase)
     only where `glass > 0`. skyBase evaluations per ground pixel go from 3 to about 1.0-1.9 (the one left is the air's,
     in airBetween; "evaluate it once and reuse" is impossible, the three look along three different directions);
-  - far light near the eye: `farLightNear` (farlight.js) skips the 4 storage loads where the ground uses only its g
-    channel times one and farShade weighs the rest by 0 (dist <= 60 m, inside the window) and g is provably 1: inside
-    a box, in world metres, that the far light's pack pass writes after the cells (the window less a margin: 32 m + the
-    lesser of the passes' reach and the world's relief over the sun's climb + the bilinear spread). Exact, but it fires
-    only when relief / climb is small enough: at the rehearsal's suns the box is 18 m wide on the prairie (relief 535 m,
-    sun 0.4 up) and empty in the snow (relief 3187 m). A small conditional gain; when it does not fire it costs 4
-    same-address loads per pixel within 60 m.
+  - (a near-eye far-light skip, exact but almost never firing at the places' suns and costing 4 loads for its box,
+    was dropped after review: the ground reads farLightAt on every pixel as before)
 - Crown wash (`farW`) and the palms' leafy shade: `dist * F.misc.w * max(F.fine.w, 1.0)`, so they follow the tree
   let-go that plants-folk will write to u[87]. Today u[87] is 0, which reads as 1: no change (exact).
 
@@ -53,7 +48,6 @@ BRIEF line) is in. No landbake.js, no binding 22.
   when it really encodes a pass; on idle frames it returns before that, so the slot's ran flag stays false and its ms
   0, and busy (the sum of ran slots) now includes far light whenever it runs. timer.js is unchanged.
 - `FarLight.destroy()` (buffer, uniforms, the three textures) and `this.farLight?.destroy()` in engine.destroy.
-- The far-light buffer is n*n + 4 words (the box after the cells); `clear()` writes the box as everywhere.
 - merge-1 / afar-4 (separate commit 21844e5): `farLightCell` mirrors its index beyond the world's edge exactly as
   worldCell does, and only for cells outside the world (a branch, so no integer division on the common path).
 
@@ -79,7 +73,7 @@ Exact A/B, old shader (08a1da8) vs new, same frame, same inputs, every ground pi
 Per ground pixel, prairie, old -> new (mean over the ground of each view):
 | view | tex reads | flHash | crownHash | skyBase | far-light loads |
 |---|---|---|---|---|---|
-| ground (2 m), all | 22.5 -> 20.5 | 72.1 -> 59.2 | 4.1 -> 1.4 | 3.0 -> 1.9 | 4.0 -> 3.8 |
+| ground (2 m), all | 22.5 -> 20.5 | 72.1 -> 59.2 | 4.1 -> 1.4 | 3.0 -> 1.9 | 4 -> 4 |
 | 300 m, all | 27.9 -> 26.1 | 35.1 -> 30.8 | 4.9 -> 4.9 | 3.0 -> 1.2 | 4 -> 4 |
 | 1000 m, all | 41.0 -> 39.2 | 34.4 -> 26.2 | 6.1 -> 6.1 | 3.0 -> 1.5 | 4 -> 4 |
 | far grass (px > 60), 300 m | 36.1 -> 34.5 | 36 -> 16 | 7.6 -> 7.6 | 3.0 -> 1.5 | |
@@ -110,12 +104,16 @@ list gains 'pass: far light', non-zero only for a few frames after each window m
 of 'GPU at work'. The census line can print engine.texLimit (measure's): on the S23 expect `device 24` (the phone
 offers 48) while every shader still uses at most 16.
 
+## Known limit (review finding, left for later)
+Past the world's rim the far light is mirrored as the land is, but the sun is not: the r channel (sunlit, all land
+casting) puts a mirrored hill's shadow on its sunward side along one axis. b (sky openness) and a (ridge/gully) are
+symmetric and correct. It lies 10 km and more out in the haze and is far better than the old stripes. Fix later: mirror
+b and a only and read r (and g) as 1 past the rim.
+
 ## Risks
 - The gates are exact by construction and the A/B says bit-identical on this GPU; a driver that reorders float maths
   differently could differ by an ulp, nowhere near 1/255.
 - Requesting 24 sampled textures: legal wherever the adapter offers it; nothing uses more than 16 yet. ?tex16 forces 16.
-- The far-light box relies on the march's bound (each hop lowers a value by the sun's climb times its length). If
-  someone changes MARCH or PACK (the 1-7 m smoothstep) the margin in `_margin()` must follow.
 - The far-light buffer grew by 16 bytes; anything copying it should copy n*n*4 bytes of cells (far-light-map.js does).
 
 ## For the coordinator when merging
@@ -124,7 +122,7 @@ offers 48) while every shader still uses at most 16.
   read 'pass: far light' by name (the slot index is nS + 5).
 - painted.js: vs untouched (land-lod's). Gate edits at the rock streak (~590), grass (~677-700), crown wash farW (~881),
   far light / leafy (~987-990), shine/glass (~1016-1024). The crown wash reads `max(F.fine.w, 1.0)` as the plan says.
-- farlight.js FAR_LIGHT_READ now has farLightNear and a mirrored farLightCell; the bake, if a later round does it, must
+- farlight.js FAR_LIGHT_READ has a mirrored farLightCell; the bake, if a later round does it, must
   mirror too (or use a mirror-repeat sampler).
 - util.js renderPipeline/computePipeline now call checkPipeline; a package adding a pipeline whose groups together
   exceed 16 fragment textures will now be stopped while loading (that would draw nothing on the phone).

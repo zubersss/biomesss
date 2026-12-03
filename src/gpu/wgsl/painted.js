@@ -984,7 +984,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   lit *= 0.25 + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
-  let farL4 = farLightNear(xz, dist, wk);
+  let farL4 = farLightAt(xz);
   lit *= mix(farL4.y, farL4.x, wk);
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
   let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w * max(F.fine.w, 1.0)));

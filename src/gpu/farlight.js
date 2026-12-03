@@ -12,9 +12,6 @@
 //   b  how much of the sky is open over it 0..1 (the horizon all round, out to 1.3 km)
 //   a  ridge (1) or gully (0) at a scale of 40 to 170 m, 0.5 level
 // It is kept in world cells, so it stays put when the window moves; only g depends on where the window is.
-// After the cells, four more numbers (f32): the box, in world metres, inside which g is lit throughout (the shadows of
-// the land beyond the window cannot reach so far in, as far as the passes that made it looked). The ground does not
-// read the far light near the eye inside that box: there it would multiply by exactly one (see farLightNear).
 //
 // How the shadow is found: the height of the top of the shadow over each cell is the highest of the land toward
 // the sun, less the sun's climb over the distance. That maximum is gathered in passes that look 1, 2, 4, 8 ...
@@ -30,8 +27,7 @@ const PASSES_PER_FRAME = 1;
 const PARAMS = /* wgsl */`
 struct P { a : vec4f, b : vec4f, c : vec4f }   // a: cells a side, metres a cell, world size, sun's climb per metre
                                                // b: way to the sun (x, z), this pass's reach (cells), ridge scale (m)
-                                               // c: the window's corner in the world (x, z), its size, (the pack:) how
-                                               //    far in from the window's edge g is lit throughout (m)
+                                               // c: the window's corner in the world (x, z), its size, -
 @group(0) @binding(0) var<uniform> U : P;
 fn worldH(t : texture_2d<u32>, i : vec2i) -> f32 {
   let m = i32(textureDimensions(t).x) - 1; let c = textureLoad(t, clamp(i, vec2i(0), vec2i(m)), 0);
@@ -134,12 +130,6 @@ ${PARAMS}
   let lit = vec2f(1.0) - smoothstep(vec2f(1.0), vec2f(7.0), t);
   let s = textureLoad(tS, p, 0);
   oL[p.y * n + p.x] = pack4x8unorm(vec4f(lit, s.x, s.y));
-  // (and the box inside which g is lit throughout: the window, less that margin, in world metres)
-  if (p.x == 0 && p.y == 0) {
-    let k = n * n; let m = U.c.w;
-    oL[k] = bitcast<u32>(U.c.x + m); oL[k + 1] = bitcast<u32>(U.c.y + m);
-    oL[k + 2] = bitcast<u32>(U.c.x + U.c.z - m); oL[k + 3] = bitcast<u32>(U.c.y + U.c.z - m);
-  }
 }
 `;
 
@@ -163,18 +153,6 @@ fn farLightAt(xz : vec2f) -> vec4f {
   let f = (xz + F.world.xy) / (F.world.z / f32(n)) - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
   return mix(mix(farLightCell(i, n), farLightCell(i + vec2i(1, 0), n), u.x), mix(farLightCell(i + vec2i(0, 1), n), farLightCell(i + vec2i(1, 1), n), u.x), u.y);
 }
-// The same where the ground's light needs it. Near the eye (dist under 60 m) and inside the window (wk 0) the ground
-// uses only g, multiplied in, and farShade weighs the rest by nought; inside the box after the cells g is 1 throughout
-// (the land beyond the window casts no shadow so far in). There it is all lit, without the four reads.
-fn farLightNear(xz : vec2f, dist : f32, wk : f32) -> vec4f {
-  if (dist <= 60.0 && wk <= 0.0 && F.world.z > 0.0) {
-    let k = i32(textureDimensions(tWorld).x) * i32(textureDimensions(tWorld).x);
-    let b = vec4f(bitcast<f32>(farL[k]), bitcast<f32>(farL[k + 1]), bitcast<f32>(farL[k + 2]), bitcast<f32>(farL[k + 3]));
-    let w = xz + F.world.xy;
-    if (all(w > b.xy) && all(w < b.zw)) { return vec4f(1.0); }
-  }
-  return farLightAt(xz);
-}
 `;
 
 const FAR_PASS = { label: 'far light' };
@@ -188,8 +166,7 @@ export class FarLight {
     const n = this.n = W ? W.coarse.n : 1;
     this.active = !!W;
     // the buffer the ground reads: one u32 per coarse cell (one, all lit, where the place is not a world)
-    // (and four numbers after them: the box where g is lit throughout, see the top)
-    this.buf = device.createBuffer({ label: 'far light', size: n * n * 4 + 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this.buf = device.createBuffer({ label: 'far light', size: n * n * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     this.clear();
     if (!this.active) return;
     this.cell = W.size / n; this.size = W.size;
@@ -244,11 +221,7 @@ export class FarLight {
 
   // All lit, all open, neither ridge nor gully: as if there were no far light (also for before-and-after pictures:
   // set off, then clear).
-  clear() {
-    const a = new Uint32Array(this.n * this.n + 4).fill(0x80ffffff);
-    new Float32Array(a.buffer, this.n * this.n * 4, 4).set([-1e30, -1e30, 1e30, 1e30]);     // (lit throughout, everywhere)
-    this.device.queue.writeBuffer(this.buf, 0, a); this.sun = null;
-  }
+  clear() { this.device.queue.writeBuffer(this.buf, 0, new Uint32Array(this.n * this.n).fill(0x80ffffff)); this.sun = null; }
 
   _params(reach) {
     const u = new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
@@ -256,19 +229,6 @@ export class FarLight {
     u[4] = s[0] / hl; u[5] = s[2] / hl; u[6] = reach; u[7] = this.ridgeScale || 1;
     const wp = this.engine.worldPos; u[8] = wp[0]; u[9] = wp[1]; u[10] = this.engine.map.size;
     return u;
-  }
-
-  // The pack's margin (m): how far in from the window's edge a shadow cast by land outside it can reach, so that g is
-  // exactly 1 beyond it. The casting cells lie up to 32 m inside the edge. The passes carry a value at most their
-  // reaches (2^reaches - 1 cells) plus a cell and a half of sideways spread from each bilinear read; and a value
-  // carried d m has dropped by the sun's climb times d (less that spread), so it shades nothing (t under 1 m, see PACK)
-  // once that drop is more than the whole world's relief. The lesser of the two, and the cells a pixel reads round it.
-  _margin() {
-    const s = this.sun, spread = (1.5 * this.reaches + 3) * this.cell;
-    const climb = Math.max(s[1], 0) / Math.max(Math.hypot(s[0], s[2]), 1e-3);       // (as _params: the march's own)
-    const byReach = ((1 << this.reaches) - 1) * this.cell;
-    const byRelief = climb > 0 ? this.relief / climb : Infinity;
-    return 32 + Math.min(byReach, byRelief) + spread;
   }
 
   // Each frame, before the picture: starts the work over when the sun has turned or the window has moved, and
@@ -286,7 +246,6 @@ export class FarLight {
       this.reaches = Math.min(10, Math.max(1, Math.ceil(Math.log2(this.relief / (climb * this.cell) + 1))));
       const all = new Float32Array(64 * 13);
       for (let i = 0; i < 12; i++) all.set(this._params(i >= 1 && i <= 10 ? 1 << (i - 1) : 0), i * 64);
-      all[11 * 64 + 11] = this._margin();
       this.device.queue.writeBuffer(this.ubo, 0, all);
       this.next = 0;
     }
