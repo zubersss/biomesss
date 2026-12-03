@@ -1,10 +1,8 @@
-You are the independent, adversarial reviewer of the work package `villages-look` of biomesss, round 2 (quality: finer village fields and paths near, softer near smoke, cast shadows for houses and creatures, frustum culling of folk). First read tools/workflows/reviewer-brief.md in the repository and follow it exactly (BEFORE on 8080 = dev branch, AFTER on 8081 = package branch with dev merged in, the three lenses, the report format). Do not change, push or publish anything.
+You are the independent, adversarial reviewer of the work package `villages-look` of biomesss, round 2 (quality: finer village fields and paths near, softer near smoke, cast shadows, folk frustum cull). First read tools/workflows/reviewer-brief.md in the repository and follow it exactly (BEFORE on 8080 = dev branch, AFTER on 8081 = package branch with dev merged in, the three lenses, the report format). Do not change, push or publish anything.
 
 - Package branch: ccr-b27f577a-uc4k9k-villages-look (head 8bd31b0 or later; review the head you check out, and at the end `git fetch` and say in your report whether the head moved).
-- Development branch: ccr-b27f577a-uc4k9k (head a22733c or later).
+- Development branch: ccr-b27f577a-uc4k9k (head 5bdc1b3 or later).
 - The package's spec: the section "Package `villages-look`" of PLAN-R2.md (read its "Since this plan was written" section too, and skim the other packages to know who owns what). The findings it addresses, in full: AUDIT-R2.md. The package's notes: notes/villages-look.md on the package branch.
 - Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
 
 Go after what this package could break: its own claims (re-count them), the other places (prairie, desert, snow, ?place=test), window shifts, place changes, the menu's reset, the governor's levels, the phone's limits, and the look where it acts. Report only real defects this branch causes, each with a concrete failing case.
-
-Note: this package depends on village-grass (merged before it); village-grass is not on the development branch yet. Also merge origin/ccr-b27f577a-uc4k9k-village-grass into AFTER and check the two together (the fields' mott copy in village-grass's GRASS_NEAR must still match FIELDS). Look hard at the cast shadows (low sun, slopes, mountain and cloud shadow, inside villages from 30 m and 300 m), the cull (nothing vanishing at the screen's edges while turning, or from high up), and the near/far field switch at 400 m and on the farFolk knob's steps.

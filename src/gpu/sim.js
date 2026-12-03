@@ -205,13 +205,17 @@ export class Sim {
     this.hasFlowers = true;
     this.floraOn = false;                            // set each frame by the picture: are any near enough to draw one by one?
     this.flora = new Float32Array(4);                // first cell of their square x, z; cell size; half the width they fade within
-    this.flowerBuf = device.createBuffer({ label: 'flowers near', size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.flowerBuf = device.createBuffer({ label: 'flowers near', size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
     // giant flowers have a square of their own (wider, of bigger cells), and the map says which kind grows where
     this.giantsOn = false; this.flora2 = new Float32Array(4);
     this.giantBuf = device.createBuffer({ label: 'giants near', size: GIANT_GRID * GIANT_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    // what a village lays on the land near the eye (yards, paths, fields), for the small flowers and the grass to keep
+    // off or to follow: [count, -, -, -], then up to 64 of its ground rows (see setVillageRows)
+    this.villageRows = device.createBuffer({ label: 'village rows', size: (1 + Sim.VROWS * 2) * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this._vr = new Float32Array(4 + Sim.VROWS * 8); this._vrPick = new Int32Array(Sim.VROWS); this._vrDist = new Float32Array(Sim.VROWS); this._vrLast = new Float32Array(4 + Sim.VROWS * 8); this.villageRowsN = -1; this.villageRowsWrites = 0;
     // the tall grass has the finest square of all; how tall it grows where is the second number of the kinds picture
     this.hasGrass = true; this.grassOn = false; this.flora3 = new Float32Array(4);
-    this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
     const kn = n;
     // r: which kind of flower grows here; g: how tall the grass grew; b: how damp the ground is kept by the water
     // under it (a water table: the ground never dries below it); a: -
@@ -276,9 +280,9 @@ export class Sim {
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
     this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B, Gr], { samplers: 1 });
-    this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf, this.villageRows] });
     this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf] });
+    this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
     this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
@@ -913,6 +917,42 @@ export class Sim {
 
   // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.
   jumpTo(x, z) { for (let i = 0; i < PROBES; i++) { this.probePoints[i * 2] = x; this.probePoints[i * 2 + 1] = z; } this.probeReady = false; this.probeHold = 3; }
+
+  // The village's ground rows near the eye, for the small flowers and the grass (look-5): from rows (engine.folk.ground,
+  // GROUND_FLOATS = 8 per row, in window coordinates, n of them) the nearest 64 whose rectangle comes within
+  // VROW_REACH m of the eye (camX, camZ), nearest first, uploaded to this.villageRows. on false: none (count 0).
+  // (No garbage: the pick and the upload use arrays made once; the rows are uploaded only when they differ from the
+  // last upload, so an unchanged list, empty or not, costs no writeBuffer.)
+  // (VROWS is V_ROWS in wgsl/sim.js; VROW_REACH covers the grass's square, which reaches about 72 m ahead of the eye)
+  static VROWS = 64;
+  static VROW_REACH = 75;
+  setVillageRows(rows, n, camX, camZ, on) {
+    const VROWS = Sim.VROWS, VROW_REACH = Sim.VROW_REACH, pick = this._vrPick, dist = this._vrDist, out = this._vr;
+    let k = 0;
+    if (on && rows) for (let i = 0, m = Math.min(n | 0, (rows.length / 8) | 0); i < m; i++) {
+      const o = i * 8, dx = camX - rows[o], dz = camZ - rows[o + 1], far = VROW_REACH + rows[o + 4] + rows[o + 5];
+      if (dx > far || dx < -far || dz > far || dz < -far) continue;       // (most rows: villages afar, no trig)
+      const c = Math.cos(rows[o + 2]), s = Math.sin(rows[o + 2]);
+      // (how far the eye is from the rectangle, in its own frame: along its yaw, across)
+      const a = Math.max(0, Math.abs(c * dx + s * dz) - rows[o + 4]), b = Math.max(0, Math.abs(c * dz - s * dx) - rows[o + 5]);
+      const d = a * a + b * b;
+      if (d > VROW_REACH * VROW_REACH || (k === VROWS && d >= dist[k - 1])) continue;
+      let j = k < VROWS ? k++ : k - 1;
+      while (j > 0 && dist[j - 1] > d) { dist[j] = dist[j - 1]; pick[j] = pick[j - 1]; j--; }
+      dist[j] = d; pick[j] = i;
+    }
+    if (k === 0 && this.villageRowsN === 0) return;
+    out[0] = k; out[1] = 0; out[2] = 0; out[3] = 0;
+    for (let j = 0; j < k; j++) { const o = pick[j] * 8; for (let f = 0; f < 8; f++) out[4 + j * 8 + f] = rows[o + f]; }
+    // (the rows change only when the window moves, villages come and go or fade: upload only then)
+    const last = this._vrLast, len = 4 + k * 8;
+    let same = k === this.villageRowsN;
+    for (let f = 0; same && f < len; f++) same = out[f] === last[f];
+    if (same) return;
+    last.set(out.subarray(0, len));
+    this.device.queue.writeBuffer(this.villageRows, 0, out, 0, len);
+    this.villageRowsN = k; this.villageRowsWrites++;
+  }
 
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).
   // Returns { data: Float32Array, ch: numbers per cell }.

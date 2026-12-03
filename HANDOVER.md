@@ -20,25 +20,37 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | package | session | branch | reviewer |
 |---|---|---|---|
 | sand-rest | session_01R5Bri1x4kZLNXB4ghHP2V8 | ccr-b27f577a-uc4k9k-sand-rest | |
-| far-flight | session_01R5Bri1YjZ4ThrUiWE7En3A | ccr-b27f577a-uc4k9k-far-flight | |
+| far-flight | session_01R5Bri1YjZ4ThrUiWE7En3A | ccr-b27f577a-uc4k9k-far-flight | session_01R5Bri2zPwN3JFDmhHcaghd, session_01R5Bri3UDFrM4fBzawBPsPY |
 | air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | |
-| gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | |
+| gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | session_01R5Bri1icPXHT4iXCccYSgd, session_01R5Bri49wgZND8XvKc41Dxu |
 | sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | session_01R5Bri2mr88vyZaDD2xednt |
 | village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv |
-| villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | session_01R5BrhzTUXfbnTJUXS8w2jj |
-| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF |
+| villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | session_01R5BrhzTUXfbnTJUXS8w2jj, session_01R5BrhzVBiYsi96RJrTQ1Nh |
+| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL |
 | lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb |
-- **How a round runs** (rounds 3 and 4 the same way):
-  1. Audit: four auditor cloud sessions (lenses gpu, sim, look, integration), each told to follow
+- **Round 3 audit** (started 19:27 UTC, early, on `ccr-b27f577a-uc4k9k-preview-r3` = dev + the seven round-2
+  packages still in review, merged locally; prompts `tools/workflows/r3-prompts/audit-<lens>.txt`, leads
+  `tools/workflows/r3-leads.md`): gpu session_01R5Bri3Tjjo2zWBBYJfPaZz, sim session_01R5Bri1ymSq9Q92Wtx5ZSo5,
+  look-near session_01R5Bri4DYjeaknUSvw8MHLk, look-far session_01R5BrhzkUxzivrzLcJ7woZ6, integration
+  session_01R5Bri2zcKsSzkbKHULLdVh, phone session_01R5Bri3SmSY8AiBw8oXaEg5, page session_01R5Bri3Uc5WhBAmc2sj1eZX,
+  owner session_01R5Bri1RyFq8UUsf1LosibU. Reports go into `AUDIT-R3.md`; the plan is made once round 2 is merged.
+- **How a round runs** (from round 2's middle on; the owner asked for the best quality whatever the token cost):
+  1. Audit: eight auditor cloud sessions from round 3 (lenses gpu, sim, look near, look far and air, integration,
+     phone rules and robustness, page and CPU work, owner's experience), each told to follow
      `tools/workflows/auditor-brief.md` and send its report. Collect the reports into `AUDIT-R<n>.md`.
-  2. Plan: Workflow `tools/workflows/round-plan.js` with args {round, sha, audit, prior, leads, scratch, code}.
+  2. Plan: Workflow `tools/workflows/round-plan.js` with args {round, sha, audit, prior, leads, scratch, code}
+     (a sceptic per lens, then planner -> critic -> final; about 12 packages from round 3).
      Render it: `python3 tools/workflows/render-plan.py <output json> <n> <sha> > PLAN-R<n>.md`. Commit both.
   3. Implement: one cloud session per package (`create_session`, branch `ccr-b27f577a-uc4k9k-<package>`), each told
      to follow `tools/workflows/session-brief.md`, its section of the plan, and to report with send_message.
-  4. Review: one reviewer cloud session per branch, following `tools/workflows/reviewer-brief.md`. Send the
+  4. Review: two independent reviewer cloud sessions per branch, following `tools/workflows/reviewer-brief.md`
+     (`r<n>-prompts/review-<package>.txt` and `review2-<package>.txt`, the second with its own focus). Send the
      confirmed findings to the implementing session; it verifies, fixes or rebuts each one.
-  5. Merge here one at a time in the plan's order. After each merge: build, unit tests, a rehearsal.
-  6. Regression, fold `notes/*.md` into NOTES.md (as round 1's were), update this file, publish.
+  5. Merge here one at a time, by readiness within the plan's order constraints. After each merge: build, unit
+     tests, a rehearsal.
+  6. After the last merge: an integration-review session (how the merged packages interact) and a look-panel
+     session (pictures of the published build against the new one, every place). Fix what they confirm.
+  7. Regression, fold `notes/*.md` into NOTES.md (as round 1's were), update this file, publish.
 - The cloud height (afar-1) is a taste question for the owner: do not change it.
 
 ## Coordinator changed (2026-12-03 10:40 UTC)
