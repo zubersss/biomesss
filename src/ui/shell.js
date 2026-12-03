@@ -14,7 +14,7 @@ export const PLACES = [
 export class Shell {
   constructor() {
     this.onChoose = null;      // (placeId) => void
-    this.onBenchmark = null;   // (kind: 'full' | 'check') => void
+    this.onBenchmark = null;   // (kind: 'full' | 'check' | 'costs') => void
     this.onMenu = null;        // (action) => void   'resume' | 'reset' | 'meter' | 'quit'
     this.fullscreen = false;
     this.meterOn = false;
@@ -23,6 +23,7 @@ export class Shell {
 
     $('benchBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('full'));
     $('checkBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('check'));
+    $('costsBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('costs'));
     $('fsBtn').addEventListener('click', () => { this.fullscreen = !this.fullscreen; $('fsBtn').textContent = 'Full screen: ' + (this.fullscreen ? 'on' : 'off'); });
     $('menuBtn').addEventListener('click', () => this.openMenu(true));
     $('ver').addEventListener('click', () => this.setMeter(!this.meterOn));
