@@ -336,6 +336,81 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   return distance(p, a + ab * t);
 }
 
+// ---- forests seen from afar (helpers for the crowns painted in fs)
+// A crown's own numbers: one hash of its cell in the world, four bytes of it.
+fn crownHash(c : vec2i) -> vec4f {
+  var h = (u32(c.x) * 1597334677u) ^ (u32(c.y) * 3812015801u);
+  h = h * 747796405u + 2891336453u; h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u; h = (h >> 22u) ^ h;
+  return unpack4x8unorm(h);
+}
+// How thickly trees stand at a spot (0..1): the window's canopy, the world's own beyond it (its nearest coarse cell:
+// the caller wobbles the spot, so the cells' squares do not show), the map's own mirrored past a lone map's edge.
+fn crownCanopy(p : vec2f) -> f32 {
+  let o = outsideBy(p);
+  var k = 0.0;
+  if (o < 0.0) { k = textureSampleLevel(tX, sLin, p / F.map.x, 0.0).y; }
+  if (F.world.z > 0.0) {
+    let wb = smoothstep(-64.0, 0.0, o);
+    if (wb > 0.0) { k = mix(k, unpack4x8unorm(worldCell(vec2i(floor(worldUV(p).xy + 0.5))).z).w, wb); }
+  } else if (o >= 0.0 && F.farLand.z > 0.0) { k = textureSampleLevel(tX, sLin, mirrorUV(p / F.map.x), 0.0).y * F.farMat.w; }
+  return k;
+}
+// The crowns of a forest seen from above, at q (world m): a jittered lattice of crowns s apart, as many standing
+// as the canopy is thick (dens). Of the topmost crown at q: its surface's normal (xyz) and how much of q it covers
+// (w: 0 in a gap between crowns); that crown's own tone 0..1; and how much of q lies in the shadow of a crown (sh: the
+// way to the sun, in m over the ground, as far as a crown's shadow falls).
+struct Crown { n : vec4f, tone : f32, shadow : f32 }
+fn crownAt(q : vec2f, s : f32, style : f32, dens : f32, sh : vec2f) -> Crown {
+  let g0 = vec2i(floor(q / s - 0.5));
+  var o : Crown; o.n = vec4f(0.0, 1.0, 0.0, 0.0); o.tone = 0.5; o.shadow = 0.0;
+  var best = -1.0;
+  for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
+    let c = g0 + vec2i(i, j);
+    let hs = crownHash(c);
+    if (hs.w > dens * 1.35) { continue; }
+    let mid = (vec2f(c) + 0.5 + (hs.xy - 0.5) * 0.75) * s;
+    // (a pine is a narrow cone, the ground shows between them; broad-leaved crowns nearly meet; palms are stars)
+    var r = s * select(select(0.35 + 0.20 * hs.z, 0.38 + 0.26 * hs.z, style > 1.5 && style < 2.5), 0.28 + 0.20 * hs.z, style < 1.5);
+    var d = (q - mid) / r;
+    // (a palm's crown is a star of fronds, not a ball)
+    var star = 1.0;
+    if (style > 2.5) { let a = atan2(d.y, d.x); star = 1.0 / (0.72 + 0.28 * cos(a * 7.0 + hs.x * 40.0)); d *= star; }
+    // (its shadow: the same crown, moved away from the sun, a little softer)
+    let ds = (q + sh * (0.6 + 0.4 * hs.z) - mid) / r * star;
+    o.shadow = max(o.shadow, 1.0 - smoothstep(0.6, 1.1, dot(ds, ds)));
+    let dd = dot(d, d);
+    if (dd >= 1.0) { continue; }
+    let top = (1.0 - dd) * r * (0.7 + 0.6 * hs.z);           // (taller crowns stand over smaller ones)
+    if (top > best) {
+      best = top;
+      // a pine's is a cone, the others' a dome
+      let nn = select(normalize(vec3f(d.x, sqrt(1.0 - dd) + 0.25, d.y)), normalize(vec3f(d.x * 1.3, 0.85, d.y * 1.3)), style < 1.5);
+      o.n = vec4f(nn, 1.0 - smoothstep(0.72, 1.0, dd)); o.tone = hs.z;
+    }
+  } }
+  return o;
+}
+
+// ---- tall grass seen from afar (helpers for fs)
+// The prairie is a patchwork of grasses, not one sward: stands some tens of metres across, each its own tint (bronze
+// bluestem, blue-green, pale straw, deep green), running softly into the next. In world metres; 4 hashes.
+fn grassPatch(p : vec2f) -> vec3f {
+  let sz = 64.0;
+  let g = p / sz - 0.5; let g0 = vec2i(floor(g));
+  var tint = vec3f(0.0); var wsum = 0.0;
+  for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
+    let c = g0 + vec2i(i, j);
+    let h = crownHash(c + vec2i(7919, 104729));
+    let d = distance(p / sz, vec2f(c) + 0.5 + (h.xy - 0.5) * 0.9);
+    let w = exp(-d * d * 9.0);
+    var t = vec3f(1.0);
+    if (h.z < 0.22) { t = vec3f(1.09, 0.95, 0.84); } else if (h.z < 0.40) { t = vec3f(0.92, 1.00, 0.98); }
+    else if (h.z < 0.58) { t = vec3f(1.09, 1.07, 0.95); } else if (h.z < 0.74) { t = vec3f(0.88, 0.96, 0.86); }
+    tint += t * mix(0.6, 1.0, h.w) * w; wsum += w * mix(0.6, 1.0, h.w);
+  } }
+  return tint / max(wsum, 1e-4);
+}
+
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
   let beyond = (F.farLand.z > 0.0 || F.world.z > 0.0) && outsideBy(xz) > 0.0;
@@ -588,6 +663,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // in broad swathes, and the wind's waves pass over it as paler bands (the same waves the grass near the eye leans
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
+  var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
   {
     let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wkM);
     if (gk > 0.02) {
@@ -595,9 +671,30 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       let gw = xz + F.world.xy;
       // (broad swathes of green and gold a few hundred metres across, a little variety within them: patches of
       // the same size as the eye's distance to them read as blotches. Golden on the crests, green in the swales.)
-      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
+      // (the finest of them only while a pixel is smaller than they are: further off they flickered)
+      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)) + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
-      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wv), F.drift.xy)), 1.0);
+      // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
+      gc *= mix(vec3f(1.0), grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0), smoothstep(0.15, 0.8, px));
+      let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
+      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
+      // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
+      // (most when looked at along the wind or against it), in clusters that come and go; far too broad to flicker
+      {
+        // (the bands lie across the prevailing wind: the local wind's own way, times a position kilometres out in
+        // the world, would wind them into whorls like the grain of wood)
+        let wl = length(wnd); let wdir = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+        let gp = gw - F.drift.xy;
+        let al = dot(gp, wdir); let cr = dot(gw, vec2f(-wdir.y, wdir.x));
+        let bend = flNoise(vec2f(cr / 260.0, al / 400.0), 58u) * 1.8 + flNoise(vec2f(cr / 90.0, al / 160.0), 59u) * 0.45;
+        let band = 0.5 + 0.5 * sin((al / 55.0 + bend) * 6.2832);
+        // (in clusters a couple of hundred metres across with calm between: bands everywhere at once read as corduroy)
+        let gust = smoothstep(0.3, 1.0, band) * smoothstep(0.52, 0.78, flNoise(vec2f(cr / 210.0, al / 170.0), 60u) * 0.75 + flNoise(vec2f(cr / 70.0, al / 60.0), 61u) * 0.25);
+        let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
+        let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - 0.5 * view.y) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
+        gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
+        gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
+      }
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
       c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
@@ -741,6 +838,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
       fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));
       fcol = mix(fcol, vec3f(0.82, 0.90, 1.0), B.w * 0.7);
+      // from afar: the gusts pass over a field as over the grass (the heads nod, and their leaves show); a field of
+      // giants has a ragged rim, not a ring, and seen from the side its rim is the stems and leaves of the outermost
+      fcol = mix(fcol, stems * select(1.1, 0.85, kind > 0), gustK * select(0.3, 0.45, kind > 0) * smoothstep(0.3, 1.2, px));
+      if (kind > 0) {
+        let rimN = flNoise(q / 2.7, 27u) * 0.6 + flNoise(q / 8.0, 28u) * 0.4 - 0.5;
+        cover *= smoothstep(0.12, 0.42, B.x + rimN * 0.45);
+        let side = (1.0 - smoothstep(0.35, 0.85, B.x + rimN * 0.25)) * (1.0 - smoothstep(0.25, 0.8, view.y));
+        fcol = mix(fcol, stems * 0.55, side * 0.7 * smoothstep(0.08, 0.3, px));
+      }
       // less is painted under those drawn one by one (enough that the ground between them is never bare);
       // none under water or ice, or where they were torn out
       cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
@@ -751,25 +857,104 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   }
 
   // ---- tree crowns seen from afar: where the trees are too far off to draw one by one (a few pixels each), the
-  // forest is painted as its crowns: clumps of the place's leaf colour, darker in the gaps between them
+  // forest is painted as its crowns, and stood up: each crown lit on its sunny side and shaded on the other, dark
+  // gaps between them; seen aslant, the canopy stands its trees' height over the ground (read along the line of
+  // sight, as the eye would meet it), so a forest's far side rises over the land behind it, its near side shows a dark
+  // wall of trunks, and it casts its shadow on the open ground beside it. Near, where the trees themselves are drawn,
+  // none of it. (F.crown.w: 1 pines, 2 broad-leaved trees, 3 palms)
+  // (per pixel near forests: 2 reads of the canopy for its soft edge, 3 more along the line of sight and toward the sun,
+  // and the 4 nearest crowns' hashes worked out)
   if (F.crown.w > 0.5) {
-    let farW = smoothstep(0.7, 1.8, dist * F.misc.w);
-    // (four taps at a reach and a turn that wander, so that the forest's edge is soft over some metres; then cut
+    let farW = smoothstep(0.6, 1.6, dist * F.misc.w);
+    // (two taps at a reach and a turn that wander, so that the forest's edge is soft over some metres; then cut
     // with noise, so that it runs ragged in and out instead of along the cells' straight lines)
     let an = nMid.a * 6.2832 + nNear.r * 2.0;
-    let o1 = vec2f(cos(an), sin(an)) * (1.2 + 3.0 * nMid.b) / F.map.z; let o2 = vec2f(-o1.y, o1.x);
+    let o1 = vec2f(cos(an), sin(an)) * (1.2 + 3.0 * nMid.b) / F.map.z;
     var xb = 0.0;
     if (farW > 0.0) {
-      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y
-                 + textureSampleLevel(tX, sLin, uv + o2, 0.0).y + textureSampleLevel(tX, sLin, uv - o2, 0.0).y);
+      xb = 0.5 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y);
       if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
+      // (far over a world the coarse cells grow smaller than a pixel along the line of sight, and read one to a pixel
+      // they line up into stripes running away from the eye: a second read, thrown along the line of sight by as far as
+      // a pixel reaches there, turns them into grain)
+      if (beyond && F.world.z > 0.0 && px > 6.0) {
+        let hj = crownHash(vec2i(floor((xz + F.world.xy) / 5.0)));
+        let dv = -view.xz / max(length(view.xz), 1e-4);
+        xb = 0.5 * (xb + crownCanopy(xz + (dv * (hj.x - 0.5) * 2.0 + vec2f(-dv.y, dv.x) * (hj.y - 0.5) * 0.6) * min(px, 90.0)));
+      }
     }
-    if (xb > 0.02) {
-      let clump = smoothstep(0.35, 0.65, nMid.g * 0.6 + nNear.r * 0.4);
-      let ragged = ((nMid.r - 0.5) * 0.5 + (nNear.g - 0.5) * 0.2) * (1.0 - smoothstep(0.6, 0.95, xb));
-      let cover = smoothstep(0.04, 0.45, xb + ragged) * mix(0.6, 1.0, clump) * farW;
-      c = mix(c, F.crown.rgb * (0.75 + 0.5 * nMid.b) * mix(0.7, 1.15, clump), cover);
-      n = normalize(n + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.6 * cover);
+    let style = F.crown.w;
+    var s = 5.0; var tall = 11.0;                               // how far apart the crowns stand, how tall the trees (m)
+    if (style > 2.5) { s = 7.0; tall = 10.0; } else if (style > 1.5) { s = 8.5; tall = 8.0; }
+    let wob = (vec2f(nNear.g, nMid.b) - 0.5) * 7.0;            // (the coarse world's cells must not show as squares)
+    // along the line of sight toward the eye: ground metres per metre of height (aslant it reaches further; capped,
+    // for low over the land it would reach kilometres)
+    let lv = length(view.xz);
+    let along = view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0);
+    // (once a pixel is as wide as the trees are tall their standing up no longer shows: only the canopy here is read)
+    let raise = 1.0 - smoothstep(0.4 * tall, 1.2 * tall, px);
+    var kTop = xb; var kSun = xb; var kMid = xb;
+    let toSun = F.sunDir.xz / max(F.sunDir.y, 0.25) * tall * 0.75;
+    if (farW > 0.0 && raise > 0.0) {
+      kTop = mix(xb, crownCanopy(xz + along * tall * 0.8 + wob), raise); kSun = mix(xb, crownCanopy(xz + toSun + wob), raise);
+    }
+    if (max(xb, max(kTop, kSun)) > 0.05) {
+      if (raise > 0.0) { kMid = mix(xb, crownCanopy(xz + along * tall * 0.35 + wob), raise); }
+      let ragged = ((nMid.r - 0.5) * 0.5 + (nNear.g - 0.5) * 0.2);
+      // (where the trees stand thin, as many crowns as there are trees, scattered; where they stand thick, the edge of
+      // the wood, ragged)
+      // (from 0.05: the coarse world keeps a faint canopy of a few hundredths over open land, read cell by cell far off
+      // it drew stripes)
+      let top = smoothstep(0.05, 0.18, kTop + ragged * 0.25 * smoothstep(0.2, 0.4, kTop));
+      let wallHi = smoothstep(0.22, 0.50, kMid + ragged * 0.6) * (1.0 - top);
+      let wallLo = smoothstep(0.22, 0.50, xb + ragged * 0.6) * (1.0 - top) * (1.0 - wallHi);
+      let shade = smoothstep(0.15, 0.50, kSun - xb) * (1.0 - top) * (1.0 - wallHi);
+      let cover = (top + wallHi + wallLo) * farW * (1.0 - 0.5 * smoothstep(30.0, 100.0, px));
+      // the crowns where the line of sight meets the canopy's top, in world metres (so they move as things in front
+      // of the land move, and stay put as the window moves)
+      let q = xz + along * tall * 0.8 + F.world.xy;
+      let shadowTo = clamp(F.sunDir.xz / max(F.sunDir.y, 0.2) * tall * 0.5, vec2f(-0.8 * s), vec2f(0.8 * s));
+      let cr = crownAt(q, s, style, clamp(kTop * 1.7, 0.08, 1.0), shadowTo);
+      // (each crown's detail goes over into the forest's mean colour before it is small enough to flicker)
+      let detail = 1.0 - smoothstep(0.5 * s, 1.3 * s, px);
+      var leaf = F.crown.rgb * (0.80 + 0.40 * cr.tone) * (0.88 + 0.24 * nMid.b);
+      // (broad-leaved trees are not all one green: some yellower, some bluer)
+      if (style > 1.5 && style < 2.5) { leaf *= mix(vec3f(1.15, 1.08, 0.78), vec3f(0.86, 1.0, 1.12), fract(cr.tone * 7.3)); }
+      // snow on the boughs where it is cold (the snow's far land is all cold), most on the crowns' upper sides
+      // (as the trees drawn one by one carry it: by the cold; beyond the window, where there is no temperature, by the
+      // snow lying under them)
+      let cold = select(1.0 - smoothstep(-3.0, 1.0, S.y), 0.6 * smoothstep(0.2, 1.0, L.y), beyond);
+      let snowy = cold * step(style, 1.5) * smoothstep(0.80, 1.05, cr.n.y + 0.30 * fract(cr.tone * 5.1) - 0.1) * 0.6;
+      // the gaps between the crowns: the ground in their shade looked down on; seen aslant, the sides of the trees
+      // beyond, more of them the lower the eye
+      let aslant = 1.0 - smoothstep(0.2, 1.0, view.y);
+      let thick = smoothstep(0.15, 0.55, kTop);
+      let gapC = mix(c * mix(1.0, 0.6, thick), F.crown.rgb * 0.75, aslant * 0.85 * thick);
+      var topC = mix(gapC * (1.0 - 0.55 * cr.shadow * (1.0 - aslant * thick)), mix(leaf, vec3f(0.80, 0.84, 0.90), snowy * 0.75), cr.n.w);
+      // (far off, the mean of crowns and gaps: as much ground shows between them as the crowns leave, the thinner
+      // the forest the more)
+      let covMean = select(select(0.62, 0.80, style > 1.5 && style < 2.5), 0.55, style < 1.5) * smoothstep(0.0, 0.6, kTop);
+      let covMeanA = covMean + (1.0 - covMean) * aslant * smoothstep(0.1, 0.5, kTop);
+      var meanC = mix(gapC, mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * 0.12) * 0.85, covMeanA);
+      var topN = normalize(mix(n, cr.n.xyz, detail * cr.n.w));
+      // (further off, where single crowns are too small, the canopy still has a grain: clumps of crowns a few times as
+      // wide, each lit on its sunny side, and darker hollows between them)
+      if (detail < 1.0) {
+        let cl = crownAt(q + vec2f(17.0, 5.0), s * 3.2, 2.0, max(kTop, 0.3) * 1.2, vec2f(0.0));
+        let grain = 1.0 - smoothstep(1.6 * s, 4.5 * s, px);
+        meanC *= mix(1.0, mix(0.72, 1.0 + 0.25 * cl.tone, cl.n.w), grain);
+        topN = normalize(mix(topN, cl.n.xyz, (1.0 - detail) * grain * cl.n.w * 0.7));
+      }
+      topC = mix(meanC, topC, detail);
+      // the wall: the crowns' sides facing the eye, and lower down the trunks in their shade
+      let wallN = normalize(vec3f(view.x, 0.25, view.z));
+      let hiC = leaf * (0.70 + 0.25 * nNear.r) * mix(1.0, 1.4, cold * step(style, 1.5) * 0.3);
+      let loC = mix(leaf * 0.32, vec3f(0.09, 0.07, 0.05), 0.4);
+      let fc = (topC * top + hiC * wallHi + loC * wallLo) / max(top + wallHi + wallLo, 1e-4);
+      c = mix(c, fc, clamp(cover, 0.0, 1.0));
+      n = normalize(mix(n, normalize(topN * top + wallN * (wallHi + wallLo) + vec3f(0.0, 1e-3, 0.0)), clamp(cover, 0.0, 1.0)));
+      // the forest's shadow on the open ground beside it, on the side away from the sun
+      c *= 1.0 - 0.5 * shade * farW * step(cover, 0.999);
     }
   }
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
