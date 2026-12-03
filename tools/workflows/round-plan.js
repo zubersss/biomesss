@@ -14,13 +14,14 @@ const SCR = `${A.scratch}/plan-r${A.round}`
 const N = A.packages || '8 to 10'
 
 const CTX = `
-PROJECT: biomesss at /home/user/biomesss, a WebGPU physics sandbox (powers acting on living worlds) for one phone: Samsung S23 Ultra
+PROJECT: biomesss, a WebGPU physics sandbox (powers acting on living worlds) for one phone: Samsung S23 Ultra
 (Adreno 740), Chrome for Android, landscape, 30 fps, tile-based GPU (rules in BRIEF.md "Rules of this kind of phone"). The owner is not
 a programmer. PERFORMANCE COMES FIRST: every ms saved goes back into sharpness (the phone sat at its 0.75 MP sharpness floor 92 % of the
 time with 17.4 ms of work at full clock against a ceiling of 8-11 ms, build 222; round 1 aimed to bring the ground to about 13.5-15.5).
-Read HANDOVER.md first, then the parts of NOTES.md you need, BRIEF.md, and the previous plan ${A.prior} (what was done, what was
-deferred and why). The notes of the packages merged last round are in notes/. Development branch ccr-b27f577a-uc4k9k at ${A.sha}
-(round ${A.round} starts from it).
+THE CODE TO READ is the checkout ${A.code || '/home/user/biomesss'} (${A.codeNote || 'the development branch'}); all paths
+and line numbers below refer to it. Read HANDOVER.md there first, then the parts of NOTES.md you need, BRIEF.md, and the previous plan
+${A.prior} (what was done, what was deferred and why). The notes of the packages merged last round are in notes/. Development branch
+ccr-b27f577a-uc4k9k at ${A.sha} (round ${A.round} starts from it).
 
 THE AUDIT OF THIS BUILD: ${A.audit} holds the reports of the auditors (lenses ${(A.lenses || []).join(', ')}), each finding checked by
 its auditor. Leads gathered from the last round's reviews: ${A.leads}.
