@@ -4,6 +4,11 @@
 // and snow tiles each scenario skipped (sandSkipped: tile-runs summed over the scenario with rest on).
 // node tools/phys.cjs tools/tests/rest-ab.js --url "?place=prairie&nogov&nofolk&sched=2" --out shots/ab.png --w 1204 --h 540
 // Pick scenarios with &ab=dry,water,... (default: all that fit the place); &abn=N scales the steps (default 1).
+// Timing (SwiftShader, two browsers at once): about 3-5 min a scenario (both passes), so the full set (22) takes about
+// 1.5 h and does not fit one 45-55 min run. Run it in groups, e.g.
+//   &ab=dry,water,pond,ice,fireSnow   &ab=burn,rain,rewind,slow,portal   &ab=lift,crush,weightless,rim,off
+//   &ab=sched,shift,liftDrop,diagWind   &ab=shed,gravRelease   (the last four of these are sand and snow's EMPTY tiles)
+// Each scenario's verdict is printed (console) as it finishes, so a run cut short still says what it found.
 const sim = g.engine.sim, dev = g.device || sim.device, n = g.map.n, cell = g.map.cell, size = g.map.size;
 const q = new URLSearchParams(location.search);
 const scale = +(q.get('abn') || 1);
@@ -143,6 +148,7 @@ for (const name of want) {
   const bad = Object.keys(one.off).filter(k => one.off[k] !== one.on[k]);
   res.scenarios[name] = bad.length ? { differ: bad, detail: one.detail } : 'same';
   if (sandW) (res.sandSkipped || (res.sandSkipped = {}))[name] = sandSkips + ' in ' + sandRuns + ' runs';
+  console.log(`verdict ${name}: ${bad.length ? 'DIFFER ' + bad.join(' ') : 'same'}${sandW ? ', sand tiles skipped ' + sandSkips + ' in ' + sandRuns + ' runs' : ''}`);
 }
 sim.rest = true; sim.reset();
 res.allSame = Object.values(res.scenarios).every(v => v === 'same');
