@@ -111,6 +111,20 @@ textures.
 - `?clouds=N` is not added to knobs.js's "do not remember levels" list (governor's file). With `?nogov`, which the
   picture tests use, nothing is remembered anyway.
 
+## After the review (round 1)
+
+- **The home cloud ground is kept per world** (`W.cloudG0`, cloudground.js). The review said `meta.home` is never
+  set. In fact every world sets it (prairie, desert, snow and proto metas; map.js passes it on). But an engine made
+  after the window had moved away from home fell back to the coarse world's figure for the home window, a few
+  metres off (23 m in the snow). Now the figure is worked out once per world, when it loads at home, and every
+  later engine for the same world reuses it.
+- **Engine.destroy** frees the cloud histories (an array) and the cloud noise (shape, detail, weather, blue noise):
+  about 25 MB at phone size that leaked per place change, Quick check or benchmark start.
+- **The menu's Reset** calls `engine.resetSky()`: the storm, the whirls' turn, the winds' push and bent time's lag
+  are cleared, and the shadow map and history are made afresh. Before, a storm built to 1 kept its tower and shadow
+  for up to 40 s. It is one call in main.js's reset branch.
+- **Storm-edge speckle:** being measured (a variant where the pixel the march took keeps at least 0.28 while a storm is up, against the current code, on the same merged build); the result follows in the next commit.
+
 ## For the coordinator: merging
 
 - `src/main.js`: my only line, `if (params.has('clouds')) governor.force('clouds', ...)`, is now right after `addKnobs(...)` (merged with the governor package's move of the table into knobs.js; the conflict there is resolved in my merge commit). It needs the 'clouds' knob to exist.
