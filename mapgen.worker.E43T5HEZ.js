@@ -995,7 +995,7 @@ var RANGES = [
   [16900, 5e3, 1500, 650, 1.1]
   // a jebel standing in the erg
 ].map(([x, z, a, b, t]) => ({ x, z, a, b, c: Math.cos(t), s: Math.sin(t) }));
-var MESAS = [[10600, 3300, 5e3, 1800], [6e3, 14600, 1700, 2300], [14300, 17600, 1900, 1400], [7400, 7300, 1300, 1e3]];
+var MESAS = [[10600, 3300, 5e3, 1800], [6e3, 14600, 1700, 2300], [14300, 17600, 1900, 1400], [7400, 7300, 1300, 1e3], [13800, 7900, 1300, 1e3]];
 var OASES = [[4800, 13600], [1e4, 4880], [16880, 8140], [8540, 16720], [18340, 13280]];
 function rangeE(x, z, sd) {
   const wx = x + 1100 * fbmF(x / 3e3, z / 3e3, 2, sd + 31), wz = z + 1100 * fbmF(x / 3e3 + 3.3, z / 3e3, 2, sd + 32);
@@ -1006,12 +1006,15 @@ function rangeE(x, z, sd) {
   }
   return Math.sqrt(e) + (e < 6 ? 1.2 * fbmF(x / 1500, z / 1500, 3, sd + 34) : 0);
 }
+var JX = 16900;
+var JZ = 5e3;
 function rangeH(x, z, sd, e = rangeE(x, z, sd)) {
   if (e > 1.7) return 0;
+  const jx = x - JX, jz = z - JZ, jd = jx * jx + jz * jz, boost = jd < 9e6 ? 1 + 0.75 * SM2(3e3, 500, Math.sqrt(jd)) : 1;
   const core = SM2(1.15, 0.4, e), bar = 0.84 - 0.42 * core + 0.1 * SM2(1.15, 1.7, e);
   const rid = ridgedF(x / 1700, z / 1700, 6, sd + 30);
   const up = rid - bar;
-  return (up > 0 ? 880 * Math.pow(up, 1.15) * (0.45 + 0.55 * core) : 0) + 14 * core;
+  return ((up > 0 ? 880 * Math.pow(up, 1.15) * (0.45 + 0.55 * core) : 0) + 14 * core) * boost;
 }
 var playaO = (x, z, sd) => 1.1 * fbmF(x / 1600, z / 1600, 3, sd + 64) + 0.3 * fbmF(x / 450, z / 450, 2, sd + 65);
 function lowland(x, z, sd, re, po) {
@@ -1471,6 +1474,9 @@ function worldLand(r, a, x, z, sd, fine, o) {
     const dx = x - C, dz = z - C, far = SM2(1900, 3300, Math.sqrt(dx * dx + dz * dz)), patch = SM2(0.05, 0.45, nA) * far * (1 - face);
     rock = Math.max(on * (1 - 0.25 * patch), SM2(-0.06, 0, p) * 0.5);
     gravel = gravel * (1 - on) + on * (0.25 * far + 0.6 * patch);
+    const streak = on * (1 - face) * far * SM2(0.04, 0.34, nS + 0.3 * nA + 0.15 * det);
+    rock *= 1 - 0.85 * streak;
+    gravel *= 1 - 0.6 * streak;
     foot = SM2(-0.07, -0.01, p) * SM2(0.12, 0, w);
     flat = 1 - face;
   }
@@ -1596,7 +1602,7 @@ var meta3 = {
   look: "desert",
   devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
-  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 17e-5], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },
+  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.68, 0.44, 15e-5], hazeHeight: 420, hazeFloor: 18, farHaze: 13e3, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },
   // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.3, shed: 0 },
   // shed: how readily crowns drop leaves in a calm (palms do not)
@@ -1612,9 +1618,9 @@ var SM3 = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 var OAS = null;
-var oases = (seed) => OAS && OAS.seed === seed ? OAS.list : (OAS = { seed, list: OASES.map(([x, z]) => {
-  const lo = macro(x, z, seed, seed + 1e3);
-  return { x, z, lo, pool: lo - 1.3 };
+var oases = (seed) => OAS && OAS.seed === seed ? OAS.list : (OAS = { seed, list: OASES.map(([x, z], q) => {
+  const lo = macro(x, z, seed, seed + 1e3), a = 6.283 * (Math.sin(q * 12.9898 + seed * 0.37) * 43758.5453 % 1);
+  return { x, z, lo, pool: lo - 1.3, ca: Math.cos(a), sa: Math.sin(a) };
 }) }).list;
 function trim(n, ground, layers) {
   const T = new Float32Array(n * n);
@@ -1642,7 +1648,7 @@ function generate3(v, seed, progress, info) {
   const hr = homeRange(v), HS = hr ? homeSetup(v, seed, hr) : null;
   const WG = worldGrid(v, seed, coarse), rowW = new Float32Array(n * WCH);
   const DG = drainGrid(v, seed), rowD = new Float32Array(n * 3);
-  const OA = oases(seed).filter((o) => o.x > v.x0 - 700 && o.z > v.z0 - 700 && o.x < v.x0 + n * cell + 700 && o.z < v.z0 + n * cell + 700);
+  const OA = oases(seed).filter((o) => o.x > v.x0 - 1e3 && o.z > v.z0 - 1e3 && o.x < v.x0 + n * cell + 1e3 && o.z < v.z0 + n * cell + 1e3);
   const x1 = v.x0 + n * cell, z1 = v.z0 + n * cell;
   const PL = PLAYAS.filter((b) => {
     const R = Math.max(b.a, b.b) * 1.45;
@@ -1699,7 +1705,7 @@ function generate3(v, seed, progress, info) {
           aloe *= 1 - inBed * 0.7;
           thorn *= 1 - inBed;
         }
-        if (wH < 1 && fine) {
+        if (wH < 1) {
           const lowW = SM3(35, 8, inc) * (1 - wH);
           const nB = rowW[i * WCH + 13], nT = rowW[i * WCH + 14];
           scrub = Math.max(scrub, SM3(hw - 3, hw + 5, dd) * SM3(hw + 50, hw + 14, dd) * SM3(-0.05, 0.3, nB + 0.1) * lowW * 0.6);
@@ -1733,24 +1739,28 @@ function generate3(v, seed, progress, info) {
       }
       for (let q = 0; q < OA.length; q++) {
         const oa = OA[q], ax = x - oa.x, az = z - oa.z, d2 = ax * ax + az * az;
-        if (d2 > 640 * 640) continue;
-        const nB = rowW[i * WCH + 13];
-        const od = Math.sqrt(d2) + nB * 12, oasis = SM3(340, 160, od) * (1 - rock * 0.5);
+        if (d2 > 960 * 960) continue;
+        const nB = rowW[i * WCH + 13], nT = rowW[i * WCH + 14], nA = rowW[i * WCH + 12];
+        const ou = (ax * oa.ca + az * oa.sa) / 1.8, ow2 = (az * oa.ca - ax * oa.sa) / 0.85, odP = Math.sqrt(d2) + nB * 12;
+        const od = Math.min(Math.sqrt(ou * ou + ow2 * ow2), Math.sqrt(d2) * 1.4) + nB * 12 + nA * 60, near = SM3(30, 10, Math.abs(h - oa.lo)), oasis = SM3(420, 190, od) * (1 - rock * 0.6) * Math.max(near, SM3(260, 140, od));
         h = h * (1 - oasis) + oa.lo * oasis;
-        h -= SM3(96, 18, od) * 4.6;
-        h += SM3(140, 104, od) * SM3(72, 104, od) * 0.7;
-        sand *= (1 - SM3(300, 185, od)) * (1 - SM3(75, 40, od) * 0.8);
-        rock *= 1 - SM3(200, 120, od);
-        gravel *= 1 - SM3(200, 100, od);
-        const patch = nB, lush = SM3(270, 120, od) * SM3(48, 64, od);
-        grass = Math.max(grass, lush * (0.55 + 0.45 * SM3(-0.3, 0.3, patch)));
-        palm = Math.max(palm, SM3(52, 68, od) * SM3(250, 120, od) * SM3(-0.22, 0.14, rowW[i * WCH + 14] + 0.08));
-        reed = Math.max(reed, SM3(104, 86, od) * SM3(56, 70, od) * (0.5 + 0.5 * SM3(-0.3, 0.2, patch)));
-        thorn = Math.max(thorn, SM3(600, 320, od) * SM3(170, 250, od) * 0.65 * SM3(0, 0.34, rowW[i * WCH + 14] + 0.12));
+        h -= SM3(150, 26, odP) * 4.6;
+        h += SM3(200, 160, odP) * SM3(120, 160, odP) * 0.7;
+        const open = oasis * near;
+        sand *= (1 - SM3(470, 280, od) * near) * (1 - SM3(110, 60, odP) * 0.8);
+        rock *= 1 - SM3(300, 170, od) * near;
+        gravel *= 1 - SM3(300, 150, od) * near;
+        const patch = nB, lush = SM3(440, 200, od) * SM3(70, 92, odP) * Math.max(open, SM3(260, 160, od));
+        grass = Math.max(grass, lush * (0.55 + 0.45 * SM3(-0.3, 0.3, patch)) * SM3(290, 210, odP));
+        green = Math.max(green, lush * 0.8);
+        fuel = Math.max(fuel, lush * 0.5);
+        palm = Math.max(palm, SM3(76, 96, odP) * SM3(410, 220, od) * SM3(-0.22, 0.14, nT + 0.08 + 0.15 * SM3(320, 120, od)) * Math.max(open, SM3(260, 160, od)));
+        reed = Math.max(reed, SM3(150, 124, odP) * SM3(80, 100, odP) * (0.5 + 0.5 * SM3(-0.3, 0.2, patch)));
+        thorn = Math.max(thorn, SM3(950, 560, od) * SM3(300, 420, od) * 0.65 * SM3(0, 0.34, nT + 0.12));
         green = Math.max(green, lush * (0.6 + 0.4 * SM3(-0.2, 0.4, patch)) + palm * 0.5);
         fuel = Math.max(fuel, grass * 0.9, reed * 0.5);
-        if (od < 110 && h < oa.pool) water = oa.pool - h;
-        wet = Math.max(wet, water > 0 ? 1 : 0.8 * SM3(2.5, 0.3, h - oa.pool) * SM3(200, 100, od));
+        if (odP < 158 && h < oa.pool) water = oa.pool - h;
+        wet = Math.max(wet, water > 0 ? 1 : 0.8 * SM3(2.5, 0.3, h - oa.pool) * SM3(320, 160, od));
       }
       ground[k] = h;
       layers[k * 4] = sand > 0 ? sand : 0;
@@ -2526,6 +2536,7 @@ function lowest(net, x, z, amp, out, extra = null) {
   out[4] = seg[ob + 14];
   out[5] = DD[bq];
   out[7] = w1 * WW[bq] + w2 * WW[j];
+  out[9] = q2 >= 0 ? e2 - best : 1e4;
   let gl = -Infinity;
   for (let q = 0; q < nq; q++) {
     const over = E[q] - best;
@@ -2606,7 +2617,15 @@ var W_LAKE = 4;
 var W_GLACIER = 5;
 var W_EDGE = 6;
 var W_ICE = 7;
-var W_CHANNELS = 8;
+var W_RIDGE = 8;
+var W_CHANNELS = 9;
+var HORNS = [{ x: 15650, z: 7700, h: 950, r: 1700, a: 0.5 }, { x: 4300, z: 12300, h: 700, r: 1400, a: 1.1 }].map((H, i) => ({ ...H, i }));
+function hornH(H, dx, dz, d) {
+  const th = Math.atan2(dz, dx) - H.a, c = 0.5 + 0.5 * Math.cos(4 * th);
+  const reach = H.r * (0.64 + 0.36 * c * c);
+  const t = Math.max(0, 1 - (Math.sqrt(d * d + 90 * 90) - 90) / reach);
+  return H.h * Math.pow(t, 1.4);
+}
 var cache2 = /* @__PURE__ */ new Map();
 function worldOf(seed) {
   let w = cache2.get(seed);
@@ -2621,6 +2640,15 @@ function make(seed) {
   const net = network2(seed), relief = net.relief;
   const N2 = noiseOf(seed + 503), N3 = noiseOf(seed + 507);
   const tmp = new Float64Array(10);
+  const hb = HORNS.map((H) => {
+    let lo = Infinity;
+    for (let q = 0; q < 96; q++) {
+      const a = q * 0.4, rr = H.r * (0.3 + 0.7 * (q * 7 % 12) / 11);
+      lowest(net, H.x + Math.cos(a) * rr, H.z + Math.sin(a) * rr, relief(H.x, H.z)[0], tmp);
+      lo = Math.min(lo, tmp[1]);
+    }
+    return lo;
+  });
   const couloir = (s, u, chain) => {
     const c = 1 - Math.abs(N2.gn(s / 210 + chain % 997 * 0.731, 0.37));
     return 46 * c * c * c * smooth2(25, 170, u) * (0.55 + 0.45 * N3.gn(s / 500, u / 350));
@@ -2636,6 +2664,13 @@ function make(seed) {
     h -= cou * (0.6 + 0.4 * up);
     const lift = edge * edge * (520 + 430 * rg);
     h += lift;
+    for (const H of HORNS) {
+      const dx = x - H.x, dz = z - H.z, d2 = dx * dx + dz * dz;
+      if (d2 < H.r * H.r) {
+        const hc = hornH(H, dx, dz, Math.sqrt(d2)) * smooth2(hb[H.i] + 20, hb[H.i] + 260, e);
+        h += hc * (1 + 0.16 * (N3.ridged(x / 300 + 5.5, z / 300, 2) - 0.45));
+      }
+    }
     out[o + W_H] = h;
     out[o + W_FLOOR] = f + lift;
     out[o + W_U] = u;
@@ -2646,6 +2681,7 @@ function make(seed) {
     out[o + W_GLACIER] = top;
     out[o + W_ICE] = Math.max(0, top - h);
     out[o + W_EDGE] = edge;
+    out[o + W_RIDGE] = Math.min(200, tmp[9]);
   };
   return { net, node };
 }
@@ -2844,6 +2880,7 @@ var meta4 = {
     fog: [0.8, 0.86, 0.94, 22e-5],
     hazeHeight: 320,
     hazeFloor: 30,
+    farHaze: 16500,
     exposure: 0.42,
     leaf: [0.1, 0.17, 0.1, 0.15],
     dust: [0.94, 0.96, 1]
@@ -2980,6 +3017,51 @@ function restSnow(n, cell, ground, layers, ice, tan) {
     if (j < n - 1) add(k + n);
   }
 }
+var BL = { snow: 0, rock: 0, scree: 0, green: 0, turf: 0 };
+var SUNX = -0.857;
+var SUNZ = 0.514;
+function beyondLook(x, z, h, gx, gz, slope, ridge, glac, on, iceHere, snow, rock, scree, green, M, coarse) {
+  const sl = coarse ? slope * 1.2 : slope;
+  const sunny = slope > 0.02 ? -(gx * SUNX + gz * SUNZ) / slope * smooth2(0.06, 0.3, sl) : 0;
+  const line = 560 + 230 * sunny + 150 * M.gn(x / 2600 + 7.1, z / 2600);
+  const above = smooth2(line - 140, line + 40, h);
+  const drift = smooth2(0.1, 0.5, M.gn(x / 160 - 3.3, z / 160)) * smooth2(line - 300, line - 40, h);
+  let sn = snow * (above + (1 - above) * 0.55 * drift);
+  let rk = rock, sc = scree, gr2 = green, tf = 0;
+  if (sl > 0.45) rk = Math.max(rk, smooth2(0.62, 1, sl));
+  const bare = (1 - above) * (on === 0 ? 1 : 0) * (1 - drift);
+  sc = Math.max(sc, bare * (0.35 + 0.4 * smooth2(0.3, 0.6, sl)));
+  if (h > 60) {
+    const alp = bare * smooth2(0.7, 0.3, sl) * smooth2(60, 120, h) * (0.6 + 0.4 * smooth2(-0.3, 0.3, M.gn(x / 420 + 1.7, z / 420)));
+    gr2 = Math.max(gr2, 0.38 * alp);
+    tf = 0.22 * alp;
+  }
+  if (sl > 0.36 && on === 0) {
+    const ph = (h + 40 * M.gn(x / 1100 - 9.2, z / 1100)) / (110 + 20 * M.gn(x / 3e3, z / 3e3 + 4.4)), t = ph - Math.floor(ph);
+    const band = smooth2(0, 0.04, t) * smooth2(0.32, 0.24, t) * smooth2(0.36, 0.6, sl) * smooth2(120, 260, h);
+    sn *= 1 - 0.9 * band;
+    rk = Math.max(rk, 0.95 * band);
+  }
+  if (ridge < 40 && h > 150) {
+    const crest = smooth2(40, 6, ridge) * smooth2(150, 400, h), windward = smooth2(-0.1, 0.25, gx * 0.976 + gz * 0.217);
+    const scour = crest * (0.45 + 0.55 * windward);
+    sn *= 1 - 0.85 * scour;
+    rk = Math.max(rk, 0.75 * scour * smooth2(0.15, 0.4, sl));
+    sc = Math.max(sc, 0.6 * scour);
+  }
+  if (glac > -8 && glac < 5 && (on === 3 || on === 0) && iceHere < 6) {
+    const mor = smooth2(-8, -2, glac) * smooth2(5, 1, glac);
+    sn *= 1 - 0.9 * mor;
+    sc = Math.max(sc, mor);
+    rk = Math.max(rk, 0.3 * mor);
+  }
+  BL.snow = sn;
+  BL.rock = Math.min(1, rk);
+  BL.scree = Math.min(1, sc);
+  BL.green = gr2;
+  BL.turf = tf;
+  return BL;
+}
 function generate4(v, seed, progress, info) {
   const coarse = !!(info && info.coarse), fine = !coarse;
   const n = v.n, cell = v.cell, x0 = v.x0, z0 = v.z0, size = n * cell, N = n * n;
@@ -3101,11 +3183,21 @@ function generate4(v, seed, progress, info) {
       if ((on === 1 || on === 3) && sd > 6) snow = 0.06 + 0.1 * Math.max(0, M.gn(x / 25 + 35.7, z / 25));
       else if (on === 1 || on === 2 || iceHere > 0 && on === 0) snow = 0;
       snow = Math.max(0, snow);
-      const rock = slope < 0.5 ? 0 : Math.max(smooth2(0.75, 1.15, slope), smooth2(0.5, 0.9, slope) * smooth2(0.2, 0.6, (fine ? M.fbm(x / 38 - 47.9, z / 38, 3) : 0) + 0.3));
-      const scree = smooth2(0.38, 0.62, slope) * (1 - rock) + smooth2(10, 3, sd) * 0.9;
+      let rock = slope < 0.5 ? 0 : Math.max(smooth2(0.75, 1.15, slope), smooth2(0.5, 0.9, slope) * smooth2(0.2, 0.6, (fine ? M.fbm(x / 38 - 47.9, z / 38, 3) : 0) + 0.3));
+      let scree = smooth2(0.38, 0.62, slope) * (1 - rock) + smooth2(10, 3, sd) * 0.9;
       const low = 1 - smooth2(meta4.snowLine - 30, meta4.snowLine + 5, h);
       const patch = low > 0 && fine ? M.fbm(x / 40 + 59.5, z / 40, 3) : 0;
-      const green = on === 2 ? 0 : low * smooth2(0.5, 0.2, slope) * (0.55 + 0.45 * smooth2(-0.3, 0.3, patch));
+      let green = on === 2 ? 0 : low * smooth2(0.5, 0.2, slope) * (0.55 + 0.45 * smooth2(-0.3, 0.3, patch));
+      let turf = 0, alpG = 0;
+      const far = smooth2(0, 500, -inside(x, z));
+      if (far > 0) {
+        const B = beyondLook(x, z, h, gx, gz, slope, L.lin(x, z, W_RIDGE), on === 3 || on === 0 ? L.lin(x, z, W_GLACIER) - h : -99, on, iceHere, snow, rock, scree, green, M, coarse);
+        snow += (B.snow - snow) * far;
+        rock += (B.rock - rock) * far;
+        scree += (B.scree - scree) * far;
+        alpG = B.green * far;
+        turf = B.turf * far;
+      }
       let clear = smooth2(6, 14, sd);
       if (w > 0) clear += (Math.min(smooth2(8, 22, hd + (hs > sLake + 150 ? 0 : 100)), clear) - clear) * w;
       const bare = on === 1 || on === 2 || iceHere > 0 ? 0 : 1;
@@ -3124,7 +3216,7 @@ function generate4(v, seed, progress, info) {
       layers[k * 4 + 1] = snow;
       ice[k] = iceHere;
       damp[k] = Math.round(255 * Math.min(1, wet));
-      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5) * (snow > 0.3 ? 0.4 : 1) * bare;
+      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5 + turf) * (snow > 0.3 ? 0.4 : 1) * bare;
       soil[k * 4 + 1] = rock;
       soil[k * 4 + 2] = damp[k] / 255;
       soil[k * 4 + 3] = Math.min(1, pines);
@@ -3135,7 +3227,7 @@ function generate4(v, seed, progress, info) {
       }
       paint[k * 4] = Math.round(255 * rock);
       paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree));
-      paint[k * 4 + 3] = Math.round(255 * Math.min(1, green));
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, alpG)));
     }
   }
   if (progress) progress(0.9);
@@ -3289,6 +3381,21 @@ var CREEKS = [
   { pts: [[12300, 19300], [12500, 18400], [12700, 17400], [12850, 16400], [12950, 15500]] },
   { pts: [[2100, 3900], [2350, 5e3], [2500, 6100], [2450, 6800]] }
 ];
+var MOUNTS = [
+  // north-east, in the opening view: a broad mesa and a cluster of buttes, and the Pine Hills beyond them
+  { kind: "butte", x: 13350, z: 8150, r: 650, h: 185 },
+  { kind: "butte", x: 14450, z: 7300, r: 300, h: 165 },
+  { kind: "butte", x: 14750, z: 8400, r: 180, h: 150 },
+  { kind: "butte", x: 13950, z: 9250, r: 70, h: 120 },
+  { kind: "dome", x: 17700, z: 5900, r: 2300, h: 450 },
+  // north: a cuesta whose face looks south, toward the start
+  { kind: "cuesta", x: 9300, z: 7e3, x2: 12500, z2: 6100, h: 115, back: 1100 },
+  // north-west: a second dome; south, beyond the river: buttes; south-east: a butte
+  { kind: "dome", x: 6900, z: 4600, r: 1700, h: 300 },
+  { kind: "butte", x: 10350, z: 17650, r: 420, h: 165 },
+  { kind: "butte", x: 9650, z: 18250, r: 190, h: 125 },
+  { kind: "butte", x: 14150, z: 12950, r: 300, h: 140 }
+];
 var cache4 = /* @__PURE__ */ new Map();
 function prairieWorld(seed) {
   let w = cache4.get(seed);
@@ -3325,6 +3432,77 @@ function build2(seed) {
     }
   };
   const n1 = (t, k) => fbm(t, 0.37 + k * 3.1, 2, seed + 300 + k);
+  const mounts = W2.mounts = MOUNTS.map((m, mi) => {
+    const r0 = (k) => rand2(mi, 11, seed * 31 + k * 7919);
+    const M = { ...m, lob: [0.1 + 0.1 * r0(0), r0(1) * 6.283, 0.06 + 0.07 * r0(2), r0(3) * 6.283, 0.04 * r0(4), r0(5) * 6.283] };
+    if (m.kind === "cuesta") {
+      const dx = m.x2 - m.x, dz = m.z2 - m.z, L = Math.hypot(dx, dz);
+      Object.assign(M, { len: L, ux: dx / L, uz: dz / L, cx: (m.x + m.x2) / 2, cz: (m.z + m.z2) / 2, reach: L / 2 + m.back + 400 });
+    } else {
+      M.cx = m.x;
+      M.cz = m.z;
+      M.reach = m.kind === "butte" ? m.r * 2.6 + 120 : m.r * 1.25 + 100;
+    }
+    return M;
+  });
+  const MG = 1024, MN = Math.ceil(WORLD / MG), mgrid = Array.from({ length: MN * MN }, () => []);
+  for (const M of mounts) {
+    const i0 = Math.max(0, Math.floor((M.cx - M.reach) / MG)), i1 = Math.min(MN - 1, Math.floor((M.cx + M.reach) / MG));
+    const j0 = Math.max(0, Math.floor((M.cz - M.reach) / MG)), j1 = Math.min(MN - 1, Math.floor((M.cz + M.reach) / MG));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) mgrid[j * MN + i].push(M);
+  }
+  const mountsAt = (x, z) => {
+    const i = Math.floor(x / MG), j = Math.floor(z / MG);
+    return i < 0 || j < 0 || i >= MN || j >= MN ? null : mgrid[j * MN + i];
+  };
+  const mountClear = (x, z, r) => {
+    const l = mountsAt(x, z);
+    if (!l) return true;
+    for (const M of l) if (Math.hypot(x - M.cx, z - M.cz) < M.reach + r) return false;
+    return true;
+  };
+  W2.mountClear = mountClear;
+  const mountApply = (M, x, z, s, o) => {
+    const dx = x - M.cx, dz = z - M.cz;
+    if (dx * dx + dz * dz > M.reach * M.reach) return;
+    const g = s.gully;
+    if (M.kind === "butte") {
+      const a = atan2f(dz, dx), L = M.lob;
+      const rr = M.r * (1 + L[0] * Math.cos(2 * a + L[1]) + L[2] * Math.cos(3 * a + L[3]) + L[4] * Math.cos(5 * a + L[5])) * (1 + 0.16 * s.mid + 0.05 * s.swell);
+      const rho = Math.sqrt(dx * dx + dz * dz) / rr;
+      if (rho > 2.5) return;
+      const cap = smooth(1, 0.9, rho), apron = rho < 1 ? 1 : Math.pow(Math.max(0, 1 - (rho - 1) / 1.45), 2.1);
+      let hh = M.h * (0.7 * apron + 0.3 * cap) + 2.5 * smooth(0.9, 0, rho);
+      const scour = smooth(0.95, 1.15, rho) * smooth(2.4, 1.6, rho);
+      hh -= M.h * 0.16 * g * g * scour;
+      o.mh += hh;
+      o.esc = Math.max(o.esc, smooth(0.8, 0.94, rho) * smooth(1.12, 1, rho), 0.5 * scour * smooth(0.1, 0.5, g));
+      o.hill = Math.max(o.hill, 1.3 * smooth(1, 1.1, rho) * smooth(2.4, 1.5, rho));
+      o.bench = Math.max(o.bench, cap);
+    } else if (M.kind === "dome") {
+      const a = atan2f(dz, dx), L = M.lob;
+      const rr = M.r * (1 + L[0] * 0.8 * Math.cos(2 * a + L[1]) + L[2] * Math.cos(3 * a + L[3])) * (1 + 0.1 * s.mid);
+      const rho = Math.sqrt(dx * dx + dz * dz) / rr;
+      if (rho > 1.15) return;
+      const t = Math.max(0, 1 - rho), body = t * t * (3 - 2 * t);
+      let hh = M.h * (0.88 * body + 0.12 * Math.pow(t, 0.5)) * (1 + 0.22 * s.mid * smooth(0.7, 0.2, rho));
+      hh -= M.h * 0.22 * g * g * smooth(0.15, 0.45, rho) * smooth(1.05, 0.75, rho);
+      o.mh += hh * smooth(1.15, 1, rho);
+      o.hill = Math.max(o.hill, 1.8 * smooth(1.05, 0.8, rho) * smooth(0, 0.12, rho));
+      o.esc = Math.max(o.esc, 0.8 * smooth(0.18, 0.04, rho + 0.1 * s.swell), 0.5 * smooth(0.25, 0.6, g) * smooth(0.2, 0.4, rho) * smooth(0.95, 0.7, rho));
+    } else {
+      const along2 = dx * M.ux + dz * M.uz, lat = dx * M.uz - dz * M.ux + 120 * s.mid + 30 * s.swell;
+      const end = smooth(M.len / 2 + 350, M.len / 2 - 250, Math.abs(along2));
+      if (end <= 0) return;
+      const back = lat < 0 ? 1 : Math.pow(Math.max(0, 1 - lat / M.back), 1.6);
+      const talus = lat > -45 ? 1 : Math.pow(Math.max(0, 1 - (-45 - lat) / 400), 1.9), capF = 0.34 * smooth(-0.15, 0.2, s.swell + 0.4 * s.mid);
+      let hh = M.h * end * back * ((1 - capF) * talus + capF * smooth(-45, -5, lat));
+      hh -= M.h * 0.22 * g * g * smooth(-440, -70, lat) * smooth(10, -40, lat) * end;
+      o.mh += hh;
+      o.esc = Math.max(o.esc, end * smooth(-70, -35, lat) * smooth(20, 0, lat) * capF * 2.9, 0.45 * end * smooth(0.15, 0.5, g) * smooth(-400, -120, lat) * smooth(0, -60, lat));
+      o.hill = Math.max(o.hill, 1.5 * end * smooth(-440, -240, lat) * smooth(-30, -80, lat), 0.35 * end * smooth(0, 120, lat) * smooth(M.back, M.back * 0.4, lat));
+    }
+  };
   const DT = 20, ac = curve(AXIS), AX = [], AZ = [];
   {
     let q = 0;
@@ -3381,10 +3559,10 @@ function build2(seed) {
   W2.axisAt = axisAt;
   const CS = 6, CX = [], CZ = [], CT = [], CL = [];
   {
-    const NB2 = 200, BT = [], BL = [];
+    const NB2 = 200, BT = [], BL2 = [];
     for (let b = 0; b < NB2; b++) {
       BT.push(0.5 + 1 * Math.pow(rnd(b, 5, 0), 0.7));
-      BL.push(1e3 + 1700 * rnd(b, 5, 1));
+      BL2.push(1e3 + 1700 * rnd(b, 5, 1));
     }
     let x = AX[0], z = AZ[0], q = 0, ph = -Math.PI / 2;
     for (let it = 0; it < 3e4; it++) {
@@ -3408,7 +3586,7 @@ function build2(seed) {
       const ends = smooth(700, 3e3, edgeDist(ax, az));
       const pb = (ph + Math.PI / 2) / Math.PI, b = Math.min(NB2 - 2, Math.floor(pb)), fb = smooth(0, 1, pb - b);
       const th0 = (BT[b] + (BT[b + 1] - BT[b]) * fb) * ends + 0.3 * (1 - ends);
-      const L = BL[b] + (BL[b + 1] - BL[b]) * fb;
+      const L = BL2[b] + (BL2[b + 1] - BL2[b]) * fb;
       ph += CS * 2 * Math.PI / L;
       let th = th0 * Math.sin(ph) + th0 * th0 * th0 * (0.045 * Math.cos(3 * ph) - 0.015 * Math.sin(3 * ph));
       th -= Math.max(-0.25, Math.min(0.25, lat / 4e3));
@@ -3439,7 +3617,7 @@ function build2(seed) {
       }
       const ends = smooth(700, 3e3, edgeDist(AX[q], AZ[q]));
       HW[q] = Math.max(360, m / c + 240 + 70 * n1(q * DT / 5e3, 2));
-      BW[q] = (150 + 230 * smooth(-0.25, 0.25, n1(q * DT / 4e3, 3))) * ends + 240 * (1 - ends);
+      BW[q] = (95 + 150 * smooth(-0.25, 0.25, n1(q * DT / 4e3, 3))) * ends + 240 * (1 - ends);
     }
   }
   let VMAX = 0;
@@ -3489,7 +3667,21 @@ function build2(seed) {
         o.bench = pm * smooth(-0.2, 1.2, u1);
         o.foot = pm * Math.max(smooth(-2.2, -1.1, u1) * smooth(0, -0.4, u1), smooth(-2.2, -1.1, u2) * smooth(0, -0.4, u2));
       }
+      if (s.dAx < VMAX + 1700 && hd > 0) {
+        const top = tab(HW, s.tS) + tab(BW, s.tS), brk = smooth(top + 1700, top + 120, s.dAx) * smooth(top - 100, top + 40, s.dAx) * smooth(10, 210, hd);
+        if (brk > 0) {
+          const g = s.gully;
+          wt += brk * (38 - 44 * g * g) * (0.75 + 0.5 * smooth(-0.3, 0.3, s.mid));
+          o.e = Math.max(o.e, 0.55 * brk * smooth(0.25, 0.6, g));
+        }
+      }
       h += wt * ow;
+      const ml = mountsAt(x, z);
+      if (ml && ml.length && hd > 0) {
+        o.mh = 0;
+        for (const M of ml) mountApply(M, x, z, s, o);
+        h += o.mh * ow * smooth(10, 210, hd);
+      }
     }
     const near2 = s.dAx < VMAX + 900;
     const hw = near2 ? tab(HW, s.tS) : 0, bw = near2 ? tab(BW, s.tS) : 0;
@@ -3517,7 +3709,7 @@ function build2(seed) {
     if (valley && s.dAx < VMAX) {
       const band = smooth(hw - 90, hw + 30, s.dAx) * smooth(hw + bw + 60, hw + bw - 60, s.dAx);
       const dEff = s.dAx - 110 * (s.gully - 0.4) * band;
-      const vm = smooth(hw + bw, hw, dEff);
+      const vm = 0.68 * smooth(hw + bw, hw + 0.5 * bw, dEff) + 0.32 * smooth(hw + 0.5 * bw, hw - 0.1 * bw, dEff);
       if (vm > 0) {
         const vl = tab(VL, s.tS);
         h += (vl + 0.55 * s.det - h) * vm;
@@ -3531,7 +3723,7 @@ function build2(seed) {
     return h;
   }
   W2.land = land;
-  const needGully = (x, z, dAx) => dAx < VMAX + 300 || edgeDist(x, z) < 4300;
+  const needGully = (x, z, dAx) => dAx < VMAX + 1800 || edgeDist(x, z) < 4300 || !mountClear(x, z, 0);
   W2.needGully = needGully;
   const sampleExact = (x, z, s) => {
     s.big = NZ.big(x, z);
@@ -3918,7 +4110,7 @@ function build2(seed) {
     for (const L of lakeB.at(x, z) || []) lakeApply(L, x, z, st, S0.mid, S0.swell);
     return st.h;
   };
-  const clear = (x, z, r) => homeDist(x, z) > r + 150 && edgeDist(x, z) > 2300 + r && minLakeRho(x, z) > 1.85 + r / 400 && creekDist(x, z) > r + 560 && riverClear(x, z, r);
+  const clear = (x, z, r) => mountClear(x, z, r + 60) && homeDist(x, z) > r + 150 && edgeDist(x, z) > 2300 + r && minLakeRho(x, z) > 1.85 + r / 400 && creekDist(x, z) > r + 560 && riverClear(x, z, r);
   const riverClear = (x, z, r) => {
     const s = {};
     axisAt(x, z, s);
@@ -4187,9 +4379,10 @@ var meta5 = {
     skyTop: [0.09, 0.27, 0.66],
     skyMid: [0.46, 0.63, 0.86],
     skyHorizon: [0.96, 0.84, 0.68],
-    fog: [0.86, 0.8, 0.7, 14e-5],
+    fog: [0.86, 0.8, 0.7, 17e-5],
     hazeHeight: 260,
     hazeFloor: 20,
+    farHaze: 14e3,
     exposure: 0.45,
     leaf: [0.55, 0.5, 0.22, 0.25],
     dust: [0.74, 0.68, 0.52]
