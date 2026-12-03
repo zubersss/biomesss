@@ -191,16 +191,29 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
 // stretch, so that valleys and the low land fill with it and the eye above it sees through), and the deep air of the
 // whole sky, which takes little within a few kilometres but has hidden everything by the far end of the land
 // (F.skyMid.w: the distance at which it has taken about two thirds), so the land meets the sky in haze, not at an edge.
-fn airAmt(y : f32, dist : f32) -> f32 {
+fn airTau(y : f32, dist : f32) -> vec3f {      // the haze lying low; the clear air's blue; the deep air's haze
   let H = max(F.air.y, 1.0);
   let k = (y - F.cam.y) / H;
   var f = 1.0 - k * 0.5;
   if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
   let low = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
   let D = max(F.skyMid.w, 2000.0); let r = dist / D;
-  // (a little from the first kilometre on, so that ridge behind ridge steps back paler; then quickly more)
-  let deep = (0.3 * r + r * r * r) * exp(-max(0.5 * (y + F.cam.y) - F.air.z, 0.0) / 6000.0);
-  return 1.0 - exp(-(low + deep));
+  // (a little from the first kilometre on, so that ridge behind ridge steps back paler and bluer; then quickly more)
+  let thin = exp(-max(0.5 * (y + F.cam.y) - F.air.z, 0.0) / 6000.0);
+  return vec3f(low, 0.35 * r * thin, r * r * r * thin);
+}
+// How much of what lies at a point still shows through the haze, per colour (the clear air takes the blue most, the
+// red least: what stands far off turns blue before it turns pale).
+fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f(0.55, 1.0, 1.8))); }
+// The haze alone laid over a colour (no clouds): for the ground, plants, people (through airBetween) and specks.
+fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  let t = airTau(world.y, dist);
+  let T = hazeThrough(t);
+  return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+}
+fn airAmt(y : f32, dist : f32) -> f32 {
+  let t = airTau(y, dist);
+  return 1.0 - exp(-(t.x + t.y + t.z));
 }
 // The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
 // the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
@@ -208,12 +221,14 @@ fn airColor(view : vec3f) -> vec3f {
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
   return mix(skyBase(-view), dust, F.air.x);
 }
-// The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye (the far ridges
-// step back paler and bluer), a thick one the pale haze of the horizon.
+// The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
+// of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
+// one the pale haze of the horizon.
 fn airTint(view : vec3f, a : f32) -> vec3f {
   let full = airColor(view);
   let lum = dot(full, vec3f(0.30, 0.59, 0.11));
-  let blue = F.skyMid.rgb / max(dot(F.skyMid.rgb, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92;
+  let hue = F.skyMid.rgb + F.fog.rgb * 0.8;
+  let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92;
   return mix(mix(blue, full, F.air.x), full, a * a);
 }
 // The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
@@ -271,8 +286,7 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
   if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
-  let a = airAmt(world.y, dist);
-  col = mix(col, airTint(view, a), a);
+  col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
 }

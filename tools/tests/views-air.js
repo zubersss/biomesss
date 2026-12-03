@@ -2,7 +2,7 @@
 // node tools/phys.cjs tools/tests/views-air.js --url "?place=prairie&nogov" --out shots/air.png --w 1204 --h 540
 // views (?views=...): ground (at the start looking out level), sun (toward the sun), away (away from it), h60, h300,
 // h1000, h1400 (flying, looking out a little down), top (1400 m looking at the horizon); ?yaw= the way it looks;
-// ?at=x,z where it stands (map metres); ?frames= frames drawn before each picture (the clouds settle over a few)
+// ?at=x,z where it stands (map metres); ?noclouds leaves the clouds out; ?frames= frames drawn before each picture (the clouds settle over a few)
 const prm = new URLSearchParams(location.search);
 const [sx, sz] = (prm.get('at') || g.map.meta.start.join(',')).split(',').map(Number);
 const yaw0 = prm.has('yaw') ? +prm.get('yaw') : (g.map.meta.startYaw || 0);
@@ -15,6 +15,7 @@ const V = {
   topsun: [1400, sunYaw, 0.06], topaway: [1000, sunYaw + Math.PI, 0.1],
 };
 g.pause(true); await h.run(6);
+if (prm.has('noclouds')) g.engine.parts.clouds = false;
 const out = {};
 for (const name of only) {
   const [H, yaw, pitch] = V[name];
