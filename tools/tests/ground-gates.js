@@ -50,7 +50,7 @@ for (const [re, add] of marks) { if (!re.test(code)) missing.push(String(re)); c
 const ret = /return vec4f\(col, 1\.0\);\s*\}\s*$/;
 if (!ret.test(code)) return 'the end of fs was not found';
 code = code.replace(ret, `let path = select(select(0.0, 1.0, wk > 0.0), 2.0, wk >= 1.0);
-  return vec4f(cntT + 1000.0 * path, cntH + 1000.0 * cntG, cntS + 100.0 * cntC, cntL + 100.0 * min(floor(dist / 100.0), 99.0) + 100000.0 * min(floor(px * 10.0), 9999.0));
+  return vec4f(cntT + 1000.0 * path, cntH + 1000.0 * cntG, cntS + 100.0 * cntC, cntL + 100.0 * select(0.0, 1.0, dist > 60.0) + 1000.0 * select(select(select(0.0, 1.0, px >= 0.3), 2.0, px >= 6.0), 3.0, px >= 60.0));
 }`);
 code = code.replace(/(@fragment fn fs)/, 'var<private> cntT : f32; var<private> cntH : f32; var<private> cntC : f32; var<private> cntS : f32; var<private> cntL : f32; var<private> cntG : f32;\n' + wrappers.join('\n') + '\n$1');
 const mod = dev.createShaderModule({ label: 'terrain, counted', code });
@@ -93,11 +93,10 @@ async function count() {
     const path = Math.floor(r / 1000), tex = r - path * 1000;
     const gG = f[o + 1] >= 1000 ? 1 : 0, hh = f[o + 1] - 1000 * gG;
     const cc = Math.floor(f[o + 2] / 100), ss = f[o + 2] - 100 * cc;
-    const pxk = Math.floor(f[o + 3] / 100000), rest = f[o + 3] - pxk * 100000, dk = Math.floor(rest / 100), ll = rest - dk * 100;
-    const pxm = pxk / 10;
+    const pb = Math.floor(f[o + 3] / 1000), rest = f[o + 3] - pb * 1000, far60 = Math.floor(rest / 100), ll = rest - far60 * 100;
     add('all', tex, hh, ss, cc, ll); add(names[path] || '?', tex, hh, ss, cc, ll);
-    add(dk * 100 < 60 ? 'within 60 m' : 'beyond 60 m', tex, hh, ss, cc, ll);
-    if (gG) add(pxm < 0.3 ? 'grass, px<0.3' : pxm < 6 ? 'grass, px 0.3-6' : pxm < 60 ? 'grass, px 6-60' : 'grass, px>60', tex, hh, ss, cc, ll);
+    add(far60 ? 'beyond 60 m' : 'within 60 m', tex, hh, ss, cc, ll);
+    if (gG) add(['grass, px<0.3', 'grass, px 0.3-6', 'grass, px 6-60', 'grass, px>60'][pb], tex, hh, ss, cc, ll);
   }
   const out = { groundShare: +(ground / (W * H)).toFixed(3) };
   for (const [k, a] of Object.entries(acc)) out[k] = { share: +(a.px / ground).toFixed(3), tex: +(a.tex / a.px).toFixed(2), flHash: +(a.flHash / a.px).toFixed(2), crownHash: +(a.crownHash / a.px).toFixed(2), skyBase: +(a.skyBase / a.px).toFixed(2), farLight: +(a.farLight / a.px).toFixed(2) };
@@ -161,6 +160,7 @@ for (const v of views) {
   }
   await h.shot(v);
   out[v] = await count();
+  { const fl = e.farLight; out[v].farLight = { reaches: fl.reaches, cell: fl.cell, margin: fl.cell ? Math.round(32 + ((1 << fl.reaches) + 1.5 * fl.reaches + 3) * fl.cell) : 0, window: g.map.size, sun: fl.sun && fl.sun.map(x => +x.toFixed(2)) }; }
   if (ab) out[v].ab = await compare();
 }
 tgt.destroy(); dep.destroy(); rb.destroy();
