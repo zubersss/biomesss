@@ -340,7 +340,7 @@ export class Folk {
   }
   _sleep(v) {
     const st = this.state.get(v.id);
-    st.damage = v.houses.map(h => h.damage); st.burnt = []; for (const h of v.houses) st.burnt[h.i] = h.burnt;
+    st.burnt = []; for (const h of v.houses) st.burnt[h.i] = h.burnt;
     const dmg = []; for (const h of v.houses) dmg[h.i] = h.damage; st.damage = dmg;
     st.pop = v.people.filter(c => !c.gone && !c.stock).length; st.stock = v.people.filter(c => !c.gone && c.stock).length; st.angry = 0;
     for (const c of v.people) c.gone = true;
@@ -445,11 +445,11 @@ export class Folk {
   spawn(kind, x, z, o) { return this._spawn(kind, x, z, o); }
   addVillage(x, z, seed = 99) { const [ox, oz] = this.origin; const v = { id: 'test' + this.villages.length, x: x + ox, z: z + oz, seed }; this.villages.push(v); return v; }
 
-  // ---- what the simulation answered for a creature, house or shot (null until its first answer has come back)
+  // ---- where in sim.folkData the simulation's answer for a creature, house or shot starts (-1 until its first answer
+  // has come back). An offset, not a view: a subarray per entity per frame was garbage.
   _answer(e, sim) {
-    if (sim.folkGot <= e.since || e.slot === undefined) return null;
-    const o = e.slot * FOLK_OUT * 4, d = sim.folkData;
-    return d.subarray(o, o + FOLK_OUT * 4);
+    if (sim.folkGot <= e.since || e.slot === undefined) return -1;
+    return e.slot * FOLK_OUT * 4;
   }
   // asks the simulation about everyone's spot for next time
   _ask(sim) {
@@ -468,9 +468,9 @@ export class Folk {
   // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
   // turned back; while it stands its people can hide in it
   _house(h, dt, ctx, sense) {
-    const d = this._answer(h, ctx.sim), wasDamage = h.damage, wasFire = h.fire;
-    if (d) {
-      const fire = d[3], temp = d[4], wind = hyp(d[6], d[7]), g = d[8], chr = d[12], flat = d[13], shock = hyp(d[16], d[17]), fuel = d[19];
+    const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage, wasFire = h.fire;
+    if (a >= 0) {
+      const fire = d[a + 3], temp = d[a + 4], wind = hyp(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
@@ -482,7 +482,7 @@ export class Folk {
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
       if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
-      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[18] * 4, 0, 1);
+      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
     }
     for (const e of sense.harm) {
       const dd = hyp(e.x - h.x, e.z - h.z);
@@ -506,13 +506,13 @@ export class Folk {
     c.hurt = Math.max(0, c.hurt - dt0 * 2.5);
     if (dt < 1e-4) { c.speed = 0; return; }
     // ---- what the simulation says is here
-    const d = this._answer(c, sim);
+    const a = this._answer(c, sim), d = sim.folkData;
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
-    if (d) {
-      depth = d[1]; ice = d[2]; fire = d[3]; temp = d[4]; wx = d[6]; wz = d[7]; g = d[8]; px = d[9]; py = d[10]; pz = d[11];
-      flat = d[13]; fx = d[14]; fz = d[15]; sx = d[16]; sz = d[17]; snow = d[18];
+    if (a >= 0) {
+      depth = d[a + 1]; ice = d[a + 2]; fire = d[a + 3]; temp = d[a + 4]; wx = d[a + 6]; wz = d[a + 7]; g = d[a + 8]; px = d[a + 9]; py = d[a + 10]; pz = d[a + 11];
+      flat = d[a + 13]; fx = d[a + 14]; fz = d[a + 15]; sx = d[a + 16]; sz = d[a + 17]; snow = d[a + 18];
       // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
-      c.fix += ((d[0] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
+      c.fix += ((d[a] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
     }
     const ground = map.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp(wx, wz), shock = hyp(sx, sz);
@@ -574,7 +574,7 @@ export class Folk {
       if (c.rise > 0) c.tilt = Math.max(0, c.tilt - dt * 5);
       const limp = c.air && !K.bird && (c.out > 0 || c.hp < K.hp * 0.35 || Math.abs(c.spin) > 3.5) ? 1 : 0;
       c.limp += (limp - c.limp) * Math.min(1, dt * 4);
-      if (!K.bird) this._blendAct(c, dt0);
+      if (!K.bird) this._blendAct(c, dt);
     }
     if (!c.air) { c.tumble *= Math.exp(-dt * 6); c.spin = 0; }
     c.markT -= dt0;
@@ -827,7 +827,6 @@ export class Folk {
     }
     // ---- calm: people potter about their village; animals graze about their herd (or their village's pasture)
     c.look *= Math.exp(-dt * 2);
-    // (a stranger walking up: people stop and turn to look at them)
     // (a stranger walking up: people stop and turn to look at them, and some wave)
     if (K.person) {
       const pdx = player.x - c.x, pdz = player.z - c.z, pd2 = pdx * pdx + pdz * pdz;
@@ -1082,9 +1081,9 @@ export class Folk {
     const { player, sim } = ctx, map = this.map;
     s.life += dt;
     if (s.stuck) { s.fade -= dt / 8; if (s.fade <= 0) s.gone = true; return; }
-    const d = this._answer(s, sim);
+    const a = this._answer(s, sim), d = sim.folkData;
     let wx = 0, wz = 0, fire = 0, wpy = 0;
-    if (d) { wx = d[6]; wz = d[7]; fire = d[3]; wpy = d[10] - G * (d[8] - 1); }
+    if (a >= 0) { wx = d[a + 6]; wz = d[a + 7]; fire = d[a + 3]; wpy = d[a + 10] - G * (d[a + 8] - 1); }
     if (fire > 0.4 && s.kind !== 2) { s.gone = true; return; }
     const drag = s.kind === 0 || s.kind === 3 ? 0.18 : s.kind === 1 ? 0.08 : 0.04;
     const ox = s.x, oy = s.y, oz = s.z;
