@@ -335,7 +335,20 @@ export function generate(v, seed, progress, info) {
       if (w > 0) clear += (Math.min(smooth(8, 22, hd + (hs > sLake + 150 ? 0 : 100)), clear) - clear) * w;
       const bare = on === 1 || on === 2 || iceHere > 0 ? 0 : 1;
       const treeBand = smooth(16, 30, h) * smooth(205, 135, h);
-      const pines = treeBand > 0 && slope < 0.66 && bare ? treeBand * smooth(0.66, 0.36, slope) * smooth(-0.24, 0.10, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
+      // (how steep they climb wanders with a 60-150 m noise, the same in a window of the game and in the coarse whole:
+      // the forest's edge at the foot of a valley wall is ragged, here a tongue of trees up the wall, there a bay of
+      // open snow, not a ruler-straight line where the slope steepens)
+      // (scaled to fill -1..1: the two octaves' sum alone is mostly within +-0.36)
+      const edgeN = Math.max(-1, Math.min(1, 2.6 * (M.gn(x / 130 + 31.7, z / 130 - 12.9) * 0.6 + M.gn(x / 62 - 8.3, z / 62 + 44.1) * 0.4)));
+      // (and where it is low, bays of open snow reach in from the foot of a wall: the slope over 36 m each way, which
+      // climbs over the last 30 m of a flat floor before the wall, the same as a coarse cell's own slope)
+      let bay = 1;
+      if (edgeN < 0 && treeBand > 0) {
+        const o = Math.max(1, Math.round(36 / cell)), iW = Math.max(0, i - o), iE = Math.min(n - 1, i + o), jS = Math.max(0, j - o), jN = Math.min(n - 1, j + o);
+        const wide = Math.hypot((ground[j * n + iE] - ground[j * n + iW]) / ((iE - iW) * cell), (ground[jN * n + i] - ground[jS * n + i]) / ((jN - jS) * cell));
+        bay = 1 + edgeN * smooth(0.05, 0.22, wide);
+      }
+      const pines = treeBand > 0 && slope < 0.95 && bare ? treeBand * smooth(0.75 + 0.20 * edgeN, 0.35 + 0.25 * edgeN, slope) * bay * smooth(-0.24, 0.10, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
       const grass = green * clear * bare;
       // low shrubs: dark mounds of juniper among and above the trees, up to where only snow and rock are left
       const shrub = h > 20 && h < 250 && slope < 0.6 && bare ? smooth(20, 40, h) * smooth(250, 190, h) * smooth(0.6, 0.3, slope) * smooth(0.10, 0.34, (fine ? M.fbm(x / 30 + 83.1, z / 30, 2) : 0) + 0.1) * clear : 0;
