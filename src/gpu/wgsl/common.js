@@ -140,6 +140,10 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // three colours, so that a warm horizon under a blue sky passes through light, not through grey
   let u0 = max(up, 0.0);
   var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
+  // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
+  // world); the glow toward the sun and the cool away from it below act on it as on the sky
+  c = mix(c, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6), smoothstep(0.03, -0.10, up));
   let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
   let toward = 0.5 + 0.5 * dot(hz, sz);
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
@@ -155,9 +159,6 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
     c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
     c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
   }
-  // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into)
-  // (between the horizon's colour and the place's haze colour, and gently: a sharp change here is a line round the world)
-  c = mix(c, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6) * mix(vec3f(0.92, 0.96, 1.03), vec3f(1.05, 1.01, 0.95), toward), smoothstep(0.03, -0.10, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
   c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
