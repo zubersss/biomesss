@@ -59,6 +59,7 @@ export class TerrainLOD {
     this.use3d = true;                 // false: today's metric and one box for all (?lod3d=0, for A/B)
     this._skip = false;                // drop what lies beyond the window (measure's Costs run)
     this._pyr = null;                  // the height pyramid (setHeights)
+    this._above = 0; this._tight = false;   // the eye's height over the ground under it; whether nodes use their own heights
     this.winMin = this.yMin; this.winMax = this.yMax;   // the window's land, with the box's margins
     this._gLo = 0; this._gHi = 0;      // the window's ground as loaded
     this._qLo = 0; this._qHi = 0;      // (result of _query)
@@ -142,12 +143,13 @@ export class TerrainLOD {
   // most, as built: tools/tests/lod.test.mjs checks it.) Beyond that radius a higher hill is drawn at most about 5 %
   // coarser than true 3D distance would give. Without a pyramid, or beyond the world's edge, the box of all the land.
   _heightAbove(cx, cz, cy) {
-    let ref = this.yMax;
+    let ref = this.yMax; this._above = 0;
     if (this._pyr) {
       const wx = cx + this._wx0, wz = cz + this._wz0, W = this._wSize;
       if (wx >= 0 && wz >= 0 && wx <= W && wz <= W) {
         this._query(wx, wz, wx, wz);
-        const R = Math.max(1000, 3 * (cy - this._qLo));
+        this._above = cy - this._qLo;
+        const R = Math.max(1000, 3 * this._above);
         this._query(wx - R, wz - R, wx + R, wz + R);
         ref = this._qHi + 60;
       }
@@ -172,9 +174,9 @@ export class TerrainLOD {
   }
   // The same with a node's own height range: from the pyramid where the node lies inside the world (with more room
   // where it overlaps the window: the simulation changes the land there); today's box for all of it beyond the
-  // world's edges (mirrored), for a place without a pyramid, and with ?lod3d=0.
+  // world's edges (mirrored), for a place without a pyramid, with ?lod3d=0, and with the eye under 40 m up.
   _visibleNode(x0, z0, s) {
-    if (!this._pyr || !this.use3d) return this._visible(x0, z0, s);
+    if (!this._tight) return this._visible(x0, z0, s);
     const wx = x0 + this._wx0, wz = z0 + this._wz0, W = this._wSize;
     if (wx < 0 || wz < 0 || wx + s > W || wz + s > W) return this._visible(x0, z0, s);
     this._query(wx, wz, wx + s, wz + s);
@@ -217,6 +219,8 @@ export class TerrainLOD {
   select(viewProj, cx, cz, cy, skipBeyond = false) {
     this.hc = this.use3d && cy !== undefined ? this._heightAbove(cx, cz, cy) : 0;
     this._hc2 = this.hc * this.hc; this._skip = !!skipBeyond; this._cx = cx; this._cz = cz;
+    // (each node's own heights only pay off with the eye some way up: on the ground nearly every node is in view)
+    this._tight = this.use3d && cy !== undefined && this._pyr !== null && this._above > 40;
     this._setPlanes(viewProj);
     this.count = 0; this._perLevel.fill(0);
     this._node(this.levels - 1, this.rootX, this.rootZ, cx, cz);
