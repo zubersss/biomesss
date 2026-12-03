@@ -176,11 +176,12 @@ fn crownCanopy(p : vec2f) -> f32 {
 }
 // The crowns of a forest seen from above, at q (world m): a jittered lattice of crowns s apart, as many standing
 // as the canopy is thick (dens). Of the topmost crown at q: its surface's normal (xyz) and how much of q it covers
-// (w: 0 in a gap between crowns); and that crown's own tone 0..1.
-struct Crown { n : vec4f, tone : f32 }
-fn crownAt(q : vec2f, s : f32, style : f32, dens : f32) -> Crown {
+// (w: 0 in a gap between crowns); that crown's own tone 0..1; and how much of q lies in the shadow of a crown (sh: the
+// way to the sun, in m over the ground, as far as a crown's shadow falls).
+struct Crown { n : vec4f, tone : f32, shadow : f32 }
+fn crownAt(q : vec2f, s : f32, style : f32, dens : f32, sh : vec2f) -> Crown {
   let g0 = vec2i(floor(q / s - 0.5));
-  var o : Crown; o.n = vec4f(0.0, 1.0, 0.0, 0.0); o.tone = 0.5;
+  var o : Crown; o.n = vec4f(0.0, 1.0, 0.0, 0.0); o.tone = 0.5; o.shadow = 0.0;
   var best = -1.0;
   for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
     let c = g0 + vec2i(i, j);
@@ -191,7 +192,11 @@ fn crownAt(q : vec2f, s : f32, style : f32, dens : f32) -> Crown {
     var r = s * select(select(0.35 + 0.20 * hs.z, 0.38 + 0.26 * hs.z, style > 1.5 && style < 2.5), 0.28 + 0.20 * hs.z, style < 1.5);
     var d = (q - mid) / r;
     // (a palm's crown is a star of fronds, not a ball)
-    if (style > 2.5) { let a = atan2(d.y, d.x); d *= 1.0 / (0.72 + 0.28 * cos(a * 7.0 + hs.x * 40.0)); }
+    var star = 1.0;
+    if (style > 2.5) { let a = atan2(d.y, d.x); star = 1.0 / (0.72 + 0.28 * cos(a * 7.0 + hs.x * 40.0)); d *= star; }
+    // (its shadow: the same crown, moved away from the sun, a little softer)
+    let ds = (q + sh * (0.6 + 0.4 * hs.z) - mid) / r * star;
+    o.shadow = max(o.shadow, 1.0 - smoothstep(0.6, 1.1, dot(ds, ds)));
     let dd = dot(d, d);
     if (dd >= 1.0) { continue; }
     let top = (1.0 - dd) * r * (0.7 + 0.6 * hs.z);           // (taller crowns stand over smaller ones)
@@ -569,6 +574,14 @@ fn crownAt(q : vec2f, s : f32, style : f32, dens : f32) -> Crown {
     if (farW > 0.0) {
       xb = 0.5 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y);
       if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
+      // (far over a world the coarse cells grow smaller than a pixel along the line of sight, and read one to a pixel
+      // they line up into stripes running away from the eye: a second read, thrown along the line of sight by as far as
+      // a pixel reaches there, turns them into grain)
+      if (beyond && F.world.z > 0.0 && px > 6.0) {
+        let hj = crownHash(vec2i(floor((xz + F.world.xy) / 5.0)));
+        let dv = -view.xz / max(length(view.xz), 1e-4);
+        xb = 0.5 * (xb + crownCanopy(xz + (dv * (hj.x - 0.5) * 2.0 + vec2f(-dv.y, dv.x) * (hj.y - 0.5) * 0.6) * min(px, 90.0)));
+      }
     }
     let style = F.crown.w;
     var s = 5.0; var tall = 11.0;                               // how far apart the crowns stand, how tall the trees (m)
@@ -578,21 +591,30 @@ fn crownAt(q : vec2f, s : f32, style : f32, dens : f32) -> Crown {
     // for low over the land it would reach kilometres)
     let lv = length(view.xz);
     let along = view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0);
-    var kTop = 0.0; var kSun = 0.0;
+    // (once a pixel is as wide as the trees are tall their standing up no longer shows: only the canopy here is read)
+    let raise = 1.0 - smoothstep(0.4 * tall, 1.2 * tall, px);
+    var kTop = xb; var kSun = xb; var kMid = xb;
     let toSun = F.sunDir.xz / max(F.sunDir.y, 0.25) * tall * 0.75;
-    if (farW > 0.0) { kTop = crownCanopy(xz + along * tall * 0.8 + wob); kSun = crownCanopy(xz + toSun + wob); }
-    if (max(xb, max(kTop, kSun)) > 0.02) {
-      let kMid = crownCanopy(xz + along * tall * 0.35 + wob);
+    if (farW > 0.0 && raise > 0.0) {
+      kTop = mix(xb, crownCanopy(xz + along * tall * 0.8 + wob), raise); kSun = mix(xb, crownCanopy(xz + toSun + wob), raise);
+    }
+    if (max(xb, max(kTop, kSun)) > 0.05) {
+      if (raise > 0.0) { kMid = mix(xb, crownCanopy(xz + along * tall * 0.35 + wob), raise); }
       let ragged = ((nMid.r - 0.5) * 0.5 + (nNear.g - 0.5) * 0.2);
-      let top = smoothstep(0.06, 0.40, kTop + ragged * (1.0 - smoothstep(0.6, 0.95, kTop)));
-      let wallHi = smoothstep(0.06, 0.40, kMid + ragged * 0.6) * (1.0 - top);
-      let wallLo = smoothstep(0.06, 0.40, xb + ragged * 0.6) * (1.0 - top) * (1.0 - wallHi);
-      let shade = smoothstep(0.05, 0.45, kSun - xb) * (1.0 - top) * (1.0 - wallHi);
-      let cover = (top + wallHi + wallLo) * farW;
+      // (where the trees stand thin, as many crowns as there are trees, scattered; where they stand thick, the edge of
+      // the wood, ragged)
+      // (from 0.05: the coarse world keeps a faint canopy of a few hundredths over open land, read cell by cell far off
+      // it drew stripes)
+      let top = smoothstep(0.05, 0.18, kTop + ragged * 0.25 * smoothstep(0.2, 0.4, kTop));
+      let wallHi = smoothstep(0.22, 0.50, kMid + ragged * 0.6) * (1.0 - top);
+      let wallLo = smoothstep(0.22, 0.50, xb + ragged * 0.6) * (1.0 - top) * (1.0 - wallHi);
+      let shade = smoothstep(0.15, 0.50, kSun - xb) * (1.0 - top) * (1.0 - wallHi);
+      let cover = (top + wallHi + wallLo) * farW * (1.0 - 0.5 * smoothstep(30.0, 100.0, px));
       // the crowns where the line of sight meets the canopy's top, in world metres (so they move as things in front
       // of the land move, and stay put as the window moves)
       let q = xz + along * tall * 0.8 + F.world.xy;
-      let cr = crownAt(q, s, style, max(kTop, 0.25));
+      let shadowTo = clamp(F.sunDir.xz / max(F.sunDir.y, 0.2) * tall * 0.5, vec2f(-0.8 * s), vec2f(0.8 * s));
+      let cr = crownAt(q, s, style, clamp(kTop * 1.7, 0.08, 1.0), shadowTo);
       // (each crown's detail goes over into the forest's mean colour before it is small enough to flicker)
       let detail = 1.0 - smoothstep(0.5 * s, 1.3 * s, px);
       var leaf = F.crown.rgb * (0.80 + 0.40 * cr.tone) * (0.88 + 0.24 * nMid.b);
@@ -606,17 +628,19 @@ fn crownAt(q : vec2f, s : f32, style : f32, dens : f32) -> Crown {
       // the gaps between the crowns: the ground in their shade looked down on; seen aslant, the sides of the trees
       // beyond, more of them the lower the eye
       let aslant = 1.0 - smoothstep(0.2, 1.0, view.y);
-      let gapC = mix(c * 0.6, F.crown.rgb * 0.75, aslant * 0.85);
-      var topC = mix(gapC, mix(leaf, vec3f(0.80, 0.84, 0.90), snowy * 0.75), cr.n.w);
+      let thick = smoothstep(0.15, 0.55, kTop);
+      let gapC = mix(c * mix(1.0, 0.6, thick), F.crown.rgb * 0.75, aslant * 0.85 * thick);
+      var topC = mix(gapC * (1.0 - 0.55 * cr.shadow * (1.0 - aslant * thick)), mix(leaf, vec3f(0.80, 0.84, 0.90), snowy * 0.75), cr.n.w);
       // (far off, the mean of crowns and gaps: as much ground shows between them as the crowns leave, the thinner
       // the forest the more)
-      let covMean = select(select(0.62, 0.80, style > 1.5 && style < 2.5), 0.55, style < 1.5) * mix(0.55, 1.0, smoothstep(0.2, 0.8, kTop)) * (1.0 - 0.5 * aslant) + 0.5 * aslant;
-      var meanC = mix(gapC, mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * 0.12) * 0.85, covMean);
+      let covMean = select(select(0.62, 0.80, style > 1.5 && style < 2.5), 0.55, style < 1.5) * smoothstep(0.0, 0.6, kTop);
+      let covMeanA = covMean + (1.0 - covMean) * aslant * smoothstep(0.1, 0.5, kTop);
+      var meanC = mix(gapC, mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * 0.12) * 0.85, covMeanA);
       var topN = normalize(mix(n, cr.n.xyz, detail * cr.n.w));
       // (further off, where single crowns are too small, the canopy still has a grain: clumps of crowns a few times as
       // wide, each lit on its sunny side, and darker hollows between them)
       if (detail < 1.0) {
-        let cl = crownAt(q + vec2f(17.0, 5.0), s * 3.2, 2.0, max(kTop, 0.3) * 1.2);
+        let cl = crownAt(q + vec2f(17.0, 5.0), s * 3.2, 2.0, max(kTop, 0.3) * 1.2, vec2f(0.0));
         let grain = 1.0 - smoothstep(1.6 * s, 4.5 * s, px);
         meanC *= mix(1.0, mix(0.72, 1.0 + 0.25 * cl.tone, cl.n.w), grain);
         topN = normalize(mix(topN, cl.n.xyz, (1.0 - detail) * grain * cl.n.w * 0.7));

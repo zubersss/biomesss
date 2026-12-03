@@ -31,6 +31,7 @@ const views = {
 };
 g.pause(true); await h.run(10);
 if (prm.has('noplants')) g.engine.parts.plants = false;
+if (prm.has('nocrown')) g.engine.farView[3] = 0;          // (no crowns painted from afar)
 const out = { forest: [Math.round(fx), Math.round(fz)], from: +from.toFixed(2) };
 for (const [name, [d, H, dp]] of Object.entries(views)) {
   if (only.length && !only.includes(name)) continue;
