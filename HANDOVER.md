@@ -13,7 +13,9 @@ The owner asked to compile everything finished into a playable link and stop eve
   integration review or look panel was run on this merge (step 6 below was skipped at the owner's request).
 - **Not merged**: sand-rest (`ccr-b27f577a-uc4k9k-sand-rest`): its two reviews had not reported. After the stop the
   session finished the runs it had queued (head d9b6afb: rest-ab all same at levels 0 and 1, `?rest=0` runs, still-ab
-  pixel-identical in 13 views) and waits for review. Its reviewers were interrupted; they need restarting on d9b6afb.
+  pixel-identical in 13 views) and waits for review. Reviewer session_01R5Brhz2JCASax89wVqEhZV reported
+  after the stop: verdict merge, no findings (reviewed 53c9f65; d9b6afb adds only notes). The second reviewer
+  (session_01R5Bri1ScDUCTkikVuWpdqt) had not reported. Not merged: the owner stopped the work; merge only if they ask.
 - **Ready for whoever resumes**: round-3 audits (`AUDIT-R3.md`, `tools/workflows/r3-audit/`), seven of eight
   sceptic verdicts (`tools/workflows/r3-sceptic/sceptic-<lens>.json`; look-far had not reported), the coordinator's
   round-3 instructions for the plan workflow's `extra` arg (`tools/workflows/r3-coordinator.txt`: about 12
