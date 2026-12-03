@@ -298,7 +298,7 @@ export class Engine {
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
-      this.clockSlot = names.indexOf('sim: water depth');
+      this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
     progress(1, 'Ready');
   }

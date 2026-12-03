@@ -7,7 +7,7 @@
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -35,14 +35,20 @@ struct U { d : vec4f }
 `;
 
 // How often each stage runs, for each level of "how coarse may the simulation be". [every n frames, on which one].
-// Arranged for the same load on every frame, from what the phone's benchmark measured each stage to cost at
-// full clock (ms): sand and snow 1.95, water depth 0.52, water flux 0.35, ground state 0.56, wind 0.16.
-//   level 0: every stage every frame (about 3.5 ms).
-//   level 1: sand and snow on one frame (1.95); water and ground state on the next (1.4).
+// What each stage costs per run at full clock on the phone (S23 Ultra, build 222, prairie, ms): sand and snow 5.1,
+// ground state 2.4, water depth 1.5, water flux 0.3, wind 0.2, light 0.2. The level-2 round then carries about
+// 5.9 / 2.8 / 3.2 / 3.4 ms on its four frames: not the even load the levels were first laid out for (build 15).
+//   level 0: every stage every frame.
+//   level 1: sand and snow on one frame; water and ground state on the next.
 //            This is where the game starts: half the cost, and nothing the eye can tell at 15 steps a second.
 //   level 2: a round of four frames: sand and snow | water | ground state | water.
-// Wind and gravity run every frame at every level: they cost next to nothing, and the wind in bigger steps
-// made fire run faster down wind (the fire test caught it).
+// Wind, gravity and light run every frame at every level: they cost next to nothing, the wind in bigger steps made
+// fire run faster down wind (the fire test caught it), and light is the stage the governor reads the GPU's clock
+// from (it does the same work whatever the world holds: engine.clockSlot).
+// Tiles at rest (Sim.rest, see REST in wgsl/sim.js): the water stages skip a DRY tile (no water in it or beside it,
+// and nothing that can bring any: about 97 % of the tiles of the home windows in dry weather) and the ground state
+// leaves the marks it makes (G, E) alone while no power that makes them acts. Bit for bit the same physics;
+// ?rest=0 works every tile in full. The water depth then costs about 0.1 instead of 1.5 ms a run in dry weather.
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
 const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3] };
@@ -72,6 +78,23 @@ class Field {
   after(s, k) { return this.tex[this.curAt(s + 1, k)]; }        // the current copy once step s is done
 }
 
+// A word per tile (8 x 8 cells, a workgroup) that a stage leaves about what it wrote (see REST in wgsl/sim.js): two
+// storage buffers, flipped like a field's two copies on the schedule of the stage that writes them, so that a stage
+// can read the words of the tiles round it from its last run while it writes this run's.
+class Words {
+  constructor(device, name, tiles, owner) {
+    this.name = name; this.owner = owner; this.bytes = tiles * tiles * 4;
+    this.sched = SCHEDULES.map(() => [1, 0]);
+    this.buf = [0, 1].map(i => device.createBuffer({ label: name + ' ' + 'ab'[i], size: this.bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }));
+  }
+  curAt(s, k) { return Field.prototype.curAt.call(this, s, k); }
+  old(s, k) { return this.buf[this.curAt(s, k)]; }
+  target(s, k) { return this.buf[1 - this.curAt(s, k)]; }
+  after(s, k) { return this.buf[this.curAt(s + 1, k)]; }
+}
+// The stages that rest, and those that leave them words: while any of these is switched off, nothing rests.
+const REST_STAGES = ['water flux', 'water depth', 'sand and snow', 'ground state'];
+
 export class Sim {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device; this.steps = 0;
@@ -79,19 +102,31 @@ export class Sim {
     this.kept = new Map();                           // world piece 'i,j' -> { data: { field: bytes }, at } (see keepReady)
     this.schedule = 0; this.wantSchedule = 0;
     this.off = new Set();          // stages switched off (for measuring what each one costs)
+    // Tiles at rest (see REST in wgsl/sim.js): on unless the address asks ?rest=0. Changing it takes effect at the next step.
+    this._rest = !(typeof location !== 'undefined' && /[?&]rest=0(&|$)/.test(location.search || ''));
+    this.words = {};
+    this.wakeRuns = { 'water flux': 2, 'water depth': 2 };   // runs left that must work every tile in full (see wake)
+    this.marksQuiet = 0;           // ground-state runs in a row without a power that makes marks
+    this._restSeen = -1;           // what step() last saw of the stages switched off, the window's moves and restores
+    this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0 };
   }
+
+  get rest() { return this._rest; }
+  set rest(on) { on = !!on; if (on !== this._rest) { this._rest = on; this.wake(); } }
 
   field(name, n, format, depth = 1) { return (this.fields[name] = new Field(this.device, name, n, format, depth)); }
 
   // Declares a stage. inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field.
   // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
-  declare(name, code, inputs, outputs, { samplers = 0, buffers = [] } = {}) {
-    this.specs.push({ name, code, inputs, outputs, samplers, buffers });
+  // words: list of { w: Words, out?: bool, fresh?: bool } (read-only unless out; out binds the copy this run writes).
+  declare(name, code, inputs, outputs, { samplers = 0, buffers = [], words = [] } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, buffers, words });
   }
 
   // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
   async build(progress) {
     for (let k = 0; k < SCHEDULES.length; k++) for (const sp of this.specs) for (const o of sp.outputs) o.sched[k] = SCHEDULES[k][sp.name] || [1, 0];
+    for (let k = 0; k < SCHEDULES.length; k++) for (const w of Object.values(this.words)) w.sched[k] = SCHEDULES[k][w.owner] || [1, 0];
     const pipes = new Map();
     let done = 0;
     for (const sp of this.specs) {
@@ -100,6 +135,7 @@ export class Sim {
       for (let k = 0; k < sp.samplers; k++) entries.push(L.samp(b++, 'c'));
       for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
       for (const bf of sp.buffers) entries.push(L.buf(b++, 'c'));
+      for (const w of sp.words) entries.push(L.buf(b++, 'c', !w.out));
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
@@ -119,19 +155,23 @@ export class Sim {
           for (let j = 0; j < sp.samplers; j++) res.push(this.sLin);
           for (const o of sp.outputs) res.push(o.target(s, k).view);
           for (const bf of sp.buffers) res.push(bf);
+          for (const w of sp.words) res.push(w.out ? w.w.target(s, k) : w.fresh ? w.w.after(s, k) : w.w.old(s, k));
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
-        set.push({ name: sp.name, pipeline: pipes.get(sp.name + '|' + period + '|' + phase), groups, outputs: sp.outputs, period, phase, slabs,
+        set.push({ name: sp.name, pipeline: pipes.get(sp.name + '|' + period + '|' + phase), groups, outputs: sp.outputs, words: sp.words.filter(w => w.out).map(w => w.w), period, phase, slabs,
           dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1] });
       }
       this.sets.push(set);
     }
     this.stages = this.sets[0];
     this.particleStageName = 'particles';
+    // per schedule: the stage of each name (for writeUniforms: which of the stages that rest run this step)
+    this.stageOf = this.sets.map(set => Object.fromEntries(set.map(st => [st.name, st])));
   }
 
   // Asks for a coarser or finer schedule; it takes over at the next step where all schedules agree on the copies.
+  // (the stages that rest work every tile in full for two runs once it has: see step)
   setSchedule(k) { this.wantSchedule = Math.max(0, Math.min(SCHEDULES.length - 1, k)); }
 
   async load(map, progress = () => {}) {
@@ -214,13 +254,20 @@ export class Sim {
     this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverWind = new Float32Array(nw * nw * 2); this.coverN = nw; this.coverFresh = false;
     if (!Sim.halfTable) { const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const sg = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023; t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024); } Sim.halfTable = t; }
 
+    // the words the tiles at rest are judged by (see REST in wgsl/sim.js), and a buffer to count them on the CPU
+    const tiles = Math.ceil(n / 8); this.tiles = tiles;
+    const wW = this.words.water = new Words(device, 'tiles: water', tiles, 'water depth');
+    const wF = this.words.flux = new Words(device, 'tiles: flux', tiles, 'water flux');
+    const wG = this.words.gran = new Words(device, 'tiles: sand and snow', tiles, 'sand and snow');
+    const wS = this.words.ground = new Words(device, 'tiles: ground', tiles, 'ground state');
+    this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     // Every stage reads the old copies of the fields, except inputs marked fresh.
     this.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
-    this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
-    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1 });
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
-    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1 });
+    this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
+    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wG }, { w: wS }] });
+    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: [{ w: wG, out: true }] });
+    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
@@ -344,8 +391,26 @@ export class Sim {
       for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
     }
     if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
+    // (the tile words say nothing is at rest until the stages have worked every tile again)
+    for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));
+    if (this.censusRead) this.censusRead.at = -1e9;
     this.steps = 0; this.probeReady = false; this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule];
+    this.wake();
   }
+
+  // The fields were changed from outside the stages (reset, the window moved, a piece restored, a change of
+  // schedule, a stage switched on or off, rest switched): the next two runs of every stage that rests work every
+  // tile in full, so that both copies of each field and the tile words are known again. Only counters: safe at any
+  // time, before loading too, and as often as wanted.
+  wake() {
+    this.wakeRuns['water flux'] = 2; this.wakeRuns['water depth'] = 2;
+    this.marksQuiet = 0;
+  }
+
+  // How many tiles rest: { waterDry: tiles the water depth skipped (DRY) in the run counted, waterTiles: all its tiles,
+  // marksQuiet: ground-state runs in a row without a power that makes marks (2 and more: the marks rest) }. One
+  // object, reused; counted from a read-back of the tile words at most every 2 s (60 steps), so a few steps old.
+  tileCensus() { this._tiles.marksQuiet = this.marksQuiet; return this._tiles; }
 
   // What the window's moves, the count of changes before one, and the houses' fuel need, made while loading (so
   // nothing is compiled or allocated during play): the three pipelines (with the async call, in parallel), the
@@ -567,14 +632,22 @@ export class Sim {
     this.wake?.();
   }
 
+  // Lets go of every texture and buffer the simulation made: its own fields (whatever their name), the fields' and
+  // tile words' copies, the read-back buffers, and what this.scratch and this._moveRes hold (the window's move
+  // fills those). Each is destroyed once.
   destroy() {
-    this.cBuf?.destroy(); this.cRead?.destroy(); this.cUBO?.destroy();
-    for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
-    this.tGround?.destroy(); this.tKind?.destroy(); this.tOrig?.destroy(); this.tL0?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
-    for (const r of this.probeRead || []) r.buf.destroy();
-    for (const r of this.folkRead || []) r.buf.destroy();
-    this.folkIn?.destroy(); this.folkOut?.destroy(); this.fuelTex?.destroy(); this.fuelBuf?.destroy(); this.fuelTexL?.destroy(); this.fuelBufL?.destroy();
-    this.coverRead?.buf.destroy();
+    const gone = new Set();
+    const kill = o => {
+      if (!o || typeof o !== 'object' || gone.has(o)) return;
+      // (a texture or a buffer of the GPU: both have destroy; a texture makes views, a buffer maps)
+      if (typeof o.destroy === 'function' && (typeof o.createView === 'function' || typeof o.mapAsync === 'function')) { gone.add(o); o.destroy(); }
+    };
+    const sweep = d => { if (d) for (const v of Object.values(d)) { kill(v); if (v && typeof v === 'object' && !Array.isArray(v) && v.buf) kill(v.buf); } };
+    sweep(this); sweep(this.scratch); sweep(this._moveRes);
+    for (const f of Object.values(this.fields)) for (const t of f.tex) kill(t);
+    for (const w of Object.values(this.words)) for (const b of w.buf) kill(b);
+    for (const list of [this.probeRead, this.folkRead]) for (const r of list || []) kill(r.buf);
+    kill(this.shiftUBO);
   }
 
   // The current copy of a field once `steps` steps have been taken.
@@ -660,16 +733,36 @@ export class Sim {
     if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
+    // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state
+    // leave the marks alone? Not while a stage of theirs is switched off, nor for two runs after a wake; the water
+    // not while time is bent, a portal is open, a bolt or a ring of force or a lift acts anywhere (those are rare and
+    // short: every tile is then worked in full); the marks not while any power that makes them acts.
+    const off = this.off, restOk = this._rest && !(off.size && (off.has('water flux') || off.has('water depth') || off.has('sand and snow') || off.has('ground state')));
+    let anyWater = 0, anyIce = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) { if (b[i * 12 + 3] === 3) anyWater = 1; else if (b[i * 12 + 3] === 5) anyIce = 2; }
+    const calm = !mTime && !mStrike && !light && !(u[SIM_PORTAL + 3] > 0);
+    const marks = heavy || light || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0;
+    this._marksNow = marks;
+    u[SIM_REST] = restOk && calm && this.wakeRuns['water depth'] === 0 ? 1 : 0;
+    u[SIM_REST + 1] = restOk && this.wakeRuns['water flux'] === 0 ? 1 : 0;
+    u[SIM_REST + 2] = restOk && !marks && this.marksQuiet >= 2 ? 1 : 0;
+    u[SIM_REST + 3] = anyWater + anyIce;
     this.device.queue.writeBuffer(this.ubo, 0, u);
   }
 
   // Adds one step of the simulation to the frame's commands. Each stage is its own compute pass (a compute pass
   // costs nothing by itself, and this way the GPU can time each stage): timer.compute(i) gives its descriptor.
   step(enc, world, timer = null) {
-    this.writeUniforms(world);
     const s = this.steps, c = s % CYCLE;
     // a change of schedule takes over where every schedule agrees which copy of each field is current
-    if (this.wantSchedule !== this.schedule && c === 0) { this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule]; }
+    if (this.wantSchedule !== this.schedule && c === 0) { this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule]; this.wake(); }
+    // the stages that rest must work in full after the fields were changed from outside them (see wake): when a
+    // stage of theirs was switched on or off, the window moved, or a piece of the world was restored
+    const off = this.off;
+    const seen = (off.size && (off.has('water flux') ? 1 : 0) + (off.has('water depth') ? 2 : 0) + (off.has('sand and snow') ? 4 : 0) + (off.has('ground state') ? 8 : 0))
+      + 16 * ((this.coverGen || 0) + 4096 * (this.restored || 0));
+    if (seen !== this._restSeen) { this._restSeen = seen; this.wake(); }
+    this.writeUniforms(world);
     const k = this.schedule;
     let n = 0;
     for (let i = 0; i < this.stages.length; i++) {
@@ -680,8 +773,12 @@ export class Sim {
       if (this.off.has(st.name)) {
         // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
+        for (const w of st.words) enc.copyBufferToBuffer(w.old(s, k), 0, w.target(s, k), 0, w.bytes);
         continue;
       }
+      // (the runs a stage that rests has worked; see wake)
+      if (st.name === 'water depth' || st.name === 'water flux') { if (this.wakeRuns[st.name] > 0) this.wakeRuns[st.name]--; }
+      else if (st.name === 'ground state') this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000);
       if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
@@ -708,6 +805,12 @@ export class Sim {
       enc.copyBufferToBuffer(this.folkOut, 0, r.buf, 0, this.folkN * FOLK_OUT * 16);
       r.n = this.folkN; r.seq = ++this.folkSeq; r.gen = this.folkGen; this._folkPending = r; break;
     }
+    // every 2 s at most: the tile words of the water, to count how many tiles rest (tileCensus)
+    const tr = this.censusRead;
+    if (tr && s - tr.at >= 60 && !tr.busy && !tr.pending) {
+      enc.copyBufferToBuffer(this.words.water.after(s, k), 0, tr.buf, 0, this.words.water.bytes);
+      tr.pending = true; tr.at = s;
+    }
     // about twice a second: what lies on the ground, for the camera and the aim
     const cr = this.coverRead;
     if (s % 16 === 3 && !cr.busy && !this.off.has('cover')) {
@@ -720,6 +823,16 @@ export class Sim {
 
   // Call after the frame's commands were submitted: starts reading the probe values back (they arrive a frame or two later).
   afterSubmit() {
+    const tr = this.censusRead;
+    if (tr && tr.pending) {
+      tr.pending = false; tr.busy = true;
+      tr.buf.mapAsync(GPUMapMode.READ).then(() => {
+        const w = new Uint32Array(tr.buf.getMappedRange()), all = w.length; let dry = 0;
+        for (let i = 0; i < all; i++) if (w[i] & 8) dry++;
+        tr.buf.unmap(); tr.busy = false;
+        this._tiles.waterDry = dry; this._tiles.waterTiles = all;
+      }, () => { tr.busy = false; });
+    }
     const cr = this.coverRead;
     if (cr.pending) {
       cr.pending = false; cr.busy = true;
