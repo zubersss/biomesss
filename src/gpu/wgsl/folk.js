@@ -1499,7 +1499,8 @@ struct FOut {
   let gy = groundY(h0.xz);
   // far off: larger, so it stays a few pixels across; and its walls go deeper (the land is drawn coarsely there)
   let px = max(W, D) / max(dist * F.misc.w, 1e-4);
-  let grow = clamp(3.0 / px, 1.0, 3.0);
+  // (h2.w: 1, or less over the last of the governor's reach for far houses, where they shrink away into the ground)
+  let grow = clamp(3.0 / px, 1.0, 3.0) * h2.w;
   let found = 1.0 + dist * 0.004;
   var q = vec3f(0.0);
   if (part == 0) { q = vec3f(a.x * W * 0.5, select(-found, Hw, a.y > 0.5), a.z * D * 0.5); }

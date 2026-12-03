@@ -254,6 +254,19 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7; let straight = pine || thorn;
   var kind = part; if (pine) { kind = part - 4; } else if (thorn) { kind = part - 6; } else if (part >= 8) { kind = 2; }
   let uv = base / F.map.x;
+  // (first what costs one read to know: how far it is and how big on the screen, so that a tree too far or too small
+  // to be drawn is let go before the other fields are read)
+  let h = fieldBilinear(tH, base).r;
+  // (how far it is from the eye, height and all: seen from high up a plant is far away however near it stands below)
+  let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
+  var reach = 1.0e9;
+  if (kind >= 2) { reach = select(${REACH.scrub.toFixed(1)}, ${REACH.grass.toFixed(1)}, kind == 3) * F.air.w; }
+  // (a tree too small to see as a tree, a few pixels across, is let go: the ground's painting shows the forest's crowns
+  // from there, soft, where the tiny trees would only flicker into a crosshatch; the governor lets trees go sooner by
+  // F.fine.w, 1 or more, and the painting takes them over as much sooner: see wgsl/painted.js)
+  let pxSize = select(1.2, 7.0, kind <= 1) * size / max(toCam * F.misc.w * select(1.0, max(F.fine.w, 1.0), kind <= 1), 1e-4);
+  let shown = smoothstep(2.5, 5.0, pxSize);
+  if (toCam > reach || shown <= 0.0) { var gone : VOut; gone.pos = vec4f(2.0, 2.0, 2.0, 1.0); return gone; }
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
@@ -277,19 +290,15 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   let marks = textureSampleLevel(tE, sLin, uv, 0.0);
   let flat = marks.z; let taken = marks.w;        // flattened by heavy gravity; torn out by a black hole
   let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
-  let h = fieldBilinear(tH, base).r;
-  // (how far it is from the eye, height and all: seen from high up a plant is far away however near it stands below)
-  let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   var p = p0; var o : VOut;
 
   // ---- how much of it is left: grass and scrub by the fuel on the ground, a palm's fronds by its canopy
-  var alive = 1.0; var reach = 1.0e9;
+  var alive = 1.0;
   // burnt down: where the ground is charred and nothing of the crown is left, the trunk is a stump and the rest is gone
   let burnt = smoothstep(0.7, 1.0, X.x) * (1.0 - clamp(X.y * 6.0, 0.0, 1.0));
   if (kind >= 2) {
     alive = smoothstep(0.012, 0.10, S.z);
     p.y *= (0.22 + 0.78 * alive) * (1.0 - 0.9 * smoothstep(0.5, 1.0, X.x) * (1.0 - alive));
-    reach = select(${REACH.scrub.toFixed(1)}, ${REACH.grass.toFixed(1)}, kind == 3) * F.air.w;
   } else if (kind == 1) {
     alive = clamp(X.y * 3.5, 0.0, 1.0);
     if (straight) {
@@ -306,12 +315,8 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
   // the forest, thick as it is now, does not fill the picture with a single tree)
   if (pine && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
-  // (a tree too small to see as a tree, a few pixels across, is let go: the ground's painting shows the forest's crowns
-  // from there, soft, where the tiny trees would only flicker into a crosshatch)
-  let pxSize = select(1.2, 7.0, kind <= 1) * size / max(toCam * F.misc.w, 1e-4);
-  let shown = smoothstep(2.5, 5.0, pxSize);
+  // (small plants shrink away over the last of their reach; trees and small plants alike as they are let go)
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
-  if (toCam > reach || shown <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
@@ -483,14 +488,17 @@ fn gHash(i : u32) -> vec4f {
   let dist0 = length(toEye0);
   // (where the trees themselves are drawn, the card is not: it grows in as they are let go, at the same size on the
   // screen that a tree is let go at)
-  let letgo = select(1.0, 1.0 - smoothstep(3.0, 6.0, 7.0 / max(dist0 * F.misc.w, 1e-4)), inside);
+  // (and as much sooner as the governor lets the trees go: F.fine.w, 1 or more)
+  let letgo = select(1.0, 1.0 - smoothstep(3.0, 6.0, 7.0 / max(dist0 * F.misc.w * max(F.fine.w, 1.0), 1e-4)), inside);
   // (looked down on from high, the painted crowns are the forest; a card would stand on edge)
   let steep = 1.0 - smoothstep(0.7, 0.92, toEye0.y / dist0);
   // (a little taller the further off: a wood kilometres away is a line of a pixel or two, and lost)
   tall *= 1.0 + 0.5 * smoothstep(1500.0, 6000.0, dist0);
   // (too small to see: not drawn at all)
   let px = tall / max(dist0 * F.misc.w, 1e-4);
-  var k = letgo * steep * smoothstep(0.6, 1.4, px) * mix(0.75, 1.0, smoothstep(0.3, 0.7, canopy));
+  // (and as far as the governor lets the groves reach, F.camUp.w m: over the last of it they sink into the ground)
+  let reachK = 1.0 - smoothstep(0.85 * F.camUp.w, F.camUp.w, length(base - F.cam.xz));
+  var k = letgo * steep * reachK * smoothstep(0.6, 1.4, px) * mix(0.75, 1.0, smoothstep(0.3, 0.7, canopy));
   if (k <= 0.01) { return o; }
   // the ground: inside the window its own, beyond the coarse world's; and inside, only while the wood stands
   var ground = inst.z;
@@ -568,22 +576,37 @@ export class Plants {
     this.groves = { inst, ib, groups, pipeline, chunks: g.chunks, count: g.data.length / 4 };
   }
 
-  drawGroves(pass, cam, seen, scale = 1) {
+  // The governor's reaches, eased: how far the far groves reach (m) and how soon the trees are let go (1 or more) move to
+  // what it asks over about a second, so that a step of its knobs is seen as woods sinking away, not as a pop. Read by
+  // the engine into the frame's uniforms (F.camUp.w, F.fine.w), and by drawGroves for which chunks to draw.
+  // target: plantReach x groveReach (each 1 or less); letGo: the trees' let-go scale.
+  glide(target, letGo, dt) {
+    const R = 16000 * Math.min(1, target * 1.2), k = this.groveR ? Math.min(1, dt * 3) : 1;
+    this.groveR = (this.groveR || R) + (R - (this.groveR || R)) * k;
+    if (Math.abs(R - this.groveR) < 1) this.groveR = R;
+    this.letGo = (this.letGo || letGo) + (letGo - (this.letGo || letGo)) * k;
+    if (Math.abs(letGo - this.letGo) < 0.002) this.letGo = letGo;
+  }
+
+  // The far groves in reach and in view, contiguous chunks joined into one draw (cards are packed chunk by chunk).
+  drawGroves(pass, cam, seen) {
     const G = this.groves; if (!G) return;
     const wp = this.engine.worldPos, half = GROVE_CHUNK / 2, ch = G.chunks, sim = this.engine.sim;
-    // (as far as the air lets anything be seen, about; the cards themselves give up where they are under a pixel)
-    // (and nearer when the governor draws plants less far)
-    const far = 16000 * Math.min(1, scale * 1.2) + half * 1.42;
+    // (as far as the air lets anything be seen, about, or nearer when the governor draws plants or groves less far; the
+    // cards themselves give up where they are under a pixel, and sink away over the last of the reach)
+    const far = (this.groveR || 16000) + half * 1.42;
     pass.setPipeline(G.pipeline); pass.setBindGroup(1, G.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, G.inst); pass.setIndexBuffer(G.ib, 'uint16');
-    let draws = 0, n = 0;
+    let draws = 0, n = 0, first = 0, count = 0;
     for (let i = 0; i < ch.length; i += 4) {
       const x = ch[i + 2] - wp[0], z = ch[i + 3] - wp[1], dx = x - cam.x, dz = z - cam.z;
       if (dx * dx + dz * dz > far * far) continue;
       if (!seen(x - half, z - half, half * 2)) continue;
-      pass.drawIndexed(GROVE_INDEX.length, ch[i + 1], 0, 0, ch[i]);
-      draws++; n += ch[i + 1];
+      if (count && ch[i] === first + count) count += ch[i + 1];
+      else { if (count) { pass.drawIndexed(GROVE_INDEX.length, count, 0, 0, first); draws++; } first = ch[i]; count = ch[i + 1]; }
+      n += ch[i + 1];
     }
+    if (count) { pass.drawIndexed(GROVE_INDEX.length, count, 0, 0, first); draws++; }
     this.draws += draws; this.tris += n * 9; this.groveDraws = draws; this.groveCards = n;
   }
 
@@ -611,7 +634,7 @@ export class Plants {
     this.vb = device.createBuffer({ label: 'plants', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
-    this.count = pl.data.length / 4; this.half = pl.chunk / 2;
+    this.count = pl.data.length / 4; this.half = pl.chunk / 2; this._chunkSizes(pl.data);
     this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v')]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
@@ -637,29 +660,58 @@ export class Plants {
     if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4;
     for (const k of this.kinds) { const nk = pl.kinds.find(q => q.name === k.name); k.chunks = nk ? nk.chunks : new Float32Array(0); }
+    this._chunkSizes(pl.data);
   }
 
-  // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
-  draw(pass, cam, seen, scale = 1, above = 0) {
+  // The biggest plant in each chunk of each kind (for letting a whole chunk of trees go at once)
+  _chunkSizes(data) {
+    for (const k of this.kinds) {
+      const ch = k.chunks, big = k.big = new Float32Array(ch.length / 4);
+      if (k.reach <= 1000) continue;
+      for (let c = 0; c < big.length; c++) {
+        let m = 0; const a = ch[c * 4], e = a + ch[c * 4 + 1];
+        for (let i = a; i < e; i++) m = Math.max(m, data[i * 4 + 2]);
+        big[c] = m;
+      }
+    }
+  }
+
+  // Draws the chunks that are near enough and in view, contiguous chunks of one kind and mesh joined into one draw
+  // (each kind's chunks lie one after another in the places). `seen(x0, z0, size)` says whether a square of the map is
+  // in view. scale: how far small plants are drawn (1 = full); above: the eye's height over the ground; parts: the
+  // engine's switches (trees, groves: false leaves them out; for measuring).
+  draw(pass, cam, seen, scale = 1, above = 0, parts = null) {
     if (!this.pipeline) return;
-    const sim = this.engine.sim, half = this.half;
+    const sim = this.engine.sim, half = this.half, u = this.engine.frameUBO.data;
+    const noTrees = parts && parts.trees === false;
+    // (a tree is let go where it is under 2.5 pixels across times the let-go scale, 7 x its size: see the vertex shader;
+    // a chunk whose biggest tree is let go even at the chunk's nearest corner is not drawn at all)
+    const letGo = 7 / (2.5 * Math.max(u[75] * Math.max(u[87], 1), 1e-9));
     pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
     let draws = 0, tris = 0;
     for (const k of this.kinds) {
-      const ch = k.chunks, far = k.reach * (k.reach > 1000 ? 1 : scale) + half * 1.42;
-      for (let i = 0; i < ch.length; i += 4) {
-        const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z;
+      const tree = k.reach > 1000; if (tree && noTrees) continue;
+      const ch = k.chunks, far = k.reach * (tree ? 1 : scale) + half * 1.42, big = k.big;
+      let run = null, first = 0, count = 0;
+      for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
+        const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
         // (height counts too: from high up the small plants below are far away)
-        if (dx * dx + dz * dz + (k.reach > 1000 ? 0 : above * above) > far * far) continue;
+        if (d2 + (tree ? 0 : above * above) > far * far) continue;
+        if (tree && big) { const g = big[c] * letGo + half * 1.42; if (d2 > g * g) continue; }
         if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
-        const m = k.far && dx * dx + dz * dz > k.far.beyond * k.far.beyond ? k.far : k;
-        pass.drawIndexed(m.indexCount, ch[i + 1], m.firstIndex, m.baseVertex, ch[i]);
-        draws++; tris += m.indexCount / 3 * ch[i + 1];
+        const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
+        if (count && m === run && ch[i] === first + count) count += ch[i + 1];
+        else {
+          if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; }
+          run = m; first = ch[i]; count = ch[i + 1];
+        }
+        tris += m.indexCount / 3 * ch[i + 1];
       }
+      if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; }
     }
     this.draws = draws; this.tris = tris;
-    this.drawGroves(pass, cam, seen, scale);
+    if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
   }
 
   destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); }

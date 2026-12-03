@@ -21,6 +21,8 @@ const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44,
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
 const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14 };
 for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
+// (per sort of square, 0 small flowers, 1 giants, 2 tall grass: its first and last kind, and the bits of its kinds)
+const SORT_FIRST = [0, 1, GRASS_KIND], SORT_LAST = [0, 3, GRASS_KIND], SORT_BITS = [1, 14, 1 << GRASS_KIND];
 
 function builder(kind) {
   const v = [], idx = [];
@@ -347,7 +349,7 @@ export class Flowers {
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
     const most = Math.max(this.list.length, this.list2.length, this.list3.length);
-    this._far = new Float32Array(most / 2); this._ord = new Uint32Array(most / 2); this._tmp = new Int32Array(most);
+    this._key = new Float64Array(most / 2); this._tmp = new Int32Array(most);
     return true;
   }
 
@@ -385,7 +387,8 @@ export class Flowers {
           const cx = (i + 0.5) * B, cz = (j + 0.5) * B;
           // distance from the block's middle to the segment from where it started to where it is
           const sx = x - x0, sz = z - z0, l2 = sx * sx + sz * sz, t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * sx + (cz - z0) * sz) / l2)) : 0;
-          if (Math.hypot(cx - (x0 + sx * t), cz - (z0 + sz * t)) <= r) { g[j * nb + i] |= mark; this.anyGrown = true; }
+          const ex = cx - (x0 + sx * t), ez = cz - (z0 + sz * t);
+          if (ex * ex + ez * ez <= r * r) { g[j * nb + i] |= mark; this.anyGrown = true; }
         }
     }
   }
@@ -402,8 +405,8 @@ export class Flowers {
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
   _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
-    const giants = sort === 1, first = [0, 1, GRASS_KIND][sort], last = [0, 3, GRASS_KIND][sort];
-    const hl = Math.hypot(look.dx, look.dz) || 1;
+    const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
+    const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
     const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
     const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
     mid[0] = mx; mid[1] = mz;
@@ -412,18 +415,23 @@ export class Flowers {
     for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
       const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
       if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
-      const bits = this._kinds(x0, z0, q.tileM) & [1, 14, 1 << GRASS_KIND][sort];
+      const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
-      const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
-      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { this._far[k / 2] = far; list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
+      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
+      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { const off = (j * q.tiles + i) * q.tile * q.tile; this._key[k / 2] = detail * 1e6 + kind * 1e5 + off; list[k++] = off; list[k++] = kind * 3 + detail; }
     }
-    // nearest first: what is near hides what is behind it, and the GPU then skips drawing what is hidden
-    const nT = k / 2, ord = this._ord, tmp = this._tmp;
-    for (let t = 0; t < nT; t++) ord[t] = t;
-    ord.subarray(0, nT).sort((a, b) => this._far[a] - this._far[b]);
-    for (let t = 0; t < nT; t++) { tmp[t * 2] = list[ord[t] * 2]; tmp[t * 2 + 1] = list[ord[t] * 2 + 1]; }
+    // the nearest band first (what is near hides what is behind it, and the GPU then skips drawing what is hidden),
+    // and within a band by kind and place, so that neighbouring tiles of one mesh are drawn as one (see draw)
+    // (an insertion sort: a few hundred tiles at most, nearly in order already, and no garbage)
+    const nT = k / 2, key = this._key, tmp = this._tmp;
+    for (let t = 0; t < nT * 2; t++) tmp[t] = list[t];
+    for (let t = 1; t < nT; t++) {
+      const kk = key[t], a = tmp[t * 2], b = tmp[t * 2 + 1]; let u = t - 1;
+      while (u >= 0 && key[u] > kk) { key[u + 1] = key[u]; tmp[(u + 1) * 2] = tmp[u * 2]; tmp[(u + 1) * 2 + 1] = tmp[u * 2 + 1]; u--; }
+      key[u + 1] = kk; tmp[(u + 1) * 2] = a; tmp[(u + 1) * 2 + 1] = b;
+    }
     list.set(tmp.subarray(0, nT * 2));
     return nT;
   }
@@ -459,12 +467,15 @@ export class Flowers {
       if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
       const per = q.tile * q.tile;
       pass.setVertexBuffer(1, buf);
+      // (neighbouring tiles of one mesh, next to each other in the buffer, are drawn as one)
+      let run = null, first = 0, n = 0;
       for (let k = 0; k < count; k++) {
-        const m = this.mesh[list[k * 2 + 1]];
-        pass.drawIndexed(m.count, per, m.first, m.base, list[k * 2]);
+        const m = this.mesh[list[k * 2 + 1]], off = list[k * 2];
+        if (n && m === run && off === first + n) n += per;
+        else { if (n) { pass.drawIndexed(run.count, n, run.first, run.base, first); this.draws++; } run = m; first = off; n = per; }
         this.tris += m.count / 3 * per;
       }
-      this.draws += count;
+      if (n) { pass.drawIndexed(run.count, n, run.first, run.base, first); this.draws++; }
     }
   }
 
