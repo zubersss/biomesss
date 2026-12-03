@@ -433,7 +433,9 @@ fn grassPatch(p : vec2f) -> vec3f {
       // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
       // (most when looked at along the wind or against it), in clusters that come and go; far too broad to flicker
       {
-        let wl = length(wnd); let wdir = select(F.wind.xy, wnd / max(wl, 0.01), wl > 0.5);
+        // (the bands lie across the prevailing wind: the local wind's own way, times a position kilometres out in
+        // the world, would wind them into whorls like the grain of wood)
+        let wl = length(wnd); let wdir = normalize(F.wind.xy + vec2f(1e-4, 0.0));
         let gp = gw - F.drift.xy;
         let al = dot(gp, wdir); let cr = dot(gw, vec2f(-wdir.y, wdir.x));
         let bend = flNoise(vec2f(cr / 260.0, al / 400.0), 58u) * 1.1 + flNoise(vec2f(cr / 90.0, al / 160.0), 59u) * 0.3;

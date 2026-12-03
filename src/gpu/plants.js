@@ -406,8 +406,182 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
 `;
 
+// ---- Far groves: the silhouettes of forests far off.
+// Past where trees are drawn one by one, the ground paints a forest's crowns (wgsl/painted.js), but paint cannot rise
+// over the skyline or a ridge. So along the edges of the world's forests, on ridges, and here and there inside them,
+// a card stands: three tree tops side by side (pointed for pines, rounded for broad-leaved trees, tufts on stalks for
+// palms), turned to face the eye, the colour of the crowns painted under it. They are placed once, from the coarse
+// world, in world metres (so they stay put as the window moves). Inside the window they show only where the trees
+// themselves have been let go, and only as long as the live canopy there stands (a burnt wood loses them).
+// Instance: world x, z; the height of the ground there (coarse; the card reaches below it); canopy 0..1 + 2 x (0 edge,
+// 1 ridge, 2 inside).
+const GROVE_CHUNK = 1536;
+function buildGroves(coarse) {
+  const n = coarse.n, cell = coarse.size / n, data = coarse.data, f = new Float32Array(data.buffer, data.byteOffset, data.length);
+  const can = k => (data[k * 4 + 2] >>> 24) / 255;
+  const hash = (i, j, s) => { let h = (i * 374761393 + j * 668265263 + s * 2246822519) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+  const per = Math.ceil(coarse.size / GROVE_CHUNK), buckets = new Map();
+  for (let j = 2; j < n - 2; j++) for (let i = 2; i < n - 2; i++) {
+    const k = j * n + i, c = can(k);
+    if (c < 0.3) continue;
+    const mn = Math.min(can(k - 1), can(k + 1), can(k - n), can(k + n));
+    const h = f[k * 4], hm = (f[(k - 2) * 4] + f[(k + 2) * 4] + f[(k - 2 * n) * 4] + f[(k + 2 * n) * 4]) / 4;
+    // (the edges of a wood and its ridges carry its outline; inside, one card in three for the grain of its top)
+    const what = mn < 0.15 ? 0 : h - hm > 2.0 ? 1 : 2;
+    if (what === 2 && hash(i, j, 3) > 0.34) continue;
+    const x = (i + 0.2 + 0.6 * hash(i, j, 1)) * cell, z = (j + 0.2 + 0.6 * hash(i, j, 2)) * cell;
+    const b = Math.floor(z / GROVE_CHUNK) * per + Math.floor(x / GROVE_CHUNK);
+    let a = buckets.get(b); if (!a) { a = []; buckets.set(b, a); }
+    a.push(x, z, coarseHeightAt(coarse, x, z), Math.min(c, 0.999) + 2 * what);
+  }
+  const all = [], chunks = [];
+  for (const [b, a] of [...buckets.entries()].sort((p, q) => p[0] - q[0])) {
+    chunks.push(all.length / 4, a.length / 4, ((b % per) + 0.5) * GROVE_CHUNK, (Math.floor(b / per) + 0.5) * GROVE_CHUNK);
+    for (const v of a) all.push(v);
+  }
+  return { data: new Float32Array(all), chunks };
+}
+function coarseHeightAt(cw, x, z) {
+  const n = cw.n, c = cw.size / n, f = cw.f || (cw.f = new Float32Array(cw.data.buffer, cw.data.byteOffset, cw.data.length));
+  let fx = x / c - 0.5, fz = z / c - 0.5;
+  fx = Math.max(0, Math.min(n - 1.001, fx)); fz = Math.max(0, Math.min(n - 1.001, fz));
+  const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = (j * n + i) * 4;
+  const a = f[k], b = f[k + 4], cc = f[k + n * 4], d = f[k + n * 4 + 4];
+  return a + (b - a) * u + (cc - a + (d - cc - b + a) * u) * v;
+}
+// The card: 4 feet (0-3) and three crowns of a left shoulder, a top and a right shoulder (4 + 3c ...). 9 triangles.
+const GROVE_INDEX = [];
+for (let c = 0; c < 3; c++) { const ls = 4 + 3 * c, p = ls + 1, rs = ls + 2; GROVE_INDEX.push(c, c + 1, rs, c, rs, ls, ls, rs, p); }
+
+export const GROVES = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tSh : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+${FIELD_READ}
+${SKY}
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
+fn gHash(i : u32) -> vec4f {
+  var h = i * 747796405u + 2891336453u; h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u; h = (h >> 22u) ^ h;
+  return unpack4x8unorm(h);
+}
+@vertex fn vs(@builtin(vertex_index) vi : u32, @location(0) inst : vec4f) -> VOut {
+  var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+  let base = inst.xy - F.world.xy;                       // in the window's metres
+  let style = F.crown.w;
+  if (style < 0.5) { return o; }
+  let canopy = fract(inst.w);
+  let hs = gHash(u32(inst.x * 7.0) * 92821u + u32(inst.y * 7.0));
+  var tall = 11.0; if (style > 2.5) { tall = 10.0; } else if (style > 1.5) { tall = 8.0; }
+  tall *= 0.85 + 0.35 * hs.x;
+  // the ground: inside the window its own, beyond the coarse world's
+  let o0 = max(max(-base.x, base.x - F.map.x), max(-base.y, base.y - F.map.x));
+  var ground = inst.z; var live = 1.0;
+  let toCam0 = distance(vec3f(base.x, ground, base.y), F.cam.xyz);
+  // (where the trees themselves are drawn, the card is not: it grows in as they are let go, at the same size on the
+  // screen that a tree is let go at)
+  var letgo = 1.0;
+  if (o0 < -48.0) {
+    ground = fieldBilinear(tH, base).r;
+    live = smoothstep(0.08, 0.35, textureSampleLevel(tX, sLin, base / F.map.x, 0.0).y);
+    letgo = 1.0 - smoothstep(3.0, 6.0, 7.0 / max(toCam0 * F.misc.w, 1e-4));
+  }
+  let toEye = F.cam.xyz - vec3f(base.x, ground, base.y);
+  let dist = length(toEye);
+  // (a little taller the further off: a wood kilometres away is a line of a pixel or two, and lost)
+  tall *= 1.0 + 0.5 * smoothstep(1500.0, 6000.0, dist);
+  // (looked down on from high, the painted crowns are the forest; a card would stand on edge)
+  let steep = 1.0 - smoothstep(0.7, 0.92, toEye.y / dist);
+  // (too small to see: not drawn at all)
+  let px = tall / max(dist * F.misc.w, 1e-4);
+  let k = live * letgo * steep * smoothstep(0.6, 1.4, px) * mix(0.75, 1.0, smoothstep(0.3, 0.7, canopy));
+  if (k <= 0.01) { return o; }
+  // the card's own shape
+  var u = 0.0; var y = 0.0; var nx = 0.0; var ny = 1.0; var shade = 1.0;
+  let width = 21.0 * (0.95 + 0.4 * hs.y) * mix(0.8, 1.15, canopy);
+  if (vi < 4u) {
+    u = f32(vi) / 3.0 - 0.5; y = -0.45;
+    if (style > 2.5) { u *= 0.45; }                         // (palms: slender stems under their tufts)
+    shade = 0.35;
+  } else {
+    let c = (vi - 4u) / 3u; let part = (vi - 4u) % 3u;
+    let hc = gHash(u32(hs.z * 65535.0) + c * 7u + 1u);
+    let mid = (f32(c) + 0.5) / 3.0 - 0.5 + (hc.x - 0.5) * 0.12;
+    let peak = 0.72 + 0.38 * hc.y;
+    var shoulder = 0.28 + 0.12 * hc.z;                       // pines: tall cones
+    var hw = 0.5 / 3.0;
+    if (style > 2.5) { shoulder = 0.62 + 0.1 * hc.z; hw *= 0.9; } else if (style > 1.5) { shoulder = 0.5 + 0.12 * hc.z; }
+    if (part == 1u) { u = mid; y = peak; nx = (hc.w - 0.5) * 0.4; }
+    else { let sd = select(1.0, -1.0, part == 0u); u = mid + sd * hw * (0.9 + 0.2 * hc.w); y = shoulder * peak; nx = sd * 0.8; ny = 0.6; shade = 0.8; }
+  }
+  // facing the eye, on its own spot
+  let fwd = normalize(vec2f(toEye.x, toEye.z) + vec2f(1e-4, 0.0)); let right = vec2f(-fwd.y, fwd.x);
+  let world = vec3f(base.x + right.x * u * width, ground + y * tall * k, base.y + right.y * u * width);
+  o.pos = F.viewProj * vec4f(world, 1.0);
+  // colour: the crowns' as painted, the sunny side lit, the shaded side and the feet dark; snow on cold pines' tops
+  let n = normalize(vec3f(right.x * nx, ny, right.y * nx) + vec3f(fwd.x, 0.0, fwd.y) * 0.35);
+  var leaf = F.crown.rgb * (0.80 + 0.40 * hs.w) * shade;
+  if (style > 1.5 && style < 2.5) { leaf *= mix(vec3f(1.12, 1.06, 0.82), vec3f(0.88, 1.0, 1.10), hs.z); }
+  var cold = 0.0;
+  if (o0 < -48.0) { cold = 1.0 - smoothstep(-3.0, 1.0, textureSampleLevel(tS, sLin, base / F.map.x, 0.0).y); }
+  else { cold = step(0.5, F.farMat.y) * 0.6; }
+  leaf = mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * step(0.5, y) * 0.35);
+  let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
+  var lit = 1.0;
+  if (o0 < -48.0) { lit = 1.0 - smoothstep(0.0, 1.4, textureSampleLevel(tSh, sLin, base / F.map.x, 0.0).x - world.y); }
+  let nl = max(dot(n, sunDir), 0.0) * 0.8 + 0.2;
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
+  let col = leaf * (sunC * nl * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  let view = normalize(F.cam.xyz - world);
+  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  return o;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`;
+
 export class Plants {
-  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; }
+  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; }
+
+  // The far groves (see above): built once from the coarse world, drawn chunk by chunk.
+  async loadGroves(map, hdrFormat, depthState) {
+    const W = map.world; if (!W || !W.coarse) return;
+    const { device, sim, lFrame, sLin } = this.engine;
+    const g = buildGroves({ n: W.coarse.n, size: W.size, data: W.coarse.data });
+    if (!g.data.length) return;
+    const inst = device.createBuffer({ label: 'far groves', size: g.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(inst, 0, g.data);
+    const ix = new Uint16Array(GROVE_INDEX.length + (GROVE_INDEX.length & 1)); ix.set(GROVE_INDEX);
+    const ib = device.createBuffer({ label: 'far groves index', size: ix.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(ib, 0, ix);
+    const lay = layout(device, 'far groves', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.samp(4, 'v')]);
+    const groups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) groups.push(bindGroup(device, `far groves ${k}.${c}`, lay,
+      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('Sh', c, k), sLin]));
+    const pipeline = await renderPipeline(device, 'far groves', [lFrame, lay], GROVES, {
+      buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    this.groves = { inst, ib, groups, pipeline, chunks: g.chunks, count: g.data.length / 4 };
+  }
+
+  drawGroves(pass, cam, seen) {
+    const G = this.groves; if (!G) return;
+    const wp = this.engine.worldPos, half = GROVE_CHUNK / 2, ch = G.chunks, sim = this.engine.sim;
+    // (as far as the air lets anything be seen, about; the cards themselves give up where they are under a pixel)
+    const far = 16000 + half * 1.42;
+    pass.setPipeline(G.pipeline); pass.setBindGroup(1, G.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, G.inst); pass.setIndexBuffer(G.ib, 'uint16');
+    let draws = 0, n = 0;
+    for (let i = 0; i < ch.length; i += 4) {
+      const x = ch[i + 2] - wp[0], z = ch[i + 3] - wp[1], dx = x - cam.x, dz = z - cam.z;
+      if (dx * dx + dz * dz > far * far) continue;
+      if (!seen(x - half, z - half, half * 2)) continue;
+      pass.drawIndexed(GROVE_INDEX.length, ch[i + 1], 0, 0, ch[i]);
+      draws++; n += ch[i + 1];
+    }
+    this.draws += draws; this.tris += n * 9;
+  }
 
   async load(map, hdrFormat, depthState) {
     const { device, sim, lFrame, sLin, paintTex } = this.engine;
@@ -443,6 +617,7 @@ export class Plants {
         { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    await this.loadGroves(map, hdrFormat, depthState);
     return true;
   }
 
@@ -480,7 +655,8 @@ export class Plants {
       }
     }
     this.draws = draws; this.tris = tris;
+    this.drawGroves(pass, cam, seen);
   }
 
-  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); }
+  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); }
 }

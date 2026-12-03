@@ -3,12 +3,13 @@
 // drawn one by one and the painted crowns take over is the one to judge).
 // node tools/phys.cjs tools/tests/views-forest.js --url "?place=snow&nogov" --out shots/forest.png --w 1204 --h 540
 // (?views=ground,low,mid,high,down,horizon picks views; ?from=<angle in radians> the side the eye comes from;
-// ?at=x,z the forest's middle instead of the densest stand; ?noplants leaves the drawn trees out)
+// ?at=x,z the forest's middle instead of the densest stand (window metres; ?atw=x,z in world metres); ?noplants leaves the drawn trees out)
 const prm = new URLSearchParams(location.search);
 const only = (prm.get('views') || '').split(',').filter(Boolean);
 const m = g.map, n = m.n, B = 16;                     // blocks of 16 cells (48 m)
 let fx, fz;
 if (prm.get('at')) [fx, fz] = prm.get('at').split(',').map(Number);
+else if (prm.get('atw')) { [fx, fz] = prm.get('atw').split(',').map(Number); fx -= g.engine.worldPos[0]; fz -= g.engine.worldPos[1]; }
 else {
   // the block with the most canopy round it (3 x 3 blocks), away from the window's rim
   const nb = n / B, sum = new Float32Array(nb * nb);
@@ -28,6 +29,8 @@ const views = {
   high: [1700, 1000, 0],
   down: [250, 450, 0.75],
   horizon: [900, 700, -0.25],    // high, looking out over the forest to the land beyond
+  far: [3200, 25, 0],            // low, a few kilometres off (with ?at= a forest beyond the window: the far groves)
+  farhigh: [4500, 400, 0],
 };
 g.pause(true); await h.run(10);
 if (prm.has('noplants')) g.engine.parts.plants = false;
