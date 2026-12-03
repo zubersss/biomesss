@@ -41,6 +41,14 @@ moving `clockSlot` off water depth is sim-tiles' line 295).
   3. `saveLevels` saves a knob under trial at the level it came from. Loaded levels are clamped to [default,
      default+3]: a remembered level never makes the start more expensive.
   4. `window.__game.play` pauses the frame loop before loading (play() unpauses at the end).
+- **Review fix (round 2, behaviour lens).** After an overload jump the jumped knob was blocked for the usual
+  back-off (150+ frames). Its step costs were never learned, and the 0.5 ms first guess is pessimistic for
+  resolution's low steps. So when a short overload ended, the spare capacity went to other knobs and resolution
+  stayed at its floor. Now the jumped knob is blocked only for the judging window (4 + 12 + 30 frames). Until it is
+  back at its level from before the jump, its step up may come once it fits under the step-down line (0.9 x
+  ceiling), in its normal turn by look per ms. Test 15b (2 s of +12 ms after settling): pushed code: resolution
+  stayed at 6 for the rest of the run. Now: back at 3 about 10 s after the overload ends; clouds' cheap step comes
+  first by look per ms, and the simulation steps up only after resolution is back.
 - **Context (gov-5).** `setContextSource(fn)`: once per update `fn(ctx)` fills one reused object `{above, x, z, yaw,
   casting, place}`; knobs may have a `context(ctx, knob)` hook. A work-judged trial is *unsteady* when, during it, the eye
   moved more than max(40 m, 0.5 x above), turned more than 30 degrees, or casting changed. Then nothing is learned and
@@ -94,7 +102,7 @@ kinds and first-guess gains as main.js had. New:
 
 **tools/tests/governor.test.mjs** imports the real table (knobs.js) on a stub engine. RES_STEPS comes from engine.js.
 `GOVERNOR=<path>` runs it against another governor module (that is how the "old" column below was made). All 11 old
-cases kept, 16 new ones (27 lines of output, all PASS).
+cases kept, 17 new ones (28 lines of output, all PASS).
 **tools/levels-test.cjs** takes a place argument (`lab` default; other places use two sizes, since they are slow on
 the software GPU) and honours `PORT`. **tools/tests/place-change.js** is new.
 
