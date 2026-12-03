@@ -50,7 +50,7 @@ marks quiet), sim-7 (micro-skips), sim-10 (schedule comment, census). Branch `cc
    calls have landed. `addFuel` needs no wake: it only lowers snow (the snow word stays conservative) and adds fuel.
    A stage switched off now also hands its tile words on (`copyBufferToBuffer`), like its fields.
 8. **`tileCensus()`** returns one reused `{ waterDry, waterTiles, marksQuiet }`; water counts come from an async copy
-   of the water words (staging buffer made in load, `mapAsync` only) at most every 60 steps. Zeros until then.
+   of the water words (staging buffer made in load, `mapAsync` only) every 2 s at most, from step 8 after a reset. Zeros until then. (The object is `this._tiles`: window-move has a `_census()` method.)
 9. **`Sim.destroy`**: a generic sweep of every GPU texture/buffer among the Sim's fields, inside `this.scratch` and
    `this._moveRes`, the fields' and words' copies, the read-back buffers and `shiftUBO`, each destroyed once.
 10. **sim-7** (exact in logic): the K sample in sand and snow only when `s0.y <= 0.5` (the snowfall line, kept as it
@@ -70,15 +70,58 @@ warm rain (`world.rain`), pour then rewind, slowed time, a portal, lift then dro
 release, pour at the rim, a bench `off` toggle of water depth and ground state, a window shift (`sim.shift(384, 0)`,
 places with a stream). `&ab=` picks scenarios, `&abn=` scales the steps.
 
-RESULTS_PLACEHOLDER
+Every scenario starts with 12 steps of nothing (so tiles are at rest when it acts: a reset works every tile in full
+for two runs, and the marks need two quiet runs). `&ab=sched` (a change of level mid-pour) also exists.
+
+**Results on the merged build (build 287, after the dev merge): 16 runs, 85 scenario comparisons, all bit-identical.**
+
+| place | level 0 | level 1 | level 2 |
+|---|---|---|---|
+| lab (256²) | all 15 | all 15 | all 15 |
+| prairie | - | - | all 16 |
+| desert | - | - | 12 (dry, water, fireSnow, rain, rewind, ice, crush, off, portal, lift, rim, shift) |
+| snow | - | - | the same 12 |
+
+(lab has no stream, so no shift scenario there.) Levels 0 and 1 on the big maps were run before the dev merge and
+before the settle step was added (26 runs, all identical incl. prairie/desert/snow at levels 0 and 1); the
+coordinator asked to keep the rest short once the independent review (which ran 14 more scenarios of its own) passed.
+
+**Negative control:** a build with the rain test removed from the DRY class makes the `rain` scenario differ (D, V, F
+and cover, both copies), so the harness does catch a missed source. (Light rain, 0.4 mm/s, soaks away whole in the
+full path too, so it cannot tell: the scenario uses 4 mm/s. Without the settle step every source arrived during the
+post-reset full runs and nothing was tested; both found by the control and fixed.)
+
+**Census on dry ground after 3+ runs (level 2):** prairie 15376 of 16384 water tiles DRY (93.8 %), desert 15808
+(96.5 %), snow 15045 (91.8 %); ground marks quiet 22-25 runs. Acceptance: >= 80 % and marksQuiet >= 2.
 
 ## Numbers
 
-COUNTS_PLACEHOLDER
+Counted per cell (texture reads / stores), for one run of the stage:
+
+| stage | full cell | DRY or quiet cell | per tile (64 cells) extra |
+|---|---|---|---|
+| water depth | 12 reads (D, V, F x5, L, S, M, grav, K) + 2 stores, about 104 bytes | 0 reads; 2 stores for the first two DRY runs, then 0 | 7 word reads, <= 16 K texels, 1 word store (both paths) |
+| water flux (dry cell) | 1 read + 1 store | 0 + 0 (after 2 runs) | 2 word reads, 1 word store |
+| ground state | ~14 reads + 4 stores | 12 reads + 2 stores (E and ground0 reads, G and E stores gone) | 1 barrier, 1 word store |
+| sand and snow | as before | K sample skipped on warm cells, the pcg hash skipped for unchanged values | 1 barrier, 1 word store |
+
+On dry prairie (93.8 % DRY) the water depth's memory traffic falls from about 109 MB to about 7 MB a run, and the
+flux's from about 12 MB to under 1 MB: the source of the expected 0.6-0.85 ms per frame at full clock. No new
+passes, draw calls or textures; one more uniform vec4; 4 pairs of 64 KB storage buffers and a 64 KB read-back buffer.
+No allocation per frame (the census reuses its object and buffer). On the software GPU (CPU) the whole step runs
+about 8-13 % faster with rest on (it is not the phone's cost profile; the phone report will tell).
 
 ## Pictures
 
-PICS_PLACEHOLDER
+After pictures at 1204 x 540 (merged build, rest on): `notes/sim-tiles/{prairie,desert,snow}.jpg`.
+The same build with `?rest=0` against rest on: snow 1 pixel off by 1; desert 47 pixels (the wind button's highlight
+animation and 3 sky pixels off by 1); prairie 879 pixels, less than the same build against itself run twice (1730:
+particles and timing). Fields are bit-identical (above), so the picture cannot change; the look is kept.
+
+Rehearsals on the merged build: `bench-dry.cjs check`, `&benchplace=snow`, `&benchplace=desert`: all `errors: none`.
+The report's census line reads "water tiles dry 0 of 0" on the software GPU: its frame loop makes so few steps after
+the bench's last reset that no read-back was due yet (the read-back waits for step 8 and runs every 2 s); on the
+phone it fills within 2 s.
 
 ## What the owner's next Quick check should show
 
@@ -97,6 +140,8 @@ PICS_PLACEHOLDER
 - Moving the stage bodies into functions and the added barrier could in principle change FMA contraction on the
   phone's compiler; the arithmetic of the full path is unchanged text.
 - `U.rest.x` is 0 under the time power, portals, bolts and lifts: no gain while those act.
+- Not done: a governor.test case for a content-dependent reference (governor.test.mjs belongs to the governor
+  package; light does the same work every frame, so there is nothing new to test on this side).
 
 ## For the coordinator (merging)
 
