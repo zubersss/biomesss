@@ -2,6 +2,30 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## NOW (2026-12-03 17:20 UTC): round 1 done and published (build 324), round 2 starting
+- **Round 1** (performance first, then the worst-looking things): nine packages, each built by its own cloud session,
+  reviewed by a reviewer session, fixed, merged here: land-lod, measure, governor, ground-shader, villages-life,
+  window-move, plants-folk, sim-tiles, clouds. What each did, and the merge notes that matter later, are in NOTES.md
+  "Round 1: performance first ...". Regression before the publish: all unit tests, `move-harness --check`, the three
+  Quick check rehearsals (errors: none, 0 hitches) and the Costs run; pictures at 30 and 300 m in the prairie,
+  desert, snow and the grey test place look right. Published as **build 324**. The owner has not been messaged:
+  the checkpoint comes after round 4.
+- **Round 2**: audited by four auditor sessions on dev + the then-pending packages (`AUDIT-R2.md`). Planned by
+  `tools/workflows/round-plan.js` (a sceptic per lens, then planner -> critic -> final), rendered into `PLAN-R2.md`
+  with `tools/workflows/render-plan.py`. Sessions, reviewers and merges are listed below as they start.
+- **How a round runs** (rounds 3 and 4 the same way):
+  1. Audit: four auditor cloud sessions (lenses gpu, sim, look, integration), each told to follow
+     `tools/workflows/auditor-brief.md` and send its report. Collect the reports into `AUDIT-R<n>.md`.
+  2. Plan: Workflow `tools/workflows/round-plan.js` with args {round, sha, audit, prior, leads, scratch, code}.
+     Render it: `python3 tools/workflows/render-plan.py <output json> <n> <sha> > PLAN-R<n>.md`. Commit both.
+  3. Implement: one cloud session per package (`create_session`, branch `ccr-b27f577a-uc4k9k-<package>`), each told
+     to follow `tools/workflows/session-brief.md`, its section of the plan, and to report with send_message.
+  4. Review: one reviewer cloud session per branch, following `tools/workflows/reviewer-brief.md`. Send the
+     confirmed findings to the implementing session; it verifies, fixes or rebuts each one.
+  5. Merge here one at a time in the plan's order. After each merge: build, unit tests, a rehearsal.
+  6. Regression, fold `notes/*.md` into NOTES.md (as round 1's were), update this file, publish.
+- The cloud height (afar-1) is a taste question for the owner: do not change it.
+
 ## Coordinator changed (2026-12-03 10:40 UTC)
 A new coordinating session, `session_01R5Bri2bX21ZErPTnAC9z8G`, took over from `session_01XG1DZ5MJv2pKy4j7GKba5H`
 (that one is gone). **The development branch is now `ccr-b27f577a-uc4k9k`** (it started equal to
@@ -59,7 +83,7 @@ it into its own dist, serve it on another port, run the workflow, send the confi
 ## The project and the owner
 - biomesss: a WebGPU physics sandbox (powers acting on living worlds), played by the owner on a Samsung S23 Ultra,
   Chrome for Android, landscape, touch, 30 fps target. Live at https://zubersss.github.io/biomesss/ (build number
-  on screen). Latest published: **build 222** (the ten sessions' work: the view from afar and from high up, dense
+  on screen). Latest published: **build 324** (round 1: performance first, see NOW above). Before it, build 222 (the ten sessions' work: the view from afar and from high up, dense
   clouds you can fly into, villages placed across the world and seen from afar, better people and animals; on top of
   build 134's villages, people and animals that react to the powers).
 - The owner is not a programmer. Decide technical things yourself; ask the owner only about money, accounts,
@@ -68,7 +92,7 @@ it into its own dist, serve it on another port, run the workflow, send the confi
   back (the Quick check report from the in-game menu); known problems. Plain words, no jargon.
 
 ## Branches and publishing
-- Development branch: `ccr-d59877e4-vnyh0i` (everything is merged here). Commit and push there.
+- Development branch: `ccr-b27f577a-uc4k9k` (everything is merged here; the older `ccr-d59877e4-vnyh0i` is left as it was). Commit and push there.
 - Publish with `bash tools/publish.sh` (builds and pushes dist/ to gh-pages; the owner approved this for
   publishing). Commit first: it refuses a dirty tree. Pages takes a minute or two; check the live page shows the
   new build number.
