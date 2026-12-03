@@ -143,6 +143,38 @@ ok &= run({ name: 'fixed 7 ms', frames: 6000, res0: 2,
     watch: { change(g, k, from, to, why) { if (k.name === 'far' && to > from && why !== 'kept') tries++; }, result: () => ({ farTries: tries }) },
     expect: (r, st) => r.farTries <= 2 && st.far === 0 });
 }
+// 11b. The same power beginning 3 frames after a trial's step down (inside the frames just after a change, where the
+// rest of the work has just fallen): still held. No step up, the ceiling unchanged, and that trial learns no false saving.
+for (const refBusy of ['grow', 'same']) {
+  let t0 = -1, ups = 0, learnedMax = 0, knob = null, idx = 0;
+  ok &= run({ name: 'time power starting just after a step down (busy ' + refBusy + ')', frames: 3600, extra: 4, refBusy,
+    model: (g, e, f) => baseWork(g, e, 4 + (f >= 3000 ? 1.2 : 0)),     // (at 3000 the scene gets heavier: a step down begins)
+    refMul: f => (t0 >= 0 && f >= t0 && f < t0 + 180 ? 2.3 : 1),
+    watch: {
+      frame(g, f) {
+        // after things settle, force a scene a little heavier so a step down begins; the power starts 3 frames into its trial
+        if (t0 < 0 && f >= 3000 && g.trial && g.trial.dir < 0) { t0 = f + 3; knob = g.trial.knob; idx = Math.min(g.trial.from, g.trial.to); this.g0 = knob.gainMs[idx]; this.known0 = knob.gainKnown[idx]; }
+      },
+      change(g, k, from, to, why, info) {
+        if (t0 >= 0 && g.frame >= t0 && g.frame < t0 + 230) {
+          if (why !== 'kept' && !/put back|did not fit/.test(why) && to < from) ups++;
+          if (info && info.gain !== undefined && info.gain > learnedMax) learnedMax = info.gain;
+        }
+      },
+      result() { return { powerAt: t0, stepsUp: ups, largestSavingLearned: +learnedMax.toFixed(2) }; },
+    },
+    expect: r => r.powerAt > 0 && r.stepsUp === 0 && r.largestSavingLearned < 1.5 && r.minCap === 11 && r.lateWarm === 0 });
+}
+// 13b. The same, while the player looks about (turns 40 degrees and back every 60 or 120 frames, so trials are judged
+// unsteady): a step that adds work is put back, not kept for minutes.
+for (const every of [60, 120]) {
+  let downFrames = 0;
+  ok &= run({ name: 'a knob that saves -0.5 ms, looking about every ' + every, frames: 5445, extra: 9,
+    model: (g, e) => baseWork(g, e, 9) - FAR[lv(g, 'far')] + 0.5 * lv(g, 'far'),
+    ctx: (f, c) => { c.x = 0; c.z = 0; c.yaw = (Math.floor(f / every) % 2) * 0.7; c.above = 2; c.casting = false; c.place = 'prairie'; },
+    watch: { frame(g) { if (lv(g, 'far') > 0) downFrames++; }, result: () => ({ farDownFrames: downFrames }) },
+    expect: r => r.farDownFrames <= 300 && r.lateWarm === 0 });
+}
 // 14. DVFS lag: the phone clocks up only after the GPU has been busy for 60 frames. A step up tried at a low clock
 // must not lower the ceiling (it did not fit only because the phone had not answered yet).
 ok &= run({ name: 'DVFS lag of 60 frames', frames: 4000, lag: 60, expect: (r, st) => r.minCap === 11 && st.res <= 1 && r.lateWarm <= 4 });
@@ -211,9 +243,13 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   let b = mk('prairie'); b.g.update(33.3, 1, 20);
   checks.push(['loaded on the next visit', b.e.resLevel === 4 && lv(b.g, 'clouds') === 2]);
   // clamped: at most 3 steps below each knob's default, never past the knob's ends
-  store.set(key('snow'), JSON.stringify({ resolution: 6, simulation: 2, particles: 9, far: -3, plants: 'x' }));
+  // clamped: at most 3 steps below each knob's default, never above the default (never a dearer start), never past the ends
+  store.set(key('snow'), JSON.stringify({ resolution: 6, simulation: 0, particles: 9, far: -3, plants: 'x', clouds: 1 }));
   let c = mk('snow'); c.g.update(33.3, 1, 20);
-  checks.push(['clamped', c.e.resLevel === 5 && lv(c.g, 'simulation') === 2 && lv(c.g, 'particles') === 2 && lv(c.g, 'far') === 0 && lv(c.g, 'plants') === 0]);
+  checks.push(['clamped', c.e.resLevel === 5 && lv(c.g, 'simulation') === 1 && lv(c.g, 'particles') === 2 && lv(c.g, 'far') === 0 && lv(c.g, 'plants') === 0 && lv(c.g, 'clouds') === 1]);
+  // a step up still under trial is saved at the level it came from
+  let u = mk('desert'); u.g.update(33.3, 1, 20); u.g.force('resolution', 4); u.g._begin(u.g.knob('resolution'), 3, +1, 'test', 5); u.g.saveLevels();
+  checks.push(['a step up under trial is not remembered', JSON.parse(store.get(key('desert'))).resolution === 4 && u.e.resLevel === 3]);
   // a broken entry or a storage that throws changes nothing
   store.set(key('test'), '{oops'); let d = mk('test'); d.g.update(33.3, 1, 20);
   checks.push(['broken entry ignored', d.e.resLevel === 2]);

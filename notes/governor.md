@@ -25,15 +25,28 @@ moving `clockSlot` off water depth is sim-tiles' line 295).
   clock is under 0.85 of its highest in the last minute (`clockMax`, from 30-frame maxima). While the clock lags
   like that, a step-up that looks saturated is extended by 30 frames, at most twice. (Saturation outside a trial
   still lowers the cap: that is how heat is learned; the guard there broke the "hotter still" test.)
+- **Review fixes (round 1).**
+  1. Hold check blind spot: the check used to be off for 8 frames after every change, so a slowdown that began
+     inside that window was accepted for good. Now, after a step down, the newest 4 readings are compared with the
+     moment of the change. A clock drop keeps the ratio of the stage to the rest of the work (less the step's
+     saving); a power slows only the stage, so it is held when the stage is 25 % slower and the rest/stage ratio fell
+     below 0.75 of what it was. After a step up there is no window (the normal test is safe there). Only jumps keep a
+     short window. Test 11b: the power starts 3 frames into a step-down trial. Pushed code: 5 false step-ups and a
+     5.3 ms learned saving. Now: 0 step-ups, largest learned saving 0.86.
+  2. Unsteady step-downs are no longer simply kept. One is kept only if work clearly fell; otherwise it is put back,
+     nothing is learned, `uselessFor` is untouched, and that knob rests 3 s (doubling while this repeats, at most a
+     minute) so the next step tries another knob instead of pumping this one. Test 13b (the -0.5 ms knob while
+     looking about every 60/120 frames): the knob was down 2990 frames, now 160/64. Swinging round: 10 changes, work
+     9.6, nothing learned.
+  3. `saveLevels` saves a knob under trial at the level it came from. Loaded levels are clamped to [default,
+     default+3]: a remembered level never makes the start more expensive.
+  4. `window.__game.play` pauses the frame loop before loading (play() unpauses at the end).
 - **Context (gov-5).** `setContextSource(fn)`: once per update `fn(ctx)` fills one reused object `{above, x, z, yaw,
   casting, place}`; knobs may have a `context(ctx, knob)` hook. A work-judged trial is *unsteady* when, during it, the eye
   moved more than max(40 m, 0.5 x above), turned more than 30 degrees, or casting changed. Then nothing is learned and
   `uselessFor` is untouched.
-  - **Deviation:** the plan says an unsteady step is put back. I keep it instead, learning nothing. Putting it back
-    while over the ceiling brings on the next step-down of the same knob at once, which pumps the knob every 1.5 s
-    on the ground when you look about (the critic's pumping risk). A kept step that saved nothing is undone by the
-    normal step-up once there is room. The flight test shows that at 300 m and 30-77 m/s trials still conclude
-    (8 conclusive, 0 unsteady).
+  - Unsteady step-downs: see review fix 2 (put back unless work clearly fell, with a per-knob rest against pumping).
+    The flight test shows that at 300 m and 30-77 m/s trials still conclude (8 conclusive, 0 unsteady).
 - **Ranking (gov-3, gov-5).** Step-down picks the lowest `loss / max(gain, 0.05)`; step-up picks the highest among knobs
   whose learned cost fits. `gain` is the learned saving, or until measured the knob's `rankGain` (1 by default). So
   the designed order (by loss) holds until savings are known, and a knob found to save nothing sinks. A conclusive
@@ -49,7 +62,7 @@ moving `clockSlot` off water depth is sim-tiles' line 295).
   still sees the frames before a jump.
 - **Remembered levels (cpu-4, gov-6 per place).** When `ctx.place` changes, the governor saves the current levels to
   `localStorage['biomesss.levels.<place>.<KNOBS_VERSION>']` (try/catch), goes back to the defaults, and loads the new
-  place's levels. Each loaded level is clamped to at most 3 steps below the knob's default and to its ends. Levels
+  place's levels. Each loaded level is clamped to between the knob's default and 3 steps below it. Levels
   are also saved at most every 10 s while they change, and by main.js just before a new Governor replaces the old
   one (play() makes a new one per place). Nothing is loaded or saved when `memory` is off, while `benching`, while
   disabled (`?nogov`, `fixQuality`), or before the place is known. `resetLevels()` puts every knob back to its
@@ -81,7 +94,7 @@ kinds and first-guess gains as main.js had. New:
 
 **tools/tests/governor.test.mjs** imports the real table (knobs.js) on a stub engine. RES_STEPS comes from engine.js.
 `GOVERNOR=<path>` runs it against another governor module (that is how the "old" column below was made). All 11 old
-cases kept, 12 new ones (23 lines of output, all PASS).
+cases kept, 16 new ones (27 lines of output, all PASS).
 **tools/levels-test.cjs** takes a place argument (`lab` default; other places use two sizes, since they are slow on
 the software GPU) and honours `PORT`. **tools/tests/place-change.js** is new.
 
@@ -129,8 +142,8 @@ Governor CPU in node: 0.30 µs a frame (old 0.18). Allocation over 100k frames o
   readings while the rest of the work grows less than 0.4 of that. A real clock drop at the same moment as a
   load drop of 30 % or more could be held for a while. The error is safe (work reads too high, so quality is cut
   needlessly), lasts at most 8 s, and is not judged in the 8 frames after a knob change.
-- Keeping unsteady step-downs (rather than putting them back) can leave a step that saved nothing in place until
-  there is room for a step-up.
+- An unsteady step-down that happened to coincide with a lighter scene is kept, and is undone only when there is
+  room for a step-up.
 - Remembered levels from a hot session start the next visit lower, by at most 3 steps per knob. Step-ups restore
   them within seconds once there is room.
 - The far knob's `rankGain` (0.32 ground, 1 high) is a first guess, chosen to keep the plan's order. Learned savings

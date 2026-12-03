@@ -118,6 +118,7 @@ export class Governor {
     this.place = '';
     this._dirty = false; this._savedAt = 0;
     this._freshFrom = 0;                      // frame from which work readings are after the last change
+    this._snapKind = ''; this._snapRef = 0; this._snapRest = 0;   // the last change ('up', 'down' or 'jump'), and the reference stage and the rest of the work just before it
   }
 
   // levels: number of levels. loss: array (length levels-1) of visual loss for stepping from level i to i+1.
@@ -164,17 +165,32 @@ export class Governor {
   // phone clocking down (which slows every stage alike); the readings that began it are taken back. Both are compared
   // with their level just before, not with medians of the last seconds: after a big saving the phone clocks down and
   // the rest of the work grows back to where it was, which a median of the heavier seconds before would take for no
-  // growth. (Not judged in the frames just after a knob changed: the rest of the work jumped then.)
+  // growth. Just after a step down, the newest 4 are compared with the moment of the change instead (see below).
   _reading(refMs, busy) {
     const P = this._raw, R = this._rest;
     P.push(refMs); R.push(Math.max(0, busy - refMs));
     if (this.held >= HOLD_MAX) { this.held = 0; this.refs.clear(); }     // held too long to be a power: the stage really is slower now
-    if (this.refs.count > 0 && P.count === P.n && (this.held || this.frame - this._freshFrom > P.n)) {
+    if (this.refs.count > 0 && P.count === P.n) {
       let ref = 0, refBefore = 0, now = 0, before = 0;
       for (let j = 0; j < 4; j++) { ref += P.last(j); refBefore += P.last(j + 4); now += R.last(j); before += R.last(j + 4); }
-      if (!this.held) { this.holdRef = refBefore / 4; this.holdRest = before / 4; }
-      const grew = ref / 4 / this.holdRef;
-      if (grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1))) {
+      let hold = false;
+      if (this.held) {
+        const grew = ref / 4 / this.holdRef;
+        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+      } else if (this.frame - this._freshFrom > P.n || this._snapKind === 'up') {
+        // the newest 4 against the 4 before them (a step up adds work and makes the phone clock up: neither looks like a hold)
+        this.holdRef = refBefore / 4; this.holdRest = before / 4;
+        const grew = ref / 4 / this.holdRef;
+        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+      } else if (this._snapKind === 'down' && this._snapRef > 0 && this._snapRest > 0) {
+        // Just after a step down the rest of the work fell, so it is not compared with the 4 before. Instead, against
+        // the moment of the change: the phone clocking down slows the stage and the rest alike (their ratio keeps,
+        // less what the step saved), while a power slows the stage alone.
+        const grew = ref / 4 / this._snapRef;
+        if (grew > 1.25 && (now / ref) < 0.75 * (this._snapRest / this._snapRef)) { this.holdRef = this._snapRef; this.holdRest = this._snapRest; hold = true; }
+      }
+      // (after a jump nothing is judged for a moment: the phone clocks down hard after it, and the rest of the work fell by half or more)
+      if (hold) {
         if (!this.held) { for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) this.refs.pop(); this.lastRef = this.refs.mean(); }
         this.held++; this.heldAt = this.frame; this.heldCount++;
         return;
@@ -232,6 +248,12 @@ export class Governor {
       if (c.casting !== t.cast0) t.cast = true;
     }
   }
+  // A knob changed: work readings are fresh from `settle` frames on; kind 'up' (more work), 'down' (less) or 'jump'.
+  _changed(kind, settle = SETTLE) {
+    const R = this._rest;
+    this._freshFrom = this.frame + settle; this._snapKind = kind; this._snapRef = this.lastRef;
+    let r = 0; const n = Math.min(4, R.count); for (let j = 0; j < n; j++) r += R.last(j); this._snapRest = n ? r / n : 0;
+  }
   // Whether the scene changed too much during the trial to learn anything from it.
   _unsteady(t) { return t.moved > Math.max(40, 0.5 * t.above) || t.turned > TURN || t.cast; }
 
@@ -243,11 +265,13 @@ export class Governor {
     this._dirty = false; this._savedAt = this.frame;
     if (!this._memoryOn()) return false;
     try {
-      let s = '{'; for (let i = 0; i < this.knobs.length; i++) s += (i ? ',' : '') + JSON.stringify(this.knobs[i].name) + ':' + this.knobs[i].level;
+      // (a knob under trial is saved at the level it came from: a step up not yet judged is not remembered)
+      let s = '{'; for (let i = 0; i < this.knobs.length; i++) { const k = this.knobs[i]; s += (i ? ',' : '') + JSON.stringify(k.name) + ':' + (this.trial && this.trial.knob === k ? this.trial.from : k.level); }
       this.storage.setItem(this._key(), s + '}'); return true;
     } catch (e) { return false; }
   }
-  // Starts from the levels last settled on in this place, each at most 3 steps below its default.
+  // Starts from the levels last settled on in this place, each at most 3 steps below its default and never above it
+  // (a remembered level never raises the starting cost).
   loadLevels() {
     if (!this._memoryOn()) return false;
     let saved = null;
@@ -255,7 +279,7 @@ export class Governor {
     if (!saved || typeof saved !== 'object') return false;
     for (const k of this.knobs) {
       const v = saved[k.name]; if (typeof v !== 'number' || !isFinite(v)) continue;
-      const l = Math.max(k.min, Math.min(k.levels - 1, k.def + 3, Math.round(v)));
+      const l = Math.max(k.min, k.def, Math.min(k.levels - 1, k.def + 3, Math.round(v)));
       if (l !== k.level) { const from = k.level; k.level = l; k.apply(l); this.onChange(k, from, l, 'remembered from the last visit', null); }
     }
     this.trial = null; this.wait = SETTLE;
@@ -336,7 +360,7 @@ export class Governor {
       // (the ceiling is set so that where it was before the step still fits under it; never from a clock that was
       // still climbing, or from readings of the reference stage that were held)
       if (full && !t.held && !this._lagging()) { this.cap = Math.max(3, Math.min(this.cap, Math.max(this.work, t.before / 0.88))); this.lastSat = this.frame; }
-      k.level = t.from; k.apply(t.from); this._freshFrom = this.frame + SETTLE;
+      k.level = t.from; k.apply(t.from); this._changed('down');
       k.backoff = Math.min(7200, k.backoff * 2); k.blockedUntil = this.frame + k.backoff;
       this.onChange(k, t.to, t.from, 'step up did not fit', { work: this.work });
       this.trial = null; this.wait = SETTLE + 10; this.changes++; this._dirty = true;
@@ -348,7 +372,7 @@ export class Governor {
     if (byLate) {
       // Judged by the late frames: kept only if clearly fewer came than before (t.lateBefore is a count per 90 frames).
       if (t.lateDuring > t.lateBefore * (LATE_MEASURE / 90) * 0.35) {
-        k.level = t.from; k.apply(t.from); this._freshFrom = this.frame + SETTLE;
+        k.level = t.from; k.apply(t.from); this._changed('up');
         k.uselessUntil = this.frame + 1800;
         this.onChange(k, t.to, t.from, 'late frames kept coming, put back', { late: t.lateDuring });
         this.changes++;
@@ -363,13 +387,20 @@ export class Governor {
       this.onChange(k, t.from, t.to, 'kept', { overload: true });
       if (t.jump) { this.trial = null; this.wait = 30; this._dirty = true; return; }   // (the phone clocks down after a big saving: let it settle)
     } else if (this._unsteady(t)) {
-      // The eye moved or turned a lot, or a cast began: the before and after are different scenes. Kept (putting it
-      // back would only bring the next trial), but nothing is learned and the knob is not marked as useless.
-      this.onChange(k, t.from, t.to, 'kept', { unsteady: true });
+      // The eye moved or turned a lot, or a cast began: the before and after are different scenes, so nothing is
+      // learned and the knob is not marked as useless. A step down is kept only if the work clearly fell (never if it
+      // went up); otherwise it is put back and that knob rests (3 s, doubling while this repeats, at most a minute) so
+      // the next step down tries another knob rather than pumping this one. A step up that did not fail is kept.
+      if (t.dir < 0 && !(after < t.before - Math.max(0.08, k.gainMs[idx] * 0.15))) {
+        k.level = t.from; k.apply(t.from); this._changed('up');
+        k.unsteadyRest = Math.min(1800, (k.unsteadyRest || 45) * 2); k.uselessUntil = Math.max(k.uselessUntil, this.frame + k.unsteadyRest);
+        this.onChange(k, t.to, t.from, 'scene changed, put back', { unsteady: true });
+        this.changes++;
+      } else this.onChange(k, t.from, t.to, 'kept', { unsteady: true });
     } else if (t.dir < 0) {
-      const gain = t.before - after;
+      const gain = t.before - after; k.unsteadyRest = 0;
       if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
-        k.level = t.from; k.apply(t.from); this._freshFrom = this.frame + SETTLE;
+        k.level = t.from; k.apply(t.from); this._changed('up');
         // What it saved is learned (so the knob sinks in the order), and it is left alone for half a minute, then a
         // minute, two... (the prairie's quick check tried the particles every three seconds for a minute, saving
         // nothing each time); a step that made things worse waits four times as long.
@@ -525,7 +556,7 @@ export class Governor {
     if (!best) return false;
     this._backoff(best);
     this._begin(best, bestTo, -1, 'far over the work ceiling', this.work, 'gpu');
-    this.trial.jump = true; this.trial.settle = JUMP_SETTLE; this.trial.measure = JUMP_MEASURE; this._freshFrom = this.frame + JUMP_SETTLE;
+    this.trial.jump = true; this.trial.settle = JUMP_SETTLE; this.trial.measure = JUMP_MEASURE; this._changed('jump', JUMP_SETTLE);
     return true;
   }
 
@@ -536,7 +567,7 @@ export class Governor {
     this.trial = { knob, from, to, dir, before, start: this.frame, why, mode, lateDuring: 0, lateBefore: this.lateRecent, peak: 0,
       settle: SETTLE, measure: MEASURE, ext: 0, jump: false, held: false,
       x0: c.x, z0: c.z, yaw0: c.yaw, above: c.above, cast0: c.casting, moved: 0, turned: 0, cast: false };
-    this.changes++; this._dirty = true; this._freshFrom = this.frame + SETTLE;
+    this.changes++; this._dirty = true; this._changed(dir > 0 ? 'up' : 'down');
     this.onChange(knob, from, to, why, null);
   }
 
