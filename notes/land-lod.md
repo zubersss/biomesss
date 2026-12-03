@@ -117,6 +117,19 @@ read-back presenter set aside for the call: levels 4 and 3 keep the canvas 1204x
   A short hitch when the governor crosses between level 4 and 5 (the swap chain is resized).
 - No slits in the far land (they were rare and hazy before; now none).
 
+## Review fixes (coordinator's adversarial review of 6f05801)
+
+- [major, fixed] `_fitCanvas` ran inside `setResolution`, which the governor calls after `engine.frame` has
+  submitted (main.js:475 frame, :480 governor.update): resizing the canvas in that task drops the frame being
+  presented (one black frame per level 4<->5 change). Now `setResolution` only marks `_canvasDirty`, and
+  `engine.frame` applies the fit at its start, before `getCurrentTexture`. The load-time call stays.
+- [remark] Window nodes are culled with their pyramid range + 100 m on top and the window's lowest - 30 m underneath.
+  What the simulation can do to the land is far inside that: the tallest thing a power raises is an ice wall of at
+  most 12 m (powers.js ICE: min(clamp(R x 0.6, 2.5, 12), ...)); the black hole leaves a hole 7 m deep (HOLE.deep);
+  heavy gravity presses soft ground in by about press x soft (metres); the lift heaves it by a fraction of a metre; every
+  power but the wind reaches 50 m at most. Sand and snow drift by metres. So no margin change.
+- [remark] The held-edge snap of up to about 0.7 of a cell at levels 5-6: see the risks below.
+
 ## Risks
 
 - Culling trusts the pyramid: a node inside the world whose land rose more than 60 m over the coarse cells (100 m in

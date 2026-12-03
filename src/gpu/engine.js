@@ -301,10 +301,12 @@ export class Engine {
     progress(1, 'Ready');
   }
 
-  setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); this._fitCanvas(); }
+  setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); this._canvasDirty = true; }
   // At the two lowest sharpness steps the canvas shrinks to the picture's size and the browser stretches it to the
   // screen: the pass to the screen then works 0.75 MP, not 3. (Only on a change of step, never per frame; this.cw/ch
-  // and the targets stay as they are; not with the read-back presenter, which sizes the canvas itself.)
+  // and the targets stay as they are; not with the read-back presenter, which sizes the canvas itself. Done at the
+  // start of the next frame, before its getCurrentTexture: resizing after a frame was submitted, in the same task,
+  // would drop the frame being presented and show it black.)
   _fitCanvas() {
     const gpu = this.gpu; if (!gpu || gpu.readback || !this.cw) return;
     const fit = this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
@@ -322,6 +324,7 @@ export class Engine {
   frame(scene) {
     const { device, gpu } = this;
     if (gpu.lost) return;
+    if (this._canvasDirty) { this._canvasDirty = false; this._fitCanvas(); }
     const cam = scene.camera, w = this.renderW, h = this.renderH;
     this.frameNo++; this.time += scene.dt;
 
