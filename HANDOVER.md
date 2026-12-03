@@ -35,7 +35,7 @@ the branches and notes files instead).
 | clouds | session_01XG1DZ4E6obH3HuhwuyEdRd | ccr-d59877e4-vnyh0i-clouds | wgsl/clouds.js, cloudnoise.js, common.js cloud functions, engine.js sky uniforms/cloud passes |
 | forests | session_01XG1DZ6bdR9RKwbEwTX7nCq | ccr-d59877e4-vnyh0i-forests | plants.js (+ shaders), painted.js crown wash and grass/flower-from-afar |
 | water | session_01XG1DZ3CM7K8WrQBEo3YPF4 | ccr-d59877e4-vnyh0i-water | painted.js "---- water" section, far water colour |
-| places | session_01XG1DZ5GiM4UJFofzusUDRD | ccr-d59877e4-vnyh0i-places | src/world/places/*-world.js, snow world parts, stream.js packWorld, region.js |
+| places (**merged** ff594e9) | session_01XG1DZ5GiM4UJFofzusUDRD | ccr-d59877e4-vnyh0i-places | src/world/places/*-world.js, snow world parts, stream.js packWorld, region.js |
 | villages | session_01XG1DZ36FjUX3qC3aFpLAbo | ccr-d59877e4-vnyh0i-villages | game/folk.js planning/layout (_plan, _homeSpot, _flatDry, _villages, _wake, _sleep), HOUSES + far villages in gpu/folk.js, wgsl/folk.js |
 | people | session_01XG1DZ35gm4sVgWFhDxGNcX | ccr-d59877e4-vnyh0i-people | PEOPLE/MARKS + people tables in gpu/folk.js, wgsl/folk.js; people animation in game/folk.js |
 | animals | session_01XG1DZ5arFwxfu13VjY1RBD | ccr-d59877e4-vnyh0i-animals | BEASTS/SMALL + animal tables; _herd/_roam/_bird/gait in game/folk.js |
