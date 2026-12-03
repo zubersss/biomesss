@@ -45,7 +45,14 @@ ${FAR_LIGHT_READ}
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
   let ridge = 1.0 + (fl.w - 0.5) * 0.7 * w;
-  return vec2f(mix(1.0, 0.30 + 0.70 * fl.z, w) * ridge, ridge);
+  return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
+}
+// The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
+// plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
+// the small ripples painted on it) is tilted further, and sunward sides stay brighter than the sides turned away.
+fn farSlope(n : vec3f, nm : vec3f, dist : f32) -> vec3f {
+  let m = normalize(nm);
+  return normalize(n + vec3f(m.x, 0.0, m.z) * 1.2 * smoothstep(200.0, 2500.0, dist));
 }
 // The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
 // simulation works them in (they are too small for the wind's own grid).
@@ -559,7 +566,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
-  let nl = dot(n, sunDir);
+  let nl = dot(farSlope(n, v.nrm, dist), sunDir);
   let soft = mix(0.0, 0.22, max(sandCover, snow));                     // sand and snow take light a little past the edge
   let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)

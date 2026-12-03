@@ -18,4 +18,4 @@ cx.putImageData(img, 0, 0);
 const wp = g.engine.worldPos; cx.strokeStyle = '#f00';
 for (let c = 0; c < 4; c++) cx.strokeRect(c * s + wp[0] / wp[2] * s, wp[1] / wp[2] * s, g.map.size / wp[2] * s, g.map.size / wp[2] * s);
 await window.__shot('');
-return { n, reaches: fl.reaches, relief: fl.relief, mean: stats, sun: fl.sun };
+return { n, reaches: fl.reaches, relief: fl.relief, ridgeScale: fl.ridgeScale, mean: stats, sun: fl.sun };

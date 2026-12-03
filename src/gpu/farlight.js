@@ -26,7 +26,7 @@ const PASSES_PER_FRAME = 2;
 
 const PARAMS = /* wgsl */`
 struct P { a : vec4f, b : vec4f, c : vec4f }   // a: cells a side, metres a cell, world size, sun's climb per metre
-                                               // b: way to the sun (x, z), this pass's reach (cells), -
+                                               // b: way to the sun (x, z), this pass's reach (cells), ridge scale (m)
                                                // c: the window's corner in the world (x, z), its size, -
 @group(0) @binding(0) var<uniform> U : P;
 fn worldH(t : texture_2d<u32>, i : vec2i) -> f32 {
@@ -65,8 +65,10 @@ ${PARAMS}
     shut += best / sqrt(1.0 + best * best);                // the sine of the horizon's angle over the plane
   }
   let open = 1.0 - shut / 8.0;
-  // ridges and gullies: the land against the mean of two rings round it (2 and 8 cells off), as a slope
-  let conv = (h0 - ring / 16.0) / (5.0 * cs);
+  // ridges and gullies: the land against the mean of two rings round it (2 and 8 cells off)
+  // (scaled by how much the land of this world rises and falls at that size: the prairie's gentle rolls are shown
+  // as plainly as the snow's ridges)
+  let conv = (h0 - ring / 16.0) / U.b.w;
   textureStore(oS, p, vec4f(open, clamp(conv * 0.5 + 0.5, 0.0, 1.0), 0.0, 0.0));
 }
 `;
@@ -156,7 +158,18 @@ export class FarLight {
     // the world's relief: no shadow reaches further than it takes the sun to climb that high
     { const f = new Float32Array(W.coarse.data.buffer); let lo = 1e9, hi = -1e9;
       for (let k = 0; k < f.length; k += 4) { const v = f[k] + f[k + 1]; if (v < lo) lo = v; if (v > hi) hi = v; }
-      this.relief = Math.max(hi - lo, 1); }
+      this.relief = Math.max(hi - lo, 1);
+      // and how far the land stands above or below the mean round it, typically (as the static pass measures it,
+      // on every fourth cell): ridges and gullies are shown against that
+      const H = (i, j) => { i = Math.max(0, Math.min(n - 1, i)); j = Math.max(0, Math.min(n - 1, j)); const k = (j * n + i) * 4; return f[k] + f[k + 1]; };
+      let s2 = 0, cnt = 0;
+      for (let j = 0; j < n; j += 4) for (let i = 0; i < n; i += 4) {
+        let ring = 0;
+        for (let k = 0; k < 8; k++) { const an = k * 0.785398 + 0.39, c = Math.cos(an), sn = Math.sin(an);
+          ring += H(i + Math.round(c * 2), j + Math.round(sn * 2)) + H(i + Math.round(c * 8), j + Math.round(sn * 8)); }
+        const d = H(i, j) - ring / 16; s2 += d * d; cnt++;
+      }
+      this.ridgeScale = Math.max(2.5 * Math.sqrt(s2 / cnt), 0.5); }
     const tex = (label, format) => { const t = device.createTexture({ label, size: [n, n], format, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); return t; };
     this.tStatic = tex('far light: sky and ridges', 'rgba8unorm');
     this.tTop = [tex('far light: shadow top a', 'rg32float'), tex('far light: shadow top b', 'rg32float')];
@@ -193,7 +206,7 @@ export class FarLight {
   _params(reach) {
     const u = new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
     u[0] = this.n; u[1] = this.cell; u[2] = this.size; u[3] = Math.max(s[1], 0) / hl;
-    u[4] = s[0] / hl; u[5] = s[2] / hl; u[6] = reach;
+    u[4] = s[0] / hl; u[5] = s[2] / hl; u[6] = reach; u[7] = this.ridgeScale || 1;
     const wp = this.engine.worldPos; u[8] = wp[0]; u[9] = wp[1]; u[10] = this.engine.map.size;
     return u;
   }
