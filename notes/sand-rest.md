@@ -72,7 +72,7 @@ All **same** in every scenario. Sand tiles skipped (tile-runs summed over the sc
 | test, 2 | dry, rain, lift, crush, weightless, burn, liftDrop, diagWind, shed, gravRelease: all same, 0 skipped (the grey place holds sand nearly everywhere) |
 | prairie, 0 | dry 168105/38, lift 105666/38, crush 96060/36, liftDrop 144090/44, diagWind 124829/40, shed 43227/40, gravRelease 76848/30 (all same; at level 0 the marks rest while the gravity field still eases back, so gravRelease tests the gravity texel guard) |
 | prairie, 1 | dry 76848/19, lift 38424/19, crush 33621/18, liftDrop 86454/33, diagWind 48015/20, shed 14409/20, gravRelease 24015/15 (all same) |
-| prairie, 2, ?rest=0 | dry, diagWind: see the end |
+| prairie, 2, ?rest=0 | dry, diagWind: the page starts with rest off and runs; rest-ab (which switches sim.rest itself) all same |
 
 A run of 16384 tiles skipping ~4800 is 29 %. (prairie `shed`: shed = 1 tears leaves off every crown, and they fall
 over most of prairie's tiles, so few stay EMPTY; the guard is what is tested there. `gravRelease` skips nothing
