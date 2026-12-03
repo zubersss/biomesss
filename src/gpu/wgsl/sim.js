@@ -17,12 +17,13 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
 export const SIM_DRIFT = SIM_PORTAL + 8;                                                  // and `drift`
 export const SIM_WORLD = SIM_DRIFT + 4;                                                   // and `world`
+export const SIM_REST = SIM_WORLD + 4;                                                    // and `rest`
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
@@ -68,6 +69,9 @@ struct Sim {
                                  // however the wind changes (a product of wind and clock jumps when the wind does)
   world : vec4f,                 // a place that is a world: the window's corner in it (x, z, m); patterns that must stay put
                                  // in the world (where flowers stand, their colours, the grass's) are worked out from x + world.xy
+  rest : vec4f,                  // tiles at rest (see REST below): x 1 when the water stages may let dry tiles rest (0: work every
+                                 // tile in full this run), y the same for the water flux, z 1 when the ground state may leave the
+                                 // marks (G, E) as they are, w 1 while there is a water brush anywhere + 2 while there is an ice brush
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -478,6 +482,31 @@ const NEIGH = /* wgsl */`
   let dt = stepDt(); let cell = U.a.z;
 `;
 
+// ---- Tiles at rest. A tile is the 8 x 8 cells one workgroup works. A stage that rests keeps a word per tile in a
+// pair of storage buffers (flipped like a field's two copies, by the stage that writes them), and other stages leave
+// words for it about what they wrote (snow lying, lifted water, warm ground). Where a tile's word says that a run
+// would only write what the tile already holds, the run skips its reads, and once both copies of the field hold it,
+// its writes too. Everything a skipped tile would have worked out is exactly what is already stored: the physics
+// is bit for bit the same (tools/tests/rest-ab.js runs every place with and without rest and compares the fields).
+// Water depth's word: 1 every cell of the tile holds no water, no ice and no flow (all stored as +0); 2-6 how many
+// runs in a row that has been so (0..3; from 2 on both copies hold it); 8 the tile was skipped (DRY) this run.
+// The flux's word: 1-3 how many runs in a row the tile sent nothing (both copies hold zeros from 2 on).
+// Sand and snow's: 1 snow lies somewhere in the tile, 2 lifted water hangs over some cell of it.
+// Ground state's: 1 some cell of the tile is above 0 degrees (snow can melt there, rain is rain, not snow).
+const REST = /* wgsl */`
+var<workgroup> wgFlag : atomic<u32>;
+var<workgroup> wgRain : atomic<u32>;
+var<workgroup> wgKeep : u32;
+fn restTiles() -> i32 { return (i32(U.a.w) + 7) / 8; }
+// The rectangle the middles of a tile's cells span (m).
+fn tileLo(t : vec2i) -> vec2f { return (vec2f(t * 8) + 0.5) * U.a.z; }
+fn tileHi(t : vec2i) -> vec2f { return (vec2f(min(t * 8 + 7, vec2i(i32(U.a.w) - 1))) + 0.5) * U.a.z; }
+// Whether a circle of radius r round c reaches any of the rectangle lo..hi (with a cell to spare).
+fn restNear(c : vec2f, r : f32, lo : vec2f, hi : vec2f) -> bool {
+  return distance(clamp(c, lo, hi), c) < max(r, 0.01) + U.a.z;
+}
+`;
+
 // Stage 1 of the water: how much leaves each cell toward each neighbour ("pipes" between columns of water).
 // Water is pushed by the difference in surface height, only as deep as the column stands above the lip
 // between the two cells, so it pools behind a rim and spills over the lowest point of it.
@@ -491,8 +520,24 @@ ${SIM_COMMON}
 @group(1) @binding(5) var tWind : texture_2d<f32>;
 @group(1) @binding(6) var sLin : sampler;
 @group(1) @binding(7) var oF : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(8) var<storage, read> wWater : array<u32>;      // water depth's tile words, as its last run left the water
+@group(1) @binding(9) var<storage, read> wOld : array<u32>;        // this stage's own, from its last run
+@group(1) @binding(10) var<storage, read_write> wNew : array<u32>;
+${REST}
 
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_index) li : u32) {
+  let ti = i32(wid.y) * restTiles() + i32(wid.x);
+  // a tile without a drop of water sends nothing anywhere (each cell would stop at the first test of fluxCell)
+  let dry = (wWater[ti] & 1u) != 0u; let rest = U.rest.y > 0.5;
+  let streak = wOld[ti] & 3u;
+  if (rest && dry) {
+    let p = vec2i(id.xy); let n = i32(U.a.w);
+    if (streak < 2u && p.x < n && p.y < n) { textureStore(oF, p, vec4f(0.0)); }
+  } else { fluxCell(id); }
+  if (li == 0u) { wNew[ti] = select(0u, select(1u, min(streak + 1u, 3u), rest), dry); }
+}
+
+fn fluxCell(id : vec3u) {
   ${NEIGH}
   let d0 = textureLoad(tD, p, 0).r;
   if (d0 <= 0.0) { textureStore(oF, p, vec4f(0.0)); return; }
@@ -564,9 +609,75 @@ ${SIM_COMMON}
 @group(1) @binding(10) var sLin : sampler;
 @group(1) @binding(11) var oD : texture_storage_2d<r32float, write>;
 @group(1) @binding(12) var oV : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(13) var<storage, read> wOld : array<u32>;       // this stage's tile words from its last run
+@group(1) @binding(14) var<storage, read_write> wNew : array<u32>;
+@group(1) @binding(15) var<storage, read> wGran : array<u32>;      // sand and snow's: snow lying, lifted water
+@group(1) @binding(16) var<storage, read> wGround : array<u32>;    // ground state's: warm ground
+${REST}
 
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
-  ${NEIGH}
+// Whether nothing can bring water to tile t this run (all but the rain, which main looks at): it and the four tiles
+// beside it hold no water (so nothing flows in), no snow melts in it, no lifted water comes down on it, no spring or
+// water or ice power reaches it, and it is not on the rim (which the sea or the world beyond fills). The time power,
+// the portals, bolts and rings and the lift are looked for once, by Sim.writeUniforms (U.rest.x is 0 while any acts).
+fn tileQuiet(t : vec2i, ti : i32, nt : i32) -> bool {
+  if (t.x == 0 || t.y == 0 || t.x >= nt - 1 || t.y >= nt - 1) { return false; }
+  if ((wOld[ti] & wOld[ti - 1] & wOld[ti + 1] & wOld[ti - nt] & wOld[ti + nt] & 1u) == 0u) { return false; }
+  let gr = wGran[ti];
+  if ((gr & 2u) != 0u || ((gr & 1u) != 0u && (wGround[ti] & 1u) != 0u)) { return false; }
+  let lo = tileLo(t); let hi = tileHi(t);
+  for (var i = 0; i < 4; i++) { let src = U.sources[i]; if (src.w > 0.0 && restNear(src.xy, src.w, lo, hi)) { return false; } }
+  if (U.rest.w > 0.0) {
+    for (var i = 0; i < 8; i++) {
+      let b = U.brushes[i];
+      if (b.p.w != 3.0 && b.p.w != 5.0) { continue; }
+      let r = max(b.p.z, 0.01) + U.a.z;
+      if (all(max(b.e.xy, b.p.xy) + r > lo) && all(min(b.e.xy, b.p.xy) - r < hi)) { return false; }
+    }
+  }
+  return true;
+}
+
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_index) li : u32) {
+  let nt = restTiles(); let t = vec2i(wid.xy); let ti = t.y * nt + t.x;
+  let rest = U.rest.x > 0.5;
+  // ---- is the tile DRY: nothing in it, and nothing can come to it this run? (then every cell would store +0)
+  if (rest) {
+    if (li == 0u) { wgKeep = select(0u, 1u, tileQuiet(t, ti, nt)); }
+    // rain falls on warm ground as water: look at every texel of the rain map the tile's cells sample between
+    if (li < 16u) {
+      let nk = vec2i(textureDimensions(tK)); let fk = vec2f(nk);
+      let k0 = vec2i(floor(skyUV(tileLo(t)) * fk - 0.5 - 0.01)); let k1 = vec2i(floor(skyUV(tileHi(t)) * fk - 0.5 + 0.01)) + 1;
+      let kk = k0 + vec2i(i32(li % 4u), i32(li / 4u));
+      if (any(k1 - k0 > vec2i(3))) { atomicOr(&wgRain, 1u); }
+      else if (all(kk <= k1)) { if (textureLoad(tK, clamp(kk, vec2i(0), nk - 1), 0).x != 0.0) { atomicOr(&wgRain, 1u); } }
+    }
+  }
+  workgroupBarrier();
+  if (li == 0u && wgKeep == 1u && (wGround[ti] & 1u) != 0u && (atomicLoad(&wgRain) != 0u || U.wind.w != 0.0)) { wgKeep = 0u; }
+  let dry = workgroupUniformLoad(&wgKeep) == 1u;
+  let streak = (wOld[ti] >> 1u) & 3u;
+  // ---- the tile's cells: DRY ones store +0 (not even that once both copies hold it), the others are worked in full
+  if (dry) {
+    let p = vec2i(id.xy); let n = i32(U.a.w);
+    if (streak < 2u && p.x < n && p.y < n) { textureStore(oD, p, vec4f(0.0)); textureStore(oV, p, vec4f(0.0)); }
+  } else if (!depthCell(id)) { atomicOr(&wgFlag, 1u); }
+  workgroupBarrier();
+  if (li == 0u) {
+    let none = atomicLoad(&wgFlag) == 0u;
+    // (a run in full after a wake counts as the first of the row: what the other copy holds is not known)
+    let st = select(0u, select(1u, min(streak + 1u, 3u), rest), none);
+    wNew[ti] = select(0u, 1u, none) | (st << 1u) | select(0u, 8u, dry);
+  }
+}
+
+// One cell of the water depth, in full. Returns whether it stored no water, no ice and no flow (all +0).
+fn depthCell(id : vec3u) -> bool {
+  let n = i32(U.a.w); let p = vec2i(id.xy);
+  if (p.x >= n || p.y >= n) { return true; }
+  let m = vec2i(n - 1);
+  let pL = max(p + vec2i(-1, 0), vec2i(0)); let pR = min(p + vec2i(1, 0), m);
+  let pD = max(p + vec2i(0, -1), vec2i(0)); let pU = min(p + vec2i(0, 1), m);
+  let dt = stepDt(); let cell = U.a.z;
   let d0 = textureLoad(tD, p, 0).r;
   let v0 = textureLoad(tV, p, 0);
   let f0 = textureLoad(tF, p, 0);
@@ -605,9 +716,11 @@ ${SIM_COMMON}
     d += src.z * stepDt() * f * open;
   }
   // the water power
+  if (U.rest.w > 0.0) {
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w == 3.0) { d += b.d.z * stepDt() * areaOf(strokeDist(b, q), b.p.z); }
+  }
   }
   // rain (when it is cold it falls as snow instead)
   let rainHere = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
@@ -637,6 +750,7 @@ ${SIM_COMMON}
   let fz = freezeOf(d, ice, s.y, length(vel));
   d -= fz; ice += fz;
   // the ice power: ice grows out of the ground or over the water, up to a set height
+  if (U.rest.w > 0.0) {
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     // (it grows highest in the middle of the area and lower toward its rim: a mound or a ridge, not a box)
@@ -644,6 +758,7 @@ ${SIM_COMMON}
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z); if (f > 0.0) {
       let fzw = min(d, b.d.z * dt * f * 3.0); d -= fzw; ice += fzw;
       let cap = b.e.w * f; ice += b.d.z * dt * f * (1.0 - smoothstep(cap * 0.7, cap, ice)) * (1.0 - smoothstep(0.0, 0.05, d)); } }
+  }
   }
   if (ice > 0.0) {
     // warm air melts it slowly (a slab lasts minutes in the desert); heavy gravity breaks it up
@@ -668,6 +783,7 @@ ${SIM_COMMON}
   }
   textureStore(oD, p, vec4f(d, 0.0, 0.0, 0.0));
   textureStore(oV, p, vec4f(vel, ice, d));
+  return (bitcast<u32>(d) | bitcast<u32>(ice) | bitcast<u32>(vel.x) | bitcast<u32>(vel.y)) == 0u;
 }
 `;
 
@@ -694,6 +810,8 @@ ${SIM_COMMON}
 @group(1) @binding(14) var oA : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(15) var oM : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(16) var oH : texture_storage_2d<r32float, write>;
+@group(1) @binding(17) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)
+${REST}
 
 // Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
@@ -707,8 +825,26 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   return min(rate * max(hc - hn - cell * tanp, 0.0), depth * 0.24);
 }
 
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
-  ${NEIGH_T}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_index) li : u32) {
+  let w = granCell(id);
+  if (w != 0u) { atomicOr(&wgFlag, w); }
+  workgroupBarrier();
+  if (li == 0u) { wOut[i32(wid.y) * restTiles() + i32(wid.x)] = atomicLoad(&wgFlag); }
+}
+
+// A value stored as a 16-bit float, rounded at random (dither16); the random number is made only when it is needed
+// (a value that has not changed needs none: it is kept exactly whatever the number).
+fn dither16c(x : f32, p : vec2i, k : u32) -> f32 {
+  if (x < 0.000062) { return max(x, 0.0); }
+  let u = exp2(floor(log2(x)) - 10.0);
+  let y = x / u;
+  if (y == floor(y)) { return floor(y) * u; }
+  return floor(y + cellRand(p, k) * 0.999) * u;
+}
+
+// One cell of sand and snow. Returns its bits of the tile word: 1 snow lies here, 2 lifted water hangs here.
+fn granCell(id : vec3u) -> u32 {
+  ${NEIGH_T.replace('{ return; }', '{ return 0u; }')}
   let P = array<vec2i, 5>(p, pL, pR, pD, pU);
   let E = array<vec2f, 5>(vec2f(0.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
   // (every read is written out: reads inside a loop cost far more on the phone)
@@ -919,8 +1055,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
-  let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
-  snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough
+  if (s0.y <= 0.5) {
+    let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
+    snow += rainHere * dt * 3.0 * step(s0.y, 0.5);             // snowfall when it is cold enough
+  }
   leaves -= burnLeavesOf(lay[0].z, s0.w);
   ash += s0.w * 0.0012 * dt;
   ash += a.w * 0.00006 * dt;                                    // soot falls out of the smoke down wind
@@ -980,15 +1118,16 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   if (powder > 0.0) { snow -= powder; air.y += powder * 1000.0; loft = max(loft, 3.0); }
   let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
-  let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
+  let stored = vec4f(dither16c(sand, p, 1u), dither16c(snow, p, 2u), dither16c(leaves, p, 3u), max(ash, 0.0));
   textureStore(oL, p, stored);
   // (what is in the air is stored as 16-bit floats too, rounded at random: a dune's worth hanging over one cell
   // would otherwise lose every small amount added to it)
   let airS = max(air, vec4f(0.0));
-  textureStore(oA, p, vec4f(dither16(airS.x, cellRand(p, 4u)), dither16(airS.y, cellRand(p, 5u)), dither16(airS.z, cellRand(p, 6u)), airS.w));
+  textureStore(oA, p, vec4f(dither16c(airS.x, p, 4u), dither16c(airS.y, p, 5u), dither16c(airS.z, p, 6u), airS.w));
   textureStore(oM, p, vec4f(slideS, slideN, loft, max(wair, 0.0)));
   // the solid surface everything else stands on, flows over and is drawn from
   textureStore(oH, p, vec4f(gnd[0] + stored.x + stored.y + v0.z, 0.0, 0.0, 0.0));
+  return select(0u, 1u, stored.y > 0.0) | select(0u, 2u, wair > 0.0);
 }
 `;
 
@@ -1015,9 +1154,21 @@ ${SIM_COMMON}
 @group(1) @binding(16) var oX : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(17) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
 @group(1) @binding(18) var oE : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(19) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)
+${REST}
 
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
-  ${NEIGH_T}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_index) li : u32) {
+  let w = groundCell(id);
+  if (w != 0u) { atomicOr(&wgFlag, w); }
+  workgroupBarrier();
+  if (li == 0u) { wOut[i32(wid.y) * restTiles() + i32(wid.x)] = atomicLoad(&wgFlag); }
+}
+
+// One cell of the ground state. Returns its bit of the tile word: 1 it is above 0 degrees.
+fn groundCell(id : vec3u) -> u32 {
+  ${NEIGH_T.replace('{ return; }', '{ return 0u; }')}
+  // (the marks are left as they are while no power that makes them has acted for two runs: see U.rest.z)
+  let marksRest = U.rest.z > 0.5;
   let s0 = textureLoad(tS, p, 0);
   let sn = array<vec4f, 4>(textureLoad(tS, pL, 0), textureLoad(tS, pR, 0), textureLoad(tS, pD, 0), textureLoad(tS, pU, 0));
   let E = array<vec2f, 4>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
@@ -1163,7 +1314,8 @@ ${SIM_COMMON}
   // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
   // (Read from the power itself, not from the gravity field: that is too coarse for a small crater.)
   let hv = heavyAt(q); let heavy = hv.x;
-  let e0 = textureLoad(tE, p, 0);
+  var e0 = vec4f(0.0);
+  if (!marksRest) { e0 = textureLoad(tE, p, 0); }
   let press = max(heavy - 0.6, 0.0);
   let soft = clamp(0.3 + l0.x * 1.2 + l0.y * 2.0, 0.3, 1.0);
   // (the second mark is how far down the ground has gone; where it was pushed up round a hollow, it is below nought)
@@ -1182,7 +1334,9 @@ ${SIM_COMMON}
   // (a quake at full strength, a ring of force, a meteor's strike and a chasm opening under them fell trees too)
   var flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + shock * 12.0), 1.0);
   if (lt.x > 0.0) { flat = max(flat, min(e0.z + dt * lt.x * 0.35, 0.45)); }
-  canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat));
+  // (at rest the crowns are already no higher than this allows: they only fall without bloom or rewind, and a value
+  // that rounded above the bound on its way into 16 bits rounds to the same again)
+  if (!marksRest) { canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat)); }
   // pressed flat, a fire has no air: it gutters out
   fire = max(fire - dt * fire * heavy * 1.5, 0.0);
 
@@ -1219,8 +1373,11 @@ ${SIM_COMMON}
   textureStore(oS, p, vec4f(clamp(wet, 0.0, 1.0), T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
   // (lava set hard is rock: it is part of the ground now)
-  textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - down, 0.0, 0.0, 0.0));
-  textureStore(oE, p, vec4f(crack, down, flat, taken));
+  if (!marksRest) {
+    textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - down, 0.0, 0.0, 0.0));
+    textureStore(oE, p, vec4f(crack, down, flat, taken));
+  }
+  return select(0u, 1u, T > 0.0);
 }
 `;
 
