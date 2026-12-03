@@ -21,7 +21,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 |---|---|---|---|
 | sand-rest | session_01R5Bri1x4kZLNXB4ghHP2V8 | ccr-b27f577a-uc4k9k-sand-rest | |
 | far-flight | session_01R5Bri1YjZ4ThrUiWE7En3A | ccr-b27f577a-uc4k9k-far-flight | session_01R5Bri2zPwN3JFDmhHcaghd, session_01R5Bri3UDFrM4fBzawBPsPY; MERGED 72f1e6e |
-| air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | session_01R5Bri4fPzVWJq7Y6WVxBQZ, session_01R5Bri3bptsns6HaASKG3Pi |
+| air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | session_01R5Bri4fPzVWJq7Y6WVxBQZ, session_01R5Bri3bptsns6HaASKG3Pi; MERGED 19683fb |
 | gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | session_01R5Bri1icPXHT4iXCccYSgd, session_01R5Bri49wgZND8XvKc41Dxu; MERGED fae31d0 |
 | sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | session_01R5Bri2mr88vyZaDD2xednt; MERGED 70315c9 |
 | village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv; MERGED cf8858a |
@@ -37,7 +37,8 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   put together in `AUDIT-R3.md`; the plan is made once round 2 is merged. Each report gets a SCEPTIC cloud session
   (`tools/workflows/sceptic-brief.md`, prompts `r3-prompts/sceptic-<lens>.txt`) that tries to refute every finding by
   measurement; its JSON verdicts replace the plan workflow's own read-only sceptics: gpu session_01R5Brhz2NvAgnYgXHQWCyxv,
-  phone session_01R5Bri1QoZxrgrBBWmUWbXG, owner session_01R5Bri1vdgPpwWAtH7yRzwC.
+  phone session_01R5Bri1QoZxrgrBBWmUWbXG, owner session_01R5Bri1vdgPpwWAtH7yRzwC, sim session_01R5Brhzq4oHfm7MdqheZiqo,
+  integration session_01R5Bri3e6aH94Fu7Q56f7uY, look-near session_01R5Bri27otPTqgXpMD7tG6J.
 - **How a round runs** (from round 2's middle on; the owner asked for the best quality whatever the token cost):
   1. Audit: eight auditor cloud sessions from round 3 (lenses gpu, sim, look near, look far and air, integration,
      phone rules and robustness, page and CPU work, owner's experience), each told to follow
