@@ -1,0 +1,96 @@
+=== BIOMES QUICK CHECK build 222 (761d1ae) 2026-12-03T09:03:38.115Z ===
+ua: Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36
+gpu: qualcomm adreno-7xx; WebGPU; picture format rg11b10ufloat; canvas 2746x1093; page 748x298 css, dpr 3.75
+refresh 59.9 Hz, a frame every 33.4 ms; map prairie 1024x1024 cells of 3 m; particles up to 65536
+folk at the end: 1 villages awake, 9 houses, 14 people, 35 animals, 0 things in flight; drawn 49 creatures, 9 houses
+overall (the route, governor at work): 221.7 s, 6596 frames, 29.75 fps; late frames 69 (1.05 %); GPU not done within 33.4 ms: 5792 (87.82 %); hitches over 50 ms: 43
+frame interval ms: p50 33.3 p95 33.4 p99 49.9 max 100.1
+start of frame to GPU finished, ms: p50 40.1 p95 58.5 p99 72.0 max 145.0
+page work ms: mean 4.01 p95 5.20 max 104.4
+GPU at work per frame (its own stopwatch), ms: mean 24.4 p50 23.7 p95 30.7 max 45.9 = 73% of the frame
+full-clock reference: stage 1.51 ms, one load unit 0.093 ms (learned in a burst while loading); governor's ceiling at the end: 8.1 ms of work
+resolution held (MP: share of time): 1.92: 2%  1.55: 3%  1.23: 1%  0.94: 2%  0.75: 92%  (mean 0.80 MP)
+particles held (full / half / quarter): 3% / 4% / 93%;  simulation held (every frame / in turns of 2 / in turns of 4): 0% / 9% / 91%
+see-through layers (particle cards, in screens covered): mean 0.23 p95 0.79 max 1.24; frames over 3 screens: 0.00 %
+-- minute by minute: fps | late % | GPU finished p50/p95 | GPU at work ms | clock | work at full clock ms | page ms | MP --
+min 1: 29.86 | 0.64 | 40.7/48.3 | 25.0 | 77% | 19.2 | 4.46 | 1.00
+min 2: 30.01 | 0.00 | 39.5/42.5 | 23.3 | 66% | 15.3 | 3.96 | 0.75
+min 3: 30.00 | 0.00 | 39.0/42.6 | 23.0 | 68% | 15.6 | 4.01 | 0.75
+min 4: 29.11 | 3.80 | 40.7/67.6 | 27.0 | 85% | 23.0 | 3.66 | 0.75
+-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms: mean, busiest second | see-through screens, most --
+from the hill: grass and flowers, then a walk into them: 12 | 29.79 | 0.87 | 40.9/52.4 | 24.0, 31.2 | 0.38
+in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift: 34 | 29.87 | 0.59 | 40.6/47.0 | 17.5, 27.7 | 0.90
+giant dandelions: a moderate wind blows them away, then a storm: 16 | 30.01 | 0.00 | 40.4/44.8 | 13.6, 15.9 | 0.57
+tall grass: fire with the wind behind it, then water on it: 36 | 30.00 | 0.00 | 39.5/42.2 | 16.4, 19.7 | 1.24
+among the sunflowers: a crush, two winds against each other, a black hole: 36 | 30.01 | 0.00 | 36.4/42.8 | 13.4, 26.5 | 0.56
+lightning, mist, bloom, time and space at the pond: 40 | 30.00 | 0.00 | 35.3/42.4 | 15.9, 17.8 | 0.84
+flight: climb to 300 m, across the map, look down, dive: 48 | 29.00 | 4.31 | 41.2/69.1 | 23.4, 30.7 | 0.55
+-- GPU finished at (ms after start of frame): share of frames | next frame late % (route only) --
+  22.0-25.0: 0.0% | 0.0%   25.0-28.0: 0.4% | 0.0%   28.0-31.0: 2.3% | 0.0%   31.0-33.4: 9.4% | 0.0%   over 33.4: 87.8% | 1.2%
+-- GPU time by part over the route, from its own stopwatch: ms per frame as it ran | as work at full clock --
+  sim: gravity 0.04 | 0.03   sim: wind 0.37 | 0.25   sim: water flux 0.23 | 0.16   sim: water depth 1.12 | 0.75   sim: sand and snow 2.02 | 1.40   sim: ground state 0.94 | 0.65   sim: clouds 0.09 | 0.06   sim: rain and shadow 0.01 | 0.01   sim: fine detail 0.12 | 0.08   sim: cover 0.06 | 0.04   sim: light 0.23 | 0.16   sim: flowers 0.24 | 0.16   sim: flowers near 0.03 | 0.02   sim: giants near 0.02 | 0.01   sim: grass near 0.08 | 0.05   sim: particles 0.13 | 0.09   sim: probe 0.04 | 0.03   sim: folk probe 0.05 | 0.04   pass: clouds 1.85 | 1.30   pass: picture 15.43 | 11.18   pass: to screen 0.97 | 0.67   pass: cloud history 0.41 | 0.28
+  all together: 24.46 | 17.41
+-- what each part of the picture costs, in the flowers at 00:24: ms saved (start of frame to GPU finished) with each part switched off alone; everything on: 61.6 ms --
+  draw: grass -44.4 | draw: flowers -10.7 | draw: terrain 31.0 | draw: plants -28.1 | draw: particles 1.5 | sim: grass near -2.3 | sim: flowers near 7.7
+counts: drawing passes 4, simulation stages this frame 13, draw calls 395, triangles 684k, ground pieces 438
+-- quality changes (26) --
+00:01 clouds 0 > 1: the GPU has no faster clock left  [work 30.4 of ceiling 11.0, clock 100%, GPU busy 96%]
+00:02 plants 0 > 1: over the work ceiling  [work 26.2 of ceiling 11.0, clock 100%, GPU busy 78%]
+00:04 plants 1 > 0: saved nothing, put back (-0.58 ms of work)  [work 26.8 of ceiling 11.0, clock 100%, GPU busy 80%]
+00:04 resolution 2 > 3: the GPU has no faster clock left  [work 26.8 of ceiling 11.0, clock 100%, GPU busy 80%]
+00:05 particles 0 > 1: over the work ceiling  [work 24.2 of ceiling 11.0, clock 94%, GPU busy 76%]
+00:06 clouds 1 > 2: over the work ceiling  [work 22.8 of ceiling 11.0, clock 95%, GPU busy 72%]
+00:07 resolution 3 > 4: over the work ceiling  [work 21.9 of ceiling 11.0, clock 94%, GPU busy 70%]
+00:09 resolution 4 > 5: over the work ceiling  [work 20.5 of ceiling 11.0, clock 85%, GPU busy 71%]
+00:10 particles 1 > 2: over the work ceiling  [work 18.2 of ceiling 11.0, clock 78%, GPU busy 71%]
+00:11 resolution 5 > 6: over the work ceiling  [work 18.1 of ceiling 11.0, clock 76%, GPU busy 71%]
+00:25 resolution 2 > 3: the GPU has no faster clock left  [work 28.6 of ceiling 11.0, clock 85%, GPU busy 100%]
+00:26 particles 0 > 1: the GPU has no faster clock left  [work 24.6 of ceiling 11.0, clock 72%, GPU busy 90%]
+00:27 resolution 3 > 4: the GPU has no faster clock left  [work 21.2 of ceiling 11.0, clock 78%, GPU busy 81%]
+00:28 resolution 4 > 5: over the work ceiling  [work 19.1 of ceiling 11.0, clock 77%, GPU busy 74%]
+00:30 particles 1 > 2: over the work ceiling  [work 18.2 of ceiling 11.0, clock 70%, GPU busy 75%]
+00:31 resolution 5 > 6: over the work ceiling  [work 18.6 of ceiling 11.0, clock 76%, GPU busy 76%]
+00:32 simulation 1 > 2: over the work ceiling  [work 17.7 of ceiling 11.0, clock 70%, GPU busy 75%]
+00:41 plants 0 > 1: over the work ceiling  [work 16.3 of ceiling 11.0, clock 64%, GPU busy 76%]
+00:43 plants 1 > 0: saved nothing, put back (-0.30 ms of work)  [work 16.6 of ceiling 11.0, clock 64%, GPU busy 77%]
+01:43 plants 0 > 1: over the work ceiling  [work 17.1 of ceiling 11.0, clock 74%, GPU busy 69%]
+01:44 plants 1 > 0: saved nothing, put back (-2.00 ms of work)  [work 19.1 of ceiling 11.0, clock 77%, GPU busy 75%]
+02:51 simulation 2 > 1: spare capacity  [work 7.0 of ceiling 11.0, clock 30%, GPU busy 69%]
+02:52 simulation 1 > 2: step up did not fit  [work 8.1 of ceiling 8.1, clock 30%, GPU busy 80%]
+03:46 plants 0 > 1: the GPU has no faster clock left  [work 25.2 of ceiling 8.1, clock 85%, GPU busy 83%]
+03:47 plants 1 > 2: over the work ceiling  [work 19.9 of ceiling 8.1, clock 85%, GPU busy 72%]
+03:48 plants 2 > 1: saved nothing, put back (-1.82 ms of work)  [work 21.7 of ceiling 8.1, clock 86%, GPU busy 76%]
+-- hitches over 50 ms (43) --
+00:00 67 ms: GPU at work 41 ms, most of it in pass: picture (29 ms); see-through 0.1 screens; near it: no event near it
+00:01 67 ms: GPU at work 41 ms, most of it in pass: picture (28 ms); see-through 0.1 screens; near it: no event near it
+00:24 67 ms: GPU at work 34 ms, most of it in pass: picture (23 ms); see-through 0.0 screens; near it: no event near it
+00:24 67 ms: GPU at work 34 ms, most of it in pass: picture (23 ms); see-through 0.0 screens; near it: no event near it
+00:25 67 ms: GPU at work 34 ms, most of it in pass: picture (23 ms); see-through 0.0 screens; near it: quality: resolution 2>3 (the GPU has no faster clock left)
+00:25 50 ms: GPU at work 31 ms, most of it in pass: picture (21 ms); see-through 0.0 screens; near it: no event near it
+03:06 100 ms: page work 104 ms; near it: the window moved to 8832, 9216 (98 ms)
+03:21 67 ms: page work 80 ms; near it: the window moved to 9216, 9216 (77 ms)
+03:21 67 ms: GPU at work 29 ms, most of it in pass: picture (20 ms); see-through 0.0 screens; near it: the window moved to 9216, 9216 (77 ms)
+03:26 50 ms: GPU at work 29 ms, most of it in pass: picture (19 ms); see-through 0.0 screens; near it: the window moved to 9600, 9216 (57 ms)
+03:29 50 ms: GPU at work 34 ms, most of it in pass: picture (26 ms); see-through 0.0 screens; near it: no event near it
+03:31 67 ms: GPU at work 36 ms, most of it in pass: picture (28 ms); see-through 0.0 screens; near it: no event near it
+03:31 67 ms: GPU at work 36 ms, most of it in pass: picture (28 ms); see-through 0.0 screens; near it: no event near it
+03:31 67 ms: GPU at work 37 ms, most of it in pass: picture (28 ms); see-through 0.0 screens; near it: no event near it
+03:34 67 ms: GPU at work 34 ms, most of it in pass: picture (26 ms); see-through 0.0 screens; near it: no event near it
+03:34 50 ms: GPU at work 35 ms, most of it in pass: picture (26 ms); see-through 0.0 screens; near it: no event near it
+03:35 50 ms: GPU at work 34 ms, most of it in pass: picture (26 ms); see-through 0.0 screens; near it: no event near it
+03:36 50 ms: GPU at work 34 ms, most of it in pass: picture (25 ms); see-through 0.0 screens; near it: no event near it
+03:39 50 ms: GPU at work 33 ms, most of it in pass: picture (25 ms); see-through 0.0 screens; near it: no event near it
+03:39 50 ms: GPU at work 33 ms, most of it in pass: picture (25 ms); see-through 0.0 screens; near it: no event near it
+03:40 50 ms: GPU at work 33 ms, most of it in pass: picture (25 ms); see-through 0.0 screens; near it: no event near it
+03:41 67 ms: GPU at work 38 ms, most of it in pass: picture (29 ms); see-through 0.0 screens; near it: no event near it
+03:41 67 ms: GPU at work 38 ms, most of it in pass: picture (29 ms); see-through 0.0 screens; near it: no event near it
+03:41 67 ms: GPU at work 39 ms, most of it in pass: picture (29 ms); see-through 0.0 screens; near it: no event near it
+03:41 67 ms: GPU at work 39 ms, most of it in pass: picture (29 ms); see-through 0.0 screens; near it: no event near it
+03:42 67 ms: GPU at work 38 ms, most of it in pass: picture (28 ms); see-through 0.0 screens; near it: no event near it
+03:42 67 ms: GPU at work 38 ms, most of it in pass: picture (28 ms); see-through 0.0 screens; near it: no event near it
+03:42 67 ms: GPU at work 37 ms, most of it in pass: picture (27 ms); see-through 0.0 screens; near it: no event near it
+03:42 67 ms: GPU at work 39 ms, most of it in pass: picture (30 ms); see-through 0.0 screens; near it: no event near it
+03:43 83 ms: GPU at work 39 ms, most of it in pass: picture (30 ms); see-through 0.0 screens; near it: no event near it
+... and 13 more
+errors: none
+=== end ===

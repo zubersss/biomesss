@@ -20,6 +20,49 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   new build number.
 - No pull requests unless the owner asks. Don't push to other branches (except gh-pages through publish.sh).
 
+## IN FLIGHT: make room on the phone, then better looks (owner, 2026-12-03 ~08:40 UTC)
+The owner asked: "Use ultracode to run 10 agents or whatever the perfect order and architecture setup that
+optimizes the performance and quality to the best". Then they pasted the phone's Quick check of build 222 (now in
+NOTES.md "Quick check, build 222"; raw text in `tools/workflows/phone-222.txt`), and then said: **"After the agents
+are done pause, don't start the cloud sessions; the work will be transferred to another session; pass a handover
+to it."** So the next session (you) starts the implementation.
+
+What the phone says, in one line: 30 fps only with everything at its floor (sharpness 0.75 MP of a 3 MP screen 92 %
+of the time), **17.4 ms of work at full clock against a ceiling of 8-11** (build 44: 10.8), picture pass 11.2 ms at
+full clock (build 44: 6.9 at the same size), simulation ~4.2, 43 hitches (the window moving while flying: 57-104 ms
+of page work; the far view while flying at 300 m; the start view). **Performance comes first**: every ms saved goes
+straight back into sharpness. The Quick check's per-part table is broken (it times finish time, which moves with
+the clock: negative savings) and leaves out clouds, far land, far light, far groves, folk and villages.
+
+The architecture chosen (ultracode, so multi-agent):
+1. **Audit -> verify -> plan** as two Workflow runs in the old container (read-only agents; at most 2 at a time
+   there, 4 CPUs): `tools/workflows/audit-and-plan.js` (8 lenses: ground cost, vegetation cost, sky cost, folk CPU/GPU,
+   governor/limits/integration, merge correctness, quality from afar with pictures, quality near with pictures;
+   a sceptic per lens tries to refute each finding; then planner -> critic -> final plan of up to 10 work packages
+   with disjoint files, acceptance checks and a merge order) and `tools/workflows/phone-report.js` (4 lenses from
+   the phone report: picture pass attribution since build 44, page work and window-move hitches, simulation cost,
+   measuring and the governor; each with a sceptic). The planner gets the phone report and the phone lenses'
+   findings (`args: {phone, extra}`).
+   **Their results are in `AUDIT-222.md`** when that file exists. If it does not, the old session ran out before
+   they finished: re-run them (edit `SCR` at the top of each script to your scratchpad; they expect a server on
+   8080 serving dist/; run phone-report first, then audit-and-plan with `args: {phone: <the text of
+   phone-222.txt>, extra: <phone-report's returned lenses>}`), or skip straight to step 2 with your own plan built
+   from NOTES.md "Quick check, build 222".
+2. **Implement in about 10 parallel cloud sessions** (their own containers, so real parallelism; this container
+   can only run 2 agents and 2 browsers): `create_session` from `ccr-d59877e4-vnyh0i` with `outcome_branch`
+   `ccr-d59877e4-vnyh0i-<package>`, each told its package (goal, tasks, files it owns and must not touch,
+   acceptance checks), to write `notes/<package>.md` (what changed, before/after counts and pictures, risks), not to
+   publish, to merge `ccr-d59877e4-vnyh0i` into its branch before reporting, and to `send_message` the coordinating
+   session when done. Start the performance packages first.
+3. **Before each merge, an adversarial review** of the branch diff (a Workflow: reviewers try to break it: shader
+   validity, other places, the grey test place, window shifts, governor, phone limits). Merge one at a time in the
+   plan's order, build, unit tests.
+4. **Full regression** (Testing, below), fold the notes files into NOTES.md, publish, checkpoint the owner, and ask
+   for a new Quick check (it should now show sharpness above the floor).
+
+Since build 222 (not yet published): `cb36f30` the phone notes; `d121e83` the clouds session's last commit
+(98f45ab: no bands round the eye on near clouds, finer near steps; cost-neutral), which build 222 lacked.
+
 ## Done: ten cloud sessions (2026-12-03 ~06:00-08:40 UTC), all merged
 The owner asked: "Spend 10 agents to refine how things look from further up in the sky and adding dense clouds
 and better village placement and characters and animations but mostly how much better things look from a distance"
@@ -59,9 +102,8 @@ of its own per area, each told which files it owns and to merge this branch into
 - Quick check rehearsal: `node tools/bench-dry.cjs check` (and `"&benchplace=snow"` / `desert`): must end "errors: none".
 
 ## Not yet known / backlog
-- Nothing of builds 120-222 has been measured on the phone yet. Ask the owner for the Quick check report (it has a
-  "folk at the end" line). In this container's rehearsal triangles rose ~25% over build 134 (prairie 656k -> 820k,
-  far groves and far land), draw calls about the same; watch the phone's GPU time and the governor.
+- The phone measured build 222 (see IN FLIGHT above and NOTES.md): far over budget, sharpness at its floor. In this
+  container's rehearsal triangles rose ~25% over build 134 (prairie 656k -> 820k, far groves and far land).
 - Taste question put to the owner with build 222: clouds are now low enough to fly into (prairie base ~860 m, snow
   decks over the start), so from ~1000 m you can be inside a cloud. If they want clearer high views, raise the base in
   engine.js `_skyUniforms` (see NOTES.md, Dense clouds).
