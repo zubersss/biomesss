@@ -2,7 +2,8 @@
 // node tools/phys.cjs tools/tests/views-sky.js --url "?place=prairie&nogov" --out shots/sky.png --w 1204 --h 540
 // ?views= any of: ground (looking out), groundup (looking up past the sun's side), sun (toward the sun), a60, a300,
 // a1000 (flying, looking out), down1000 (looking down from 1000 m), base (just under the clouds' base), inside
-// (in the middle of the layer), above (over the tops, looking out and down). ?frames= frames drawn before each
+// (in the middle of the layer), above (over the tops, looking out and down), settle (a fresh history at frames 4,
+// 12, 28). ?frames= frames drawn before each
 // picture (the clouds settle over several). ?yaw= the way it looks (default the start's). ?cloudy=0..1 sets the
 // weather's cloudiness. ?at=x,z stands somewhere else.
 const prm = new URLSearchParams(location.search);
@@ -37,6 +38,11 @@ const views = {
   async inside() { await fly(0, yaw0, 0.05, base + 200); await still('inside'); },
   // (as high as a flyer may go: 1400 m over the sea, or ?top=)
   async top() { const Y = +(prm.get('top') || 1395); await fly(0, yaw0, 1.45, Y); await still('top'); },
+  // the clouds settling from nothing (a fresh history), as after a jump: pictures at frames 4, 12 and 28
+  async settle() {
+    await fly(0, sunYaw + 1.0, 0.0, base - 200); g.engine.cloudPrev = null;
+    await h.show(2); await h.shot('settle-f4'); await h.show(6); await h.shot('settle-f12'); await h.show(14); await h.shot('settle-f28');
+  },
   async above() { const Y = +(prm.get('top') || 1395); await fly(0, yaw0, 0.12, Y); await still('above'); await fly(0, sunYaw + 0.5, 0.45, Y); await still('above-down'); },
 };
 for (const v of only) { if (views[v]) await views[v](); }

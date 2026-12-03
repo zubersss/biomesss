@@ -201,6 +201,7 @@ async function play(placeId) {
     governor.addKnob({ name: 'clouds', kind: 'work', levels: 3, level: 0, loss: [1.2, 3.5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
     if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5, 0.36][l]; } });
     if (params.has('sched')) governor.force('simulation', +params.get('sched'));
+    if (params.has('clouds')) governor.force('clouds', Math.max(0, Math.min(2, +params.get('clouds') || 0)));
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;

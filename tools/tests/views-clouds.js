@@ -2,7 +2,8 @@
 // node tools/phys.cjs tools/tests/views-clouds.js --url "?place=prairie&nogov&views=horizon,sunward" --out shots/clouds.png --w 1204 --h 540
 // views: horizon (the start, looking out), sunward (toward the sun), up (looking up), high500, high2000 (flying),
 // storm (the lightning power held), fire (a grass fire and its smoke), hole (the black hole), whirl (a whirl of
-// wind held), lift (gravity lifting a lake's air), sunset (the sun low; ?sun=elevation in degrees)
+// wind held), lift (gravity lifting a lake's air), sunset (the sun low; ?sun=elevation in degrees), stormflick (five
+// pictures a few frames apart under a storm, for its sparkle)
 const prm = new URLSearchParams(location.search);
 const only = (prm.get('views') || 'horizon').split(',').filter(Boolean);
 const frames = +(prm.get('frames') || 10);          // frames drawn before each picture (the clouds settle over a few)
@@ -52,6 +53,16 @@ const views = {
     g.world.sky.rainCall = 1; g.world.sky.rainX = tx; g.world.sky.rainZ = tz;
     const [fx, fz] = ahead(sx, sz, y, -1500); await stand(fx, fz, y, -0.12, 7); await still('storm-far');
     await stand(sx, sz, y + 0.6, -0.8, 7); await still('storm-up');
+  },
+  // the storm's flicker: the lightning power held 6 s, then from under the storm looking up, five pictures a few
+  // frames apart (compare them: what changes from one to the next is the sparkle)
+  async stormflick() {
+    const y = yaw0, [tx, tz] = ahead(sx, sz, y, 120); await stand(sx, sz, y, -0.22, 7);
+    await cast(LIGHTNING, tx, tz, 1.0, 6000, null, 1);
+    g.world.sky.rainCall = 1; g.world.sky.rainX = tx; g.world.sky.rainZ = tz;
+    await stand(sx, sz, y + 0.6, -0.8, 7); await still('flick-0');
+    const u = P.update; P.update = () => P.hint;
+    try { for (let i = 1; i < 5; i++) await h.shot('flick-' + i); } finally { P.update = u; }
   },
   // a grass fire, and its smoke rising and spreading
   async fire() {
