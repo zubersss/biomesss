@@ -175,8 +175,12 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
   let thick = mix(thickC, thickD, deck);
   let base = F.sky[3].x - (w.reg - 0.5) * 260.0 + (wm.a - 0.5) * 50.0 - 120.0 * deck - 260.0 * hk;
   let top = base + thick;
-  let inW = p.y > base && p.y < top && cov > 0.0;
-  let inS = st.cov + st.anvil > 0.0 && p.y > st.base && p.y < st.top;
+  // (the base's ramp, spread over at least the sample's reach up and down, about its own middle: what it takes from
+  // above the base it gives below it, so a cloud keeps its mass and its flat look; see soft)
+  let r0 = mix(0.035, 0.12, deck); let rw = clamp(soft / max(thick, 1.0), r0, 0.3);
+  let r0s = 0.05; let rws = clamp(soft / max(st.top - st.base, 1.0), r0s, 0.3);
+  let inW = p.y > base - (rw - r0) * 0.5 * thick && p.y < top && cov > 0.0;
+  let inS = st.cov + st.anvil > 0.0 && p.y > st.base - (rws - r0s) * 0.5 * (st.top - st.base) && p.y < st.top;
   if (!inW && !inS) { return o; }
   // the shape: billows, leaning down wind with height (the wind is stronger up there), changing slowly
   let hw = (p.y - F.sky[3].x) / 1000.0;
@@ -191,8 +195,7 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
     // billows to make cloud, so a heap narrows into a dome and a tower into cauliflower turrets
     // (a deck's top is lumpy: rolls and turrets a few hundred metres across, from the finer cells of the shape)
     let topH = mix(1.0, 0.35 + 0.65 * smoothstep(0.15, 0.75, fbm), deck);
-    let ramp = clamp(soft / max(top - base, 1.0), mix(0.035, 0.12, deck), 0.3);
-    let prof = smoothstep(0.0, ramp, h) * (1.0 - smoothstep(mix(0.80, 0.45, deck) * topH, topH, h));
+    let prof = smoothstep(0.5 * (r0 - rw), 0.5 * (r0 + rw), h) * (1.0 - smoothstep(mix(0.80, 0.45, deck) * topH, topH, h));
     let narrow = h * h * mix(0.55, 0.25, deck);
     d = remap01(shape * prof, 1.0 - cov + narrow, 1.0) * min(cov * 1.6, 1.0);
     // denser in the middle of a heap than at its rim, and the deck dense through
@@ -200,7 +203,7 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
   }
   if (inS) {
     let hs = (p.y - st.base) / max(st.top - st.base, 1.0);
-    let prof = smoothstep(0.0, clamp(soft / max(st.top - st.base, 1.0), 0.05, 0.3), hs) * (1.0 - smoothstep(0.86, 1.0, hs));
+    let prof = smoothstep(0.5 * (r0s - rws), 0.5 * (r0s + rws), hs) * (1.0 - smoothstep(0.86, 1.0, hs));
     let ds = remap01(shape * prof, 1.0 - st.cov, 1.0) * st.cov;
     let an = st.anvil * smoothstep(0.76, 0.84, hs) * (1.0 - smoothstep(0.93, 1.0, hs));
     let da = remap01(shape * (0.6 + 0.4 * an), 1.0 - an, 1.0) * an;
