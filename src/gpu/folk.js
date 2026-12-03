@@ -6,11 +6,15 @@
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
 import { Sim } from './sim.js';
-import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS } from './wgsl/folk.js';
+import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS, FAR_HOUSES, FIELDS, FENCES, SMOKE } from './wgsl/folk.js';
 
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24;
 export const MAX_HOUSES = 96, HOUSE_FLOATS = 16;
 export const MAX_SHOTS = 64, SHOT_FLOATS = 8;
+// What lies round the villages and villages seen from afar (written by the game each frame, see _fillVillages in
+// src/game/folk.js): houses of villages not awake (FAR_HOUSES in wgsl/folk.js has the row), what lies on the land
+// (FIELDS), fences (FENCES) and chimney smoke (SMOKE)
+export const MAX_FAR = 1536, FAR_FLOATS = 16, MAX_GROUND = 1536, GROUND_FLOATS = 8, MAX_FENCES = 768, FENCE_FLOATS = 8, MAX_SMOKE = 256, SMOKE_FLOATS = 8;
 // A creature's row: 0 x, 1 y (feet, its lowest point), 2 z, 3 yaw | 4 kind (people: 0 villager, 1 child, 2 spearman,
 // 3 archer; animals: 10 deer, 11 wolf, 12 goat, 13 camel, 14 bison, 15 horse, 16 rabbit, 17 bear, 18 bird, 19 sheep)
 // | 5 phase of its gait (radians; one cycle is a pair of strides; a bird's wing beat) | 6 speed (m/s) | 7 a number of
@@ -598,6 +602,20 @@ function buildHouses() {
   return h;
 }
 
+// A house seen from afar: walls, a roof and a chimney, as triangles (x, y, z, part; see FAR_HOUSES in wgsl/folk.js)
+function buildFarHouse() {
+  const v = [], C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  const tri = (...p) => { for (const q of p) v.push(...q); };
+  const quad = (a, b, c, d) => tri(a, b, c, a, c, d);
+  for (let i = 0; i < 4; i++) { const a = C[i], b = C[(i + 1) % 4]; quad([a[0], 0, a[1], 0], [b[0], 0, b[1], 0], [b[0], 1, b[1], 0], [a[0], 1, a[1], 0]); }
+  const E = (x, z) => [x, 0, z, 1], R = x => [x, 1, 0, 1];
+  quad(E(-1, -1), E(1, -1), R(1), R(-1)); quad(E(-1, 1), E(1, 1), R(1), R(-1));
+  tri(E(-1, -1), E(-1, 1), R(-1)); tri(E(1, -1), E(1, 1), R(1));
+  for (let i = 0; i < 4; i++) { const a = C[i], b = C[(i + 1) % 4]; quad([a[0], 0, a[1], 2], [b[0], 0, b[1], 2], [b[0], 1, b[1], 2], [a[0], 1, a[1], 2]); }
+  quad([-1, 1, -1, 2], [1, 1, -1, 2], [1, 1, 1, 2], [-1, 1, 1, 2]);
+  return new Float32Array(v);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 const FAMILY_PEOPLE = 0, FAMILY_BEASTS = 1, FAMILY_SMALL = 2;
 const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 19) ? FAMILY_BEASTS : -1;
@@ -611,6 +629,10 @@ export class FolkDraw {
     this.houses = new Float32Array(MAX_HOUSES * HOUSE_FLOATS);
     this.shots = new Float32Array(MAX_SHOTS * SHOT_FLOATS);
     this.nCreatures = 0; this.nHouses = 0; this.nShots = 0;
+    this.far = new Float32Array(MAX_FAR * FAR_FLOATS); this.ground = new Float32Array(MAX_GROUND * GROUND_FLOATS);
+    this.fences = new Float32Array(MAX_FENCES * FENCE_FLOATS); this.smoke = new Float32Array(MAX_SMOKE * SMOKE_FLOATS);
+    this.nFar = 0; this.nGround = 0; this.nFences = 0; this.nSmoke = 0;
+    this._v = [0, 0, 0, 0];                   // (how many of each of those are drawn this frame)
     this.hold = false;                        // (for tests: the game leaves the rows alone while this is set)
     // what is drawn this frame: the creatures sorted by family, the shadows, the marks
     this._rows = new Float32Array(MAX_CREATURES * CREATURE_FLOATS);
@@ -680,6 +702,29 @@ export class FolkDraw {
       renderPipeline(device, 'folk marks', lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
     ]);
     this._pipes = [this.pPeople, this.pBeasts, this.pSmall];
+    await this._loadVillages(device, engine, hdrFormat, depthState, blend, over, target);
+  }
+  // What lies round the villages, and villages from afar: these shaders also read the coarse world (binding 4)
+  async _loadVillages(device, engine, hdrFormat, depthState, blend, over, target) {
+    const sim = engine.sim, VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
+    this.vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint')]);
+    this.vGroups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
+      this.vGroups.push(bindGroup(device, `villages ${k}.${c}`, this.vLayout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k), engine.worldTex.view]));
+    const fm = buildFarHouse();
+    this.mFar = device.createBuffer({ label: 'far houses mesh', size: fm.byteLength, usage: VB }); device.queue.writeBuffer(this.mFar, 0, fm); this.nFarVerts = fm.length / 4;
+    this.bFar = device.createBuffer({ label: 'far houses', size: MAX_FAR * FAR_FLOATS * 4, usage: VB });
+    this.bGround = device.createBuffer({ label: 'village ground', size: MAX_GROUND * GROUND_FLOATS * 4, usage: VB });
+    this.bFences = device.createBuffer({ label: 'fences', size: MAX_FENCES * FENCE_FLOATS * 4, usage: VB });
+    this.bSmoke = device.createBuffer({ label: 'chimney smoke', size: MAX_SMOKE * SMOKE_FLOATS * 4, usage: VB });
+    const lay = [engine.lFrame, this.vLayout];
+    const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: 'instance', attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: 'float32x4' })) });
+    [this.pFar, this.pGround, this.pFences, this.pSmoke] = await Promise.all([
+      renderPipeline(device, 'far houses', lay, FAR_HOUSES, { buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }, inst(1, 4, 64)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'village ground', lay, FIELDS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, 'fences', lay, FENCES, { buffers: [inst(0, 2, 32)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'chimney smoke', lay, SMOKE, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+    ]);
   }
 
   // Sorts this frame's creatures by family (leaving out those too far to see), works out their shadows and the marks
@@ -756,6 +801,16 @@ export class FolkDraw {
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
     if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
     if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
+    // villages afar and what lies round them
+    const vn = this._v;
+    vn[0] = Math.min(Math.max(this.nFar | 0, 0), MAX_FAR); vn[1] = Math.min(Math.max(this.nGround | 0, 0), MAX_GROUND);
+    vn[2] = Math.min(Math.max(this.nFences | 0, 0), MAX_FENCES); vn[3] = Math.min(Math.max(this.nSmoke | 0, 0), MAX_SMOKE);
+    if (this.bFar) {
+      if (vn[0]) q.writeBuffer(this.bFar, 0, this.far, 0, vn[0] * FAR_FLOATS);
+      if (vn[1]) q.writeBuffer(this.bGround, 0, this.ground, 0, vn[1] * GROUND_FLOATS);
+      if (vn[2]) q.writeBuffer(this.bFences, 0, this.fences, 0, vn[2] * FENCE_FLOATS);
+      if (vn[3]) q.writeBuffer(this.bSmoke, 0, this.smoke, 0, vn[3] * SMOKE_FLOATS);
+    }
   }
 
   // The window the simulation holds moved through the world: every row in use moves the other way with it (so the
@@ -765,6 +820,11 @@ export class FolkDraw {
     for (let i = 0, n = Math.min(this.nCreatures | 0, MAX_CREATURES); i < n; i++) { C[i * CREATURE_FLOATS] -= dx; C[i * CREATURE_FLOATS + 2] -= dz; }
     for (let i = 0, n = Math.min(this.nHouses | 0, MAX_HOUSES); i < n; i++) { H[i * HOUSE_FLOATS] -= dx; H[i * HOUSE_FLOATS + 2] -= dz; }
     for (let i = 0, n = Math.min(this.nShots | 0, MAX_SHOTS); i < n; i++) { S[i * SHOT_FLOATS] -= dx; S[i * SHOT_FLOATS + 2] -= dz; }
+    const Fa = this.far, Gr = this.ground, Fe = this.fences, Sm = this.smoke;
+    for (let i = 0, n = Math.min(this.nFar | 0, MAX_FAR); i < n; i++) { Fa[i * FAR_FLOATS] -= dx; Fa[i * FAR_FLOATS + 2] -= dz; }
+    for (let i = 0, n = Math.min(this.nGround | 0, MAX_GROUND); i < n; i++) { Gr[i * GROUND_FLOATS] -= dx; Gr[i * GROUND_FLOATS + 1] -= dz; }
+    for (let i = 0, n = Math.min(this.nFences | 0, MAX_FENCES); i < n; i++) { const o = i * FENCE_FLOATS; Fe[o] -= dx; Fe[o + 1] -= dz; Fe[o + 2] -= dx; Fe[o + 3] -= dz; }
+    for (let i = 0, n = Math.min(this.nSmoke | 0, MAX_SMOKE); i < n; i++) { Sm[i * SMOKE_FLOATS] -= dx; Sm[i * SMOKE_FLOATS + 1] -= dz; }
   }
 
   _group() { const s = this.engine.sim; return this.groups[s.schedule * Sim.CYCLE + s.phase]; }
@@ -807,7 +867,29 @@ export class FolkDraw {
     pass.draw(18, this._nMarks); c.draws++; c.tris += 6 * this._nMarks;
   }
 
+  _vGroup() { const s = this.engine.sim; return this.vGroups[s.schedule * Sim.CYCLE + s.phase]; }
+  // Houses of villages not awake, and fences (they write depth: before the land, like the rest)
+  drawFar(pass, c) {
+    const vn = this._v; if (!this.pFar || !(vn[0] + vn[2])) return;
+    pass.setBindGroup(1, this._vGroup());
+    if (vn[0]) { pass.setPipeline(this.pFar); pass.setVertexBuffer(0, this.mFar); pass.setVertexBuffer(1, this.bFar); pass.draw(this.nFarVerts, vn[0]); c.draws++; c.tris += vn[0] * this.nFarVerts / 3; }
+    if (vn[2]) { pass.setPipeline(this.pFences); pass.setVertexBuffer(0, this.bFences); pass.draw(90, vn[2]); c.draws++; c.tris += vn[2] * 30; }
+  }
+  // Fields, paths, roads and trodden ground (after the land, before the shadows)
+  drawGround(pass, c) {
+    const n = this._v[1]; if (!this.pGround || !n) return;
+    pass.setBindGroup(1, this._vGroup());
+    pass.setPipeline(this.pGround); pass.setVertexBuffer(0, this.bGround); pass.draw(96, n); c.draws++; c.tris += n * 32;
+  }
+  // Chimney smoke (after the sky: it writes no depth)
+  drawSmoke(pass, c) {
+    const n = this._v[3]; if (!this.pSmoke || !n) return;
+    pass.setBindGroup(1, this._vGroup());
+    pass.setPipeline(this.pSmoke); pass.setVertexBuffer(0, this.bSmoke); pass.draw(48, n); c.draws++; c.tris += n * 16;
+  }
+
   destroy() {
+    for (const b of [this.mFar, this.bFar, this.bGround, this.bFences, this.bSmoke]) b?.destroy();
     for (const m of [this.mPeople, this.mBeasts, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
     for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks]) b?.destroy();
   }
