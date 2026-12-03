@@ -58,8 +58,9 @@ const OVERLOAD = 1.4;       // work over this many ceilings is a big overload: j
 const RANK_GAIN = 1.0;      // the saving a step is ranked with until it has been measured (so the designed order holds)
 const TURN = 30 * Math.PI / 180;
 const HOLD_MAX = 240;       // a reference reading is held at most this many readings in a row (8 s)
-const HOLD_FLOOR = 0.1;     // ms: a hold needs the reference stage's 4-mean to have risen by more than this too (timer steps of
-                            // 0.065-0.1 ms on a 0.16 ms stage move a 4-mean by 0.075 by chance; a power slowing it 2.3x moves it 0.2)
+const HOLD_FLOOR = 0.08;    // ms: a hold starts only if the reference stage's 4-mean also rose by more than this (timer steps of
+                            // 0.065-0.1 ms on a 0.16 ms stage move a 4-mean by 0.075 by chance; a power slowing it 2.3x moves it
+                            // 0.2 at full clock, more when clocked down); an ongoing hold needs half of it (and an eighth's rise)
 const LONG = 256, LONG_MIN = 64;   // ref follows down only the mean of the last 256 accepted readings, once it holds 64
 
 // The newest n values, with a mean and the newest taken back (pop). No allocation.
@@ -185,7 +186,8 @@ export class Governor {
   // with their level just before, not with medians of the last seconds: after a big saving the phone clocks down and
   // the rest of the work grows back to where it was, which a median of the heavier seconds before would take for no
   // growth. Just after a step down, the newest 4 are compared with the moment of the change instead (see below).
-  // A rise must also be more than HOLD_FLOOR ms: on a stage of 2-3 timer steps, a quarter is one step of noise.
+  // A hold starts only on a rise of more than HOLD_FLOOR ms too: on a stage of 2-3 timer steps, a quarter is one step of
+  // noise. Once started it lasts while the rise is more than an eighth and HOLD_FLOOR / 2 (hysteresis).
   _reading(refMs, busy) {
     const P = this._raw, R = this._rest;
     P.push(refMs); R.push(Math.max(0, busy - refMs));
@@ -195,8 +197,11 @@ export class Governor {
       for (let j = 0; j < 4; j++) { ref += P.last(j); refBefore += P.last(j + 4); now += R.last(j); before += R.last(j + 4); }
       let hold = false;
       if (this.held) {
+        // (an ongoing hold lasts while the stage stays more than an eighth and more than HOLD_FLOOR / 2 slower: half
+        // what starts one, so that one timer step of noise in the newest 4 does not end it; once ended it could not
+        // start again, as the slow readings then fill the 4 before)
         const grew = ref / 4 / this.holdRef;
-        hold = grew > 1.25 && ref / 4 - this.holdRef > HOLD_FLOOR && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+        hold = grew > 1.125 && ref / 4 - this.holdRef > HOLD_FLOOR / 2 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
       } else if (this.frame - this._freshFrom > P.n || this._snapKind === 'up') {
         // the newest 4 against the 4 before them (a step up adds work and makes the phone clock up: neither looks like a hold)
         this.holdRef = refBefore / 4; this.holdRest = before / 4;

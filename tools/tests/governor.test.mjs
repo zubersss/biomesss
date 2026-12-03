@@ -16,12 +16,13 @@ const { Governor } = await import(process.env.GOVERNOR || '../../src/core/govern
 
 const LEVELS = [0.31, 0.35, 0.42, 0.47, 0.53, 0.62, 0.73, 0.89, 1.0];
 class Phone {
-  constructor(lag = 1) { this.level = 3; this.top = LEVELS.length - 1; this.hold = 0; this.lag = lag; this.hot = 0; }
+  // stage: the reference stage's time at full clock (ms); q: the timer's step (ms; 0: exact)
+  constructor(lag = 1, stage = 0.52, q = 0) { this.level = 3; this.top = LEVELS.length - 1; this.hold = 0; this.lag = lag; this.hot = 0; this.stage = stage; this.q = q; }
   frame(W, js, rnd, refMul = 1, refBusy = 'grow') {
     if (this.level > this.top) this.level = this.top;
     const f = LEVELS[this.level];
     let busy = W / f * (1 + (rnd() - 0.5) * 0.06);
-    const refMs = 0.52 / f * (1 + (rnd() - 0.5) * 0.15);
+    const refMs = this.stage / f * (1 + (rnd() - 0.5) * 0.15);
     if (refMul !== 1 && refBusy === 'grow') busy += refMs * (refMul - 1);      // the slowed stage is part of the GPU's work
     const util = busy / 33.333;
     if (this.hold > 0) this.hold--;
@@ -30,7 +31,9 @@ class Phone {
     else this.hot = 0;
     const total = js + busy + 7 + rnd() * 1.5;                        // 7 ms: queueing and the late "finished" signal
     const over = js + busy - (31.5 + rnd() * 2), late = over > 0;
-    return { busy, total, interval: late ? 33.333 + 16.667 * Math.max(1, Math.ceil(over / 16.667)) : 33.333, refMs: refMs * refMul };
+    let read = refMs * refMul;
+    if (this.q) { const b = rnd() * 50 * this.q; read = Math.floor((b + read) / this.q) * this.q - Math.floor(b / this.q) * this.q; }
+    return { busy, total, interval: late ? 33.333 + 16.667 * Math.max(1, Math.ceil(over / 16.667)) : 33.333, refMs: read };
   }
 }
 
@@ -51,7 +54,7 @@ function baseWork(g, e, extra) {
 }
 
 function run({ name, frames, cap, extra = 0, js = 1.5, heat = -1, bursts = 0, hiccups = 0, stopwatch = true, res0 = 1, lag = 1,
-  model = null, refMul = null, refBusy = 'grow', ctx = null, watch = null, expect }) {
+  model = null, refMul = null, refBusy = 'grow', ctx = null, watch = null, stage = 0.52, q = 0, expect }) {
   const log = [];
   const g = new Governor({ cap, onChange: (k, from, to, why, info) => {
     log.push(`${g.frame}: ${k.name} ${from}->${to} ${why}${info ? ' ' + JSON.stringify(info) : ''}  [work ${g.work.toFixed(1)} cap ${g.cap.toFixed(1)} clock ${(+g.clock).toFixed(2)} busy ${Math.round(g.util * 100)}%]`);
@@ -60,8 +63,8 @@ function run({ name, frames, cap, extra = 0, js = 1.5, heat = -1, bursts = 0, hi
   const e = stubEngine(res0);
   addKnobs(g, e, { resSteps: RES_STEPS });
   if (ctx && g.setContextSource) g.setContextSource(c => ctx(g.frame, c));
-  if (stopwatch) g.setReference(0.52);
-  const phone = new Phone(lag);
+  if (stopwatch) g.setReference(stage);
+  const phone = new Phone(lag, stage, q);
   let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   let late = 0, lateWarm = 0, changesLate = 0, minCap = 99; const works = [], utils = [];
   for (let f = 0; f < frames; f++) {
@@ -128,6 +131,38 @@ for (const refBusy of ['grow', 'same']) {
       result() { return { stepsUp: ups, trialsBegun: startedIn, capBefore: +cap0.toFixed(2), capAfter: +this.capAfter.toFixed(2), learnedNothing: this.gainsSame }; },
     },
     expect: r => r.stepsUp === 0 && r.capAfter === r.capBefore && (r.learnedNothing || refBusy === 'grow') && r.lateWarm === 0 });
+}
+// 11b. The same on the short reference stage (0.16 ms, 'sim: light') read through a stepped timer, with a power that
+// slows it only 1.4-1.6 times (review of gov-knobs: a hold must not be dropped on one timer step and then never come
+// back, reading a phantom clock-down that steps quality up). Four start frames each: no step up during the power.
+// (x1.4 on 0.1 ms steps may miss one start of four: at half clock the stage reads 0.3, the power makes it 0.42, which
+// reads 0.4, and one stray 0.4 among the 4 readings before leaves a rise of 23 %, under the 25 % that starts a hold.
+// The base governor misses the same start.)
+for (const [mul, q] of (process.env.MULS ? JSON.parse(process.env.MULS) : [[1.4, 0.1], [1.4, 0.065536], [1.6, 0.065536], [2.3, 0.1]])) {
+let missed = 0; const allowed = mul < 1.5 && q >= 0.1 ? 1 : 0;
+for (const s0 of [3000, 3007, 3013, 3021]) {
+  let ups = 0, changes = 0, clk = 0, n = 0;
+  ok &= run({ name: `power x${mul} on 0.16 ms, ${(q * 1000).toFixed(1)} us steps, from ${s0}`, frames: 3500, extra: 4, refBusy: 'same', stage: 0.16, q,
+    refMul: f => (f >= s0 && f < s0 + 180 ? mul : 1),
+    watch: {
+      frame(g, f) { if (f >= s0 + 30 && f < s0 + 180) { clk += g.clock; n++; } },
+      change(g, k, from, to, why) { if (g.frame >= s0 && g.frame < s0 + 230 && why !== 'kept' && !/put back|did not fit/.test(why)) { changes++; if (to < from) ups++; } },
+      result() { return { stepsUp: ups, changesInPower: changes, clockInPower: +(clk / n).toFixed(2) }; },
+    },
+    expect: r => (r.stepsUp === 0 || ++missed <= allowed) && r.lateWarm === 0 });
+}
+}
+// 11c. The review's exact sequence: at about half clock (0.3 ms on a 0.16 ms stage, 0.1 ms timer), a power slows the
+// stage 1.5 times (readings 0.4 or 0.5) while the rest of the work stays flat: held from start to end, the clock kept.
+{
+  const g = new Governor(); g.enabled = false; g.setReference(0.16);
+  let seed = 3; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 300; i++) { g.workSample(10.3, 0.3); g.update(33.3, 1.5, 25); }
+  const clock0 = g.clock; let pattern = '', heldAll = 0;
+  for (let i = 0; i < 120; i++) { const r = rnd() < 0.5 ? 0.4 : 0.5; const h0 = g.heldCount; g.workSample(10 + r, r); g.update(33.3, 1.5, 25); const held = g.heldCount > h0; pattern += held ? 'H' : '.'; if (i >= 8 && held) heldAll++; }
+  const pass = heldAll >= 110 && Math.abs(g.clock - clock0) < 0.02;
+  console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'a 1.5x power at half clock on 0.1 ms steps stays held', clockBefore: +clock0.toFixed(3), clockAfter: +g.clock.toFixed(3), heldOf112: heldAll, pattern }));
+  ok &= pass;
 }
 // 12. A fixed 7 ms part of the work that no knob reaches (build 222's picture: about 6-7 ms at the floor does not
 // shrink with sharpness): settles under the ceiling without late frames and then keeps still.
@@ -310,7 +345,7 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   const read = (ms, jit, q) => { const d = ms * Math.max(0.2, 1 + jit * gauss()); if (!q) return d; const b = rnd() * q * 50; return Math.floor((b + d) / q) * q - Math.floor(b / q) * q; };
   const oldMid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
   const calib = a => (Governor.calibrate ? Governor.calibrate(a) : oldMid(a));
-  function clockCase({ name, ms = 0.16, jit = 0.05, q = 0, frames = 9000, ramp = 18, spikes = 0, clockAt = () => 1, floor = 0.97 }) {
+  function clockCase({ name, ms = 0.16, jit = 0.05, q = 0, frames = 9000, ramp = 18, spikes = 0, clockAt = () => 1, floor = 0.97, heldMax = 0.01 }) {
     // the loading burst: 40 frames, the first `ramp` of them clocking up from 35 %; `spikes` stray slow readings among the rest
     const cal = [];
     for (let i = 0; i < 40; i++) {
@@ -329,7 +364,7 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
       if (f >= 240) { const k = g.clock / c; sum += k; n++; if (f % 30 === 0 && k < lo) lo = k; if (f < 540) { sum8 += k; n8++; } }
     }
     const res = { name, calibration: +calErr.toFixed(3), clock8s: +(sum8 / n8).toFixed(3), clock: +(sum / n).toFixed(3), lowest: +lo.toFixed(3), held: +(g.heldCount / readings).toFixed(4) };
-    const pass = res.calibration > 0.9 && res.calibration < 1.12 && res.clock8s >= floor && res.clock8s <= 1.03 && res.clock >= floor && res.clock <= 1.03 && res.held < 0.01;
+    const pass = res.calibration > 0.9 && res.calibration < 1.12 && res.clock8s >= floor && res.clock8s <= 1.03 && res.clock >= floor && res.clock <= 1.03 && res.held < heldMax;
     console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify(res));
     return pass;
   }
@@ -337,9 +372,9 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   ok &= clockCase({ name: 'clock: light 0.16 ms, 10 % jitter', jit: 0.10 });
   ok &= clockCase({ name: 'clock: light 0.23 ms, 10 % jitter', ms: 0.23, jit: 0.10 });
   // (0.1 ms steps on 0.16 ms: one reading is 0.1 or 0.2, a third off; the yardstick itself ends within 2 %, but at full
-  // clock the 16-reading mean's noise (8 %) is clipped at a clock of 1, which reads about 3 % low. The phone's raw
+  // clock the 16-reading mean's noise (8 %) is clipped at a clock of 1, which reads about 3 % low (and noise starts a short hold on 2 % of readings). The phone's raw
   // reading of 1.51 ms in build 222 rules this timer out; the Quick check's 'smallest step' line will say.)
-  ok &= clockCase({ name: 'clock: light 0.16 ms, 3 % jitter, 0.1 ms timer steps', jit: 0.03, q: 0.1, floor: 0.95 });
+  ok &= clockCase({ name: 'clock: light 0.16 ms, 3 % jitter, 0.1 ms timer steps', jit: 0.03, q: 0.1, floor: 0.95, heldMax: 0.03 });
   ok &= clockCase({ name: 'clock: light 0.16 ms, 3 % jitter, 65.5 us timer steps', jit: 0.03, q: 0.065536 });
   ok &= clockCase({ name: 'clock: light 0.23 ms, 3 % jitter, 0.1 ms timer steps', ms: 0.23, jit: 0.03, q: 0.1 });
   // a slow drift: the phone's clock sinks to 55 % over two minutes and comes back (the reading must follow, not lag)

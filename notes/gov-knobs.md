@@ -24,10 +24,14 @@ Changes:
   lowest of many 256-means, with one reading's noise at 20-31 %). Plus two standard errors only lowers on a fall that
   noise alone would rarely show; at steady jitter that error is 0.6-2 %, so it costs nothing when the yardstick is
   right and still corrects a high calibration within about 8 s.
-- The hold needs the 4-mean to rise by more than 25 % **and by more than 0.1 ms** (`HOLD_FLOOR`). The plan said
-  0.06 ms; with 0.1 ms steps on 0.16 ms a 4-mean rises by 3 steps of 0.025 (0.075 ms) by chance, which still held
-  7.7 % of readings at 0.06 and 0.4 % at 0.1. A power slowing the stage 2.3x (the time power) raises it about
-  0.2 ms at full clock, more at lower clocks, so it is still caught (the time-power tests pass).
+- A hold **starts** only when the 4-mean rose by more than 25 % **and by more than 0.08 ms** (`HOLD_FLOOR`). The
+  plan said 0.06 ms; with 0.1 ms steps on 0.16 ms a 4-mean rises by 3 steps of 0.025 (0.075 ms) by chance, which
+  held 7.7 % of readings at 0.06. An **ongoing** hold lasts while the rise is more than 12.5 % and more than 0.04 ms
+  (hysteresis: half of each). (Review fix: the first version applied a 0.1 ms floor to the ongoing hold too, so one
+  timer step of noise released a real power's hold, which then could not restart, since the slow readings filled the
+  4 before: a 1.4x power on a stepped timer read a phantom clock-down and stepped quality up 4-5 times; the review's
+  sequence, a 1.5x power at half clock on 0.1 ms steps, was never held. The old rule, 25 % for start and ongoing,
+  also lost 1.4x holds on noise.)
 - Calibration (`Governor.calibrate`, called from main.js 233-234): the loading burst is 40 frames (was 28), and ref
   and the load unit are the mean of the last 24 readings less their highest 4 and lowest 4 (the clock-up ramp's slow
   readings and strays). With fewer than 24 readings (the software GPU's 5 frames) the plain mean of what there is.
@@ -82,9 +86,9 @@ share of readings the hold rule took. Old = the governor and calibration at the 
 | light 0.16 ms, 5 % jitter | 0.961 (0.964) / 0 | **0.995** (0.995) / 0 |
 | light 0.16 ms, 10 % jitter | 0.914 (0.947) / 0.2 % | **0.976** (0.980) / 0 |
 | light 0.23 ms, 10 % jitter | 0.916 (0.933) / 0.2 % | **0.988** (0.996) / 0 |
-| light 0.16 ms, 3 %, 0.1 ms timer steps | 0.774 (0.848) / 33 % | **0.955** (0.989) / 0.4 % |
+| light 0.16 ms, 3 %, 0.1 ms timer steps | 0.774 (0.848) / 33 % | **0.955** (0.989) / 1.9 % |
 | light 0.16 ms, 3 %, 65.5 us timer steps | 0.860 (0.849) / 20 % | **0.981** (0.994) / 0 |
-| light 0.23 ms, 3 %, 0.1 ms timer steps | 0.905 (0.910) / 17 % | **0.974** (0.991) / 0.3 % |
+| light 0.23 ms, 3 %, 0.1 ms timer steps | 0.905 (0.910) / 17 % | **0.974** (0.991) / 0.8 % |
 | slow drift 1 > 0.55 > 1, 5 %, 65.5 us steps | 0.841 (0.846) / 13 % | **1.009** (0.991) / 0 |
 | calibration with a long ramp and 3 strays | 0.957 (0.962) / 0 | **0.994** (0.996) / 0 |
 
@@ -98,6 +102,18 @@ as the plan expected: about 0.5-1.8 ms at 13 ms of work.
 
 All 28 earlier governor cases still pass; the ones whose final levels moved did so because clouds and far have a 4th
 level now (e.g. 'far too heavy' ends at clouds 3, far 3; 'flight at 300 m' at far 3).
+
+### A power slowing the reference stage (review cases, governor.test.mjs 11b and 11c)
+The simulated phone with the stage at 0.16 ms read through a stepped timer, extra 4 ms of work, rest of the work
+unchanged, a 6 s power, 4 start frames each. Steps up during the power, summed over the 4 starts:
+
+| power, timer | base governor | first version (5739b55) | now |
+|---|---|---|---|
+| x1.4, 0.1 ms steps | 8 (one start never held, clock 0.38) | 18 (all four never held) | 5 (the same one start; others 0) |
+| x1.4, 65.5 us steps | 3 | 18 | **0** |
+| x1.6, 65.5 us steps | 0 | 0 | 0 |
+| x2.3, 0.1 ms steps | 0 | 0 | 0 |
+| review's sequence: 1.5x at half clock, 0.1 ms steps | held throughout, clock kept 0.533 | never held, clock 0.356 | **held throughout, clock 0.533** |
 
 ### bench.js (tools/tests/bench-costs.test.mjs, new cases)
 - smallestStep: 0.1 ms timestamps read 100 us; 65.536 us read 65.54 us; an exact timer reads under 0.1 us with
@@ -116,6 +132,8 @@ level now (e.g. 'far too heavy' ends at clouds 3, far 3; 'flight at 300 m' at fa
 - **After merging dev** (0372b23, with sharpen): build 345, all unit tests, move-harness --check and the three
   rehearsals pass again (`errors: none`). bench-dry has no GPU timings, so the new 'raw readings' line does not appear
   there (its block needs busy readings); bench-costs.test checks it.
+- **After the review fix and merging dev again** (3e08dcc, with the sound fix): build 363, governor.test (55 cases),
+  bench-costs, flight, powers, lod, makerect, move-harness --check and `bench-dry check` (`errors: none`) pass.
 - **levels-test** prairie and snow: ok at both page sizes, 26 settings each, the new levels included.
 - **Rehearsals** `bench-dry check`, `&benchplace=snow`, `&benchplace=desert`: each `errors: none`.
 - **still-ab** at ?clouds=0, 1, 2 against the base (dev tip 92593f4, served on 8081), 1204x540, prairie start and
@@ -144,8 +162,10 @@ level now (e.g. 'far too heavy' ends at clouds 3, far 3; 'flight at 300 m' at fa
   ms at 300 m. Remembered levels are reset by the version bump anyway.
 - **Clouds at 10 steps** are grainier at edges; from inside the layer looking level, a faint brighter arc shows at the
   top where rays leave the layer. Its loss (5) ranks it after plants 1 and resolution's middle steps.
-- **The hold floor of 0.1 ms** is larger than the plan's 0.06. A power that slows the reference stage by less than about
-  1.6x at full clock is no longer held; the only powers known to do it (time, portals) slow it about 2.3x.
+- **The hold's start floor of 0.08 ms** is larger than the plan's 0.06. At full clock (0.16 ms) a power has to slow
+  the reference stage by more than 1.5x to start a hold; clocked down it needs less (at half clock 1.27x). The only
+  powers known to do it (time, portals) slow it about 2.3x. A 1.4x power at half clock on 0.1 ms steps can still miss
+  its start when a stray step sits in the 4 readings before (1 start of 4 in the test, the same as the base).
 - **The calibration** now starts a little high when strays fall in the last 24 (up to about 9 % on a stepped timer):
   the long window brings ref down within about 8 s (64 readings), as the test shows.
 
