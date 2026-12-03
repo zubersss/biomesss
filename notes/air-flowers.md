@@ -134,7 +134,9 @@ are unchanged (they are made before the air, in code this package did not touch)
 - Unit tests (flight, powers, governor, lod, makerect, bench-costs, move-harness --check): all pass, before and after
   merging the development branch.
 - Rehearsals before the merge: prairie, snow, desert each 30.00 fps, 0 late frames, 0 hitches, `errors: none`;
-  Costs run: `costs check: ok (legs 2, parts per leg 12/12, sweep yes)`. After the merge: see the report.
+  Costs run: `costs check: ok (legs 2, parts per leg 12/12, sweep yes)`. After merging the development branch (build
+  361): the same three rehearsals `errors: none` (30.00 fps, 0 late, 0 hitches), costs check ok, flowers-live 0
+  creations and the same live/dead counts.
 
 ## Owner's next Quick check should show
 
