@@ -330,7 +330,7 @@ export class Engine {
     const wb = scene.world.windBase || wnd, wbl = Math.hypot(wb[0], wb[1]) || 1;
     u[88] = wb[0] / wbl; u[89] = wb[1] / wbl; u[90] = wsp; u[91] = scene.world.gust || 0;
     if (scene.world.drift) u.set(scene.world.drift, 364);
-    u[92] = scene.storm || 0; u[93] = sky.hazeHeight || 260; u[94] = sky.hazeFloor || 0; u[95] = this.plantReach;
+    u[92] = scene.storm || 0; u[93] = sky.hazeHeight || 260; u[94] = sky.hazeLow ?? sky.hazeFloor ?? 0; u[95] = this.plantReach;
     u[96] = sky.skyMid[0]; u[97] = sky.skyMid[1]; u[98] = sky.skyMid[2]; u[99] = sky.farHaze || 16000;
     if (scene.whirls) { u.set(scene.whirls, 100); u.set(scene.whirlY, 124); u.set(scene.whirlOn, 128); }
     if (scene.reticle) u.set(scene.reticle, 116);

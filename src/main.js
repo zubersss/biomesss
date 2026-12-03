@@ -17,6 +17,7 @@ import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
 import { testScript, quickScript, checkScript, FlightPilot } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
+import { HazeFloor } from './game/air.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -101,6 +102,7 @@ function setPlace(meta) {
   const mid = s.skyMid || [0, 1, 2].map(i => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
   scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, farHaze: s.farHaze || 16000, exposure: s.exposure || 0.72, leaf: s.leaf || null,
     clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
+  hazeFloor.floor = null;
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
   // the place's own weather, about which the day's weather turns
@@ -135,6 +137,7 @@ function problem(e) {
 }
 
 const heightAt = (x, z) => map.solidAt(x, z);
+const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
 async function play(placeId) {
   try {
@@ -468,6 +471,7 @@ function frame(t, interval) {
   }
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
+  hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
   engine.frame(scene);
 
   const js = performance.now() - real0;

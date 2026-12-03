@@ -156,7 +156,8 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
     c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
   }
   // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into)
-  c = mix(c, F.fog.rgb * mix(vec3f(0.92, 0.96, 1.03), vec3f(1.05, 1.01, 0.95), toward), smoothstep(0.04, -0.05, up));
+  // (between the horizon's colour and the place's haze colour, and gently: a sharp change here is a line round the world)
+  c = mix(c, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6) * mix(vec3f(0.92, 0.96, 1.03), vec3f(1.05, 1.01, 0.95), toward), smoothstep(0.03, -0.10, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
   c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
