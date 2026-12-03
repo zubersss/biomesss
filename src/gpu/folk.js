@@ -6,7 +6,7 @@
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
 import { Sim } from './sim.js';
-import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS, FAR_HOUSES, FIELDS, FENCES, SMOKE } from './wgsl/folk.js';
+import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS, FAR_HOUSES, FIELDS, FIELDS_NEAR, FENCES, SMOKE } from './wgsl/folk.js';
 import { PeoplePoser, PERSON_FLOATS } from './folkpose.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
@@ -22,10 +22,13 @@ export const MAX_FAR = 1536, FAR_FLOATS = 16, MAX_GROUND = 1536, GROUND_FLOATS =
 // 3 archer; animals: 10 deer, 11 wolf, 12 goat, 13 camel, 14 bison, 15 horse, 16 rabbit, 17 bear, 18 bird, 19 sheep)
 // | 5 phase of its gait (radians; one cycle is a pair of strides; a bird's wing beat) | 6 speed (m/s) | 7 a number of
 // its own 0..1 (clothes, coat, antlers...) | 8 knocked over 0..1 (people onto the back, animals onto a side) | 9 tumble
-// (radians) | 10 action, 11 how far through it 0..1 | 12 look -1..1 (right +) | 13 on fire 0..1 | 14 burnt 0..1 | 15 -
-// | 16 frozen 0..1 | 17 wet 0..1 | 18 struck (a flash) 0..1 | 19 mark over the head (1 "?", 2 white "!", 3 red "!",
+// (radians) | 10 action, 11 how far through it 0..1 | 12 look -1..1 (right +) | 13 on fire 0..1 | 14 burnt 0..1 | 15 a
+// second detail of what it does (people: 20 swimming, 1 letting a spear fly, else the chore it is at; birds: gliding
+// 0..1; other animals: getting up 0..1) | 16 frozen 0..1 | 17 wet 0..1 | 18 struck (a flash) 0..1 | 19 mark over the head (1 "?", 2 white "!", 3 red "!",
 // 4 knocked out; a fraction fades it: 1.5 is a white "!" at half strength) | 20 size (1 a grown-up) | 21 what it
-// carries (0 nothing, 1 spear, 2 bow, 3 pitchfork or club) | 22 the ground's height under it | 23 -
+// carries (0 nothing, 1 spear, 2 bow, 3 pitchfork or club) | 22 the ground's height under it | 23 people: its slot + 1,
+// plus how fast time runs where it stands / 16 (for its pose clock and the pose cache); birds: flaring to land 0..1;
+// other animals: gone limp 0..1
 // A house's: 0 x, 1 y (the ground at its middle), 2 z, 3 yaw (the door faces forward) | 4 width, 5 depth, 6 wall height
 // | 7 style (0 adobe, 1 log cabin, 2 timber house, 3 barn, 4 well, 5 tent) | 8 a number of its own | 9 damage 0..1
 // | 10 soot | 11 burning | 12 frozen | 13 snow on the roof | 14 how far its walls reach below y (m) | 15 -
@@ -694,6 +697,25 @@ const POSE_HALF = 150;                     // (m: people further off than this a
 const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 19) ? FAMILY_BEASTS : -1;
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
+// What lies on the land, as drawn: each of the game's ground rows (GROUND_FLOATS) gets a third part, the stretch along
+// it that a piece covers (FIELDS in wgsl/folk.js). Fields within NEAR_FIELD m are drawn on a finer grid (6 x 24 cells
+// instead of 2 x 8: the coarse one let the land rise through them between its corners), and paths there are cut into
+// pieces of at most PATH_PIECE m; both while the far knob is at its levels 0-1 (engine.farFolk < 2: that knob owns
+// what it costs).
+const DRAW_FLOATS = 12, NEAR_FIELD = 400, PATH_PIECE = 24, MAX_NEAR_FIELDS = 512, MAX_GROUND_DRAW = MAX_GROUND + 1024;
+// A roof's rise over the walls (m) for each house style at its canonical size (adobe, log cabin, timber house, barn,
+// well, tent), and what it is stretched with: 1 the house's depth over the canonical 5 / 5 / 5.5, 2 the width over 9,
+// 0 nothing (as HOUSES stretches its roof)
+const ROOF_RISE = [0.4, 2.8, 2.1, 3.3, 1.6, 1.5], ROOF_BY = [1, 1, 1, 2, 0, 1], CANON_D = [5, 5, 5.5, 12, 1.8, 5.5];
+// Whether a box (x0..x1, y0..y1, z0..z1) is at least partly inside the 4 side planes of the view (as
+// TerrainLOD._visible tests its squares: the corner furthest along each plane's normal)
+function boxSeen(p, x0, y0, z0, x1, y1, z1) {
+  for (let i = 0; i < 16; i += 4) {
+    const a = p[i], b = p[i + 1], c = p[i + 2];
+    if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+  }
+  return true;
+}
 
 export class FolkDraw {
   constructor(engine) {
@@ -713,6 +735,16 @@ export class FolkDraw {
     this._marks = new Float32Array(MAX_CREATURES * 8);
     this._fam = new Int32Array(4); this._first = new Int32Array(4); this._at = new Int32Array(4);
     this._nShadows = 0; this._nMarks = 0; this._nHouses = 0; this._nShots = 0;
+    // (the houses in view this frame, and which creatures are; how tall each kind stands and how long it is, for size 1)
+    this._houseRows = new Float32Array(MAX_HOUSES * HOUSE_FLOATS); this._seen = new Uint8Array(MAX_CREATURES);
+    this._bodyH = new Float32Array(20); this._bodyL = new Float32Array(20);
+    for (let k = 0; k < 20; k++) { const b = folkBody(k); this._bodyH[k] = b.height; this._bodyL[k] = Math.max(b.length, b.width); }
+    // what lies on the land as drawn this frame: far rows (and near paths' pieces) on the coarse grid, near fields on
+    // the fine one
+    this._gFar = new Float32Array(MAX_GROUND_DRAW * DRAW_FLOATS); this._gNear = new Float32Array(MAX_NEAR_FIELDS * DRAW_FLOATS); this._nNear = 0;
+    // (for tests: false draws everything round the eye, in view or not; the counts of what this frame drew)
+    this.cull = true;
+    this.stats = { culledCreatures: 0, culledHouses: 0, culledShadows: 0, culledGround: 0, nearFields: 0, pathPieces: 0, idxVerts: 0, groundVerts: 0 };
     // the people's poses, worked out here and handed to their shader (see folkpose.js)
     this.poser = new PeoplePoser(MAX_CREATURES); this._people = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
     // (the last pose of each person by their slot, for the frames a far one is not posed afresh, and what they were at)
@@ -808,14 +840,16 @@ export class FolkDraw {
     const fm = buildFarHouse();
     this.mFar = device.createBuffer({ label: 'far houses mesh', size: fm.byteLength, usage: VB }); device.queue.writeBuffer(this.mFar, 0, fm); this.nFarVerts = fm.length / 4;
     this.bFar = device.createBuffer({ label: 'far houses', size: MAX_FAR * FAR_FLOATS * 4, usage: VB });
-    this.bGround = device.createBuffer({ label: 'village ground', size: MAX_GROUND * GROUND_FLOATS * 4, usage: VB });
+    this.bGround = device.createBuffer({ label: 'village ground', size: MAX_GROUND_DRAW * DRAW_FLOATS * 4, usage: VB });
+    this.bGroundNear = device.createBuffer({ label: 'village ground near', size: MAX_NEAR_FIELDS * DRAW_FLOATS * 4, usage: VB });
     this.bFences = device.createBuffer({ label: 'fences', size: MAX_FENCES * FENCE_FLOATS * 4, usage: VB });
     this.bSmoke = device.createBuffer({ label: 'chimney smoke', size: MAX_SMOKE * SMOKE_FLOATS * 4, usage: VB });
     const lay = [engine.lFrame, this.vLayout];
     const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: 'instance', attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: 'float32x4' })) });
-    [this.pFar, this.pGround, this.pFences, this.pSmoke] = await Promise.all([
+    [this.pFar, this.pGround, this.pGroundNear, this.pFences, this.pSmoke] = await Promise.all([
       renderPipeline(device, 'far houses', lay, FAR_HOUSES, { buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }, inst(1, 4, 64)], targets: target, depth: depthState, cullMode: 'none' }),
-      renderPipeline(device, 'village ground', lay, FIELDS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, 'village ground', lay, FIELDS, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, 'village ground near', lay, FIELDS_NEAR, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }),
       renderPipeline(device, 'fences', lay, FENCES, { buffers: [inst(0, 2, 32)], targets: target, depth: depthState, cullMode: 'none' }),
       renderPipeline(device, 'chimney smoke', lay, SMOKE, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
     ]);
@@ -826,54 +860,81 @@ export class FolkDraw {
   prepare(cam, viewH) {
     const Cr = this.creatures, rows = this._rows, fam = this._fam, first = this._first, Sd = this._shadows, Mk = this._marks;
     const n = Math.min(Math.max(this.nCreatures | 0, 0), MAX_CREATURES);
-    const cx = cam.x, cy = cam.y, cz = cam.z;
+    const cx = cam.x, cy = cam.y, cz = cam.z, st = this.stats, seen = this._seen;
     this._glide();
     // (over the last 15 % of the reach a creature shrinks away)
     const rP = this.reachPeople, rA = this.reachAnimals, cutP = rP, cutA = rA;
+    const mpp = 2 * Math.tan((cam.fov || 1.08) / 2) / Math.max(viewH || 540, 1);
+    // the view's side planes (set this frame by the land's choice of pieces; without the land drawn nothing is culled)
+    const E = this.engine, lod = E.lod, P = this.cull && lod && lod._planes && (!E.parts || E.parts.terrain !== false) ? lod._planes : null;
+    // the sun, for how far shadows reach (m per m of a caster's height, at most 3)
+    const fu = E.frameUBO && E.frameUBO.data, sunY = fu ? fu[37] : 1, sunXZ = fu ? hyp(fu[36], fu[38]) : 0;
+    const castK = Math.min(3, sunXZ / Math.max(sunY, 0.25)) * (sunY > 0.05 ? 1 : 0);
+    st.culledCreatures = 0; st.culledHouses = 0; st.culledShadows = 0;
     fam[0] = fam[1] = fam[2] = fam[3] = 0;
     for (let i = 0; i < n; i++) {
-      const o = i * CREATURE_FLOATS; let f = familyOf(Math.round(Cr[o + 4]));
+      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]); let f = familyOf(kind);
+      seen[i] = 0;
       if (f < 0) continue;
-      const dx = Cr[o] - cx, dy = Cr[o + 1] - cy, dz = Cr[o + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+      const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
+      const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > (f === FAMILY_PEOPLE ? cutP * cutP : cutA * cutA)) continue;
+      if (P) {
+        // a box round it as drawn: grown far off as the shaders grow it (people up to about 2.35 times, animals 3.2),
+        // lying down as long as it is tall
+        const sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, pxm = Math.sqrt(d2) * mpp;
+        let R, top;
+        if (f === FAMILY_PEOPLE) { const gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); R = 2 * sc * gr; top = 2 * sc * gr; }
+        else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; R = 1.2 * sc * big; top = R; }
+        else { const L = Math.max(this._bodyL[kind], this._bodyH[kind]) * sc, grow = Math.min(3.2, Math.max(1, pxm * 7 / L)); R = L * grow; top = this._bodyH[kind] * sc * grow; }
+        if (!boxSeen(P, x - R - 0.5, y - 1, z - R - 0.5, x + R + 0.5, y + top + 0.5, z + R + 0.5)) { st.culledCreatures++; seen[i] = 2; continue; }
+      }
+      seen[i] = 1;
       if (f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE) f = FAMILY_BEASTS_FAR;
       fam[f]++;
     }
     first[0] = 0; first[1] = fam[0]; first[2] = fam[0] + fam[1]; first[3] = first[2] + fam[2];
     const at = this._at; at[0] = first[0]; at[1] = first[1]; at[2] = first[2]; at[3] = first[3];
     let ns = 0, nm = 0;
-    const mpp = 2 * Math.tan((cam.fov || 1.08) / 2) / Math.max(viewH || 540, 1);
     for (let i = 0; i < n; i++) {
-      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]); let f = familyOf(kind);
-      if (f < 0) continue;
+      // (1 in view; 2 out of view, though its shadow may reach into it)
+      const vis = seen[i]; if (!vis) continue;
+      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]), f = familyOf(kind);
       const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
       const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > (f === FAMILY_PEOPLE ? cutP * cutP : cutA * cutA)) continue;
-      const slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++, r = slot * CREATURE_FLOATS;
-      for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
+      let slot = -1;
       // (shrinking away over the last of the reach: people's poses take it after posing, the rest their size here)
       const R = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R * R ? Math.max(1e-3, 1 - smooth(0.85 * R, R, Math.sqrt(d2))) : 1;
-      if (f === FAMILY_PEOPLE) this._fadeP[slot] = fade; else if (fade < 1) rows[r + 20] = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade;
-      // the shadow: round, longer as it lies down, fading as it rises off the ground
+      if (vis === 1) {
+        slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++; const r = slot * CREATURE_FLOATS;
+        for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
+        if (f === FAMILY_PEOPLE) this._fadeP[slot] = fade; else if (fade < 1) rows[r + 20] = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade;
+      }
+      // the shadow: a soft blob under it, longer as it lies down, fading as it rises off the ground; and the shadow it
+      // casts away from the sun, as long as it stands tall (s0.z: that height)
       const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade, above = y - Cr[o + 22];
       const cs = Math.cos(yaw), sn = Math.sin(yaw);
-      let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1;
-      if (f === FAMILY_PEOPLE) { const pxm = Math.sqrt(d2) * mpp; gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); hl = (0.30 + 0.62 * tilt) * sc * gr; hw = (0.30 + 0.05 * tilt) * sc * gr; oz = 0.85 * tilt * sc * gr; }
-      else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; hl = 0.20 * sc * big; hw = (kind === 18 ? 0.17 : 0.10) * sc * big; dark = 0.42; }
+      let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1, tall;
+      if (f === FAMILY_PEOPLE) { const pxm = Math.sqrt(d2) * mpp; gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); hl = (0.30 + 0.62 * tilt) * sc * gr; hw = (0.30 + 0.05 * tilt) * sc * gr; oz = 0.85 * tilt * sc * gr; tall = 1.74 * sc * gr; }
+      else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; hl = 0.20 * sc * big; hw = (kind === 18 ? 0.17 : 0.10) * sc * big; dark = 0.42; tall = this._bodyH[kind] * sc * big; }
       else {
         // (grown far off as BEASTS grows the animal, and longer lying folded)
         const a = ANIMALS[kind], grow = Math.min(3.2, Math.max(1, Math.sqrt(d2) * mpp * 7 / (Math.max(a.body[0], a.body[3]) * sc)));
-        hl = a.body[0] * 0.62 * sc * grow; hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc * grow; dark = 0.55;
+        hl = a.body[0] * 0.62 * sc * grow; hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc * grow; dark = 0.55; tall = this._bodyH[kind] * sc * grow;
       }
       dark *= 1 - smooth(0.2, kind === 18 ? 6 : 3.5, above);
+      tall *= 1 - 0.8 * tilt;
       if (dark > 0.02 && ns < SHADOW_MAX) {
-        const s = ns++ * 8;
-        Sd[s] = x - sn * oz; Sd[s + 1] = z + cs * oz; Sd[s + 2] = Cr[o + 22]; Sd[s + 3] = yaw;
-        Sd[s + 4] = hl; Sd[s + 5] = hw; Sd[s + 6] = dark; Sd[s + 7] = 0;
+        const sx = x - sn * oz, sz = z + cs * oz, gy = Cr[o + 22], Rs = Math.max(hl, hw) + castK * tall + 0.5;
+        if (vis === 1 || !P || boxSeen(P, sx - Rs, gy - 2, sz - Rs, sx + Rs, gy + 2, sz + Rs)) {
+          const s = ns++ * 8;
+          Sd[s] = sx; Sd[s + 1] = sz; Sd[s + 2] = tall; Sd[s + 3] = yaw;
+          Sd[s + 4] = hl; Sd[s + 5] = hw; Sd[s + 6] = dark; Sd[s + 7] = 0;
+        } else st.culledShadows++;
       }
-      // the mark over its head: near enough, and in front of the eye
+      // the mark over its head: near enough, and in view
       const mark = Cr[o + 19];
-      if (mark > 0.01 && d2 < 150 * 150 && dx * cam.dx + dy * cam.dy + dz * cam.dz > 0 && nm < MAX_CREATURES) {
+      if (vis === 1 && mark > 0.01 && d2 < 150 * 150 && dx * cam.dx + dy * cam.dy + dz * cam.dz > 0 && nm < MAX_CREATURES) {
         const mk = Math.min(4, Math.ceil(mark - 1e-4)), alpha = Math.min(1, 1 - (mk - mark));
         // where its head is: standing, or lying (people fall onto their backs, the head behind the feet)
         let hy, hz, ring;
@@ -890,15 +951,28 @@ export class FolkDraw {
         Mk[s + 4] = mk; Mk[s + 5] = alpha; Mk[s + 6] = Cr[o + 7]; Mk[s + 7] = ring * sc;
       }
     }
-    // houses' shadows: a soft rounded square round the walls
-    const H = this.houses, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
-    for (let i = 0; i < nh && ns < SHADOW_MAX; i++) {
-      const o = i * HOUSE_FLOATS, s = ns++ * 8, style = Math.round(H[o + 7]);
-      const round = style === 4 || style === 5;
-      Sd[s] = H[o]; Sd[s + 1] = H[o + 2]; Sd[s + 2] = H[o + 1]; Sd[s + 3] = H[o + 3];
-      Sd[s + 4] = H[o + 5] / 2 + (round ? 0.5 : 0.7); Sd[s + 5] = H[o + 4] / 2 + (round ? 0.5 : 0.7); Sd[s + 6] = 0.34; Sd[s + 7] = round ? 0 : 1;
+    // the houses in view, and their shadows: a soft rounded square round the walls, and the shadow cast away from the
+    // sun as tall as the walls and the roof over them
+    const H = this.houses, HR = this._houseRows, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
+    let nhv = 0;
+    for (let i = 0; i < nh; i++) {
+      const o = i * HOUSE_FLOATS, style = Math.min(5, Math.max(0, Math.round(H[o + 7]))), x = H[o], y = H[o + 1], z = H[o + 2];
+      const W = H[o + 4], D = H[o + 5], by = ROOF_BY[style];
+      const tall = Math.max(H[o + 6], 0.3) + ROOF_RISE[style] * (by === 1 ? D / CANON_D[style] : by === 2 ? W / 9 : 1);
+      const half = 0.5 * hyp(W, D) + 0.8;
+      // (the box: the walls, the roof and a chimney over it, and the walls' foot below the middle's ground)
+      if (!P || boxSeen(P, x - half, y - Math.max(H[o + 14], 0) - 1, z - half, x + half, y + tall + 2.5, z + half)) {
+        for (let k = 0; k < HOUSE_FLOATS; k++) HR[nhv * HOUSE_FLOATS + k] = H[o + k];
+        nhv++;
+      } else st.culledHouses++;
+      if (ns >= SHADOW_MAX) continue;
+      const Rs = half + castK * tall + 0.5;
+      if (P && !boxSeen(P, x - Rs, y - 3, z - Rs, x + Rs, y + 3, z + Rs)) { st.culledShadows++; continue; }
+      const s = ns++ * 8, round = style === 4 || style === 5;
+      Sd[s] = x; Sd[s + 1] = z; Sd[s + 2] = tall; Sd[s + 3] = H[o + 3];
+      Sd[s + 4] = D / 2 + (round ? 0.5 : 0.7); Sd[s + 5] = W / 2 + (round ? 0.5 : 0.7); Sd[s + 6] = 0.34; Sd[s + 7] = round ? 0 : 1;
     }
-    this._nShadows = ns; this._nMarks = nm; this._nHouses = nh;
+    this._nShadows = ns; this._nMarks = nm; this._nHouses = nhv;
     this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
     const q = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
     if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
@@ -932,7 +1006,7 @@ export class FolkDraw {
       this.posedNow = posed;
       q.writeBuffer(this.bPeople, 0, P, 0, fam[0] * PERSON_FLOATS);
     }
-    if (nh) q.writeBuffer(this.bHouses, 0, H, 0, nh * HOUSE_FLOATS);
+    if (nhv) q.writeBuffer(this.bHouses, 0, HR, 0, nhv * HOUSE_FLOATS);
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
     if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
     if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
@@ -941,11 +1015,47 @@ export class FolkDraw {
     vn[0] = Math.min(Math.max(this.nFar | 0, 0), MAX_FAR); vn[1] = Math.min(Math.max(this.nGround | 0, 0), MAX_GROUND);
     vn[2] = Math.min(Math.max(this.nFences | 0, 0), MAX_FENCES); vn[3] = Math.min(Math.max(this.nSmoke | 0, 0), MAX_SMOKE);
     if (this.bFar) {
+      this._prepareGround(cx, cy, cz, vn[1], P);
       if (vn[0]) q.writeBuffer(this.bFar, 0, this.far, 0, vn[0] * FAR_FLOATS);
-      if (vn[1]) q.writeBuffer(this.bGround, 0, this.ground, 0, vn[1] * GROUND_FLOATS);
+      if (vn[1]) q.writeBuffer(this.bGround, 0, this._gFar, 0, vn[1] * DRAW_FLOATS);
+      if (this._nNear) q.writeBuffer(this.bGroundNear, 0, this._gNear, 0, this._nNear * DRAW_FLOATS);
       if (vn[2]) q.writeBuffer(this.bFences, 0, this.fences, 0, vn[2] * FENCE_FLOATS);
       if (vn[3]) q.writeBuffer(this.bSmoke, 0, this.smoke, 0, vn[3] * SMOKE_FLOATS);
     }
+  }
+
+  // What lies on the land, as drawn (see DRAW_FLOATS): the game's rows (left as they are: the grass reads them too)
+  // copied with the stretch each piece covers, those out of view left out, near fields to the fine grid's rows and
+  // near paths cut into pieces. Sets this._v[1] (rows on the coarse grid) and this._nNear.
+  _prepareGround(cx, cy, cz, n, P) {
+    const G = this.ground, A = this._gFar, B = this._gNear, st = this.stats, lod = this.engine.lod;
+    const fine = (this.engine.farFolk ?? 0) < 2, y0 = lod ? lod.yMin : -1e4, y1 = lod ? lod.yMax : 1e4;
+    let na = 0, nb = 0, cut = 0, culled = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * GROUND_FLOATS, x = G[o], z = G[o + 1], hl = G[o + 4], hw = G[o + 5], R = hyp(hl, hw) + 2;
+      // (the rim a field or road grows far off, to stay a pixel or two wide, is part of its box: about 1.2 pixels)
+      const d = Math.max(hyp(x - cx, z - cz) - R, 0), rim = Math.max(0.6, hyp(d, cy - y1) * 0.0025);
+      if (P && !boxSeen(P, x - R - rim, y0, z - R - rim, x + R + rim, y1, z + R + rim)) { culled++; continue; }
+      const kind = Math.round(G[o + 3]), near = fine && d < NEAR_FIELD;
+      if (near && kind !== 0 && nb < MAX_NEAR_FIELDS) {
+        const b = nb++ * DRAW_FLOATS;
+        for (let k = 0; k < 8; k++) B[b + k] = G[o + k];
+        B[b + 8] = -hl; B[b + 9] = hl; B[b + 10] = 0; B[b + 11] = 0;
+        continue;
+      }
+      // (a near path: in pieces of at most PATH_PIECE m, as long as there is room)
+      let pieces = near && kind === 0 ? Math.ceil(2 * hl / PATH_PIECE) : 1;
+      if (na + pieces > MAX_GROUND_DRAW) pieces = 1;
+      if (na >= MAX_GROUND_DRAW) break;
+      for (let p = 0; p < pieces; p++) {
+        const a = na++ * DRAW_FLOATS;
+        for (let k = 0; k < 8; k++) A[a + k] = G[o + k];
+        A[a + 8] = p === 0 ? -hl : -hl + 2 * hl * p / pieces; A[a + 9] = p === pieces - 1 ? hl : -hl + 2 * hl * (p + 1) / pieces; A[a + 10] = 0; A[a + 11] = 0;
+      }
+      if (pieces > 1) cut += pieces;
+    }
+    this._v[1] = na; this._nNear = nb;
+    st.culledGround = culled; st.nearFields = nb; st.pathPieces = cut;
   }
 
   // The window the simulation holds moved through the world: every row in use moves the other way with it (so the
@@ -969,6 +1079,7 @@ export class FolkDraw {
   _on(part) { const p = this.engine.parts; return !p || p[part] !== false; }
 
   drawSolid(pass, c) {
+    this.stats.idxVerts = 0;
     if (!this._on('folkNear')) return;
     const fam = this._fam, first = this._first;
     if (!(fam[0] + fam[1] + fam[2] + fam[3] + this._nHouses + this._nShots)) return;
@@ -978,25 +1089,25 @@ export class FolkDraw {
       if (!fam[f]) continue;
       const m = meshes[f];
       pass.setPipeline(pipes[f]); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, f === FAMILY_PEOPLE ? this.bPeople : this.bCreatures); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, fam[f], 0, 0, f === FAMILY_PEOPLE ? 0 : first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
+      pass.drawIndexed(m.count, fam[f], 0, 0, f === FAMILY_PEOPLE ? 0 : first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f]; this.stats.idxVerts += m.count * fam[f];
     }
     if (this._nHouses) {
       const m = this.mHouses;
       pass.setPipeline(this.pHouses); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bHouses); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, this._nHouses); c.draws++; c.tris += this.shown[3] * this._nHouses;
+      pass.drawIndexed(m.count, this._nHouses); c.draws++; c.tris += this.shown[3] * this._nHouses; this.stats.idxVerts += m.count * this._nHouses;
     }
     if (this._nShots) {
       const m = this.mShots;
       pass.setPipeline(this.pShots); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bShots); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, this._nShots); c.draws++; c.tris += this.shown[4] * this._nShots;
+      pass.drawIndexed(m.count, this._nShots); c.draws++; c.tris += this.shown[4] * this._nShots; this.stats.idxVerts += m.count * this._nShots;
     }
   }
-  // The soft shadows on the ground (after the land).
+  // The soft shadows on the ground (after the land): under each creature and house, and cast away from the sun.
   drawShadows(pass, c) {
     if (!this._nShadows || !this._on('folkNear')) return;
     pass.setBindGroup(1, this._group());
     pass.setPipeline(this.pShadows); pass.setVertexBuffer(0, this.bShadows);
-    pass.draw(54, this._nShadows); c.draws++; c.tris += 18 * this._nShadows;
+    pass.draw(108, this._nShadows); c.draws++; c.tris += 36 * this._nShadows;     // (the blob under it, the shadow it casts)
   }
   // The marks over heads (last: they write no depth, so the sky must already be drawn).
   drawMarks(pass, c) {
@@ -1017,9 +1128,13 @@ export class FolkDraw {
   // Fields, paths, roads and trodden ground (after the land, before the shadows)
   drawGround(pass, c) {
     // (part of 'villages afar' in the Costs run too, near ones and all)
-    const n = this._v[1]; if (!this.pGround || !n || !this._on('folkGround') || !this._on('folkFar')) return;
+    const n = this._v[1], nn = this._nNear; this.stats.groundVerts = 0;
+    if (!this.pGround || !(n + nn) || !this._on('folkGround') || !this._on('folkFar')) return;
     pass.setBindGroup(1, this._vGroup());
-    pass.setPipeline(this.pGround); pass.setVertexBuffer(0, this.bGround); pass.draw(96, n); c.draws++; c.tris += n * 32;
+    if (n) { pass.setPipeline(this.pGround); pass.setVertexBuffer(0, this.bGround); pass.draw(96, n); c.draws++; c.tris += n * 32; }
+    // (fields near the eye, on the fine grid)
+    if (nn) { pass.setPipeline(this.pGroundNear); pass.setVertexBuffer(0, this.bGroundNear); pass.draw(864, nn); c.draws++; c.tris += nn * 288; }
+    this.stats.groundVerts = n * 96 + nn * 864;
   }
   // Chimney smoke (after the sky: it writes no depth)
   drawSmoke(pass, c) {
@@ -1030,7 +1145,7 @@ export class FolkDraw {
   }
 
   destroy() {
-    for (const b of [this.mFar, this.bFar, this.bGround, this.bFences, this.bSmoke]) b?.destroy();
+    for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
     for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
     for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople]) b?.destroy();
   }
