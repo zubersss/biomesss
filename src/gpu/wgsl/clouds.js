@@ -342,7 +342,7 @@ fn highLayers(r : ptr<function, Ray>) {
     // (seen edge on near the horizon a thin sheet is all haze)
     a *= smoothstep(0.004, 0.05, rd.y);
     if (a < 0.002) { continue; }
-    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.55)) * select(0.75, 0.6, k == 1) + ambTop * 0.9;
+    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * select(0.75, 0.6, k == 1) + ambTop * 0.9;
     let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
     let dA = (*r).T * a;
     (*r).C += dA * mix(L, (*r).air, amt);
@@ -364,7 +364,10 @@ const MAXD = 46000.0;
   r.o = F.cam.xyz; r.d = rd; r.C = vec3f(0.0); r.T = 1.0; r.d0 = -1.0; r.dsum = 0.0; r.wsum = 0.0;
   r.air = airColor(-rd); r.cosT = dot(rd, F.sunDir.xyz); r.pix = F.misc.w * 4.0;
   // a different start along the ray every frame and every pixel (interleaved gradient noise, turned by the golden ratio)
-  let jit = fract(52.9829189 * fract(dot(floor(hp), vec2f(0.06711056, 0.00583715))) + F.misc.x * 0.61803399);
+  // (on the march's own pixels: the noise is made for neighbours one apart, and on every other pixel it is a ramp;
+  // shifted for each of the four half-size pixels, so that the four side by side do not share its pattern)
+  let jp = floor(v.pos.xy) + R.sub.xy * vec2f(37.0, 17.0);
+  let jit = fract(52.9829189 * fract(dot(jp, vec2f(0.06711056, 0.00583715))) + F.misc.x * 0.61803399);
   let ro = r.o;
   // the cloud layer: the stretch of the ray between its lowest base and its highest top
   let lo = cloudFloor(); let hi = cloudTopMax();
@@ -390,8 +393,9 @@ const MAXD = 46000.0;
     if (t1 <= t0 || r.T < 0.01) { continue; }
     let n = select(N, 7, isBox);
     let len = t1 - t0;
-    // long stretches (toward the horizon) are stepped finely near and coarsely far
-    let curve = select(1.0, 1.8, len > 6000.0);
+    // long stretches (toward the horizon) are stepped finely near and coarsely far; middling ones a little so, so
+    // that a cloud close to the eye is not met in a few coarse steps (whose grain then shows)
+    let curve = select(select(1.0, 1.45, len > 1200.0), 1.8, len > 6000.0);
     var prev = t0;
     for (var i = 0; i < n; i++) {
       let x1 = pow((f32(i) + 1.0) / f32(n), curve);
