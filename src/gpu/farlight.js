@@ -22,7 +22,7 @@
 import { L, layout, bindGroup, computePipeline } from './util.js';
 
 const WG = 8;
-const PASSES_PER_FRAME = 2;
+const PASSES_PER_FRAME = 1;
 
 const PARAMS = /* wgsl */`
 struct P { a : vec4f, b : vec4f, c : vec4f }   // a: cells a side, metres a cell, world size, sun's climb per metre
@@ -152,7 +152,7 @@ export class FarLight {
     this.active = !!W;
     // the buffer the ground reads: one u32 per coarse cell (one, all lit, where the place is not a world)
     this.buf = device.createBuffer({ label: 'far light', size: n * n * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    device.queue.writeBuffer(this.buf, 0, new Uint32Array(n * n).fill(0x80ffffff));
+    this.clear();
     if (!this.active) return;
     this.cell = W.size / n; this.size = W.size;
     // the world's relief: no shadow reaches further than it takes the sun to climb that high
@@ -202,6 +202,10 @@ export class FarLight {
     device.queue.submit([enc.finish()]);
     this.sun = null; this.win = null; this.next = -1;
   }
+
+  // All lit, all open, neither ridge nor gully: as if there were no far light (also for before-and-after pictures:
+  // set off, then clear).
+  clear() { this.device.queue.writeBuffer(this.buf, 0, new Uint32Array(this.n * this.n).fill(0x80ffffff)); this.sun = null; }
 
   _params(reach) {
     const u = new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);

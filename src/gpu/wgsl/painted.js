@@ -44,7 +44,7 @@ ${FAR_LIGHT_READ}
 // land's own shapes carry this and it fades out, so the near light stays as it was.
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
-  let ridge = 1.0 + (fl.w - 0.5) * 0.7 * w;
+  let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
   return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
 }
 // The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
@@ -52,7 +52,8 @@ fn farShade(fl : vec4f, dist : f32) -> vec2f {
 // the small ripples painted on it) is tilted further, and sunward sides stay brighter than the sides turned away.
 fn farSlope(n : vec3f, nm : vec3f, dist : f32) -> vec3f {
   let m = normalize(nm);
-  return normalize(n + vec3f(m.x, 0.0, m.z) * 1.2 * smoothstep(200.0, 2500.0, dist));
+  // (more again kilometres off, where the haze has most of the colour: there the light and shade are all that is left)
+  return normalize(n + vec3f(m.x, 0.0, m.z) * (1.2 * smoothstep(200.0, 2500.0, dist) + 0.9 * smoothstep(3000.0, 9000.0, dist)));
 }
 // The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
 // simulation works them in (they are too small for the wind's own grid).
