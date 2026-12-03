@@ -27,7 +27,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv |
 | villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | |
 | snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | |
-| lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | |
+| lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb |
 - **How a round runs** (rounds 3 and 4 the same way):
   1. Audit: four auditor cloud sessions (lenses gpu, sim, look, integration), each told to follow
      `tools/workflows/auditor-brief.md` and send its report. Collect the reports into `AUDIT-R<n>.md`.
