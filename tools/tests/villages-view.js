@@ -2,7 +2,7 @@
 // from their layouts), with their fields, paths, fences and chimney smoke.
 // node tools/phys.cjs tools/tests/villages-view.js --url "?place=prairie&nogov" --out shots/vil.png --w 1204 --h 540
 // (?views=ground,home60,home300,air1000,far,near,plans picks the pictures; plans: one of each plan, from 120 m up;
-// &nocull draws the folk rows out of view too, to compare)
+// &nocull draws the folk rows out of view too, to compare; &sunel=0.25 puts the sun that high, radians)
 // It prints the same counts on every run: the game is held, each view's rows are written once (F.fill) and then held
 // while a fixed number of frames is drawn by hand (no frame loop, which drew as many frames as the clock let it and
 // moved the window behind the eye, so the counts changed from run to run). It also counts the pipelines and shader
@@ -15,6 +15,7 @@ g.pause(true);
 await new Promise(r => setTimeout(r, 300));
 E.parts.figure = false;                   // (the player's figure would stand in front of what is looked at)
 if (P.has('nocull')) E.folk.cull = false;
+if (P.has('sunel')) g.setSun(+P.get('sunel'));
 // (no pipeline or shader may be made from here on)
 const dev = E.device, made = { pipelines: 0, shaders: 0 };
 for (const k of ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
@@ -22,6 +23,10 @@ for (const k of ['createRenderPipeline', 'createRenderPipelineAsync', 'createCom
 }
 { const f = dev.createShaderModule.bind(dev); dev.createShaderModule = (...a) => { made.shaders++; return f(...a); }; }
 E.time = 0; E.frameNo = 0; g.world.time = 0;
+// (the village life's chances are Math.random's: here a fixed sequence, and the village life started afresh with it,
+// so its people and animals are the same on every run too)
+{ let s = 20261203; Math.random = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
+F.reset();
 async function step(n) {
   for (let i = 0; i < n; i++) {
     F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world });

@@ -1131,9 +1131,10 @@ export class FolkDraw {
     const n = this._v[1], nn = this._nNear; this.stats.groundVerts = 0;
     if (!this.pGround || !(n + nn) || !this._on('folkGround') || !this._on('folkFar')) return;
     pass.setBindGroup(1, this._vGroup());
-    if (n) { pass.setPipeline(this.pGround); pass.setVertexBuffer(0, this.bGround); pass.draw(96, n); c.draws++; c.tris += n * 32; }
-    // (fields near the eye, on the fine grid)
+    // (fields near the eye, on the fine grid, first: the game writes a village's fields before its paths and the roads,
+    // and a path is drawn over the field it crosses; the near paths' pieces are among the coarse rows)
     if (nn) { pass.setPipeline(this.pGroundNear); pass.setVertexBuffer(0, this.bGroundNear); pass.draw(864, nn); c.draws++; c.tris += nn * 288; }
+    if (n) { pass.setPipeline(this.pGround); pass.setVertexBuffer(0, this.bGround); pass.draw(96, n); c.draws++; c.tris += n * 32; }
     this.stats.groundVerts = n * 96 + nn * 864;
   }
   // Chimney smoke (after the sky: it writes no depth)
