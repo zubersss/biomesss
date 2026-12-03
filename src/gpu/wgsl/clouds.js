@@ -33,7 +33,7 @@ fn rot2(v : vec2f, a : f32) -> vec2f { let c = cos(a); let s = sin(a); return ve
 fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
 // The highest any cloud may reach now (a storm's tower far higher than the rest).
 fn cloudTopMax() -> f32 { return F.sky[3].x + 280.0 + max(max(F.sky[3].y, 2600.0 * smoothstep(0.6, 1.0, F.sky[2].w)), 600.0 + 3800.0 * F.sky[4].w) + 100.0; }
-fn cloudFloor() -> f32 { return F.sky[3].x - 280.0 - 420.0 * F.sky[4].w; }
+fn cloudFloor() -> f32 { return F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w); }
 
 // Where the clouds seen at a spot have come from: the powers turn, draw in, push and hold back the clouds over them.
 fn cloudMove(q0 : vec2f) -> vec2f {
@@ -77,19 +77,20 @@ fn cloudMove(q0 : vec2f) -> vec2f {
 }
 
 // The storm the lightning power builds: a tower over its area that rises as it grows and spreads out at the top
-// into an anvil carried down wind; its base comes down low over the storm's middle.
-struct Storm { cov : f32, base : f32, top : f32, anvil : f32 }
+// into an anvil carried down wind; its base comes down low over the storm's middle, and the sky round it clouds over.
+struct Storm { cov : f32, base : f32, top : f32, anvil : f32, near : f32 }
 fn stormAt(p : vec2f) -> Storm {
-  var o = Storm(0.0, 0.0, 1.0, 0.0);
+  var o = Storm(0.0, 0.0, 1.0, 0.0, 0.0);
   let S = F.sky[4].w;
   if (S <= 0.002) { return o; }
   let R = F.sky[4].z;
   let rel = p - F.sky[4].xy;
   let d = length(rel) / R;
-  o.cov = S * (1.0 - smoothstep(0.30, 0.85, d));
-  o.base = F.sky[3].x - 420.0 * S * (1.0 - smoothstep(0.0, 0.7, d));
+  o.cov = S * (1.0 - smoothstep(0.25, 0.7, d));
+  o.near = S * (1.0 - smoothstep(0.6, 1.6, d));
+  o.base = F.sky[3].x - 450.0 * S * (1.0 - smoothstep(0.0, 0.8, d));
   o.top = F.sky[3].x + 600.0 + 3800.0 * S;
-  let ad = length(rel - F.wind.xy * R * 0.7) / (R * 2.0);
+  let ad = length(rel - F.wind.xy * R * 0.6) / (R * 1.5);
   o.anvil = smoothstep(0.45, 0.85, S) * (1.0 - smoothstep(0.45, 1.0, ad));
   return o;
 }
@@ -104,16 +105,22 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
   let wp = q + F.world.xy - F.sky[2].xy;
   // the weather: where clouds stand, and what kind
   let wm = textureSampleLevel(tWeather, sRep, wp / WTILE, lod * 0.5);
-  let C = F.sky[2].z;
+  let st = stormAt(p.xz);
+  // (the black hole gathers cloud round itself and drags it down toward it as it winds it in)
+  var hk = 0.0;
+  if (F.hole.w > 0.0) {
+    let f = clamp(1.0 - distance(p.xz, F.hole.xz) / 2400.0, 0.0, 1.0);
+    hk = F.hole.w * smoothstep(0.0, 0.2, F.hole2.z) * f * f * (3.0 - 2.0 * f);
+  }
+  let C = mix(mix(F.sky[2].z, 0.92, st.near), 0.85, hk * 0.7);
   let field = wm.r * 0.9 + (wm.b - 0.5) * 0.45 + (wm.a - 0.5) * 0.12;
   // (a cell's cover rises from its rim to its middle, so that the noise carves it into a heap, not a block)
   var cov = smoothstep(0.95 - C, 1.30 - C, field) * 0.95;
   cov = mix(cov, 1.0, smoothstep(0.72, 1.0, C) * 0.9);                      // overcast: a sheet
   let kind = clamp(F.sky[2].w + (wm.g - 0.5) * 0.5, 0.0, 1.0);
-  let st = stormAt(p.xz);
   // heights: a flat sheet (0), heaped cloud (0.5), towers (1); heaped clouds are domed (thicker where denser)
   let thick = mix(mix(280.0, F.sky[3].y, smoothstep(0.0, 0.5, kind)), 2600.0, smoothstep(0.5, 1.0, kind));
-  let base = F.sky[3].x - (wm.b - 0.5) * 500.0 + (wm.a - 0.5) * 60.0;       // (lower in the cloudier regions, higher in the fair)
+  let base = F.sky[3].x - (wm.b - 0.5) * 500.0 + (wm.a - 0.5) * 60.0 - 260.0 * hk;      // (lower in the cloudier regions, higher in the fair)
   let top = base + thick * (0.30 + 0.70 * sqrt(cov));
   let inW = p.y > base && p.y < top && cov > 0.0;
   let inS = st.cov + st.anvil > 0.0 && p.y > st.base && p.y < st.top;
@@ -231,14 +238,14 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
   // light scattered many times inside cloud: weaker and less sharply forward each time, but it gets deeper in
   var sunS = 0.0; var a = 1.0; var b = 1.0; var g = 1.0;
-  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.55; b *= 0.35; g *= 0.6; }
+  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.5; b *= 0.45; g *= 0.6; }
   // a cloud's edges toward the eye catch less of the light than its insides ("powder"), unless looking at the sun
   let powder = 1.0 - exp(-sigC * 260.0);
   sunS *= mix(1.0, 0.35 + 0.65 * powder, 0.75 * (0.5 - 0.5 * cosT));
   // light from the sky: blue from above at the tops, darker under the base; much darker in the storm
   let hgt = clamp(cl.y, 0.0, 1.0);
-  let ambTop = F.skyTop.rgb * 0.85 + F.skyMid.rgb * 0.55;
-  let ambLow = F.skyHorizon.rgb * 0.30 + F.fog.rgb * 0.12;
+  let ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
+  let ambLow = (F.skyHorizon.rgb + F.skyTop.rgb) * 0.15 + F.fog.rgb * 0.06;
   let amb = mix(ambLow, ambTop, sqrt(hgt)) * (1.0 - 0.6 * cl.z) * (0.55 + 0.45 * exp(-sigC * 40.0));
   var Lc = (sunL * sunS * mix(1.0, 0.45, cl.z) + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
@@ -254,8 +261,9 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let Lr = amb * 0.75 + sunL * 0.04;
   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
   let Ts = exp(-sig * ds);
-  // the air between the eye and this point
-  let amt = airAmt(p.y, t);
+  // the air between the eye and this point (and, far off, the whole depth of the air: clouds tens of kilometres
+  // away fade into the sky at the horizon)
+  let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
   let dA = (*r).T * (1.0 - Ts);
   (*r).C += dA * mix(Lin, (*r).air, amt);
   if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }

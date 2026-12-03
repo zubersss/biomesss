@@ -438,14 +438,13 @@ export class Engine {
     // 0: the part of the history in use
     u[384] = cwv / W; u[385] = chv / H; u[386] = (cwv - 0.5) / W; u[387] = (chv - 0.5) / H;
     // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
-    const base = this.groundMean + (cl.base || 900), sd = sky.sunDir, k = Math.max(base - cam.y, 0) / Math.max(sd[1], 0.12);
+    const base = this.groundMean + (cl.base || 900), sd = sky.sunDir, k = Math.max(base - 280 - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
     u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
     // 2: how far the clouds have drifted (with the prevailing wind, faster up there), how much sky they cover, what kind
-    const wb = scene.world.windBase || scene.world.wind, wl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(scene.world.wind[0], scene.world.wind[1]) * 1.6 + 1.5;
-    const dr = this.cloudDrift, dt = scene.dt || 1 / 30;
-    dr[0] = (dr[0] + wb[0] / wl * sp * dt) % 32768; dr[1] = (dr[1] + wb[1] / wl * sp * dt) % 32768;
+    this._skyPowers(scene.world);
+    const dr = this.cloudDrift;
     u[392] = dr[0]; u[393] = dr[1];
     const cloudy = wsky.cloudiness === undefined ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
@@ -453,7 +452,6 @@ export class Engine {
     // 3: the base, how thick heaped cloud grows, how dense, steps along a ray
     u[396] = base; u[397] = cl.thick || 900; u[398] = cl.sigma || 0.03; u[399] = CLOUD_STEPS[this.cloudQuality] || CLOUD_STEPS[0];
     // 4..7: the powers: the storm, the whirls' turn, the winds' push, bent time's lag
-    this._skyPowers(scene.world, dt, sp, wx, wz);
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     u.set(fx.whirl, 404); u.set(fx.push, 408); u.set(fx.lag, 412);
     // the history's own: last frame's camera, the window's move since, how much of each new march to take
@@ -475,17 +473,22 @@ export class Engine {
   // builds (it grows while held and dies away slowly after; kept in world metres, so the window may move under it),
   // how far each whirl has turned the clouds, each driven wind pushed them, and each bubble of bent time held them
   // back (each kept with its slot: a power let go keeps the slot it had, or takes the first one, as the held one did).
-  _skyPowers(world, dt, sp, wx, wz) {
-    const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm;
+  // (Once a step of the simulation, drawn or not; with the clouds' drift along the prevailing wind, faster aloft.)
+  _skyPowers(world) {
+    const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm, dt = world.dt || 1 / 30;
+    const wx = this.frameUBO.data[380], wz = this.frameUBO.data[381];
+    const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5;
+    const dr = this.cloudDrift;
+    dr[0] = (dr[0] + wb[0] / wbl * sp * dt) % 32768; dr[1] = (dr[1] + wb[1] / wbl * sp * dt) % 32768;
     const rc = sk.rainCall || 0;
     if (rc > 0) {
       const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
       if (st[3] < 0.01) { st[0] = x; st[1] = z; } else { const k = Math.min(1, dt * 0.4); st[0] += (x - st[0]) * k; st[1] += (z - st[1]) * k; }
-      st[2] = 1300;
+      st[2] = 2600;
       st[3] = st[3] < rc ? Math.min(rc, st[3] + dt * 0.12) : Math.max(rc, st[3] - dt / 40);
     } else st[3] = Math.max(0, st[3] - dt / 40);
     const wl = world.whirls;
-    for (let i = 0; i < 4; i++) { const v = wl ? wl[i * 4 + 3] : 0; fx.whirl[i] = v > 0 ? (fx.whirl[i] + dt * 0.22 * Math.min(v / 25, 1.6)) % 1000 : 0; }
+    for (let i = 0; i < 4; i++) { const v = wl ? wl[i * 4 + 3] : 0; fx.whirl[i] = v > 0 ? (fx.whirl[i] + dt * 0.22 * Math.min(v / 25, 1.6)) % (Math.PI * 128) : 0; }
     let ns = 0, m = 0;
     for (let i = 0; i < 8; i++) {
       const k = i * 12, kind = b[k + 3], s = b[k + 6];
@@ -507,7 +510,7 @@ export class Engine {
       const enc = this.device.createCommandEncoder();
       world.time += world.dt;
       this.flowers.markGrown(world.brushes);
-      this.sim.step(enc, world);
+      this.sim.step(enc, world); this._skyPowers(world);
       this.device.queue.submit([enc.finish()]);
       this.sim.afterSubmit();
       if ((i & 7) === 7) await this.device.queue.onSubmittedWorkDone();

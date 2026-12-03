@@ -144,7 +144,7 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
-  let cl = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
+  let cl = skyPicSmooth(uv, 0);
   return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
 }
 `;

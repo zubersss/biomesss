@@ -192,6 +192,19 @@ fn airColor(view : vec3f) -> vec3f {
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
   return mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
 }
+// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
+// pixels as steps along the clouds' edges against the sky).
+fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
+  let size = vec2f(textureDimensions(tSkyPic).xy);
+  let x = uv * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
+  return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
+       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
+}
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
@@ -215,7 +228,7 @@ fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
 // Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
 fn cloudShadow(world : vec3f) -> f32 {
   let sd = F.sunDir.xyz;
-  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - world.y, 0.0);
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
   let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
   let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
   return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));

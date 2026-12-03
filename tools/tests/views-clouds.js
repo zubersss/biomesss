@@ -45,9 +45,13 @@ const views = {
   async high500() { await fly(sx, sz, 500, yaw0, 0.12); await still('high500'); await fly(sx, sz, 500, sunYaw + 0.4, 0.2); await still('high500-sun'); },
   async high2000() { await fly(sx, sz, 2000, yaw0, 0.25); await still('high2000'); await fly(sx, sz, 2000, yaw0, 0.9); await still('high2000-down'); },
   // the thunderstorm held over a spot a little way off, seen from the ground
+  // (then seen from 1.5 km off, and from under it looking up)
   async storm() {
-    const y = yaw0, [tx, tz] = ahead(sx, sz, y, 220); await stand(sx, sz, y, -0.22, 7);
+    const y = yaw0, [tx, tz] = ahead(sx, sz, y, 120); await stand(sx, sz, y, -0.22, 7);
     await cast(LIGHTNING, tx, tz, 1.0, 9000, null, 1, 8900, 'storm');
+    g.world.sky.rainCall = 1; g.world.sky.rainX = tx; g.world.sky.rainZ = tz;
+    const [fx, fz] = ahead(sx, sz, y, -1500); await stand(fx, fz, y, -0.12, 7); await still('storm-far');
+    await stand(sx, sz, y + 0.6, -0.8, 7); await still('storm-up');
   },
   // a grass fire, and its smoke rising and spreading
   async fire() {
@@ -60,12 +64,14 @@ const views = {
   async hole() {
     const y = yaw0, [tx, tz] = ahead(sx, sz, y, 70); await stand(sx, sz, y, -0.25, 7);
     await cast(GRAVITY, tx, tz, 0.0, 6200, null, 1, 6000, 'hole');
+    await stand(sx, sz, y, -0.75, 7); await still('hole-up');
   },
   // a whirl of wind held over the land ahead
   async whirl() {
     const y = yaw0, [tx, tz] = ahead(sx, sz, y, 350); await stand(sx, sz, y, -0.25, 7);
     const set = () => { const b = g.brushes; for (let i = 0; i < 8; i++) { const k = i * 12; if (b[k + 3] === 1 && b[k + 7] > 0.5 && b[k + 6] > 0) { g.forced.whirl = { x: b[k], z: b[k + 1], r: b[k + 2], speed: b[k + 6] }; const w = g.world.whirls; w[0] = b[k]; w[1] = b[k + 1]; w[2] = b[k + 2]; w[3] = b[k + 6]; } } };
     await cast(WIND, tx, tz, 0.8, 8000, null, 1, 7900, 'whirl', set);
+    await stand(sx, sz, y, -0.7, 7); await still('whirl-up');
     g.forced.whirl = null;
   },
   // gravity lifting the air over the pond below the start
@@ -84,7 +90,9 @@ const views = {
 for (const [name, fn] of Object.entries(views)) {
   if (!only.includes(name)) continue;
   const t0 = performance.now();
-  g.engine.sim.reset(); P.reset(); g.brushes.fill(0); g.world.sky.rainCall = 0; await h.run(20);
+  g.engine.sim.reset(); P.reset(); g.brushes.fill(0); g.world.sky.rainCall = 0;
+  if (g.engine.skyFx) for (const a of Object.values(g.engine.skyFx)) a.fill(0);
+  await h.run(20);
   await fn(); out[name] = { s: +((performance.now() - t0) / 1000).toFixed(0) };
 }
 return out;
