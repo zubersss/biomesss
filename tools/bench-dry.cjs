@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   const logs = [];
   p.on('console', m => { const t = m.text(); if (!/ReadPixels/.test(t)) logs.push('[' + m.type() + '] ' + t.slice(0, 400)); });
   p.on('pageerror', e => logs.push('[pageerror] ' + e.message));
-  await p.goto('http://localhost:8080/?nogov' + (process.argv[3] || ''));      // e.g. node tools/bench-dry.cjs check "&benchplace=desert"
+  await p.goto('http://localhost:' + (process.env.PORT || 8080) + '/?nogov' + (process.argv[3] || ''));      // e.g. node tools/bench-dry.cjs check "&benchplace=desert"
   await p.waitForFunction(() => window.__game);
   const out = await p.evaluate(async kind => {
     const g = window.__game;
