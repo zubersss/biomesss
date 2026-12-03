@@ -175,6 +175,23 @@ for (const every of [60, 120]) {
     watch: { frame(g) { if (lv(g, 'far') > 0) downFrames++; }, result: () => ({ farDownFrames: downFrames }) },
     expect: r => r.farDownFrames <= 300 && r.lateWarm === 0 });
 }
+// 15b. A short overload (2 s of work far over the ceiling) after the scene has settled: one jump out of it (resolution
+// to its floor), and when it ends resolution comes back to where it was, in its turn by look per ms, before the
+// simulation's turns are spent. (Late frames come from the 2 s of overload itself.)
+{
+  let res0 = -1, jumped = false, backAt = -1, simUpBefore = false;
+  ok &= run({ name: 'a short overload, then back', frames: 3600, extra: 3,
+    model: (g, e, f) => baseWork(g, e, 3 + (f >= 2400 && f < 2460 ? 12 : 0)),
+    watch: {
+      frame(g, f) { if (f === 2399) res0 = lv(g, 'resolution'); if (jumped && backAt < 0 && lv(g, 'resolution') <= res0) backAt = f; },
+      change(g, k, from, to, why) {
+        if (g.frame >= 2400 && why === 'far over the work ceiling' && k.name === 'resolution') jumped = true;
+        if (jumped && backAt < 0 && k.name === 'simulation' && why === 'spare capacity') simUpBefore = true;
+      },
+      result() { return { resBefore: res0, jumped, resBackAt: backAt, simulationUpFirst: simUpBefore }; },
+    },
+    expect: r => r.jumped && r.resBackAt > 0 && r.resBackAt < 2460 + 600 && !r.simulationUpFirst && r.lateWarm <= 20 });
+}
 // 14. DVFS lag: the phone clocks up only after the GPU has been busy for 60 frames. A step up tried at a low clock
 // must not lower the ceiling (it did not fit only because the phone had not answered yet).
 ok &= run({ name: 'DVFS lag of 60 frames', frames: 4000, lag: 60, expect: (r, st) => r.minCap === 11 && st.res <= 1 && r.lateWarm <= 4 });

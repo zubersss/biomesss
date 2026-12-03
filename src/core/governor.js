@@ -336,7 +336,10 @@ export class Governor {
     for (const k of this.knobs) {
       if (k.level <= k.min || k.kind === 'page') continue;
       if (k.blockedUntil > this.frame) continue;
-      if (this.work + k.gainMs[k.level - 1] * 1.2 > this.cap * this.fill) continue;
+      // (a knob that jumped down out of an overload may come back while it fits under the step-down line: its step
+      // costs were never measured, and the first guess is pessimistic for resolution's low steps)
+      const back = k.jumpedFrom >= 0 && k.level > k.jumpedFrom;
+      if (this.work + k.gainMs[k.level - 1] * 1.2 > this.cap * (back ? 0.9 : this.fill)) continue;
       const loss = this._rank(k, k.level - 1);
       if (loss > bestLoss) { best = k; bestLoss = loss; }
     }
@@ -554,7 +557,10 @@ export class Governor {
       if (!best || r < bestR) { best = k; bestTo = to; bestR = r; }
     }
     if (!best) return false;
-    this._backoff(best);
+    // (not the usual back-off: when a short overload ends, the jumped knob may come back as soon as a step up fits,
+    // in its turn by look per ms, so resolution is not left at the floor while the other knobs take the spare capacity)
+    best.blockedUntil = this.frame + JUMP_SETTLE + JUMP_MEASURE + 30;
+    if (!(best.jumpedFrom >= 0)) best.jumpedFrom = best.level;
     this._begin(best, bestTo, -1, 'far over the work ceiling', this.work, 'gpu');
     this.trial.jump = true; this.trial.settle = JUMP_SETTLE; this.trial.measure = JUMP_MEASURE; this._changed('jump', JUMP_SETTLE);
     return true;
@@ -562,6 +568,7 @@ export class Governor {
 
   _begin(knob, to, dir, why, before, mode = '') {
     const from = knob.level, c = this.ctx;
+    if (dir > 0 && knob.jumpedFrom >= 0 && to <= knob.jumpedFrom) knob.jumpedFrom = -1;
     knob.level = to; knob.apply(to);
     if (dir > 0) knob.lastUp = this.frame;
     this.trial = { knob, from, to, dir, before, start: this.frame, why, mode, lateDuring: 0, lateBefore: this.lateRecent, peak: 0,
