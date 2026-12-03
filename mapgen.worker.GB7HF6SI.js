@@ -2065,7 +2065,7 @@ function homeFields(v, seed) {
   const cl = (q) => Math.min(SIZE2 + OUT, Math.max(-OUT, q));
   const ax = cl(v.x0 - HOME), az = cl(v.z0 - HOME), bx = cl(x1 - HOME), bz = cl(z1 - HOME);
   const i0 = Math.floor(ax / st) - 1, j0 = Math.floor(az / st) - 1, ni = Math.ceil(bx / st) + 2 - i0, nj = Math.ceil(bz / st) + 2 - j0;
-  const C2 = 5, a = new Float32Array(ni * nj * C2);
+  const C2 = 6, a = new Float32Array(ni * nj * C2);
   for (let j = 0; j < nj; j++) for (let i = 0; i < ni; i++) {
     const x = (i0 + i) * st, z = (j0 + j) * st, o = (j * ni + i) * C2;
     const [d, s] = nearValley(x, z);
@@ -2074,6 +2074,7 @@ function homeFields(v, seed) {
     a[o + 2] = ridged2(x / 900, z / 900, 5, seed + 3);
     a[o + 3] = fbm2(x / 1100, z / 1100, 3, seed + 5);
     a[o + 4] = fbm2(x / 300, z / 300, 3, seed + 7);
+    a[o + 5] = fbm2(x / 90, z / 90, 2, seed + 17);
   }
   const get = (x, z, c) => {
     let fx = x / st - i0, fz = z / st - j0;
@@ -2082,18 +2083,32 @@ function homeFields(v, seed) {
     const i = fx | 0, j = fz | 0, u = fx - i, w = fz - j, k = (j * ni + i) * C2 + c, kx = k + C2, kz = k + ni * C2;
     return a[k] + (a[kx] - a[k]) * u + (a[kz] - a[k] + (a[kz + C2] - a[kz] - a[kx] + a[k]) * u) * w;
   };
-  return { get };
+  const all = (x, z, out) => {
+    let fx = x / st - i0, fz = z / st - j0;
+    fx = fx < 0 ? 0 : fx > ni - 1.001 ? ni - 1.001 : fx;
+    fz = fz < 0 ? 0 : fz > nj - 1.001 ? nj - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, w = fz - j, k0 = (j * ni + i) * C2;
+    for (let c = 0; c < C2; c++) {
+      const k = k0 + c, kx = k + C2, kz = k + ni * C2;
+      out[c] = a[k] + (a[kx] - a[k]) * u + (a[kz] - a[k] + (a[kz + C2] - a[kz] - a[kx] + a[k]) * u) * w;
+    }
+  };
+  return { get, all };
 }
+var FV = new Float64Array(6);
 function homeGround(F2, x, z, seed, fine = true, n110 = NaN, n34 = NaN) {
-  const d = F2.get(x, z, 0), s = F2.get(x, z, 1);
+  F2.all(x, z, FV);
+  const d = FV[0], s0 = FV[1], n90 = FV[5];
+  const half = 142 + 60 * smooth2(0, vlen * 0.5, s0) + FV[4] * 150 + FV[3] * 60;
+  const e = Math.max(45, half * 0.5 + 15 * n90), u = d - e;
+  const s = s0 + 110 * n90 * smooth2(30, 90, d) * (1 - smooth2(e + 15, e + 95, d));
   const fl = floorAt(s);
-  const half = 150 + 60 * smooth2(0, vlen * 0.5, s) + F2.get(x, z, 4) * 45;
-  const t = Math.max(0, d - half * 0.5) / 900;
+  const t = (u <= -15 ? 0 : u < 15 ? (u + 15) * (u + 15) / 60 : u) / 900;
   const wall = 300 * (1 - Math.exp(-t * 1.8)) + 60 * t;
   const pk = Math.hypot(x - PEAK[0], z - PEAK[1]);
   const horn = 170 * Math.pow(Math.max(0, 1 - pk / 900), 1.6) + 60 * Math.max(0, 1 - pk / 260);
   const st = smooth2(0.04, 0.5, t);
-  let rough = (F2.get(x, z, 2) * 330 + F2.get(x, z, 3) * 90) * st;
+  let rough = (FV[2] * 330 + FV[3] * 90) * st;
   if (fine) {
     if (n110 !== n110) n110 = fbm2(x / 110, z / 110, 4, seed + 9);
     if (n34 !== n34) n34 = fbm2(x / 34, z / 34, 3, seed + 11);
@@ -2106,7 +2121,7 @@ function homeGround(F2, x, z, seed, fine = true, n110 = NaN, n34 = NaN) {
   if (mo < 70 && t < 0.5) h += 11 * smooth2(70, 0, mo) * (1 - smooth2(0, 0.5, t)) * (1 - 0.75 * smooth2(26, 8, d));
   const lx = (x - LAKE[0]) * 0.8, lz = (z - LAKE[1]) * 1.15;
   if (t < 0.25 && lx * lx + lz * lz < 240 * 240) {
-    const ld = Math.hypot(lx, lz) + (fine ? fbm2(x / 90, z / 90, 3, seed + 15) : 0) * 30;
+    const ld = Math.hypot(lx, lz) + fbm2(x / 90, z / 90, 3, seed + 15) * 30;
     h -= smooth2(175, 50, ld) * 7.5 * (1 - smooth2(0, 0.25, t));
   }
   return h;

@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.L3ZNQEKU.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.GB7HF6SI.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -1726,6 +1726,10 @@ var OVERLOAD = 1.4;
 var RANK_GAIN = 1;
 var TURN = 30 * Math.PI / 180;
 var HOLD_MAX = 240;
+var HOLD_FLOOR = 0.08;
+var SE_K = 0.5;
+var LONG = 256;
+var LONG_MIN = 64;
 var Window = class {
   constructor(n) {
     this.a = new Float32Array(n);
@@ -1752,6 +1756,16 @@ var Window = class {
     for (let j = 0; j < this.count; j++) s += this.a[(this.i - 1 - j + 2 * this.n) % this.n];
     return s / this.count;
   }
+  // the standard error of the mean (the spread of the values over the square root of their count)
+  stderr(m) {
+    if (this.count < 2) return 0;
+    let s = 0;
+    for (let j = 0; j < this.count; j++) {
+      const d = this.a[(this.i - 1 - j + 2 * this.n) % this.n] - m;
+      s += d * d;
+    }
+    return Math.sqrt(s / (this.count - 1) / this.count);
+  }
   clear() {
     this.i = 0;
     this.count = 0;
@@ -1772,10 +1786,12 @@ var Governor = class {
     this.util = 0;
     this.utilLong = 0;
     this.refs = new Window(16);
+    this.longRefs = new Window(LONG);
     this._raw = new Ring(8);
     this._rest = new Ring(8);
     this.holdRef = 0;
     this.holdRest = 0;
+    this.holdBase = 0;
     this.held = 0;
     this.heldAt = -1e9;
     this.heldCount = 0;
@@ -1884,6 +1900,28 @@ var Governor = class {
   setReference(ms) {
     if (ms > 0) this.ref = ms;
   }
+  // The full-clock time from the readings of the loading burst: the mean of those of the last 24 that are at most 1.5x
+  // their median, or the median + 0.11 ms if more (the clock-up ramp's slow readings and slow strays left out; none
+  // can be fast, the stage cannot run faster than full clock; every timer step a stepped reading takes kept, even in
+  // float32, where 3 steps of 65.5 us read a hair above 1.5 x 2 steps:
+  // a trim of the highest and lowest 4 dropped more of the lower step and read 0.1 ms steps on 0.16 ms 9 % high); with
+  // fewer than 24 (the software GPU's few frames), the plain mean of what there is. Not a median: timer steps of
+  // 0.065-0.1 ms on a 0.16-0.25 ms stage put a median on a step, up to a third off.
+  static calibrate(readings) {
+    const a = readings.filter((v) => v > 0);
+    if (a.length < 24) return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+    const b = a.slice(-24).sort((x, y) => x - y), med = b[12];
+    let sum = 0, n = 0;
+    const cut = Math.max(med * 1.5, med + 0.11) + 1e-6;
+    for (const v of b) if (v <= cut) {
+      sum += v;
+      n++;
+    }
+    const m = sum / n;
+    let ss2 = 0;
+    for (const v of b) if (v <= cut) ss2 += (v - m) * (v - m);
+    return m + SE_K * Math.sqrt(ss2 / Math.max(1, n - 1) / n);
+  }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)
   workSample(busy, refMs) {
@@ -1895,13 +1933,16 @@ var Governor = class {
     if (clock2 > this._clkWin) this._clkWin = clock2;
   }
   // One reading of the reference stage. lastRef is the mean of the last 16 accepted readings (Chrome may round
-  // timestamps to 0.1 ms, so a mean, not a median), and ref follows it down if the GPU runs faster than was learned.
+  // timestamps to 0.1 ms, so a mean, not a median), and ref follows the mean of the last 256 down if the GPU runs
+  // faster than was learned (not the 16-mean: the lowest of many of those sits at the noise's floor).
   // Readings are held (not accepted) while the newest 4 are more than a quarter slower than the 4 before them but the
   // rest of the GPU's work grew by less than 0.4 of that: a power (time, portals) slowing that one stage, not the
   // phone clocking down (which slows every stage alike); the readings that began it are taken back. Both are compared
   // with their level just before, not with medians of the last seconds: after a big saving the phone clocks down and
   // the rest of the work grows back to where it was, which a median of the heavier seconds before would take for no
   // growth. Just after a step down, the newest 4 are compared with the moment of the change instead (see below).
+  // A hold starts only on a rise of more than HOLD_FLOOR ms too: on a stage of 2-3 timer steps, a quarter is one step of
+  // noise. Once started it lasts while the rise is more than an eighth and HOLD_FLOOR / 2 (hysteresis).
   _reading(refMs, busy) {
     const P = this._raw, R = this._rest;
     P.push(refMs);
@@ -1909,6 +1950,7 @@ var Governor = class {
     if (this.held >= HOLD_MAX) {
       this.held = 0;
       this.refs.clear();
+      this.longRefs.clear();
     }
     if (this.refs.count > 0 && P.count === P.n) {
       let ref = 0, refBefore = 0, now = 0, before = 0;
@@ -1920,16 +1962,16 @@ var Governor = class {
       }
       let hold = false;
       if (this.held) {
-        const grew = ref / 4 / this.holdRef;
-        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+        const grew = ref / 4 / this.holdBase;
+        hold = grew > 1.125 && ref / 4 - this.holdBase > HOLD_FLOOR / 2 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
       } else if (this.frame - this._freshFrom > P.n || this._snapKind === "up") {
         this.holdRef = refBefore / 4;
         this.holdRest = before / 4;
         const grew = ref / 4 / this.holdRef;
-        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+        hold = grew > 1.25 && ref / 4 - this.holdRef > HOLD_FLOOR && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
       } else if (this._snapKind === "down" && this._snapRef > 0 && this._snapRest > 0) {
         const grew = ref / 4 / this._snapRef;
-        if (grew > 1.25 && now / ref < 0.75 * (this._snapRest / this._snapRef)) {
+        if (grew > 1.25 && ref / 4 - this._snapRef > HOLD_FLOOR && now / ref < 0.75 * (this._snapRest / this._snapRef)) {
           this.holdRef = this._snapRef;
           this.holdRest = this._snapRest;
           hold = true;
@@ -1937,8 +1979,12 @@ var Governor = class {
       }
       if (hold) {
         if (!this.held) {
-          for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) this.refs.pop();
+          for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) {
+            this.refs.pop();
+            this.longRefs.pop();
+          }
           this.lastRef = this.refs.mean();
+          this.holdBase = Math.max(this.holdRef, this.lastRef);
         }
         this.held++;
         this.heldAt = this.frame;
@@ -1948,8 +1994,12 @@ var Governor = class {
     }
     this.held = 0;
     this.refs.push(refMs);
+    this.longRefs.push(refMs);
     this.lastRef = this.refs.mean();
-    if (this.refs.count >= 16 && this.ref > 0 && this.lastRef < this.ref) this.ref = this.lastRef;
+    if (this.longRefs.count >= LONG_MIN && this.ref > 0) {
+      const m = this.longRefs.mean(), d = m + 2 * this.longRefs.stderr(m);
+      if (d < this.ref) this.ref = d;
+    }
   }
   _work() {
     if (!(this.ref > 0) || this.works.count < 16) return false;
@@ -2464,14 +2514,15 @@ var Governor = class {
 };
 
 // src/core/knobs.js
-var KNOBS_VERSION = 1;
+var KNOBS_VERSION = 2;
 var PLANT_REACH = [1, 0.72, 0.5, 0.36];
 var TREE_LET_GO = [1, 1.25, 1.6, 2];
-var LAND_DETAIL = [1, 0.8, 0.65];
-var GROVE_REACH = [1, 0.6, 0.35];
-var FAR_FOLK = [0, 1, 2];
-var FAR_GROUND = [3, 6];
-var FAR_HIGH = [0.8, 2];
+var LAND_DETAIL = [1, 0.8, 0.65, 0.65];
+var GROVE_REACH = [1, 0.6, 0.35, 0.35];
+var FAR_FOLK = [0, 1, 2, 2];
+var FAR_SHAPE = [1, 1, 1, 0];
+var FAR_GROUND = [3, 6, 9];
+var FAR_HIGH = [0.8, 2, 3];
 var FAR_RANK_GROUND = 0.32;
 var FAR_RANK_HIGH = 1;
 var HIGH = 150;
@@ -2503,7 +2554,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     }
   });
   governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
-  governor2.addKnob({ name: "clouds", kind: "work", levels: 3, level: 0, loss: [1.2, 3.5], gain: 0.25, apply: (l) => {
+  governor2.addKnob({ name: "clouds", kind: "work", levels: 4, level: 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: (l) => {
     engine2.cloudQuality = l;
   } });
   if (engine2.plants && engine2.plants.count) governor2.addKnob({
@@ -2521,7 +2572,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   governor2.addKnob({
     name: "far",
     kind: "work",
-    levels: 3,
+    levels: 4,
     level: 0,
     loss: FAR_GROUND,
     gain: 0.5,
@@ -2530,6 +2581,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
       engine2.landDetail = LAND_DETAIL[l];
       engine2.groveReach = GROVE_REACH[l];
       engine2.farFolk = FAR_FOLK[l];
+      engine2.farShape = FAR_SHAPE[l];
     },
     context: (ctx, k) => {
       const high = ctx.above > HIGH;
@@ -2590,10 +2642,25 @@ var WorldStream = class {
     this.error = null;
     this.maxTiles = 72;
   }
+  // (with the tiles go the spare arrays kept from move to move, about 48 MB, and the work ahead of a move, its arrays too)
   destroy() {
     for (const w of this.workers) w.terminate();
     this.workers = [];
     this.tiles.clear();
+    this.spare = null;
+    this.job = null;
+    this.next = null;
+    this.prepared = null;
+  }
+  // A warm-up (move-harness.mjs runs it; the game does not, see notes/lifecycle.md): the plants sorted as a move would sort them (a step along x, z and back x, with the
+  // window's own plants standing in for a tile's), the results thrown away. The first runs of this, the slow part
+  // of a move's prepare frame, are slower still (compiled, the memory found); this takes that off the first moves.
+  // (movePlants only reads the plants it is given: map.plants is left as it was)
+  warm(map2) {
+    const pl = map2.plants;
+    if (!pl) return;
+    const s = this.size;
+    for (const [dx, dz] of [[STEP, 0], [0, STEP], [-STEP, 0]]) movePlants(pl, dx, dz, s, [{ pl, ox: dx > 0 ? s - STEP : 0, oz: dz > 0 ? s - STEP : 0 }]);
   }
   // ---- where the window should be
   // The window's corner, in steps, so that the player (in window metres) is within a step of its middle; kept within the world.
@@ -6033,6 +6100,49 @@ ${FLORA}
 }
 `
 );
+var VILLAGE_ROWS = (binding) => (
+  /* wgsl */
+  `
+@group(1) @binding(${binding}) var<storage, read_write> vRows : array<vec4f>;
+const V_ROWS = 64u;
+fn vHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn vNoise(p : vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vHash(i), vHash(i + vec2f(1.0, 0.0)), u.x), mix(vHash(i + vec2f(0.0, 1.0)), vHash(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+fn villageAt(q : vec2f) -> vec3f {
+  var r = vec3f(0.0);
+  let n = min(u32(max(vRows[0].x, 0.0)), V_ROWS);
+  var mott = -1.0;
+  for (var i = 0u; i < n; i++) {
+    let g0 = vRows[1u + 2u * i]; let g1 = vRows[2u + 2u * i];
+    let d = q - g0.xy;
+    // (a circle round the rectangle and its soft rim first: most rows are far from most clumps)
+    let rad = g1.x + g1.y + 1.0;
+    if (dot(d, d) > rad * rad) { continue; }
+    let c = cos(g0.z); let s = sin(g0.z);
+    let loc = vec2f(c * d.x + s * d.y, c * d.y - s * d.x);      // along, across (m, from the middle)
+    let kind = i32(g0.w + 0.5);
+    let inside = min(g1.x - abs(loc.x), g1.y - abs(loc.y));
+    if (inside < -0.8 && kind != 6) { continue; }
+    if (mott < 0.0) { let wl = q + U.world.xy; mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4; }
+    let str = clamp(g1.w, 0.0, 1.0);
+    if (kind == 6) {
+      // trodden ground round the houses: a rough round patch, thinning out at its rim (as FIELDS paints it)
+      let e = length(vec2f(loc.x / max(g1.x, 0.1), loc.y / max(g1.y, 0.1)));
+      if (e > 1.05) { continue; }
+      let a = (1.0 - smoothstep(0.45 + 0.25 * mott, 1.05, e)) * smoothstep(0.2, 0.55, mott + 0.25 * (1.0 - e));
+      r.x = max(r.x, smoothstep(0.1, 0.6, a) * str);
+      continue;
+    }
+    // a soft edge about a metre wide, broken by the mott
+    let w = smoothstep(-0.5, 0.5, inside + (mott - 0.5) * 0.8) * str;
+    if (kind == 1) { r.y = max(r.y, w); } else if (kind == 4) { r.z = max(r.z, w); } else { r.x = max(r.x, w); }
+  }
+  return r;
+}
+`
+);
 var flowersNear = (giant) => (
   /* wgsl */
   `
@@ -6052,6 +6162,7 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(10) var tGr : texture_2d<f32>;        // grass: how tall it stands now (the grass stage's)
 @group(1) @binding(11) var sLin : sampler;
 @group(1) @binding(12) var<storage, read_write> flowers : array<Flower>;
+${giant ? "" : VILLAGE_ROWS(13)}
 const GRID = ${giant ? GIANT_GRID : FLORA_GRID};
 const TILE = ${giant ? GIANT_TILE : FLORA_TILE};
 const SEED = ${giant ? 20 : 0}u;
@@ -6075,6 +6186,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
+  // (the small flowers keep off a village's yards, paths and crops; they grow on in its pastures)
+  ${giant ? "" : "let vil = villageAt(q); let bare = max(vil.x, vil.y); if (bare >= 0.999) { flowers[slot] = o; return; }"}
   // this square is for the small flowers, or for the giants: the other kind is left to the other square
   let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
   if (${giant ? "kind == 0" : "kind != 0"}) { flowers[slot] = o; return; }
@@ -6099,6 +6212,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z));    // torn out; under water or ice
+  ${giant ? "" : "scale *= 1.0 - bare;"}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -6140,6 +6254,7 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside
 @group(1) @binding(12) var sLin : sampler;
 @group(1) @binding(13) var<storage, read_write> grass : array<Flower>;
+${VILLAGE_ROWS(14)}
 const GRID = ${GRASS_GRID};
 const TILE = ${GRASS_TILE};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
@@ -6162,9 +6277,13 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q = (vec2f(g) + vec2f(r1, r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
+  // a village's yards, paths and crops have none; its wheat stands in every cell, even and straw-coloured, and its
+  // pastures are grazed short
+  let vil = villageAt(q);
+  if (vil.x >= 0.999) { grass[slot] = o; return; }
   let tallHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;            // (the grass as it stands now: grown, mowed, burnt)
   // (thin only where it is very short: everywhere else every cell has its clump)
-  if (smoothstep(0.02, 0.10, tallHere) <= r3) { grass[slot] = o; return; }
+  if (max(smoothstep(0.02, 0.10, tallHere), vil.y) <= r3) { grass[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let x = textureSampleLevel(tX, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
@@ -6180,7 +6299,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
-  var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  tall *= (1.0 - vil.x) * (1.0 - 0.85 * vil.z);
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice
   if (tall <= 0.03) { grass[slot] = o; return; }
@@ -6201,11 +6321,12 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // broad swathes of greener and of drier, straw-coloured grass
   // (golden on the crests, green down in the swales where the damp gathers)
   let gq = q + U.world.xy;
-  let dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
+  var dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
+  dry = mix(dry, 0.9 + 0.1 * r3, vil.y);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
-  o.d = vec4f(dry, smoothstep(0.55, 0.95, tallHere), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  o.d = vec4f(dry, max(smoothstep(0.55, 0.95, tallHere), vil.y), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
   grass[slot] = o;
 }
 `
@@ -6821,14 +6942,21 @@ var Sim = class _Sim {
     this.hasFlowers = true;
     this.floraOn = false;
     this.flora = new Float32Array(4);
-    this.flowerBuf = device.createBuffer({ label: "flowers near", size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.flowerBuf = device.createBuffer({ label: "flowers near", size: FLORA_GRID * FLORA_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
     this.giantsOn = false;
     this.flora2 = new Float32Array(4);
     this.giantBuf = device.createBuffer({ label: "giants near", size: GIANT_GRID * GIANT_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.villageRows = device.createBuffer({ label: "village rows", size: (1 + _Sim.VROWS * 2) * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this._vr = new Float32Array(4 + _Sim.VROWS * 8);
+    this._vrPick = new Int32Array(_Sim.VROWS);
+    this._vrDist = new Float32Array(_Sim.VROWS);
+    this._vrLast = new Float32Array(4 + _Sim.VROWS * 8);
+    this.villageRowsN = -1;
+    this.villageRowsWrites = 0;
     this.hasGrass = true;
     this.grassOn = false;
     this.flora3 = new Float32Array(4);
-    this.grassBuf = device.createBuffer({ label: "grass near", size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.grassBuf = device.createBuffer({ label: "grass near", size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
     const kn = n;
     this.tKind = texture2D(device, "flower kinds, grass, damp", kn, kn, "rgba8unorm", USE.still);
     this.stills = [{ tex: this.tGround, name: "ground", bytes: 4 }, { tex: this.tOrig, name: "orig", bytes: 4 }, { tex: this.tL0, name: "L0", bytes: 8 }, { tex: this.tKind, name: "kind", bytes: 4 }];
@@ -6899,9 +7027,9 @@ var Sim = class _Sim {
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
     this.declare("flowers", FLOWERS, [{ f: B2 }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B2, Gr], { samplers: 1 });
-    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf] });
+    this.declare("flowers near", FLOWERS_NEAR, [fresh(H), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf, this.villageRows] });
     this.declare("giants near", GIANTS_NEAR, [fresh(H), fresh(B2), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
-    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf] });
+    this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
     this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B2), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare("folk probe", FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
@@ -7180,11 +7308,33 @@ var Sim = class _Sim {
     this.fuelBuf = buf("fuel rects");
     this.fuelBufL = buf("fuel rects (snow)");
     this._moveRes = { shiftUBO: this.shiftUBO, cBuf: this.cBuf, cRead: this.cRead, cUBO: this.cUBO, fuelTex: this.fuelTex, fuelTexL: this.fuelTexL, fuelBuf: this.fuelBuf, fuelBufL: this.fuelBufL };
+    this.moveCopyMs = [0, 0];
+    this.moveCopySeq = 0;
+    if (this.map.world && !this.moveQuery && device.features && device.features.has("timestamp-query")) {
+      this.moveQuery = device.createQuerySet({ label: "window move copies", type: "timestamp", count: 4 });
+      this.moveQBuf = device.createBuffer({ label: "window move copies", size: 32, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      this.moveQRead = device.createBuffer({ label: "window move copies read", size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    }
     [this.pShift, this.cPipe, this.fuelPipe] = await Promise.all([
       device.createComputePipelineAsync({ label: "particles move", layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ label: "particles move", code: SHIFT_PARTICLES }), entryPoint: "main" } }),
       device.createComputePipelineAsync({ label: "changes", layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: "changes", code: CHANGES }), entryPoint: "main" } }),
       device.createComputePipelineAsync({ label: "house fuel", layout: "auto", compute: { module: device.createShaderModule({ label: "house fuel", code: FOLK_FUEL }), entryPoint: "main" } })
     ]);
+  }
+  // A warm-up (move-harness.mjs runs it; the game does not, see notes/lifecycle.md): one strip piece of each field and still worked out as a move along x and one as a move
+  // along z would (from the map as it is; read only), and thrown away, never written to the GPU. The first use of
+  // each field's loop is slow (compiled, its tables made); this takes that off the session's first window moves.
+  warmMove() {
+    if (!this.map.world) return;
+    const seen = /* @__PURE__ */ new Set(), step = TILE_CELLS * this.map.cell;
+    for (const [dx, dz] of [[step, 0], [0, step]]) {
+      for (const it of this._shiftList(dx, dz)) {
+        const key = it.name + (dx ? " x" : " z");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        this._rect(this.map, it.name, it.fn, it.depth, it.r);
+      }
+    }
   }
   // The window has moved through the world by (dx, dz) metres (whole steps; the map's arrays are already moved
   // along and filled): every field is moved along with it on the GPU, and what comes in is set as the map has it,
@@ -7196,6 +7346,12 @@ var Sim = class _Sim {
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
     const enc1 = device.createCommandEncoder({ label: "window moves 1" }), enc2 = device.createCommandEncoder({ label: "window moves 2" }), othOf = {};
     const s = this.steps, k = this.schedule;
+    const q = this.moveQuery && !this._moveQBusy ? this.moveQuery : null;
+    const stamp = (enc, i, end) => enc.beginComputePass({ label: "window move copies", timestampWrites: end ? { querySet: q, endOfPassWriteIndex: i } : { querySet: q, beginningOfPassWriteIndex: i } }).end();
+    if (q) {
+      stamp(enc1, 0, false);
+      stamp(enc2, 2, false);
+    }
     for (const f of Object.values(this.fields)) {
       if (f.name === "Fi") continue;
       const { di, dj } = this._strips(f.n, this._fieldCell(f), dx, dz), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
@@ -7209,6 +7365,7 @@ var Sim = class _Sim {
       moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
       enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
     }
+    if (q) stamp(enc1, 1, true);
     device.queue.submit([enc1.finish()]);
     const job = this._ahead, ready = job && job.key === this._aheadKey(dx, dz) && job.i >= job.list.length && this._isMap(job.next) ? job.data : null;
     this._ahead = null;
@@ -7217,7 +7374,25 @@ var Sim = class _Sim {
       this.writeRect(it.field ? othOf[it.name] : it.still.tex, it.fn, it.depth, it.bytes, data, it.r);
     }
     if (this.kept.size) this._restore(dx, dz, othOf);
+    if (q) {
+      stamp(enc2, 3, true);
+      enc2.resolveQuerySet(q, 0, 4, this.moveQBuf, 0);
+      enc2.copyBufferToBuffer(this.moveQBuf, 0, this.moveQRead, 0, 32);
+    }
     device.queue.submit([enc2.finish()]);
+    if (q) {
+      this._moveQBusy = true;
+      const rb = this.moveQRead;
+      rb.mapAsync(GPUMapMode.READ).then(() => {
+        const t = new BigInt64Array(rb.getMappedRange()), ms = (a, b) => Math.max(0, Number(t[b] - t[a]) / 1e6);
+        this.moveCopyMs = [ms(0, 1), ms(2, 3)];
+        rb.unmap();
+        this._moveQBusy = false;
+        this.moveCopySeq++;
+      }, () => {
+        this._moveQBusy = false;
+      });
+    }
     this._shiftParticles(dx, dz);
     const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
     this.fineOrigin[0] -= fc;
@@ -7234,11 +7409,11 @@ var Sim = class _Sim {
     const m = this.map, cn = m.size / m.cell / nw;
     for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
       if (!(ci > 0 ? i >= nw - ci : ci < 0 ? i < -ci : false) && !(cj > 0 ? j >= nw - cj : cj < 0 ? j < -cj : false)) continue;
-      const q = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
-      this.cover[q] = m.cover[mk];
-      this.coverWater[q] = 0;
-      this.coverWind[q * 2] = m.meta.wind[0];
-      this.coverWind[q * 2 + 1] = m.meta.wind[1];
+      const q2 = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
+      this.cover[q2] = m.cover[mk];
+      this.coverWater[q2] = 0;
+      this.coverWind[q2 * 2] = m.meta.wind[0];
+      this.coverWind[q2 * 2 + 1] = m.meta.wind[1];
     }
     this.coverGen = (this.coverGen || 0) + 1;
     this.probeReady = false;
@@ -7443,6 +7618,12 @@ var Sim = class _Sim {
     for (const w of Object.values(this.words)) for (const b of w.buf) kill(b);
     for (const list of [this.probeRead, this.folkRead]) for (const r of list || []) kill(r.buf);
     kill(this.shiftUBO);
+    this.moveQuery?.destroy();
+    this.moveQuery = null;
+    this.kept.clear();
+    this._keep = null;
+    this._ahead = null;
+    this.map = null;
   }
   // The current copy of a field once `steps` steps have been taken.
   view(name) {
@@ -7857,6 +8038,51 @@ var Sim = class _Sim {
     this.probeReady = false;
     this.probeHold = 3;
   }
+  // The village's ground rows near the eye, for the small flowers and the grass (look-5): from rows (engine.folk.ground,
+  // GROUND_FLOATS = 8 per row, in window coordinates, n of them) the nearest 64 whose rectangle comes within
+  // VROW_REACH m of the eye (camX, camZ), nearest first, uploaded to this.villageRows. on false: none (count 0).
+  // (No garbage: the pick and the upload use arrays made once; the rows are uploaded only when they differ from the
+  // last upload, so an unchanged list, empty or not, costs no writeBuffer.)
+  // (VROWS is V_ROWS in wgsl/sim.js; VROW_REACH covers the grass's square, which reaches about 72 m ahead of the eye)
+  static VROWS = 64;
+  static VROW_REACH = 75;
+  setVillageRows(rows, n, camX, camZ, on) {
+    const VROWS = _Sim.VROWS, VROW_REACH = _Sim.VROW_REACH, pick2 = this._vrPick, dist = this._vrDist, out = this._vr;
+    let k = 0;
+    if (on && rows) for (let i = 0, m = Math.min(n | 0, rows.length / 8 | 0); i < m; i++) {
+      const o = i * 8, dx = camX - rows[o], dz = camZ - rows[o + 1], far = VROW_REACH + rows[o + 4] + rows[o + 5];
+      if (dx > far || dx < -far || dz > far || dz < -far) continue;
+      const c = Math.cos(rows[o + 2]), s = Math.sin(rows[o + 2]);
+      const a = Math.max(0, Math.abs(c * dx + s * dz) - rows[o + 4]), b = Math.max(0, Math.abs(c * dz - s * dx) - rows[o + 5]);
+      const d = a * a + b * b;
+      if (d > VROW_REACH * VROW_REACH || k === VROWS && d >= dist[k - 1]) continue;
+      let j = k < VROWS ? k++ : k - 1;
+      while (j > 0 && dist[j - 1] > d) {
+        dist[j] = dist[j - 1];
+        pick2[j] = pick2[j - 1];
+        j--;
+      }
+      dist[j] = d;
+      pick2[j] = i;
+    }
+    if (k === 0 && this.villageRowsN === 0) return;
+    out[0] = k;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    for (let j = 0; j < k; j++) {
+      const o = pick2[j] * 8;
+      for (let f = 0; f < 8; f++) out[4 + j * 8 + f] = rows[o + f];
+    }
+    const last = this._vrLast, len2 = 4 + k * 8;
+    let same = k === this.villageRowsN;
+    for (let f = 0; same && f < len2; f++) same = out[f] === last[f];
+    if (same) return;
+    last.set(out.subarray(0, len2));
+    this.device.queue.writeBuffer(this.villageRows, 0, out, 0, len2);
+    this.villageRowsN = k;
+    this.villageRowsWrites++;
+  }
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).
   // Returns { data: Float32Array, ch: numbers per cell }.
   async read(name) {
@@ -7950,7 +8176,7 @@ struct Frame {
   world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
-  worldx : array<vec4f, 4>,  // the far world (slots 416..431)
+  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
@@ -8025,9 +8251,12 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
   let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
   let up = clamp(dir.y + dip, -0.2, 1.0);
-  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  // (the falls with height, exp(-u0 * k) for k = 5, 6, 7, 9 and 14, are all powers of one exp(-u0), and the sun's
+  // glows pow(s, 3), pow(s, 12) and pow(s, 70) products of squares: the same numbers to float rounding, at two exps)
   let u0 = max(up, 0.0);
-  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  let e1 = exp(-u0); let e2 = e1 * e1; let e4 = e2 * e2; let e5 = e4 * e1; let e7 = e5 * e2;
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - e5 * e4), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
   // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
   // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
   // world); the glow toward the sun and the cool away from it below act on it as on the sky
@@ -8036,20 +8265,21 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   let toward = 0.5 + 0.5 * dot(hz, sz);
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
   // from it, at any height of the sun
-  let band = exp(-u0 * 7.0);
+  let band = e7;
   c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
   if (low > 0.0) {
-    let band6 = exp(-u0 * 6.0);
+    let band6 = e4 * e2;
     c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
     let away = (1.0 - toward) * low;
-    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
-    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * (e7 * e7) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * e5 * low;
   }
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
+  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {
@@ -8828,7 +9058,6 @@ struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) water : f32,        // water depth at this vertex
-  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
 }
 
 fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
@@ -8847,7 +9076,6 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   o.water = s.y;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
-  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -9271,8 +9499,11 @@ fn farHeight(xz : vec2f) -> f32 {
 struct Far { h : f32, water : f32, a : vec4f, b : vec4f, ice : f32, shore : f32, g : vec2f }   // (g: the slope of the land, rise per metre in x and z)
 // (beyond the world's edge the land is the world mirrored: held at its edge, the last cells were smeared outward to
 // the horizon in straight stripes)
+// (inside the world, nearly every read, the mirror is the identity: its four signed modulos run only outside it)
 fn worldCell(i : vec2i) -> vec4u {
-  let n = i32(textureDimensions(tWorld).x); let p = 2 * n;
+  let n = i32(textureDimensions(tWorld).x);
+  if (all(i >= vec2i(0)) && all(i < vec2i(n))) { return textureLoad(tWorld, i, 0); }
+  let p = 2 * n;
   var k = ((i % vec2i(p)) + vec2i(p)) % vec2i(p);
   k = select(k, vec2i(p - 1) - k, k >= vec2i(n));
   return textureLoad(tWorld, k, 0);
@@ -9324,10 +9555,6 @@ fn farWaterMix(a : u32, b : u32, c : u32, d : u32, u : vec2f) -> vec3f {
   let ice = m.y * smoothstep(0.3, 0.7, m.z) * smoothstep(-0.03, 0.04, sh);
   return vec3f(open, ice, sh);
 }
-fn farWater(xz : vec2f) -> f32 {
-  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
-  return farWaterMix(worldCell(i).y, worldCell(i + vec2i(1, 0)).y, worldCell(i + vec2i(0, 1)).y, worldCell(i + vec2i(1, 1)).y, u).x;
-}
 // how far the world's own land has taken over from the window's: 0 inside, 1 at the window's edge and beyond
 fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, outsideBy(xz)), F.world.z > 0.0); }
 // ...and how far what the land is made of (rock, gravel, sand, snow, what grows) has: over a wider band that wanders in
@@ -9359,7 +9586,6 @@ fn worldShape(xz : vec2f, s : f32) -> vec4f {
 // (vertices) or a pixel (light): nothing shimmers far off, nothing pops.
 // (the dunes' way: across the prevailing wind of every place, west by a little north; fixed, as the wind veers in play)
 const DUNE_DIR = vec2f(0.963, 0.270);
-struct Relief { h : f32, g : vec2f }
 // How much of each kind of shape a spot of the coarse world has: dunes, crags, swells (metres of height).
 fn reliefAmp(fw : Far, ob : f32) -> vec3f {
   let slope = length(fw.g);
@@ -9425,6 +9651,22 @@ fn reliefSlope(xz : vec2f, fw : Far, ob : f32, px : f32, pxD : f32) -> vec2f {
   let fade = 1.0 - smoothstep(3.0, 5.0, lod);
   g += (vec2f(kx.x - k0.x, kz.x - k0.x) * amp.y * fade + vec2f(kx.y - k0.y, kz.y - k0.y) * amp.z) / s;
   return g;
+}
+// The land's height at a spot (x), and the coarse world's open water there (y: read from the same four cells; 0 where
+// the world's land is not read, as inside the window or where the place is one map).
+fn landAtW(xz : vec2f) -> vec2f {
+  let o = outsideBy(xz);
+  if (F.world.z > 0.0) {
+    if (o < -64.0) { return vec2f(fieldBilinear(tH, xz).r, 0.0); }
+    let fw = worldAt(xz);
+    var wh = fw.h;
+    if (o > 0.0) { wh += reliefHeight(xz, fw, o); }
+    if (o >= 0.0) { return vec2f(wh, fw.water); }
+    return vec2f(mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o)), fw.water);
+  }
+  let h = fieldBilinear(tH, xz).r;
+  if (o <= 0.0 || F.farLand.z <= 0.0) { return vec2f(h, 0.0); }
+  return vec2f(mix(h, farHeight(xz), smoothstep(0.0, 400.0, o)), 0.0);
 }
 fn landAt(xz : vec2f) -> f32 {
   let o = outsideBy(xz);
@@ -9519,8 +9761,7 @@ struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
-  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
-  @location(3) water : f32,        // water depth at this vertex
+  @location(2) water : f32,        // water depth at this vertex
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
@@ -9530,14 +9771,20 @@ ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; re
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
   let k = lodMorph(grid, inst, xz);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
-  let h = landAt(xz);
-  // (beyond the window of a world only the world's water counts: the window's is not read there)
+  let hw = landAtW(xz);
+  let h = hw.x;
+  // (beyond the window of a world only the world's water counts: the window's is not read there. hw.y is the world's
+  // water wherever wb > 0, read from the same cells as the height)
   let wb = worldBlend(xz);
   var depth = 0.0;
-  if (wb >= 1.0) { depth = farWater(xz); }
+  if (wb >= 1.0) { depth = hw.y; }
   else {
-    depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
-    if (wb > 0.0) { depth = mix(select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0), farWater(xz), wb); }
+    // (the window's water read once, and only where it is used)
+    let out = outsideBy(xz) > 0.0;
+    var d0 = 0.0;
+    if (!(out && F.farLand.z > 0.0)) { d0 = fieldBilinear(tD, xz).r; }
+    depth = d0;
+    if (wb > 0.0) { depth = mix(select(d0, 0.0, out), hw.y, wb); }
   }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
@@ -9549,7 +9796,6 @@ ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; re
   o.water = depth;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
-  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -9677,7 +9923,9 @@ fn grassPatch(p : vec2f) -> vec3f {
     // (only while a pixel spans under three cells or so: further off the cells are too small to show one by one, and
     // the mesh's smooth shape is as good and costs no reads)
     var wn = normalize(v.nrm);
-    let near3 = 1.0 - smoothstep(2.0 * cellW, 3.0 * cellW, wpx * 0.5);
+    var near3 = 1.0 - smoothstep(2.0 * cellW, 3.0 * cellW, wpx * 0.5);
+    // (the far knob's top step skips this beyond the window, F.worldx[0].x = 0: exactly what near3 = 0 gives)
+    if (beyond && F.worldx[0].x < 0.5) { near3 = 0.0; }
     if (near3 > 0.0) {
       let ws = worldShape(xz, clamp(wpx * 0.5, cellW, 3.0 * cellW));
       farHollow = (fw.h - ws.w) * 3.0 * near3;
@@ -9705,15 +9953,23 @@ fn grassPatch(p : vec2f) -> vec3f {
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
 
   // ---- the fields
-  var L = textureSampleLevel(tL, sLin, uv, 0.0);
-  var Vw = textureSampleLevel(tV, sLin, uv, 0.0);
-  var S = textureSampleLevel(tS, sLin, uv, 0.0);
-  var X = textureSampleLevel(tX, sLin, uv, 0.0);
-  var P = textureSampleLevel(tPaint, sLin, uv, 0.0);
-  if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
-  var Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  // (beyond the window of a world they are not read: there wk = wkM = 1, and the world's own values below replace
+  // every one of them; X.w, the one lane carried over, is read by nothing)
+  let winRead = !(beyond && F.world.z > 0.0);
+  var L = vec4f(0.0); var Vw = vec4f(0.0); var S = vec4f(0.0); var X = vec4f(0.0); var P = vec4f(0.0);
+  var Sh = vec4f(0.0); var E = vec4f(0.0);
+  if (winRead) {
+    L = textureSampleLevel(tL, sLin, uv, 0.0);
+    Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+    S = textureSampleLevel(tS, sLin, uv, 0.0);
+    X = textureSampleLevel(tX, sLin, uv, 0.0);
+    P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+    if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
+    Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+    E = textureSampleLevel(tE, sLin, uv, 0.0);
+  }
+  // (the sky map covers twice the window: read beyond it too)
   let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
-  var E = textureSampleLevel(tE, sLin, uv, 0.0);
   // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
   // (spread wider the further off, and turned a different way at every spot: a fixed square of reads kept the cells'
   // shape, and the snow's edge showed as rows of scallops from high up)
@@ -9913,7 +10169,9 @@ fn grassPatch(p : vec2f) -> vec3f {
   // wind or burnt, it is gone (the char shows).
   var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
   {
-    let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wkM);
+    var gr = 0.0;
+    if (winRead) { gr = textureSampleLevel(tGr, sLin, uv, 0.0).x; }
+    let gk = mix(gr, farTall, wkM);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let gw = xz + F.world.xy;
@@ -9958,7 +10216,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   }
   // (wind-packed snow has the big ripples too, fainter)
   let rippleSnow = snowCover * (1.0 - tread) * (1.0 - smoothFace) * (1.0 - smoothstep(0.0, 0.06, Vw.z)) * 0.6;
-  n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
+  n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow * (1.0 - smoothstep(0.25, 0.7, px))) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
   // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
   if (E.x > 0.015) {
@@ -10402,7 +10660,6 @@ fn grassPatch(p : vec2f) -> vec3f {
 
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
-  col = col * v.haze.a + v.haze.rgb;
   // the mark of the chosen power
   let mark = groundMark(xz, px);
   col = mix(col, mark.rgb, mark.a);
@@ -11247,6 +11504,7 @@ for (const q of [SMALL, GIANT, GRASS]) {
   q.tiles = q.grid / q.tile;
   q.half = q.tiles * q.tileM / 2;
 }
+var AIR_SETS = [SMALL, GIANT, GRASS];
 var SORT_FIRST = [0, 1, GRASS_KIND];
 var SORT_LAST = [0, 3, GRASS_KIND];
 var SORT_BITS = [1, 14, 1 << GRASS_KIND];
@@ -11439,7 +11697,8 @@ ${FRAME}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
 @vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
-              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f) -> VOut {
+              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
+              @location(7) airM : vec4f, @location(8) airA : vec4f) -> VOut {
   var o : VOut;
   let scale = i0.w;
   let code = i32(a2.x + 0.5); let part = code % 4;
@@ -11557,10 +11816,54 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
-  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  // the air between it and the eye, worked out once per flower (FLOWER_AIR): the cloud's shadow, the haze and the
+  // clouds in front act on the colour as col * M + A. Time bent (it mixes the channels) is done here, before it,
+  // and the mist's banks after it, per corner: their fog thickens by 0.22 per metre of path, so the near and far
+  // sides of one clump differ (only while there is mist: a branch on the frame's numbers)
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  col = col * airM.rgb + airA.rgb;
+  if (F.fx.z > 0.0) { col = fogBanks(col, view, distance(F.cam.xyz, world)); }
+  o.color = col;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`
+);
+var FLOWER_AIR = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var<storage, read> inst : array<Inst>;
+@group(1) @binding(1) var<storage, read_write> air : array<vec4u>;
+@group(1) @binding(2) var<storage, read> tiles : array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) wg : vec3u, @builtin(local_invocation_id) l : vec3u) {
+  let i = tiles[wg.y] + wg.x * 64u + l.x;
+  let p = inst[i];
+  let scale = p.a.w;
+  if (scale <= 0.0) { return; }
+  let kind = i32(floor(p.d.z));
+  // (half the height it stands, as the drawing makes it, less its own variation)
+  var tall = F.flora[3].w;
+  if (kind == ${GRASS_KIND}) { tall = 1.0; } else if (kind == 1) { tall = ${GIANT_TALL[1]}; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; }
+  let wilt = max(smoothstep(0.05, 0.5, p.c.y), p.c.z * 0.8);
+  let hgt = tall * scale * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(p.d.w, -0.5, 2.5)) * (1.0 - 0.93 * p.b.z);
+  let world = p.a.xyz + vec3f(0.0, 0.5 * hgt, 0.0);
+  let dist = distance(F.cam.xyz, world);
+  let view = (F.cam.xyz - world) / max(dist, 1e-4);
+  // the cloud's shadow takes the sun's share of the light
+  let m0 = mix(0.48, 1.0, cloudShadow(world));
+  // the haze
+  let t = airTau(world.y, dist);
+  let T = hazeThrough(t);
+  let hz = airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  // the clouds in front
+  let cb = cloudsBetween(world, dist);
+  let M = m0 * T * (1.0 - cb.a);
+  let A = hz * (1.0 - cb.a) + cb.rgb;
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, 1.0)), pack2x16float(A.xy), pack2x16float(vec2f(A.z, 0.0)));
+}
 `
 );
 function inView(p, x0, z0, s, y0, y1) {
@@ -11614,12 +11917,28 @@ var Flowers = class {
           { shaderLocation: 4, offset: 16, format: "float32x4" },
           { shaderLocation: 5, offset: 32, format: "float32x4" },
           { shaderLocation: 6, offset: 48, format: "float32x4" }
-        ] }
+        ] },
+        { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 7, offset: 0, format: "float16x4" }, { shaderLocation: 8, offset: 8, format: "float16x4" }] }
       ],
       targets: [{ format: hdrFormat }],
       depth: depthState,
       cullMode: "none"
     });
+    const { sim, frameUBO, cloudHist, sCloudPic } = this.engine;
+    this.lAirFrame = layout(device, "flowers air frame", [L.ubo(0, "c"), L.tex(1, "c", "float", "2d-array"), L.samp(2, "c")]);
+    this.lAir = layout(device, "flowers air", [L.buf(0, "c", true), L.buf(1, "c"), L.buf(2, "c", true)]);
+    this.pAir = await computePipeline(device, "flowers air", [this.lAirFrame, this.lAir], FLOWER_AIR);
+    this.bgAirFrame = cloudHist.map((t, i) => bindGroup(device, "flowers air frame " + i, this.lAirFrame, [frameUBO, t.view, sCloudPic]));
+    const qs = [SMALL, GIANT, GRASS];
+    this.airPart = qs.map((q) => Math.ceil(q.tiles * q.tiles * 4 / 256) * 256);
+    this.airBase = [0, this.airPart[0], this.airPart[0] + this.airPart[1]];
+    this.airTiles = new Uint32Array((this.airBase[2] + this.airPart[2]) / 4);
+    this.airTileBuf = device.createBuffer({ label: "flowers air tiles", size: this.airTiles.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.airN = [0, 0, 0];
+    this._seenTile = new Uint8Array(Math.max(...qs.map((q) => q.tiles * q.tiles)));
+    const ins = [sim.flowerBuf, sim.giantBuf, sim.grassBuf];
+    this.airBuf = qs.map((q, k) => device.createBuffer({ label: "flowers air " + k, size: q.grid * q.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
+    this.bgAir = qs.map((q, k) => bindGroup(device, "flowers air " + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2);
     this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
@@ -11780,6 +12099,44 @@ var Flowers = class {
     sim.giantsOn = this.count2 > 0;
     sim.grassOn = this.count3 > 0;
   }
+  // The air in front of every flower and clump that will be drawn this frame (FLOWER_AIR), over the tiles listed in
+  // prepare and only for the sets draw will draw. cur: the cloud history picture made current this frame; desc: the
+  // timer's pass descriptor, or a function that gives it (called only when the pass runs, so the slot is marked used
+  // only then), or undefined.
+  encodeAir(enc, cur, show2 = { flowers: true, grass: true }, desc) {
+    if (!this.pAir) return;
+    const seen = this._seenTile, tiles = this.airTiles;
+    let any = false;
+    for (let s = 0; s < 3; s++) {
+      const count = s === 0 ? this.count : s === 1 ? this.count2 : this.count3, list = s === 0 ? this.list : s === 1 ? this.list2 : this.list3, q = AIR_SETS[s];
+      this.airN[s] = 0;
+      if (!count || !(q === GRASS ? show2.grass : show2.flowers)) continue;
+      const per = q.tile * q.tile, base = this.airBase[s] / 4;
+      let n = 0;
+      seen.fill(0, 0, q.tiles * q.tiles);
+      for (let k = 0; k < count; k++) {
+        const off = list[k * 2], t = off / per;
+        if (!seen[t]) {
+          seen[t] = 1;
+          tiles[base + n++] = off;
+        }
+      }
+      this.airN[s] = n;
+      any = true;
+    }
+    if (!any) return;
+    this.engine.device.queue.writeBuffer(this.airTileBuf, 0, tiles);
+    const cp = enc.beginComputePass(typeof desc === "function" ? desc() : desc);
+    cp.setPipeline(this.pAir);
+    cp.setBindGroup(0, this.bgAirFrame[cur]);
+    for (let s = 0; s < 3; s++) {
+      if (!this.airN[s]) continue;
+      const q = AIR_SETS[s];
+      cp.setBindGroup(1, this.bgAir[s]);
+      cp.dispatchWorkgroups(q.tile * q.tile / 64, this.airN[s]);
+    }
+    cp.end();
+  }
   // show: { flowers, grass }: which sets to draw (the benchmark switches them off one at a time to see what each costs)
   draw(pass, show2 = { flowers: true, grass: true }) {
     this.draws = 0;
@@ -11789,11 +12146,12 @@ var Flowers = class {
     pass.setVertexBuffer(0, this.vb);
     pass.setIndexBuffer(this.ib, "uint16");
     const sim = this.engine.sim;
-    const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
-    for (const [count, list, buf, q] of sets) {
+    const sets = [[this.count, this.list, sim.flowerBuf, SMALL, 0], [this.count2, this.list2, sim.giantBuf, GIANT, 1], [this.count3, this.list3, sim.grassBuf, GRASS, 2]];
+    for (const [count, list, buf, q, s] of sets) {
       if (!count || !(q === GRASS ? show2.grass : show2.flowers)) continue;
       const per = q.tile * q.tile;
       pass.setVertexBuffer(1, buf);
+      pass.setVertexBuffer(2, this.airBuf[s]);
       let run = null, first = 0, n = 0;
       for (let k = 0; k < count; k++) {
         const m = this.mesh[list[k * 2 + 1]], off = list[k * 2];
@@ -11818,6 +12176,8 @@ var Flowers = class {
   destroy() {
     this.vb?.destroy();
     this.ib?.destroy();
+    this.airTileBuf?.destroy();
+    for (const b of this.airBuf || []) b.destroy();
   }
 };
 
@@ -11970,7 +12330,7 @@ var POST = (
   /* wgsl */
   `
 ${FULLSCREEN_VS}
-struct P { scale : vec4f, grade : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), -, -
+struct P { scale : vec4f, grade : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, -
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -11981,10 +12341,25 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
 }
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   let uv = min(v.uv * U.scale.xy, U.scale.zw);
-  let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
+  var o = tonemap(textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x);
+  // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
+  // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
+  // (CAS), worked on the tonemapped values so the sun and the bright sky cannot halo.
+  if (U.grade.z > 0.0) {
+    let d = 1.0 / vec2f(textureDimensions(tColor));
+    let n = tonemap(textureSampleLevel(tColor, sLin, min(uv - vec2f(0.0, d.y), U.scale.zw), 0.0).rgb * U.grade.x);
+    let s = tonemap(textureSampleLevel(tColor, sLin, min(uv + vec2f(0.0, d.y), U.scale.zw), 0.0).rgb * U.grade.x);
+    let w = tonemap(textureSampleLevel(tColor, sLin, min(uv - vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb * U.grade.x);
+    let e = tonemap(textureSampleLevel(tColor, sLin, min(uv + vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb * U.grade.x);
+    let mn = min(o, min(min(n, s), min(w, e)));
+    let mx = max(o, max(max(n, s), max(w, e)));
+    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3f(1e-4)), vec3f(0.0), vec3f(1.0)));
+    let k = -amp * U.grade.z;
+    o = clamp((o + k * (n + s + w + e)) / (1.0 + 4.0 * k), vec3f(0.0), vec3f(1.0));
+  }
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
-  return vec4f(mix(tonemap(c), vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75), 1.0);
+  return vec4f(mix(o, vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75), 1.0);
 }
 `
 );
@@ -13411,27 +13786,50 @@ var SHADOWS = (
   /* wgsl */
   `
 ${HEAD}
-struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec2f }
+struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec4f, @location(2) t : f32 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> BOut {
   var o : BOut;
-  let qd = vid / 6u; let cr = vid % 6u;
+  let thrown = vid >= 54u;
+  let qd = (vid % 54u) / 6u; let cr = vid % 6u;
   var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
   let ij = vec2u(qd % 3u, qd / 3u) + off[cr];
   let uv = vec2f(ij) / 3.0 * 2.0 - 1.0;
   let lx = uv.x * s1.y; let lz = uv.y * s1.x;
   let c = cos(s0.w); let s = sin(s0.w);
-  let xz = vec2f(s0.x + c * lx - s * lz, s0.y + s * lx + c * lz);
+  let rel = vec2f(c * lx - s * lz, s * lx + c * lz);
+  var xz = s0.xy + rel;
+  var dark = s1.z; var t = 0.0;
+  if (thrown) {
+    // the shadow it casts: the footprint drawn out away from the sun, by as much as it stands tall (at most three times
+    // that, the sun low); none with the sun near the horizon, nor where the caster already stands in the land's or a
+    // cloud's shadow (that would be dark twice over)
+    let sd = F.sunDir.xyz; let h = s0.z;
+    let foot = vec3f(s0.x, fieldBilinear(tH, s0.xy).x + 0.3, s0.y);
+    let strength = smoothstep(0.05, 0.3, sd.y) * landLit(foot) * cloudShadow(foot);
+    dark = min(s1.z * 1.5, 0.55) * strength;
+    if (dark < 0.01 || h < 0.05) { o.pos = hidden(); return o; }
+    var sv = -sd.xz / max(sd.y, 0.25) * h;
+    let L = length(sv); if (L > 3.0 * h) { sv *= 3.0 * h / L; }
+    // (t: 0 on the side toward the sun, 1 on the far side; the vertices move by that share of the way)
+    let away = sv / max(length(sv), 1e-4);
+    let reach = s1.y * abs(c * away.x + s * away.y) + s1.x * abs(-s * away.x + c * away.y);
+    t = clamp(0.5 + 0.5 * dot(rel, away) / max(reach, 1e-3), 0.0, 1.0);
+    xz += sv * t;
+  }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = F.viewProj * vec4f(xz.x, gy + 0.04, xz.y, 1.0);
+  o.pos = F.viewProj * vec4f(xz.x, gy + select(0.04, 0.06, thrown), xz.y, 1.0);
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
-  o.uv = uv; o.k = s1.zw;
+  o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
 }
 @fragment fn fs(v : BOut) -> @location(0) vec4f {
   var r = length(v.uv);
   if (v.k.y > 0.5) { let a = abs(v.uv); r = pow(pow(a.x, 4.0) + pow(a.y, 4.0), 0.25); }
-  let k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
-  let a = v.k.x * k * k;
+  var k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
+  k *= k;
+  // (a cast shadow: a firmer edge, paler toward its far end)
+  if (v.k.z > 0.5) { k = (1.0 - smoothstep(select(0.5, 0.75, v.k.y > 0.5), 1.0, r)) * (1.0 - 0.4 * v.t); }
+  let a = v.k.x * k;
   return vec4f(0.0, 0.0, 0.0, a);
 }
 `
@@ -13594,10 +13992,12 @@ struct FOut {
 }
 `
 );
-var FIELDS = (
+var fieldsWgsl = (gx, gy) => (
   /* wgsl */
   `
 ${VILLAGE_HEAD}
+const GX = ${gx}u;                                 // (cells across)
+const GY = ${gy}u;                                 // (cells along)
 struct GOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -13606,12 +14006,12 @@ struct GOut {
   @location(3) @interpolate(flat) k2 : vec4f,     // strength, metres per pixel there, sunlit, -
   @location(4) nrm : vec3f,
 }
-@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f) -> GOut {
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f, @location(2) g2 : vec4f) -> GOut {
   var o : GOut;
   let qd = vid / 6u; let cr = vid % 6u;
   var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
-  let ij = vec2u(qd % 2u, qd / 2u) + off[cr];
-  let uv = vec2f(f32(ij.x) - 1.0, f32(ij.y) / 4.0 - 1.0);       // across -1..1, along -1..1
+  let ij = vec2u(qd % GX, qd / GX) + off[cr];
+  let uv = vec2f(f32(ij.x) / f32(GX) * 2.0 - 1.0, f32(ij.y) / f32(GY));       // across -1..1, along 0..1 (of this piece)
   let c = cos(g0.z); let s = sin(g0.z);
   let mid = vec3f(g0.x, F.cam.y, g0.y);
   let dist = max(distance(F.cam.xyz, mid) - g1.x, 1.0);
@@ -13622,7 +14022,9 @@ struct GOut {
   let kind = i32(g0.w + 0.5);
   var strength = g1.w;
   if (kind == 0) { let want = max(hw, mpp * 0.7); strength *= clamp(hw / want, 0.25, 1.0); hw = want; }
-  let al = uv.y * (hl + rim); let ac = uv.x * (hw + rim);
+  // (the rim only at the rectangle's own ends, not where one piece meets the next)
+  let a0 = select(g2.x, -hl - rim, g2.x <= 0.01 - hl); let a1 = select(g2.y, hl + rim, g2.y >= hl - 0.01);
+  let al = mix(a0, a1, uv.y); let ac = uv.x * (hw + rim);
   let xz = vec2f(g0.x + c * al - s * ac, g0.y + s * al + c * ac);
   let y = groundY(xz);
   // the land's slope (lit as the land is); far off the light on a slope hardly shows, and it is not worth the reads
@@ -13647,7 +14049,9 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
 }
 @fragment fn fs(v : GOut) -> @location(0) vec4f {
   let kind = i32(v.k.x + 0.5); let hl = v.k.y; let hw = v.k.z; let seed = v.k.w;
-  let mpp = max(v.k2.y, fwidth(v.loc.x));
+  // (a pixel's footprint both ways: the rows run along the field and vary across it, and seen end on their footprint
+  // across is what matters; along alone they shimmered when flying over)
+  let mpp = max(v.k2.y, max(fwidth(v.loc.x), fwidth(v.loc.y)));
   let place = i32(U.info.x + 0.5);
   // the edge: how far inside the rectangle (m)
   let inside = min(hl - abs(v.loc.x), hw - abs(v.loc.y));
@@ -13720,6 +14124,8 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
 }
 `
 );
+var FIELDS = fieldsWgsl(2, 8);
+var FIELDS_NEAR = fieldsWgsl(6, 24);
 var FENCES = (
   /* wgsl */
   `
@@ -13785,8 +14191,11 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let c = off[cr];
   let t = (f32(seg) + c.y) / f32(SEGS);
   let size = s1.y;
-  let H = 42.0 * size * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   let foot = vec3f(s0.x, groundY(s0.xy) + s0.z, s0.y);
+  // near, a wisp some 26 m tall (wood smoke thins out within a few house heights); from 150 m on it grows back to the
+  // 42 m column that marks a village from afar
+  let Hn = mix(26.0, 42.0, smoothstep(150.0, 1000.0, distance(F.cam.xyz, foot))) * size;
+  let H = Hn * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
   let ws = F.wind.z;
   let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 6.0, 0.12, 2.5);
@@ -13822,7 +14231,11 @@ fn sNoise(p : vec2f) -> f32 {
   let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
   let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
   let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
-  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * 0.6 * clamp(v.k.x, 0.0, 1.0);
+  // (near it thins out faster as it rises, a wisp rather than a pillar, but stays plain to see low down: smoke is a
+  // sign of life in a village)
+  let dist = distance(F.cam.xyz, v.world); let near = 1.0 - smoothstep(150.0, 1000.0, dist);
+  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * mix(0.6, 0.75, near) * clamp(v.k.x, 0.0, 1.0);
+  a *= 1.0 - near * 0.4 * smoothstep(0.3, 0.95, t);
   // (widened far off: fainter by as much, but not below a half, so it still shows)
   a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
   if (a < 0.004) { discard; }
@@ -13832,7 +14245,9 @@ fn sNoise(p : vec2f) -> f32 {
   let base = mix(vec3f(0.62, 0.65, 0.72), vec3f(0.82, 0.83, 0.86), t);
   let sun = mix(F.sunColor.rgb, vec3f(dot(F.sunColor.rgb, vec3f(0.333))), 0.5) * F.sunColor.a;   // (half its warmth: smoke greys the light)
   var col = base * (sun * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.6 + vec3f(0.08));
-  col = airBetween(col, v.world, view, distance(F.cam.xyz, v.world));
+  // (toward its top it takes the colour of the air it is thinning into)
+  col = mix(col, airColor(view), 0.25 * t * t);
+  col = airBetween(col, v.world, view, dist);
   return vec4f(col * a, a);
 }
 `
@@ -15825,6 +16240,23 @@ var smooth2 = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 var SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
+var DRAW_FLOATS = 12;
+var NEAR_FIELD = 1500;
+var PATH_PIECE = 24;
+var PATH_GROW = 0.06;
+var PATH_FAR = 160 / PATH_GROW;
+var MAX_NEAR_FIELDS = 512;
+var MAX_GROUND_DRAW = MAX_GROUND + 1024;
+var ROOF_RISE = [0.4, 2.8, 2.1, 3.3, 1.6, 1.5];
+var ROOF_BY = [1, 1, 1, 2, 0, 1];
+var CANON_D = [5, 5, 5.5, 12, 1.8, 5.5];
+function boxSeen(p, x0, y0, z0, x1, y1, z1) {
+  for (let i = 0; i < 16; i += 4) {
+    const a = p[i], b = p[i + 1], c = p[i + 2];
+    if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+  }
+  return true;
+}
 var FolkDraw = class {
   constructor(engine2) {
     this.engine = engine2;
@@ -15855,6 +16287,20 @@ var FolkDraw = class {
     this._nMarks = 0;
     this._nHouses = 0;
     this._nShots = 0;
+    this._houseRows = new Float32Array(MAX_HOUSES * HOUSE_FLOATS);
+    this._seen = new Uint8Array(MAX_CREATURES);
+    this._bodyH = new Float32Array(20);
+    this._bodyL = new Float32Array(20);
+    for (let k = 0; k < 20; k++) {
+      const b = folkBody(k);
+      this._bodyH[k] = b.height;
+      this._bodyL[k] = Math.max(b.length, b.width);
+    }
+    this._gFar = new Float32Array(MAX_GROUND_DRAW * DRAW_FLOATS);
+    this._gNear = new Float32Array(MAX_NEAR_FIELDS * DRAW_FLOATS);
+    this._nNear = 0;
+    this.cull = true;
+    this.stats = { culledCreatures: 0, culledHouses: 0, culledShadows: 0, culledGround: 0, nearFields: 0, pathPieces: 0, idxVerts: 0, groundVerts: 0 };
     this.poser = new PeoplePoser(MAX_CREATURES);
     this._people = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
     this._posed = new Float32Array((MAX_CREATURES + 1) * PERSON_FLOATS);
@@ -15978,14 +16424,16 @@ var FolkDraw = class {
     device.queue.writeBuffer(this.mFar, 0, fm);
     this.nFarVerts = fm.length / 4;
     this.bFar = device.createBuffer({ label: "far houses", size: MAX_FAR * FAR_FLOATS * 4, usage: VB });
-    this.bGround = device.createBuffer({ label: "village ground", size: MAX_GROUND * GROUND_FLOATS * 4, usage: VB });
+    this.bGround = device.createBuffer({ label: "village ground", size: MAX_GROUND_DRAW * DRAW_FLOATS * 4, usage: VB });
+    this.bGroundNear = device.createBuffer({ label: "village ground near", size: MAX_NEAR_FIELDS * DRAW_FLOATS * 4, usage: VB });
     this.bFences = device.createBuffer({ label: "fences", size: MAX_FENCES * FENCE_FLOATS * 4, usage: VB });
     this.bSmoke = device.createBuffer({ label: "chimney smoke", size: MAX_SMOKE * SMOKE_FLOATS * 4, usage: VB });
     const lay = [engine2.lFrame, this.vLayout];
     const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: "instance", attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: "float32x4" })) });
-    [this.pFar, this.pGround, this.pFences, this.pSmoke] = await Promise.all([
+    [this.pFar, this.pGround, this.pGroundNear, this.pFences, this.pSmoke] = await Promise.all([
       renderPipeline(device, "far houses", lay, FAR_HOUSES, { buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }, inst(1, 4, 64)], targets: target, depth: depthState, cullMode: "none" }),
-      renderPipeline(device, "village ground", lay, FIELDS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, "village ground", lay, FIELDS, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, "village ground near", lay, FIELDS_NEAR, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }),
       renderPipeline(device, "fences", lay, FENCES, { buffers: [inst(0, 2, 32)], targets: target, depth: depthState, cullMode: "none" }),
       renderPipeline(device, "chimney smoke", lay, SMOKE, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over })
     ]);
@@ -15995,16 +16443,49 @@ var FolkDraw = class {
   prepare(cam, viewH) {
     const Cr = this.creatures, rows = this._rows, fam = this._fam, first = this._first, Sd = this._shadows, Mk = this._marks;
     const n = Math.min(Math.max(this.nCreatures | 0, 0), MAX_CREATURES);
-    const cx = cam.x, cy = cam.y, cz = cam.z;
+    const cx = cam.x, cy = cam.y, cz = cam.z, st = this.stats, seen = this._seen;
     this._glide();
     const rP = this.reachPeople, rA = this.reachAnimals, cutP = rP, cutA = rA;
+    const mpp = 2 * Math.tan((cam.fov || 1.08) / 2) / Math.max(viewH || 540, 1);
+    const E = this.engine, lod = E.lod, P = this.cull && lod && lod._planes && (!E.parts || E.parts.terrain !== false) ? lod._planes : null;
+    const fu = E.frameUBO && E.frameUBO.data, sunY = fu ? fu[37] : 1, sunXZ = fu ? hyp2(fu[36], fu[38]) : 0;
+    const castK = Math.min(3, sunXZ / Math.max(sunY, 0.25)) * (sunY > 0.05 ? 1 : 0);
+    st.culledCreatures = 0;
+    st.culledHouses = 0;
+    st.culledShadows = 0;
     fam[0] = fam[1] = fam[2] = fam[3] = 0;
     for (let i = 0; i < n; i++) {
-      const o = i * CREATURE_FLOATS;
-      let f = familyOf(Math.round(Cr[o + 4]));
+      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]);
+      let f = familyOf(kind);
+      seen[i] = 0;
       if (f < 0) continue;
-      const dx = Cr[o] - cx, dy = Cr[o + 1] - cy, dz = Cr[o + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+      const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
+      const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > (f === FAMILY_PEOPLE ? cutP * cutP : cutA * cutA)) continue;
+      if (P) {
+        const sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, pxm = Math.sqrt(d2) * mpp;
+        let R, top;
+        if (f === FAMILY_PEOPLE) {
+          const gr = 1 + smooth2(0.06, 0.55, pxm) + 0.35 * smooth2(0.55, 1, pxm);
+          R = 2 * sc * gr;
+          top = 2 * sc * gr;
+        } else if (f === FAMILY_SMALL) {
+          const big = kind === 18 ? this.ubo.data[1] : 1;
+          R = 1.2 * sc * big;
+          top = R;
+        } else {
+          const L3 = Math.max(this._bodyL[kind], this._bodyH[kind]) * sc, grow = Math.min(3.2, Math.max(1, pxm * 7 / L3));
+          R = L3 * grow;
+          top = this._bodyH[kind] * sc * grow;
+        }
+        if (Cr[o + 19] > 0.01 && d2 < 150 * 150) top += 2.5;
+        if (!boxSeen(P, x - R - 0.5, y - 1, z - R - 0.5, x + R + 0.5, y + top + 0.5, z + R + 0.5)) {
+          st.culledCreatures++;
+          seen[i] = 2;
+          continue;
+        }
+      }
+      seen[i] = 1;
       if (f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE) f = FAMILY_BEASTS_FAR;
       fam[f]++;
     }
@@ -16018,53 +16499,62 @@ var FolkDraw = class {
     at[2] = first[2];
     at[3] = first[3];
     let ns = 0, nm = 0;
-    const mpp = 2 * Math.tan((cam.fov || 1.08) / 2) / Math.max(viewH || 540, 1);
     for (let i = 0; i < n; i++) {
-      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]);
-      let f = familyOf(kind);
-      if (f < 0) continue;
+      const vis = seen[i];
+      if (!vis) continue;
+      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]), f = familyOf(kind);
       const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
       const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > (f === FAMILY_PEOPLE ? cutP * cutP : cutA * cutA)) continue;
-      const slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++, r = slot * CREATURE_FLOATS;
-      for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
+      let slot = -1;
       const R = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R * R ? Math.max(1e-3, 1 - smooth2(0.85 * R, R, Math.sqrt(d2))) : 1;
-      if (f === FAMILY_PEOPLE) this._fadeP[slot] = fade;
-      else if (fade < 1) rows[r + 20] = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade;
+      if (vis === 1) {
+        slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++;
+        const r = slot * CREATURE_FLOATS;
+        for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
+        if (f === FAMILY_PEOPLE) this._fadeP[slot] = fade;
+        else if (fade < 1) rows[r + 20] = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade;
+      }
       const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade, above = y - Cr[o + 22];
       const cs = Math.cos(yaw), sn = Math.sin(yaw);
-      let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1;
+      let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1, tall;
       if (f === FAMILY_PEOPLE) {
         const pxm = Math.sqrt(d2) * mpp;
         gr = 1 + smooth2(0.06, 0.55, pxm) + 0.35 * smooth2(0.55, 1, pxm);
         hl = (0.3 + 0.62 * tilt) * sc * gr;
         hw = (0.3 + 0.05 * tilt) * sc * gr;
         oz = 0.85 * tilt * sc * gr;
+        tall = 1.74 * sc * gr;
       } else if (f === FAMILY_SMALL) {
         const big = kind === 18 ? this.ubo.data[1] : 1;
         hl = 0.2 * sc * big;
         hw = (kind === 18 ? 0.17 : 0.1) * sc * big;
         dark = 0.42;
+        tall = this._bodyH[kind] * sc * big;
       } else {
         const a = ANIMALS[kind], grow = Math.min(3.2, Math.max(1, Math.sqrt(d2) * mpp * 7 / (Math.max(a.body[0], a.body[3]) * sc)));
         hl = a.body[0] * 0.62 * sc * grow;
         hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc * grow;
         dark = 0.55;
+        tall = this._bodyH[kind] * sc * grow;
       }
       dark *= 1 - smooth2(0.2, kind === 18 ? 6 : 3.5, above);
+      tall *= 1 - 0.8 * tilt;
       if (dark > 0.02 && ns < SHADOW_MAX) {
-        const s = ns++ * 8;
-        Sd[s] = x - sn * oz;
-        Sd[s + 1] = z + cs * oz;
-        Sd[s + 2] = Cr[o + 22];
-        Sd[s + 3] = yaw;
-        Sd[s + 4] = hl;
-        Sd[s + 5] = hw;
-        Sd[s + 6] = dark;
-        Sd[s + 7] = 0;
+        const sx = x - sn * oz, sz = z + cs * oz, gy = Cr[o + 22], cast = castK * tall, Rs = Math.max(hl, hw) + cast + 0.5;
+        if (vis === 1 || !P || boxSeen(P, sx - Rs, gy - cast - 2, sz - Rs, sx + Rs, gy + cast + 2, sz + Rs)) {
+          const s = ns++ * 8;
+          Sd[s] = sx;
+          Sd[s + 1] = sz;
+          Sd[s + 2] = tall;
+          Sd[s + 3] = yaw;
+          Sd[s + 4] = hl;
+          Sd[s + 5] = hw;
+          Sd[s + 6] = dark;
+          Sd[s + 7] = 0;
+        } else st.culledShadows++;
       }
       const mark = Cr[o + 19];
-      if (mark > 0.01 && d2 < 150 * 150 && dx * cam.dx + dy * cam.dy + dz * cam.dz > 0 && nm < MAX_CREATURES) {
+      if (vis === 1 && mark > 0.01 && d2 < 150 * 150 && dx * cam.dx + dy * cam.dy + dz * cam.dz > 0 && nm < MAX_CREATURES) {
         const mk = Math.min(4, Math.ceil(mark - 1e-4)), alpha = Math.min(1, 1 - (mk - mark));
         let hy, hz, ring;
         if (f === FAMILY_PEOPLE) {
@@ -16096,27 +16586,41 @@ var FolkDraw = class {
         Mk[s + 7] = ring * sc;
       }
     }
-    const H = this.houses, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
-    for (let i = 0; i < nh && ns < SHADOW_MAX; i++) {
-      const o = i * HOUSE_FLOATS, s = ns++ * 8, style = Math.round(H[o + 7]);
-      const round = style === 4 || style === 5;
-      Sd[s] = H[o];
-      Sd[s + 1] = H[o + 2];
-      Sd[s + 2] = H[o + 1];
+    const H = this.houses, HR2 = this._houseRows, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
+    let nhv = 0;
+    for (let i = 0; i < nh; i++) {
+      const o = i * HOUSE_FLOATS, style = Math.min(5, Math.max(0, Math.round(H[o + 7]))), x = H[o], y = H[o + 1], z = H[o + 2];
+      const W = H[o + 4], D = H[o + 5], by = ROOF_BY[style];
+      const tall = Math.max(H[o + 6], 0.3) + ROOF_RISE[style] * (by === 1 ? D / CANON_D[style] : by === 2 ? W / 9 : 1);
+      const half = 0.5 * hyp2(W, D) + 0.8;
+      if (!P || boxSeen(P, x - half, y - Math.max(H[o + 14], 0) - 1, z - half, x + half, y + tall + 2.5, z + half)) {
+        for (let k = 0; k < HOUSE_FLOATS; k++) HR2[nhv * HOUSE_FLOATS + k] = H[o + k];
+        nhv++;
+      } else st.culledHouses++;
+      if (ns >= SHADOW_MAX) continue;
+      const cast = castK * tall, Rs = half + cast + 0.5;
+      if (P && !boxSeen(P, x - Rs, y - cast - 3, z - Rs, x + Rs, y + cast + 3, z + Rs)) {
+        st.culledShadows++;
+        continue;
+      }
+      const s = ns++ * 8, round = style === 4 || style === 5;
+      Sd[s] = x;
+      Sd[s + 1] = z;
+      Sd[s + 2] = tall;
       Sd[s + 3] = H[o + 3];
-      Sd[s + 4] = H[o + 5] / 2 + (round ? 0.5 : 0.7);
-      Sd[s + 5] = H[o + 4] / 2 + (round ? 0.5 : 0.7);
+      Sd[s + 4] = D / 2 + (round ? 0.5 : 0.7);
+      Sd[s + 5] = W / 2 + (round ? 0.5 : 0.7);
       Sd[s + 6] = 0.34;
       Sd[s + 7] = round ? 0 : 1;
     }
     this._nShadows = ns;
     this._nMarks = nm;
-    this._nHouses = nh;
+    this._nHouses = nhv;
     this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
     const q = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
     if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
     if (fam[0]) {
-      const now = this.engine.time || 0, fno = this.engine.frameNo || 0, odd = fno & 1, PF = this._posedFrame, P = this._people, PC = this._posed, PA = this._posedAt;
+      const now = this.engine.time || 0, fno = this.engine.frameNo || 0, odd = fno & 1, PF = this._posedFrame, P2 = this._people, PC = this._posed, PA = this._posedAt;
       let posed = 0;
       for (let i = 0; i < fam[0]; i++) {
         const r = i * CREATURE_FLOATS, o = i * PERSON_FLOATS, slot = Math.floor(rows[r + 23]);
@@ -16124,22 +16628,22 @@ var FolkDraw = class {
         const keep = slot > 0 && slot <= MAX_CREATURES && (slot & 1) !== odd && dx * dx + dy * dy + dz * dz > POSE_HALF * POSE_HALF && fno - PF[slot] <= 2 && PA[slot * 4] === rows[r + 7] && PA[slot * 4 + 1] === rows[r + 10] && PA[slot * 4 + 2] === rows[r + 15] && PA[slot * 4 + 3] === rows[r + 21];
         if (keep) {
           const c = slot * PERSON_FLOATS;
-          for (let k = 0; k < PERSON_FLOATS; k++) P[o + k] = PC[c + k];
-          P[o] = rows[r];
-          P[o + 1] = rows[r + 1];
-          P[o + 2] = rows[r + 2];
-          P[o + 3] = rows[r + 3];
-          P[o + 6] = Math.min(1, Math.max(0, rows[r + 13]));
-          P[o + 7] = Math.min(1, Math.max(0, rows[r + 14]));
-          P[o + 8] = Math.min(1, Math.max(0, rows[r + 16]));
-          P[o + 9] = Math.min(1, Math.max(0, rows[r + 17]));
-          P[o + 10] = Math.min(1, Math.max(0, rows[r + 18]));
+          for (let k = 0; k < PERSON_FLOATS; k++) P2[o + k] = PC[c + k];
+          P2[o] = rows[r];
+          P2[o + 1] = rows[r + 1];
+          P2[o + 2] = rows[r + 2];
+          P2[o + 3] = rows[r + 3];
+          P2[o + 6] = Math.min(1, Math.max(0, rows[r + 13]));
+          P2[o + 7] = Math.min(1, Math.max(0, rows[r + 14]));
+          P2[o + 8] = Math.min(1, Math.max(0, rows[r + 16]));
+          P2[o + 9] = Math.min(1, Math.max(0, rows[r + 17]));
+          P2[o + 10] = Math.min(1, Math.max(0, rows[r + 18]));
         } else {
-          this.poser.pose(rows, r, P, o, now);
+          this.poser.pose(rows, r, P2, o, now);
           posed++;
           if (slot > 0 && slot <= MAX_CREATURES) {
             const c = slot * PERSON_FLOATS;
-            for (let k = 0; k < PERSON_FLOATS; k++) PC[c + k] = P[o + k];
+            for (let k = 0; k < PERSON_FLOATS; k++) PC[c + k] = P2[o + k];
             PA[slot * 4] = rows[r + 7];
             PA[slot * 4 + 1] = rows[r + 10];
             PA[slot * 4 + 2] = rows[r + 15];
@@ -16147,12 +16651,12 @@ var FolkDraw = class {
             PF[slot] = fno;
           }
         }
-        P[o + 4] *= this._fadeP[i];
+        P2[o + 4] *= this._fadeP[i];
       }
       this.posedNow = posed;
-      q.writeBuffer(this.bPeople, 0, P, 0, fam[0] * PERSON_FLOATS);
+      q.writeBuffer(this.bPeople, 0, P2, 0, fam[0] * PERSON_FLOATS);
     }
-    if (nh) q.writeBuffer(this.bHouses, 0, H, 0, nh * HOUSE_FLOATS);
+    if (nhv) q.writeBuffer(this.bHouses, 0, HR2, 0, nhv * HOUSE_FLOATS);
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
     if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
     if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
@@ -16162,11 +16666,57 @@ var FolkDraw = class {
     vn[2] = Math.min(Math.max(this.nFences | 0, 0), MAX_FENCES);
     vn[3] = Math.min(Math.max(this.nSmoke | 0, 0), MAX_SMOKE);
     if (this.bFar) {
+      this._prepareGround(cx, cy, cz, vn[1], P);
       if (vn[0]) q.writeBuffer(this.bFar, 0, this.far, 0, vn[0] * FAR_FLOATS);
-      if (vn[1]) q.writeBuffer(this.bGround, 0, this.ground, 0, vn[1] * GROUND_FLOATS);
+      if (vn[1]) q.writeBuffer(this.bGround, 0, this._gFar, 0, vn[1] * DRAW_FLOATS);
+      if (this._nNear) q.writeBuffer(this.bGroundNear, 0, this._gNear, 0, this._nNear * DRAW_FLOATS);
       if (vn[2]) q.writeBuffer(this.bFences, 0, this.fences, 0, vn[2] * FENCE_FLOATS);
       if (vn[3]) q.writeBuffer(this.bSmoke, 0, this.smoke, 0, vn[3] * SMOKE_FLOATS);
     }
+  }
+  // What lies on the land, as drawn (see DRAW_FLOATS): the game's rows (left as they are: the grass reads them too)
+  // copied with the stretch each piece covers, those out of view left out, near fields to the fine grid's rows and
+  // near paths cut into pieces. Sets this._v[1] (rows on the coarse grid) and this._nNear.
+  _prepareGround(cx, cy, cz, n, P) {
+    const G3 = this.ground, A = this._gFar, B2 = this._gNear, st = this.stats, lod = this.engine.lod, map2 = this.engine.map;
+    const fine = (this.engine.farFolk ?? 0) < 2, y0 = lod ? lod.yMin : -1e4, y1 = lod ? lod.yMax : 1e4;
+    let na = 0, nb = 0, cut = 0, culled = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * GROUND_FLOATS, x = G3[o], z = G3[o + 1], hl = G3[o + 4], hw = G3[o + 5], R = hyp2(hl, hw) + 2;
+      const dh = Math.max(hyp2(x - cx, z - cz) - R, 0), rim = Math.max(0.6, hyp2(dh, cy - y1) * 6e-3);
+      if (P && !boxSeen(P, x - R - rim, y0, z - R - rim, x + R + rim, y1, z + R + rim)) {
+        culled++;
+        continue;
+      }
+      const d = map2 && dh < PATH_FAR ? Math.max(hyp3(x - cx, cy - map2.solidAt(x, z), z - cz) - R, 0) : dh;
+      const kind = Math.round(G3[o + 3]);
+      if (kind !== 0 && fine && d < (this.nearField ?? NEAR_FIELD) && nb < MAX_NEAR_FIELDS) {
+        const b = nb++ * DRAW_FLOATS;
+        for (let k = 0; k < 8; k++) B2[b + k] = G3[o + k];
+        B2[b + 8] = -hl;
+        B2[b + 9] = hl;
+        B2[b + 10] = 0;
+        B2[b + 11] = 0;
+        continue;
+      }
+      let pieces = kind === 0 ? Math.ceil(2 * hl / Math.max(PATH_PIECE, d * PATH_GROW)) : 1;
+      if (na + pieces > MAX_GROUND_DRAW) pieces = 1;
+      if (na >= MAX_GROUND_DRAW) break;
+      for (let p = 0; p < pieces; p++) {
+        const a = na++ * DRAW_FLOATS;
+        for (let k = 0; k < 8; k++) A[a + k] = G3[o + k];
+        A[a + 8] = p === 0 ? -hl : -hl + 2 * hl * p / pieces;
+        A[a + 9] = p === pieces - 1 ? hl : -hl + 2 * hl * (p + 1) / pieces;
+        A[a + 10] = 0;
+        A[a + 11] = 0;
+      }
+      if (pieces > 1) cut += pieces;
+    }
+    this._v[1] = na;
+    this._nNear = nb;
+    st.culledGround = culled;
+    st.nearFields = nb;
+    st.pathPieces = cut;
   }
   // The window the simulation holds moved through the world: every row in use moves the other way with it (so the
   // game need not move them itself; it may simply write them afresh each frame from its own, moved, state).
@@ -16216,6 +16766,7 @@ var FolkDraw = class {
     return !p || p[part] !== false;
   }
   drawSolid(pass, c) {
+    this.stats.idxVerts = 0;
     if (!this._on("folkNear")) return;
     const fam = this._fam, first = this._first;
     if (!(fam[0] + fam[1] + fam[2] + fam[3] + this._nHouses + this._nShots)) return;
@@ -16231,6 +16782,7 @@ var FolkDraw = class {
       pass.drawIndexed(m.count, fam[f], 0, 0, f === FAMILY_PEOPLE ? 0 : first[f]);
       c.draws++;
       c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
+      this.stats.idxVerts += m.count * fam[f];
     }
     if (this._nHouses) {
       const m = this.mHouses;
@@ -16241,6 +16793,7 @@ var FolkDraw = class {
       pass.drawIndexed(m.count, this._nHouses);
       c.draws++;
       c.tris += this.shown[3] * this._nHouses;
+      this.stats.idxVerts += m.count * this._nHouses;
     }
     if (this._nShots) {
       const m = this.mShots;
@@ -16251,17 +16804,18 @@ var FolkDraw = class {
       pass.drawIndexed(m.count, this._nShots);
       c.draws++;
       c.tris += this.shown[4] * this._nShots;
+      this.stats.idxVerts += m.count * this._nShots;
     }
   }
-  // The soft shadows on the ground (after the land).
+  // The soft shadows on the ground (after the land): under each creature and house, and cast away from the sun.
   drawShadows(pass, c) {
     if (!this._nShadows || !this._on("folkNear")) return;
     pass.setBindGroup(1, this._group());
     pass.setPipeline(this.pShadows);
     pass.setVertexBuffer(0, this.bShadows);
-    pass.draw(54, this._nShadows);
+    pass.draw(108, this._nShadows);
     c.draws++;
-    c.tris += 18 * this._nShadows;
+    c.tris += 36 * this._nShadows;
   }
   // The marks over heads (last: they write no depth, so the sky must already be drawn).
   drawMarks(pass, c) {
@@ -16300,14 +16854,25 @@ var FolkDraw = class {
   }
   // Fields, paths, roads and trodden ground (after the land, before the shadows)
   drawGround(pass, c) {
-    const n = this._v[1];
-    if (!this.pGround || !n || !this._on("folkGround") || !this._on("folkFar")) return;
+    const n = this._v[1], nn = this._nNear;
+    this.stats.groundVerts = 0;
+    if (!this.pGround || !(n + nn) || !this._on("folkGround") || !this._on("folkFar")) return;
     pass.setBindGroup(1, this._vGroup());
-    pass.setPipeline(this.pGround);
-    pass.setVertexBuffer(0, this.bGround);
-    pass.draw(96, n);
-    c.draws++;
-    c.tris += n * 32;
+    if (nn) {
+      pass.setPipeline(this.pGroundNear);
+      pass.setVertexBuffer(0, this.bGroundNear);
+      pass.draw(864, nn);
+      c.draws++;
+      c.tris += nn * 288;
+    }
+    if (n) {
+      pass.setPipeline(this.pGround);
+      pass.setVertexBuffer(0, this.bGround);
+      pass.draw(96, n);
+      c.draws++;
+      c.tris += n * 32;
+    }
+    this.stats.groundVerts = n * 96 + nn * 864;
   }
   // Chimney smoke (after the sky: it writes no depth)
   drawSmoke(pass, c) {
@@ -16321,7 +16886,7 @@ var FolkDraw = class {
     c.tris += n * 16;
   }
   destroy() {
-    for (const b of [this.mFar, this.bFar, this.bGround, this.bFences, this.bSmoke]) b?.destroy();
+    for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
     for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) {
       m.vb.destroy();
       m.ib.destroy();
@@ -16820,7 +17385,7 @@ var LoadUnit = class {
 
 // src/gpu/engine.js
 var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
-var CLOUD_STEPS = [30, 22, 15];
+var CLOUD_STEPS = [30, 22, 15, 10];
 var SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 var mod = (a, m) => a - Math.floor(a / m) * m;
 var ss = (a, b, x) => {
@@ -17093,7 +17658,7 @@ var Engine = class {
     await this.plants.load(map2, this.hdrFormat, depthState);
     this.flowers = new Flowers(this);
     await this.flowers.load(map2, this.hdrFormat, depthState);
-    this._seen = (x, z, s) => this.lod._visible(x, z, s);
+    this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, "Preparing the sky");
     this.pSky = await renderPipeline(device, "sky", [this.lFrame], SKY_PASS, {
       targets: [{ format: this.hdrFormat }],
@@ -17189,7 +17754,7 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
@@ -17202,6 +17767,7 @@ var Engine = class {
       this._tUnit = nS + 3;
       this._tResolve = nS + 4;
       this._tFarLight = nS + 5;
+      this._tAir = nS + 6;
       this.clockSlot = names.indexOf("sim: light");
     }
     progress(1, "Ready");
@@ -17268,6 +17834,7 @@ var Engine = class {
       this.sim.giantsOn = false;
       this.sim.grassOn = false;
     }
+    this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn) && (this.plantReach ?? 1) > 0.36);
     const u = this.frameUBO.data, sky = scene2.sky;
     u.set(cam.viewProj, 0);
     u.set(cam.invViewProj, 16);
@@ -17402,6 +17969,7 @@ var Engine = class {
     u.set(this.grass, 256);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
+    u[416] = this.farShape ?? 1;
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this._cloudPix = h / (2 * hhv);
@@ -17414,6 +17982,8 @@ var Engine = class {
     p[3] = (h - 0.5) / this.ch;
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
+    this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
+    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -17482,6 +18052,7 @@ var Engine = class {
     }
     this.bgFrame = this.bgFrames[cur];
     this.cloudCur = prev;
+    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? this._airDesc ??= () => this.timer.compute(this._tAir) : void 0);
     const mp = enc.beginRenderPass(this._mainPass);
     c.passes++;
     if (timer) timer.mark(this._tMain);
@@ -17732,7 +18303,8 @@ var Engine = class {
     this.cloudPrev = true;
   }
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
-  // lag); the shadow map and the history are made afresh next frame.
+  // lag); the shadow map is marched afresh next frame. (The history is kept: started afresh it shows the start-up
+  // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   resetSky() {
     const fx2 = this.skyFx;
     fx2.storm.fill(0);
@@ -17740,7 +18312,6 @@ var Engine = class {
     fx2.push.fill(0);
     fx2.lag.fill(0);
     if (this._shadowRef) this._shadowRef.ok = false;
-    this.cloudPrev = null;
   }
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
   _cloudGroundAt() {
@@ -17835,6 +18406,11 @@ var Engine = class {
       const v = this[k];
       if (v && typeof v.destroy === "function" && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy();
     }
+    this.map = null;
+    this.sim = null;
+    this.plants = null;
+    this.flowers = null;
+    this.folk = null;
   }
 };
 
@@ -18188,7 +18764,8 @@ var Benchmark = class {
     this.topMs[i] = ms[top] || 0;
     if (this.costTag[i] >= 0) this._costSample(i, this.costTag[i], ms);
     if (this.refMs[i] > 0) this._lastRef = this.refMs[i];
-    const ref = this.h.ref ? this.h.ref() : 0, clock2 = ref > 0 && this._lastRef > 0 ? Math.min(1, ref / this._lastRef) : 1;
+    const g = this.h.governor, lastRef = g && g.lastRef > 0 ? g.lastRef : this._lastRef;
+    const ref = this.h.ref ? this.h.ref() : 0, clock2 = ref > 0 && lastRef > 0 ? Math.min(1, ref / lastRef) : 1;
     if (this.mode[i] === COSTING && this.cost) {
       let w = 0;
       for (let k = 0; k < ms.length; k++) if (this.slotGroup[k] >= 0) w += ms[k];
@@ -18472,9 +19049,12 @@ var Benchmark = class {
     const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2), pc = (v) => Math.round(100 * v) + "%";
     const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(Math.floor(t % 60)).padStart(2, "0");
     const clockOf = (a, b) => {
-      const v = [];
-      for (let k = a; k < b; k++) if (this.refMs[k] > 0) v.push(this.refMs[k]);
-      return ref > 0 && v.length ? Math.min(1, ref / median(v)) : 0;
+      let sum = 0, cnt = 0;
+      for (let k = a; k < b; k++) if (this.refMs[k] > 0) {
+        sum += this.refMs[k];
+        cnt++;
+      }
+      return ref > 0 && cnt ? Math.min(1, ref / (sum / cnt)) : 0;
     };
     const L3 = [];
     L3.push(`=== BIOMES ${info.title || "BENCH"} build ${info.build} ${(/* @__PURE__ */ new Date()).toISOString()} ===`);
@@ -18490,6 +19070,8 @@ var Benchmark = class {
       const ck = clockOf(10, n);
       L3.push(`GPU at work per frame (its own stopwatch), ms: mean ${f1(bz.mean)} p50 ${f1(bz.p50)} p95 ${f1(bz.p95)} max ${f1(bz.max)} = ${pc(bz.mean / target)} of the frame`);
       L3.push(`full-clock reference: stage ${f2(ref)} ms, one load unit ${unitRef ? unitRef.toFixed(3) : "?"} ms (learned in a burst while loading); governor's ceiling at the end: ${f1(info.cap)} ms of work`);
+      const qs = smallestStep(pick2(this.refMs, (i) => play2(i) && this.refMs[i] > 0));
+      L3.push(`reference stage's raw readings: ${qs.n}, ${qs.distinct} different; smallest step between two of them ${qs.step ? (qs.step * 1e3).toFixed(2) + " us" : "-"} (the timer's quantum if it has one: about 0.001 us means none)`);
     }
     const hist = /* @__PURE__ */ new Map();
     let mpSum = 0, mpN = 0;
@@ -18669,6 +19251,18 @@ Benchmark.prototype.costsReport = function() {
   L3.push("=== end ===");
   return L3.join("\n");
 };
+function smallestStep(readings) {
+  const a = Float64Array.from(readings).filter((v) => v > 0).sort();
+  let step = 0, distinct = a.length ? 1 : 0;
+  for (let k = 1; k < a.length; k++) {
+    const d = a[k] - a[k - 1];
+    if (d > 5e-7) {
+      distinct++;
+      if (!step || d < step) step = d;
+    }
+  }
+  return { step, distinct, n: a.length };
+}
 function median(a) {
   if (!a.length) return 0;
   const b = Float64Array.from(a).sort();
@@ -20260,7 +20854,6 @@ var Folk = class {
   }
   _sleep(v) {
     const st = this.state.get(v.id);
-    st.damage = v.houses.map((h) => h.damage);
     st.burnt = [];
     for (const h of v.houses) st.burnt[h.i] = h.burnt;
     const dmg = [];
@@ -20505,11 +21098,11 @@ var Folk = class {
     this.villages.push(v);
     return v;
   }
-  // ---- what the simulation answered for a creature, house or shot (null until its first answer has come back)
+  // ---- where in sim.folkData the simulation's answer for a creature, house or shot starts (-1 until its first answer
+  // has come back). An offset, not a view: a subarray per entity per frame was garbage.
   _answer(e, sim) {
-    if (sim.folkGot <= e.since || e.slot === void 0) return null;
-    const o = e.slot * FOLK_OUT * 4, d = sim.folkData;
-    return d.subarray(o, o + FOLK_OUT * 4);
+    if (sim.folkGot <= e.since || e.slot === void 0) return -1;
+    return e.slot * FOLK_OUT * 4;
   }
   // asks the simulation about everyone's spot for next time
   _ask(sim) {
@@ -20562,9 +21155,9 @@ var Folk = class {
   // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
   // turned back; while it stands its people can hide in it
   _house(h, dt, ctx, sense) {
-    const d = this._answer(h, ctx.sim), wasDamage = h.damage, wasFire = h.fire;
-    if (d) {
-      const fire = d[3], temp = d[4], wind = hyp4(d[6], d[7]), g = d[8], chr = d[12], flat = d[13], shock = hyp4(d[16], d[17]), fuel = d[19];
+    const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage, wasFire = h.fire;
+    if (a >= 0) {
+      const fire = d[a + 3], temp = d[a + 4], wind = hyp4(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp4(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
@@ -20574,7 +21167,7 @@ var Folk = class {
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
       if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
-      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[18] * 4, 0, 1);
+      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
     }
     for (const e of sense.harm) {
       const dd = hyp4(e.x - h.x, e.z - h.z);
@@ -20609,26 +21202,26 @@ var Folk = class {
       c.speed = 0;
       return;
     }
-    const d = this._answer(c, sim);
+    const a = this._answer(c, sim), d = sim.folkData;
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx2 = 0, fz = 0, sx = 0, sz = 0, snow = 0;
-    if (d) {
-      depth = d[1];
-      ice = d[2];
-      fire = d[3];
-      temp = d[4];
-      wx = d[6];
-      wz = d[7];
-      g = d[8];
-      px = d[9];
-      py = d[10];
-      pz = d[11];
-      flat = d[13];
-      fx2 = d[14];
-      fz = d[15];
-      sx = d[16];
-      sz = d[17];
-      snow = d[18];
-      c.fix += (d[0] - map2.solidAt(c.qx, c.qz) - c.fix) * 0.3;
+    if (a >= 0) {
+      depth = d[a + 1];
+      ice = d[a + 2];
+      fire = d[a + 3];
+      temp = d[a + 4];
+      wx = d[a + 6];
+      wz = d[a + 7];
+      g = d[a + 8];
+      px = d[a + 9];
+      py = d[a + 10];
+      pz = d[a + 11];
+      flat = d[a + 13];
+      fx2 = d[a + 14];
+      fz = d[a + 15];
+      sx = d[a + 16];
+      sz = d[a + 17];
+      snow = d[a + 18];
+      c.fix += (d[a] - map2.solidAt(c.qx, c.qz) - c.fix) * 0.3;
     }
     const ground = map2.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp4(wx, wz), shock = hyp4(sx, sz);
@@ -20722,7 +21315,7 @@ var Folk = class {
       if (c.rise > 0) c.tilt = Math.max(0, c.tilt - dt * 5);
       const limp = c.air && !K.bird && (c.out > 0 || c.hp < K.hp * 0.35 || Math.abs(c.spin) > 3.5) ? 1 : 0;
       c.limp += (limp - c.limp) * Math.min(1, dt * 4);
-      if (!K.bird) this._blendAct(c, dt0);
+      if (!K.bird) this._blendAct(c, dt);
     }
     if (!c.air) {
       c.tumble *= Math.exp(-dt * 6);
@@ -21572,13 +22165,13 @@ var Folk = class {
       if (s.fade <= 0) s.gone = true;
       return;
     }
-    const d = this._answer(s, sim);
+    const a = this._answer(s, sim), d = sim.folkData;
     let wx = 0, wz = 0, fire = 0, wpy = 0;
-    if (d) {
-      wx = d[6];
-      wz = d[7];
-      fire = d[3];
-      wpy = d[10] - G2 * (d[8] - 1);
+    if (a >= 0) {
+      wx = d[a + 6];
+      wz = d[a + 7];
+      fire = d[a + 3];
+      wpy = d[a + 10] - G2 * (d[a + 8] - 1);
     }
     if (fire > 0.4 && s.kind !== 2) {
       s.gone = true;
@@ -22190,10 +22783,18 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await pacer.calibrate();
     shell.loading("Loading", 0.08, "Building the land");
+    playing = false;
+    if (governor) governor.saveLevels();
     if (stream) {
       stream.destroy();
       stream = null;
     }
+    if (engine) engine.destroy();
+    engine = null;
+    map = null;
+    folk = null;
+    governor = null;
+    powers.setMap(null);
     map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
     powers.setMap(map);
     powers.reset();
@@ -22207,7 +22808,6 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       around.top = Math.max(around.top, hi + 700);
       if (!params.has("nostream")) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, () => new Worker(new URL(define_WORKERS_default.mapgen, import.meta.url), { type: "module" }));
     }
-    if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has("notimer");
     if (params.has("look")) engine.look = params.get("look");
@@ -22224,7 +22824,6 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    if (governor) governor.saveLevels();
     governor = new Governor({
       cap: params.has("cap") ? +params.get("cap") : void 0,
       version: KNOBS_VERSION,
@@ -22235,7 +22834,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       }
     });
     addKnobs(governor, engine, { params, resSteps: RES_STEPS });
-    if (params.has("clouds")) governor.force("clouds", Math.max(0, Math.min(2, +params.get("clouds") || 0)));
+    if (params.has("clouds")) governor.force("clouds", Math.max(0, Math.min(3, +params.get("clouds") || 0)));
     {
       let casts = powers.casts;
       governor.setContextSource((c) => {
@@ -22267,7 +22866,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       world.time = 0;
     }
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-    const burst = engine.timer ? gpu.software ? 2 : 160 : 0, calFrames = burst > 2 ? 28 : 5;
+    const burst = engine.timer ? gpu.software ? 2 : 160 : 0, calFrames = burst > 2 ? 40 : 5;
     const cal = { ref: [], unit: [] };
     if (engine.timer) engine.timer.onResult = (no, ms) => {
       if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]);
@@ -22281,12 +22880,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     engine.loadUnits = 0;
     await new Promise((r) => setTimeout(r, 80));
-    const mid = (a) => {
-      const b = a.slice(-12).sort((x, y) => x - y);
-      return b.length ? b[b.length >> 1] : 0;
-    };
-    calibration.ref = mid(cal.ref);
-    calibration.unit = mid(cal.unit);
+    calibration.ref = Governor.calibrate(cal.ref);
+    calibration.unit = Governor.calibrate(cal.unit);
     governor.setReference(calibration.ref);
     if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
       stat.busy.push(busy);
@@ -22400,6 +22995,11 @@ function followWindow() {
   if (stream.error) {
     events.mark("tiles: " + String(stream.error).slice(0, 120));
     stream.error = null;
+  }
+  const sim = engine.sim;
+  if (sim.moveCopySeq !== followWindow.copySeq) {
+    followWindow.copySeq = sim.moveCopySeq;
+    if (sim.moveCopySeq) events.mark(`move copies: ${sim.moveCopyMs[0].toFixed(1)} ms shifted, ${sim.moveCopyMs[1].toFixed(1)} ms back`);
   }
   const [wx, wz] = stream.wanted(player.x, player.z);
   if (wx === stream.x0 && wz === stream.z0) return;
@@ -22639,6 +23239,12 @@ function frame(t, interval) {
   }
   if (sim.probeReady) {
     heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);
+    heard.fire = pr[48];
+    heard.water = pr[49];
+    heard.slide = pr[50];
+    heard.storm = pr[51];
+    heard.rain = pr[52];
+    heard.boil = pr[53];
     for (let i = 0; i < 4; i++) {
       heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0;
       heard.forms[i] = powers.active === i ? powers.form : "";
@@ -22897,7 +23503,7 @@ shell.onMenu = (act2) => {
     paused = false;
     pacer.lastFrame = 0;
     sound.pause(false);
-  } else if (act2 === "reset") {
+  } else if (act2 === "reset" && engine) {
     if (folk) folk.reset();
     engine.sim.reset();
     engine.flowers.clearGrown();
