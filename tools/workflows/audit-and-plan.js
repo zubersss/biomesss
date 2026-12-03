@@ -181,8 +181,9 @@ const results = await pipeline(
   },
 )
 
-const lensOut = results.filter(Boolean).concat((args && args.extra) || [])
-const PHONE = (args && args.phone) || ''
+const lensOut = results.filter(Boolean)
+const PHONE = `The raw report is /home/user/biomesss/tools/workflows/phone-222.txt (read it). Its summary: 29.75 fps, 1.05 % late, 43 hitches over 50 ms; work at full clock 17.4 ms per frame against a ceiling of 11, lowered to 8.1 by the end (build 44: 10.8); sharpness 0.75 MP 92 % of the time, particles a quarter 93 %, simulation in turns of 4 91 %, phone clock 66-85 %. At full clock: picture pass 11.18 ms (build 44: 6.9 at the same 0.8 MP), clouds pass 1.30, cloud history 0.28, to screen 0.67, simulation ~4.2 (sand and snow 1.40, water depth 0.75, ground state 0.65). Hitches: window moves while flying 57-104 ms of page work; the far view at 300 m (GPU 33-39 ms, picture 25-30 as it ran); the start view. Page work mean 4.0 ms (build 25: 1.3). The per-part table is unusable (negative savings).
+A SECOND WORKFLOW ALREADY ANALYSED THIS REPORT against the code, with a sceptic per lens: its results are in /home/user/biomesss/tools/workflows/phone-report-result.json (READ IT: {lenses:[{lens, summary, findings[], verdicts[]}]} for lenses phone-pic (picture pass attribution since build 44), phone-cpu (page work, window-move hitches, start-up), phone-sim (simulation cost), phone-gov (measuring and the governor)). Plan its findings like the ones below: only those whose verdict has refuted=false, using the sceptic's better_fix where given and its severity. Their ids start with phone-. Where a phone- finding and a finding below are the same thing, merge them.`
 const surviving = []
 const refuted = []
 for (const R of lensOut) {
@@ -190,7 +191,7 @@ for (const R of lensOut) {
   for (const f of R.findings) {
     const v = byId.get(f.id)
     if (v && v.refuted) { refuted.push({ id: f.id, title: f.title, reason: v.reason }); continue }
-    surviving.push({ ...f, lens: R.lens, severity: v ? v.severity : f.severity, verify_note: v ? v.reason : 'not verified', better_fix: v ? v.better_fix : '' })
+    surviving.push({ ...f, evidence: String(f.evidence || '').slice(0, 900), lens: R.lens, severity: v ? v.severity : f.severity, verify_note: v ? String(v.reason || '').slice(0, 700) : 'not verified', better_fix: v ? v.better_fix : '' })
   }
 }
 log(`${surviving.length} findings survived verification, ${refuted.length} refuted`)
