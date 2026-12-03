@@ -14,6 +14,7 @@ import { DEVILS, HOLE } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
+import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
@@ -37,7 +38,7 @@ export class Engine {
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true };
     this._afterSubmit = null;
   }
 
@@ -226,6 +227,9 @@ export class Engine {
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
+    // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
+    this.folk = new FolkDraw(this);
+    await this.folk.load(map, this.hdrFormat, depthState);
 
     // ---- particles
     this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f')]);
@@ -366,6 +370,7 @@ export class Engine {
     const pl = scene.player, fu = this.figUBO.data;
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
+    if (this.parts.folk) this.folk.prepare(cam, h);
 
     const c = this.counts; c.passes = 0; c.draws = 0; c.tris = 0; c.instances = nInst; c.stages = 0;
     const enc = device.createCommandEncoder();
@@ -409,6 +414,8 @@ export class Engine {
       this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z))); c.draws += this.plants.draws; c.tris += this.plants.tris;
     }
     if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
+    // (villagers, animals and houses before the land too, for the same reason)
+    if (this.parts.folk) this.folk.drawSolid(mp, c);
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
@@ -418,6 +425,7 @@ export class Engine {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
+    if (this.parts.folk) this.folk.drawShadows(mp, c);
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
@@ -426,6 +434,7 @@ export class Engine {
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
+    if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
 
     // ---- to the screen
@@ -471,6 +480,7 @@ export class Engine {
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
+    this.folk.shift(dx, dz);
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
@@ -570,7 +580,7 @@ export class Engine {
   }
 
   destroy() {
-    this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy();
+    this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }
