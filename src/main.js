@@ -15,7 +15,7 @@ import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
-import { testScript, quickScript, checkScript, FlightPilot } from './game/benchscript.js';
+import { testScript, quickScript, checkScript, costsScript, FlightPilot } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
 import { HazeFloor } from './game/air.js';
 import { clamp, smoothstep } from './core/math.js';
@@ -37,6 +37,7 @@ const gpuErrors = [];
 const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
 const benchIdx = new Int32Array(64).fill(-1);
 const benchLevels = [0, 0];
+const pageW = new Float32Array(8);           // the page's work this frame by part, ms (bench.js PAGE_PARTS: window, folk, folk fill, engine prepare, encode, to screen, submit; governor)
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
@@ -228,9 +229,9 @@ async function play(placeId) {
     const mid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
     calibration.ref = mid(cal.ref); calibration.unit = mid(cal.unit);
     governor.setReference(calibration.ref);
-    if (engine.timer) engine.timer.onResult = (no, ms, busy) => {
+    if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
       stat.busy.push(busy); governor.workSample(busy, ms[engine.clockSlot]);
-      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy);
+      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
     if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
@@ -371,7 +372,7 @@ function frame(t, interval) {
   // standing houses are solid
   if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
   // A world: the window the simulation holds follows the player.
-  if (stream) followWindow();
+  pageW.fill(0); const tWin = performance.now(); if (stream) followWindow(); pageW[0] = performance.now() - tWin;
   // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes
   // back, harder the further out.
   const edge = player.stormWall(dt, map.size, EDGE, stream ? [-stream.x0, -stream.z0, WORLD - stream.x0, WORLD - stream.z0] : null);
@@ -459,7 +460,7 @@ function frame(t, interval) {
 
   // the people and animals: they feel the powers and answer; blows that reach the player knock them back
   if (folk) {
-    folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world });
+    const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world }); pageW[1] = performance.now() - tFolk;
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }
@@ -467,19 +468,19 @@ function frame(t, interval) {
       sound.thud(); events.mark('hit by ' + h.what);
     }
     for (const t of folk.news) shell.toast(t, 2600);
-    folk.fill(engine.folk, camera);
+    const tFill = performance.now(); folk.fill(engine.folk, camera); pageW[2] = performance.now() - tFill;
   }
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
   hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
-  engine.frame(scene);
+  const tEng = performance.now(); engine.frame(scene); { const m = engine.pageMarks; if (m && m[0] >= tEng) { pageW[3] = m[1] - m[0]; pageW[4] = m[2] - m[1]; pageW[5] = m[3] - m[2]; pageW[6] = performance.now() - m[3]; } }
 
   const js = performance.now() - real0;
   stat.interval.push(interval); stat.js.push(js);
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
-  governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
+  const tGov = performance.now(); governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh); pageW[7] = performance.now() - tGov;
   if (bench && bench.running) {
-    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough);
+    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough, pageW);
     if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration, mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; shell.hint(`measuring ${mm(e)} of about ${mm(d)}`); }
   }
   if (shell.meterOn && (stat.frames % 15) === 0) {
@@ -494,20 +495,42 @@ function frame(t, interval) {
 
 shell.onChoose = id => { sound.start(); play(id); };
 // ---- the benchmark
-// kind: 'full' (ten minutes), 'check' (two minutes, no ladder), 'quick' (seconds, for trying the benchmark itself)
+// kind: 'full' (ten minutes), 'check' (a few minutes, no ladder), 'costs' (about four minutes: what each part costs,
+// quality held still), 'quick' (seconds, for trying the benchmark itself)
+const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLand: 'far land (beyond the window)', trees: 'trees', groves: 'far groves', plants: 'plants (all, trees too)',
+  flowers: 'flowers and grass squares', folkNear: 'folk and houses near', folkFar: 'villages afar', sky: 'sky', clouds: 'clouds (march and history)', particles: 'particles', rest: 'resting tiles (sim; negative: it saves)' };
 async function startBenchmark(kind) {
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
-  const quick = kind === 'quick';
-  // the quick check runs where the work is: the newest place (the full benchmark stays on the test ground for now)
-  const where = params.get('benchplace') || params.get('place') || (kind === 'check' ? 'prairie' : 'test');
+  const quick = kind === 'quick', costs = kind === 'costs';
+  // the quick check and the Costs run go where the work is: the newest place (the full benchmark stays on the test ground for now)
+  const where = params.get('benchplace') || params.get('place') || (kind === 'check' || costs ? 'prairie' : 'test');
   await play(kind === 'full' ? 'test' : where);
   if (!playing) return;
   touch.setEnabled(false);
+  // (the governor knows a benchmark is on: it remembers no levels from it; the full benchmark starts from the defaults)
+  governor.benching = true;
+  if (kind === 'full') governor.resetLevels?.();
+  // the Costs run holds quality where the governor has it, for the whole run (levels kept, nothing forced)
+  const freezeQuality = on => { governor.enabled = !on && !params.has('nogov'); };
+  if (costs) freezeQuality(true);
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : testScript(+(params.get('benchsecs') || 600));
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id) : testScript(+(params.get('benchsecs') || 600));
+  const resKnob = governor.knob('resolution');
+  let resKept = -1;
   bench = new Benchmark(script, {
     governor,
+    ref: () => governor.ref ?? calibration.ref,
+    freezeQuality,
+    pictureSlot: engine.timer ? engine._tMain : -1,
+    // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
+    setCostPart: (name, on) => { if (name === 'rest') { if ('rest' in engine.sim) engine.sim.rest = on; } else engine.parts[name] = on; },
+    ready: seg => !seg.fly || !!(pilot && pilot.seg === seg && pilot.holding),
+    resLevels: RES_STEPS.length,
+    setRes: l => {
+      if (l >= 0) { if (resKept < 0) resKept = resKnob ? resKnob.level : engine.resLevel; governor.force('resolution', l); if (!resKnob) engine.setResolution(l); }
+      else if (resKept >= 0) { governor.force('resolution', resKept); if (!resKnob) engine.setResolution(resKept); resKept = -1; }
+    },
     parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)].slice(0, +(params.get('benchparts') || 99)),
     timerNames: engine.timer ? engine.timer.names : [],
     clockSlot: engine.timer ? engine.clockSlot : -1, unitSlot: engine.timer ? engine._tUnit : -1,
@@ -525,7 +548,7 @@ async function startBenchmark(kind) {
     teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
-      title: kind === 'check' ? 'QUICK CHECK' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
+      title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         'ua: ' + navigator.userAgent,
@@ -534,6 +557,10 @@ async function startBenchmark(kind) {
         folk ? (c => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + ' creatures, ' + engine.folk.nHouses + ' houses' : '-'}`)(folk.count()) : 'folk: off',
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
+      census: (c => (c ? `water tiles dry ${c.waterDry} of ${c.waterTiles}, ground marks quiet for ${c.marksQuiet} runs` : 'no resting tiles in this build') +
+        `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}`)(engine.sim.tileCensus?.()),
+      quality: governor.describe(),
+      partNames: PART_NAMES,
     }),
   });
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
