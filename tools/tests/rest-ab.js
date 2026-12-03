@@ -1,6 +1,7 @@
 // Tiles at rest change nothing: every scenario is run twice in the same page from the same start, once with
 // sim.rest off (every tile worked in full) and once with it on, and every flat field (both of its copies, as raw
-// bytes) must come out bit for bit the same. Also counts how many water tiles rest on a dry map.
+// bytes) must come out bit for bit the same. Also counts how many water tiles rest on a dry map, and how many sand
+// and snow tiles each scenario skipped (sandSkipped: tile-runs summed over the scenario with rest on).
 // node tools/phys.cjs tools/tests/rest-ab.js --url "?place=prairie&nogov&nofolk&sched=2" --out shots/ab.png --w 1204 --h 540
 // Pick scenarios with &ab=dry,water,... (default: all that fit the place); &abn=N scales the steps (default 1).
 const sim = g.engine.sim, dev = g.device || sim.device, n = g.map.n, cell = g.map.cell, size = g.map.size;
@@ -23,12 +24,31 @@ const wetSpot = find(k => ly[k * 4 + 3] > 0.2);
 const snowSpot = find(k => ly[k * 4 + 1] > 0.05);
 const drySpot = find(k => ly[k * 4 + 3] === 0 && ly[k * 4 + 1] === 0, 10);
 
-const world0 = { time: g.world.time, wind: [...g.world.wind], rain: g.world.rain || 0, portals: g.world.portals, gust: g.world.gust };
-const restoreWorld = () => { g.world.time = world0.time; g.world.wind = [...world0.wind]; g.world.rain = world0.rain; g.world.portals = world0.portals; g.world.gust = world0.gust; };
+const world0 = { time: g.world.time, wind: [...g.world.wind], rain: g.world.rain || 0, portals: g.world.portals, gust: g.world.gust, shed: g.world.shed };
+const restoreWorld = () => { g.world.time = world0.time; g.world.wind = [...world0.wind]; g.world.rain = world0.rain; g.world.portals = world0.portals; g.world.gust = world0.gust; g.world.shed = world0.shed; };
+
+// sand and snow's skipped tiles: the simulation is stepped a run of that stage at a time, and after each run its
+// rest words are read (bit 8: skipped). (Stepping in pieces changes nothing: each step is the same step.)
+const sandW = sim.words.sandRest;
+let sandSkips = 0, sandRuns = 0, counting = false;
+const countSkipped = async () => {
+  const b = sandW.buf[sandW.curAt(sim.steps, sim.schedule)];
+  const buf = dev.createBuffer({ size: sandW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const enc = dev.createCommandEncoder(); enc.copyBufferToBuffer(b, 0, buf, 0, sandW.bytes); dev.queue.submit([enc.finish()]);
+  await buf.mapAsync(GPUMapMode.READ); const w = new Uint32Array(buf.getMappedRange()); let k = 0; for (let i = 0; i < w.length; i++) if (w[i] & 8) k++; buf.unmap(); buf.destroy();
+  return k;
+};
+const stepAll = async k => {
+  while (k > 0) {
+    const st = sim.stages.find(s => s.name === 'sand and snow'), m = Math.min(k, st ? st.period : k), r0 = sim._tiles.sandRuns;
+    await h.run(m); k -= m;
+    if (counting && sandW && sim._tiles.sandRuns !== r0) { sandSkips += await countSkipped(); sandRuns++; }
+  }
+};
 
 // ---- the scenarios: each starts from sim.reset(); `run` steps the simulation, `cast` sets brush 0
 const B = (o) => { h.clearBrushes(); if (o) h.brush(0, o); };
-const run = async k => { await h.run(steps(k)); };
+const run = async k => { await stepAll(steps(k)); };
 const SC = {
   dry: async () => { await run(26); },
   water: async () => { B({ kind: 3, x: drySpot[0], z: drySpot[1], r: 12, s: 2 }); await run(10); B(); await run(16); },
@@ -47,6 +67,15 @@ const SC = {
   off: async () => { await run(6); sim.off.add('water depth'); sim.off.add('ground state'); await run(6); sim.off.delete('water depth'); sim.off.delete('ground state'); await run(14); },
   sched: async () => { const k0 = sim.wantSchedule; sim.setSchedule((k0 + 2) % 3); await run(12); B({ kind: 3, x: drySpot[0], z: drySpot[1], r: 12, s: 2 }); await run(6); B(); sim.setSchedule(k0); await run(14); },
   shift: async () => { await run(8); sim.shift(384, 0); await run(16); },
+  // (sand and snow's EMPTY tiles: what could reach a tile that holds nothing)
+  // a lift at level 0 (where the marks may already rest while the gravity field eases back), then let go
+  liftDrop: async () => { const k0 = sim.wantSchedule; sim.setSchedule(0); await run(4); B({ kind: 4, x: drySpot[0], z: drySpot[1], r: 20, s: 2.5, mode: 3, last: -1 }); await run(8); B(); await run(16); sim.setSchedule(k0); await run(4); },
+  // what a lift threw up, blown off diagonally at 9 m/s (M is read up wind, from a diagonal tile)
+  diagWind: async () => { B({ kind: 4, x: drySpot[0], z: drySpot[1], r: 20, s: 2.5, mode: 3, last: -1 }); await run(8); B(); g.world.wind = [6.4, 6.4]; await run(20); },
+  // a place whose crowns shed leaves in a calm (world.shed: places without a weather table)
+  shed: async () => { g.world.shed = 1; await run(16); g.world.shed = world0.shed; await run(12); },
+  // gravity turned upward, let go, and 10 frames after (the gravity field stays below nought for a few)
+  gravRelease: async () => { B({ kind: 4, x: drySpot[0], z: drySpot[1], r: 30, s: 2.5, mode: 3, last: -1 }); await run(8); B(); await run(10); },
 };
 const want = (q.get('ab') || Object.keys(SC).join(',')).split(',').filter(s => SC[s]);
 if (!g.stream) { const i = want.indexOf('shift'); if (i >= 0) want.splice(i, 1); }
@@ -99,8 +128,10 @@ for (const name of want) {
     const t0 = performance.now();
     // (first let the tiles come to rest: a reset works every tile in full for two runs, and the ground state counts
     // two quiet runs before its marks rest; what a scenario then brings must wake them)
-    await h.run(12);
+    counting = restOn; sandSkips = 0; sandRuns = 0;
+    await stepAll(12);
     await SC[name]();
+    counting = false;
     h.clearBrushes(); restoreWorld();
     await g.device?.queue?.onSubmittedWorkDone?.();
     const t1 = performance.now();
@@ -111,6 +142,7 @@ for (const name of want) {
   }
   const bad = Object.keys(one.off).filter(k => one.off[k] !== one.on[k]);
   res.scenarios[name] = bad.length ? { differ: bad, detail: one.detail } : 'same';
+  if (sandW) (res.sandSkipped || (res.sandSkipped = {}))[name] = sandSkips + ' in ' + sandRuns + ' runs';
 }
 sim.rest = true; sim.reset();
 res.allSame = Object.values(res.scenarios).every(v => v === 'same');
