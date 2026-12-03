@@ -38,7 +38,21 @@ export class WorldStream {
     this.error = null;
     this.maxTiles = 72;                            // tiles kept (each about 0.8 MB): the ring round the window and some
   }
-  destroy() { for (const w of this.workers) w.terminate(); this.workers = []; this.tiles.clear(); }
+  // (with the tiles go the spare arrays kept from move to move, about 48 MB, and the work ahead of a move, its arrays too)
+  destroy() {
+    for (const w of this.workers) w.terminate();
+    this.workers = []; this.tiles.clear();
+    this.spare = null; this.job = null; this.next = null; this.prepared = null;
+  }
+  // Behind the loading screen: the plants sorted as a move would sort them (a step along x, z and back x, with the
+  // window's own plants standing in for a tile's), the results thrown away. The first runs of this, the slow part
+  // of a move's prepare frame, are slower still (compiled, the memory found); this takes that off the first moves.
+  // (movePlants only reads the plants it is given: map.plants is left as it was)
+  warm(map) {
+    const pl = map.plants; if (!pl) return;
+    const s = this.size;
+    for (const [dx, dz] of [[STEP, 0], [0, STEP], [-STEP, 0]]) movePlants(pl, dx, dz, s, [{ pl, ox: dx > 0 ? s - STEP : 0, oz: dz > 0 ? s - STEP : 0 }]);
+  }
 
   // ---- where the window should be
   // The window's corner, in steps, so that the player (in window metres) is within a step of its middle; kept within the world.
