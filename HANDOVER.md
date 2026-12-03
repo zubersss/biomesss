@@ -24,7 +24,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | |
 | gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | |
 | sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | |
-| village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | |
+| village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv |
 | villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | |
 | snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | |
 | lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | |
