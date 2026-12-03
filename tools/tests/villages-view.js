@@ -1,18 +1,39 @@
 // Villages from the ground and from the air: the village near the start, and villages further off (asleep, drawn
 // from their layouts), with their fields, paths, fences and chimney smoke.
 // node tools/phys.cjs tools/tests/villages-view.js --url "?place=prairie&nogov" --out shots/vil.png --w 1204 --h 540
-// (?views=ground,home60,home300,air1000,far,near,plans picks the pictures; plans: one of each plan, from 120 m up)
+// (?views=ground,home60,home300,air1000,far,near,plans picks the pictures; plans: one of each plan, from 120 m up;
+// &nocull draws the folk rows out of view too, to compare; &sunel=0.25 puts the sun that high, radians)
+// It prints the same counts on every run: the game is held, each view's rows are written once (F.fill) and then held
+// while a fixed number of frames is drawn by hand (no frame loop, which drew as many frames as the clock let it and
+// moved the window behind the eye, so the counts changed from run to run). It also counts the pipelines and shader
+// modules made after loading (there must be none: no compiling during play).
 const F = g.folk; if (!F) return 'no folk';
-const sim = g.engine.sim, out = {}, P = new URLSearchParams(location.search);
+const E = g.engine, sim = E.sim, out = {}, P = new URLSearchParams(location.search);
 const only = (P.get('views') || 'ground,home60,home300,air1000,far').split(',');
+const FRAMES = 4;
 g.pause(true);
-g.engine.parts.figure = false;            // (the player's figure would stand in front of what is looked at)
+await new Promise(r => setTimeout(r, 300));
+E.parts.figure = false;                   // (the player's figure would stand in front of what is looked at)
+if (P.has('nocull')) E.folk.cull = false;
+if (P.has('sunel')) g.setSun(+P.get('sunel'));
+// (no pipeline or shader may be made from here on)
+const dev = E.device, made = { pipelines: 0, shaders: 0 };
+for (const k of ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
+  const f = dev[k].bind(dev); dev[k] = (...a) => { made.pipelines++; return f(...a); };
+}
+{ const f = dev.createShaderModule.bind(dev); dev.createShaderModule = (...a) => { made.shaders++; return f(...a); }; }
+E.time = 0; E.frameNo = 0; g.world.time = 0;
+// (the village life's chances are Math.random's: here a fixed sequence, and the village life started afresh with it,
+// so its people and animals are the same on every run too)
+{ let s = 20261203; Math.random = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
+F.reset();
 async function step(n) {
   for (let i = 0; i < n; i++) {
     F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world });
-    await g.engine.simulate(1, g.world);
+    await E.simulate(1, g.world);
     if ((i & 3) === 3) await new Promise(r => setTimeout(r, 0));
   }
+  await E.device.queue.onSubmittedWorkDone();
 }
 const [ox, oz] = F.origin;
 const home = F.villages.find(v => v.home);
@@ -24,8 +45,18 @@ const view = async (name, x, z, H, tx, tz, pitch, dist = 10) => {
   if (H > 0) { g.player.y += H; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true; }
   g.camera._fx = undefined; g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
   await step(3);
-  await h.shot(name);
-  out[name] = { far: g.engine.folk.nFar, ground: g.engine.folk.nGround, fences: g.engine.folk.nFences, smoke: g.engine.folk.nSmoke, houses: g.engine.folk.nHouses };
+  // (the rows written once for this eye, then held: every frame below draws the same)
+  F.fill(E.folk, g.camera);
+  E.folk.hold = true;
+  g.scene.dt = 1 / 30;
+  for (let i = 0; i < FRAMES; i++) { E.frame(g.scene); await E.device.queue.onSubmittedWorkDone(); }
+  await new Promise(r => setTimeout(r, 200));
+  await window.__shot(name);
+  const fo = E.folk, st = fo.stats || {};
+  out[name] = { far: fo.nFar, ground: fo.nGround, fences: fo.nFences, smoke: fo.nSmoke, houses: fo.nHouses, creatures: fo.nCreatures,
+    drawn: { houses: fo._nHouses, shadows: fo._nShadows, groundCoarse: fo._v[1], nearFields: fo._nNear, pathPieces: st.pathPieces, groundVerts: st.groundVerts, idxVerts: st.idxVerts,
+      culled: st.culledCreatures === undefined ? undefined : [st.culledCreatures, st.culledHouses, st.culledShadows, st.culledGround] } };
+  E.folk.hold = false;
 };
 const st = g.map.meta.start, hx = home.x - ox, hz = home.z - oz;
 await step(4);
@@ -47,4 +78,5 @@ if (only.includes('plans')) for (const plan of ['shore', 'road', 'square', 'scat
   await view('plan-' + plan, vx - 160, vz + 160, 120, vx, vz, 0.55, 6);
   out['plan-' + plan].size = v.size; out['plan-' + plan].awake = !!v.on;
 }
+out.madeAfterLoad = made;
 return out;

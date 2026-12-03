@@ -27,7 +27,7 @@ import { FarLight } from './farlight.js';
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
 // (texels a side, metres a texel).
-export const CLOUD_STEPS = [30, 22, 15];
+export const CLOUD_STEPS = [30, 22, 15, 10];
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -201,7 +201,7 @@ export class Engine {
     await this.plants.load(map, this.hdrFormat, depthState);
     this.flowers = new Flowers(this);
     await this.flowers.load(map, this.hdrFormat, depthState);
-    this._seen = (x, z, s) => this.lod._visible(x, z, s);
+    this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, 'Preparing the sky');
     this.pSky = await renderPipeline(device, 'sky', [this.lFrame], SKY_PASS, {
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
@@ -297,13 +297,14 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
       for (const d of this._resolvePass) this.timer.attach(d, nS + 4);
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
+      this._tAir = nS + 6;               // (the flowers' and grass's air, once per instance: only on frames with any drawn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -345,6 +346,7 @@ export class Engine {
     this.flowers.markGrown(scene.world.brushes);
     if (!(this.parts.plants && nInst)) { this.flowers.fade = 0; this.flowers.fade2 = 0; this.flowers.fade3 = 0; }
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; }
+    this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn) && (this.plantReach ?? 1) > 0.36);   // (village yards, paths and crops for the grass: look-5; off at the plants knob's lowest level)
     const u = this.frameUBO.data, sky = scene.sky;
     u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
     u[32] = cam.x; u[33] = cam.y; u[34] = cam.z; u[35] = this.time;
@@ -396,6 +398,7 @@ export class Engine {
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
+    u[416] = this.farShape ?? 1;
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
@@ -404,6 +407,8 @@ export class Engine {
 
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
+    this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
+    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -444,6 +449,8 @@ export class Engine {
       rp.end();
     }
     this.bgFrame = this.bgFrames[cur]; this.cloudCur = prev;
+    // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
+    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);

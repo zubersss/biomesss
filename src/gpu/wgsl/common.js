@@ -64,7 +64,7 @@ struct Frame {
   world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
-  worldx : array<vec4f, 4>,  // the far world (slots 416..431)
+  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
@@ -137,9 +137,12 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
   let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
   let up = clamp(dir.y + dip, -0.2, 1.0);
-  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  // (the falls with height, exp(-u0 * k) for k = 5, 6, 7, 9 and 14, are all powers of one exp(-u0), and the sun's
+  // glows pow(s, 3), pow(s, 12) and pow(s, 70) products of squares: the same numbers to float rounding, at two exps)
   let u0 = max(up, 0.0);
-  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  let e1 = exp(-u0); let e2 = e1 * e1; let e4 = e2 * e2; let e5 = e4 * e1; let e7 = e5 * e2;
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - e5 * e4), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
   // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
   // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
   // world); the glow toward the sun and the cool away from it below act on it as on the sky
@@ -148,20 +151,21 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   let toward = 0.5 + 0.5 * dot(hz, sz);
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
   // from it, at any height of the sun
-  let band = exp(-u0 * 7.0);
+  let band = e7;
   c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
   if (low > 0.0) {
-    let band6 = exp(-u0 * 6.0);
+    let band6 = e4 * e2;
     c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
     let away = (1.0 - toward) * low;
-    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
-    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * (e7 * e7) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * e5 * low;
   }
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
+  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {

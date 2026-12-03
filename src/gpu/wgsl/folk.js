@@ -1355,30 +1355,55 @@ struct SOut {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Soft dark blobs on the ground under creatures (round) and houses (a rounded rectangle), lying over the land's
-// own height so they follow a slope. Instance: x, z, -, yaw | half length (along yaw), half width, darkness, shape.
+// own height so they follow a slope (vertices 0-53), and the shadow each casts away from the sun (54-107: the same
+// shape drawn out along the sun's way by the caster's height). Instance: x, z, the caster's height (m), yaw | half
+// length (along yaw), half width, darkness, shape (0 round, 1 a rounded rectangle).
 export const SHADOWS = /* wgsl */`
 ${HEAD}
-struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec2f }
+struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec4f, @location(2) t : f32 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> BOut {
   var o : BOut;
-  let qd = vid / 6u; let cr = vid % 6u;
+  let thrown = vid >= 54u;
+  let qd = (vid % 54u) / 6u; let cr = vid % 6u;
   var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
   let ij = vec2u(qd % 3u, qd / 3u) + off[cr];
   let uv = vec2f(ij) / 3.0 * 2.0 - 1.0;
   let lx = uv.x * s1.y; let lz = uv.y * s1.x;
   let c = cos(s0.w); let s = sin(s0.w);
-  let xz = vec2f(s0.x + c * lx - s * lz, s0.y + s * lx + c * lz);
+  let rel = vec2f(c * lx - s * lz, s * lx + c * lz);
+  var xz = s0.xy + rel;
+  var dark = s1.z; var t = 0.0;
+  if (thrown) {
+    // the shadow it casts: the footprint drawn out away from the sun, by as much as it stands tall (at most three times
+    // that, the sun low); none with the sun near the horizon, nor where the caster already stands in the land's or a
+    // cloud's shadow (that would be dark twice over)
+    let sd = F.sunDir.xyz; let h = s0.z;
+    let foot = vec3f(s0.x, fieldBilinear(tH, s0.xy).x + 0.3, s0.y);
+    let strength = smoothstep(0.05, 0.3, sd.y) * landLit(foot) * cloudShadow(foot);
+    dark = min(s1.z * 1.5, 0.55) * strength;
+    if (dark < 0.01 || h < 0.05) { o.pos = hidden(); return o; }
+    var sv = -sd.xz / max(sd.y, 0.25) * h;
+    let L = length(sv); if (L > 3.0 * h) { sv *= 3.0 * h / L; }
+    // (t: 0 on the side toward the sun, 1 on the far side; the vertices move by that share of the way)
+    let away = sv / max(length(sv), 1e-4);
+    let reach = s1.y * abs(c * away.x + s * away.y) + s1.x * abs(-s * away.x + c * away.y);
+    t = clamp(0.5 + 0.5 * dot(rel, away) / max(reach, 1e-3), 0.0, 1.0);
+    xz += sv * t;
+  }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = F.viewProj * vec4f(xz.x, gy + 0.04, xz.y, 1.0);
+  o.pos = F.viewProj * vec4f(xz.x, gy + select(0.04, 0.06, thrown), xz.y, 1.0);
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
-  o.uv = uv; o.k = s1.zw;
+  o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
 }
 @fragment fn fs(v : BOut) -> @location(0) vec4f {
   var r = length(v.uv);
   if (v.k.y > 0.5) { let a = abs(v.uv); r = pow(pow(a.x, 4.0) + pow(a.y, 4.0), 0.25); }
-  let k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
-  let a = v.k.x * k * k;
+  var k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
+  k *= k;
+  // (a cast shadow: a firmer edge, paler toward its far end)
+  if (v.k.z > 0.5) { k = (1.0 - smoothstep(select(0.5, 0.75, v.k.y > 0.5), 1.0, r)) * (1.0 - 0.4 * v.t); }
+  let a = v.k.x * k;
   return vec4f(0.0, 0.0, 0.0, a);
 }
 `;
@@ -1553,14 +1578,19 @@ struct FOut {
 
 // What lies on the land round a village: trodden ground, paths and roads, fields of wheat, green crops and ploughed
 // earth, pastures, kitchen gardens, paddocks in the snow, green gardens by desert water. Each is a rectangle laid on
-// the land (a grid of 2 x 8 cells following its heights), soft at its edges, drawn over the land (after it; no
-// depth written). Rows and furrows fade out where they would be finer than a pixel; the dark line round a field
+// the land (a grid of cells following its heights: 2 x 8 far off, 6 x 24 for fields within about 400 m, FIELDS_NEAR),
+// soft at its edges, drawn over the land (after it; no depth written). A long path near the eye comes as several
+// pieces of one rectangle (g2: the stretch along it that this piece covers), so its cells stay short enough to follow
+// the land, and the pieces meet with no seam: each works out its look in the whole rectangle's own coordinates. Rows and furrows fade out where they would be finer than a pixel; the dark line round a field
 // (its hedge, ditch or fence) and a road are kept at least about a pixel wide, so from the air the fields show as a
 // patchwork and the roads as lines. Instance: x, z, yaw, kind (0 path or road, 1 wheat, 2 green crop, 3 ploughed,
 // 4 pasture, 5 kitchen garden, 6 trodden yard, 7 paddock, 8 desert garden) | half length (along yaw), half width,
-// its own number, how strongly 0..1
-export const FIELDS = /* wgsl */`
+// its own number, how strongly 0..1 | the stretch along it this piece covers (from, to: -half length..half length), -, -
+// (The game's rows, engine.folk.ground, have only the first two parts: FolkDraw.prepare adds the third.)
+const fieldsWgsl = (gx, gy) => /* wgsl */`
 ${VILLAGE_HEAD}
+const GX = ${gx}u;                                 // (cells across)
+const GY = ${gy}u;                                 // (cells along)
 struct GOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -1569,12 +1599,12 @@ struct GOut {
   @location(3) @interpolate(flat) k2 : vec4f,     // strength, metres per pixel there, sunlit, -
   @location(4) nrm : vec3f,
 }
-@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f) -> GOut {
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f, @location(2) g2 : vec4f) -> GOut {
   var o : GOut;
   let qd = vid / 6u; let cr = vid % 6u;
   var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
-  let ij = vec2u(qd % 2u, qd / 2u) + off[cr];
-  let uv = vec2f(f32(ij.x) - 1.0, f32(ij.y) / 4.0 - 1.0);       // across -1..1, along -1..1
+  let ij = vec2u(qd % GX, qd / GX) + off[cr];
+  let uv = vec2f(f32(ij.x) / f32(GX) * 2.0 - 1.0, f32(ij.y) / f32(GY));       // across -1..1, along 0..1 (of this piece)
   let c = cos(g0.z); let s = sin(g0.z);
   let mid = vec3f(g0.x, F.cam.y, g0.y);
   let dist = max(distance(F.cam.xyz, mid) - g1.x, 1.0);
@@ -1585,7 +1615,9 @@ struct GOut {
   let kind = i32(g0.w + 0.5);
   var strength = g1.w;
   if (kind == 0) { let want = max(hw, mpp * 0.7); strength *= clamp(hw / want, 0.25, 1.0); hw = want; }
-  let al = uv.y * (hl + rim); let ac = uv.x * (hw + rim);
+  // (the rim only at the rectangle's own ends, not where one piece meets the next)
+  let a0 = select(g2.x, -hl - rim, g2.x <= 0.01 - hl); let a1 = select(g2.y, hl + rim, g2.y >= hl - 0.01);
+  let al = mix(a0, a1, uv.y); let ac = uv.x * (hw + rim);
   let xz = vec2f(g0.x + c * al - s * ac, g0.y + s * al + c * ac);
   let y = groundY(xz);
   // the land's slope (lit as the land is); far off the light on a slope hardly shows, and it is not worth the reads
@@ -1610,7 +1642,9 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
 }
 @fragment fn fs(v : GOut) -> @location(0) vec4f {
   let kind = i32(v.k.x + 0.5); let hl = v.k.y; let hw = v.k.z; let seed = v.k.w;
-  let mpp = max(v.k2.y, fwidth(v.loc.x));
+  // (a pixel's footprint both ways: the rows run along the field and vary across it, and seen end on their footprint
+  // across is what matters; along alone they shimmered when flying over)
+  let mpp = max(v.k2.y, max(fwidth(v.loc.x), fwidth(v.loc.y)));
   let place = i32(U.info.x + 0.5);
   // the edge: how far inside the rectangle (m)
   let inside = min(hl - abs(v.loc.x), hw - abs(v.loc.y));
@@ -1683,6 +1717,8 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
 }
 `;
 
+export const FIELDS = fieldsWgsl(2, 8), FIELDS_NEAR = fieldsWgsl(6, 24);
+
 // Fences round pastures, gardens and paddocks (near only): a post at the start of each span and two rails along
 // it, weathered wood. Instance: ax, az, bx, bz | height, -, -, -
 export const FENCES = /* wgsl */`
@@ -1750,8 +1786,11 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let c = off[cr];
   let t = (f32(seg) + c.y) / f32(SEGS);
   let size = s1.y;
-  let H = 42.0 * size * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   let foot = vec3f(s0.x, groundY(s0.xy) + s0.z, s0.y);
+  // near, a wisp some 26 m tall (wood smoke thins out within a few house heights); from 150 m on it grows back to the
+  // 42 m column that marks a village from afar
+  let Hn = mix(26.0, 42.0, smoothstep(150.0, 1000.0, distance(F.cam.xyz, foot))) * size;
+  let H = Hn * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
   let ws = F.wind.z;
   let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 6.0, 0.12, 2.5);
@@ -1787,7 +1826,11 @@ fn sNoise(p : vec2f) -> f32 {
   let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
   let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
   let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
-  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * 0.6 * clamp(v.k.x, 0.0, 1.0);
+  // (near it thins out faster as it rises, a wisp rather than a pillar, but stays plain to see low down: smoke is a
+  // sign of life in a village)
+  let dist = distance(F.cam.xyz, v.world); let near = 1.0 - smoothstep(150.0, 1000.0, dist);
+  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * mix(0.6, 0.75, near) * clamp(v.k.x, 0.0, 1.0);
+  a *= 1.0 - near * 0.4 * smoothstep(0.3, 0.95, t);
   // (widened far off: fainter by as much, but not below a half, so it still shows)
   a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
   if (a < 0.004) { discard; }
@@ -1797,7 +1840,9 @@ fn sNoise(p : vec2f) -> f32 {
   let base = mix(vec3f(0.62, 0.65, 0.72), vec3f(0.82, 0.83, 0.86), t);
   let sun = mix(F.sunColor.rgb, vec3f(dot(F.sunColor.rgb, vec3f(0.333))), 0.5) * F.sunColor.a;   // (half its warmth: smoke greys the light)
   var col = base * (sun * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.6 + vec3f(0.08));
-  col = airBetween(col, v.world, view, distance(F.cam.xyz, v.world));
+  // (toward its top it takes the colour of the air it is thinning into)
+  col = mix(col, airColor(view), 0.25 * t * t);
+  col = airBetween(col, v.world, view, dist);
   return vec4f(col * a, a);
 }
 `;
