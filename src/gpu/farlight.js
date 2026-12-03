@@ -146,7 +146,17 @@ ${PARAMS}
 // For the ground's shader: the far light at a spot in window coordinates (bilinear between the coarse cells).
 // Its storage buffer is bound as farL, with as many cells a side as the coarse world (tWorld).
 export const FAR_LIGHT_READ = /* wgsl */`
-fn farLightCell(i : vec2i, n : i32) -> vec4f { let c = clamp(i, vec2i(0), vec2i(n - 1)); return unpack4x8unorm(farL[c.y * n + c.x]); }
+// (beyond the world's edge the land is the world mirrored, worldCell in painted.js: so is its light, else the edge
+// cells' light ran out to the horizon in stripes. Inside the world, the common case, no integer division at all)
+fn farLightCell(i : vec2i, n : i32) -> vec4f {
+  var c = i;
+  if (any(i < vec2i(0)) || any(i >= vec2i(n))) {
+    let p = 2 * n;
+    c = ((i % vec2i(p)) + vec2i(p)) % vec2i(p);
+    c = select(c, vec2i(p - 1) - c, c >= vec2i(n));
+  }
+  return unpack4x8unorm(farL[c.y * n + c.x]);
+}
 fn farLightAt(xz : vec2f) -> vec4f {
   if (F.world.z <= 0.0) { return vec4f(1.0, 1.0, 1.0, 0.5); }
   let n = i32(textureDimensions(tWorld).x);
