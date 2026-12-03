@@ -200,12 +200,14 @@ function build(seed) {
       if (end <= 0) return;
       // (the face: a cliff of caprock along its top, a third of its height, then a long slope of talus under pines)
       const back = lat < 0 ? 1 : Math.pow(Math.max(0, 1 - lat / M.back), 1.6);
-      const talus = lat > -45 ? 1 : Math.pow(Math.max(0, 1 - (-45 - lat) / 520), 1.9);
-      let hh = M.h * end * back * (0.68 * talus + 0.32 * smooth(-45, -5, lat));
-      hh -= M.h * 0.22 * g * g * smooth(-560, -70, lat) * smooth(10, -40, lat) * end;
+      // (the caprock's cliff stands high in some stretches and dies out in others, where the slope runs up grassed)
+      const talus = lat > -45 ? 1 : Math.pow(Math.max(0, 1 - (-45 - lat) / 400), 1.9), capF = 0.34 * smooth(-0.15, 0.2, s.swell + 0.4 * s.mid);
+      let hh = M.h * end * back * ((1 - capF) * talus + capF * smooth(-45, -5, lat));
+      hh -= M.h * 0.22 * g * g * smooth(-440, -70, lat) * smooth(10, -40, lat) * end;
       o.mh += hh;
-      o.esc = Math.max(o.esc, end * smooth(-70, -35, lat) * smooth(20, 0, lat), 0.45 * end * smooth(0.15, 0.5, g) * smooth(-400, -120, lat) * smooth(0, -60, lat));
-      o.hill = Math.max(o.hill, 1.5 * end * smooth(-560, -300, lat) * smooth(-30, -80, lat), 0.35 * end * smooth(0, 120, lat) * smooth(M.back, M.back * 0.4, lat));
+      // (the caprock broken into stretches, grassed over between: one unbroken grey line read as a wall)
+      o.esc = Math.max(o.esc, end * smooth(-70, -35, lat) * smooth(20, 0, lat) * capF * 2.9, 0.45 * end * smooth(0.15, 0.5, g) * smooth(-400, -120, lat) * smooth(0, -60, lat));
+      o.hill = Math.max(o.hill, 1.5 * end * smooth(-440, -240, lat) * smooth(-30, -80, lat), 0.35 * end * smooth(0, 120, lat) * smooth(M.back, M.back * 0.4, lat));
     }
   };
 
