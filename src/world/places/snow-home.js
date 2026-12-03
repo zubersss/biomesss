@@ -55,12 +55,13 @@ export function homeFields(v, seed) {
   const cl = q => Math.min(SIZE + OUT, Math.max(-OUT, q));
   const ax = cl(v.x0 - HOME), az = cl(v.z0 - HOME), bx = cl(x1 - HOME), bz = cl(z1 - HOME);
   const i0 = Math.floor(ax / st) - 1, j0 = Math.floor(az / st) - 1, ni = Math.ceil(bx / st) + 2 - i0, nj = Math.ceil(bz / st) + 2 - j0;
-  const C = 5, a = new Float32Array(ni * nj * C);
+  const C = 6, a = new Float32Array(ni * nj * C);
   for (let j = 0; j < nj; j++) for (let i = 0; i < ni; i++) {
     const x = (i0 + i) * st, z = (j0 + j) * st, o = (j * ni + i) * C;
     const [d, s] = nearValley(x, z);
     a[o] = d; a[o + 1] = s;
     a[o + 2] = ridged(x / 900, z / 900, 5, seed + 3); a[o + 3] = fbm(x / 1100, z / 1100, 3, seed + 5); a[o + 4] = fbm(x / 300, z / 300, 3, seed + 7);
+    a[o + 5] = fbm(x / 90, z / 90, 2, seed + 17);
   }
   // blended between nodes; x, z in home coordinates
   const get = (x, z, c) => {
@@ -69,8 +70,19 @@ export function homeFields(v, seed) {
     const i = fx | 0, j = fz | 0, u = fx - i, w = fz - j, k = (j * ni + i) * C + c, kx = k + C, kz = k + ni * C;
     return a[k] + (a[kx] - a[k]) * u + (a[kz] - a[k] + (a[kz + C] - a[kz] - a[kx] + a[k]) * u) * w;
   };
-  return { get };
+  // (every field at once into `out`, the very same numbers as get gives, for the ground's own use)
+  const all = (x, z, out) => {
+    let fx = x / st - i0, fz = z / st - j0;
+    fx = fx < 0 ? 0 : fx > ni - 1.001 ? ni - 1.001 : fx; fz = fz < 0 ? 0 : fz > nj - 1.001 ? nj - 1.001 : fz;
+    const i = fx | 0, j = fz | 0, u = fx - i, w = fz - j, k0 = (j * ni + i) * C;
+    for (let c = 0; c < C; c++) {
+      const k = k0 + c, kx = k + C, kz = k + ni * C;
+      out[c] = a[k] + (a[kx] - a[k]) * u + (a[kz] - a[k] + (a[kz + C] - a[kz] - a[kx] + a[k]) * u) * w;
+    }
+  };
+  return { get, all };
 }
+const FV = new Float64Array(6);
 
 // The home map's ground at a spot (home coordinates), as it was first made: the valley's floor, its walls, the
 // horn over its head, rough ridges, hummocks, the moraine and the lake's basin. `F` from homeFields.
@@ -78,17 +90,31 @@ export function homeFields(v, seed) {
 // given); n110, n34: the two finest noises at the spot if already worked out (fbm of x / 110, 4 octaves, seed + 9;
 // of x / 34, 3 octaves, seed + 11).
 export function homeGround(F, x, z, seed, fine = true, n110 = NaN, n34 = NaN) {
-  const d = F.get(x, z, 0), s = F.get(x, z, 1);
+  F.all(x, z, FV);
+  const d = FV[0], s0 = FV[1], n90 = FV[5];
+  // (a glacial trough, not a canal. The noises here are all of 90 m or more, which the coarse whole's lattice carries
+  // too; their spread is about +-0.27, hence the large factors.)
+  // the valley is a trough: a nearly level floor, then walls that steepen and ease off toward the ridges; each wall
+  // wanders on its own (a 300 m noise, read on each side) and the floor widens and narrows slowly (an 1100 m noise);
+  // (142: the floor a little narrower on the whole than the canal's 150, so that about as many pines stand on it)
+  const half = 142 + 60 * smooth(0, vlen * 0.5, s0) + FV[4] * 150 + FV[3] * 60;
+  // (the floor's edge, never nearer the line than 45 m, and a soft start to the wall over 30 m either side of it,
+  // moved in and out a little by the 90 m noise: the floor's edge, the forest's and the rock's are no longer one
+  // ruled crease)
+  const e = Math.max(45, half * 0.5 + 15 * n90), u = d - e;
+  // (on the floor, away from the valley's line, the distance along it is shifted by the 90 m noise, so the floor's
+  // steps and the moraine end on ragged lines, not straight cuts across the valley; within 30 m of the line, where the
+  // stream, the spring and the start lie, nothing moves, and up the wall the shift fades out over 80 m, so the walls
+  // are not tilted or the moraine's end made a steep face by it)
+  const s = s0 + 110 * n90 * smooth(30, 90, d) * (1 - smooth(e + 15, e + 95, d));
   const fl = floorAt(s);
-  // the valley is a trough: a nearly level floor, then walls that steepen and ease off toward the ridges
-  const half = 150 + 60 * smooth(0, vlen * 0.5, s) + F.get(x, z, 4) * 45;
-  const t = Math.max(0, d - half * 0.5) / 900;
+  const t = (u <= -15 ? 0 : u < 15 ? (u + 15) * (u + 15) / 60 : u) / 900;
   const wall = 300 * (1 - Math.exp(-t * 1.8)) + 60 * t;
   // the mountains themselves: ridges and a horn over the head of the valley
   const pk = Math.hypot(x - PEAK[0], z - PEAK[1]);
   const horn = 170 * Math.pow(Math.max(0, 1 - pk / 900), 1.6) + 60 * Math.max(0, 1 - pk / 260);
   const st = smooth(0.04, 0.5, t);
-  let rough = (F.get(x, z, 2) * 330 + F.get(x, z, 3) * 90) * st;
+  let rough = (FV[2] * 330 + FV[3] * 90) * st;
   if (fine) {
     if (n110 !== n110) n110 = fbm(x / 110, z / 110, 4, seed + 9);
     if (n34 !== n34) n34 = fbm(x / 34, z / 34, 3, seed + 11);
@@ -104,7 +130,7 @@ export function homeGround(F, x, z, seed, fine = true, n110 = NaN, n34 = NaN) {
   // the lake's basin
   const lx = (x - LAKE[0]) * 0.8, lz = (z - LAKE[1]) * 1.15;
   if (t < 0.25 && lx * lx + lz * lz < 240 * 240) {
-    const ld = Math.hypot(lx, lz) + (fine ? fbm(x / 90, z / 90, 3, seed + 15) : 0) * 30;
+    const ld = Math.hypot(lx, lz) + fbm(x / 90, z / 90, 3, seed + 15) * 30;
     h -= smooth(175, 50, ld) * 7.5 * (1 - smooth(0.0, 0.25, t));
   }
   return h;
