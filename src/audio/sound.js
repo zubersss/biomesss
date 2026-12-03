@@ -140,6 +140,8 @@ export class Sound {
     else if (i === 9) this.whoosh(0.7);
     else { this._hit('tap', 90, 2.0, 0.9, 0.7); const t = this.ctx.currentTime; this.hum.gain.cancelScheduledValues(t); this.hum.gain.setValueAtTime(0.7, t); this.hum.gain.exponentialRampToValueAtTime(0.0001, t + 0.8); }
   }
+  // A blow that reaches the player (an arrow, a stone, a spear, a bite): a short dull thud.
+  thud() { if (!this.ctx || this.ctx.state !== 'running') return; this._hit('tap', 170, 1.3, 0.95, 0.2); }
   // Something passing through space (a blink, a walk through a hole): a rising rush of air.
   whoosh(strength = 1) {
     if (!this.ctx || this.ctx.state !== 'running') return;

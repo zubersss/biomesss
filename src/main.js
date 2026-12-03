@@ -16,6 +16,7 @@ import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
 import { testScript, quickScript, checkScript, FlightPilot } from './game/benchscript.js';
+import { Folk } from './game/folk.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -43,7 +44,8 @@ const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pul
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const SKY = 1400;                 // a flyer goes no higher than this over the sea (or over 0 m on a map without one)
-let pilot = null, flown = false;  // the quick check's flight flies itself; whether the player has flown yet
+let pilot = null, flown = false;
+let folk = null, hurtSeen = 0;          // the people, animals and villages; how red the screen's rim is from a blow  // the quick check's flight flies itself; whether the player has flown yet
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 // The weather turns: over minutes the wind strengthens and slackens and veers a little, and every five minutes or so
 // a squall blows through (eight seconds building, twenty-five at full strength, fifteen easing). It follows the
@@ -175,6 +177,7 @@ async function play(placeId) {
     // (for development: ?schedx=wind:1:0,ground state:2:1 changes when a stage takes its turn in the coarser schedules)
     if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
     await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
+    folk = params.has('nofolk') ? null : new Folk(map);
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total; stat.total.push(total);
@@ -312,6 +315,7 @@ function followWindow() {
   camera.shift(dx, dz); powers.shift(dx, dz);
   for (const v of devils) { v.x -= dx; v.z -= dz; }
   if (bench) bench.shift(dx, dz);
+  if (folk) folk.shift(dx, dz);
   for (let i = 0; i < 4; i++) { world.whirls[i * 4] -= dx; world.whirls[i * 4 + 1] -= dz; }
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
 }
@@ -361,6 +365,8 @@ function frame(t, interval) {
     if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing to land', 6000); }
   }
   touch.setFlying(player.flying);
+  // standing houses are solid
+  if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
   // A world: the window the simulation holds follows the player.
   if (stream) followWindow();
   // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes
@@ -371,7 +377,7 @@ function frame(t, interval) {
   // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
-  camera.shake = powers.shake;
+  camera.shake = Math.max(powers.shake, hurtSeen * 0.6);
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
@@ -448,6 +454,19 @@ function frame(t, interval) {
   if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
 
+  // the people and animals: they feel the powers and answer; blows that reach the player knock them back
+  if (folk) {
+    folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world });
+    for (const h of folk.hits) {
+      player.vx += h.x * h.push; player.vz += h.z * h.push;
+      if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }
+      hurtSeen = Math.min(1, hurtSeen + h.hurt);
+      sound.thud(); events.mark('hit by ' + h.what);
+    }
+    for (const t of folk.news) shell.toast(t, 2600);
+    folk.fill(engine.folk, camera);
+  }
+  hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
   engine.frame(scene);
 
@@ -481,7 +500,7 @@ async function startBenchmark(kind) {
   if (!playing) return;
   touch.setEnabled(false);
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
-  const drawParts = ['terrain', 'plants', 'figure', 'sky', 'particles', 'clouds'];
+  const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
   const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : testScript(+(params.get('benchsecs') || 600));
   bench = new Benchmark(script, {
     governor,
@@ -527,7 +546,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset') { engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {
@@ -536,7 +555,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

@@ -7,7 +7,7 @@
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -201,6 +201,14 @@ export class Sim {
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
     this.probePoints = new Float32Array(PROBES * 2);
     this.probeHold = 0;
+    // people, animals, houses and what they throw: points to look at (see FOLK_PROBE), and what was there
+    this.folkIn = device.createBuffer({ label: 'folk points', size: (FOLK_POINTS + 1) * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.folkOut = device.createBuffer({ label: 'folk probe', size: FOLK_POINTS * FOLK_OUT * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.folkRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'folk read ' + i, size: FOLK_POINTS * FOLK_OUT * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.folkPoints = new Float32Array((FOLK_POINTS + 1) * 4);   // [count, -, -, -], then x, z, reach, - per point
+    this.folkN = 0;                                              // points asked about this frame
+    this.folkData = new Float32Array(FOLK_POINTS * FOLK_OUT * 4); // the answers (a frame or two old)
+    this.folkSeq = 0; this.folkGot = -1; this.folkGen = 0;       // which asking the answers are about; window moves seen
     this.streams = new Float32Array(32);          // winds a power is driving now: x, z, radius, speed | direction x, z, -, - (four of them)
     this.coverRead = { buf: device.createBuffer({ label: 'cover read', size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverWind = new Float32Array(nw * nw * 2); this.coverN = nw; this.coverFresh = false;
@@ -224,6 +232,7 @@ export class Sim {
     this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf] });
     this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
+    this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     await this.build(progress);
     this.reset();
   }
@@ -273,6 +282,7 @@ export class Sim {
 
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
+    this.resetGen = (this.resetGen || 0) + 1; this.folkGen++;      // (houses lay their fuel again)
     const { map } = this;
     this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
@@ -290,6 +300,7 @@ export class Sim {
   // as reset() would. Fields are moved within their own two copies (the current one into the other, shifted, then
   // back whole), the pictures that never change through a scratch picture of their own format.
   shift(dx, dz) {
+    this.folkGen++;
     const { device } = this, n = this.n;
     const strips = (fn, cellM) => {
       const di = Math.round(dx / cellM), dj = Math.round(dz / cellM), out = [];
@@ -450,6 +461,8 @@ export class Sim {
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy(); this.tKind?.destroy(); this.tOrig?.destroy(); this.tL0?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
+    for (const r of this.folkRead || []) r.buf.destroy();
+    this.folkIn?.destroy(); this.folkOut?.destroy(); this.fuelTex?.destroy(); this.fuelBuf?.destroy();
     this.coverRead?.buf.destroy();
   }
 
@@ -552,13 +565,14 @@ export class Sim {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
       // flowers: nothing to do on a map that grows none, nor one by one when none are near
-      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn)) || (st.name === 'giants near' && !(this.hasFlowers && this.giantsOn)) || (st.name === 'grass near' && !(this.hasGrass && this.grassOn))) continue;
+      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn)) || (st.name === 'giants near' && !(this.hasFlowers && this.giantsOn)) || (st.name === 'grass near' && !(this.hasGrass && this.grassOn)) || (st.name === 'folk probe' && !this.folkN)) continue;
       if (this.off.has(st.name)) {
         // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
       }
       if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
+      if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);
       pass.setPipeline(st.pipeline); pass.setBindGroup(1, st.groups[c]);
@@ -576,6 +590,12 @@ export class Sim {
       enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, this.probeBytes);
       enc.copyBufferToBuffer(this.censusBuf, 0, r.buf, this.probeBytes, CENSUS_SLOTS * 4);
       this._pending = r; break;
+    }
+    // what the people and animals asked about, to a free read-back buffer
+    this._folkPending = null;
+    if (this.folkN && !this.off.has('folk probe')) for (const r of this.folkRead) if (!r.busy) {
+      enc.copyBufferToBuffer(this.folkOut, 0, r.buf, 0, this.folkN * FOLK_OUT * 16);
+      r.n = this.folkN; r.seq = ++this.folkSeq; r.gen = this.folkGen; this._folkPending = r; break;
     }
     // about twice a second: what lies on the ground, for the camera and the aim
     const cr = this.coverRead;
@@ -598,6 +618,15 @@ export class Sim {
         if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
         cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
       }, () => { cr.busy = false; });
+    }
+    const fr = this._folkPending;
+    if (fr) {
+      this._folkPending = null; fr.busy = true;
+      fr.buf.mapAsync(GPUMapMode.READ, 0, fr.n * FOLK_OUT * 16).then(() => {
+        // (answers asked before the window last moved are about somewhere else: let them pass)
+        if (fr.gen === this.folkGen && fr.seq > this.folkGot) { this.folkData.set(new Float32Array(fr.buf.getMappedRange(0, fr.n * FOLK_OUT * 16))); this.folkGot = fr.seq; }
+        fr.buf.unmap(); fr.busy = false;
+      }, () => { fr.busy = false; });
     }
     const r = this._pending; if (!r) return;
     this._pending = null; r.busy = true;
@@ -622,6 +651,31 @@ export class Sim {
     const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
     const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
     return this.coverFresh ? [w[k], w[k + 1]] : [this.map.meta.wind[0], this.map.meta.wind[1]];
+  }
+
+  // Lays fuel over the floors of houses (so that fire takes them): rects of cells [i0, j0, wide, deep, fuel], each
+  // at most 8 x 8 cells, at most 64 at a time. Never lowers what is there.
+  addFuel(rects) {
+    const { device } = this, f = this.fields.S; if (!rects.length) return;
+    if (!this.fuelPipe) {
+      this.fuelTex = device.createTexture({ label: 'fuel atlas', size: [64, 64], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      this.fuelBuf = device.createBuffer({ label: 'fuel rects', size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const mod = device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL });
+      this.fuelPipe = device.createComputePipeline({ label: 'house fuel', layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+    }
+    const n = this.n, cur = f.tex[f.curAt(this.steps, this.schedule)], list = rects.slice(0, 64), data = new Float32Array(list.length * 8);
+    const enc = device.createCommandEncoder({ label: 'house fuel' });
+    list.forEach((r, k) => {
+      const i0 = Math.max(0, Math.min(n - 1, r[0] | 0)), j0 = Math.max(0, Math.min(n - 1, r[1] | 0));
+      const w = Math.max(1, Math.min(8, r[2] | 0, n - i0)), h = Math.max(1, Math.min(8, r[3] | 0, n - j0));
+      data.set([i0, j0, w, h, r[4], 0, 0, 0], k * 8);
+      enc.copyTextureToTexture({ texture: cur, origin: [i0, j0, 0] }, { texture: this.fuelTex, origin: [(k % 8) * 8, (k >> 3) * 8, 0] }, [w, h, 1]);
+    });
+    device.queue.writeBuffer(this.fuelBuf, 0, data);
+    const bg = device.createBindGroup({ layout: this.fuelPipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: this.fuelTex.createView() }, { binding: 1, resource: cur.createView() }, { binding: 2, resource: { buffer: this.fuelBuf } }] });
+    const pass = enc.beginComputePass(); pass.setPipeline(this.fuelPipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(list.length); pass.end();
+    device.queue.submit([enc.finish()]);
   }
 
   // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.

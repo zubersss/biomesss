@@ -1,0 +1,812 @@
+// People, animals and villages, and how they answer the powers.
+//
+// Villages stand in the world where the land is dry and gentle (one near the start of each place). Their houses
+// are fuel to the simulation, so fire takes them like grass and trees; a crush, a slam, a storm or a strike breaks
+// them; rewound time mends them. Herds and packs roam the land round the player and come and go with distance.
+//
+// Every creature feels the simulation where it stands (read back from the GPU a frame or two late, see FOLK_PROBE in
+// wgsl/sim.js): fire sets it alight and water puts it out, a strong wind or a ring of force knocks it down and a
+// storm throws it, a lift carries it up and lets it fall, a crush flattens it, ice freezes it in place, a current
+// carries it, slow time slows it and stopped time holds it. Besides that it sees the powers being used near it:
+// - harmful ones (fire, a storm, a crush or slam, a strike, ice, a surge, a ring of force, the black hole): people
+//   run, and hide in their houses if they can; prey animals bolt as a herd; the armed (spearmen and archers, the
+//   brave among the villagers) and the hunters (wolves and bears) turn on the player once they or their village are
+//   hurt, and the big grazers charge whoever hurt them;
+// - harmless ones (mist, bloom, bent time, a portal, a breeze, rain, a blink, a person flying over): they stop,
+//   look about and scratch their heads, wander a little, and go back to what they were doing.
+// Knocked out, they lie still for a while with stars round their heads, and get up again. The black hole swallows
+// them; a portal takes them through.
+//
+// Coordinates are the window's (like the player's); villages are kept in world metres so they stay put as the
+// window moves. What the player did to a village (houses broken or burnt, people swallowed) is remembered for as
+// long as the game runs.
+import { clamp, smoothstep } from '../core/math.js';
+import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
+
+// what the drawing takes (see gpu/folk.js)
+export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 96, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;
+const SLOT_HOUSE = MAX_CREATURES, SLOT_SHOT = MAX_CREATURES + MAX_HOUSES;      // probe slots: creatures, houses, shots
+
+export const VILLAGER = 0, CHILD = 1, SPEAR = 2, ARCHER = 3;
+export const DEER = 10, WOLF = 11, GOAT = 12, CAMEL = 13, BISON = 14, HORSE = 15, RABBIT = 16, BEAR = 17, BIRD = 18, SHEEP = 19;
+// h: height (m); walk, run: m/s; knock: the wind (m/s) that knocks it down (half as much again throws it); hp: how
+// much it takes; react: what it does when hurt (flee, fight: comes at the player, charge: a short charge then flees);
+// shy: how near the player may come before it moves off (m; 0: it does not mind); reach: of a bite or a thrust (m)
+const KINDS = {
+  [VILLAGER]: { person: true, h: 1.7, walk: 1.3, run: 5.0, knock: 20, hp: 1, react: 'flee', shy: 0 },
+  [CHILD]: { person: true, h: 1.15, walk: 1.2, run: 4.2, knock: 14, hp: 0.7, react: 'flee', shy: 0 },
+  [SPEAR]: { person: true, h: 1.75, walk: 1.4, run: 5.6, knock: 23, hp: 1.5, react: 'fight', shy: 0, reach: 2.5, armed: true },
+  [ARCHER]: { person: true, h: 1.72, walk: 1.4, run: 5.4, knock: 21, hp: 1.1, react: 'fight', shy: 0, range: [16, 40], armed: true },
+  [DEER]: { h: 1.5, walk: 1.3, run: 11, knock: 22, hp: 1, react: 'flee', shy: 40 },
+  [WOLF]: { h: 0.85, walk: 1.6, run: 9.5, knock: 16, hp: 1, react: 'fight', shy: 0, reach: 1.9, bite: 5, hunter: 9 },
+  [GOAT]: { h: 0.9, walk: 1.0, run: 7, knock: 14, hp: 0.8, react: 'charge', shy: 18, reach: 1.5, bite: 5 },
+  [CAMEL]: { h: 2.2, walk: 1.2, run: 7, knock: 34, hp: 1.6, react: 'flee', shy: 14 },
+  [BISON]: { h: 1.8, walk: 1.1, run: 9, knock: 40, hp: 2.2, react: 'charge', shy: 12, reach: 2.2, bite: 10 },
+  [HORSE]: { h: 1.7, walk: 1.5, run: 13, knock: 30, hp: 1.5, react: 'flee', shy: 25 },
+  [RABBIT]: { h: 0.35, walk: 1.0, run: 9, knock: 9, hp: 0.35, react: 'flee', shy: 16 },
+  [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: 'fight', shy: 0, reach: 2.3, bite: 9, hunter: 7 },
+  [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: 'flee', shy: 25, bird: true },
+  [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: 'flee', shy: 9 },
+};
+// house styles: 0 adobe, 1 log cabin, 2 timber house, 3 barn, 4 well, 5 tent or yurt. [w, d, h] and fuel
+const HOUSE = { 0: { w: [5, 7], d: [4, 6], h: [2.6, 3.2], fuel: 0.35 }, 1: { w: [5, 7], d: [4.5, 6], h: [2.5, 2.9], fuel: 1 },
+  2: { w: [5.5, 7.5], d: [4.5, 6], h: [2.8, 3.3], fuel: 1 }, 3: { w: [9, 11], d: [6.5, 8], h: [4.2, 5], fuel: 1 },
+  4: { w: [2.2, 2.4], d: [2.2, 2.4], h: [1, 1.1], fuel: 0 }, 5: { w: [4, 5], d: [4, 5], h: [2.4, 2.9], fuel: 0.8 } };
+// what each place has: villages (share of world cells that hold one), houses (styles, chosen in turn), livestock,
+// and the herds that roam it: [kind, fewest, most, weight]
+const PLACES = {
+  desert: { villages: 0.32, houses: [4, 0, 0, 5, 0, 0, 5, 0], stock: [GOAT, GOAT, CAMEL], snow: 0,
+    herds: [[CAMEL, 3, 6, 3], [GOAT, 4, 8, 3], [RABBIT, 2, 4, 2], [WOLF, 3, 5, 2], [BIRD, 3, 6, 2]] },
+  snow: { villages: 0.26, houses: [1, 1, 5, 1, 1, 5, 1], stock: [SHEEP], snow: 1,
+    herds: [[DEER, 4, 8, 3], [GOAT, 3, 6, 2], [WOLF, 3, 6, 2], [BEAR, 1, 1, 1], [RABBIT, 2, 4, 2], [BIRD, 3, 6, 2]] },
+  prairie: { villages: 0.4, houses: [4, 2, 3, 2, 2, 2, 2], stock: [SHEEP, SHEEP, HORSE], snow: 0,
+    herds: [[BISON, 6, 12, 3], [HORSE, 4, 8, 2], [DEER, 3, 6, 2], [RABBIT, 3, 6, 2], [WOLF, 2, 4, 2], [BIRD, 4, 8, 2]] },
+};
+const VCELL = 1152;            // villages: one at most in each square of this side (world m)
+const NEAR = 1100, FAR = 1500; // a village is lived in within this of the player, and put away beyond that
+const HERD_NEAR = [260, 620], HERD_FAR = 950, HERDS_MOST = 5;
+const DRAW_FAR = 650;          // creatures further from the eye than this are not drawn
+const G = 9.8;
+
+const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+const rngOf = seed => { let s = (seed >>> 0) || 1; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+const rnd = Math.random, pick = (a, r = rnd) => a[Math.floor(r() * a.length) % a.length];
+const lerpA = (a, b, t) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * t; };
+const yawTo = (dx, dz) => Math.atan2(dx, -dz);       // facing (dx, dz); forward is (sin yaw, -cos yaw)
+
+export class Folk {
+  constructor(map) {
+    this.map = map; this.place = PLACES[map.meta.id] || null;
+    this.creatures = []; this.houses = []; this.shots = []; this.herds = [];
+    this.villages = []; this.state = new Map();          // villages (world m) and what has befallen each (by id)
+    this.hits = [];                                      // blows that reached the player this frame: { x, z, push, up, hurt, what }
+    this.freeSlots = []; for (let i = MAX_CREATURES - 1; i >= 0; i--) this.freeSlots.push(i);
+    this.houseSlots = []; for (let i = MAX_HOUSES - 1; i >= 0; i--) this.houseSlots.push(SLOT_HOUSE + i);
+    this.shotSlots = []; for (let i = MAX_SHOTS - 1; i >= 0; i--) this.shotSlots.push(SLOT_SHOT + i);
+    this.herdClock = 0; this.fuelDue = []; this._resetGen = -1; this._seq = 0;
+    this.seen = { village: false, fight: false };
+    this.news = [];                                      // things worth a word on screen, for the game to show
+    this.enabled = !!this.place;
+    if (this.enabled) this._plan();
+  }
+  get origin() { const W = this.map.world; return W ? [W.x0, W.z0] : [0, 0]; }
+
+  // ---- where the villages stand (world m): every square of the world may hold one, on dry gentle land (as the
+  // coarse world has it); and one near the start, on the map itself, in the way the player first looks
+  _plan() {
+    const map = this.map, W = map.world, P = this.place, seed = (map.meta.seed || 7) | 0;
+    if (W) {
+      const cw = W.coarse, n = cw.n, c = W.size / n, f = cw.f || (cw.f = new Float32Array(cw.data.buffer)), u = cw.data;
+      const at = (x, z) => { const i = clamp(Math.floor(x / c), 0, n - 1), j = clamp(Math.floor(z / c), 0, n - 1); return (j * n + i) * 4; };
+      const hAt = (x, z) => f[at(x, z)];
+      const home = map.meta.home || [0, 0], hs = map.size;
+      const cells = Math.floor(W.size / VCELL);
+      for (let cj = 0; cj < cells; cj++) for (let ci = 0; ci < cells; ci++) {
+        if (hash(ci, cj, seed * 3 + 1) > P.villages) continue;
+        for (let t = 0; t < 8; t++) {
+          const x = (ci + 0.12 + 0.76 * hash(ci, cj, seed + 10 + t)) * VCELL, z = (cj + 0.12 + 0.76 * hash(ci, cj, seed + 40 + t)) * VCELL;
+          if (x > home[0] - 200 && x < home[0] + hs + 200 && z > home[1] - 200 && z < home[1] + hs + 200) continue;   // (the home map has its own)
+          const h0 = hAt(x, z); let ok = true;
+          for (const [ox, oz] of [[60, 0], [-60, 0], [0, 60], [0, -60], [42, 42], [-42, -42], [42, -42], [-42, 42]]) {
+            const k = at(x + ox, z + oz);
+            if (Math.abs(f[k] - h0) > 7 || f[k + 1] > 0.05 || (u[k + 3] & 255) > 140) { ok = false; break; }
+          }
+          if (ok && f[at(x, z) + 1] <= 0.05) { this.villages.push({ id: ci + ',' + cj, x, z, seed: Math.floor(hash(ci, cj, seed + 99) * 1e9) }); break; }
+        }
+      }
+    }
+    // the village near the start
+    const [ox, oz] = this.origin, st = map.meta.start || [map.size / 2, map.size / 2], yaw0 = map.meta.startYaw || 0;
+    const spot = this._homeSpot(st[0], st[1], yaw0);
+    if (spot) this.villages.push({ id: 'home', x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true });
+  }
+  _homeSpot(sx, sz, yaw0) {
+    const tries = [];
+    for (const r of [150, 190, 240, 300, 370, 450]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a + r / 20]);
+    tries.sort((p, q) => p[2] - q[2]);
+    for (const [r, a] of tries) {
+      const x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
+      if (this._flatDry(x, z, 34, 5)) return [x, z];
+    }
+    return null;
+  }
+  // Dry, gentle land over a round of radius r here (the map as built: heights within `rise` m, no water, no rock faces)
+  _flatDry(x, z, r, rise) {
+    const map = this.map; if (!map.inside(x, z, r + 30)) return false;
+    let lo = 1e9, hi = -1e9;
+    for (let k = 0; k < 13; k++) {
+      const a = k * 2.4, rr = k === 0 ? 0 : r * (k < 7 ? 0.5 : 1);
+      const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, h = map.solidAt(px, pz);
+      lo = Math.min(lo, h); hi = Math.max(hi, h);
+      if (this._water(px, pz) > 0.03) return false;
+    }
+    return hi - lo <= rise;
+  }
+  _water(x, z) { const m = this.map; return m._bilinear(m.layers, x, z, 4, 3); }
+
+  // ---- the frame
+  // ctx: { dt, player, cam: {x, y, z}, powers, sim, world }
+  update(ctx) {
+    this.hits.length = 0; this.news.length = 0;
+    if (!this.enabled) return;
+    const { player, sim } = ctx, dt = ctx.dt;
+    // the world as it was again (the menu's reset): everything is put back
+    if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
+    this.tick(dt);
+    this._villages(player, sim);
+    this.herdClock -= dt; if (this.herdClock <= 0) { this.herdClock = 2 + rnd() * 2; this._roam(player); }
+    if (this.fuelDue.length) { sim.addFuel(this.fuelDue.splice(0, 64)); }
+    const sense = this._sense(ctx);
+    for (const h of this.houses) this._house(h, dt, ctx, sense);
+    for (const g of this.herds) this._herd(g, dt, player);
+    for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; this._creature(c, dt, ctx, sense); if (c.gone) this._remove(c, i); }
+    for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
+    this._ask(sim);
+  }
+
+  // What the powers are doing this frame, worked out once for everyone: brushes that hurt and that only puzzle,
+  // strikes, the black hole, mist, the portals
+  _sense(ctx) {
+    const { powers, player } = ctx, b = powers.b, harm = [], odd = [];
+    for (let i = 0; i < 8; i++) {
+      const o = i * 12, kind = b[o + 3], s = b[o + 6]; if (kind === 0 || s <= 0) continue;
+      const x = b[o], z = b[o + 1], r = b[o + 2];
+      if (r > 400) continue;                                      // (the wind over the whole map: weather, not a blow)
+      // (harmful: fire, ice, strikes, rings of force, a crush, a slam, a gather, a strong lift, a wind of storm force, a
+      // surge or a burst of water; the rest only puzzle: a breeze, pouring water, a gentle lift, bloom, bent time)
+      const dir = b[o + 4] !== 0 || b[o + 5] !== 0;
+      const bad = kind === 2 || kind === 5 || kind === 6 || (kind === 15 && s > 0.2) || (kind === 4 && (b[o + 11] >= -0.05 || s > 2.2)) || (kind === 1 && s > 22) || (kind === 3 && ((dir && s > 0.25) || s > 1.5));
+      (bad ? harm : odd).push({ x, z, r, kind, s });
+    }
+    for (const t of powers.thunder) harm.push({ x: t.x, z: t.z, r: 6, kind: 6, s: 1, strike: true });
+    const fg = powers.fogs; for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) odd.push({ x: fg[i * 4], z: fg[i * 4 + 1], r: fg[i * 4 + 2], kind: 'mist', s: fg[i * 4 + 3] });
+    const pt = powers.portals; if (pt[3] > 0) { odd.push({ x: pt[0], z: pt[1], r: pt[2] + 5, kind: 'portal', s: 1 }); if (pt[7] > 0) odd.push({ x: pt[4], z: pt[5], r: pt[2] + 5, kind: 'portal', s: 1 }); }
+    if (powers.blink) odd.push({ x: powers.blink.x, z: powers.blink.z, r: 6, kind: 'blink', s: 1 });
+    const hole = powers.hole;
+    if (hole.on) harm.push({ x: hole.x, z: hole.z, r: hole.reach, kind: 'hole', s: 1 });
+    // a person flying low over people is a strange sight
+    const alt = player.y - this.map.solidAt(player.x, player.z);
+    if (player.flying && alt > 2.5 && alt < 40) odd.push({ x: player.x, z: player.z, r: 10, kind: 'flyer', s: 1 });
+    return { harm, odd, hole: hole.on ? hole : null };
+  }
+
+  // ---- villages come to life near the player and are put away far from it
+  _villages(player, sim) {
+    const [ox, oz] = this.origin, map = this.map;
+    for (const v of this.villages) {
+      const x = v.x - ox, z = v.z - oz, d = Math.hypot(x - player.x, z - player.z);
+      if (!v.on && d < NEAR && map.inside(x, z, 90)) this._wake(v, x, z);
+      else if (v.on && (d > FAR || !map.inside(x, z, 70))) this._sleep(v);
+    }
+  }
+  _wake(v, x, z) {
+    const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0 };
+    this.state.set(v.id, st);
+    const r = rngOf(v.seed), P = this.place, map = this.map;
+    const styles = P.houses, n = 4 + Math.floor(r() * (styles.length - 3));
+    v.on = true; v.lx = x; v.lz = z; v.houses = []; v.people = []; v.angry = st.angry || 0; v.fear = 0;
+    const placed = [];
+    for (let i = 0; i < n && this.houseSlots.length; i++) {
+      const style = styles[i % styles.length], H = HOUSE[style];
+      const w = H.w[0] + r() * (H.w[1] - H.w[0]), dd = H.d[0] + r() * (H.d[1] - H.d[0]), hh = H.h[0] + r() * (H.h[1] - H.h[0]);
+      // the well near the middle; the rest round it, facing in
+      let a = i / n * Math.PI * 2 + (r() - 0.5) * 0.5, rad = style === 4 ? r() * 4 : 13 + n * 2.2 + r() * 10;
+      let hx = x + Math.cos(a) * rad, hz = z + Math.sin(a) * rad, ok = false;
+      for (let t = 0; t < 6 && !ok; t++) {
+        ok = placed.every(p => Math.hypot(p.x - hx, p.z - hz) > (p.rad + Math.max(w, dd) / 2 + 3));
+        if (!ok) { rad += 5; hx = x + Math.cos(a) * rad; hz = z + Math.sin(a) * rad; }
+      }
+      if (!ok) continue;
+      // standing on the land: the lowest and highest of its corners; not in water nor on a slope too steep
+      const yaw = yawTo(x - hx, z - hz) + (style === 4 ? r() * 6.3 : 0), cy = Math.cos(yaw), sy = Math.sin(yaw);
+      let lo = 1e9, hi = -1e9, wet = 0;
+      for (const [cx, cz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const px = hx + (cx * w / 2) * cy - (cz * dd / 2) * sy, pz = hz + (cx * w / 2) * sy + (cz * dd / 2) * cy, h = map.solidAt(px, pz);
+        lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz));
+      }
+      if (hi - lo > 3.5 || wet > 0.05) continue;
+      const h = { v, i, style, x: hx, z: hz, y: hi - 0.15, yaw, w, d: dd, hh, seed: r(), found: hi - lo + 0.5, rad: Math.max(w, dd) / 2,
+        damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
+      h.since = this._seq;
+      placed.push(h); this.houses.push(h); v.houses.push(h);
+      // fuel where it stands (none left in one that has burnt)
+      if (H.fuel > 0 && h.burnt < 0.5) {
+        const c = map.cell, i0 = Math.floor((hx - h.rad) / c), j0 = Math.floor((hz - h.rad) / c), cells = Math.min(8, Math.ceil(h.rad * 2 / c) + 1);
+        this.fuelDue.push([i0, j0, cells, cells, H.fuel]);
+      }
+    }
+    // its people: guards and archers by its size, children, the rest villagers; then its animals
+    const nh = v.houses.filter(h => h.style !== 4).length;
+    const want = st.pop !== null ? st.pop : Math.round(nh * (1.6 + r() * 0.8));
+    const kinds = [];
+    for (let i = 0; i < want; i++) {
+      const k = i === 0 ? SPEAR : i === 1 && nh >= 3 ? ARCHER : i % 5 === 3 ? SPEAR : i % 7 === 5 ? ARCHER : i % 4 === 2 ? CHILD : VILLAGER;
+      kinds.push(k);
+    }
+    for (const k of kinds) {
+      const h = v.houses.length ? pick(v.houses, r) : null, a = r() * 6.3, rr = h ? h.rad + 2 + r() * 5 : r() * 20;
+      const c = this._spawn(k, (h ? h.x : x) + Math.cos(a) * rr, (h ? h.z : z) + Math.sin(a) * rr, { village: v, brave: k === VILLAGER && r() < 0.3 });
+      if (c) v.people.push(c);
+    }
+    if (st.pop === null) st.pop = want;
+    const nStock = st.stock !== undefined ? st.stock : 3 + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
+    for (let i = 0; i < nStock; i++) {
+      const c = this._spawn(i % 3 === 2 ? pick(P.stock, r) : sk, x + Math.cos(pa) * pr + (r() - 0.5) * 14, z + Math.sin(pa) * pr + (r() - 0.5) * 14, { village: v, stock: true });
+      if (c) v.people.push(c);
+    }
+    st.stock = nStock;
+  }
+  _sleep(v) {
+    const st = this.state.get(v.id);
+    st.damage = v.houses.map(h => h.damage); st.burnt = []; for (const h of v.houses) st.burnt[h.i] = h.burnt;
+    const dmg = []; for (const h of v.houses) dmg[h.i] = h.damage; st.damage = dmg;
+    st.pop = v.people.filter(c => !c.gone && !c.stock).length; st.stock = v.people.filter(c => !c.gone && c.stock).length; st.angry = 0;
+    for (const c of v.people) c.gone = true;
+    for (let i = this.creatures.length - 1; i >= 0; i--) if (this.creatures[i].gone) this._remove(this.creatures[i], i);
+    for (const h of v.houses) { this.houseSlots.push(h.slot); const k = this.houses.indexOf(h); if (k >= 0) this.houses.splice(k, 1); }
+    v.on = false; v.houses = []; v.people = [];
+  }
+  _clearAll(forget) {
+    for (const v of this.villages) if (v.on) this._sleep(v);
+    for (const c of this.creatures) c.gone = true;
+    for (let i = this.creatures.length - 1; i >= 0; i--) this._remove(this.creatures[i], i);
+    for (const s of this.shots) this.shotSlots.push(s.slot);
+    this.shots.length = 0; this.herds.length = 0; this.fuelDue.length = 0;
+    if (forget) this.state.clear();
+  }
+  reset() { this._clearAll(true); }
+
+  // ---- herds and packs: a few roam within reach of the player; those left far behind go
+  _roam(player) {
+    const P = this.place, map = this.map;
+    for (let i = this.herds.length - 1; i >= 0; i--) {
+      const g = this.herds[i];
+      if (Math.hypot(g.x - player.x, g.z - player.z) > HERD_FAR || g.members.every(c => c.gone)) { for (const c of g.members) c.gone = true; this.herds.splice(i, 1); }
+    }
+    if (this.herds.length >= HERDS_MOST || this.creatures.length > MAX_CREATURES - 24) return;
+    let tot = 0; for (const h of P.herds) tot += h[3];
+    let w = rnd() * tot, H = P.herds[0]; for (const h of P.herds) { w -= h[3]; if (w <= 0) { H = h; break; } }
+    for (let t = 0; t < 10; t++) {
+      const a = rnd() * 6.283, r = HERD_NEAR[0] + rnd() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
+      if (!this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
+      if (H[0] === BIRD && !map.inside(x, z, 120)) continue;
+      // not on top of a village
+      if (this.villages.some(v => v.on && Math.hypot(v.lx - x, v.lz - z) < 90)) continue;
+      const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
+      const n = H[1] + Math.floor(rnd() * (H[2] - H[1] + 1));
+      for (let k = 0; k < n; k++) { const c = this._spawn(H[0], x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (c) g.members.push(c); }
+      this.herds.push(g);
+      return;
+    }
+  }
+  _herd(g, dt, player) {
+    // the herd's middle wanders slowly; its members graze round it and keep together
+    const alive = g.members.filter(c => !c.gone); if (!alive.length) return;
+    let mx = 0, mz = 0; for (const c of alive) { mx += c.x; mz += c.z; } g.x = mx / alive.length; g.z = mz / alive.length;
+    g.t -= dt;
+    if (g.t <= 0 || Math.hypot(g.gx - g.x, g.gz - g.z) < 6) {
+      g.t = 12 + rnd() * 20; const a = rnd() * 6.283, r = 20 + rnd() * 50;
+      g.gx = g.x + Math.cos(a) * r; g.gz = g.z + Math.sin(a) * r;
+      if (!this.map.inside(g.gx, g.gz, 80) || this._water(g.gx, g.gz) > 0.05) { g.gx = g.x; g.gz = g.z; }
+    }
+    g.scared = Math.max(0, g.scared - dt);
+    void player;
+  }
+
+  // ---- making and letting go of creatures
+  _spawn(kind, x, z, o = {}) {
+    if (!this.freeSlots.length || !this.map.inside(x, z, 40)) return null;
+    const K = KINDS[kind], map = this.map, y = map.solidAt(x, z);
+    const c = { kind, K, x, y, z, vx: 0, vy: 0, vz: 0, yaw: rnd() * 6.283, phase: rnd() * 6.283, speed: 0, seed: rnd(), scale: kind === CHILD ? 0.65 : 0.9 + rnd() * 0.22,
+      village: o.village || null, herd: o.herd || null, stock: !!o.stock, brave: !!o.brave,
+      state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
+      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, hurt: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
+      threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
+      qx: x, qz: z, slow: 1 };
+    if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
+    this.creatures.push(c);
+    return c;
+  }
+  _remove(c, i) { this.freeSlots.push(c.slot); this.creatures.splice(i, 1); }
+  // Test helpers: put a creature or a village somewhere (window m)
+  spawn(kind, x, z, o) { return this._spawn(kind, x, z, o); }
+  addVillage(x, z, seed = 99) { const [ox, oz] = this.origin; const v = { id: 'test' + this.villages.length, x: x + ox, z: z + oz, seed }; this.villages.push(v); return v; }
+
+  // ---- what the simulation answered for a creature, house or shot (null until its first answer has come back)
+  _answer(e, sim) {
+    if (sim.folkGot <= e.since || e.slot === undefined) return null;
+    const o = e.slot * FOLK_OUT * 4, d = sim.folkData;
+    return d.subarray(o, o + FOLK_OUT * 4);
+  }
+  // asks the simulation about everyone's spot for next time
+  _ask(sim) {
+    const p = sim.folkPoints; let top = 0;
+    for (const c of this.creatures) { const k = (c.slot + 1) * 4; p[k] = c.x; p[k + 1] = c.z; p[k + 2] = 0.5; c.qx = c.x; c.qz = c.z; if (c.slot + 1 > top) top = c.slot + 1; }
+    for (const h of this.houses) { const k = (h.slot + 1) * 4; p[k] = h.x; p[k + 1] = h.z; p[k + 2] = Math.max(2, h.rad); if (h.slot + 1 > top) top = h.slot + 1; }
+    for (const s of this.shots) { const k = (s.slot + 1) * 4; p[k] = s.x; p[k + 1] = s.z; p[k + 2] = 0.3; if (s.slot + 1 > top) top = s.slot + 1; }
+    // (slots no one holds now are asked about a harmless far corner)
+    for (const sl of this.freeSlots) if (sl < top) { const k = (sl + 1) * 4; p[k] = 1; p[k + 1] = 1; p[k + 2] = 0; }
+    for (const sl of this.houseSlots) if (sl < top) { const k = (sl + 1) * 4; p[k] = 1; p[k + 1] = 1; p[k + 2] = 0; }
+    for (const sl of this.shotSlots) if (sl < top) { const k = (sl + 1) * 4; p[k] = 1; p[k + 1] = 1; p[k + 2] = 0; }
+    sim.folkN = Math.min(top, FOLK_POINTS);
+    this._seq = sim.folkSeq;
+  }
+
+  // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
+  // turned back; while it stands its people can hide in it
+  _house(h, dt, ctx, sense) {
+    const d = this._answer(h, ctx.sim), wasDamage = h.damage, wasFire = h.fire;
+    if (d) {
+      const fire = d[3], temp = d[4], wind = Math.hypot(d[6], d[7]), g = d[8], chr = d[12], flat = d[13], shock = Math.hypot(d[16], d[17]), fuel = d[19];
+      h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
+      h.char = Math.max(h.char * 0.999, chr);
+      if (h.char > 0.55 && fuel < 0.25 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
+      if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
+      if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
+      if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
+      if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
+      h.ice += (smoothstep(0.05, 0.4, d[2]) * smoothstep(5, -8, temp) - h.ice) * Math.min(1, dt * 1.5);
+      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[18] * 4, 0, 1);
+    }
+    for (const e of sense.harm) if (e.strike && Math.hypot(e.x - h.x, e.z - h.z) < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
+    // time turned back over it: it stands again
+    const tm = ctx.powers.timeAt(h.x, h.z);
+    if (tm.rewind > 0.05) { h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4); h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4); h.char = Math.min(h.char, h.burnt); }
+    // what befalls a house angers and frightens its village
+    if (h.damage > wasDamage + 0.02 || (h.fire > 0.3 && wasFire <= 0.3)) { h.v.angry = 45; h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; }
+  }
+
+  // ---- a creature
+  _creature(c, dt0, ctx, sense) {
+    const { player, powers, sim } = ctx, K = c.K, map = this.map;
+    // time where it is: slow, fast, stopped (stopped: nothing about it moves, not even its fall)
+    const tm = powers.timeAt(c.x, c.z); c.slow = clamp(tm.scale, 0, 8);
+    const dt = dt0 * c.slow;
+    if (c.hidden) { this._hidden(c, dt0); return; }
+    c.hurt = Math.max(0, c.hurt - dt0 * 2.5);
+    if (dt < 1e-4) { c.speed = 0; return; }
+    // ---- what the simulation says is here
+    const d = this._answer(c, sim);
+    let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
+    if (d) {
+      depth = d[1]; ice = d[2]; fire = d[3]; temp = d[4]; wx = d[6]; wz = d[7]; g = d[8]; px = d[9]; py = d[10]; pz = d[11];
+      flat = d[13]; fx = d[14]; fz = d[15]; sx = d[16]; sz = d[17]; snow = d[18];
+      // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
+      c.fix += ((d[0] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
+    }
+    const ground = map.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
+    const wind = Math.hypot(wx, wz), shock = Math.hypot(sx, sz);
+    // ---- fire, water and ice on the body
+    if (fire > 0.22 || temp > 75) { if (c.heat < 0.5) this._hurt(c, 0.05, true); c.heat = Math.max(c.heat, 1); }
+    if (depth > 0.3 || c.wet > 0.6) { c.heat = Math.max(0, c.heat - dt * 3); }
+    if (c.heat > 0) { c.heat = Math.max(0, c.heat - dt * 0.07); c.char = Math.min(1, c.char + dt * 0.12); this._hurt(c, dt * 0.07, false); }
+    c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
+    if ((ice > 0.25 && temp < 0) || temp < -28) { if (c.frozen < 0.5) { c.action = 0; c.state = 'frozen'; } c.frozen = Math.min(1, c.frozen + dt * 2); }
+    else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
+    // ---- the black hole: drawn in, and gone
+    if (sense.hole) { const h = sense.hole, dd = Math.hypot(h.x - c.x, h.z - c.z); if (dd < 3 + 2 * h.pull) { this._swallowed(c); return; } }
+    // ---- a portal takes it through
+    if (!c.air && powers.throughPortal) { const to = powers.throughPortal(c.x, c.z); if (to && c.port !== true) { c.x = to[0] + (rnd() - 0.5) * 2; c.z = to[1] + (rnd() - 0.5) * 2; c.y = map.solidAt(c.x, c.z) + 0.5; c.vy = 4; c.air = true; c.port = true; this._puzzle(c, 8); } else if (!to) c.port = false; }
+    // ---- what it sees: powers used near it
+    this._see(c, sense, player);
+    // ---- thrown, knocked down, flattened
+    const frozenHard = c.frozen > 0.6;
+    if (!K.bird) {
+      const lift = py - G * (g - 1);                                    // what holds it up beyond its weight
+      if (!c.air && !frozenHard && (wind > K.knock * 1.5 || shock > 0.4 || lift > G * 0.55 || g < 0.3)) {
+        c.air = true; c.vy = Math.max(c.vy, 2 + Math.max(0, lift) * 0.15 + shock * 4); c.spin = (rnd() - 0.5) * 8;
+        this._alarm(c, c.x - wx, c.z - wz, 0.6);
+      } else if (!c.air && (wind > K.knock || shock > 0.18) && c.state !== 'down') { this._knock(c, 0.08 + shock * 0.4); }
+      if (flat > 0.35 || g > 2.4) { this._hurt(c, (Math.max(flat, (g - 2.4) / 2)) * dt * 3, true); if (c.state !== 'down') this._knock(c, 0.2); }
+    }
+    // ---- moving
+    if (c.air) this._fly(c, dt, { ground, surface, wx, wz, g, px, py, pz, sx, sz, depth });
+    else {
+      const want = frozenHard ? [0, 0] : this._think(c, dt, player, ground);
+      // ground under its feet: grip, less on ice; snow slows
+      const grip = ice > 0.04 ? 1.5 : 8, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
+      c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt); c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
+      // the wind, a current and a ring of force push it; a gather pulls
+      const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
+      c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt; c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
+      if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (fx - c.vx) * cr * dt; c.vz += (fz - c.vz) * cr * dt; }
+      c.x += c.vx * dt; c.z += c.vz * dt;
+      // standing in deep water it swims, its head above it
+      const deep = depth > c.K.h * 0.55 * c.scale;
+      c.y = deep ? surface - c.K.h * 0.55 * c.scale : map.solidAt(c.x, c.z) + c.fix;
+      c.swim = deep;
+    }
+    this._keepOut(c);
+    // ---- the body's look
+    const sp = Math.hypot(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
+    if (!frozenHard && !K.bird) c.phase += sp * dt / Math.max(0.25, 0.55 * K.h * c.scale) * Math.PI;
+    if (sp > 0.25 && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
+    const lying = c.state === 'down' ? 1 : 0;
+    c.tilt += (lying - c.tilt) * Math.min(1, dt * (lying ? 6 : 2));
+    if (!c.air) { c.tumble *= Math.exp(-dt * 6); c.spin = 0; }
+    c.markT -= dt0;
+    c.mark = c.state === 'down' && c.out > 0 ? 4 : c.state === 'hostile' ? 3 : c.state === 'flee' && c.markT > 0 ? 2 : c.state === 'confused' ? 1 : 0;
+  }
+
+  // hidden in a house: comes out when the danger has passed, or at once if the house burns or falls
+  _hidden(c, dt) {
+    const h = c.inside; c.t -= dt;
+    const bad = !h || h.damage > 0.5 || h.fire > 0.3;
+    if (bad || (c.t <= 0 && (!c.village || c.village.fear <= 0))) {
+      c.hidden = false; c.inside = null;
+      if (h) { const a = rnd() * 6.283; c.x = h.x + Math.cos(a) * (h.rad + 1); c.z = h.z + Math.sin(a) * (h.rad + 1); c.y = this.map.solidAt(c.x, c.z); }
+      c.since = this._seq;
+      if (bad) { if (h && h.fire > 0.3) c.heat = 1; this._alarm(c, h ? h.x : c.x, h ? h.z : c.z, 1); } else { c.state = 'calm'; c.t = 2; }
+    }
+  }
+
+  // Powers it sees used near it: the harmful frighten (or anger), the harmless puzzle
+  _see(c, sense, player) {
+    const K = c.K, far = c.K.person ? 55 : Math.max(35, K.shy + 20);
+    for (const e of sense.harm) {
+      const dd = Math.hypot(e.x - c.x, e.z - c.z);
+      if (dd > e.r + far) continue;
+      if (e.strike && dd < 4.5) { this._hurt(c, 0.6, true); if (rnd() < 0.6) c.heat = 1; this._knock(c, 0); }
+      this._alarm(c, e.x, e.z, 1);
+      if (c.village && dd < e.r + 70) { c.village.angry = Math.max(c.village.angry, 40); c.village.fear = 30; c.village.fx = e.x; c.village.fz = e.z; }
+      if (c.herd) c.herd.scared = 12;
+      if (K.react === 'fight' && !K.person && dd < e.r + 30) this._anger(c, 25);
+    }
+    if (c.state === 'calm' || (c.state === 'confused' && c.t < 1)) {
+      for (const e of sense.odd) {
+        const dd = Math.hypot(e.x - c.x, e.z - c.z);
+        if (dd < e.r + (e.kind === 'mist' ? 4 : 30)) { this._puzzle(c, 4 + rnd() * 4); c.threatX = e.x; c.threatZ = e.z; break; }
+      }
+    }
+    // the player near: the shy move off, hunters come at them, the armed stand their ground once angry
+    const pd = Math.hypot(player.x - c.x, player.z - c.z), onFoot = !player.flying || player.y - this.map.solidAt(player.x, player.z) < 3;
+    if (c.state === 'calm' || c.state === 'confused') {
+      if (K.shy && pd < K.shy && onFoot) { this._alarm(c, player.x, player.z, 0.5); if (c.herd) c.herd.scared = 6; }
+      if (K.hunter && pd < K.hunter && onFoot) this._anger(c, 20);
+    }
+    // a village that has been hurt: its armed (and its brave) fight; the rest keep running from it
+    if (c.village && c.village.angry > 0 && (K.armed || c.brave) && c.state !== 'down' && c.state !== 'frozen' && pd < 110) this._anger(c, 20);
+    // a herd that bolts bolts together
+    if (c.herd && c.herd.scared > 0 && c.state === 'calm') this._alarm(c, c.herd.x * 2 - c.herd.gx, c.herd.z * 2 - c.herd.gz, 0.5);
+  }
+  _alarm(c, x, z, how) {
+    if (c.state === 'down' || c.state === 'frozen' || c.state === 'hostile') return;
+    c.threatX = x; c.threatZ = z;
+    if (c.state !== 'flee') { c.markT = 3; c.hid = false; }
+    c.state = 'flee'; c.t = Math.max(c.t, 6 + 6 * how + rnd() * 4); c.action = c.K.person ? 1 : 0;
+  }
+  _puzzle(c, secs) {
+    if (c.state === 'down' || c.state === 'frozen' || c.state === 'hostile' || c.state === 'flee') return;
+    c.state = 'confused'; c.t = secs; c.action = 4; c.actionT = 0;
+  }
+  _anger(c, secs) {
+    if (c.state === 'down' || c.state === 'frozen') return;
+    if (c.state !== 'hostile') { c.markT = 3; c.cool = Math.min(c.cool, 0.8 + rnd()); c.action = 0; if (!this.seen.fight && c.K.person) { this.seen.fight = true; this.news.push('The villagers are fighting back!'); } }
+    c.state = 'hostile'; c.t = Math.max(c.t, secs);
+  }
+  _knock(c, hurt) {
+    this._hurt(c, hurt, true);
+    if (c.state === 'down') return;
+    c.state = 'down'; c.t = 1.5 + rnd() * 2; c.action = 0;
+  }
+  _hurt(c, amount, flash) {
+    if (amount <= 0) return;
+    c.hp -= amount; if (flash) c.hurt = 1;
+    if (c.village) { c.village.angry = Math.max(c.village.angry, 40); c.village.fear = 30; }
+    if (c.K.react === 'fight' || c.K.react === 'charge' || c.brave) { if (c.state !== 'down') this._anger(c, c.K.react === 'charge' ? 6 : 30); }
+    else if (c.state !== 'down') this._alarm(c, c.threatX, c.threatZ, 1);
+    if (c.hp <= 0 && c.out <= 0) { c.out = 25 + rnd() * 15; c.state = 'down'; c.t = c.out; c.action = 0; }
+  }
+  _swallowed(c) {
+    c.gone = true;
+    if (c.village && !c.stock) { const st = this.state.get(c.village.id); if (st && st.pop > 0) st.pop--; }
+  }
+
+  // In the air: thrown by a storm, carried by a lift, falling. It tumbles; landing hard hurts.
+  _fly(c, dt, f) {
+    const K = c.K;
+    if (K.bird) { this._bird(c, dt, f); return; }
+    const drag = 0.12 + (K.knock < 12 ? 0.2 : 0);
+    c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;
+    c.vz += ((f.wz - c.vz) * drag + f.pz + f.sz * 20) * dt;
+    c.vy += (-G * f.g + f.py) * dt; c.vy *= Math.exp(-dt * 0.15);
+    // (no higher than 45 m over the land: the lift's own ceiling is lower)
+    if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
+    c.action = c.K.person ? 1 : 0;
+    const floor = this.map.solidAt(c.x, c.z) + c.fix, water = f.depth > 0.5 ? floor + f.depth : floor;
+    if (c.y <= water) {
+      const hit = -c.vy;
+      c.y = floor; c.air = false; c.vy = 0;
+      if (f.depth > 0.5) { c.y = water - K.h * 0.55 * c.scale; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1); }
+      else if (hit > 7) { this._knock(c, (hit - 7) * 0.08); }
+      else { this._alarm(c, c.threatX, c.threatZ, 0.5); }
+      c.vx *= 0.3; c.vz *= 0.3;
+    }
+  }
+  _bird(c, dt, f) {
+    // circles over its flock (or wherever it was); scared, it climbs and makes off, then comes back round
+    const g = c.herd, cx = g ? g.x : c.x, cz = g ? g.z : c.z, scared = c.state === 'flee';
+    c.orbit += dt * (scared ? 0.5 : 0.22) * (c.seed > 0.5 ? 1 : -1);
+    const r = c.orbitR * (scared ? 3 : 1), tx = cx + Math.cos(c.orbit) * r, tz = cz + Math.sin(c.orbit) * r;
+    const ty = f.ground + (scared ? 70 : 28 + c.seed * 25);
+    const ax = (tx - c.x) * 0.6 - c.vx * 0.8 + f.wx * 0.3, az = (tz - c.z) * 0.6 - c.vz * 0.8 + f.wz * 0.3;
+    c.vx += ax * dt; c.vz += az * dt; c.vy += ((ty - c.y) * 0.8 - c.vy * 1.2 + f.py) * dt;
+    if (f.wx * f.wx + f.wz * f.wz > 400) { c.vx += f.wx * dt; c.vz += f.wz * dt; }
+    c.x += c.vx * dt; c.y = Math.max(f.ground + 3, c.y + c.vy * dt); c.z += c.vz * dt;
+    const sp = Math.hypot(c.vx, c.vz); if (sp > 0.5) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
+    c.phase += dt * (scared ? 14 : 7 + 4 * Math.sin(c.orbit * 3));
+    if (c.state !== 'calm') { c.t -= dt; if (c.t <= 0) c.state = 'calm'; }
+    if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; }
+  }
+
+  // What it wants to do now, as a velocity along the ground (m/s)
+  _think(c, dt, player, ground) {
+    const K = c.K; c.t -= dt; c.cool -= dt;
+    const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
+    const toward = (x, z, v) => { const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz); return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v]; };
+    if (c.state === 'down' || c.state === 'frozen') return this._still(c, dt);
+    // on fire: runs about wildly, arms flailing
+    if (c.heat > 0.3 && !K.bird) {
+      c.action = K.person ? 1 : 0; c.actionT = (c.actionT + dt * 3) % 1;
+      if (c.t <= 0) { c.t = 0.6 + rnd() * 0.8; c.gx = c.x + (rnd() - 0.5) * 30; c.gz = c.z + (rnd() - 0.5) * 30; }
+      return toward(c.gx, c.gz, run);
+    }
+    switch (c.state) {
+      case 'flee': {
+        c.action = K.person ? (c.markT > 0 ? 1 : 0) : 0; c.actionT = (c.actionT + dt * 3) % 1;
+        if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; return [0, 0]; }
+        // people make for a house of theirs that stands away from the danger, and hide in it
+        if (K.person && c.village && !c.hid) {
+          let best = null, bd = 60;
+          for (const h of c.village.houses) {
+            if (h.style === 4 || h.damage > 0.4 || h.fire > 0.2) continue;
+            const dh = Math.hypot(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
+            if (dh < bd && (away > -0.2 * dh * Math.hypot(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) { best = h; bd = dh; }
+          }
+          if (best) {
+            if (bd < best.rad + 1.2) { c.hidden = true; c.inside = best; c.t = 14 + rnd() * 14; c.vx = c.vz = 0; return [0, 0]; }
+            return toward(best.x, best.z, run);
+          }
+          c.hid = true;           // (none to hide in: run)
+        }
+        // away from the danger, turning aside from water and the map's rim
+        let ax = c.x - c.threatX, az = c.z - c.threatZ, al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+        for (let k = 0; k < 6; k++) {
+          const tx = c.x + ax * 8, tz = c.z + az * 8;
+          if (this.map.inside(tx, tz, 60) && this._water(tx, tz) < 0.3) break;
+          const a = (k % 2 ? 1 : -1) * (k + 1) * 0.5, ca = Math.cos(a), sa = Math.sin(a); [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
+        }
+        return [ax * run, az * run];
+      }
+      case 'confused': {
+        c.action = K.person ? 4 : 4; c.actionT = (c.actionT + dt * 0.5) % 1;
+        c.look = Math.sin(c.t * 2.3 + c.seed * 6) * 0.9;
+        if (c.t <= 0) { c.state = 'calm'; c.action = 0; c.look = 0; c.t = 1 + rnd() * 3; return [0, 0]; }
+        // a few uncertain steps, now and then
+        if (Math.sin(c.t * 1.3 + c.seed * 10) > 0.6) { const a = c.yaw + Math.sin(c.t * 0.7) * 2; return [Math.sin(a) * walk * 0.5, -Math.cos(a) * walk * 0.5]; }
+        return [0, 0];
+      }
+      case 'hostile': return this._fight(c, dt, player, ground);
+      default: break;
+    }
+    // ---- calm: people potter about their village; animals graze about their herd (or their village's pasture)
+    c.look *= Math.exp(-dt * 2);
+    if (c.village && c.village.fear > 0 && K.person) { this._alarm(c, c.village.fx || c.threatX, c.village.fz || c.threatZ, 0.5); return [0, 0]; }
+    if (c.t <= 0) {
+      c.t = 3 + rnd() * 8;
+      const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
+      const r = c.herd ? 10 : c.stock ? 18 : 32, a = rnd() * 6.283;
+      if (rnd() < (K.person ? 0.45 : 0.3)) { c.gx = c.x; c.gz = c.z; c.action = K.person ? 0 : 1; }
+      else { c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); c.action = 0; if (c.stock && c.village) { c.gx += (c.x - c.village.lx) * 0.6; c.gz += (c.z - c.village.lz) * 0.6; } }
+      if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
+    }
+    const dd = Math.hypot(c.gx - c.x, c.gz - c.z);
+    if (dd < 1) { if (!K.person && c.action === 0 && rnd() < dt * 0.3) c.action = 1; return [0, 0]; }
+    return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+  }
+
+  // lying knocked down (out cold for a while if badly hurt), or frozen: gets up, or thaws, in time
+  _still(c, dt) {
+    const K = c.K;
+    if (c.state === 'frozen') { if (c.frozen < 0.3) { c.state = 'confused'; c.t = 4; c.action = 4; } return [0, 0]; }
+    if (c.out > 0) { c.out -= dt; if (c.out > 0) return [0, 0]; c.hp = Math.max(c.hp, K.hp * 0.35); c.t = 0; }
+    if (c.t <= 0 && c.heat < 0.3) {
+      c.state = 'calm'; c.t = 0;
+      if ((K.react === 'fight' || c.brave) && c.hp > K.hp * 0.3) this._anger(c, 20); else this._alarm(c, c.threatX, c.threatZ, 1);
+    }
+    return [0, 0];
+  }
+
+  // Turned on the player: spearmen and hunters close in and strike; archers keep their distance and shoot; the brave
+  // throw stones; a grazer charges once
+  _fight(c, dt, player, ground) {
+    const K = c.K;
+    const dx = player.x - c.x, dz = player.z - c.z, d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d;
+    const alt = player.y - this.map.solidAt(player.x, player.z);
+    // the anger passes when the player is far off for a while, or it is badly hurt (then it runs)
+    if (d > 130 || c.t <= 0) { if (d > 60 || c.t <= -10) { c.state = 'calm'; c.t = 2; c.action = 0; if (c.village) c.village.angry = Math.min(c.village.angry, 5); return [0, 0]; } }
+    if (c.hp < K.hp * 0.25 && K.person) { c.state = 'calm'; this._alarm(c, player.x, player.z, 1); return [0, 0]; }
+    c.t = Math.max(c.t, d < 70 ? 4 : c.t);
+    c.yaw = lerpA(c.yaw, yawTo(dx, dz), Math.min(1, dt * 8));
+    // an attack under way runs its course
+    if (c.action === 2) {
+      const was = c.actionT; c.actionT += dt / (K.range ? 0.9 : c.kind === SPEAR ? 0.55 : 0.5);
+      if (was < 0.55 && c.actionT >= 0.55) this._strike(c, player, d, alt);
+      if (c.actionT >= 1) { c.action = 0; c.actionT = 0; c.cool = K.range ? 1.6 + rnd() * 1.2 : 1 + rnd() * 0.8; if (K.react === 'charge') { c.state = 'calm'; this._alarm(c, player.x, player.z, 0.3); } }
+      return K.reach && !K.person ? [ux * K.run * 0.6, uz * K.run * 0.6] : [0, 0];
+    }
+    const thrower = K.range || (c.brave && !K.reach) || (c.kind === SPEAR && (alt > 3 || d > 14) && d < 28);
+    if (K.range || (c.brave && c.kind !== SPEAR)) {
+      // archers and stone throwers: within their range, a shot as soon as they are ready
+      const [lo, hi] = K.range || [7, 18];
+      if (c.cool <= 0 && d >= lo * 0.6 && d <= hi * 1.15) { c.action = 2; c.actionT = 0; return [0, 0]; }
+      if (d < lo) return [-ux * K.run * 0.7, -uz * K.run * 0.7];
+      if (d > hi) return [ux * K.run * 0.8, uz * K.run * 0.8];
+      return [-uz * K.walk * 0.5 * (c.seed > 0.5 ? 1 : -1), ux * K.walk * 0.5 * (c.seed > 0.5 ? 1 : -1)];
+    }
+    if (thrower && c.cool <= 0) { c.action = 2; c.actionT = 0; c.throwNow = true; return [0, 0]; }
+    // close in; strike when in reach (a flyer out of reach is looked up at, puzzled)
+    const reach = K.reach || 2;
+    if (alt > reach + 1.5) { c.look = Math.sin(performance.now() / 600 + c.seed * 9) * 0.6; return d > 6 ? [ux * K.walk, uz * K.walk] : [0, 0]; }
+    if (d < reach + 0.4 && c.cool <= 0) { c.action = 2; c.actionT = 0; c.throwNow = false; return [0, 0]; }
+    // hunters circle a little before going in again
+    if (!K.person && c.cool > 0 && d < 7) return [-uz * K.run * 0.5 + -ux * 2, ux * K.run * 0.5 - uz * 2];
+    return [ux * K.run, uz * K.run];
+  }
+  // the blow lands (or the shot leaves)
+  _strike(c, player, d, alt) {
+    const K = c.K, chest = player.y + 1.1;
+    if (K.range || (c.brave && c.kind !== SPEAR) || c.throwNow) {
+      const kind = K.range ? (rnd() < 0.15 ? 3 : 0) : c.kind === SPEAR ? 1 : 2, speed = kind === 2 ? 15 : kind === 1 ? 21 : 34;
+      const sx = c.x + Math.sin(c.yaw) * 0.4, sy = c.y + 1.45 * c.scale, sz = c.z - Math.cos(c.yaw) * 0.4;
+      // where the player will be when it gets there (a little off: they are not perfect shots)
+      const T = d / speed, tx = player.x + player.vx * T * 0.8 + (rnd() - 0.5) * d * 0.04, tz = player.z + player.vz * T * 0.8 + (rnd() - 0.5) * d * 0.04, ty = chest + (player.flying ? player.vy * T * 0.5 : 0);
+      this._launch(kind, sx, sy, sz, tx, ty, tz, speed, c);
+      return;
+    }
+    // a thrust, a bite, a butt: it lands if the player is still there
+    if (d < (K.reach || 2) + 0.8 && alt < (K.reach || 2) + 1) {
+      const push = K.bite || 6, ux = (player.x - c.x) / (d || 1), uz = (player.z - c.z) / (d || 1);
+      this.hits.push({ x: ux, z: uz, push, up: push * 0.45, hurt: 0.5 + push / 20, what: c.kind === SPEAR ? 'spear' : c.kind === BEAR ? 'claw' : !K.person && K.react === 'fight' ? 'bite' : 'butt' });
+    }
+  }
+  _launch(kind, x, y, z, tx, ty, tz, v, by) {
+    if (!this.shotSlots.length) return;
+    const dx = tx - x, dz = tz - z, dy = ty - y, dh = Math.hypot(dx, dz) || 1;
+    // the lower of the two arcs that reach the mark at this speed (the higher, if that is all there is: a lob)
+    const g = G, v2 = v * v, disc = v2 * v2 - g * (g * dh * dh + 2 * dy * v2);
+    const ang = disc >= 0 ? Math.atan((v2 - Math.sqrt(disc)) / (g * dh)) : Math.PI / 4;
+    const ch = Math.cos(ang) * v, s = { kind, x, y, z, vx: dx / dh * ch, vy: Math.sin(ang) * v, vz: dz / dh * ch, life: 0, stuck: 0, fade: 1, by, slot: this.shotSlots.pop(), since: this._seq, bounced: false };
+    this.shots.push(s);
+  }
+  // A thing in flight: falls, drifts in the wind (a storm sweeps it away), burns in a fire, sticks in the ground;
+  // one that reaches the player knocks them back
+  _shot(s, dt, ctx) {
+    const { player, sim } = ctx, map = this.map;
+    s.life += dt;
+    if (s.stuck) { s.fade -= dt / 8; if (s.fade <= 0) s.gone = true; return; }
+    const d = this._answer(s, sim);
+    let wx = 0, wz = 0, fire = 0, wpy = 0;
+    if (d) { wx = d[6]; wz = d[7]; fire = d[3]; wpy = d[10] - G * (d[8] - 1); }
+    if (fire > 0.4 && s.kind !== 2) { s.gone = true; return; }
+    const drag = s.kind === 0 || s.kind === 3 ? 0.18 : s.kind === 1 ? 0.08 : 0.04;
+    const ox = s.x, oy = s.y, oz = s.z;
+    s.vx += (wx - s.vx) * drag * dt; s.vz += (wz - s.vz) * drag * dt; s.vy += (-G + wpy) * dt;
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    // the player: nearest approach of this step to their body (a stick from the knees to the head)
+    const bx = player.x, bz = player.z, by0 = player.y + 0.3, by1 = player.y + 1.7;
+    const sx = s.x - ox, sy = s.y - oy, sz = s.z - oz, L2 = sx * sx + sy * sy + sz * sz || 1e-6;
+    let t = ((bx - ox) * sx + (clamp(oy, by0, by1) - oy) * sy + (bz - oz) * sz) / L2; t = clamp(t, 0, 1);
+    const qx = ox + sx * t, qy = oy + sy * t, qz = oz + sz * t, dd = Math.hypot(qx - bx, Math.max(0, qy - by1, by0 - qy), qz - bz);
+    if (dd < 0.5 && s.life > 0.05) {
+      const sp = Math.hypot(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
+      this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ['arrow', 'spear', 'stone', 'arrow'][s.kind], burn: s.kind === 3 });
+      s.gone = true; return;
+    }
+    const floor = map.solidAt(s.x, s.z);
+    if (s.y <= floor) {
+      if (s.kind === 2 && !s.bounced) { s.bounced = true; s.y = floor + 0.05; s.vy = Math.abs(s.vy) * 0.3; s.vx *= 0.4; s.vz *= 0.4; return; }
+      s.y = floor + (s.kind === 2 ? 0.08 : 0.25); s.stuck = 1;
+    }
+    if (s.life > 12 || !map.inside(s.x, s.z, 5)) s.gone = true;
+  }
+
+  // keeps creatures out of the houses (unless hiding in one) and inside the window
+  _keepOut(c) {
+    for (const h of this.houses) {
+      if (h.damage > 0.7) continue;
+      const dx = c.x - h.x, dz = c.z - h.z, d = Math.hypot(dx, dz), r = h.rad + 0.4;
+      if (d < r && d > 0.01) { c.x = h.x + dx / d * r; c.z = h.z + dz / d * r; }
+    }
+    const m = 30, s = this.map.size;
+    if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) { if (!c.village) c.gone = true; c.x = clamp(c.x, m, s - m); c.z = clamp(c.z, m, s - m); }
+  }
+  // the player is kept out of standing houses too: returns how far to move them [dx, dz]
+  pushOut(x, z, y) {
+    let ox = 0, oz = 0;
+    for (const h of this.houses) {
+      if (h.damage > 0.7 || y > h.y + h.hh + 1.5) continue;
+      const dx = x - h.x, dz = z - h.z, d = Math.hypot(dx, dz), r = h.rad + 0.35;
+      if (d < r && d > 0.01) { ox += dx / d * (r - d); oz += dz / d * (r - d); }
+    }
+    return [ox, oz];
+  }
+
+  // The window moved by (dx, dz) metres: everything here moves with it
+  shift(dx, dz) {
+    for (const c of this.creatures) { c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq; }
+    for (const h of this.houses) { h.x -= dx; h.z -= dz; h.since = this._seq; }
+    for (const s of this.shots) { s.x -= dx; s.z -= dz; s.since = this._seq; }
+    for (const g of this.herds) { g.x -= dx; g.z -= dz; g.gx -= dx; g.gz -= dz; }
+    for (const v of this.villages) if (v.on) { v.lx -= dx; v.lz -= dz; if (v.fx !== undefined) { v.fx -= dx; v.fz -= dz; } }
+  }
+  // Ages the villages' moods (call once a frame)
+  tick(dt) { for (const v of this.villages) if (v.on) { v.angry = Math.max(0, v.angry - dt); v.fear = Math.max(0, v.fear - dt); } }
+
+  // ---- for the drawing: fills the arrays (nothing beyond what can be seen well)
+  fill(draw, cam) {
+    if (!draw || draw.hold) return;
+    let n = 0; const C = draw.creatures;
+    if (this.enabled) for (const c of this.creatures) {
+      if (c.hidden || n >= MAX_CREATURES) continue;
+      if (Math.hypot(c.x - cam.x, c.z - cam.z) > DRAW_FAR) continue;
+      const o = n * CREATURE_FLOATS; n++;
+      C[o] = c.x; C[o + 1] = c.y; C[o + 2] = c.z; C[o + 3] = c.yaw;
+      C[o + 4] = c.kind; C[o + 5] = c.phase; C[o + 6] = c.speed; C[o + 7] = c.seed;
+      C[o + 8] = c.tilt; C[o + 9] = c.tumble; C[o + 10] = c.action; C[o + 11] = c.actionT;
+      C[o + 12] = c.look; C[o + 13] = clamp(c.heat, 0, 1); C[o + 14] = c.char; C[o + 15] = 0;
+      C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
+      C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
+      C[o + 22] = c.air ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
+    }
+    draw.nCreatures = n;
+    let m = 0; const H = draw.houses;
+    if (this.enabled) for (const h of this.houses) {
+      if (m >= MAX_HOUSES) break;
+      const o = m * HOUSE_FLOATS; m++;
+      H[o] = h.x; H[o + 1] = h.y; H[o + 2] = h.z; H[o + 3] = h.yaw;
+      H[o + 4] = h.w; H[o + 5] = h.d; H[o + 6] = h.hh; H[o + 7] = h.style;
+      H[o + 8] = h.seed; H[o + 9] = h.damage; H[o + 10] = Math.max(h.char, h.burnt); H[o + 11] = h.fire;
+      H[o + 12] = h.ice; H[o + 13] = h.snowRoof; H[o + 14] = h.found; H[o + 15] = 0;
+    }
+    draw.nHouses = m;
+    let k = 0; const S = draw.shots;
+    for (const s of this.shots) {
+      if (k >= MAX_SHOTS) break;
+      const o = k * SHOT_FLOATS; k++;
+      const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
+      if (!s.stuck) { s.dx = s.vx / sp; s.dy = s.vy / sp; s.dz = s.vz / sp; }
+      S[o] = s.x; S[o + 1] = s.y; S[o + 2] = s.z; S[o + 3] = s.kind;
+      S[o + 4] = s.dx || 0; S[o + 5] = s.dy || 0; S[o + 6] = s.dz || 1; S[o + 7] = s.stuck ? Math.max(0.06, s.fade) : 1;
+    }
+    draw.nShots = k;
+  }
+  // How many of each there are now (for tests and the meter)
+  count() {
+    const o = { people: 0, animals: 0, houses: this.houses.length, villages: this.villages.filter(v => v.on).length, shots: this.shots.length, states: {} };
+    for (const c of this.creatures) { if (c.K.person) o.people++; else o.animals++; o.states[c.state] = (o.states[c.state] || 0) + 1; }
+    return o;
+  }
+}

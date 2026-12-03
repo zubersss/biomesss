@@ -940,6 +940,44 @@ whole (1024 cells of 21 m). This overrides the brief's "nothing streams in" (wri
     (sand, snow, crowns, grass, flowers, marks) is blended to the coarse world there too.
   - Places that are not worlds (lab, test) are one window that never moves.
 
+## People, animals and villages (2026-12-03, owner: "add animals and people and little villages to hit with the powers; people react, fight back if armed, run, are confused by harmless powers; same for animals")
+Decided (mine): the world size stays 21.5 km (the owner first wrote "make it 2 as big", then sent the request again
+without it). Behaviour is `src/game/folk.js` (CPU, every frame); the drawing is `src/gpu/folk.js` (instanced meshes:
+people, four-legged animals from one mesh with a proportion table per kind, birds, houses, thrown things, blob
+shadows, the marks over heads).
+- **Where things are.** Villages: one at most in each 1152 m square of a world, where the coarse world is dry and
+  gentle (heights within 7 m over 120 m, no water, no rock), and always one on the home map 150-450 m from the start
+  in the way the player first looks. A village is lived in within 1.1 km of the player and put away beyond 1.5 km;
+  what befell it (houses broken or burnt, people swallowed) is kept for as long as the game runs. Houses by place:
+  desert adobe, tents and a well; snow log cabins and yurts; prairie timber houses, a barn and a well. People: a
+  spearman and an archer or two by the village's size, children, villagers (three in ten brave). Livestock by the
+  village. Herds and packs (at most five) come and go 260-620 m from the player and leave beyond 950 m.
+- **They feel the simulation** where they stand: `FOLK_PROBE` (wgsl/sim.js) looks at up to 384 points a frame
+  (creatures 0-255, houses 256-351, thrown things 352-383; a house looks at five spots over its floor) and the
+  answers come back a frame or two late (`sim.folkData`, five numbers of four per point: surface, water, ice, fire |
+  temperature, wetness, wind | gravity, pulls | char, flattened, current | ring of force, snow, fuel). Fire or heat
+  sets a creature alight (it runs about, takes harm, chars; water puts it out); a wind past its `knock` knocks it
+  down, half as much again (or a ring of force, a lift, light gravity) throws it, and it tumbles and lands hard; a
+  crush flattens it; ice and deep cold freeze it in place until it thaws; a current carries it; deep water it swims;
+  slow time slows it and stopped time holds it; the black hole swallows it; a portal takes it through.
+- **They see the powers used near them** (the brushes, strikes, the black hole as harmful; mist, bloom, bent time,
+  portals, a blink, a breeze, rain, a person flying low as harmless): harmful ones frighten (people run and hide in
+  a standing house of theirs; a herd bolts together) and anger (the armed, the brave, and the village's whole
+  armed party once anything of the village is hurt); harmless ones puzzle (they stop, look about, scratch their
+  heads: a "?" over them). The shy (deer, horses, rabbits...) move off from a player on foot; wolves and bears come at
+  one who comes too close.
+- **Fighting back.** Spearmen close in and thrust, or throw the spear at a flyer or one out of reach; archers keep
+  16-40 m off and shoot (now and then a burning arrow), aiming where the player will be; the brave throw stones;
+  wolves and bears bite and claw, circling between; goats and bison charge once and then run. Thrown things fly in
+  the simulation's wind (a storm sweeps arrows away) and burn in its fire; a blow that reaches the player knocks them
+  back, flushes the rim of the picture red and thuds. There is no dying for the player. Knocked out, a creature lies
+  25-40 s with stars over its head and gets up.
+- **Houses** are fuel to the simulation (`sim.addFuel`, laid when a village wakes and again after a reset), so fire
+  takes them like grass; burnt out, they fall. A crush or slam (flattened ground), heavy gravity, a storm over 42 m/s,
+  a ring of force or a strike breaks them. Time turned back over a house mends it. Standing houses are solid to the
+  player and to creatures.
+- **Tests:** `tools/tests/folk-act.js` (behaviour, no drawing), `tools/tests/folk-look.js` (the drawing).
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as

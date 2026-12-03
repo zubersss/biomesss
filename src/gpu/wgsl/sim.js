@@ -2367,3 +2367,83 @@ fn main(@builtin(global_invocation_id) id : vec3u) {
   if (c >= 1.0) { let t = vec2u(p) / P.y; atomicAdd(&tiles[t.y * P.z + t.x], 1u); }
 }
 `;
+
+// People, animals, houses and what they throw: what the simulation holds where each of them is, for the game to
+// read back (a frame or two late). Points in: count, then x, z, reach (m; houses look over their whole floor, the
+// rest at one spot). Out per point, five numbers of four:
+//   0: solid surface, water depth, ice (most), fire (most)
+//   1: temperature (most), wetness (most), wind x, z (with the powers' winds and the whirls)
+//   2: gravity (1 as usual), pull x, pull up (with a whirl's updraft), pull z
+//   3: char (most), flattened (most), water's flow x, z
+//   4: a ring of force's push x, z, snow depth, fuel (least: a house burnt out has none left)
+export const FOLK_POINTS = 384, FOLK_OUT = 5;
+export const FOLK_PROBE = /* wgsl */`
+${SIM_COMMON}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tD : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tX : texture_2d<f32>;
+@group(1) @binding(5) var tWind : texture_2d<f32>;
+@group(1) @binding(6) var tGrav : texture_2d<f32>;
+@group(1) @binding(7) var tE : texture_2d<f32>;
+@group(1) @binding(8) var tL : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var<storage, read_write> pts : array<vec4f>;
+@group(1) @binding(11) var<storage, read_write> outF : array<vec4f>;
+fn at(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  return textureLoad(t, clamp(vec2i(floor(q / U.a.z)), vec2i(0), m), 0);
+}
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(64) fn main(@builtin(local_invocation_index) li : u32) {
+  let n = u32(pts[0].x); let size = U.a.z * U.a.w;
+  for (var i = li; i < n; i += 64u) {
+    let P = pts[i + 1u]; let q = P.xy; let r = P.z; let uv = q / size;
+    var ice = 0.0; var fire = 0.0; var temp = -100.0; var wet = 0.0; var chr = 0.0; var flat = 0.0; var fuel = 1.0;
+    // (a house looks at five spots over its floor; anything else at one)
+    let taps = select(1, 5, r > 1.5);
+    for (var k = 0; k < taps; k++) {
+      var o = vec2f(0.0);
+      if (k == 1) { o = vec2f(r, 0.0); } else if (k == 2) { o = vec2f(-r, 0.0); } else if (k == 3) { o = vec2f(0.0, r); } else if (k == 4) { o = vec2f(0.0, -r); }
+      let p = q + o * 0.7;
+      let s = at(tS, p); let x = at(tX, p); let v = at(tV, p); let e = at(tE, p);
+      ice = max(ice, v.z); fire = max(fire, s.w); temp = max(temp, s.y); wet = max(wet, s.x);
+      chr = max(chr, x.x); flat = max(flat, e.z); fuel = min(fuel, s.z);
+    }
+    let solid = bil(tH, q).r; let depth = at(tD, q).r;
+    let v = textureSampleLevel(tV, sLin, uv, 0.0);
+    let wh = whirlAt(q, 1.0);
+    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+    let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+    let sh = shockAt(q);
+    let b = i * ${FOLK_OUT}u;
+    outF[b] = vec4f(solid, depth, ice, fire);
+    outF[b + 1u] = vec4f(temp, wet, pw.v + wh.xy);
+    outF[b + 2u] = vec4f(gr.x, gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w);
+    outF[b + 3u] = vec4f(chr, flat, v.x, v.y);
+    outF[b + 4u] = vec4f(sh.xy, at(tL, q).y, fuel);
+  }
+}
+`;
+// Fuel laid where the houses stand, so that fire takes them like anything else that burns: the cells of each floor
+// (copied first into a little atlas of 8 x 8 slots of 8 x 8 cells) are written back with at least that much fuel.
+export const FOLK_FUEL = /* wgsl */`
+@group(0) @binding(0) var tIn : texture_2d<f32>;
+@group(0) @binding(1) var tOut : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(2) var<storage, read> rects : array<vec4f>;     // cell x, cell z, cells wide, cells deep | fuel, -, -, -
+@compute @workgroup_size(8, 8) fn main(@builtin(workgroup_id) wg : vec3u, @builtin(local_invocation_id) lid : vec3u) {
+  let r = rects[wg.x * 2u]; let f = rects[wg.x * 2u + 1u].x;
+  if (f32(lid.x) >= r.z || f32(lid.y) >= r.w) { return; }
+  let slot = vec2i(i32(wg.x % 8u), i32(wg.x / 8u)) * 8 + vec2i(lid.xy);
+  var s = textureLoad(tIn, slot, 0);
+  s.z = max(s.z, f);
+  textureStore(tOut, vec2i(r.xy) + vec2i(lid.xy), s);
+}
+`;
