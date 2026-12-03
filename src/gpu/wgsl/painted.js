@@ -210,6 +210,26 @@ fn crownAt(q : vec2f, s : f32, style : f32, dens : f32, sh : vec2f) -> Crown {
   return o;
 }
 
+// ---- tall grass seen from afar (helpers for fs)
+// The prairie is a patchwork of grasses, not one sward: stands some tens of metres across, each its own tint (bronze
+// bluestem, blue-green, pale straw, deep green), running softly into the next. In world metres; 4 hashes.
+fn grassPatch(p : vec2f) -> vec3f {
+  let sz = 64.0;
+  let g = p / sz - 0.5; let g0 = vec2i(floor(g));
+  var tint = vec3f(0.0); var wsum = 0.0;
+  for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
+    let c = g0 + vec2i(i, j);
+    let h = crownHash(c + vec2i(7919, 104729));
+    let d = distance(p / sz, vec2f(c) + 0.5 + (h.xy - 0.5) * 0.9);
+    let w = exp(-d * d * 9.0);
+    var t = vec3f(1.0);
+    if (h.z < 0.22) { t = vec3f(1.09, 0.95, 0.84); } else if (h.z < 0.40) { t = vec3f(0.92, 1.00, 0.98); }
+    else if (h.z < 0.58) { t = vec3f(1.09, 1.07, 0.95); } else if (h.z < 0.74) { t = vec3f(0.88, 0.96, 0.86); }
+    tint += t * mix(0.6, 1.0, h.w) * w; wsum += w * mix(0.6, 1.0, h.w);
+  } }
+  return tint / max(wsum, 1e-4);
+}
+
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
   let beyond = (F.farLand.z > 0.0 || F.world.z > 0.0) && outsideBy(xz) > 0.0;
@@ -403,9 +423,26 @@ fn crownAt(q : vec2f, s : f32, style : f32, dens : f32, sh : vec2f) -> Crown {
       let gw = xz + F.world.xy;
       // (broad swathes of green and gold a few hundred metres across, a little variety within them: patches of
       // the same size as the eye's distance to them read as blotches. Golden on the crests, green in the swales.)
-      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 + clamp(hollow * 0.08, -0.25, 0.25), 0.0, 1.0);
+      // (the finest of them only while a pixel is smaller than they are: further off they flickered)
+      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)) + clamp(hollow * 0.08, -0.25, 0.25), 0.0, 1.0);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
-      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wv), F.drift.xy)), 1.0);
+      // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
+      gc *= mix(vec3f(1.0), grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0), smoothstep(0.15, 0.8, px));
+      let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
+      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
+      // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
+      // (most when looked at along the wind or against it), in clusters that come and go; far too broad to flicker
+      {
+        let wl = length(wnd); let wdir = select(F.wind.xy, wnd / max(wl, 0.01), wl > 0.5);
+        let gp = gw - F.drift.xy;
+        let al = dot(gp, wdir); let cr = dot(gw, vec2f(-wdir.y, wdir.x));
+        let bend = flNoise(vec2f(cr / 260.0, al / 400.0), 58u) * 1.1 + flNoise(vec2f(cr / 90.0, al / 160.0), 59u) * 0.3;
+        let band = 0.5 + 0.5 * sin((al / 55.0 + bend) * 6.2832);
+        let gust = smoothstep(0.25, 1.0, band) * smoothstep(0.35, 0.7, flNoise(vec2f(cr / 230.0, al / 150.0), 60u));
+        let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
+        let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
+        gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
+      }
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
       c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
