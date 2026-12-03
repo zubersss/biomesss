@@ -301,18 +301,23 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
-  // the air between it and the eye, worked out once per flower (FLOWER_AIR): all of it acts on the colour as
-  // col * M + A; only time bent, which mixes the channels, is done here, before it, as airBetween does
+  // the air between it and the eye, worked out once per flower (FLOWER_AIR): the cloud's shadow, the haze and the
+  // clouds in front act on the colour as col * M + A. Time bent (it mixes the channels) is done here, before it,
+  // and the mist's banks after it, per corner: their fog thickens by 0.22 per metre of path, so the near and far
+  // sides of one clump differ (only while there is mist: a branch on the frame's numbers)
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  o.color = col * airM.rgb + airA.rgb;
+  col = col * airM.rgb + airA.rgb;
+  if (F.fx.z > 0.0) { col = fogBanks(col, view, distance(F.cam.xyz, world)); }
+  o.color = col;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
 `;
 
 // The air between the eye and each flower or clump, once per instance instead of once per corner of its mesh (a clump
-// spans a metre at most): airBetween's parts after time bent (the cloud's shadow, the haze, the clouds in front, the
-// mist's banks) each act on a colour as col * m + a per channel, and so do all of them together. Worked out at the
+// spans a metre at most): airBetween's parts after time bent (the cloud's shadow, the haze, the clouds in front) each
+// act on a colour as col * m + a per channel, and so do all of them together. (The mist's banks are affine too, but
+// thick enough to differ across one clump: the drawing does them per corner.) Worked out at the
 // middle of the stem's height, from this frame's cloud picture, and written as M and A (half floats) beside the
 // instance, where the drawing reads them. Instances with nothing standing there are skipped.
 export const FLOWER_AIR = /* wgsl */`
@@ -344,13 +349,8 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   let hz = airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
   // the clouds in front
   let cb = cloudsBetween(world, dist);
-  var M = m0 * T * (1.0 - cb.a);
-  var A = hz * (1.0 - cb.a) + cb.rgb;
-  // the mist's banks (mix(fog, col, e): read off at 0 and 1)
-  if (F.fx.z > 0.0) {
-    let f0 = fogBanks(vec3f(0.0), view, dist); let e = fogBanks(vec3f(1.0), view, dist) - f0;
-    M *= e; A = A * e + f0;
-  }
+  let M = m0 * T * (1.0 - cb.a);
+  let A = hz * (1.0 - cb.a) + cb.rgb;
   air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, 1.0)), pack2x16float(A.xy), pack2x16float(vec2f(A.z, 0.0)));
 }
 `;
@@ -534,7 +534,8 @@ export class Flowers {
 
   // The air in front of every flower and clump that will be drawn this frame (FLOWER_AIR), over the tiles listed in
   // prepare and only for the sets draw will draw. cur: the cloud history picture made current this frame; desc: the
-  // timer's pass descriptor, or undefined.
+  // timer's pass descriptor, or a function that gives it (called only when the pass runs, so the slot is marked used
+  // only then), or undefined.
   encodeAir(enc, cur, show = { flowers: true, grass: true }, desc) {
     if (!this.pAir) return;
     const seen = this._seenTile, tiles = this.airTiles; let any = false;
@@ -550,7 +551,7 @@ export class Flowers {
     }
     if (!any) return;
     this.engine.device.queue.writeBuffer(this.airTileBuf, 0, tiles);
-    const cp = enc.beginComputePass(desc);
+    const cp = enc.beginComputePass(typeof desc === 'function' ? desc() : desc);
     cp.setPipeline(this.pAir); cp.setBindGroup(0, this.bgAirFrame[cur]);
     for (let s = 0; s < 3; s++) {
       if (!this.airN[s]) continue;

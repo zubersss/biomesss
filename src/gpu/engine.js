@@ -449,7 +449,7 @@ export class Engine {
     }
     this.bgFrame = this.bgFrames[cur]; this.cloudCur = prev;
     // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
-    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? timer.compute(this._tAir) : undefined);
+    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
