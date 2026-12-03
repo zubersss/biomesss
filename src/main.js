@@ -161,7 +161,16 @@ async function play(placeId) {
     }
     await pacer.calibrate();
     shell.loading('Loading', 0.08, 'Building the land');
+    // The old place goes before the new one is built, so the two are never in memory together (the map's arrays,
+    // the simulation's kept pieces, the folk, the governor and its knobs' hold on the old engine): the frame loop
+    // stops, the last place's levels are kept for its next visit, and nothing refers to the old place any more.
+    // (Until the new ones are made below, engine, map, folk and governor are null: only the error handler looks at
+    // them meanwhile, and it allows for that.)
+    playing = false;
+    if (governor) governor.saveLevels();
     if (stream) { stream.destroy(); stream = null; }
+    if (engine) engine.destroy();
+    engine = null; map = null; folk = null; governor = null; powers.setMap(null);
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     powers.setMap(map); powers.reset();
     setPlace(map.meta);
@@ -174,7 +183,6 @@ async function play(placeId) {
       around.top = Math.max(around.top, hi + 700);
       if (!params.has('nostream')) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, () => new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' }));
     }
-    if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
     if (params.has('look')) engine.look = params.get('look');
@@ -188,7 +196,6 @@ async function play(placeId) {
       stat.lastTotal = total; stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    if (governor) governor.saveLevels();      // (the last place's levels are kept for its next visit)
     governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, version: KNOBS_VERSION,
       memory: memoryAllowed(params, gpu.software), onChange: (k, from, to, why, info) => {
       events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
@@ -312,6 +319,12 @@ function followWindow() {
   const AHEAD_MS = 2;
   stream.update(player.x, player.z);
   if (stream.error) { events.mark('tiles: ' + String(stream.error).slice(0, 120)); stream.error = null; }
+  // (the GPU's time over the last move's copies arrives a few frames after it, where the device can time it)
+  const sim = engine.sim;
+  if (sim.moveCopySeq !== followWindow.copySeq) {
+    followWindow.copySeq = sim.moveCopySeq;
+    if (sim.moveCopySeq) events.mark(`move copies: ${sim.moveCopyMs[0].toFixed(1)} ms shifted, ${sim.moveCopyMs[1].toFixed(1)} ms back`);
+  }
   const [wx, wz] = stream.wanted(player.x, player.z);
   if (wx === stream.x0 && wz === stream.z0) return;
   if (!stream.ready(wx, wz)) return;
@@ -607,7 +620,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.resetSky(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.resetSky(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {

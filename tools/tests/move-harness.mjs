@@ -6,11 +6,14 @@
 // flowers.shift). Prints ms per part for every move, the cold first move and the warm average, and what the GPU
 // was asked for on the move frame.
 //
-// Run: node tools/tests/move-harness.mjs [--from <folder with src/>] [--moves 12] [--place prairie] [--quiet] [--check] [--noahead]
+// Run: node tools/tests/move-harness.mjs [--from <folder with src/>] [--moves 12] [--place prairie] [--quiet] [--check] [--noahead] [--nowarm]
 // (--from: time another copy of the sources, e.g. a worktree of the commit before, for before/after numbers;
 //  --check: also compares, byte for byte, the map's arrays after every move, every strip written to the GPU and
 //  the flowers' grown blocks with what the old way of moving (all at once) gives; exits 1 on any difference;
-//  --noahead: nothing worked out ahead, all of it on the move frame: the fallback, and makeRect's own cost)
+//  --noahead: nothing worked out ahead, all of it on the move frame: the fallback, and makeRect's own cost;
+//  --nowarm: skip the harness's warm-up (stream.warm and sim.warmMove), for before/after)
+// The mock device offers 'timestamp-query' and makes up time stamps (3 ms shifted, 5 ms back), so the move's copy
+// timing (sim.moveCopyMs, read back after the move) runs here too.
 //
 // Node here runs about 2-4x faster than the phone's page thread; the numbers are for comparing, not phone ms.
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,13 +22,13 @@ import path from 'node:path';
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
 const root = path.resolve(opt('from', path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')));
-const MOVES = +opt('moves', 12), PLACE = opt('place', 'prairie'), quiet = args.includes('--quiet'), CHECK = args.includes('--check'), NOAHEAD = args.includes('--noahead');
+const MOVES = +opt('moves', 12), PLACE = opt('place', 'prairie'), quiet = args.includes('--quiet'), CHECK = args.includes('--check'), NOAHEAD = args.includes('--noahead'), NOWARM = args.includes('--nowarm');
 const AHEAD_MS = +opt('ahead', 2);       // page work a frame for the work ahead of the move (as main.js AHEAD_MS)
 const imp = p => import(pathToFileURL(path.join(root, p)).href);
 
 // ---- the mock GPU: records, does no work
-const rec = { textures: [], pipelines: [], pipelinesSync: [], writeTexture: 0, writeBytes: 0, writeBuffer: 0, copies: 0, submits: 0 };
-const resetRec = () => { rec.textures = []; rec.pipelines = []; rec.pipelinesSync = []; rec.writeTexture = 0; rec.writeBytes = 0; rec.writeBuffer = 0; rec.copies = 0; rec.submits = 0; };
+const rec = { textures: [], pipelines: [], pipelinesSync: [], writeTexture: 0, writeBytes: 0, writeBuffer: 0, copies: 0, submits: 0, querySets: [], resolves: 0, stamps: 0 };
+const resetRec = () => { rec.textures = []; rec.pipelines = []; rec.pipelinesSync = []; rec.writeTexture = 0; rec.writeBytes = 0; rec.writeBuffer = 0; rec.copies = 0; rec.submits = 0; rec.resolves = 0; rec.stamps = 0; };
 globalThis.GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 };
 globalThis.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };
 globalThis.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
@@ -35,15 +38,32 @@ globalThis.GPUBuffer = MockBuffer;
 const wire = new Uint8Array(32 << 20);
 const layoutObj = () => ({ label: 'layout' });
 const pipeObj = d => ({ label: d.label, getBindGroupLayout: () => layoutObj() });
-const passObj = () => new Proxy({}, { get: () => () => {} });
+const passObj = d => { if (d && d.timestampWrites) rec.stamps++; return new Proxy({}, { get: () => () => {} }); };
+// (time stamps: a query set holds made-up nanoseconds, a resolve puts them in the buffer, a copy carries them on)
+let clockNs = 1000000n;
 const encoder = () => new Proxy({
-  copyTextureToTexture() { rec.copies++; }, copyBufferToBuffer() { rec.copies++; }, copyTextureToBuffer() { rec.copies++; },
+  copyTextureToTexture() { rec.copies++; },
+  copyBufferToBuffer(a, ao, b, bo, size) { rec.copies++; if (a.store && b.store) new Uint8Array(b.store, bo, size).set(new Uint8Array(a.store, ao, size)); },
+  copyTextureToBuffer() { rec.copies++; },
+  resolveQuerySet(q, first, count, buf, off) { rec.resolves++; const t = new BigInt64Array(buf.store, off, count); for (let i = 0; i < count; i++) t[i] = q.at[first + i]; },
   clearBuffer() {}, beginComputePass: passObj, beginRenderPass: passObj, finish: () => ({}),
 }, { get: (o, k) => o[k] || (() => {}) });
+const querySet = d => {
+  rec.querySets.push(d.label);
+  // (stamps 0-1: the shifted copies, 3 ms; 2-3: the copies back, 5 ms)
+  const at = []; for (let i = 0; i < d.count; i++) at.push(clockNs + BigInt([0, 3e6, 4e6, 9e6][i % 4] || 0));
+  clockNs += 10000000n;
+  return { ...d, at, destroy() { this.destroyed = true; } };
+};
 const device = {
+  features: new Set(['timestamp-query']), createQuerySet: querySet,
   limits: { maxSampledTexturesPerShaderStage: 16, maxStorageTexturesPerShaderStage: 4, maxStorageBuffersPerShaderStage: 8, maxUniformBuffersPerShaderStage: 12, maxSamplersPerShaderStage: 16 },
   createTexture(d) { rec.textures.push(d.label); const t = { ...d, format: d.format, destroy() {}, createView: () => ({ label: d.label }) }; return t; },
-  createBuffer(d) { return Object.assign(new MockBuffer(), { size: d.size, label: d.label, destroy() {}, mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(d.size), unmap() {} }); },
+  createBuffer(d) {
+    // (small buffers keep what is put in them, for the time stamps; the rest hand back zeros)
+    const store = d.size <= 4096 ? new ArrayBuffer(d.size) : null;
+    return Object.assign(new MockBuffer(), { size: d.size, label: d.label, store, destroy() {}, mapAsync: async () => {}, getMappedRange: () => store ? store.slice(0) : new ArrayBuffer(d.size), unmap() {} });
+  },
   createSampler: () => ({}), createBindGroupLayout: layoutObj, createPipelineLayout: layoutObj, createBindGroup: () => ({}),
   createShaderModule: d => ({ label: d.label, getCompilationInfo: async () => ({ messages: [] }) }),
   createComputePipeline(d) { rec.pipelinesSync.push(d.label); return pipeObj(d); },
@@ -92,6 +112,13 @@ await sim.load(map, () => {});
 // (anything the package makes behind the loading screen is made by now: load is awaited before play)
 say(`sim loaded in ${(performance.now() - t).toFixed(0)} ms; pipelines made with the async call: ${rec.pipelines.length}, sync: ${rec.pipelinesSync.length}`);
 const afterLoad = { scratch: Object.keys(sim.scratch || {}), moveRes: Object.keys(sim._moveRes || {}) };
+// a warm-up of the move's slow first runs (WorldStream.warm, Sim.warmMove), so the first moves' numbers are steadier
+// (the game does not run it: it saves about 2 ms once and would cost 0.1-0.5 s of every world's loading on the phone)
+let warmMs = null;
+if (!NOWARM && typeof stream.warm === 'function') {
+  const t0 = performance.now(); stream.warm(map); if (typeof sim.warmMove === 'function') sim.warmMove(); warmMs = performance.now() - t0;
+  say(`warm-up (stream.warm + sim.warmMove): ${warmMs.toFixed(0)} ms`);
+}
 resetRec();
 
 // timing of sim.makeRect / writeRect per field
@@ -203,7 +230,10 @@ for (let m = 0; m < MOVES; m++) {
     if (n !== want.size) bad.push(`move ${m}: ${want.size} strips expected, ${n} seen`);
   }
   const mk = Object.entries(acc).filter(([k2]) => k2.startsWith('makeRect')).reduce((s, [, v]) => s + v, 0);
-  rows.push({ move: m, dir: a ? (a > 0 ? 'east' : 'west') : b > 0 ? 'south' : 'north', total, prepMs, between, betweenMax, betweenN, makeRect: mk, parts: { ...acc }, gpu: { ...rec, textures: rec.textures.slice(), pipelinesSync: rec.pipelinesSync.slice() } });
+  // (the copy timing, read back a moment after the move, as the game reads it a few frames later)
+  const seq0 = sim.moveCopySeq; await new Promise(r => setTimeout(r, 0));
+  const copyMs = sim.moveCopySeq !== seq0 && sim.moveCopyMs ? sim.moveCopyMs.slice() : null;
+  rows.push({ move: m, dir: a ? (a > 0 ? 'east' : 'west') : b > 0 ? 'south' : 'north', total, prepMs, between, betweenMax, betweenN, makeRect: mk, copyMs, parts: { ...acc }, gpu: { ...rec, textures: rec.textures.slice(), pipelinesSync: rec.pipelinesSync.slice() } });
   say(`move ${m} ${rows[m].dir}: ${total.toFixed(1)} ms on the move frame (makeRect ${mk.toFixed(1)}, stream.move ${acc['stream.move'].toFixed(1)}, writeRect ${(acc.writeRect || 0).toFixed(1)}, flowers.shift ${(acc['flowers.shift'] || 0).toFixed(2)}); prepare frame ${prepMs.toFixed(1)} ms` +
     (betweenN ? `; ahead: ${betweenN} frames, max ${betweenMax.toFixed(1)} ms, total ${between.toFixed(1)} ms` : ''));
 }
@@ -219,8 +249,13 @@ if (aheadFrames.length) { const a = aheadFrames.slice().sort((x, y) => x - y), q
   console.log(`frames ahead of the move (warm, ${a.length}): median ${q(0.5)} ms, 90% ${q(0.9)}, 99% ${q(0.99)}, max ${a[a.length - 1].toFixed(1)}`); }
 console.log('warm mean per part (ms):');
 for (const [k, v] of Object.entries(parts).sort((x, y) => y[1] - x[1])) console.log(`  ${k.padEnd(22)} ${v.toFixed(2)}`);
+const first = rows.slice(0, 3);
+console.log(`first three moves${warmMs === null ? ' (no warm-up)' : ` (after a ${warmMs.toFixed(0)} ms warm-up)`}: prepare frames ${first.map(r => r.prepMs.toFixed(1)).join(', ')} ms; ` +
+  `frames ahead max ${first.map(r => r.betweenMax.toFixed(1)).join(', ')} ms; move frames ${first.map(r => r.total.toFixed(1)).join(', ')} ms`);
+const cm = rows.filter(r => r.copyMs);
+console.log(`move copy timing (sim.moveCopyMs, mock stamps): ${cm.length} of ${rows.length} moves read back` + (cm.length ? `, last ${cm[cm.length - 1].copyMs.map(v => v.toFixed(1)).join(' ms shifted, ')} ms back; query sets made ${rec.querySets.length}` : ''));
 const g = rows[rows.length - 1].gpu;
-console.log(`move frame GPU calls (last move): ${g.writeTexture} writeTexture, ${(g.writeBytes / 1e6).toFixed(2)} MB; ${g.copies} copies; ${g.submits} submits; textures made ${g.textures.length}`);
+console.log(`move frame GPU calls (last move): ${g.writeTexture} writeTexture, ${(g.writeBytes / 1e6).toFixed(2)} MB; ${g.copies} copies; ${g.submits} submits; textures made ${g.textures.length}; time stamps ${g.stamps}, resolves ${g.resolves}`);
 console.log(`after load: sim.scratch [${afterLoad.scratch.join(', ')}], sim._moveRes [${afterLoad.moveRes.join(', ')}]`);
 const late = [...new Set(rows.flatMap(r => r.gpu.pipelinesSync))];
 console.log(`sync pipelines made during the moves: ${late.join(', ') || 'none'}`);

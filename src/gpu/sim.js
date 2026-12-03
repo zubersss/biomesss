@@ -457,11 +457,34 @@ export class Sim {
     this.fuelTex = atlas('fuel atlas'); this.fuelTexL = atlas('fuel atlas (snow)');
     this.fuelBuf = buf('fuel rects'); this.fuelBufL = buf('fuel rects (snow)');
     this._moveRes = { shiftUBO: this.shiftUBO, cBuf: this.cBuf, cRead: this.cRead, cUBO: this.cUBO, fuelTex: this.fuelTex, fuelTexL: this.fuelTexL, fuelBuf: this.fuelBuf, fuelBufL: this.fuelBufL };
+    // how long the GPU takes over a move's copies (where the device can time it): four time stamps (before and after
+    // the shifted copies, before and after the copies back), read back a few frames later into moveCopyMs
+    // [shifted, back] (ms), moveCopySeq counting the results (see shift)
+    this.moveCopyMs = [0, 0]; this.moveCopySeq = 0;
+    if (this.map.world && !this.moveQuery && device.features && device.features.has('timestamp-query')) {
+      this.moveQuery = device.createQuerySet({ label: 'window move copies', type: 'timestamp', count: 4 });
+      this.moveQBuf = device.createBuffer({ label: 'window move copies', size: 32, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      this.moveQRead = device.createBuffer({ label: 'window move copies read', size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    }
     [this.pShift, this.cPipe, this.fuelPipe] = await Promise.all([
       device.createComputePipelineAsync({ label: 'particles move', layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ label: 'particles move', code: SHIFT_PARTICLES }), entryPoint: 'main' } }),
       device.createComputePipelineAsync({ label: 'changes', layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: 'changes', code: CHANGES }), entryPoint: 'main' } }),
       device.createComputePipelineAsync({ label: 'house fuel', layout: 'auto', compute: { module: device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL }), entryPoint: 'main' } }),
     ]);
+  }
+  // A warm-up (move-harness.mjs runs it; the game does not, see notes/lifecycle.md): one strip piece of each field and still worked out as a move along x and one as a move
+  // along z would (from the map as it is; read only), and thrown away, never written to the GPU. The first use of
+  // each field's loop is slow (compiled, its tables made); this takes that off the session's first window moves.
+  warmMove() {
+    if (!this.map.world) return;
+    const seen = new Set(), step = TILE_CELLS * this.map.cell;
+    for (const [dx, dz] of [[step, 0], [0, step]]) {
+      for (const it of this._shiftList(dx, dz)) {
+        const key = it.name + (dx ? ' x' : ' z');
+        if (seen.has(key)) continue;
+        seen.add(key); this._rect(this.map, it.name, it.fn, it.depth, it.r);
+      }
+    }
   }
 
   // The window has moved through the world by (dx, dz) metres (whole steps; the map's arrays are already moved
@@ -474,6 +497,11 @@ export class Sim {
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
     const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), othOf = {};
     const s = this.steps, k = this.schedule;
+    // (the GPU's time over the copies: an empty pass stamped before and after each encoder's copies, if the last
+    // move's stamps have been read back; the copies themselves are as they were)
+    const q = this.moveQuery && !this._moveQBusy ? this.moveQuery : null;
+    const stamp = (enc, i, end) => enc.beginComputePass({ label: 'window move copies', timestampWrites: end ? { querySet: q, endOfPassWriteIndex: i } : { querySet: q, beginningOfPassWriteIndex: i } }).end();
+    if (q) { stamp(enc1, 0, false); stamp(enc2, 2, false); }
     for (const f of Object.values(this.fields)) {
       if (f.name === 'Fi') continue;                  // (the fine window wraps round: a step is a whole number of its widths)
       const { di, dj } = this._strips(f.n, this._fieldCell(f), dx, dz), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
@@ -486,6 +514,7 @@ export class Sim {
       moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
       enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
     }
+    if (q) stamp(enc1, 1, true);
     device.queue.submit([enc1.finish()]);
     // what comes in, as the map has it: worked out ahead of the move if it could be (see shiftAhead), else now
     const job = this._ahead, ready = job && job.key === this._aheadKey(dx, dz) && job.i >= job.list.length && this._isMap(job.next) ? job.data : null;
@@ -496,7 +525,16 @@ export class Sim {
     }
     // (the pieces coming back that the player had changed: as they were when the window left them)
     if (this.kept.size) this._restore(dx, dz, othOf);
+    if (q) { stamp(enc2, 3, true); enc2.resolveQuerySet(q, 0, 4, this.moveQBuf, 0); enc2.copyBufferToBuffer(this.moveQBuf, 0, this.moveQRead, 0, 32); }
     device.queue.submit([enc2.finish()]);
+    if (q) {
+      this._moveQBusy = true;
+      const rb = this.moveQRead;
+      rb.mapAsync(GPUMapMode.READ).then(() => {
+        const t = new BigInt64Array(rb.getMappedRange()), ms = (a, b) => Math.max(0, Number(t[b] - t[a]) / 1e6);
+        this.moveCopyMs = [ms(0, 1), ms(2, 3)]; rb.unmap(); this._moveQBusy = false; this.moveCopySeq++;
+      }, () => { this._moveQBusy = false; });
+    }
     // the particles, the fine window, and what was read back about the ground, moved likewise
     this._shiftParticles(dx, dz);
     const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
@@ -665,6 +703,10 @@ export class Sim {
     for (const w of Object.values(this.words)) for (const b of w.buf) kill(b);
     for (const list of [this.probeRead, this.folkRead]) for (const r of list || []) kill(r.buf);
     kill(this.shiftUBO);
+    // (the move's query set is neither, so it goes by name)
+    this.moveQuery?.destroy(); this.moveQuery = null;
+    // and the CPU side: the pieces kept of a world, a count of changes on its way, the work ahead, the map
+    this.kept.clear(); this._keep = null; this._ahead = null; this.map = null;
   }
 
   // The current copy of a field once `steps` steps have been taken.
