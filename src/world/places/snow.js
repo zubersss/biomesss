@@ -17,7 +17,7 @@ import { scatter } from '../scatter.js';
 import { drain } from '../settle.js';
 import { fbm, smooth, cubicLattice, cubicAt, noiseOf } from './snow-noise.js';
 import { SIZE as HSIZE, BAND, OUT, sLake, SPRING, LAKE_LEVEL, homeWeight, homeFields, homeGround, homeLakeIce } from './snow-home.js';
-import { worldOf, W_CHANNELS, W_H, W_U, W_LAKE, W_GLACIER, W_ICE } from './snow-world.js';
+import { worldOf, W_CHANNELS, W_H, W_U, W_LAKE, W_GLACIER, W_ICE, W_RIDGE } from './snow-world.js';
 import { LAKES } from './snow-net.js';
 import { coursesOf, carveCourses } from './snow-rivers.js';
 
@@ -144,6 +144,54 @@ function restSnow(n, cell, ground, layers, ice, tan) {
   }
 }
 
+// The range beyond the home map as it looks from afar, late in the season (the home map is as it was): from a cell's
+// height h, the lie of its ground (gx, gz, slope), how near a ridge it is (ridge: how far above it the next valley's
+// side would stand, near 0 on a crest), how far a glacier's surface stands above it (glac), what stands on it (on)
+// and what has been worked out for it so far: what lies on it instead.
+//   - a snow line: below it the slopes are bare (scree and alpine turf, the rock showing), snow left only in drifts;
+//     lower on the faces turned from the sun (it is in the west-south-west) and higher on those turned to it, and
+//     wandering with the country; glaciers reach down below it
+//   - bands of harder rock crossing the steeper faces, each at its own level, too steep for the snow to stay on
+//   - crests scoured bare by the wind (from the west) on their windward side
+//   - the margins of the glaciers: moraines of dark scree where the ice thins out at its edge
+// (Every term is a function of the spot and the ground there, the same in a window of the game and in the coarse
+// whole: the coarse whole's wide cells see gentler slopes, so it is given a little more slope to match.)
+const BL = { snow: 0, rock: 0, scree: 0, green: 0, turf: 0 };
+const SUNX = -0.857, SUNZ = 0.514;
+function beyondLook(x, z, h, gx, gz, slope, ridge, glac, on, iceHere, snow, rock, scree, green, M, coarse) {
+  const sl = coarse ? slope * 1.2 : slope;
+  const sunny = slope > 0.02 ? -(gx * SUNX + gz * SUNZ) / slope * smooth(0.06, 0.3, sl) : 0;
+  const line = 360 + 190 * sunny + 120 * M.gn(x / 2600 + 7.1, z / 2600);
+  const above = smooth(line - 170, line + 50, h);
+  // (below the line: snow only in drifts, more of them near the line; the ground bare scree and turf)
+  const drift = smooth(0.05, 0.45, M.gn(x / 160 - 3.3, z / 160)) * smooth(line - 330, line - 60, h);
+  let sn = snow * (above + (1 - above) * 0.55 * drift);
+  let rk = rock, sc = scree, gr = green, tf = 0;
+  if (sl > 0.45) rk = Math.max(rk, smooth(0.62, 1.0, sl));
+  const bare = (1 - above) * (on === 0 ? 1 : 0) * (1 - drift);
+  sc = Math.max(sc, bare * (0.35 + 0.4 * smooth(0.3, 0.6, sl)));
+  if (h > 60) { const alp = bare * smooth(0.7, 0.3, sl) * smooth(60, 120, h) * (0.6 + 0.4 * smooth(-0.3, 0.3, M.gn(x / 420 + 1.7, z / 420))); gr = Math.max(gr, 0.38 * alp); tf = 0.22 * alp; }
+  // rock bands: beds some 15-20 m thick every 60-90 m up, their levels wandering slowly
+  if (sl > 0.36 && on === 0) {
+    const ph = (h + 30 * M.gn(x / 1100 - 9.2, z / 1100)) / (75 + 15 * M.gn(x / 3000, z / 3000 + 4.4)), t = ph - Math.floor(ph);
+    const band = smooth(0.0, 0.05, t) * smooth(0.27, 0.19, t) * smooth(0.36, 0.6, sl) * smooth(120, 260, h);
+    sn *= 1 - 0.9 * band; rk = Math.max(rk, 0.95 * band);
+  }
+  // wind-scoured crests (the windward side most, rising with the wind from the west)
+  if (ridge < 40 && h > 150) {
+    const crest = smooth(40, 6, ridge) * smooth(150, 400, h), windward = smooth(-0.1, 0.25, gx * 0.976 + gz * 0.217);
+    const scour = crest * (0.45 + 0.55 * windward);
+    sn *= 1 - 0.85 * scour; rk = Math.max(rk, 0.75 * scour * smooth(0.15, 0.4, sl)); sc = Math.max(sc, 0.6 * scour);
+  }
+  // a glacier's margins: lateral moraines, its own scree, no snow
+  if (glac > -8 && glac < 5 && (on === 3 || on === 0) && iceHere < 6) {
+    const mor = smooth(-8, -2, glac) * smooth(5, 1, glac);
+    sn *= 1 - 0.9 * mor; sc = Math.max(sc, mor); rk = Math.max(rk, 0.3 * mor);
+  }
+  BL.snow = sn; BL.rock = Math.min(1, rk); BL.scree = Math.min(1, sc); BL.green = gr; BL.turf = tf;
+  return BL;
+}
+
 export function generate(v, seed, progress, info) {
   const coarse = !!(info && info.coarse), fine = !coarse;
   const n = v.n, cell = v.cell, x0 = v.x0, z0 = v.z0, size = n * cell, N = n * n;
@@ -267,11 +315,18 @@ export function generate(v, seed, progress, info) {
       else if (on === 1 || on === 2 || iceHere > 0 && on === 0) snow = 0;
       snow = Math.max(0, snow);
       // ---- bare land
-      const rock = slope < 0.5 ? 0 : Math.max(smooth(0.75, 1.15, slope), smooth(0.5, 0.9, slope) * smooth(0.2, 0.6, (fine ? M.fbm(x / 38 - 47.9, z / 38, 3) : 0) + 0.3));
-      const scree = smooth(0.38, 0.62, slope) * (1 - rock) + smooth(10, 3, sd) * 0.9;
+      let rock = slope < 0.5 ? 0 : Math.max(smooth(0.75, 1.15, slope), smooth(0.5, 0.9, slope) * smooth(0.2, 0.6, (fine ? M.fbm(x / 38 - 47.9, z / 38, 3) : 0) + 0.3));
+      let scree = smooth(0.38, 0.62, slope) * (1 - rock) + smooth(10, 3, sd) * 0.9;
       const low = 1 - smooth(meta.snowLine - 30, meta.snowLine + 5, h);
       const patch = low > 0 && fine ? M.fbm(x / 40 + 59.5, z / 40, 3) : 0;
-      const green = on === 2 ? 0 : low * smooth(0.5, 0.2, slope) * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
+      let green = on === 2 ? 0 : low * smooth(0.5, 0.2, slope) * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
+      // ---- the range beyond the home map as it is seen from afar (see beyondLook)
+      let turf = 0;
+      const far = smooth(0, 500, -inside(x, z));
+      if (far > 0) {
+        const B = beyondLook(x, z, h, gx, gz, slope, L.lin(x, z, W_RIDGE), on === 3 || on === 0 ? L.lin(x, z, W_GLACIER) - h : -99, on, iceHere, snow, rock, scree, green, M, coarse);
+        snow += (B.snow - snow) * far; rock += (B.rock - rock) * far; scree += (B.scree - scree) * far; green += (B.green - green) * far; turf = B.turf * far;
+      }
       // ---- plants: pines from the valley floors up to the tree line, on ground that is not too steep; grass low down
       // (a thick forest low down, thinning to the tree line at about 200 m; the beds of running water are kept clear,
       // and the middle of the home valley below the moraine)
@@ -292,7 +347,7 @@ export function generate(v, seed, progress, info) {
         0.6 * (on === 1 && sd > 6 ? 1 : Math.max(shore * (1 - w), smooth(1.5, 0.2, h - LAKE_LEVEL) * homeShore * w))) * (0.5 + 0.5 * warm);
       layers[k * 4 + 1] = snow; ice[k] = iceHere;
       damp[k] = Math.round(255 * Math.min(1, wet));
-      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5) * (snow > 0.3 ? 0.4 : 1) * bare;
+      soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5 + turf) * (snow > 0.3 ? 0.4 : 1) * bare;
       soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = Math.min(1, pines);
       if (veg) {
         veg[k * 3] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1)); veg[k * 3 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));

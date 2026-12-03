@@ -308,8 +308,8 @@ export function side(u, depth, width) {
 // the point of the grid that owns that stretch, how far from the stretch's line (m); the surface a glacier filling
 // the valleys would have there (its top level across the floor at the floor's level on the line abreast of the spot
 // plus its thickness, curving down to the valley's sides; the highest of the valleys near by); blended: the floor's
-// half width; and last, blended, extra(along, u, chain) for each valley it falls to (something that belongs to each
-// valley; chain: which valley).
+// half width; blended, extra(along, u, chain) for each valley it falls to (something that belongs to each
+// valley; chain: which valley); and last (out[9]) how far above the lowest the next valley's side stands (a ridge: near 0).
 // The lowest is taken softly only between two chains of stretches (one chain is one valley: taking two stretches of
 // it softly would dimple it at every joint). On a valley's level floor a spot lies as low as the floor anywhere
 // within the floor's half width of it (so its height does not depend on where one stretch ends and the next begins;
@@ -364,6 +364,8 @@ export function lowest(net, x, z, amp, out, extra = null) {
   const j = q2 >= 0 ? q2 : bq;
   out[0] = e; out[1] = w1 * F[bq] + w2 * F[j]; out[2] = w1 * U[bq] + w2 * U[j]; out[3] = along(seg, list, bq);
   out[4] = seg[ob + 14]; out[5] = DD[bq]; out[7] = w1 * WW[bq] + w2 * WW[j];
+  // (how far the side of the next valley over stands above this one's here: small along a ridge where two meet)
+  out[9] = q2 >= 0 ? e2 - best : 1e4;
   // (a valley whose sides stand well above the lowest counts for less, and for nothing (its glacier under the ground)
   // well before it might drop out of those looked at)
   let gl = -Infinity;

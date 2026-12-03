@@ -64,7 +64,9 @@ heights.forEach((hgt, s) => {
       if (x < 0 || z < 0 || x > WORLD || z > WORLD) break;
       const h = bil(H, 1, x, z, 0), y = hor + (eh - h) / (d * cf) * focal;
       if (y < ymax) {
-        const hz = 1 - Math.exp(-d * fog[3]);
+        // (the haze as the game's airAmt has it: thinning with height over hazeHeight, from hazeFloor)
+        const HH = sky.hazeHeight || 260, kk = (h - eh) / HH, ff = Math.abs(kk) > 0.01 ? (1 - Math.exp(-kk)) / kk : 1 - kk * 0.5;
+        const hz = 1 - Math.exp(-fog[3] * d * Math.exp(-Math.max(eh - (sky.hazeFloor || 0), -HH) / HH) * ff);
         const c = [0, 1, 2].map(q => bil(COL, 3, x, z, q) * (1 - hz) + fog[q] * hz);
         for (let r = Math.max(0, Math.floor(y)); r < ymax; r++) rowC.set(c, r * 3);
         ymax = Math.max(0, Math.floor(y));

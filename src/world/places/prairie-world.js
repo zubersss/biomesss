@@ -93,16 +93,16 @@ const CREEKS = [
 //   cuesta: a long ridge with a steep face of rock and pines on one side and a long gentle back on the other (from
 //           x, z to x2, z2; the face on the right going from the first end to the second; height, how far the back runs)
 export const MOUNTS = [
-  // north-east, in the opening view: a cluster of buttes, and the Pine Hills beyond them
-  { kind: 'butte', x: 13900, z: 7700, r: 400, h: 165 }, { kind: 'butte', x: 14560, z: 7230, r: 200, h: 128 },
-  { kind: 'butte', x: 13310, z: 8350, r: 150, h: 100 }, { kind: 'butte', x: 14420, z: 8330, r: 90, h: 110 },
-  { kind: 'dome', x: 16900, z: 5300, r: 2000, h: 340 },
+  // north-east, in the opening view: a broad mesa and a cluster of buttes, and the Pine Hills beyond them
+  { kind: 'butte', x: 13350, z: 8150, r: 650, h: 185 }, { kind: 'butte', x: 14450, z: 7300, r: 300, h: 165 },
+  { kind: 'butte', x: 14750, z: 8400, r: 180, h: 150 }, { kind: 'butte', x: 13950, z: 9250, r: 70, h: 120 },
+  { kind: 'dome', x: 17700, z: 5900, r: 2300, h: 450 },
   // north: a cuesta whose face looks south, toward the start
-  { kind: 'cuesta', x: 9500, z: 6950, x2: 12700, z2: 6150, h: 95, back: 1000 },
+  { kind: 'cuesta', x: 9300, z: 7000, x2: 12500, z2: 6100, h: 115, back: 1100 },
   // north-west: a second dome; south, beyond the river: buttes; south-east: a butte
-  { kind: 'dome', x: 6900, z: 4600, r: 1500, h: 250 },
-  { kind: 'butte', x: 10350, z: 17650, r: 340, h: 140 }, { kind: 'butte', x: 9750, z: 18170, r: 170, h: 105 },
-  { kind: 'butte', x: 14150, z: 12950, r: 270, h: 120 },
+  { kind: 'dome', x: 6900, z: 4600, r: 1700, h: 300 },
+  { kind: 'butte', x: 10350, z: 17650, r: 420, h: 165 }, { kind: 'butte', x: 9650, z: 18250, r: 190, h: 125 },
+  { kind: 'butte', x: 14150, z: 12950, r: 300, h: 140 },
 ];
 
 const cache = new Map();
@@ -198,12 +198,14 @@ function build(seed) {
       const along = dx * M.ux + dz * M.uz, lat = dx * M.uz - dz * M.ux + 120 * s.mid + 30 * s.swell;
       const end = smooth(M.len / 2 + 350, M.len / 2 - 250, Math.abs(along));
       if (end <= 0) return;
-      const face = smooth(-90, 0, lat), back = lat < 0 ? 1 : Math.pow(Math.max(0, 1 - lat / M.back), 1.6);
-      let hh = M.h * end * (0.80 * face * back + 0.20 * smooth(-420, 0, lat) * back);
-      hh -= M.h * 0.30 * g * g * smooth(-420, -60, lat) * smooth(40, -20, lat) * end;
+      // (the face: a cliff of caprock along its top, a third of its height, then a long slope of talus under pines)
+      const back = lat < 0 ? 1 : Math.pow(Math.max(0, 1 - lat / M.back), 1.6);
+      const talus = lat > -45 ? 1 : Math.pow(Math.max(0, 1 - (-45 - lat) / 520), 1.9);
+      let hh = M.h * end * back * (0.68 * talus + 0.32 * smooth(-45, -5, lat));
+      hh -= M.h * 0.22 * g * g * smooth(-560, -70, lat) * smooth(10, -40, lat) * end;
       o.mh += hh;
-      o.esc = Math.max(o.esc, end * smooth(-110, -40, lat) * smooth(25, 0, lat));
-      o.hill = Math.max(o.hill, 1.4 * end * smooth(-430, -120, lat) * smooth(-10, -80, lat), 0.35 * end * smooth(0, 120, lat) * smooth(M.back, M.back * 0.4, lat));
+      o.esc = Math.max(o.esc, end * smooth(-70, -35, lat) * smooth(20, 0, lat), 0.45 * end * smooth(0.15, 0.5, g) * smooth(-400, -120, lat) * smooth(0, -60, lat));
+      o.hill = Math.max(o.hill, 1.5 * end * smooth(-560, -300, lat) * smooth(-30, -80, lat), 0.35 * end * smooth(0, 120, lat) * smooth(M.back, M.back * 0.4, lat));
     }
   };
 
@@ -313,7 +315,8 @@ function build(seed) {
       h += wt * ow;
       // the landmarks standing up out of it
       const ml = mountsAt(x, z);
-      if (ml && ml.length) { o.mh = 0; for (const M of ml) mountApply(M, x, z, s, o); h += o.mh * ow; }
+      // (never inside the home map, which is as it was: they fade in over the first 200 m beyond it)
+      if (ml && ml.length && hd > 0) { o.mh = 0; for (const M of ml) mountApply(M, x, z, s, o); h += o.mh * ow * smooth(0, 200, hd); }
     }
     const near = s.dAx < VMAX + 900;
     const hw = near ? tab(HW, s.tS) : 0, bw = near ? tab(BW, s.tS) : 0;

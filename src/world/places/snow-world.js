@@ -12,8 +12,10 @@ import { network, lowest } from './snow-net.js';
 
 // what each lattice node holds
 // (W_GLACIER: a glacier's surface; W_ICE: how far it stands over the ground at the node, 0 or more)
-export const W_H = 0, W_FLOOR = 1, W_U = 2, W_REL = 3, W_LAKE = 4, W_GLACIER = 5, W_EDGE = 6, W_ICE = 7;
-export const W_CHANNELS = 8;
+// (W_RIDGE: how far above the ground the side of the next valley over would stand here, capped at 200 m: near 0 on a
+// ridge between two valleys, for the crests the wind scours bare)
+export const W_H = 0, W_FLOOR = 1, W_U = 2, W_REL = 3, W_LAKE = 4, W_GLACIER = 5, W_EDGE = 6, W_ICE = 7, W_RIDGE = 8;
+export const W_CHANNELS = 9;
 
 const cache = new Map();
 export function worldOf(seed) {
@@ -57,6 +59,7 @@ function make(seed) {
     const top = (tmp[6] + lift) * gate + (fl - 30) * (1 - gate);
     out[o + W_GLACIER] = top; out[o + W_ICE] = Math.max(0, top - h);
     out[o + W_EDGE] = edge;
+    out[o + W_RIDGE] = Math.min(200, tmp[9]);
   };
   return { net, node };
 }
