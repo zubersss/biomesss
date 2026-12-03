@@ -71,7 +71,7 @@ All **same** in every scenario. Sand tiles skipped (tile-runs summed over the sc
 | snow, 2 | dry 2236, rain 223, lift 626, crush 313, weightless 631, burn 2234, shift 840, liftDrop 4407, diagWind 626, shed 207, gravRelease 0 |
 | test, 2 | dry, rain, lift, crush, weightless, burn, liftDrop, diagWind, shed, gravRelease: all same, 0 skipped (the grey place holds sand nearly everywhere) |
 | prairie, 0 | dry 168105/38, lift 105666/38, crush 96060/36, liftDrop 144090/44, diagWind 124829/40, shed 43227/40, gravRelease 76848/30 (all same; at level 0 the marks rest while the gravity field still eases back, so gravRelease tests the gravity texel guard) |
-| prairie, 1 | dry, lift, crush + the four: see the end of this file |
+| prairie, 1 | dry 76848/19, lift 38424/19, crush 33621/18, liftDrop 86454/33, diagWind 48015/20, shed 14409/20, gravRelease 24015/15 (all same) |
 | prairie, 2, ?rest=0 | dry, diagWind: see the end |
 
 A run of 16384 tiles skipping ~4800 is 29 %. (prairie `shed`: shed = 1 tears leaves off every crown, and they fall
@@ -131,8 +131,8 @@ after map-wide heavy rain (and the water rests nothing then either).
 still-ab (1204x540, &nofolk) against base e65534b (the dev tip merged, built in a second folder, served on 8081):
 **pixel-identical** in every view once the build label (bottom left) is masked: prairie start, daisies, dandelions,
 sunward, h300out, h300down, h60; desert start, h300; snow start, h60, h300, h300b. (still-ab resets the simulation and
-draws 6 frames, so nothing has rested yet there; a picture after 80 steps, with tiles resting, is at the end of
-this file. The physics proof is rest-ab.)
+draws 6 frames, so nothing has rested yet there; a picture of prairie's start view after 80 steps at level 2,
+taken while 4801 sand tiles rested in the last run, is pixel-identical to base's too. The physics proof is rest-ab.)
 
 ## What the owner's next Quick check should show
 
