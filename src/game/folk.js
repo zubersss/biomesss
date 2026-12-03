@@ -22,7 +22,7 @@
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
-import { folkPhaseRate } from '../gpu/folk.js';
+import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 96, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;
@@ -49,6 +49,15 @@ const KINDS = {
   [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: 'flee', shy: 25, bird: true },
   [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: 'flee', shy: 9 },
 };
+// the animals' ways: accel (how quickly it gets up to speed, 1/s), rest (how often it lies down to rest, standing
+// about), startle (what it does when frightened: rear up, spring away, or toss its head and go), alert (how far off,
+// in times its shyness, it stops to stare at someone coming)
+const BEAST = {
+  [DEER]: { accel: 6, rest: 0.12, startle: 'spring', alert: 2.5 }, [WOLF]: { accel: 6, rest: 0.3, alert: 0 },
+  [GOAT]: { accel: 5, rest: 0.18, alert: 2 }, [CAMEL]: { accel: 2.5, rest: 0.35, alert: 2 }, [BISON]: { accel: 3, rest: 0.3, alert: 2.5 },
+  [HORSE]: { accel: 4, rest: 0.08, startle: 'rear', alert: 2.2 }, [RABBIT]: { accel: 10, rest: 0, alert: 1.6 },
+  [BEAR]: { accel: 4, rest: 0.25, startle: 'rear', alert: 0 }, [BIRD]: { accel: 4, rest: 0, alert: 0 }, [SHEEP]: { accel: 4, rest: 0.35, alert: 2 },
+};
 // house styles: 0 adobe, 1 log cabin, 2 timber house, 3 barn, 4 well, 5 tent or yurt. [w, d, h] and fuel
 const HOUSE = { 0: { w: [5, 7], d: [4, 6], h: [2.6, 3.2], fuel: 0.35 }, 1: { w: [5, 7], d: [4.5, 6], h: [2.5, 2.9], fuel: 1 },
   2: { w: [5.5, 7.5], d: [4.5, 6], h: [2.8, 3.3], fuel: 1 }, 3: { w: [9, 11], d: [6.5, 8], h: [4.2, 5], fuel: 1 },
@@ -67,7 +76,7 @@ const VCELL = 1152;            // villages: one at most in each square of this s
 const NEAR = 1100, FAR = 1500; // a village is lived in within this of the player, and put away beyond that
 const HERD_NEAR = [260, 620], HERD_FAR = 950, HERDS_MOST = 5;
 const DRAW_FAR = 650;          // creatures further from the eye than this are not drawn
-const ANIMAL_FAR = 1000;       // (animals further than this: a herd still shows from the air)
+const ANIMAL_FAR = 1300;       // (animals further than this: a herd still shows from the air)
 const G = 9.8;
 
 const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
@@ -322,9 +331,39 @@ export class Folk {
     // the herd's middle wanders slowly; its members graze round it and keep together
     const alive = g.members.filter(c => !c.gone); if (!alive.length) return;
     let mx = 0, mz = 0; for (const c of alive) { mx += c.x; mz += c.z; } g.x = mx / alive.length; g.z = mz / alive.length;
-    g.t -= dt;
-    if (g.t <= 0 || Math.hypot(g.gx - g.x, g.gz - g.z) < 6) {
-      g.t = 12 + rnd() * 20; const a = rnd() * 6.283, r = 20 + rnd() * 50;
+    if (g.kind === BIRD) {
+      // a flock comes down now and then to a dry spot under it, and goes up again together (at once if frightened)
+      g.perchT = (g.perchT ?? 15 + rnd() * 25) - dt;
+      if (g.scared > 0) { if (g.perch) { g.perch = false; g.perchT = 20 + rnd() * 25; } }
+      else if (g.perchT <= 0) {
+        if (g.perch) { g.perch = false; g.perchT = 25 + rnd() * 45; }
+        else {
+          const lx = g.x + (rnd() - 0.5) * 40, lz = g.z + (rnd() - 0.5) * 40;
+          if (this.map.inside(lx, lz, 100) && this._water(lx, lz) < 0.02 && this._ice(lx, lz) < 0.1) { g.perch = true; g.lx = lx; g.lz = lz; g.perchT = 15 + rnd() * 20; } else g.perchT = 4;
+        }
+      }
+    }
+    // how far apart its members keep, and how widely the herd spreads
+    const len = folkBody(g.kind).length;
+    g.alive = alive.length; g.gap = len * 1.4; g.spread = Math.max(5, Math.sqrt(alive.length) * len * 1.7);
+    g.t -= dt; g.alertT = Math.max(0, (g.alertT || 0) - dt);
+    if (g.kind !== BIRD && !g.mode) { g.mode = 'graze'; g.t = 15 + rnd() * 30; }
+    if (g.mode === 'travel') {
+      // walking on together to fresh grazing (a herd of horses or deer may trot), then spreading out to graze
+      const dx = g.gx - g.x, dz = g.gz - g.z, d = Math.hypot(dx, dz) || 1;
+      g.dirX += (dx / d - g.dirX) * Math.min(1, dt * 0.5); g.dirZ += (dz / d - g.dirZ) * Math.min(1, dt * 0.5);
+      const l = Math.hypot(g.dirX, g.dirZ) || 1; g.dirX /= l; g.dirZ /= l;
+      if (d < 8 || g.t <= 0 || g.scared > 0) { g.mode = 'graze'; g.t = 25 + rnd() * 45; g.gx = g.x; g.gz = g.z; }
+    } else if (g.t <= 0 || Math.hypot(g.gx - g.x, g.gz - g.z) < 4) {
+      if (g.mode === 'graze' && g.t <= 0 && g.scared <= 0) {
+        const a = rnd() * 6.283, r = 60 + rnd() * 110, gx = g.x + Math.cos(a) * r, gz = g.z + Math.sin(a) * r;
+        if (this.map.inside(gx, gz, 100) && this._water(gx, gz) < 0.05 && this._water((gx + g.x) / 2, (gz + g.z) / 2) < 0.05) {
+          g.mode = 'travel'; g.t = r / 0.8 + 20; g.gx = gx; g.gz = gz; g.dirX = Math.cos(a); g.dirZ = Math.sin(a);
+          const K = KINDS[g.kind]; g.pace = K.walk * ((g.kind === HORSE || g.kind === DEER) && rnd() < 0.35 ? 2.4 : 1.05);
+          return;
+        }
+      }
+      g.t = 12 + rnd() * 20; const a = rnd() * 6.283, r = g.mode ? 4 + rnd() * 10 : 20 + rnd() * 50;
       g.gx = g.x + Math.cos(a) * r; g.gz = g.z + Math.sin(a) * r;
       if (!this.map.inside(g.gx, g.gz, 80) || this._water(g.gx, g.gz) > 0.05) { g.gx = g.x; g.gz = g.z; }
     }
@@ -341,7 +380,7 @@ export class Folk {
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
       hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, hurt: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
-      qx: x, qz: z, slow: 1 };
+      qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2] };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
     this.creatures.push(c);
     return c;
@@ -453,7 +492,7 @@ export class Folk {
     else {
       const want = frozenHard ? [0, 0] : this._think(c, dt, player, ground);
       // ground under its feet: grip, less on ice; snow slows
-      const grip = ice > 0.04 ? 1.5 : 8, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
+      const grip = ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
       c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt); c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
       // the wind, a current and a ring of force push it; a gather pulls
       const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
@@ -472,6 +511,12 @@ export class Folk {
     if (sp > 0.25 && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     const lying = c.state === 'down' ? 1 : 0;
     c.tilt += (lying - c.tilt) * Math.min(1, dt * (lying ? 6 : 2));
+    if (!K.person) {
+      // an animal getting up rolls off its side onto its chest at once; thrown hard or out cold, it goes limp
+      if (c.rise > 0) c.tilt = Math.max(0, c.tilt - dt * 5);
+      const limp = c.air && !K.bird && (c.out > 0 || c.hp < K.hp * 0.35 || Math.abs(c.spin) > 3.5) ? 1 : 0;
+      c.limp += (limp - c.limp) * Math.min(1, dt * 4);
+    }
     if (!c.air) { c.tumble *= Math.exp(-dt * 6); c.spin = 0; }
     c.markT -= dt0;
     c.mark = c.state === 'down' && c.out > 0 ? 4 : c.state === 'hostile' ? 3 : c.state === 'flee' && c.markT > 0 ? 2 : c.state === 'confused' ? 1 : 0;
@@ -514,18 +559,29 @@ export class Folk {
     const pd = Math.hypot(player.x - c.x, player.z - c.z), onFoot = !player.flying || player.y - this.map.solidAt(player.x, player.z) < 3;
     if (c.state === 'calm' || c.state === 'confused') {
       if (K.shy && pd < K.shy && onFoot) { this._alarm(c, player.x, player.z, 0.5); if (c.herd) c.herd.scared = 6; }
+      else if (!K.person && BEAST[c.kind].alert && c.state === 'calm' && c.alert <= 0 && Math.hypot(pd, (player.y - c.y) * 0.6) < K.shy * BEAST[c.kind].alert) {
+        // someone coming (or flying low over): it stops and stares, and so in turn does its herd
+        c.alert = 2 + rnd() * 2; c.ax = player.x; c.az = player.z;
+        if (c.herd) { c.herd.alertT = 4; c.herd.ax = player.x; c.herd.az = player.z; }
+      }
       if (K.hunter && pd < K.hunter && onFoot) this._anger(c, 20);
     }
     // a village that has been hurt: its armed (and its brave) fight; the rest keep running from it
     if (c.village && c.village.angry > 0 && (K.armed || c.brave) && c.state !== 'down' && c.state !== 'frozen' && pd < 110) this._anger(c, 20);
     // a herd that bolts bolts together
-    if (c.herd && c.herd.scared > 0 && c.state === 'calm') this._alarm(c, c.herd.x * 2 - c.herd.gx, c.herd.z * 2 - c.herd.gz, 0.5);
+    if (c.herd && c.herd.scared > 0 && c.state === 'calm') this._alarm(c, c.herd.tx ?? c.herd.x * 2 - c.herd.gx, c.herd.tz ?? c.herd.z * 2 - c.herd.gz, 0.5);
   }
   _alarm(c, x, z, how) {
     if (c.state === 'down' || c.state === 'frozen' || c.state === 'hostile') return;
     c.threatX = x; c.threatZ = z;
-    if (c.state !== 'flee') { c.markT = 3; c.hid = false; }
-    c.state = 'flee'; c.t = Math.max(c.t, 6 + 6 * how + rnd() * 4); c.action = c.K.person ? 1 : 0;
+    if (c.state !== 'flee') {
+      c.markT = 3; c.hid = false;
+      // an animal starts: a horse or a bear rears, a deer springs up, the rest fling up their heads, then they run
+      if (!c.K.person && !c.K.bird && c.kind !== RABBIT && c.rise <= 0 && how >= 0.5) { const b = BEAST[c.kind]; c.startle = b.startle === 'rear' ? 1.1 : b.startle === 'spring' ? 0.75 : 0.45; c.startleOf = c.startle; }
+      if (c.herd && !c.herd.scared) { c.herd.tx = x; c.herd.tz = z; }
+    }
+    c.alert = 0;
+    c.state = 'flee'; c.t = Math.max(c.t, 6 + 6 * how + rnd() * 4); c.action = c.K.person ? 1 : c.startle > 0 ? 3 : 0;
   }
   _puzzle(c, secs) {
     if (c.state === 'down' || c.state === 'frozen' || c.state === 'hostile' || c.state === 'flee') return;
@@ -577,18 +633,80 @@ export class Folk {
       c.vx *= 0.3; c.vz *= 0.3;
     }
   }
+  // A bird: it circles with its flock over the flock's ground, keeping a little apart from the others and flying the
+  // way they fly, flapping to climb or catch up and gliding when it can (a vulture or a hawk soars most of the time);
+  // now and then the flock comes down together to peck about on the ground, and goes up again together, at once
+  // when frightened. c.glide (0 flapping .. 1 gliding) and c.flare (wings and tail spread to land, or beating hard
+  // to get up) are for the drawing.
   _bird(c, dt, f) {
-    // circles over its flock (or wherever it was); scared, it climbs and makes off, then comes back round
-    const g = c.herd, cx = g ? g.x : c.x, cz = g ? g.z : c.z, scared = c.state === 'flee';
-    c.orbit += dt * (scared ? 0.5 : 0.22) * (c.seed > 0.5 ? 1 : -1);
-    const r = c.orbitR * (scared ? 3 : 1), tx = cx + Math.cos(c.orbit) * r, tz = cz + Math.sin(c.orbit) * r;
-    const ty = f.ground + (scared ? 70 : 28 + c.seed * 25);
-    const ax = (tx - c.x) * 0.6 - c.vx * 0.8 + f.wx * 0.3, az = (tz - c.z) * 0.6 - c.vz * 0.8 + f.wz * 0.3;
-    c.vx += ax * dt; c.vz += az * dt; c.vy += ((ty - c.y) * 0.8 - c.vy * 1.2 + f.py) * dt;
-    if (f.wx * f.wx + f.wz * f.wz > 400) { c.vx += f.wx * dt; c.vz += f.wz * dt; }
-    c.x += c.vx * dt; c.y = Math.max(f.ground + 3, c.y + c.vy * dt); c.z += c.vz * dt;
-    const sp = Math.hypot(c.vx, c.vz); if (sp > 0.5) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
-    c.phase += dt * (scared ? 20 : 13 + 6 * Math.sin(c.orbit * 3));
+    const g = c.herd, scared = c.state === 'flee', ground = f.ground, above = c.y - ground;
+    if (c.soar === undefined) { c.soar = this.place === PLACES.desert ? 0.75 : this.place === PLACES.snow ? 0.35 : 0.2 + 0.4 * (c.seed > 0.6 ? 1 : 0); c.bmode = 'fly'; c.peck = 0; }
+    if (scared && c.bmode !== 'fly') c.bmode = 'up';
+    if (c.bmode === 'fly' && g && g.perch && !scared) c.bmode = 'land';
+    if ((c.bmode === 'land' || c.bmode === 'ground') && !(g && g.perch)) c.bmode = 'up';
+    let flap = 0, flare = 0;
+    if (c.bmode === 'fly') {
+      const cx = g ? g.x : c.x, cz = g ? g.z : c.z;
+      c.orbit += dt * (scared ? 0.5 : 0.22) * (c.seed > 0.5 ? 1 : -1);
+      const r = c.orbitR * (scared ? 3 : 1), tx = cx + Math.cos(c.orbit) * r, tz = cz + Math.sin(c.orbit) * r;
+      const ty = ground + (scared ? 70 : 28 + c.seed * 25);
+      let ax = (tx - c.x) * 0.6 - c.vx * 0.8 + f.wx * 0.3, az = (tz - c.z) * 0.6 - c.vz * 0.8 + f.wz * 0.3;
+      // the flock: apart from those too near, along with the way the rest fly
+      if (g) {
+        let mx = 0, mz = 0, n = 0;
+        for (const o of g.members) {
+          if (o === c || o.gone || o.bmode !== 'fly') continue;
+          const dx = c.x - o.x, dy = c.y - o.y, dz = c.z - o.z, d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < 16 && d2 > 1e-4) { const d = Math.sqrt(d2), k = (4 - d) * 3; ax += dx / d * k; az += dz / d * k; c.vy += dy / d * k * dt; }
+          if (d2 < 900) { mx += o.vx; mz += o.vz; n++; }
+        }
+        if (n) { ax += (mx / n - c.vx) * 0.5; az += (mz / n - c.vz) * 0.5; }
+      }
+      c.vx += ax * dt; c.vz += az * dt; c.vy += ((ty - c.y) * 0.8 - c.vy * 1.2 + f.py) * dt;
+      if (f.wx * f.wx + f.wz * f.wz > 400) { c.vx += f.wx * dt; c.vz += f.wz * dt; }
+      // flapping to climb or speed up; gliding while level or sinking
+      flap = clamp(c.vy * 0.6 + 0.4 * Math.max(0, Math.hypot(ax, az) - 2) / 4, 0, 1);
+      if (scared) flap = Math.max(flap, 0.7);
+    } else if (c.bmode === 'land') {
+      // gliding in to its spot near the others, slowing, then wings spread and legs down to settle
+      const sx = g.lx + c.fo[0] * 5, sz = g.lz + c.fo[1] * 5, dx = sx - c.x, dz = sz - c.z, d = Math.hypot(dx, dz) || 1;
+      const want = Math.min(9, 1 + d * 0.5), gy = this.map.solidAt(sx, sz);
+      c.vx += (dx / d * want - c.vx) * Math.min(1, dt * 2); c.vz += (dz / d * want - c.vz) * Math.min(1, dt * 2);
+      const vyWant = -clamp((c.y - gy) / Math.max(d / want, 0.6), 0, 6);
+      c.vy += (vyWant - c.vy) * Math.min(1, dt * 3);
+      flare = smoothstep(4, 0.5, above) * smoothstep(8, 2, d);
+      if (above < 0.15 && d < 2.5) { c.bmode = 'ground'; c.vx = c.vz = c.vy = 0; c.peck = 0; }
+    } else if (c.bmode === 'ground') {
+      // pecking about, a hop now and then, looking up
+      c.peck -= dt; c.actionT = (c.actionT + dt * 0.7) % 1;
+      if (c.peck <= 0) {
+        const w = rnd(); c.peck = 0.6 + rnd() * 2;
+        if (w < 0.5) { c.action = 1; c.hop = 0; } else if (w < 0.75) { c.action = 0; c.hop = 0.45; c.yaw += (rnd() - 0.5) * 2.5; } else { c.action = 4; c.hop = 0; }
+      }
+      c.hop = Math.max(0, (c.hop || 0) - dt);
+      const v = c.hop > 0 ? 0.9 : 0;
+      c.vx = Math.sin(c.yaw) * v; c.vz = -Math.cos(c.yaw) * v; c.vy = 0;
+      c.phase += dt * 2 * Math.PI * 3.5 * (v > 0 ? 1 : 0);
+    } else {
+      // up: beating hard, climbing away
+      c.action = 0;
+      c.vy += (4.5 - c.vy) * Math.min(1, dt * 4);
+      const fwd = 6; c.vx += (Math.sin(c.yaw) * fwd - c.vx) * dt * 1.5; c.vz += (-Math.cos(c.yaw) * fwd - c.vz) * dt * 1.5;
+      flap = 1; flare = -1 + smoothstep(2, 10, above);
+      if (above > 10) c.bmode = 'fly';
+    }
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    if (c.bmode === 'ground') c.y = this.map.solidAt(c.x, c.z);
+    else c.y = Math.max(this.map.solidAt(c.x, c.z) + (c.bmode === 'fly' ? 3 : 0), c.y);
+    const sp = Math.hypot(c.vx, c.vz); if (sp > 0.5 && c.bmode !== 'ground') c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
+    if (c.bmode !== 'ground') {
+      // the wing beat: about three a second for a crow, slower for the big ones; held still while gliding
+      const glide = c.bmode === 'fly' ? clamp(c.soar + 0.8 * (1 - flap) - 0.4, 0, 1) * (1 - flap * 0.8) : c.bmode === 'land' ? 1 - flare * 0.6 : 0;
+      c.glide = (c.glide || 0) + (glide - (c.glide || 0)) * Math.min(1, dt * 2.5);
+      c.phase += dt * 2 * Math.PI * (this.place === PLACES.desert ? 1.8 : 3.2) * (1.2 - c.glide) * (flap > 0.9 ? 1.25 : 1);
+      if (c.bmode !== 'land') c.action = 0;
+    } else c.glide = 0;
+    c.flare = flare;
     if (c.state !== 'calm') { c.t -= dt; if (c.t <= 0) c.state = 'calm'; }
     if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; }
   }
@@ -599,12 +717,14 @@ export class Folk {
     const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
     const toward = (x, z, v) => { const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz); return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v]; };
     if (c.state === 'down' || c.state === 'frozen') return this._still(c, dt);
+    if (c.rise > 0) { c.rise = Math.max(0, c.rise - dt / 1.6); c.action = 0; return [0, 0]; }
     // on fire: runs about wildly, arms flailing
     if (c.heat > 0.3 && !K.bird) {
       c.action = K.person ? 1 : 0; c.actionT = (c.actionT + dt * 3) % 1;
       if (c.t <= 0) { c.t = 0.6 + rnd() * 0.8; c.gx = c.x + (rnd() - 0.5) * 30; c.gz = c.z + (rnd() - 0.5) * 30; }
       return toward(c.gx, c.gz, run);
     }
+    if (!K.person && (c.state === 'calm' || c.state === 'flee')) return this._beast(c, dt, player, run, walk, toward);
     switch (c.state) {
       case 'flee': {
         c.action = K.person ? (c.markT > 0 ? 1 : 0) : 0; c.actionT = (c.actionT + dt * 3) % 1;
@@ -661,6 +781,95 @@ export class Folk {
     return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
   }
 
+  // ---- an animal's own ways, calm or fleeing: it grazes, lies down to rest, stops and stares at someone coming,
+  // starts when frightened, keeps its place in its herd as the herd moves on, and bolts with it
+  _beast(c, dt, player, run, walk, toward) {
+    const K = c.K, B = BEAST[c.kind], g = c.herd && c.herd.alive > 1 ? c.herd : null;
+    if (c.state === 'flee') {
+      if (c.startle > 0) {
+        c.startle -= dt; c.action = 3; c.actionT = clamp(1 - c.startle / (c.startleOf || 1), 0, 1);
+        if (c.startle <= 0) { c.action = 0; c.actionT = 0; }
+        else if (B.startle === 'rear') return [0, 0];         // (up on its hind legs where it stood)
+      } else { c.action = 0; c.actionT = (c.actionT + dt * 3) % 1; }
+      if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.alert = 1.5 + rnd() * 2; c.ax = c.threatX; c.az = c.threatZ; return [0, 0]; }
+      // away from the danger; a herd runs one way together, each keeping near the others
+      let ax = c.x - c.threatX, az = c.z - c.threatZ, al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+      let sp = run * (0.93 + 0.12 * c.seed);
+      if (g) {
+        const hx0 = g.x - (g.tx ?? c.threatX), hz0 = g.z - (g.tz ?? c.threatZ), hl = Math.hypot(hx0, hz0) || 1, hx = hx0 / hl, hz = hz0 / hl;
+        ax = ax * 0.35 + hx * 0.65; az = az * 0.35 + hz * 0.65;
+        const dx = g.x - c.x, dz = g.z - c.z, d = Math.hypot(dx, dz) || 1, pull = smoothstep(g.spread, g.spread * 2.5, d);
+        ax += dx / d * pull * 0.8; az += dz / d * pull * 0.8;
+        // behind the herd's middle it hurries; ahead it eases off
+        sp *= clamp(1 - ((c.x - g.x) * hx + (c.z - g.z) * hz) / (g.spread * 4), 0.8, 1.15);
+        const l = Math.hypot(ax, az) || 1; ax /= l; az /= l;
+      }
+      if (c.startle > 0) sp *= 0.5;
+      // turning aside from water and the map's rim
+      for (let k = 0; k < 6; k++) {
+        const tx = c.x + ax * 8, tz = c.z + az * 8;
+        if (this.map.inside(tx, tz, 60) && this._water(tx, tz) < 0.3) break;
+        const a = (k % 2 ? 1 : -1) * (k + 1) * 0.5, ca = Math.cos(a), sa = Math.sin(a); [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
+      }
+      const [px, pz] = this._apart(c);
+      return [ax * sp + px, az * sp + pz];
+    }
+    // ---- calm
+    c.look *= Math.exp(-dt * 2);
+    // the herd has seen something: one after another they lift their heads to look
+    if (g && g.alertT > 0 && c.alert <= 0 && rnd() < dt * 2.5) { c.alert = Math.min(g.alertT, 2 + rnd() * 2); c.ax = g.ax; c.az = g.az; }
+    if (c.alert > 0) {
+      // staring: the head up and turned to it; well round to the side or behind, it turns its body
+      c.alert -= dt; c.action = 4; c.actionT = 0.5;
+      if (Math.hypot(player.x - c.x, player.z - c.z) < 80) { c.ax = player.x; c.az = player.z; }
+      let dy = yawTo(c.ax - c.x, c.az - c.z) - c.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+      if (Math.abs(dy) > 1.0) c.yaw = lerpA(c.yaw, c.yaw + dy, Math.min(1, dt * 1.5));
+      c.look += (clamp(dy, -1, 1) - c.look) * Math.min(1, dt * 4);
+      if (c.alert <= 0) { c.action = 0; c.actionT = 0; c.t = Math.min(c.t, 1); }
+      return [0, 0];
+    }
+    if (g && g.mode === 'travel') {
+      // the herd on the move: each keeps its own place in it, following the way it goes
+      if (c.action === 1 || c.action === 5) { c.action = 0; c.actionT = 0; }
+      const hx = g.dirX, hz = g.dirZ, sx = g.x + (c.fo[0] * -hz + c.fo[1] * hx) * g.spread, sz = g.z + (c.fo[0] * hx + c.fo[1] * hz) * g.spread;
+      let vx = hx * g.pace + (sx - c.x) * 0.35, vz = hz * g.pace + (sz - c.z) * 0.35;
+      const v = Math.hypot(vx, vz), most = g.pace * 1.5; if (v > most) { vx *= most / v; vz *= most / v; }
+      const [px, pz] = this._apart(c);
+      return [vx + px, vz + pz];
+    }
+    // grazing or resting, for a while
+    if (c.action === 1 || c.action === 5) {
+      c.actionT += dt / c.actDur;
+      if (c.actionT < 1) { const [px, pz] = this._apart(c); return [px * 0.3, pz * 0.3]; }
+      c.action = 0; c.actionT = 0; c.t = 0;
+    }
+    if (c.t <= 0) {
+      c.t = 3 + rnd() * 8;
+      const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
+      const r = c.herd ? (c.herd.spread || 10) : c.stock ? 18 : 32, a = rnd() * 6.283, w = rnd();
+      c.action = 0; c.actionT = 0;
+      if (w < 0.5) { c.gx = c.x; c.gz = c.z; c.action = 1; c.actDur = 8 + rnd() * 16; }
+      else if (w < 0.5 + B.rest * 0.4) { c.gx = c.x; c.gz = c.z; c.action = 5; c.actDur = 15 + rnd() * 25; }
+      else { c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); if (c.stock && c.village) { c.gx += (c.x - c.village.lx) * 0.6; c.gz += (c.z - c.village.lz) * 0.6; } }
+      if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
+    }
+    const dd = Math.hypot(c.gx - c.x, c.gz - c.z), [px, pz] = this._apart(c);
+    if (dd < 1) return [px * 0.3, pz * 0.3];
+    const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+    return [v[0] + px, v[1] + pz];
+  }
+  // a step aside from those of its herd that stand too close
+  _apart(c) {
+    const g = c.herd; if (!g || !g.gap) return [0, 0];
+    const R = g.gap; let sx = 0, sz = 0;
+    for (const o of g.members) {
+      if (o === c || o.gone) continue;
+      const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
+      if (d2 < R * R && d2 > 1e-6) { const d = Math.sqrt(d2), k = (R - d) / R; sx += dx / d * k; sz += dz / d * k; }
+    }
+    return [sx * 1.5, sz * 1.5];
+  }
+
   // lying knocked down (out cold for a while if badly hurt), or frozen: gets up, or thaws, in time
   _still(c, dt) {
     const K = c.K;
@@ -668,6 +877,7 @@ export class Folk {
     if (c.out > 0) { c.out -= dt; if (c.out > 0) return [0, 0]; c.hp = Math.max(c.hp, K.hp * 0.35); c.t = 0; }
     if (c.t <= 0 && c.heat < 0.3) {
       c.state = 'calm'; c.t = 0;
+      if (!K.person && !K.bird && c.kind !== RABBIT) c.rise = 1;      // (an animal gets up fore legs first: see _think)
       if ((K.react === 'fight' || c.brave) && c.hp > K.hp * 0.3) this._anger(c, 20); else this._alarm(c, c.threatX, c.threatZ, 1);
     }
     return [0, 0];
@@ -817,6 +1027,7 @@ export class Folk {
       C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
       C[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
+      if (!c.K.person) { C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0; }
     }
     draw.nCreatures = n;
     let m = 0; const H = draw.houses;

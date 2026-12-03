@@ -454,7 +454,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   let part = i32(pw.x + 0.5); let wgt = pw.y;
   let kind = i32(c1.x + 0.5);
   let dist = distance(F.cam.xyz, c0.xyz);
-  if (kind < 10 || kind > 19 || kind == 16 || kind == 18 || dist > 1000.0) { o.pos = hidden(); return o; }
+  if (kind < 10 || kind > 19 || kind == 16 || kind == 18 || dist > 1300.0) { o.pos = hidden(); return o; }
   let B = K(kind, 0);    // body: length, height, width, height of its middle
   let C = K(kind, 1);    // forequarters: z, y (from the body's middle), size (of the body's girth), length
   let NK = K(kind, 2);   // neck: base z, base y (from the body's middle), length, radius
@@ -766,7 +766,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   lp.y -= (B.w - B.z * 0.5) * (1.0 - cos(fall));
   lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
   // far off it is drawn a little bigger, so that a herd still reads as animals from the air and across the plain
-  let grow = clamp(dist * F.misc.w * 7.0 / (max(B.x, B.w) * scale), 1.0, 2.6);
+  let grow = clamp(dist * F.misc.w * 7.0 / (max(B.x, B.w) * scale), 1.0, 3.2);
   var wpos = c0.xyz + toWorld(lp * scale * grow, c0.w);
   let wn = toWorld(ln, c0.w);
   let upper = clamp((lp.y / max(B.w + B.y * 0.5, 0.1) - 0.4) / 0.8, 0.0, 1.0);
@@ -797,9 +797,9 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   if (part == 0) {
     if (pat == 1) { sp = -(q.y + 0.06); } else if (pat == 2) { cB = second; sp = -(q.z + 0.12); }
     if (mark == 1) { sp = max(sp, min(q.z - 0.36, 0.16 - q.y) * 2.0); }                     // a deer's pale rump
-    if (mark == 2) { cA = mix(coat, dark, 0.55 * smoothstep(0.1, 0.22, q.y) * bump(q.z * 2.0, 0.0, 1.1)); }   // a wolf's saddle
+    if (mark == 2) { cA = mix(coat, dark, 0.7 * smoothstep(0.04, 0.18, q.y) * bump(q.z * 2.0, -0.1, 1.3)); }   // a wolf's saddle
     if (mark == 4) { cA = mix(coat, coat * 1.35, smoothstep(0.05, 0.2, q.y) * smoothstep(0.1, -0.2, q.z)); }   // a bison's cape
-    if (mark == 7) { cA = mix(coat, second, smoothstep(0.08, 0.22, q.y)); }                 // a bear's grizzled back
+    if (mark == 7) { cA = mix(coat, second, 0.7 * smoothstep(0.12, 0.24, q.y)); }           // a bear's grizzled back
     if (mark == 6) { cA = mix(coat, coat * 0.85, smoothstep(0.1, 0.2, q.y)); }
   } else if (part == 1) {
     if (pat == 2) { cA = second; } else if (pat == 1) { sp = -(q.y + 0.1); }
@@ -839,9 +839,11 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     if (mark == 5 && kind == 12 && h4 > 0.5 && h4 < 0.72) { cA = dark; }
     if (kind == 10 || kind == 13) { cA = mix(coat, second, 0.25 * smoothstep(1.0, 2.0, s)); }
   }
+  // far off a little darker than it is, so the herd stands out from the hazed grass as dark shapes do
+  let deep = mix(1.0, 0.62, smoothstep(120.0, 600.0, dist));
   o.pos = F.viewProj * vec4f(wpos, 1.0);
   o.world = wpos; o.nrm = wn; o.loc = q;
-  o.colA = cA; o.colB = cB; o.split = sp;
+  o.colA = cA * deep; o.colB = cB * deep; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
   o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
   o.lu = vec2f(landLit(wpos), upper);
@@ -870,7 +872,7 @@ ${CREATURE_OUT}
   let kind = i32(c1.x + 0.5);
   let dist = distance(F.cam.xyz, c0.xyz);
   let bird = kind == 18;
-  if ((kind != 16 && kind != 18) || (bird != (part < 10)) || dist > 1000.0) { o.pos = hidden(); return o; }
+  if ((kind != 16 && kind != 18) || (bird != (part < 10)) || dist > 1300.0) { o.pos = hidden(); return o; }
   let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
   let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
   let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
@@ -890,16 +892,21 @@ ${CREATURE_OUT}
   var cA = vec3f(0.5); var cB = cA; var sp = -1.0; var gloss = 0.05;
   var mid = vec3f(0.0, 0.15, 0.0);
   if (bird) {
-    let fly = max(smoothstep(0.15, 0.6, above), smoothstep(2.5, 4.0, spd) * (1.0 - smoothstep(0.0, 0.1, tilt)));
-    // flapping, with spells of gliding (a vulture or hawk glides most of the time)
-    let glideBias = select(select(0.0, 0.45, hawk || biome == 2), 0.75, biome == 1);
-    let glide = clamp(smoothstep(-0.2, 0.6, sin(t * 0.45 + seed * 20.0)) + glideBias, 0.0, 1.0) * live;
-    let flap = mix(1.05, 0.0, glide) * sin(ph) + mix(0.1, 0.16, glide);
-    let outer = mix(0.55, 0.0, glide) * sin(ph - 0.8) - 0.03 * glide;
+    // (the game says how it flies: c3.w gliding 0..1, c5.w landing (+: wings spread and swept up, tail fanned, legs
+    // down) or taking off (-: beating hard))
+    let flareP = clamp(c5.w, 0.0, 1.0); let beat = clamp(-c5.w, 0.0, 1.0);
+    let fly = max(max(smoothstep(0.15, 0.6, above), smoothstep(2.5, 4.0, spd) * (1.0 - smoothstep(0.0, 0.1, tilt))), max(flareP, beat));
+    let glide = clamp(c3.w, 0.0, 1.0) * live;
+    // flapping: the downstroke quicker than the upstroke, the outer wing trailing and folding in on the way up;
+    // gliding the wings are held a little raised (a vulture's and a hawk's more)
+    let wb = sin(ph + 0.45 * cos(ph));
+    var flap = mix(1.0 + 0.25 * beat, 0.0, glide) * wb + mix(0.1, select(0.16, 0.26, hawk || biome == 1), glide);
+    var outer = mix(0.6, 0.0, glide) * sin(ph - 0.9) - 0.03 * glide;
+    flap = mix(flap, 0.95 + 0.3 * sin(t * 15.0 + seed * 20.0), flareP); outer = mix(outer, -0.25, flareP);
     let perch = 1.0 - fly;
     // on the ground: hopping along, pecking
     let hop = abs(sin(ph)) * 0.06 * smoothstep(0.05, 0.4, spd) * perch;
-    var pitch = 0.0;
+    var pitch = 0.6 * flareP - 0.25 * beat * fly;
     if (act == 1) { pitch = -0.7 * ease * (0.5 + 0.5 * sin(t * 7.0 + seed * 9.0)) * perch; }
     if (part == 4 || part == 5) {
       let sh = vec3f(side * 0.045, 0.19, 0.0); let wr = vec3f(side * 0.25, 0.19, 0.0);
@@ -907,13 +914,20 @@ ${CREATURE_OUT}
       if (part == 5) { w = wr + rotZ(q - wr, side * outer * fly); nn = rotZ(nn, side * outer * fly); }
       w = sh + rotZ(w - sh, side * flap * fly);
       nn = rotZ(nn, side * flap * fly);
+      // landing, the wings reach forward
+      w = sh + rotY(w - sh, side * 0.45 * flareP); nn = rotY(nn, side * 0.45 * flareP);
       // folded: swept back along the body
       let fw = sh + rotY(rotZ((w - sh) * vec3f(0.42, 1.0, 1.0), -side * 0.35), -side * 1.35);
       lp = mix(w, fw, perch); ln = normalize(mix(nn, rotY(rotZ(nn, -side * 0.35), -side * 1.35), perch));
       if (act == 3) { lp = mix(lp, sh + rotZ(w - sh, side * 0.9), ease * perch); }      // startled: wings up
     } else if (part == 6) {
-      lp = vec3f(0.0, 0.11, 0.0) + rotX(q - vec3f(0.0, 0.11, 0.0), -1.4 * fly);
-      ln = rotX(nn, -1.4 * fly);
+      let tuck = -1.4 * fly * (1.0 - flareP) + 0.5 * flareP;
+      lp = vec3f(0.0, 0.11, 0.0) + rotX(q - vec3f(0.0, 0.11, 0.0), tuck);
+      ln = rotX(nn, tuck);
+    } else if (part == 3) {
+      // the tail fanned and lowered to land
+      let tb = vec3f(0.0, 0.17, 0.12);
+      lp = tb + rotX((q - tb) * vec3f(1.0 + 0.9 * flareP, 1.0, 1.0), -0.5 * flareP); ln = rotX(nn, -0.5 * flareP);
     } else if (part == 1 || part == 2) {
       let hn = vec3f(0.0, 0.2, -0.13);
       lp = hn + rotY(q - hn, -lk * 0.7 + select(0.0, 0.6 * sin(t * 1.4 + seed * 9.0) * ease, act == 4));
@@ -935,19 +949,28 @@ ${CREATURE_OUT}
     else if (part == 5) { cB = body * 0.5; sp = abs(q.x) - 0.37; }
     else if (part == 3 && hawk) { cA = vec3f(0.62, 0.30, 0.16); }
   } else {
-    // a rabbit: hopping (one hop a cycle), nibbling, sitting up, thumping
+    // a rabbit bounds (one bound a cycle): the hind legs push off and it flies stretched out, lands on its fore feet
+    // one after the other, and the hind legs swing past them to push off again; nibbling, sitting up, thumping
     let go = smoothstep(0.05, 0.4, spd);
-    let s = sin(ph); let c = cos(ph);
-    let up = max(s, 0.0) * go * clamp(spd / 3.0, 0.5, 1.4);
-    var pitch = 0.3 * c * go;
+    let u = fract(ph / (2.0 * PI));
+    let far = clamp(spd / 3.0, 0.5, 1.5);
+    let up = sin(PI * clamp((u - 0.15) / 0.55, 0.0, 1.0)) * go * far;
+    var pitch = go * 0.32 * sin(2.0 * PI * (u - 0.12));
+    let stretch = 1.0 + go * 0.2 * sin(2.0 * PI * (u - 0.2));
     var sit = 0.0;
-    if (act == 3 || act == 4) { sit = ease; }
-    if (part == 14) {               // hind legs: pushed out back as it springs
-      let hp = vec3f(0.0, 0.09, 0.09);
-      lp = hp + rotX(q - hp, -0.9 * max(c, 0.0) * go + select(0.0, -0.5 * ease * step(0.5, fract(t * 3.0)), act == 2)); ln = nn;
-    } else if (part == 13) {        // fore legs: reaching forward in the air
-      let hp = vec3f(0.0, 0.14, -0.10);
-      lp = hp + rotX(q - hp, 0.8 * up - 0.6 * sit); ln = nn;
+    if (act == 3 || act == 4) { sit = ease * (1.0 - go); }
+    let hindA = go * mix(mix(0.75, -1.05, smoothstep(0.0, 0.3, u)), 0.75, smoothstep(0.6, 0.95, u));
+    let foreA = go * (1.0 * smoothstep(0.25, 0.5, u) - 1.6 * smoothstep(0.58, 0.82, u) + 0.6 * smoothstep(0.85, 1.0, u));
+    if (part == 10) { lp = vec3f(q.x, q.y, 0.03 + (q.z - 0.03) * stretch); }
+    else if (part == 14) {               // hind legs: pushing out back, then swung forward under it
+      let hp = vec3f(0.0, 0.09, 0.09 * stretch);
+      lp = hp + rotX(q - vec3f(0.0, 0.09, 0.09), -hindA + select(0.0, -0.5 * ease * step(0.5, fract(t * 3.0)), act == 2)); ln = nn;
+    } else if (part == 13) {        // fore legs: reaching forward in the air, then sweeping back
+      let hp = vec3f(0.0, 0.14, -0.10 * stretch);
+      lp = hp + rotX(q - vec3f(0.0, 0.14, -0.10), foreA - 0.6 * sit); ln = nn;
+    } else if (part == 15) {        // the tail: flashing white as it runs
+      let tb = vec3f(0.0, 0.15, 0.17);
+      lp = vec3f(0.0, 0.0, 0.03 + 0.14 * (stretch - 1.0)) + tb + rotX(q - tb, -0.8 * go);
     } else if (part == 11 || part == 12) {
       let hn = vec3f(0.0, 0.22, -0.12);
       var hq = q;
@@ -957,12 +980,12 @@ ${CREATURE_OUT}
       }
       var nod = 0.0;
       if (act == 1) { nod = 0.7 * ease; }
-      lp = hn + rotY(rotX(hq - hn, nod), -lk * 0.6 + select(0.0, 0.7 * sin(t * 1.5 + seed * 9.0) * ease * live, act == 4)); ln = nn;
+      lp = vec3f(0.0, 0.0, -0.13 * (stretch - 1.0)) + hn + rotY(rotX(hq - hn, nod), -lk * 0.6 + select(0.0, 0.7 * sin(t * 1.5 + seed * 9.0) * ease * live, act == 4)); ln = nn;
     }
     // sitting up on the hind legs, about the hind feet
     let hf = vec3f(0.0, 0.0, 0.12);
     lp = hf + rotX(lp - hf, pitch * (1.0 - sit) + 0.95 * sit + select(0.0, -0.25 * ease, act == 1)); ln = rotX(ln, pitch * (1.0 - sit) + 0.95 * sit);
-    lp.y += up * 0.12;
+    lp.y += up * 0.13;
     mid = vec3f(0.0, 0.17, 0.0);
     // white in the snow (black ear tips), sandy elsewhere with a white tail
     let coat = select(vec3f(0.60, 0.48, 0.34) * (0.9 + 0.2 * h1), vec3f(0.92, 0.92, 0.94), biome == 2);
