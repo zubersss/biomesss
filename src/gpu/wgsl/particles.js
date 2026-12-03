@@ -1,10 +1,11 @@
-import { FRAME } from './common.js';
+import { FRAME, SKY } from './common.js';
 import { PARTICLE_STRUCT } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
 export const PARTICLE_DRAW = /* wgsl */`
 ${FRAME}
 ${PARTICLE_STRUCT}
+${SKY}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var tNoise : texture_2d<f32>;
 @group(1) @binding(2) var sTri : sampler;
@@ -87,6 +88,13 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
   o.color = vec4f(col.rgb * light, col.a);
+  // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
+  // behind it; a glow only dims)
+  let toEye = F.cam.xyz - pt.pos; let de = max(length(toEye), 0.01);
+  if (de > 60.0) {
+    if (lit < 0.5) { o.color = vec4f(o.color.rgb * hazeThrough(airTau(pt.pos.y, de)), o.color.a); }
+    else { o.color = vec4f(hazeOver(o.color.rgb, pt.pos, toEye / de, de), o.color.a); }
+  }
   o.shape = shape; o.own = own;
   return o;
 }
