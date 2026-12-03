@@ -173,6 +173,20 @@ fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(
   return o;
 }
 
+// The clouds' shadow map (how clear the sky is over a spot) read smoothly: a cubic B-spline from four reads, over
+// pairs of its texels (they are 90 m, and read as they are their steps showed as jagged rims on the clouds
+// reflected in water; a reflection on a ruffled surface is soft anyway).
+fn cloudMapSmooth(uv : vec2f) -> f32 {
+  let size = vec2f(textureDimensions(tSkyPic).xy) * 0.5;
+  let x = clamp(uv, vec2f(0.0), vec2f(1.0)) * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let a = (i + w1 / g0 - 0.5) / size; let b = (i + 1.5 + w3 / g1) / size;
+  return (textureSampleLevel(tSkyPic, sSkyPic, a, 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), 2, 0.0).r * g1.x) * g0.y
+       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, 2, 0.0).r * g1.x) * g1.y;
+}
 // A number 0..1 from a cell and a seed (the water's sparkles).
 fn hash2i(c : vec2i, k : i32) -> f32 {
   var h = u32(c.x) * 374761393u + u32(c.y) * 668265263u + u32(k) * 2246822519u;
@@ -601,6 +615,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // distance; the window's own shores are wet as the simulation has them)
   let shoreBand = select(0.0, smoothstep(-0.16, -0.005, farShore), farShore < 0.0) * wk * (1.0 - smoothstep(0.002, 0.012, depth));
   col *= 1.0 - 0.40 * shoreBand * (1.0 - ice) * (1.0 - snow * 0.7);
+  let pxAcross = min(length(dpdx(xz)), length(dpdy(xz)));             // a pixel's width on the ground, across the line of sight
   if (depth > 0.002) {
     let flow = Vw.xy; let speed = length(flow);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
@@ -649,16 +664,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     var refl = skyBase(rd);
     let base = F.sky[3].x - 120.0;
     let reach = min(max(base - v.world.y, 50.0) / rd.y, 9000.0);
-    let hit = xz + rd.xz * reach;
+    // (the ripples break up the clouds' rims in it, as they break the sky's in a real lake)
+    let hit = xz + rd.xz * reach + (w1 + w2 * 0.6) * reach * 0.10;
     let cuv = (hit + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
-    let clear = textureSampleLevel(tSkyPic, sSkyPic, clamp(cuv, vec2f(0.0), vec2f(1.0)), 2, 0.0).r;
+    let clear = cloudMapSmooth(cuv);
     let cloud = (1.0 - clear) * (1.0 - smoothstep(8000.0, 9500.0, reach + distance(xz, F.cam.xz) * 0.3)) * (1.0 - smoothstep(0.0, 0.02, -rdir.y));
     // (clouds seen from under: sunlit at their edges and grey in their middles, a little warm toward the sun)
     let toSun = max(dot(rd.xz, normalize(F.sunDir.xz + 1e-4)), 0.0);
     let cloudC = mix(F.skyHorizon.rgb * 0.55 + vec3f(0.30, 0.31, 0.34), sunC * 0.30 + vec3f(0.18), smoothstep(0.15, 0.75, clear + 0.3 * toSun)) * (0.85 + 0.25 * F.sunDir.y);
-    refl = mix(refl, cloudC, smoothstep(0.08, 0.75, cloud) * 0.85);
+    refl = mix(refl, cloudC, smoothstep(0.05, 0.85, cloud) * 0.85);
+    // (just above the horizon the far shore lies in it, dark under the haze, not the bright sky's rim)
+    refl = mix(refl, mix(F.pal[9].rgb * (sunC * 0.25 + skyL * 0.5), skyBase(vec3f(rd.x, 0.0, rd.z)), 0.55), (1.0 - smoothstep(0.004, 0.03, rd.y)) * 0.5 * (1.0 - smoothstep(0.03, 0.10, sig)));
     // Fresnel (Schlick), with the facets too fine to draw: a ruffled surface never shows a perfectly glancing mirror
-    let fres = 0.02 + 0.98 * pow(1.0 - max(nv, 1.2 * sig), 5.0);
+    // (and the rougher patches, seen from above, catch a little more of the sky than the slicks between)
+    let fres = 0.02 + 0.98 * pow(1.0 - max(nv, 1.2 * sig), 5.0) + 0.025 * (gust - 0.4) * unres;
     wc = mix(wc, refl, fres);
     // the sun's glitter: near the eye each ripple's glint; further off the same glints, too small to draw one by one,
     // spread into a broad path of light toward the sun (the wider the rougher the water), sparkling where a pixel
@@ -670,11 +689,13 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let beck = exp(-(1.0 - ch2) / (ch2 * s2)) / (3.1416 * s2 * ch2 * ch2);
     let fh = 0.02 + 0.98 * pow(1.0 - max(dot(view, hv), 0.0), 5.0);
     var broad = min(beck * fh / (4.0 * max(nv, 0.1)), 40.0) * unres * smoothstep(-0.02, 0.06, sunDir.y);
-    let cs = exp2(ceil(log2(max(px * 1.4, 0.05))));
+    // (the cells as wide as a pixel is across the line of sight: a pixel's length along it, at a glancing angle,
+    // made long bright bars of them)
+    let cs = exp2(round(log2(max(pxAcross * 0.9, 0.05))));
     let cid = vec2i(floor((xz + fract(F.world.xy / 1024.0) * 1024.0) / cs));
     let hs = hash2i(cid, i32(floor(t * 7.0 + hash2i(cid, 3) * 7.0)));
     let sparkle = unres * (1.0 - smoothstep(1.0, 5.0, px));
-    broad *= mix(1.0, step(hs, 0.12) / 0.12, sparkle * 0.8);
+    broad *= mix(1.0, step(hs, 0.2) / 0.2, sparkle * 0.6);
     wc += sunC * lit * (near + broad);
     // white where it runs fast, and a thin line of foam at the edge
     let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3 + fract(F.world.xy / 2.3), lodW).b;

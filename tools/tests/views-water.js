@@ -1,7 +1,8 @@
 // Pictures of water: near from the ground, and from the air at 60, 300 and 1000 m, the window's own lakes and rivers
 // and the coarse world's beyond it, in each place.
 // node tools/phys.cjs tools/tests/views-water.js --url "?place=prairie&nogov" --out shots/water.png --w 1204 --h 540
-// (?views=a,b picks some of the views below; a view is [x, z, height above the ground (0 stands), yaw, pitch, camera distance])
+// (?views=a,b picks some of the views below; a view is [x, z, height above the ground (0 stands), yaw, pitch, camera distance],
+// x and z from the corner of the place's home map. ?go=dx,dz first carries the window that far through the world (m).)
 const prm = new URLSearchParams(location.search);
 const only = (prm.get('views') || '').split(',').filter(Boolean);
 const place = g.map.meta.id;
@@ -15,6 +16,10 @@ const all = {
     north1000: [1200, 600, 1000, -0.12, 0.30, 24],      // from 1000 m, north over the lake
     river1000: [1500, 2800, 1000, 3.14, 0.45, 24],      // from 1000 m, south over the river
     lakesun: [1000, 300, 60, -1.2, 0.04, 24],           // low, west toward the sun (glitter on far water)
+    // (with ?go=0,-3840: the lake 4 km north lies across the window's edge)
+    edge300: [600, -3400, 300, 0.0, 0.45, 24],
+    edge60: [700, -3700, 60, -0.3, 0.30, 24],
+    edgesun: [1300, -3900, 20, -1.5, 0.06, 24],
   },
   desert: {
     oasis: [820, 2000, 0, 2.29, 0.12, 6.2],
@@ -33,9 +38,21 @@ const all = {
 }[place] || {};
 const out = {};
 g.pause(true); await h.run(10);
+const st = g.stream, home = g.map.meta.home || [0, 0];
+if (st && prm.get('go')) {
+  const [gx, gz] = prm.get('go').split(',').map(Number), tx = st.x0 + gx, tz = st.z0 + gz;
+  for (let k = 0; k < 40 && (Math.abs(st.x0 - tx) > 1 || Math.abs(st.z0 - tz) > 1); k++) {
+    const m0 = st.moves, t0 = performance.now();
+    g.player.x = 1536 + Math.sign(tx - st.x0) * 560; g.player.z = 1536 + Math.sign(tz - st.z0) * 560;
+    while (st.moves === m0 && performance.now() - t0 < 120000) { g.follow(); await new Promise(r => setTimeout(r, 50)); }
+  }
+  await h.run(6);
+  out.window = [st.x0, st.z0];
+}
+const wx0 = st ? home[0] - st.x0 : 0, wz0 = st ? home[1] - st.z0 : 0;
 for (const [name, v] of Object.entries(all)) {
   if (only.length && !only.includes(name)) continue;
-  const [x, z, H, yaw, pitch, dist] = v;
+  const [x, z, H, yaw, pitch, dist] = [v[0] + wx0, v[1] + wz0, v[2], v[3], v[4], v[5]];
   if (!H) { await h.stand(x, z, yaw, pitch, dist); await h.run(2); await h.shot(name); continue; }
   h.look(x, z, yaw, pitch, dist);
   g.player.y = g.map.solidAt(x, z) + H; g.player.vy = 0; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true;
