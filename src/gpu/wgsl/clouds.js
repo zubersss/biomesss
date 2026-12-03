@@ -2,8 +2,10 @@ import { FRAME, SKY } from './common.js';
 // The clouds: a layer of them over the whole world, from a map of the weather and small noise pictures (the way
 // Horizon and Nubis do it), and the simulation's air box worked into it (vapour the land and the powers send up,
 // smoke, the cloud a lift or a storm makes). Marched along each line of sight at a quarter of the picture's size,
-// then settled over frames into a history (each frame's march starts at a different point along the ray, so the
-// grain of a few steps averages away). Everything drawn afterwards reads the result from the frame's bind group
+// then settled over frames into a history at half its size (each frame's march takes one of the four half-size
+// pixels under each of its own, and starts at a different point along the ray, so the grain of a few steps
+// averages away). The weather map lays weather systems kilometres across over the world: fair heaps, broken
+// cloud, overcast decks, towers; over them thin altocumulus and cirrus (highLayers). Everything drawn afterwards reads the result from the frame's bind group
 // (see cloudsOver in common.js), and so does the sky.
 //
 // The frame's sky slots (F.sky, written by the engine):
@@ -11,7 +13,7 @@ import { FRAME, SKY } from './common.js';
 //   1  the clouds' shadow map (layer 2 of the picture): its corner x, z (world m); uv per metre x, z
 //   2  how far the clouds have drifted (world m, x, z); how much of the sky they cover 0..1; what kind 0 flat ..
 //      0.5 heaped .. 1 towers
-//   3  the base of the cloud layer (m); how thick heaped clouds grow (m); how dense (extinction per metre at full);
+//   3  the base of the heaped clouds (m); how thick they grow (m); how dense (extinction per metre at full);
 //      steps along each ray
 //   4  the storm the lightning power builds: x, z (window m), radius (m), how far it has grown 0..1
 //   5  how far each whirl has turned the clouds over it (radians)
@@ -436,23 +438,25 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let qp = hp / 2;
   let mx = vec2i(R.size.zw) - 1;
   let own = all(hp - qp * 2 == vec2i(R.sub.xy));
-  // the march read smoothly at this pixel (its samples stand at 2 q + sub + 0.5 in half-size pixels)
+  // the march read smoothly at this pixel from its four nearest samples (which stand at 2 q + sub + 0.5 in half-size
+  // pixels), and the range they span: the history is held within it (a little widened), so that the bounds change
+  // smoothly from pixel to pixel and do not show the march's own squares
+  let f = (vec2f(hp) - R.sub.xy) * 0.5;
+  let q0 = vec2i(floor(f)); let w = f - floor(f);
+  let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
+  let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
+  let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
+  let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
+  let up = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
   let msz = vec2f(textureDimensions(tMarch).xy);
-  let muv = clamp((vec2f(hp) - R.sub.xy) * 0.5 + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz;
-  let up = textureSampleLevel(tMarch, sSkyPic, muv, 0, 0.0);
-  let upD = textureSampleLevel(tMarch, sSkyPic, muv, 1, 0.0);
+  let upD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
   let cq = clamp(qp, vec2i(0), mx);
   let cur = select(up, textureLoad(tMarch, cq, 0, 0), own);
   let curD = select(upD, textureLoad(tMarch, cq, 1, 0), own);
-  // what the new march finds around this pixel: its mean and spread
-  var m1 = vec4f(0.0); var m2 = vec4f(0.0);
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-    let s = textureLoad(tMarch, clamp(cq + vec2i(x, y), vec2i(0), mx), 0, 0);
-    m1 += s; m2 += s * s;
-  } }
-  m1 /= 9.0; let sd = sqrt(max(m2 / 9.0 - m1 * m1, vec4f(0.0)));
   var o : ROut; o.light = cur; o.depth = curD;
   if (R.shift.w < 0.5) { return o; }
+  let lo = min(min(a00, a10), min(a01, a11)); let hi = max(max(a00, a10), max(a01, a11));
+  let pad = (hi - lo) * 0.35 + 0.004;
   // where this pixel's cloud was seen last frame
   let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
   let a = F.invViewProj * vec4f(ndc, 1.0, 1.0);
@@ -469,7 +473,7 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
   var h = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
-  h = clamp(h, m1 - sd * 1.25 - 0.002, m1 + sd * 1.25 + 0.002);
+  h = clamp(h, lo - pad, hi + pad);
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   let k = clamp(select(0.03, R.shift.z, own) + moved * 0.02, 0.0, 1.0);
