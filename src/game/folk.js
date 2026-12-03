@@ -131,7 +131,7 @@ export class Folk {
     }
     return null;
   }
-  // Dry, gentle land over a round of radius r here (the map as built: heights within `rise` m, no water, no rock faces)
+  // Dry, gentle land over a round of radius r here (the map as built: heights within `rise` m, no water nor lake ice)
   _flatDry(x, z, r, rise) {
     const map = this.map; if (!map.inside(x, z, r + 30)) return false;
     let lo = 1e9, hi = -1e9;
@@ -139,11 +139,12 @@ export class Folk {
       const a = k * 2.4, rr = k === 0 ? 0 : r * (k < 7 ? 0.5 : 1);
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, h = map.solidAt(px, pz);
       lo = Math.min(lo, h); hi = Math.max(hi, h);
-      if (this._water(px, pz) > 0.03) return false;
+      if (this._water(px, pz) > 0.03 || this._ice(px, pz) > 0.05) return false;
     }
     return hi - lo <= rise;
   }
   _water(x, z) { const m = this.map; return m._bilinear(m.layers, x, z, 4, 3); }
+  _ice(x, z) { const m = this.map; return m.ice ? m._bilinear(m.ice, x, z) : 0; }
 
   // ---- the frame
   // ctx: { dt, player, cam: {x, y, z}, powers, sim, world }
@@ -196,7 +197,23 @@ export class Folk {
     const [ox, oz] = this.origin, map = this.map;
     for (const v of this.villages) {
       const x = v.x - ox, z = v.z - oz, d = Math.hypot(x - player.x, z - player.z);
-      if (!v.on && d < NEAR && map.inside(x, z, 90)) this._wake(v, x, z);
+      if (!v.on && !v.none && d < NEAR && map.inside(x, z, 90)) {
+        // (the coarse world cannot tell a frozen lake from snow on the land: a village found standing on lake ice
+        // moves to firm ground near by, once, the same way each time; with none near, there is no village there)
+        if (!v.firm) {
+          v.firm = true;
+          if (!this._flatDry(x, z, 34, 6)) {
+            let to = null;
+            for (let rr = 70; rr <= 420 && !to; rr += 50) for (let k = 0; k < 12 && !to; k++) {
+              const a = k / 12 * Math.PI * 2 + rr * 0.01, tx = x + Math.cos(a) * rr, tz = z + Math.sin(a) * rr;
+              if (this._flatDry(tx, tz, 34, 6)) to = [tx, tz];
+            }
+            if (!to) { v.none = true; continue; }
+            v.x += to[0] - x; v.z += to[1] - z; continue;
+          }
+        }
+        this._wake(v, x, z);
+      }
       else if (v.on && (d > FAR || !map.inside(x, z, 70))) this._sleep(v);
     }
   }
@@ -223,7 +240,7 @@ export class Folk {
       let lo = 1e9, hi = -1e9, wet = 0;
       for (const [cx, cz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
         const px = hx + (cx * w / 2) * cy - (cz * dd / 2) * sy, pz = hz + (cx * w / 2) * sy + (cz * dd / 2) * cy, h = map.solidAt(px, pz);
-        lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz));
+        lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz), this._ice(px, pz));
       }
       if (hi - lo > 3.5 || wet > 0.05) continue;
       const h = { v, i, style, x: hx, z: hz, y: hi - 0.15, yaw, w, d: dd, hh, seed: r(), found: hi - lo + 0.5, rad: Math.max(w, dd) / 2,
