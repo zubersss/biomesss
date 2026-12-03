@@ -28,6 +28,12 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | session_01R5BrhzTUXfbnTJUXS8w2jj, session_01R5BrhzVBiYsi96RJrTQ1Nh |
 | snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL |
 | lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb |
+- **Round 3 audit** (started 19:27 UTC, early, on `ccr-b27f577a-uc4k9k-preview-r3` = dev + the seven round-2
+  packages still in review, merged locally; prompts `tools/workflows/r3-prompts/audit-<lens>.txt`, leads
+  `tools/workflows/r3-leads.md`): gpu session_01R5Bri3Tjjo2zWBBYJfPaZz, sim session_01R5Bri1ymSq9Q92Wtx5ZSo5,
+  look-near session_01R5Bri4DYjeaknUSvw8MHLk, look-far session_01R5BrhzkUxzivrzLcJ7woZ6, integration
+  session_01R5Bri2zcKsSzkbKHULLdVh, phone session_01R5Bri3SmSY8AiBw8oXaEg5, page session_01R5Bri3Uc5WhBAmc2sj1eZX,
+  owner session_01R5Bri1RyFq8UUsf1LosibU. Reports go into `AUDIT-R3.md`; the plan is made once round 2 is merged.
 - **How a round runs** (from round 2's middle on; the owner asked for the best quality whatever the token cost):
   1. Audit: eight auditor cloud sessions from round 3 (lenses gpu, sim, look near, look far and air, integration,
      phone rules and robustness, page and CPU work, owner's experience), each told to follow
