@@ -213,7 +213,8 @@ export function layout(v, place) {
     if (ok) fields.push(f);
     return ok ? f : null;
   };
-  const path = (a, b, wd) => paths.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1], w: wd });
+  // (a path or garden that belongs to one house is marked with it: where the house cannot stand, they go too)
+  const path = (a, b, wd, h = null) => { const p = { ax: a[0], az: a[1], bx: b[0], bz: b[1], w: wd, house: h }; paths.push(p); return p; };
   const crops = () => { const k = r(); return k < 0.4 ? F_WHEAT : k < 0.7 ? F_GREEN : F_PLOUGH; };
   const n = v.size === 2 ? 7 + Math.floor(r() * 6) : v.size === 1 ? 3 + Math.floor(r() * 3) : 1;
   const prairie = B.fields === 'crops';
@@ -230,7 +231,7 @@ export function layout(v, place) {
     if (B.barn >= 0) for (let k = 0; k < (v.size === 2 ? 2 : 1); k++) { const a = r() * 6.3, rr = R + 16; house(B.barn, Math.cos(a) * rr, Math.sin(a) * rr, 0, 0); }
     yardR = R + 6;
     // spokes from the square to each door, and the road out both ways
-    for (const h of houses) if (h.style !== 4) { const f = [h.x + Math.sin(h.yaw) * (h.d / 2 + 1), h.z - Math.cos(h.yaw) * (h.d / 2 + 1)]; path([f[0] * 0.25, f[1] * 0.25], f, 1.6); }
+    for (const h of houses) if (h.style !== 4) { const f = [h.x + Math.sin(h.yaw) * (h.d / 2 + 1), h.z - Math.cos(h.yaw) * (h.d / 2 + 1)]; path([f[0] * 0.25, f[1] * 0.25], f, 1.6, h); }
     path(P(-R - 140 - r() * 80, 0), P(-R * 0.4, 0), 3.2); path(P(R * 0.4, 0), P(R + 120 + r() * 100, 0), 3.2);
     // fields round about, off the road
     const nf = prairie ? (v.size === 2 ? 7 : 4) : 0;
@@ -256,7 +257,7 @@ export function layout(v, place) {
     if (B.barn >= 0) { const [x, z] = P(u0 - 20, 15); house(B.barn, x, z, ...P(u0 - 20, 0)); }
     yardR = Math.max(16, span * 0.35);
     path(P(u0 - 120 - r() * 80, 0), P(u0 + span + 120 + r() * 80, 0), 3.4);
-    for (const h of houses) if (h.style !== 4) { const q = toPlan(v.dir, h.x, h.z); path([h.x, h.z], P(q[0], 0), 1.5); }
+    for (const h of houses) if (h.style !== 4) { const q = toPlan(v.dir, h.x, h.z); path([h.x, h.z], P(q[0], 0), 1.5, h); }
     if (prairie) {
       // long strips behind the houses
       for (const sd of shore ? [1] : [-1, 1]) {
@@ -278,7 +279,7 @@ export function layout(v, place) {
       const x = Math.cos(a) * d0, z = Math.sin(a) * d0;
       const hm = house(home(), x, z, 0, 0); if (!hm) continue;
       if (B.barn >= 0) house(B.barn, x + Math.cos(a + 1.4) * 16, z + Math.sin(a + 1.4) * 16, x, z);
-      path([0, 0], [x, z], 2.2);
+      path([0, 0], [x, z], 2.2, hm);
       if (prairie) {
         const [u, s] = toPlan(v.dir, x * 1.6, z * 1.6);
         const [fx, fz] = P(u, s); field(fx, fz, 18 + r() * 14, 14 + r() * 12, i === 0 ? F_PASTURE : crops());
@@ -298,7 +299,7 @@ export function layout(v, place) {
   // kitchen gardens behind some homes; in the desert green gardens toward the water; in the snow a paddock
   for (const h of houses.slice()) {
     if (h.style === 4 || h.style === 3) continue;
-    if (prairie && r() < 0.45) { const bx = h.x - Math.sin(h.yaw) * (h.d / 2 + 7), bz = h.z + Math.cos(h.yaw) * (h.d / 2 + 7); field(bx, bz, 4 + r() * 2, 3.5 + r() * 1.5, F_GARDEN, h.yaw + Math.PI / 2); }
+    if (prairie && r() < 0.45) { const bx = h.x - Math.sin(h.yaw) * (h.d / 2 + 7), bz = h.z + Math.cos(h.yaw) * (h.d / 2 + 7); const g = field(bx, bz, 4 + r() * 2, 3.5 + r() * 1.5, F_GARDEN, h.yaw + Math.PI / 2); if (g) g.house = h; }
   }
   if (B.fields === 'gardens' && v.water) {
     const [wx, wz] = v.water;
@@ -326,11 +327,11 @@ export function layout(v, place) {
       for (let j = 0; j < nseg; j++) {
         if (sideId === gate && j === Math.floor(nseg / 2)) continue;
         const t0 = j / nseg, t1 = (j + 1) / nseg;
-        fences.push({ ax: A[0] + (Bp[0] - A[0]) * t0, az: A[1] + (Bp[1] - A[1]) * t0, bx: A[0] + (Bp[0] - A[0]) * t1, bz: A[1] + (Bp[1] - A[1]) * t1 });
+        fences.push({ ax: A[0] + (Bp[0] - A[0]) * t0, az: A[1] + (Bp[1] - A[1]) * t0, bx: A[0] + (Bp[0] - A[0]) * t1, bz: A[1] + (Bp[1] - A[1]) * t1, f });
       }
     }
   }
-  return (v.lay = { houses, fields, paths, fences, pasture: fields.find(f => f.kind === F_PASTURE || f.kind === F_PADDOCK) || null });
+  return (v.lay = { houses, fields, paths, fences, fenceAll: fences, pasture: fields.find(f => f.kind === F_PASTURE || f.kind === F_PADDOCK) || null });
 }
 // a point in a field's own frame (along its length, across)
 function toField(f, x, z) { const c = Math.cos(f.yaw), s = Math.sin(f.yaw), dx = x - f.x, dz = z - f.z; return [c * dx + s * dz, -s * dx + c * dz]; }
@@ -342,19 +343,38 @@ function overlap(f, g) {
   return inside(f, corners(g)) || inside(g, corners(f)) || Math.hypot(f.x - g.x, f.z - g.z) < Math.min(f.hl, f.hw) + Math.min(g.hl, g.hw);
 }
 
+// Whether a house of a layout can stand at (hx, hz): its middle and four corners within 3.5 m of each other in
+// height, none in water or on ice, none among trees, its middle off rock and clear of the giant flowers. r is a
+// reader of the land (h, water, canopy, rock, giants?) in the same coordinates as (hx, hz): the coarse world while a
+// village is far, the map as built once it is in the window. The one rule for both: what is drawn from afar is what
+// is built when the village wakes (folk.js _fits). Returns the lowest and highest corner, or null.
+const FOOT = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+export function houseFits(r, L, hx, hz) {
+  const cy = Math.cos(L.yaw), sy = Math.sin(L.yaw);
+  let lo = 1e9, hi = -1e9, wet = 0, wood = 0;
+  for (const [cx, cz] of FOOT) {
+    const px = hx + (cx * L.w / 2) * cy - (cz * L.d / 2) * sy, pz = hz + (cx * L.w / 2) * sy + (cz * L.d / 2) * cy, h = r.h(px, pz);
+    lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, r.water(px, pz)); wood = Math.max(wood, r.canopy(px, pz));
+  }
+  return hi - lo > 3.5 || wet > 0.05 || wood > 0.45 || r.rock(hx, hz) >= 0.6 || (r.giants && r.giants(hx, hz)) ? null : { lo, hi };
+}
+
 // Which parts of a layout can lie where they are (not in water, not on rock): r is a reader of the land in the
-// same coordinates as (x0, z0), the village's middle. Marks each house, field and path with ok.
+// same coordinates as (x0, z0), the village's middle. Marks each house, field and path with ok (a house by the same
+// rule as at its waking; the spoke path and the kitchen garden of a house that cannot stand go with it), and keeps
+// in lay.fences the fences of the fields that can lie.
 export function checkLayout(lay, r, x0, z0) {
   const dry = (x, z) => r.water(x, z) <= 0.05 && r.rock(x, z) < 0.6 && !(r.giants && r.giants(x, z));
-  for (const h of lay.houses) h.ok = dry(x0 + h.x, z0 + h.z);
+  for (const h of lay.houses) h.ok = !!houseFits(r, h, x0 + h.x, z0 + h.z);
   for (const f of lay.fields) {
     const c = Math.cos(f.yaw), s = Math.sin(f.yaw);
-    f.ok = f.kind === F_YARD || [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].every(([a, b]) => dry(x0 + f.x + c * a * f.hl * 0.8 - s * b * f.hw * 0.8, z0 + f.z + s * a * f.hl * 0.8 + c * b * f.hw * 0.8));
+    f.ok = f.kind === F_YARD || (!f.house || f.house.ok) && FOOT.every(([a, b]) => dry(x0 + f.x + c * a * f.hl * 0.8 - s * b * f.hw * 0.8, z0 + f.z + s * a * f.hl * 0.8 + c * b * f.hw * 0.8));
   }
-  for (const p of lay.paths) p.ok = dry(x0 + (p.ax + p.bx) / 2, z0 + (p.az + p.bz) / 2);
-  for (const e of lay.fences) e.ok = true;
+  for (const p of lay.paths) p.ok = (!p.house || p.house.ok) && dry(x0 + (p.ax + p.bx) / 2, z0 + (p.az + p.bz) / 2);
   // a fence goes with its field
-  lay.fenceOk = lay.fields.filter(f => f.kind === F_PASTURE || f.kind === F_GARDEN || f.kind === F_PADDOCK).every(f => f.ok);
+  for (const e of lay.fenceAll) e.ok = e.f.ok;
+  lay.fences = lay.fenceAll.filter(e => e.ok);
+  lay.fenceOk = lay.fences.length > 0;
   let R = 20; for (const f of lay.fields) R = Math.max(R, Math.hypot(f.x, f.z) + Math.hypot(f.hl, f.hw)); for (const p of lay.paths) R = Math.max(R, Math.hypot(p.ax, p.az), Math.hypot(p.bx, p.bz));
   lay.R = R;
 }

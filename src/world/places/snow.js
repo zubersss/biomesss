@@ -335,7 +335,11 @@ export function generate(v, seed, progress, info) {
       if (w > 0) clear += (Math.min(smooth(8, 22, hd + (hs > sLake + 150 ? 0 : 100)), clear) - clear) * w;
       const bare = on === 1 || on === 2 || iceHere > 0 ? 0 : 1;
       const treeBand = smooth(16, 30, h) * smooth(205, 135, h);
-      const pines = treeBand > 0 && slope < 0.66 && bare ? treeBand * smooth(0.66, 0.36, slope) * smooth(-0.24, 0.10, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
+      // (how steep they climb wanders with a 60-150 m noise, the same in a window of the game and in the coarse whole:
+      // the forest's edge at the foot of a valley wall is ragged, here a tongue of trees up the wall, there a bay of
+      // open snow, not a ruler-straight line where the slope steepens)
+      const edgeN = M.gn(x / 130 + 31.7, z / 130 - 12.9) * 0.6 + M.gn(x / 62 - 8.3, z / 62 + 44.1) * 0.4;
+      const pines = treeBand > 0 && slope < 0.90 && bare ? treeBand * smooth(0.72 + 0.18 * edgeN, 0.30 + 0.10 * edgeN, slope) * smooth(-0.24, 0.10, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
       const grass = green * clear * bare;
       // low shrubs: dark mounds of juniper among and above the trees, up to where only snow and rock are left
       const shrub = h > 20 && h < 250 && slope < 0.6 && bare ? smooth(20, 40, h) * smooth(250, 190, h) * smooth(0.6, 0.3, slope) * smooth(0.10, 0.34, (fine ? M.fbm(x / 30 + 83.1, z / 30, 2) : 0) + 0.1) * clear : 0;
