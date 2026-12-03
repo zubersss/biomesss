@@ -104,6 +104,50 @@ async function count() {
   return out;
 }
 
+// ---- A/B: the ground's shader of another checkout (?ab=/src0: its source) and this one's, uninstrumented, drawn with
+// the very same inputs into float pictures and compared pixel by pixel (the game's own picture moves on with the clock
+// between runs: its clouds and the player's footing, so two runs never match; this does)
+const ab = prm.get('ab');
+let pipeA = null, pipeB = null;
+async function plain(c) {
+  const m = dev.createShaderModule({ code: c });
+  const errs = (await m.getCompilationInfo()).messages.filter(x => x.type === 'error');
+  if (errs.length) throw new Error('A/B shader: ' + errs[0].message + ' line ' + errs[0].lineNum);
+  return dev.createRenderPipelineAsync({ layout: dev.createPipelineLayout({ bindGroupLayouts: [e.lFrame, e.lTerrain] }),
+    vertex: { module: m, entryPoint: 'vs', buffers: [
+      { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
+      { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }] },
+    fragment: { module: m, entryPoint: 'fs', targets: [{ format: 'rgba32float' }] },
+    primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } });
+}
+if (ab) { pipeA = await plain((await import(ab + '/gpu/wgsl/painted.js')).TERRAIN_PAINTED); pipeB = await plain(P.TERRAIN_PAINTED); }
+async function drawWith(pp) {
+  const enc = dev.createCommandEncoder();
+  const p = enc.beginRenderPass({ colorAttachments: [{ view: tgt.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [-1, -1, -1, -1] }],
+    depthStencilAttachment: { view: dep.createView(), depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } });
+  p.setPipeline(pp); p.setBindGroup(0, e.bgFrame); p.setBindGroup(1, e.bgTerrain[e.sim.schedule * 8 + e.sim.phase] || e.bgTerrain[0]);
+  p.setVertexBuffer(0, e.gridVB); p.setVertexBuffer(1, e.instVB); p.setIndexBuffer(e.gridIB, 'uint16');
+  p.drawIndexed(e.gridIndexCount, e.counts.instances); p.end();
+  enc.copyTextureToBuffer({ texture: tgt }, { buffer: rb, bytesPerRow: bpr }, [W, H, 1]);
+  dev.queue.submit([enc.finish()]);
+  await rb.mapAsync(GPUMapMode.READ); const f = new Float32Array(rb.getMappedRange().slice(0)); rb.unmap();
+  return f;
+}
+async function compare() {
+  const a = await drawWith(pipeA), b = await drawWith(pipeB);
+  // (in the picture's own 8 bits after a plain tone curve, x / (1 + x): what a difference would look like)
+  const tone = x => 255 * Math.max(x, 0) / (1 + Math.max(x, 0));
+  let n = 0, same = 0, max8 = 0, over1 = 0, over2 = 0, maxAbs = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = y * bpr / 4 + x * 4; if (a[o] < 0 && b[o] < 0) continue;
+    n++; let d8 = 0, eq = true;
+    for (let c = 0; c < 3; c++) { const d = Math.abs(a[o + c] - b[o + c]); if (d !== 0) eq = false; maxAbs = Math.max(maxAbs, d); d8 = Math.max(d8, Math.abs(tone(a[o + c]) - tone(b[o + c]))); }
+    if (eq) same++; max8 = Math.max(max8, d8); if (d8 > 1) over1++; if (d8 > 2) over2++;
+  }
+  return { pixels: n, identical: +(same / n).toFixed(4), maxAbs: +maxAbs.toExponential(2), max8bit: +max8.toFixed(2), over1of255: over1, over2of255: over2 };
+}
+
 const out = { missing };
 const [sx, sz] = g.map.meta.start; const yaw = g.map.meta.startYaw || 0;
 g.pause(true); await h.run(8);
@@ -117,6 +161,7 @@ for (const v of views) {
   }
   await h.shot(v);
   out[v] = await count();
+  if (ab) out[v].ab = await compare();
 }
 tgt.destroy(); dep.destroy(); rb.destroy();
 return out;
