@@ -230,7 +230,10 @@ fn airTint(view : vec3f, a : f32) -> vec3f {
   let full = airColor(view);
   let lum = dot(full, vec3f(0.30, 0.59, 0.11));
   let hue = F.skyMid.rgb + F.fog.rgb * 0.8;
-  let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92;
+  // (toward the sun even a thin veil shines: it throws the light forward, so the land against a low sun stands in a
+  // glow, not as a dark strip; a thick one is the sky there, which has that glow already)
+  let fwd = pow(max(dot(-view, F.sunDir.xyz), 0.0), 6.0);
+  let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92 + F.sunColor.rgb * lum * fwd * 1.3;
   return mix(mix(blue, full, F.air.x), full, a * a);
 }
 // The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
