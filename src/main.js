@@ -99,7 +99,7 @@ const CLOUDS = {
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
   const mid = s.skyMid || [0, 1, 2].map(i => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
-  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72, leaf: s.leaf || null,
+  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, farHaze: s.farHaze || 16000, exposure: s.exposure || 0.72, leaf: s.leaf || null,
     clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;

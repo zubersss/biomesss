@@ -25,7 +25,7 @@ export const meta = {
   airTemp: 33, snowLine: 6000,
   look: 'desert', devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
-  sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
+  sky: { sunDir: [-0.80, 0.36, -0.30], sunColor: [1.0, 0.76, 0.50, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.70, 0.82], skyHorizon: [1.0, 0.66, 0.36], fog: [0.95, 0.66, 0.42, 0.00017], hazeHeight: 200, hazeFloor: 18, farHaze: 12500, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },     // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.30, gust: 0.3, shed: 0 },      // shed: how readily crowns drop leaves in a calm (palms do not)
   // none grow here by themselves; these are what the bloom power brings up: a desert after rain (poppy orange,
   // sand verbena purple, desert marigold yellow), and bunch grass, dry and pale

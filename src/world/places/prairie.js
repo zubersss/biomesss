@@ -32,7 +32,7 @@ export const meta = {
   // a late summer afternoon: the sun low in the west, to the left of the opening view, so the swells of the land
   // and the waves in the grass are drawn by light and shade; a deep blue sky, warm haze along the horizon
   sky: { sunDir: [-0.78, 0.34, 0.12], sunColor: [1.0, 0.80, 0.56, 2.6], skyTop: [0.09, 0.27, 0.66], skyMid: [0.46, 0.63, 0.86], skyHorizon: [0.96, 0.84, 0.68],
-    fog: [0.86, 0.80, 0.70, 0.00014], hazeHeight: 260, hazeFloor: 20, exposure: 0.45, leaf: [0.55, 0.50, 0.22, 0.25], dust: [0.74, 0.68, 0.52] },      // leaf: what a storm tears loose here is dry grass
+    fog: [0.86, 0.80, 0.70, 0.00014], hazeHeight: 260, hazeFloor: 20, farHaze: 14000, exposure: 0.45, leaf: [0.55, 0.50, 0.22, 0.25], dust: [0.74, 0.68, 0.52] },      // leaf: what a storm tears loose here is dry grass
   weather: { cloudiness: 0.42, humidity: 0.55, gust: 0.6, shed: 0 },
   palette: { rockDark: [0.33, 0.30, 0.26], rockLight: [0.56, 0.52, 0.45], rockPale: [0.70, 0.66, 0.58], banding: 0.45,     // (weathered limestone, warm grey)
     earthDark: [0.20, 0.15, 0.10], earthLight: [0.34, 0.26, 0.17], sandDark: [0.55, 0.47, 0.33], sandLight: [0.72, 0.64, 0.46],

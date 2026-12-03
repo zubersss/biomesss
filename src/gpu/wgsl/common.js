@@ -20,7 +20,7 @@ struct Frame {
   fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
   wind : vec4f,         // the prevailing wind: direction x, z; speed (m/s); gustiness
   air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
-  skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop)
+  skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop); w: how far the deep air lets one see (m)
   whirls : array<vec4f, 4>,   // whirls (the wind power's and dust devils): x, z, radius, speed of the air (0: none)
   reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
   reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
@@ -133,22 +133,30 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
 // sky, the water and the air.
 export const SKY = /* wgsl */`
 fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
-  let up = clamp(dir.y, -0.2, 1.0);
+  // the higher the eye, the further below level the land fades into the haze: the horizon's band sinks with it
+  // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
+  let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
+  let up = clamp(dir.y + dip, -0.2, 1.0);
   // three colours, so that a warm horizon under a blue sky passes through light, not through grey
   let u0 = max(up, 0.0);
   var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
+  let toward = 0.5 + 0.5 * dot(hz, sz);
+  // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
+  // from it, at any height of the sun
+  let band = exp(-u0 * 7.0);
+  c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
   if (low > 0.0) {
-    let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
-    let toward = 0.5 + 0.5 * dot(hz, sz);
-    let band = exp(-u0 * 6.0);
-    c += F.sunColor.rgb * low * band * toward * toward * 0.30;
+    let band6 = exp(-u0 * 6.0);
+    c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
     let away = (1.0 - toward) * low;
     c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
     c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
   }
-  c = mix(c, F.fog.rgb, smoothstep(0.06, -0.04, up));
+  // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into)
+  c = mix(c, F.fog.rgb * mix(vec3f(0.92, 0.96, 1.03), vec3f(1.05, 1.01, 0.95), toward), smoothstep(0.04, -0.05, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
   c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
@@ -178,19 +186,35 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
   }
   return c;
 }
-// The haze of the air over a stretch of the given length ending at height y: 0..1.
+// The haze of the air over a stretch of the given length ending at height y: 0..1. Two parts: the haze lying low
+// (thickest at the place's haze floor, thinning with height over F.air.y metres; summed along the slant of the
+// stretch, so that valleys and the low land fill with it and the eye above it sees through), and the deep air of the
+// whole sky, which takes little within a few kilometres but has hidden everything by the far end of the land
+// (F.skyMid.w: the distance at which it has taken about two thirds), so the land meets the sky in haze, not at an edge.
 fn airAmt(y : f32, dist : f32) -> f32 {
   let H = max(F.air.y, 1.0);
   let k = (y - F.cam.y) / H;
   var f = 1.0 - k * 0.5;
   if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
-  let tau = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
-  return 1.0 - exp(-tau);
+  let low = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
+  let D = max(F.skyMid.w, 2000.0); let r = dist / D;
+  // (a little from the first kilometre on, so that ridge behind ridge steps back paler; then quickly more)
+  let deep = (0.3 * r + r * r * r) * exp(-max(0.5 * (y + F.cam.y) - F.air.z, 0.0) / 6000.0);
+  return 1.0 - exp(-(low + deep));
 }
-// The colour of that haze, seen along a direction (view: from the point back toward the eye).
+// The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
+// the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
 fn airColor(view : vec3f) -> vec3f {
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
-  return mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
+  return mix(skyBase(-view), dust, F.air.x);
+}
+// The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye (the far ridges
+// step back paler and bluer), a thick one the pale haze of the horizon.
+fn airTint(view : vec3f, a : f32) -> vec3f {
+  let full = airColor(view);
+  let lum = dot(full, vec3f(0.30, 0.59, 0.11));
+  let blue = F.skyMid.rgb / max(dot(F.skyMid.rgb, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92;
+  return mix(mix(blue, full, F.air.x), full, a * a);
 }
 // The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
 // pixels as steps along the clouds' edges against the sky).
@@ -247,7 +271,8 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
   if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
-  col = mix(col, airColor(view), airAmt(world.y, dist));
+  let a = airAmt(world.y, dist);
+  col = mix(col, airTint(view, a), a);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
 }
