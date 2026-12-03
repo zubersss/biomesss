@@ -108,7 +108,7 @@ export class Sim {
     this.wakeRuns = { 'water flux': 2, 'water depth': 2 };   // runs left that must work every tile in full (see wake)
     this.marksQuiet = 0;           // ground-state runs in a row without a power that makes marks
     this._restSeen = -1;           // what step() last saw of the stages switched off, the window's moves and restores
-    this._census = { waterDry: 0, waterTiles: 0, marksQuiet: 0 };
+    this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0 };
   }
 
   get rest() { return this._rest; }
@@ -410,7 +410,7 @@ export class Sim {
   // How many tiles rest: { waterDry: tiles the water depth skipped (DRY) in the run counted, waterTiles: all its tiles,
   // marksQuiet: ground-state runs in a row without a power that makes marks (2 and more: the marks rest) }. One
   // object, reused; counted from a read-back of the tile words at most every 2 s (60 steps), so a few steps old.
-  tileCensus() { this._census.marksQuiet = this.marksQuiet; return this._census; }
+  tileCensus() { this._tiles.marksQuiet = this.marksQuiet; return this._tiles; }
 
   // What the window's moves, the count of changes before one, and the houses' fuel need, made while loading (so
   // nothing is compiled or allocated during play): the three pipelines (with the async call, in parallel), the
@@ -830,7 +830,7 @@ export class Sim {
         const w = new Uint32Array(tr.buf.getMappedRange()), all = w.length; let dry = 0;
         for (let i = 0; i < all; i++) if (w[i] & 8) dry++;
         tr.buf.unmap(); tr.busy = false;
-        this._census.waterDry = dry; this._census.waterTiles = all;
+        this._tiles.waterDry = dry; this._tiles.waterTiles = all;
       }, () => { tr.busy = false; });
     }
     const cr = this.coverRead;
