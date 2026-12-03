@@ -2013,6 +2013,53 @@ ${FLORA}
   textureStore(oB, p, vec4f(grow, dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
 }
 `;
+// What the village lays on the land near the eye (look-5): the nearest of its ground rows (as the village code
+// writes them for the picture, in window coordinates: see FIELDS in wgsl/folk.js), so that tall grass and small
+// flowers keep off its yards, paths and crops, wheat stands even and straw-coloured, and pasture is grazed short.
+// The rows buffer: [count, -, -, -], then per row x, z, yaw, kind | half length (along yaw), half width, its own
+// number, how strongly 0..1 (Sim.setVillageRows picks at most 64, the nearest first; count 0 when the test is off).
+// villageAt(q) -> x: bare 0..1 (a yard, a path or a crop: nothing grows), y: wheat 0..1, z: pasture 0..1.
+// (vHash, vNoise and the mott are copies of FIELDS' own, so the grass's edge follows the painted one.)
+const VILLAGE_ROWS = binding => /* wgsl */`
+@group(1) @binding(${binding}) var<storage, read_write> vRows : array<vec4f>;
+const V_ROWS = 64u;
+fn vHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn vNoise(p : vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vHash(i), vHash(i + vec2f(1.0, 0.0)), u.x), mix(vHash(i + vec2f(0.0, 1.0)), vHash(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+fn villageAt(q : vec2f) -> vec3f {
+  var r = vec3f(0.0);
+  let n = min(u32(max(vRows[0].x, 0.0)), V_ROWS);
+  var mott = -1.0;
+  for (var i = 0u; i < n; i++) {
+    let g0 = vRows[1u + 2u * i]; let g1 = vRows[2u + 2u * i];
+    let d = q - g0.xy;
+    // (a circle round the rectangle and its soft rim first: most rows are far from most clumps)
+    let rad = g1.x + g1.y + 1.0;
+    if (dot(d, d) > rad * rad) { continue; }
+    let c = cos(g0.z); let s = sin(g0.z);
+    let loc = vec2f(c * d.x + s * d.y, c * d.y - s * d.x);      // along, across (m, from the middle)
+    let kind = i32(g0.w + 0.5);
+    let inside = min(g1.x - abs(loc.x), g1.y - abs(loc.y));
+    if (inside < -0.8 && kind != 6) { continue; }
+    if (mott < 0.0) { let wl = q + U.world.xy; mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4; }
+    let str = clamp(g1.w, 0.0, 1.0);
+    if (kind == 6) {
+      // trodden ground round the houses: a rough round patch, thinning out at its rim (as FIELDS paints it)
+      let e = length(vec2f(loc.x / max(g1.x, 0.1), loc.y / max(g1.y, 0.1)));
+      if (e > 1.05) { continue; }
+      let a = (1.0 - smoothstep(0.45 + 0.25 * mott, 1.05, e)) * smoothstep(0.2, 0.55, mott + 0.25 * (1.0 - e));
+      r.x = max(r.x, smoothstep(0.1, 0.6, a) * str);
+      continue;
+    }
+    // a soft edge about a metre wide, broken by the mott
+    let w = smoothstep(-0.5, 0.5, inside + (mott - 0.5) * 0.8) * str;
+    if (kind == 1) { r.y = max(r.y, w); } else if (kind == 4) { r.z = max(r.z, w); } else { r.x = max(r.x, w); }
+  }
+  return r;
+}
+`;
 // The flowers near the eye, one by one: a square of cells that follows the camera (a little ahead of it), each cell
 // with one clump whose place within the cell, size and colours follow from the cell's own number. Every frame this
 // stage reads the fields at each clump's foot once and writes what the picture needs to draw it: where it stands,
@@ -2039,6 +2086,7 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(10) var tGr : texture_2d<f32>;        // grass: how tall it stands now (the grass stage's)
 @group(1) @binding(11) var sLin : sampler;
 @group(1) @binding(12) var<storage, read_write> flowers : array<Flower>;
+${giant ? '' : VILLAGE_ROWS(13)}
 const GRID = ${giant ? GIANT_GRID : FLORA_GRID};
 const TILE = ${giant ? GIANT_TILE : FLORA_TILE};
 const SEED = ${giant ? 20 : 0}u;
@@ -2062,6 +2110,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
+  // (the small flowers keep off a village's yards, paths and crops; they grow on in its pastures)
+  ${giant ? '' : 'let vil = villageAt(q); let bare = max(vil.x, vil.y); if (bare >= 0.999) { flowers[slot] = o; return; }'}
   // this square is for the small flowers, or for the giants: the other kind is left to the other square
   let kind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
   if (${giant ? 'kind == 0' : 'kind != 0'}) { flowers[slot] = o; return; }
@@ -2086,6 +2136,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z));    // torn out; under water or ice
+  ${giant ? '' : 'scale *= 1.0 - bare;'}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -2130,6 +2181,7 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside
 @group(1) @binding(12) var sLin : sampler;
 @group(1) @binding(13) var<storage, read_write> grass : array<Flower>;
+${VILLAGE_ROWS(14)}
 const GRID = ${GRASS_GRID};
 const TILE = ${GRASS_TILE};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
@@ -2152,9 +2204,13 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q = (vec2f(g) + vec2f(r1, r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
+  // a village's yards, paths and crops have none; its wheat stands in every cell, even and straw-coloured, and its
+  // pastures are grazed short
+  let vil = villageAt(q);
+  if (vil.x >= 0.999) { grass[slot] = o; return; }
   let tallHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;            // (the grass as it stands now: grown, mowed, burnt)
   // (thin only where it is very short: everywhere else every cell has its clump)
-  if (smoothstep(0.02, 0.10, tallHere) <= r3) { grass[slot] = o; return; }
+  if (max(smoothstep(0.02, 0.10, tallHere), vil.y) <= r3) { grass[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let x = textureSampleLevel(tX, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
@@ -2170,7 +2226,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
-  var tall = (0.20 + 1.45 * tallHere) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  tall *= (1.0 - vil.x) * (1.0 - 0.85 * vil.z);
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice
   if (tall <= 0.03) { grass[slot] = o; return; }
@@ -2191,11 +2248,12 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // broad swathes of greener and of drier, straw-coloured grass
   // (golden on the crests, green down in the swales where the damp gathers)
   let gq = q + U.world.xy;
-  let dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
+  var dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
+  dry = mix(dry, 0.9 + 0.1 * r3, vil.y);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
-  o.d = vec4f(dry, smoothstep(0.55, 0.95, tallHere), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  o.d = vec4f(dry, max(smoothstep(0.55, 0.95, tallHere), vil.y), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
   grass[slot] = o;
 }
 `;
