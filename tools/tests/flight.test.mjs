@@ -270,7 +270,9 @@ for (const id of quick ? [] : ['prairie', 'desert', 'snow', 'test']) {
   if (!scene || scene.name !== FLIGHT_NAME || !scene.fly) { check(`${id}: the quick check ends with the flight`, false, scene && scene.name); continue; }
   const place = await import(path.join(root, 'src/world/places', id + '.js'));
   const { GameMap } = await import(path.join(root, 'src/world/map.js'));
-  const meta = place.meta, out = place.generate(meta.n, meta.size, 7, null, {});
+  const { buildView } = await import(path.join(root, 'src/world/build.js'));
+  // (as the game builds it: for a world, its home window with the margin the game gives it)
+  const meta = place.meta, out = buildView(place, null, 7, meta.world ? 64 : 0, false);
   const map = new GameMap({ meta, ...out }), heightAt = (x, z) => map.solidAt(x, z);
   const waterAt = (x, z) => { const k = Math.min(meta.n - 1, Math.max(0, Math.floor(z / map.cell))) * meta.n + Math.min(meta.n - 1, Math.max(0, Math.floor(x / map.cell))); return out.layers[k * 4 + 3]; };
   const p = new Player(), c = new FollowCamera(), d = new BenchDriver(), pilot = new FlightPilot(scene);
