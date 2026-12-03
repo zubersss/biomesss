@@ -180,7 +180,7 @@ function build(seed) {
   const prof = k => {
     const p = segProfile(A[k]), a = NJ.gn(px[k] / 700, pz[k] / 700), b = NJ.gn(px[k] / 700 + 40.3, pz[k] / 700);
     const hd = main[k] < 0 && k !== mouth ? 0.5 : 1;       // (a head: its trough shoaling and narrowing towards it)
-    return [p[0] * hd, p[1] * hd * (1 + 0.24 * a + 0.16 * (2 * rand2(k, 1, seed + 13) - 1)), p[2] * (0.4 + 0.6 * hd) * (1 + 0.22 * b + 0.12 * (2 * rand2(k, 2, seed + 13) - 1))];
+    return [p[0] * hd, p[1] * hd * (1 + 0.26 * a + 0.07 * (2 * rand2(k, 1, seed + 13) - 1)), p[2] * (0.4 + 0.6 * hd) * (1 + 0.24 * b + 0.05 * (2 * rand2(k, 2, seed + 13) - 1))];
   };
   const at = (k, d, a) => {           // a point a of the way from k to d, with everything blended
     const pk = prof(k), pd = prof(d);
