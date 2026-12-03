@@ -908,7 +908,7 @@ export class FolkDraw {
       const now = this.engine.time || 0, odd = (this.engine.frameNo || 0) & 1, P = this._people, PC = this._posed, PA = this._posedAt;
       let posed = 0;
       for (let i = 0; i < fam[0]; i++) {
-        const r = i * CREATURE_FLOATS, o = i * PERSON_FLOATS, slot = Math.round(rows[r + 23]);
+        const r = i * CREATURE_FLOATS, o = i * PERSON_FLOATS, slot = Math.floor(rows[r + 23]);
         const dx = rows[r] - cx, dy = rows[r + 1] - cy, dz = rows[r + 2] - cz;
         const keep = slot > 0 && slot <= MAX_CREATURES && (slot & 1) !== odd && dx * dx + dy * dy + dz * dz > POSE_HALF * POSE_HALF &&
           PA[slot * 4] === rows[r + 7] && PA[slot * 4 + 1] === rows[r + 10] && PA[slot * 4 + 2] === rows[r + 15] && PA[slot * 4 + 3] === rows[r + 21];

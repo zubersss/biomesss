@@ -39,9 +39,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
-  let range = lodReach(inst.w);
-  let d = distance(xz, F.cam.xz);
-  let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
+  let k = lodMorph(grid, inst, xz);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
   let s = surfaceAt(xz);
   var o : VOut;

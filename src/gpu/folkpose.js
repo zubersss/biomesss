@@ -634,7 +634,9 @@ export class PeoplePoser {
   // Writes one person's row for the shader (PERSON_FLOATS at `o` of `out`) from its row from the game (24 at `r` of
   // `row`) at time `now` (s).
   pose(row, r, out, o, now) {
-    const kind = Math.round(row[r + 4]), seed = row[r + 7], slot = Math.round(row[r + 23]);
+    const kind = Math.round(row[r + 4]), seed = row[r + 7], slot = Math.floor(row[r + 23]);
+    // (row 23 holds slot + 1 and, in sixteenths, how fast time runs where it stands: 0 stopped, 1 as ever, up to 8)
+    const slow = (row[r + 23] - slot) * 16;
     const scale = row[r + 20] > 0 ? row[r + 20] : 1;
     let a = Math.round(row[r + 10]); const at = clamp(row[r + 11], 0, 1);
     const heat = clamp(row[r + 13], 0, 1), frozen = clamp(row[r + 16], 0, 1);
@@ -645,8 +647,9 @@ export class PeoplePoser {
     const m = slot > 0 && slot < this.minds.length ? this.minds[slot] : null;
     if (m && m.seed !== seed) { m.reset(); m.seed = seed; }
     let dt = 0;
-    if (m) { dt = m.t0 < 0 ? 0 : clamp(now - m.t0, 0, 0.2); m.t0 = now; }
-    // its clock: stands still when frozen
+    if (m) { dt = m.t0 < 0 ? 0 : clamp(now - m.t0, 0, 0.2) * slow; m.t0 = now; }
+    // its clock (and every smoothing below): runs with the time where it stands (slow, fast, stopped), and stands
+    // still when frozen
     const live = 1 - smooth(0.1, 0.6, frozen);
     if (m) m.time += dt * live; const t = m ? m.time + seed * 50 : now;
     // speed (at a size of 1), smoothed so the gait's style does not snap

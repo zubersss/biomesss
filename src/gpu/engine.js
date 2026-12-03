@@ -57,7 +57,7 @@ export class Engine {
     const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
     if (cssW * cssH * dpr * dpr > MAX_CANVAS_PIXELS) dpr = Math.sqrt(MAX_CANVAS_PIXELS / (cssW * cssH));
     this.cw = Math.max(16, Math.round(cssW * dpr)); this.ch = Math.max(16, Math.round(cssH * dpr));
-    if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; }
+    if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; this.canvasW = this.cw; this.canvasH = this.ch; this._fitCanvas(); }
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
     this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
     this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
@@ -133,8 +133,12 @@ export class Engine {
     const W = map.world || null;
     this.lod = new TerrainLOD(map, W);
     { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; }
+      const gLo = lo, gHi = hi;
       if (W) { const f = new Float32Array(W.coarse.data.buffer); for (let k = 0; k < f.length; k += 4 * 5) { if (f[k] < lo) lo = f[k]; if (f[k] > hi) hi = f[k]; } }
-      this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
+      this.lod.yMin = lo - 30; this.lod.yMax = hi + 60;
+      // (each piece's own height range and the eye's height over the land, for culling and 3D distance; ?lod3d=0: as before)
+      this.lod.use3d = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('lod3d') === '0');
+      this.lod.setHeights(map, W, gLo, gHi); }
     // the whole world, coarsely, for the land beyond the window (a single cell where the place is one map)
     { const cn = W ? W.coarse.n : 1;
       this.worldTex = texture2D(device, 'the world, coarsely', cn, cn, 'rgba32uint', USE.sampled);
@@ -143,6 +147,7 @@ export class Engine {
     this.sim.worldPos = this.worldPos;
     // light on the distant land: shadows cast by the whole world, the sky shut out of valleys (see farlight.js)
     this.farLight = new FarLight(this); await this.farLight.load(W, this.worldTex);
+    this.texLimit = this.gpu.texLimit || 16;       // (sampled textures a shader may use on this device; see device.js)
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
     const idx = new Uint16Array(GRID * GRID * 6);
@@ -285,19 +290,31 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
       for (const d of this._resolvePass) this.timer.attach(d, nS + 4);
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
+      this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: water depth');
     }
     progress(1, 'Ready');
   }
 
-  setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); }
+  setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); this._canvasDirty = true; }
+  // At the two lowest sharpness steps the canvas shrinks to the picture's size and the browser stretches it to the
+  // screen: the pass to the screen then works 0.75 MP, not 3. (Only on a change of step, never per frame; this.cw/ch
+  // and the targets stay as they are; not with the read-back presenter, which sizes the canvas itself. Done at the
+  // start of the next frame, before its getCurrentTexture: resizing after a frame was submitted, in the same task,
+  // would drop the frame being presented and show it black.)
+  _fitCanvas() {
+    const gpu = this.gpu; if (!gpu || gpu.readback || !this.cw) return;
+    const fit = this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    if (w === this.canvasW && h === this.canvasH) return;
+    this.canvasW = w; this.canvasH = h; gpu.canvas.width = w; gpu.canvas.height = h;
+  }
   // The size of the picture being drawn: an even number of pixels each way, and never more than the targets hold.
   // (The phone's canvas is 2809 wide: rounding that to an even number upward asked for one pixel too many, and
   // the GPU refused every frame at full sharpness. Rounding is downward now, and capped.)
@@ -307,13 +324,16 @@ export class Engine {
 
   // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }
   frame(scene) {
+    const pm = this.pageMarks || (this.pageMarks = new Float64Array(5)); pm[0] = performance.now();   // (page-work marks for the benchmark: start, prepared, encoded, before and after the submit)
     const { device, gpu } = this;
     if (gpu.lost) return;
+    if (this._canvasDirty) { this._canvasDirty = false; this._fitCanvas(); }
     const cam = scene.camera, w = this.renderW, h = this.renderH;
     this.frameNo++; this.time += scene.dt;
 
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
-    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
+    this.lod.setDetail(Math.max(20, 44 * Math.min(1, Math.max(0.6, h / 875)) * (this.landDetail ?? 1)));
+    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z, cam.y, this.parts.farLand === false) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene.world.brushes);
     if (!(this.parts.plants && nInst)) { this.flowers.fade = 0; this.flowers.fade2 = 0; this.flowers.fade3 = 0; }
@@ -328,7 +348,7 @@ export class Engine {
     u[52] = sky.fog[0]; u[53] = sky.fog[1]; u[54] = sky.fog[2]; u[55] = sky.fog[3];
     u[56] = this.map.size; u[57] = this.map.cell; u[58] = this.map.n; u[59] = this.map.meta.seaLevel;
     u[60] = w; u[61] = h; u[62] = 1 / w; u[63] = 1 / h;
-    u[64] = this.lod.range0; u[65] = 0.7;
+    u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.hc; u[67] = 0;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
     u[72] = this.frameNo; u[73] = scene.dt; u[74] = 1; u[75] = 2 * Math.tan(cam.fov / 2) / h;
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
@@ -382,6 +402,7 @@ export class Engine {
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
     if (this.parts.folk) this.folk.prepare(cam, h);
+    pm[1] = performance.now();
 
     const c = this.counts; c.passes = 0; c.draws = 0; c.tris = 0; c.instances = nInst; c.stages = 0;
     const enc = device.createCommandEncoder();
@@ -391,7 +412,7 @@ export class Engine {
     if (timer) timer.begin();
     scene.world.viewW = w; scene.world.viewH = h; scene.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
-    if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir);
+    if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
     // ---- clouds: marched into their own small picture, then settled into this frame's history (with their shadow)
@@ -454,6 +475,7 @@ export class Engine {
 
     // ---- to the screen
     let after = null;
+    pm[2] = performance.now();
     this._finalPass.colorAttachments[0].view = gpu.readback ? this.presentTex.view : gpu.context.getCurrentTexture().createView();
     const fp = enc.beginRenderPass(this._finalPass); c.passes++; if (timer) timer.mark(this._tFinal);
     fp.setPipeline(this.pPost); fp.setBindGroup(0, this.bgPost); fp.draw(3); c.draws++; c.tris++;
@@ -461,7 +483,9 @@ export class Engine {
     if (gpu.readback) after = readbackPresent(gpu, enc, this.presentTex, this.cw, this.ch);
     if (timer) timer.resolve(enc, this.frameNo);
 
+    pm[3] = performance.now();
     device.queue.submit([enc.finish()]);
+    pm[4] = performance.now();
     if (this.parts.sim) this.sim.afterSubmit();
     if (timer) timer.afterSubmit();
     if (after) after();
@@ -603,6 +627,7 @@ export class Engine {
 
   destroy() {
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
+    this.farLight?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }
