@@ -322,6 +322,7 @@ export class Engine {
 
   // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }
   frame(scene) {
+    const pm = this.pageMarks || (this.pageMarks = new Float64Array(5)); pm[0] = performance.now();   // (page-work marks for the benchmark: start, prepared, encoded, before and after the submit)
     const { device, gpu } = this;
     if (gpu.lost) return;
     if (this._canvasDirty) { this._canvasDirty = false; this._fitCanvas(); }
@@ -398,6 +399,7 @@ export class Engine {
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
     if (this.parts.folk) this.folk.prepare(cam, h);
+    pm[1] = performance.now();
 
     const c = this.counts; c.passes = 0; c.draws = 0; c.tris = 0; c.instances = nInst; c.stages = 0;
     const enc = device.createCommandEncoder();
@@ -470,6 +472,7 @@ export class Engine {
 
     // ---- to the screen
     let after = null;
+    pm[2] = performance.now();
     this._finalPass.colorAttachments[0].view = gpu.readback ? this.presentTex.view : gpu.context.getCurrentTexture().createView();
     const fp = enc.beginRenderPass(this._finalPass); c.passes++; if (timer) timer.mark(this._tFinal);
     fp.setPipeline(this.pPost); fp.setBindGroup(0, this.bgPost); fp.draw(3); c.draws++; c.tris++;
@@ -477,7 +480,9 @@ export class Engine {
     if (gpu.readback) after = readbackPresent(gpu, enc, this.presentTex, this.cw, this.ch);
     if (timer) timer.resolve(enc, this.frameNo);
 
+    pm[3] = performance.now();
     device.queue.submit([enc.finish()]);
+    pm[4] = performance.now();
     if (this.parts.sim) this.sim.afterSubmit();
     if (timer) timer.afterSubmit();
     if (after) after();
