@@ -119,15 +119,25 @@ animation and 3 sky pixels off by 1); prairie 879 pixels, less than the same bui
 particles and timing). Fields are bit-identical (above), so the picture cannot change; the look is kept.
 
 Rehearsals on the merged build: `bench-dry.cjs check`, `&benchplace=snow`, `&benchplace=desert`: all `errors: none`.
-The report's census line reads "water tiles dry 0 of 0" on the software GPU: its frame loop makes so few steps after
-the bench's last reset that no read-back was due yet (the read-back waits for step 8 and runs every 2 s); on the
-phone it fills within 2 s.
+The rehearsal cannot measure the census: `bench-dry.cjs` replaces `engine.frame` with a stub, so the simulation
+makes no steps at all (2 water runs in a whole rehearsal, all of them in full right after loading).
 
 ## What the owner's next Quick check should show
 
 - GPU time per frame: water depth about 0.75 -> 0.05-0.15 ms, flux 0.16 -> 0.02-0.08, ground state 0.65 -> about
   0.5 ms in dry weather on prairie, desert and snow (0.7-1.0 ms of work at full clock in all). Near no change under
   warm rain or while pouring water everywhere.
+- The report's census line (one line in main.js, which builds it) now says, since loading: the mean share of water
+  tiles at rest over every look (one look every 2 s), the share of water-depth runs that worked every tile (a power
+  that wakes all tiles, a window move, a reset), and the share of ground runs that left the marks alone. It used to
+  be a single look taken at the end of the report, right after the flight, whose window moves wake every tile: the
+  "0 of 16384" seen on the merged build's snow rehearsal was that, and worse, the read of step 0 (the rehearsal never
+  steps the simulation). Expected on the phone in the Quick check: water tiles at rest about 70-90 % on average
+  (the scenes pour water and burn only on their own tiles; the window moves only in the flight), water worked in
+  full on roughly 10-25 % of its runs (lift, bolt, time and portal switch rest off everywhere while they act, the
+  flight's window moves wake for 2 runs each), ground marks rested well under half the time (a slam or a crush in
+  most scenes). The ms saving then shows in the 'sim: water depth' and 'sim: water flux' rows, less in the scenes
+  that use those four powers.
 - The full-clock reference is now light's (about 0.16-0.25 ms instead of 1.5), so the "reference" figure in the
   report drops; the clock percentages should read as before (the governor's mean of readings smooths the noise).
 
@@ -152,4 +162,6 @@ phone it fills within 2 s.
 - `destroy()` sweeps `this.scratch` and `this._moveRes`: window-move should put its load-time objects there.
 - wgsl/sim.js: the `Sim` struct gained `rest` at the end; SIM_FLOATS + 4. Any package adding a uniform after `world`
   must go after `rest` (or move SIM_REST).
-- measure: `sim.rest` toggles the 'rest' part; `sim.tileCensus()` for the report.
+- measure: `sim.rest` toggles the 'rest' part; `sim.tileCensus()` for the report. Its census line in main.js
+  (`census:` in the bench info) was reworded by this package to use the new since-loading shares (it falls back to
+  the old wording if tileCensus lacks them).

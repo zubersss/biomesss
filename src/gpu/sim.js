@@ -108,7 +108,9 @@ export class Sim {
     this.wakeRuns = { 'water flux': 2, 'water depth': 2 };   // runs left that must work every tile in full (see wake)
     this.marksQuiet = 0;           // ground-state runs in a row without a power that makes marks
     this._restSeen = -1;           // what step() last saw of the stages switched off, the window's moves and restores
-    this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0 };
+    // (and what the census has seen since loading: see tileCensus)
+    this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0, looks: 0, dryShare: 0, waterRuns: 0, waterFull: 0, groundRuns: 0, marksRested: 0 };
+    this._drySum = 0;
   }
 
   get rest() { return this._rest; }
@@ -407,8 +409,12 @@ export class Sim {
     this.marksQuiet = 0;
   }
 
-  // How many tiles rest: { waterDry: tiles the water depth skipped (DRY) in the run counted, waterTiles: all its tiles,
-  // marksQuiet: ground-state runs in a row without a power that makes marks (2 and more: the marks rest) }. One
+  // How many tiles rest. Now: { waterDry: tiles the water depth skipped (DRY) in the run last looked at, waterTiles:
+  // all its tiles, marksQuiet: ground-state runs in a row without a power that makes marks (2 and more: the marks
+  // rest) }; and since loading: { looks: read-backs counted, dryShare: the mean share of water tiles DRY over them,
+  // waterRuns / waterFull: water-depth runs, and those that worked every tile in full (a power that wakes every
+  // tile was acting, a wake, or rest off), groundRuns / marksRested: ground-state runs, and those that left the marks
+  // alone }. (A single look says little: a window move or a power just before it wakes every tile.) One
   // object, reused; counted from a read-back of the tile words at most every 2 s (and not in the first steps after a
   // reset, when nothing can rest yet), so a few steps old.
   tileCensus() { this._tiles.marksQuiet = this.marksQuiet; return this._tiles; }
@@ -778,8 +784,10 @@ export class Sim {
         continue;
       }
       // (the runs a stage that rests has worked; see wake)
+      const tl = this._tiles, u = this.ubo.data;
+      if (st.name === 'water depth') { tl.waterRuns++; if (u[SIM_REST] === 0) tl.waterFull++; }
       if (st.name === 'water depth' || st.name === 'water flux') { if (this.wakeRuns[st.name] > 0) this.wakeRuns[st.name]--; }
-      else if (st.name === 'ground state') this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000);
+      else if (st.name === 'ground state') { tl.groundRuns++; if (u[SIM_REST + 2] === 1) tl.marksRested++; this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000); }
       if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
@@ -832,7 +840,8 @@ export class Sim {
         const w = new Uint32Array(tr.buf.getMappedRange()), all = w.length; let dry = 0;
         for (let i = 0; i < all; i++) if (w[i] & 8) dry++;
         tr.buf.unmap(); tr.busy = false;
-        this._tiles.waterDry = dry; this._tiles.waterTiles = all;
+        const tl = this._tiles; tl.waterDry = dry; tl.waterTiles = all;
+        tl.looks++; this._drySum += dry / all; tl.dryShare = this._drySum / tl.looks;
       }, () => { tr.busy = false; });
     }
     const cr = this.coverRead;
