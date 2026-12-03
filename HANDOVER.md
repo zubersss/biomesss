@@ -29,7 +29,7 @@ the branches and notes files instead).
 
 | area | session | branch | files it owns |
 |---|---|---|---|
-| far-land (**merged**) | session_01XG1DZ35AFpeT5y3Df6mJh8 | ccr-d59877e4-vnyh0i-far-land | painted.js far functions (farHeight, worldAt, landAt, worldBlend, far materials), terrainlod.js, wgsl/terrain.js |
+| far-land (**merged** 895a44b) | session_01XG1DZ35AFpeT5y3Df6mJh8 | ccr-d59877e4-vnyh0i-far-land | painted.js far functions (farHeight, worldAt, landAt, worldBlend, far materials), terrainlod.js, wgsl/terrain.js |
 | far-light (**merged** 64ffd8a) | session_01XG1DZ3cXA1PdanwXoQdtrF | ccr-d59877e4-vnyh0i-far-light | new src/gpu/farlight.js + WGSL, engine.js hook-up, a few lines of far light in painted.js |
 | air (**merged** e95c2a3) | session_01XG1DZ7d4G87FyNTi9M3Jug | ccr-d59877e4-vnyh0i-air | common.js air functions (skyBase, skyColor, timeTint, airAmt, airColor, airBetween, fogBanks), post.js |
 | clouds | session_01XG1DZ4E6obH3HuhwuyEdRd | ccr-d59877e4-vnyh0i-clouds | wgsl/clouds.js, cloudnoise.js, common.js cloud functions, engine.js sky uniforms/cloud passes |
@@ -38,7 +38,7 @@ the branches and notes files instead).
 | places (**merged** ff594e9) | session_01XG1DZ5GiM4UJFofzusUDRD | ccr-d59877e4-vnyh0i-places | src/world/places/*-world.js, snow world parts, stream.js packWorld, region.js |
 | villages (**merged** 13f1b56) | session_01XG1DZ36FjUX3qC3aFpLAbo | ccr-d59877e4-vnyh0i-villages | game/folk.js planning/layout (_plan, _homeSpot, _flatDry, _villages, _wake, _sleep), HOUSES + far villages in gpu/folk.js, wgsl/folk.js |
 | people (**merged** 2df956a) | session_01XG1DZ35gm4sVgWFhDxGNcX | ccr-d59877e4-vnyh0i-people | PEOPLE/MARKS + people tables in gpu/folk.js, wgsl/folk.js; people animation in game/folk.js |
-| animals | session_01XG1DZ5arFwxfu13VjY1RBD | ccr-d59877e4-vnyh0i-animals | BEASTS/SMALL + animal tables; _herd/_roam/_bird/gait in game/folk.js |
+| animals (**merged**) | session_01XG1DZ5arFwxfu13VjY1RBD | ccr-d59877e4-vnyh0i-animals | BEASTS/SMALL + animal tables; _herd/_roam/_bird/gait in game/folk.js |
 
 **How to tell which are done:** `git ls-remote origin 'refs/heads/ccr-d59877e4-vnyh0i-*'` lists pushed branches;
 a finished one has `notes/<area>.md` (`git fetch origin <branch> && git show FETCH_HEAD:notes/<area>.md`). The
