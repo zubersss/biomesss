@@ -31,8 +31,11 @@ struct P { a : vec4f, b : vec4f, c : vec4f }   // a: cells a side, metres a cell
 @group(0) @binding(0) var<uniform> U : P;
 fn worldH(t : texture_2d<u32>, i : vec2i) -> f32 {
   let m = i32(textureDimensions(t).x) - 1; let c = textureLoad(t, clamp(i, vec2i(0), vec2i(m)), 0);
-  return bitcast<f32>(c.x) + bitcast<f32>(c.y);              // the top of the land, or of the water on it
+  return bitcast<f32>(c.x) + waterOn(bitcast<f32>(c.y));     // the top of the land, or of the water on it
 }
+// (the coarse world's second number is the water's code, see stream.js shoreCode: its depth over water, 8192 and up
+// over lake ice (whose top is the land's already), minus the distance to the shore over dry land)
+fn waterOn(w : f32) -> f32 { return select(max(w, 0.0), 0.0, w > 4096.0); }
 `;
 
 // Once: the sky's openness and the ridges, from the coarse world.
@@ -157,11 +160,12 @@ export class FarLight {
     this.cell = W.size / n; this.size = W.size;
     // the world's relief: no shadow reaches further than it takes the sun to climb that high
     { const f = new Float32Array(W.coarse.data.buffer); let lo = 1e9, hi = -1e9;
-      for (let k = 0; k < f.length; k += 4) { const v = f[k] + f[k + 1]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      const wet = (w) => (w > 4096 ? 0 : Math.max(w, 0));     // (as waterOn in the shaders)
+      for (let k = 0; k < f.length; k += 4) { const v = f[k] + wet(f[k + 1]); if (v < lo) lo = v; if (v > hi) hi = v; }
       this.relief = Math.max(hi - lo, 1);
       // and how far the land stands above or below the mean round it, typically (as the static pass measures it,
       // on every fourth cell): ridges and gullies are shown against that
-      const H = (i, j) => { i = Math.max(0, Math.min(n - 1, i)); j = Math.max(0, Math.min(n - 1, j)); const k = (j * n + i) * 4; return f[k] + f[k + 1]; };
+      const H = (i, j) => { i = Math.max(0, Math.min(n - 1, i)); j = Math.max(0, Math.min(n - 1, j)); const k = (j * n + i) * 4; return f[k] + wet(f[k + 1]); };
       let s2 = 0, cnt = 0;
       for (let j = 0; j < n; j += 4) for (let i = 0; i < n; i += 4) {
         let ring = 0;
