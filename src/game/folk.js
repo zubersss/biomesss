@@ -98,18 +98,16 @@ export class Folk {
   // way the player first looks. Each has its size and plan; its layout follows from them when it is first needed.
   _plan() {
     const map = this.map, W = map.world, seed = (map.meta.seed || 7) | 0, id = map.meta.id;
-    if (W) {
-      const home = map.meta.home || [0, 0], hs = map.size;
-      for (const v of planWorld(W, id, seed, [home[0] - 200, home[1] - 200, home[0] + hs + 200, home[1] + hs + 200])) this.villages.push(v);
-    }
-    // the village near the start (always a full village: it is the one the player first meets)
+    // the village near the start first (always a full village: it is the one the player first meets)
     const [ox, oz] = this.origin, st = map.meta.start || [map.size / 2, map.size / 2], yaw0 = map.meta.startYaw || 0;
-    const spot = this._homeSpot(st[0], st[1], yaw0);
+    const spot = this._homeSpot(st[0], st[1], yaw0), keep = [{ x: st[0] + ox, z: st[1] + oz, r: 380 }];
     if (spot) {
       const v = { id: 'home', x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true };
       settleHome(v, this._reader(), id, spot[0], spot[1]);
-      this.villages.push(v);
+      this.villages.push(v); keep.push({ x: v.x, z: v.z, r: 900 });
     }
+    // then the rest of the world (the home map too, kept clear round the start and the home village)
+    if (W) for (const v of planWorld(W, id, seed, keep)) this.villages.push(v);
     if (W) this.roads = planRoads(W, this.villages, seed);
   }
   // The map as built, read like the coarse world (window m)
@@ -195,7 +193,7 @@ export class Folk {
       lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz), this._ice(px, pz));
       wood = Math.max(wood, map._bilinear(map.soil, px, pz, 4, 3));
     }
-    return hi - lo > 3.5 || wet > 0.05 || wood > 0.45 ? null : { lo, hi };
+    return hi - lo > 3.5 || wet > 0.05 || wood > 0.45 || this._giants(hx, hz, 0) ? null : { lo, hi };
   }
   _water(x, z) { const m = this.map; return m._bilinear(m.layers, x, z, 4, 3); }
   _ice(x, z) { const m = this.map; return m.ice ? m._bilinear(m.ice, x, z) : 0; }

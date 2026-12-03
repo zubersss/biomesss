@@ -1,7 +1,7 @@
 // Villages from the ground and from the air: the village near the start, and villages further off (asleep, drawn
 // from their layouts), with their fields, paths, fences and chimney smoke.
 // node tools/phys.cjs tools/tests/villages-view.js --url "?place=prairie&nogov" --out shots/vil.png --w 1204 --h 540
-// (?views=ground,home60,home300,air1000,far picks the pictures)
+// (?views=ground,home60,home300,air1000,far,near,plans picks the pictures; plans: one of each plan, from 120 m up)
 const F = g.folk; if (!F) return 'no folk';
 const sim = g.engine.sim, out = {}, P = new URLSearchParams(location.search);
 const only = (P.get('views') || 'ground,home60,home300,air1000,far').split(',');
@@ -39,4 +39,12 @@ if (far) out.farVillage = [far[1].size, far[1].plan, Math.round(far[0])];
 const any = byDist.find(p => p[0] > 1600);
 if (only.includes('air1000') && any) { const v = any[1]; await view('air1000', st[0], st[1], 1000, v.x - ox, v.z - oz, 0.45); }
 if (only.includes('far') && far) { const v = far[1], vx = v.x - ox, vz = v.z - oz, a = Math.atan2(vz - st[1], vx - st[0]); await view('far', vx - Math.cos(a) * 700, vz - Math.sin(a) * 700, 120, vx, vz, 0.22); }
+if (only.includes('near')) { const a = Math.atan2(hz - st[1], hx - st[0]) + 0.6; await view('near', hx - Math.cos(a) * 70, hz - Math.sin(a) * 70, 28, hx, hz, 0.45, 6); }
+if (only.includes('plans')) for (const plan of ['shore', 'road', 'square', 'scatter', 'farm']) {
+  const v = F.villages.filter(v => v.plan === plan && !v.home && g.map.inside(v.x - ox - 160, v.z - oz + 160, 30) && g.map.inside(v.x - ox, v.z - oz, 0)).sort((a, b) => Math.hypot(a.x - ox - st[0], a.z - oz - st[1]) - Math.hypot(b.x - ox - st[0], b.z - oz - st[1]))[0];
+  if (!v) continue;
+  const vx = v.x - ox, vz = v.z - oz;
+  await view('plan-' + plan, vx - 160, vz + 160, 120, vx, vz, 0.55, 6);
+  out['plan-' + plan].size = v.size; out['plan-' + plan].awake = !!v.on;
+}
 return out;

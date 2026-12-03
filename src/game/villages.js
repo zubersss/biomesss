@@ -113,9 +113,9 @@ function settle(v, sc, w, place, r) {
   if (sc.wdir && !v.water) v.water = sc.wdir;
 }
 
-// ---- the plan of the world: every settlement (world m). homeRect: [x0, z0, x1, z1] kept free (the home map has
-// its own village); W: map.world
-export function planWorld(W, place, seed, homeRect) {
+// ---- the plan of the world: every settlement (world m). keep: [{ x, z, r }] rounds kept free (round the start and
+// the home village); W: map.world
+export function planWorld(W, place, seed, keep = []) {
   const w = coarseReader(W), out = [];
   if (!BUILD[place]) return out;
   const cells = Math.floor(W.size / VCELL), G = 6;
@@ -124,13 +124,13 @@ export function planWorld(W, place, seed, homeRect) {
     for (let gj = 0; gj < G; gj++) for (let gi = 0; gi < G; gi++) {
       const x = (ci + (gi + 0.2 + 0.6 * hash(ci * G + gi, cj * G + gj, seed + 11)) / G) * VCELL, z = (cj + (gj + 0.2 + 0.6 * hash(ci * G + gi, cj * G + gj, seed + 12)) / G) * VCELL;
       if (x < 400 || z < 400 || x > W.size - 400 || z > W.size - 400) continue;
-      if (x > homeRect[0] && x < homeRect[2] && z > homeRect[1] && z < homeRect[3]) continue;
+      if (keep.some(k => Math.hypot(x - k.x, z - k.z) < k.r)) continue;
       const sc = siteScore(w, x, z, place); if (!sc) continue;
       sc.s += (hash(ci * G + gi, cj * G + gj, seed + 13) - 0.5) * 0.5;      // (people are not all of one mind)
       if (!best || sc.s > best.s) { best = sc; best.x = x; best.z = z; }
     }
     if (!best || best.s < BUILD[place].need) continue;
-    if (out.some(o => Math.hypot(o.x - best.x, o.z - best.z) < SPACING)) continue;
+    if (out.some(o => Math.hypot(o.x - best.x, o.z - best.z) < SPACING) || keep.some(k => Math.hypot(k.x - best.x, k.z - best.z) < k.r)) continue;
     const v = { id: ci + ',' + cj, x: best.x, z: best.z, seed: Math.floor(hash(ci, cj, seed + 99) * 1e9) };
     settle(v, best, w, place, rngOf(v.seed ^ 0x2545F491));
     out.push(v);

@@ -1553,11 +1553,11 @@ fn sNoise(p : vec2f) -> f32 {
   let time = F.cam.w;
   // puffs drifting up the plume (each a round blob that swells as it climbs), a soft edge across it, thickest a
   // little above the chimney and thinning to nothing at the top
-  let q = vec2f(x * (1.1 - 0.4 * t) + v.k.y * 17.0, t * 6.0 - time * 0.4);
+  let q = vec2f(x * (1.4 - 0.5 * t) + v.k.y * 17.0, t * 8.0 - time * 0.45);
   let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
   let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
   let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
-  var a = across * along * smoothstep(0.15, 0.7, puff + 0.35 - 0.3 * t) * 0.72 * clamp(v.k.x, 0.0, 1.0);
+  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * 0.6 * clamp(v.k.x, 0.0, 1.0);
   // (widened far off: fainter by as much, but not below a half, so it still shows)
   a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
   if (a < 0.004) { discard; }
