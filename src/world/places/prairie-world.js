@@ -276,7 +276,8 @@ function build(seed) {
       let m = 0, c = 0; for (let r = Math.max(0, q - 30); r <= Math.min(NA - 1, q + 30); r++) { m += mx[r]; c++; }
       const ends = smooth(700, 3000, edgeDist(AX[q], AZ[q]));
       HW[q] = Math.max(360, m / c + 240 + 70 * n1(q * DT / 5000, 2));
-      BW[q] = (150 + 230 * smooth(-0.25, 0.25, n1(q * DT / 4000, 3))) * ends + 240 * (1 - ends);
+      // (the bluffs: steep enough to read from the air as the valley's walls, cut by the breaks)
+      BW[q] = (95 + 150 * smooth(-0.25, 0.25, n1(q * DT / 4000, 3))) * ends + 240 * (1 - ends);
     }
   }
   let VMAX = 0; for (let q = 0; q < NA; q++) VMAX = Math.max(VMAX, HW[q] + BW[q]); VMAX += 150;
@@ -312,11 +313,22 @@ function build(seed) {
         // (and at the foot of each face, where water seeps out: greener, with trees)
         o.foot = pm * Math.max(smooth(-2.2, -1.1, u1) * smooth(0.0, -0.4, u1), smooth(-2.2, -1.1, u2) * smooth(0.0, -0.4, u2));
       }
+      // the breaks along the river: a belt of higher ground over the valley's bluffs, cut up by ravines (so that the
+      // valley reads as cut into the plain, from afar), with rock and pines on its broken slopes
+      // (none inside the home map, which is as it was)
+      if (s.dAx < VMAX + 1700 && hd > 0) {
+        const top = tab(HW, s.tS) + tab(BW, s.tS), brk = smooth(top + 1700, top + 120, s.dAx) * smooth(top - 100, top + 40, s.dAx) * smooth(10, 210, hd);
+        if (brk > 0) {
+          const g = s.gully;
+          wt += brk * (38 - 44 * g * g) * (0.75 + 0.5 * smooth(-0.3, 0.3, s.mid));
+          o.e = Math.max(o.e, 0.55 * brk * smooth(0.25, 0.6, g));
+        }
+      }
       h += wt * ow;
       // the landmarks standing up out of it
       const ml = mountsAt(x, z);
       // (never inside the home map, which is as it was: they fade in over the first 200 m beyond it)
-      if (ml && ml.length && hd > 0) { o.mh = 0; for (const M of ml) mountApply(M, x, z, s, o); h += o.mh * ow * smooth(0, 200, hd); }
+      if (ml && ml.length && hd > 0) { o.mh = 0; for (const M of ml) mountApply(M, x, z, s, o); h += o.mh * ow * smooth(10, 210, hd); }
     }
     const near = s.dAx < VMAX + 900;
     const hw = near ? tab(HW, s.tS) : 0, bw = near ? tab(BW, s.tS) : 0;
@@ -350,13 +362,14 @@ function build(seed) {
     if (valley && s.dAx < VMAX) {
       const band = smooth(hw - 90, hw + 30, s.dAx) * smooth(hw + bw + 60, hw + bw - 60, s.dAx);
       const dEff = s.dAx - 110 * (s.gully - 0.4) * band;
-      const vm = smooth(hw + bw, hw, dEff);
+      // (steepest under the bluff's top, where a lip of rock stands, easing out onto the floodplain)
+      const vm = 0.68 * smooth(hw + bw, hw + 0.5 * bw, dEff) + 0.32 * smooth(hw + 0.5 * bw, hw - 0.1 * bw, dEff);
       if (vm > 0) { const vl = tab(VL, s.tS); h += (vl + 0.55 * s.det - h) * vm; o.vm = vm; o.vl = vl; o.esc *= 1 - vm; o.bench *= 1 - vm; o.foot *= 1 - vm; }
     }
     return h;
   }
   W.land = land;
-  const needGully = (x, z, dAx) => dAx < VMAX + 300 || edgeDist(x, z) < 4300 || !mountClear(x, z, 0);
+  const needGully = (x, z, dAx) => dAx < VMAX + 1800 || edgeDist(x, z) < 4300 || !mountClear(x, z, 0);
   W.needGully = needGully;
   // the noises at a spot, exactly
   const sampleExact = (x, z, s) => {

@@ -161,20 +161,21 @@ const SUNX = -0.857, SUNZ = 0.514;
 function beyondLook(x, z, h, gx, gz, slope, ridge, glac, on, iceHere, snow, rock, scree, green, M, coarse) {
   const sl = coarse ? slope * 1.2 : slope;
   const sunny = slope > 0.02 ? -(gx * SUNX + gz * SUNZ) / slope * smooth(0.06, 0.3, sl) : 0;
-  const line = 360 + 190 * sunny + 120 * M.gn(x / 2600 + 7.1, z / 2600);
-  const above = smooth(line - 170, line + 50, h);
+  const line = 560 + 230 * sunny + 150 * M.gn(x / 2600 + 7.1, z / 2600);
+  const above = smooth(line - 140, line + 40, h);
   // (below the line: snow only in drifts, more of them near the line; the ground bare scree and turf)
-  const drift = smooth(0.05, 0.45, M.gn(x / 160 - 3.3, z / 160)) * smooth(line - 330, line - 60, h);
+  const drift = smooth(0.1, 0.5, M.gn(x / 160 - 3.3, z / 160)) * smooth(line - 300, line - 40, h);
   let sn = snow * (above + (1 - above) * 0.55 * drift);
   let rk = rock, sc = scree, gr = green, tf = 0;
   if (sl > 0.45) rk = Math.max(rk, smooth(0.62, 1.0, sl));
   const bare = (1 - above) * (on === 0 ? 1 : 0) * (1 - drift);
   sc = Math.max(sc, bare * (0.35 + 0.4 * smooth(0.3, 0.6, sl)));
   if (h > 60) { const alp = bare * smooth(0.7, 0.3, sl) * smooth(60, 120, h) * (0.6 + 0.4 * smooth(-0.3, 0.3, M.gn(x / 420 + 1.7, z / 420))); gr = Math.max(gr, 0.38 * alp); tf = 0.22 * alp; }
-  // rock bands: beds some 15-20 m thick every 60-90 m up, their levels wandering slowly
+  // rock bands: beds some 30 m thick every 90-130 m up, their levels wandering slowly (thick enough for the coarse
+  // whole's 21 m cells to show)
   if (sl > 0.36 && on === 0) {
-    const ph = (h + 30 * M.gn(x / 1100 - 9.2, z / 1100)) / (75 + 15 * M.gn(x / 3000, z / 3000 + 4.4)), t = ph - Math.floor(ph);
-    const band = smooth(0.0, 0.05, t) * smooth(0.27, 0.19, t) * smooth(0.36, 0.6, sl) * smooth(120, 260, h);
+    const ph = (h + 40 * M.gn(x / 1100 - 9.2, z / 1100)) / (110 + 20 * M.gn(x / 3000, z / 3000 + 4.4)), t = ph - Math.floor(ph);
+    const band = smooth(0.0, 0.04, t) * smooth(0.32, 0.24, t) * smooth(0.36, 0.6, sl) * smooth(120, 260, h);
     sn *= 1 - 0.9 * band; rk = Math.max(rk, 0.95 * band);
   }
   // wind-scoured crests (the windward side most, rising with the wind from the west)
@@ -188,7 +189,7 @@ function beyondLook(x, z, h, gx, gz, slope, ridge, glac, on, iceHere, snow, rock
     const mor = smooth(-8, -2, glac) * smooth(5, 1, glac);
     sn *= 1 - 0.9 * mor; sc = Math.max(sc, mor); rk = Math.max(rk, 0.3 * mor);
   }
-  BL.snow = sn; BL.rock = Math.min(1, rk); BL.scree = Math.min(1, sc); BL.green = gr; BL.turf = tf;
+  BL.snow = sn; BL.rock = Math.min(1, rk); BL.scree = Math.min(1, sc); BL.green = gr; BL.turf = tf;     // (green: the turf's colour only)
   return BL;
 }
 
@@ -321,11 +322,11 @@ export function generate(v, seed, progress, info) {
       const patch = low > 0 && fine ? M.fbm(x / 40 + 59.5, z / 40, 3) : 0;
       let green = on === 2 ? 0 : low * smooth(0.5, 0.2, slope) * (0.55 + 0.45 * smooth(-0.3, 0.3, patch));
       // ---- the range beyond the home map as it is seen from afar (see beyondLook)
-      let turf = 0;
+      let turf = 0, alpG = 0;
       const far = smooth(0, 500, -inside(x, z));
       if (far > 0) {
         const B = beyondLook(x, z, h, gx, gz, slope, L.lin(x, z, W_RIDGE), on === 3 || on === 0 ? L.lin(x, z, W_GLACIER) - h : -99, on, iceHere, snow, rock, scree, green, M, coarse);
-        snow += (B.snow - snow) * far; rock += (B.rock - rock) * far; scree += (B.scree - scree) * far; green += (B.green - green) * far; turf = B.turf * far;
+        snow += (B.snow - snow) * far; rock += (B.rock - rock) * far; scree += (B.scree - scree) * far; alpG = B.green * far; turf = B.turf * far;
       }
       // ---- plants: pines from the valley floors up to the tree line, on ground that is not too steep; grass low down
       // (a thick forest low down, thinning to the tree line at about 200 m; the beds of running water are kept clear,
@@ -353,7 +354,7 @@ export function generate(v, seed, progress, info) {
         veg[k * 3] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1)); veg[k * 3 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
         veg[k * 3 + 2] = Math.round(255 * Math.min(1, shrub) * (rock > 0.4 ? 0 : 1));
       }
-      paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree)); paint[k * 4 + 3] = Math.round(255 * Math.min(1, green));
+      paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree)); paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, alpG)));
     }
   }
   if (progress) progress(0.9);
