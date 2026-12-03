@@ -297,13 +297,14 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
       for (const d of this._resolvePass) this.timer.attach(d, nS + 4);
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
+      this._tAir = nS + 6;               // (the flowers' and grass's air, once per instance: only on frames with any drawn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -448,6 +449,8 @@ export class Engine {
       rp.end();
     }
     this.bgFrame = this.bgFrames[cur]; this.cloudCur = prev;
+    // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
+    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? timer.compute(this._tAir) : undefined);
 
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
