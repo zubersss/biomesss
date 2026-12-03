@@ -123,7 +123,7 @@ fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, out
 // the window's own but for the last 64 m.)
 fn worldBlendMat(xz : vec2f, wk : f32) -> f32 {
   let o = outsideBy(xz);
-  if (F.world.z <= 0.0 || o < -420.0) { return wk; }
+  if (F.world.z <= 0.0 || o < -420.0 || o >= 0.0) { return wk; }
   let e0 = -80.0 - 280.0 * textureSampleLevel(tNoise, sTri, wuv(xz, 1900.0) + vec2f(0.61, 0.37), 0.0).r;
   return max(wk, smoothstep(e0, e0 + 60.0, o));
 }
@@ -170,9 +170,11 @@ fn duneAt(q : vec2f) -> vec3f {
 }
 // Crags and ribs (ridged noise, two sizes) and swells (plain noise): x crag, y swell, each about -0.5..0.5.
 // (texel of the first: 1500 m / 256 = 5.9 m; lod is the mip level read)
+// (the smaller ribs are read only while they are bigger than a pixel or a piece: lod under 2.5)
 fn cragAt(q : vec2f, lod : f32) -> vec2f {
   let a = textureSampleLevel(tNoise, sTri, q / 1500.0 + vec2f(0.31, 0.83), lod);
-  let b = textureSampleLevel(tNoise, sTri, q / 420.0 + vec2f(0.67, 0.29), lod - 1.84).g;
+  var b = 0.5;
+  if (lod < 2.5) { b = mix(textureSampleLevel(tNoise, sTri, q / 420.0 + vec2f(0.67, 0.29), lod - 1.84).g, 0.5, smoothstep(1.5, 2.5, lod)); }
   let ra = 1.0 - abs(2.0 * a.r - 1.0); let rb = 1.0 - abs(2.0 * b - 1.0);
   return vec2f((ra * ra - 0.42) * 0.7 + (rb * rb - 0.42) * 0.3, a.a - 0.5);
 }
@@ -184,7 +186,9 @@ fn reliefHeight(xz : vec2f, fw : Far, ob : f32) -> f32 {
   let cell = distance(xz, F.cam.xz) / 66.0;
   // (the dunes, 150 m from crest to crest, while a piece is under a quarter of that; the crags read from the mips that
   // a piece spans, and let go as those become a blur)
-  var h = duneAt(q).x * amp.x * (1.0 - smoothstep(24.0, 40.0, cell));
+  var h = 0.0;
+  let dk = amp.x * (1.0 - smoothstep(24.0, 40.0, cell));
+  if (dk > 0.01) { h = duneAt(q).x * dk; }
   let lod = log2(max(cell * 1.5, 1.0) / 5.86);
   let k = cragAt(q, lod);
   h += (k.x * amp.y * (1.0 - smoothstep(2.5, 4.5, lod)) + k.y * amp.z) ;
@@ -196,7 +200,9 @@ fn reliefSlope(xz : vec2f, fw : Far, ob : f32, px : f32, pxD : f32) -> vec2f {
   let amp = reliefAmp(fw, ob);
   if (amp.x + amp.y + amp.z < 0.01) { return vec2f(0.0); }
   let q = xz + F.world.xy;
-  var g = duneAt(q).yz * amp.x * (1.0 - smoothstep(35.0, 70.0, pxD));
+  var g = vec2f(0.0);
+  let dk = amp.x * (1.0 - smoothstep(35.0, 70.0, pxD));
+  if (dk > 0.01) { g = duneAt(q).yz * dk; }
   let s = max(px * 0.5, 4.0);
   let lod = log2(max(px * 0.5, 1.0) / 5.86);
   let k0 = cragAt(q, lod); let kx = cragAt(q + vec2f(s, 0.0), lod); let kz = cragAt(q + vec2f(0.0, s), lod);
@@ -275,10 +281,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   if (wkM > 0.0) { fw = worldAt(xz); }
   if (wk > 0.0) {
     let cellW = F.world.z / f32(textureDimensions(tWorld).x);
-    let ws = worldShape(xz, clamp(wpx * 0.5, cellW, 6.0 * cellW));
-    var wn = ws.xyz;
-    farHollow = (fw.h - ws.w) * 3.0;
-    wn = normalize(mix(normalize(v.nrm), wn, 1.0 - smoothstep(3.0 * cellW, 6.0 * cellW, wpx * 0.5)));
+    // (only while a pixel spans under three cells or so: further off the cells are too small to show one by one, and
+    // the mesh's smooth shape is as good and costs no reads)
+    var wn = normalize(v.nrm);
+    let near3 = 1.0 - smoothstep(2.0 * cellW, 3.0 * cellW, wpx * 0.5);
+    if (near3 > 0.0) {
+      let ws = worldShape(xz, clamp(wpx * 0.5, cellW, 3.0 * cellW));
+      farHollow = (fw.h - ws.w) * 3.0 * near3;
+      wn = normalize(mix(wn, ws.xyz, near3));
+    }
     // (and the smaller shapes the coarse world has no room for)
     let rs = reliefSlope(xz, fw, outsideBy(xz), wpx, wpxD);
     wn = normalize(wn - vec3f(rs.x, 0.0, rs.y) * wn.y);
@@ -352,7 +363,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let m1 = textureSampleLevel(tNoise, sTri, q / 2600.0 + vec2f(0.11, 0.47), lv);
     let m2 = textureSampleLevel(tNoise, sTri, q / 9100.0 + vec2f(0.73, 0.19), lv - 1.81);
     let ax = vec2f(dot(q, DUNE_DIR), dot(q, vec2f(-DUNE_DIR.y, DUNE_DIR.x)));
-    let st = textureSampleLevel(tNoise, sTri, ax / vec2f(2600.0, 900.0) + vec2f(0.5, 0.3), max(lv - 0.4, 1.0)).g;
+    var st = 0.0;
+    if (F.farMat.x > 0.5) { st = textureSampleLevel(tNoise, sTri, ax / vec2f(2600.0, 900.0) + vec2f(0.5, 0.3), max(lv - 0.4, 1.0)).g; }
     let flat = 1.0 - smoothstep(0.12, 0.45, slope);
     let bare = (1.0 - smoothstep(0.1, 0.5, L.x)) * (1.0 - smoothstep(0.1, 0.5, L.y));
     // pavement: dark gravel over level hard ground
