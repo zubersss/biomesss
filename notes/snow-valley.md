@@ -17,19 +17,21 @@ the floor were ruled lines.
 Every new term is outside `if (fine)` and uses wavelengths of 90 m or more, so the coarse world (fine = false) and
 the rivers' point ground carry it too:
 
-1. **Each wall wanders on its own.** `half = 142 + 60*smooth(0, vlen/2, s) + 230*lane4 + 60*lane3`
+1. **Each wall wanders on its own.** `half = 142 + 60*smooth(0, vlen/2, s) + 150*lane4 + 60*lane3`
    (lane 4: fbm x/300; lane 3: fbm x/1100). The plan said "45 -> about 100-120" and "about 60", but those numbers
    assumed noise of about +-1. These fbm lanes have a standard deviation of 0.12 (1st to 99th percentile -0.27 to
-   +0.27, measured on 20,000 spots). With the plan's numbers the edge would move about 5-8 m. With 230 on lane 4 the
-   floor's edge moves about +-31 m per side at the 1st/99th percentile. Lane 3 stays at the plan's 60 (see
-   "pines" below for why it is not larger).
+   +0.27, measured on 20,000 spots). With the plan's numbers the edge would move about 5-8 m. With 150 on lane 4 the
+   floor's edge moves about +-20 m per side at the 1st/99th percentile (+-31 m with the first version's 230, which
+   made some walls too steep: see "Review round 1"). Lane 3 stays at the plan's 60 (see "pines" below for why it is
+   not larger).
 2. **The wall starts softly.** In place of `t = max(0, d - e)/900` there is a C1 quadratic ramp over 30 m
-   (`u = d - e`; 0 for u <= -15, (u+15)^2/60 up to u = 15, then u). Its start `e = max(45, half/2 + 25*n90)` is moved
+   (`u = d - e`; 0 for u <= -15, (u+15)^2/60 up to u = 15, then u). Its start `e = max(45, half/2 + 15*n90)` is moved
    by a new 90 m noise (lane 5 of the home fields: fbm x/90, 2 octaves, seed + 17). The max(45) and the ramp's
    -15 m keep t exactly 0 within 30 m of the line.
-3. **The steps and the moraine end raggedly.** `s' = s + 150*n90*smooth(30, 90, d)` (+-40 m at the percentiles).
-   The same s' feeds `floorAt` and the moraine term `mo = |s' - (sLake+150)|`. The floor height beside the line
-   follows (`half` still uses the unshifted s).
+3. **The steps and the moraine end raggedly.** `s' = s + 110*n90*smooth(30, 90, d)*(1 - smooth(e+15, e+95, d))`
+   (+-30 m at the percentiles on the floor, fading out over 80 m up the wall). The same s' feeds `floorAt` and the
+   moraine term `mo = |s' - (sLake+150)|`. The floor height beside the line follows (`half` and `e` use the unshifted
+   s).
 4. **The coarse world gets the lake basin's 90 m shore noise too.** It was `fine ? fbm(x/90...) : 0`. Now it is the
    same in both. The window's ground is unchanged by this. It only brings the coarse world's lake edge closer to the
    window's.
@@ -87,13 +89,16 @@ layers, paint, soil, plants; sources identical).
 
 **coarse-match, home spots** (`node tools/coarse-match.mjs snow 11116,10296 10556,11006 10146,11546`):
 
-| window | base mean / p99 | now mean / p99 |
-|---|---|---|
-| 10368, 9600 | 0.67 / 2.6 m | 0.75 / 2.8 m |
-| 9600, 10368 | 0.55 / 2.3 m | 0.63 / 2.4 m |
-| 9216, 10752 | 0.59 / 2.4 m | 0.65 / 2.4 m |
+| window | base mean / p99 | first version (ae65b48) | now mean / p99 |
+|---|---|---|---|
+| 10368, 9600 | 0.67 / 2.6 m | 0.75 / 2.8 m | 0.69 / 2.6 m |
+| 9600, 10368 | 0.55 / 2.3 m | 0.63 / 2.4 m | 0.57 / 2.3 m |
+| 9216, 10752 | 0.59 / 2.4 m | 0.65 / 2.4 m | 0.60 / 2.4 m |
 
-**This acceptance item is not met strictly: +0.06-0.08 m mean, up to +0.2 m at p99.** I traced it:
+maps-stats' whole world over the home window: base 0.74 / 2.5 m, first version 0.79 / 2.6, now 0.75 / 2.5.
+
+**Not met strictly, but now within 0.01-0.02 m of base on average and equal at p99.** The rest of this section is
+the trace I made on the first version (+0.06-0.08 m):
 - The bare ground alone accounts for +0.07 of it (0.44 -> 0.51 m). The rest comes through snow depth, which follows
   slope.
 - A map of the errors shows them spread evenly over the walls, not at a seam or a crease. They come from the
@@ -103,22 +108,21 @@ layers, paint, soil, plants; sources identical).
   worse (0.76 / 0.63 / 0.65).
 - Each new term adds a little: the 90 m edge jitter +0.04 (it was 45; cut to 25 for this), the s' shift +0.02, the
   wall wander +0.02.
-- maps-stats' whole world over the home window: 0.74 -> 0.79 m mean, 2.5 -> 2.6 m p99.
 
 These are averages of tens of centimetres on 21 m cells, blended over the window's last 64 m. Nothing in the
 pictures shows a step. Removing the error entirely would mean taking out the very terms the package asked for.
 
 **maps-stats snow** (`node tools/tests/maps-stats.mjs snow`):
 - loose snow steeper than it stands: 0 (base 0); towers 0
-- snow cells 858,902 -> 850,568
-- lake ice cells 4,301 -> 4,155 (-3.4 %, within the 10 % bound)
+- snow cells 858,902 -> 860,356
+- lake ice cells 4,301 -> 4,179 (-2.8 %, within the 10 % bound)
 - seams 0.00 m; `all well`
 - Build time for the window: unchanged within this machine's noise. Base min 1897-2199 ms, now 2014-2171 ms over
   3 x 6 builds in one process. homeGround itself is 8-16 % quicker (see 5. above), and the fields' lattice takes
   +5 ms for its 6th lane.
 
 **mapview** (`node tools/mapview.mjs snow home.png home` / `world`):
-- Plants on the home map: pine 11,077 -> 11,505 (+3.9 %), shrub 7,787 -> 8,510, grass 53,653 -> 50,059.
+- Plants on the home map: pine 11,077 -> 11,269 (+1.7 %), shrub 7,787 -> 8,130 (+4.4 %), grass 53,653 -> 50,778 (-5.4 %).
 - Pictures: notes/snow-valley/home-map.jpg, world-map.jpg and pines.jpg.
 - The walls and the rock line wander, each side on its own.
 - The straight bands across the floor at the moraine and the lake step are gone.
@@ -127,16 +131,16 @@ pictures shows a step. Removing the error entirely would mean taking out the ver
 - The world map differs from base only inside the home map plus its 1000 m skirt (pixel bbox 392-633 of 1024). The
   rivers elsewhere are unchanged.
 
-**plants-draws snow** (`?heights=0,60,300`, base -> now):
+**plants-draws snow** (`?heights=0,60,300`; base = the dev branch tip 2b3ecc6 served on 8081 -> this branch):
 
 | height | trees sent | trees shown | small plants | grove cards | all tris |
 |---|---|---|---|---|---|
-| 0 m | 3503 -> 3640 (+3.9 %) | 2945 -> 3064 (+4.0 %) | 1191 -> 1343 | 10240 -> 10281 | 481,882 -> 485,251 (+0.7 %) |
-| 60 m | 3595 -> 3740 (+4.0 %) | 3015 -> 3142 (+4.2 %) | 1193 -> 1359 | 10240 -> 10281 | 493,254 -> 497,371 (+0.8 %) |
-| 300 m | 3724 -> 3857 (+3.6 %) | 3003 -> 3111 (+3.6 %) | 1017 -> 1117 | 10240 -> 10281 | 453,540 -> 454,987 (+0.3 %) |
+| 0 m | 3503 -> 3666 (+4.7 %) | 2945 -> 3085 (+4.8 %) | 1191 -> 1303 | 10240 -> 10253 | 481,882 -> 489,814 (+1.6 %) |
+| 60 m | 3595 -> 3762 (+4.6 %) | 3015 -> 3158 (+4.7 %) | 1193 -> 1312 | 10240 -> 10253 | 493,254 -> 501,560 (+1.7 %) |
+| 300 m | 3724 -> 3877 (+4.1 %) | 3003 -> 3129 (+4.2 %) | 1017 -> 1097 | 10240 -> 10253 | 453,540 -> 460,276 (+1.5 %) |
 
-Plant triangles in views-snow (index-verts / 3): start 236,484 -> 243,993 (+3.2 %), down 300,867 -> 302,582
-(+0.6 %), ridge 196,740 -> 205,108 (+4.3 %). All within +5 %. Plant draws per frame fell by one at 0 and 60 m.
+Plant triangles in views-snow (index-verts / 3): start 236,484 -> 243,562 (+3.0 %), down 300,867 -> 296,246
+(-1.5 %), ridge 196,740 -> 203,989 (+3.7 %). All within +5 %.
 
 How the tree count was kept in bounds: the first version (floor base 150, lane 3 x150) sent 14 % more trees. The
 pines grow on the floor and on gentle wall feet, and a wider floor in places adds more forest than a narrower one
@@ -145,11 +149,12 @@ in the start view's wedge. The proxy gave base 3395 against a real 3503, and +8.
 The result is floor base 142 and lane 3 x60.
 
 **Invariants** (the script is below; base = 92593f4):
-- 8,373 points within 30 m of the valley's line, every 6 m along it: largest height change 0.0002 m.
+- 8,373 points within 30 m of the valley's line, every 6 m along it: largest height change 0.0002 m (the
+  blended lattice distance can read a hair over 30 m where the exact one is under).
 - floorAt is the same function.
 - The start's ground (1404, 1716) is 111.9423 m before and after.
 - LAKE_LEVEL is 121, and sBed and SPRING are identical.
-- Lake ice is -3.4 % (maps-stats).
+- Lake ice is -2.8 % (maps-stats).
 
 So the stream, its bed and spring, snow-net's `homeFloorAt(s)`, the start and the lake level are as they were.
 
@@ -164,10 +169,12 @@ label in the corner (pixels 44-109 x 522-534).
   with dead-straight sides and a square corner where the lake step ends; after, a U-shaped trough with ragged snow
   and rock and no rectangle.
 - `notes/snow-valley/ridge.jpg`: the rectangular block of forest with a straight top edge on the far valley wall
-  (look-1's 'canopy rectangle') is gone.
+  (look-1's 'canopy rectangle') is gone. So is the pale diagonal smear that the first version had down the far wall
+  to the lake shore (a steep sun-lit face: see "Review round 1").
 - `notes/snow-valley/mouth.jpg`: before, the player stands in the stream bed (a dark sheet and the aim ring);
   after, they stand on the grass of the green valley mouth among pines. A big pine stands close on the right.
-- villages-view snow (run only): the home village stands on the floor among the pines (home60).
+- villages-view snow (run only): the home village stands on the floor among the pines, at the same spot as in base
+  (plan.home [2, "square", 1298, 1931]).
 - start and down: the same views as before, with slightly different wall feet.
 - `notes/snow-valley/far-forest.jpg`: the look-9 stills (crops of the forest below the start).
 
@@ -179,12 +186,43 @@ unchanged (that is round 3's change: look-9). The frame times are unchanged: thi
 
 ## Risks
 
-- The plants on the floor changed (+3.9 % pines on the home map; trees sent +3.6-4.0 %). Shrubs grew more (+9 %),
-  grass fell (-7 %).
-- The coarse world agrees with the window 0.06-0.08 m less well on average near home (see above).
-- Lake ice is 3.4 % smaller (more of its edge is now wall).
+- The plants on the floor changed (+1.7 % pines on the home map; trees sent +4.1-4.7 %, close to the +5 % bound).
+  Shrubs +4.4 %, grass -5.4 %.
+- The coarse world agrees with the window 0.01-0.02 m less well on average near home (0.06-0.08 in the first
+  version). It is a documented trade-off; no seam shows.
+- Lake ice is 2.8 % smaller (more of its edge is now wall).
+- Walls: the steepest face at 6 m is tan 1.68 (base 1.41); 32 cells over 1.5 (base 0). Nothing slumps: 0 loose
+  snow too steep, 0 towers.
+- The home village's spot is chosen by folk.js `_homeSpot` from the window as built (flat, dry, in sight, not
+  wooded). Any change to the floor can move it. In the first version it moved to (1696, 1277), past the lake; now it
+  is back at base's (1298, 1931).
 - Any home-map spot taken from absolute coordinates on the wall moves a little. The ridge standpoint in views-snow
-  stands 7 m lower than before (274.7 against 281.7 m), still high on the flank.
+  stands 2.6 m lower than before (279.1 against 281.7 m).
+
+## Review round 1 (on ae65b48)
+
+1. **Walls much steeper in places: confirmed and fixed.** My census of homeGround at 6 m over the home map (the
+   largest of the four one-sided differences, so it reads a little differently from the reviewer's):
+
+   | | cells tan > 1.5 | tan > 1.8 | steepest |
+   |---|---|---|---|
+   | base | 0 | 0 | 1.41 |
+   | ae65b48 | 610 | 89 | 2.13, at (1611, 1713) by the lake |
+   | now | 32 | 0 | 1.68 |
+
+   All three new terms tilted the walls (each alone took about half of the excess away). The along-valley shift
+   s' was the least needed of them: away from the floor it moved the floor level a whole wall stands on (+0.3 of
+   slope where the floor falls at 0.1) and made the moraine's end a steep face by the lake, which was the
+   steepest spot. It now fades out over 80 m above the floor's edge, and its factor is 110 (was 150). The wall
+   wander is 150 (was 230; the floor's edge still moves about +-20 m per side), and the edge's 90 m jitter is 15
+   (was 25). The pale diagonal smear in the ridge view was that steep sun-lit face; it is gone (ridge.jpg). The
+   1000 m view still reads as a U-trough (air1000.jpg).
+2. **Coarse against window: re-measured** (table above). It is now within 0.01-0.02 m of base on average and
+   equal at p99. The trade-off stays in Risks.
+3. **The home village moved: now back.** At ae65b48 plan.home was [2, "square", 1696, 1277]; now it is
+   [2, "square", 1298, 1931], as in base. It is chosen by folk.js `_homeSpot` over the window as built (not from the
+   coarse world), which is why the floor's shape moves it.
+4. **The hash: updated** (below).
 
 ## For the coordinator when merging
 
@@ -192,7 +230,7 @@ unchanged (that is round 3's change: look-9). The frame times are unchanged: thi
 - `homeFields` now has 6 lanes (C = 6) and a new `all()`. `get()` is unchanged, so snow.js's two `F.get(.., 0/1)`
   callers are unaffected.
 - The snow hash in `tools/home-hash.mjs` changes on purpose: snow
-  `damp:484f4174da ground:c0826f0b7f ice:75a5a0128d layers:ffd20171f6 paint:748a1e7d85 soil:eef9054092 plants:571d762f8c sources:a3da5c2b88`.
+  `damp:5bec2cff0d ground:f3e989194d ice:5fbbd148e1 layers:146875e77c paint:3c8db40f0d soil:81ac4f97ff plants:a3e8f57367 sources:a3da5c2b88`.
 - views-snow's mouth view moved: compare it with the new standpoint, not with old pictures.
 - far-forest.js is a measuring test only. It changes `engine.farView[3]` and `parts.trees/groves/plants` during the
   run and puts them back.
