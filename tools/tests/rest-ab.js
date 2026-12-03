@@ -36,7 +36,7 @@ const SC = {
   ice: async () => { B({ kind: 5, x: drySpot[0], z: drySpot[1], r: 10, s: 1, mode: 0.5, y: 2 }); await run(10); B(); await run(14); },
   fireSnow: async () => { B({ kind: 2, x: snowSpot[0], z: snowSpot[1], r: 10, s: 3000, mode: 1 }); await run(12); B(); await run(14); },
   burn: async () => { g.world.wind = [6, 1]; B({ kind: 2, x: drySpot[0], z: drySpot[1], r: 10, s: 3000, mode: 1 }); await run(12); B(); await run(14); },
-  rain: async () => { g.world.rain = 0.0004; await run(10); g.world.rain = 0; await run(14); },
+  rain: async () => { g.world.rain = 0.004; await run(10); g.world.rain = 0; await run(14); },
   rewind: async () => { B({ kind: 3, x: drySpot[0], z: drySpot[1], r: 12, s: 2 }); await run(8); B({ kind: 16, x: drySpot[0], z: drySpot[1], r: 25, s: 1, mode: 2 }); await run(8); B(); await run(10); },
   slow: async () => { B({ kind: 16, x: wetSpot[0], z: wetSpot[1], r: 25, s: 0.8, mode: 0 }); await run(8); B(); await run(12); },
   portal: async () => { const [x2, z2] = inMap(wetSpot[0] + 90, wetSpot[1]); g.world.portals = new Float32Array([wetSpot[0], wetSpot[1], 12, 1, x2, z2, 0, 1]); await run(10); g.world.portals = world0.portals; await run(14); },
@@ -96,6 +96,9 @@ for (const name of want) {
     for (const st of sim.stills) { const r = { i0: 0, j0: 0, w: n, h: n }; sim.writeRect(st.tex, n, 1, st.bytes, sim.makeRect(st.name, n, 1, r), r); }
     sim.rest = restOn; sim.reset();
     const t0 = performance.now();
+    // (first let the tiles come to rest: a reset works every tile in full for two runs, and the ground state counts
+    // two quiet runs before its marks rest; what a scenario then brings must wake them)
+    await h.run(12);
     await SC[name]();
     h.clearBrushes(); restoreWorld();
     await g.device?.queue?.onSubmittedWorkDone?.();
