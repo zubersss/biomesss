@@ -38,7 +38,15 @@ Add-ons sent: merge-1 (far light mirrored at the rim) to ground-shader; near-3 (
 plants-folk. The quality audit is AUDIT-227.md; round 1's quality packages and what waits for round 2 are at the end
 of PLAN-227.md.
 
-Review before merge: `tools/workflows/review-branch.js` (args: name, branch, worktree, base_sha, base_port,
+Round 1 progress (13:35 UTC): merged into the dev branch after review and fixes: land-lod (bf61dd4), measure
+(52f8172), governor (f3275b1). Reviews now run in reviewer cloud sessions (tools/workflows/reviewer-brief.md; this
+container's two local review workflows overloaded it to a load of 20); the implementing session checks each finding
+itself and fixes or rebuts it, which replaces a separate sceptic. Reviewer sessions: land-lod
+session_01R5Bri22Z8bbb54hZiPR8hX, measure session_01R5Bri36BT3x5rNW69p8p1h, ground-shader
+session_01R5Bri4UfphLST9uNTvrBat (verdict merge, one small fix asked), villages-life session_01R5Bri3bVJXjrbUHVRedh4u.
+sim-tiles' destroy must sweep this.scratch, this._moveRes and shiftUBO (window-move makes them at load on worlds).
+
+Review before merge (local variant): `tools/workflows/review-branch.js` (args: name, branch, worktree, base_sha, base_port,
 branch_port, scratch, spec, notes, round): check the branch out in a worktree with the dev branch merged in, build
 it into its own dist, serve it on another port, run the workflow, send the confirmed findings to the session to fix.
 
