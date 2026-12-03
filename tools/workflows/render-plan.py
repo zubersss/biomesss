@@ -9,6 +9,8 @@ r = d.get('result', d)
 if isinstance(r, str):
     r = json.loads(r)
 plan, ver = r['plan'], r.get('verified') or []
+if r.get('verifiedFile'):
+    ver = json.load(open(r['verifiedFile'])) + ver
 crits = r.get('critiques') or ([r['critique']] if r.get('critique') else [])
 ledger = (r.get('ledger') or {}).get('items') or []
 out = []

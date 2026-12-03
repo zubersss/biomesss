@@ -48,6 +48,7 @@ const VERD = {
 
 phase('Verify')
 const given = new Map((A.verified || []).map(v => [v.lens, v]))
+for (const L of (A.verifiedLenses || [])) given.set(L, { lens: L, file: A.verifiedPath })   // verdicts in a file the agents read
 const todo = (A.lenses || []).filter(L => !given.has(L))
 if (given.size) log(`verdicts from sceptic sessions: ${[...given.keys()].join(', ')}; read-only sceptics for: ${todo.join(', ') || 'none'}`)
 const checks = await parallel(todo.map(L => () => agent(`${CTX}
@@ -56,9 +57,13 @@ the code (and in the evidence it cites, where you can read it): is it real on ${
 (say how you would estimate it), would the fix keep the look and the physics, is there a smaller or safer fix, is it already handled
 somewhere? Default to refuted=true when you cannot confirm it from the code. Give every finding a verdict, by its id.`,
   { label: `verify:${L}`, phase: 'Verify', schema: VERD })))
-const verified = (A.lenses || []).map(L => given.has(L) ? given.get(L)
+const verifiedRaw = (A.lenses || []).map(L => given.has(L) ? given.get(L)
   : { lens: L, ...(checks[todo.indexOf(L)] || { verdicts: [], summary: 'sceptic failed: use the auditor\'s findings as they are, marked unverified' }) })
-log(`verified: ${verified.map(v => `${v.lens} ${v.verdicts.filter(x => !x.refuted).length}/${v.verdicts.length}`).join(', ')}`)
+const inFile = verifiedRaw.filter(v => v.file).map(v => v.lens)
+const verified = verifiedRaw.filter(v => !v.file)
+log(`verified: ${verified.map(v => `${v.lens} ${v.verdicts.filter(x => !x.refuted).length}/${v.verdicts.length}`).join(', ')}${inFile.length ? `; in ${A.verifiedPath}: ${inFile.join(', ')}` : ''}`)
+const VERIFIED_TEXT = (inFile.length ? `For lenses ${inFile.join(', ')}: the verdicts of sceptic CLOUD SESSIONS (each re-ran the numbers and pictures) are in the JSON file ${A.verifiedPath} (an array of {lens, verdicts, summary}); READ THAT FILE IN FULL before anything else.\n` : '')
+  + (verified.length ? `For the other lenses, the read-only sceptics' verdicts:\n${JSON.stringify(verified, null, 1)}` : '')
 
 const PLAN = {
   type: 'object',
@@ -111,7 +116,7 @@ const LEDGER = {
 }
 const ledger = await agent(`${CTX}
 THE SCEPTICS' VERDICTS ON THE AUDIT, lens by lens:
-${JSON.stringify(verified, null, 1)}
+${VERIFIED_TEXT}
 
 You are the JUDGE between lenses. Several auditors looked at the same build from different sides, so the same defect can appear under
 two ids, and two lenses can contradict each other (one says a cost is real, another refuted it). Build one ledger: merge duplicates
@@ -123,7 +128,7 @@ log(`ledger: ${ledger ? ledger.items.length + ' items, ' + ledger.items.filter(x
 
 const planPrompt = (extra) => `${CTX}
 THE SCEPTICS' VERDICTS ON THE AUDIT (use the sceptic's severity and better fix; do not plan refuted findings):
-${JSON.stringify(verified, null, 1)}
+${VERIFIED_TEXT}
 
 THE JUDGE'S LEDGER (duplicates across lenses merged, contradictions settled; where it differs from a single sceptic, follow it):
 ${JSON.stringify(ledger, null, 1)}
@@ -209,4 +214,4 @@ ${JSON.stringify(critiques, null, 1)}
 
 Produce the FINAL plan.`), { label: 'plan:final', phase: 'Plan', schema: PLAN })
 
-return { plan: finalPlan || draft, draft, drafts, critiques, critique: critiques[0], ledger, verified }
+return { plan: finalPlan || draft, draft, drafts, critiques, critique: critiques[0], ledger, verified, verifiedFile: inFile.length ? A.verifiedPath : null }
