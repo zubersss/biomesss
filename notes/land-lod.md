@@ -86,7 +86,27 @@ worlds built at their home windows). Pieces of 512 triangles each; "floor" is ra
 
 ## Pictures
 
-PICTURES
+1204x540, before (build 230) and after, same scripts, software GPU. Note: this container's picture is 540 px tall, so
+range0 here is already 27 (the floor's value), the hardest case for the look.
+
+| views | mean / max difference (0-255), share of pixels over 8 | seen |
+|---|---|---|
+| views-high prairie 300 m out / down | 1.07 / 1.63; 1.0 % / 1.6 % | same; faint sub-pixel shading on the far hill and rocks |
+| views-high prairie 1000 m out / down | 0.66 / 0.51; 0.1 % | same |
+| views-prairie start, feet, knoll | 0.08, 1.97, 2.08 | same (differences are grass sway and timing) |
+| views-desert start, dunes, mesa | 0.43, 0.15, 0.39 | same (the first dunes/mesa run differed: the rig's probe put the player at another height in one of the runs, not the drawing; rerun matched) |
+| views-snow start, ridge, down | 0.49, 1.41, 0.52 | same |
+| ?place=test, 2 m and 300 m | 0.17-0.99 | same |
+
+Maximum differences of ~100-140 are single pixels at cloud edges and grass blades (temporal noise). No cracks, no
+holes, no pops in any. Committed: `notes/land-lod/prairie-300m-before-after.jpg`,
+`notes/land-lod/desert-mesa-before-after.jpg` (top before, bottom after).
+
+Other checks: world-walk.js on the prairie (two window moves, pictures after: no cracks), world-keep.js (ok: true).
+`?lod3d=0` runs (300 m: 526k triangles against 444k with it on, 648k before). `?present=canvas` does not start on
+this container's software GPU for the old build either ("device destroyed"), so `_fitCanvas` was checked with the
+read-back presenter set aside for the call: levels 4 and 3 keep the canvas 1204x540; 5 gives 674x302, 6 gives 602x270
+(the render size), the targets and cw/ch stay 1204x540; with the read-back presenter nothing changes.
 
 ## What the next Quick check should show
 
