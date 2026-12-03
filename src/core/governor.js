@@ -34,6 +34,15 @@
 //     late frames, it stops trying for longer and longer.
 //   - A knob that went up and had to come down again soon waits twice as long before its next try.
 //   - The physics is never a knob that can reach "off": its cheapest level is still a running simulation.
+//   - Steps are chosen by look lost per ms saved (loss / learned saving): a knob found to save nothing sinks to
+//     the end. Until a step's saving is measured, the order is the one designed by loss alone.
+//   - A trial is judged only on a scene that held still enough (the eye moved less than max(40 m, half its height
+//     over the land), turned less than 30 degrees, no cast began): otherwise it is kept and nothing is learned.
+//   - Far over the ceiling (1.4 x) it does not walk down a step a second: the best knob jumps by up to 3 levels
+//     (resolution straight to the level whose pixels fit), judged after 4 + 12 frames.
+//   - The clock is read from the mean of the last 16 readings of the reference stage. A reading that says the
+//     clock fell while the rest of the GPU's work did not grow (a power slowing that stage, not the phone) is held.
+//   - The levels it settles on are remembered per place (localStorage) and are where the next visit starts.
 // Without a GPU stopwatch it falls back to the finish time, and learns the idle plateau from savings that
 // saved nothing.
 
@@ -42,6 +51,21 @@ import { Ring } from './stats.js';
 const SETTLE = 8;      // frames to ignore after a change
 const MEASURE = 24;    // frames to measure a trial over (a multiple of 4: slow fields run every 4th frame)
 const LATE_MEASURE = 120;   // and when the question is whether late frames stopped
+const JUMP_SETTLE = 4, JUMP_MEASURE = 12;   // a jump out of a big overload is judged sooner
+const OVERLOAD = 1.4;       // work over this many ceilings is a big overload: jump, and learn nothing from it
+const RANK_GAIN = 1.0;      // the saving a step is ranked with until it has been measured (so the designed order holds)
+const TURN = 30 * Math.PI / 180;
+const HOLD_MAX = 240;       // a reference reading is held at most this many readings in a row (8 s)
+
+// The newest n values, with a mean and the newest taken back (pop). No allocation.
+class Window {
+  constructor(n) { this.a = new Float32Array(n); this.n = n; this.i = 0; this.count = 0; }
+  push(v) { if (this.count < this.n) this.count++; this.a[this.i] = v; this.i = (this.i + 1) % this.n; }
+  last() { return this.a[(this.i - 1 + this.n) % this.n]; }
+  pop() { if (!this.count) return; this.i = (this.i - 1 + this.n) % this.n; this.count--; }
+  mean() { if (!this.count) return 0; let s = 0; for (let j = 0; j < this.count; j++) s += this.a[(this.i - 1 - j + 2 * this.n) % this.n]; return s / this.count; }
+  clear() { this.i = 0; this.count = 0; }
+}
 
 export class Governor {
   constructor(opt = {}) {
@@ -54,7 +78,12 @@ export class Governor {
     this.satUtil = opt.satUtil ?? 0.80;       // GPU busy for more than this share of the frame, for half a second: no faster clock left
     this.ref = 0;                             // time of the reference stage at full clock, ms (0 = not known)
     this.busy = new Ring(64); this.works = new Ring(64); this.lastRef = 0;
-    this.clock = 0; this.work = 0; this.util = 0; this.utilLong = 0;
+    this.work = 0; this.util = 0; this.utilLong = 0;
+    this.refs = new Window(16);               // the last 16 accepted readings of the reference stage (lastRef is their mean)
+    this._raw = new Ring(8); this._rest = new Ring(8);   // the newest 8 readings, and busy minus the reference stage
+    this.holdRef = 0; this.holdRest = 0;      // the reference stage and the rest of the work just before a hold began
+    this.held = 0; this.heldAt = -1e9; this.heldCount = 0;   // readings held in a row; the frame of the last one held; how many in all   // readings held in a row; the frame of the last one held; how many in all
+    this.clockMax = 0; this._clkWin = 0; this._clkWins = new Ring(60);   // the highest clock over about the last minute
     // ---- steering on finish time (fallback)
     this.limit = opt.limit ?? 30.0;           // a total above this risks a late frame
     this.budget = opt.budget ?? 27.0;         // step down when the busy end of the window passes this
@@ -78,15 +107,30 @@ export class Governor {
     this.kindBlocked = { pixels: 0, work: 0, page: 0 };   // frame number until which a kind is known not to help
     this.changes = 0;
     this.lastReason = '';
+    // ---- what the eye is doing (from setContextSource; one object, filled in place every frame)
+    this.ctx = { above: 0, x: 0, z: 0, yaw: 0, casting: false, place: '' };
+    this._ctxFn = null;
+    // ---- levels remembered per place
+    this.memory = !!opt.memory;               // main decides (off under ?nogov, ?res, ?sched, software GPU; on with ?govmem=1)
+    this.version = opt.version || 0;
+    this.storage = opt.storage !== undefined ? opt.storage : (typeof localStorage !== 'undefined' ? localStorage : null);
+    this.benching = false;                    // a benchmark is running: nothing is remembered or loaded
+    this.place = '';
+    this._dirty = false; this._savedAt = 0;
+    this._freshFrom = 0;                      // frame from which work readings are after the last change
+    this._snapKind = ''; this._snapRef = 0; this._snapRest = 0;   // the last change ('up', 'down' or 'jump'), and the reference stage and the rest of the work just before it
   }
 
   // levels: number of levels. loss: array (length levels-1) of visual loss for stepping from level i to i+1.
   // apply(level): makes it so, without allocating or compiling anything.
   // gain: first guess of what one step saves (ms of work at full clock; ms of finish time in the fallback).
-  addKnob({ name, kind, levels, level = 0, loss, apply, gain = 1.0, min = 0 }) {
-    const k = { name, kind, levels, level, min, loss: loss || new Array(levels - 1).fill(1), apply,
+  // pixels (optional): per level, the share of the full picture's pixels it draws (a big overload jumps to the level that fits).
+  // context(ctx, knob) (optional): called every frame after the context is filled (may swap knob.loss for another
+  // array, or set knob.rankGain: the saving its steps are ranked with until measured, 1 by default).
+  addKnob({ name, kind, levels, level = 0, loss, apply, gain = 1.0, min = 0, pixels = null, context = null, rankGain = RANK_GAIN }) {
+    const k = { name, kind, levels, level, def: level, min, loss: loss || new Array(levels - 1).fill(1), apply, pixels, context,
       gainMs: new Float32Array(Math.max(1, levels - 1)).fill(gain), gainKnown: new Uint8Array(Math.max(1, levels - 1)),
-      blockedUntil: 0, backoff: 150, uselessUntil: 0, lastUp: -1e9 };
+      rankGain, blockedUntil: 0, backoff: 150, uselessUntil: 0, lastUp: -1e9 };
     this.knobs.push(k);
     apply(level);
     return k;
@@ -95,6 +139,10 @@ export class Governor {
 
   // Sets a knob directly (benchmark, or a fixed setting). The governor leaves trials alone meanwhile.
   force(name, level) { const k = this.knob(name); if (k && k.level !== level) { k.level = level; k.apply(level); } this.trial = null; this.wait = SETTLE; }
+  // fn(ctx) fills ctx = { above (m over the land), x, z (world m), yaw (rad), casting (bool), place (id) } in place, once a frame.
+  setContextSource(fn) { this._ctxFn = fn; }
+  // The clock the GPU runs at now, as a share of its full clock (from the reference stage).
+  get clock() { return this.ref > 0 && this.lastRef > 0 ? Math.min(1, this.ref / this.lastRef) : 0; }
 
   // Forgets recent readings (after the benchmark has been adding load of its own) and waits for fresh ones.
   settle() { this.busy.clear(); this.works.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame; }
@@ -103,16 +151,63 @@ export class Governor {
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)
   workSample(busy, refMs) {
-    if (refMs > 0) { this.lastRef = this.lastRef > 0 ? this.lastRef * 0.7 + refMs * 0.3 : refMs; }
+    if (refMs > 0) this._reading(refMs, busy);
     if (!(busy > 0) || !(this.lastRef > 0) || !(this.ref > 0)) return;
-    const clock = Math.min(1, this.ref / this.lastRef);
-    if (this.lastRef < this.ref) this.ref += (this.lastRef - this.ref) * 0.02;      // it can run faster than was learned: take that on, gently
-    this.busy.push(busy); this.works.push(busy * clock); this.clock = clock;
+    const clock = this.clock;
+    this.busy.push(busy); this.works.push(busy * clock);
+    if (clock > this._clkWin) this._clkWin = clock;
+  }
+
+  // One reading of the reference stage. lastRef is the mean of the last 16 accepted readings (Chrome may round
+  // timestamps to 0.1 ms, so a mean, not a median), and ref follows it down if the GPU runs faster than was learned.
+  // Readings are held (not accepted) while the newest 4 are more than a quarter slower than the 4 before them but the
+  // rest of the GPU's work grew by less than 0.4 of that: a power (time, portals) slowing that one stage, not the
+  // phone clocking down (which slows every stage alike); the readings that began it are taken back. Both are compared
+  // with their level just before, not with medians of the last seconds: after a big saving the phone clocks down and
+  // the rest of the work grows back to where it was, which a median of the heavier seconds before would take for no
+  // growth. Just after a step down, the newest 4 are compared with the moment of the change instead (see below).
+  _reading(refMs, busy) {
+    const P = this._raw, R = this._rest;
+    P.push(refMs); R.push(Math.max(0, busy - refMs));
+    if (this.held >= HOLD_MAX) { this.held = 0; this.refs.clear(); }     // held too long to be a power: the stage really is slower now
+    if (this.refs.count > 0 && P.count === P.n) {
+      let ref = 0, refBefore = 0, now = 0, before = 0;
+      for (let j = 0; j < 4; j++) { ref += P.last(j); refBefore += P.last(j + 4); now += R.last(j); before += R.last(j + 4); }
+      let hold = false;
+      if (this.held) {
+        const grew = ref / 4 / this.holdRef;
+        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+      } else if (this.frame - this._freshFrom > P.n || this._snapKind === 'up') {
+        // the newest 4 against the 4 before them (a step up adds work and makes the phone clock up: neither looks like a hold)
+        this.holdRef = refBefore / 4; this.holdRest = before / 4;
+        const grew = ref / 4 / this.holdRef;
+        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+      } else if (this._snapKind === 'down' && this._snapRef > 0 && this._snapRest > 0) {
+        // Just after a step down the rest of the work fell, so it is not compared with the 4 before. Instead, against
+        // the moment of the change: the phone clocking down slows the stage and the rest alike (their ratio keeps,
+        // less what the step saved), while a power slows the stage alone.
+        const grew = ref / 4 / this._snapRef;
+        if (grew > 1.25 && (now / ref) < 0.75 * (this._snapRest / this._snapRef)) { this.holdRef = this._snapRef; this.holdRest = this._snapRest; hold = true; }
+      }
+      // (after a jump nothing is judged for a moment: the phone clocks down hard after it, and the rest of the work fell by half or more)
+      if (hold) {
+        if (!this.held) { for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) this.refs.pop(); this.lastRef = this.refs.mean(); }
+        this.held++; this.heldAt = this.frame; this.heldCount++;
+        return;
+      }
+    }
+    this.held = 0;
+    this.refs.push(refMs);
+    this.lastRef = this.refs.mean();
+    if (this.refs.count >= 16 && this.ref > 0 && this.lastRef < this.ref) this.ref = this.lastRef;
   }
 
   _work() {
     if (!(this.ref > 0) || this.works.count < 16) return false;
-    this.util = this.busy.mean(16) / this.target; this.utilLong = this.busy.mean(32) / this.target; this.work = this.works.mean(24);
+    // (work is the mean of the last 24 readings, or of those since the last change settled, if fewer: a jump is judged
+    // after 4 + 12 frames, and the next decision must not still see the frames before it)
+    const since = this.frame - this._freshFrom;
+    this.util = this.busy.mean(16) / this.target; this.utilLong = this.busy.mean(32) / this.target; this.work = this.works.mean(since > 0 ? Math.max(4, Math.min(24, since)) : 24);
     return true;
   }
 
@@ -120,13 +215,81 @@ export class Governor {
   update(interval, js, total, refresh = 16.667) {
     this.frame++;
     this.interval.push(interval); this.js.push(js); this.total.push(total);
+    if (this.frame % 30 === 0) { this._clkWins.push(this._clkWin); this._clkWin = 0; this.clockMax = this._clkWins.max(); }
+    if (this._ctxFn) this._context();
     const late = interval > this.target + refresh * 0.5;
     this.lateRecent = this.lateRecent * (1 - 1 / 90) + (late ? 1 : 0);
     const byWork = this._work();
+    if (this._dirty && !this.trial && this.frame - this._savedAt > 300) this.saveLevels();
     if (!this.enabled || this.frame < 45) return;     // (the first second and a half after loading settles by itself)
     if (byWork) this._updateWork(late);
     else if (this.ref > 0) return;                    // a stopwatch is there: wait for its first readings
     else this._updateTime(late || total > this.target);
+  }
+
+  // ---------------------------------------------------------------- what the eye is doing
+  _context() {
+    const c = this.ctx;
+    this._ctxFn(c);
+    for (let i = 0; i < this.knobs.length; i++) { const k = this.knobs[i]; if (k.context) k.context(c, k); }
+    if (c.place !== this.place) {
+      const was = this.place;
+      if (was) this.saveLevels();
+      this.place = c.place;
+      // a new place starts from the defaults, or from what was settled on there last time
+      if (was && this._memoryOn()) for (const k of this.knobs) if (k.level !== k.def) { k.level = k.def; k.apply(k.def); }
+      this.loadLevels();
+    }
+    const t = this.trial;
+    if (t) {
+      const d = Math.hypot(c.x - t.x0, c.z - t.z0); if (d > t.moved) t.moved = d;
+      let a = Math.abs(c.yaw - t.yaw0) % (2 * Math.PI); if (a > Math.PI) a = 2 * Math.PI - a; if (a > t.turned) t.turned = a;
+      if (c.above > t.above) t.above = c.above;
+      if (c.casting !== t.cast0) t.cast = true;
+    }
+  }
+  // A knob changed: work readings are fresh from `settle` frames on; kind 'up' (more work), 'down' (less) or 'jump'.
+  _changed(kind, settle = SETTLE) {
+    const R = this._rest;
+    this._freshFrom = this.frame + settle; this._snapKind = kind; this._snapRef = this.lastRef;
+    let r = 0; const n = Math.min(4, R.count); for (let j = 0; j < n; j++) r += R.last(j); this._snapRest = n ? r / n : 0;
+  }
+  // Whether the scene changed too much during the trial to learn anything from it.
+  _unsteady(t) { return t.moved > Math.max(40, 0.5 * t.above) || t.turned > TURN || t.cast; }
+
+  // ---------------------------------------------------------------- levels remembered per place
+  _memoryOn() { return this.memory && !this.benching && this.enabled && !!this.storage && !!this.place; }
+  _key(place = this.place) { return `biomesss.levels.${place}.${this.version}`; }
+  // Saves the current levels for this place (called at most every 10 s while they change, and on leaving a place).
+  saveLevels() {
+    this._dirty = false; this._savedAt = this.frame;
+    if (!this._memoryOn()) return false;
+    try {
+      // (a knob under trial is saved at the level it came from: a step up not yet judged is not remembered)
+      let s = '{'; for (let i = 0; i < this.knobs.length; i++) { const k = this.knobs[i]; s += (i ? ',' : '') + JSON.stringify(k.name) + ':' + (this.trial && this.trial.knob === k ? this.trial.from : k.level); }
+      this.storage.setItem(this._key(), s + '}'); return true;
+    } catch (e) { return false; }
+  }
+  // Starts from the levels last settled on in this place, each at most 3 steps below its default and never above it
+  // (a remembered level never raises the starting cost).
+  loadLevels() {
+    if (!this._memoryOn()) return false;
+    let saved = null;
+    try { const s = this.storage.getItem(this._key()); saved = s ? JSON.parse(s) : null; } catch (e) { saved = null; }
+    if (!saved || typeof saved !== 'object') return false;
+    for (const k of this.knobs) {
+      const v = saved[k.name]; if (typeof v !== 'number' || !isFinite(v)) continue;
+      const l = Math.max(k.min, k.def, Math.min(k.levels - 1, k.def + 3, Math.round(v)));
+      if (l !== k.level) { const from = k.level; k.level = l; k.apply(l); this.onChange(k, from, l, 'remembered from the last visit', null); }
+    }
+    this.trial = null; this.wait = SETTLE;
+    return true;
+  }
+  // Back to the default levels, and this place's remembered levels forgotten.
+  resetLevels() {
+    for (const k of this.knobs) if (k.level !== k.def) { k.level = k.def; k.apply(k.def); }
+    this.trial = null; this.wait = SETTLE; this._dirty = false;
+    try { if (this.storage && this.place) this.storage.removeItem(this._key()); } catch (e) { /* storage may be blocked */ }
   }
 
   // ---------------------------------------------------------------- steering on work
@@ -144,6 +307,8 @@ export class Governor {
     if (this.trial) { this._trialWork(late, saturated); return; }
     if (this.wait > 0) { this.wait--; if (!saturated) return; }
 
+    // Far over the ceiling (the start view, a take-off): jump, rather than a step a second.
+    if (this.work > this.cap * OVERLOAD && this._jump()) return;
     if (saturated) {
       // The GPU is busy nearly all of the frame: it is on its fastest clock (for how warm the phone is) and this is its limit.
       this.cap = Math.max(3, Math.min(this.cap, this.work));
@@ -160,13 +325,19 @@ export class Governor {
     if (this.frame - this.lastTrouble > 150 && (outside || this.lateRecent < 1)) this._stepUpWork();
   }
 
+  // The clock is well under the highest it reached in the last minute: the phone has not caught up yet (DVFS lag).
+  _lagging() { return this.clockMax > 0 && this.clock < 0.85 * this.clockMax; }
+  // Look lost per ms saved by the step from level idx to idx+1 (a step not yet measured is ranked by its loss alone).
+  _rank(k, idx) { return k.loss[idx] / Math.max(this._rankGain(k, idx), 0.05); }
+  _rankGain(k, idx) { return k.gainKnown[idx] ? k.gainMs[idx] : k.rankGain; }
+
   _stepUpWork() {
     let best = null, bestLoss = -1;
     for (const k of this.knobs) {
       if (k.level <= k.min || k.kind === 'page') continue;
       if (k.blockedUntil > this.frame) continue;
       if (this.work + k.gainMs[k.level - 1] * 1.2 > this.cap * this.fill) continue;
-      const loss = k.loss[k.level - 1];
+      const loss = this._rank(k, k.level - 1);
       if (loss > bestLoss) { best = k; bestLoss = loss; }
     }
     if (best) this._begin(best, best.level - 1, +1, 'spare capacity', this.work);
@@ -175,28 +346,33 @@ export class Governor {
 
   _trialWork(late, saturated) {
     const t = this.trial, k = t.knob, age = this.frame - t.start;
-    if (age <= SETTLE) return;
+    if (age <= t.settle) return;
     if (late) t.lateDuring++;
+    if (this.heldAt >= t.start) t.held = true;
     // A step up fits only if the phone answers it with a faster clock: still busier than 78 % of the frame at the end
     // of the trial means it had none to give.
-    const full = saturated || (t.dir > 0 && age >= SETTLE + MEASURE && this.util > 0.78);
-    if (t.dir > 0 && (t.lateDuring >= 2 + t.lateBefore * (age - SETTLE) / 90 * 1.5 || full)) {
+    let full = saturated || (t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78);
+    const lateFail = t.lateDuring >= 2 + t.lateBefore * (age - t.settle) / 90 * 1.5;
+    // The clock still well under its recent best: give the phone time to clock up (twice 30 frames at most).
+    if (t.dir > 0 && full && !lateFail && this._lagging() && t.ext < 60) { if (age >= t.settle + t.measure + t.ext) t.ext += 30; full = false; }
+    if (t.dir > 0 && (lateFail || full)) {
       // A step up that does not fit: take it back at once, remember the ceiling, wait longer before trying again.
-      // (the ceiling is set so that where it was before the step still fits under it)
-      if (full) { this.cap = Math.max(3, Math.min(this.cap, Math.max(this.work, t.before / 0.88))); this.lastSat = this.frame; }
-      k.level = t.from; k.apply(t.from);
+      // (the ceiling is set so that where it was before the step still fits under it; never from a clock that was
+      // still climbing, or from readings of the reference stage that were held)
+      if (full && !t.held && !this._lagging()) { this.cap = Math.max(3, Math.min(this.cap, Math.max(this.work, t.before / 0.88))); this.lastSat = this.frame; }
+      k.level = t.from; k.apply(t.from); this._changed('down');
       k.backoff = Math.min(7200, k.backoff * 2); k.blockedUntil = this.frame + k.backoff;
       this.onChange(k, t.to, t.from, 'step up did not fit', { work: this.work });
-      this.trial = null; this.wait = SETTLE + 10; this.changes++;
+      this.trial = null; this.wait = SETTLE + 10; this.changes++; this._dirty = true;
       return;
     }
     const byLate = t.dir < 0 && t.mode !== 'gpu';
-    if (age < SETTLE + (byLate ? LATE_MEASURE : MEASURE)) return;
+    if (age < t.settle + (byLate ? LATE_MEASURE : t.measure) + t.ext) return;
     const after = this.work, idx = Math.min(t.from, t.to);
     if (byLate) {
       // Judged by the late frames: kept only if clearly fewer came than before (t.lateBefore is a count per 90 frames).
       if (t.lateDuring > t.lateBefore * (LATE_MEASURE / 90) * 0.35) {
-        k.level = t.from; k.apply(t.from);
+        k.level = t.from; k.apply(t.from); this._changed('up');
         k.uselessUntil = this.frame + 1800;
         this.onChange(k, t.to, t.from, 'late frames kept coming, put back', { late: t.lateDuring });
         this.changes++;
@@ -205,13 +381,32 @@ export class Governor {
       } else {
         this.onChange(k, t.from, t.to, 'kept', { late: t.lateDuring });
       }
+    } else if (t.dir < 0 && (t.jump || t.before > this.cap * OVERLOAD) && (this._unsteady(t) || t.before - after >= Math.max(0.08, k.gainMs[idx] * 0.15))) {
+      // Out of a big overload: kept; what it saved is not learned (the scene and the clock move too much to tell how
+      // it splits over the steps). (One that clearly saved nothing in a steady scene is put back, below.)
+      this.onChange(k, t.from, t.to, 'kept', { overload: true });
+      if (t.jump) { this.trial = null; this.wait = 30; this._dirty = true; return; }   // (the phone clocks down after a big saving: let it settle)
+    } else if (this._unsteady(t)) {
+      // The eye moved or turned a lot, or a cast began: the before and after are different scenes, so nothing is
+      // learned and the knob is not marked as useless. A step down is kept only if the work clearly fell (never if it
+      // went up); otherwise it is put back and that knob rests (3 s, doubling while this repeats, at most a minute) so
+      // the next step down tries another knob rather than pumping this one. A step up that did not fail is kept.
+      if (t.dir < 0 && !(after < t.before - Math.max(0.08, k.gainMs[idx] * 0.15))) {
+        k.level = t.from; k.apply(t.from); this._changed('up');
+        k.unsteadyRest = Math.min(1800, (k.unsteadyRest || 45) * 2); k.uselessUntil = Math.max(k.uselessUntil, this.frame + k.unsteadyRest);
+        this.onChange(k, t.to, t.from, 'scene changed, put back', { unsteady: true });
+        this.changes++;
+      } else this.onChange(k, t.from, t.to, 'kept', { unsteady: true });
     } else if (t.dir < 0) {
-      const gain = t.before - after;
+      const gain = t.before - after; k.unsteadyRest = 0;
       if (gain < Math.max(0.08, k.gainMs[idx] * 0.15)) {
-        k.level = t.from; k.apply(t.from);
-        // (left alone for half a minute, then a minute, two... : the prairie's quick check tried the particles every
-        // three seconds for a minute, saving nothing each time)
-        k.uselessFor = Math.min(7200, (k.uselessFor || 450) * 2); k.uselessUntil = this.frame + k.uselessFor;
+        k.level = t.from; k.apply(t.from); this._changed('up');
+        // What it saved is learned (so the knob sinks in the order), and it is left alone for half a minute, then a
+        // minute, two... (the prairie's quick check tried the particles every three seconds for a minute, saving
+        // nothing each time); a step that made things worse waits four times as long.
+        const g = Math.max(0, gain);
+        if (t.to - t.from === 1) { k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + g * 0.5 : g; k.gainKnown[idx] = 1; }
+        k.uselessFor = Math.min(7200, (k.uselessFor || 450) * (gain <= 0 ? 4 : 2)); k.uselessUntil = this.frame + k.uselessFor;
         this.onChange(k, t.to, t.from, 'saved nothing, put back', { gain });
         this.changes++;
       } else {
@@ -223,7 +418,7 @@ export class Governor {
       k.gainMs[idx] = k.gainKnown[idx] ? k.gainMs[idx] * 0.5 + cost * 0.5 : cost; k.gainKnown[idx] = 1;
       this.onChange(k, t.from, t.to, 'kept', { cost });
     }
-    this.trial = null; this.wait = 6;
+    this.trial = null; this.wait = 6; this._dirty = true;
   }
 
   // Nothing cured the late frames: stop trying for a while, longer each time, and (unless the page's own work is
@@ -308,14 +503,7 @@ export class Governor {
   // Returns false when there was nothing left to try.
   _stepDown(why, before = this.work, cause = '') {
     const pageBound = cause ? cause === 'page' : this._pageBound();
-    let best = null;
-    for (const k of this.knobs) {
-      if (k.level >= k.levels - 1) continue;
-      if (pageBound !== (k.kind === 'page')) continue;            // slow page: only page knobs. Otherwise: never them.
-      if (this.kindBlocked[k.kind] > this.frame) continue;
-      if (k.uselessUntil > this.frame) continue;
-      if (!best || k.loss[k.level] < best.loss[best.level]) best = k;
-    }
+    const best = this._pick(pageBound);
     if (!best) {
       // Nothing left that is known to help: what was ruled out stays ruled out until its time is up (it was found
       // to save nothing), and the governor waits a while before looking again.
@@ -323,19 +511,63 @@ export class Governor {
       this.wait = 240; this.lastReason = why + ', nothing left to give up';
       return false;
     }
-    // A knob that has to come down soon after it went up waits longer before it goes up again.
-    if (this.frame - best.lastUp < 900) best.backoff = Math.min(7200, best.backoff * 2); else best.backoff = Math.max(150, best.backoff / 2);
-    best.blockedUntil = this.frame + best.backoff;
+    this._backoff(best);
     this._begin(best, best.level + 1, -1, why + (!cause && pageBound ? ' (page work is slow)' : ''), before, cause);
+    return true;
+  }
+  // The knob to step down: the least look lost per ms saved.
+  _pick(pageBound) {
+    let best = null, bestR = 0;
+    for (const k of this.knobs) {
+      if (k.level >= k.levels - 1) continue;
+      if (pageBound !== (k.kind === 'page')) continue;            // slow page: only page knobs. Otherwise: never them.
+      if (this.kindBlocked[k.kind] > this.frame) continue;
+      if (k.uselessUntil > this.frame) continue;
+      const r = this._rank(k, k.level);
+      if (!best || r < bestR) { best = k; bestR = r; }
+    }
+    return best;
+  }
+  // A knob that has to come down soon after it went up waits longer before it goes up again.
+  _backoff(k) {
+    if (this.frame - k.lastUp < 900) k.backoff = Math.min(7200, k.backoff * 2); else k.backoff = Math.max(150, k.backoff / 2);
+    k.blockedUntil = this.frame + k.backoff;
+  }
+  // A big overload: a knob jumps by as many levels (up to 3) as its savings say are needed to get under the ceiling;
+  // resolution goes straight to the level whose pixels fit (work taken as all per pixel, so it never cuts too far).
+  // The knob is the one whose whole jump loses least look per ms it is expected to save.
+  _jump() {
+    const fit = this.cap * this.fill;
+    let best = null, bestTo = 0, bestR = 0;
+    for (const k of this.knobs) {
+      if (k.level >= k.levels - 1 || k.kind === 'page' || this.kindBlocked[k.kind] > this.frame || k.uselessUntil > this.frame) continue;
+      let to = k.level + 1, loss = k.loss[k.level], save;
+      if (k.pixels) {
+        const want = k.pixels[k.level] * fit / this.work;
+        while (to < k.levels - 1 && k.pixels[to] > want) { loss += k.loss[to]; to++; }
+        save = this.work * (1 - k.pixels[to] / k.pixels[k.level]);
+      } else {
+        let need = this.work - fit - k.gainMs[k.level]; save = this._rankGain(k, k.level);
+        while (to < k.levels - 1 && to - k.level < 3 && need > 0) { need -= k.gainMs[to]; loss += k.loss[to]; save += this._rankGain(k, to); to++; }
+      }
+      const r = loss / Math.max(save, 0.05);
+      if (!best || r < bestR) { best = k; bestTo = to; bestR = r; }
+    }
+    if (!best) return false;
+    this._backoff(best);
+    this._begin(best, bestTo, -1, 'far over the work ceiling', this.work, 'gpu');
+    this.trial.jump = true; this.trial.settle = JUMP_SETTLE; this.trial.measure = JUMP_MEASURE; this._changed('jump', JUMP_SETTLE);
     return true;
   }
 
   _begin(knob, to, dir, why, before, mode = '') {
-    const from = knob.level;
+    const from = knob.level, c = this.ctx;
     knob.level = to; knob.apply(to);
     if (dir > 0) knob.lastUp = this.frame;
-    this.trial = { knob, from, to, dir, before, start: this.frame, why, mode, lateDuring: 0, lateBefore: this.lateRecent, peak: 0 };
-    this.changes++;
+    this.trial = { knob, from, to, dir, before, start: this.frame, why, mode, lateDuring: 0, lateBefore: this.lateRecent, peak: 0,
+      settle: SETTLE, measure: MEASURE, ext: 0, jump: false, held: false,
+      x0: c.x, z0: c.z, yaw0: c.yaw, above: c.above, cast0: c.casting, moved: 0, turned: 0, cast: false };
+    this.changes++; this._dirty = true; this._changed(dir > 0 ? 'up' : 'down');
     this.onChange(knob, from, to, why, null);
   }
 

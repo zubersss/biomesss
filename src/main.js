@@ -4,6 +4,7 @@ import { TouchControls } from './ui/touch.js';
 import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
+import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
@@ -187,21 +188,22 @@ async function play(placeId) {
       stat.lastTotal = total; stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, onChange: (k, from, to, why, info) => {
+    if (governor) governor.saveLevels();      // (the last place's levels are kept for its next visit)
+    governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, version: KNOBS_VERSION,
+      memory: memoryAllowed(params, gpu.software), onChange: (k, from, to, why, info) => {
       events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
       if (bench && bench.running && why !== 'kept') bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== undefined ? ` (${info.gain.toFixed(2)} ms of work)` : '') +
         `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
     } });
-    governor.addKnob({ name: 'resolution', kind: 'pixels', levels: RES_STEPS.length, level: engine.resLevel,
-      loss: [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, apply: l => engine.setResolution(l) });
-    governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
-      apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
-    // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
-    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
-    // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost)
-    governor.addKnob({ name: 'clouds', kind: 'work', levels: 3, level: 0, loss: [1.2, 3.5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
-    if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5, 0.36][l]; } });
-    if (params.has('sched')) governor.force('simulation', +params.get('sched'));
+    addKnobs(governor, engine, { params, resSteps: RES_STEPS });     // (the table is in core/knobs.js; ?sched is applied there)
+    // what the eye is doing, for judging trials and remembering levels per place (one object, filled in place)
+    { let casts = powers.casts; governor.setContextSource(c => {
+      c.x = camera.x + (map.world ? map.world.x0 : 0); c.z = camera.z + (map.world ? map.world.z0 : 0); c.yaw = camera.yaw;
+      c.above = Math.max(0, camera.y - map.solidAt(camera.x, camera.z));
+      c.casting = powers.active >= 0 || powers.casts !== casts; casts = powers.casts;
+      c.place = map.meta.id;
+      if (bench) governor.benching = true;
+    }); }
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
@@ -602,7 +604,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');
