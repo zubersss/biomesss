@@ -21,8 +21,8 @@ const look = (x, z, tx, tz, pitch = 0.12, up = 0) => {
   h.look(x, z, yaw, pitch, 8);
   if (up) { g.player.y += up; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true; g.camera._fx = undefined; g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b)); }
 };
-const px = v.lx + 40, pz = v.lz + 22;
-look(px, pz, v.lx, v.lz);
+const at = (ox, oz) => [v.lx + ox, v.lz + oz];
+look(...at(40, 22), v.lx, v.lz);
 await step(30);
 if (only.includes('calm')) { await h.shot('calm'); out.calm = states(); }
 if (only.includes('mist')) {
@@ -36,21 +36,20 @@ if (only.includes('mist')) {
     await h.shot('mist'); out.mist = { near: ppl.filter(c => Math.hypot(c.x - m.x, c.z - m.z) < 18).length, states: states() };
     g.powers.fogs[3] = 0; g.powers.fogs[2] = 0;
     for (const c of F.creatures) if (c.state === 'confused') { c.state = 'calm'; c.t = 1; c.action = 0; }
-    look(px, pz, v.lx, v.lz);
+    look(...at(40, 22), v.lx, v.lz);
   }
 }
-const hs = v.houses.filter(h => h.style !== 4).sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz))[0];
+const [px, pz] = at(40, 22), hs = v.houses.filter(h => h.style !== 4).sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz))[0];
 if (only.includes('fire') || only.includes('fight')) {
   h.brush(0, { kind: 2, x: hs.x, z: hs.z, r: 8, s: 2500, mode: 1 });
   await step(40);
   h.brush(0, { kind: 0, x: 0, z: 0, s: 0 });
-  look(px, pz, v.lx, v.lz);
+  look(...at(40, 22), v.lx, v.lz);
   if (only.includes('fire')) { await h.shot('fire'); out.fire = { states: states(), shots: F.shots.length, house: [+hs.fire.toFixed(2), +hs.char.toFixed(2)] }; }
   // the player walks in close: the angry come at them
-  const fx = v.lx + 16, fz = v.lz + 9;
-  look(fx, fz, v.lx, v.lz);
+  look(...at(16, 9), v.lx, v.lz);
   await step(50);
-  look(fx, fz, v.lx, v.lz, 0.05);
+  look(...at(16, 9), v.lx, v.lz, 0.05);
   if (only.includes('fight')) { await h.shot('fight'); out.fight = { states: states(), shots: F.shots.length }; }
 }
 if (only.includes('storm')) {

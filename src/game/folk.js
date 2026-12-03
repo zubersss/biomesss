@@ -390,7 +390,7 @@ export class Folk {
     // time where it is: slow, fast, stopped (stopped: nothing about it moves, not even its fall)
     const tm = powers.timeAt(c.x, c.z); c.slow = clamp(tm.scale, 0, 8);
     const dt = dt0 * c.slow;
-    if (c.hidden) { this._hidden(c, dt0); return; }
+    if (c.hidden) { this._hidden(c, dt0, player); return; }
     c.hurt = Math.max(0, c.hurt - dt0 * 2.5);
     if (dt < 1e-4) { c.speed = 0; return; }
     // ---- what the simulation says is here
@@ -460,9 +460,12 @@ export class Folk {
   }
 
   // hidden in a house: comes out when the danger has passed, or at once if the house burns or falls
-  _hidden(c, dt) {
+  // (the armed, and the brave, come out to fight when their village is angry and the player comes near)
+  _hidden(c, dt, player) {
     const h = c.inside; c.t -= dt;
     const bad = !h || h.damage > 0.5 || h.fire > 0.3;
+    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && Math.hypot(player.x - c.x, player.z - c.z) < 60;
+    if (fight) { c.hidden = false; c.inside = null; if (h) { const a = Math.atan2(player.z - h.z, player.x - h.x); c.x = h.x + Math.cos(a) * (h.rad + 1); c.z = h.z + Math.sin(a) * (h.rad + 1); c.y = this.map.solidAt(c.x, c.z); } c.since = this._seq; c.state = 'calm'; this._anger(c, 20); return; }
     if (bad || (c.t <= 0 && (!c.village || c.village.fear <= 0))) {
       c.hidden = false; c.inside = null;
       if (h) { const a = rnd() * 6.283; c.x = h.x + Math.cos(a) * (h.rad + 1); c.z = h.z + Math.sin(a) * (h.rad + 1); c.y = this.map.solidAt(c.x, c.z); }
