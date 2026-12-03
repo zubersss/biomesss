@@ -26,7 +26,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | session_01R5Bri2mr88vyZaDD2xednt |
 | village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv |
 | villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | session_01R5BrhzTUXfbnTJUXS8w2jj, session_01R5BrhzVBiYsi96RJrTQ1Nh |
-| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL |
+| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL; MERGED 98ad05d |
 | lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb |
 - **Round 3 audit** (started 19:27 UTC, early, on `ccr-b27f577a-uc4k9k-preview-r3` = dev + the seven round-2
   packages still in review, merged locally; prompts `tools/workflows/r3-prompts/audit-<lens>.txt`, leads
