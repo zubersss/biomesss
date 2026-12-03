@@ -991,6 +991,922 @@ shadows, the marks over heads).
 - **Tests:** `tools/tests/folk-act.js` (behaviour, no drawing), `tools/tests/folk-look.js` (the drawing, line-ups),
   `tools/tests/folk-scene.js` (both: the village near the start calm, in mist, on fire, the fight, a storm, above).
 
+## The view from afar, dense clouds, villages, people and animals (2026-12-03, owner: "Spend 10 agents to refine how things look from further up in the sky and adding dense clouds and better village placement and characters and animations but mostly how much better things look from a distance")
+Done by ten Claude cloud sessions in parallel, one area each, each on its own branch (`ccr-d59877e4-vnyh0i-<area>`), merged
+here one by one. Merge notes that matter later:
+- The coarse world's second number (`tWorld .y`, packWorld) is no longer the water's depth but a shore code (stream.js
+  `shoreCode`): depth over water, 8192 + thickness over lake ice, minus distance to the shore / 64 m over land (to -1).
+  Anything reading it must decode it (painted.js `farWaterMix`, farlight.js `waterOn`; folk/villages test `> 0.05`
+  for wet, which counts ice as wet on purpose).
+- Beyond the window the land drawn is the coarse world plus made-up relief (painted.js `reliefHeight`); anything
+  standing on far land must use `landAt` (shared as `LAND_WGSL`, as the far villages do), not the coarse height.
+- Terrain bindings: 21 is far light's storage buffer (the fragment stage already reads 15 textures; the phone's
+  limit is 16).
+What each session wrote follows, as written (their tests are in tools/tests and named in each part).
+
+### World-scale features (2026-12-03, owner: "refine how things look from further up in the sky ... but mostly how much better things look from a distance")
+
+My share: the coarse world of each place: what there is to see kilometres off and from the air. Files touched:
+`src/world/places/prairie-world.js`, `desert-world.js`, `desert.js` (the oases' and wadis' cells), `snow.js` (the
+per-cell look beyond the home map), `snow-world.js`, `snow-net.js` (one more number out of `lowest()`). No shader, no
+change to `stream.js` / `packWorld` (the packed format is exactly as it was), nothing in the simulation.
+
+#### What changed, and why
+**Prairie** (it was the weakest: from the hill where the game opens the plain was level to the horizon, nothing broke
+the skyline in any direction).
+- Landmarks (`MOUNTS` in prairie-world.js, applied in `land()` so windows, the coarse whole, lake and creek levels all
+  see the same ground): to the north-east, in the opening view, a broad mesa (1.3 km across, 185 m) with three buttes
+  and a spire, and behind them, 10 degrees to the right, the Pine Hills (a dome 4.6 km across, 450 m, dark with pines,
+  ravines down its flanks, rock on its crown); to the north a cuesta 3.3 km long (its face toward the start: a
+  caprock cliff that stands high in stretches and dies out in others, over a talus slope under pines); a dome to the
+  north-west; buttes to the south beyond the river and to the south-east. Ponds, knolls and flower fields keep off them.
+- The river: its bluffs steeper (narrower, a lip under the top) and a belt of "breaks" along the valley (up to ~40 m
+  of higher ground cut by ravines, rock and pines on the broken slopes): the valley now reads from the air as cut into
+  the plain (walls 60-75 m), not as a soft dip.
+- `o.hill` over 1 now means a thick pine forest (prairie.js grows pines in proportion to it).
+
+**Desert** (it read well already; what was missing: anything over the home basin's rim, oases you could find from the
+air, and the plateau round the home basin was a 10 km slab of bare rock).
+- The jebel (north-east, 9.5 km) raised to about 850 m: from the start it now stands clearly over the basin's rim,
+  the landmark of the opening view.
+- A field of buttes on the plateau north-east of the home basin (a fifth `MESAS` region).
+- Sand streaks: tongues of sand trailing kilometres down wind across the plateau's rock (the rock bared less there;
+  the sheets of sand that already lie where rock is thin do the rest).
+- Oases: each a grove some 1 km long (drawn out along a way of its own, palms in clumps), a green ring, thorn trees
+  beyond; the ground is levelled only where it lies near the oasis's level, so cliffs and dunes beside it stand. Grass
+  clumps (drawn one by one) only near the pool as before; further out green turf only (plant counts stay sane).
+- Wadis: their lines of thorn trees and scrub now also in the coarse whole (before: only in windows), so beyond the
+  window a dry riverbed is a pale line of gravel between dotted lines of trees.
+
+**Snow** (beyond the home map only; the home map is as it was):
+- A snow line: about 560 m, some 230 m lower on faces turned from the sun and higher on those turned to it, wandering
+  with the country; below it bare scree, rock and alpine turf (colour only: no extra grass clumps), snow only in drifts.
+- Rock bands: beds ~30 m thick every 90-130 m up across the steeper faces, no snow on them (thick enough for the coarse
+  whole's 21 m cells).
+- Wind-scoured crests: `lowest()` now also gives how far above it the next valley's side stands (snow-net.js
+  `out[9]`, the lattice's `W_RIDGE`); near 0 on a ridge, where the windward side is bared.
+- Glaciers: lateral moraines of dark scree where the ice thins at its edge.
+- Horns (`HORNS` in snow-world.js): lone pyramid peaks with four arêtes, ~950 m over the range: one 6 km up the
+  opening view, to the right of the home peak (~2000 m), one to the west. Raised only above the lowest valley floor
+  round each (worked out once), so no valley is dammed and windows match the coarse whole.
+
+#### Cost
+- Phone GPU per frame: **none**. Nothing per pixel or per vertex was added; the coarse world's texture is the same
+  size and format. (The land beyond the window has more relief, so a few more distant triangles are not culled; the
+  terrain mesh is fixed, so no change in vertex count.)
+- Building (node, this machine; budgets 3 s): prairie whole 1.7-1.8 s (as before), windows 1.3-2.5 s; desert whole
+  1.2 s, windows 0.6-1.3 s; snow whole 1.3-1.7 s, windows 1.7-2.3 s.
+- Plants per window: desert windows with an oasis ~110k (was ~62k; prairie windows run ~90-100k); prairie windows
+  near the breaks or the Pine Hills 60-110k (pines, scrub); snow as before.
+
+#### Tests that show it
+- `node tools/horizon.mjs <place> out.png [x,z|start] [heights] [yaw] [pitch]`: the coarse world from a spot, in
+  seconds, no browser (haze as the game's airAmt). E.g. `node tools/horizon.mjs prairie p.png start 2,300,1000`.
+- `node tools/phys.cjs tools/tests/views-far.js --url "?place=prairie&nogov&heights=2,300,1000&yaws=0.785,3.9" --out s/far.png --w 1204 --h 540`
+  (new: only outward views at chosen heights and ways; ~100 s alone).
+- `node tools/home-hash.mjs [--from <checkout>]`: fingerprints of every array of each home map. Identical to the base
+  commit 9e521b3 for all three places (the landmarks and breaks start 10 m outside the home square; the snow look
+  fades in over 500 m outside it).
+- `node tools/coarse-match.mjs <place> [x,z ...]`: windows built round the new features against the coarse whole:
+  0.3-1.9 m mean, as over the home map (the jebel's sharp ridges 2.9 m).
+- `node tools/tests/maps-stats.mjs prairie desert snow`: all well.
+- `node tools/mapview.mjs <place> out.png world` shows the whole of each.
+
+#### For others
+- Village placement (`src/game/folk.js`) reads the coarse world; the format is unchanged. Butte and mesa tops are
+  flat and dry and may get villages; the steep new ground will not.
+- The far haze (another session's) decides how much of all this shows: on the prairie the river's breaks 3 km off are
+  lost in it from 300 m up; the landmarks stand out.
+
+#### Left to do
+- Prairie "patchwork of grass and flower colour": what the far land shows of grass is the shader's own noise (`farTall`
+  is only how tall); flower colour is not in the packed coarse world. Needs a shader change or a packed channel.
+- Snow: frozen lakes and glaciers both pack into the far map's snow byte, so beyond the window they read as snow;
+  tarns in the cirques were not added.
+- The horns are plain pyramids: crags of their own would help close up.
+
+### Far land (2026-12-03, owner: "refine how things look from further up in the sky ... but mostly how much better things look from a distance")
+
+My share: the land seen far off, beyond the simulation window (from the coarse world, 21 m cells), from the ground
+looking out and from the air: its shape, its materials, the mesh's level of detail, the camera's far distance.
+Files: `src/gpu/wgsl/painted.js` (the far-land functions and the branch that shades land from the coarse world),
+`src/gpu/terrainlod.js`, `src/gpu/wgsl/terrain.js`. Outside my files: one line in `src/main.js` (camera far 30 km ->
+60 km for a world), and two small anti-aliasing fixes inside the shared rock code of `painted.js` (below).
+
+#### What was wrong (baseline pictures, build 86)
+- Distant land was smooth blobs: the coarse world is 21 m cells, bilinear, and the mesh far off is coarser still
+  (a piece 10 km away is ~110 m across), so dunes, crags and ribs were simply not there. The desert's sand sea read
+  as soft swells, the snow mountains as smooth grey walls, the prairie and the desert plateau as flat paint.
+- Beyond the world's edge (10+ km from the middle) the coarse map's last cells were clamped and smeared outward into
+  long straight stripes (a striped band along the prairie's horizon from the air).
+- The land ended 16 km out (LOD root 32 km, far plane 30 km): from 300 m up a band of sky showed under the horizon.
+- Distant steep rock faces shimmered: the sandstone bands (a dark seam every 13 m of height) and the fall-line streaks
+  were read without regard for how much height a pixel spans, and became combs and moire. The streak noise also repeats
+  exactly every 9 m across a slope, so the snow kept to it formed a perfectly even comb over a whole mountainside.
+
+#### What changed
+- **Shape, beyond the window** (`reliefAmp`, `duneAt`, `cragAt`, `reliefHeight`, `reliefSlope`):
+  smaller shapes of the place's own kind, following the coarse world's lie, in world metres (stay put as the window
+  moves), coming in over the first 400 m beyond the window's edge:
+  - dunes where there is sand on gentle ground: a long back to the wind, a sharp brink, a steep slip face, 150 m
+    crest to crest, up to 12 m high, crests bent by a slow noise and broken into lengths, flat floors between. The
+    direction is fixed (west by a little north, the prevailing wind of all three places), since the wind veers in play;
+  - crags and ribs (ridged noise, 375 m to 6 m) on steep and rocky ground, 2 + 26 x the place's sharpness m high
+    (far more round the mountains), the finer ribs only where seen;
+  - swells of 2.5 to 5 m everywhere.
+  None on water. In the mesh (so ridgelines and dune crests show against the sky near by) they fade as they become
+  finer than a piece of the mesh (dunes by 2.6 km, crags as their mip blurs, read at the piece's size); in the light
+  they fade as they become finer than a pixel (dunes by the pixel's reach *across the crests*, not its length).
+- **Per-pixel shape from the coarse world** (`worldShape`): where a pixel spans under ~3 cells, the light uses the
+  coarse world's slope read over about a pixel's reach (three reads on a triangle: centred, no grid at the cells'
+  edges), not the mesh's coarser one, and the crest/hollow measure (height against the mean round it) that the light
+  field gives inside the window; further off the mesh's own smooth normal (no reads).
+- **Materials that vary and follow the lie** (the block after "the world's land from afar"): patches from a few
+  hundred metres to a few kilometres: dark gravel pavements and darker varnished patches on level hard ground; sand
+  blown out in streaks along the wind (places with sand); broad greener and drier ground, thinner growth on steep and
+  stony ground; the far tall grass thinning in patches, its green/gold varied broadly (`farDry`); snow blown off
+  crests and sliding off the steepest faces, lying deeper in hollows; a broad tone variation over all of it. Crests
+  and swales colour as they do near by (grass gold on crests, green in swales; sand paler on crests).
+- **No seam at the window's edge**: what the land is made of (rock, gravel, sand, snow, growth, canopy, tall grass)
+  blends to the coarse world's over a band that wanders between ~80 and ~400 m inside the edge (`worldBlendMat`), so
+  where the two differ a little no straight line shows from the air. What has happened (char, glass, ash, marks,
+  fire) stays the window's own but for the last 64 m, as before. Height still blends over 64 m.
+- **Beyond the world's edge** the world is mirrored (`worldCell`): no stripes.
+- **LOD** (`terrainlod.js`): a world is drawn out to 65 km (one more level), the far plane is 60 km, so the land runs
+  into the haze; the levels beyond ~11 km hand over to coarser pieces sooner (`REACH`: 0.85, 0.7, 0.6, 0.5 of the
+  plain doubling), shared with the vertex shader's morph through `LOD_WGSL` (`lodReach`), so pieces still slide
+  smoothly onto the coarser grid (no cracks, no popping). Shapes added to the mesh depend only on the spot and the
+  distance, continuously, so a vertex shared by two levels gets the same height from both.
+- **Shimmer fixes in the shared rock code**: the sandstone bands fade to their average where a pixel spans more than a
+  few of them in height (`bandSeen`, from `fwidth` of the height); the fall-line streaks take their mip level from
+  the height a pixel spans as well as its width; the streaks wander slowly across the slope (`sW`, from the 331 m
+  noise already read), breaking the 9 m repeat.
+
+#### Cost (estimated for the phone; nothing measured here means anything)
+- Per far pixel (beyond the window), on top of the 4 coarse-world loads it had: the crag noise 3 reads (6 near by),
+  dunes 2 (sand, near by), material patches 2 (3 with sand), and where a pixel spans under ~3 cells (the nearer few
+  km) 12 more coarse-world loads for the per-pixel shape. Typically 5 to 8 extra reads; at most ~23.
+  Inside the window: 1 read within 420 m of its edge (the band), nothing elsewhere; a few ALU everywhere (fwidth).
+- Per vertex beyond the window: the coarse world read as before (`worldAt` instead of `worldHeight`, same 4 loads)
+  plus 1 to 4 noise reads, five times (the vertex and its four neighbours for the normal).
+- Mesh: drawing to 65 km adds about 30 pieces (~15k triangles, ~10%) beyond 11 km, mostly covering what was sky.
+  (Each level's ring costs ~30 pieces whatever its reach; making the far levels coarser saved ~10.)
+- Altogether I estimate 0.3 to 0.45 ms of phone GPU time.
+
+#### Tests
+- `node tools/phys.cjs tools/tests/far-land.js --url "?place=<prairie|desert|snow>&nogov" --out shots/far.png --w 1204 --h 540`
+  (views ground, 60, 300, 1000, 1000d; `?views=`, `?yaw=`, `?at=`; prints pieces and triangles per view and per level).
+  Good ones: desert `&yaw=1.57` (the sand sea and the plateau), snow `&yaw=2.4` (over the mountains), prairie default.
+- `tools/tests/world-above.js` (`?place=desert&nogov&move&H=1800&pitch=1.0`) for the window's edge after a move.
+- `tools/tests/far-steady.js` takes shots a few metres apart in flight; in this container the camera is not exactly
+  repeatable between shots, so the diff cannot single out shimmer here (left for a better harness).
+- Unit tests and `node tools/bench-dry.cjs check` pass.
+
+#### Left
+- The silhouettes 5 to 15 km off are still drawn by pieces ~60 to 130 m across; doubling the density there would cost
+  about twice the far triangles. Not done.
+- The desert plateau is still plain from close above; washes and drainage (in the coarse data, thin) could be drawn
+  darker. The prairie world is genuinely flat; its interest from afar must come from light, water and woods.
+- Inside the window (not mine): near snow on slopes has jagged 3 m patch edges and wind ripples that run in even
+  lines from a few hundred metres; the canyon rim in the desert shows 3 m steps.
+- When the window moves (~1.2 km off), the land taken in changes from the coarse world with its made-up shapes to the
+  fine map: a small change in shape a kilometre off. The shapes are kept a few metres high to keep it small.
+- Anyone placing things on the far land (trees, villages beyond the window) by the coarse height alone will find the
+  ground up to ~12 m (dunes) or ~28 m (crags round mountains) off it; `reliefHeight(xz, worldAt(xz), outsideBy(xz))`
+  in `painted.js` gives the difference.
+
+### Far light (light on distant land)
+
+Owner's request: "how much better things look from a distance". This area: the sun's light and shade on land far off
+and seen from the air, so relief reads instead of flat colour.
+
+#### What was wrong
+- The sun's shadow came only from the simulation's light field (`Sh`, LIGHT in `wgsl/sim.js`), which covers the 3 km
+  window. Beyond it nothing cast a shadow, and inside it nothing beyond the window did.
+- Valleys took the same sky light as crests at every scale beyond a few metres.
+- Far off and from high up the land's slopes were lit only by the coarse mesh's normals, which haze flattened: snow
+  ranges read as flat white-and-grey cut-outs, desert dunes and mesa flanks as one sand colour.
+
+#### What was added
+- `src/gpu/farlight.js` (new): compute passes over the coarse world (one cell = 21 m, 1024 a side) and their WGSL.
+  - **Shadows of the whole world**: the height of the top of the shadow over each cell is gathered toward the sun in
+    passes that look 1, 2, 4 ... cells along the sun's way (each pass sees what the last had gathered: ten passes
+    reach the whole world), stopping once the sun's climb over the reach exceeds the world's relief (8 passes on the
+    snow, fewer on the flat ones). Two at once: shadows of all the land, and shadows of only the land *outside* the
+    window (its inner part counts as nothing), because inside the window the light field already draws the shadows
+    of the window's own land at 6 m. Run again when the window moves or the sun turns, **one pass a frame**; the old
+    result stays in use until the new one is whole (it is in world cells, so it stays put when the window moves).
+  - **Sky shut out of valleys**: for each cell, the horizon in eight ways out to 64 cells (1.3 km), measured above the
+    plane the land itself lies in (a plain slope is not a valley; its tilt already turns it from the sky). Once, at load.
+  - **Ridges and gullies**: each cell against the mean of two rings round it (40 m and 170 m off), scaled by how much
+    the land of that world typically stands above or below its surroundings (measured at load on the CPU), so the
+    prairie's gentle rolls are shown as plainly as the snow's ridges. Once, at load.
+  - Packed four bytes a cell into one storage buffer: sunlit (all), sunlit (outside casters only), open sky, ridge.
+    A **storage buffer, not a texture**, on purpose: the ground's fragment shader already reads 15 sampled textures
+    and the phone (and WebGPU's guaranteed minimum) allows 16; other sessions may need that last slot.
+- `src/gpu/engine.js` (hook-up, 6 lines): creates FarLight after the coarse world's texture, binds its buffer to the
+  terrain layout as binding 21 (fragment, read-only storage), and encodes its next pass each frame after the
+  simulation's step.
+- `src/gpu/wgsl/painted.js`: binding 21, the include, two new functions (`farShade`, `farSlope`), and three lines in
+  the light section:
+  - `lit *= mix(farL4.y, farL4.x, wk)`: inside the window only the shadows of land beyond it, beyond the window all
+    of them (`wk` is the existing 64 m blend to the coarse world, so the two meet without a seam);
+  - `nl = dot(farSlope(n, v.nrm, dist), sunDir)`: the mesh's broad lie tilted further with distance (gain 0 below
+    200 m, 1.2 by 2.5 km, 2.1 by 9 km), so sunward flanks stay brighter than the sides turned away through haze;
+  - `col = c * (sunC * direct * farS.y + (skyL + bounce) * open * farS.x)`: sky light reduced by the valley's
+    openness (squared), and both sun and sky scaled by the ridge term (up to about +-35 %, more far off), all fading
+    in from 60 m to 600 m away so the near light is unchanged.
+- Places that are not worlds (lab, test) get a one-cell buffer that reads as all lit, all open, no ridge.
+
+#### Cost
+- Per ground pixel: 4 storage-buffer loads (one u32 each, bilinear by hand), their unpacking, and about 40 ALU
+  operations (two normalizes, four smoothsteps, mixes). Estimate on the phone well under 0.25 ms at full picture size.
+- Per frame: nothing while the window stays put. After a window move (at most every 6 s at full flying speed): one
+  pass over 1024 x 1024 cells a frame for about 8 to 12 frames (5 loads a cell for the reaches), roughly 0.1 to 0.3 ms
+  each on the phone. At load: the static pass (about 60 loads a cell, once) and the whole shadow at once.
+- Memory: two rg32float 1024^2 (16 MB, the gathering), one rgba8 1024^2 (4 MB), the buffer (4 MB).
+
+#### Tests / pictures
+- `node tools/phys.cjs tools/tests/far-light.js --url "?place=snow&nogov" --out shots/far.png --w 1204 --h 540`
+  (views ground, 60/300/1000-out, 1000/1400-down; `?views=600-edge,300-far,...`, `?at=x,z`, `?yaw=`, `?nofar` clears
+  the buffer: shadows, sky and ridges off; the slope tilt stays).
+- `node tools/phys.cjs tools/tests/far-light-map.js --url "?place=desert&nogov" --out shots/farmap.png --w 1600 --h 420`:
+  the four channels over the whole world with the window outlined (the second channel shows the window's own
+  shadows left out).
+- Before and after: build the parent commit into another folder, serve it on 8081 and pass `--port 8081`.
+- Seen: snow from 1000 m looking out and down, far ranges now modelled (ridges, valleys, shaded flanks) instead of
+  flat; desert far dunes and mesas take shape and shade; prairie gains broad light and shade in its rolls (its world
+  is nearly flat, so less). Ground views near the player unchanged. No seam at the window's edge.
+- Unit tests and `node tools/bench-dry.cjs check` pass ("errors: none").
+
+#### Left / known
+- Shadows are as sharp as 21 m cells allow (soft over one cell); small mesas under about 40 m across cast little.
+- Inside the window, shadows of land beyond it fall on the coarse world's height, not the window's own (a pit the
+  player digs is not shadowed by a far mountain; nothing raised blocks a far shadow).
+- The prairie's coarse world has little relief at the kilometre scale; most of its far look is the materials'.
+- The light does not see the clouds' shadows any differently; cloud shadow is another area's.
+
+### The air (aerial perspective, haze, the horizon)
+
+Owner's request (shared): "refine how things look from further up in the sky ... but mostly how much better things
+look from a distance". This part: the air between the eye and what is far off.
+
+#### What was wrong (build 86 pictures, `tools/tests/views-air.js` and `views-high.js`)
+- From 300 m and 1000 m the land ran on, hardly hazed, to where it stops being drawn (about 30 km), and ended in a
+  hard line with a flat grey strip of "sky" under the clouds above it: the haze thinned so fast with height
+  (`exp(-(eye - floor) / 200 m)`) that from 1000 m the whole 30 km of air in front of the land took only a third of it.
+- Ridge behind ridge kept the same contrast and colour: no layers stepping back.
+- The haze was the horizon colour at every amount, so a thin veil made far hills beige, never bluer.
+- The sky under the horizon was the place's fog colour from 4 degrees down, a darker, greyer colour than the horizon
+  just above it: a grey band where land met sky seen from high up.
+- The warm side toward the sun and the cool side away only showed with the sun under 18 degrees (all three places
+  have it higher), so the haze was the same all round.
+- In the mountain world the haze floor sat at 30 m over the sea, and its valleys lie hundreds of metres higher: no
+  valley haze at all.
+- Specks (smoke, dust, spray, leaves: `particles.js`) had no air: a fire's smoke kilometres off stood out dark and
+  sharp against hazed land.
+
+#### What changed
+All in the SKY section of `src/gpu/wgsl/common.js` unless said.
+- **Two kinds of air** (`airTau`, returning three parts): the low haze as before (thickest at the haze floor, thinning
+  over `hazeHeight`, summed along the slant), plus the deep air of the whole sky: `0.35 r + r^3` with r the distance
+  over the place's `farHaze` (new place setting, m; carried in `F.skyMid.w`), thinned a little for high stretches
+  (scale 6 km). It takes little within a few kilometres, and by 25 to 30 km everything is gone into the sky's colour
+  from any height: the land meets the sky in haze, not at an edge.
+- **Clear air takes the blue first** (`hazeThrough`): the linear part (the clear air's scattering) dims red 0.55,
+  green 1.0, blue 1.8 times, so a far ridge turns bluer before it turns pale; the rest is grey.
+- **Thin haze is bluer than thick** (`airTint`): a thin veil has the hue of the sky a little above the horizon mixed
+  with the place's haze (bluer in the snow, dustier in the desert), at the brightness of the horizon; a thick one is
+  exactly the sky's colour along that line (`airColor` now returns `skyBase` itself, no fog mixed in), so the far land
+  and the sky beyond it are one.
+- **The horizon sinks with height** (`skyBase`): the sky's gradient is lowered by (eye height over the haze floor) /
+  24 km, at most 0.06, so from high up the bright band of haze lies where the land is lost, not above it.
+- **A thin veil toward the sun shines** (`airTint`): forward scattering adds the sun's colour, times
+  `max(dot(toward eye's view, sun), 0)^6`, to the thin part only (the thick part is the sky's colour, which has that
+  glow already), so hills against a low sun stand in a glow.
+- **Warm toward the sun, cool away** at any sun height: the band low in the sky is tinted (1.10, 1.02, 0.90) toward the
+  sun and (0.86, 0.93, 1.05) away, fading out over the first few degrees up. The sky under the horizon follows the
+  same tint.
+- **Under the horizon**: the haze over the land is a colour between the horizon's and the place's haze colour, eased
+  in over 0.03 .. -0.10 (it was the fog colour, 0.06 .. -0.04: a grey line). It is laid down before the warm/cool
+  tint and the low sun's glow, so those carry on below the horizon (with a low sun the land toward it was a dark
+  strip under a glowing sky).
+- **The haze lies on the low ground round the eye** (`src/game/air.js`, `HazeFloor`, called once a frame from
+  `main.js`; `engine.js` writes `sky.hazeLow` into `F.air.z`): every half second, the height below which a fifth of
+  the land within 4.5 km lies (49 heights from `map.solidAt`, the coarse world beyond the window), never lower than
+  the place's own floor, followed slowly (a quarter of the way a second). Valleys fill, ridges stand out of it.
+- **Specks get the air** (`particles.js`, per vertex): beyond 60 m a lit speck has the haze laid over it
+  (`hazeOver`), a glow is only dimmed by it.
+- **Places**: prairie a little more haze (density 0.00014 -> 0.00017, `farHaze` 14 km: late-summer haze); desert
+  taller, warmer dust (height 200 -> 420 m, density 0.00017 -> 0.00015, colour a touch warmer, `farHaze` 13 km);
+  snow crisp (`farHaze` 16.5 km, otherwise unchanged).
+
+Who uses it: everything already went through `airBetween` (ground and far land `painted.js`, `terrain.js`, plants,
+flowers, folk and houses, the figure, dust devils), and the clouds' march uses `airAmt` and `airColor` (they get the
+deep air too, so far clouds fade into the same haze as the land under them). `airAmt` keeps its signature.
+
+#### Cost
+- Per ground pixel (in `airBetween`): over before, one more exp and a cube in `airTau`, three exps instead of one for
+  the coloured transmittance, two normalizes in `skyBase` that before only ran with a low sun, three mixes and two
+  dot products in `airTint`. No texture reads. About 30 more ALU operations a pixel: well under 0.1 ms a frame on the
+  phone at its usual resolution.
+- Specks: the same work per vertex (four vertices a speck), only beyond 60 m.
+- CPU: 49 height reads and a sort of 49 numbers every half second.
+
+#### Pictures
+- `node tools/phys.cjs tools/tests/views-air.js --url "?place=prairie&nogov&views=ground,sun,away,h300,h1000,topaway" --out shots/air.png --w 1204 --h 540`
+  (also desert, snow; `topsun` at 1400 m toward the sun; `&noclouds` leaves the clouds out to see the land's horizon).
+- `views-high.js`, `views-clouds.js` (horizon, sunset, high2000). (The `fire` view, which would show smoke in
+  the haze, takes longer than 15 minutes here and gave no picture; the speck change is not shown in a picture.)
+- Merged `ccr-d59877e4-vnyh0i` (places, water, people) at 5c35a41: people go through `shadeLit` -> `airBetween`;
+  the new water reflects `skyBase`. Unit tests and `bench-dry.cjs check` (errors: none) pass after the merge.
+
+#### Left / known
+- In the snow world at 1000 m over the start the eye is about level with the cloud layer's base, and the clouds'
+  picture draws a grey streaked band along the horizon there (clouds' area; with `&noclouds` the mountains meet the
+  sky cleanly).
+- The haze floor follows the eye: flying across the world it rises and sinks with the land below, slowly. It is the
+  same for the whole picture at any moment (no seams), but a valley far off is hazed by the floor where the eye is.
+
+### Dense clouds (2026-12-03, owner: "adding dense clouds ... how much better things look from a distance")
+
+Files: `src/gpu/wgsl/clouds.js` (all of it), `src/gpu/cloudnoise.js` (one line: the weather map may be copied
+out, for the map test), `src/gpu/engine.js` (the cloud passes and `_skyUniforms`). Nothing in `common.js` changed:
+`cloudsBetween`, `cloudsOver`, `cloudShadow` and `cloudSky` read the clouds' picture as before (its scale comes in
+`F.sky[0]`, which now describes the half-size history). Tests: `tools/tests/views-sky.js` (new),
+`tools/tests/cloud-map.js` (new).
+
+#### What changed, and why
+
+- **Weather that varies across the world** (`weatherAt` in `clouds.js`). The weather map's slow channel lays
+  weather systems some kilometres across over the 21.5 km: fair (clear land), broken heaps, and overcast **decks**
+  (stratocumulus a few hundred metres thick, with lumpy tops and holes) where it is cloudiest and the air is not
+  building; **towers** (up to 2.6 km) where the kind channel is high. Heaped clouds stay apart however cloudy it
+  is (their cover is capped; decks take over above it). It all drifts with the wind (a system passes in some
+  minutes). Measured from the map test, share of the world: prairie 35 % clear, 34 % heaps, 21 % decks,
+  10 % towers; desert 79 % clear, 20 % heaps; snow 20 % clear, 35 % heaps, 45 % decks.
+- **Lower, so a flyer can reach them.** The flyer's ceiling is 1400 m over the sea in the prairie and the desert;
+  the clouds' base was 1190 and 1800 m. It is now the land's mean height + 300 + 0.45 x the place's base
+  (prairie about 860 m, desert 1140, snow 1110 over its window's mean), and fair heaps are a few hundred metres
+  deep (taller where the air builds), so from the ceiling one flies over decks and fair heaps, beside towers.
+- **Shapes**: a flat base (the cloud starts within a few metres of it); higher up it takes more of the billows to
+  make cloud, so a heap narrows into a dome and a tower into turrets; denser through (x1.6 to 2.2, and the
+  extinction x1.5), so heaps are opaque with crisp edges; the fine noise erodes mostly at its largest cells
+  (cauliflower, not fur).
+- **Light**: three steps toward the sun at the top two quality levels (was: the top one only); the later scattering
+  orders kept weaker so that the sides of the billows away from the sun stay shaded (they were clipped white);
+  a diffuse term for what passes through a whole thick cloud and a greyer light from below, so that the base of a
+  deck is a dark grey (not blue-black) and the inside of a cloud is a pale grey mist; thinned within 90 m of the
+  eye, so the figure still shows inside a cloud.
+- **High layers** (`highLayers`): altocumulus flocks 3.2 km over the base and cirrus streaks along the wind at
+  6.8 km, each a single sheet read once per ray (two texture reads each), thicker in cloudier systems, faded edge-on.
+- **Shadows**: twice as dark (the extinction used for the shadow map x2, on top of the denser clouds); soft-edged
+  from the 90 m texels; they move with the drift and read clearly from the air.
+- **Sharper picture for the same march**: the history is now at half the main picture's size (was a quarter).
+  The march stays at a quarter (same cost); each frame it takes one of the four half-size pixels under each of its
+  own, in turn (`SUB_ORDER` in `engine.js`). The resolve gives that pixel the new march (weight 0.28) and lets the
+  other three keep their reprojected history, drawn slowly (0.03) toward the march read smoothly between its
+  pixels; with no history they take that smooth read. The history is clamped to the mean +- 1.4 spread of five
+  march pixels round it.
+
+#### Cost (phone estimates; the software GPU here measures nothing)
+
+- March (quarter size, unchanged step counts 30/22/15): about the same. Per step a few more arithmetic ops
+  (`weatherAt`); one more light step at quality 1; per ray, looking up, 4 texture reads for the high layers. The
+  denser clouds end more rays early (the march stops when 99 % is hidden), which pays some of it back.
+- Resolve: now at half size, 4x the pixels of before (about 0.5 MP at a 2 MP picture): per pixel 5 loads of the
+  march (was 9), 4 reads for the smooth march, 2 of the history. Estimate +0.1 to 0.15 ms.
+- Shadow map: unchanged (256 x 256, 8 steps).
+- Ground pixels: nothing added (they read the same shadow map and picture as before).
+- Total: about +0.15 to 0.25 ms per frame. The governor's clouds knob still steps the march down.
+
+#### Tests that show it
+
+- `node tools/phys.cjs tools/tests/views-sky.js --url "?place=prairie&nogov&views=ground,groundup,a300" --out
+  shots/sky.png --w 1000 --h 450` (views: ground, groundup, sun, a60, a300, a1000, down1000, base, inside, top,
+  above; `top=` sets the ceiling for top/above, 1395 by default; snow needs about `top=1900` to be over its decks).
+- `node tools/phys.cjs tools/tests/cloud-map.js --url "?place=prairie&nogov" --out shots/map.png --w 700 --h 700`:
+  the whole world's clouds from above (heaps grey by top height, decks blue-grey, towers warm), and the shares.
+  Its rules copy `weatherAt` and the heights in `cloudAt`: keep the two alike.
+- `views-clouds.js` (storm, fire, hole, whirl, lift) for the powers: unchanged behaviour.
+
+#### Left to do
+
+- A storm's rain shafts and lightning show some sparkle while the history settles (the half-size pixels are
+  refreshed every fourth frame).
+- The place's cloud settings (`CLOUDS` in `main.js`) were left alone; the base is reinterpreted in
+  `engine.js` (`_skyUniforms`). If the owner wants heaps higher in the desert again, that is the line.
+- Cloud edges close to the eye (a few hundred metres) are soft: the march's steps are tens of metres there.
+
+### Water from a distance and from the air (2026-12-03)
+
+Owner's request: "refine how things look from further up in the sky ... but mostly how much better things look from
+a distance". This part: lakes, ponds, rivers and the coarse world's water beyond the window, seen far off and from
+the air.
+
+#### What was wrong (pictures before: `tools/tests/views-water.js`, all three places)
+- Water reflected only the plain sky gradient: no clouds in it, so from the ground a pond under a cloudy sky was a
+  flat grey-white sheet, and from the air a lake was one flat colour.
+- The ripples are a 3.1 m and a 1.3 m noise read at the pixel's size: from afar they flatten to a perfect mirror,
+  so the sun's glitter (a very tight highlight on the ripple normals) vanished beyond a few tens of metres. No path
+  of light toward the sun on a far lake.
+- Far water (the coarse world, 21 m cells) was the depth read bilinearly: the shore was wherever any depth reached,
+  a blob round each wet cell; nothing marked the land at its edge; the small far ponds were dark blots of wet ground.
+- The coarse world packed lake ice into the snow byte, so beyond the window every frozen lake and glacier was plain
+  snow, while inside the window the same ice is drawn as ice: no frozen lake read as ice from afar, and they changed
+  look at the window's edge.
+
+#### What changed
+- **The coarse world's water number** (`src/world/stream.js`, new `shoreCode`, one line in `packWorld`; outside my
+  files, the smallest change that gives the far water a shore and its ice): over water the depth (as before); over
+  lake ice and glaciers 8192 + the ice's thickness; over dry land minus the distance to the nearest water or ice over
+  64 m (two chamfer sweeps over the 1024 x 1024 world at load, a few tens of ms). Nothing on the CPU reads that number
+  (`coarseHeight` reads only the height). Read in the shader by `farCode` / `farWaterMix` (`painted.js`): each of
+  the four cells round a spot decoded and mixed, so the shore is a smooth line where the signed number crosses
+  nothing (moved a few metres outward so a stream one cell wide keeps its width), the ice is known, and the land
+  just past the shore knows how near it is. A world packed without the code still reads right (its water, no ice,
+  no shore). `worldAt` gives `ice` and `shore` besides; its other outputs are unchanged. The vertex shader takes the
+  far water's depth from `farWater` (decoded) instead of `worldHeight(...).y` (same four reads).
+- **Ice beyond the window**: `Vw.z` takes the far ice's thickness, so the far lake ice and glaciers go through the
+  same ice painting as the window's (frost-white to blue with its thickness, drifts of snow on it). From afar the
+  drifts' edges are softened with the pixel's size (a hard edge a few pixels across made scales on far ice).
+- **The water section** (`painted.js` "---- water"):
+  - the sky *and its clouds* in the water: where the reflected ray meets the clouds' floor, how clear the sky is
+    there, from the clouds' shadow map (layer 2 of the clouds' picture, 90 m texels), read as a cubic B-spline over
+    pairs of texels (`cloudMapSmooth`, 4 reads) and displaced by the ripples (so their rims break up as on a real
+    lake). Under-lit clouds are grey in the middle and sunlit toward their rims and the sun. Just above the horizon
+    the reflection is the far shore, dark under the haze, not the bright rim of the sky (calm water only).
+  - Fresnel (Schlick) on the ripple normal, with the slope too fine to draw at that distance (`sig`, grows as the
+    ripple noise is read at smaller mips): a ruffled far surface never shows a perfectly glancing mirror, and the sky
+    it reflects is a little higher. From the ground: mirror-bright at a glancing angle. From the air: 2 to 5 %, so
+    the water shows its own colour: green-blue for a pond's few metres, dark blue for a lake deeper than ~4 m.
+  - the sun's glitter: near the eye the old per-ripple glints (unchanged); further off a Beckmann lobe with the
+    unseen slope as its width: a broad path of light toward the sun on a far lake, wider the rougher the water. In
+    it, sparkles: cells a pixel across (across the line of sight, so they do not stretch into bars at a glancing
+    angle), fixed in the world, each lit for a moment (7 a second) with the mean kept.
+  - the wind on open water from afar: two reads of the noise (a streaky one 170 m along the prevailing wind by 34 m
+    across, and an 83 m one), carried by how far the wind has blown (`F.drift.zw`, so they stay put in the world and
+    run with the wind), read at the pixel's size (no shimmer): rougher patches and calm slicks. They set the ripples'
+    strength near the eye and the unseen slope far off (the glitter's width, a little more sky caught).
+  - the shallows: the bed shows pale and warm through a hand's depth to a metre of water (a pale ring round ponds
+    and lakes seen from the air); from far off, water a pixel wide is given at least the colour of 0.7 m of water, so
+    a thin stream still reads as water and not as its gravel bed.
+  - the shore: round the far world's water the land within ~10 m of the shore is dark with wet (from the shore
+    distance). The window's own shores keep the simulation's wetness (the window's water is on 3 m cells and a band
+    from its depth showed the cells as steps).
+- Near water (the fine window's rings, flow, foam, boiling, the powers' effects) is the same code as before.
+- No seam where the window's water meets the far water: both are drawn by the same code; the depth blends over the
+  window's last 64 m as before (`views-water.js` with `?go=0,-3840`, `edge300` / `edge60` / `edgesun`: the lake
+  4 km north lies across the window's edge).
+
+#### Cost
+- Per water pixel, added: 6 texture reads (2 for the wind patches, 4 for the clouds' reflection) and about 100
+  arithmetic operations (the cloud colour and far-shore mixes, the Beckmann lobe, a hash). Per ground pixel
+  (all): a derivative of the position and a few operations for the shore band; beyond the window the decoding of
+  the four cells already read (about 30 operations). Per vertex: nothing more (the far water's depth is the same
+  four reads as before).
+- Estimate on the phone: water covers a small part of most frames; with a lake filling a third of the screen, about
+  0.15 to 0.3 ms. At load: the shore distance over the coarse world, a few tens of ms once.
+
+#### Tests that show it
+- `node tools/phys.cjs tools/tests/views-water.js --url "?place=prairie&nogov" --out shots/water.png --w 1204 --h 540`
+  (pond, pondwest, pond60, creek300, lake300, north1000, river1000, creekedge, lakesun), the same with
+  `&go=0,-3840&views=edge300,edge60,edgesun` (a far lake across the window's edge, its glitter path);
+  `?place=desert&nogov` (oasis, oasis300, lake1000, lake300); `?place=snow&nogov` (start, lake60, south1000: the
+  far glaciers as ice), and `?place=snow&nogov&go=0,4224&views=frozen300,frozen800` (a frozen lake in the far world).
+- Unit tests pass (flight, powers, governor); `node tools/bench-dry.cjs check` ends "errors: none".
+
+#### Left
+- The window's own shorelines still follow its 3 m cells (stairs at a pond's rim from the air); a smooth shore there
+  would need a higher threshold on depth, which would hide the thin sheets of water the powers make.
+- The far world's creeks narrower than a coarse cell are not in the coarse world at all (the home creek ends at the
+  window's edge); that is the coarse world's data.
+- Reflections show the sky, the clouds and a dark band for the far shore, not the land itself (no hills or trees
+  mirrored).
+- The clouds' shadow map is not the cloud straight overhead but along the sun's ray through the layer, so the clouds
+  in the water are where their shadows are, shifted toward the sun by up to a few hundred metres; seen in rippled
+  water this does not show.
+
+### Forests and fields from a distance (2026-12-03)
+
+Owner's request (shared): "refine how things look from further up in the sky ... but mostly how much better things
+look from a distance". This part: forests, groves, tall grass and flower fields seen from afar and from the air, in
+the window and on the coarse world beyond it.
+
+#### What was wrong (baseline pictures, build 86)
+- A forest past where its trees are let go was a flat wash of one dark green, with a lattice of blots in it (snow
+  valley from 300 m: rows and columns of dark spots); seen aslant the snow showed through it grey.
+- Palms round an oasis vanished from 1000 m: the oasis was a flat green disc.
+- Nothing stood up: a wood's edge, seen from the air, was a line painted on the ground; beyond the window a forest
+  was a smudge, and on the horizon the coarse world's thin canopy drew stripes running away from the eye.
+- The prairie from the air was soft blotches of green and gold, the same at every height; the 7 m noise in it
+  flickered far off.
+
+#### What changed
+
+##### The painted crowns (`src/gpu/wgsl/painted.js`, the "tree crowns seen from afar" section and new helpers
+`crownHash`, `crownCanopy`, `crownAt` placed just before `fs`)
+- **Crowns, one by one**: a jittered lattice of crowns in world metres (5 m apart for pines, 8.5 m broad-leaved,
+  7 m palms), as many standing as the canopy is thick. Each is a cone (pines), a dome (broad-leaved) or a star of
+  fronds (palms), and its surface's normal goes to the ground's light, so each is lit on its sunny side and shaded on
+  the other; the ground shows between them, darker, and each crown casts its shadow on that ground away from the
+  sun. Pines carry a little snow on their tops where it is cold (as the drawn pines do).
+- **Further off**: before a crown is small enough to flicker its detail goes over into the forest's mean colour
+  (crowns and gaps mixed as much as each covers); clumps of crowns three times as wide, each lit on its sunny side,
+  keep a grain in the canopy out to some kilometres.
+- **Seen aslant the gaps close**: the lower the eye, the more the gaps show the sides of the trees beyond instead of
+  the ground (a forest seen across is solid, from above it is crowns on snow).
+- **Standing up (parallax)**: the canopy is read where the line of sight meets the crowns' tops (80 % of the trees'
+  height) and their middle, not under the pixel. So a forest's far side rises over the land behind it, its near side
+  shows a dark wall of crowns' sides and trunks, and the crowns move against the ground as the eye moves. It stops
+  where a pixel is as wide as a tree is tall (it would not show, and the reads cost).
+- **Shadow on the open ground** beside a wood, on the side away from the sun.
+- **Thin canopy** shows as scattered crowns over the ground, not a faint wash (the coarse world keeps a few
+  hundredths of canopy over open prairie: under 0.05 nothing is painted, it drew stripes far off).
+- **Beyond the window** the canopy is the coarse world's, read by nearest cell with the spot wobbled by noise (no
+  squares); far off, where cells are smaller than a pixel along the line of sight, a second read thrown along it by
+  a pixel's reach turns the stripes into grain.
+- Starts at 0.6 m a pixel (it was 0.7), full at 1.6: the ground under the farthest drawn trees is already the
+  canopy's colour, so there is no line where drawn trees give way to paint.
+- The kind of tree is the crown colour's w (1 pines, 2 broad-leaved, 3 palms), set per place in `plants.js`
+  (`CROWN_STYLE`: snow 1, prairie 2, desert 3), so no change was needed in the engine.
+
+##### The far groves (`src/gpu/plants.js`, `buildGroves`, `GROVES` shader, `Plants.loadGroves` / `drawGroves`)
+- Cards of three tree tops side by side (pointed for pines, rounded for broad-leaved trees, tufts on slender stems
+  for palms), turned to face the eye, the colour of the painted crowns, lit on their sunny side, dark at the foot,
+  snow on cold pines' tops.
+- Placed once at load from the coarse world (21 m cells, canopy at least 0.3; palms 0.12, for they stand thin round
+  their water and the coarse cells average them down): every cell on a wood's edge, every cell on a ridge, one in
+  three inside (for the grain of its top). World metres, so they stay put as the window moves; snow ~23 000 cards,
+  prairie ~13 000, desert ~2 000. Sorted into 3072 m chunks. Building them takes about 10 ms at load.
+- Inside the window a card shows only where the trees themselves have been let go (it grows in over the same band
+  of sizes on the screen as the trees shrink away) and only while the live canopy there stands (a burnt wood loses
+  them); beyond the window always. They fade as the eye looks straight down (the paint is the forest then), are
+  dropped under a pixel, and stand a little taller kilometres off (up to 1.5 times at 6 km) so a far wood keeps a
+  line of a couple of pixels.
+
+##### Tall grass from afar (`painted.js`, the tall grass section, and the helper `grassPatch`)
+- **A patchwork of grasses**: stands about 64 m across, each its own tint (bronze, blue-green, pale straw, deep green,
+  plain), running softly into one another, warped by noise; from afar only (from 0.15 m a pixel).
+- **Gusts**: broad paler, silvery bands (55 m apart) across the prevailing wind, travelling with the waves
+  (`F.drift`), in clusters that come and go, strongest when looked at along the wind; with the wind's speed.
+  (They use the prevailing wind's direction: the local wind's direction times a position kilometres into the world
+  wound them into whorls like wood grain.)
+- The finest (7 m) of the dry/green noise fades out where a pixel is over 2-6 m (it flickered).
+- **Flower fields from afar** (the flowers section): the gusts pass over them too (heads nod, leaves show); a field
+  of giants has a ragged rim instead of a ring, and seen from the side its rim shows the stems and leaves.
+- Beyond the window the grass leans with the prevailing wind (the window's wind field read there was its edge).
+
+#### Cost (phone, estimated)
+- **Ground pixels near or over a forest** (only where `farW` > 0, i.e. past ~400 m on the phone): 2 canopy reads
+  (was 4) + 3 more (along the line of sight twice, toward the sun) where the trees stand up, + 4 hashes of the
+  nearest crowns (one PCG each) and their shading; in the band between near and far 4 more hashes for the clumps.
+  Over the coarse world: the reads are single loads of the world texture (1 each). Pixels far from any forest: 4
+  reads as before (2 soft-edge + 2 along sight/sun) and no hashes.
+- **Tall grass pixels**: 4 hashes (patchwork) + 4 value noises (16 hashes) for the gusts, all ALU, no reads.
+- **Giant flower field pixels**: 2 value noises (8 hashes) for the ragged rim.
+- **Far groves**: one vertex-only pipeline, about 15-19 draw calls (3072 m chunks in view), 12-14 thousand cards in
+  view chunks in the snow world (13 vertices each, most let go at once on a few operations: too near, too small or
+  looked down on), fragment shader passes a colour. Follows the governor's plants knob (draws less far when it cuts).
+- Altogether well under the 0.5 ms asked for, I estimate 0.2-0.35 ms on the phone, most of it the grass and the
+  crowns' hashes where they fill the screen from the air. Not measured on the phone.
+
+#### Tests
+- `node tools/phys.cjs tools/tests/views-forest.js --url "?place=snow&nogov" --out shots/forest.png --w 1204 --h 540`
+  (new): finds the densest stand in the window and looks at it from the ground, 60, 300 and 1000 m, straight down,
+  out to the horizon, and from 3-4.5 km (`far`, `farhigh`). `?views=` picks, `?atw=x,z` a forest anywhere in the
+  world (e.g. snow `?atw=5800,15000` the lake valley beyond the window, prairie `?atw=7881,10008` a grove beyond the
+  window), `?noplants`, `?nocrown` (no crowns painted). The result lists draws, plant triangles and the far groves'
+  draws and cards.
+- `views-high.js` with `heights=60,300,1000&yaw=0.8` in all three places (the prairie's patchwork and gusts).
+- Unit tests pass (flight, powers, governor); `node tools/bench-dry.cjs check` ends "errors: none".
+
+#### Left
+- The cards' colour and the painted mean are matched by eye, not measured against the drawn trees on the phone.
+- A wood far off seen right along the ground still has no texture of rows of crowns (the paint is averaged there);
+  the cards give it its outline only.
+- Flower fields seen from afar are still flat apart from their rim (a field of giants does not cast a shadow on the
+  grass beside it); the coarse world has no flowers, so the far land has none.
+- The test pictures here are at 1204 x 540; the phone draws about 1.5 times finer, so everything that depends on
+  pixel size (crowns' detail, the cards' let-go, where paint starts) happens further off there.
+
+### Villages: where they stand, how they are laid out, how they look from afar
+
+Owner's request (shared): "refine how things look from further up in the sky and adding dense clouds and better
+village placement and characters and animations but mostly how much better things look from a distance".
+This part: villages, where they stand and how they look from afar.
+
+#### What changed
+
+**Where (`src/game/villages.js`, new; called from `_plan` in `src/game/folk.js`).** Each 1152 m square of a world is
+looked over at 36 spots (a 6 x 6 grid, jittered, the same every time). A spot is thrown out if it is in water, on
+rock, under trees, steeper than 7 m over 60 m, within 45 m of water, or (snow only) dead level for 60 m round: the
+coarse world has no ice of its own, but a frozen lake is flat to the centimetre there and land never is. The rest
+are scored: water within 80-330 m (much more in the desert: oases), the edge of a forest 110-230 m off (but not
+trees all round), lower than the land 450 m round (shelter; most in the snow), gentle. The best spot of a square
+holds a settlement if its score passes the place's bar; none nearer than 520 m to another. The score and a die give
+its size: farmstead, hamlet or village. Counts with seed 7: prairie 125 (28 farmsteads), desert 14 (by water),
+snow 53 (30 farmsteads). Planning the whole world takes about 0.1-0.2 s in node.
+
+**Layouts (`layout()` in villages.js)**, all from the village's own number, in metres from its middle:
+- *shore* (water within 220 m, not desert): a road along the shore, houses on the land side facing it, strip fields
+  behind;
+- *road*: a road along the way the land runs most level, houses on both sides facing it, a well, strip fields behind;
+- *square*: houses in a ring facing a well (desert: courtyard houses and tents; snow: cabins and yurts), spokes from
+  the square to each door, a road out both ways, fields round about off the road;
+- *scatter* (prairie hamlets): farms (a house and a barn each, with fields) spread 55-125 m out, paths to the well;
+- *farm*: one home (and a barn), a pasture and two fields, a track out.
+Prairie: wheat, green crops, ploughed earth, a fenced pasture (the livestock spawn in it), fenced kitchen gardens
+behind some houses. Desert: green irrigated gardens toward the water, only where there is water. Snow: a fenced
+paddock. Every settlement has trodden ground round its houses. Neighbours within 2.6 km are joined by a road
+(bending once) unless the way crosses water or rock or climbs over 22 %.
+
+**Waking** (`_wake`) builds the houses from the layout (same indices, so what befell a house is still kept by
+index), each kept only where it fits (`_fits`: corners within 3.5 m, no water or ice, not among trees nor giant
+flowers). People are capped at 22 a village (big villages have up to 12 homes).
+
+**The home village** (`_homeSpot`) is chosen among dry gentle spots 110-540 m from the start by: the way the player
+looks, distance, trees round it, giant flowers within 75 m, whether it can be seen from the start (land or a wood
+between), water near, and how many of its houses would fit. Prairie: a road village 150 m off, in view; desert: by
+the oasis, 190 m, in view; snow: 240 m behind the start in the one open stretch of the wooded valley (the old spot
+was also behind; the valley ahead is forest). It is planned first, so tests that take the first awake village get
+it; the rest of the world, home map included, is planned round it (380 m clear of the start, 900 m of it).
+
+**Drawing** (`src/gpu/folk.js` `_loadVillages`, `drawFar`, `drawGround`, `drawSmoke`; shaders `FAR_HOUSES`, `FIELDS`,
+`FENCES`, `SMOKE` in `src/gpu/wgsl/folk.js`; rows written by `_fillVillages` in `src/game/folk.js`):
+- *Far houses*: villages not awake are drawn from their layouts within 9 km: walls, a roof (pitched, flat, a cone as a
+  pyramid) and a chimney, 24 triangles, colours as the near houses (adobe from afar a bit darker, whitewashed about
+  half the time, near and far, so desert villages show on sand). Far off a house grows up to 3 times so it stays about
+  3 px across: a village reads as a cluster of roofs. Broken houses are left out, burnt ones darkened.
+- *Ground*: yards, paths, roads, fields, pastures, gardens, paddocks are rectangles laid on the land (2 x 8 cells
+  following its heights), soft-edged, drawn after the land without depth writes (like the creature shadows). Rows and
+  furrows fade out below a pixel; a field's dark edge and a road are kept about a pixel wide, so from the air the
+  fields are a patchwork and the roads lines. Inside the window they give way to what the powers did (char, fire,
+  flood, ice, snow, ash). Within 7 km; small paths and gardens within 2.5 km.
+- *Fences*: a post and two rails per 5 m span, within 450 m.
+- *Smoke*: a ribbon facing the eye per smoking chimney (60 % of chimneys; cabins, timber houses, tents' crowns, some
+  adobe roofs), rising 30-60 m, straight first then down the wind, puffs drifting up it; far off it is widened to at
+  least 2 px (and made fainter), so a village's smoke shows from kilometres. Within 14 km; at most 2 plumes for a
+  village beyond 2.5 km. Awake villages smoke from their live houses (none from a burning, burnt or broken one).
+Heights for all of these come from painted.js's own `landAt` (shared as `LAND_WGSL`, not copied): the window's heights
+inside, the coarse world beyond with the relief the terrain makes up there (dunes, swells, crags), so a far village
+stands on the land as drawn. This adds 2-3 noise reads and a coarse-world read per vertex beyond the window (vertices
+only).
+Everything is in world metres (positions from the village's world position less the window's corner every frame;
+noise in the field shader from `world.xz + F.world.xy`), and heights come from the same blend the terrain uses
+(window heights inside, the coarse world beyond, mixed over the last 64 m: `groundY`), so nothing seams or moves
+when the window moves.
+
+Outside my files: `src/gpu/engine.js`, three one-line calls (far houses and fences before the land, ground after
+it, smoke after the sky). The villages' bind group (`vLayout`) is my own; it reads the folk uniforms, the land's
+shadow and height, the coarse world texture and the simulation's V, L, S, X fields.
+
+#### Cost
+
+Per frame, phone GPU, estimated (not measured: this container's GPU is software):
+- Far houses: about 250-500 instances x 72 vertices (prairie from 300 m: 253); each vertex reads the land's height
+  (4 or 8 texel loads) and the land's shadow once; their pixels are few (a few pixels a house). ~0.05-0.1 ms.
+- Ground: about 450-500 instances x 96 vertices (3 height reads each within 1.5 km, 1 beyond). Per covered pixel:
+  4 sampled texture reads (V, L, S, X; inside the window only), ~40 ALU for the pattern, then the usual lighting and
+  air (`shadeLit`, as houses). Only pixels under a field or path pay; from 60 m over a village that is up to a third
+  of the screen, from 300 m+ a few percent. ~0.1-0.25 ms, worst when hovering low over fields.
+- Smoke: 60-140 ribbons x 48 vertices; per pixel 4 hashes of value noise and the air; near plumes cover a few percent
+  of the screen. ~0.05 ms.
+- Fences: up to ~100 spans x 90 vertices, near only. Negligible.
+Total roughly 0.2 ms typical, 0.4-0.5 ms worst case; 3-4 extra draw calls. No new full-screen pass. CPU: filling the
+rows walks every planned village once a frame (~125 in the prairie; layouts are cached).
+
+#### Tests that show it
+
+- `node tools/phys.cjs tools/tests/villages-view.js --url "?place=prairie&nogov" --out shots/vil.png --w 1204 --h 540`
+  (new): ground (start looking at the home village), home60, home300, air1000 (toward a far village), far (700 m off a
+  sleeping one, 120 m up), near (28 m up), plans (one of each plan inside the window). Also desert and snow.
+- `views-high.js` (prairie `heights=60,300,1000&yaw=0.8`): the land was empty from 300 m; now villages, smoke and roads
+  dot it to the horizon.
+- `folk-scene.js` and `folk-act.js` still work (fire, fight, storm, mist; the burnt house shows from above).
+- Unit tests pass; `node tools/bench-dry.cjs check` ends "errors: none".
+
+#### Known problems and what is left
+
+- The snow home village is behind the start (the valley ahead is wooded); its smoke shows when the player turns.
+- Village houses may be dropped where trees or slopes are when it wakes (the far layout keeps them if the coarse
+  world says the spot is dry): a house can vanish when a village wakes at 1.1 km. Rare on the prairie, more in snow.
+- Fields are rectangles on the land; on a slope crossing a crest they can float or sink a little far off (the land's
+  coarse triangles there); the depth nudge (0.5 %) hides most of it.
+- Grass and flowers drawn one by one near the eye still stand on paths and fields (another session's area).
+- The villages on the desert are few (the desert world has little water); more oases in the coarse world would bring
+  more.
+- A layout's houses don't know about the window's finer streams: a field may lie across a brook too thin for the
+  coarse world (the field shows the water through only where it is deep).
+
+### People: their bodies, clothes and how they move (2026-12-03)
+
+Owner's request (shared): "refine how things look from further up in the sky ... characters and animations but
+mostly how much better things look from a distance". This part: the villagers, children, spearmen and archers.
+
+#### What changed
+
+**Poses are worked out on the CPU now** (`src/gpu/folkpose.js`, new). Before, every vertex of every person worked
+out the whole pose again (dozens of sines per vertex) and could only swing limbs by fixed angles. Now `PeoplePoser`
+works out one set of joint angles per person per frame, and the PEOPLE shader only bends the mesh to it. That made
+possible:
+- **Feet planted.** Walking and running place each foot on the ground and move it back under the body exactly as fast
+  as the body goes while it bears weight (checked numerically: each twelfth of a cycle the stance foot moves L/12),
+  then swing it forward lifted (the heel kicked up when running). Heel strike and toe-off pitch the foot; the hips
+  bob, sway over the bearing foot, roll and turn; the shoulders turn against the hips; the arms swing against the
+  legs (elbows bent more as it runs); the head steadies and looks where it goes. `folkPhaseRate` for people is now
+  L = 0.8 + 0.45 v per cycle (closer to real step lengths); the poser uses the same.
+- **Hands where they belong** (two-bone arm IK with an elbow hint, wrists that turn and bend so a held shaft points
+  where it should): hands on a hoe's shaft, an axe, the spear in a thrust, the bow and the drawing hand at the cheek,
+  scratching the head, on the hips, folded, behind the back, a jar steadied on the head, firewood on the shoulder.
+- **Blends, no snapping.** Each person (by its slot) remembers what it was doing; a new action blends in over 0.15 to
+  0.4 s while the old one goes on being worked out. Arms blend by where they point (even-paced turning; opposite
+  directions pass in front of the body), never by raw angles, which could whirl an arm through the body.
+  Checked numerically (`snapcheck`, see below): no joint moves more than about 0.5 m in a frame except in fast swings.
+- **Standing about:** weight shifts from foot to foot (the free knee eases), breathing (faster after running),
+  looking about; turning on the spot takes small steps; turning while walking leans into the turn, head first.
+- **Actions:** panic run with arms up and glances back over the shoulder (hopping on the spot when not moving);
+  flailing and beating at itself when burning; cowering (crouched, hands over the head, trembling); puzzled (looks
+  about, scratches its head, shrugs, in a cycle of its own); spear thrust with a lunge; javelin throw; bow (turned
+  side-on, arrow from the quiver, nocked, drawn to the cheek, held, loosed, the string and a drawn arrow follow the
+  hand); overarm stone throw with a step; a flinch when struck; knocked over (topples like a body under gravity,
+  knees buckling, arms flung) and sprawled (breathing when out cold); **getting up** (sits up, onto a knee, up);
+  tumbling limp through the air (limbs trailing more the faster it spins); treading water in deep water.
+- **Chores** (new, in the game): hoeing (prairie), chopping wood (snow), gathering from the ground (all), arms
+  folded / hands on hips / behind the back, children hopping about; walking villagers often carry a bucket
+  (prairie), a jar on the head (desert) or firewood on the shoulder (snow); people wave at a stranger walking up.
+
+**A new body** (`buildPeople` in `src/gpu/folk.js`): sturdier, a slightly large head (reads at a distance), round
+head with a narrower jaw, a nose, ears, fists, shoes along the ground, hips/waist/chest/shoulders shaped, build varied
+by person (broad or slight, stout or lean). Hair down the back (long, bun, braid). Props: hoe, axe, jar/bucket,
+firewood, arrow.
+
+**Clothes and faces by place** (chosen on the CPU, `outfit()` in folkpose.js, packed for the shader):
+- prairie: women in long dresses with aprons and bonnets or hair in a bun or braid; men in shirts and trousers,
+  vests or braces, belts, straw or felt hats, some beards or moustaches; guards in helmets and hoods.
+- desert: long robes with a coloured sash; men in head cloths with a dark cord or turbans (wound stripes), beards;
+  women in coloured head scarves.
+- snow: fur-trimmed coats to the knee (trim down the front and round the hem), tall fur hats with ear flaps down or
+  up, or hoods with a fur rim, scarves, fur boots, rosy cheeks.
+- faces (drawn in the fragment shader, near only): eyes, brows, a mouth, cheeks, beards.
+
+**From a distance** (the main ask):
+- people are drawn larger the smaller a pixel is there: 1x up close, about 1.5x at 150 m, 2x at about 300 m (by
+  metres per pixel, so it follows the resolution the governor picks). Their shadows and the marks over their heads
+  grow to match.
+- every part is pushed out along its normal by about 0.4 of a pixel (each limb stays about a pixel wide, so figures
+  do not break up or flicker); thin shafts (spears, bows, arrows) stay at least a pixel wide; colours are a little
+  stronger far off; parts smaller than a pixel (nose, ears, bowstring) are left out.
+- see `tools/tests/folk-anim.js` (sets far) and `tools/tests/folk-far.js` (the real village from 60, 150, 300 m up).
+
+#### Files touched
+- `src/gpu/folkpose.js` (new): the poser, outfits.
+- `src/gpu/folk.js`: `buildPeople` (rewritten), `folkPhaseRate` (people's line), FolkDraw: a people-only instance
+  buffer (`bPeople`, 12 vec4 a person) filled by the poser in `prepare()`, the people pipeline reads it; the people's
+  shadow and mark sizes in `prepare()`; `shown[0]` (triangle count for the meter). Nothing of the animals or houses.
+- `src/gpu/wgsl/folk.js`: PEOPLE rewritten (its own output struct `PVOut`; HEAD, CREATURE_OUT and the other shaders
+  untouched).
+- `src/game/folk.js`: people only: chores and carrying when calm (`CHORES`, `_chore`, also at spawn), waving at a
+  stranger, cowering in `flee`, getting up as action 5 in `_still` (and knocked down again while rising), a person's
+  fall rate in `_creature` (the line that eases `tilt`: people topple, animals as before), the people's two extra
+  numbers in `fill()` (row 15: chore, throw or 20 swimming; row 23: slot + 1). The row layout is unchanged in size.
+- tests: `tools/tests/folk-anim.js` (line-ups of every pose: idle, walk, run, acts, puzzle, chores, fight, down,
+  faces, far), `tools/tests/folk-far.js` (the real village living a while, from the ground and 60/150/300 m up).
+
+#### What it costs
+- GPU, per person: the mesh is 699 vertices, 1133 triangles in all parts; a person shows about 620 (body) + 60-180
+  (hat, skirt, hair, scarf, held things), so about 700 triangles drawn (the old one showed about 280-380). Each
+  vertex now does much less work (no pose maths: about 10-16 sin/cos for its joints instead of the whole pose); the
+  outfit is decoded from one packed number and hidden parts return before any hashing. Fragment: the head part
+  checks a few distances for the face (near only), the torso a few bands for vest/braces/apron/sash; no extra
+  texture reads. For a village of 10-40 people that is 7k-28k triangles; estimate well under 0.1 ms on the phone.
+  No new passes, no new draw calls (still one draw for all people).
+- CPU: the poser takes about 0.14 ms a frame for 64 people on this machine (perhaps 0.4-0.6 ms on the phone's
+  CPU; a village of 10-16 people a quarter of that). It allocates small arrays; if the phone shows GC hitches, the
+  first thing to do is reuse scratch vectors in folkpose.js.
+- Upload: 192 bytes a person a frame (was 96 for the shared row, which is still sent too).
+
+#### Tests that show it
+- `node tools/phys.cjs tools/tests/folk-anim.js --url "?place=prairie&nogov&sets=idle,walk,run,acts,puzzle,chores,fight,down,faces,far" --out shots/anim.png --w 1204 --h 540`
+  (also `?place=desert`, `?place=snow`)
+- `node tools/phys.cjs tools/tests/folk-far.js --url "?place=prairie&nogov" --out shots/far.png --w 1204 --h 540`
+- `tools/tests/folk-look.js`, `folk-scene.js`, `folk-act.js` still run (behaviour test: fire → flee/hide/fight, hits).
+- Unit tests pass; `node tools/bench-dry.cjs check` ends "errors: none".
+- Numerical checks I used (not kept in the repo): FK of the poser's angles against its IK targets (hands and feet
+  within a millimetre), stance feet moving exactly at the body's speed, and the biggest per-frame joint move through
+  a scripted sequence of every action.
+
+#### Left to do / known
+- Time bent by the powers slows the game's people but not their idle animation clock (they breathe at normal pace in
+  slowed time); stopped time holds them only through the game's own speed. Frozen holds the pose exactly.
+- Panic's arm-raise when the alarm comes is quick (0.2 s), by design, but at walking speed the change of gait (walk
+  to run) can make a stance foot slip a little for a few frames.
+- Villagers in the game never carry the pitchfork/club (weapon 3); the shader and poser still support it.
+- The archer's turn side-on uses the pelvis and spine; the feet do not step round (they stay planted).
+- Far-off growth is a trick: at 300 m a person is drawn about twice life size (still smaller than a house).
+
+### Animals: their models, gaits and behaviour (2026-12-03)
+
+Owner's request (shared): "refine how things look from further up in the sky ... characters and animations but
+mostly how much better things look from a distance". This part: the four-legged animals, rabbits and birds.
+
+Files: the animal parts of `src/gpu/folk.js` (ANIMALS table, `buildBeasts`, `folkPhaseRate`/`beastStride`, the far
+mesh and the drawing distance in `FolkDraw`), `BEASTS` and the bird and rabbit parts of `SMALL` in
+`src/gpu/wgsl/folk.js`, and the animal behaviour in `src/game/folk.js` (`BEAST` table, `_herd`, `_beast`, `_apart`,
+`_blendAct`, `_bird`, the animal lines of `fill()`). New tests: `tools/tests/beasts-look.js`, `tools/tests/beasts-act.js`.
+
+#### What changed
+
+**Legs and gaits (BEASTS).** Legs were stiff sticks swung by a sine. Now each leg is a jointed column (upper leg,
+cannon, pastern and hoof, or a paw, a bear's flat foot, a camel's pad) and the shader works out where its foot is,
+then bends the leg to reach it with a two-bone solve (`joint2`): a knee that folds forward on the fore legs, a hock
+that points back on the hind. A foot on the ground stays where it was put down while the body goes over it, so feet do
+not slide: the stride is worked out the same way in the game (`beastStride`, feeding `folkPhaseRate`) and in the
+shader (a horse's runs from 1.8 m a cycle walking to about 5 m galloping). Footfalls per gait, by kind:
+- walk: lateral sequence (left hind, left fore, right hind, right fore), every kind;
+- trot: diagonal pairs (horse, deer, goat, sheep, bison, wolf); a camel paces (the pairs on each side); a bear ambles;
+- canter (three beats with a leading fore) for the hoofed; a wolf, bear and camel lope into a rotary gallop with the
+  back flexing (the spine bends: `bodyPose`);
+- gallop: transverse for horses, bison, goats and sheep; rotary for wolves, bears and camels; a deer bounds (the
+  hinds together, then the fores).
+The body bobs twice a cycle at a walk and trot, rocks once a cycle at a canter and gallop; the head nods at a walk and
+a gallop and not at a trot; the neck reaches out at speed; a horse carries its tail high at a gallop and a deer raises
+its white tail as it flees. Lifts, duty factors and offsets blend by speed for the animal's size.
+
+**Shapes and coats.** The body barrel has more rings and each kind gets an outline (table row 14: a deeper chest, the
+belly tucked up before the hind legs, withers, rump): deer and wolves are slim-waisted, bison humped at the shoulder
+and sloping behind. Thighs and forearms are thick, cannons slim, hooves flared. Proportions were redone for wolves
+(bigger, thicker neck and ruff, longer head, upright ears), goats (stockier, longer horns), bears (rounder head,
+bigger round ears), horses (deeper body, stouter legs), and bison darker. Markings (row 15): a deer's pale rump and
+white tail underside; a wolf's dark saddle, pale cheeks, muzzle and lower legs, dark tail tip; horses' socks and
+blazes by seed (as well as the six coats); a bison's paler cape; goats black, brown, white or patched (patches from a
+hash of the mesh, per facet); a bear's grizzled back and pale muzzle; coats by place as before (grey snow wolves,
+golden jackals, white mountain goats).
+
+**What they do.**
+- Grazing really shows now: before, the game never advanced the action's time, so the head never went down. Animals
+  graze for 8-24 s (a fore foot forward, chewing, lifting the head now and then), lie down to rest with the legs folded
+  under (kinds that do: bison, sheep, camels, wolves...), or wander within the herd.
+- Someone walking up (or flying low over): at 1.6-2.5 times its shyness an animal stops, lifts its head and stares,
+  turning to face them; one by one the rest of the herd looks up too. Closer, it starts: a horse or a bear rears up
+  where it stands, a deer springs up on all four legs with its tail raised, the others fling up their heads; then they
+  run.
+- A herd bolts together: each runs mostly the way the herd runs (away from the threat from the herd's middle), pulled
+  back toward the others when it strays, the ones behind hurrying; they keep a little apart (`_apart`).
+- Herds now travel: after grazing a while the herd sets off 60-170 m together, each member keeping its own place in a
+  loose band (horses and deer sometimes at a trot), then spreads out to graze again.
+- Knocked down: on its side, legs stiff (twitching as it struggles). Getting up: it rolls onto its chest with the legs
+  folded, straightens the fore legs first, then the hind (`rise`, 1.6 s). Thrown hard or out cold it hangs limp in the
+  air (`limp`), otherwise it kicks.
+- Actions blend: what is drawn (`dAct`, `dAt`) eases the held pose out before the next begins, so a grazing head does
+  not pop up when it looks round or bolts.
+- Birds: the flock circles keeping a little apart and flying the way the others fly; a bird flaps to climb or catch
+  up and glides when it can (vultures and hawks mostly soar); every half minute or so the flock glides down together to
+  a dry spot, flares (wings forward and up, tail fanned, legs down), pecks and hops about, and goes up again together,
+  at once if frightened (beating hard). The drawing takes its gliding and flare from the game (row 15 and 23).
+  The wing's downstroke is quicker than its upstroke and the outer wing trails.
+- Rabbits bound: the hind legs push off, it flies stretched out, lands on its fore feet, swings the hinds past them;
+  the white tail flashes.
+
+**From a distance.**
+- Animals are drawn to 1.3 km (people still 600 m): a herd shows from 1000 m up when it is under the flyer.
+- Far off an animal is drawn a little bigger (at least about 7 pixels long, at most 3.2 times its size), and its
+  shadow with it, so herds read as animals at 150-500 m and as clusters of dark shapes from the air.
+- Far off they are drawn a little darker (to 0.62 at 600 m), so they stand out of the hazed grass as dark shapes do.
+- A coarse mesh is used beyond 70 m (about 250 vertices and under 250 triangles shown against 700 and about 750 near):
+  far animals cost less than before, near ones more.
+
+#### Cost
+- GPU: no new passes, no texture reads, no per-pixel work added (fragment shader unchanged but for the eyes as before).
+  One more draw call (the far animals). Vertex work: the fine mesh (699 vertices, 1224 triangles of which about 750
+  show for one kind) only within 70 m, the coarse one (250 vertices) beyond; per vertex a two-bone solve for leg
+  vertices and a few rotations. With 60 animals in view, mostly far, the vertex count is below what it was (391 for
+  every animal before). Far animals cover a few more pixels (grown), a few thousand pixels at most. Estimate: well
+  under 0.1 ms a frame on the phone, likely a saving when many animals are far.
+- CPU: per herd an O(n^2) spacing check (at most 12 members), per flock the same (at most 8); negligible.
+
+#### Tests
+- `node tools/phys.cjs tools/tests/beasts-look.js --url "?place=prairie&nogov&sets=kinds,gaits,acts,small,herd,air" --out /tmp/b.png --w 1204 --h 540`
+  (`&kind=11` for another kind's gaits and actions, `&phases=0.5,2.4`; `?place=desert` or `snow` for those animals).
+  Pictures: every kind close from the side; one kind in stand, walk, trot, canter, gallop; grazing, alert, startled,
+  attack, resting; lying, getting up (twice), thrown limp and kicking; birds and rabbits; herds from the ground, 60 m,
+  300 m and 1000 m.
+- `node tools/phys.cjs tools/tests/beasts-act.js --url "?place=prairie&nogov" --out /tmp/a.png --w 1204 --h 540`
+  (about 9 minutes here): horses and bison near the player graze and rest; the player walks up (`near`: all staring,
+  `calm:4`), closer (`startle`: all `flee:3`), they bolt (`together`: 1 means all run one way; it was 1.0); a storm
+  over the bison (down, thrown), later getting up (`(rising)`).
+- `tools/tests/folk-act.js` and `folk-look.js` still run as before; `node tools/bench-dry.cjs check` ends "errors: none";
+  the three unit tests pass.
+
+#### Left to do
+- A leg's foot stands on level ground in the animal's own frame: on a slope the downhill feet do not reach down.
+- Animals turn by yawing the whole body; a turning gallop does not lean into the turn.
+- Swimming animals walk in the water rather than paddle.
+- Rabbits and birds still use their old meshes (only their motion changed); birds' kinds (crow, hawk, raven,
+  vulture) are told apart only by colour and size.
+- Village livestock graze and rest but do not travel as herds.
+- Fire: a burning animal runs about as before (no rolling).
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
