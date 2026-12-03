@@ -36,8 +36,12 @@ out, for the map test), `src/gpu/engine.js` (the cloud passes and `_skyUniforms`
   The march stays at a quarter (same cost); each frame it takes one of the four half-size pixels under each of its
   own, in turn (`SUB_ORDER` in `engine.js`). The resolve gives that pixel the new march (weight 0.28) and lets the
   other three keep their reprojected history, drawn slowly (0.03) toward the march read smoothly between its
-  pixels; with no history they take that smooth read. The history is clamped to the mean +- 1.4 spread of five
-  march pixels round it.
+  pixels; with no history they take that smooth read. The history is clamped to the range of the four march
+  samples nearest it (widened by a third), which changes smoothly from pixel to pixel (a range per march pixel
+  showed the march's squares as a mosaic).
+- **March grain**: the jitter along each ray is taken on the march's own pixels, shifted for each of the four
+  half-size pixels (taken on the half-size pixels, two apart, the noise was a smooth ramp and drew bands round the
+  eye on near clouds); rays of 1.2 to 6 km are stepped finer near the eye (curve 1.45; was even steps).
 
 ## Cost (phone estimates; the software GPU here measures nothing)
 
@@ -45,7 +49,8 @@ out, for the map test), `src/gpu/engine.js` (the cloud passes and `_skyUniforms`
   (`weatherAt`); one more light step at quality 1; per ray, looking up, 4 texture reads for the high layers. The
   denser clouds end more rays early (the march stops when 99 % is hidden), which pays some of it back.
 - Resolve: now at half size, 4x the pixels of before (about 0.5 MP at a 2 MP picture): per pixel 5 loads of the
-  march (was 9), 4 reads for the smooth march, 2 of the history. Estimate +0.1 to 0.15 ms.
+  march (the four nearest, which also give the smooth read and the clamp; was 9 round each pixel), 1 for the smooth
+  depth, 2 of the history. Estimate +0.1 to 0.15 ms.
 - Shadow map: unchanged (256 x 256, 8 steps).
 - Ground pixels: nothing added (they read the same shadow map and picture as before).
 - Total: about +0.15 to 0.25 ms per frame. The governor's clouds knob still steps the march down.
@@ -66,4 +71,9 @@ out, for the map test), `src/gpu/engine.js` (the cloud passes and `_skyUniforms`
   refreshed every fourth frame).
 - The place's cloud settings (`CLOUDS` in `main.js`) were left alone; the base is reinterpreted in
   `engine.js` (`_skyUniforms`). If the owner wants heaps higher in the desert again, that is the line.
-- Cloud edges close to the eye (a few hundred metres) are soft: the march's steps are tens of metres there.
+- Cloud edges close to the eye (a few hundred metres) are soft, and show a fine dither for the first second after
+  the view changes (each half-size pixel gets a new march every fourth frame); far clouds settle at once.
+- `views-clouds.js fire` showed no fire catching at its spot in this build; the same view on the original build did
+  not finish within 900 s here, so it was not compared (the smoke's drawing was not changed).
+- Prairie start: the player stands at the edge of a broken-cloud system beside a big deck to the west, under a
+  heaped cloud; looking west from the start is the deck's dark underside.
