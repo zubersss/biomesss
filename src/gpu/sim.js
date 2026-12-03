@@ -7,7 +7,7 @@
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_REST2, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -105,12 +105,13 @@ export class Sim {
     // Tiles at rest (see REST in wgsl/sim.js): on unless the address asks ?rest=0. Changing it takes effect at the next step.
     this._rest = !(typeof location !== 'undefined' && /[?&]rest=0(&|$)/.test(location.search || ''));
     this.words = {};
-    this.wakeRuns = { 'water flux': 2, 'water depth': 2 };   // runs left that must work every tile in full (see wake)
+    this.wakeRuns = { 'water flux': 2, 'water depth': 2, 'sand and snow': 2 };   // runs left that must work every tile in full (see wake)
     this.marksQuiet = 0;           // ground-state runs in a row without a power that makes marks
     this._restSeen = -1;           // what step() last saw of the stages switched off, the window's moves and restores
     // (and what the census has seen since loading: see tileCensus)
-    this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0, looks: 0, dryShare: 0, waterRuns: 0, waterFull: 0, groundRuns: 0, marksRested: 0 };
-    this._drySum = 0;
+    this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0, looks: 0, dryShare: 0, waterRuns: 0, waterFull: 0, groundRuns: 0, marksRested: 0,
+      sandSkipped: 0, sandTiles: 0, sandEmpty: 0, sandLooks: 0, sandShare: 0, sandRuns: 0, sandFull: 0 };
+    this._drySum = 0; this._sandSum = 0;
   }
 
   get rest() { return this._rest; }
@@ -262,13 +263,15 @@ export class Sim {
     const wF = this.words.flux = new Words(device, 'tiles: flux', tiles, 'water flux');
     const wG = this.words.gran = new Words(device, 'tiles: sand and snow', tiles, 'sand and snow');
     const wS = this.words.ground = new Words(device, 'tiles: ground', tiles, 'ground state');
+    const wR = this.words.sandRest = new Words(device, 'tiles: sand rest', tiles, 'sand and snow');
     this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
+    this.sandRead = { buf: device.createBuffer({ label: 'tiles read: sand', size: wR.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     // Every stage reads the old copies of the fields, except inputs marked fresh.
     this.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
     this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wG }, { w: wS }] });
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: [{ w: wG, out: true }] });
+    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: [{ w: wG, out: true }, { w: wR }, { w: wR, out: true }, { w: wW }, { w: wS }] });
     this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
@@ -405,7 +408,7 @@ export class Sim {
   // tile in full, so that both copies of each field and the tile words are known again. Only counters: safe at any
   // time, before loading too, and as often as wanted.
   wake() {
-    this.wakeRuns['water flux'] = 2; this.wakeRuns['water depth'] = 2;
+    this.wakeRuns['water flux'] = 2; this.wakeRuns['water depth'] = 2; this.wakeRuns['sand and snow'] = 2;
     this.marksQuiet = 0;
   }
 
@@ -414,7 +417,10 @@ export class Sim {
   // rest) }; and since loading: { looks: read-backs counted, dryShare: the mean share of water tiles DRY over them,
   // waterRuns / waterFull: water-depth runs, and those that worked every tile in full (a power that wakes every
   // tile was acting, a wake, or rest off), groundRuns / marksRested: ground-state runs, and those that left the marks
-  // alone }. (A single look says little: a window move or a power just before it wakes every tile.) One
+  // alone }; and for sand and snow (see GRANULAR): { sandSkipped / sandEmpty / sandTiles: tiles it skipped (rested),
+  // tiles EMPTY, and all its tiles, in the run last looked at; sandLooks / sandShare: read-backs, and the mean share
+  // skipped over them; sandRuns / sandFull: its runs since loading, and those that worked every tile in full }.
+  // (A single look says little: a window move or a power just before it wakes every tile.) One
   // object, reused; counted from a read-back of the tile words at most every 2 s (and not in the first steps after a
   // reset, when nothing can rest yet), so a few steps old.
   tileCensus() { this._tiles.marksQuiet = this.marksQuiet; return this._tiles; }
@@ -754,6 +760,12 @@ export class Sim {
     u[SIM_REST + 1] = restOk && this.wakeRuns['water flux'] === 0 ? 1 : 0;
     u[SIM_REST + 2] = restOk && !marks && this.marksQuiet >= 2 ? 1 : 0;
     u[SIM_REST + 3] = anyWater + anyIce;
+    // sand and snow's EMPTY tiles (see GRANULAR): only while the marks rest (so the ground under them stays as it
+    // is), and not while time is bent, a portal is open, a bolt or a ring, fog, a driven wind or a whirl acts, any
+    // power changes gravity, or crowns shed in a calm (world.shed); the tiles look at the rest themselves
+    const sandCalm = calm && !heavy && !gravOn && ns === 0 && !u[SIM_EXTRA + 13] && !anyFog && !(u[SIM_EXTRA + 12] > 0);
+    u[SIM_REST2] = u[SIM_REST + 2] === 1 && sandCalm && this.wakeRuns['sand and snow'] === 0 ? 1 : 0;
+    u[SIM_REST2 + 1] = 0; u[SIM_REST2 + 2] = 0; u[SIM_REST2 + 3] = 0;
     this.device.queue.writeBuffer(this.ubo, 0, u);
   }
 
@@ -786,7 +798,8 @@ export class Sim {
       // (the runs a stage that rests has worked; see wake)
       const tl = this._tiles, u = this.ubo.data;
       if (st.name === 'water depth') { tl.waterRuns++; if (u[SIM_REST] === 0) tl.waterFull++; }
-      if (st.name === 'water depth' || st.name === 'water flux') { if (this.wakeRuns[st.name] > 0) this.wakeRuns[st.name]--; }
+      if (st.name === 'sand and snow') { tl.sandRuns++; if (u[SIM_REST2] === 0) tl.sandFull++; }
+      if (st.name === 'water depth' || st.name === 'water flux' || st.name === 'sand and snow') { if (this.wakeRuns[st.name] > 0) this.wakeRuns[st.name]--; }
       else if (st.name === 'ground state') { tl.groundRuns++; if (u[SIM_REST + 2] === 1) tl.marksRested++; this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000); }
       if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
@@ -820,6 +833,9 @@ export class Sim {
     if (tr && now - tr.at >= 2000 && s >= 8 && !tr.busy && !tr.pending) {
       enc.copyBufferToBuffer(this.words.water.after(s, k), 0, tr.buf, 0, this.words.water.bytes);
       tr.pending = true; tr.at = now;
+      // (and sand and snow's, to count its EMPTY tiles and those it skipped)
+      const sr = this.sandRead;
+      if (sr && !sr.busy && !sr.pending) { enc.copyBufferToBuffer(this.words.sandRest.after(s, k), 0, sr.buf, 0, this.words.sandRest.bytes); sr.pending = true; }
     }
     // about twice a second: what lies on the ground, for the camera and the aim
     const cr = this.coverRead;
@@ -843,6 +859,17 @@ export class Sim {
         const tl = this._tiles; tl.waterDry = dry; tl.waterTiles = all;
         tl.looks++; this._drySum += dry / all; tl.dryShare = this._drySum / tl.looks;
       }, () => { tr.busy = false; });
+    }
+    const sr = this.sandRead;
+    if (sr && sr.pending) {
+      sr.pending = false; sr.busy = true;
+      sr.buf.mapAsync(GPUMapMode.READ).then(() => {
+        const w = new Uint32Array(sr.buf.getMappedRange()), all = w.length; let skipped = 0, empty = 0;
+        for (let i = 0; i < all; i++) { if (w[i] & 8) skipped++; if (w[i] & 1) empty++; }
+        sr.buf.unmap(); sr.busy = false;
+        const tl = this._tiles; tl.sandSkipped = skipped; tl.sandTiles = all; tl.sandEmpty = empty;
+        tl.sandLooks++; this._sandSum += skipped / all; tl.sandShare = this._sandSum / tl.sandLooks;
+      }, () => { sr.busy = false; });
     }
     const cr = this.coverRead;
     if (cr.pending) {
