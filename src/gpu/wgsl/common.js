@@ -63,10 +63,15 @@ struct Frame {
                         // of the map's forest is borrowed (mirrored out from the edge) 0..1
   world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
                         // place is one map, not a world); 1 when the window can move
-  sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see clouds)
+  sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world (slots 416..431)
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+// The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
+// the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
+// start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
+@group(0) @binding(1) var tSkyPic : texture_2d_array<f32>;
+@group(0) @binding(2) var sSkyPic : sampler;
 `;
 
 // Bilinear read of a field that the GPU cannot filter itself (32-bit float textures), in map metres.
@@ -123,25 +128,39 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
 }
 `;
 
-// Sky colour for a view direction: a soft gradient and a big soft sun. Shared by the sky, the water and the air.
+// Sky colour for a view direction: a soft gradient from the place's three colours, the glow round the sun, and when
+// the sun is low a warm band along the horizon under it and the earth's cool shadow rising opposite. Shared by the
+// sky, the water and the air.
 export const SKY = /* wgsl */`
 fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
   let up = clamp(dir.y, -0.2, 1.0);
   // three colours, so that a warm horizon under a blue sky passes through light, not through grey
   let u0 = max(up, 0.0);
   var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
+  let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
+  if (low > 0.0) {
+    let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
+    let toward = 0.5 + 0.5 * dot(hz, sz);
+    let band = exp(-u0 * 6.0);
+    c += F.sunColor.rgb * low * band * toward * toward * 0.30;
+    let away = (1.0 - toward) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
+  }
   c = mix(c, F.fog.rgb, smoothstep(0.06, -0.04, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  // a big soft sun: a wide warm glow low in the sky, a nearer bright one
-  c += F.sunColor.rgb * (pow(s, 3.0) * 0.10 * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * 0.16 + pow(s, 70.0) * 0.5);
+  // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
+  c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  return skyBase(dir) + F.sunColor.rgb * smoothstep(0.9990, 0.9996, s) * 30.0;
+  // the disc, darker toward its rim, and a tight halo round it
+  let x = clamp((1.0 - s) / (1.0 - 0.99982), 0.0, 1.0);
+  let disc = (1.0 - smoothstep(0.75, 1.0, x)) * (0.55 + 0.45 * sqrt(1.0 - x * x));
+  return skyBase(dir) + F.sunColor.rgb * (disc * 34.0 + pow(s, 900.0) * 1.5);
 }
-// The air between the eye and a point: thickest low down, thinning with height, glowing toward the sun.
-// In a sandstorm (F.air.x) it closes in and takes the colour of the dust.
 // Time bent by the power: inside a bubble everything takes its look (slowed cold and pale, stopped almost grey, sped
 // up warm, turned back like an old photograph), fading out toward its rim.
 fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
@@ -159,18 +178,78 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
   }
   return c;
 }
-fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
-  var col = col0;
-  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+// The haze of the air over a stretch of the given length ending at height y: 0..1.
+fn airAmt(y : f32, dist : f32) -> f32 {
   let H = max(F.air.y, 1.0);
-  let k = (world.y - F.cam.y) / H;
+  let k = (y - F.cam.y) / H;
   var f = 1.0 - k * 0.5;
   if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
   let tau = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
-  let amt = 1.0 - exp(-tau);
+  return 1.0 - exp(-tau);
+}
+// The colour of that haze, seen along a direction (view: from the point back toward the eye).
+fn airColor(view : vec3f) -> vec3f {
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
-  let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
-  return fogBanks(mix(col, airC, amt), view, dist);
+  return mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
+}
+// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
+// pixels as steps along the clouds' edges against the sky).
+fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
+  let size = vec2f(textureDimensions(tSkyPic).xy);
+  let x = uv * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
+  return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
+       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
+}
+// The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
+// they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
+// lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
+fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
+  let clip = F.viewProj * vec4f(world, 1.0);
+  if (clip.w <= 0.0) { return vec4f(0.0); }
+  let ndc = clip.xy / clip.w;
+  let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
+  let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
+  let A = 1.0 - c.a;
+  if (A < 0.003) { return vec4f(0.0); }
+  let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0);
+  let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
+  let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
+  return vec4f(c.rgb * f, A * f);
+}
+fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
+  let c = cloudsBetween(world, dist);
+  return col * (1.0 - c.a) + c.rgb;
+}
+// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
+fn cloudShadow(world : vec3f) -> f32 {
+  let sd = F.sunDir.xyz;
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
+  let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+  let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
+  return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
+}
+// The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
+// (Anything that lights itself this way is not darkened again by airBetween.)
+var<private> skyShadeDone : bool = false;
+fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
+  skyShadeDone = true;
+  let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
+  let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));
+  return vec4f(k.x, select(1.0, k.y, inBox) * cloudShadow(world), k.z, k.w);
+}
+fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  var col = col0;
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
+  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
+  col = mix(col, airColor(view), airAmt(world.y, dist));
+  col = cloudsOver(col, world, dist);
+  return fogBanks(col, view, dist);
 }
 // Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
 // to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is

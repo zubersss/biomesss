@@ -47,18 +47,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   o.world = vec3f(xz.x, s.x, xz.y);
   o.water = s.y;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
-  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
-  let seg = o.world - F.cam.xyz; let len = length(seg);
-  var T = 1.0; var C = vec3f(0.0);
-  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
-  for (var i = 0; i < 4; i++) {
-    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
-    let dens = c.y + c.z * 0.5;
-    let dT = exp(-dens * 0.011 * len * 0.25);
-    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
-    T *= dT;
-  }
-  o.haze = vec4f(C, T);
+  // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
+  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -108,7 +98,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   c *= 1.0 - 0.45 * clamp(S.x, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.1, L.y));   // wet is darker
   c = mix(c, vec3f(0.72, 0.86, 0.94), smoothstep(0.0, 0.08, W.a));   // ice
 
-  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
   let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
@@ -131,11 +121,9 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
 
-  // air in between
+  // air in between, and the clouds
   let dist = distance(F.cam.xyz, v.world);
-  let fogAmt = 1.0 - exp(-dist * F.fog.a);
-  col = mix(col, skyColor(-view) * 0.9 + F.fog.rgb * 0.1, fogAmt);
-  col = col * v.haze.a + v.haze.rgb;
+  col = airBetween(col, v.world, view, dist);
   let mark = groundMark(xz, gw.x + gw.y);
   col = mix(col, mark.rgb, mark.a);
   return vec4f(col, 1.0);
@@ -145,20 +133,18 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 export const SKY_PASS = /* wgsl */`
 ${FRAME}
 ${SKY}
-@group(1) @binding(0) var tCloud : texture_2d<f32>;    // the cloud pass: light added (rgb), sky showing through (a)
-@group(1) @binding(1) var sLin : sampler;
-@group(1) @binding(2) var<uniform> CU : vec4f;         // part of the cloud picture in use: scale x, y, max x, y
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
 }
+// The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
   let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
-  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * CU.xy, CU.zw);
-  let cl = textureSampleLevel(tCloud, sLin, uv, 0.0);
+  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
+  let cl = skyPicSmooth(uv, 0);
   return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
 }
 `;

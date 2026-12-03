@@ -58,7 +58,7 @@ function turnWeather(dt) {
   world.wind[0] = (b[0] * c - b[1] * s) * f; world.wind[1] = (b[0] * s + b[1] * c) * f;
   world.gust = W.gust * (1 + 0.6 * sq);
   world.sky.cloudiness = Math.max(0, Math.min(1, W.cloud + 0.12 * Math.sin(t / 61 + 2) + 0.2 * sq));
-  W.squall = sq; W.lull = f < 1;
+  W.squall = sq; W.lull = f < 1; world.sky.squall = sq;
   // how far the waves over grass and water, and the wind itself, have travelled (one pattern crossing the whole map)
   const wl = Math.hypot(world.wind[0], world.wind[1]) || 1, d = world.drift;
   d[0] += world.wind[0] / wl * (1.5 + 0.5 * wl) * dt; d[1] += world.wind[1] / wl * (1.5 + 0.5 * wl) * dt;
@@ -85,16 +85,45 @@ const scene = {
 // The light and weather of a place that names none (the test grounds).
 const PLAIN_SKY = { sunDir: [0.55, 0.42, 0.42], sunColor: [1.0, 0.93, 0.80, 1.55], skyTop: [0.20, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 0.00011] };
 const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
+// The clouds of each place (a place may name its own as meta.clouds): how much of the sky they cover with no
+// weather at all and how much more the weather's cloudiness adds; what kind (0 flat layers, 0.5 heaped fair-weather
+// cumulus, 1 towers); the base over the land's mean height and how thick heaped ones grow (m); how dense.
+const CLOUDS = {
+  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650, sigma: 0.028 },
+  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, sigma: 0.032 },
+  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750, sigma: 0.030 },
+  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900, sigma: 0.03 },
+};
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
   const mid = s.skyMid || [0, 1, 2].map(i => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
-  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72, leaf: s.leaf || null };
+  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72, leaf: s.leaf || null,
+    clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
   // the place's own weather, about which the day's weather turns
   world.windBase = [meta.wind[0], meta.wind[1]]; weather.gust = w.gust; weather.cloud = w.cloudiness; weather.clock = 0; world.drift.fill(0);
 }
 function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
+// The sun put at another height (el, radians; on the same bearing as the place's own): the light comes through more
+// air the lower it is, so it dims and reddens, and the sky above dims a little while its horizon warms. (For tests
+// and pictures of the evening; the place's own colours stay the starting point.)
+function setSun(el) {
+  const s = scene.sky, b = s.base || (s.base = { sunDir: s.sunDir.slice(), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyMid: s.skyMid.slice(), skyHorizon: s.skyHorizon.slice(), fog: s.fog.slice() });
+  const az = Math.atan2(b.sunDir[0], -b.sunDir[2]), ce = Math.cos(el);
+  s.sunDir[0] = Math.sin(az) * ce; s.sunDir[1] = Math.sin(el); s.sunDir[2] = -Math.cos(az) * ce;
+  const mass = h => 1 / (Math.sin(Math.max(h, 0)) + 0.50572 * Math.pow(Math.max(h, 0) * 57.2958 + 6.07995, -1.6364));     // air the light crosses (Kasten and Young)
+  const more = Math.max(0, mass(el) - mass(Math.asin(Math.min(1, b.sunDir[1])))), t = Math.min(1, more / 12);
+  const tau = [0.018, 0.055, 0.13], warm = [1.0, 0.62, 0.36];
+  for (let i = 0; i < 3; i++) {
+    s.sunColor[i] = b.sunColor[i] * Math.exp(-tau[i] * more);
+    s.skyTop[i] = b.skyTop[i] * (1 - 0.45 * t);
+    s.skyMid[i] = b.skyMid[i] * (1 - 0.35 * t) * (1 - t * 0.4 * (1 - warm[i]));
+    s.skyHorizon[i] = (b.skyHorizon[i] * (1 - 0.6 * t) + warm[i] * 0.85 * 0.6 * t) * (1 - 0.15 * t);
+    s.fog[i] = (b.fog[i] * (1 - 0.6 * t) + warm[i] * 0.8 * 0.6 * t) * (1 - 0.2 * t);
+  }
+  s.sunColor[3] = b.sunColor[3] * (1 - 0.35 * t);
+}
 
 function problem(e) {
   playing = false; pacer.stop();
@@ -162,6 +191,8 @@ async function play(placeId) {
       apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
     // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
     governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
+    // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost)
+    governor.addKnob({ name: 'clouds', kind: 'work', levels: 3, level: 0, loss: [1.2, 3.5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
     if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5, 0.36][l]; } });
     if (params.has('sched')) governor.force('simulation', +params.get('sched'));
     if (params.has('nogov')) governor.enabled = false;
@@ -505,7 +536,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

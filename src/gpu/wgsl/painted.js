@@ -144,18 +144,8 @@ fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
-  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
-  let seg = o.world - F.cam.xyz; let len = length(seg);
-  var T = 1.0; var C = vec3f(0.0);
-  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
-  for (var i = 0; i < 4; i++) {
-    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
-    let dens = c.y + c.z * 0.5;
-    let dT = exp(-dens * 0.011 * len * 0.25);
-    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
-    T *= dT;
-  }
-  o.haze = vec4f(C, T);
+  // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
+  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -197,7 +187,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   var P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
   var Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
-  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
   var E = textureSampleLevel(tE, sLin, uv, 0.0);
   // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
   // (spread wider the further off, and turned a different way at every spot: a fixed square of reads kept the cells'

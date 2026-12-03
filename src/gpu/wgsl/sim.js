@@ -2063,14 +2063,6 @@ fn vnoise3(q : vec3f) -> f32 {
   return mix(mix(mix(hash31(i), hash31(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 0.0)), hash31(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y),
              mix(mix(hash31(i + vec3f(0.0, 0.0, 1.0)), hash31(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 1.0)), hash31(i + vec3f(1.0, 1.0, 1.0)), u.x), u.y), u.z);
 }
-// The weather that drifts in from outside the box: patches of cloud moving with the prevailing wind.
-fn weatherCloud(pos : vec3f) -> f32 {
-  let q = vec3f(pos.x - U.drift.z * 1.6, pos.y * 2.2, pos.z - U.drift.w * 1.6) / 620.0;
-  let n = vnoise3(q) * 0.65 + vnoise3(q * 2.3 + 5.0) * 0.35;
-  let band = smoothstep(450.0, 700.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  // fair-weather cloud: never heavy enough to rain by itself (rain needs more water: steam, rising damp air, or a call)
-  return min(max(n - (1.0 - U.sky.x * 0.75), 0.0) * 2.2, 0.5) * band;
-}
 `;
 export const CLOUDS = /* wgsl */`
 ${SIM_COMMON}
@@ -2091,11 +2083,13 @@ ${CLOUD_COMMON}
   let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
   let p = vec3i(id) + vec3i(0, quarter * (dim.y / 4), 0);
   if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
-  let dt = stepDt();
   let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();
   let cellH = bs / f32(dim.x);
   // where this cell is: x, z on the map (may be outside it), y up
   let pos = vec3f(bo + (f32(p.x) + 0.5) * cellH, (f32(p.z) + 0.5) * LAYER, bo + (f32(p.y) + 0.5) * cellH);
+  // (time bent here: the air moves and changes as slowly, or as fast, as time runs)
+  TS = timeAt(pos.xz).x;
+  let dt = stepDt();
   let uvm = pos.xz / size;                                        // map uv (clamped by the samplers at the edge)
   let inMap = step(0.0, uvm.x) * step(uvm.x, 1.0) * step(0.0, uvm.y) * step(uvm.y, 1.0);
   let mc = clamp(vec2i(pos.xz / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
@@ -2103,14 +2097,23 @@ ${CLOUD_COMMON}
   let hag = pos.y - ground;
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
-  let st = textureSampleLevel(tS, sLin, uvm, 0.0);
-  let wat = textureLoad(tV, mc, 0).w;        // water depth here
   // the wind up here: the ground wind near the ground, the prevailing wind (stronger) higher up
   let aloft = smoothstep(150.0, 900.0, hag);
-  let horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  // the powers' winds reach up into it: a driven wind (fading out with height), and a whirl's turning column, which
+  // draws the air in at the bottom and carries it up its middle
+  let low = 1.0 - smoothstep(300.0, 1400.0, hag);
+  let pw = powerWind(pos.xz, horiz);
+  horiz = mix(horiz, pw.v, low);
+  let wh = whirlAt(pos.xz, 1.0);
+  horiz += wh.xy * mix(0.5, 1.0, low);
   let old = textureLoad(tC, p, 0);
-  // rising: over heat, inside growing cloud; sinking where gravity is heavy, rising where it is light
-  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y;
+  // rising: over heat, inside growing cloud, in smoke (hot), up a whirl, where winds clash, where a lift raises the
+  // air; sinking where gravity is heavy
+  let lifted = lightAt(pos.xz).x;
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y
+    + min(old.z, 2.0) * 1.6 * smoothstep(1500.0, 800.0, pos.y) + wh.z * smoothstep(1800.0, 900.0, pos.y) + pw.up * low
+    + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   // (wind pushed up a mountainside lifts the air with it: damp air cools into a cap of cloud on the windward side,
   // which may snow there; down the lee it sinks and clears)
   let hl = length(horiz);
@@ -2124,18 +2127,31 @@ ${CLOUD_COMMON}
   // air that comes in over the edge of the box brings the weather with it
   let outside = max(max(-buv.x, buv.x - 1.0), max(-buv.y, buv.y - 1.0));
   let edge = smoothstep(-0.06, 0.0, outside);
-  let wc = weatherCloud(pos);
+  // (the weather's own cloud is drawn over the whole world by the sky, not held here: this air holds what the
+  // land and the powers make)
   let humid = holds(pos.y) * U.sky.y;
-  c = mix(c, vec4f(humid, wc, 0.0, 1.0), max(max(edge, dt / 240.0), step(U.b.w, 7.5)));     // (the first steps fill the whole box)
+  c = mix(c, vec4f(humid, 0.0, 0.0, 1.0), max(max(edge, dt / 240.0), step(U.b.w, 7.5)));     // (the first steps fill the whole box)
 
   var vap = c.x; var cloud = c.y; var smoke = c.z * exp(-dt * 0.03);
   if (hag < 0.0) { vap = 0.0; cloud = 0.0; smoke = 0.0; }
   // the layer just above the ground takes up vapour and smoke from it
+  // (from all over the column's patch of ground, not its middle alone: a fire or a boiling pool is far smaller
+  // than a column)
   if (hag >= 0.0 && hag < LAYER && inMap > 0.5) {
-    let open = step(0.01, wat);
-    let boil = max(st.y - 100.0, 0.0) * open;
-    vap += dt * ((open * 0.0012 + st.x * 0.0004) * (1.0 + max(st.y, 0.0) * 0.03) + boil * 0.004);
-    smoke += dt * st.w * 0.5;
+    var take = 0.0; var fume = 0.0;
+    for (var j = 0; j < 4; j++) {
+      for (var i = 0; i < 4; i++) {
+        let q = pos.xz + (vec2f(f32(i), f32(j)) - 1.5) * cellH * 0.25;
+        let qc = clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
+        let s4 = textureLoad(tS, qc, 0);
+        let open = step(0.01, textureLoad(tV, qc, 0).w);
+        let boil = max(s4.y - 100.0, 0.0) * open;
+        take += (open * 0.0012 + s4.x * 0.0004) * (1.0 + max(s4.y, 0.0) * 0.03) + boil * 0.004 + lifted * (open * 0.02 + 0.002);
+        fume += s4.w;
+      }
+    }
+    vap += dt * take / 16.0;
+    smoke += dt * fume / 16.0;
   }
   // rain being called down: the air over that spot is loaded with water
   let call = U.sky.z * falloff(distance(pos.xz, U.rainAt.xy), U.sky.w) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
