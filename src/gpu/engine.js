@@ -177,7 +177,9 @@ export class Engine {
     // ---- clouds: the noise they are made of, the march, the settling into the history, their shadow
     this.cloudNoise = await makeCloudNoise(device);
     // (the ground's height the clouds stand over: the map's mean)
-    { let sum = 0; const g = map.ground; for (let k = 0; k < g.length; k += 13) sum += g[k]; this.groundMean = Math.max(sum / Math.ceil(g.length / 13), map.meta.seaLevel || 0); }
+    // (the clouds' base stands over the mean height of the land in the window: over high ground it is higher. When
+    // the window moves through a world the mean is worked out again and the base eases to it over some seconds.)
+    this.groundMean = this._windowGround(); this._groundAt = null;
     this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f')]);
     this.bgCloud = [];
@@ -434,7 +436,9 @@ export class Engine {
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
   _skyUniforms(u, scene, cwv, chv) {
     const cam = scene.camera, sky = scene.sky, cl = sky.clouds || {}, wsky = scene.world.sky || {}, fx = this.skyFx;
-    const W = this.histW, H = this.histH, wx = u[380], wz = u[381];
+    const W = this.histW, H = this.histH, wpos = this.worldPos, wx = wpos ? wpos[0] : u[380], wz = wpos ? wpos[1] : u[381];
+    if (!this._groundAt || this._groundAt[0] !== wx || this._groundAt[1] !== wz) { this._groundTo = this._windowGround(); this._groundAt = [wx, wz]; }
+    this.groundMean += (this._groundTo - this.groundMean) * Math.min(1, (scene.dt || 1 / 30) / 12);
     // 0: the part of the history in use
     u[384] = cwv / W; u[385] = chv / H; u[386] = (cwv - 0.5) / W; u[387] = (chv - 0.5) / H;
     // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
@@ -469,6 +473,13 @@ export class Engine {
     this.cloudPrev = true;
   }
 
+  // The mean height of the land in the window (not below the sea).
+  _windowGround() {
+    const g = this.map.ground; let sum = 0, n = 0;
+    for (let k = 0; k < g.length; k += 13) { sum += g[k]; n++; }
+    return Math.max(sum / Math.max(n, 1), this.map.meta.seaLevel || 0);
+  }
+
   // What the powers have done to the clouds over them, summed a frame at a time: the storm the lightning power
   // builds (it grows while held and dies away slowly after; kept in world metres, so the window may move under it),
   // how far each whirl has turned the clouds, each driven wind pushed them, and each bubble of bent time held them
@@ -476,7 +487,7 @@ export class Engine {
   // (Once a step of the simulation, drawn or not; with the clouds' drift along the prevailing wind, faster aloft.)
   _skyPowers(world) {
     const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm, dt = world.dt || 1 / 30;
-    const wx = this.frameUBO.data[380], wz = this.frameUBO.data[381];
+    const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
     const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5;
     const dr = this.cloudDrift;
     dr[0] = (dr[0] + wb[0] / wbl * sp * dt) % 32768; dr[1] = (dr[1] + wb[1] / wbl * sp * dt) % 32768;
