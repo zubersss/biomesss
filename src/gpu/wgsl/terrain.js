@@ -28,7 +28,6 @@ struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) water : f32,        // water depth at this vertex
-  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
 }
 
 fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
@@ -47,7 +46,6 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   o.water = s.y;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
-  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
