@@ -6,10 +6,11 @@
 // flowers.shift). Prints ms per part for every move, the cold first move and the warm average, and what the GPU
 // was asked for on the move frame.
 //
-// Run: node tools/tests/move-harness.mjs [--from <folder with src/>] [--moves 12] [--place prairie] [--quiet] [--check]
+// Run: node tools/tests/move-harness.mjs [--from <folder with src/>] [--moves 12] [--place prairie] [--quiet] [--check] [--noahead]
 // (--from: time another copy of the sources, e.g. a worktree of the commit before, for before/after numbers;
 //  --check: also compares, byte for byte, the map's arrays after every move, every strip written to the GPU and
-//  the flowers' grown blocks with what the old way of moving (all at once) gives; exits 1 on any difference)
+//  the flowers' grown blocks with what the old way of moving (all at once) gives; exits 1 on any difference;
+//  --noahead: nothing worked out ahead, all of it on the move frame: the fallback, and makeRect's own cost)
 //
 // Node here runs about 2-4x faster than the phone's page thread; the numbers are for comparing, not phone ms.
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +19,7 @@ import path from 'node:path';
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
 const root = path.resolve(opt('from', path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')));
-const MOVES = +opt('moves', 12), PLACE = opt('place', 'prairie'), quiet = args.includes('--quiet'), CHECK = args.includes('--check');
+const MOVES = +opt('moves', 12), PLACE = opt('place', 'prairie'), quiet = args.includes('--quiet'), CHECK = args.includes('--check'), NOAHEAD = args.includes('--noahead');
 const AHEAD_MS = +opt('ahead', 2);       // page work a frame for the work ahead of the move (as main.js AHEAD_MS)
 const imp = p => import(pathToFileURL(path.join(root, p)).href);
 
@@ -165,7 +166,7 @@ for (let m = 0; m < MOVES; m++) {
   // the frames between prepare and the move, as followWindow makes them (when the sources have them)
   let between = 0, betweenMax = 0, betweenN = 0;
   const tick = () => {
-    if (typeof stream.ahead !== 'function') return true;
+    if (typeof stream.ahead !== 'function' || NOAHEAD) return true;
     const t0 = performance.now(), until = t0 + AHEAD_MS;
     const done = stream.ahead(map, wx, wz, until) && sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until);
     const d = performance.now() - t0; between += d; betweenMax = Math.max(betweenMax, d); betweenN++; if (m > 0) aheadFrames.push(d); return done;
