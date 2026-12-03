@@ -119,10 +119,13 @@ fn farCode(u : u32) -> vec3f {
 fn farWaterMix(a : u32, b : u32, c : u32, d : u32, u : vec2f) -> vec3f {
   let ca = farCode(a); let cb = farCode(b); let cc = farCode(c); let cd = farCode(d);
   let m = mix(mix(ca, cb, u.x), mix(cc, cd, u.x), u.y);
-  // (open water stops short of ice; the ice ends where the shore line crosses)
-  let open = max(m.x, 0.0) * (1.0 - smoothstep(0.0, 0.5, m.z));
-  let ice = m.y * smoothstep(0.3, 0.7, m.z) * smoothstep(-0.03, 0.04, m.x);
-  return vec3f(open, ice, m.x);
+  // (the shore a few metres out from where the number crosses nothing: a stream one cell wide keeps about the width
+  // it has; open water stops short of ice; the ice ends at the shore)
+  let dry = mix(mix(step(ca.x, -0.001), step(cb.x, -0.001), u.x), mix(step(cc.x, -0.001), step(cd.x, -0.001), u.x), u.y);
+  let sh = m.x + 0.15 * dry;
+  let open = max(sh, 0.0) * (1.0 - smoothstep(0.0, 0.5, m.z));
+  let ice = m.y * smoothstep(0.3, 0.7, m.z) * smoothstep(-0.03, 0.04, sh);
+  return vec3f(open, ice, sh);
 }
 fn farWater(xz : vec2f) -> f32 {
   let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -659,7 +662,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     // the sky in it, and the clouds: where the reflected ray meets the clouds' floor, how much cloud the clouds'
     // shadow map has there (its texels are 90 m: blurred, as a ruffled surface blurs a reflection anyway)
     let rdir = reflect(-view, wn);
-    let ry = length(vec2f(max(rdir.y, 0.0), 1.6 * sig));
+    let ry = length(vec2f(max(rdir.y, 0.0), 1.0 * sig));
     let rd = normalize(vec3f(rdir.x, max(ry, 0.004), rdir.z));
     var refl = skyBase(rd);
     let base = F.sky[3].x - 120.0;
@@ -674,10 +677,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let cloudC = mix(F.skyHorizon.rgb * 0.55 + vec3f(0.30, 0.31, 0.34), sunC * 0.30 + vec3f(0.18), smoothstep(0.15, 0.75, clear + 0.3 * toSun)) * (0.85 + 0.25 * F.sunDir.y);
     refl = mix(refl, cloudC, smoothstep(0.05, 0.85, cloud) * 0.85);
     // (just above the horizon the far shore lies in it, dark under the haze, not the bright sky's rim)
-    refl = mix(refl, mix(F.pal[9].rgb * (sunC * 0.25 + skyL * 0.5), skyBase(vec3f(rd.x, 0.0, rd.z)), 0.55), (1.0 - smoothstep(0.004, 0.03, rd.y)) * 0.5 * (1.0 - smoothstep(0.03, 0.10, sig)));
+    refl = mix(refl, mix(F.pal[9].rgb * (sunC * 0.25 + skyL * 0.5), mix(F.skyHorizon.rgb, F.fog.rgb, 0.5), 0.55), (1.0 - smoothstep(0.004, 0.03, rd.y)) * 0.5 * (1.0 - smoothstep(0.03, 0.10, sig)));
     // Fresnel (Schlick), with the facets too fine to draw: a ruffled surface never shows a perfectly glancing mirror
     // (and the rougher patches, seen from above, catch a little more of the sky than the slicks between)
-    let fres = 0.02 + 0.98 * pow(1.0 - max(nv, 1.2 * sig), 5.0) + 0.025 * (gust - 0.4) * unres;
+    let fres = 0.02 + 0.98 * pow(1.0 - max(nv, 0.7 * sig), 5.0) + 0.025 * (gust - 0.4) * unres;
     wc = mix(wc, refl, fres);
     // the sun's glitter: near the eye each ripple's glint; further off the same glints, too small to draw one by one,
     // spread into a broad path of light toward the sun (the wider the rougher the water), sparkling where a pixel

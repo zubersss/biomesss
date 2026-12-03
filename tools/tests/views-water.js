@@ -15,6 +15,7 @@ const all = {
     lake300: [1000, 300, 300, -0.12, 0.10, 24],         // the far lake (4 km off, the coarse world) from 300 m
     north1000: [1200, 600, 1000, -0.12, 0.30, 24],      // from 1000 m, north over the lake
     river1000: [1500, 2800, 1000, 3.14, 0.45, 24],      // from 1000 m, south over the river
+    creekedge: [1290, 2650, 250, 3.0, 0.5, 24],         // the creek running out of the window into the far world's
     lakesun: [1000, 300, 60, -1.2, 0.04, 24],           // low, west toward the sun (glitter on far water)
     // (with ?go=0,-3840: the lake 4 km north lies across the window's edge)
     edge300: [600, -3400, 300, 0.0, 0.45, 24],
@@ -22,7 +23,7 @@ const all = {
     edgesun: [1300, -3900, 20, -1.5, 0.06, 24],
   },
   desert: {
-    oasis: [820, 2000, 0, 2.29, 0.12, 6.2],
+    oasis: [900, 2112, 0, 0.0, 0.15, 6.2],
     oasis300: [900, 1830, 300, 3.14, 0.9, 24],
     lake1000: [500, 1500, 1000, -1.64, 0.22, 24],
     lake300: [300, 1700, 300, -1.64, 0.08, 24],
@@ -34,6 +35,7 @@ const all = {
     lakeSW1000: [600, 2900, 1000, -2.234, 0.25, 24],    // an open lake 4 km south-west
     south1000: [1500, 2500, 1000, 2.84, 0.25, 24],      // frozen lakes far south
     lake300: [600, 1300, 300, -1.165, 0.12, 24],
+    north450: [1500, 0, 450, -0.205, 0.12, 24],         // a frozen lake 6 km north
   },
 }[place] || {};
 const out = {};
