@@ -972,7 +972,11 @@ shadows, the marks over heads).
   the simulation's wind (a storm sweeps arrows away) and burn in its fire; a blow that reaches the player knocks them
   back, flushes the rim of the picture red and thuds. There is no dying for the player. Knocked out, a creature lies
   25-40 s with stars over its head and gets up.
-- **Houses** are fuel to the simulation (`sim.addFuel`, laid when a village wakes and again after a reset), so fire
+- **Where villages stand:** the coarse world cannot tell a frozen lake from snow on land, so a village found on lake
+  ice when it wakes moves once to firm ground within about 400 m (the same way every time), or is not there at all.
+  Houses never stand on ice or water.
+- **Houses** are fuel to the simulation (`sim.addFuel`, laid when a village wakes and again after a reset; it also
+  clears the snow off a house's own cells and dries them, for snow on a cell keeps it from burning), so fire
   takes them like grass; burning hard, the roof sags and falls in over some ten seconds, and once the timber is spent
   the house falls. A crush or slam (flattened ground), heavy gravity, a storm over 42 m/s,
   a ring of force or a strike breaks them. Time turned back over a house mends it. Standing houses are solid to the
