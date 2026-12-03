@@ -538,8 +538,9 @@ export class Engine {
     const shiftX = wx - this._prevWorld[0], shiftZ = wz - this._prevWorld[1];
     const fresh = !this.cloudPrev || moved > 400 + Math.hypot(shiftX, shiftZ);
     r.set(this._prevVP, 0); r.set(this._prevCU, 16);
-    // (each half-size pixel gets a new march every fourth frame: it takes somewhat over a quarter of it)
-    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.28; r[23] = fresh ? 0 : 1;
+    // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
+    // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
+    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.18; r[23] = fresh ? 0 : 1;
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = 0;
     // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the
