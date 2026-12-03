@@ -9,8 +9,8 @@
 // Vertex: where on its stem (x, share of the stem's height, z), offset from the middle of its head (in head
 // radii), and: part + 4 x the kind this mesh is of (part 0 stem, 1 petal or down, 2 the head's middle, 3 leaf),
 // the petal's turn to fall 0..1, which flower of the clump, a tone 0..1.
-// Instance: the four numbers-of-four the simulation writes per flower.
-import { renderPipeline } from './util.js';
+// Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
+import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND } from './wgsl/sim.js';
 
@@ -22,6 +22,7 @@ const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44,
 const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14 };
 for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 // (per sort of square, 0 small flowers, 1 giants, 2 tall grass: its first and last kind, and the bits of its kinds)
+const AIR_SETS = [SMALL, GIANT, GRASS];
 const SORT_FIRST = [0, 1, GRASS_KIND], SORT_LAST = [0, 3, GRASS_KIND], SORT_BITS = [1, 14, 1 << GRASS_KIND];
 
 function builder(kind) {
@@ -181,7 +182,8 @@ ${FRAME}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
 @vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
-              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f) -> VOut {
+              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
+              @location(7) airM : vec4f, @location(8) airA : vec4f) -> VOut {
   var o : VOut;
   let scale = i0.w;
   let code = i32(a2.x + 0.5); let part = code % 4;
@@ -299,10 +301,58 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
-  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  // the air between it and the eye, worked out once per flower (FLOWER_AIR): the cloud's shadow, the haze and the
+  // clouds in front act on the colour as col * M + A. Time bent (it mixes the channels) is done here, before it,
+  // and the mist's banks after it, per corner: their fog thickens by 0.22 per metre of path, so the near and far
+  // sides of one clump differ (only while there is mist: a branch on the frame's numbers)
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  col = col * airM.rgb + airA.rgb;
+  if (F.fx.z > 0.0) { col = fogBanks(col, view, distance(F.cam.xyz, world)); }
+  o.color = col;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`;
+
+// The air between the eye and each flower or clump, once per instance instead of once per corner of its mesh (a clump
+// spans a metre at most): airBetween's parts after time bent (the cloud's shadow, the haze, the clouds in front) each
+// act on a colour as col * m + a per channel, and so do all of them together. (The mist's banks are affine too, but
+// thick enough to differ across one clump: the drawing does them per corner.) Worked out at the
+// middle of the stem's height, from this frame's cloud picture, and written as M and A (half floats) beside the
+// instance, where the drawing reads them. Instances with nothing standing there are skipped.
+export const FLOWER_AIR = /* wgsl */`
+${FRAME}
+${SKY}
+struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var<storage, read> inst : array<Inst>;
+@group(1) @binding(1) var<storage, read_write> air : array<vec4u>;
+@group(1) @binding(2) var<storage, read> tiles : array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) wg : vec3u, @builtin(local_invocation_id) l : vec3u) {
+  let i = tiles[wg.y] + wg.x * 64u + l.x;
+  let p = inst[i];
+  let scale = p.a.w;
+  if (scale <= 0.0) { return; }
+  let kind = i32(floor(p.d.z));
+  // (half the height it stands, as the drawing makes it, less its own variation)
+  var tall = F.flora[3].w;
+  if (kind == ${GRASS_KIND}) { tall = 1.0; } else if (kind == 1) { tall = ${GIANT_TALL[1]}; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; }
+  let wilt = max(smoothstep(0.05, 0.5, p.c.y), p.c.z * 0.8);
+  let hgt = tall * scale * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(p.d.w, -0.5, 2.5)) * (1.0 - 0.93 * p.b.z);
+  let world = p.a.xyz + vec3f(0.0, 0.5 * hgt, 0.0);
+  let dist = distance(F.cam.xyz, world);
+  let view = (F.cam.xyz - world) / max(dist, 1e-4);
+  // the cloud's shadow takes the sun's share of the light
+  let m0 = mix(0.48, 1.0, cloudShadow(world));
+  // the haze
+  let t = airTau(world.y, dist);
+  let T = hazeThrough(t);
+  let hz = airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  // the clouds in front
+  let cb = cloudsBetween(world, dist);
+  let M = m0 * T * (1.0 - cb.a);
+  let A = hz * (1.0 - cb.a) + cb.rgb;
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, 1.0)), pack2x16float(A.xy), pack2x16float(vec2f(A.z, 0.0)));
+}
 `;
 
 // Is any of a box in view? planes: the four side planes of the view (a, b, c, d each).
@@ -343,8 +393,27 @@ export class Flowers {
       buffers: [
         { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
         { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
-          { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] }],
+          { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
+        { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    // ---- the air in front of each flower, worked out once per instance (FLOWER_AIR) after the clouds' picture of the
+    // frame is made: its own layouts (seen by compute), a frame group per cloud history picture, and per set (small
+    // flowers, giants, grass) the instances read, the air written (16 B each, indexed like them) and the tiles to do
+    const { sim, frameUBO, cloudHist, sCloudPic } = this.engine;
+    this.lAirFrame = layout(device, 'flowers air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
+    this.lAir = layout(device, 'flowers air', [L.buf(0, 'c', true), L.buf(1, 'c'), L.buf(2, 'c', true)]);
+    this.pAir = await computePipeline(device, 'flowers air', [this.lAirFrame, this.lAir], FLOWER_AIR);
+    this.bgAirFrame = cloudHist.map((t, i) => bindGroup(device, 'flowers air frame ' + i, this.lAirFrame, [frameUBO, t.view, sCloudPic]));
+    // (the tiles of each set at its own 256-byte-aligned part of one small buffer, uploaded once a frame)
+    const qs = [SMALL, GIANT, GRASS];
+    this.airPart = qs.map(q => Math.ceil(q.tiles * q.tiles * 4 / 256) * 256);
+    this.airBase = [0, this.airPart[0], this.airPart[0] + this.airPart[1]];
+    this.airTiles = new Uint32Array((this.airBase[2] + this.airPart[2]) / 4);
+    this.airTileBuf = device.createBuffer({ label: 'flowers air tiles', size: this.airTiles.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.airN = [0, 0, 0]; this._seenTile = new Uint8Array(Math.max(...qs.map(q => q.tiles * q.tiles)));
+    const ins = [sim.flowerBuf, sim.giantBuf, sim.grassBuf];
+    this.airBuf = qs.map((q, k) => device.createBuffer({ label: 'flowers air ' + k, size: q.grid * q.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
+    this.bgAir = qs.map((q, k) => bindGroup(device, 'flowers air ' + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
     // per tile to draw: first entry in the buffer, which mesh (the giants' tiles may be listed once per kind in them)
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
@@ -463,6 +532,35 @@ export class Flowers {
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
 
+  // The air in front of every flower and clump that will be drawn this frame (FLOWER_AIR), over the tiles listed in
+  // prepare and only for the sets draw will draw. cur: the cloud history picture made current this frame; desc: the
+  // timer's pass descriptor, or a function that gives it (called only when the pass runs, so the slot is marked used
+  // only then), or undefined.
+  encodeAir(enc, cur, show = { flowers: true, grass: true }, desc) {
+    if (!this.pAir) return;
+    const seen = this._seenTile, tiles = this.airTiles; let any = false;
+    for (let s = 0; s < 3; s++) {
+      const count = s === 0 ? this.count : s === 1 ? this.count2 : this.count3, list = s === 0 ? this.list : s === 1 ? this.list2 : this.list3, q = AIR_SETS[s];
+      this.airN[s] = 0;
+      if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
+      // (a giants' tile is listed once per kind in it: its instances are done once)
+      const per = q.tile * q.tile, base = this.airBase[s] / 4; let n = 0;
+      seen.fill(0, 0, q.tiles * q.tiles);
+      for (let k = 0; k < count; k++) { const off = list[k * 2], t = off / per; if (!seen[t]) { seen[t] = 1; tiles[base + n++] = off; } }
+      this.airN[s] = n; any = true;
+    }
+    if (!any) return;
+    this.engine.device.queue.writeBuffer(this.airTileBuf, 0, tiles);
+    const cp = enc.beginComputePass(typeof desc === 'function' ? desc() : desc);
+    cp.setPipeline(this.pAir); cp.setBindGroup(0, this.bgAirFrame[cur]);
+    for (let s = 0; s < 3; s++) {
+      if (!this.airN[s]) continue;
+      const q = AIR_SETS[s];
+      cp.setBindGroup(1, this.bgAir[s]); cp.dispatchWorkgroups(q.tile * q.tile / 64, this.airN[s]);
+    }
+    cp.end();
+  }
+
   // show: { flowers, grass }: which sets to draw (the benchmark switches them off one at a time to see what each costs)
   draw(pass, show = { flowers: true, grass: true }) {
     this.draws = 0; this.tris = 0;
@@ -470,11 +568,11 @@ export class Flowers {
     pass.setPipeline(this.pipeline);
     pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, 'uint16');
     const sim = this.engine.sim;
-    const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
-    for (const [count, list, buf, q] of sets) {
+    const sets = [[this.count, this.list, sim.flowerBuf, SMALL, 0], [this.count2, this.list2, sim.giantBuf, GIANT, 1], [this.count3, this.list3, sim.grassBuf, GRASS, 2]];
+    for (const [count, list, buf, q, s] of sets) {
       if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
       const per = q.tile * q.tile;
-      pass.setVertexBuffer(1, buf);
+      pass.setVertexBuffer(1, buf); pass.setVertexBuffer(2, this.airBuf[s]);
       // (neighbouring tiles of one mesh, next to each other in the buffer, are drawn as one)
       let run = null, first = 0, n = 0;
       for (let k = 0; k < count; k++) {
@@ -487,5 +585,5 @@ export class Flowers {
     }
   }
 
-  destroy() { this.vb?.destroy(); this.ib?.destroy(); }
+  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.airTileBuf?.destroy(); for (const b of this.airBuf || []) b.destroy(); }
 }
