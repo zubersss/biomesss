@@ -1,8 +1,8 @@
 import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
-import { FAR_LIGHT_READ } from '../farlight.js';
 import { LOD_WGSL } from '../terrainlod.js';
+import { FAR_LIGHT_READ } from '../farlight.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -196,7 +196,10 @@ struct Relief { h : f32, g : vec2f }
 // How much of each kind of shape a spot of the coarse world has: dunes, crags, swells (metres of height).
 fn reliefAmp(fw : Far, ob : f32) -> vec3f {
   let slope = length(fw.g);
-  let dry = 1.0 - smoothstep(0.02, 0.4, fw.water + fw.ice);           // (no made-up relief on water or lake ice)
+  // (none on water or ice, and coming in over the first 60 m or so of shore, so that lakes keep a level rim; a world
+  // packed without the shore's code reads nothing there, and has the shapes everywhere off the water)
+  let shoreK = select(smoothstep(0.02, 1.0, -fw.shore), 1.0, fw.shore == 0.0);
+  let dry = (1.0 - smoothstep(0.02, 0.4, fw.water)) * (1.0 - smoothstep(0.05, 0.5, fw.ice)) * shoreK;
   let sand = smoothstep(0.15, 0.7, fw.a.x) * (1.0 - smoothstep(0.35, 0.7, slope));
   let rugged = F.farLand.w;                       // (how sharp this place's hills are: the mountains most)
   let crag = (2.0 + 26.0 * rugged) * smoothstep(0.15, 0.8, slope) + 5.0 * fw.b.x * (1.0 - sand);
