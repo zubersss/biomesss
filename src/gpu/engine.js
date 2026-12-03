@@ -20,6 +20,7 @@ import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
+import { FarLight } from './farlight.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
@@ -137,6 +138,8 @@ export class Engine {
       device.queue.writeTexture({ texture: this.worldTex }, W ? W.coarse.data : new Uint32Array(4), { bytesPerRow: cn * 16 }, [cn, cn]); }
     this.worldPos = new Float32Array([W ? W.x0 : 0, W ? W.z0 : 0, W ? W.size : 0, W ? 1 : 0]);
     this.sim.worldPos = this.worldPos;
+    // light on the distant land: shadows cast by the whole world, the sky shut out of valleys (see farlight.js)
+    this.farLight = new FarLight(this); await this.farLight.load(W, this.worldTex);
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
     const idx = new Uint16Array(GRID * GRID * 6);
@@ -165,14 +168,14 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true)]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -380,6 +383,7 @@ export class Engine {
     if (timer) timer.begin();
     scene.world.viewW = w; scene.world.viewH = h; scene.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
+    if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
     // ---- clouds: marched into their own small picture, then settled into this frame's history (with their shadow)
