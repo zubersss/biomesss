@@ -1,0 +1,46 @@
+{
+ "lens": "phone",
+ "verdicts": [
+  {
+   "id": "phone-1",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Bytes measured in-page at 2744x1093 on d8a0992: picture 2744x1093 rg11b10 + d32 (discard), history 1098x438x3 rgba16f, march 549x219x2; level-6 viewports 1372x546, 686x273 + 256x256, 343x137; all colour attachments clear/store. 18.2 MB stored and never drawn at the floor, so the table is right. The dev branch does not change these targets, so this holds on both trees. Price, from the phone's own data. Build 222's history pass: 0.41 ms as ran, 0.28 at full clock, mostly at level 6; it stored 18.0 MB, 14.5 MB of them never drawn. Raw writes of the undrawn part would take at least 0.21-0.29 ms (68 GB/s peak, 70-75 % achievable). Add the drawn work: 3.5 MB of stores, 3.4 M filtered fetches (at least 0.1-0.15 ms by the phone's load unit, 0.093 ms for 2.6 M loads + 4.2 MB of stores) and the 524k-cloudAt shadow. That totals at least 0.49 ms, against 0.41 measured. So undrawn bins are skipped or compressed, never paid at raw bandwidth. The drawn work explains about 0.18-0.28 ms, which leaves 0-0.007 ms per undrawn MB. Phone-1's 0.02 ms/MB is the hard ceiling (the whole pass) and is not reachable. The gpu auditor's refutation is too strong: its 0.7 ms used a fill rate that includes shading. Phone-1's 'the next Quick check settles it for free' is wrong: sky-3 and sky-8 changed the history pass's drawn work in the same builds as sky-5's smaller target, so the figures are confounded.",
+   "better_fix": "Do (a), the second picture+depth pair sized to level 5 and chosen by level, only if it is bundled with gpu-1, since both key on the resolution level in _fitCanvas/frame() in engine.js. Keep the ?pic=full|fit switch. To settle the price on the phone, A/B in the same run: have the Quick check flip ?pic between fit and full every 150 frames while standing in a fixed view, and report the median 'pass: picture' per block. Separate runs cannot resolve 0.05 ms in about 10 ms, since minute-to-minute work varies 15-23 ms. Drop (b), the separate shadow target: 3.3 MB undrawn x at most 0.007 ms/MB is at most 0.025 ms, for an added pass. Do not make the history smaller than sky-5's RES_STEPS[2] cap (a look decision already taken).",
+   "phone_gain": "0-0.13 ms at the floor, most likely about 0.05 ms (18.2 MB x 0-0.007 ms/MB from build 222's measured history pass); the 0.35 ms ceiling is ruled out. Less DRAM traffic and heat only if the driver writes undrawn bins at all."
+  },
+  {
+   "id": "phone-2",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Code confirmed: sim.js:387/2114/2363/2527 and folk.js:22/1350/1633/1815, streaks.js:12 use fract(sin(x)*43758.5453); the rain drops use hashf(q + U.a.y*7.13), with U.a.y the time (sim.js:2554). Reproduced the model in node: at 1000 m, 64x64 fine cells, exact sin gives 1073 / 1068 / 969 distinct values at 0 s / 10 min / 1 h; fp32 range-reduced sin gives 61 / 17 / 5, a lattice. The fp32 argument alone (about 1e6-1e7, ulp 0.125-1) already loses randomness, even with an exact sin. Whether Adreno's sin range-reduces like this cannot be checked here, so it stays a hazard, not a seen bug. Rain rings on water are a minor effect.",
+   "better_fix": "As proposed: painted.js's integer hash2i (or pcg2d on bitcast<u32>/cell indices), and no time in hash arguments (use a u32 frame or step counter mod a period). Do the sim.js drop hash and folk.js:1350's dither first; the rest are cosmetic. New still-ab baselines.",
+   "phone_gain": "No ms (cost-neutral). It keeps the rain rings, house fade-in and heat jitter random on any sin implementation and over long sessions."
+  },
+  {
+   "id": "phone-3",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Confirmed: device.lost -> onError('lost') -> problem() with Reload only (main.js:151-160). No GPUOutOfMemoryError mapping (grep: none). readbackPresent's async returns try/finally with no catch (device.js:85-95), and index.html's unhandledrejection handler (186-190) overwrites any message on screen. That is test-only (the software presenter), as the auditor says. The phone scenario is real but rare: the owner leaving Chrome to paste a Quick check report is exactly when Android may kill the GPU process. Overlaps owner-6 (the error screen needs a Copy button).",
+   "better_fix": "(c): rather than chase every promise, make index.html's unhandledrejection and error handlers leave the screen alone when a problem is already shown (if the message box is visible, return). One line, and it covers future late rejections too. (b): onError maps e.error instanceof GPUOutOfMemoryError to the plain sentence. (a) recovery: low priority, capped at 1 retry a minute, reusing play(sameplace).",
+   "phone_gain": "No ms. The right message on screen; (a) turns a GPU-process kill into a reload of a few seconds."
+  },
+  {
+   "id": "phone-4",
+   "refuted": true,
+   "severity": "low",
+   "reason": "The premise 'nothing logs it' is wrong. Every resolution change goes through the governor's onChange, which marks 'quality: resolution a>b (why)' (main.js:201). _fitCanvas runs at the start of the next frame, so a hitch from the swap-chain rebuild shows that event near it in the Quick check's hitch list, and only the 4<->5 crossing resizes the canvas, so it can be told apart. Build 222's report already shows such entries ('near it: quality: resolution 2>3').",
+   "better_fix": "No change is needed now. If gpu-1 ships (fit at every level), every resolution step resizes the canvas: then add the one-line events.mark(`canvas ${w}x${h}`) in _fitCanvas so a rebuild hitch can be told apart from the step's own cost, and judge from the next Quick check.",
+   "phone_gain": "none"
+  },
+  {
+   "id": "phone-5",
+   "refuted": true,
+   "severity": "low",
+   "reason": "The counts are plausible (folk people 15/16 attributes, 11/16 varyings), but the check buys nothing. renderPipeline uses createRenderPipelineAsync (util.js:100), whose rejection already carries the pipeline's label and Dawn's reason. And the container's own device grants exactly the WebGPU minimums, as the auditor's own run shows (16 sampled textures and 4 storage textures; vertex attributes and varyings are 16 everywhere). So a 17th attribute fails on the first headless test of the change, never first on the phone. Round 2 judged integration-6 the same way.",
+   "better_fix": "none (optional: a comment at folk.js's 'folk people' buffers saying 15 of 16 attributes are used).",
+   "phone_gain": "none"
+  }
+ ],
+ "summary": "phone-1, settled as far as measurement here allows. The 18.2 MB of undrawn render-target stores at the floor is real (measured in-page at 2744x1093 on d8a0992; the dev branch does not change it). The phone's own build-222 history pass rules out paying raw bandwidth for undrawn area (raw writes plus the drawn work would exceed the 0.41 ms measured), so the price is about 0-0.007 ms/MB: 0-0.13 ms, most likely about 0.05 ms. Phone-1's 0.1-0.35 is too high, and the gpu auditor's 'nothing' is not proven. Phone-1's 'next Quick check settles it' is confounded by sky-3/sky-8. Bundle (a) with gpu-1 and A/B it within one run, or drop it; drop (b). phone-2: reproduced; a cheap, cost-neutral hazard fix. phone-3: real, low; use a one-line guard in index.html for (c), plus (b), with (a) at low priority. phone-4: refuted, since the resolution change is already marked by the governor (it only matters if gpu-1 ships). phone-5: refuted, since async pipeline creation already names the pipeline and the container's minimum-limit device catches breaches first."
+}

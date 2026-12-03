@@ -1,0 +1,86 @@
+{
+ "lens": "gpu",
+ "verdicts": [
+  {
+   "id": "gpu-1",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Real. _fitCanvas (engine.js:320-326) fits only at resLevel>=5. post.js already samples 1:1 through U.scale (w/cw). The sharpen stays gated by resLevel>=5 (engine.js:411), so it stays 0 at levels 1-4. Re-derived from two phone points, 0.67 ms at 3.0 MP (build 222) and 0.89 at 4.44 MP (probe): about 0.20-0.22 ms/MP, nearly no fixed part. Fitted at L4/3/2/1 (1.23/1.56/1.92/2.43 MP) that saves about 0.40/0.33/0.25/0.14 ms, as stated. The governance claim is right: governor.js:365 prices a step up with gainMs[level-1], which for 5->4 today includes about 0.45 ms of canvas growth. Two corrections. First, the canvas already changes size on every 5<->6 change (1536x612 vs 1372x546 on the 2744x1093 canvas), so the swap chain is already rebuilt on the phone's most common change. gpu-1 adds rebuilds only on crossings among 0-4, so its risk is smaller than stated. Second, the phone sits at 5-6 92 % of the time, so today's direct saving is near 0. Its value is that climbing 5->4->3 gets priced right. Look: at L1-4 one bilinear stretch (compositor) replaces two (post, then compositor), so slightly crisper, not identical. Default-level test pictures (read-back presenter) are unchanged.",
+   "better_fix": "As proposed: const fit = this.resLevel >= 1 (equivalent to renderW < cw). Add phone-4's one line events.mark(`canvas ${w}x${h}`) in _fitCanvas so the Quick check can tie any hitch to a resize. If hitches show, fix the 5<->6 case first, since it is the common one: one canvas size for levels 5 and 6 (the level-5 size, so post stretches 0.75->0.94 MP itself at L6, about +0.04 ms).",
+   "phone_gain": "0.25-0.4 ms whenever the phone runs at L2-4 (0.14 at L1), by pixel count from the measured 0.67 ms. About 0 today at the floor; it lets the governor climb."
+  },
+  {
+   "id": "gpu-2",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Real but overstated. post.js runs tonemap() on 4 neighbours: per neighbour 3 ACES rationals (3 rcp), 3 pow (log2+exp2), so in all about 140 ALU + 43 SFU, roughly 250-310 slot-equivalents at 0.75-0.94 MP: 0.19-0.25 ms if ALU-bound. But the to-screen pass is bandwidth/ROP-bound: 0.67 ms at 3 MP against about 0.18 ms of its own ALU. At the floor its memory time (about 0.17 ms) partly hides the added ALU, so the real increment is likely 0.08-0.15 ms. That is still 2-4x the sharpen package's +0.03-0.06. Note the amount is only 0.07 (engine.js:410), times ss(0.9,0.5,0.56)=0.94, so the look at stake is small. (c) is refuted as a governor step: about 0.1 ms is below trial noise (PLAN-R2 point 3: no separate knob with a gain below trial noise; the governor needs >=0.08 ms and the sim report says a quarter of 0.15-0.35 ms trials already come out as 'saved nothing').",
+   "better_fix": "Cheapest at the same character: work the lobe and the limiter on one scalar per tap. Luma of the HDR input, tonemapped as a scalar (1 rational + 1 pow per neighbour instead of 3+3). Apply the scalar delta k*(sum-4c)/(1+4k) to all three channels of the exactly tonemapped centre. That is about 4 rcp + 8 SFU instead of 12 + 24, and cannot fringe colour. Or the auditor's (a): sharpen before gamma, one pow at the end. Either way A/B with tools/tests/sharpen.js at &res=6, within 2/255 or retuned. Drop (c).",
+   "phone_gain": "About 0.05-0.1 ms at the floor (92 % of the time), by ALU count less the overlap with the pass's memory time."
+  },
+  {
+   "id": "gpu-3",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed by running. ground-gates on the prairie at 1204x540, with the gust block forced off by gatesrc (same shader otherwise). 300 m: flHash per ground pixel 30.85 -> 17.09 (window 33.8 -> 18.0; px 6-60 band 32.1 -> 16.1), so the gust is 45 % of the hashes in flight, as claimed. On foot: 59.27 -> 56.19, only 3 per pixel, because the block runs for px > 0.3 and 80 % of the ground there is px < 0.3. The auditor's 'about 0.05 on foot' is about 0. The gust mask is used only in painted.js (sheen and gustK); nothing in sim.js reproduces it, so changing it is look-only. Cost: flHash is 4 u32 multiplies (each about 3 mul24 on Adreno) + about 10 ops, so about 22 slots. The 13.8 avg x 22 x 0.43-0.55 MP of terrain at 60-300 m is about 0.13-0.17e9 slots, 0.13-0.2 ms. (b): LLVM-class compilers usually canonicalize (x+1)*C to x*C+C and CSE it, so the hashes of i+1 likely already share the products. Expect little; keep it only as a measured A/B (it is bit-exact either way).",
+   "better_fix": "(a) is right, with one adjustment. tNoise (noisetex.js) is 4-octave fbm per channel, not single-octave value noise, and its filter weights are about 8-bit. Use textureSampleLevel with an explicit lod (as lodB does, so the far end does not alias), at two rotated tile scales (e.g. tile about 1600 m for bend, about 840 m for the cluster), using one channel each. If faint terracing shows at 60 m in views-prairie with wind (8-bit weights over a 6 m texel), switch to textureGather of one channel plus the shader's own smoothstep weights (1 fetch per flNoise, full-precision C1 weights). Keep dry, floraLean and fine7: the sim matches dry and floraLean.",
+   "phone_gain": "About 0.13-0.2 ms on the prairie from 60-1000 m (terrain 57-73 % of the picture); about 0 on foot; 0 in snow and desert (gk = 0)."
+  },
+  {
+   "id": "gpu-4",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Confirmed by probe (draw() wrapped, live/px per instance as the vs decides). Desert start: 1,295 palms, 96 near (113,760 idx) + 1,199 far (431,640 idx); about 940 far palms under 16 px at the floor size (auditor: 1,348 / 564k / 953). Desert 300 m: 755 palms, all far mesh, 271,800 idx, none over 16 px, 194 already let go (auditor: 1,004 / 361k; same order, different frame). FAR.palm = palm(4,4,8,3,false) = 24 trunk + 96 frond triangles. A palm(2,3,5,2,false) is about 46 triangles. So about 950 x (360-138), roughly 210-250k fewer idx-verts on the ground and about 170-220k at 300 m. (b) is real: draw() picks the mesh on horizontal d2. (c) is exact as described. These are small: the plants family is 0.7 % of pixels at 300 m and 18 % at the start.",
+   "better_fix": "As proposed: third palm LOD from about 16 px on the chunk's nearest corner (reuse big[] and letGo), with 3D distance for the mesh choice. For (c) the nearest-point test on the chunk square is the right one.",
+   "phone_gain": "(a)+(b) about 0.04-0.1 ms on desert legs: about 100k fewer vertex invocations of the plants vs (8 reads, airBetween), position work twice for binning. (c) about 0.02 ms. Nothing in prairie or snow."
+  },
+  {
+   "id": "gpu-5",
+   "refuted": false,
+   "severity": "low",
+   "reason": "(a) is exact and real. fieldBilinear (common.js:79) does 4 textureLoads with clamp(i,0,m). textureGather on an unfilterable r32float texture is legal with a non-filtering sampler. Clamp-to-edge equals the clamp, and gathering at (fl+1)/N selects texels fl..fl+1 robustly (the point sits 0.5 texel from any floor boundary). Mind the component order: x=(i,j+1), y=(i+1,j+1), z=(i+1,j), w=(i,j). It confirms that plants.js:259 reads tH before the let-go test, so dead instances pay 4 loads. Gain unproven: whether vertex fetch issue limits on Adreno is unknown, and the 0.3 ms per M fetches yardstick is from the clouds' 3D noise, an upper bound. (b) needs the A/B the auditor says.",
+   "better_fix": "For the plants vs, a smaller exact cut first, with no layout change. Do the reach and let-go tests on horizontal distance before reading tH: horizontal distance is never more than toCam, so if the horizontal pxSize is under 2.5 or the horizontal distance is over reach, the plant is surely gone. That skips all 4 loads for the dead ones on the ground (desert grass 60 % dead). Then gather for the live ones and for terrain, folk and groves as proposed. Run no-compile.js and levels-test after the layout change.",
+   "phone_gain": "About 0.03-0.1 ms on the desert and snow ground, by fetch-instruction count. Unproven until the Costs run; the pre-test part is about 0.01-0.03."
+  },
+  {
+   "id": "gpu-6",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Real on the preview tree (flowers.js is from air-flowers, not on dev yet). _kinds scans map cells floor(x0/c-0.5)..ceil((x0+s)/c+0.5), but the sim reads a flower's kind by nearest cell at q = (g + 0.1..0.9) x cs, which lies inside the tile (sim.js:2196-2203). So the margin cells can only add bits of kinds the tile never shows. One subtlety: the current test also requires bl[cell] at the same cell as kd. If the sim's bloom presence is read bilinearly, a tightened range must test bloom over the tile cells plus 1 neighbour, but kind over the tile's own cells only, or real flowers drop. The auditor's 'flowers-live live counts identical' gate covers it. Compaction is not worth doing: agreed (air-flowers measured 21-38 % dead, under its 50 % bar).",
+   "better_fix": "As proposed. Kind bits from cells floor((x0+0.1cs)/c)..floor((x0+s-0.1cs)/c); bloom presence over that range +-1. Gate on flowers-live: live counts identical in every view.",
+   "phone_gain": "About 0.01-0.03 ms in the daisy and dandelion views only."
+  },
+  {
+   "id": "gpu-7",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Plausible; not re-run. 23,228 cards x 27 idx = 627k matches PLAN-R2's deferred count. The waste is about 5.4k out-of-frustum live cards x 13 vertices at full cost (airBetween) plus about 7.3k size-dead cards that exit early. That is about 0.02-0.04 ms of vertex work, about twice that with binning. 768 m re-bucketing plus a per-chunk size cap is exact.",
+   "better_fix": "As proposed. Do it only alongside other plants.js work; it is near the governor's noise floor.",
+   "phone_gain": "About 0.03-0.06 ms on the prairie in every view."
+  },
+  {
+   "id": "gpu-8",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "The ownership table matches knobs.js. The real gap is that no knob reaches the ground's decorative per-pixel work in flight. A 'ground detail' scale on the existing px gates (the gust gate px<60 and its 0.3 lower bound, fine7, flower strokes and dabs, glints) would be worth 0.2-0.4 ms from the air (the gust alone is 0.13-0.2: gpu-3). That is big enough for the governor to learn, so it fits as part of the far knob's high-up steps (FAR_HIGH loss is low there). The shadow-band halving (64->32 rows) is about 0.02-0.05 ms, far below learnable. Fold it into the existing clouds level 3 rather than give it a step. The ungoverned sharpen: see gpu-2, not worth a step.",
+   "better_fix": "One uniform (F.fine-style) scaling px in the decorative gates, set by the far knob at levels >= 1 only when ctx.above > HIGH, no compile. The shadow band rides on clouds level 3.",
+   "phone_gain": "0.2-0.4 ms available to the governor in flight on the prairie (on top of gpu-3's fixed cut, less if gpu-3 lands first)."
+  },
+  {
+   "id": "gpu-9",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Correct on the preview tree. One caveat: the skyBase rewrite that makes sky-10 obsolete is air-flowers' (common.js e1..e7 and s2..s64). Dev at de630a6 still has the 7-exp/3-pow skyBase because air-flowers is not merged yet. So 'sky-10 obsolete' holds once air-flowers merges. The terrain shader does use 16 of 16 sampled textures (ground-gates log: 'used 16'). Keep sky-1 deferred.",
+   "better_fix": "None. Record sky-10 as closed by air-flowers' merge.",
+   "phone_gain": "none (bookkeeping)"
+  },
+  {
+   "id": "gpu-s1",
+   "refuted": false,
+   "severity": "low",
+   "reason": "New, from checking gpu-1 and phone-4. RES_STEPS[5]=0.56 and [6]=0.5 give canvas sizes 1536x612 and 1372x546 on the phone's 2744x1093 canvas (renderW = floor(cw*s/2)*2). So _fitCanvas resizes on every 5<->6 change too, not only at 4<->5 as NOTES.md:2124 and phone-4 say. 5<->6 is the phone's most frequent resolution change (it lives at 5-6 92 % of the time). Any swap-chain hitch would show there first, and no phone data on it exists yet (the latest phone report is build 222, before gov-7). It also means gpu-1 adds little new risk.",
+   "better_fix": "Ship phone-4's events.mark in _fitCanvas now, so the next Quick check ties any hitch to a resize. If hitches show near 5<->6, use one canvas size for 5 and 6 (the level-5 size) and let post stretch at L6 (about +0.04 ms).",
+   "phone_gain": "Diagnostic: avoids or explains a possible hitch on the most common governor step."
+  }
+ ],
+ "summary": "No gpu finding is refuted. Ranked by phone value: gpu-3a (about 0.13-0.2 ms in flight on the prairie, confirmed by running ground-gates: the gust is 13.8 of 30.9 hashes at 300 m; nothing on foot), gpu-1 (0.25-0.4 ms whenever at L2-4; mainly fixes the price of climbing from 5 to 4; the risk is smaller than stated because 5<->6 already resizes the canvas, see gpu-s1), gpu-8's ground-detail step for the far knob high up (0.2-0.4 ms, learnable), then gpu-2 (real but about 0.05-0.1 ms; use a luma-scalar CAS; refute the governor step), gpu-4 (palm LOD, confirmed by probe; desert only, 0.04-0.1), gpu-5 (exact; use the horizontal pre-test in the plants vs first), gpu-6 and gpu-7 (about 0.01-0.06 each). Cross-lens: phone-1's undrawn-target cost is bounded by build 222's history figure at well under 0.02 ms/MB, likely under 0.06 ms at L6, so treat it as an A/B, not a headline. gpu-6 and gpu-9's sky-10 note depend on air-flowers merging; the other findings hold on both the preview tree and dev."
+}

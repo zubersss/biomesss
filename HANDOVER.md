@@ -2,7 +2,24 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-03 17:20 UTC): round 1 done and published (build 324), round 2 starting
+## NOW (2026-12-03, late): the owner stopped the rounds; build 426 published
+The owner asked to compile everything finished into a playable link and stop everything else. Done:
+- **Stopped**: the round-3 plan workflow (it had not finished), the branch monitor, and the sessions still at work
+  (sand-rest, its two reviewers, the look-far sceptic) were interrupted. Rounds 3 and 4 did not run.
+- **Merged and published**: round 1, plus eight of the nine round-2 packages (far-flight, air-flowers, gov-knobs,
+  sharpen, village-grass, villages-look, snow-valley, and lifecycle, merged as 02fc32d after its reviewer said merge).
+  Regression on build 425 (the same game code as the published 426, which only adds this file and saved workflow
+  inputs): unit tests, `move-harness --check`, the three rehearsals, place-change, no-compile. No
+  integration review or look panel was run on this merge (step 6 below was skipped at the owner's request).
+- **Not merged**: sand-rest (`ccr-b27f577a-uc4k9k-sand-rest`, d99c1be): its two reviews had not reported.
+- **Ready for whoever resumes**: round-3 audits (`AUDIT-R3.md`, `tools/workflows/r3-audit/`), seven of eight
+  sceptic verdicts (`tools/workflows/r3-sceptic/sceptic-<lens>.json`; look-far had not reported), the coordinator's
+  round-3 instructions for the plan workflow's `extra` arg (`tools/workflows/r3-coordinator.txt`: about 12
+  packages, an owner's-experience package, the page-1/page-2 rulings, cloud height untouched), `tools/workflows/postmerge-brief.md`. The round-2 notes are not
+  yet folded into NOTES.md (`notes/<package>.md` hold them).
+- The owner was given the link to build 426 with a short checkpoint message. The cloud-height question is still theirs.
+
+## EARLIER (2026-12-03 17:20 UTC): round 1 done and published (build 324), round 2 starting
 - **Round 1** (performance first, then the worst-looking things): nine packages, each built by its own cloud session,
   reviewed by a reviewer session, fixed, merged here: land-lod, measure, governor, ground-shader, villages-life,
   window-move, plants-folk, sim-tiles, clouds. What each did, and the merge notes that matter later, are in NOTES.md
@@ -27,7 +44,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv; MERGED cf8858a |
 | villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | session_01R5BrhzTUXfbnTJUXS8w2jj, session_01R5BrhzVBiYsi96RJrTQ1Nh; MERGED 5b31046 |
 | snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL; MERGED 98ad05d |
-| lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb |
+| lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb; MERGED 02fc32d |
 - **Round 3 audit** (started 19:27 UTC, early, on `ccr-b27f577a-uc4k9k-preview-r3` = dev + the seven round-2
   packages still in review, merged locally; prompts `tools/workflows/r3-prompts/audit-<lens>.txt`, leads
   `tools/workflows/r3-leads.md`): gpu session_01R5Bri3Tjjo2zWBBYJfPaZz, sim session_01R5Bri1ymSq9Q92Wtx5ZSo5,

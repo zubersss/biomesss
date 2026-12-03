@@ -1,0 +1,94 @@
+{
+ "lens": "owner",
+ "verdicts": [
+  {
+   "id": "owner-1",
+   "refuted": false,
+   "severity": "high",
+   "reason": "Real on d8a0992: the six assignments sat after // on the heard.wind line, and no other assignment exists in src. FIXED on the development branch at 3e08dcc; I verified it right and complete. pr[48..51] = outBuf[12] (fire, water, slide, storm)/8 and pr[52], pr[53] = outBuf[13].xy (rain, boil/8) (wgsl/sim.js:1547-1548), and the copy covers 64 floats. Run with tools/phys.cjs on ?place=test&nogov with a water brush next to the player: on d8a0992, heard.water stayed 0 while pr[49] was 0.059-0.069; on the development branch, heard.water followed pr[49] (0.0735/0.0687/0.0702, one frame behind). Fire did not catch on the test ground, so it read 0 in both, but all six are on the same line. Sound.update gains are unchanged.",
+   "better_fix": "none: 3e08dcc is the minimal fix. Mark owner-1 DONE.",
+   "phone_gain": "No ms either way. The voices already ran every frame at gain 0, so audio-thread work does not change. The owner hears fire, water, rain, slides, storm and steam again."
+  },
+  {
+   "id": "owner-2",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "play() sets bench = null (main.js:145 on d8a0992) and startBenchmark creates bench only after await play(), so the condition !bench at main.js:248 (241 on dev) is always true during a check: the 'Choose a power' toast shows over a run with the touch layer disabled. The hint 'measuring m:ss of about m:ss' is the only sign of the check. Confirmed in the code on both trees.",
+   "better_fix": "As proposed. Smallest form: a module-level let benchKind = null that startBenchmark sets before await play() and finishBenchmark/quit clear; play() skips the toast when it is set. Then toast after bench.start() and change the hint text at main.js:511 to 'Quick check 1:30 of 3:42 \u00b7 hands off'.",
+   "phone_gain": "none in ms; the owner is not told to touch a screen that ignores them"
+  },
+  {
+   "id": "owner-3",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "bench.interrupted() (bench.js:306) returns at once unless a Costs run is in parts or sweep, so pausing the Quick check leaves no trace, and the clock drop after resume goes unnoted (pacer.lastFrame = 0 also stops a hitch from being logged). 'reset' resets the world mid-route with nothing recorded. 'quit' drops the run silently (bench stays non-null and running until the next play()). visibilitychange only pushes an error, and the run carries on. The menu box measured 13..285 of 298 CSS px at 748x298, so a 6th pill does not fit.",
+   "better_fix": "As proposed: while bench is running, the menu shows only 'Carry on with the check' and 'Stop the check' (in shell.openMenu, toggle a class on #menu .box); this replaces pills rather than adding any, so overflow:auto is only a safety. For the Quick check, push 'paused N s at t=..' into bench.errors from onMenu 'pause'/'resume' instead of changing interrupted(). Toast on return from hidden.",
+   "phone_gain": "none in ms; avoids wasted 4-minute runs and untrustworthy numbers being sent"
+  },
+  {
+   "id": "owner-4",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Measured at 748x298: six cards of 110x124; titles of Snow mountain, Autumn forest and Tropical coast start at -1 px in the card (clipped against the top edge, no padding left), and SOON overlaps the Autumn/Tropical titles (picture in my scratch: start-r3.png). #startRow wraps to 85 px. The subtitle still says 'Five small places ... Wind, fire, water, gravity and ice'. Forest and coast are not in AVAILABLE (main.js:33). Container fonts differ from Android's, so 'spill' is slight here (1 px plus lost padding), but the overlap and stale text are certain.",
+   "better_fix": "As proposed: skip !ok places in Shell.showStart (shell.js:46) to get 4 cards of about 170 px, which fit the 2-line descriptions, and update the .sub text. The max-height media rule becomes a fallback. Owner taste: hiding SOON drops the preview of places to come; mention it.",
+   "phone_gain": "none in ms"
+  },
+  {
+   "id": "owner-5",
+   "refuted": false,
+   "severity": "low",
+   "reason": "#startRow holds 'Full benchmark (10 min)' and the 'Phone probe' link next to the two buttons the owner is asked to use; they cause the wrap (85 px row). HANDOVER, PLAN-R2 and AUDIT-R2 never ask the owner for either.",
+   "better_fix": "As proposed: hide both unless ?dev; ?bench=full still works (main.js tail).",
+   "phone_gain": "none in ms; one button row"
+  },
+  {
+   "id": "owner-6",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "#message has only the gold Reload button (index.html:169, :181) while its text asks to send the detail. Confirmed. It overlaps phone-3 (device loss dead end; unhandled rejections overwrite the message), which edits the same showProblem/message code.",
+   "better_fix": "The copy code must be inline in the index.html <script> (errors can come before src/ui/shell.js loads), so duplicate shell._copy's clipboard + execCommand fallback there rather than calling it. Show the button only when detail is non-empty; Reload becomes plain. Do it in the same package as phone-3 (b)/(c), and make showProblem keep the FIRST problem's detail (append later ones) so the text being copied is the cause.",
+   "phone_gain": "none in ms; errors actually reach the coordinator"
+  },
+  {
+   "id": "owner-7",
+   "refuted": false,
+   "severity": "low",
+   "reason": "finishBenchmark calls shell.report('Benchmark finished', text) for every kind (main.js:615; 603 on dev). The text lives only in the textarea and window.__benchReport. In src, localStorage is used only by the governor. Close goes to the start screen and the report is lost.",
+   "better_fix": "As proposed: a title by kind, and localStorage.setItem('biomes.lastReport', text) in try/catch (sessionStorage would not survive Android killing the tab). A 'Last results' pill on the start screen calls shell.report again.",
+   "phone_gain": "none in ms"
+  },
+  {
+   "id": "owner-8",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "sim.js:148 shows 'Preparing the world: ' + stage name (probe, folk probe, water flux...). 'Warming up' sits at 0.99 through engine.simulate(48) and 40 calibration frames with a 160-unit burst (main.js:224-240). Nothing in the bench info lines (main.js:556-569) gives the load time. Phone estimate: load unit 0.098 ms (NOTES:440), so 160 units add about 16 ms on each of 40 frames (about 0.6 s), plus 40 normal frames (about 1.3 s at 30 fps), plus 48 settle steps (a few tenths of a second): about 1.5-2 s at 99 %, if the first frames compile nothing. The auditor's 'a few seconds' is fair; this is an estimate, not a measurement.",
+   "better_fix": "As proposed, with one detail: split engine.simulate(48) into 6 chunks of 8 with shell.loading between them, and update the bar every 4 calibration frames, not every frame. The load-time line (performance.now() at the start of play, after loadMap, after engine.load and at shell.loaded) is the valuable part: put it in the bench info.",
+   "phone_gain": "none per frame; the next Quick check gives the first measured load time"
+  },
+  {
+   "id": "owner-9",
+   "refuted": false,
+   "severity": "low",
+   "reason": "The only first-play text is the 'Choose a power ...' toast (main.js:248), and the flight tip comes only after the first take-off. The stick is invisible until touched. Confirmed in the code.",
+   "better_fix": "As proposed: two toasts in turn (a setTimeout after the first). Keep both skipped during a bench (see owner-2).",
+   "phone_gain": "none in ms"
+  },
+  {
+   "id": "owner-10",
+   "refuted": false,
+   "severity": "low",
+   "reason": "#rotate is CSS-only (index.html:55), and src has no orientation or matchMedia handling (only screen.orientation.lock, which applies with full screen on). Frames and the simulation keep running behind the cover. On the phone the owner rarely rotates, and with Full screen on the lock prevents it.",
+   "better_fix": "As proposed: matchMedia('(orientation: portrait)') change, which calls shell.onMenu('pause')/('resume') and, during a bench, the same note as a hidden page (owner-3).",
+   "phone_gain": "battery and heat while it is portrait; nothing in normal play"
+  },
+  {
+   "id": "owner-11",
+   "refuted": false,
+   "severity": "low",
+   "reason": "#ver has pointer-events:auto (index.html:59) inside #hud, which comes after #touch, at 8,274 102x20 CSS px at 748x298, inside the stick zone (x < 0.42 W, touch.js:237). Its click toggles the meter (shell.js:31). The bottom-left corner is a rare landing spot, so low.",
+   "better_fix": "As proposed: #ver { pointer-events: none } and remove the listener at shell.js:31; the meter stays in the menu.",
+   "phone_gain": "none in ms"
+  }
+ ],
+ "summary": "No refutations. owner-1 is real and FIXED at 3e08dcc (verified by reading the WGSL slot layout and by a run where heard.water follows pr[49] on dev but stays 0 on d8a0992): mark it done. owner-2..11 are confirmed on d8a0992 and hold unchanged on dev 7cfc66d (site/, src/ui, bench.js and audio untouched). All are page code, text or CSS with zero per-frame cost; together they make one small UI package. Fold owner-6 together with phone-3 (same message screen; the copy code must be inline in index.html). The owner-8 phone estimate is about 1.5-2 s at 99 % (an estimate). owner-3's menu change must replace pills, not add them (the box already spans 13..285 of 298 CSS px). No new findings of my own."
+}
