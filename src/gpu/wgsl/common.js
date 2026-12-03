@@ -168,15 +168,6 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
-// An upper bound of skyBase's channels over every direction, from the frame's numbers alone (for the haze's gate):
-// the three colours and the haze below (times the warm band's most, 1.10), the low sun's glow and band, and the sun's
-// glows at their peak.
-fn skyBaseMost() -> f32 {
-  let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
-  let k = max(max(F.skyHorizon.rgb, F.skyMid.rgb), max(F.skyTop.rgb, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6)));
-  let sun = max(F.sunColor.r, max(F.sunColor.g, F.sunColor.b));
-  return max(k.r, max(k.g, k.b)) * 1.10 + sun * (0.76 + 0.54 * low) + 0.10 * low;
-}
 fn skyColor(dir : vec3f) -> vec3f {
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   // the disc, darker toward its rim, and a tight halo round it
@@ -224,13 +215,6 @@ fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f
 fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   let t = airTau(world.y, dist);
   let T = hazeThrough(t);
-  // (haze too thin to see is not worked out: where the most it could add, the share it takes times an upper bound
-  // of its colour, is under 0.8 % of what shows through it (and a floor for the darkest), it is left out; that keeps
-  // the change under about 1/255 on the screen, also in the dark toe of the tonemap)
-  let thin = max(1.0 - T.r, max(1.0 - T.g, 1.0 - T.b));
-  if (thin < 0.02) {
-    if (thin * airTintMost() < 0.008 * dot(col * T, vec3f(0.30, 0.59, 0.11)) + 3e-5) { return col * T; }
-  }
   return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
 }
 fn airAmt(y : f32, dist : f32) -> f32 {
@@ -246,16 +230,6 @@ fn airColor(view : vec3f) -> vec3f {
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
 // of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
 // one the pale haze of the horizon.
-// An upper bound of airTint's channels over every direction and amount, from the frame's numbers alone: the sky's
-// colour (skyBaseMost) or the dust, and the thin veil's blue (that colour's brightness given the haze's hue, plus the
-// forward glow at its most).
-fn airTintMost() -> f32 {
-  let d = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
-  let full = max(skyBaseMost(), max(d.r, max(d.g, d.b)));
-  let hue = F.skyMid.rgb + F.fog.rgb * 0.8;
-  let sun = max(F.sunColor.r, max(F.sunColor.g, F.sunColor.b));
-  return full * max(1.0, max(hue.r, max(hue.g, hue.b)) / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * 0.92 + sun * 1.3);
-}
 fn airTint(view : vec3f, a : f32) -> vec3f {
   let full = airColor(view);
   let lum = dot(full, vec3f(0.30, 0.59, 0.11));
