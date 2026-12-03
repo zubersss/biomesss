@@ -305,7 +305,7 @@ export class Engine {
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
-      this.clockSlot = names.indexOf('sim: water depth');
+      this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
     progress(1, 'Ready');
   }
@@ -361,6 +361,7 @@ export class Engine {
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
     u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
     u[76] = cam.view[0]; u[77] = cam.view[4]; u[78] = cam.view[8]; u[80] = cam.view[1]; u[81] = cam.view[5]; u[82] = cam.view[9];
+    this.plants.glide(this.plantReach * (this.groveReach ?? 1), this.treeLetGo ?? 1, scene.dt); u[83] = this.plants.groveR; u[87] = this.plants.letGo;   // (the far groves' reach, m; the trees' let-go scale)
     const wnd = scene.world.wind, wsp = Math.hypot(wnd[0], wnd[1]) || 1;
     // (the way the sand ripples lie is the prevailing wind's: they form over hours, not with each shift of the breeze)
     const wb = scene.world.windBase || wnd, wbl = Math.hypot(wb[0], wb[1]) || 1;
@@ -451,7 +452,7 @@ export class Engine {
     // (what stands on the land first, nearest first, and the land after it: the land's painting is the dearest
     // per pixel, and every pixel already covered by grass or a flower is then skipped)
     if (this.parts.plants && this.plants.count && nInst) {
-      this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z))); c.draws += this.plants.draws; c.tris += this.plants.tris;
+      this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), this.parts); c.draws += this.plants.draws; c.tris += this.plants.tris;
     }
     if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     // (villagers, animals and houses before the land too, for the same reason)

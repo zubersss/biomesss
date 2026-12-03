@@ -25,6 +25,8 @@ import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN } from './villages.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
+// (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
+const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 96, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;
@@ -210,6 +212,18 @@ export class Folk {
   _water(x, z) { const m = this.map; return m._bilinear(m.layers, x, z, 4, 3); }
   _ice(x, z) { const m = this.map; return m.ice ? m._bilinear(m.ice, x, z) : 0; }
 
+  // Behind the loading screen, before the first frame is seen: two frames of the village life and of filling the rows,
+  // so that the work the first frame of play would otherwise do (every village's layout worked out and checked, the
+  // home village waking with its people, animals and fuel, the first herds, and the code's first run) is done here.
+  // What it did stays: the layouts, the woken village and its fuel. Its two frames' toasts and blows are dropped.
+  // (The village life's chance is Math.random: there is no sequence of its own to put back; the world's clock is the
+  // game's and is not moved here.)
+  warm(draw, ctx) {
+    if (!this.enabled) return;
+    for (let i = 0; i < 2; i++) { this.update(ctx); this.fill(draw, ctx.cam); }
+    this.hits.length = 0; this.news.length = 0;
+  }
+
   // ---- the frame
   // ctx: { dt, player, cam: {x, y, z}, powers, sim, world }
   update(ctx) {
@@ -260,7 +274,7 @@ export class Folk {
   _villages(player, sim) {
     const [ox, oz] = this.origin, map = this.map;
     for (const v of this.villages) {
-      const x = v.x - ox, z = v.z - oz, d = Math.hypot(x - player.x, z - player.z);
+      const x = v.x - ox, z = v.z - oz, d = hyp(x - player.x, z - player.z);
       if (!v.on && !v.none && d < NEAR && map.inside(x, z, 90)) {
         // (the coarse world cannot tell a frozen lake from snow on the land: a village found standing on lake ice
         // moves to firm ground near by, once, the same way each time; with none near, there is no village there)
@@ -349,7 +363,7 @@ export class Folk {
     const P = this.place, map = this.map;
     for (let i = this.herds.length - 1; i >= 0; i--) {
       const g = this.herds[i];
-      if (Math.hypot(g.x - player.x, g.z - player.z) > HERD_FAR || g.members.every(c => c.gone)) { for (const c of g.members) c.gone = true; this.herds.splice(i, 1); }
+      if (hyp(g.x - player.x, g.z - player.z) > HERD_FAR || g.members.every(c => c.gone)) { for (const c of g.members) c.gone = true; this.herds.splice(i, 1); }
     }
     if (this.herds.length >= HERDS_MOST || this.creatures.length > MAX_CREATURES - 24) return;
     let tot = 0; for (const h of P.herds) tot += h[3];
@@ -359,7 +373,7 @@ export class Folk {
       if (!this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
       if (H[0] === BIRD && !map.inside(x, z, 120)) continue;
       // not on top of a village
-      if (this.villages.some(v => v.on && Math.hypot(v.lx - x, v.lz - z) < 90)) continue;
+      if (this.villages.some(v => v.on && hyp(v.lx - x, v.lz - z) < 90)) continue;
       const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
       const n = H[1] + Math.floor(rnd() * (H[2] - H[1] + 1));
       for (let k = 0; k < n; k++) { const c = this._spawn(H[0], x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (c) g.members.push(c); }
@@ -390,11 +404,11 @@ export class Folk {
     if (g.kind !== BIRD && !g.mode) { g.mode = 'graze'; g.t = 15 + rnd() * 30; }
     if (g.mode === 'travel') {
       // walking on together to fresh grazing (a herd of horses or deer may trot), then spreading out to graze
-      const dx = g.gx - g.x, dz = g.gz - g.z, d = Math.hypot(dx, dz) || 1;
+      const dx = g.gx - g.x, dz = g.gz - g.z, d = hyp(dx, dz) || 1;
       g.dirX += (dx / d - g.dirX) * Math.min(1, dt * 0.5); g.dirZ += (dz / d - g.dirZ) * Math.min(1, dt * 0.5);
-      const l = Math.hypot(g.dirX, g.dirZ) || 1; g.dirX /= l; g.dirZ /= l;
+      const l = hyp(g.dirX, g.dirZ) || 1; g.dirX /= l; g.dirZ /= l;
       if (d < 8 || g.t <= 0 || g.scared > 0) { g.mode = 'graze'; g.t = 25 + rnd() * 45; g.gx = g.x; g.gz = g.z; }
-    } else if (g.t <= 0 || Math.hypot(g.gx - g.x, g.gz - g.z) < 4) {
+    } else if (g.t <= 0 || hyp(g.gx - g.x, g.gz - g.z) < 4) {
       if (g.mode === 'graze' && g.t <= 0 && g.scared <= 0) {
         const a = rnd() * 6.283, r = 60 + rnd() * 110, gx = g.x + Math.cos(a) * r, gz = g.z + Math.sin(a) * r;
         if (this.map.inside(gx, gz, 100) && this._water(gx, gz) < 0.05 && this._water((gx + g.x) / 2, (gz + g.z) / 2) < 0.05) {
@@ -456,7 +470,7 @@ export class Folk {
   _house(h, dt, ctx, sense) {
     const d = this._answer(h, ctx.sim), wasDamage = h.damage, wasFire = h.fire;
     if (d) {
-      const fire = d[3], temp = d[4], wind = Math.hypot(d[6], d[7]), g = d[8], chr = d[12], flat = d[13], shock = Math.hypot(d[16], d[17]), fuel = d[19];
+      const fire = d[3], temp = d[4], wind = hyp(d[6], d[7]), g = d[8], chr = d[12], flat = d[13], shock = hyp(d[16], d[17]), fuel = d[19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
@@ -471,7 +485,7 @@ export class Folk {
       h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[18] * 4, 0, 1);
     }
     for (const e of sense.harm) {
-      const dd = Math.hypot(e.x - h.x, e.z - h.z);
+      const dd = hyp(e.x - h.x, e.z - h.z);
       if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
       if (e.kind === 5 && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
     }
@@ -501,7 +515,7 @@ export class Folk {
       c.fix += ((d[0] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
     }
     const ground = map.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
-    const wind = Math.hypot(wx, wz), shock = Math.hypot(sx, sz);
+    const wind = hyp(wx, wz), shock = hyp(sx, sz);
     // ---- fire, water and ice on the body
     if (fire > 0.22 || temp > 75) { if (c.heat < 0.5) this._hurt(c, 0.05, true); c.heat = Math.max(c.heat, 1); }
     if (depth > 0.3 || c.wet > 0.6) { c.heat = Math.max(0, c.heat - dt * 3); }
@@ -509,11 +523,11 @@ export class Folk {
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
     // (frozen by the ice power over it, or deep cold; not by walking on a frozen lake or a glacier)
     let iced = temp < -28;
-    for (const e of sense.harm) if (e.kind === 5 && Math.hypot(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
+    for (const e of sense.harm) if (e.kind === 5 && hyp(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
     if (iced) { if (c.frozen < 0.5) { c.action = 0; c.state = 'frozen'; } c.frozen = Math.min(1, c.frozen + dt * 2); }
     else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
     // ---- the black hole: drawn in, and gone
-    if (sense.hole) { const h = sense.hole, dd = Math.hypot(h.x - c.x, h.z - c.z); if (dd < 3 + 2 * h.pull) { this._swallowed(c); return; } }
+    if (sense.hole) { const h = sense.hole, dd = hyp(h.x - c.x, h.z - c.z); if (dd < 3 + 2 * h.pull) { this._swallowed(c); return; } }
     // ---- a portal takes it through
     if (!c.air && powers.throughPortal) { const to = powers.throughPortal(c.x, c.z); if (to && c.port !== true) { c.x = to[0] + (rnd() - 0.5) * 2; c.z = to[1] + (rnd() - 0.5) * 2; c.y = map.solidAt(c.x, c.z) + 0.5; c.vy = 4; c.air = true; c.port = true; this._puzzle(c, 8); } else if (!to) c.port = false; }
     // ---- what it sees: powers used near it
@@ -547,7 +561,7 @@ export class Folk {
     }
     this._keepOut(c);
     // ---- the body's look
-    const sp = Math.hypot(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
+    const sp = hyp(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
     if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     // (lying while down; getting up, the body comes up off the ground over the action's course)
@@ -572,7 +586,7 @@ export class Folk {
   _hidden(c, dt, player) {
     const h = c.inside; c.t -= dt;
     const bad = !h || h.damage > 0.5 || h.fire > 0.3;
-    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && Math.hypot(player.x - c.x, player.z - c.z) < 60;
+    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && hyp(player.x - c.x, player.z - c.z) < 60;
     if (fight) { c.hidden = false; c.inside = null; if (h) { const a = Math.atan2(player.z - h.z, player.x - h.x); c.x = h.x + Math.cos(a) * (h.rad + 1); c.z = h.z + Math.sin(a) * (h.rad + 1); c.y = this.map.solidAt(c.x, c.z); } c.since = this._seq; c.state = 'calm'; this._anger(c, 20); return; }
     if (bad || (c.t <= 0 && (!c.village || c.village.fear <= 0))) {
       c.hidden = false; c.inside = null;
@@ -586,7 +600,7 @@ export class Folk {
   _see(c, sense, player) {
     const K = c.K, far = c.K.person ? 55 : Math.max(35, K.shy + 20);
     for (const e of sense.harm) {
-      const dd = Math.hypot(e.x - c.x, e.z - c.z);
+      const dd = hyp(e.x - c.x, e.z - c.z);
       if (dd > e.r + far) continue;
       if (e.strike && dd < 4.5) { this._hurt(c, 0.6, true); if (rnd() < 0.6) c.heat = 1; this._knock(c, 0); }
       this._alarm(c, e.x, e.z, 1);
@@ -596,15 +610,15 @@ export class Folk {
     }
     if (c.state === 'calm' || (c.state === 'confused' && c.t < 1)) {
       for (const e of sense.odd) {
-        const dd = Math.hypot(e.x - c.x, e.z - c.z);
+        const dd = hyp(e.x - c.x, e.z - c.z);
         if (dd < e.r + (e.kind === 'mist' ? 4 : 30)) { this._puzzle(c, 4 + rnd() * 4); c.threatX = e.x; c.threatZ = e.z; break; }
       }
     }
     // the player near: the shy move off, hunters come at them, the armed stand their ground once angry
-    const pd = Math.hypot(player.x - c.x, player.z - c.z), onFoot = !player.flying || player.y - this.map.solidAt(player.x, player.z) < 3;
+    const pd = hyp(player.x - c.x, player.z - c.z), onFoot = !player.flying || player.y - this.map.solidAt(player.x, player.z) < 3;
     if (c.state === 'calm' || c.state === 'confused') {
       if (K.shy && pd < K.shy && onFoot) { this._alarm(c, player.x, player.z, 0.5); if (c.herd) c.herd.scared = 6; }
-      else if (!K.person && BEAST[c.kind].alert && c.state === 'calm' && c.alert <= 0 && Math.hypot(pd, (player.y - c.y) * 0.6) < K.shy * BEAST[c.kind].alert) {
+      else if (!K.person && BEAST[c.kind].alert && c.state === 'calm' && c.alert <= 0 && hyp(pd, (player.y - c.y) * 0.6) < K.shy * BEAST[c.kind].alert) {
         // someone coming (or flying low over): it stops and stares, and so in turn does its herd
         c.alert = 2 + rnd() * 2; c.ax = player.x; c.az = player.z;
         if (c.herd) { c.herd.alertT = 4; c.herd.ax = player.x; c.herd.az = player.z; }
@@ -710,11 +724,11 @@ export class Folk {
       c.vx += ax * dt; c.vz += az * dt; c.vy += ((ty - c.y) * 0.8 - c.vy * 1.2 + f.py) * dt;
       if (f.wx * f.wx + f.wz * f.wz > 400) { c.vx += f.wx * dt; c.vz += f.wz * dt; }
       // flapping to climb or speed up; gliding while level or sinking
-      flap = clamp(c.vy * 0.6 + 0.4 * Math.max(0, Math.hypot(ax, az) - 2) / 4, 0, 1);
+      flap = clamp(c.vy * 0.6 + 0.4 * Math.max(0, hyp(ax, az) - 2) / 4, 0, 1);
       if (scared) flap = Math.max(flap, 0.7);
     } else if (c.bmode === 'land') {
       // gliding in to its spot near the others, slowing, then wings spread and legs down to settle
-      const sx = g.lx + c.fo[0] * 5, sz = g.lz + c.fo[1] * 5, dx = sx - c.x, dz = sz - c.z, d = Math.hypot(dx, dz) || 1;
+      const sx = g.lx + c.fo[0] * 5, sz = g.lz + c.fo[1] * 5, dx = sx - c.x, dz = sz - c.z, d = hyp(dx, dz) || 1;
       const want = Math.min(9, 1 + d * 0.5), gy = this.map.solidAt(sx, sz);
       c.vx += (dx / d * want - c.vx) * Math.min(1, dt * 2); c.vz += (dz / d * want - c.vz) * Math.min(1, dt * 2);
       const vyWant = -clamp((c.y - gy) / Math.max(d / want, 0.6), 0, 6);
@@ -743,7 +757,7 @@ export class Folk {
     c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
     if (c.bmode === 'ground') c.y = this.map.solidAt(c.x, c.z);
     else c.y = Math.max(this.map.solidAt(c.x, c.z) + (c.bmode === 'fly' ? 3 : 0), c.y);
-    const sp = Math.hypot(c.vx, c.vz); if (sp > 0.5 && c.bmode !== 'ground') c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
+    const sp = hyp(c.vx, c.vz); if (sp > 0.5 && c.bmode !== 'ground') c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
     if (c.bmode !== 'ground') {
       // the wing beat: about three a second for a crow, slower for the big ones; held still while gliding
       const glide = c.bmode === 'fly' ? clamp(c.soar + 0.8 * (1 - flap) - 0.4, 0, 1) * (1 - flap * 0.8) : c.bmode === 'land' ? 1 - flare * 0.6 : 0;
@@ -760,7 +774,7 @@ export class Folk {
   _think(c, dt, player, ground) {
     const K = c.K; c.t -= dt; c.cool -= dt;
     const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
-    const toward = (x, z, v) => { const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz); return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v]; };
+    const toward = (x, z, v) => { const dx = x - c.x, dz = z - c.z, d = hyp(dx, dz); return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v]; };
     if (c.state === 'down' || c.state === 'frozen') return this._still(c, dt);
     if (c.rise > 0) { c.rise = Math.max(0, c.rise - dt / 1.6); c.action = 0; return [0, 0]; }
     // on fire: runs about wildly, arms flailing
@@ -779,8 +793,8 @@ export class Folk {
           let best = null, bd = 60;
           for (const h of c.village.houses) {
             if (h.style === 4 || h.damage > 0.4 || h.fire > 0.2) continue;
-            const dh = Math.hypot(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
-            if (dh < bd && (away > -0.2 * dh * Math.hypot(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) { best = h; bd = dh; }
+            const dh = hyp(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
+            if (dh < bd && (away > -0.2 * dh * hyp(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) { best = h; bd = dh; }
           }
           if (best) {
             if (bd < best.rad + 1.2) { c.hidden = true; c.inside = best; c.t = 14 + rnd() * 14; c.vx = c.vz = 0; return [0, 0]; }
@@ -789,10 +803,10 @@ export class Folk {
           c.hid = true;           // (none to hide in: run)
         }
         // the timid (and children), caught close with nowhere to hide, crouch where they are and cover their heads
-        if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && Math.hypot(c.x - c.threatX, c.z - c.threatZ) < 16) { c.cowered = true; c.choreT = 2.5 + rnd() * 2.5; }
+        if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && hyp(c.x - c.threatX, c.z - c.threatZ) < 16) { c.cowered = true; c.choreT = 2.5 + rnd() * 2.5; }
         if (c.choreT > 0 && c.cowered) { c.choreT -= dt; c.action = c.choreT > 0 ? 3 : 1; if (c.choreT > 0) return [0, 0]; }
         // away from the danger, turning aside from water and the map's rim
-        let ax = c.x - c.threatX, az = c.z - c.threatZ, al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+        let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp(ax, az) || 1; ax /= al; az /= al;
         for (let k = 0; k < 6; k++) {
           const tx = c.x + ax * 8, tz = c.z + az * 8;
           if (this.map.inside(tx, tz, 60) && this._water(tx, tz) < 0.3) break;
@@ -843,7 +857,7 @@ export class Folk {
       }
       if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
     }
-    const dd = Math.hypot(c.gx - c.x, c.gz - c.z);
+    const dd = hyp(c.gx - c.x, c.gz - c.z);
     if (dd < 1) { if (!K.person && c.action === 0 && rnd() < dt * 0.3) c.action = 1; return [0, 0]; }
     return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
   }
@@ -860,16 +874,16 @@ export class Folk {
       } else { c.action = 0; c.actionT = (c.actionT + dt * 3) % 1; }
       if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.alert = 1.5 + rnd() * 2; c.ax = c.threatX; c.az = c.threatZ; return [0, 0]; }
       // away from the danger; a herd runs one way together, each keeping near the others
-      let ax = c.x - c.threatX, az = c.z - c.threatZ, al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+      let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp(ax, az) || 1; ax /= al; az /= al;
       let sp = run * (0.93 + 0.12 * c.seed);
       if (g) {
-        const hx0 = g.x - (g.tx ?? c.threatX), hz0 = g.z - (g.tz ?? c.threatZ), hl = Math.hypot(hx0, hz0) || 1, hx = hx0 / hl, hz = hz0 / hl;
+        const hx0 = g.x - (g.tx ?? c.threatX), hz0 = g.z - (g.tz ?? c.threatZ), hl = hyp(hx0, hz0) || 1, hx = hx0 / hl, hz = hz0 / hl;
         ax = ax * 0.35 + hx * 0.65; az = az * 0.35 + hz * 0.65;
-        const dx = g.x - c.x, dz = g.z - c.z, d = Math.hypot(dx, dz) || 1, pull = smoothstep(g.spread, g.spread * 2.5, d);
+        const dx = g.x - c.x, dz = g.z - c.z, d = hyp(dx, dz) || 1, pull = smoothstep(g.spread, g.spread * 2.5, d);
         ax += dx / d * pull * 0.8; az += dz / d * pull * 0.8;
         // behind the herd's middle it hurries; ahead it eases off
         sp *= clamp(1 - ((c.x - g.x) * hx + (c.z - g.z) * hz) / (g.spread * 4), 0.8, 1.15);
-        const l = Math.hypot(ax, az) || 1; ax /= l; az /= l;
+        const l = hyp(ax, az) || 1; ax /= l; az /= l;
       }
       if (c.startle > 0) sp *= 0.5;
       // turning aside from water and the map's rim
@@ -888,7 +902,7 @@ export class Folk {
     if (c.alert > 0) {
       // staring: the head up and turned to it; well round to the side or behind, it turns its body
       c.alert -= dt; c.action = 4; c.actionT = 0.5;
-      if (Math.hypot(player.x - c.x, player.z - c.z) < 80) { c.ax = player.x; c.az = player.z; }
+      if (hyp(player.x - c.x, player.z - c.z) < 80) { c.ax = player.x; c.az = player.z; }
       let dy = yawTo(c.ax - c.x, c.az - c.z) - c.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
       if (Math.abs(dy) > 1.0) c.yaw = lerpA(c.yaw, c.yaw + dy, Math.min(1, dt * 1.5));
       c.look += (clamp(dy, -1, 1) - c.look) * Math.min(1, dt * 4);
@@ -900,7 +914,7 @@ export class Folk {
       if (c.action === 1 || c.action === 5) { c.action = 0; c.actionT = 0; }
       const hx = g.dirX, hz = g.dirZ, sx = g.x + (c.fo[0] * -hz + c.fo[1] * hx) * g.spread, sz = g.z + (c.fo[0] * hx + c.fo[1] * hz) * g.spread;
       let vx = hx * g.pace + (sx - c.x) * 0.35, vz = hz * g.pace + (sz - c.z) * 0.35;
-      const v = Math.hypot(vx, vz), most = g.pace * 1.5; if (v > most) { vx *= most / v; vz *= most / v; }
+      const v = hyp(vx, vz), most = g.pace * 1.5; if (v > most) { vx *= most / v; vz *= most / v; }
       const [px, pz] = this._apart(c);
       return [vx + px, vz + pz];
     }
@@ -927,7 +941,7 @@ export class Folk {
       else { c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); }
       if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
     }
-    const dd = Math.hypot(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
+    const dd = hyp(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
     if (dd < 1) return [px * 0.3, pz * 0.3];
     const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
     return [v[0] + px, v[1] + pz];
@@ -1001,7 +1015,7 @@ export class Folk {
   // throw stones; a grazer charges once
   _fight(c, dt, player, ground) {
     const K = c.K;
-    const dx = player.x - c.x, dz = player.z - c.z, d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d;
+    const dx = player.x - c.x, dz = player.z - c.z, d = hyp(dx, dz) || 1, ux = dx / d, uz = dz / d;
     const alt = player.y - this.map.solidAt(player.x, player.z);
     // the anger passes when the player is far off for a while, or it is badly hurt (then it runs)
     if (d > 130 || c.t <= 0) { if (d > 60 || c.t <= -10) { c.state = 'calm'; c.t = 2; c.action = 0; if (c.village) c.village.angry = Math.min(c.village.angry, 5); return [0, 0]; } }
@@ -1055,7 +1069,7 @@ export class Folk {
   }
   _launch(kind, x, y, z, tx, ty, tz, v, by) {
     if (!this.shotSlots.length) return;
-    const dx = tx - x, dz = tz - z, dy = ty - y, dh = Math.hypot(dx, dz) || 1;
+    const dx = tx - x, dz = tz - z, dy = ty - y, dh = hyp(dx, dz) || 1;
     // the lower of the two arcs that reach the mark at this speed (the higher, if that is all there is: a lob)
     const g = G, v2 = v * v, disc = v2 * v2 - g * (g * dh * dh + 2 * dy * v2);
     const ang = disc >= 0 ? Math.atan((v2 - Math.sqrt(disc)) / (g * dh)) : Math.PI / 4;
@@ -1080,9 +1094,9 @@ export class Folk {
     const bx = player.x, bz = player.z, by0 = player.y + 0.3, by1 = player.y + 1.7;
     const sx = s.x - ox, sy = s.y - oy, sz = s.z - oz, L2 = sx * sx + sy * sy + sz * sz || 1e-6;
     let t = ((bx - ox) * sx + (clamp(oy, by0, by1) - oy) * sy + (bz - oz) * sz) / L2; t = clamp(t, 0, 1);
-    const qx = ox + sx * t, qy = oy + sy * t, qz = oz + sz * t, dd = Math.hypot(qx - bx, Math.max(0, qy - by1, by0 - qy), qz - bz);
+    const qx = ox + sx * t, qy = oy + sy * t, qz = oz + sz * t, dd = hyp3(qx - bx, Math.max(0, qy - by1, by0 - qy), qz - bz);
     if (dd < 0.5 && s.life > 0.05) {
-      const sp = Math.hypot(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
+      const sp = hyp(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
       this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ['arrow', 'spear', 'stone', 'arrow'][s.kind], burn: s.kind === 3 });
       s.gone = true; return;
     }
@@ -1098,7 +1112,7 @@ export class Folk {
   _keepOut(c) {
     for (const h of this.houses) {
       if (h.damage > 0.7) continue;
-      const dx = c.x - h.x, dz = c.z - h.z, d = Math.hypot(dx, dz), r = h.rad + 0.4;
+      const dx = c.x - h.x, dz = c.z - h.z, d = hyp(dx, dz), r = h.rad + 0.4;
       if (d < r && d > 0.01) { c.x = h.x + dx / d * r; c.z = h.z + dz / d * r; }
     }
     const m = 30, s = this.map.size;
@@ -1109,7 +1123,7 @@ export class Folk {
     let ox = 0, oz = 0;
     for (const h of this.houses) {
       if (h.damage > 0.7 || y > h.y + h.hh + 1.5) continue;
-      const dx = x - h.x, dz = z - h.z, d = Math.hypot(dx, dz), r = h.rad + 0.35;
+      const dx = x - h.x, dz = z - h.z, d = hyp(dx, dz), r = h.rad + 0.35;
       if (d < r && d > 0.01) { ox += dx / d * (r - d); oz += dz / d * (r - d); }
     }
     return [ox, oz];
@@ -1132,7 +1146,7 @@ export class Folk {
     let n = 0; const C = draw.creatures;
     if (this.enabled) for (const c of this.creatures) {
       if (c.hidden || n >= MAX_CREATURES) continue;
-      if (Math.hypot(c.x - cam.x, c.z - cam.z) > (c.K.person ? DRAW_FAR : ANIMAL_FAR)) continue;
+      if (hyp(c.x - cam.x, c.z - cam.z) > (c.K.person ? DRAW_FAR : ANIMAL_FAR)) continue;
       const o = n * CREATURE_FLOATS; n++;
       C[o] = c.x; C[o + 1] = c.y; C[o + 2] = c.z; C[o + 3] = c.yaw;
       C[o + 4] = c.kind; C[o + 5] = c.phase; C[o + 6] = c.speed; C[o + 7] = c.seed;
@@ -1163,7 +1177,7 @@ export class Folk {
     for (const s of this.shots) {
       if (k >= MAX_SHOTS) break;
       const o = k * SHOT_FLOATS; k++;
-      const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
+      const sp = hyp3(s.vx, s.vy, s.vz) || 1;
       if (!s.stuck) { s.dx = s.vx / sp; s.dy = s.vy / sp; s.dz = s.vz / sp; }
       S[o] = s.x; S[o + 1] = s.y; S[o + 2] = s.z; S[o + 3] = s.kind;
       S[o + 4] = s.dx || 0; S[o + 5] = s.dy || 0; S[o + 6] = s.dz || 1; S[o + 7] = s.stuck ? Math.max(0.06, s.fade) : 1;
@@ -1179,7 +1193,7 @@ export class Folk {
     const Fa = draw.far, Gr = draw.ground, Fe = draw.fences, Sm = draw.smoke;
     let nf = 0, ng = 0, ne = 0, ns = 0;
     const fx = cam.dx, fy = cam.dy, fz = cam.dz;
-    const seen = (x, y, z, R) => { const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = Math.hypot(dx, dy, dz); return dx * fx + dy * fy + dz * fz > d * 0.42 - R * 1.3; };
+    const seen = (x, y, z, R) => { const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = hyp3(dx, dy, dz); return dx * fx + dy * fy + dz * fz > d * 0.42 - R * 1.3; };
     const ground = (x, z, yaw, kind, hl, hw, seed, str) => {
       if (ng >= MAX_GROUND) return; const o = ng++ * GROUND_FLOATS;
       Gr[o] = x; Gr[o + 1] = z; Gr[o + 2] = yaw; Gr[o + 3] = kind; Gr[o + 4] = hl; Gr[o + 5] = hw; Gr[o + 6] = seed; Gr[o + 7] = str;
@@ -1188,8 +1202,12 @@ export class Folk {
       if (ns >= MAX_SMOKE) return; const o = ns++ * SMOKE_FLOATS;
       Sm[o] = x; Sm[o + 1] = z; Sm[o + 2] = foot; Sm[o + 3] = str; Sm[o + 4] = seed; Sm[o + 5] = size; Sm[o + 6] = 0; Sm[o + 7] = 0;
     };
+    // (how far villages, their fields and paths, and their houses afar are drawn: the governor's far knob draws them
+    // less far, eased by the drawing over a second or so; over the last 15 % of each reach they shrink or thin away)
+    const reachV = draw.reachVillages || 14000, reachG = draw.reachGround || 7000, reachH = draw.reachHouses || 9000;
+    const edge = (d, R) => 1 - smoothstep(0.85 * R, R, d);
     const path = (ax, az, bx, bz, w, str) => {
-      const L = Math.hypot(bx - ax, bz - az); if (L < 0.5) return;
+      const L = hyp(bx - ax, bz - az); if (L < 0.5) return;
       const yaw = Math.atan2(bz - az, bx - ax), k = Math.max(1, Math.ceil(L / 160));
       for (let i = 0; i < k; i++) { const t = (i + 0.5) / k; ground(ax + (bx - ax) * t, az + (bz - az) * t, yaw, 0, L / k / 2 + w * 0.3, w / 2, 0.5, str); }
     };
@@ -1204,15 +1222,16 @@ export class Folk {
       }
       if (!fine && !W) continue;
       if (v.gy === undefined || fine) v.gy = map.solidAt(x, z);
-      const d = Math.hypot(x - cam.x, z - cam.z), R = lay.R;
-      if (d - R > 14000 || !seen(x, v.gy, z, R)) continue;
+      const d = hyp(x - cam.x, z - cam.z), R = lay.R;
+      if (d - R > reachV || !seen(x, v.gy, z, R)) continue;
       const st = this.state.get(v.id);
       // the land round it: trodden ground, fields, paths (the small ones only nearer)
-      if (d - R < 7000) for (const f of lay.fields) {
+      const fg = edge(d - R, reachG);
+      if (d - R < reachG) for (const f of lay.fields) {
         if (!f.ok || (f.kind === F_GARDEN && d > 2500)) continue;
-        ground(x + f.x, z + f.z, f.yaw, f.kind, f.hl, f.hw, f.seed, 1);
+        ground(x + f.x, z + f.z, f.yaw, f.kind, f.hl, f.hw, f.seed, fg);
       }
-      if (d - R < 7000) for (const p of lay.paths) if (p.ok && (p.w >= 2 || d < 2500)) path(x + p.ax, z + p.az, x + p.bx, z + p.bz, p.w, 1);
+      if (d - R < reachG) for (const p of lay.paths) if (p.ok && (p.w >= 2 || d < 2500)) path(x + p.ax, z + p.az, x + p.bx, z + p.bz, p.w, fg);
       // fences, near
       if (d - R < 450 && lay.fenceOk) for (const e of lay.fences) {
         if (ne >= MAX_FENCES) break; const o = ne++ * FENCE_FLOATS;
@@ -1220,7 +1239,7 @@ export class Folk {
       }
       // its houses: awake, they are drawn as themselves and smoke as they stand; asleep, from the layout (and what
       // befell them)
-      const size = 1 + Math.min(1.5, d / 4000);
+      const size = (1 + Math.min(1.5, d / 4000)) * edge(d - R, reachV), fh = edge(d, reachH);
       if (v.on) {
         for (const h of v.houses) {
           if (!h.smoke || h.seed > 0.62 || h.damage > 0.3 || h.fire > 0.2 || h.burnt > 0.3) continue;
@@ -1235,11 +1254,11 @@ export class Folk {
         const dmg = st ? st.damage[i] || 0 : 0, burnt = st ? st.burnt[i] || 0 : 0;
         if (dmg > 0.7) continue;
         const hx = x + h.x, hz = z + h.z;
-        if (d < 9000 && nf < MAX_FAR) {
+        if (d < reachH && nf < MAX_FAR) {
           const o = nf++ * FAR_FLOATS;
           Fa[o] = hx; Fa[o + 1] = 0; Fa[o + 2] = hz; Fa[o + 3] = h.yaw;
           Fa[o + 4] = h.w; Fa[o + 5] = h.d; Fa[o + 6] = h.hh; Fa[o + 7] = h.style;
-          Fa[o + 8] = h.seed; Fa[o + 9] = this.place.snow; Fa[o + 10] = clamp(burnt, 0, 1); Fa[o + 11] = 0;
+          Fa[o + 8] = h.seed; Fa[o + 9] = this.place.snow; Fa[o + 10] = clamp(burnt, 0, 1); Fa[o + 11] = fh;
           Fa[o + 12] = h.smoke ? h.smoke[0] : 0; Fa[o + 13] = h.smoke ? h.smoke[2] : 0; Fa[o + 14] = h.smoke && h.style !== 5 && h.style !== 0 ? h.smoke[1] : 0; Fa[o + 15] = 0;
         }
         if (h.smoke && h.seed <= 0.62 && dmg < 0.3 && burnt < 0.3 && (d < 2500 || plumes < 2)) {
@@ -1249,14 +1268,18 @@ export class Folk {
       }
     }
     // the roads between villages
-    if (this.roads) for (const rd of this.roads) {
-      const a = [rd.a[0] - ox, rd.a[1] - oz], m = [rd.m[0] - ox, rd.m[1] - oz], b = [rd.b[0] - ox, rd.b[1] - oz];
-      for (const [p, q] of [[a, m], [m, b]]) {
-        const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2, L = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        if (Math.hypot(mx - cam.x, mz - cam.z) - L / 2 > 7000) continue;
+    // (each in two legs, from its first village to its bend and on to the other; no arrays made per frame)
+    if (this.roads) for (let r = 0; r < this.roads.length; r++) {
+      const rd = this.roads[r];
+      for (let leg = 0; leg < 2; leg++) {
+        const P = leg ? rd.m : rd.a, Q = leg ? rd.b : rd.m;
+        const px = P[0] - ox, pz = P[1] - oz, qx = Q[0] - ox, qz = Q[1] - oz;
+        const mx = (px + qx) / 2, mz = (pz + qz) / 2, L = hyp(qx - px, qz - pz);
+        const dm = hyp(mx - cam.x, mz - cam.z) - L / 2;
+        if (dm > reachG) continue;
         // (it starts and ends at the villages' edges, not in their middles)
-        const t0 = p === a ? Math.min(0.4, 60 / L) : 0, t1 = q === b ? 1 - Math.min(0.4, 60 / L) : 1;
-        path(p[0] + (q[0] - p[0]) * t0, p[1] + (q[1] - p[1]) * t0, p[0] + (q[0] - p[0]) * t1, p[1] + (q[1] - p[1]) * t1, 3.2, 0.9);
+        const t0 = leg === 0 ? Math.min(0.4, 60 / L) : 0, t1 = leg === 1 ? 1 - Math.min(0.4, 60 / L) : 1;
+        path(px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1, 3.2, 0.9 * edge(dm, reachG));
       }
     }
     draw.nFar = nf; draw.nGround = ng; draw.nFences = ne; draw.nSmoke = ns;

@@ -47,6 +47,8 @@
 // faster, less one; rewind: how hard the area is drawn back to how it was; stopped: 0.98), the mode which:
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
+// (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
+const hyp = (a, b) => Math.sqrt(a * a + b * b);
 
 export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9;
 export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Lightning', 'Mist', 'Bloom', 'Time', 'Space'];
@@ -164,7 +166,7 @@ export class Powers {
     for (let k = 0; k < 8; k++) {
       const o = k * 12, s = b[o + 6];
       if (b[o + 3] !== 16 || s <= 0) continue;
-      const f = areaOf(Math.hypot(x - b[o], z - b[o + 1]), b[o + 2]);
+      const f = areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]);
       if (f <= 0) continue;
       const mode = Math.round(b[o + 7]);
       if (mode === 1) scale = Math.max(scale, 1 + s * f);
@@ -177,7 +179,7 @@ export class Powers {
   // portals are there and more than half open.
   throughPortal(x, z) {
     const p = this.portals;
-    if (p[7] < 1 || p[3] <= 0.5 || Math.hypot(x - p[0], z - p[1]) >= p[2]) return null;
+    if (p[7] < 1 || p[3] <= 0.5 || hyp(x - p[0], z - p[1]) >= p[2]) return null;
     const cell = this._cell();
     return [x + this.portalCells[0] * cell, z + this.portalCells[1] * cell];
   }
@@ -207,10 +209,10 @@ export class Powers {
     const b = this.b;
     for (let k = 0; k < 8; k++) {
       const o = k * 12;
-      if (b[o + 3] === 4 && b[o + 7] === 2 && b[o + 6] > 0 && Math.hypot(b[o] - bx, b[o + 1] - bz) < DRAWN) { bx = b[o]; bz = b[o + 1]; break; }
+      if (b[o + 3] === 4 && b[o + 7] === 2 && b[o + 6] > 0 && hyp(b[o] - bx, b[o + 1] - bz) < DRAWN) { bx = b[o]; bz = b[o + 1]; break; }
     }
     const hole = this.hole;
-    if (hole.on && Math.hypot(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
+    if (hole.on && hyp(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
     // one that falls in a portal strikes out of the other
     const out = this.throughPortal(bx, bz); if (out) { bx = out[0]; bz = out[1]; }
     const y = this._height(bx, bz);
@@ -222,7 +224,7 @@ export class Powers {
     this.flash = Math.max(this.flash, 0.4 + 0.6 * power);
     this.thunder.push({ x: bx, z: bz, power });
     // the mist it strikes through is thinned
-    for (const p of this._fogs) if (Math.hypot(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
+    for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
   }
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
@@ -242,7 +244,7 @@ export class Powers {
       for (let k = 0; k < 8; k++) {
         const o = k * 12, kind = b[o + 3], s = b[o + 6];
         if (!kind || s <= 0) continue;
-        const ox = p.x - b[o], oz = p.z - b[o + 1], d = Math.hypot(ox, oz);
+        const ox = p.x - b[o], oz = p.z - b[o + 1], d = hyp(ox, oz);
         const at = areaOf(d, b[o + 2]);                       // the power where the puff's middle is
         const over = areaOf(d, b[o + 2] + 0.5 * p.r);         // how much the power and the puff overlap
         if (over <= 0) continue;
@@ -273,12 +275,12 @@ export class Powers {
       }
       // the black hole draws it in from far, and tears it apart close in
       if (hole.on) {
-        const ox = hole.x - p.x, oz = hole.z - p.z, d = Math.hypot(ox, oz);
+        const ox = hole.x - p.x, oz = hole.z - p.z, d = hyp(ox, oz);
         if (d < hole.reach * 1.5 && d > 0.01) { const v = Math.min(15, d / Math.max(dt, 1e-3)); gx += ox / d * v; gz += oz / d * v; }
         if (d < 10) thin += 0.5;
       }
       // a gale tears it thin and spreads it out
-      const u = Math.hypot(wx, wz);
+      const u = hyp(wx, wz);
       if (u > 8) { thin += (u - 8) * 0.02; spread += (u - 8) * 0.25; }
       // on the ground it is cold heavy air: it runs down a slope (up to 3 m/s) and gathers in the hollows; and a
       // light wind blowing it up a slope loses most of its way (a gale carries it up all the same)
@@ -287,7 +289,7 @@ export class Powers {
         const sx = (h(p.x + e, p.z) - h(p.x - e, p.z)) / (2 * e), sz = (h(p.x, p.z + e) - h(p.x, p.z - e)) / (2 * e);
         if (Number.isFinite(sx) && Number.isFinite(sz)) {
           gx -= clamp(sx * 8, -3, 3); gz -= clamp(sz * 8, -3, 3);
-          const sl = Math.hypot(sx, sz), upw = wx * sx + wz * sz;        // (how fast the wind would carry it upward, m/s)
+          const sl = hyp(sx, sz), upw = wx * sx + wz * sz;        // (how fast the wind would carry it upward, m/s)
           if (upw > 0 && sl > 1e-4) {
             const k = clamp(upw / 3, 0, 0.8) * (1 - smoothstep(8, 16, u)), up = upw / sl;   // up: the wind's speed up the slope
             wx -= sx / sl * up * k; wz -= sz / sl * up * k;
@@ -340,7 +342,7 @@ export class Powers {
     for (const e of E) e.open = Math.min(1, e.open + dt / PORTAL.open);
     const a = E[0], linked = E.length === 2, b = linked ? E[1] : a;
     // (one size for both; never so wide that the two overlap)
-    const r = linked ? Math.min(this._pr, 0.45 * Math.hypot(b.x - a.x, b.z - a.z)) : this._pr;
+    const r = linked ? Math.min(this._pr, 0.45 * hyp(b.x - a.x, b.z - a.z)) : this._pr;
     P[0] = a.x; P[1] = a.z; P[2] = r; P[3] = Math.min(a.open, b.open) * clamp(this._plife / PORTAL.close, 0, 1);
     P[4] = b.x; P[5] = b.z; P[6] = this._plife; P[7] = linked ? 1 : 0;
     this.portalCells[0] = linked ? b.di : 0; this.portalCells[1] = linked ? b.dj : 0;
@@ -355,7 +357,7 @@ export class Powers {
     // the middle of the area: the aim, kept within reach; the whole map has its middle in the middle
     // (the reach is measured along the ground, so a flyer a few hundred metres up can cast at the ground below)
     let ax = aim.x, az = aim.z;
-    const ddx = ax - player.x, ddz = az - player.z, dist = Math.hypot(ddx, ddz);
+    const ddx = ax - player.x, ddz = az - player.z, dist = hyp(ddx, ddz);
     if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
     // (flying, an aim at the open sky acts on the ground under it, not up in the air where the flyer is)
     const ay = player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
@@ -365,7 +367,7 @@ export class Powers {
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     let dx = sin, dz = -cos;                                                   // away from the eye, if no way is given
     const hasDir = !!c.hasDir;
-    if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = Math.hypot(wx, wz) || 1; dx = wx / l; dz = wz / l; }
+    if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = hyp(wx, wz) || 1; dx = wx / l; dz = wz / l; }
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; this.blink = null;
@@ -395,10 +397,10 @@ export class Powers {
         const s = ch;
         if (hasDir) {
           // up and down on the pad are up and down; left and right pull sideways as the camera sees it
-          const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
+          const l = hyp(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
-          if (crush) this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
+          if (crush) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
           this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);   // (a pull sideways neither lifts nor crushes)
           // a crush coming down hard sends a ring of force out over the ground from its rim, once
           if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED); }
@@ -444,7 +446,7 @@ export class Powers {
           // gusts and easing off again every few seconds, harder the stronger the storm (even at its calmest a
           // breeze of over 5 m/s)
           this._t += dt;
-          const w = this.windAt(mx, mz) || [0, 0], wl = Math.hypot(w[0] || 0, w[1] || 0), ux = wl > 0.3 ? w[0] / wl : 1, uz = wl > 0.3 ? w[1] / wl : 0;
+          const w = this.windAt(mx, mz) || [0, 0], wl = hyp(w[0] || 0, w[1] || 0), ux = wl > 0.3 ? w[0] / wl : 1, uz = wl > 0.3 ? w[1] / wl : 0;
           const gust = 0.55 + 0.45 * Math.sin(this._t * 0.9) * Math.sin(this._t * 0.37 + 1);
           this._set(0, mx, mz, Math.max(R, 12) * 1.5, 1, ux, uz, 5 + (4 + 16 * ch) * gust, 0, mx, mz, ay, 0.3);
         }
@@ -524,7 +526,7 @@ export class Powers {
           this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst';
           this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
         } else if (i === GRAVITY) {
-          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
           // (its ring starts at the slam's rim and runs out from there)
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
         }
@@ -575,10 +577,10 @@ export class Powers {
       for (let j = 0; j < 8; j++) {
         const q = j * 12;
         if (j === k || b[q + 3] !== 1 || b[q + 7] > 0.5 || b[q + 6] <= 0) continue;
-        const d = Math.hypot(b[o] - b[q], b[o + 1] - b[q + 1]) / Math.max(b[q + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
+        const d = hyp(b[o] - b[q], b[o + 1] - b[q + 1]) / Math.max(b[q + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
         wx += b[q + 4] * b[q + 6] * f; wz += b[q + 5] * b[q + 6] * f;
       }
-      const w = Math.hypot(wx, wz);
+      const w = hyp(wx, wz);
       if (w <= 0) continue;
       b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
       const p = this.pulses.find(q => q.slot === k); if (p && p.t > 0) { p.args[0] += wx * dt * 0.6; p.args[1] += wz * dt * 0.6; }
@@ -591,7 +593,7 @@ export class Powers {
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
       hole.eventR = 0.6 + 1.9 * clamp(a / 2.5, 0, 1);
-      this.shake = Math.max(this.shake, clamp(1 - Math.hypot(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.5), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
+      this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.5), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';
     }

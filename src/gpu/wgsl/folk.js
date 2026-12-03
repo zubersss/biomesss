@@ -1098,7 +1098,11 @@ fn canon(style : i32) -> vec3f {
   var o : HOut;
   let style = i32(h1.w + 0.5); let own = i32(a.y + 100.5) - 100; let part = i32(a.x + 0.5); let zone = i32(a.z + 0.5);
   let dist = distance(F.cam.xyz, h0.xyz);
-  if ((own >= 0 && own != style) || dist > 1500.0) { o.pos = hidden(); return o; }
+  // (an awake village's houses: villages wake and sleep by the distance across the land (1100 / 1500 m from the player,
+  // to the village's middle), and asleep ones are drawn as far houses; so the cut is across the land too, with room
+  // for a house standing off its village's middle and the eye behind the player: seen from high up, no hole is left in
+  // the ring of far houses)
+  if ((own >= 0 && own != style) || length(h0.xz - F.cam.xz) > 1800.0) { o.pos = hidden(); return o; }
   let W = max(h1.x, 0.5); let D = max(h1.y, 0.5); let Hw = max(h1.z, 0.3);
   let seed = h2.x; let dmg = clamp(h2.y, 0.0, 1.0);
   let d1 = smoothstep(0.05, 0.6, dmg); let d2 = smoothstep(0.5, 1.0, dmg);
@@ -1499,7 +1503,8 @@ struct FOut {
   let gy = groundY(h0.xz);
   // far off: larger, so it stays a few pixels across; and its walls go deeper (the land is drawn coarsely there)
   let px = max(W, D) / max(dist * F.misc.w, 1e-4);
-  let grow = clamp(3.0 / px, 1.0, 3.0);
+  // (h2.w: 1, or less over the last of the governor's reach for far houses, where they shrink away into the ground)
+  let grow = clamp(3.0 / px, 1.0, 3.0) * h2.w;
   let found = 1.0 + dist * 0.004;
   var q = vec3f(0.0);
   if (part == 0) { q = vec3f(a.x * W * 0.5, select(-found, Hw, a.y > 0.5), a.z * D * 0.5); }

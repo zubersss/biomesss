@@ -46,7 +46,11 @@ session_01R5Bri22Z8bbb54hZiPR8hX, measure session_01R5Bri36BT3x5rNW69p8p1h, grou
 session_01R5Bri4UfphLST9uNTvrBat (verdict merge, one small fix asked), villages-life session_01R5Bri3bVJXjrbUHVRedh4u.
 Merged since: ground-shader (b936c84), governor's follow-up (b5ce7d2 + ce0b9de), villages-life (1aab087),
 window-move (6c5cdeb + c020d1b). plants-folk reviewer: session_01R5Bri1W8JL7QeK3iL3kGhM. Clouds pushed to
-ccr-b27f577a-uc4k9k-clouds-r1 (not -clouds). sim-tiles' destroy must sweep this.scratch, this._moveRes and shiftUBO (window-move makes them at load on worlds).
+ccr-b27f577a-uc4k9k-clouds-r1 (not -clouds). Reviewers: clouds session_01R5Bri1Pgqp4PvZuEnXFFyU, sim-tiles
+session_01R5Bri2YKHWR6hcc87T1EFS (started while sim-tiles still runs its A/B matrix).
+Round 2 audit started early (15:08) on dev + the three packages under review merged locally (auditor brief
+tools/workflows/auditor-brief.md, leads tools/workflows/r2-leads.md): gpu session_01R5Bri1cJrnLuMzTp8gFaMD, look
+session_01R5Bri4VzhA6iS9vnjdiRKL, sim session_01R5BrhytdaFRaUjFVik2LRz, integration session_01R5Brhz4MEEgm5PK8g33hZT. sim-tiles' destroy must sweep this.scratch, this._moveRes and shiftUBO (window-move makes them at load on worlds).
 
 Review before merge (local variant): `tools/workflows/review-branch.js` (args: name, branch, worktree, base_sha, base_port,
 branch_port, scratch, spec, notes, round): check the branch out in a worktree with the dev branch merged in, build
