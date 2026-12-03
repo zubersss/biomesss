@@ -462,7 +462,7 @@ export class Sim {
     this.tGround?.destroy(); this.tKind?.destroy(); this.tOrig?.destroy(); this.tL0?.destroy(); this.giantBuf?.destroy(); this.grassBuf?.destroy(); this.flowerBuf?.destroy(); this.particleBuf?.destroy(); this.probeBuf?.destroy(); this.ubo?.destroy(); this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
     for (const r of this.folkRead || []) r.buf.destroy();
-    this.folkIn?.destroy(); this.folkOut?.destroy(); this.fuelTex?.destroy(); this.fuelBuf?.destroy();
+    this.folkIn?.destroy(); this.folkOut?.destroy(); this.fuelTex?.destroy(); this.fuelBuf?.destroy(); this.fuelTexL?.destroy(); this.fuelBufL?.destroy();
     this.coverRead?.buf.destroy();
   }
 
@@ -656,25 +656,30 @@ export class Sim {
   // Lays fuel over the floors of houses (so that fire takes them): rects of cells [i0, j0, wide, deep, fuel], each
   // at most 8 x 8 cells, at most 64 at a time. Never lowers what is there.
   addFuel(rects) {
-    const { device } = this, f = this.fields.S; if (!rects.length) return;
+    const { device } = this; if (!rects.length) return;
     if (!this.fuelPipe) {
-      this.fuelTex = device.createTexture({ label: 'fuel atlas', size: [64, 64], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-      this.fuelBuf = device.createBuffer({ label: 'fuel rects', size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const atlas = label => device.createTexture({ label, size: [64, 64], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      const buf = label => device.createBuffer({ label, size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this.fuelTex = atlas('fuel atlas'); this.fuelTexL = atlas('fuel atlas (snow)');
+      this.fuelBuf = buf('fuel rects'); this.fuelBufL = buf('fuel rects (snow)');
       const mod = device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL });
       this.fuelPipe = device.createComputePipeline({ label: 'house fuel', layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
     }
-    const n = this.n, cur = f.tex[f.curAt(this.steps, this.schedule)], list = rects.slice(0, 64), data = new Float32Array(list.length * 8);
-    const enc = device.createCommandEncoder({ label: 'house fuel' });
-    list.forEach((r, k) => {
-      const i0 = Math.max(0, Math.min(n - 1, r[0] | 0)), j0 = Math.max(0, Math.min(n - 1, r[1] | 0));
-      const w = Math.max(1, Math.min(8, r[2] | 0, n - i0)), h = Math.max(1, Math.min(8, r[3] | 0, n - j0));
-      data.set([i0, j0, w, h, r[4], 0, 0, 0], k * 8);
-      enc.copyTextureToTexture({ texture: cur, origin: [i0, j0, 0] }, { texture: this.fuelTex, origin: [(k % 8) * 8, (k >> 3) * 8, 0] }, [w, h, 1]);
-    });
-    device.queue.writeBuffer(this.fuelBuf, 0, data);
-    const bg = device.createBindGroup({ layout: this.fuelPipe.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: this.fuelTex.createView() }, { binding: 1, resource: cur.createView() }, { binding: 2, resource: { buffer: this.fuelBuf } }] });
-    const pass = enc.beginComputePass(); pass.setPipeline(this.fuelPipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(list.length); pass.end();
+    const n = this.n, list = rects.slice(0, 64), enc = device.createCommandEncoder({ label: 'house fuel' });
+    // the fuel (and dry timber) into S; the snow off the house's ground in L
+    for (const [field, atlas, buffer, which] of [[this.fields.S, this.fuelTex, this.fuelBuf, 0], [this.fields.L, this.fuelTexL, this.fuelBufL, 1]]) {
+      const cur = field.tex[field.curAt(this.steps, this.schedule)], data = new Float32Array(list.length * 8);
+      list.forEach((r, k) => {
+        const i0 = Math.max(0, Math.min(n - 1, r[0] | 0)), j0 = Math.max(0, Math.min(n - 1, r[1] | 0));
+        const w = Math.max(1, Math.min(8, r[2] | 0, n - i0)), h = Math.max(1, Math.min(8, r[3] | 0, n - j0));
+        data.set([i0, j0, w, h, r[4], which, 0, 0], k * 8);
+        enc.copyTextureToTexture({ texture: cur, origin: [i0, j0, 0] }, { texture: atlas, origin: [(k % 8) * 8, (k >> 3) * 8, 0] }, [w, h, 1]);
+      });
+      device.queue.writeBuffer(buffer, 0, data);
+      const bg = device.createBindGroup({ layout: this.fuelPipe.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: atlas.createView() }, { binding: 1, resource: cur.createView() }, { binding: 2, resource: { buffer } }] });
+      const pass = enc.beginComputePass(); pass.setPipeline(this.fuelPipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(list.length); pass.end();
+    }
     device.queue.submit([enc.finish()]);
   }
 

@@ -2437,13 +2437,15 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 export const FOLK_FUEL = /* wgsl */`
 @group(0) @binding(0) var tIn : texture_2d<f32>;
 @group(0) @binding(1) var tOut : texture_storage_2d<rgba16float, write>;
-@group(0) @binding(2) var<storage, read> rects : array<vec4f>;     // cell x, cell z, cells wide, cells deep | fuel, -, -, -
+@group(0) @binding(2) var<storage, read> rects : array<vec4f>;     // cell x, cell z, cells wide, cells deep | fuel, which, -, -
+// (which 0: the S field, its fuel raised and its damp dried; which 1: the L field, the snow on it cleared, for a house
+// stands under its own roof, and snow on the ground there would keep it from burning)
 @compute @workgroup_size(8, 8) fn main(@builtin(workgroup_id) wg : vec3u, @builtin(local_invocation_id) lid : vec3u) {
-  let r = rects[wg.x * 2u]; let f = rects[wg.x * 2u + 1u].x;
+  let r = rects[wg.x * 2u]; let f = rects[wg.x * 2u + 1u];
   if (f32(lid.x) >= r.z || f32(lid.y) >= r.w) { return; }
   let slot = vec2i(i32(wg.x % 8u), i32(wg.x / 8u)) * 8 + vec2i(lid.xy);
   var s = textureLoad(tIn, slot, 0);
-  s.z = max(s.z, f);
+  if (f.y < 0.5) { s.z = max(s.z, f.x); s.x = min(s.x, 0.15); } else { s.y = 0.0; }
   textureStore(tOut, vec2i(r.xy) + vec2i(lid.xy), s);
 }
 `;
