@@ -3202,7 +3202,14 @@ function generate4(v, seed, progress, info) {
       if (w > 0) clear += (Math.min(smooth2(8, 22, hd + (hs > sLake + 150 ? 0 : 100)), clear) - clear) * w;
       const bare = on === 1 || on === 2 || iceHere > 0 ? 0 : 1;
       const treeBand = smooth2(16, 30, h) * smooth2(205, 135, h);
-      const pines = treeBand > 0 && slope < 0.66 && bare ? treeBand * smooth2(0.66, 0.36, slope) * smooth2(-0.24, 0.1, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
+      const edgeN = Math.max(-1, Math.min(1, 2.6 * (M.gn(x / 130 + 31.7, z / 130 - 12.9) * 0.6 + M.gn(x / 62 - 8.3, z / 62 + 44.1) * 0.4)));
+      let bay = 1;
+      if (edgeN < 0 && treeBand > 0) {
+        const o = Math.max(1, Math.round(36 / cell)), iW = Math.max(0, i - o), iE = Math.min(n - 1, i + o), jS = Math.max(0, j - o), jN = Math.min(n - 1, j + o);
+        const wide = Math.hypot((ground[j * n + iE] - ground[j * n + iW]) / ((iE - iW) * cell), (ground[jN * n + i] - ground[jS * n + i]) / ((jN - jS) * cell));
+        bay = 1 + edgeN * smooth2(0.05, 0.22, wide);
+      }
+      const pines = treeBand > 0 && slope < 0.95 && bare ? treeBand * smooth2(0.75 + 0.2 * edgeN, 0.35 + 0.25 * edgeN, slope) * bay * smooth2(-0.24, 0.1, (fine ? M.fbm(x / 85 - 71.3, z / 85, 3) : 0) + 0.05) * clear : 0;
       const grass = green * clear * bare;
       const shrub = h > 20 && h < 250 && slope < 0.6 && bare ? smooth2(20, 40, h) * smooth2(250, 190, h) * smooth2(0.6, 0.3, slope) * smooth2(0.1, 0.34, (fine ? M.fbm(x / 30 + 83.1, z / 30, 2) : 0) + 0.1) * clear : 0;
       const warm = smooth2(-0.5, 0.5, meta4.airTemp - lapse * h);
