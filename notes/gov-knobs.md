@@ -109,6 +109,13 @@ level now (e.g. 'far too heavy' ends at clouds 3, far 3; 'flight at 300 m' at fa
 - **no-compile.js** (prairie, 1204x540): `PASS: 0 creations at every level`. 28 steps: start, resolution 0-6,
   particles 0-2, simulation 0-2, clouds 0-3, plants 0-3, far 0-3, all knobs at their cheapest, all at their best. 0
   calls at each step, and the wrapper caught its own test module. 887 s.
+- **far-knobs.js** (prairie, 300 m), stepped through the governor's table: at far level 3 `engine.farShape` = 0 (groves
+  16000 -> 2538 m, houses 9000 -> 3052 m, trees let go at 1.99x); back at level 0 it is 1 again. far-flight is not in
+  dev yet, so the picture beyond the window does not change. On the merged tree after far-flight, check that only the
+  far land beyond the window changes.
+- **After merging dev** (0372b23, with sharpen): build 345, all unit tests, move-harness --check and the three
+  rehearsals pass again (`errors: none`). bench-dry has no GPU timings, so the new 'raw readings' line does not appear
+  there (its block needs busy readings); bench-costs.test checks it.
 - **levels-test** prairie and snow: ok at both page sizes, 26 settings each, the new levels included.
 - **Rehearsals** `bench-dry check`, `&benchplace=snow`, `&benchplace=desert`: each `errors: none`.
 - **still-ab** at ?clouds=0, 1, 2 against the base (dev tip 92593f4, served on 8081), 1204x540, prairie start and
