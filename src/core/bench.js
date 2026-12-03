@@ -123,6 +123,15 @@ export class Benchmark {
     this.h.mark('bench: ' + s.name);
   }
   get special() { return this.cost || this.ladder; }
+  // The world's window moved by (dx, dz) metres: every place in the script is now that much nearer the corner.
+  shift(dx, dz) {
+    const m = q => q && [q[0] - dx, q[1] - dz, ...q.slice(2)];
+    for (const s of this.script) {
+      if (s.at) s.at = m(s.at);
+      if (s.go) s.go = s.go.map(m);
+      if (s.fly) s.fly = { ...s.fly, to: m(s.fly.to), back: m(s.fly.back) };
+    }
+  }
 
   // Call at the start of each frame; returns the driver to use as input.
   frame(dt, nowMs, player, camera) {

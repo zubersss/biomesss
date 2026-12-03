@@ -280,6 +280,7 @@ function followWindow() {
   player.x -= dx; player.z -= dz;
   camera.shift(dx, dz); powers.shift(dx, dz);
   for (const v of devils) { v.x -= dx; v.z -= dz; }
+  if (bench) bench.shift(dx, dz);
   for (let i = 0; i < 4; i++) { world.whirls[i * 4] -= dx; world.whirls[i * 4 + 1] -= dz; }
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
 }

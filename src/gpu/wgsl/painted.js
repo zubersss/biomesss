@@ -515,16 +515,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // forest is painted as its crowns: clumps of the place's leaf colour, darker in the gaps between them
   if (F.crown.w > 0.5) {
     let farW = smoothstep(0.7, 1.8, dist * F.misc.w);
-    let o = 1.2 / F.map.z;
+    // (four taps at a reach and a turn that wander, so that the forest's edge is soft over some metres; then cut
+    // with noise, so that it runs ragged in and out instead of along the cells' straight lines)
+    let an = nMid.a * 6.2832 + nNear.r * 2.0;
+    let o1 = vec2f(cos(an), sin(an)) * (1.2 + 3.0 * nMid.b) / F.map.z; let o2 = vec2f(-o1.y, o1.x);
     var xb = 0.0;
     if (farW > 0.0) {
-      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(o, -o), 0.0).y
-                 + textureSampleLevel(tX, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(-o, -o), 0.0).y);
+      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y
+                 + textureSampleLevel(tX, sLin, uv + o2, 0.0).y + textureSampleLevel(tX, sLin, uv - o2, 0.0).y);
       if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
     }
     if (xb > 0.02) {
       let clump = smoothstep(0.35, 0.65, nMid.g * 0.6 + nNear.r * 0.4);
-      let cover = smoothstep(0.04, 0.45, xb) * mix(0.6, 1.0, clump) * farW;
+      let ragged = ((nMid.r - 0.5) * 0.5 + (nNear.g - 0.5) * 0.2) * (1.0 - smoothstep(0.6, 0.95, xb));
+      let cover = smoothstep(0.04, 0.45, xb + ragged) * mix(0.6, 1.0, clump) * farW;
       c = mix(c, F.crown.rgb * (0.75 + 0.5 * nMid.b) * mix(0.7, 1.15, clump), cover);
       n = normalize(n + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.6 * cover);
     }
