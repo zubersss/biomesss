@@ -8,7 +8,9 @@
 // size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about 13 m) if none. dir: the way the thumb slides on the cast pad,
 // [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
-// fly: { to: [x, z], back: [x, z], high } makes a segment a flight that flies itself (see FlightPilot below).
+// fly: { to: [x, z], back: [x, z], high } makes a segment a flight that flies itself (see FlightPilot below);
+// fly: { to: [x, z], hold: { height } } climbs toward `to` and then hovers there, looking across (the Costs run).
+// costs: { parts: [...], leg, sweep, wait } makes a segment a block of the Costs run (see bench.js).
 import { clamp, wrapAngle } from '../core/math.js';
 
 const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4, BOLT = 5, MIST = 6, GROW = 7, TIME = 8, SPACE = 9;
@@ -70,12 +72,14 @@ function flight(from, to, back) {
 // the stick, the jump and fly buttons, and the way the camera looks. It goes on to its next step when the flight has
 // got there (high enough, near enough, low enough), not by the clock, so the same flight works over every map.
 export class FlightPilot {
-  constructor(seg) { this.seg = seg; this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.t = -1; this.low = 0; }
+  constructor(seg) { this.seg = seg; this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.t = -1; this.low = 0; this.holdYaw = 0; }
+  // A flight with hold: at its height and still for a moment (the Costs run measures from then on).
+  get holding() { return this.step === 'hold' && this.since > 2; }
   // t: seconds into the scene. input: the driver standing in for the thumbs (its fields are overwritten).
   drive(t, dt, input, player, camera) {
     if (t < this.t) { this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.low = 0; }   // (the scene began again)
     this.t = t; this.since += dt;
-    const f = this.seg.fly, high = f.high || 300, to = f.to, back = f.back || f.to;
+    const f = this.seg.fly, high = (f.hold && f.hold.height) || f.high || 300, to = f.to, back = f.back || f.to;
     const toward = p => Math.atan2(p[0] - player.x, -(p[1] - player.z));
     const next = step => { this.step = step; this.since = 0; };
     let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
@@ -88,7 +92,11 @@ export class FlightPilot {
         break;
       case 'climb':           // looking up a little, the stick pushed all the way and the jump button held (let go near the top)
         pitch = -0.35; moveY = 1; sprint = true; rise = player.altitude < high - 60;
-        if (player.altitude > high - 10) next('across');
+        if (player.altitude > high - 10) { this.holdYaw = toward(to); next(f.hold ? 'hold' : 'across'); }
+        break;
+      case 'hold':            // (hold only) let go: a hover at the height, looking across toward `to`, the height kept
+        yaw = this.holdYaw; pitch = 0.1;
+        rise = player.altitude < high - 15;
         break;
       case 'across': {        // level at the height, at full speed
         pitch = clamp((player.altitude - high) / 80, -0.35, 0.35); moveY = 1; sprint = true;
@@ -140,8 +148,8 @@ export function checkScript(place = 'test') {
   // the prairie: tall grass, flowers and the giant fields. (str: how far the thumb slides on the pad, which is how much of the power is used)
   if (place === 'prairie') return [
     { name: 'from the hill: grass and flowers, then a walk into them', dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, 'walk']] },
-    // (quality held at its starting levels while each part of the picture is switched off alone: what each costs)
-    { name: 'what each part of the picture costs, in the flowers', dur: 1, cost: true, parts: ['draw: grass', 'draw: flowers', 'draw: terrain', 'draw: plants', 'draw: particles', 'sim: grass near', 'sim: flowers near'] },
+    // (what each part of the picture costs is no longer measured here: forcing quality up for it cost the check 4
+    // hitches and 8 s of overload, and it timed the finish, which follows the clock. The Costs run measures it.)
     { name: 'in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift', dur: 34, at: [1560, 1536], yaw: 0.785, face: 0.785,
       casts: [{ t: 1, power: WIND, hold: 5, pitch: 0.10, dir: [1, 0], area: 0.3, str: 0.15 }, { t: 7, power: WIND, hold: 6, pitch: 0.10, dir: [1, 0], area: 0.3, str: 1 }, { t: 14, power: WIND, hold: 6, pitch: 0.10, area: 0.22 },
               { t: 21, power: FIRE, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 }, { t: 27, power: GRAV, hold: 5, pitch: 0.10, dir: [0, 1], area: 0.25, str: 0.9 }] },
@@ -188,6 +196,29 @@ export function checkScript(place = 'test') {
       casts: [{ t: 2, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.6 }, { t: 10, power: WIND, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] }, { t: 19, power: WATER, hold: 7, pitch: 0.07, sweep: 0.3 },
               { t: 28, power: FIRE, hold: 6, pitch: 0.06, sweep: 0.5 }, { t: 35, power: GRAV }] },
     flight([1536, 2050], [1536, 1000], [1536, 1500]),
+  ];
+}
+
+// The Costs run, about four minutes: what each part of the picture (and the simulation's resting tiles) costs, as
+// work at full clock, at the quality the governor had chosen (held still). First on the ground where the quick
+// check begins (no casts, the player and the camera still), with a sweep through the steps of sharpness; then
+// hovering 300 m up, looking across. The parts are the engine's own switches (engine.parts, sim.rest): skipping a
+// draw changes no shader, so nothing is compiled during the run.
+export const COST_PARTS = ['terrain', 'farLand', 'trees', 'groves', 'plants', 'flowers', 'folkNear', 'folkFar', 'sky', 'clouds', 'particles', 'rest'];
+const COST_SPOTS = {
+  prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
+  snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
+  desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
+  test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1000] },
+};
+// settle: seconds the governor is first left at work at the ground spot to find the phone's own levels (when it had
+// none remembered for the place); quality is frozen from the first block on.
+export function costsScript(place = 'test', { settle = 0 } = {}) {
+  const p = COST_SPOTS[place] || COST_SPOTS.test;
+  return [
+    ...(settle > 0 ? [{ name: 'the governor finds its levels', dur: settle, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : []),
+    { name: 'on the ground: each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: 'on the ground', sweep: true } },
+    { name: 'up to 300 m, then each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: 'hovering 300 m up', wait: true } },
   ];
 }
 

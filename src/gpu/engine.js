@@ -57,7 +57,7 @@ export class Engine {
     const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
     if (cssW * cssH * dpr * dpr > MAX_CANVAS_PIXELS) dpr = Math.sqrt(MAX_CANVAS_PIXELS / (cssW * cssH));
     this.cw = Math.max(16, Math.round(cssW * dpr)); this.ch = Math.max(16, Math.round(cssH * dpr));
-    if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; }
+    if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; this.canvasW = this.cw; this.canvasH = this.ch; this._fitCanvas(); }
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
     this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
     this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
@@ -133,8 +133,12 @@ export class Engine {
     const W = map.world || null;
     this.lod = new TerrainLOD(map, W);
     { let lo = 1e9, hi = -1e9; const g = map.ground; for (let k = 0; k < g.length; k += 7) { if (g[k] < lo) lo = g[k]; if (g[k] > hi) hi = g[k]; }
+      const gLo = lo, gHi = hi;
       if (W) { const f = new Float32Array(W.coarse.data.buffer); for (let k = 0; k < f.length; k += 4 * 5) { if (f[k] < lo) lo = f[k]; if (f[k] > hi) hi = f[k]; } }
-      this.lod.yMin = lo - 30; this.lod.yMax = hi + 60; }
+      this.lod.yMin = lo - 30; this.lod.yMax = hi + 60;
+      // (each piece's own height range and the eye's height over the land, for culling and 3D distance; ?lod3d=0: as before)
+      this.lod.use3d = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('lod3d') === '0');
+      this.lod.setHeights(map, W, gLo, gHi); }
     // the whole world, coarsely, for the land beyond the window (a single cell where the place is one map)
     { const cn = W ? W.coarse.n : 1;
       this.worldTex = texture2D(device, 'the world, coarsely', cn, cn, 'rgba32uint', USE.sampled);
@@ -297,7 +301,18 @@ export class Engine {
     progress(1, 'Ready');
   }
 
-  setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); }
+  setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); this._canvasDirty = true; }
+  // At the two lowest sharpness steps the canvas shrinks to the picture's size and the browser stretches it to the
+  // screen: the pass to the screen then works 0.75 MP, not 3. (Only on a change of step, never per frame; this.cw/ch
+  // and the targets stay as they are; not with the read-back presenter, which sizes the canvas itself. Done at the
+  // start of the next frame, before its getCurrentTexture: resizing after a frame was submitted, in the same task,
+  // would drop the frame being presented and show it black.)
+  _fitCanvas() {
+    const gpu = this.gpu; if (!gpu || gpu.readback || !this.cw) return;
+    const fit = this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    if (w === this.canvasW && h === this.canvasH) return;
+    this.canvasW = w; this.canvasH = h; gpu.canvas.width = w; gpu.canvas.height = h;
+  }
   // The size of the picture being drawn: an even number of pixels each way, and never more than the targets hold.
   // (The phone's canvas is 2809 wide: rounding that to an even number upward asked for one pixel too many, and
   // the GPU refused every frame at full sharpness. Rounding is downward now, and capped.)
@@ -307,13 +322,16 @@ export class Engine {
 
   // scene: { camera, player, dt, sky: { sunDir, sunColor, skyTop, skyHorizon, fog } }
   frame(scene) {
+    const pm = this.pageMarks || (this.pageMarks = new Float64Array(5)); pm[0] = performance.now();   // (page-work marks for the benchmark: start, prepared, encoded, before and after the submit)
     const { device, gpu } = this;
     if (gpu.lost) return;
+    if (this._canvasDirty) { this._canvasDirty = false; this._fitCanvas(); }
     const cam = scene.camera, w = this.renderW, h = this.renderH;
     this.frameNo++; this.time += scene.dt;
 
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
-    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z) : 0;
+    this.lod.setDetail(Math.max(20, 44 * Math.min(1, Math.max(0.6, h / 875)) * (this.landDetail ?? 1)));
+    const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z, cam.y, this.parts.farLand === false) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene.world.brushes);
     if (!(this.parts.plants && nInst)) { this.flowers.fade = 0; this.flowers.fade2 = 0; this.flowers.fade3 = 0; }
@@ -328,7 +346,7 @@ export class Engine {
     u[52] = sky.fog[0]; u[53] = sky.fog[1]; u[54] = sky.fog[2]; u[55] = sky.fog[3];
     u[56] = this.map.size; u[57] = this.map.cell; u[58] = this.map.n; u[59] = this.map.meta.seaLevel;
     u[60] = w; u[61] = h; u[62] = 1 / w; u[63] = 1 / h;
-    u[64] = this.lod.range0; u[65] = 0.7;
+    u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.hc; u[67] = 0;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
     u[72] = this.frameNo; u[73] = scene.dt; u[74] = 1; u[75] = 2 * Math.tan(cam.fov / 2) / h;
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
@@ -381,6 +399,7 @@ export class Engine {
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
     if (this.parts.folk) this.folk.prepare(cam, h);
+    pm[1] = performance.now();
 
     const c = this.counts; c.passes = 0; c.draws = 0; c.tris = 0; c.instances = nInst; c.stages = 0;
     const enc = device.createCommandEncoder();
@@ -453,6 +472,7 @@ export class Engine {
 
     // ---- to the screen
     let after = null;
+    pm[2] = performance.now();
     this._finalPass.colorAttachments[0].view = gpu.readback ? this.presentTex.view : gpu.context.getCurrentTexture().createView();
     const fp = enc.beginRenderPass(this._finalPass); c.passes++; if (timer) timer.mark(this._tFinal);
     fp.setPipeline(this.pPost); fp.setBindGroup(0, this.bgPost); fp.draw(3); c.draws++; c.tris++;
@@ -460,7 +480,9 @@ export class Engine {
     if (gpu.readback) after = readbackPresent(gpu, enc, this.presentTex, this.cw, this.ch);
     if (timer) timer.resolve(enc, this.frameNo);
 
+    pm[3] = performance.now();
     device.queue.submit([enc.finish()]);
+    pm[4] = performance.now();
     if (this.parts.sim) this.sim.afterSubmit();
     if (timer) timer.afterSubmit();
     if (after) after();
