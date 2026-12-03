@@ -485,3 +485,101 @@ Uses optional chaining throughout, so it still runs if a provider is missing.
 - LOW-MEDIUM (dependency): sim-3's one-line clockSlot change (engine.js:295, names.indexOf('sim: water depth')) ties sim-tiles to the governor's review. Have the coordinator commit it before fan-out, or ship it inside sim-tiles, so the two packages are independent.
 - MEDIUM (phone cost without a knob): sim-tiles' atomics, barriers and workgroupUniformLoad are pure overhead when the whole map is awake (rain, storms), and the only off switch is a URL flag. Add 'sim rest' as a Costs part and a knob, or prove it costs nothing. Smaller unknobbed costs: the bake's mip pass (ground-shader), and window-move's strip work spread over about 14 frames (1-3 ms each, during the hitch it replaces; acceptable but should be measured).
 - HIGH (the plan does not free enough): by its own estimates the ground goes from 17.4 ms to about 14.5-16 ms against a cap of 11 (8.1 under the time power), so the phone stays at its sharpness floor, which is the goal it was meant to reach. The sceptic-sized gains are below the plan's upper ends (pic-4 0.2-0.4, pic-5 0.1-0.2, pic-8 0.1-0.3). These measured costs belong to no package: the 6-7 ms of picture that does not scale with pixels (terrain VS with 5 landAt per vertex at painted.js:288-312, binning, grove cards about 170k vertices at plants.js:571-587), the sky pass, the fields and paths drawGround (landAt x3 per vertex, out to 7 km), the 4.7 ms fixed flower-leg cost (flowers.js: one draw per tile), and the cloud history. gov-7 (to-screen 0.67 ms, about 0.34 ms saved at levels 5-6 where the phone sits 92 % of the time) was deferred because 'its gain exists only at the floor, which this round aims to leave'. The plan's own numbers say the phone will not leave the floor, so that reason fails.
+
+# Round 1, quality packages (from AUDIT-227.md)
+
+Planned by the coordinator from the quality audit's surviving findings (`AUDIT-227.md`: full evidence, fixes and the
+sceptics' better fixes; use the better fix where one is given). Only findings whose files the seven performance packages
+above do not own are planned now; the rest wait for round 2 (listed at the end). The cloud height (afar-1) is not
+changed: lowering the clouds was the owner's wish and their answer to the taste question is still pending.
+
+## Package `clouds` (size L)
+
+**Goal.** Clouds that hold still in the world, show no comb of stripes in flight, settle in a few frames instead of 32,
+get fine steps near the eye when flying inside the layer, and cost less where work cannot show. No look change except
+the defects named.
+
+**Findings, in priority order:** afar-3 (base follows the window's mean ground; use the sceptic's split: world-fixed for
+prairie and desert, a wide slow mean for snow), afar-2 (animated spatial jitter instead of a value offset), sky-2 (cap
+MAXD_eff = min(46000, 1.9*F.skyMid.w), keep the power curve; add `?clouds=N`), afar-5 (same MAXD cap and the march lod),
+sky-6 (a: sample count, b: rain/lightning share, d: rain noise mip from the screen footprint; drop c), sky-7 (base ramp
+widened with distance), sky-12 (drift wrap that the detail noise and high layers tile with), sky-3 (hoist uniform-only
+and per-ray work; drop the resolve's duplicate reads), sky-4 (skip light march and detail once 70 % is hidden), sky-11
+(particles and bolts covered by clouds), then if time allows sky-8 (sceptic's version: no new bindings, reuse the
+previous frame's layer 2, march a 64-row band) and sky-5 (cap at RES_STEPS[2], with the r.pix correction).
+
+**Files owned:** src/gpu/wgsl/clouds.js (all of it); src/gpu/cloudnoise.js; src/gpu/wgsl/common.js: cloud functions only
+(cloudsBetween, cloudShadow and their helpers; not skyBase/airColor/airAmt, which stay as they are); src/gpu/engine.js:
+cloud texture allocation (lines 69-78), the frame bind groups line 95, the cloud pipelines and passes (202, 210-220),
+hwv/hhv (371-373), the cloud passes in frame() (about 400-416), _skyUniforms, _windowGround and _skyPowers (501-570);
+src/main.js: one new line after line 204 for `?clouds=N` (governor.force('clouds', N)); src/gpu/wgsl/particles.js and
+src/gpu/wgsl/streaks.js vertex stages (sky-11); tools/tests/cloud-map.js, tools/tests/views-sky.js,
+tools/tests/views-clouds.js; notes/clouds-r1.md.
+
+**Must not touch:** everything the performance packages own (see their sections): painted.js, terrain.js, farlight.js,
+device.js, util.js, governor.js, knobs.js, sim.js, plants.js, flowers.js, folk files, bench.js, main.js outside the one
+line. Do not add a texture or binding to lFrame (the terrain fragment stage is at 16 sampled textures).
+
+**Interfaces.** `?clouds=N` forces the clouds knob level (0-2) for pictures. The governor package keeps the clouds knob
+(levels and losses unchanged); if the march gets cheaper, say by how much in the notes so the knob's prior can be retuned.
+
+**Acceptance.**
+- Pictures before/after at 1204 x 540 with `?clouds=2` (what the phone runs) and default: views-sky (a300, a1000, top,
+  above), views-clouds, views-high, in prairie and snow; a storm view (folk-scene storm or views-clouds storm) to show
+  the sparkle gone; settle test (same view at frames 4, 12, 28) to show history settling in about 4-8 frames.
+- Stripe test: an FFT or row-difference count over a cloud side in a flight view: no peak at 9-13 px.
+- Snow flight across the world: cloud base change under about 150 m (log it from _skyUniforms); prairie and desert
+  constant.
+- No new bindings; node tools/build.mjs; the three unit tests; the three rehearsals end "errors: none"; ?place=test
+  still draws its sky.
+
+**Expected gain.** Visible: no stripes, no drift, steadier storms, finer near clouds. Cost: march 0.05-0.3 ms cheaper
+(sky-2/afar-5/sky-3/sky-4), history 0.05-0.1 ms (sky-8) at the phone's floor.
+
+**Risks.** Bands round the eye coming back (check a300 near clouds); history ghosting on fast turns; the snow world's
+decks meeting high ground.
+
+## Package `villages-life` (size M)
+
+**Goal.** Villages that agree between far and near, livestock that stay in their pastures, people whose idle motion
+follows bent time, and a natural edge to the snow start's forest.
+
+**Findings:** near-4 (sceptic's version: the same five-point rule in checkLayout as in _fits, and paths/gardens of a
+dropped house marked not-ok; no nudging), near-6 (calm goal inside the pasture rectangle, no 0.6 pull, a small pairwise
+push among one village's stock; no clamp), near-10 (sceptic's packing: slot + 1 + min(slow, 7.99)/16 in C[o+23], read with
+floor/fract; scale the pose clocks), afar-8 (sceptic's version: smooth(0.72+0.18n, 0.30+0.10n, slope) with the gate at
+slope < 0.90, n a 60-150 m noise identical in coarse and fine views; rebuild hashes, coarse-match), integ-8 (horizon tool
+reads the shore code as a code).
+
+**Files owned:** src/game/villages.js; src/game/folk.js: _fits, _wake (only what near-4 needs), the calm-goal branch of
+_think (about 915-930) and a new stock-spacing helper, and the one line that writes C[o+23] for people; src/gpu/folkpose.js
+(pose clock, reading slot/slow); src/world/places/snow.js (pines); tools/horizon.mjs; tools/home-hash.mjs and
+tools/coarse-match.mjs (only the expected values); notes/villages-life.md.
+
+**Must not touch:** the plants-folk package's parts of src/game/folk.js (warm(), far reaches, the posing rate, Math.hypot
+replacements) and src/gpu/folk.js / src/gpu/wgsl/folk.js entirely; everything else the performance packages own.
+
+**Interfaces.** C[o+23] for people becomes slot + 1 + slow/16 (fractional); folkpose reads Math.floor for the slot. Tell
+the coordinator if plants-folk's half-rate posing could conflict (it calls pose() less often: scale by the real dt).
+
+**Acceptance.** villages-view.js (ground, home60, near) before/after in snow and prairie: no spokes to nothing; a probe
+that counts houses drawn far (checkLayout ok) vs built at wake for every village within 3 km of each start: equal;
+folk-scene calm over ~200 steps: stock stay inside their pasture (log distances); a time-bubble probe: idle m.time
+advances at the bubble's rate; snow start at 300 m picture before/after (forest edge irregular, a fringe up the wall foot);
+plant count before/after; home-hash and coarse-match updated and passing; the unit tests; the three rehearsals.
+
+**Expected gain.** Visible quality near and from just above villages; no phone cost (CPU at wake only; a few more trees
+at the snow start, counted).
+
+**Risks.** Fewer far houses in wooded villages (they now agree with what wakes); the snow home map changes on purpose.
+
+## Deferred to round 2 (files owned by round 1's performance packages)
+- Far light: merge-1/afar-4 (mirror at the world rim; also sent to ground-shader as an add-on, since it owns
+  farlight.js), afar-6 (signed shadows), integ-5 (re-march after a move), integ-3 (far shadows on groves/houses).
+- Villages near: near-1 (yards under grass, sceptic's analytic rectangles), near-3 (houses vanish high; sent to
+  plants-folk as a one-line add-on), near-2 (field decals sinking), near-5 (sun-directed shadows), near-7 (smoke),
+  near-8 (feet on slopes), near-9 (fences).
+- Ground look: afar-9 (far silhouettes), afar-12 (ripple fade), merge-3/4/5/9, integ-4 (crown style per place), integ-6
+  (groves on drawn land), integ-7 (indexed fields/far houses).
+- Clean-up and limits: integ-1 (leaks on place change), integ-2 (per-pipeline limit check), merge-2, merge-7.
+- Sky: sky-1 (cloud occluder in the main pass), sky-9 (sharpen), sky-10 (skyBase table: needs a 17th texture).
