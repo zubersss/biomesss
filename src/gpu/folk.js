@@ -707,10 +707,13 @@ export class FolkDraw {
   // What lies round the villages, and villages from afar: these shaders also read the coarse world (binding 4)
   async _loadVillages(device, engine, hdrFormat, depthState, blend, over, target) {
     const sim = engine.sim, VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
-    this.vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint')]);
+    // (and what the simulation has done to the land, so a field shows the fire, the flood or the snow on it)
+    this.vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint'),
+      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f')]);
     this.vGroups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.vGroups.push(bindGroup(device, `villages ${k}.${c}`, this.vLayout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k), engine.worldTex.view]));
+      this.vGroups.push(bindGroup(device, `villages ${k}.${c}`, this.vLayout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k), engine.worldTex.view,
+        sim.viewAt('V', c, k), sim.viewAt('L', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k)]));
     const fm = buildFarHouse();
     this.mFar = device.createBuffer({ label: 'far houses mesh', size: fm.byteLength, usage: VB }); device.queue.writeBuffer(this.mFar, 0, fm); this.nFarVerts = fm.length / 4;
     this.bFar = device.createBuffer({ label: 'far houses', size: MAX_FAR * FAR_FLOATS * 4, usage: VB });

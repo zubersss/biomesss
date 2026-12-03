@@ -1221,6 +1221,10 @@ fn star5(p0 : vec2f, r : f32, rf : f32) -> f32 {
 const VILLAGE_HEAD = /* wgsl */`
 ${HEAD}
 @group(1) @binding(4) var tWorld : texture_2d<u32>;
+@group(1) @binding(5) var tV : texture_2d<f32>;       // water: velocity x, z, ice, depth
+@group(1) @binding(6) var tL : texture_2d<f32>;       // sand, snow, leaves, ash
+@group(1) @binding(7) var tS : texture_2d<f32>;       // wetness, temperature, fuel, fire
+@group(1) @binding(8) var tX : texture_2d<f32>;       // char, ...
 fn vOutside(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
 fn vWorldCell(i : vec2i) -> f32 { let m = i32(textureDimensions(tWorld).x) - 1; return bitcast<f32>(textureLoad(tWorld, clamp(i, vec2i(0), vec2i(m)), 0).x); }
 fn vWorldH(xz : vec2f) -> f32 {
@@ -1435,6 +1439,14 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
     a = max(a * 0.94, 0.0);
   }
   a *= clamp(v.k2.x, 0.0, 1.0);
+  // inside the window: what the powers did shows through (burnt black, flooded, snowed or iced over, ash, fire;
+  // not sand, which in the desert is the ground itself)
+  if (vOutside(v.world.xz) < -2.0 && a > 0.003) {
+    let uv = v.world.xz / F.map.x;
+    let wv = textureSampleLevel(tV, sLin, uv, 0.0); let ly = textureSampleLevel(tL, sLin, uv, 0.0);
+    let sv = textureSampleLevel(tS, sLin, uv, 0.0); let xv = textureSampleLevel(tX, sLin, uv, 0.0);
+    a *= clamp(1.0 - xv.x * 1.3 - sv.w * 2.0 - wv.w * 8.0 - wv.z * 4.0 - ly.y * select(6.0, 0.0, place == 2) - ly.w * 4.0, 0.0, 1.0);
+  }
   if (a < 0.003) { discard; }
   let c = shadeLit(col, normalize(v.nrm), v.world, v.k2.z, 0.0, vec3f(0.0));
   return vec4f(c * a, a);
