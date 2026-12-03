@@ -41,9 +41,10 @@ should grow only a little. Watch it in the Quick check.
 - still-ab.js at the default level, 1204 x 540, against the base (dev tip 92593f4, served on 8081), build label masked:
   prairie start, daisies, dandelions, sunward, h300out, h300down, h60 and snow start, h60, h300, h300b: **all 11
   pixel-identical**.
-- `?res=6&sharpen=0` against base `?res=6`, prairie start, h300out, sunward: RES6_RESULT
-- levels-test prairie: LEVELS_RESULT
-- bench-dry check, snow, desert: BENCH_RESULT
+- `?res=6&sharpen=0` against base `?res=6`, prairie start, h300out, sunward: **all 3 pixel-identical**.
+- levels-test prairie: ok at 751x299 and 802x319 (24 settings each: every level of every knob, resolution 5 and 6
+  included), no graphics errors.
+- bench-dry check, check "&benchplace=snow", check "&benchplace=desert" (after merging the dev branch, build 330): each ends `errors: none`.
 
 ## What could not be tested here
 
