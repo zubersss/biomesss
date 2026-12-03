@@ -420,6 +420,7 @@ export class Engine {
     if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
+    if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
@@ -429,6 +430,7 @@ export class Engine {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
+    if (this.parts.folk) this.folk.drawGround(mp, c);       // (fields, paths, roads round villages)
     if (this.parts.folk) this.folk.drawShadows(mp, c);
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
@@ -438,6 +440,7 @@ export class Engine {
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
+    if (this.parts.folk) this.folk.drawSmoke(mp, c);        // (chimney smoke)
     if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
 

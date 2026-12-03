@@ -23,6 +23,8 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate } from '../gpu/folk.js';
+import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, F_GARDEN } from './villages.js';
+import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 96, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;
@@ -63,7 +65,6 @@ const PLACES = {
   prairie: { villages: 0.4, houses: [4, 2, 3, 2, 2, 2, 2], stock: [SHEEP, SHEEP, HORSE], snow: 0,
     herds: [[BISON, 6, 12, 3], [HORSE, 4, 8, 2], [DEER, 3, 6, 2], [RABBIT, 3, 6, 2], [WOLF, 2, 4, 2], [BIRD, 4, 8, 2]] },
 };
-const VCELL = 1152;            // villages: one at most in each square of this side (world m)
 const NEAR = 1100, FAR = 1500; // a village is lived in within this of the player, and put away beyond that
 const HERD_NEAR = [260, 620], HERD_FAR = 950, HERDS_MOST = 5;
 const DRAW_FAR = 650;          // creatures further from the eye than this are not drawn
@@ -100,44 +101,82 @@ export class Folk {
   }
   get origin() { const W = this.map.world; return W ? [W.x0, W.z0] : [0, 0]; }
 
-  // ---- where the villages stand (world m): every square of the world may hold one, on dry gentle land (as the
-  // coarse world has it); and one near the start, on the map itself, in the way the player first looks
+  // ---- where the villages stand (world m): the best spot of each square of the world that people would live on (by
+  // water, at a forest's edge, low and sheltered; see villages.js), and one near the start, on the map itself, in the
+  // way the player first looks. Each has its size and plan; its layout follows from them when it is first needed.
   _plan() {
-    const map = this.map, W = map.world, P = this.place, seed = (map.meta.seed || 7) | 0;
-    if (W) {
-      const cw = W.coarse, n = cw.n, c = W.size / n, f = cw.f || (cw.f = new Float32Array(cw.data.buffer)), u = cw.data;
-      const at = (x, z) => { const i = clamp(Math.floor(x / c), 0, n - 1), j = clamp(Math.floor(z / c), 0, n - 1); return (j * n + i) * 4; };
-      const hAt = (x, z) => f[at(x, z)];
-      const home = map.meta.home || [0, 0], hs = map.size;
-      const cells = Math.floor(W.size / VCELL);
-      for (let cj = 0; cj < cells; cj++) for (let ci = 0; ci < cells; ci++) {
-        if (hash(ci, cj, seed * 3 + 1) > P.villages) continue;
-        for (let t = 0; t < 8; t++) {
-          const x = (ci + 0.12 + 0.76 * hash(ci, cj, seed + 10 + t)) * VCELL, z = (cj + 0.12 + 0.76 * hash(ci, cj, seed + 40 + t)) * VCELL;
-          if (x > home[0] - 200 && x < home[0] + hs + 200 && z > home[1] - 200 && z < home[1] + hs + 200) continue;   // (the home map has its own)
-          const h0 = hAt(x, z); let ok = true;
-          for (const [ox, oz] of [[60, 0], [-60, 0], [0, 60], [0, -60], [42, 42], [-42, -42], [42, -42], [-42, 42]]) {
-            const k = at(x + ox, z + oz);
-            if (Math.abs(f[k] - h0) > 7 || f[k + 1] > 0.05 || (u[k + 3] & 255) > 140) { ok = false; break; }
-          }
-          if (ok && f[at(x, z) + 1] <= 0.05) { this.villages.push({ id: ci + ',' + cj, x, z, seed: Math.floor(hash(ci, cj, seed + 99) * 1e9) }); break; }
-        }
-      }
-    }
-    // the village near the start
+    const map = this.map, W = map.world, seed = (map.meta.seed || 7) | 0, id = map.meta.id;
+    // the village near the start first (always a full village: it is the one the player first meets)
     const [ox, oz] = this.origin, st = map.meta.start || [map.size / 2, map.size / 2], yaw0 = map.meta.startYaw || 0;
-    const spot = this._homeSpot(st[0], st[1], yaw0);
-    if (spot) this.villages.push({ id: 'home', x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true });
+    const spot = this._homeSpot(st[0], st[1], yaw0), keep = [{ x: st[0] + ox, z: st[1] + oz, r: 380 }];
+    if (spot) {
+      const v = { id: 'home', x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true };
+      settleHome(v, this._reader(), id, spot[0], spot[1]);
+      this.villages.push(v); keep.push({ x: v.x, z: v.z, r: 900 });
+    }
+    // then the rest of the world (the home map too, kept clear round the start and the home village)
+    if (W) for (const v of planWorld(W, id, seed, keep)) this.villages.push(v);
+    if (W) this.roads = planRoads(W, this.villages, seed);
+  }
+  // The map as built, read like the coarse world (window m)
+  _reader() {
+    const m = this.map;
+    return { h: (x, z) => m.solidAt(x, z), water: (x, z) => Math.max(this._water(x, z), this._ice(x, z)), canopy: (x, z) => m.inside(x, z) ? m._bilinear(m.soil, x, z, 4, 3) : 0,
+      rock: (x, z) => m.inside(x, z) ? m._bilinear(m.soil, x, z, 4, 1) : 0, giants: (x, z) => this._giants(x, z, 0) };
   }
   _homeSpot(sx, sz, yaw0) {
     const tries = [];
-    for (const r of [150, 190, 240, 300, 370, 450]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a + r / 20]);
-    tries.sort((p, q) => p[2] - q[2]);
-    for (const [r, a] of tries) {
+    for (const r of [110, 150, 190, 240, 300, 370, 450, 540]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a * 0.5 + r / 20 + (r < 150 ? 40 : 0)]);
+    // the best of the dry gentle spots: in the way the player first looks, near, in sight from the start (its
+    // roofs over the land between), out of the giant flowers, and where most of its houses can stand (not among
+    // trees: a snowy valley may be wooded nearly everywhere)
+    const cand = [];
+    for (const [r, a, pen] of tries) {
       const x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
-      if (this._flatDry(x, z, 34, 5)) return [x, z];
+      if (!this._flatDry(x, z, 30, 6)) continue;
+      let wet = 0; for (let k = 0; k < 12 && !wet; k++) for (const rr of [70, 110, 160]) if (this._water(x + Math.cos(k * 0.52) * rr, z + Math.sin(k * 0.52) * rr) > 0.1) { wet = 1; break; }
+      cand.push([pen + this._wooded(x, z, 45) * 100 + (this._giants(x, z, 40) ? 60 : 0) + (this._giants(x, z, 75) ? 40 : 0) + (this._inSight(sx, sz, x, z) ? 0 : 90) - wet * 30, x, z]);
     }
-    return null;
+    cand.sort((p, q) => p[0] - q[0]);
+    let best = null, bs = 1e9;
+    for (const [sc0, x, z] of cand.slice(0, 60)) {
+      const v = { id: 'home', seed: 1234567 + ((this.map.meta.seed || 7) | 0), home: true };
+      settleHome(v, this._reader(), this.map.meta.id, x, z);
+      const lay = layout(v, this.map.meta.id); let fit = 0;
+      for (const L of lay.houses) if (L.style !== 4 && this._fits(L, x + L.x, z + L.z)) fit++;
+      const sc = sc0 - 30 * Math.min(fit, 8);
+      if (sc < bs) { bs = sc; best = [x, z]; }
+    }
+    return best;
+  }
+  // Whether the roofs of a village at (x, z) show over the land from a person standing at (sx, sz)
+  _inSight(sx, sz, x, z) {
+    const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + 4;
+    let trees = 0;
+    for (let k = 1; k < 24; k++) {
+      const t = k / 24, px = sx + (x - sx) * t, pz = sz + (z - sz) * t;
+      if (m.solidAt(px, pz) > y0 + (y1 - y0) * t - 0.3) return false;
+      // (a wood in between hides it too)
+      if (t < 0.85 && m._bilinear(m.soil, px, pz, 4, 3) > 0.5) trees++;
+    }
+    return trees < 3;
+  }
+  // How much of the land round here (radius r) lies under tree crowns, 0..1 (the map as built)
+  _wooded(x, z, r) {
+    const m = this.map; let w = 0;
+    for (let k = 0; k < 13; k++) { const a = k * 2.4, rr = k === 0 ? 0 : r * (k < 7 ? 0.5 : 1); w += m._bilinear(m.soil, x + Math.cos(a) * rr, z + Math.sin(a) * rr, 4, 3); }
+    return w / 13;
+  }
+  // Whether giant flowers grow round here (radius r; the map as built)
+  _giants(x, z, r) {
+    const m = this.map; if (!m.bloom || !m.bloomKind) return false;
+    for (let k = 0; k < 9; k++) {
+      const px = x + (k ? Math.cos(k * 0.785) * r : 0), pz = z + (k ? Math.sin(k * 0.785) * r : 0);
+      if (!m.inside(px, pz)) continue;
+      const i = Math.floor(px / m.cell), j = Math.floor(pz / m.cell), c = j * m.n + i;
+      if (m.bloomKind[c] >= 1 && m.bloom[c] > 40) return true;
+    }
+    return false;
   }
   // Dry, gentle land over a round of radius r here (the map as built: heights within `rise` m, no water nor lake ice)
   _flatDry(x, z, r, rise) {
@@ -150,6 +189,19 @@ export class Folk {
       if (this._water(px, pz) > 0.03 || this._ice(px, pz) > 0.05) return false;
     }
     return hi - lo <= rise;
+  }
+  // Whether a house of the layout can stand here (window m): its corners within 3.5 m of each other in height, none
+  // in water, on ice or among trees. Returns the lowest and highest of them, or null.
+  _fits(L, hx, hz) {
+    const map = this.map, cy = Math.cos(L.yaw), sy = Math.sin(L.yaw);
+    if (!map.inside(hx, hz, 8)) return null;
+    let lo = 1e9, hi = -1e9, wet = 0, wood = 0;
+    for (const [cx, cz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const px = hx + (cx * L.w / 2) * cy - (cz * L.d / 2) * sy, pz = hz + (cx * L.w / 2) * sy + (cz * L.d / 2) * cy, h = map.solidAt(px, pz);
+      lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz), this._ice(px, pz));
+      wood = Math.max(wood, map._bilinear(map.soil, px, pz, 4, 3));
+    }
+    return hi - lo > 3.5 || wet > 0.05 || wood > 0.45 || this._giants(hx, hz, 0) ? null : { lo, hi };
   }
   _water(x, z) { const m = this.map; return m._bilinear(m.layers, x, z, 4, 3); }
   _ice(x, z) { const m = this.map; return m.ice ? m._bilinear(m.ice, x, z) : 0; }
@@ -228,42 +280,26 @@ export class Folk {
   _wake(v, x, z) {
     const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0 };
     this.state.set(v.id, st);
-    const r = rngOf(v.seed), P = this.place, map = this.map;
-    const styles = P.houses, n = 4 + Math.floor(r() * (styles.length - 3));
+    const r = rngOf(v.seed), P = this.place, map = this.map, lay = layout(v, map.meta.id);
     v.on = true; v.lx = x; v.lz = z; v.houses = []; v.people = []; v.angry = st.angry || 0; v.fear = 0;
-    const placed = [];
-    for (let i = 0; i < n && this.houseSlots.length; i++) {
-      const style = styles[i % styles.length], H = HOUSE[style];
-      const w = H.w[0] + r() * (H.w[1] - H.w[0]), dd = H.d[0] + r() * (H.d[1] - H.d[0]), hh = H.h[0] + r() * (H.h[1] - H.h[0]);
-      // the well near the middle; the rest round it, facing in
-      let a = i / n * Math.PI * 2 + (r() - 0.5) * 0.5, rad = style === 4 ? r() * 4 : 13 + n * 2.2 + r() * 10;
-      let hx = x + Math.cos(a) * rad, hz = z + Math.sin(a) * rad, ok = false;
-      for (let t = 0; t < 6 && !ok; t++) {
-        ok = placed.every(p => Math.hypot(p.x - hx, p.z - hz) > (p.rad + Math.max(w, dd) / 2 + 3));
-        if (!ok) { rad += 5; hx = x + Math.cos(a) * rad; hz = z + Math.sin(a) * rad; }
-      }
-      if (!ok) continue;
-      // standing on the land: the lowest and highest of its corners; not in water nor on a slope too steep
-      const yaw = yawTo(x - hx, z - hz) + (style === 4 ? r() * 6.3 : 0), cy = Math.cos(yaw), sy = Math.sin(yaw);
-      let lo = 1e9, hi = -1e9, wet = 0;
-      for (const [cx, cz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-        const px = hx + (cx * w / 2) * cy - (cz * dd / 2) * sy, pz = hz + (cx * w / 2) * sy + (cz * dd / 2) * cy, h = map.solidAt(px, pz);
-        lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz), this._ice(px, pz));
-      }
-      if (hi - lo > 3.5 || wet > 0.05) continue;
-      const h = { v, i, style, x: hx, z: hz, y: hi - 0.15, yaw, w, d: dd, hh, seed: r(), found: hi - lo + 0.5, rad: Math.max(w, dd) / 2,
-        damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
+    for (let i = 0; i < lay.houses.length && this.houseSlots.length; i++) {
+      const L = lay.houses[i], hx = x + L.x, hz = z + L.z;
+      const g = this._fits(L, hx, hz); if (!g) continue;
+      const H = HOUSE[L.style];
+      const h = { v, i, style: L.style, x: hx, z: hz, y: g.hi - 0.15, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
+        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
       h.since = this._seq;
-      placed.push(h); this.houses.push(h); v.houses.push(h);
+      this.houses.push(h); v.houses.push(h);
       // fuel where it stands (none left in one that has burnt)
       if (H.fuel > 0 && h.burnt < 0.5) {
         const c = map.cell, i0 = Math.floor((hx - h.rad) / c), j0 = Math.floor((hz - h.rad) / c), cells = Math.min(8, Math.ceil(h.rad * 2 / c) + 1);
         this.fuelDue.push([i0, j0, cells, cells, H.fuel]);
       }
     }
+    const n = v.houses.length;
     // its people: guards and archers by its size, children, the rest villagers; then its animals
     const nh = v.houses.filter(h => h.style !== 4).length;
-    const want = st.pop !== null ? st.pop : Math.round(nh * (1.6 + r() * 0.8));
+    const want = st.pop !== null ? st.pop : Math.min(22, Math.round(nh * (1.6 + r() * 0.8)));     // (a big village does not crowd the creatures' slots)
     const kinds = [];
     for (let i = 0; i < want; i++) {
       const k = i === 0 ? SPEAR : i === 1 && nh >= 3 ? ARCHER : i % 5 === 3 ? SPEAR : i % 7 === 5 ? ARCHER : i % 4 === 2 ? CHILD : VILLAGER;
@@ -275,9 +311,11 @@ export class Folk {
       if (c) v.people.push(c);
     }
     if (st.pop === null) st.pop = want;
+    // (its livestock in its pasture or paddock, if it has one)
     const nStock = st.stock !== undefined ? st.stock : 3 + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
+    const pas = lay.pasture, px = pas ? x + pas.x : x + Math.cos(pa) * pr, pz = pas ? z + pas.z : z + Math.sin(pa) * pr, spread = pas ? Math.min(pas.hl, pas.hw) * 1.4 : 14;
     for (let i = 0; i < nStock; i++) {
-      const c = this._spawn(i % 3 === 2 ? pick(P.stock, r) : sk, x + Math.cos(pa) * pr + (r() - 0.5) * 14, z + Math.sin(pa) * pr + (r() - 0.5) * 14, { village: v, stock: true });
+      const c = this._spawn(i % 3 === 2 ? pick(P.stock, r) : sk, px + (r() - 0.5) * spread, pz + (r() - 0.5) * spread, { village: v, stock: true });
       if (c) v.people.push(c);
     }
     st.stock = nStock;
@@ -885,6 +923,97 @@ export class Folk {
       S[o + 4] = s.dx || 0; S[o + 5] = s.dy || 0; S[o + 6] = s.dz || 1; S[o + 7] = s.stuck ? Math.max(0.06, s.fade) : 1;
     }
     draw.nShots = k;
+    if (this.enabled) this._fillVillages(draw, cam);
+  }
+  // Every planned village in sight, from its layout: the houses of those not awake (afar), and for all of them what
+  // lies on the land round them, their fences (near) and the smoke of their chimneys; and the roads between them
+  _fillVillages(draw, cam) {
+    if (!draw.far) return;
+    const [ox, oz] = this.origin, id = this.map.meta.id, map = this.map, W = map.world;
+    const Fa = draw.far, Gr = draw.ground, Fe = draw.fences, Sm = draw.smoke;
+    let nf = 0, ng = 0, ne = 0, ns = 0;
+    const fx = cam.dx, fy = cam.dy, fz = cam.dz;
+    const seen = (x, y, z, R) => { const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = Math.hypot(dx, dy, dz); return dx * fx + dy * fy + dz * fz > d * 0.42 - R * 1.3; };
+    const ground = (x, z, yaw, kind, hl, hw, seed, str) => {
+      if (ng >= MAX_GROUND) return; const o = ng++ * GROUND_FLOATS;
+      Gr[o] = x; Gr[o + 1] = z; Gr[o + 2] = yaw; Gr[o + 3] = kind; Gr[o + 4] = hl; Gr[o + 5] = hw; Gr[o + 6] = seed; Gr[o + 7] = str;
+    };
+    const smoke = (x, z, foot, str, seed, size) => {
+      if (ns >= MAX_SMOKE) return; const o = ns++ * SMOKE_FLOATS;
+      Sm[o] = x; Sm[o + 1] = z; Sm[o + 2] = foot; Sm[o + 3] = str; Sm[o + 4] = seed; Sm[o + 5] = size; Sm[o + 6] = 0; Sm[o + 7] = 0;
+    };
+    const path = (ax, az, bx, bz, w, str) => {
+      const L = Math.hypot(bx - ax, bz - az); if (L < 0.5) return;
+      const yaw = Math.atan2(bz - az, bx - ax), k = Math.max(1, Math.ceil(L / 160));
+      for (let i = 0; i < k; i++) { const t = (i + 0.5) / k; ground(ax + (bx - ax) * t, az + (bz - az) * t, yaw, 0, L / k / 2 + w * 0.3, w / 2, 0.5, str); }
+    };
+    for (const v of this.villages) {
+      if (v.none) continue;
+      const x = v.x - ox, z = v.z - oz, lay = layout(v, id);
+      // (which of its parts can lie where they are: by the map once it is in the window, by the coarse world till then)
+      const fine = map.inside(x, z, 60);
+      if (lay.R === undefined || (fine && !lay.fine)) {
+        if (fine) checkLayout(lay, this._reader(), x, z); else checkLayout(lay, coarseReader(W), v.x, v.z);
+        lay.fine = fine;
+      }
+      if (!fine && !W) continue;
+      if (v.gy === undefined || fine) v.gy = map.solidAt(x, z);
+      const d = Math.hypot(x - cam.x, z - cam.z), R = lay.R;
+      if (d - R > 14000 || !seen(x, v.gy, z, R)) continue;
+      const st = this.state.get(v.id);
+      // the land round it: trodden ground, fields, paths (the small ones only nearer)
+      if (d - R < 7000) for (const f of lay.fields) {
+        if (!f.ok || (f.kind === F_GARDEN && d > 2500)) continue;
+        ground(x + f.x, z + f.z, f.yaw, f.kind, f.hl, f.hw, f.seed, 1);
+      }
+      if (d - R < 7000) for (const p of lay.paths) if (p.ok && (p.w >= 2 || d < 2500)) path(x + p.ax, z + p.az, x + p.bx, z + p.bz, p.w, 1);
+      // fences, near
+      if (d - R < 450 && lay.fenceOk) for (const e of lay.fences) {
+        if (ne >= MAX_FENCES) break; const o = ne++ * FENCE_FLOATS;
+        Fe[o] = x + e.ax; Fe[o + 1] = z + e.az; Fe[o + 2] = x + e.bx; Fe[o + 3] = z + e.bz; Fe[o + 4] = this.place.snow ? 1.25 : 1.1; Fe[o + 5] = 0; Fe[o + 6] = 0; Fe[o + 7] = 0;
+      }
+      // its houses: awake, they are drawn as themselves and smoke as they stand; asleep, from the layout (and what
+      // befell them)
+      const size = 1 + Math.min(1.5, d / 4000);
+      if (v.on) {
+        for (const h of v.houses) {
+          if (!h.smoke || h.seed > 0.62 || h.damage > 0.3 || h.fire > 0.2 || h.burnt > 0.3) continue;
+          const c = Math.cos(h.yaw), s = Math.sin(h.yaw), sx = h.x + c * h.smoke[0] - s * h.smoke[2], sz = h.z + s * h.smoke[0] + c * h.smoke[2];
+          smoke(sx, sz, h.y + h.smoke[1] - map.solidAt(sx, sz), 1, h.seed, size);
+        }
+        continue;
+      }
+      let plumes = 0;
+      for (let i = 0; i < lay.houses.length; i++) {
+        const h = lay.houses[i]; if (!h.ok || h.style === 4) continue;
+        const dmg = st ? st.damage[i] || 0 : 0, burnt = st ? st.burnt[i] || 0 : 0;
+        if (dmg > 0.7) continue;
+        const hx = x + h.x, hz = z + h.z;
+        if (d < 9000 && nf < MAX_FAR) {
+          const o = nf++ * FAR_FLOATS;
+          Fa[o] = hx; Fa[o + 1] = 0; Fa[o + 2] = hz; Fa[o + 3] = h.yaw;
+          Fa[o + 4] = h.w; Fa[o + 5] = h.d; Fa[o + 6] = h.hh; Fa[o + 7] = h.style;
+          Fa[o + 8] = h.seed; Fa[o + 9] = this.place.snow; Fa[o + 10] = clamp(burnt, 0, 1); Fa[o + 11] = 0;
+          Fa[o + 12] = h.smoke ? h.smoke[0] : 0; Fa[o + 13] = h.smoke ? h.smoke[2] : 0; Fa[o + 14] = h.smoke && h.style !== 5 && h.style !== 0 ? h.smoke[1] : 0; Fa[o + 15] = 0;
+        }
+        if (h.smoke && h.seed <= 0.62 && dmg < 0.3 && burnt < 0.3 && (d < 2500 || plumes < 2)) {
+          const c = Math.cos(h.yaw), s = Math.sin(h.yaw);
+          smoke(hx + c * h.smoke[0] - s * h.smoke[2], hz + s * h.smoke[0] + c * h.smoke[2], h.smoke[1], 1, h.seed, size); plumes++;
+        }
+      }
+    }
+    // the roads between villages
+    if (this.roads) for (const rd of this.roads) {
+      const a = [rd.a[0] - ox, rd.a[1] - oz], m = [rd.m[0] - ox, rd.m[1] - oz], b = [rd.b[0] - ox, rd.b[1] - oz];
+      for (const [p, q] of [[a, m], [m, b]]) {
+        const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2, L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (Math.hypot(mx - cam.x, mz - cam.z) - L / 2 > 7000) continue;
+        // (it starts and ends at the villages' edges, not in their middles)
+        const t0 = p === a ? Math.min(0.4, 60 / L) : 0, t1 = q === b ? 1 - Math.min(0.4, 60 / L) : 1;
+        path(p[0] + (q[0] - p[0]) * t0, p[1] + (q[1] - p[1]) * t0, p[0] + (q[0] - p[0]) * t1, p[1] + (q[1] - p[1]) * t1, 3.2, 0.9);
+      }
+    }
+    draw.nFar = nf; draw.nGround = ng; draw.nFences = ne; draw.nSmoke = ns;
   }
   // How many of each there are now (for tests and the meter)
   count() {

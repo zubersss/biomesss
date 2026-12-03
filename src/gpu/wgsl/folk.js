@@ -988,7 +988,8 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     glowAt = smoothstep(0.55, 0.9, hash3(floor(L * 3.0)));
   } else if (style == 0) {
     // adobe: plaster, mottled, darker low down; small dark windows; a wooden door, beams and awning
-    base = vec3f(0.80, 0.62, 0.44) * (0.9 + 0.15 * h1) * (0.93 + 0.07 * sin(L.x * 2.1 + L.y * 1.3) * sin(L.z * 1.7 - L.y * 2.3));
+    // (about half are whitewashed: a village of them shows on the sand from afar, where bare mud would not)
+    base = select(vec3f(0.80, 0.62, 0.44), vec3f(0.90, 0.86, 0.78), h2 > 0.45) * (0.9 + 0.15 * h1) * (0.93 + 0.07 * sin(L.x * 2.1 + L.y * 1.3) * sin(L.z * 1.7 - L.y * 2.3));
     if (L.y < 0.35) { base *= 0.8; }
     if (part == 3) { base = vec3f(0.40, 0.27, 0.16); }
     else if (part == 0 && wallish) {
@@ -1249,5 +1250,364 @@ fn star5(p0 : vec2f, r : f32, rf : f32) -> f32 {
   let a = rim * clamp(v.k.y, 0.0, 1.0);
   let c = mix(vec3f(0.06, 0.05, 0.05), col, fill / max(rim, 0.001));
   return vec4f(c * a, a);
+}
+`;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Villages seen from afar, and what lies round every village: the houses of villages not awake (a box and a roof
+// each, from the village's layout), the trodden ground, paths, roads, fields, pastures and gardens laid on the land,
+// fences, and chimney smoke rising. All of it stands on the land as drawn: the window's own heights inside it, the
+// coarse world's beyond (as landAt does in painted.js), so it needs the coarse world too (binding 4).
+const VILLAGE_HEAD = /* wgsl */`
+${HEAD}
+@group(1) @binding(4) var tWorld : texture_2d<u32>;
+@group(1) @binding(5) var tV : texture_2d<f32>;       // water: velocity x, z, ice, depth
+@group(1) @binding(6) var tL : texture_2d<f32>;       // sand, snow, leaves, ash
+@group(1) @binding(7) var tS : texture_2d<f32>;       // wetness, temperature, fuel, fire
+@group(1) @binding(8) var tX : texture_2d<f32>;       // char, ...
+fn vOutside(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
+fn vWorldCell(i : vec2i) -> f32 { let m = i32(textureDimensions(tWorld).x) - 1; return bitcast<f32>(textureLoad(tWorld, clamp(i, vec2i(0), vec2i(m)), 0).x); }
+fn vWorldH(xz : vec2f) -> f32 {
+  let f = (xz + F.world.xy) / (F.world.z / f32(textureDimensions(tWorld).x)) - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  return mix(mix(vWorldCell(i), vWorldCell(i + vec2i(1, 0)), u.x), mix(vWorldCell(i + vec2i(0, 1)), vWorldCell(i + vec2i(1, 1)), u.x), u.y);
+}
+// the height of the land as the terrain draws it (without the far hills a single map borrows beyond its edge)
+fn groundY(xz : vec2f) -> f32 {
+  if (F.world.z <= 0.0) { return fieldBilinear(tH, xz).r; }
+  let o = vOutside(xz);
+  if (o < -64.0) { return fieldBilinear(tH, xz).r; }
+  let wh = vWorldH(xz);
+  if (o >= 0.0) { return wh; }
+  return mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o));
+}
+// in the land's shadow (only known inside the window)
+fn vLit(w : vec3f) -> f32 { return select(1.0, landLit(w), vOutside(w.xz) < -8.0); }
+`;
+
+// Houses of villages not awake, seen from afar: walls and a roof (pitched, flat, or a cone as a pyramid) and a
+// chimney, in each style's colours (as HOUSES has them), standing on the land as drawn. Far off a house is drawn a
+// little larger than it is (up to three times), so a village still shows as a cluster of roofs a few pixels across
+// instead of vanishing between them. Vertex: x, y, z, part (0 wall: x, z corners +-1, y 0 foot, 1 top; 1 roof:
+// y 0 an eave corner (x, z), 1 the ridge's end (x); 2 chimney: a unit box). Instance: x, -, z, yaw | width, depth,
+// wall height, style | its own number, snow on the roof, soot, - | chimney x, z (in its frame), top y, -
+export const FAR_HOUSES = /* wgsl */`
+${VILLAGE_HEAD}
+struct FOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) @interpolate(flat) col : vec3f,
+  @location(2) @interpolate(flat) info : vec4f,   // part, snow on the roof, soot, -
+}
+@vertex fn vs(@location(0) a : vec4f, @location(1) h0 : vec4f, @location(2) h1 : vec4f, @location(3) h2 : vec4f, @location(4) h3 : vec4f) -> FOut {
+  var o : FOut;
+  let style = i32(h1.w + 0.5); let part = i32(a.w + 0.5);
+  var W = h1.x; var D = h1.y; let Hw = h1.z; var yaw = h0.w;
+  // the roof's shape: how high its ridge rises, how far it reaches past the walls, how long the ridge is (half)
+  var rise = 0.0; var over = 0.0; var ridge = 0.0;
+  if (style == 1) { rise = 2.8 * D / 5.0; over = 0.4; ridge = W * 0.5 + 0.35; }
+  else if (style == 2) { rise = 2.1 * D / 5.5; over = 0.45; ridge = W * 0.5 + 0.35; }
+  else if (style == 3) { yaw += PI * 0.5; let t = W; W = D; D = t; rise = 3.3 * D / 9.0; over = 0.4; ridge = W * 0.5 + 0.4; }
+  else if (style == 5) { rise = 1.5 * W / 5.5; over = 0.23; ridge = 0.0; }
+  else { ridge = W * 0.5; }
+  let dist = distance(F.cam.xyz, vec3f(h0.x, F.cam.y, h0.z));
+  if (part == 2 && (h3.z <= 0.0 || dist > 2500.0)) { o.pos = hidden(); return o; }
+  let gy = groundY(h0.xz);
+  // far off: larger, so it stays a few pixels across; and its walls go deeper (the land is drawn coarsely there)
+  let px = max(W, D) / max(dist * F.misc.w, 1e-4);
+  let grow = clamp(3.0 / px, 1.0, 3.0);
+  let found = 1.0 + dist * 0.004;
+  var q = vec3f(0.0);
+  if (part == 0) { q = vec3f(a.x * W * 0.5, select(-found, Hw, a.y > 0.5), a.z * D * 0.5); }
+  else if (part == 1) {
+    if (a.y < 0.5) { q = vec3f(a.x * (W * 0.5 + over), Hw - over * rise / max(D * 0.5, 0.1), a.z * (D * 0.5 + over)); }
+    else { q = vec3f(a.x * ridge, Hw + rise, 0.0); }
+  } else { q = vec3f(h3.x + a.x * 0.3, mix(Hw * 0.7, h3.z, a.y), h3.y + a.z * 0.3); }
+  q *= grow;
+  let wpos = vec3f(h0.x, gy, h0.z) + toWorld(q, yaw);
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.world = wpos;
+  // the colours (as HOUSES paints them, without the small things)
+  let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);
+  var wall = vec3f(0.6); var roof = vec3f(0.34, 0.22, 0.17);
+  // (adobe is the sand's own colour: from afar a little warmer and darker, with a paler roof, so it shows on sand)
+  if (style == 0) { wall = select(vec3f(0.74, 0.53, 0.37), vec3f(0.90, 0.86, 0.78), k2 > 0.45) * (0.9 + 0.15 * k1); roof = select(vec3f(0.86, 0.74, 0.60), vec3f(0.94, 0.91, 0.85), k2 > 0.45); }
+  else if (style == 1) { wall = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * k1) * 0.9; roof = vec3f(0.30, 0.25, 0.21); }
+  else if (style == 2) {
+    let pk = i32(k1 * 3.99);
+    wall = vec3f(0.86, 0.84, 0.78);
+    if (pk == 1) { wall = vec3f(0.60, 0.68, 0.72); } else if (pk == 2) { wall = vec3f(0.84, 0.74, 0.46); } else if (pk == 3) { wall = vec3f(0.62, 0.30, 0.22); }
+    roof = select(vec3f(0.34, 0.22, 0.17), vec3f(0.33, 0.33, 0.35), k2 > 0.5) * 0.92;
+  } else if (style == 3) {
+    wall = select(vec3f(0.62, 0.17, 0.12), vec3f(0.42, 0.27, 0.16), k1 > 0.7);
+    roof = select(vec3f(0.28, 0.29, 0.30), vec3f(0.36, 0.24, 0.18), k2 > 0.6);
+  } else {
+    let place = i32(U.info.x + 0.5);
+    wall = vec3f(0.82, 0.78, 0.66);
+    if (place == 2) { wall = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { wall = vec3f(0.22, 0.17, 0.14); }
+    roof = wall * 0.95;
+  }
+  o.col = select(select(wall, roof, part == 1), vec3f(0.47, 0.45, 0.42), part == 2);
+  o.info = vec4f(f32(part), clamp(h2.y, 0.0, 1.0), clamp(h2.z, 0.0, 1.0), vLit(wpos));
+  return o;
+}
+@fragment fn fs(v : FOut) -> @location(0) vec4f {
+  var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  if (dot(n, F.cam.xyz - v.world) < 0.0) { n = -n; }
+  var base = v.col;
+  // snow lies on the roof (less than near: from afar a snowy roof would vanish into the snowy land round it)
+  if (v.info.x > 0.5 && v.info.x < 1.5) { base = mix(base, vec3f(0.86, 0.88, 0.92), v.info.y * 0.7 * smoothstep(0.3, 0.6, n.y)); }
+  base = mix(base, base * vec3f(0.3, 0.25, 0.2), v.info.z);
+  return vec4f(shadeLit(base, n, v.world, v.info.w, 0.03, vec3f(0.0)), 1.0);
+}
+`;
+
+// What lies on the land round a village: trodden ground, paths and roads, fields of wheat, green crops and ploughed
+// earth, pastures, kitchen gardens, paddocks in the snow, green gardens by desert water. Each is a rectangle laid on
+// the land (a grid of 2 x 8 cells following its heights), soft at its edges, drawn over the land (after it; no
+// depth written). Rows and furrows fade out where they would be finer than a pixel; the dark line round a field
+// (its hedge, ditch or fence) and a road are kept at least about a pixel wide, so from the air the fields show as a
+// patchwork and the roads as lines. Instance: x, z, yaw, kind (0 path or road, 1 wheat, 2 green crop, 3 ploughed,
+// 4 pasture, 5 kitchen garden, 6 trodden yard, 7 paddock, 8 desert garden) | half length (along yaw), half width,
+// its own number, how strongly 0..1
+export const FIELDS = /* wgsl */`
+${VILLAGE_HEAD}
+struct GOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) loc : vec2f,                       // along, across (m, from the middle)
+  @location(2) @interpolate(flat) k : vec4f,      // kind, half length, half width, its own number
+  @location(3) @interpolate(flat) k2 : vec4f,     // strength, metres per pixel there, sunlit, -
+  @location(4) nrm : vec3f,
+}
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f) -> GOut {
+  var o : GOut;
+  let qd = vid / 6u; let cr = vid % 6u;
+  var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
+  let ij = vec2u(qd % 2u, qd / 2u) + off[cr];
+  let uv = vec2f(f32(ij.x) - 1.0, f32(ij.y) / 4.0 - 1.0);       // across -1..1, along -1..1
+  let c = cos(g0.z); let s = sin(g0.z);
+  let mid = vec3f(g0.x, F.cam.y, g0.y);
+  let dist = max(distance(F.cam.xyz, mid) - g1.x, 1.0);
+  let mpp = dist * F.misc.w;
+  // a road or a field's edge is kept a pixel or two wide: the rectangle grows by the soft rim it needs
+  var hw = g1.y; var hl = g1.x;
+  let rim = max(0.6, mpp * 1.2);
+  let kind = i32(g0.w + 0.5);
+  var strength = g1.w;
+  if (kind == 0) { let want = max(hw, mpp * 0.7); strength *= clamp(hw / want, 0.25, 1.0); hw = want; }
+  let al = uv.y * (hl + rim); let ac = uv.x * (hw + rim);
+  let xz = vec2f(g0.x + c * al - s * ac, g0.y + s * al + c * ac);
+  let y = groundY(xz);
+  // the land's slope (lit as the land is); far off the light on a slope hardly shows, and it is not worth the reads
+  var n = vec3f(0.0, 1.0, 0.0);
+  if (dist < 1500.0) { let e = 2.0; n = normalize(vec3f(y - groundY(xz + vec2f(e, 0.0)), e, y - groundY(xz + vec2f(0.0, e)))); }
+  let wpos = vec3f(xz.x, y + 0.05, xz.y);
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos.z *= 1.005;            // (a little toward the eye, so the land's own triangles do not cut it)
+  o.world = wpos; o.loc = vec2f(al, ac);
+  o.k = vec4f(g0.w, hl, hw, g1.z); o.k2 = vec4f(strength, mpp, vLit(wpos), 0.0); o.nrm = n;
+  return o;
+}
+fn vHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn vNoise(p : vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vHash(i), vHash(i + vec2f(1.0, 0.0)), u.x), mix(vHash(i + vec2f(0.0, 1.0)), vHash(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+// rows of period p (m) across a coordinate: 1 on a row, 0 between, faded to its mean where finer than a pixel
+fn rows(x : f32, p : f32, mpp : f32) -> f32 {
+  let r = 0.5 + 0.5 * cos(x / p * 6.2831853);
+  return mix(r, 0.5, smoothstep(0.25, 0.6, mpp / p));
+}
+@fragment fn fs(v : GOut) -> @location(0) vec4f {
+  let kind = i32(v.k.x + 0.5); let hl = v.k.y; let hw = v.k.z; let seed = v.k.w;
+  let mpp = max(v.k2.y, fwidth(v.loc.x));
+  let place = i32(U.info.x + 0.5);
+  // the edge: how far inside the rectangle (m)
+  let inside = min(hl - abs(v.loc.x), hw - abs(v.loc.y));
+  let soft = max(0.5, mpp);
+  var a = smoothstep(-soft, soft * 0.5, inside);
+  // the place's trodden earth (in the snow: snow trodden grey and brown)
+  var earth = vec3f(0.50, 0.41, 0.29);
+  if (place == 1) { earth = vec3f(0.55, 0.41, 0.29); } else if (place == 2) { earth = vec3f(0.56, 0.53, 0.50); }
+  let wl = v.world.xz + F.world.xy;                 // (patterns stay put in the world)
+  let mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4;
+  var col = earth; var edge = 0.0;
+  if (kind == 0) {
+    // a path or road: two worn wheel tracks on wide ones, darker earth, soft sides
+    col = earth * (0.9 + 0.2 * mott);
+    if (hw > 1.2) { col *= 1.0 - 0.15 * (1.0 - smoothstep(0.15, 0.45, abs(abs(v.loc.y) - hw * 0.45))) * (1.0 - smoothstep(0.3, 0.6, mpp)); }
+    a *= 0.85 * smoothstep(0.0, 0.5, mott + 0.35);
+  } else if (kind == 6) {
+    // trodden ground round the houses: a rough round patch, thinning out at its rim
+    let r = length(vec2f(v.loc.x / hl, v.loc.y / hw));
+    a = (1.0 - smoothstep(0.45 + 0.25 * mott, 1.05, r)) * 0.75 * smoothstep(0.2, 0.55, mott + 0.25 * (1.0 - r));
+    col = earth * (0.92 + 0.16 * vNoise(wl * 2.1));
+  } else {
+    let k = hash1(seed * 31.7);
+    var field = vec3f(0.0);
+    if (kind == 1) {
+      // wheat: gold, some fields greener (not yet ripe); rows along its length; darker where the wind lays it
+      field = mix(vec3f(0.86, 0.71, 0.36), vec3f(0.70, 0.66, 0.34), k * 0.6) * (0.9 + 0.14 * mott);
+      field *= 0.93 + 0.07 * rows(v.loc.y, 0.8, mpp);
+    } else if (kind == 2) {
+      // green crops in rows, the earth between them
+      field = mix(vec3f(0.36, 0.28, 0.18), mix(vec3f(0.24, 0.45, 0.13), vec3f(0.38, 0.52, 0.16), k), 0.35 + 0.65 * rows(v.loc.y, 1.1, mpp)) * (0.92 + 0.12 * mott);
+    } else if (kind == 3) {
+      // ploughed: furrows of dark and lighter earth
+      field = mix(vec3f(0.25, 0.18, 0.12), vec3f(0.40, 0.30, 0.20), rows(v.loc.y, 0.7, mpp)) * (0.9 + 0.15 * mott);
+    } else if (kind == 4) {
+      // pasture: grazed grass, a little lighter and patchy
+      field = vec3f(0.46, 0.56, 0.26) * (0.85 + 0.25 * mott);
+      a *= 0.55;
+    } else if (kind == 5) {
+      // kitchen garden: beds of greens with paths of earth between
+      let beds = mix(step(0.35, fract(v.loc.y / 1.2)), 0.6, smoothstep(0.3, 0.7, mpp));
+      field = mix(earth * 0.8, vec3f(0.20, 0.36, 0.13) * (0.8 + 0.4 * vNoise(wl * 3.0)), beds);
+    } else if (kind == 7) {
+      // a paddock in the snow: trodden snow, grey with mud
+      field = mix(vec3f(0.80, 0.80, 0.82), vec3f(0.50, 0.46, 0.42), smoothstep(0.35, 0.8, mott));
+      a *= 0.75;
+    } else {
+      // a garden by desert water: rows of green (palms, vines) on dark watered earth
+      field = mix(vec3f(0.40, 0.33, 0.22), vec3f(0.24, 0.44, 0.14) * (0.85 + 0.3 * mott), 0.6 + 0.4 * rows(v.loc.y, 2.2, mpp));
+    }
+    col = field;
+    // the dark line round it (a hedge, a ditch, the fence's foot), at least about a pixel wide
+    let bw = max(0.9, mpp * 0.9);
+    edge = (1.0 - smoothstep(bw * 0.6, bw * 1.3, inside)) * select(0.45, 0.25, kind == 4 || kind == 7) * min(1.0, 0.9 / bw * 2.0);
+    col = mix(col, select(vec3f(0.18, 0.20, 0.10), vec3f(0.35, 0.33, 0.32), place == 2 || kind == 7), edge);
+    a = max(a * 0.94, 0.0);
+  }
+  a *= clamp(v.k2.x, 0.0, 1.0);
+  // inside the window: what the powers did shows through (burnt black, flooded, snowed or iced over, ash, fire;
+  // not sand, which in the desert is the ground itself)
+  if (vOutside(v.world.xz) < -2.0 && a > 0.003) {
+    let uv = v.world.xz / F.map.x;
+    let wv = textureSampleLevel(tV, sLin, uv, 0.0); let ly = textureSampleLevel(tL, sLin, uv, 0.0);
+    let sv = textureSampleLevel(tS, sLin, uv, 0.0); let xv = textureSampleLevel(tX, sLin, uv, 0.0);
+    a *= clamp(1.0 - xv.x * 1.3 - sv.w * 2.0 - wv.w * 8.0 - wv.z * 4.0 - ly.y * select(6.0, 0.0, place == 2) - ly.w * 4.0, 0.0, 1.0);
+  }
+  if (a < 0.003) { discard; }
+  let c = shadeLit(col, normalize(v.nrm), v.world, v.k2.z, 0.0, vec3f(0.0));
+  return vec4f(c * a, a);
+}
+`;
+
+// Fences round pastures, gardens and paddocks (near only): a post at the start of each span and two rails along
+// it, weathered wood. Instance: ax, az, bx, bz | height, -, -, -
+export const FENCES = /* wgsl */`
+${VILLAGE_HEAD}
+struct EOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @location(1) lit : f32 }
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) e0 : vec4f, @location(1) e1 : vec4f) -> EOut {
+  var o : EOut;
+  let box = vid / 30u; let f = (vid % 30u) / 6u; let cr = vid % 6u;
+  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  let st = off[cr];
+  // a unit box's face f (0..3 the sides, 4 the top): corner (x, y, z) in 0..1
+  var p = vec3f(0.0);
+  if (f == 0u) { p = vec3f(st.x, st.y, 0.0); } else if (f == 1u) { p = vec3f(1.0, st.y, st.x); }
+  else if (f == 2u) { p = vec3f(1.0 - st.x, st.y, 1.0); } else if (f == 3u) { p = vec3f(0.0, st.y, 1.0 - st.x); }
+  else { p = vec3f(st.x, 1.0, st.y); }
+  let a = e0.xy; let b = e0.zw; let L = max(distance(a, b), 0.01); let dir = (b - a) / L; let side = vec2f(-dir.y, dir.x);
+  let H = e1.x;
+  var xz = vec2f(0.0); var y = 0.0;
+  if (box == 0u) {
+    // the post
+    xz = a + (dir * (p.x - 0.5) + side * (p.z - 0.5)) * 0.13;
+    y = groundY(a) - 0.3 + p.y * (H + 0.3);
+  } else {
+    let ry = select(0.85, 0.45, box == 1u) * H;
+    xz = a + dir * (p.x * L) + side * (p.z - 0.5) * 0.06;
+    y = mix(groundY(a), groundY(b), p.x) + ry + (p.y - 0.5) * 0.11;
+  }
+  let w = vec3f(xz.x, y, xz.y);
+  o.pos = F.viewProj * vec4f(w, 1.0);
+  o.world = w; o.lit = vLit(w);
+  return o;
+}
+@fragment fn fs(v : EOut) -> @location(0) vec4f {
+  var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  if (dot(n, F.cam.xyz - v.world) < 0.0) { n = -n; }
+  let wl = v.world.xz + F.world.xy;
+  let base = vec3f(0.46, 0.37, 0.27) * (0.85 + 0.25 * hash3(floor(vec3f(wl.x, v.world.y * 3.0, wl.y) * 0.5)));
+  return vec4f(shadeLit(base, n, v.world, v.lit, 0.02, vec3f(0.0)), 1.0);
+}
+`;
+
+// Smoke rising from chimneys (and from a tent's crown): a ribbon facing the eye that climbs some tens of metres,
+// widening and thinning as it goes and leaning down the wind, its puffs drifting up it. Far off a plume is drawn
+// wider (and fainter), so the smoke of a village shows from kilometres away. Instance: x, z, height of its foot
+// over the land, how strong 0..1 | its own number, size, -, -
+export const SMOKE = /* wgsl */`
+${VILLAGE_HEAD}
+struct SOut {
+  @builtin(position) pos : vec4f,
+  @location(0) uv : vec2f,                        // across -1..1, up 0..1
+  @location(1) @interpolate(flat) k : vec4f,      // strength, own number, how much it was widened, sunlit
+  @location(2) world : vec3f,
+}
+const SEGS = 8u;
+fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32) -> vec3f {
+  // it rises straight from the chimney a little way, then bends down the wind; it sways as it goes
+  let wob = vec2f(sin(time * 0.7 + seed * 40.0 + t * 5.0), cos(time * 0.53 + seed * 23.0 + t * 4.3)) * t * H * 0.07;
+  let drift = lean * pow(t, 1.7) * H + wob;
+  return foot + vec3f(drift.x, t * H * (1.0 - 0.25 * min(length(lean), 2.0) * t * t), drift.y);
+}
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> SOut {
+  var o : SOut;
+  let seg = vid / 6u; let cr = vid % 6u;
+  var off = array<vec2f, 6>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(-1.0, 0.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+  let c = off[cr];
+  let t = (f32(seg) + c.y) / f32(SEGS);
+  let size = s1.y;
+  let H = 42.0 * size * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
+  let foot = vec3f(s0.x, groundY(s0.xy) + s0.z, s0.y);
+  // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
+  let ws = F.wind.z;
+  let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 6.0, 0.12, 2.5);
+  let time = F.cam.w;
+  let p = plumeAt(t, foot, lean, H, s1.x, time);
+  let p2 = plumeAt(min(t + 0.05, 1.0), foot, lean, H, s1.x, time) - plumeAt(max(t - 0.05, 0.0), foot, lean, H, s1.x, time);
+  let toEye = F.cam.xyz - p; let dist = length(toEye);
+  var side = cross(normalize(p2), toEye / dist);
+  if (dot(side, side) < 1e-4) { side = F.camRight.xyz; }
+  side = normalize(side);
+  // wider as it rises; far off wider still (a plume a couple of pixels across at least), and fainter for it
+  let w0 = (0.6 + t * 2.5 + t * t * 8.0) * size;
+  let wMin = dist * F.misc.w * 2.0 * (0.5 + t);
+  let w = max(w0, wMin);
+  let pos = p + side * c.x * w;
+  o.pos = F.viewProj * vec4f(pos, 1.0);
+  o.uv = vec2f(c.x, t);
+  o.k = vec4f(s0.w, s1.x, w0 / w, vLit(foot + vec3f(0.0, 2.0, 0.0)));
+  o.world = pos;
+  return o;
+}
+fn sHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn sNoise(p : vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sHash(i), sHash(i + vec2f(1.0, 0.0)), u.x), mix(sHash(i + vec2f(0.0, 1.0)), sHash(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+@fragment fn fs(v : SOut) -> @location(0) vec4f {
+  let t = v.uv.y; let x = v.uv.x;
+  let time = F.cam.w;
+  // puffs drifting up the plume (each a round blob that swells as it climbs), a soft edge across it, thickest a
+  // little above the chimney and thinning to nothing at the top
+  let q = vec2f(x * (1.4 - 0.5 * t) + v.k.y * 17.0, t * 8.0 - time * 0.45);
+  let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
+  let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
+  let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
+  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * 0.6 * clamp(v.k.x, 0.0, 1.0);
+  // (widened far off: fainter by as much, but not below a half, so it still shows)
+  a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
+  if (a < 0.004) { discard; }
+  // wood smoke: blue-grey, lit by the sun from the side it faces and the sky
+  let L = F.sunDir.xyz; let view = normalize(F.cam.xyz - v.world);
+  let fwd = 0.5 + 0.5 * dot(-view, L);              // (brighter with the sun behind it: light through the smoke)
+  let base = mix(vec3f(0.62, 0.65, 0.72), vec3f(0.82, 0.83, 0.86), t);
+  let sun = mix(F.sunColor.rgb, vec3f(dot(F.sunColor.rgb, vec3f(0.333))), 0.5) * F.sunColor.a;   // (half its warmth: smoke greys the light)
+  var col = base * (sun * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.6 + vec3f(0.08));
+  col = airBetween(col, v.world, view, distance(F.cam.xyz, v.world));
+  return vec4f(col * a, a);
 }
 `;
