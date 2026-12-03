@@ -118,7 +118,7 @@ const DOWN2 = /* wgsl */`
 `;
 
 export async function makeCloudNoise(device) {
-  const use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
+  const use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC;      // (copied out by tools/tests/cloud-map.js)
   const mips = n => Math.floor(Math.log2(n)) + 1;
   const shape = device.createTexture({ label: 'cloud shape', size: [64, 64, 64], dimension: '3d', format: 'rgba8unorm', mipLevelCount: mips(64), usage: use });
   const detail = device.createTexture({ label: 'cloud detail', size: [32, 32, 32], dimension: '3d', format: 'rgba8unorm', mipLevelCount: mips(32), usage: use });

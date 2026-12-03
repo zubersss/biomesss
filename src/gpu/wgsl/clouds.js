@@ -2,8 +2,10 @@ import { FRAME, SKY } from './common.js';
 // The clouds: a layer of them over the whole world, from a map of the weather and small noise pictures (the way
 // Horizon and Nubis do it), and the simulation's air box worked into it (vapour the land and the powers send up,
 // smoke, the cloud a lift or a storm makes). Marched along each line of sight at a quarter of the picture's size,
-// then settled over frames into a history (each frame's march starts at a different point along the ray, so the
-// grain of a few steps averages away). Everything drawn afterwards reads the result from the frame's bind group
+// then settled over frames into a history at half its size (each frame's march takes one of the four half-size
+// pixels under each of its own, and starts at a different point along the ray, so the grain of a few steps
+// averages away). The weather map lays weather systems kilometres across over the world: fair heaps, broken
+// cloud, overcast decks, towers; over them thin altocumulus and cirrus (highLayers). Everything drawn afterwards reads the result from the frame's bind group
 // (see cloudsOver in common.js), and so does the sky.
 //
 // The frame's sky slots (F.sky, written by the engine):
@@ -11,7 +13,7 @@ import { FRAME, SKY } from './common.js';
 //   1  the clouds' shadow map (layer 2 of the picture): its corner x, z (world m); uv per metre x, z
 //   2  how far the clouds have drifted (world m, x, z); how much of the sky they cover 0..1; what kind 0 flat ..
 //      0.5 heaped .. 1 towers
-//   3  the base of the cloud layer (m); how thick heaped clouds grow (m); how dense (extinction per metre at full);
+//   3  the base of the heaped clouds (m); how thick they grow (m); how dense (extinction per metre at full);
 //      steps along each ray
 //   4  the storm the lightning power builds: x, z (window m), radius (m), how far it has grown 0..1
 //   5  how far each whirl has turned the clouds over it (radians)
@@ -28,11 +30,11 @@ export const CLOUD_FIELD = /* wgsl */`
 ${CLOUD_SAMPLE}
 const WTILE = 32768.0;      // the weather map spans this (m); the drift wraps round at it
 const STILE = 4096.0;       // the shape noise
-const DTILE = 512.0;        // the detail noise
+const DTILE = 640.0;        // the detail noise
 fn rot2(v : vec2f, a : f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(c * v.x - s * v.y, s * v.x + c * v.y); }
 fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
 // The highest any cloud may reach now (a storm's tower far higher than the rest).
-fn cloudTopMax() -> f32 { return F.sky[3].x + 280.0 + max(max(F.sky[3].y, 2600.0 * smoothstep(0.6, 1.0, F.sky[2].w)), 600.0 + 3800.0 * F.sky[4].w) + 100.0; }
+fn cloudTopMax() -> f32 { return F.sky[3].x + 140.0 + max(max(F.sky[3].y, 2600.0 * smoothstep(0.15, 0.6, F.sky[2].w)), 600.0 + 3800.0 * F.sky[4].w) + 60.0; }
 fn cloudFloor() -> f32 { return F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w); }
 
 // Where the clouds seen at a spot have come from: the powers turn, draw in, push and hold back the clouds over them.
@@ -95,6 +97,27 @@ fn stormAt(p : vec2f) -> Storm {
   return o;
 }
 
+// The weather over a spot (world metres, after the drift): how much of the sky the clouds there cover, what kind
+// they are, how much of it is an overcast deck, and the cells (one cloud each, roughly). The slow channel (b) lays
+// weather systems some kilometres across over the world: fair, broken, overcast; within them the place's own
+// cover (F.sky[2].z) decides how much stands. Decks lie where it is cloudiest and the air is not building towers.
+struct Wx { cov : f32, kind : f32, deck : f32, field : f32, reg : f32 }
+fn weatherAt(wm : vec4f, C0 : f32) -> Wx {
+  var o : Wx;
+  o.reg = wm.b;
+  let C = clamp(C0 + (wm.b - 0.5) * 1.15, 0.0, 1.0);
+  o.kind = clamp(F.sky[2].w + (wm.g - 0.5) * 0.8, 0.0, 1.0);
+  o.deck = smoothstep(0.58, 0.88, C) * (1.0 - smoothstep(0.55, 0.85, o.kind));
+  o.field = wm.r * 0.9 + (wm.a - 0.5) * 0.3;
+  // (a cell's cover rises from its rim to its middle, so that the noise carves it into a heap, not a block)
+  // (heaped clouds stay apart however cloudy it is: where it is cloudier still, decks take over)
+  let Cc = min(C, 0.66);
+  var cov = smoothstep(0.95 - Cc, 1.22 - Cc, o.field);
+  cov = mix(cov, 0.80 + 0.20 * smoothstep(0.2, 0.7, o.field), o.deck);
+  o.cov = cov;
+  return o;
+}
+
 // x: how dense (0..1, times F.sky[3].z per metre), y: how high in its cloud 0..1, z: how much of it is the storm,
 // w: the shape noise there (for the box's own cloud). detail: how much the fine noise erodes it (0 far away).
 fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
@@ -112,16 +135,18 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
     let f = clamp(1.0 - distance(p.xz, F.hole.xz) / 2400.0, 0.0, 1.0);
     hk = F.hole.w * smoothstep(0.0, 0.2, F.hole2.z) * f * f * (3.0 - 2.0 * f);
   }
-  let C = mix(mix(F.sky[2].z, 0.92, st.near), 0.85, hk * 0.7);
-  let field = wm.r * 0.9 + (wm.b - 0.5) * 0.45 + (wm.a - 0.5) * 0.12;
-  // (a cell's cover rises from its rim to its middle, so that the noise carves it into a heap, not a block)
-  var cov = smoothstep(0.95 - C, 1.30 - C, field) * 0.95;
-  cov = mix(cov, 1.0, smoothstep(0.72, 1.0, C) * 0.9);                      // overcast: a sheet
-  let kind = clamp(F.sky[2].w + (wm.g - 0.5) * 0.5, 0.0, 1.0);
-  // heights: a flat sheet (0), heaped cloud (0.5), towers (1); heaped clouds are domed (thicker where denser)
-  let thick = mix(mix(280.0, F.sky[3].y, smoothstep(0.0, 0.5, kind)), 2600.0, smoothstep(0.5, 1.0, kind));
-  let base = F.sky[3].x - (wm.b - 0.5) * 500.0 + (wm.a - 0.5) * 60.0 - 260.0 * hk;      // (lower in the cloudier regions, higher in the fair)
-  let top = base + thick * (0.30 + 0.70 * sqrt(cov));
+  let C0 = mix(mix(F.sky[2].z, 0.92, st.near), 0.85, hk * 0.7);
+  let w = weatherAt(wm, C0);
+  let cov = w.cov; let kind = w.kind; let deck = w.deck;
+  // heights: one flat base over a region (lower where it is cloudier), heaped clouds domed (taller where denser),
+  // towers where the air builds them; a deck a few hundred metres thick, its top lumpy
+  let towers = smoothstep(0.55, 1.0, kind);
+  // (fair-weather heaps a few hundred metres deep, a flyer can go over them; where the air builds, taller)
+  let thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
+  let thickD = 230.0 + 220.0 * smoothstep(0.3, 0.9, w.field);
+  let thick = mix(thickC, thickD, deck);
+  let base = F.sky[3].x - (w.reg - 0.5) * 260.0 + (wm.a - 0.5) * 50.0 - 120.0 * deck - 260.0 * hk;
+  let top = base + thick;
   let inW = p.y > base && p.y < top && cov > 0.0;
   let inS = st.cov + st.anvil > 0.0 && p.y > st.base && p.y < st.top;
   if (!inW && !inS) { return o; }
@@ -134,9 +159,15 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
   var d = 0.0; var h = 0.0;
   if (inW) {
     h = (p.y - base) / max(top - base, 1.0);
-    let flat = 1.0 - smoothstep(0.0, 0.45, kind);
-    let prof = smoothstep(0.0, mix(0.10, 0.25, flat), h) * (1.0 - smoothstep(mix(0.35, 0.6, flat), 1.0, h));
-    d = remap01(shape * prof, 1.0 - cov, 1.0) * cov;
+    // a flat base (the cloud starts within a few metres of it) and a round top: higher up it takes more of the
+    // billows to make cloud, so a heap narrows into a dome and a tower into cauliflower turrets
+    // (a deck's top is lumpy: rolls and turrets a few hundred metres across, from the finer cells of the shape)
+    let topH = mix(1.0, 0.35 + 0.65 * smoothstep(0.15, 0.75, fbm), deck);
+    let prof = smoothstep(0.0, mix(0.035, 0.12, deck), h) * (1.0 - smoothstep(mix(0.80, 0.45, deck) * topH, topH, h));
+    let narrow = h * h * mix(0.55, 0.25, deck);
+    d = remap01(shape * prof, 1.0 - cov + narrow, 1.0) * min(cov * 1.6, 1.0);
+    // denser in the middle of a heap than at its rim, and the deck dense through
+    d = min(d * mix(1.6, 2.2, deck), 1.0);
   }
   if (inS) {
     let hs = (p.y - st.base) / max(st.top - st.base, 1.0);
@@ -152,9 +183,10 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
   if (detail > 0.01) {
     let dp = vec3f(wp.x, p.y - F.cam.w * 1.5, wp.y) / DTILE;
     let n = textureSampleLevel(tDetail, sRep, dp, lod);
-    let nf = n.r * 0.625 + n.g * 0.25 + n.b * 0.125;
+    // (mostly the largest cells: lumps tens of metres across read as cauliflower from afar, the finest as fur)
+    let nf = n.r * 0.72 + n.g * 0.22 + n.b * 0.06;
     let m = mix(nf, 1.0 - nf, clamp(h * 4.0, 0.0, 1.0));
-    d = remap01(d, m * 0.38 * detail, 1.0);
+    d = remap01(d, m * 0.40 * detail, 1.0);
   }
   return vec4f(d, h, o.z, shape);
 }
@@ -169,6 +201,8 @@ ${SKY}
 @group(1) @binding(3) var tWeather : texture_2d<f32>;
 @group(1) @binding(4) var sLin : sampler;
 @group(1) @binding(5) var sRep : sampler;
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f }
+@group(2) @binding(0) var<uniform> R : RU;
 ${CLOUD_FIELD}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
@@ -189,7 +223,8 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let detail = 1.0 - smoothstep(2500.0, 9000.0, t);
   var cl = cloudAt(p, lod, detail);
   let sig0 = F.sky[3].z;
-  var sigC = cl.x * sig0;
+  // (thinned round the eye: flying through a cloud is a mist that the figure can still be seen in)
+  var sigC = cl.x * sig0 * (0.18 + 0.82 * smoothstep(10.0, 90.0, t));
   var sigS = 0.0;               // smoke
   var sigR = 0.0;               // rain
   var boxLight = 1.0;
@@ -224,13 +259,13 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   var od = 0.0;
   if (sigC > 0.0) {
     let sd = F.sunDir.xyz;
-    let steps = select(2, 3, F.sky[3].w > 26.0);
-    var dl = 70.0; var tl = 0.0;
+    let steps = select(2, 3, F.sky[3].w > 16.0);
+    var dl = 45.0; var tl = 0.0;
     for (var k = 0; k < steps; k++) {
       tl += dl;
       let lp = p + sd * (tl - dl * 0.5);
       od += cloudAt(lp, lod + 0.5 + f32(k) * 0.7, 0.0).x * dl;
-      dl *= 3.2;
+      dl *= 3.6;
     }
     od *= sig0;
   }
@@ -238,15 +273,20 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
   // light scattered many times inside cloud: weaker and less sharply forward each time, but it gets deeper in
   var sunS = 0.0; var a = 1.0; var b = 1.0; var g = 1.0;
-  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.5; b *= 0.45; g *= 0.6; }
+  // (the later ones kept weak, so that the sides of the billows away from the sun stay shaded)
+  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.4; b *= 0.45; g *= 0.6; }
+  // and what diffuses through the whole of a thick cloud: the grey, not black, of a deck seen from under it
+  sunS += 0.26 * exp(-od * 0.025) * (0.55 + 0.45 * clamp(cl.y, 0.0, 1.0));
   // a cloud's edges toward the eye catch less of the light than its insides ("powder"), unless looking at the sun
   let powder = 1.0 - exp(-sigC * 260.0);
   sunS *= mix(1.0, 0.35 + 0.65 * powder, 0.75 * (0.5 - 0.5 * cosT));
   // light from the sky: blue from above at the tops, darker under the base; much darker in the storm
   let hgt = clamp(cl.y, 0.0, 1.0);
   let ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
-  let ambLow = (F.skyHorizon.rgb + F.skyTop.rgb) * 0.15 + F.fog.rgb * 0.06;
-  let amb = mix(ambLow, ambTop, sqrt(hgt)) * (1.0 - 0.6 * cl.z) * (0.55 + 0.45 * exp(-sigC * 40.0));
+  // (under the base the sky's blue is mostly hidden: a grey from the cloud above and the land below)
+  let ambG = dot(ambTop, vec3f(0.30, 0.59, 0.11));
+  let ambLow = mix(ambTop, vec3f(ambG), 0.7) * 0.42 + F.fog.rgb * 0.05;
+  let amb = mix(ambLow, ambTop * 0.62, sqrt(hgt)) * (1.0 - 0.6 * cl.z) * (0.62 + 0.38 * exp(-sigC * 40.0));
   var Lc = (sunL * sunS * mix(1.0, 0.45, cl.z) + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   for (var i = 0; i < 4; i++) {
@@ -271,16 +311,60 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   (*r).T *= Ts;
 }
 
+// The high layers, thin sheets far over the heaped clouds, laid behind everything else (two reads each, once per
+// ray): altocumulus in flocks some 3 km over the heaped clouds' base, cirrus in streaks along the wind at 7 km.
+// Both are thicker in the cloudier weather systems and drift faster than the clouds below.
+fn highLayers(r : ptr<function, Ray>) {
+  let ro = (*r).o; let rd = (*r).d;
+  if (rd.y <= 0.004) { return; }
+  let sunL = F.sunColor.rgb * F.sunColor.a;
+  let ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
+  let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+  for (var k = 0; k < 2; k++) {
+    let H = F.sky[3].x + select(3200.0, 6800.0, k == 1);
+    if (ro.y >= H) { continue; }
+    let t = (H - ro.y) / rd.y;
+    if (t > 70000.0) { continue; }
+    let wp = ro.xz + rd.xz * t + F.world.xy - F.sky[2].xy * (1.6 + 0.8 * f32(k));
+    let lod = log2(max(t * (*r).pix / 48.0, 1.0));
+    let wm = textureSampleLevel(tWeather, sRep, wp / (WTILE * 1.3) + vec2f(0.37, 0.61) * f32(k + 1), 1.0 + lod * 0.5);
+    var a = 0.0;
+    if (k == 0) {
+      let cov = clamp(F.sky[2].z * 0.6 + (wm.b - 0.5) * 1.3 + (wm.g - 0.5) * 0.5 - 0.12, 0.0, 1.0);
+      let s = textureSampleLevel(tShape, sRep, vec3f(wp.x / 2600.0, 0.5, wp.y / 2600.0), lod);
+      a = remap01(s.r * (0.55 + 0.45 * s.b), 1.0 - cov * 0.8, 1.0) * 0.9;
+    } else {
+      let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
+      let along = dot(wp, wd); let across = dot(wp, vec2f(-wd.y, wd.x));
+      let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 1500.0, 0.3), lod);
+      a = smoothstep(1.0 - cov, 1.05, n.a * 0.65 + n.r * 0.35) * 0.5;
+    }
+    // (seen edge on near the horizon a thin sheet is all haze)
+    a *= smoothstep(0.004, 0.05, rd.y);
+    if (a < 0.002) { continue; }
+    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.55)) * select(0.75, 0.6, k == 1) + ambTop * 0.9;
+    let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+    let dA = (*r).T * a;
+    (*r).C += dA * mix(L, (*r).air, amt);
+    if ((*r).d0 < 0.0) { (*r).d0 = t; }
+    (*r).dsum += t * dA; (*r).wsum += dA;
+    (*r).T *= 1.0 - a;
+  }
+}
+
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
-  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
-  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  // the half-size pixel this one stands for this frame (one of the four it covers: R.sub.xy)
+  let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
+  let ndc = vec2f(hp.x / R.sub.z * 2.0 - 1.0, 1.0 - hp.y / R.sub.w * 2.0);
+  let a = F.invViewProj * vec4f(ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(ndc, 0.25, 1.0);
   let rd = normalize(b.xyz / b.w - a.xyz / a.w);
   var r : Ray;
   r.o = F.cam.xyz; r.d = rd; r.C = vec3f(0.0); r.T = 1.0; r.d0 = -1.0; r.dsum = 0.0; r.wsum = 0.0;
   r.air = airColor(-rd); r.cosT = dot(rd, F.sunDir.xyz); r.pix = F.misc.w * 4.0;
   // a different start along the ray every frame and every pixel (interleaved gradient noise, turned by the golden ratio)
-  let jit = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715))) + F.misc.x * 0.61803399);
+  let jit = fract(52.9829189 * fract(dot(floor(hp), vec2f(0.06711056, 0.00583715))) + F.misc.x * 0.61803399);
   let ro = r.o;
   // the cloud layer: the stretch of the ray between its lowest base and its highest top
   let lo = cloudFloor(); let hi = cloudTopMax();
@@ -318,6 +402,7 @@ const MAXD = 46000.0;
       if (r.T < 0.01) { break; }
     }
   }
+  if (r.T > 0.01) { highLayers(&r); }
   let A = 1.0 - r.T;
   var o : MOut;
   o.light = vec4f(r.C, r.T);
@@ -328,15 +413,19 @@ const MAXD = 46000.0;
 }
 `;
 
-// Settles each frame's march into the history: what was there, moved to where it is seen now (by the camera's last
-// matrix and the window's last place in the world), held within what the new march finds around the pixel, and
-// blended with it. Also: the clouds' shadow on the land, made fresh each frame in layer 2.
+// Settles each frame's march into the history, at half the size of the main picture: what was there, moved to where
+// it is seen now (by the camera's last matrix and the window's last place in the world), held within what the new
+// march finds around the pixel, and blended with it. Each frame's march stands for one of the four half-size
+// pixels in each of its own: that one takes the new march; the other three keep their history, drawn slowly toward
+// the march read smoothly between its pixels (and take that alone where there is no history). Also: the clouds'
+// shadow on the land, made fresh each frame in layer 2.
 export const CLOUD_RESOLVE = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tMarch : texture_2d_array<f32>;
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f }
 // shift: the window's move since the last frame (x, z, m), how much of the new march to take, 1 if there is a history
 // size: the history's size (w, h), the march's (w, h); shadow: the shadow map's corner (world x, z), metres per texel
+// sub: which of the four half-size pixels the march took this frame (x, y), the half-size picture's size (w, h)
 @group(1) @binding(1) var<uniform> R : RU;
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
@@ -345,38 +434,49 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 }
 struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
 @fragment fn fs(v : SOut) -> ROut {
-  let pix = vec2i(v.pos.xy);
+  let hp = vec2i(v.pos.xy);
+  let qp = hp / 2;
   let mx = vec2i(R.size.zw) - 1;
-  let cur = textureLoad(tMarch, pix, 0, 0);
-  let curD = textureLoad(tMarch, pix, 1, 0);
-  // what the new march finds around this pixel: its mean and spread
-  var m1 = vec4f(0.0); var m2 = vec4f(0.0);
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-    let s = textureLoad(tMarch, clamp(pix + vec2i(x, y), vec2i(0), mx), 0, 0);
-    m1 += s; m2 += s * s;
-  } }
-  m1 /= 9.0; let sd = sqrt(max(m2 / 9.0 - m1 * m1, vec4f(0.0)));
+  let own = all(hp - qp * 2 == vec2i(R.sub.xy));
+  // the march read smoothly at this pixel from its four nearest samples (which stand at 2 q + sub + 0.5 in half-size
+  // pixels), and the range they span: the history is held within it (a little widened), so that the bounds change
+  // smoothly from pixel to pixel and do not show the march's own squares
+  let f = (vec2f(hp) - R.sub.xy) * 0.5;
+  let q0 = vec2i(floor(f)); let w = f - floor(f);
+  let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
+  let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
+  let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
+  let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
+  let up = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
+  let msz = vec2f(textureDimensions(tMarch).xy);
+  let upD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
+  let cq = clamp(qp, vec2i(0), mx);
+  let cur = select(up, textureLoad(tMarch, cq, 0, 0), own);
+  let curD = select(upD, textureLoad(tMarch, cq, 1, 0), own);
   var o : ROut; o.light = cur; o.depth = curD;
   if (R.shift.w < 0.5) { return o; }
+  let lo = min(min(a00, a10), min(a01, a11)); let hi = max(max(a00, a10), max(a01, a11));
+  let pad = (hi - lo) * 0.35 + 0.004;
   // where this pixel's cloud was seen last frame
-  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
-  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
+  let a = F.invViewProj * vec4f(ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(ndc, 0.25, 1.0);
   let rd = normalize(b.xyz / b.w - a.xyz / a.w);
   let A = 1.0 - cur.a;
   let dist = select(30000.0, curD.y / A * 1000.0, A > 0.02);
   let pw = F.cam.xyz + rd * dist + vec3f(R.shift.x, 0.0, R.shift.y);
   let clip = R.prevViewProj * vec4f(pw, 1.0);
   if (clip.w <= 0.0) { return o; }
-  let ndc = clip.xy / clip.w;
-  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let pn = clip.xy / clip.w;
+  let uv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return o; }
   let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
   var h = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
-  h = clamp(h, m1 - sd * 1.25 - 0.002, m1 + sd * 1.25 + 0.002);
+  h = clamp(h, lo - pad, hi + pad);
   // (moving fast across the picture, the history counts for less)
-  let moved = length((uv - (v.ndc * vec2f(0.5, -0.5) + 0.5)) * R.size.zw);
-  let k = clamp(R.shift.z + moved * 0.04, R.shift.z, 1.0);
+  let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
+  let k = clamp(select(0.03, R.shift.z, own) + moved * 0.02, 0.0, 1.0);
   o.light = mix(h, cur, k);
   o.depth = mix(hd, curD, k);
   return o;
@@ -394,7 +494,7 @@ ${FRAME}
 @group(1) @binding(4) var sLin : sampler;
 @group(1) @binding(5) var sRep : sampler;
 @group(2) @binding(0) var tMarch : texture_2d_array<f32>;
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f }
 @group(2) @binding(1) var<uniform> R : RU;
 ${CLOUD_FIELD}
 struct SOut { @builtin(position) pos : vec4f }
@@ -414,7 +514,8 @@ struct ShOut { @location(2) shade : vec4f }
     let t = (f32(i) + 0.5) / f32(n) * len;
     od += cloudAt(vec3f(xz.x, lo + 1.0, xz.y) + sd * t, 1.0, 0.0).x;
   }
-  let T = exp(-od * len / f32(n) * F.sky[3].z * 0.55);
+  // (strong: a heaped cloud's shadow is dark enough to read from high up; its edge soft, the map's texels 90 m)
+  let T = exp(-od * len / f32(n) * F.sky[3].z * 1.1);
   var o : ShOut; o.shade = vec4f(T, T, T, 1.0);
   return o;
 }

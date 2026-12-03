@@ -28,6 +28,7 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // (texels a side, metres a texel).
 export const CLOUD_STEPS = [30, 22, 15];
 const SHADOW_N = 256, SHADOW_TEXEL = 90;
+const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const MAX_CANVAS_PIXELS = 3.0e6;
 
 export class Engine {
@@ -62,10 +63,12 @@ export class Engine {
     this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
     // the clouds' picture: marched at a quarter of the main one's size along each side (two layers: light and
     // see-through, distance), settled into one of two histories that take turns (three layers: the same two, and
-    // the shadow map), which everything drawn afterwards reads
-    this.cloudDiv = 4;
-    this.cloudW = Math.ceil(this.cw / this.cloudDiv); this.cloudH = Math.ceil(this.ch / this.cloudDiv);
-    this.histW = Math.max(this.cloudW, SHADOW_N); this.histH = Math.max(this.cloudH, SHADOW_N);
+    // the shadow map), which everything drawn afterwards reads. The histories are at half the size: each frame's
+    // march takes one of the four half-size pixels in each of its own (a different one each frame, in turn), so
+    // the clouds' edges come out twice as sharp for the march's cost.
+    this.halfW = Math.ceil(this.cw / 2); this.halfH = Math.ceil(this.ch / 2);
+    this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
+    this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n) => {
       const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target });
       t.layers = []; for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: '2d', baseArrayLayer: l, arrayLayerCount: 1 }));
@@ -204,10 +207,13 @@ export class Engine {
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud,
       [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri]));
     const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
-    this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [f16, f16] });
-    this.cloudUBO = uniformBuffer(device, 'cloud history', 32);
+    this.cloudUBO = uniformBuffer(device, 'cloud history', 36);
     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
     this.bgResolve = bindGroup(device, 'cloud history', this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
+    // (the march reads the history's uniforms too: which of the four half-size pixels it takes this frame)
+    this.lMarchSub = layout(device, 'cloud march sub', [L.ubo(0, 'f')]);
+    this.bgMarchSub = bindGroup(device, 'cloud march sub', this.lMarchSub, [this.cloudUBO]);
+    this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud, this.lMarchSub], CLOUD_MARCH, { targets: [f16, f16] });
     this.pResolve = await renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] });
     this.pShadow = await renderPipeline(device, 'cloud shadow', [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] });
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
@@ -362,8 +368,9 @@ export class Engine {
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
-    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
-    this._skyUniforms(u, scene, cwv, chv);
+    const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
+    const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
+    this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
     const p = this.postUBO.data;
@@ -391,7 +398,7 @@ export class Engine {
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
-      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.draw(3); c.draws++; c.tris++;
+      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.setBindGroup(2, this.bgMarchSub); cp.draw(3); c.draws++; c.tris++;
       cp.end();
     }
     {
@@ -399,7 +406,7 @@ export class Engine {
       const rp = enc.beginRenderPass(this._resolvePass[cur]); c.passes++; if (timer) timer.mark(this._tResolve);
       if (this.parts.clouds) {
         rp.setBindGroup(0, this.bgFrames[prev]);
-        rp.setViewport(0, 0, cwv, chv, 0, 1); rp.setScissorRect(0, 0, cwv, chv);
+        rp.setViewport(0, 0, hwv, hhv, 0, 1); rp.setScissorRect(0, 0, hwv, hhv);
         rp.setPipeline(this.pResolve); rp.setBindGroup(1, this.bgResolve); rp.draw(3); c.draws++;
         rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1); rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
         rp.setPipeline(this.pShadow); rp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
@@ -491,15 +498,17 @@ export class Engine {
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
-  _skyUniforms(u, scene, cwv, chv) {
+  _skyUniforms(u, scene, hwv, hhv, cwv, chv) {
     const cam = scene.camera, sky = scene.sky, cl = sky.clouds || {}, wsky = scene.world.sky || {}, fx = this.skyFx;
     const W = this.histW, H = this.histH, wpos = this.worldPos, wx = wpos ? wpos[0] : u[380], wz = wpos ? wpos[1] : u[381];
     if (!this._groundAt || this._groundAt[0] !== wx || this._groundAt[1] !== wz) { this._groundTo = this._windowGround(); this._groundAt = [wx, wz]; }
     this.groundMean += (this._groundTo - this.groundMean) * Math.min(1, (scene.dt || 1 / 30) / 12);
     // 0: the part of the history in use
-    u[384] = cwv / W; u[385] = chv / H; u[386] = (cwv - 0.5) / W; u[387] = (chv - 0.5) / H;
+    u[384] = hwv / W; u[385] = hhv / H; u[386] = (hwv - 0.5) / W; u[387] = (hhv - 0.5) / H;
     // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
-    const base = this.groundMean + (cl.base || 900), sd = sky.sunDir, k = Math.max(base - 280 - cam.y, 0) / Math.max(sd[1], 0.12);
+    // (the heaped clouds' base: lower than each place names, so that a flyer, held under 1400 m over the sea, can fly
+    // into them and over the decks; the place's own figure still sets which places have them higher)
+    const base = this.groundMean + 300 + 0.45 * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - 280 - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
     u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
@@ -511,7 +520,7 @@ export class Engine {
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
     // 3: the base, how thick heaped cloud grows, how dense, steps along a ray
-    u[396] = base; u[397] = cl.thick || 900; u[398] = cl.sigma || 0.03; u[399] = CLOUD_STEPS[this.cloudQuality] || CLOUD_STEPS[0];
+    u[396] = base; u[397] = cl.thick || 900; u[398] = 1.5 * (cl.sigma || 0.03); u[399] = CLOUD_STEPS[this.cloudQuality] || CLOUD_STEPS[0];
     // 4..7: the powers: the storm, the whirls' turn, the winds' push, bent time's lag
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     u.set(fx.whirl, 404); u.set(fx.push, 408); u.set(fx.lag, 412);
@@ -521,9 +530,14 @@ export class Engine {
     const shiftX = wx - this._prevWorld[0], shiftZ = wz - this._prevWorld[1];
     const fresh = !this.cloudPrev || moved > 400 + Math.hypot(shiftX, shiftZ);
     r.set(this._prevVP, 0); r.set(this._prevCU, 16);
-    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.12; r[23] = fresh ? 0 : 1;
+    // (each half-size pixel gets a new march every fourth frame: it takes somewhat over a quarter of it)
+    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.28; r[23] = fresh ? 0 : 1;
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = 0;
+    // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the
+    // half-size picture's own size
+    const sub = SUB_ORDER[this.frameNo & 3];
+    r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
     this.device.queue.writeBuffer(this.cloudUBO, 0, r);
     this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
     this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
