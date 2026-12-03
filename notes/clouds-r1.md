@@ -123,7 +123,11 @@ textures.
 - **The menu's Reset** calls `engine.resetSky()`: the storm, the whirls' turn, the winds' push and bent time's lag
   are cleared, and the shadow map and history are made afresh. Before, a storm built to 1 kept its tower and shadow
   for up to 40 s. It is one call in main.js's reset branch.
-- **Storm-edge speckle:** being measured (a variant where the pixel the march took keeps at least 0.28 while a storm is up, against the current code, on the same merged build); the result follows in the next commit.
+- **Storm-edge speckle:** left as it is. The tried variant (the pixel the march took keeps at least 0.28 while a
+  storm is up) measured worse on the same merged build. Mean change per pixel over stormflick: 1.48 now, 1.72 with
+  the variant. Pixels changing by > 12: 0.65 % now, 0.75 % with it. Frame-to-frame rms at the storm's edge: 2.94
+  now, 3.27 with it. A wider clamp would let more ghosting through, so it was not tried. Rehearsals after the merge
+  at 899b975: prairie, snow and desert end errors: none.
 
 ## For the coordinator: merging
 
