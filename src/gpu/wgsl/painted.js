@@ -439,11 +439,12 @@ fn grassPatch(p : vec2f) -> vec3f {
         let wl = length(wnd); let wdir = normalize(F.wind.xy + vec2f(1e-4, 0.0));
         let gp = gw - F.drift.xy;
         let al = dot(gp, wdir); let cr = dot(gw, vec2f(-wdir.y, wdir.x));
-        let bend = flNoise(vec2f(cr / 260.0, al / 400.0), 58u) * 1.1 + flNoise(vec2f(cr / 90.0, al / 160.0), 59u) * 0.3;
+        let bend = flNoise(vec2f(cr / 260.0, al / 400.0), 58u) * 1.8 + flNoise(vec2f(cr / 90.0, al / 160.0), 59u) * 0.45;
         let band = 0.5 + 0.5 * sin((al / 55.0 + bend) * 6.2832);
-        let gust = smoothstep(0.25, 1.0, band) * smoothstep(0.35, 0.7, flNoise(vec2f(cr / 230.0, al / 150.0), 60u));
+        // (in clusters a couple of hundred metres across with calm between: bands everywhere at once read as corduroy)
+        let gust = smoothstep(0.3, 1.0, band) * smoothstep(0.52, 0.78, flNoise(vec2f(cr / 210.0, al / 170.0), 60u) * 0.75 + flNoise(vec2f(cr / 70.0, al / 60.0), 61u) * 0.25);
         let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
-        let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
+        let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - 0.5 * view.y) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
         gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
         gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
       }
