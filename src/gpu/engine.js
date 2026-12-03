@@ -619,11 +619,11 @@ export class Engine {
   }
 
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
-  // lag); the shadow map and the history are made afresh next frame.
+  // lag); the shadow map is marched afresh next frame. (The history is kept: started afresh it shows the start-up
+  // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   resetSky() {
     const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
     if (this._shadowRef) this._shadowRef.ok = false;
-    this.cloudPrev = null;
   }
 
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
@@ -697,5 +697,8 @@ export class Engine {
     for (const t of this.cloudHist || []) t.destroy();
     for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
+    // (and lets go of the old place's CPU side: the map's arrays, the simulation's kept pieces, the plants', flowers'
+    // and folk's blocks, so they can be freed while the next place is built)
+    this.map = null; this.sim = null; this.plants = null; this.flowers = null; this.folk = null;
   }
 }

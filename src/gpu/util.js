@@ -31,9 +31,12 @@ export const L = {
 };
 
 // The limits every shader is held to. The phone's probe (2026-11-30) reported for WebGPU: 48 sampled textures,
-// 16 samplers, 8 storage textures and 16 storage buffers per shader stage. The game stays inside WebGPU's
+// 16 samplers, 8 storage textures and 16 storage buffers per shader stage. The game's layouts stay inside WebGPU's
 // guaranteed minimums anyway (16 / 16 / 4 / 8), which is also the 16 textures per shader the brief warns about,
-// so a breach is a mistake in the game and stops it with a message while loading.
+// so a breach is a mistake in the game and stops it with a message while loading. (device.js asks the device for
+// more than these: 10 storage buffers, 8 storage textures and up to 24 sampled textures where the chip has them.
+// Those are what the device allows, not the design budget: layouts are still held to 8 and 4 here, and only the
+// ground's shader may use a 17th sampled texture, see sampledLimit below.)
 export const PHONE_LIMITS = { sampledTextures: 16, samplers: 16, storageTextures: 4, storageBuffers: 8, uniformBuffers: 12 };
 
 // The device's own limit on sampled textures per shader (set by device.js from what the device was given; 16 until
