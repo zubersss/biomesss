@@ -101,7 +101,7 @@ plain messages, decide technical questions yourself, ask only about money, accou
 - **The governor steers on work at full clock, not on time** (`src/core/governor.js`, third version, from the
   build 12 and build 15 benchmarks). The phone clocks its GPU down when the load is light, so "time until the
   GPU has finished" sits near 22 to 31 ms whatever is taken away. Work = (GPU busy time from the stopwatch) x
-  (clock, read off the `water depth` stage, whose work never changes: its time at full clock, learned in a burst
+  (clock, read off the `water depth` stage (round 1: now `sim: light`, since water depth rests on dry tiles), whose work never changes: its time at full clock, learned in a burst
   of pure load while loading, over its time now), per frame. Work is kept under a ceiling `cap` of **11 ms: what
   the warm phone sustained on the ladder**. It never goes above that (the aim is what the warm phone can keep
   giving, not what the cool one can). It is lowered when the GPU is busy for more than 80 % of the frame for a
@@ -437,7 +437,7 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
 - Lesson: the test browser's page (802 x 319) is even-sized. `tools/levels-test.cjs` now runs every level of
   every quality knob at odd page sizes and fails on any graphics warning. Run it after touching sizes or knobs.
 ### Benchmark, build 15 (16-bit fields, governor on work, ladder), 2026-11-30, full screen 3086 x 1440 at 120.5 Hz
-- Yardsticks learned while loading: reference stage (`water depth`) 0.52 ms at full clock; one load unit 0.098 ms.
+- Yardsticks learned while loading: reference stage (`water depth`; round 1: now `sim: light`) 0.52 ms at full clock; one load unit 0.098 ms.
 - **The ladder, cool:** no late frames up to 24.8 ms of work per frame (work = ms at full clock); late from 27.7.
   **The ladder after nine minutes:** the phone had capped its top clock at about half; no late frames up to
   13.1 ms of work, late from 15.0. So: **ceiling 11 ms** (`cap`), aim to fill 80 % of it.
@@ -1023,8 +1023,8 @@ here one by one. Merge notes that matter later:
   for wet, which counts ice as wet on purpose).
 - Beyond the window the land drawn is the coarse world plus made-up relief (painted.js `reliefHeight`); anything
   standing on far land must use `landAt` (shared as `LAND_WGSL`, as the far villages do), not the coarse height.
-- Terrain bindings: 21 is far light's storage buffer (the fragment stage already reads 15 textures; the phone's
-  limit is 16).
+- Terrain bindings: 21 is far light's storage buffer (the fragment stage then read 15 textures; the phone's
+  limit is 16. Round 1: it reads 16 of 16, no slot is free).
 What each session wrote follows, as written (their tests are in tools/tests and named in each part).
 
 ### World-scale features (2026-12-03, owner: "refine how things look from further up in the sky ... but mostly how much better things look from a distance")
@@ -1226,7 +1226,7 @@ and seen from the air, so relief reads instead of flat colour.
     prairie's gentle rolls are shown as plainly as the snow's ridges. Once, at load.
   - Packed four bytes a cell into one storage buffer: sunlit (all), sunlit (outside casters only), open sky, ridge.
     A **storage buffer, not a texture**, on purpose: the ground's fragment shader already reads 15 sampled textures
-    and the phone (and WebGPU's guaranteed minimum) allows 16; other sessions may need that last slot.
+    and the phone (and WebGPU's guaranteed minimum) allows 16; other sessions may need that last slot. (Round 1: that slot is taken; the terrain reads 16 of 16.)
 - `src/gpu/engine.js` (hook-up, 6 lines): creates FarLight after the coarse world's texture, binds its buffer to the
   terrain layout as binding 21 (fragment, read-only storage), and encodes its next pass each frame after the
   simulation's step.
@@ -1370,7 +1370,8 @@ out, for the map test), `src/gpu/engine.js` (the cloud passes and `_skyUniforms`
   10 % towers; desert 79 % clear, 20 % heaps; snow 20 % clear, 35 % heaps, 45 % decks.
 - **Lower, so a flyer can reach them.** The flyer's ceiling is 1400 m over the sea in the prairie and the desert;
   the clouds' base was 1190 and 1800 m. It is now the land's mean height + 300 + 0.45 x the place's base
-  (prairie about 860 m, desert 1140, snow 1110 over its window's mean), and fair heaps are a few hundred metres
+  (prairie about 860 m, desert 1140, snow 1110 over its window's mean; round 1: the base no longer follows the window: one
+  figure per world in the prairie and desert, the snow's 0.4 of a 12 km mean eased over 40 s, the start figures unchanged), and fair heaps are a few hundred metres
   deep (taller where the air builds), so from the ceiling one flies over decks and fair heaps, beside towers.
 - **Shapes**: a flat base (the cloud starts within a few metres of it); higher up it takes more of the billows to
   make cloud, so a heap narrows into a dome and a tower into turrets; denser through (x1.6 to 2.2, and the
@@ -1385,9 +1386,9 @@ out, for the map test), `src/gpu/engine.js` (the cloud passes and `_skyUniforms`
   6.8 km, each a single sheet read once per ray (two texture reads each), thicker in cloudier systems, faded edge-on.
 - **Shadows**: twice as dark (the extinction used for the shadow map x2, on top of the denser clouds); soft-edged
   from the 90 m texels; they move with the drift and read clearly from the air.
-- **Sharper picture for the same march**: the history is now at half the main picture's size (was a quarter).
+- **Sharper picture for the same march**: the history is now at half the main picture's size (was a quarter; round 1: march and history capped at RES_STEPS[2]'s size).
   The march stays at a quarter (same cost); each frame it takes one of the four half-size pixels under each of its
-  own, in turn (`SUB_ORDER` in `engine.js`). The resolve gives that pixel the new march (weight 0.28) and lets the
+  own, in turn (`SUB_ORDER` in `engine.js`). The resolve gives that pixel the new march (weight 0.28; round 1: max(0.18, 1/(n+1)), n the marches the pixel holds) and lets the
   other three keep their reprojected history, drawn slowly (0.03) toward the march read smoothly between its
   pixels; with no history they take that smooth read. The history is clamped to the range of the four march
   samples nearest it (widened by a third), which changes smoothly from pixel to pixel (a range per march pixel
