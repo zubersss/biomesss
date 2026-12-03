@@ -43,17 +43,28 @@ The architecture chosen (ultracode, so multi-agent):
    the phone report: picture pass attribution since build 44, page work and window-move hitches, simulation cost,
    measuring and the governor; each with a sceptic). The planner gets the phone report and the phone lenses'
    findings (`args: {phone, extra}`).
-   **Their results are in `AUDIT-222.md`** when that file exists. If it does not, the old session ran out before
-   they finished: re-run them (edit `SCR` at the top of each script to your scratchpad; they expect a server on
-   8080 serving dist/; run phone-report first, then audit-and-plan with `args: {phone: <the text of
-   phone-222.txt>, extra: <phone-report's returned lenses>}`), or skip straight to step 2 with your own plan built
-   from NOTES.md "Quick check, build 222".
-2. **Implement in about 10 parallel cloud sessions** (their own containers, so real parallelism; this container
-   can only run 2 agents and 2 browsers): `create_session` from `ccr-d59877e4-vnyh0i` with `outcome_branch`
-   `ccr-d59877e4-vnyh0i-<package>`, each told its package (goal, tasks, files it owns and must not touch,
-   acceptance checks), to write `notes/<package>.md` (what changed, before/after counts and pictures, risks), not to
-   publish, to merge `ccr-d59877e4-vnyh0i` into its branch before reporting, and to `send_message` the coordinating
-   session when done. Start the performance packages first.
+   **DONE (11:40 UTC): the results and the final plan are in `AUDIT-222.md`** (readable) and `tools/workflows/*.json`
+   (full text of every finding by id). 127 findings, 11 refuted by the sceptics; 10 packages: measure, governor,
+   window-move, terrain-mesh, ground-far, ground-paint, sky, folk, vegetation, sim-cost; 33 deferred with reasons.
+   The planner's honest outcome: this round ends the overload and the flight hitches (work at the floor from ~14.5 to
+   ~7.6-11 ms); sharpness rises to ~1.0-1.4 MP on the ground at best and stays near the floor flying high at worst; a
+   second wave is planned from the first trustworthy Quick check (package `measure`). Tell the owner exactly that.
+   Three taste questions went to the owner with the handover message (warmer phone for sharper picture; what to give
+   up first when flying high; cloud height): look for their answers in the conversation; `governor` keeps CAP_COOL
+   at 11 until they answer.
+2. **NEXT: implement in 10 parallel cloud sessions** (their own containers, so real parallelism; a container
+   can only run 2 workflow agents and 2 browsers): `create_session` from `ccr-d59877e4-vnyh0i` with `outcome_branch`
+   `ccr-d59877e4-vnyh0i-<package>`, one per package of AUDIT-222.md. Prompt each with: the project in two lines; "read
+   HANDOVER.md, NOTES.md 'Quick check, build 222', and AUDIT-222.md: your package `<name>` and the contracts C1-C7 in
+   the rationale; the full text of your findings is in tools/workflows/*.json by id (use the sceptic's better_fix where
+   given)"; change only the files/lines your package owns; keep the look unless the package says otherwise; run its
+   acceptance checks plus the unit tests and `bench-dry check` on all three places (must end "errors: none"); take
+   before/after pictures of what you touch; write `notes/<name>.md` (what changed, before/after numbers and pictures,
+   risks, what the owner should look for); commit and push only to your branch; never publish or touch gh-pages; no
+   pull requests; ask the owner nothing (put taste questions in the notes); before reporting merge
+   `ccr-d59877e4-vnyh0i` into your branch, rebuild and rerun the tests; then `send_message` the coordinating session
+   (give your session id) with branch, head commit, summary, numbers and risks. The `depends_on` lists are merge order
+   and contracts, so all ten can start at once; the coordinator merges in the plan's order.
 3. **Before each merge, an adversarial review** of the branch diff (a Workflow: reviewers try to break it: shader
    validity, other places, the grey test place, window shifts, governor, phone limits). Merge one at a time in the
    plan's order, build, unit tests.
