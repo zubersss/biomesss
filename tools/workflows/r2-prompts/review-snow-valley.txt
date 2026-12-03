@@ -1,0 +1,8 @@
+You are the independent, adversarial reviewer of the work package `snow-valley` of biomesss, round 2 (quality: the snow home valley as a glacial trough, near and from afar; a new mouth view). First read tools/workflows/reviewer-brief.md in the repository and follow it exactly (BEFORE on 8080 = dev branch, AFTER on 8081 = package branch with dev merged in, the three lenses, the report format). Do not change, push or publish anything.
+
+- Package branch: ccr-b27f577a-uc4k9k-snow-valley (head ae65b48 or later; review the head you check out, and at the end `git fetch` and say in your report whether the head moved).
+- Development branch: ccr-b27f577a-uc4k9k (head 5bdc1b3 or later).
+- The package's spec: the section "Package `snow-valley`" of PLAN-R2.md (read its "Since this plan was written" section too, and skim the other packages to know who owns what). The findings it addresses, in full: AUDIT-R2.md. The package's notes: notes/snow-valley.md on the package branch.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Go after what this package could break: its own claims (re-count them), the other places (prairie, desert, snow, ?place=test), window shifts, place changes, the menu's reset, the governor's levels, the phone's limits, and the look where it acts. Report only real defects this branch causes, each with a concrete failing case.
