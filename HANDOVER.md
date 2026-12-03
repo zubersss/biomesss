@@ -20,20 +20,24 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | package | session | branch | reviewer |
 |---|---|---|---|
 | sand-rest | session_01R5Bri1x4kZLNXB4ghHP2V8 | ccr-b27f577a-uc4k9k-sand-rest | |
-| far-flight | session_01R5Bri1YjZ4ThrUiWE7En3A | ccr-b27f577a-uc4k9k-far-flight | session_01R5Bri2zPwN3JFDmhHcaghd, session_01R5Bri3UDFrM4fBzawBPsPY |
-| air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | |
-| gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | session_01R5Bri1icPXHT4iXCccYSgd, session_01R5Bri49wgZND8XvKc41Dxu |
-| sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | session_01R5Bri2mr88vyZaDD2xednt |
-| village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv |
+| far-flight | session_01R5Bri1YjZ4ThrUiWE7En3A | ccr-b27f577a-uc4k9k-far-flight | session_01R5Bri2zPwN3JFDmhHcaghd, session_01R5Bri3UDFrM4fBzawBPsPY; MERGED 72f1e6e |
+| air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | session_01R5Bri4fPzVWJq7Y6WVxBQZ, session_01R5Bri3bptsns6HaASKG3Pi |
+| gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | session_01R5Bri1icPXHT4iXCccYSgd, session_01R5Bri49wgZND8XvKc41Dxu; MERGED fae31d0 |
+| sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | session_01R5Bri2mr88vyZaDD2xednt; MERGED 70315c9 |
+| village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv; MERGED cf8858a |
 | villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | session_01R5BrhzTUXfbnTJUXS8w2jj, session_01R5BrhzVBiYsi96RJrTQ1Nh |
-| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL |
+| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | session_01R5Bri3rNWRs3Ns1kijNqMF, session_01R5Bri3gs1xtbFBnaGwaidL; MERGED 98ad05d |
 | lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | session_01R5Bri3GwbdTG7o27JiuDYb |
 - **Round 3 audit** (started 19:27 UTC, early, on `ccr-b27f577a-uc4k9k-preview-r3` = dev + the seven round-2
   packages still in review, merged locally; prompts `tools/workflows/r3-prompts/audit-<lens>.txt`, leads
   `tools/workflows/r3-leads.md`): gpu session_01R5Bri3Tjjo2zWBBYJfPaZz, sim session_01R5Bri1ymSq9Q92Wtx5ZSo5,
   look-near session_01R5Bri4DYjeaknUSvw8MHLk, look-far session_01R5BrhzkUxzivrzLcJ7woZ6, integration
   session_01R5Bri2zcKsSzkbKHULLdVh, phone session_01R5Bri3SmSY8AiBw8oXaEg5, page session_01R5Bri3Uc5WhBAmc2sj1eZX,
-  owner session_01R5Bri1RyFq8UUsf1LosibU. Reports go into `AUDIT-R3.md`; the plan is made once round 2 is merged.
+  owner session_01R5Bri1RyFq8UUsf1LosibU. Reports are kept as they arrive in `tools/workflows/r3-audit/<lens>.md` and
+  put together in `AUDIT-R3.md`; the plan is made once round 2 is merged. Each report gets a SCEPTIC cloud session
+  (`tools/workflows/sceptic-brief.md`, prompts `r3-prompts/sceptic-<lens>.txt`) that tries to refute every finding by
+  measurement; its JSON verdicts replace the plan workflow's own read-only sceptics: gpu session_01R5Brhz2NvAgnYgXHQWCyxv,
+  phone session_01R5Bri1QoZxrgrBBWmUWbXG, owner session_01R5Bri1vdgPpwWAtH7yRzwC.
 - **How a round runs** (from round 2's middle on; the owner asked for the best quality whatever the token cost):
   1. Audit: eight auditor cloud sessions from round 3 (lenses gpu, sim, look near, look far and air, integration,
      phone rules and robustness, page and CPU work, owner's experience), each told to follow

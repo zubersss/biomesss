@@ -29,3 +29,5 @@ Check each against the build you audit; some may be fixed by the time you read t
   look-7 cloud holes (measure first); sky-1, sky-10; far-light leftovers and round 1's low look items.
 - The critic of round 2's plan: the round saved an estimated 0.45-1.1 ms against a 3-5 ms gap on the phone. Round 3
   should go after the biggest remaining costs.
+- Far roads at 600-900 m show as dashes at every far level and on both field grids: the road decal looks to dip under
+  the terrain's coarser far LOD mesh (villages-look session, pre-existing; not changed in round 2).
