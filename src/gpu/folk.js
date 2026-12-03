@@ -699,10 +699,12 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
 // What lies on the land, as drawn: each of the game's ground rows (GROUND_FLOATS) gets a third part, the stretch along
 // it that a piece covers (FIELDS in wgsl/folk.js). Fields within NEAR_FIELD m are drawn on a finer grid (6 x 24 cells
-// instead of 2 x 8: the coarse one let the land rise through them between its corners), and paths there are cut into
-// pieces of at most PATH_PIECE m; both while the far knob is at its levels 0-1 (engine.farFolk < 2: that knob owns
-// what it costs).
-const DRAW_FLOATS = 12, NEAR_FIELD = 400, PATH_PIECE = 24, MAX_NEAR_FIELDS = 512, MAX_GROUND_DRAW = MAX_GROUND + 1024;
+// instead of 2 x 8: the coarse one let the land rise through them between its corners), while the far knob is at its
+// levels 0-1 (engine.farFolk < 2: that knob owns what it costs). NEAR_FIELD lies where what the coarse grid cuts out of
+// a field is a pixel or less, so the switch does not show in flight (at 400 m it did: strips came and went). Paths and
+// roads are cut into pieces of PATH_PIECE m near the eye, longer with distance (PATH_GROW of it), on every knob level:
+// the pieces' cells stay about as many pixels long anywhere, so no step in that shows either.
+const DRAW_FLOATS = 12, NEAR_FIELD = 1500, PATH_PIECE = 24, PATH_GROW = 0.06, MAX_NEAR_FIELDS = 512, MAX_GROUND_DRAW = MAX_GROUND + 1024;
 // A roof's rise over the walls (m) for each house style at its canonical size (adobe, log cabin, timber house, barn,
 // well, tent), and what it is stretched with: 1 the house's depth over the canonical 5 / 5 / 5.5, 2 the width over 9,
 // 0 nothing (as HOUSES stretches its roof)
@@ -1036,15 +1038,15 @@ export class FolkDraw {
       // (the rim a field or road grows far off, to stay a pixel or two wide, is part of its box: about 1.2 pixels)
       const d = Math.max(hyp(x - cx, z - cz) - R, 0), rim = Math.max(0.6, hyp(d, cy - y1) * 0.0025);
       if (P && !boxSeen(P, x - R - rim, y0, z - R - rim, x + R + rim, y1, z + R + rim)) { culled++; continue; }
-      const kind = Math.round(G[o + 3]), near = fine && d < NEAR_FIELD;
-      if (near && kind !== 0 && nb < MAX_NEAR_FIELDS) {
+      const kind = Math.round(G[o + 3]);
+      if (kind !== 0 && fine && d < (this.nearField ?? NEAR_FIELD) && nb < MAX_NEAR_FIELDS) {
         const b = nb++ * DRAW_FLOATS;
         for (let k = 0; k < 8; k++) B[b + k] = G[o + k];
         B[b + 8] = -hl; B[b + 9] = hl; B[b + 10] = 0; B[b + 11] = 0;
         continue;
       }
-      // (a near path: in pieces of at most PATH_PIECE m, as long as there is room)
-      let pieces = near && kind === 0 ? Math.ceil(2 * hl / PATH_PIECE) : 1;
+      // (a path: in pieces of PATH_PIECE m near the eye, longer further off, as long as there is room)
+      let pieces = kind === 0 ? Math.ceil(2 * hl / Math.max(PATH_PIECE, d * PATH_GROW)) : 1;
       if (na + pieces > MAX_GROUND_DRAW) pieces = 1;
       if (na >= MAX_GROUND_DRAW) break;
       for (let p = 0; p < pieces; p++) {

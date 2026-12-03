@@ -6,12 +6,22 @@ tools/tests/villages-view.js. Nothing outside them was touched.
 
 ## What changed and why
 
-**Fields (look-2).** Fields within 400 m of the eye are now drawn on a 6 x 24 grid (new pipeline 'village ground near',
+**Fields (look-2).** Fields within 1500 m of the eye are now drawn on a 6 x 24 grid (new pipeline 'village ground near',
 `FIELDS_NEAR`). Far rows keep the 2 x 8 grid. On 2 x 8, the land rose between the grid corners and cut fields in two:
 strips of grass ran across wheat, and yards sank in places. Both grids come from one WGSL template
 (`fieldsWgsl(gx, gy)`), so both pipelines are created at load. I used no override constants because util.js's
 `renderPipeline` cannot pass them.
-- **Paths near the eye** are cut into pieces of at most 24 m, drawn on the coarse grid. Each piece carries a third
+- **Why 1500 m, not 400 (review fix).** At 400 m the switch showed in ordinary flight: each field flipped between cut
+  and whole as it crossed 400 m, and strips a few pixels wide came and went at 300-450 m. Coarse and fine pictures
+  side by side (prairie home village, rows held) still differ at 600 m (a notch in the wheat field), barely at 900 m,
+  and by 1500 m a field 30 m wide is about 9 px, with any notch at or under a pixel. So the switch lies there, with no
+  hysteresis needed. It costs little because the frustum cull keeps near fields few. Near fields counted at R = 400 /
+  1500 m: 10 / 10 at 160 m back, 0 / 10 at 600 m back, 0 / 10 at 900 m, 0 / 10 at 1300 m, 1 / 8 at 1000 m up. Each is
+  864 vertices instead of 96 (+768).
+- **Paths and roads** are cut into pieces, drawn on the coarse grid: 24 m near the eye, longer with distance
+  (`max(24, 0.06 x d)` m; a game piece is at most about 160 m), on every knob level. The cells then stay about as many
+  pixels long anywhere, so no step in that shows either. At far-knob level 2 the road no longer breaks where it crosses
+  the stream (it used to be uncut there). Each piece carries a third
   vec4, the stretch along the whole rectangle that it covers. The shader then works out every pattern, edge and pixel
   size in the whole rectangle's own coordinates. The pieces meet with no seam and no double alpha, and only the
   rectangle's real ends get the soft rim.
@@ -22,8 +32,20 @@ strips of grass ran across wheat, and yards sank in places. Both grids come from
   `FolkDraw.shift` by construction.
 - **Draw order.** Near fields are drawn before the coarse rows. The game writes a village's fields before its paths and
   roads, and the first version (near fields drawn last) painted fields over the paths crossing them.
-- **The far knob owns the cost.** The fine grid and the path cutting are used only while `engine.farFolk < 2` (far-knob
-  levels 0-1). At level 2 everything is drawn as before: one coarse draw of every row, uncut.
+- **The far knob owns the cost.** The fine grid is used only while `engine.farFolk < 2` (far-knob levels 0-1). At level
+  2 every field is on the coarse grid. The paths' pieces are on every level: they are coarse-grid instances, about 50-90
+  a view (5-9k vertices).
+- **Ground vertices, prairie, rows held** (eye back from the home village / up; base, the 400 m version, now):
+  - 160 / 60 m: 37,920, 33,600, 35,616
+  - 330 / 60 m: about 37,000, 28,416, 30,528
+  - 600 / 80 m: about 37,000, 17,856, 27,456
+  - 900 / 120 m: about 37,000, 16,320, 25,824
+  - 1300 / 150 m: about 37,000, 15,552, 23,232
+  - 1500 / 1000 m: 37,248, 15,264, 21,024
+
+  So the review fix costs +2k to +10k vertices against the 400 m version, and the total stays under base everywhere
+  (the cull pays for it). By the earlier estimate (26-52k field vertex invocations about 0.02-0.06 ms), that is about
+  +0.01 ms, only near villages, owned by the far knob.
 - **Crawling rows:** `mpp = max(k2.y, max(fwidth(loc.x), fwidth(loc.y)))`. The rows vary across a field, and the old
   footprint was measured only along it.
 - The 1.005 depth nudge is kept.
@@ -139,6 +161,8 @@ build-number label (the only differing box is 44..109 x 522..535).
 - `near-noon.jpg`: the village from 28 m up at the place's own sun. The houses cast shadows away from the sun, the
   smoke is a fainter wisp, and the trodden yards lie whole on the land.
 - `near-lowsun.jpg`: the same at a low sun (`&sunel=0.3`): long shadows from houses and people.
+- `switch-600m.jpg`: the home village from 600 m back and 80 m up, rows held: the coarse grid (what the 400 m switch
+  drew here) | the fine grid (drawn here now). The wheat field right of the road has a notch on the coarse grid.
 - `desert-near.jpg`, `snow-near.jpg`: the desert and snow home villages from 28 m up. The smoke is shorter and fainter.
   In the snow valley the houses stand in the mountain's shadow, so they cast none (by design: no double dark).
 
@@ -163,8 +187,12 @@ build-number label (the only differing box is 44..109 x 522..535).
   them anyway in the game's order, fields before paths).
 - **Box sizes:** if a creature grows bigger far off than the boxes allow, it could pop at the screen edge. The boxes use
   the same growth formulas as the shaders, plus 0.5 m.
-- **The knob step at farFolk 1 -> 2** switches near fields from the fine to the coarse grid at once. That is the old
-  look, a small pop, only when the governor steps.
+- **The knob step at farFolk 1 -> 2** switches fields within 1500 m from the fine to the coarse grid at once. That is
+  the old look, a small pop of strips in fields within about 600 m, only when the governor steps. In flight there is
+  no switch to see (it lies at 1500 m).
+- **Far roads dashed (not changed here):** a road 600-900 m off shows as dashes, the same on every level and on the
+  fine and coarse grids. It looks like the decal dipping under the land's coarser far mesh (terrain LOD), not the
+  decal's own grid. A distance-scaled lift would be the fix, in a later package.
 
 ## For the coordinator when merging
 
@@ -181,5 +209,6 @@ build-number label (the only differing box is 44..109 x 522..535).
 - **New FolkDraw fields** for tests: `cull`, `stats` (culled counts, near fields, path pieces, idxVerts, groundVerts).
 - **Conflict-prone spots:** tools/tests/villages-view.js is rewritten (village-grass's notes run it, not edit it). In
   src/game/folk.js, only `_answer`, its 3 callers, `_sleep`'s first line, one comment and the `_blendAct` call changed.
-- **Not yet done:** village-grass is not on the development branch yet, so its test (tools/tests/village-grass.js on
-  the merged tree) is still to run after both merge.
+- **village-grass.js on the merged tree** (dev 3e08dcc+ merged): the same numbers as village-grass's notes in every
+  view (yard yaw 0: 29,059 → 9,961, 19,098 culled, 0 off-row; the moved farm: 4,589 culled), 0 uploads while still,
+  0 pipelines after load.
