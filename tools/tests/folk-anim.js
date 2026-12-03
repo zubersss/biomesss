@@ -62,6 +62,14 @@ if (sets.includes('acts')) {
     { act: 6, chore: 10, seed: 0.92 }, { act: 1, seed: 0.27 }, { hurt: 1, seed: 0.64 }], 1.0);
   await view('acts', ...at(0, 0), Y, 0.1, 6.5);
 }
+if (sets.includes('puzzle')) {
+  // puzzled (looking about, scratching the head, shrugging: its own cycle of 5.2 s, see folkpose.js), and cowering;
+  // the clock is set so each shows the part of its cycle wanted
+  const T = 100, seedAt = c => ((((c - T / 5.2) / 3) % 1) + 1) % 1;
+  g.engine.time = T;
+  line([{ act: 4, seed: seedAt(0.15) }, { act: 4, seed: seedAt(0.56) }, { act: 4, seed: seedAt(0.88) }, { act: 4, seed: seedAt(0.6), kind: 2, weapon: 1 }, { act: 3, yaw: face + 0.6 }, { act: 3, kind: 1, yaw: face - 0.5 }], 1.0);
+  await view('puzzle', ...at(0, 0), Y, 0.15, 4.6);
+}
 if (sets.includes('chores')) {
   line([{ act: 6, chore: 1, yaw: side }, { act: 6, chore: 2, yaw: side, seed: 0.73 }, { act: 6, chore: 3, yaw: side, seed: 0.35 }, { chore: 4, speed: 1.3, phase: 1, yaw: side, seed: 0.52 },
     { chore: 5, speed: 1.2, phase: 2, seed: 0.92 }, { chore: 6, speed: 1.2, phase: 3, yaw: side, seed: 0.27 }, { act: 6, chore: 11, kind: 1, seed: 0.3 }], 1.15);

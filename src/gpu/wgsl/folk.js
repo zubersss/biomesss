@@ -99,7 +99,8 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
 // Instance (see PeoplePoser.pose): 0 x, y, z, yaw | 1 size, own number, on fire, burnt | 2 frozen, wet, struck, kind
 // + 4 * weapon + 16 * held | 3 the body's pitch, roll, offset x, y | 4 pelvis lowered, sideways, turned, rolled | 5 spine lean,
 // twist, bend, shoulders up | 6 head turn, pitch, tilt, bowstring drawn | 7, 8 legs: swing, roll, knee, foot |
-// 9, 10 arms: swing, roll, elbow, twist | 11 wrists left and right (two turns each, packed), the body's offset z, -.
+// 9, 10 arms: swing, roll, elbow, twist | 11 wrists left and right (two turns each, packed), the body's offset z,
+// what it wears (packed: see PeoplePoser.outfit).
 // (kind + 4 * weapon + 16 * what is held: 0 nothing, 1 a stone, 2 a jar on the head, 3 a bucket, 4 firewood, 5 a hoe, 6 an axe)
 export const PEOPLE = /* wgsl */`
 ${HEAD}
@@ -195,51 +196,21 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   let scale = max(i1.x, 0.05); let seed = i1.y; let heat = clamp(i1.z, 0.0, 1.0); let frozen = clamp(i2.x, 0.0, 1.0);
   let biome = i32(U.info.x + 0.5);
   let t = F.cam.w;
-  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
-  let h4 = hash1(seed * 23.9 + 11.0); let h5 = hash1(seed * 5.77 + 17.0); let h6 = hash1(seed * 41.3 + 23.0);
   let guard = kind == 2 || kind == 3; let child = kind == 1;
-  let fork = weapon == 3 && h4 < 0.6;
+  let fork = weapon == 3 && fract(seed * 7.77) < 0.6;
   // how big a pixel is there (m): far off, small parts are left out and the body thickens to stay a pixel or two wide
   let px = dist * F.misc.w;
   let far = smoothstep(0.035, 0.12, px);
 
-  // ---- what this one wears (by the place, its kind and its own number)
-  // robe: how low the skirt, robe or coat reaches (0 none); hat (1 straw, 2 felt, 10.. see coverShape); hair: 0 short,
-  // 1 long, 2 a bun, 3 a braid; pat: bits drawn on the body (1 belt, 2 vest, 4 braces, 8 apron, 16 sash, 32 fur
-  // trim); face: bits (1 beard, 2 rosy cheeks, 4 moustache)
-  var robe = 0.0; var hat = 0; var scarf = false; var hair = 0; var pat = 1; var face = 0; var flaps = false;
-  let fem = h1 < 0.45 && !guard;
-  if (biome == 1) {
-    robe = select(0.07, 0.3, child);
-    pat = 16;
-    if (fem) { hat = select(0, 16, h2 < 0.9 && !child); hair = select(3, 1, h6 < 0.5); }
-    else { hat = select(select(0, 10, h2 < 0.85), 15, h6 < 0.38); }
-    if (guard) { hat = select(15, 13, kind == 3); pat = 16 + 2; }
-    face = select(0, 1 + 4, !fem && !child && h3 < 0.5);
-  } else if (biome == 2) {
-    robe = select(select(0.42, 0.5, h1 < 0.4), 0.36, child);
-    hat = select(select(0, 13, h2 < 0.97), 11, h2 < 0.72); flaps = h6 < 0.6;
-    if (kind == 2) { hat = 12; } if (kind == 3) { hat = 13; }
-    scarf = h3 < 0.7; pat = 1 + 32;
-    face = 2 + select(0, 1, !fem && !child && h4 < 0.45);
-    hair = select(0, 3, fem && h6 < 0.5);
-  } else {
-    if (fem) {
-      robe = select(0.07, 0.28, child);
-      hat = select(0, 14, h2 < 0.5 && !child);
-      hair = select(select(1, 2, h6 < 0.5), 3, child && h6 < 0.6);
-      pat = 1 + select(0, 8, h3 < 0.6 && !child);
-    } else {
-      hat = select(0, select(2, 1, h2 < 0.55), h2 < 0.85);
-      pat = 1 + select(0, 2, h3 < 0.35) + select(0, 4, h3 >= 0.35 && h3 < 0.6);
-      face = select(0, select(4, 1, h4 < 0.5), h4 < 0.4 && !child);
-      scarf = h3 > 0.85;
-    }
-    if (kind == 2) { hat = 12; pat = 1 + 2; } if (kind == 3) { hat = 13; pat = 1; }
-  }
-  if (child && hat != 11) { hat = select(0, hat, h2 < 0.25); }
-  if (hat >= 10 && hat != 14 && hat != 15) { hair = 0; }
-  if (hat == 15 && hair == 1) { hair = 0; }
+  // ---- what this one wears (chosen by PeoplePoser.outfit, packed in i11.w): robe how low the skirt, robe or coat
+  // reaches (0 none); hat (1 straw, 2 felt, 10.. see coverShape); hair 0 short, 1 long, 2 a bun, 3 a braid; pat: bits
+  // drawn on the body (1 belt, 2 vest, 4 braces, 8 apron, 16 sash, 32 fur trim); face: bits (1 beard, 2 rosy cheeks,
+  // 4 moustache)
+  let ob = i32(i11.w + 0.5);
+  let hat = ob & 31; let hair = (ob >> 5) & 3; let scarf = ((ob >> 7) & 1) == 1; let flaps = ((ob >> 8) & 1) == 1;
+  let fem = ((ob >> 9) & 1) == 1; let face = (ob >> 10) & 7; let pat = (ob >> 13) & 63;
+  var robes = array<f32, 8>(0.0, 0.07, 0.28, 0.3, 0.36, 0.42, 0.5, 0.1);
+  let robe = robes[(ob >> 19) & 7];
 
   // ---- which parts show
   var show = true;
@@ -263,6 +234,9 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   else if (part == 25) { show = weapon == 2 && i6.w > 0.01; }
   if (part == 12 && far > 0.5) { show = false; }
   if (!show) { o.pos = hidden(); return o; }
+  // (its own numbers, for colours and build: only for what shows)
+  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
+  let h4 = hash1(seed * 23.9 + 11.0); let h5 = hash1(seed * 5.77 + 17.0); let h6 = hash1(seed * 41.3 + 23.0);
 
   // ---- reshaping: the build, the hat, the robe's length, the hair, a child's bigger head, a shell of ice
   var q = p0; var nn = n0;

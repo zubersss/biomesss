@@ -654,6 +654,7 @@ export class FolkDraw {
     const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : 0, place = PLACES[placeIx];
     // the place, its clothes and its animals
     this.ubo = uniformBuffer(device, 'folk', 4 + 160 + 640);
+    this.poser.biome = placeIx;
     const u = this.ubo.data;
     u[0] = placeIx; u[1] = [1, 1.8, 1.3][placeIx];
     PEOPLE_PALETTE[place].forEach((c, i) => u.set(c, 4 + i * 4));
@@ -677,7 +678,7 @@ export class FolkDraw {
     this.mShots = upload('folk thrown things', buildShots());
     this.mHouses = upload('folk houses', buildHouses());
     // (triangles a member shows, at most, for the counts: the rest of its mesh is other kinds' parts, folded away)
-    this.shown = [400, 460, 80, 130, 32];
+    this.shown = [720, 460, 80, 130, 32];
     this._meshes = [this.mPeople, this.mBeasts, this.mSmall];
     const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.bCreatures = device.createBuffer({ label: 'folk creatures', size: MAX_CREATURES * CREATURE_FLOATS * 4, usage: VB });
@@ -740,8 +741,8 @@ export class FolkDraw {
       // the shadow: round, longer as it lies down, fading as it rises off the ground
       const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, above = y - Cr[o + 22];
       const cs = Math.cos(yaw), sn = Math.sin(yaw);
-      let hl, hw, dark = 0.5, ox = 0, oz = 0;
-      if (f === FAMILY_PEOPLE) { const pxm = Math.sqrt(d2) * mpp, gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); hl = (0.30 + 0.62 * tilt) * sc * gr; hw = (0.30 + 0.05 * tilt) * sc * gr; oz = 0.85 * tilt * sc * gr; }
+      let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1;
+      if (f === FAMILY_PEOPLE) { const pxm = Math.sqrt(d2) * mpp; gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); hl = (0.30 + 0.62 * tilt) * sc * gr; hw = (0.30 + 0.05 * tilt) * sc * gr; oz = 0.85 * tilt * sc * gr; }
       else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; hl = 0.20 * sc * big; hw = (kind === 18 ? 0.17 : 0.10) * sc * big; dark = 0.42; }
       else { const a = ANIMALS[kind]; hl = a.body[0] * 0.62 * sc; hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc; dark = 0.55; }
       dark *= 1 - smooth(0.2, kind === 18 ? 6 : 3.5, above);
@@ -758,7 +759,7 @@ export class FolkDraw {
         let hy, hz, ring;
         if (f === FAMILY_PEOPLE) {
           const fa = tilt * Math.PI / 2, c = Math.cos(fa), s = Math.sin(fa);
-          hy = 1.615 * c + 0.12 * s; hz = 1.615 * s - 0.12 * c + 0.12; ring = 0.2;
+          hy = (1.615 * c + 0.12 * s) * gr; hz = (1.615 * s - 0.12 * c + 0.12) * gr; ring = 0.2;   // (far off, people are drawn larger)
           if (kind === 1) hy = 1.5 * c + 0.12 * s + 0.14 * c;
         } else if (f === FAMILY_SMALL) { hy = 0.24 * (kind === 18 ? this.ubo.data[1] : 1); hz = -0.12; ring = 0.14; }
         else { const hp = this._head[kind], a = ANIMALS[kind]; hy = hp[0] + (a.body[2] * 0.5 + a.head[1] - hp[0]) * tilt; hz = hp[1]; ring = Math.max(0.2, a.head[1] * 1.6); }

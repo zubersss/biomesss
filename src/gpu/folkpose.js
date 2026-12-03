@@ -153,7 +153,8 @@ function legIK(P, side, target, foot) {
 // Actions: 0 nothing (walking, standing, a carried thing), 1 panic (or burning, when on fire), 2 attack, 3 cowering,
 // 4 puzzled, 5 getting up, 6 a chore (15 says which). Chores (15): 1 hoeing, 2 chopping wood, 3 gathering from the
 // ground, 4 a jar on the head, 5 a bucket, 6 firewood on the shoulder, 7 arms folded, 8 hands on hips, 9 hands behind
-// the back, 10 waving, 11 a child hopping about. With an attack, 15 is 1 for a throw (a spear thrown, not thrust).
+// the back, 10 waving, 11 a child hopping about; 20: in deep water. With an attack, 15 is 1 for a throw (a spear thrown,
+// not thrust).
 export const CHORE = { HOE: 1, CHOP: 2, GATHER: 3, JAR: 4, BUCKET: 5, LOGS: 6, FOLD: 7, HIPS: 8, BACK: 9, WAVE: 10, HOP: 11 };
 // what is held (the shader's prop): 0 none, 1 stone, 2 jar on the head, 3 bucket, 4 firewood, 5 hoe, 6 axe
 const PROP_STONE = 1, PROP_JAR = 2, PROP_BUCKET = 3, PROP_LOGS = 4, PROP_HOE = 5, PROP_AXE = 6;
@@ -473,6 +474,16 @@ function load(P, o) {
   }
 }
 
+function swim(P, o) {
+  const { t, seed } = o, f = t * 4 + seed * 9;
+  P[DROP] = 0.05; P[LEAN] = 0.25; P[HP] = -0.25; P[HY] *= 0.5; P[TWIST] = 0.05 * Math.sin(f); P[PYAW] = 0; P[PROLL] = 0; P[SWAY] = 0;
+  for (const side of [-1, 1]) {
+    const A = side < 0 ? LA : RA, G = side < 0 ? LL : RL, k = Math.sin(f + (side > 0 ? 0 : 0.4));
+    P[A] = 1.2 + 0.25 * k; P[A + 1] = 0.75 + 0.35 * k; P[A + 2] = 0.6 - 0.25 * k; P[A + 3] = 0.3;
+    P[G] = 0.35 + 0.3 * Math.sin(f * 1.3 + (side > 0 ? PI : 0)); P[G + 1] = 0.1; P[G + 2] = -0.5 - 0.3 * Math.sin(f * 1.3 + (side > 0 ? PI : 0)); P[G + 3] = -0.6;
+  }
+}
+
 // Knocked over: thrown onto the back, limbs flung; lying sprawled. Getting up: sitting up, onto a knee, up.
 function lying(P, o, k) {
   // the sprawl (as the body lies, in its own frame)
@@ -559,6 +570,55 @@ function airborne(P, o, k) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// What a person wears, by the place (0 prairie, 1 desert, 2 snow), its kind and its own number, packed for the shader:
+// hat (5 bits: 1 straw, 2 felt, 10 head cloth with a cord, 11 fur hat, 12 helmet, 13 hood, 14 bonnet, 15 turban,
+// 16 a woman's head scarf), hair (2: short, long, a bun, a braid), a scarf (1), fur hat's flaps down (1), a woman's
+// clothes (1), face (3: 1 beard, 2 rosy cheeks, 4 moustache), patterns (6: 1 belt, 2 vest, 4 braces, 8 apron, 16 sash,
+// 32 fur trim), robe (3: how low a skirt, robe or coat reaches, an index into the shader's table)
+const ROBE = { none: 0, dress: 1, child: 2, childRobe: 3, coatChild: 4, coat: 5, longCoat: 6 };
+export function outfit(biome, kind, seed) {
+  const h = k => hash(seed * 7.13 + k * 3.7);
+  const h1 = h(1), h2 = h(2), h3 = h(3), h4 = h(4), h6 = h(6);
+  const guard = kind === 2 || kind === 3, child = kind === 1, fem = h1 < 0.45 && !guard;
+  let robe = 0, hat = 0, scarf = 0, hair = 0, pat = 1, face = 0, flaps = 0;
+  if (biome === 1) {
+    // the desert: long robes with a sash; men in head cloths with a cord or turbans, women in coloured head scarves
+    robe = child ? ROBE.childRobe : ROBE.dress; pat = 16;
+    if (fem) { hat = h2 < 0.9 && !child ? 16 : 0; hair = h6 < 0.5 ? 1 : 3; }
+    else hat = h6 < 0.38 ? 15 : h2 < 0.85 ? 10 : 0;
+    if (guard) { hat = kind === 3 ? 13 : 15; pat = 16 + 2; }
+    face = !fem && !child && h3 < 0.5 ? 1 + 4 : 0;
+  } else if (biome === 2) {
+    // the snow: fur-trimmed coats to the knee, fur hats (flaps down or up) or hoods, scarves, rosy cheeks
+    robe = child ? ROBE.coatChild : h1 < 0.4 ? ROBE.longCoat : ROBE.coat;
+    hat = h2 < 0.72 ? 11 : h2 < 0.97 ? 13 : 0; flaps = h6 < 0.6 ? 1 : 0;
+    if (kind === 2) hat = 12; if (kind === 3) hat = 13;
+    scarf = h3 < 0.7 ? 1 : 0; pat = 1 + 32;
+    face = 2 + (!fem && !child && h4 < 0.45 ? 1 : 0);
+    hair = fem && h6 < 0.5 ? 3 : 0;
+  } else {
+    // the prairie: women in long dresses (aprons, bonnets), men in shirts and trousers (vests or braces, straw or
+    // felt hats, beards)
+    if (fem) {
+      robe = child ? ROBE.child : ROBE.dress;
+      hat = h2 < 0.5 && !child ? 14 : 0;
+      hair = child && h6 < 0.6 ? 3 : h6 < 0.5 ? 2 : 1;
+      pat = 1 + (h3 < 0.6 && !child ? 8 : 0);
+    } else {
+      hat = h2 < 0.85 ? (h2 < 0.55 ? 1 : 2) : 0;
+      pat = 1 + (h3 < 0.35 ? 2 : 0) + (h3 >= 0.35 && h3 < 0.6 ? 4 : 0);
+      face = h4 < 0.4 && !child ? (h4 < 0.2 ? 1 : 4) : 0;
+      scarf = h3 > 0.85 ? 1 : 0;
+    }
+    if (kind === 2) { hat = 12; pat = 1 + 2; } if (kind === 3) { hat = 13; pat = 1; }
+  }
+  if (child && hat !== 11 && h2 >= 0.25) hat = 0;
+  if (hat >= 10 && hat !== 14 && hat !== 15) hair = 0;
+  if (hat === 15 && hair === 1) hair = 0;
+  return hat | hair << 5 | scarf << 7 | flaps << 8 | (fem ? 1 : 0) << 9 | face << 10 | pat << 13 | robe << 19;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Each person's memory between frames (by its slot): what it did last, how far the change has blended, its clock
 // and how fast it is turning.
 class Mind {
@@ -569,7 +629,7 @@ class Mind {
 const tmpA = new Float32Array(N), tmpB = new Float32Array(N);
 
 export class PeoplePoser {
-  constructor(max) { this.minds = Array.from({ length: max + 1 }, () => new Mind()); }
+  constructor(max) { this.minds = Array.from({ length: max + 1 }, () => new Mind()); this.biome = 0; }
 
   // Writes one person's row for the shader (PERSON_FLOATS at `o` of `out`) from its row from the game (24 at `r` of
   // `row`) at time `now` (s).
@@ -633,6 +693,8 @@ export class PeoplePoser {
         act(P, a, ctx);
         if (m.blend < 1) blendPose(B, P, smooth(0, 1, m.blend));
       } else act(P, a, ctx);
+      // in deep water: treading water, the arms sculling and the legs kicking (whatever else it was at)
+      if (extra === 20 && a !== 5) swim(P, ctx);
       // struck: a flinch
       const hurt = clamp(row[r + 18], 0, 1);
       if (hurt > 0) { P[LEAN] -= 0.25 * hurt; P[HP] -= 0.3 * hurt; P[LA] += 0.5 * hurt; P[RA] += 0.5 * hurt; P[SHRUG] += 0.04 * hurt; }
@@ -663,6 +725,6 @@ export class PeoplePoser {
     W[o + 20] = P[LEAN]; W[o + 21] = P[TWIST]; W[o + 22] = P[BEND]; W[o + 23] = P[SHRUG];
     W[o + 24] = P[HY]; W[o + 25] = P[HP]; W[o + 26] = P[HR]; W[o + 27] = P[PULL];
     for (let i = 0; i < 4; i++) { W[o + 28 + i] = P[LL + i]; W[o + 32 + i] = P[RL + i]; W[o + 36 + i] = P[LA + i]; W[o + 40 + i] = P[RA + i]; }
-    W[o + 44] = P[WL]; W[o + 45] = P[WR]; W[o + 46] = P[OZ]; W[o + 47] = 0;
+    W[o + 44] = P[WL]; W[o + 45] = P[WR]; W[o + 46] = P[OZ]; W[o + 47] = outfit(this.biome, kind, seed);
   }
 }
