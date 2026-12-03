@@ -70,7 +70,8 @@ All **same** in every scenario. Sand tiles skipped (tile-runs summed over the sc
 | desert, 2 | dry 33901, rain 4846, lift 9671, crush 4841, weightless 9682, burn 33901, shift 14488, liftDrop 67790, diagWind 9684, shed 9550, gravRelease 0 |
 | snow, 2 | dry 2236, rain 223, lift 626, crush 313, weightless 631, burn 2234, shift 840, liftDrop 4407, diagWind 626, shed 207, gravRelease 0 |
 | test, 2 | dry, rain, lift, crush, weightless, burn, liftDrop, diagWind, shed, gravRelease: all same, 0 skipped (the grey place holds sand nearly everywhere) |
-| prairie, 0 and 1 | dry, lift, crush + the four: see the end of this file (running when this was written) |
+| prairie, 0 | dry 168105/38, lift 105666/38, crush 96060/36, liftDrop 144090/44, diagWind 124829/40, shed 43227/40, gravRelease 76848/30 (all same; at level 0 the marks rest while the gravity field still eases back, so gravRelease tests the gravity texel guard) |
+| prairie, 1 | dry, lift, crush + the four: see the end of this file |
 | prairie, 2, ?rest=0 | dry, diagWind: see the end |
 
 A run of 16384 tiles skipping ~4800 is 29 %. (prairie `shed`: shed = 1 tears leaves off every crown, and they fall
@@ -100,7 +101,10 @@ steps/s 0.40-0.43 (two browsers at once); each run 1450-1500 s.
   the long-play decline (sand spreading, ulp leftovers), and the census shows neither: the drop is the existing
   water physics after a map-wide downpour, the same thing that stops water rest, and the share comes back as the
   ground dries. Coordinator: if you read the rule strictly, revert the shader commits; rest-ab and the notes stand.
-  A light-rain census (0.4 mm/s, which soaks away whole) is at the end of this file when it finished.
+  Light rain (`&gcr=0.0004`, same storm otherwise) recovers within ~60 steps: desert 29.3 % before, 0 during,
+  28.1 % at step 420 and **28.8 % at the end** (skipped 28.8 %); prairie 28.5 % before, **10.4 % at the end** (the 9 m/s
+  wind spreads leaves and sand, and some cells keep water). With light rain the stop rule does not fire (desert
+  28.8 %).
 - Snow: 95-97 % of tiles are bit-static in calm (L, A, M, H bit-identical across two runs), 88-90 % of all tiles
   with material on them; after snowfall (the storm) 52 %. That is round 3's calm-snow class, much larger than the
   48 % "calm material" the audit estimated.
@@ -124,8 +128,11 @@ after map-wide heavy rain (and the water rests nothing then either).
 
 ### Pictures
 
-still-ab (1204x540, &nofolk) resets the simulation and draws 6 frames, so nothing can rest yet (2 wake runs + a
-streak of 2): see the end of this file; the physics proof is rest-ab.
+still-ab (1204x540, &nofolk) against base e65534b (the dev tip merged, built in a second folder, served on 8081):
+**pixel-identical** in every view once the build label (bottom left) is masked: prairie start, daisies, dandelions,
+sunward, h300out, h300down, h60; desert start, h300; snow start, h60, h300, h300b. (still-ab resets the simulation and
+draws 6 frames, so nothing has rested yet there; a picture after 80 steps, with tiles resting, is at the end of
+this file. The physics proof is rest-ab.)
 
 ## What the owner's next Quick check should show
 
