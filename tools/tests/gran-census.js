@@ -4,10 +4,12 @@
 // of nought, and the bit-static tiles (L, A, M, H the same bit for bit in both copies, i.e. across the last two runs
 // of sand and snow), which sizes a calm class for snow.
 // node tools/phys.cjs tools/tests/gran-census.js --url "?place=prairie&nogov&nofolk&sched=2" --w 400 --h 200
-// &gcn=N steps (default 600; rain and wind from 0.4 N to 0.6 N), &gce=K steps between censuses (default 60).
+// &gcn=N steps (default 600; rain and wind from 0.4 N to 0.6 N), &gce=K steps between censuses (default 60),
+// &gcr=R the rain then (m/s of water, default 0.004: a downpour of 16 mm over the whole map, which takes minutes to
+// soak away), &gcw=W the wind then (m/s, default 9).
 const sim = g.engine.sim, n = g.map.n, T = n / 8;
 const q = new URLSearchParams(location.search);
-const N = +(q.get('gcn') || 600), every = +(q.get('gce') || 60);
+const N = +(q.get('gcn') || 600), every = +(q.get('gce') || 60), rainS = +(q.get('gcr') || 0.004), windS = +(q.get('gcw') || 9);
 const BYTES = { rgba16float: 8, r32float: 4 };
 const raw = async (tex, f) => {
   const bytes = BYTES[f.format], row = Math.ceil(f.n * bytes / 256) * 256;
@@ -76,12 +78,12 @@ const census = async () => {
 
 const w0 = [...g.world.wind], r0 = g.world.rain || 0;
 h.clearBrushes(); sim.reset();
-const out = { place: g.map.meta.id, n, sched: sim.wantSchedule, steps: N, wind0: w0.map(v => +v.toFixed(2)), course: [] };
+const out = { place: g.map.meta.id, n, sched: sim.wantSchedule, steps: N, rain: rainS, windStorm: windS, wind0: w0.map(v => +v.toFixed(2)), course: [] };
 const t0 = performance.now(); let simMs = 0;
 for (let s = 0; s < N; s += 30) {
   const storm = s >= 0.4 * N && s < 0.6 * N;
-  g.world.rain = storm ? 0.004 : r0;
-  if (storm) { const l = Math.hypot(w0[0], w0[1]) || 1; g.world.wind = [w0[0] / l * 9, w0[1] / l * 9]; } else g.world.wind = [...w0];
+  g.world.rain = storm ? rainS : r0;
+  if (storm) { const l = Math.hypot(w0[0], w0[1]) || 1; g.world.wind = [w0[0] / l * windS, w0[1] / l * windS]; } else g.world.wind = [...w0];
   const k = Math.min(30, N - s), ts = performance.now();
   await h.run(k); simMs += performance.now() - ts;
   if ((s + k) % every === 0 || s + k >= N) { await new Promise(r => setTimeout(r, 50)); out.course.push({ ...(await census()), storm }); }
