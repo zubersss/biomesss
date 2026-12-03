@@ -82,6 +82,29 @@ const CREEKS = [
   { pts: [[2100, 3900], [2350, 5000], [2500, 6100], [2450, 6800]] },
 ];
 
+// Landmarks: the shapes that stand up out of the plain far enough to be seen from the start and from the air (the
+// plain alone is level to the horizon: from the hill where the game opens nothing broke the skyline). Each is placed
+// by hand, clear of the river, the lakes and the creeks, 3 to 9 km from the start, most of them in the way the game
+// first looks (north-east):
+//   butte : a flat top under a cliff of caprock, its foot a long apron of talus scored by gullies (pines on the
+//           apron and the cliff, rock on the cliff), the rim swinging in lobes (x, z, the top's radius, height)
+//   dome  : a big round hill, dark with pines on its flanks, gullied, rock on its crown (x, z, radius at the foot, height)
+// (o.hill over 1 is a thick pine forest: prairie.js grows pines in proportion to it, and less grass under them)
+//   cuesta: a long ridge with a steep face of rock and pines on one side and a long gentle back on the other (from
+//           x, z to x2, z2; the face on the right going from the first end to the second; height, how far the back runs)
+export const MOUNTS = [
+  // north-east, in the opening view: a broad mesa and a cluster of buttes, and the Pine Hills beyond them
+  { kind: 'butte', x: 13350, z: 8150, r: 650, h: 185 }, { kind: 'butte', x: 14450, z: 7300, r: 300, h: 165 },
+  { kind: 'butte', x: 14750, z: 8400, r: 180, h: 150 }, { kind: 'butte', x: 13950, z: 9250, r: 70, h: 120 },
+  { kind: 'dome', x: 17700, z: 5900, r: 2300, h: 450 },
+  // north: a cuesta whose face looks south, toward the start
+  { kind: 'cuesta', x: 9300, z: 7000, x2: 12500, z2: 6100, h: 115, back: 1100 },
+  // north-west: a second dome; south, beyond the river: buttes; south-east: a butte
+  { kind: 'dome', x: 6900, z: 4600, r: 1700, h: 300 },
+  { kind: 'butte', x: 10350, z: 17650, r: 420, h: 165 }, { kind: 'butte', x: 9650, z: 18250, r: 190, h: 125 },
+  { kind: 'butte', x: 14150, z: 12950, r: 300, h: 140 },
+];
+
 const cache = new Map();
 export function prairieWorld(seed) {
   let w = cache.get(seed);
@@ -117,6 +140,76 @@ function build(seed) {
     },
   };
   const n1 = (t, k) => fbm(t, 0.37 + k * 3.1, 2, seed + 300 + k);          // slow noise along a line
+
+  // ---- the landmarks (MOUNTS): each with its own lobes, and how far it reaches; found by a grid of 1 km squares
+  const mounts = W.mounts = MOUNTS.map((m, mi) => {
+    const r0 = k => rand2(mi, 11, seed * 31 + k * 7919);
+    const M = { ...m, lob: [0.10 + 0.10 * r0(0), r0(1) * 6.283, 0.06 + 0.07 * r0(2), r0(3) * 6.283, 0.04 * r0(4), r0(5) * 6.283] };
+    if (m.kind === 'cuesta') {
+      const dx = m.x2 - m.x, dz = m.z2 - m.z, L = Math.hypot(dx, dz);
+      Object.assign(M, { len: L, ux: dx / L, uz: dz / L, cx: (m.x + m.x2) / 2, cz: (m.z + m.z2) / 2, reach: L / 2 + m.back + 400 });
+    } else { M.cx = m.x; M.cz = m.z; M.reach = m.kind === 'butte' ? m.r * 2.6 + 120 : m.r * 1.25 + 100; }
+    return M;
+  });
+  const MG = 1024, MN = Math.ceil(WORLD / MG), mgrid = Array.from({ length: MN * MN }, () => []);
+  for (const M of mounts) {
+    const i0 = Math.max(0, Math.floor((M.cx - M.reach) / MG)), i1 = Math.min(MN - 1, Math.floor((M.cx + M.reach) / MG));
+    const j0 = Math.max(0, Math.floor((M.cz - M.reach) / MG)), j1 = Math.min(MN - 1, Math.floor((M.cz + M.reach) / MG));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) mgrid[j * MN + i].push(M);
+  }
+  const mountsAt = (x, z) => { const i = Math.floor(x / MG), j = Math.floor(z / MG); return i < 0 || j < 0 || i >= MN || j >= MN ? null : mgrid[j * MN + i]; };
+  // how far a spot is from any landmark's reach (for keeping other things off them), 0 within it
+  const mountClear = (x, z, r) => { const l = mountsAt(x, z); if (!l) return true; for (const M of l) if (Math.hypot(x - M.cx, z - M.cz) < M.reach + r) return false; return true; };
+  W.mountClear = mountClear;
+  // A landmark's ground at a spot (s: the noises there): adds to o.mh (metres over the plain), and sets o.esc (on a
+  // face of rock), o.hill (on pine-dark slopes), o.bench (on a dry flat top)
+  const mountApply = (M, x, z, s, o) => {
+    const dx = x - M.cx, dz = z - M.cz;
+    if (dx * dx + dz * dz > M.reach * M.reach) return;
+    const g = s.gully;
+    if (M.kind === 'butte') {
+      const a = atan2f(dz, dx), L = M.lob;
+      const rr = M.r * (1 + L[0] * Math.cos(2 * a + L[1]) + L[2] * Math.cos(3 * a + L[3]) + L[4] * Math.cos(5 * a + L[5])) * (1 + 0.16 * s.mid + 0.05 * s.swell);
+      const rho = Math.sqrt(dx * dx + dz * dz) / rr;
+      if (rho > 2.5) return;
+      // (the top, a little domed and weathered; the caprock's cliff; the talus apron, concave, scored by gullies)
+      const cap = smooth(1.0, 0.9, rho), apron = rho < 1 ? 1 : Math.pow(Math.max(0, 1 - (rho - 1) / 1.45), 2.1);
+      let hh = M.h * (0.70 * apron + 0.30 * cap) + 2.5 * smooth(0.9, 0, rho);
+      const scour = smooth(0.95, 1.15, rho) * smooth(2.4, 1.6, rho);
+      hh -= M.h * 0.16 * g * g * scour;
+      o.mh += hh;
+      o.esc = Math.max(o.esc, smooth(0.80, 0.94, rho) * smooth(1.12, 1.0, rho), 0.5 * scour * smooth(0.1, 0.5, g));
+      o.hill = Math.max(o.hill, 1.3 * smooth(1.0, 1.1, rho) * smooth(2.4, 1.5, rho));
+      o.bench = Math.max(o.bench, cap);
+    } else if (M.kind === 'dome') {
+      const a = atan2f(dz, dx), L = M.lob;
+      const rr = M.r * (1 + L[0] * 0.8 * Math.cos(2 * a + L[1]) + L[2] * Math.cos(3 * a + L[3])) * (1 + 0.10 * s.mid);
+      const rho = Math.sqrt(dx * dx + dz * dz) / rr;
+      if (rho > 1.15) return;
+      // (a broad cone, its crest in knobs, its flanks scored by ravines that deepen downhill)
+      const t = Math.max(0, 1 - rho), body = t * t * (3 - 2 * t);
+      let hh = M.h * (0.88 * body + 0.12 * Math.pow(t, 0.5)) * (1 + 0.22 * s.mid * smooth(0.7, 0.2, rho));
+      hh -= M.h * 0.22 * g * g * smooth(0.15, 0.45, rho) * smooth(1.05, 0.75, rho);
+      o.mh += hh * smooth(1.15, 1.0, rho);
+      o.hill = Math.max(o.hill, 1.8 * smooth(1.05, 0.8, rho) * smooth(0.0, 0.12, rho));
+      o.esc = Math.max(o.esc, 0.8 * smooth(0.18, 0.04, rho + 0.1 * s.swell), 0.5 * smooth(0.25, 0.6, g) * smooth(0.2, 0.4, rho) * smooth(0.95, 0.7, rho));
+    } else {
+      // (a cuesta: along its line, how far to the back side (+) or the face side (-), its ends tapering)
+      const along = dx * M.ux + dz * M.uz, lat = dx * M.uz - dz * M.ux + 120 * s.mid + 30 * s.swell;
+      const end = smooth(M.len / 2 + 350, M.len / 2 - 250, Math.abs(along));
+      if (end <= 0) return;
+      // (the face: a cliff of caprock along its top, a third of its height, then a long slope of talus under pines)
+      const back = lat < 0 ? 1 : Math.pow(Math.max(0, 1 - lat / M.back), 1.6);
+      // (the caprock's cliff stands high in some stretches and dies out in others, where the slope runs up grassed)
+      const talus = lat > -45 ? 1 : Math.pow(Math.max(0, 1 - (-45 - lat) / 400), 1.9), capF = 0.34 * smooth(-0.15, 0.2, s.swell + 0.4 * s.mid);
+      let hh = M.h * end * back * ((1 - capF) * talus + capF * smooth(-45, -5, lat));
+      hh -= M.h * 0.22 * g * g * smooth(-440, -70, lat) * smooth(10, -40, lat) * end;
+      o.mh += hh;
+      // (the caprock broken into stretches, grassed over between: one unbroken grey line read as a wall)
+      o.esc = Math.max(o.esc, end * smooth(-70, -35, lat) * smooth(20, 0, lat) * capF * 2.9, 0.45 * end * smooth(0.15, 0.5, g) * smooth(-400, -120, lat) * smooth(0, -60, lat));
+      o.hill = Math.max(o.hill, 1.5 * end * smooth(-440, -240, lat) * smooth(-30, -80, lat), 0.35 * end * smooth(0, 120, lat) * smooth(M.back, M.back * 0.4, lat));
+    }
+  };
 
   // ---- the valley's middle line, every DT metres
   const DT = 20, ac = curve(AXIS), AX = [], AZ = [];
@@ -185,7 +278,8 @@ function build(seed) {
       let m = 0, c = 0; for (let r = Math.max(0, q - 30); r <= Math.min(NA - 1, q + 30); r++) { m += mx[r]; c++; }
       const ends = smooth(700, 3000, edgeDist(AX[q], AZ[q]));
       HW[q] = Math.max(360, m / c + 240 + 70 * n1(q * DT / 5000, 2));
-      BW[q] = (150 + 230 * smooth(-0.25, 0.25, n1(q * DT / 4000, 3))) * ends + 240 * (1 - ends);
+      // (the bluffs: steep enough to read from the air as the valley's walls, cut by the breaks)
+      BW[q] = (95 + 150 * smooth(-0.25, 0.25, n1(q * DT / 4000, 3))) * ends + 240 * (1 - ends);
     }
   }
   let VMAX = 0; for (let q = 0; q < NA; q++) VMAX = Math.max(VMAX, HW[q] + BW[q]); VMAX += 150;
@@ -221,7 +315,22 @@ function build(seed) {
         // (and at the foot of each face, where water seeps out: greener, with trees)
         o.foot = pm * Math.max(smooth(-2.2, -1.1, u1) * smooth(0.0, -0.4, u1), smooth(-2.2, -1.1, u2) * smooth(0.0, -0.4, u2));
       }
+      // the breaks along the river: a belt of higher ground over the valley's bluffs, cut up by ravines (so that the
+      // valley reads as cut into the plain, from afar), with rock and pines on its broken slopes
+      // (none inside the home map, which is as it was)
+      if (s.dAx < VMAX + 1700 && hd > 0) {
+        const top = tab(HW, s.tS) + tab(BW, s.tS), brk = smooth(top + 1700, top + 120, s.dAx) * smooth(top - 100, top + 40, s.dAx) * smooth(10, 210, hd);
+        if (brk > 0) {
+          const g = s.gully;
+          wt += brk * (38 - 44 * g * g) * (0.75 + 0.5 * smooth(-0.3, 0.3, s.mid));
+          o.e = Math.max(o.e, 0.55 * brk * smooth(0.25, 0.6, g));
+        }
+      }
       h += wt * ow;
+      // the landmarks standing up out of it
+      const ml = mountsAt(x, z);
+      // (never inside the home map, which is as it was: they fade in over the first 200 m beyond it)
+      if (ml && ml.length && hd > 0) { o.mh = 0; for (const M of ml) mountApply(M, x, z, s, o); h += o.mh * ow * smooth(10, 210, hd); }
     }
     const near = s.dAx < VMAX + 900;
     const hw = near ? tab(HW, s.tS) : 0, bw = near ? tab(BW, s.tS) : 0;
@@ -255,13 +364,14 @@ function build(seed) {
     if (valley && s.dAx < VMAX) {
       const band = smooth(hw - 90, hw + 30, s.dAx) * smooth(hw + bw + 60, hw + bw - 60, s.dAx);
       const dEff = s.dAx - 110 * (s.gully - 0.4) * band;
-      const vm = smooth(hw + bw, hw, dEff);
+      // (steepest under the bluff's top, where a lip of rock stands, easing out onto the floodplain)
+      const vm = 0.68 * smooth(hw + bw, hw + 0.5 * bw, dEff) + 0.32 * smooth(hw + 0.5 * bw, hw - 0.1 * bw, dEff);
       if (vm > 0) { const vl = tab(VL, s.tS); h += (vl + 0.55 * s.det - h) * vm; o.vm = vm; o.vl = vl; o.esc *= 1 - vm; o.bench *= 1 - vm; o.foot *= 1 - vm; }
     }
     return h;
   }
   W.land = land;
-  const needGully = (x, z, dAx) => dAx < VMAX + 300 || edgeDist(x, z) < 4300;
+  const needGully = (x, z, dAx) => dAx < VMAX + 1800 || edgeDist(x, z) < 4300 || !mountClear(x, z, 0);
   W.needGully = needGully;
   // the noises at a spot, exactly
   const sampleExact = (x, z, s) => {
@@ -460,7 +570,7 @@ function build(seed) {
     for (const L of lakeB.at(x, z) || []) lakeApply(L, x, z, st, S0.mid, S0.swell);
     return st.h;
   };
-  const clear = (x, z, r) => homeDist(x, z) > r + 150 && edgeDist(x, z) > 2300 + r && minLakeRho(x, z) > 1.85 + r / 400 && creekDist(x, z) > r + 560 && riverClear(x, z, r);
+  const clear = (x, z, r) => mountClear(x, z, r + 60) && homeDist(x, z) > r + 150 && edgeDist(x, z) > 2300 + r && minLakeRho(x, z) > 1.85 + r / 400 && creekDist(x, z) > r + 560 && riverClear(x, z, r);
   const riverClear = (x, z, r) => { const s = {}; axisAt(x, z, s); return s.dAx > tab(HW, s.tS) + tab(BW, s.tS) + r + 60; };
   const near = (B, x, z, f) => { for (const it of B.at(x, z) || []) if (f(it)) return true; return false; };
   // ponds: most in the pothole country (the north-east), a few anywhere; each in the lowest spot of a few tried
