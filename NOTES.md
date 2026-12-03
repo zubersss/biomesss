@@ -497,6 +497,29 @@ stage. Footsteps by material under the feet. Levels were set by measuring, not b
 - The benchmark has a **quick check** (start screen, or `?bench=check`): a little over two minutes, no ladder,
   only the places that went wrong. Reports now give the see-through cover per part of the route and say for
   each hitch whether the page, the GPU (and which part) or neither was busy.
+### Quick check, build 222 (the prairie), 2026-12-03, page 2746 x 1093 at 59.9 Hz
+The first phone measurement since build 44, after flight, the big world, villages, people, animals and the ten
+sessions' far look and dense clouds.
+- 221.7 s, 29.75 fps, 69 late frames (1.05 %), **43 hitches over 50 ms** (build 44: 1). GPU at work 24.4 ms a
+  frame (73 %) at a clock of 66 to 85 % (build 44: 42 to 52 %): **work at full clock 17.4 ms** against a ceiling
+  of 11, which the governor lowered to 8.1 by the end (build 44: 10.8).
+- **Everything at its floor**: 0.75 MP 92 % of the time (mean 0.80), particles at a quarter 93 %, simulation in
+  turns of 4 91 %. 30 fps held only because the phone clocked its GPU up.
+- By part, ms per frame as it ran | at full clock: **the picture pass 15.43 | 11.18** (build 44: 13.6 | 6.9 at
+  0.79 MP: +4.3 ms at full clock at the same size); clouds pass 1.85 | 1.30; cloud history 0.41 | 0.28; to the
+  screen 0.97 | 0.67; simulation about 6.0 | 4.2 (sand and snow 2.02 | 1.40 on a prairie, water depth 1.12 |
+  0.75, ground state 0.94 | 0.65).
+- Hitches: three are page work when the window moves while flying (104, 80 and 57 ms); most of the rest are the
+  far view while flying at 300 m across the map (03:29 to 03:43: GPU at work 33 to 39 ms, picture 25 to 30), and
+  the start view (41 ms of GPU work in the first two seconds). The flight leg ran 4.3 % late.
+- The "what each part of the picture costs" table is not usable: grass -44.4, plants -28.1, flowers -10.7,
+  terrain +31.0 ms. It times start-of-frame to GPU-finished, which moves with the phone's clock when a part is
+  switched off (see build 12 and 15: finish time is not the thing to steer on). It also leaves out clouds, far
+  land, far light, far groves, people, animals and villages.
+- At the end: 1 village awake, 9 houses, 14 people, 35 animals; draw calls 395, triangles 684k, ground pieces 438.
+- What it says: the new look costs about 60 % more per frame than build 44's, and the phone pays for it with
+  sharpness. Next: cut the picture pass back (the ground first), spread the window move's page work over
+  frames, make every new cost governable, and measure parts by GPU work at full clock.
 
 ## Strength, flowers, more plants (2026-12-01, after the owner played build 28)
 (Since build 44 the flowers described here grow only on the prairie: see "The prairie". The mechanism is unchanged.)
