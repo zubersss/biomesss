@@ -22,7 +22,7 @@ out.start = g.map.meta.start;
 out.count0 = F.count();
 out.answers = sim.folkGot;
 const c0 = F.creatures[0]; if (c0) { const o = c0.slot * 20; out.sample = { kind: c0.kind, solidSim: +sim.folkData[o].toFixed(2), solidMap: +g.map.solidAt(c0.x, c0.z).toFixed(2), temp: +sim.folkData[o + 4].toFixed(1), g: +sim.folkData[o + 8].toFixed(2) }; }
-if (!v) return out;
+if (!v || new URLSearchParams(location.search).has('quick')) return out;
 // the player stands 35 m off the village; fire on its biggest house
 const hs = v.houses.filter(h => h.style !== 4).sort((a, b) => b.w * b.d - a.w * a.d)[0];
 g.player.place(v.lx + 35, g.map.solidAt(v.lx + 35, v.lz), v.lz, 0);

@@ -365,10 +365,14 @@ export class Folk {
       if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
-      h.ice += (smoothstep(0.05, 0.4, d[2]) * smoothstep(5, -8, temp) - h.ice) * Math.min(1, dt * 1.5);
+      if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
       h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[18] * 4, 0, 1);
     }
-    for (const e of sense.harm) if (e.strike && Math.hypot(e.x - h.x, e.z - h.z) < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
+    for (const e of sense.harm) {
+      const dd = Math.hypot(e.x - h.x, e.z - h.z);
+      if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
+      if (e.kind === 5 && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
+    }
     // time turned back over it: it stands again
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) { h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4); h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4); h.char = Math.min(h.char, h.burnt); }
@@ -401,7 +405,10 @@ export class Folk {
     if (depth > 0.3 || c.wet > 0.6) { c.heat = Math.max(0, c.heat - dt * 3); }
     if (c.heat > 0) { c.heat = Math.max(0, c.heat - dt * 0.07); c.char = Math.min(1, c.char + dt * 0.12); this._hurt(c, dt * 0.07, false); }
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
-    if ((ice > 0.25 && temp < 0) || temp < -28) { if (c.frozen < 0.5) { c.action = 0; c.state = 'frozen'; } c.frozen = Math.min(1, c.frozen + dt * 2); }
+    // (frozen by the ice power over it, or deep cold; not by walking on a frozen lake or a glacier)
+    let iced = temp < -28;
+    for (const e of sense.harm) if (e.kind === 5 && Math.hypot(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
+    if (iced) { if (c.frozen < 0.5) { c.action = 0; c.state = 'frozen'; } c.frozen = Math.min(1, c.frozen + dt * 2); }
     else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
     // ---- the black hole: drawn in, and gone
     if (sense.hole) { const h = sense.hole, dd = Math.hypot(h.x - c.x, h.z - c.z); if (dd < 3 + 2 * h.pull) { this._swallowed(c); return; } }
@@ -613,6 +620,8 @@ export class Folk {
     }
     // ---- calm: people potter about their village; animals graze about their herd (or their village's pasture)
     c.look *= Math.exp(-dt * 2);
+    // (a stranger walking up: people stop and turn to look at them)
+    if (K.person) { const pdx = player.x - c.x, pdz = player.z - c.z; if (pdx * pdx + pdz * pdz < 110 && !player.flying) { c.yaw = lerpA(c.yaw, yawTo(pdx, pdz), Math.min(1, dt * 3)); c.action = 0; return [0, 0]; } }
     if (c.village && c.village.fear > 0 && K.person) { this._alarm(c, c.village.fx || c.threatX, c.village.fz || c.threatZ, 0.5); return [0, 0]; }
     if (c.t <= 0) {
       c.t = 3 + rnd() * 8;
