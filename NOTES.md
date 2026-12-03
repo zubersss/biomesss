@@ -973,10 +973,19 @@ shadows, the marks over heads).
   back, flushes the rim of the picture red and thuds. There is no dying for the player. Knocked out, a creature lies
   25-40 s with stars over its head and gets up.
 - **Houses** are fuel to the simulation (`sim.addFuel`, laid when a village wakes and again after a reset), so fire
-  takes them like grass; burnt out, they fall. A crush or slam (flattened ground), heavy gravity, a storm over 42 m/s,
+  takes them like grass; burning hard, the roof sags and falls in over some ten seconds, and once the timber is spent
+  the house falls. A crush or slam (flattened ground), heavy gravity, a storm over 42 m/s,
   a ring of force or a strike breaks them. Time turned back over a house mends it. Standing houses are solid to the
   player and to creatures.
-- **Tests:** `tools/tests/folk-act.js` (behaviour, no drawing), `tools/tests/folk-look.js` (the drawing).
+- **Drawing** (`src/gpu/folk.js`, shaders in `src/gpu/wgsl/folk.js`): low-poly people (about 280-380 triangles:
+  clothes, hats, spear, bow and quiver chosen per place by seed), animals (about 400-460; birds and rabbits about 70),
+  houses in six styles with holes, sag, rubble, soot, flames in the windows, ice and snow on the roof, thrown things,
+  soft shadows, and marks over heads ("?" puzzled, white "!" fleeing, red "!" angry, stars knocked out). At most 7
+  draw calls, none when nothing is near. `folk.fill(engine.folk, camera)` writes the rows each frame (layout at the
+  top of `src/game/folk.js`); `engine.folk.hold` stops it, for tests. The gait comes from `folkPhaseRate` so feet do
+  not slide; blows land at the moment the drawn swing lets go (a bow at 0.68 of its draw, a throw or thrust at 0.52).
+- **Tests:** `tools/tests/folk-act.js` (behaviour, no drawing), `tools/tests/folk-look.js` (the drawing, line-ups),
+  `tools/tests/folk-scene.js` (both: the village near the start calm, in mist, on fire, the fight, a storm, above).
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
