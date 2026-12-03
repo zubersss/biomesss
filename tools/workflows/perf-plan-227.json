@@ -1,0 +1,953 @@
+{
+ "plan": {
+  "packages": [
+   {
+    "name": "governor",
+    "goal": "Make the governor trust its clock, recover from overload in seconds rather than one step a second, rank steps by look lost per ms saved, judge trials fairly in flight, remember settled levels per place, and give it knobs for the far costs that grew (trees, far groves, far land detail, far folk).",
+    "finding_ids": [
+     "gov-1",
+     "gov-3",
+     "gov-5",
+     "gov-6",
+     "gov-8",
+     "cpu-4",
+     "pic-10",
+     "sim-3"
+    ],
+    "tasks": [
+     "governor.js workSample (105-111): keep a ring of the last 16 valid (>0) reference readings. lastRef = their mean; ref = min(ref, mean16). This replaces the 0.7/0.3 average and the 0.02 creep at 109. Add getters `ref` and `clock` (ref/lastRef).",
+     "governor.js reference-anomaly and cap guards (gov-1 d): keep 3 s medians of lastRef and of busy. When lastRef rises more than 25 % above its median while busy stays within 10 %, hold lastRef (the reading is not accepted); this blocks the false step-up under the time power. In _trialWork (176-227, cap cut at 186), never lower cap from a step-up trial during which that condition held. Extend a trial by 30 frames when clock < 0.85 x its 60 s maximum (DVFS lag).",
+     "governor.js context: add setContextSource(fn). Once per update the governor calls fn(ctx) with one reused object {above, x, z, yaw, casting, place}; no allocation. Motion-scaled inconclusive rule: a trial is inconclusive when, during it, the camera moved more than max(40 m, 0.5 x above), turned more than 30 deg, or a cast began. Then the step is put back, uselessFor is not doubled and nothing is learned. While work > 1.4 x cap, a step-down is kept but its saving is not learned.",
+     "governor.js ranking (gov-3, gov-5): _stepDown (309-331) picks the lowest loss / max(learned gain, 0.05). _stepUpWork (163-174) picks the highest loss / max(gain, 0.05) among knobs whose learned cost fits the headroom. uselessFor doubling (214) only after conclusive trials.",
+     "governor.js overload jump (gov-6 part c, cpu-4): when work > 1.4 x cap and no trial is running, step the knob with the best loss per ms by up to 3 levels at once. For resolution, jump to the level whose pixels fit: MP x cap x fill / work, rounded to the next RES_STEPS level. Judge it after 4 settle + 12 measure frames.",
+     "governor.js remembered levels (cpu-4, gov-6 per place only): when ctx.place changes, save the current levels to localStorage key `biomesss.levels.<place>.<KNOBS_VERSION>` (inside try/catch) and load the new place's levels, clamped to at most 3 steps below each knob's default. Disabled under ?nogov, ?res, ?sched, during any benchmark, when gpu.software, and while `benching` is true, unless ?govmem=1 (tests). Add resetLevels() (back to defaults, clears this place's key) and a `benching` flag (no trials, no saving).",
+     "New src/core/knobs.js exporting KNOBS_VERSION and addKnobs(governor, engine, {params, resSteps}). It holds the table now at main.js 194-202, with the same levels, losses and kinds for resolution (levels = resSteps.length), particles, simulation and clouds. plants also sets engine.treeLetGo = [1, 1.25, 1.6, 2][level] next to plantReach. New 'far' knob (kind 'work', levels 0-2): apply sets engine.landDetail = [1, 0.8, 0.65], engine.groveReach = [1, 0.6, 0.35] and engine.farFolk = [0, 1, 2]. Its loss per step is [3, 6] on the ground and [0.8, 2] when ctx.above > 150 m. Apply functions only set engine properties or call the existing engine.setResolution.",
+     "main.js 189-204: create the Governor as today; call addKnobs(governor, engine, {params, resSteps: RES_STEPS}); call setContextSource with a closure that fills ctx from camera, player, powers and the current place without allocating. Keep the ?sched/?nogov handling. main.js 563: add `play` (the place-change entry) to window.__game.",
+     "tools/tests/governor.test.mjs (gov-8): import the real table from src/core/knobs.js with a stub engine, and delete the copies. Add scenarios: reference x2.3 for 6 s with busy unchanged gives no step-up, an unchanged cap and nothing learned. A fixed 7 ms part of work. A knob saving -0.5 ms is tried at most twice in 3 min. A 60-frame DVFS lag never cuts the cap from a step-up trial. Start overload at 2.2 x cap gets under cap within 3 s. Flight at 300 m at 30-77 m/s: trials still conclude, and 'far' is stepped before resolution reaches its floor. Ground walking: 'far' stays at 0 while resolution has room. Remembered levels: the clamp and the skip list.",
+     "tools/levels-test.cjs: accept a place argument (lab and prairie). New tools/tests/place-change.js: prairie -> desert -> test -> snow in one page through __game.play with ?govmem=1. Check: no errors, one level key per place, the grey test place unchanged, and engine.destroy leaves no validation errors."
+    ],
+    "files_owned": [
+     "src/core/governor.js",
+     "src/core/knobs.js (new)",
+     "src/main.js lines 189-204 (governor creation and knob table) and line 563 (window.__game)",
+     "tools/tests/governor.test.mjs",
+     "tools/levels-test.cjs",
+     "tools/tests/place-change.js (new)",
+     "notes/governor.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/* (engine.js included; knobs only set engine properties)",
+     "src/main.js outside 189-204 and 563 (calibration 221-230, onResult 231-234, frame(), followWindow, startBenchmark)",
+     "src/core/bench.js, src/game/benchscript.js",
+     "src/gpu/terrainlod.js, src/gpu/plants.js, folk files"
+    ],
+    "interfaces": "knobs.js exports `KNOBS_VERSION` and `addKnobs(governor, engine, {params, resSteps})`.\nEngine properties set by the knobs and read by other packages with `??` defaults: engine.plantReach (existing), engine.treeLetGo (1|1.25|1.6|2), engine.landDetail (1|0.8|0.65), engine.groveReach (1|0.6|0.35), engine.farFolk (0|1|2).\nGovernor API: governor.ref (full-clock reference ms, read by measure), governor.clock, governor.setContextSource(fn(ctx)) with ctx = {above, x, z, yaw, casting, place}, governor.resetLevels(), governor.benching (bool).\nAlso: window.__game.play, and the URL switch ?govmem=1.",
+    "depends_on": [],
+    "acceptance": [
+     "node tools/tests/governor.test.mjs: every old and new scenario passes. grep shows no knob table copied into the test (it imports src/core/knobs.js).",
+     "node tools/levels-test.cjs on lab and on prairie: knobs step down and recover, no errors.",
+     "node tools/phys.cjs tools/tests/place-change.js --url \"?place=prairie&govmem=1\" --out <dir>/pc.png --w 1204 --h 540: all four places load in one page; localStorage holds biomesss.levels.<place>.<KNOBS_VERSION> for each; no validation errors.",
+     "node tools/tests/flight.test.mjs and node tools/tests/powers.test.mjs pass.",
+     "node tools/bench-dry.cjs check, then with \"&benchplace=snow\" and \"&benchplace=desert\": each ends 'errors: none'.",
+     "Pictures at 1204x540 before/after (?place=prairie&nogov default view, views-high.js): identical, since level 0 is unchanged."
+    ],
+    "expected_gain": "0 ms of work directly. Start view: overload drops from about 11 s to about 3 s. The cap stays at 11 instead of being cut to 8.1 by the time power. In flight, 1-3 ms becomes tradable through the 'far' and 'plants' knobs (once land-lod and plants-folk read the properties) instead of all of it coming out of sharpness.",
+    "risks": "Wrong thresholds could cause oscillation or slow recovery; the test scenarios guard against it. A stale remembered level could survive a change in the knob table: the key includes KNOBS_VERSION, and loads are clamped to 3 steps. A context closure that allocates would add garbage: reuse ctx. Until land-lod and plants-folk merge, 'far' saves nothing and sinks through the ranking. That is harmless; learned savings live only for the session.",
+    "size": "L"
+   },
+   {
+    "name": "sim-tiles",
+    "goal": "Skip the work the water and ground-mark stages do on dry and quiet tiles, bit-exactly, behind a runtime switch and an A/B harness. First move the governor's clock reference to a stage whose cost does not depend on content.",
+    "finding_ids": [
+     "sim-2",
+     "sim-3",
+     "sim-4",
+     "sim-5",
+     "sim-7",
+     "sim-10"
+    ],
+    "tasks": [
+     "engine.js line 295: clockSlot = names.indexOf('sim: light'). Light runs every frame at every level with a fixed sun and no power loops; it must stay every frame (sim-9's light half stays deferred).",
+     "sim.js constructor: this.rest = true, or false when the URL has ?rest=0 (guard for node). Changing it at run time applies at the next step and calls wake().",
+     "sim.js declare/build (88, 93-132): per-tile class words for water depth and flux, plus the GRANULAR 'has snow' and GROUND 'some cell above 0 C' words used for melt. They are storage buffers ping-ponged like the fields, so each cycle's bind group gets the right parity. Allocate them the same way whether rest is on or off.",
+     "src/gpu/wgsl/sim.js water depth and water flux (sim-2): DRY class. A tile is DRY when it held no water and nothing can bring water this run. DRY tiles skip all reads; after two consecutive DRY runs (both copies equal) they also skip the writes. Full wake list, so a tile is never DRY when any of these holds: melt (GRANULAR has-snow AND GROUND warm); M.w lifted water; the window's rim tiles; springs within their radius; open portals; time/rewind; clash, spout, splash, lift; water or ice brushes over it; rain K non-zero at any texel of the tile's bilinear footprint, together with U.wind.w.",
+     "GROUND G/E (sim-5): writeUniforms/step count GROUND runs, not frames, since the last mark-making cast. When marksQuiet >= 2, a uniform branch skips the G and E writes (both ping-pong copies already hold the same values). The counter resets on mark-making casts, sim.off changes, reset, shift (through wake) and schedule changes.",
+     "sim-7: in GRANULAR and WATER_DEPTH, drop samples and loops whose result is multiplied by zero or never used. Only changes with exactly identical output.",
+     "wake(): counter-only. It sets the wake and quiet counters so the next two runs of every rest stage run in full. No GPU access, safe before load, idempotent. Call it in reset() (284-296), in setSchedule() (135), when step() sees sim.off differ from the last run, and when rest flips.",
+     "tileCensus(): returns one reused object {waterDry, waterTiles, marksQuiet}, filled from a small async readback of the tile words at most every 2 s (staging buffer created in load; mapAsync only, never a sync map). Zeros until the first result.",
+     "Sim.destroy (459-467): a generic sweep that destroys every GPUTexture/GPUBuffer among the Sim's own fields and inside this.scratch and this._moveRes (dicts window-move fills), plus shiftUBO.",
+     "Rewrite the schedule comment (37-53) with today's per-stage costs from the phone report and the rest classes (sim-10).",
+     "tools/tests/rest-ab.js (sim-4), all in one page with &nofolk: run about 100 steps with sim.rest = false, h.read every field (L, A, M, H, D, V, S, X, Gd, E, flowers), sim.reset(), repeat with rest = true, and compare bit-exactly. Scenarios: dry prairie; fire on snow; rain on warm ground; a spring; rewind (time); a portal; lift then drop; the window rim; burn, then compare both ping-pong copies; weightless gravity, then release; ash in 5-6.5 m/s wind; a bench sim.off toggle; a prairie window shift. Run at ?sched=0, 1 and 2 on lab, prairie, desert and snow, split so each run stays under about 250 steps."
+    ],
+    "files_owned": [
+     "src/gpu/sim.js: schedule comment 37-53, Field 56-73, constructor 76-82, declare 88, build 93-132, setSchedule 135, load 137-237 except the makeRect/writeRect implementations it calls, reset 284-296, destroy 459-467, writeUniforms 478-553, step 557-608, afterSubmit 611, new wake() and tileCensus() placed after step",
+     "src/gpu/wgsl/sim.js (water depth, water flux, ground state and granular stage code)",
+     "src/gpu/engine.js line 295 only",
+     "tools/tests/rest-ab.js (new)",
+     "notes/sim-tiles.md"
+    ],
+    "must_not_touch": [
+     "sim.js makeRect/writeRect/_zeros (242-283), shift through _restore (302-457), addFuel (658-684): window-move",
+     "Light and wind stages: never skipped, never made content-dependent",
+     "engine.js except line 295",
+     "src/core/governor.js, src/main.js, src/core/bench.js"
+    ],
+    "interfaces": "sim.wake(): no arguments, counter-only, safe before load. window-move calls this.wake?.() at the end of shift, _restore, writeRect and addFuel.\nsim.rest (boolean, runtime): measure's Costs run toggles it as the 'rest' part. URL switch ?rest=0.\nsim.tileCensus() returns the reused {waterDry, waterTiles, marksQuiet}; measure prints it.\nthis.scratch (the existing dict that engine.shift reads as sim.scratch['rgba8unorm']) and this._moveRes hold GPU objects that Sim.destroy sweeps; window-move fills them.\nengine.clockSlot now names 'sim: light'. The governor's 16-reading mean smooths it, and the bench keeps reading ms[clockSlot].",
+    "depends_on": [
+     "governor"
+    ],
+    "acceptance": [
+     "node tools/phys.cjs tools/tests/rest-ab.js --url \"?place=<lab|prairie|desert|snow>&nogov&nofolk&sched=<0|1|2>\" --out <dir>/ab.png --w 1204 --h 540: every field is bit-identical between rest off and rest on in every scenario.",
+     "Census on dry prairie after 3 runs: at least 80 % of water tiles are DRY, and marksQuiet >= 2 with no casts.",
+     "At ?sched=0 and ?sched=2, sand.js, snow.js, water.js, level.js, fire.js, powers-phys.js, world-keep.js and folk-act.js finish without errors and match their before-pictures.",
+     "node tools/tests/powers.test.mjs and node tools/tests/governor.test.mjs pass. bench-dry check and the snow and desert rehearsals each end 'errors: none'.",
+     "The calibration log shows the reference read from 'sim: light'. Pictures at 1204x540 (prairie, desert, snow) are identical before and after."
+    ],
+    "expected_gain": "In dry weather on all three maps: water depth 0.75 -> about 0.03-0.17 ms, flux 0.16 -> about 0.02-0.08 ms (0.6-0.85 ms together), ground marks 0.1-0.15 ms, micro-skips at most 0.05 ms. That is about 0.7-1.0 ms of work at full clock per frame. Near zero under warm rain across the window.",
+    "risks": "A missed wake would freeze water or melt, which is a physics change. The A/B harness at every schedule level is the gate. Light as the reference reads noisier (0.16-0.25 ms); the governor's 16-reading mean covers it. When everything is wet, the tile-word bookkeeping must cost at most one extra read per cell. Check the wet scenario uses no more passes than before.",
+    "size": "L"
+   },
+   {
+    "name": "land-lod",
+    "goal": "Draw the ground mesh at the detail the screen can show: distance measured in 3D with a crack-safe height, per-node height bounds for culling, detail tied to the picture's height and to the 'far' knob, and a canvas that follows the picture at the two lowest sharpness steps.",
+    "finding_ids": [
+     "pic-6",
+     "gov-4",
+     "gov-7"
+    ],
+    "tasks": [
+     "terrainlod.js: at load, build a CPU min/max height pyramid per node in world coordinates (from the coarse world for worlds, from map.ground for places without one), with the same 60 m top margin as today's box.",
+     "terrainlod.js: _visibleNode(x0, z0, s), used by select/_node, tests each node's own y-bounds. Nodes in the mirrored region beyond the world's edges, nodes overlapping the simulated window, and places without a pyramid fall back to today's global box. _visible (shared with plants and flowers through engine._seen) is unchanged.",
+     "terrainlod.js 3D metric: hc = max(0, camY - yRefCam), where yRefCam = max(lod.yMax, pyramid max within R = max(1 km, 3 x (camY - ground)) of the camera). _dist2 adds hc^2 to the horizontal distance squared. hc is one value per frame for every piece; it is written to u[66] (F.lod.z) and used by lodReach in LOD_WGSL, so the vertex morph equals the CPU choice and cannot crack.",
+     "terrainlod.js setWindow (called from engine.shift): refresh the window box from the pyramid, taking the max with the load-time map.ground value. No per-cell scan on the move frame.",
+     "select(viewProj, cx, cz, cy, skipBeyond): with skipBeyond (engine.parts.farLand === false), drop nodes outside the window (for measure's Costs run). The extra arguments are optional.",
+     "engine.js 134-137: lod creation, the pyramid, yMin/yMax. New line before 316: lod.setDetail(Math.max(20, 44 * clamp(renderH / 875, 0.6, 1) * (this.landDetail ?? 1))), where renderH is the render target's height. Line 316 passes cam.y and skipBeyond. Line 331 writes u[64] = range0, u[65] = 0.7, u[66] = hc, u[67] = 0 (kept for land-lod).",
+     "painted.js vs (287-312) and the vertex function of wgsl/terrain.js: the morph uses the 3D distance with F.lod.z. The landAt calls are unchanged.",
+     "gov-7: setResolution(level) (300) calls a new _fitCanvas(). At levels >= 5 it sets the canvas width/height to the render size, using separate canvas-size fields so this.cw/ch and the targets stay put; below 5 it goes back to full size. It acts only on a level change and is skipped when gpu.readback is set. Lines 52-60 honour the fitted size when the window resizes.",
+     "tools/tests/lod.test.mjs (node): count pieces at the ground and at 300 m pitch 0.35 on prairie-, desert- and snow-sized worlds, today vs new. Crack check: for every pair of adjacent selected pieces, a JS mirror of LOD_WGSL gives the same morph factor along the shared edge. ?lod3d=0 restores today's metric for A/B."
+    ],
+    "files_owned": [
+     "src/gpu/terrainlod.js",
+     "src/gpu/wgsl/painted.js: the vs function only (287-312)",
+     "src/gpu/wgsl/terrain.js: its vertex function only",
+     "src/gpu/engine.js: lines 52-60 (canvas size), 134-137, 300 setResolution plus a new _fitCanvas method beside it, a new setDetail line before 316, line 316, line 331",
+     "tools/tests/lod.test.mjs (new)",
+     "notes/land-lod.md"
+    ],
+    "must_not_touch": [
+     "painted.js outside vs (LAND_WGSL/landAt, fragment code, crown wash: ground-shader)",
+     "wgsl/terrain.js outside its vertex function",
+     "engine.js lines 138-146, 171-181, 288-295, 336, 383, 393, 424-463, 475-498, 603-606",
+     "RES_STEPS values and length",
+     "src/core/governor.js, src/core/knobs.js",
+     "plants.js and flowers.js (they keep using _visible)"
+    ],
+    "interfaces": "Reads engine.landDetail ?? 1 (governor's 'far' knob) and engine.parts.farLand !== false (measure).\nWrites F.lod: u[64] = range0, u[65] = 0.7, u[66] = hc in metres, u[67] reserved (0).\nTerrainLOD.select(viewProj, cx, cz, cy, skipBeyond); _visible(x, z, s) unchanged for engine._seen.\nengine.setResolution(level) keeps its signature; RES_STEPS is unchanged and knobs.js receives it as resSteps.\n?lod3d=0 for A/B; works with ?present=canvas.",
+    "depends_on": [
+     "governor"
+    ],
+    "acceptance": [
+     "node tools/tests/lod.test.mjs: at 300 m pitch 0.35, pieces about 600 -> at most 300. Ground view (2 m): pieces within +-3 % of today, and no piece within 300 m coarser than today. Zero crack mismatches.",
+     "Pictures at 1204x540 before/after (views-high.js at 300 m and 1000 m, views-prairie.js, views-desert.js, views-snow.js, ?place=test): no cracks and no visible pop; differences limited to sub-pixel far mesh.",
+     "world-walk.js and world-keep.js on prairie (window shifts): no cracks after a shift.",
+     "?present=canvas with &res=4, &res=5 and &res=6: the canvas size follows only at 5-6, and the picture keeps its shape. The readback path is unchanged.",
+     "bench-dry check and the snow and desert rehearsals end 'errors: none'; flight.test.mjs passes."
+    ],
+    "expected_gain": "Flight at 300 m: terrain pieces about 600 -> about 250, roughly 1.5-3 ms of picture-pass work at full clock (the vertex shader's five landAt calls and sub-pixel slivers). Ground at the sharpness floor: range0 drops to about 0.6x at render height 525, about 0.3-0.8 ms. gov-7: about 0.34 ms at level 6 (about 0.2 at level 5) in the to-screen pass.",
+    "risks": "Cracks if the vertex and CPU metrics differ: one global hc plus the mirror test guard against it. Coarser near hills if the conservative height is wrong: window nodes keep the global box. Each level change at 5-6 reconfigures the canvas, a small hitch on knob changes only. Morph changes could swim at the ground: check the pictures.",
+    "size": "M"
+   },
+   {
+    "name": "ground-shader",
+    "goal": "Cut the ground picture's per-pixel work without changing its look: exact gates for far grass and the sky, rock and far-light terms; far land and far light read from one mipped baked texture where the device allows a 17th texture; and far light timed and counted in 'GPU at work'.",
+    "finding_ids": [
+     "pic-4",
+     "pic-5",
+     "pic-2",
+     "gov-9",
+     "pic-8"
+    ],
+    "tasks": [
+     "painted.js grass from afar (pic-4): gate the ~36 integer hashes, the 4 crown hashes, the gust and the patchwork behind the exact conditions that make their contribution zero (coverage, distance band, weights). Where they still run, the output is identical.",
+     "painted.js (pic-5): evaluate skyBase once per ground pixel and reuse it (today about 2.5 times). Compute the rock streak only where the rock weight is > 0, and far light only where its weight is > 0.",
+     "painted.js crown wash (866-868) and leafy (977): scale the start as dist * F.misc.w * max(F.fine.w, 1.0), so the wash follows the tree let-go that plants-folk writes to u[87]. Today u[87] is 0 and reads as 1: no change.",
+     "device.js: request maxSampledTexturesPerShaderStage = min(24, the adapter's value) and expose engine.texLimit from device.limits. util.js: checkLayout per pipeline layout, against 16 for every pipeline except terrain, which may use 17 only when texLimit >= 17.",
+     "Bake (pic-2), shipped only if this container's adapter grants >= 17. One rgba8unorm 2d-array texture, created at load before farLight.load (engine.js 138-146). Its layers are the coarse world's .z and .w channels, with mips built on the CPU at load, plus one far-light layer (mip 0 only) written by FarLight's PACK compute pass. Add terrain binding 22 in lTerrain/bgTerrain (171-181). LAND_WGSL and the far material functions sample it with textureSampleLevel, using an explicit level 0 for the far-light layer. Keep the 16-texture path complete (no binding 22; today's point loads and far-light buffer) when texLimit < 17 or with ?tex16. If the container cannot grant 17, do not ship the bake; leave it deferred and say so.",
+     "Far-light timer slot (gov-9): engine.js 288 appends 'pass: far light' to the names; a new line after 289 sets this._tFarLight. Line 393 becomes this.farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight). encode(enc, sunDir, now = false, timer = null, slot = -1) passes timer.compute(slot) as timestampWrites only when it really encodes. On idle frames it does not call compute(), so ran stays false and ms stays 0.",
+     "farlight.js: add FarLight.destroy() (buffers, bake views) and the matching line in engine.destroy (603-606).",
+     "BRIEF.md, 'Rules of this kind of phone': add one line saying the terrain shader may bind a 17th sampled texture only when device.limits grants it, with the 16-texture path kept.",
+     "tools/tests/ground-gates.js: pictures, plus a count of texture reads and hashes per ground pixel by path (near, edge, beyond), taken from the WGSL."
+    ],
+    "files_owned": [
+     "src/gpu/wgsl/painted.js except the vs function (287-312)",
+     "src/gpu/wgsl/terrain.js except its vertex function",
+     "src/gpu/farlight.js and its WGSL",
+     "src/gpu/device.js",
+     "src/gpu/util.js",
+     "src/gpu/landbake.js (new, only if the bake ships)",
+     "src/gpu/engine.js: lines 138-146, 171-181, 288 (timer names), a new line after 289, 393, 603-606",
+     "BRIEF.md (one line)",
+     "tools/tests/ground-gates.js (new)",
+     "notes/ground-shader.md"
+    ],
+    "must_not_touch": [
+     "painted.js vs (land-lod)",
+     "src/gpu/terrainlod.js",
+     "src/gpu/timer.js (measure's; use timer.compute as it is)",
+     "engine.js lines 52-60, 134-137, 295, 300, 316, 331, 336, 424-451, 456-463, 475-498",
+     "plants.js (tree and grove shaders)",
+     "src/gpu/sim.js"
+    ],
+    "interfaces": "Reads F.fine.w (u[87], written by plants-folk as engine.treeLetGo; 0 until then) as max(F.fine.w, 1.0) for the crown wash.\nlandAt and LAND_WGSL keep their signatures (land-lod's vs, plants and folk call them).\nengine.texLimit (number), printed in measure's census line.\nengine._tFarLight slot; farLight.encode(enc, sunDir, now = false, timer = null, slot = -1).\nTerrain binding 22 exists only on the 17-texture path; ?tex16 forces the fallback. timer.compute(i) is used unchanged.",
+    "depends_on": [
+     "land-lod"
+    ],
+    "acceptance": [
+     "Pictures at 1204x540 before/after (views-prairie, views-high at 300 m and 1000 m, views-desert, views-snow, views-far, ?place=test): max per-pixel difference <= 2/255 from the gates. The bake's filtering of far land is shown side by side and described.",
+     "node tools/phys.cjs tools/tests/ground-gates.js: hashes per far-grass pixel about 36 -> at most 12 where gated; skyBase evaluations per pixel about 2.5 -> 1.",
+     "The log shows the adapter's and the device's maxSampledTexturesPerShaderStage. With ?tex16 the terrain draws and matches the before-pictures. The util.js check passes for every pipeline.",
+     "The rehearsal lists 'pass: far light' among the timer slots and in busy. bench-dry check and the snow and desert rehearsals end 'errors: none'.",
+     "grep: no mip generation and no texture creation outside load."
+    ],
+    "expected_gain": "Ground: pic-4 0.2-0.4 ms plus pic-5 0.1-0.2 ms, about 0.3-0.6 ms per frame at full clock. Flight: the bake saves 1-3 ms if a 17th texture is granted (0 on the fallback). gov-9 saves 0 ms but makes 'GPU at work' complete.",
+    "risks": "A 17th texture on a device that does not grant it draws nothing, silently. The path is chosen from device.limits at run time, the full fallback is kept, and the bake is never shipped untested. The gates must be exact: the A/B pictures check it. Far-light timing adds one timestamp pair, only on frames where it runs.",
+    "size": "L"
+   },
+   {
+    "name": "plants-folk",
+    "goal": "Stop vertex-shading trees and far groves the eye cannot see, join draw calls, give the governor's plants and far knobs something to act on (with fades, not pops), and cut per-frame JS, garbage and the first-frame hitch.",
+    "finding_ids": [
+     "pic-8",
+     "cpu-5",
+     "cpu-6",
+     "cpu-7",
+     "cpu-8",
+     "gov-3",
+     "pic-10"
+    ],
+    "tasks": [
+     "plants.js tree vertex shader: early-out before its ~20 reads beyond the let-go distance (the same smoothstep as today, scaled by u[87] = treeLetGo). Scale the GROVES VS letgo, smoothstep(3, 6, 7/(dist0*misc.w)), the same way. CPU cull in draw (640-662): skip tree chunks beyond the let-go distance; today they are drawn out to 3200 m whatever the scale.",
+     "plants.js: join contiguous chunk draws in plants.draw and drawGroves (571-588) into one draw per run, with order and state unchanged.",
+     "groveReach: drawGroves far = 16000 * min(1, plantReach * groveReach * 1.2), with a vertex-shader fade over the last 15 % using u[83] (camUp.w) = that reach. Fade by sinking or shrinking, never by alpha.",
+     "Part switches read with `!== false`: parts.trees and parts.groves in plants.js; parts.folkNear, parts.folkFar, parts.folkGround and parts.smoke inside FolkDraw (drawSolid, drawFar, drawGround, drawShadows, drawSmoke, drawMarks).",
+     "engine.js: a new line after 336 sets u[83] = grove fade reach and u[87] = this.treeLetGo ?? 1. The draw call sites at 424-451 (plants, groves, flowers, folk) pass this.parts and the reaches; arguments only, and the terrain draw at 434 is untouched.",
+     "farFolk (0/1/2): far houses 9000 -> 5000 -> 3000 m (game/folk.js 1193/1196/1223 and the far villages in gpu/folk.js), ANIMAL_FAR 1300 -> 900 -> 600, PEOPLE_FAR 600 -> 450 -> 300. Each fades by sinking or shrinking over its last 15 %.",
+     "folk.warm(): run folk.update and folk.fill once or twice during the calibration frames (one new main.js line before 225). Afterwards restore only the RNG state and world time; keep v.lay, the woken home village and its fuel.",
+     "Garbage and JS (cpu-7 cheap part, cpu-8): in the per-frame paths of game/folk.js, gpu/folk.js, flowers.js and game/powers.js, replace Math.hypot with Math.sqrt(a*a + b*b [+ c*c]). Move the literal arrays in flowers._square to module constants. Pose people beyond 150 m at half rate (alternate halves by index parity; always pose on a state change).",
+     "Optional: order flower draws by detail band, then offset, and join runs, only if the picture stays identical.",
+     "tools/tests/plants-draws.js: counts of draw calls, pass calls and drawn tree and grove instances at the ground and at 300 m, and bytes allocated per frame over 300 frames (CDP heap sampling)."
+    ],
+    "files_owned": [
+     "src/gpu/plants.js and its shaders",
+     "src/gpu/flowers.js except shift() (394-399)",
+     "src/gpu/folk.js",
+     "src/gpu/wgsl/folk.js",
+     "src/game/folk.js (warm(), far reaches, posing rate, hypot)",
+     "src/game/powers.js (Math.hypot replacements only)",
+     "src/gpu/engine.js: a new line after 336, and the draw call sites 424-451 except line 434",
+     "src/main.js: one new line before 225",
+     "tools/tests/plants-draws.js (new)",
+     "notes/plants-folk.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/wgsl/painted.js (the crown wash is ground-shader's)",
+     "flowers.js shift() (window-move)",
+     "engine.js and main.js outside the lines above",
+     "src/core/governor.js, src/core/knobs.js",
+     "folkpose (its rework is deferred)",
+     "src/gpu/sim.js"
+    ],
+    "interfaces": "Reads engine.treeLetGo ?? 1, engine.groveReach ?? 1, engine.farFolk ?? 0 and engine.plantReach (set by governor's knobs.js).\nWrites u[83] (camUp.w) = grove fade reach and u[87] (fine.w) = treeLetGo; ground-shader's crown wash reads max(F.fine.w, 1.0).\nPart flags trees, groves, folkNear, folkFar, folkGround and smoke are read with !== false; measure sets them.\nfolk.warm() is called from main.js before the calibration loop.",
+    "depends_on": [
+     "governor",
+     "ground-shader"
+    ],
+    "acceptance": [
+     "node tools/phys.cjs tools/tests/plants-draws.js --url \"?place=prairie&nogov\" --out <dir>/pd.png --w 1204 --h 540: plant chunk draws about 283 -> at most 30; pass calls about 640 -> at most 420; zero drawn tree instances beyond the let-go distance; bytes allocated per frame about 700 kB -> at most 350 kB.",
+     "Pictures at 1204x540 before/after at default levels (views-prairie, views-forest, views-high at 300 m, folk-scene calm and above, villages-view): identical within 2/255. With plants at level 3 and far at level 2 forced, folk-far.js shows no pops across a short flight.",
+     "First play frame JS in the container about 25 ms -> at most 10 ms (folk warmed). folk-act.js shows the same villages and RNG sequence after warm.",
+     "folk-act.js, folk-anim.js, beasts-act.js, flight.test.mjs and powers.test.mjs pass. bench-dry check and the snow and desert rehearsals end 'errors: none'."
+    ],
+    "expected_gain": "GPU: pic-8 0.1-0.3 ms. Page work: about 0.3-0.6 ms (joined draws, less garbage, half-rate posing) and fewer GC pauses. First-frame hitch about 50-75 ms -> about 15 ms on the phone. Tradable by knobs: about 0.5-1.5 ms in flight (groves, far folk, trees).",
+    "risks": "Draw joins must keep order and state. The tree early-out and the crown wash must move together; ground-shader merges first. Geometry fades can show as houses sinking at the edge. folk.warm must not change village layout or the RNG, hence the restore. Replacing hypot with sqrt has no overflow risk at these magnitudes.",
+    "size": "L"
+   },
+   {
+    "name": "window-move",
+    "goal": "Cut the window move's page work: a byte-exact plain-loop makeRect, everything the move needs created at load with async pipelines, and flowers shifted in place. Measure with a mock-GPU harness first, and only then consider strip caching.",
+    "finding_ids": [
+     "cpu-1",
+     "cpu-2",
+     "cpu-3"
+    ],
+    "tasks": [
+     "tools/tests/move-harness.mjs: node with a mock GPU device (records writeTexture, copyTextureToTexture and createTexture without doing work) and a prairie map. Times sim.makeRect per field, writeRect, stream.move, engine.shift's JS and flowers.shift for one strip move, and prints ms per part.",
+     "tools/tests/makerect.test.mjs: compares old and new makeRect output byte for byte, for every field, on random and real map data.",
+     "sim.js makeRect (242-274): one plain loop per field, arrays hoisted, no closures, a clamped integer form instead of Math.round(255 * Math.min(1, x)). The makeRect and writeRect signatures stay frozen (reset and load call them).",
+     "sim.js _loadMove(): create the shift pipeline (pShift, today sync at 360), the census pipeline (cPipe, 405) and 'house fuel' (layout 'auto'; getBindGroupLayout(0) when its bind group is made) with createComputePipelineAsync. Create the shift scratch textures (in this.scratch, keyed by format as today), shiftUBO and the fuel atlases/buffers (in this._moveRes). Called from one new line right after `this.reset()` (237) in load.",
+     "Add this.wake?.() at the end of shift, _restore, writeRect and addFuel.",
+     "flowers.shift (394-399): copy in place using a preallocated scratch array, with no new Uint8Array per move.",
+     "Only if the harness still shows more than about 25 ms of JS on the move frame at phone scale: build each strip's bytes ahead, one field per frame between stream.ready and the move, cached under the move target. Add back buffers for the map arrays (cpu-2) only if stream.move then dominates; grep for cached map.X references first. Otherwise leave both out and say so in the notes."
+    ],
+    "files_owned": [
+     "src/gpu/sim.js: makeRect/writeRect/_zeros (242-283); shift through _restore (302-457, including _shiftParticles, keepReady/_census/_census1 and _save/_restore); addFuel (658-684); a new _loadMove() method and its single call line after 237",
+     "src/world/stream.js",
+     "src/world/mapgen.worker.js (only for the optional strip cache)",
+     "src/gpu/engine.js shift() (475-498)",
+     "src/main.js followWindow() (303-324)",
+     "src/gpu/flowers.js shift() (394-399)",
+     "tools/tests/move-harness.mjs and tools/tests/makerect.test.mjs (new)",
+     "notes/window-move.md"
+    ],
+    "must_not_touch": [
+     "sim.js constructor, declare, build, setSchedule, the load body, reset, destroy, writeUniforms, step (sim-tiles)",
+     "flowers.js outside shift()",
+     "engine.js outside shift(); main.js outside followWindow()",
+     "the plants buffer, movePlants and plants.reload"
+    ],
+    "interfaces": "Calls this.wake?.() (sim-tiles' counter-only wake), so it also works before sim-tiles merges.\nPuts load-time GPU objects in this.scratch (keeps the existing sim.scratch['rgba8unorm'] lookup in engine.shift working) and in this._moveRes. Sim.destroy (sim-tiles) sweeps both.\nmakeRect and writeRect signatures are frozen.",
+    "depends_on": [
+     "sim-tiles"
+    ],
+    "acceptance": [
+     "node tools/tests/makerect.test.mjs: byte-identical for every field.",
+     "node tools/tests/move-harness.mjs: makeRect per move about 20 ms -> at most 7 ms in node, and the whole move frame's JS printed per part, before and after.",
+     "grep -n 'createComputePipeline(' src/gpu/sim.js finds nothing (only the Async form). In a world-walk.js run, sim.scratch and sim._moveRes are filled before the first move.",
+     "world-walk.js and world-keep.js on prairie: pictures at 1204x540 before and after a window shift are identical. The rest-ab.js window-shift scenario passes.",
+     "bench-dry check and the snow and desert rehearsals end 'errors: none'; powers.test.mjs passes."
+    ],
+    "expected_gain": "Window-move hitch on the phone: about 20-25 ms less page work per move (makeRect), and the first move no longer pays 45-120 ms for pipeline compiles and texture creation. Steady-state work: 0 ms.",
+    "risks": "The clamped integer form must be byte-exact: the test checks it. Load must await the async pipelines before play starts. The strip cache would add memory and complexity, so it is built only if measured necessary.",
+    "size": "M"
+   },
+   {
+    "name": "measure",
+    "goal": "Make the Quick check truthful and cheap, and add an on-demand Costs run that measures each part's real work at full clock at the phone's own quality, so the next round is chosen from numbers.",
+    "finding_ids": [
+     "gov-2",
+     "gov-9",
+     "cpu-9",
+     "sim-10",
+     "cpu-4",
+     "pic-1"
+    ],
+    "tasks": [
+     "benchscript.js: remove the check script's parts block (around line 144). This removes its 4 hitches and 8 s of overload.",
+     "startBenchmark (main.js 497-541) and bench.js: add a freezeQuality(on) hook (governor.enabled = !on, levels kept); fixQuality and the full benchmark's ladder stay unchanged. Every run sets governor.benching = true; 'full' runs call governor.resetLevels?.() at the start so the ladder begins from defaults. Add hooks.ref() = governor.ref, and cache target and refresh at the start, so bench.gpuTimes stops calling info() every frame.",
+     "timer.js: onResult(frame, ms, busy, ran), where ran is a reused Uint8Array of the ran flags. main.js 231-234 passes ran on to bench.gpuTimes. The report prints sim ms per run (runs counted from the ran flags) and at full clock.",
+     "Census line in the report: sim.tileCensus?.(), terrain pieces, draws, triangles and engine.texLimit.",
+     "Page-work split: performance.now() marks into preallocated arrays. In main.js frame(), around followWindow (374), folk.update (462), folk.fill (470), engine.frame (475) and governor.update (480). In engine.frame, at its top, after 383, before 456 and around the submit at 463. Report the mean and p95 per part.",
+     "Costs run: a 'Costs' button next to Quick check (src/ui/shell.js and the menu markup) starts startBenchmark('costs'). It keeps the current levels (freezeQuality) and sets benching. Each part is timed in two ABBA quads (on, off, off, on, twice) of 1 s blocks: picture-pass ms from the GPU stopwatch, scaled by a clock from a setUnits(8) load-unit probe. Two legs: the ground (start spot, static scene, no casts), and a 300 m hold, using a new FlightPilot `hold` option to climb to 300 m and hover (the check script does not use it). Then a sharpness sweep of 2 s per RES_STEPS level with resolution held. Parts: terrain, farLand, trees, groves, plants, flowers, folkNear, folkFar, sky, clouds, particles, and rest (sim.rest). Total at most 4 min. Table: part, on/off delta at full clock (mean of pairs), spread.",
+     "tools/tests/bench-costs.test.mjs: checks the ABBA arithmetic on synthetic timings (sign, mean, drift cancelling). tools/bench-dry.cjs accepts 'costs' and must end 'errors: none' with every part in the report."
+    ],
+    "files_owned": [
+     "src/core/bench.js",
+     "src/game/benchscript.js",
+     "src/gpu/timer.js",
+     "src/ui/shell.js (benchmark buttons) and the menu markup for the Costs button",
+     "src/main.js: lines 231-234; the single page-work mark lines in frame() beside 374, 462, 470, 475 and 480; lines 481-484; startBenchmark (497-541)",
+     "src/gpu/engine.js: mark lines at the top of frame(), after 383, before 456 and around 463",
+     "tools/bench-dry.cjs",
+     "tools/tests/bench-costs.test.mjs (new)",
+     "notes/measure.md"
+    ],
+    "must_not_touch": [
+     "src/core/governor.js, src/core/knobs.js (use only governor.ref, enabled, benching and resetLevels)",
+     "engine.js other lines; src/gpu/sim.js",
+     "plants, folk and terrainlod files (only set the part flags they read)",
+     "main.js lines 189-204, 225, 303-324 and 563"
+    ],
+    "interfaces": "Consumes governor.ref, governor.enabled, governor.benching and governor.resetLevels?.() (governor).\nConsumes sim.rest and sim.tileCensus?.() (sim-tiles).\nConsumes engine.parts.farLand (land-lod) and parts.trees, groves, folkNear, folkFar, folkGround and smoke (plants-folk).\nConsumes engine._tFarLight and engine.texLimit (ground-shader).\nProvides timer.onResult(frame, ms, busy, ran), the FlightPilot option hold: {height: 300}, and the 'costs' benchmark kind.\nUses optional chaining throughout, so it still runs if a provider is missing.",
+    "depends_on": [
+     "governor",
+     "sim-tiles",
+     "land-lod",
+     "ground-shader",
+     "plants-folk"
+    ],
+    "acceptance": [
+     "node tools/bench-dry.cjs check, and with &benchplace=snow and &benchplace=desert: 'errors: none'. The check has no parts block, and its report shows the page-work split, sim ms per run and the census line.",
+     "node tools/bench-dry.cjs costs: 'errors: none'. The report lists every part for both legs plus the sharpness sweep, in at most 4 min of virtual time.",
+     "node tools/tests/bench-costs.test.mjs passes.",
+     "grep shows no info() call per frame in bench.gpuTimes. Per-frame garbage on the bench path is unchanged or lower (heap sampling over 300 frames).",
+     "node tools/tests/governor.test.mjs and flight.test.mjs pass."
+    ],
+    "expected_gain": "0 ms of work. The Quick check loses 4 hitches and 8 s of overload. The next report gives each part's ms at full clock (far land, far light, groves and folk included) and the page-work split, which together choose the next round.",
+    "risks": "Toggling parts in 1 s blocks can still flicker. It only happens in the on-demand run, which is shown as measuring. The probe clock is an estimate; the ABBA pairs cancel drift. Many small edits in main.js and engine.js are conflict-prone, so measure merges last.",
+    "size": "L"
+   }
+  ],
+  "merge_order": [
+   "governor",
+   "sim-tiles",
+   "land-lod",
+   "ground-shader",
+   "plants-folk",
+   "window-move",
+   "measure"
+  ],
+  "deferred": [
+   {
+    "id": "sim-1",
+    "why": "FULL/LEAN/SLEEP for sand and snow is large. LEAN cannot be bit-exact (FMA contraction plus dither amplify differences), so it needs a statistical gate. It comes after sim-2 proves the tile machinery and the A/B harness."
+   },
+   {
+    "id": "sim-9",
+    "why": "Light is now the clock reference and must run every frame (sim-3's sceptic), so the light-at-period-2 half is out. The 'pause fine detail in flight' half waits for the Costs table."
+   },
+   {
+    "id": "cpu-10",
+    "why": "The GPU side of the move is unmeasured: the copies sit outside the timestamped passes and overlap page work today. The flip needs mirrored bind groups for hundreds of groups. Measure it after window-move."
+   },
+   {
+    "id": "cpu-2 (beyond window-move's optional step)",
+    "why": "Map-array back buffers and plants-buffer changes come only if the move harness still shows stream.move dominating after makeRect. movePlants and plants.reload stay as they are."
+   },
+   {
+    "id": "pic-2 normal layer and vertex side",
+    "why": "Baking normals and moving the vertex-side landAt reads changes the look and needs texture budget beyond the 17th slot. Only the .z/.w and far-light layers are planned."
+   },
+   {
+    "id": "pic-4 tnoise",
+    "why": "Not an exact gate: it would change the look, which belongs to the quality round."
+   },
+   {
+    "id": "pic-1 shader bits and split passes",
+    "why": "Splitting the picture pass for attribution depends on refuted pic-3 and has unproven gains. The Costs run's ABBA toggles give the attribution first."
+   },
+   {
+    "id": "gov-2 1000 m leg and shader flags",
+    "why": "Per the sceptic, only existing draw-skip switches, a far-light slot and the 300 m hold are added now. Shader flags and the 1000 m leg wait until the Costs numbers show they are needed."
+   },
+   {
+    "id": "gov-6 altitude bands",
+    "why": "Only part (c), the overload jump, and per-place memory ship now. Bands wait for flight measurements, once the new knobs exist."
+   },
+   {
+    "id": "gov-3 farLand levels and cloud-history skipping",
+    "why": "The sceptic says to leave them until the paired bench shows they pay. The 'far' knob covers draw-distance changes only."
+   },
+   {
+    "id": "cpu-7 folkpose rework",
+    "why": "The out-parameter rework risks aliasing bugs. It waits for a phone trace that shows GC pauses after the cheap garbage cuts."
+   },
+   {
+    "id": "cpu-8 far-village row cache",
+    "why": "It needs keying on camera position and direction to stay correct. Half-rate posing ships; the cache waits for the page-work split."
+   },
+   {
+    "id": "pic-5 far-light point load",
+    "why": "The bake replaces it on the 17-texture path. On the 16-texture fallback it stays, since there is no exact cheaper read without a texture slot."
+   },
+   {
+    "id": "gov-1 flag ring and probe on flagged frames",
+    "why": "Moving the reference to light (no power loops), the 16-reading mean, the reference-anomaly hold and the cap guard cover the failure. Add the ring only if the next Quick check shows false step-ups during the time power."
+   },
+   {
+    "id": "gov-5 per-pass judging",
+    "why": "Judging each draw knob on its own pass needs the knob-to-pass map the Costs table provides. The motion-scaled inconclusive rule ships now."
+   },
+   {
+    "id": "pic-2 bake (whole) if this container cannot grant 17 sampled textures",
+    "why": "A 17th texture that cannot be tested here could draw nothing on the phone. If the container's adapter refuses 17, ground-shader ships the gates only and the bake waits."
+   }
+  ],
+  "rationale": "The 34 verified findings are grouped into seven packages, split by the files they touch so they can run in parallel. Three packages carry the headline gains on the phone's two heavy cases:\n- land-lod for the 300 m flight view: the terrain pieces roughly halve.\n- sim-tiles for the simulation: about 0.7-1.0 ms in dry weather.\n- ground-shader for the ground's per-pixel cost.\n\nThe other four support them:\n- governor gives back every saved ms as sharpness and owns the new far costs through knobs.\n- plants-folk gives those knobs something to act on and cuts page work.\n- window-move removes most of the flight hitches.\n- measure makes the next Quick check truthful and adds a Costs run.\n\nShared files are split by function or line range. In engine.js:\n- governor: none.\n- sim-tiles: line 295.\n- land-lod: 52-60, 134-137, 300, a new line before 316, 316, 331.\n- ground-shader: 138-146, 171-181, 288, a new line after 289, 393, 603-606.\n- plants-folk: a new line after 336, and 424-451 except 434.\n- window-move: 475-498.\n- measure: mark lines at the top of frame(), after 383, before 456 and around 463.\n\nIn main.js:\n- governor: 189-204 and 563.\n- plants-folk: one line before 225.\n- measure: 231-234, the frame() marks, 481-484 and startBenchmark.\n- window-move: followWindow.\n\nIn sim.js, sim-tiles owns the structure, stepping, reset and destroy; window-move owns makeRect/writeRect, shift through _restore, and addFuel, plus one line after 237. In painted.js, land-lod owns only vs; ground-shader owns the rest. In flowers.js, window-move owns only shift().\n\nHow each point of the critic's review is answered:\n1. Motion rule in flight: the inconclusive threshold scales with height (max(40 m, 0.5 x above), 30 deg turn, or a cast), so cruising at 300 m and 30-77 m/s (about 32-82 m per trial) can still be judged. A governor.test flight scenario proves it, and overloaded step-downs are kept without being learned.\n2. sim-5 and ping-pong: count GROUND runs, not frames, and skip the G/E writes only after two quiet runs, when both copies are equal. Reset on casts, off changes, reset, shift and schedule change. The DRY class uses the same two-run rule, and its tile words are ping-ponged through build().\n3. u[87] reading 0: the crown wash uses max(F.fine.w, 1.0), so the look is unchanged until plants-folk writes treeLetGo. ground-shader merges before plants-folk.\n4. Texture limit: request min(24, adapter), check per pipeline layout, allow 17 only for terrain when granted, choose the path at run time, keep the full 16-texture fallback (?tex16), and update BRIEF. The bake is not shipped if this container cannot test 17.\n5. wake() safety: counter-only, no GPU access, safe before load and idempotent. window-move calls this.wake?.(), so merge order cannot break it.\n6. destroy ownership: sim-tiles owns Sim.destroy, a generic sweep of fields, this.scratch, this._moveRes and shiftUBO; window-move only fills those dicts. ground-shader owns FarLight.destroy and its engine.destroy line.\n7. Far-light ran flag: encode calls timer.compute only when it really encodes, so idle frames leave ran false and ms 0. measure passes the ran flags to the bench, so per-run averages are not diluted.\n8. RES_STEPS hand-off: values and length stay frozen. knobs.js receives RES_STEPS as resSteps, setResolution keeps its signature, and _fitCanvas keys on level index >= 5.\n9. Step-up ranking: loss / max(gain, 0.05) both ways. Step-down takes the lowest; step-up takes the highest among knobs that fit the headroom, so knobs that save nothing sink.\n10. measure's size and length: trimmed to existing draw-skip switches plus a far-light slot, 1 s ABBA blocks in two quads, a ground leg and a 300 m hold, at most 4 min. The Quick check's broken parts block is simply removed.\n11. land-lod's fallback and acceptance: a single per-frame hc keeps the vertex morph equal to the CPU choice. Per-node bounds are used only for culling, with the global box kept for window, mirrored and pyramid-less nodes. ?lod3d=0 gives A/B. lod.test.mjs counts pieces and mirrors LOD_WGSL to prove there are no cracks; pictures and window-shift tests follow.\n12. gov-7: not deferred. It sits in land-lod, at levels 5-6 only, skipped under readback and tested with ?present=canvas, because the phone spends 92 % of its time at the floor, where it is worth about 0.34 ms.\n\nRules for every package:\n- Every perf change is checked with before/after pictures at 1204x540.\n- No package raises phone cost without a governor knob: land-lod only lowers detail (range0 is unchanged at full render height); fades use geometry, not alpha; the bake replaces point loads; the overload jump only lowers; remembered levels are clamped.\n- The refuted findings pic-3, pic-7, pic-9, sim-6 and sim-8 are not planned.\n- pic-10 is addressed through the plants (trees) and far knobs. The resolution floor of 0.5 stays, because a lower step is a look decision for the quality round.\n\nHonest gains, sized by the sceptic: ground about 17.4 -> 13.5-15.5 ms of work at full clock; flight at 300 m about 23.4 -> 16.5-20 ms, plus 1-3 ms tradable through knobs; move hitches about 20-25 ms shorter, and the first move up to 120 ms shorter. The prairie ground will still be over the cap of 11. The next round should be chosen from the Costs table (ground fragment content, sky, flower and grass vertex work), and the quality round must not add cost."
+ },
+ "draft": {
+  "packages": [
+   {
+    "name": "governor",
+    "goal": "Make the governor read the GPU clock correctly and spend quality where it costs least. Point the clock reference at the light stage, which fixes the false step-up and the cap cut from 11 to 8.1 that the time power causes. Put the knob table in a shared module and add the knobs that own the costs that grew: a plants let-go step for trees and a 'far' knob for land detail, groves and far folk. Rank steps by loss per ms saved, judge trials only when the scene stayed still, and reach the cap in about 2 s from a start overload instead of 11 s.",
+    "finding_ids": [
+     "phone-sim-3",
+     "phone-gov-1",
+     "phone-gov-3",
+     "phone-gov-5",
+     "phone-gov-6",
+     "phone-gov-8",
+     "phone-pic-10",
+     "phone-cpu-4"
+    ],
+    "tasks": [
+     "src/gpu/engine.js line 295 only: `this.clockSlot = names.indexOf('sim: light');`. Comment why: the sun is fixed, light has no power loops and no timeAt, and it runs every frame, so it is never tile-skipped and never run at period 2. Sim-tiles and every later package rely on this.",
+     "src/core/governor.js: take lastRef from the mean of the last 16 valid reference readings (skip 0 and NaN), and after warm-up set ref = min(ref, mean16). Expose `governor.ref` (ms at full clock) and `governor.clock` (ref / lastRef, capped at 1.0) as plain fields. The measure package reads both.",
+     "Cap guard (gov-1 d): never lower the cap after a step-up trial if the clock reading fell more than 25 % against its median over the last ~3 s while busy stayed within 10 %. Mark that trial inconclusive. Only if the new test shows the light reading still moves with the time power or a portal, add the gov-1(a) flag ring (refMs = 0 on frames where SIM_MORE.x time is on or a portal is open), wired in main.js 231-233.",
+     "Ranking: choose the next step by loss(level, ctx) / max(learned saving of that step, 0.05), so knobs that save nothing sink. A knob's loss may be a function of the context, which makes 'far' altitude-aware.",
+     "Context without touching frame(): add `governor.setContextSource(fn)`, called once in the main.js 189-204 block. fn fills one reused object { above (eye height above ground, m), x, z, yaw, casting (a power cast began) } that governor.update reads, with no garbage. A trial is inconclusive if the eye moved more than 15 m, turned more than 0.2 rad, changed altitude by more than 10 m, or a cast began. Then put the step back, learn nothing, and do not double uselessFor.",
+     "Big-overload jump (gov-6 c + cpu-4): when work > 1.4 x cap and no trial is running, jump resolution to the RES_STEPS level whose predicted cost fits (MP_target ~ MP x cap x 0.9 / work). Step other knobs by up to 3 levels. Judge after 4 + 12 frames.",
+     "Remembered levels: save settled levels in localStorage per place (try/catch, key `biomesss.levels.<place>.<KNOBS_VERSION>`), at most 3 steps below the defaults, once levels have been settled for 20 s. Start from them next time. Never read or write them under ?nogov, ?res, ?sched or ?bench, while a bench is running, or on gpu.software.",
+     "New src/core/knobs.js: `export const KNOBS_VERSION`, `export function addKnobs(governor, engine, { params })`. It holds the table from main.js 194-202 unchanged, plus two changes. 'plants' apply also sets `engine.treeLetGo = [1, 1.25, 1.6, 2][l]`. New 'far' knob: levels 3, loss altitude-aware (e.g. [3, 6] on the ground, [0.8, 2] when above > 150 m), apply sets `engine.landDetail = [1, 0.8, 0.65][l]`, `engine.groveReach = [1, 0.6, 0.35][l]`, `engine.farFolk = l`. knobs.js imports nothing from src/gpu, so it can be tested in node. Replace main.js 194-202 with one addKnobs call; keep the ?sched and ?nogov lines.",
+     "tools/tests/governor.test.mjs: build the knobs through the real addKnobs with a fake engine. Add these scenarios: reference x2.3 for 6 s with busy unchanged gives no step up, an unchanged cap and nothing learned; a constant 7 ms fixed part in W; a knob whose step saves -0.5 ms is tried at most twice in 3 min; a 60-frame DVFS lag never lets a step-up trial lower the cap; a start at 2.7 x cap is under the cap within 60 frames; an altitude change during a trial makes it inconclusive with nothing learned; 'far' is chosen before resolution at 300 m. Every existing scenario still passes.",
+     "Run node tools/levels-test.cjs. If it lists knobs by name, add 'far' so that every level of every knob is drawn at odd sizes.",
+     "Write notes/governor.md with before/after test output, the new knob table and what the next Quick check should show (no cap cut while time is used; sharpness above the floor sooner)."
+    ],
+    "files_owned": [
+     "src/core/governor.js",
+     "src/core/knobs.js (new)",
+     "tools/tests/governor.test.mjs",
+     "tools/levels-test.cjs (knob list only, if needed)",
+     "src/main.js lines 189-204 (Governor creation, knob block -> addKnobs + setContextSource, ?sched/?nogov)",
+     "src/main.js lines 228-234 (calibration.ref median, setReference, timer.onResult with governor.workSample; leave the bench.gpuTimes call as it is)",
+     "src/gpu/engine.js line 295 (clockSlot) only",
+     "notes/governor.md"
+    ],
+    "must_not_touch": [
+     "src/main.js frame(), followWindow(), startBenchmark() and the warm-up loop line 225 (plants-folk)",
+     "src/core/bench.js, src/game/benchscript.js (measure)",
+     "src/gpu/engine.js except line 295",
+     "src/gpu/sim.js, src/gpu/wgsl/sim.js (sim-tiles, window-move)",
+     "src/gpu/plants.js, src/gpu/terrainlod.js, src/game/folk.js (consumers of the new engine properties)"
+    ],
+    "interfaces": "Provides: engine.clockSlot = index of 'sim: light'; governor.ref and governor.clock (number fields, clock <= 1.0); governor.setContextSource(fn(ctx)) with ctx {above, x, z, yaw, casting}. The knob applies write plain engine properties, which consumers read with defaults: engine.treeLetGo (1 | 1.25 | 1.6 | 2, default 1; plants-folk), engine.landDetail (1 | 0.8 | 0.65, default 1; land-lod), engine.groveReach (1 | 0.6 | 0.35, default 1; plants-folk), engine.farFolk (0 | 1 | 2, default 0; plants-folk), plus the existing plantReach, cloudQuality, setResolution, sim.setSchedule, sim.particleCount. src/core/knobs.js exports addKnobs and KNOBS_VERSION.",
+    "depends_on": [],
+    "acceptance": [
+     "git fetch --unshallow origin; npm ci; node tools/build.mjs: no errors",
+     "node tools/tests/governor.test.mjs: every old and new scenario PASS",
+     "node tools/tests/flight.test.mjs and node tools/tests/powers.test.mjs pass",
+     "node tools/serve.mjs 8080 dist & ; node tools/levels-test.cjs: no graphics errors at any level of any knob, 'far' included",
+     "node tools/bench-dry.cjs check, then with \"&benchplace=snow\" and \"&benchplace=desert\": each ends 'errors: none'",
+     "Picture A/B at 1204x540 (base build on 8081 vs branch on 8080): node tools/phys.cjs tools/tests/views-prairie.js --url \"?place=prairie&nogov\" gives identical pictures at default levels"
+    ],
+    "expected_gain": "No direct GPU ms. It stops the time power stealing about 2.9 ms of ceiling (cap 8.1 -> 11) and the false step-ups. The start view gets under the cap in ~2 s instead of 11 s, which removes the start-view hitches. It lets the governor trade 1-3 ms in flight (far knob, tree let-go) before sharpness.",
+    "risks": "Trial-logic changes can make the governor oscillate, so the existing scenarios must all pass. Remembered levels could keep a phone low after a cooler session; mitigated by the clamp, the versioned key and saving only settled levels. The 'far' loss numbers are guesses, so tune them in the test against the 300 m scenario. The light stage may still move a little with powers (wind, whirl); the cap guard covers it.",
+    "size": "M"
+   },
+   {
+    "name": "sim-tiles",
+    "goal": "Cut the simulation's ~4.2 ms at full clock with exact tile classes. Dry 8x8 tiles skip water depth and water flux. Ground marks are not rewritten where no mark-making power acts. Add the exact micro-skips. Do it behind a runtime switch, with a bit-exact A/B harness proving the fields do not change.",
+    "finding_ids": [
+     "phone-sim-2",
+     "phone-sim-4",
+     "phone-sim-5",
+     "phone-sim-7",
+     "phone-sim-10"
+    ],
+    "tasks": [
+     "Build the proof harness first (sim-4). Add a `sim.rest` boolean in sim.js (default true; `?rest=0` read with URLSearchParams in Sim's constructor sets it false). Write tools/tests/rest-ab.js. In one page, for each scenario: sim.reset, run with rest=false, read every field with h.read; sim.reset, run the same with rest=true, read again; compare bit for bit. Scenarios on ?place=lab&nogov&nofolk at schedule 0, 1 and 2 (g.governor.force('simulation', k)): pour water and let it drain to dry; snow plus K rain; weightless, then release; ash in 5-6.5 m/s wind; heavy gravity on a slope; addFuel; the bench switching a sim stage off and on. Add one short prairie run with a window shift. Keep each run under 250 steps and use h.run (no drawing) so it is deterministic.",
+     "Tile words: one storage buffer of u32 words per tile (8x8 = one workgroup), ping-ponged by run parity, allocated in load. All 4 storage textures are already in use, so use a buffer; stay within PHONE_LIMITS storageBuffers 8. Cells set bits with atomicOr after a workgroupBarrier. Lane 0 reads the tile's word with workgroupUniformLoad, so every skip branch is uniform. No implicit-derivative sampling inside branches.",
+     "sim-2: DRY class for 'water depth' and 'water flux'. A tile is DRY when it and its 1-tile halo hold no water, and no rain, brush or power rectangle touches it. In a DRY tile, skip all reads. Store zeros for the first 2 DRY runs (so both ping-pong copies are zero), then skip the stores too. Ship sim-3 alongside: the clock reference is already moved by the governor package (merge after it).",
+     "Wake (every tile FULL for 2 runs) on reset, load, setSchedule, a change of engine.parts.sim or of any stage's off flag (detected in step()), and on `wake()`. Add `wake()`. The window-move package calls `this.wake?.()` from shift(), _restore(), writeRect() and addFuel(); do not edit those functions.",
+     "sim-5: GROUND stage marks-quiet branch. Per tile, from the brush and power rectangles in the uniforms, decide uniformly whether any mark-making power can touch it. If none can, skip rewriting G and E. This must be bit-exact. Add the melt bit (GRANULAR has-snow AND GROUND warm word) only if it stays exact.",
+     "sim-7: the exact micro-skips (samples and loops whose result is multiplied by zero or never used), one at a time, each checked by rest-ab.",
+     "Never tile-skip 'sim: light' or 'wind'. Light is the governor's clock reference and must run full every frame.",
+     "Add `async tileCensus()`. It copies the current tile words to a MAP_READ buffer allocated in load (only on demand, never per frame) and returns { tiles, dry, marksQuiet, full }, or null when rest is off.",
+     "sim-10: replace the schedule comment's build-15 costs with what is known now, and say that per-run phone ms come from the next Quick check (measure package).",
+     "Write notes/sim-tiles.md: rest-ab results, census numbers on prairie, lab, snow and desert, a list of every skip with why it is exact, and what the coordinator must check."
+    ],
+    "files_owned": [
+     "src/gpu/wgsl/sim.js (all)",
+     "src/gpu/sim.js: constructor and load() declarations of tile buffers and pipelines (above the last 3 lines of load, which window-move appends to), stage/pipeline build code, writeUniforms(), step(), reset(), setSchedule(), new wake(), new tileCensus(), the rest switch, the schedule comment",
+     "tools/tests/rest-ab.js (new)",
+     "notes/sim-tiles.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/sim.js makeRect, writeRect, shift, _shiftParticles, _census1, addFuel, keepReady, _save, _restore, _loadMove and the last statement of load() (window-move)",
+     "src/gpu/engine.js (line 295 belongs to governor)",
+     "src/main.js, src/core/*",
+     "src/gpu/wgsl/painted.js, plants.js, folk.js"
+    ],
+    "interfaces": "Provides: sim.rest (boolean, default true; ?rest=0 turns it off); sim.wake() (window-move calls this.wake?.()); async sim.tileCensus() -> {tiles, dry, marksQuiet, full} | null (the measure package prints it if the function exists). Consumes: engine.clockSlot pointing at 'sim: light' (governor), and the 'sim: <stage>' timer names, which stay unchanged so the bench's sim part switches still work.",
+    "depends_on": [
+     "governor"
+    ],
+    "acceptance": [
+     "node tools/build.mjs: no errors",
+     "node tools/phys.cjs tools/tests/rest-ab.js --url \"?place=lab&nogov&nofolk\" --w 600 --h 300: reports bit-exact for every field, every scenario, schedules 0/1/2 (plus the prairie window-shift run)",
+     "Existing physics tests on base vs branch, with printed numbers identical and pictures identical: water.js, sand.js, snow.js, fire.js, gravity.js, steam.js, lab-storm.js (all on ?place=lab&nogov, 1204x540)",
+     "A census from the page console on ?place=prairie&nogov in dry weather shows dry > 50 % of tiles; after a rain power the dry share falls and recovers",
+     "node tools/tests/flight.test.mjs, powers.test.mjs, governor.test.mjs pass; node tools/bench-dry.cjs check, snow, desert: each 'errors: none'",
+     "Counts in notes: storage buffers per stage <= 8, sampled textures unchanged, extra atomics per cell"
+    ],
+    "expected_gain": "0.7-1.1 ms at full clock per frame in dry weather (simulation ~4.2 -> ~3.1-3.5). About 0 in a storm, plus a small atomic cost (must stay under ~0.05 ms).",
+    "risks": "A missed wake condition freezes water or marks, and the physics must never freeze, so rest-ab must cover every CPU write path and power. Uniformity or atomic code that the phone's compiler rejects or runs slowly: keep the branches workgroup-uniform. Bit-exactness can only hold for skips, never for reordered math. Wet weather gains nothing.",
+    "size": "L"
+   },
+   {
+    "name": "land-lod",
+    "goal": "Draw far fewer ground pieces, especially in flight, without cracks or a visible change near the eye. Use a crack-safe 3D distance (height above a conservative reference) on the CPU and in the vertex morph. Give terrain selection per-node height bounds. Tie the finest range to sharpness (resolution), and take the governor's landDetail.",
+    "finding_ids": [
+     "phone-pic-6",
+     "phone-gov-4",
+     "phone-pic-10"
+    ],
+    "tasks": [
+     "src/gpu/terrainlod.js: the 3D metric in select/_node/_dist2 is d^2 = dxz^2 + dy^2 with dy = max(0, camY - yRef), constant per frame. New signature: select(viewProj, cx, cz, cy). Keep `this.dy` and `this.farScale` for the uniforms.",
+     "yRef, conservative: build a CPU min/max pyramid once at load from the coarse world heights (W.coarse .x float; it never changes). yRef = max(ground under the camera (map.solidAt), highest coarse height within a radius of about dy around the camera) + the same 60 m margin as yMax. That keeps hills near the eye fine. The pyramid needs no rebuild on window moves; it adds nothing to the move frame.",
+     "Per-node height bounds from the same pyramid, used only by terrain's own frustum test in a new `_visibleNode`. Keep `_visible(x0, z0, s)` and its global box unchanged: engine._seen (plants, flowers) uses it.",
+     "setDetail(range0, farScale = 1). engine.frame calls it once per frame just before select: range0 = 44 * clamp(pictureHeight / 875, 0.6, 1) * (this.landDetail ?? 1), where pictureHeight is the render height written to u[61]. Optionally scale REACH for levels >= 3 by farScale, but only if lod.test proves neighbours still differ by at most one level; otherwise keep farScale = 1.",
+     "Vertex morph: in src/gpu/wgsl/terrain.js vs/lodReach and the painted.js vertex shader `vs` (the morph lines around 292), use d = sqrt(dot(xz - F.cam.xz, xz - F.cam.xz) + F.lod.z * F.lod.z), with lodReach scaled by F.lod.w for far levels if farScale is used. It must be exactly the CPU formula.",
+     "engine.js: line 316 becomes `this.lod.skipBeyond = this.parts.farLand === false; const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z, cam.y) : 0;`. skipBeyond drops nodes wholly outside the window square [0, map.size]^2; it is the measure package's far-land switch. Line 331: `u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.dy; u[67] = this.lod.farScale;`. Touch lines 134-137 only if the pyramid is built there.",
+     "tools/tests/lod.test.mjs (node; build the prairie world and coarse data as tools/coarse-match.mjs and horizon.mjs do). Print piece counts before/after for: a ground eye (1.7 m), 300 m at pitch 0.35, level flight at 1000 m, looking straight down, and the floor vs top resolution. Assert that neighbouring pieces differ by at most one level everywhere. Assert that a JS mirror of the WGSL morph equals the CPU metric at shared edges. Assert no piece wholly visible in the old selection is culled by _visibleNode.",
+     "Pictures at 1204x540, base on 8081 vs branch on 8080: views-high.js, world-above.js, views-far.js, far-land.js, views-prairie.js, views-snow.js, and one at --dpr 2 (the resolution tie). Check for cracks, popping near the eye and far-land holes; ?place=test (grey) still draws.",
+     "Write notes/land-lod.md with the piece and triangle counts per view, the pictures (few, small) and the interface lines."
+    ],
+    "files_owned": [
+     "src/gpu/terrainlod.js",
+     "src/gpu/wgsl/terrain.js (vs and lodReach)",
+     "src/gpu/wgsl/painted.js: the vertex shader `vs` only (morph lines)",
+     "src/gpu/engine.js lines 134-137 (lod setup), line 316 (select call; plus one setDetail line just before it), line 331 (u[64..67])",
+     "tools/tests/lod.test.mjs (new)",
+     "notes/land-lod.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/wgsl/painted.js fragment shader, landAt/worldAt/far functions and LAND_WGSL (ground-shader; other shaders import them)",
+     "src/gpu/engine.js line 145 onward in load() (ground-shader), lines 319-320 (flowers.prepare), frame() lines 383-451 (measure), shift() (window-move)",
+     "TerrainLOD._visible semantics (plants/flowers via engine._seen)",
+     "src/core/*, src/main.js"
+    ],
+    "interfaces": "Provides: lod.select(viewProj, cx, cz, cy); lod.setDetail(range0, farScale); lod.dy, lod.farScale; lod.skipBeyond (boolean, set each frame from engine.parts.farLand === false); frame uniform lanes u[66] = F.lod.z (dy, m) and u[67] = F.lod.w (far REACH scale, 1 if unused). Consumes: engine.landDetail (governor 'far' knob, default 1) and engine.parts.farLand (measure's Costs run).",
+    "depends_on": [
+     "governor"
+    ],
+    "acceptance": [
+     "node tools/build.mjs: no errors",
+     "node tools/tests/lod.test.mjs: level difference <= 1 everywhere, morph mirror agrees, no wrong culls. Printed counts: 300 m pitch 0.35 prairie pieces <= 60 % of before; ground eye at the floor resolution <= before",
+     "Picture A/B at 1204x540: views-high.js, world-above.js, views-far.js, far-land.js, views-prairie.js (?place=prairie&nogov), views-snow.js (?place=snow&nogov): no cracks or holes, no visible coarsening within ~100 m of the eye; one --dpr 2 run; ?place=test draws",
+     "node tools/tests/flight.test.mjs, powers.test.mjs, governor.test.mjs pass; node tools/levels-test.cjs no errors; node tools/bench-dry.cjs check, snow, desert: each 'errors: none' (bench-dry reports ground pieces: note before/after)"
+    ],
+    "expected_gain": "Flight at 300 m: 0.5-1.5 ms at full clock (about 280k -> 130k terrain triangles, ground pieces 383-609 -> ~120-250). On the ground at the floor sharpness: 0.1-0.4 ms (finer range tied to resolution). The 'far' knob then trades about 0.3-0.8 ms more.",
+    "risks": "Cracks if the CPU and GPU metrics diverge by even a constant (both must use the same dy and range0 each frame). yRef too low coarsens hills near the eye and makes them pop (mitigated by the conservative radius search and the margin). A wrong per-node bound culls visible land (test it against the old selection). The resolution tie changes the near mesh at the floor: check the pictures at 1204x540.",
+    "size": "M"
+   },
+   {
+    "name": "ground-shader",
+    "goal": "Make each ground pixel cheaper while keeping the look. Gate the grass-from-afar, gust, patch, shine, glass and rock-streak work with exact conditions. Bake the coarse world's materials and the far light into one mipped rgba8 texture array, so far land is read with a few filtered samples instead of thrashing point loads. Give far light a stopwatch hook.",
+    "finding_ids": [
+     "phone-pic-4",
+     "phone-pic-5",
+     "phone-pic-2",
+     "phone-gov-9"
+    ],
+    "tasks": [
+     "painted.js fragment gates (pic-4): run the gust block only when `smoothstep(1.0, 7.0, wl) > 0.0 && px < 60.0`, grassPatch only when `px > 0.15`, and the 7 m dry octave only when `px < 6.0`. Keep a gate only if the skipped term is provably multiplied by zero outside it. Write the proof for each gate in the notes. Inside the branches use only ALU, textureSampleLevel or textureLoad (WGSL uniformity: no implicit-derivative textureSample in non-uniform control flow).",
+     "pic-5 gates: wrap skyColor(reflect(...)) in `shine > 0.001` (around painted.js:1003) and skyBase in `glass > 0.001` (around :1005). Compute the rock streak sA/sB only when `rockAmt > 0.01 || (L.y > 0.0 && faceS > 0.0)`. Leave farLightAt bilinear until the bake replaces it.",
+     "pic-2 step 1: in src/gpu/device.js, request maxSampledTexturesPerShaderStage = min(24, adapter.limits.maxSampledTexturesPerShaderStage); the phone offers 48. Set util.js PHONE_LIMITS.sampledTextures to 17, but only when the device granted >= 17. Add a `?tex16` URL flag and an adapter-below-17 fallback that builds the terrain shader with BAKE = false (today's point-load path), so both paths compile. Update the BRIEF.md 16-texture rule to: 17 in the terrain fragment shader (the device asks for min(24, adapter)), 16 everywhere else.",
+     "pic-2 step 2 (optional, last): beyond the window, skip the window-only field reads with `if (wk < 1.0)`. Keep it only if the window-edge pictures (X.w, edge wind feeding sand wisps) show no difference.",
+     "pic-2 step 3: bake material .z and .w of the coarse world (already 8-bit, so mip 0 is exact) into an rgba8unorm texture_2d_array of 1024^2 with a full mip chain. Create and fill it at load in engine.js, right after farLight.load, because the coarse world never changes. Add a layer for far light: farlight.js's PACK pass also writes it through a write-only rgba8unorm storage view of that layer, then a small mip-chain compute pass (pipelines created at load) runs only when far light finishes a recompute (sun turned or window moved). Keep farLight.buf for any other reader. The 32-bit height (.x) and the water/shore codes stay point-loaded from tWorld, so coasts do not change.",
+     "Fragment shader beyond the window: add fs-only functions that read material weights and far light from the bake with filtered samples (textureSampleLevel with an explicit LOD from the pixel footprint, or textureSample in uniform flow). Replace the worldAt material unpacking, the farLightAt storage loads and the dithered canopy tap. Do not change landAt/worldAt/LAND_WGSL, which the vertex shader, plants and folk use.",
+     "Crown-wash start: where painted.js begins the crown wash at the distance trees let go, scale that distance by F.fine.w (u[87] = engine.treeLetGo, written by plants-folk, default 1, so default pictures stay identical). Tree let-go and crown wash then stay matched when the plants knob steps.",
+     "engine.js load (from line 145 through the terrain bind groups): create the bake texture and views; add binding 22 (L.tex(22, 'f', 'float', '2d-array')) to lTerrain and to every bgTerrain entry. The grey test place's TERRAIN shader need not declare it.",
+     "farlight.js: `encode(enc, sunDir, now = false, timestampWrites = undefined)`. When given, pass timestampWrites to the single beginComputePass that holds all far-light dispatches, including the new mip pass. Do not change the call site in engine.frame (line 393 belongs to measure).",
+     "Count texture reads per far-land pixel and per vertex before/after by reading the shader paths, and report them. Run all views at 1204x540."
+    ],
+    "files_owned": [
+     "src/gpu/wgsl/painted.js: everything except the vertex shader `vs` (land-lod); landAt/worldAt/LAND_WGSL may gain siblings but keep their behaviour",
+     "src/gpu/farlight.js (all)",
+     "src/gpu/device.js (limits request, ?tex16)",
+     "src/gpu/util.js PHONE_LIMITS only",
+     "src/gpu/engine.js load(): from `this.farLight = new FarLight(...)` (line 145) through the bgTerrain creation (~line 181): bake texture creation and binding 22 only",
+     "BRIEF.md: the texture-limit rule line",
+     "notes/ground-shader.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/wgsl/painted.js vertex shader `vs` and src/gpu/wgsl/terrain.js (land-lod)",
+     "src/gpu/engine.js lines 134-144 (land-lod's lod setup and the worldTex creation stay as they are), frame() (land-lod, measure, plants-folk), shift() (window-move)",
+     "src/gpu/plants.js, src/gpu/folk.js, src/gpu/wgsl/folk.js (they import LAND_WGSL; behaviour must not change)",
+     "src/core/*, src/main.js"
+    ],
+    "interfaces": "Provides: farLight.encode(enc, sunDir, now = false, timestampWrites) (measure passes the timer's descriptor); terrain binding 22 = material + far-light bake (texture_2d_array, rgba8unorm, mipped); PHONE_LIMITS.sampledTextures = 17 when granted; the ?tex16 fallback flag. Consumes: F.fine.w = u[87] = engine.treeLetGo (written by plants-folk, default 1) to scale the crown-wash start.",
+    "depends_on": [
+     "land-lod"
+    ],
+    "acceptance": [
+     "node tools/build.mjs: no errors; the page loads with and without ?tex16 (both shader paths compile; no validation errors in the console)",
+     "Picture A/B at 1204x540 (base 8081 vs branch 8080). Gates (exact): views-prairie.js, views-forest.js, views-desert.js (?place=desert), views-snow.js, views-water.js are pixel-identical or show only the base-vs-base noise level. Bake: views-far.js, far-land.js, far-light.js, views-high.js, world-above.js show the same land and no coast change seen from 300 m (only filtering differs); ?place=test unchanged",
+     "node tools/levels-test.cjs no errors; node tools/tests/flight.test.mjs, powers.test.mjs, governor.test.mjs pass; node tools/bench-dry.cjs check, snow, desert: each 'errors: none'",
+     "Notes count: loads per far-land pixel before/after (target: worldAt 4 loads + farLightAt 4 loads + the canopy tap -> about 2-3 filtered samples), sampled textures per stage = 17 in terrain fs only, VRAM of the bake"
+    ],
+    "expected_gain": "Ground views: 0.3-0.6 ms at full clock (gates). Flight and hill views showing far land: 1-3 ms (the sceptic's estimate for the bake). The mip pass runs only when far light recomputes.",
+    "risks": "The limit request is refused or misreported on some adapters: the fallback path must stay compiled and tested. rgba8 quantisation of far light may band at dusk, so check far-light.js pictures at low sun. Uniformity errors only show on the phone's compiler, so keep samples out of non-uniform branches. painted.js is huge; the only edit shared with land-lod is the vs, so merge after land-lod. A gate that is not truly exact changes the look; drop it if the A/B is not identical.",
+    "size": "L"
+   },
+   {
+    "name": "plants-folk",
+    "goal": "Cut the trees' vertex work, the encoder calls, the per-frame folk work and the garbage. Make groves, the tree let-go and far folk follow the governor's knobs with fades. Run folk in the warm-up so the first play frame is not a hitch.",
+    "finding_ids": [
+     "phone-pic-8",
+     "phone-cpu-6",
+     "phone-cpu-7",
+     "phone-cpu-8",
+     "phone-cpu-5",
+     "phone-gov-3",
+     "phone-gov-5",
+     "phone-pic-10"
+    ],
+    "tasks": [
+     "plants.js tree vertex shader (pic-8): read tH first and compute toCam, pxSize, reach and shown. Early-out (degenerate position) before reading S, X, Sh, wind, E, P, grav and M. This must be exact. Multiply the let-go pixel size by F.fine.w (u[87] = engine.treeLetGo; 1 gives identical pictures).",
+     "CPU cull per kind in plants.draw (around plants.js:650): far = min(k.reach, 7 * sizeMax / (2.5 * treeLetGo * misc.w)) + half * 1.42, with no `above` term for trees (or the chunk's own height). It may cull only what the vertex shader would drop anyway.",
+     "Join contiguous chunk draws in plants.draw and drawGroves (exact): about 283 -> ~20 and 18 -> ~5.",
+     "Groves reach: multiply drawGroves' scale by (engine.groveReach ?? 1), with a vertex-shader fade over the last 15 % of reach driven by F.camUp.w (u[83]), so knob steps do not pop.",
+     "engine.js frame: add exactly one line after the camera right/up line (~336): `u[83] = this.groveReach ?? 1; u[87] = this.treeLetGo ?? 1;`.",
+     "engine.parts.trees and engine.parts.groves (default true): check `this.engine.parts.trees !== false` and `.groves !== false` inside plants.draw and drawGroves (the measure package's Costs switches).",
+     "Flowers (cpu-6): sort runs by detail band, then by offset within each band (near to far kept within a band), and join contiguous runs; about 160 -> ~34 draws. Make the literal arrays in flowers._square module-level constants.",
+     "Garbage (cpu-7, cheap part): replace Math.hypot with Math.sqrt(a*a + b*b [+ c*c]) on per-frame paths: game/folk.js (~46 calls), game/powers.js (~19), flowers.js and gpu/folk.js. Hoist the _fillVillages closures to methods or module functions. Leave the folkpose out-parameter rework alone.",
+     "Far folk (gov-3 consumer): scale reaches by engine.farFolk: houses 9000 -> 5000 -> 3000 m, fields and paths 7000 -> 4500 -> 3000 m, ANIMAL_FAR likewise. Fade over the last ~15 % (in wgsl/folk.js if a fade is not already there) so steps do not pop. Level 0 must be identical to today.",
+     "cpu-8 safe part only: pose people beyond 150 m every other frame, staggered by index. Near people pose every frame.",
+     "cpu-5: the Folk constructor (behind the loading screen) computes layout(v) and the coarse checkLayout for every village. Add `folk.warm(world, scene)`, which runs update + fill once or twice and then restores what it advanced (world.time, RNG, awake state, so tests stay deterministic). Call it in the main.js warm-up loop line 225 (`if (folk) folk.warm(world, scene)` once, before the calibration frames).",
+     "Count before/after on ?place=prairie&nogov at the start view and on a hill: plant, grove and flower draws (engine counters c.draws), encoder calls, kB of garbage per frame (node --expose-gc harness over folk.update/fill if game/folk.js imports in node, otherwise CDP HeapProfiler sampling through playwright), and first-play-frame JS ms (performance marks)."
+    ],
+    "files_owned": [
+     "src/gpu/plants.js (all, including its shaders)",
+     "src/gpu/flowers.js (all except shift())",
+     "src/gpu/folk.js",
+     "src/game/folk.js",
+     "src/gpu/wgsl/folk.js (fades only)",
+     "src/game/powers.js (Math.hypot replacements only)",
+     "src/main.js line 225 (warm-up loop: the folk.warm call)",
+     "src/gpu/engine.js: one new line after ~336 (u[83], u[87])",
+     "notes/plants-folk.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/flowers.js shift() (window-move)",
+     "src/gpu/wgsl/painted.js (ground-shader scales the crown wash by u[87])",
+     "src/core/knobs.js, src/core/governor.js, src/main.js except line 225",
+     "src/gpu/engine.js except the one uniform line (lines 424-451 call sites belong to measure; flags are checked inside plants.js)",
+     "src/gpu/sim.js (addFuel belongs to window-move; folk.warm may call it as today)"
+    ],
+    "interfaces": "Consumes: engine.treeLetGo (default 1), engine.groveReach (default 1), engine.farFolk (default 0), all written by governor's knobs.js, and engine.plantReach as today. Provides: frame lanes u[83] = F.camUp.w (grove reach fade) and u[87] = F.fine.w (tree let-go scale; ground-shader's crown wash reads it too); engine.parts.trees and engine.parts.groves honoured inside plants.draw/drawGroves; folk.warm(world, scene).",
+    "depends_on": [
+     "governor"
+    ],
+    "acceptance": [
+     "node tools/build.mjs: no errors",
+     "Draw counts printed by a short phys test on ?place=prairie&nogov at the start: plant chunk draws <= 30 (was ~283), grove draws <= 6 (was 18), flower draws <= 40 (was ~160); triangles unchanged at default knobs",
+     "Picture A/B at 1204x540, identical at default knob levels: views-forest.js, views-prairie.js, folk-scene.js (?views=calm,above), villages-view.js, folk-far.js, views-high.js",
+     "With engine.treeLetGo = 2, groveReach = 0.35, farFolk = 2 set from the test: two pictures 20 m apart show fades, not pops",
+     "node tools/phys.cjs tools/tests/folk-act.js --url \"?place=prairie&nogov\": behaviour unchanged; first-play-frame JS ms and kB garbage per frame reported before/after (target: garbage at least halved, first frame < 15 ms here)",
+     "node tools/tests/flight.test.mjs, powers.test.mjs, governor.test.mjs pass; node tools/bench-dry.cjs check, snow, desert: each 'errors: none'"
+    ],
+    "expected_gain": "GPU: 0.2-0.8 ms at full clock on the hill and at 300 m (tree vertex early-out and CPU cull). Page work: about 400 fewer encoder calls per frame, garbage roughly 700 -> under 350 kB per frame, people posing about halved beyond 150 m, first play frame 50-75 ms -> under ~15 ms on the phone. The new knobs let the governor trade another 0.5-1.5 ms in flight.",
+    "risks": "Joining draws must keep the order and the bound state, or depth/alpha artefacts appear. A missing fade makes the knob steps pop. folk.warm must restore everything it advanced, or the regression tests and the start village drift. Half-rate posing could stutter if the 150 m threshold uses the wrong distance (use the eye distance).",
+    "size": "M"
+   },
+   {
+    "name": "window-move",
+    "goal": "Remove the 57-104 ms window-move hitch while flying. Make makeRect plain loops (byte-identical), spread the strip building and, only if still needed, the map memmove over the frames before the move. Create the lazily compiled pipelines and scratch textures at load.",
+    "finding_ids": [
+     "phone-cpu-1",
+     "phone-cpu-2",
+     "phone-cpu-3"
+    ],
+    "tasks": [
+     "Build the measurement harness first: tools/tests/move-harness.mjs (node). Build the prairie world as the stream does. Give it a mock GPU device (createTexture/createBuffer/writeTexture/writeBuffer/copy* record byte counts and do nothing) and time each part of a move: stream.ready -> the move frame (stream.move, sim.shift with makeRect/writeRect, flowers.shift, the plants reload) and every frame between. Print ms per part before/after.",
+     "Step 1 (cpu-1): rewrite sim.makeRect as one plain loop per field: hoisted typed arrays, no closures, a clamped integer form instead of Math.round(255 * Math.min(1, x)). tools/tests/makerect.test.mjs keeps a copy of the old makeRect and checks the bytes are identical for every field over several rects (edges, corners, both shift directions).",
+     "Step 2 (only if the harness still shows a move frame over ~5 ms in node, or makeRect dominating): build each strip's bytes from the incoming tiles' data on the main thread, one field per frame, from stream.ready until the move. Cache them under the move target. sim.shift uses the cache and falls back to makeRect if it is missing or stale. Write the KEEP restores after the strips, as today.",
+     "cpu-3: create the three compute pipelines now compiled at first use (including 'house fuel', which can keep layout 'auto' and use getBindGroupLayout(0) later) with createComputePipelineAsync. Create the shift scratch textures and the fuel atlases and buffers too. All of it goes in a new `async _loadMove()`, called by exactly one line `await this._loadMove();` as the last statement of Sim.load.",
+     "cpu-2 (only if the harness shows stream.move still dominant after steps 1-2): add back buffers only for the arrays that dominate (layers, soil, ground, cover), filled over 5-10 frames between stream.ready and the move, then swap the references in map. Grep for cached map.X references first. Keep movePlants, plants.reload and the plants buffer as they are. Optionally make flowers.shift copy rows in place with a preallocated scratch array.",
+     "Sim-tiles interface: add `this.wake?.()` as the last statement of sim.shift(), _restore(), writeRect() and addFuel().",
+     "main.js followWindow() and engine.js shift(): only the changes the steps above need (calling the per-frame strip builder between stream.ready and the move, using the cache).",
+     "Check behaviour: world-keep.js on ?place=proto and world-walk.js pass. A flight across a window boundary on prairie gives identical pictures before/after the move (base vs branch).",
+     "Write notes/window-move.md: the harness table before/after, what was done of steps 2 and cpu-2 and why, and the merge spots in sim.js."
+    ],
+    "files_owned": [
+     "src/gpu/sim.js functions makeRect, writeRect, shift, _shiftParticles, _census1, addFuel, keepReady, _save, _restore, the lazy pipeline creation sites of the three move/fuel pipelines, new _loadMove() and its one call line at the end of load()",
+     "src/world/stream.js (all)",
+     "src/gpu/engine.js shift() (lines 475-498)",
+     "src/main.js followWindow() (lines 303-324)",
+     "src/gpu/flowers.js shift() only",
+     "tools/tests/move-harness.mjs, tools/tests/makerect.test.mjs (new)",
+     "notes/window-move.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/sim.js writeUniforms, step, reset, setSchedule, wake, tileCensus, stage build code and the tile buffers (sim-tiles)",
+     "src/gpu/wgsl/sim.js (sim-tiles)",
+     "src/gpu/engine.js except shift()",
+     "src/main.js except followWindow()",
+     "src/gpu/flowers.js except shift() (plants-folk)",
+     "src/gpu/plants.js (keep movePlants/reload as is)"
+    ],
+    "interfaces": "Calls this.wake?.() (provided by sim-tiles) at the end of shift(), _restore(), writeRect() and addFuel(); with optional chaining it works before sim-tiles is merged. Adds Sim._loadMove() as the last statement of Sim.load. The stream protocol to the tile worker stays unchanged unless step 2 needs a cached-strip field (document it in the notes).",
+    "depends_on": [
+     "sim-tiles"
+    ],
+    "acceptance": [
+     "node tools/build.mjs: no errors",
+     "node tools/tests/makerect.test.mjs: byte-identical for every field and rect",
+     "node tools/tests/move-harness.mjs: the move frame in node is at most 1/3 of before after step 1. With step 2: move frame <= ~5 ms and each spread frame <= ~2 ms. Print the table",
+     "node tools/phys.cjs tools/tests/world-keep.js --url \"?place=proto&nogov\" --w 600 --h 300 passes; world-walk.js passes; flight across a window boundary on ?place=prairie&nogov gives identical pictures base vs branch at 1204x540",
+     "No pipeline creation or createTexture during play: a grep or log check that the three pipelines and the scratch textures are created inside load",
+     "node tools/tests/flight.test.mjs, powers.test.mjs, governor.test.mjs pass; node tools/bench-dry.cjs check, snow, desert: each 'errors: none'"
+    ],
+    "expected_gain": "Window-move frame on the phone: 57-104 ms -> about 25-40 ms after step 1 (makeRect is ~70 % of it) and to <= ~8 ms with step 2 (and cpu-2 if needed). It also removes the 45-120 ms first-move compile hitch, partly; verify with the next phone report.",
+    "risks": "The strip cache could go stale if anything writes the incoming area between ready and the move: fall back to makeRect, and keep the KEEP restores after the strips. Back buffers add memory and can break code holding cached map.X references (grep first). The mock-GPU harness measures JS only, not the GPU copies (phone-cpu-10 is deferred).",
+    "size": "M"
+   },
+   {
+    "name": "measure",
+    "goal": "Make the numbers trustworthy. Take the broken parts block out of the Quick check, and stop it forcing quality. Add a separate 'Costs' run that switches each part on and off in alternating blocks of at least 1 s, timed with the GPU stopwatch x clock. Add the missing far parts, a far-light timer slot, a page-work split, per-run simulation ms and the tile census.",
+    "finding_ids": [
+     "phone-pic-1",
+     "phone-gov-2",
+     "phone-gov-9",
+     "phone-cpu-9",
+     "phone-sim-10",
+     "phone-cpu-4"
+    ],
+    "tasks": [
+     "Quick check: remove the parts on/off block, which removes the 4 hitches and 8 s of overload. Make fixQuality(true) only freeze the current levels (governor.enabled = false). It must never force resolution, particles or simulation. Keep by-pass work (slot ms x governor.clock) in the report.",
+     "New Costs run: bench kind 'costs', a 'Costs' button next to the Quick check button (src/ui/shell.js, index.html), ?bench=costs, and `node tools/bench-dry.cjs costs`. Freeze the governor at its levels. Per part, run ABBA blocks of >= 1 s each (on/off/off/on x 3 pairs; drop the first 8 frames of each block). W = sum of slot ms x clock, with clock = governor.ref / the current reference reading, capped at 1.0, the same in every place. Report mean +- standard error per pass and in total.",
+     "Costs parts: the existing draw parts (terrain, plants, flowers, grass, figure, folk, sky, particles, clouds); the new trees and groves (honoured in plants.js), folkNear (folk.drawSolid + drawMarks), folkFar (drawFar: villages afar, fences), folkGround (drawGround + drawShadows: fields, paths), smoke (drawSmoke) and farLand (engine.parts.farLand; land-lod honours it); far light (engine.parts.farLight at line 393); and every sim stage except 'sim: light', which is the clock reference and is never switched off. Legs: a ground block at the start view, then a 300 m hold (benchscript FlightPilot hold step) for the draw parts. A sharpness sweep (floor vs floor - 2) reported as fixed ms + ms per MP.",
+     "Engine and timer: append 'pass: far light' as the LAST name in engine.js line 288 (indices of the existing slots do not move). Add `timer.writesFor(slot)` in src/gpu/timer.js, returning a reused GPUComputePassTimestampWrites. engine.frame line 393 becomes `if (this.parts.terrain && this.parts.farLight !== false) this.farLight.encode(enc, sky.sunDir, false, timer ? timer.writesFor(this._tFarLight) : undefined);`. Count it in 'GPU at work' (busy). Use the timer's ran flags for frames where far light does not run.",
+     "Part switches at engine.frame call sites 429-451: wrap folk.drawSolid/drawMarks in parts.folkNear !== false, drawFar in parts.folkFar !== false, drawGround/drawShadows in parts.folkGround !== false and drawSmoke in parts.smoke !== false, keeping the existing parts.folk test.",
+     "Per-run simulation ms (sim-10): per stage, ms divided by the runs in that frame (ran flags), reported by schedule. Census: if engine.sim.tileCensus exists, print it at the start, after the rain/powers part and at the end of the Quick check; otherwise print 'census: n/a'.",
+     "Page-work split (cpu-9): performance.now() marks into preallocated arrays around followWindow (main.js line 374), folk.update (462), folk.fill (470), engine.frame (475; split inside engine.frame into prepare (top to after folk.prepare, line 384) / encode / getCurrentTexture / submit) and governor.update (480). Report means and p95 in the Quick check. Optional `?count=1` encoder-call counter that wraps the pass encoder methods; off by default, zero cost when off.",
+     "gov-9: bench.gpuTimes stops calling info() per frame; cache ref, target and refresh at bench start. Use one clock cap (1.0) in gpuTimes and clockOf, and governor.ref everywhere.",
+     "tools/tests/bench-costs.test.mjs (node): drive the Bench with a fake phone whose clock steps between blocks and mid-run, with 0.1 ms timer rounding and parts of known cost. The table must come out within +-0.2 ms and never show negative savings.",
+     "Write notes/measure.md: an example report from bench-dry check and costs, what each new line means, and what to ask the owner to paste."
+    ],
+    "files_owned": [
+     "src/core/bench.js (all)",
+     "src/game/benchscript.js (checkScript; new costsScript)",
+     "src/gpu/timer.js",
+     "src/main.js startBenchmark() (lines 497-547) and, in frame(), the bench lines 481-484 and the page-work marks around lines 374, 462, 470, 475, 480 (marks only)",
+     "src/ui/shell.js (Costs button), index.html (the button)",
+     "src/gpu/engine.js: the timer names line 288 (append only), line 393 (far light call), the part conditions at the folk/smoke call sites 429-451, and the page marks in frame() (top of frame, after line 384, around getCurrentTexture and submit)",
+     "tools/bench-dry.cjs (only if 'costs' needs a longer wait)",
+     "tools/tests/bench-costs.test.mjs (new)",
+     "notes/measure.md"
+    ],
+    "must_not_touch": [
+     "src/gpu/engine.js line 295 (governor), lines 134-137/316/331 (land-lod), load() from line 145 (ground-shader), the u[83]/u[87] line (plants-folk), shift() (window-move)",
+     "src/main.js lines 175-234 (frame-done hook, governor block, warm-up) and followWindow() body",
+     "src/core/governor.js, src/core/knobs.js",
+     "src/gpu/plants.js (trees/groves flags live there), src/gpu/terrainlod.js, src/gpu/farlight.js, src/gpu/sim.js"
+    ],
+    "interfaces": "Consumes: governor.ref and governor.clock (governor); farLight.encode(enc, sunDir, now, timestampWrites) (ground-shader); engine.parts.trees/groves honoured in plants.js (plants-folk); engine.parts.farLand honoured by land-lod; async engine.sim.tileCensus() (sim-tiles, optional). Provides: engine.parts keys folkNear, folkFar, folkGround, smoke, farLight (default true when absent); timer slot 'pass: far light' (the last index, engine._tFarLight); timer.writesFor(slot); bench kind 'costs'.",
+    "depends_on": [
+     "governor",
+     "sim-tiles",
+     "land-lod",
+     "ground-shader",
+     "plants-folk"
+    ],
+    "acceptance": [
+     "node tools/build.mjs: no errors",
+     "node tools/tests/bench-costs.test.mjs: every part within +-0.2 ms, no negative savings with clock steps",
+     "node tools/bench-dry.cjs check, snow, desert: each 'errors: none'. The report shows work by pass x clock, the page-work split with p95, per-run sim ms by schedule and a census line (or 'census: n/a'). No forced quality changes appear in the event log, and the run is no longer than before",
+     "node tools/bench-dry.cjs costs: 'errors: none' and one row per part (including trees, groves, folkNear, folkFar, folkGround, smoke, farLand, far light), never 'sim: light'",
+     "node tools/tests/flight.test.mjs (benchscript flight steps), powers.test.mjs, governor.test.mjs pass"
+    ],
+    "expected_gain": "No GPU ms. It removes the Quick check's own 4 hitches and ~8 s of forced overload, and stops info() running every frame (page work). It gives the first trustworthy per-part phone table, which picks the next round (pic-1 split, the rest of pic-2, sim-1).",
+    "risks": "Toggling parts flickers. Keep blocks >= 1 s (3.75-7.5 Hz is a photosensitivity risk) or show an opaque 'measuring' overlay. Appending a timer slot must not shift any existing index (append at the end only). Software-GPU timings are meaningless, so test the arithmetic in node. Far light runs only after sun or window changes, so its cost is averaged over frames that include zeros.",
+    "size": "M"
+   }
+  ],
+  "merge_order": [
+   "governor",
+   "sim-tiles",
+   "land-lod",
+   "ground-shader",
+   "plants-folk",
+   "window-move",
+   "measure"
+  ],
+  "deferred": [
+   {
+    "id": "phone-sim-1",
+    "why": "The LEAN/SLEEP classes for sand and snow carry the biggest physics risk (piles that should wake staying asleep) for an uncertain gain. Do them in a later round, once sim-tiles' census and the Costs run show the quiet-tile share and the granular stage's ms on the phone."
+   },
+   {
+    "id": "phone-sim-9",
+    "why": "Running light at period 2 conflicts with light as the governor's clock reference, which must run every frame. Pausing fine detail while flying high is not clean (detail pops on landing). Revisit with the per-run sim ms."
+   },
+   {
+    "id": "phone-cpu-10",
+    "why": "The GPU side of the window move (fields copied twice, ~276 MB) is unmeasured and needs mirrored bind groups for every field. First measure the move's GPU time (the far-light slot and per-pass numbers from the measure package), after window-move has removed the JS hitch."
+   },
+   {
+    "id": "phone-gov-7",
+    "why": "Letting the canvas follow the picture at levels 5-6 cannot be tested here: the software browser draws through the readback path, so the real canvas reconfigure never runs. Its gain exists only at the floor, which this round aims to leave."
+   },
+   {
+    "id": "phone-pic-2:normal-layer-vertex-side-water-weights",
+    "why": "The sceptic's step 4: bake the normal and hollow layer and use 1 landAt in the vertex shader only after the Costs run shows far land still dominates. Filtering decoded water and shore weights changes coasts (farWaterMix is nonlinear), so the water codes stay point-loaded."
+   },
+   {
+    "id": "phone-pic-4:tnoise-replacement",
+    "why": "Replacing the ~36 integer hashes with tiled noise changes the look of grass from afar. It belongs to the quality round, or to a later perf round with picture sign-off. The exact gates are done now."
+   },
+   {
+    "id": "phone-pic-1:shader-section-bits-split-pass",
+    "why": "Splitting the picture pass, or flagging shader sections, waits until the Costs table shows which content needs it. The bench half of pic-1 is in measure."
+   },
+   {
+    "id": "phone-gov-2:1000m-leg-shader-flags",
+    "why": "The sceptic: add the 1000 m leg and shader flags only when the first paired numbers show they are needed. The cheap part (separate Costs run, ABBA, far parts, far-light slot) is in measure."
+   },
+   {
+    "id": "phone-gov-6:altitude-bands",
+    "why": "The sceptic: remember levels per altitude band only after flight measurements with the new 'far' knob show it helps. The big-overload jump and per-place levels are in governor."
+   },
+   {
+    "id": "phone-gov-3:farland-levels-cloud-history-skip",
+    "why": "The sceptic: leave the farLand LEVELS+2 -> +1 change and cloud-history skipping out until the paired bench shows they pay. Groves, tree let-go and far folk knobs plus loss/ms ranking are in governor and plants-folk."
+   },
+   {
+    "id": "phone-cpu-2:plants-buffer-moveplants",
+    "why": "The sceptic: keep movePlants, plants.reload and the plants buffer as they are. Back buffers for stream arrays are in window-move, only if its harness shows stream.move still dominant."
+   },
+   {
+    "id": "phone-cpu-8:far-village-row-cache",
+    "why": "Caching far-village rows is unsafe with the per-frame view-cone `seen` test, and its gain is unmeasured. Only half-rate posing beyond 150 m is in plants-folk; decide on the cache with the page-work split."
+   },
+   {
+    "id": "phone-cpu-7:folkpose-out-params",
+    "why": "The folkpose vector-helper rework risks aliasing bugs. Wait for a phone trace showing GC pauses. The cheap garbage fixes are in plants-folk."
+   },
+   {
+    "id": "phone-pic-5:far-light-point-load",
+    "why": "The sceptic: keep farLightAt bilinear. A point load is a look change for a tiny saving, and ground-shader moves far light into the filtered bake anyway."
+   },
+   {
+    "id": "phone-gov-1:flag-ring",
+    "why": "Pointing the clock reference at 'sim: light' (no timeAt, no power loops) removes the time power's effect at the root. The per-frame flag ring is added in governor only if its test shows the light reading still moves with time or portals."
+   }
+  ],
+  "rationale": "Seven packages with disjoint files, all started at once from `ccr-b27f577a-uc4k9k`, each pushing to `ccr-b27f577a-uc4k9k-<name>`. Each reads tools/workflows/session-brief.md and runs `git fetch --unshallow origin` before building, or the build number is wrong. Each writes notes/<name>.md, merges the development branch before reporting, and never publishes. depends_on means 'merge after', not 'start after'. Every interface is either a plain engine property read with a default (`?? 1` / `?? 0`) or an optional call (`this.wake?.()`, `sim.tileCensus?.()`), so each branch builds and passes its tests alone.\n\nHow the packages map to the goals:\n(1) Measured cost.\n- land-lod: 3D LOD metric and resolution tie (pic-6, the sceptic's HIGH).\n- ground-shader: exact fragment gates plus the rgba8 far-land bake.\n- sim-tiles: exact DRY/marks-quiet tile classes (sim-2 HIGH), proved bit-exact with a runtime switch.\n- window-move: makeRect plain loops (cpu-1 HIGH), then spreading strip work over the frames before the move.\n- plants-folk: tree vertex early-out and cull, joined draws, garbage, half-rate far posing, folk in the warm-up.\n(2) Governable costs. The governor package moves the clock reference to 'sim: light'. That fixes both the time-power bug and the risk sim-tiles creates by skipping work in water depth. The knob table moves to src/core/knobs.js with a tree let-go step and a 'far' knob (land detail, groves, far folk), as the sceptic proposed for pic-10. Steps are ranked by loss / max(saving, 0.05), trials are judged only when the scene stayed still, and a big overload makes it jump instead of creeping down. The consumer side of the knobs sits with land-lod (landDetail) and plants-folk (treeLetGo, groveReach, farFolk, with fades); ground-shader matches the crown wash to treeLetGo through u[87].\n(3) Measuring. The measure package takes the broken parts block out of the Quick check and adds a separate ABBA Costs run of >= 1 s blocks, timed by GPU stopwatch x clock. It adds the far parts, a far-light slot, the page-work split, per-run simulation ms and the census.\n\nShared files are split by named functions and line ranges, keeping at least two unchanged lines between any two packages' edits:\n- engine.js: 134-137/316/331 land-lod; 145-181 ground-shader; 288/393/429-451 and the frame marks measure; 295 governor; one line after 336 plants-folk; shift() window-move.\n- main.js: 189-204 and 228-234 governor; 225 plants-folk; 303-324 window-move; startBenchmark and frame marks measure.\n- sim.js: step and tiles to sim-tiles; move and save functions to window-move.\n- painted.js: vs to land-lod; everything else to ground-shader.\nFree uniform lanes used: u[66]/u[67] (F.lod.z/w) land-lod; u[83] (F.camUp.w) and u[87] (F.fine.w) plants-folk. u[39], u[47], u[51] and u[79] stay free.\n\nMerge order:\n1. governor: clock reference and knob table first; everything else reads them.\n2. sim-tiles: needs the moved clock reference.\n3. land-lod, then ground-shader: both touch painted.js and engine.js load; the smaller vs change goes first.\n4. plants-folk.\n5. window-move: resolves sim.js against sim-tiles.\n6. measure: last, so its Costs run finds every switch and hook. It feature-detects them anyway.\n\nExpected after the round, at full clock (sceptic-sized estimates, unmeasured until the next Quick check):\n- Ground picture at the floor: 11.2 -> ~9.5-10.5 ms.\n- Flight at 300 m: 18-25 -> ~13-19 ms, with the 'far' and tree knobs able to trade 1-3 ms more before sharpness.\n- Simulation: ~4.2 -> ~3.1-3.5 ms in dry weather.\n- Window-move frame: 57-104 ms -> under ~10 ms.\n- Start view: under the cap in ~2 s instead of 11.\n- No more ceiling cut from the time power.\nReaching ~6-7 ms of picture will need the next round, chosen from the Costs table (pic-1 split, the rest of pic-2, sim-1). The deferred items are the risky, look-changing or unmeasured parts, each with the evidence that would bring it back. No refuted finding (pic-3, pic-7, pic-9, sim-6, sim-8) is planned."
+ },
+ "critique": {
+  "issues": [
+   "HIGH (governor): the inconclusive-trial rule (put the step back and learn nothing if the eye moved more than 15 m, turned more than 0.2 rad or climbed more than 10 m) makes every trial in flight inconclusive. At 300 m, flySpeed is about 48 m/s x 1.6 boost, roughly 77 m/s, so the eye moves about 80 m in one SETTLE 8 + MEASURE 24 trial. In flight the governor can never keep a step-down. That cancels the 'far' and tree knobs exactly where they matter (the hitches at 300 m) and makes the knobs pump: step down, put back after 32 frames, step down again after 6. Fix: scale motion by viewing distance, e.g. moved/max(heightAboveGround, 20) < 0.1 and turned < 0.2. In overload, keep the step but do not learn from it. Add a governor.test case with an eye moving at 30-77 m/s at 300 m that must still get under the cap by stepping 'far'.",
+   "HIGH (sim-tiles, sim-5): the per-tile 'marks quiet' skip as written breaks the ping-pong. On the first quiet run after a power, skipping the G/E store leaves the two copies different (curAt alternates), so marks flicker or revert. The spec must require a per-tile 2-run quiet history (skip only after two consecutive quiet GROUND runs, so both copies hold the same marks), or the sceptic's global marksQuiet >= 2 GROUND-runs counter. Add a rest-ab scenario: burn, wait, then compare both copies.",
+   "HIGH (cross-package uniform lane): painted.js crown wash (around line 866-868, owned by ground-shader) will read u[87] = F.fine.w, which plants-folk writes on a new line after engine.js:336. Unwritten lanes are 0, not 1, and today only F.fine.x/y/z are used (painted.js:550-553, terrain.js:61-65). So in ground-shader's own branch, and in the build between the ground-shader and plants-folk merges, the crown wash is multiplied by 0 and the forest-from-afar look breaks. Fix: shaders read max(F.fine.w, 1.0), which is exact because treeLetGo >= 1. Or one package owns both the write and the read and lands it first.",
+   "HIGH (ground-shader texture limit and fallback): at pipeline level the terrain fragment stage already samples 16 textures: 15 in lTerrain (engine.js:171-181) plus lFrame's 2d-array. util.js checkLayout (39-50) counts per bind-group layout, so it reports 15 today, and with binding 22 it would say 16 while the real count is 17, over BRIEF's 16. The ?tex16 / adapter-below-17 fallback must drop binding 22 from both lTerrain and bgTerrain, not only set BAKE=false in the WGSL. checkLayout should count per pipeline layout. device.js:23-30 never requests maxSampledTexturesPerShaderStage, so even on adapters that offer 17+ the device gets the default 16 and pipeline creation fails. Request it when the adapter has it. The container's SwiftShader may offer only 16, so the bake path may be untestable there: check the adapter limit before relying on pictures. Ordering: the bake must exist before farLight.load builds bgPack ('right after farLight.load' at engine.js:145 is the wrong way round). A mip pass during play goes against BRIEF's 'no mip generation during play'. Justify it as a precompiled compute pass, give it a timer slot, and count it in Costs.",
+   "MEDIUM (sim-tiles, sim-2 DRY conditions): the plan's list of conditions under which a tile may skip is looser than the sceptic's verified list. The spec must name every wake source: melt (GRANULAR has-snow AND a warm word in GROUND), M.w lifted water, rim tiles (L0.z), springs tested by radius (prairie has 4), portals (writeUniforms 478-555), the time power and rewind, clash/spout/splash/lift, and K over the tile's bilinear footprint together with U.wind.w. It must also require the early return to come after barriers, or a workgroupUniformLoad-based uniform branch (WGSL uniformity). rest-ab must cover fire on snow, the rain power on warm ground, a spring, time rewind, a portal, water lifted then dropped, and the rim. Today none of these is in its scenario list, so a frozen sim would pass.",
+   "MEDIUM (sim-tiles wake()): wake() is reached from writeRect during load (the stills loop at sim.js:172) before any tile buffer exists, and from reset() (284-299). It must be counter-only, allocation-free and safe before load. 'Detect engine.parts.sim change in step()' cannot work because Sim has no engine reference, and it is not needed: drop it, or have engine call sim.wakeAll() where parts change.",
+   "MEDIUM (governor, overload jump): the big-overload jump always drops resolution first. That conflicts with the plan's own 'far is chosen before resolution at 300 m' and altitude-aware ranking, and with the sceptic's gov-6 fix (jump the knob with the best loss per ms by up to 3 levels).",
+   "MEDIUM (governor ranking): only _stepDown (governor.js:309-331) gets loss-per-ms ranking. _stepUpWork (163-174) still picks the largest loss, so a step-up can undo what the step-down picked and two knobs can see-saw. Use the same metric both ways. The gain priors and governor.test.mjs expectations (they copy the knobs, refMs = 0.52/f) must be retuned in the same package, or the existing tests fail for the wrong reason.",
+   "MEDIUM (governor interface): knobs.js is said to 'import nothing from src/gpu', but the resolution knob needs RES_STEPS from engine.js. The addKnobs signature gives no way to receive it. Specify params.resSteps (or move RES_STEPS to src/core). Otherwise the governor and window-move/land-lod packages that touch engine.js guess differently.",
+   "MEDIUM (measure, far-light slot): who sets the timer's ran flag when farLight.encode (farlight.js:221-249) returns early with nothing to do? measure owns timer.js and the call at engine.js:393. ground-shader owns farlight.js and may change encode's signature (it adds the bake). timer.js turns d <= 0 into 0 ms and busy sums all slots, so a stale ran flag breaks the clock or the Costs line. Freeze: encode(enc, sunDir, now, tw) where tw is the timestampWrites object or null, and encode reports whether it ran.",
+   "MEDIUM (place changes and destroy): no package owns Sim.destroy() (sim.js:459-467). sim-tiles adds tile, census and MAP_READ buffers, and window-move adds scratch textures, the pShift UBO and fuel resources. FarLight has no destroy(), so a bake texture created in farlight.js leaks on every place change. engine.destroy (603-606) frees only fields on the engine. No acceptance check changes place: add prairie -> desert -> ?place=test -> snow in one page without reload, checking for no errors and stable buffer counts.",
+   "MEDIUM (plants-folk): folk.warm 'restores ... awake state' undoes cpu-5's purpose, because the home village wakes on frame 1 again and the start-view hitch comes back. Restore only the RNG and time; keep v.lay and the woken village. Define 'trees' for parts.trees (kinds with reach > 1000, plants.js draw 640-662). The grove fade must combine plantReach (u[95]) with groveReach, or groves and near trees fade to different distances.",
+   "MEDIUM (measure, too big and too long): about 17 draw parts plus about 16 sim parts, each timed in 1 s ABBA blocks x 3 quads (about 12 s per part), comes to roughly 6-7 min on the ground, plus the 300 m hold and the sweep. That is too long for the owner and the phone heats up, which skews later parts. Cap the run at about 4 min (2 quads, merge small parts). The scene must be static during Costs: no casts (the pond part casts TIME at 22.5 and 27 in benchscript.js), player and camera still, hover at 300 m. Using the 0.16 ms LIGHT stage as the clock fails the 0.1 ms rounding in bench-costs.test. Use setUnits(8) (the 0.74 ms probe) as the clock during Costs. Changing fixQuality's meaning (main.js:516-519) also changes the full benchmark's ladder. 'Cache ref at bench start' contradicts 'governor.ref everywhere'. FlightPilot's hold (benchscript.js:72-122) must not change the check's flight (flight.test). The package is size L, not M; split it into measure-timers and measure-costs, or cut scope.",
+   "MEDIUM (land-lod): it must fall back for places that are not worlds: ?place=test (size 3072, n 1024) and lab (768, 256) have no coarse pyramid, and farHeight is undefined beyond the map. At 1204x540 in the container the resolution tie always hits the 0.6 floor (range0 = 26.4 instead of 44), which contradicts 'no visible coarsening within ~100 m'. Restate the check against what is measurable there. Per-node bounds depend on the rootX/worldPos mapping that setWindow (engine.js:494) changes, so add a window-shift / world-walk check. _visible (terrainlod.js:54-61) is shared with plants and flowers through engine._seen and lod._planes, so changing its box changes their culling too: say so and test it. lodReach is in terrainlod.js:15-21, not terrain.js as the plan says (still land-lod's file).",
+   "MEDIUM (acceptance coverage): tools/levels-test.cjs walks gov.knobs only on ?place=lab, where 'far' (groves, far folk, land detail) does nothing, so a broken 'far' knob passes. Run it on a world place (prairie) too. bench-dry.cjs stubs engine.frame, so it checks no GPU path. Each package that touches the GPU also needs pictures at 1204x540 in prairie, desert, snow and ?place=test.",
+   "LOW-MEDIUM (dependency): sim-3's one-line clockSlot change (engine.js:295, names.indexOf('sim: water depth')) ties sim-tiles to the governor's review. Have the coordinator commit it before fan-out, or ship it inside sim-tiles, so the two packages are independent.",
+   "MEDIUM (phone cost without a knob): sim-tiles' atomics, barriers and workgroupUniformLoad are pure overhead when the whole map is awake (rain, storms), and the only off switch is a URL flag. Add 'sim rest' as a Costs part and a knob, or prove it costs nothing. Smaller unknobbed costs: the bake's mip pass (ground-shader), and window-move's strip work spread over about 14 frames (1-3 ms each, during the hitch it replaces; acceptable but should be measured).",
+   "HIGH (the plan does not free enough): by its own estimates the ground goes from 17.4 ms to about 14.5-16 ms against a cap of 11 (8.1 under the time power), so the phone stays at its sharpness floor, which is the goal it was meant to reach. The sceptic-sized gains are below the plan's upper ends (pic-4 0.2-0.4, pic-5 0.1-0.2, pic-8 0.1-0.3). These measured costs belong to no package: the 6-7 ms of picture that does not scale with pixels (terrain VS with 5 landAt per vertex at painted.js:288-312, binning, grove cards about 170k vertices at plants.js:571-587), the sky pass, the fields and paths drawGround (landAt x3 per vertex, out to 7 km), the 4.7 ms fixed flower-leg cost (flowers.js: one draw per tile), and the cloud history. gov-7 (to-screen 0.67 ms, about 0.34 ms saved at levels 5-6 where the phone sits 92 % of the time) was deferred because 'its gain exists only at the floor, which this round aims to leave'. The plan's own numbers say the phone will not leave the floor, so that reason fails."
+  ],
+  "missing_findings": [
+   "phone-gov-7"
+  ],
+  "overlaps": [
+   "src/gpu/sim.js:459-467 Sim.destroy(): sim-tiles (tile, census and MAP_READ buffers) and window-move (scratch textures, pShift UBO, fuel resources) both must add frees there; neither owns it.",
+   "src/gpu/sim.js:137-239 load(): sim-tiles adds declares and buffers just above `await this.build(progress)` (~237); window-move appends after `this.reset()` on the same closing lines.",
+   "src/gpu/sim.js:284-299 reset() (sim-tiles) calls makeRect (242-274) and writeRect (275), which window-move owns and rewrites. The makeRect/writeRect signatures must be frozen, and writeRect gains the wake() call that sim-tiles defines.",
+   "src/gpu/sim.js:172 stills loop in load() calls writeRect, so it reaches sim-tiles' wake() before tile buffers exist (sim-tiles plus window-move).",
+   "src/gpu/engine.js:288-295: measure edits the timer names array (288) and adds a _tFarLight index line next to the _tCloud assignments (293); the governor or sim-tiles changes clockSlot at 295, one unchanged line away.",
+   "src/gpu/engine.js:313-316 frame() top: measure adds marks around 313; land-lod adds setDetail and changes lod.select / skipBeyond at 316 (adjacent hunks).",
+   "src/gpu/engine.js:393 farLight.encode call (measure, timestampWrites and ran flag) vs src/gpu/farlight.js:221-249 encode signature and early return (ground-shader, bake).",
+   "src/gpu/engine.js:171-181 lTerrain/bgTerrain: ground-shader adds binding 22; measure and land-lod do not, but the fallback without 22 must be built here, next to the farLight binding 21.",
+   "src/gpu/engine.js:331-336 frame UBO lanes: land-lod writes u[64..67] (lod) and plants-folk adds the u[87] (F.fine.w) write after camRight/camUp at 336.",
+   "src/gpu/wgsl/painted.js:866-868 crown wash (ground-shader) reads u[87], which plants-folk writes (engine.js after 336); in between merges it reads 0.",
+   "src/gpu/wgsl/painted.js:279-312 VOut and vs: land-lod changes the morph (290-294) and the landAt calls; ground-shader edits the same struct if the bake needs new varyings.",
+   "src/gpu/terrainlod.js:54-61 _visible: land-lod changes the box test, and it is shared with plants and flowers (plants-folk) through engine._seen (engine.js:193) and lod._planes.",
+   "src/main.js:225 folk.warm in the warm-up loop (plants-folk) vs 228-230 governor calibration (governor): 2 lines apart in the same block.",
+   "src/main.js:516-519 fixQuality inside startBenchmark (measure) vs the governor block 189-204 and the knob semantics (governor).",
+   "src/gpu/flowers.js shift (~393-398, window-move) vs prepare/draw/_square (plants-folk) in the same file.",
+   "src/core/knobs.js plants knob apply (governor) sets treeLetGo, which plants.js (plants-folk) and painted.js (ground-shader) consume; the value range (>= 1) must be frozen."
+  ],
+  "verdict": "The structure is sound: seven packages with mostly separate files and a sensible merge order (governor first, measure last). It is not ready to send out. Four problems would produce broken or useless branches. (1) The governor's inconclusive-trial rule throws away every trial in flight, so 'far' can never be kept at 300 m. (2) The sim-5 per-tile marks-quiet skip breaks the ping-pong copies. (3) u[87] reads 0 until plants-folk lands, which zeroes the crown wash in ground-shader's branch. (4) ground-shader takes the terrain fragment stage to 17 textures with no layout-level fallback, and device.js never asks for more than 16. Before fan-out, also fix: the sim-2 wake-condition list and the matching rest-ab scenarios; wake() being safe before load; who owns Sim.destroy() and FarLight cleanup, plus a place-change test; folk.warm's restore list; the far-light ran-flag interface; the RES_STEPS hand-off; step-up ranking and the overload jump; levels-test on a world place; and splitting or cutting measure, whose Costs run is about 6-7 min and should stay under about 4 with a static scene and the setUnits(8) clock. Merge-order risk is moderate. engine.js frame() and the timer lines, sim.js load/reset/destroy, and main.js warm-up/calibration are the conflict hot spots and need frozen signatures in the plan. Most important: by the plan's own estimates the phone goes from 17.4 ms to only about 14.5-16 ms against a cap of 8-11, so it stays at its sharpness floor. The biggest measured costs have no owner: about 6-7 ms of picture that does not scale with pixels (terrain vertex shader with 5 landAt, grove cards, binning), the sky, fields and paths drawGround, the 4.7 ms fixed flower cost, and the cloud history. gov-7 was deferred on a premise the plan's numbers contradict. Add a package, or widen land-lod and plants-folk, to cover those costs, or restate the goal."
+ }
+}
