@@ -215,7 +215,7 @@ export class Governor {
   _context() {
     const c = this.ctx;
     this._ctxFn(c);
-    for (const k of this.knobs) if (k.context) k.context(c, k);
+    for (let i = 0; i < this.knobs.length; i++) { const k = this.knobs[i]; if (k.context) k.context(c, k); }
     if (c.place !== this.place) {
       const was = this.place;
       if (was) this.saveLevels();
