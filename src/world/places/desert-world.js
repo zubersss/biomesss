@@ -43,7 +43,9 @@ const RANGES = [
   [16900, 5000, 1500, 650, 1.1],        // a jebel standing in the erg
 ].map(([x, z, a, b, t]) => ({ x, z, a, b, c: Math.cos(t), s: Math.sin(t) }));
 // Fields of mesas and buttes: x, z, half-axes
-const MESAS = [[10600, 3300, 5000, 1800], [6000, 14600, 1700, 2300], [14300, 17600, 1900, 1400], [7400, 7300, 1300, 1000]];
+// (the last stands on the plateau north-east of the home basin, in the way the game first looks: buttes over the
+// plateau's top, seen from the air and from the basin's rim)
+const MESAS = [[10600, 3300, 5000, 1800], [6000, 14600, 1700, 2300], [14300, 17600, 1900, 1400], [7400, 7300, 1300, 1000], [13800, 7900, 1300, 1000]];
 // Oases beyond the home basin: x, z (world m). Each is a spring-fed pool in a hollow with palms round it, on level
 // open ground, 4.8 km or more from any other and from the home oasis (so a window of the game holds two at most).
 export const OASES = [[4800, 13600], [10000, 4880], [16880, 8140], [8540, 16720], [18340, 13280]];
@@ -63,12 +65,15 @@ function rangeE(x, z, sd) {
 }
 // (the ridges of the noise stand up where they clear a bar that is low in the range's middle and high at its edge:
 // a massif in the middle, toward the edge spurs and lone ridges with valleys of gravel between)
+// (the jebel stands higher than the ranges, a peak to see from the home basin over its rim, 9 km off)
+const JX = 16900, JZ = 5000;
 export function rangeH(x, z, sd, e = rangeE(x, z, sd)) {
   if (e > 1.7) return 0;
+  const jx = x - JX, jz = z - JZ, jd = jx * jx + jz * jz, boost = jd < 9e6 ? 1 + 0.75 * SM(3000, 500, Math.sqrt(jd)) : 1;
   const core = SM(1.15, 0.4, e), bar = 0.84 - 0.42 * core + 0.1 * SM(1.15, 1.7, e);
   const rid = ridged(x / 1700, z / 1700, 6, sd + 30);
   const up = rid - bar;
-  return (up > 0 ? 880 * Math.pow(up, 1.15) * (0.45 + 0.55 * core) : 0) + 14 * core;
+  return ((up > 0 ? 880 * Math.pow(up, 1.15) * (0.45 + 0.55 * core) : 0) + 14 * core) * boost;
 }
 // How far a point is outside a playa's rim, as a part of the playa's size (0 inside): its outline wanders
 const playaO = (x, z, sd) => 1.1 * fbm(x / 1600, z / 1600, 3, sd + 64) + 0.3 * fbm(x / 450, z / 450, 2, sd + 65);
@@ -444,6 +449,9 @@ function worldLand(r, a, x, z, sd, fine, o) {
     const face = riser(w, 3), on = SM(0.0, 0.1, w);
     const dx = x - C, dz = z - C, far = SM(1900, 3300, Math.sqrt(dx * dx + dz * dz)), patch = SM(0.05, 0.45, nA) * far * (1 - face);
     rock = Math.max(on * (1 - 0.25 * patch), SM(-0.06, 0.0, p) * 0.5); gravel = gravel * (1 - on) + on * (0.25 * far + 0.6 * patch);
+    // (tongues of sand trailing down wind across the rock, kilometres long: sheets lie where the rock is bared less)
+    const streak = on * (1 - face) * far * SM(0.04, 0.34, nS + 0.3 * nA + 0.15 * det);
+    rock *= 1 - 0.85 * streak; gravel *= 1 - 0.6 * streak;
     foot = SM(-0.07, -0.01, p) * SM(0.12, 0.0, w);
     flat = 1 - face;
   }
