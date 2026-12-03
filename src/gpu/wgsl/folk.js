@@ -948,7 +948,8 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     glowAt = smoothstep(0.55, 0.9, hash3(floor(L * 3.0)));
   } else if (style == 0) {
     // adobe: plaster, mottled, darker low down; small dark windows; a wooden door, beams and awning
-    base = vec3f(0.80, 0.62, 0.44) * (0.9 + 0.15 * h1) * (0.93 + 0.07 * sin(L.x * 2.1 + L.y * 1.3) * sin(L.z * 1.7 - L.y * 2.3));
+    // (about half are whitewashed: a village of them shows on the sand from afar, where bare mud would not)
+    base = select(vec3f(0.80, 0.62, 0.44), vec3f(0.90, 0.86, 0.78), h2 > 0.45) * (0.9 + 0.15 * h1) * (0.93 + 0.07 * sin(L.x * 2.1 + L.y * 1.3) * sin(L.z * 1.7 - L.y * 2.3));
     if (L.y < 0.35) { base *= 0.8; }
     if (part == 3) { base = vec3f(0.40, 0.27, 0.16); }
     else if (part == 0 && wallish) {
@@ -1269,7 +1270,7 @@ struct FOut {
   let gy = groundY(h0.xz);
   // far off: larger, so it stays a few pixels across; and its walls go deeper (the land is drawn coarsely there)
   let px = max(W, D) / max(dist * F.misc.w, 1e-4);
-  let grow = clamp(2.2 / px, 1.0, 3.0);
+  let grow = clamp(3.0 / px, 1.0, 3.0);
   let found = 1.0 + dist * 0.004;
   var q = vec3f(0.0);
   if (part == 0) { q = vec3f(a.x * W * 0.5, select(-found, Hw, a.y > 0.5), a.z * D * 0.5); }
@@ -1284,7 +1285,8 @@ struct FOut {
   // the colours (as HOUSES paints them, without the small things)
   let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);
   var wall = vec3f(0.6); var roof = vec3f(0.34, 0.22, 0.17);
-  if (style == 0) { wall = vec3f(0.80, 0.62, 0.44) * (0.9 + 0.15 * k1); roof = wall * 1.04; }
+  // (adobe is the sand's own colour: from afar a little warmer and darker, with a paler roof, so it shows on sand)
+  if (style == 0) { wall = select(vec3f(0.74, 0.53, 0.37), vec3f(0.90, 0.86, 0.78), k2 > 0.45) * (0.9 + 0.15 * k1); roof = select(vec3f(0.86, 0.74, 0.60), vec3f(0.94, 0.91, 0.85), k2 > 0.45); }
   else if (style == 1) { wall = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * k1) * 0.9; roof = vec3f(0.30, 0.25, 0.21); }
   else if (style == 2) {
     let pk = i32(k1 * 3.99);
@@ -1381,7 +1383,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
   var a = smoothstep(-soft, soft * 0.5, inside);
   // the place's trodden earth (in the snow: snow trodden grey and brown)
   var earth = vec3f(0.50, 0.41, 0.29);
-  if (place == 1) { earth = vec3f(0.62, 0.47, 0.33); } else if (place == 2) { earth = vec3f(0.56, 0.53, 0.50); }
+  if (place == 1) { earth = vec3f(0.55, 0.41, 0.29); } else if (place == 2) { earth = vec3f(0.56, 0.53, 0.50); }
   let wl = v.world.xz + F.world.xy;                 // (patterns stay put in the world)
   let mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4;
   var col = earth; var edge = 0.0;
@@ -1422,7 +1424,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
       a *= 0.75;
     } else {
       // a garden by desert water: rows of green (palms, vines) on dark watered earth
-      field = mix(vec3f(0.42, 0.32, 0.22), vec3f(0.22, 0.40, 0.13) * (0.85 + 0.3 * mott), 0.45 + 0.55 * rows(v.loc.y, 2.2, mpp));
+      field = mix(vec3f(0.40, 0.33, 0.22), vec3f(0.24, 0.44, 0.14) * (0.85 + 0.3 * mott), 0.6 + 0.4 * rows(v.loc.y, 2.2, mpp));
     }
     col = field;
     // the dark line round it (a hedge, a ditch, the fence's foot), at least about a pixel wide
@@ -1493,8 +1495,10 @@ struct SOut {
 }
 const SEGS = 8u;
 fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32) -> vec3f {
-  let wob = vec2f(sin(time * 0.7 + seed * 40.0 + t * 5.0), cos(time * 0.53 + seed * 23.0 + t * 4.3)) * t * H * 0.06;
-  return foot + vec3f((lean * pow(t, 1.3) * H + wob).x, t * H, (lean * pow(t, 1.3) * H + wob).y);
+  // it rises straight from the chimney a little way, then bends down the wind; it sways as it goes
+  let wob = vec2f(sin(time * 0.7 + seed * 40.0 + t * 5.0), cos(time * 0.53 + seed * 23.0 + t * 4.3)) * t * H * 0.07;
+  let drift = lean * pow(t, 1.7) * H + wob;
+  return foot + vec3f(drift.x, t * H * (1.0 - 0.25 * min(length(lean), 2.0) * t * t), drift.y);
 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> SOut {
   var o : SOut;
@@ -1503,11 +1507,11 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let c = off[cr];
   let t = (f32(seg) + c.y) / f32(SEGS);
   let size = s1.y;
-  let H = 34.0 * size;
+  let H = 42.0 * size * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   let foot = vec3f(s0.x, groundY(s0.xy) + s0.z, s0.y);
-  // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat (and the plume is shorter)
+  // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
   let ws = F.wind.z;
-  let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 5.0, 0.15, 3.0);
+  let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 6.0, 0.12, 2.5);
   let time = F.cam.w;
   let p = plumeAt(t, foot, lean, H, s1.x, time);
   let p2 = plumeAt(min(t + 0.05, 1.0), foot, lean, H, s1.x, time) - plumeAt(max(t - 0.05, 0.0), foot, lean, H, s1.x, time);
@@ -1516,8 +1520,8 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   if (dot(side, side) < 1e-4) { side = F.camRight.xyz; }
   side = normalize(side);
   // wider as it rises; far off wider still (a plume a couple of pixels across at least), and fainter for it
-  let w0 = (0.5 + t * 6.0) * size;
-  let wMin = dist * F.misc.w * 1.6 * (0.4 + t);
+  let w0 = (0.6 + t * 2.5 + t * t * 8.0) * size;
+  let wMin = dist * F.misc.w * 2.0 * (0.5 + t);
   let w = max(w0, wMin);
   let pos = p + side * c.x * w;
   o.pos = F.viewProj * vec4f(pos, 1.0);
@@ -1534,19 +1538,20 @@ fn sNoise(p : vec2f) -> f32 {
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   let t = v.uv.y; let x = v.uv.x;
   let time = F.cam.w;
-  // puffs drifting up the plume, a soft round edge across it, thickest a little above the chimney
-  let q = vec2f(x * 1.3 + v.k.y * 17.0, t * 7.0 - time * 0.35);
-  let puff = sNoise(q * vec2f(1.0, 1.0)) * 0.65 + sNoise(q * 2.3 + 5.1) * 0.35;
-  let across = 1.0 - smoothstep(0.25 + 0.35 * puff, 1.0, abs(x));
-  let along = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.35, 1.0, t));
-  var a = across * along * (0.55 + 0.65 * puff) * 0.5 * clamp(v.k.x, 0.0, 1.0);
-  // (widened far off: fainter by as much, but not below a third, so it still shows)
-  a *= mix(0.33, 1.0, clamp(v.k.z, 0.0, 1.0));
+  // puffs drifting up the plume (each a round blob that swells as it climbs), a soft edge across it, thickest a
+  // little above the chimney and thinning to nothing at the top
+  let q = vec2f(x * (1.1 - 0.4 * t) + v.k.y * 17.0, t * 6.0 - time * 0.4);
+  let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
+  let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
+  let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
+  var a = across * along * smoothstep(0.15, 0.7, puff + 0.35 - 0.3 * t) * 0.72 * clamp(v.k.x, 0.0, 1.0);
+  // (widened far off: fainter by as much, but not below a half, so it still shows)
+  a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
   if (a < 0.004) { discard; }
   // wood smoke: blue-grey, lit by the sun from the side it faces and the sky
   let L = F.sunDir.xyz; let view = normalize(F.cam.xyz - v.world);
   let fwd = 0.5 + 0.5 * dot(-view, L);              // (brighter with the sun behind it: light through the smoke)
-  let base = mix(vec3f(0.55, 0.56, 0.60), vec3f(0.78, 0.78, 0.80), t);
+  let base = mix(vec3f(0.66, 0.67, 0.71), vec3f(0.84, 0.84, 0.86), t);
   var col = base * (F.sunColor.rgb * F.sunColor.a * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.55 + vec3f(0.08));
   col = airBetween(col, v.world, view, distance(F.cam.xyz, v.world));
   return vec4f(col * a, a);

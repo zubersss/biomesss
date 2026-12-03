@@ -6,6 +6,7 @@ const F = g.folk; if (!F) return 'no folk';
 const sim = g.engine.sim, out = {}, P = new URLSearchParams(location.search);
 const only = (P.get('views') || 'ground,home60,home300,air1000,far').split(',');
 g.pause(true);
+g.engine.parts.figure = false;            // (the player's figure would stand in front of what is looked at)
 async function step(n) {
   for (let i = 0; i < n; i++) {
     F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world });
@@ -32,7 +33,7 @@ if (only.includes('ground')) await view('ground', st[0], st[1], 0, hx, hz, 0.12,
 if (only.includes('home60')) { const a = Math.atan2(hz - st[1], hx - st[0]); await view('home60', hx - Math.cos(a) * 160, hz - Math.sin(a) * 160, 60, hx, hz, 0.35); }
 if (only.includes('home300')) { const a = Math.atan2(hz - st[1], hx - st[0]); await view('home300', hx - Math.cos(a) * 500, hz - Math.sin(a) * 500, 300, hx, hz, 0.5); }
 // the nearest village asleep (beyond 1.5 km)
-const far = F.villages.filter(v => !v.home).map(v => [Math.hypot(v.x - ox - st[0], v.z - oz - st[1]), v]).sort((a, b) => a[0] - b[0]).find(p => p[0] > 1600);
+const far = F.villages.filter(v => !v.home).map(v => [Math.hypot(v.x - ox - st[0], v.z - oz - st[1]), v]).sort((a, b) => a[0] - b[0]).find(p => p[0] > 1600 && g.map.inside(p[1].x - ox - (p[1].x - ox - st[0]) / p[0] * 700, p[1].z - oz - (p[1].z - oz - st[1]) / p[0] * 700, 100));
 if (far) out.farVillage = [far[1].size, far[1].plan, Math.round(far[0])];
 if (only.includes('air1000') && far) { const v = far[1]; await view('air1000', st[0], st[1], 1000, v.x - ox, v.z - oz, 0.45); }
 if (only.includes('far') && far) { const v = far[1], vx = v.x - ox, vz = v.z - oz, a = Math.atan2(vz - st[1], vx - st[0]); await view('far', vx - Math.cos(a) * 700, vz - Math.sin(a) * 700, 120, vx, vz, 0.22); }

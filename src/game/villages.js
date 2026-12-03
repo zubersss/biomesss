@@ -28,7 +28,7 @@ export const rngOf = seed => { let s = (seed >>> 0) || 1; return () => { s = (s 
 // there (the score a spot needs; lower: more settlements)
 const BUILD = {
   prairie: { homes: [2], well: true, barn: 3, fields: 'crops', need: 1.55 },
-  desert: { homes: [0, 0, 5], well: true, barn: -1, fields: 'gardens', need: 2.1 },
+  desert: { homes: [0, 0, 5], well: true, barn: -1, fields: 'gardens', need: 1.6 },
   snow: { homes: [1, 1, 5], well: false, barn: -1, fields: 'paddock', need: 1.7 },
 };
 // field kinds (drawn by FIELDS in gpu/wgsl/folk.js): 1 wheat, 2 green crop, 3 ploughed, 4 pasture (fenced),
@@ -63,6 +63,9 @@ export function siteScore(w, x, z, place) {
     wood += w.canopy(px, pz);
   }
   if (rise > 7 || wood / 13 > 0.3) return null;
+  // (land dead level for 60 m round is a frozen lake: the coarse world has no ice of its own, but a lake's ice is
+  // flat to the centimetre and land never is)
+  if (place === 'snow' && rise < 0.08) return null;
   // water near: the nearest within 360 m, and which way it lies
   let wd = Infinity, wdir = null;
   for (const r of [80, 125, 180, 250, 330]) {
@@ -103,7 +106,7 @@ function settle(v, sc, w, place, r) {
   v.size = v.home ? 2 : good > 0.9 + r() * 0.6 ? 2 : good > 0.35 + r() * 0.4 ? 1 : 0;
   v.dir = levelWay(w, v.x, v.z);
   if (v.size === 0) v.plan = 'farm';
-  else if (sc.wdir && sc.wd <= 260 && place !== 'desert') { v.plan = 'shore'; v.dir = Math.atan2(sc.wdir[0], -sc.wdir[1]); v.water = sc.wdir; }
+  else if (sc.wdir && sc.wd <= 220 && place !== 'desert' && r() < 0.6) { v.plan = 'shore'; v.dir = Math.atan2(sc.wdir[0], -sc.wdir[1]); v.water = sc.wdir; }
   else if (place === 'desert') { v.plan = 'square'; if (sc.wdir) v.water = sc.wdir; }
   else if (place === 'prairie' && v.size === 1) v.plan = r() < 0.6 ? 'scatter' : 'square';
   else v.plan = r() < (place === 'snow' ? 0.65 : 0.45) ? 'square' : 'road';
@@ -342,7 +345,7 @@ function overlap(f, g) {
 // Which parts of a layout can lie where they are (not in water, not on rock): r is a reader of the land in the
 // same coordinates as (x0, z0), the village's middle. Marks each house, field and path with ok.
 export function checkLayout(lay, r, x0, z0) {
-  const dry = (x, z) => r.water(x, z) <= 0.05 && r.rock(x, z) < 0.6;
+  const dry = (x, z) => r.water(x, z) <= 0.05 && r.rock(x, z) < 0.6 && !(r.giants && r.giants(x, z));
   for (const h of lay.houses) h.ok = dry(x0 + h.x, z0 + h.z);
   for (const f of lay.fields) {
     const c = Math.cos(f.yaw), s = Math.sin(f.yaw);

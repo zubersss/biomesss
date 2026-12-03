@@ -116,17 +116,54 @@ export class Folk {
   _reader() {
     const m = this.map;
     return { h: (x, z) => m.solidAt(x, z), water: (x, z) => Math.max(this._water(x, z), this._ice(x, z)), canopy: (x, z) => m.inside(x, z) ? m._bilinear(m.soil, x, z, 4, 3) : 0,
-      rock: (x, z) => m.inside(x, z) ? m._bilinear(m.soil, x, z, 4, 1) : 0 };
+      rock: (x, z) => m.inside(x, z) ? m._bilinear(m.soil, x, z, 4, 1) : 0, giants: (x, z) => this._giants(x, z, 0) };
   }
   _homeSpot(sx, sz, yaw0) {
     const tries = [];
-    for (const r of [150, 190, 240, 300, 370, 450]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a + r / 20]);
-    tries.sort((p, q) => p[2] - q[2]);
-    for (const [r, a] of tries) {
+    for (const r of [110, 150, 190, 240, 300, 370, 450, 540]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a + r / 20 + (r < 150 ? 40 : 0)]);
+    // the best of the dry gentle spots: in the way the player first looks, near, in sight from the start (its
+    // roofs over the land between), out of the giant flowers, and where most of its houses can stand (not among
+    // trees: a snowy valley may be wooded nearly everywhere)
+    const cand = [];
+    for (const [r, a, pen] of tries) {
       const x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
-      if (this._flatDry(x, z, 34, 5)) return [x, z];
+      if (!this._flatDry(x, z, 30, 6)) continue;
+      cand.push([pen + this._wooded(x, z, 45) * 150 + (this._giants(x, z, 40) ? 60 : 0) + (this._giants(x, z, 75) ? 40 : 0) + (this._inSight(sx, sz, x, z) ? 0 : 90), x, z]);
     }
-    return null;
+    cand.sort((p, q) => p[0] - q[0]);
+    let best = null, bs = 1e9;
+    for (const [sc0, x, z] of cand.slice(0, 16)) {
+      const v = { id: 'home', seed: 1234567 + ((this.map.meta.seed || 7) | 0), home: true };
+      settleHome(v, this._reader(), this.map.meta.id, x, z);
+      const lay = layout(v, this.map.meta.id); let fit = 0;
+      for (const L of lay.houses) if (L.style !== 4 && this._fits(L, x + L.x, z + L.z)) fit++;
+      const sc = sc0 - 18 * Math.min(fit, 8);
+      if (sc < bs) { bs = sc; best = [x, z]; }
+    }
+    return best;
+  }
+  // Whether the roofs of a village at (x, z) show over the land from a person standing at (sx, sz)
+  _inSight(sx, sz, x, z) {
+    const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + 4;
+    for (let k = 1; k < 24; k++) { const t = k / 24; if (m.solidAt(sx + (x - sx) * t, sz + (z - sz) * t) > y0 + (y1 - y0) * t - 0.3) return false; }
+    return true;
+  }
+  // How much of the land round here (radius r) lies under tree crowns, 0..1 (the map as built)
+  _wooded(x, z, r) {
+    const m = this.map; let w = 0;
+    for (let k = 0; k < 13; k++) { const a = k * 2.4, rr = k === 0 ? 0 : r * (k < 7 ? 0.5 : 1); w += m._bilinear(m.soil, x + Math.cos(a) * rr, z + Math.sin(a) * rr, 4, 3); }
+    return w / 13;
+  }
+  // Whether giant flowers grow round here (radius r; the map as built)
+  _giants(x, z, r) {
+    const m = this.map; if (!m.bloom || !m.bloomKind) return false;
+    for (let k = 0; k < 9; k++) {
+      const px = x + (k ? Math.cos(k * 0.785) * r : 0), pz = z + (k ? Math.sin(k * 0.785) * r : 0);
+      if (!m.inside(px, pz)) continue;
+      const i = Math.floor(px / m.cell), j = Math.floor(pz / m.cell), c = j * m.n + i;
+      if (m.bloomKind[c] >= 1 && m.bloom[c] > 40) return true;
+    }
+    return false;
   }
   // Dry, gentle land over a round of radius r here (the map as built: heights within `rise` m, no water nor lake ice)
   _flatDry(x, z, r, rise) {
@@ -907,7 +944,7 @@ export class Folk {
           Fa[o + 8] = h.seed; Fa[o + 9] = this.place.snow; Fa[o + 10] = clamp(burnt, 0, 1); Fa[o + 11] = 0;
           Fa[o + 12] = h.smoke ? h.smoke[0] : 0; Fa[o + 13] = h.smoke ? h.smoke[2] : 0; Fa[o + 14] = h.smoke && h.style !== 5 && h.style !== 0 ? h.smoke[1] : 0; Fa[o + 15] = 0;
         }
-        if (h.smoke && h.seed <= 0.62 && dmg < 0.3 && burnt < 0.3 && (d < 2500 || plumes < 3)) {
+        if (h.smoke && h.seed <= 0.62 && dmg < 0.3 && burnt < 0.3 && (d < 2500 || plumes < 2)) {
           const c = Math.cos(h.yaw), s = Math.sin(h.yaw);
           smoke(hx + c * h.smoke[0] - s * h.smoke[2], hz + s * h.smoke[0] + c * h.smoke[2], h.smoke[1], 1, h.seed, size); plumes++;
         }
