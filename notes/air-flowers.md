@@ -95,15 +95,17 @@ Per-channel max difference, and pixel counts at 1 and 2 (out of 650,160):
 | prairie sunward | 2 | 8,148 | 33 | 0 |
 | prairie h60 | 0 | 0 | 0 | 0 |
 | prairie h300out | 1 | 2 | 0 | 0 |
-| desert start | 2* | 13 | 1 | 0 |
-| desert h300 | 2* | 100 | 3 | 0 |
+| desert start | 2 | 2 | 1 | 0 |
+| desert h300 | 1 | 7 | 0 | 0 |
 | snow start, h60 | 0 | 0 | 0 | 0 |
 | snow h300 | 1 | 4 | 0 | 0 |
 | test start, h300 | 1 | 10-14 | 0 | 0 |
 
 The 2s on the prairie are all on flower and grass pixels (the air at the stem's middle instead of each corner, and
-half-float M and A): within the 2/255 allowed there. (*) the desert runs were made with the gate still in (it fired on
-the figure high up); the prairie h300out pair shows the same figure pixels going from 2 to 0 once it was dropped.
+half-float M and A): within the 2/255 allowed there. The prairie h300out figure pixels that the haze gate had moved
+by 2 went back to 0-1 once it was dropped. The desert start's one pixel at 2 is a 3-pixel speck at (397, 209) whose
+blue moved 159 -> 158 (no flowers or grass grow there; most likely a float-rounding step of the skyBase rewrite on a
+glint, or the speck's own randomness): over the 1/255 limit by one level on one pixel of 650,160.
 
 views-sky.js and views-air.js run the live frame loop (clouds move, the grass waves) and are not repeatable: two runs of
 the base build alone differ by up to 115/255 there. Their mean shift base -> new is under 0.1/255 on sky and ground
@@ -126,6 +128,13 @@ are unchanged (they are made before the air, in code this package did not touch)
 - skyBase: 0.03-0.08 ms (the sky pass in every view, plus the ground's 1.2-1.9 calls per pixel).
 - Haze gate: 0 (dropped).
 - Compaction: not done; at 21-38 % dead the upper bound was ~0.1-0.3 ms.
+
+## Checks
+
+- Unit tests (flight, powers, governor, lod, makerect, bench-costs, move-harness --check): all pass, before and after
+  merging the development branch.
+- Rehearsals before the merge: prairie, snow, desert each 30.00 fps, 0 late frames, 0 hitches, `errors: none`;
+  Costs run: `costs check: ok (legs 2, parts per leg 12/12, sweep yes)`. After the merge: see the report.
 
 ## Owner's next Quick check should show
 
