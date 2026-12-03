@@ -3,6 +3,7 @@
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
 import { FRAME, SKY, FIELD_READ } from './common.js';
+import { LAND_WGSL } from './painted.js';
 
 // Shared by every folk shader: the uniforms (the place, the clothes' colours, the animal table), turns, the light.
 const HEAD = /* wgsl */`
@@ -1265,23 +1266,14 @@ ${HEAD}
 @group(1) @binding(6) var tL : texture_2d<f32>;       // sand, snow, leaves, ash
 @group(1) @binding(7) var tS : texture_2d<f32>;       // wetness, temperature, fuel, fire
 @group(1) @binding(8) var tX : texture_2d<f32>;       // char, ...
-fn vOutside(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
-fn vWorldCell(i : vec2i) -> f32 { let m = i32(textureDimensions(tWorld).x) - 1; return bitcast<f32>(textureLoad(tWorld, clamp(i, vec2i(0), vec2i(m)), 0).x); }
-fn vWorldH(xz : vec2f) -> f32 {
-  let f = (xz + F.world.xy) / (F.world.z / f32(textureDimensions(tWorld).x)) - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
-  return mix(mix(vWorldCell(i), vWorldCell(i + vec2i(1, 0)), u.x), mix(vWorldCell(i + vec2i(0, 1)), vWorldCell(i + vec2i(1, 1)), u.x), u.y);
-}
-// the height of the land as the terrain draws it (without the far hills a single map borrows beyond its edge)
-fn groundY(xz : vec2f) -> f32 {
-  if (F.world.z <= 0.0) { return fieldBilinear(tH, xz).r; }
-  let o = vOutside(xz);
-  if (o < -64.0) { return fieldBilinear(tH, xz).r; }
-  let wh = vWorldH(xz);
-  if (o >= 0.0) { return wh; }
-  return mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o));
-}
+@group(1) @binding(9) var tNoise : texture_2d<f32>;   // four tiling noises (for the made-up relief beyond the window)
+@group(1) @binding(10) var sTri : sampler;
+${LAND_WGSL}
+// the height of the land as the terrain draws it (painted.js's own landAt: the window's heights inside, the coarse
+// world's beyond with the relief the terrain adds there)
+fn groundY(xz : vec2f) -> f32 { return landAt(xz); }
 // in the land's shadow (only known inside the window)
-fn vLit(w : vec3f) -> f32 { return select(1.0, landLit(w), vOutside(w.xz) < -8.0); }
+fn vLit(w : vec3f) -> f32 { return select(1.0, landLit(w), outsideBy(w.xz) < -8.0); }
 `;
 
 // Houses of villages not awake, seen from afar: walls and a roof (pitched, flat, or a cone as a pyramid) and a
@@ -1481,7 +1473,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
   a *= clamp(v.k2.x, 0.0, 1.0);
   // inside the window: what the powers did shows through (burnt black, flooded, snowed or iced over, ash, fire;
   // not sand, which in the desert is the ground itself)
-  if (vOutside(v.world.xz) < -2.0 && a > 0.003) {
+  if (outsideBy(v.world.xz) < -2.0 && a > 0.003) {
     let uv = v.world.xz / F.map.x;
     let wv = textureSampleLevel(tV, sLin, uv, 0.0); let ly = textureSampleLevel(tL, sLin, uv, 0.0);
     let sv = textureSampleLevel(tS, sLin, uv, 0.0); let xv = textureSampleLevel(tX, sLin, uv, 0.0);

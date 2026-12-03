@@ -56,6 +56,10 @@ it; the rest of the world, home map included, is planned round it (380 m clear o
   adobe roofs), rising 30-60 m, straight first then down the wind, puffs drifting up it; far off it is widened to at
   least 2 px (and made fainter), so a village's smoke shows from kilometres. Within 14 km; at most 2 plumes for a
   village beyond 2.5 km. Awake villages smoke from their live houses (none from a burning, burnt or broken one).
+Heights for all of these come from painted.js's own `landAt` (shared as `LAND_WGSL`, not copied): the window's heights
+inside, the coarse world beyond with the relief the terrain makes up there (dunes, swells, crags), so a far village
+stands on the land as drawn. This adds 2-3 noise reads and a coarse-world read per vertex beyond the window (vertices
+only).
 Everything is in world metres (positions from the village's world position less the window's corner every frame;
 noise in the field shader from `world.xz + F.world.xy`), and heights come from the same blend the terrain uses
 (window heights inside, the coarse world beyond, mixed over the last 64 m: `groundY`), so nothing seams or moves
