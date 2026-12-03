@@ -28,7 +28,7 @@ export const CLOUD_FIELD = /* wgsl */`
 ${CLOUD_SAMPLE}
 const WTILE = 32768.0;      // the weather map spans this (m); the drift wraps round at it
 const STILE = 4096.0;       // the shape noise
-const DTILE = 512.0;        // the detail noise
+const DTILE = 640.0;        // the detail noise
 fn rot2(v : vec2f, a : f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(c * v.x - s * v.y, s * v.x + c * v.y); }
 fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
 // The highest any cloud may reach now (a storm's tower far higher than the rest).
@@ -159,7 +159,9 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
     h = (p.y - base) / max(top - base, 1.0);
     // a flat base (the cloud starts within a few metres of it) and a round top: higher up it takes more of the
     // billows to make cloud, so a heap narrows into a dome and a tower into cauliflower turrets
-    let prof = smoothstep(0.0, mix(0.035, 0.12, deck), h) * (1.0 - smoothstep(mix(0.80, 0.45, deck), 1.0, h));
+    // (a deck's top is lumpy: rolls and turrets a few hundred metres across, from the finer cells of the shape)
+    let topH = mix(1.0, 0.35 + 0.65 * smoothstep(0.15, 0.75, fbm), deck);
+    let prof = smoothstep(0.0, mix(0.035, 0.12, deck), h) * (1.0 - smoothstep(mix(0.80, 0.45, deck) * topH, topH, h));
     let narrow = h * h * mix(0.55, 0.25, deck);
     d = remap01(shape * prof, 1.0 - cov + narrow, 1.0) * min(cov * 1.6, 1.0);
     // denser in the middle of a heap than at its rim, and the deck dense through
@@ -179,9 +181,10 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
   if (detail > 0.01) {
     let dp = vec3f(wp.x, p.y - F.cam.w * 1.5, wp.y) / DTILE;
     let n = textureSampleLevel(tDetail, sRep, dp, lod);
-    let nf = n.r * 0.625 + n.g * 0.25 + n.b * 0.125;
+    // (mostly the largest cells: lumps tens of metres across read as cauliflower from afar, the finest as fur)
+    let nf = n.r * 0.72 + n.g * 0.22 + n.b * 0.06;
     let m = mix(nf, 1.0 - nf, clamp(h * 4.0, 0.0, 1.0));
-    d = remap01(d, m * 0.42 * detail, 1.0);
+    d = remap01(d, m * 0.40 * detail, 1.0);
   }
   return vec4f(d, h, o.z, shape);
 }
@@ -268,7 +271,8 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
   // light scattered many times inside cloud: weaker and less sharply forward each time, but it gets deeper in
   var sunS = 0.0; var a = 1.0; var b = 1.0; var g = 1.0;
-  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.5; b *= 0.45; g *= 0.6; }
+  // (the later ones kept weak, so that the sides of the billows away from the sun stay shaded)
+  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.4; b *= 0.45; g *= 0.6; }
   // and what diffuses through the whole of a thick cloud: the grey, not black, of a deck seen from under it
   sunS += 0.26 * exp(-od * 0.025) * (0.55 + 0.45 * clamp(cl.y, 0.0, 1.0));
   // a cloud's edges toward the eye catch less of the light than its insides ("powder"), unless looking at the sun
@@ -280,7 +284,7 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (under the base the sky's blue is mostly hidden: a grey from the cloud above and the land below)
   let ambG = dot(ambTop, vec3f(0.30, 0.59, 0.11));
   let ambLow = mix(ambTop, vec3f(ambG), 0.7) * 0.42 + F.fog.rgb * 0.05;
-  let amb = mix(ambLow, ambTop * 0.85, sqrt(hgt)) * (1.0 - 0.6 * cl.z) * (0.62 + 0.38 * exp(-sigC * 40.0));
+  let amb = mix(ambLow, ambTop * 0.62, sqrt(hgt)) * (1.0 - 0.6 * cl.z) * (0.62 + 0.38 * exp(-sigC * 40.0));
   var Lc = (sunL * sunS * mix(1.0, 0.45, cl.z) + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   for (var i = 0; i < 4; i++) {
