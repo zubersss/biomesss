@@ -1,4 +1,4 @@
-import { FRAME } from './common.js';
+import { FRAME, SKY } from './common.js';
 // Bolts of lightning and the rims of the holes of space: bright streaks drawn as ribbons that face the eye, added to
 // the picture. Instances 0..3: the bolts' cores (white, thin); 4..7: their glow (blue, wide); 8, 9: the rims of the
 // way in (violet) and the way out (teal), a ring standing just off the ground; 10, 11: their wide soft glow.
@@ -6,6 +6,7 @@ import { FRAME } from './common.js';
 export const STREAK_SEG = 28;
 export const STREAKS = /* wgsl */`
 ${FRAME}
+${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) across : f32 }
 const SEG = ${STREAK_SEG};
 fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
@@ -48,7 +49,9 @@ fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
   let toEye = normalize(F.cam.xyz - p);
   let across = normalize(cross(tang, toEye));
   o.pos = F.viewProj * vec4f(p + across * side * width, 1.0);
-  o.color = col; o.across = side;
+  // (behind a cloud, or seen from inside one, a bolt is hidden as much as the land behind it: per corner)
+  let cb = cloudsBetween(p, distance(F.cam.xyz, p));
+  o.color = col * (1.0 - cb.a); o.across = side;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {

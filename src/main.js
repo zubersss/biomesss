@@ -196,6 +196,7 @@ async function play(placeId) {
         `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
     } });
     addKnobs(governor, engine, { params, resSteps: RES_STEPS });     // (the table is in core/knobs.js; ?sched is applied there)
+    if (params.has('clouds')) governor.force('clouds', Math.max(0, Math.min(2, +params.get('clouds') || 0)));      // (pictures: the phone's clouds level)
     // what the eye is doing, for judging trials and remembering levels per place (one object, filled in place)
     { let casts = powers.casts; governor.setContextSource(c => {
       c.x = camera.x + (map.world ? map.world.x0 : 0); c.z = camera.z + (map.world ? map.world.z0 : 0); c.yaw = camera.yaw;
@@ -606,7 +607,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.resetSky(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {
