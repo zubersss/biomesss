@@ -10,81 +10,10 @@ import { LOD_WGSL } from '../terrainlod.js';
 //   - sunlit sides are warm, shaded sides take the sky's blue and the warm light thrown back by the sand around
 //   - air between the eye and the ground: thicker low down and far off, glowing toward the sun
 // Per pixel: 7 field reads, 3 reads of a small tiling noise picture, and near the player 3 of the fine window.
-export const TERRAIN_PAINTED = /* wgsl */`
-${FRAME}
-@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
-@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
-@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
-@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
-@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, grip
-@group(1) @binding(5) var sLin : sampler;
-@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
-@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
-@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
-@group(1) @binding(9) var sRep : sampler;
-@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
-@group(1) @binding(11) var tSh : texture_2d<f32>;      // light: top of the shadow, its height above the ground, smoothed ground height
-@group(1) @binding(12) var tPaint : texture_2d<f32>;   // what the bare ground is: rock, gravel, cracked mud, how green
-@group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
-@group(1) @binding(14) var sTri : sampler;
-@group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
-@group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
-@group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
-@group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
-@group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
-@group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
-@group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
-${FIELD_READ}
-${LOD_WGSL}
-${SKY}
-${MARK}
-${CLOUD_SAMPLE}
-${FLORA}
-${FAR_LIGHT_READ}
-// The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
-// valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
-// land's own shapes carry this and it fades out, so the near light stays as it was.
-fn farShade(fl : vec4f, dist : f32) -> vec2f {
-  let w = smoothstep(60.0, 600.0, dist);
-  let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
-  return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
-}
-// The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
-// plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
-// the small ripples painted on it) is tilted further, and sunward sides stay brighter than the sides turned away.
-fn farSlope(n : vec3f, nm : vec3f, dist : f32) -> vec3f {
-  let m = normalize(nm);
-  // (more again kilometres off, where the haze has most of the colour: there the light and shade are all that is left)
-  return normalize(n + vec3f(m.x, 0.0, m.z) * (1.2 * smoothstep(200.0, 2500.0, dist) + 0.9 * smoothstep(3000.0, 9000.0, dist)));
-}
-// The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
-// simulation works them in (they are too small for the wind's own grid).
-fn flWind(base : vec2f, field : vec2f) -> vec2f {
-  var wnd = field; var Sx = vec2f(0.0); var Fx = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
-    let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
-    Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
-  }
-  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
-  for (var i = 0; i < 4; i++) {
-    let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
-    let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
-    if (f <= 0.0) { continue; }
-    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
-    wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
-  }
-  return wnd;
-}
-
-struct VOut {
-  @builtin(position) pos : vec4f,
-  @location(0) world : vec3f,
-  @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
-  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
-  @location(3) water : f32,        // water depth at this vertex
-}
-
+// The land's height as the terrain draws it, and the coarse world it reads beyond the window (with the made-up relief
+// there): shared with what must stand on that land (villages afar, in wgsl/folk.js). Needs F, tH, tWorld, tNoise,
+// sTri and FIELD_READ.
+export const LAND_WGSL = /* wgsl */`
 // Beyond the map's edge the land goes on to the horizon: hills of the place's own kind (low dunes and mesas past the
 // desert, mountains round the snow, rolling ground round the prairie), from noise, rising out of the map's own edge
 // over a few hundred metres. (Stretching the edge outward made a flat plain with straight seams running off it.)
@@ -274,7 +203,84 @@ fn landAt(xz : vec2f) -> f32 {
 // Where a tiling noise is read at a spot, at a scale (m): the same wherever the window is in the world (the window's
 // corner is added as the fraction of a tile it is, so the numbers stay small and exact).
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
-fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
+`;
+
+export const TERRAIN_PAINTED = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
+@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
+@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
+@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
+@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, grip
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
+@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
+@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
+@group(1) @binding(9) var sRep : sampler;
+@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
+@group(1) @binding(11) var tSh : texture_2d<f32>;      // light: top of the shadow, its height above the ground, smoothed ground height
+@group(1) @binding(12) var tPaint : texture_2d<f32>;   // what the bare ground is: rock, gravel, cracked mud, how green
+@group(1) @binding(13) var tNoise : texture_2d<f32>;   // four tiling noises
+@group(1) @binding(14) var sTri : sampler;
+@group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
+@group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
+@group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
+@group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
+@group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
+@group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
+@group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
+${FIELD_READ}
+${LOD_WGSL}
+${SKY}
+${MARK}
+${CLOUD_SAMPLE}
+${FLORA}
+${FAR_LIGHT_READ}
+// The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
+// valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
+// land's own shapes carry this and it fades out, so the near light stays as it was.
+fn farShade(fl : vec4f, dist : f32) -> vec2f {
+  let w = smoothstep(60.0, 600.0, dist);
+  let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
+  return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
+}
+// The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
+// plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
+// the small ripples painted on it) is tilted further, and sunward sides stay brighter than the sides turned away.
+fn farSlope(n : vec3f, nm : vec3f, dist : f32) -> vec3f {
+  let m = normalize(nm);
+  // (more again kilometres off, where the haze has most of the colour: there the light and shade are all that is left)
+  return normalize(n + vec3f(m.x, 0.0, m.z) * (1.2 * smoothstep(200.0, 2500.0, dist) + 0.9 * smoothstep(3000.0, 9000.0, dist)));
+}
+// The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
+// simulation works them in (they are too small for the wind's own grid).
+fn flWind(base : vec2f, field : vec2f) -> vec2f {
+  var wnd = field; var Sx = vec2f(0.0); var Fx = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
+  }
+  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
+  for (var i = 0; i < 4; i++) {
+    let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
+    if (f <= 0.0) { continue; }
+    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
+  }
+  return wnd;
+}
+
+struct VOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
+  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
+  @location(3) water : f32,        // water depth at this vertex
+}
+
+${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
