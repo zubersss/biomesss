@@ -22,6 +22,7 @@
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
+import { folkPhaseRate } from '../gpu/folk.js';
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 96, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;
@@ -449,7 +450,7 @@ export class Folk {
     this._keepOut(c);
     // ---- the body's look
     const sp = Math.hypot(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
-    if (!frozenHard && !K.bird) c.phase += sp * dt / Math.max(0.25, 0.55 * K.h * c.scale) * Math.PI;
+    if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     const lying = c.state === 'down' ? 1 : 0;
     c.tilt += (lying - c.tilt) * Math.min(1, dt * (lying ? 6 : 2));
@@ -566,7 +567,7 @@ export class Folk {
     if (f.wx * f.wx + f.wz * f.wz > 400) { c.vx += f.wx * dt; c.vz += f.wz * dt; }
     c.x += c.vx * dt; c.y = Math.max(f.ground + 3, c.y + c.vy * dt); c.z += c.vz * dt;
     const sp = Math.hypot(c.vx, c.vz); if (sp > 0.5) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
-    c.phase += dt * (scared ? 14 : 7 + 4 * Math.sin(c.orbit * 3));
+    c.phase += dt * (scared ? 20 : 13 + 6 * Math.sin(c.orbit * 3));
     if (c.state !== 'calm') { c.t -= dt; if (c.t <= 0) c.state = 'calm'; }
     if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; }
   }
@@ -665,7 +666,10 @@ export class Folk {
     // an attack under way runs its course
     if (c.action === 2) {
       const was = c.actionT; c.actionT += dt / (K.range ? 0.9 : c.kind === SPEAR ? 0.55 : 0.5);
-      if (was < 0.55 && c.actionT >= 0.55) this._strike(c, player, d, alt);
+      // (the moment the drawing's swing or draw lets go: the bow at about two-thirds, a throw, a thrust, a bite, a butt
+      // or a kick about halfway)
+      const at = K.range ? 0.68 : K.person ? 0.52 : K.react === 'charge' ? 0.57 : 0.5;
+      if (was < at && c.actionT >= at) this._strike(c, player, d, alt);
       if (c.actionT >= 1) { c.action = 0; c.actionT = 0; c.cool = K.range ? 1.6 + rnd() * 1.2 : 1 + rnd() * 0.8; if (K.react === 'charge') { c.state = 'calm'; this._alarm(c, player.x, player.z, 0.3); } }
       return K.reach && !K.person ? [ux * K.run * 0.6, uz * K.run * 0.6] : [0, 0];
     }
@@ -791,7 +795,7 @@ export class Folk {
       C[o + 12] = c.look; C[o + 13] = clamp(c.heat, 0, 1); C[o + 14] = c.char; C[o + 15] = 0;
       C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
-      C[o + 22] = c.air ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
+      C[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
     }
     draw.nCreatures = n;
     let m = 0; const H = draw.houses;
