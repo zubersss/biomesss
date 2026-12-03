@@ -1,0 +1,11 @@
+You are the independent, adversarial reviewer of the work package `far-flight` of biomesss, round 2 (performance: far terrain shader work beyond the window (worldCell guard, window fields skipped, varyings removed, tight plant visibility, farShape flag, snow ripple fade)). First read tools/workflows/reviewer-brief.md in the repository and follow it exactly (BEFORE on 8080 = dev branch, AFTER on 8081 = package branch with dev merged in, the three lenses, the report format). Do not change, push or publish anything.
+
+- Package branch: ccr-b27f577a-uc4k9k-far-flight (head 72f1e6e or later; review the head you check out, and at the end `git fetch` and say in your report whether the head moved).
+- Development branch: ccr-b27f577a-uc4k9k (head ff08783 or later).
+- The package's spec: the section "Package `far-flight`" of PLAN-R2.md (read its "Since this plan was written" section too, and skim the other packages to know who owns what). The findings it addresses, in full: AUDIT-R2.md. The package's notes: notes/far-flight.md on the package branch.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Go after what this package could break: its own claims (re-count them), the other places (prairie, desert, snow, ?place=test), window shifts, place changes, the menu's reset, the governor's levels, the phone's limits, and the look where it acts. Report only real defects this branch causes, each with a concrete failing case.
+
+You are the SECOND, independent reviewer of this branch: another reviewer covers it too, and you will not see its report. Cover all three lenses of the brief, but spend most of your time on this focus: correctness of what is now skipped. Hunt for any place where the beyond-window branch, the in-world worldCell guard or the tight plant visibility test (lod._visibleNode) drops something that should be drawn: plants or groves at screen edges while turning, during and just after a window move, near the world's edge and mirror band, at the ceiling and at 2 m; water and wet ground across the window edge; and whether the vertex-count savings show up as real GPU time (time it, don't count it).
+Prefer evidence nobody has gathered yet: your own probes and pictures, not the package's own tests re-run.
