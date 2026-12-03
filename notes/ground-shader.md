@@ -99,6 +99,11 @@ Expected phone gain (unchanged from the plan's sceptic-sized range): about 0.3-0
 clock (grass gates mostly from the air; the sky gates everywhere on dry ground, 2 skyBase per pixel fewer; the streak
 2 samples fewer off rock). Flight: no bake, so not the 1-3 ms. gov-9: 0 ms, but 'GPU at work' is complete after moves.
 
+Checks run after merging the development branch (8add967): flight, powers and governor unit tests pass; bench-dry
+check, &benchplace=desert and &benchplace=snow all end 'errors: none' (0 hitches over 50 ms). This container's GPU has
+no timestamp-query, so no timer slots are listed in its rehearsal at all: 'pass: far light' in the slot list and in
+busy can only be seen on a device with timestamps (the phone). ?tex16 loads and draws the same picture.
+
 ## What the owner's next Quick check should show
 Nothing different to the eye (except: no light streaks over the land past the world's edge from high up). The timer
 list gains 'pass: far light', non-zero only for a few frames after each window move or sun change, and it is now part
