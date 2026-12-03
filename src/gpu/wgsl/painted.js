@@ -416,6 +416,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   // in broad swathes, and the wind's waves pass over it as paler bands (the same waves the grass near the eye leans
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
+  var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
   {
     let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wk);
     if (gk > 0.02) {
@@ -444,6 +445,7 @@ fn grassPatch(p : vec2f) -> vec3f {
         let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
         let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
         gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
+        gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
       }
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
@@ -586,6 +588,15 @@ fn grassPatch(p : vec2f) -> vec3f {
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
       fcol = mix(fcol, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, B.z));
       fcol = mix(fcol, vec3f(0.82, 0.90, 1.0), B.w * 0.7);
+      // from afar: the gusts pass over a field as over the grass (the heads nod, and their leaves show); a field of
+      // giants has a ragged rim, not a ring, and seen from the side its rim is the stems and leaves of the outermost
+      fcol = mix(fcol, stems * select(1.1, 0.85, kind > 0), gustK * select(0.3, 0.45, kind > 0) * smoothstep(0.3, 1.2, px));
+      if (kind > 0) {
+        let rimN = flNoise(q / 2.7, 27u) * 0.6 + flNoise(q / 8.0, 28u) * 0.4 - 0.5;
+        cover *= smoothstep(0.12, 0.42, B.x + rimN * 0.45);
+        let side = (1.0 - smoothstep(0.35, 0.85, B.x + rimN * 0.25)) * (1.0 - smoothstep(0.25, 0.8, view.y));
+        fcol = mix(fcol, stems * 0.55, side * 0.7 * smoothstep(0.08, 0.3, px));
+      }
       // less is painted under those drawn one by one (enough that the ground between them is never bare);
       // none under water or ice, or where they were torn out
       cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
