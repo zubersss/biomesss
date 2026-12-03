@@ -100,8 +100,8 @@ export function homeGround(F, x, z, seed, fine = true, n110 = NaN, n34 = NaN) {
   const fl = floorAt(s);
   // the valley is a trough: a nearly level floor, then walls that steepen and ease off toward the ridges; each wall
   // wanders on its own (a 300 m noise, read on each side) and the floor widens and narrows slowly (an 1100 m noise);
-  // (138: the floor a little narrower on the whole than the canal's 150, so that as many pines stand on it as before)
-  const half = 138 + 60 * smooth(0, vlen * 0.5, s0) + FV[4] * 230 + FV[3] * 150;
+  // (142: the floor a little narrower on the whole than the canal's 150, so that about as many pines stand on it)
+  const half = 142 + 60 * smooth(0, vlen * 0.5, s0) + FV[4] * 230 + FV[3] * 60;
   // (the floor's edge, never nearer the line than 45 m, and a soft start to the wall over 30 m either side of it,
   // moved in and out a little by the 90 m noise: the floor's edge, the forest's and the rock's are no longer one
   // ruled crease)
