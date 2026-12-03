@@ -46,9 +46,10 @@ the window and on the coarse world beyond it.
 - Cards of three tree tops side by side (pointed for pines, rounded for broad-leaved trees, tufts on slender stems
   for palms), turned to face the eye, the colour of the painted crowns, lit on their sunny side, dark at the foot,
   snow on cold pines' tops.
-- Placed once at load from the coarse world (21 m cells, canopy at least 0.3): every cell on a wood's edge, every
-  cell on a ridge, one in three inside (for the grain of its top). World metres, so they stay put as the window moves;
-  snow ~23 000 cards, prairie ~13 000, desert ~800. Sorted into 3072 m chunks.
+- Placed once at load from the coarse world (21 m cells, canopy at least 0.3; palms 0.12, for they stand thin round
+  their water and the coarse cells average them down): every cell on a wood's edge, every cell on a ridge, one in
+  three inside (for the grain of its top). World metres, so they stay put as the window moves; snow ~23 000 cards,
+  prairie ~13 000, desert ~2 000. Sorted into 3072 m chunks. Building them takes about 10 ms at load.
 - Inside the window a card shows only where the trees themselves have been let go (it grows in over the same band
   of sizes on the screen as the trees shrink away) and only while the live canopy there stands (a burnt wood loses
   them); beyond the window always. They fade as the eye looks straight down (the paint is the forest then), are
@@ -63,6 +64,8 @@ the window and on the coarse world beyond it.
   (They use the prevailing wind's direction: the local wind's direction times a position kilometres into the world
   wound them into whorls like wood grain.)
 - The finest (7 m) of the dry/green noise fades out where a pixel is over 2-6 m (it flickered).
+- **Flower fields from afar** (the flowers section): the gusts pass over them too (heads nod, leaves show); a field
+  of giants has a ragged rim instead of a ring, and seen from the side its rim shows the stems and leaves.
 - Beyond the window the grass leans with the prevailing wind (the window's wind field read there was its edge).
 
 ## Cost (phone, estimated)
@@ -71,7 +74,8 @@ the window and on the coarse world beyond it.
   nearest crowns (one PCG each) and their shading; in the band between near and far 4 more hashes for the clumps.
   Over the coarse world: the reads are single loads of the world texture (1 each). Pixels far from any forest: 4
   reads as before (2 soft-edge + 2 along sight/sun) and no hashes.
-- **Tall grass pixels**: 4 hashes (patchwork) + 3 value noises (12 hashes) for the gusts, all ALU, no reads.
+- **Tall grass pixels**: 4 hashes (patchwork) + 4 value noises (16 hashes) for the gusts, all ALU, no reads.
+- **Giant flower field pixels**: 2 value noises (8 hashes) for the ragged rim.
 - **Far groves**: one vertex-only pipeline, about 15-19 draw calls (3072 m chunks in view), 12-14 thousand cards in
   view chunks in the snow world (13 vertices each, most let go at once on a few operations: too near, too small or
   looked down on), fragment shader passes a colour. Follows the governor's plants knob (draws less far when it cuts).
@@ -92,7 +96,7 @@ the window and on the coarse world beyond it.
 - The cards' colour and the painted mean are matched by eye, not measured against the drawn trees on the phone.
 - A wood far off seen right along the ground still has no texture of rows of crowns (the paint is averaged there);
   the cards give it its outline only.
-- Flower fields from afar are as they were (the giants' fields are flat discs with a hard rim seen from 60 m); the
-  coarse world has no flowers, so the far land has none either.
+- Flower fields seen from afar are still flat apart from their rim (a field of giants does not cast a shadow on the
+  grass beside it); the coarse world has no flowers, so the far land has none.
 - The test pictures here are at 1204 x 540; the phone draws about 1.5 times finer, so everything that depends on
   pixel size (crowns' detail, the cards' let-go, where paint starts) happens further off there.

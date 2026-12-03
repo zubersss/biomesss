@@ -416,15 +416,15 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 // Instance: world x, z; the height of the ground there (coarse; the card reaches below it); canopy 0..1 + 2 x (0 edge,
 // 1 ridge, 2 inside).
 const GROVE_CHUNK = 3072;
-function buildGroves(coarse) {
+function buildGroves(coarse, least = 0.3) {
   const n = coarse.n, cell = coarse.size / n, data = coarse.data, f = new Float32Array(data.buffer, data.byteOffset, data.length);
   const can = k => (data[k * 4 + 2] >>> 24) / 255;
   const hash = (i, j, s) => { let h = (i * 374761393 + j * 668265263 + s * 2246822519) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
   const per = Math.ceil(coarse.size / GROVE_CHUNK), buckets = new Map();
   for (let j = 2; j < n - 2; j++) for (let i = 2; i < n - 2; i++) {
     const k = j * n + i, c = can(k);
-    if (c < 0.3) continue;
-    const mn = Math.min(can(k - 1), can(k + 1), can(k - n), can(k + n));
+    if (c < least) continue;
+    const mn = Math.min(can(k - 1), can(k + 1), can(k - n), can(k + n)) / least * 0.3;
     const h = f[k * 4], hm = (f[(k - 2) * 4] + f[(k + 2) * 4] + f[(k - 2 * n) * 4] + f[(k + 2 * n) * 4]) / 4;
     // (the edges of a wood and its ridges carry its outline; inside, one card in three for the grain of its top)
     const what = mn < 0.15 ? 0 : h - hm > 2.0 ? 1 : 2;
@@ -550,7 +550,8 @@ export class Plants {
   async loadGroves(map, hdrFormat, depthState) {
     const W = map.world; if (!W || !W.coarse) return;
     const { device, sim, lFrame, sLin } = this.engine;
-    const g = buildGroves({ n: W.coarse.n, size: W.size, data: W.coarse.data });
+    // (palms stand thin round their water: the coarse world's canopy there is a fifth or less)
+    const g = buildGroves({ n: W.coarse.n, size: W.size, data: W.coarse.data }, this.engine.farView && this.engine.farView[3] > 2.5 ? 0.12 : 0.3);
     if (!g.data.length) return;
     const inst = device.createBuffer({ label: 'far groves', size: g.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(inst, 0, g.data);
