@@ -45,6 +45,7 @@ const SC = {
   weightless: async () => { B({ kind: 4, x: drySpot[0], z: drySpot[1], r: 30, s: 2.4, mode: 0 }); await run(10); B(); await run(14); },
   rim: async () => { B({ kind: 3, x: 6, z: P.z, r: 20, s: 3 }); await run(10); B(); await run(14); },
   off: async () => { await run(6); sim.off.add('water depth'); sim.off.add('ground state'); await run(6); sim.off.delete('water depth'); sim.off.delete('ground state'); await run(14); },
+  sched: async () => { const k0 = sim.wantSchedule; sim.setSchedule((k0 + 2) % 3); await run(12); B({ kind: 3, x: drySpot[0], z: drySpot[1], r: 12, s: 2 }); await run(6); B(); sim.setSchedule(k0); await run(14); },
   shift: async () => { await run(8); sim.shift(384, 0); await run(16); },
 };
 const want = (q.get('ab') || Object.keys(SC).join(',')).split(',').filter(s => SC[s]);
