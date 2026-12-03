@@ -234,8 +234,11 @@ export class Benchmark {
     // times are also added up as work at full clock (time x how fast the GPU was clocked on that frame)
     // (the reference stage takes turns with others: on a frame without it, its last reading stands. Build 25's report
     // counted such frames at full clock, which overstated every stage that runs on them.)
+    // (the clock as the governor reads it: the mean of its last 16 accepted readings, not this frame's one reading,
+    // which on a stage of a few timer steps is a step or two off; the single reading stands in without a governor)
     if (this.refMs[i] > 0) this._lastRef = this.refMs[i];
-    const ref = this.h.ref ? this.h.ref() : 0, clock = ref > 0 && this._lastRef > 0 ? Math.min(1, ref / this._lastRef) : 1;
+    const g = this.h.governor, lastRef = g && g.lastRef > 0 ? g.lastRef : this._lastRef;
+    const ref = this.h.ref ? this.h.ref() : 0, clock = ref > 0 && lastRef > 0 ? Math.min(1, ref / lastRef) : 1;
     // (the full benchmark's switch-off table: work at full clock, no longer the time to the GPU's finish, which
     // follows the phone's clock and came out negative)
     if (this.mode[i] === COSTING && this.cost) { let w = 0; for (let k = 0; k < ms.length; k++) if (this.slotGroup[k] >= 0) w += ms[k]; this.cost.samples.push(w * clock); }
@@ -429,7 +432,8 @@ export class Benchmark {
     const mmss = t => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0');
     // how fast the GPU was clocked over a run of frames, from the reference stage (1 = as fast as while loading)
     // (one cap for the clock, as in gpuTimes: the reference is the fastest the stage was seen to run)
-    const clockOf = (a, b) => { const v = []; for (let k = a; k < b; k++) if (this.refMs[k] > 0) v.push(this.refMs[k]); return ref > 0 && v.length ? Math.min(1, ref / median(v)) : 0; };
+    // (a mean, not a median: a median of readings 2-3 timer steps long lands on a step)
+    const clockOf = (a, b) => { let sum = 0, cnt = 0; for (let k = a; k < b; k++) if (this.refMs[k] > 0) { sum += this.refMs[k]; cnt++; } return ref > 0 && cnt ? Math.min(1, ref / (sum / cnt)) : 0; };
     const L = [];
     L.push(`=== BIOMES ${info.title || 'BENCH'} build ${info.build} ${new Date().toISOString()} ===`);
     for (const l of info.lines) L.push(l);
@@ -445,6 +449,8 @@ export class Benchmark {
       const ck = clockOf(10, n);
       L.push(`GPU at work per frame (its own stopwatch), ms: mean ${f1(bz.mean)} p50 ${f1(bz.p50)} p95 ${f1(bz.p95)} max ${f1(bz.max)} = ${pc(bz.mean / target)} of the frame`);
       L.push(`full-clock reference: stage ${f2(ref)} ms, one load unit ${unitRef ? unitRef.toFixed(3) : '?'} ms (learned in a burst while loading); governor's ceiling at the end: ${f1(info.cap)} ms of work`);
+      const qs = smallestStep(pick(this.refMs, i => play(i) && this.refMs[i] > 0));
+      L.push(`reference stage's raw readings: ${qs.n}, ${qs.distinct} different; smallest step between two of them ${qs.step ? (qs.step * 1000).toFixed(2) + ' us' : '-'} (the timer's quantum if it has one: about 0.001 us means none)`);
     }
     // quality held
     const hist = new Map(); let mpSum = 0, mpN = 0; const hp = [0, 0, 0], hs = [0, 0, 0];
@@ -578,4 +584,13 @@ Benchmark.prototype.costsReport = function () {
   return L.join('\n');
 };
 
+// The smallest nonzero step between any two of a set of timer readings (ms): sorted, the smallest gap between
+// neighbours that differ by more than float noise. A timer that rounds to a quantum q shows q (given enough readings);
+// one that does not shows about 1 ns. Also how many readings, and how many different values. Pure, for the report.
+export function smallestStep(readings) {
+  const a = Float64Array.from(readings).filter(v => v > 0).sort();
+  let step = 0, distinct = a.length ? 1 : 0;
+  for (let k = 1; k < a.length; k++) { const d = a[k] - a[k - 1]; if (d > 5e-7) { distinct++; if (!step || d < step) step = d; } }
+  return { step, distinct, n: a.length };
+}
 function median(a) { if (!a.length) return 0; const b = Float64Array.from(a).sort(); return b[b.length >> 1]; }

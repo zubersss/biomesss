@@ -27,7 +27,7 @@ import { FarLight } from './farlight.js';
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
 // (texels a side, metres a texel).
-export const CLOUD_STEPS = [30, 22, 15];
+export const CLOUD_STEPS = [30, 22, 15, 10];
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -201,7 +201,7 @@ export class Engine {
     await this.plants.load(map, this.hdrFormat, depthState);
     this.flowers = new Flowers(this);
     await this.flowers.load(map, this.hdrFormat, depthState);
-    this._seen = (x, z, s) => this.lod._visible(x, z, s);
+    this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, 'Preparing the sky');
     this.pSky = await renderPipeline(device, 'sky', [this.lFrame], SKY_PASS, {
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
@@ -397,6 +397,7 @@ export class Engine {
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
+    u[416] = this.farShape ?? 1;
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)

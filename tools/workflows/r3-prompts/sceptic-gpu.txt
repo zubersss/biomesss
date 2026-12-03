@@ -1,0 +1,7 @@
+You are the sceptic for the `gpu` auditor of round 3 of biomesss. First read tools/workflows/sceptic-brief.md in the repository and follow it.
+
+The tree the audit was written on: the branch ccr-b27f577a-uc4k9k-preview-r3 (d8a0992): `git fetch origin ccr-b27f577a-uc4k9k-preview-r3 && git checkout -q FETCH_HEAD`. It is the development branch plus the round-2 packages then in review. Since then, on the development branch ccr-b27f577a-uc4k9k, far-flight and gov-knobs have been merged (and others will follow); where a finding sits in a file a round-2 package changed after d8a0992, check the development branch too (`git fetch origin ccr-b27f577a-uc4k9k`) and say which tree your verdict holds for.
+
+Your auditor's report: tools/workflows/r3-audit/gpu.md on the development branch (fetch it: `git show origin/ccr-b27f577a-uc4k9k:tools/workflows/r3-audit/gpu.md`). The other reports are next to it in the same folder (more may arrive while you work; fetch again before you write your report). Also read AUDIT-R2.md, PLAN-R2.md (its "Deferred" list and sceptics' verdicts) and tools/workflows/r3-leads.md.
+
+Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
