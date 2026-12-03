@@ -77,7 +77,7 @@ Pictures (in `notes/clouds-r1/`, before above, after below):
 
 Checks: `node tools/build.mjs`; `flight`, `powers`, `governor` unit tests pass (after merging the development
 branch); rehearsals `node tools/bench-dry.cjs check` (prairie, snow, desert) end `errors: none`
-(all three: errors: none, on build 275 after merging the development branch at ce0b9de). No new bindings in the frame group; the march's fragment stage reads 6 sampled
+(all three: errors: none, on build 275 after merging the development branch at ce0b9de, and again on build 290 after merging it at 5f34dea). No new bindings in the frame group; the march's fragment stage reads 6 sampled
 textures.
 
 ## What the owner's next Quick check should show
