@@ -31,6 +31,12 @@ tools/workflows/session-brief.md, report with send_message and wait for its revi
 | plants-folk | session_01R5Bri3ftyisB97xFZWREVa | ccr-b27f577a-uc4k9k-plants-folk |
 | window-move | session_01R5Bri4g5Qwi7PL9FDBxCfQ | ccr-b27f577a-uc4k9k-window-move |
 | measure | session_01R5BrhzRTy7bDyMGwBBjrwa | ccr-b27f577a-uc4k9k-measure |
+| clouds (quality, 12:28) | session_01R5Bri2tdAV4FaHPmQVquSx | ccr-b27f577a-uc4k9k-clouds-r1 |
+| villages-life (quality, 12:28) | session_01R5Bri1uroGjJqQs6eHBNNx | ccr-b27f577a-uc4k9k-villages-life |
+
+Add-ons sent: merge-1 (far light mirrored at the rim) to ground-shader; near-3 (houses cut on horizontal distance) to
+plants-folk. The quality audit is AUDIT-227.md; round 1's quality packages and what waits for round 2 are at the end
+of PLAN-227.md.
 
 Review before merge: `tools/workflows/review-branch.js` (args: name, branch, worktree, base_sha, base_port,
 branch_port, scratch, spec, notes, round): check the branch out in a worktree with the dev branch merged in, build
