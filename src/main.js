@@ -299,7 +299,10 @@ let clock = () => performance.now();        // tests may replace the clock to ru
 
 // The window the simulation holds moves a step through the world once the player is more than a step from its
 // middle and the tiles coming in are built: on one frame the slow part (springs and plants sorted for the window
-// as it will be), on the next the move itself; everything held in window coordinates then moves the other way.
+// as it will be), over the next frames the window's arrays and strips as they will be (AHEAD_MS of page work a
+// frame, about 20-40 frames on the phone), then the move itself; everything held in window coordinates then moves
+// the other way.
+const AHEAD_MS = 2;
 function followWindow() {
   stream.update(player.x, player.z);
   if (stream.error) { events.mark('tiles: ' + String(stream.error).slice(0, 120)); stream.error = null; }
@@ -310,6 +313,11 @@ function followWindow() {
   if (!engine.sim.keepReady(wx, wz)) return;
   const pre = stream.prepared;
   if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) { stream.prepare(map, wx, wz); return; }
+  // (then, a couple of ms a frame, the window's arrays as they will be, and what the fields' strips coming in will
+  // hold: the move frame itself then only swaps the arrays and writes the strips)
+  const until = performance.now() + AHEAD_MS;
+  if (!stream.ahead(map, wx, wz, until)) return;
+  if (!engine.sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until)) return;
   const t = performance.now();
   const [dx, dz] = stream.move(map, wx, wz);
   map.world.x0 = stream.x0; map.world.z0 = stream.z0;
