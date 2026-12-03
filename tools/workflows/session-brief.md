@@ -22,7 +22,9 @@ not watching you: decide every technical question yourself, and do not ask the o
 - **Keep the look**, unless your package is a quality fix: take before/after pictures at the phone's shape (1204 x 540)
   of the views your change touches, in the places it touches (prairie, desert, snow, and the grey test place
   `?place=test` if it is affected), and look at them.
-- **No phone cost without a governor knob.** Phone rules from BRIEF.md: at most 16 textures per fragment shader;
+- **No phone cost without a governor knob** (knobs in `src/core/knobs.js`). Phone rules from BRIEF.md: at most 16
+  textures per fragment shader (the terrain already reads 16 of 16: new ground data goes in a storage buffer or a
+  texture already bound);
   no shader compiles, texture uploads or mip generation during play (create pipelines and textures while loading);
   no garbage per frame in hot loops; never leave the main picture and come back within a frame; never sample the depth
   of the picture being drawn; no reserved GLSL words as names; explicit precision. Errors are shown on screen in plain
@@ -35,7 +37,11 @@ not watching you: decide every technical question yourself, and do not ask the o
 - Pictures: `node tools/phys.cjs tools/tests/<test>.js --url "?place=prairie&nogov&views=a,b" --out <dir>/x.png --w 1204 --h 540`.
   The software GPU is slow (about one simulation step a second): keep a test under ~250 steps, timeout 900 s, at most
   two browsers at once.
-- Unit: `node tools/tests/flight.test.mjs`, `node tools/tests/powers.test.mjs`, `node tools/tests/governor.test.mjs`.
+- Unit: `node tools/tests/flight.test.mjs`, `powers.test.mjs`, `governor.test.mjs`, `lod.test.mjs`, `makerect.test.mjs`,
+  `node --expose-gc tools/tests/bench-costs.test.mjs`, `node tools/tests/move-harness.mjs --check` (window moves).
+- A/B: `tools/tests/still-ab.js` draws identical still pictures from two builds (serve the old one on another port);
+  `tools/tests/rest-ab.js` compares the simulation's fields bit for bit (for anything that skips simulation work).
+- Costs: `node tools/bench-dry.cjs costs` runs the Costs run's part switches; every part line must be there.
 - Rehearsal: `node tools/bench-dry.cjs check`, and with `"&benchplace=snow"` and `"&benchplace=desert"`: each must end
   `errors: none`.
 - Count what is true on any device: passes, draw calls, triangles, ground pieces, texture reads per pixel, encoder
