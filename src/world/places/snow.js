@@ -35,7 +35,7 @@ export const meta = {
     fog: [0.80, 0.86, 0.94, 0.00022], hazeHeight: 320, hazeFloor: 30, exposure: 0.42, leaf: [0.10, 0.17, 0.10, 0.15], dust: [0.94, 0.96, 1.0] },
   weather: { cloudiness: 0.50, humidity: 0.80, gust: 0.35, shed: 0 },
   // the colours of the bare land here (see the palette in the frame's numbers): granite, scree, cold turf
-  palette: { rockDark: [0.20, 0.21, 0.23], rockLight: [0.42, 0.43, 0.45], rockPale: [0.58, 0.58, 0.58], banding: 0.25,
+  palette: { rockDark: [0.20, 0.21, 0.23], rockLight: [0.42, 0.43, 0.45], rockPale: [0.58, 0.58, 0.58], banding: 0.08,
     earthDark: [0.17, 0.15, 0.12], earthLight: [0.30, 0.27, 0.22], sandDark: [0.42, 0.38, 0.32], sandLight: [0.58, 0.54, 0.46],
     gravelDark: [0.26, 0.26, 0.27], gravelLight: [0.44, 0.44, 0.45], turfDry: [0.36, 0.33, 0.18], turfGreen: [0.14, 0.22, 0.09] },
   // none grow here by themselves; these are what the bloom power brings up: alpine flowers (gentian blue, white,

@@ -444,7 +444,11 @@ function build(seed) {
   const hRoll = (x, z) => { const s = {}; s.big = NZ.big(x, z); s.mid = NZ.mid(x, z); s.swell = NZ.swell(x, z); const d = Math.hypot(x - START[0], z - START[1]); return 42 + s.big * 32 + s.mid * 16 + s.swell * 4.5 + 9 * smooth(300, 0, d); };
   const ponds = W.ponds = H_PONDS.map(p => ({ x: p[0] + HOME, z: p[1] + HOME, r: p[2], level: hRoll(p[0] + HOME, p[1] + HOME) - 1.6, home: true }));
   const knolls = W.knolls = H_KNOLLS.map(b => ({ x: b[0] + HOME, z: b[1] + HOME, r: b[2], h: b[3], home: true }));
-  const giants = W.giants = H_GIANTS.map(g => ({ ...g, x: g.x + HOME, z: g.z + HOME, home: true }));
+  // (the home's fields lobed like the rest: a round field of one colour reads from the air as a disc laid down)
+  const giants = W.giants = H_GIANTS.map((g, i) => {
+    const lob = [0.16 + 0.05 * (i % 3), 0.9 + i * 1.7, 0.09 + 0.03 * ((i + 1) % 3), 2.3 + i * 2.9];
+    return { ...g, x: g.x + HOME, z: g.z + HOME, home: true, lob, rMax: g.r * (1 + lob[0] + lob[2]) };
+  });
   const pondB = bucket(), knollB = bucket(), giantB = bucket();
   for (const p of ponds) { p.reach = p.r * 2.6; pondB.add(p, p.x - p.reach, p.z - p.reach, p.x + p.reach, p.z + p.reach); }
   for (const b of knolls) { b.reach = b.r * 1.5; knollB.add(b, b.x - b.r * 1.6, b.z - b.r * 1.6, b.x + b.r * 1.6, b.z + b.r * 1.6); }

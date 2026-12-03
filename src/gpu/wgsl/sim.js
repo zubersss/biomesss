@@ -1042,7 +1042,7 @@ ${SIM_COMMON}
   let covered = max(underWater, snowy);
 
   // ---- heat: spreads a little by itself, much more from burning neighbours down the wind and up the slope
-  let Tamb = U.b.y - U.b.z * max(h0, 0.0);
+  let Tamb = max(U.b.y - U.b.z * max(h0, 0.0), -40.0);          // (no colder than -40 on the highest peaks of a world)
   let hN4 = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
   var heatIn = 0.0; var lap = 0.0;
   for (var i = 0; i < 4; i++) {
@@ -1815,7 +1815,7 @@ ${FLORA}
   if (scorch < 0.5) { scorch = min(scorch + smoothstep(55.0, 120.0, s.y) * dt * 0.25, 0.5); }
   scorch = min(scorch + (s.w * 1.6 + smoothstep(220.0, 420.0, s.y) * 0.8) * dt, 1.0);
   // ---- cold: they are hardened to their own climate, not to a power's cold
-  let Tamb = U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0);
+  let Tamb = max(U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0), -40.0);
   let bite = min(0.5, Tamb - 8.0);
   frost = clamp(frost + (smoothstep(bite, bite - 14.0, s.y) * 0.9 - smoothstep(bite, bite + 4.0, s.y) * 0.07) * dt, 0.0, 1.0);
   frost = max(frost, smoothstep(0.03, 0.25, v.z));                // under ice

@@ -331,8 +331,16 @@ export function generate(v, seed, progress, info) {
       }
       const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
       // ---- small flowers: in the meadows, and a carpet round the start
+      // (the carpet's edge runs out in lobes and its flowers grow in drifts: a round patch of one even colour, thickest
+      // in its middle, reads from the air as a disc laid on the grass)
       const dsx = x - START[0], dsz = z - START[1], dStart = Math.sqrt(dsx * dsx + dsz * dsz);
-      const bloomHere = Math.min(1, Math.max(mdw[k] * (0.3 + 0.7 * sw), dStart < 190 ? smooth(190, 70, dStart) * 0.85 : 0)) * open * off * (1 - shore) * (1 - e) * (1 - 0.8 * marsh);
+      let carpet = 0;
+      if (dStart < 280) {
+        const a = Math.atan2(dsz, dsx), rr = 160 * (1 + 0.30 * Math.cos(2 * a + 0.7) + 0.18 * Math.cos(3 * a + 2.1) + 0.10 * Math.cos(5 * a + 4.0));
+        const drift = fbm(lx / 38, lz / 38, 3, seed + 83);
+        carpet = smooth(rr, rr * 0.45, dStart + 40 * drift) * (0.45 + 0.4 * smooth(-0.35, 0.35, drift));
+      }
+      const bloomHere = Math.min(1, Math.max(mdw[k] * (0.3 + 0.7 * sw), carpet)) * open * off * (1 - shore) * (1 - e) * (1 - 0.8 * marsh);
       // ---- tall grass: taller and greener in the swales, on the floodplain and by water; in broad expanses of very
       // tall grass and of short; shorter among the flowers, short turf under the giants and on shores and rock
       const ex = expA[k], expanse = smooth(0.0, 0.22, ex), short = smooth(-0.05, -0.25, ex);

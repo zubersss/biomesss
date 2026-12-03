@@ -200,10 +200,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
   var E = textureSampleLevel(tE, sLin, uv, 0.0);
   // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
+  // (spread wider the further off, and turned a different way at every spot: a fixed square of reads kept the cells'
+  // shape, and the snow's edge showed as rows of scallops from high up)
   if (F.farMat.y > 0.0 && px > 0.12 && !beyond) {
-    let o = 0.9 / F.map.z;
-    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(o, -o), 0.0).y
-                + textureSampleLevel(tL, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(-o, -o), 0.0).y);
+    let rr = clamp(px / F.map.y * 0.7, 0.9, 2.6) / F.map.z;
+    let an = nNear.r * 6.2832 + nMid.b * 3.0;
+    let o1 = vec2f(cos(an), sin(an)) * rr; let o2 = vec2f(-o1.y, o1.x);
+    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + o1, 0.0).y + textureSampleLevel(tL, sLin, uv - o1, 0.0).y
+                + textureSampleLevel(tL, sLin, uv + o2, 0.0).y + textureSampleLevel(tL, sLin, uv - o2, 0.0).y);
   }
   // (beyond the edge: plain ground of the place's own kind, nothing that has happened, none of the map's landmarks;
   // across a band at the edge the map's own ground turns into it, so that no straight line shows where the map ends)
@@ -273,6 +277,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
   // (and the ground the earth power drew up: fresh rock)
   let rockAmt = max(max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
+  // streaks down the fall line of steep ground (the weathering of rock faces; the gullies snow keeps to on them),
+  // read along whichever diagonal runs nearer the slope's contour (one alone runs along the contour on some faces,
+  // and its streaks became stripes along the slope). In world metres.
+  let lodS = log2(max(px * 256.0 / 9.0, 1.0));
+  let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));
+  let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0), ground / 70.0), lodS).a;
+  let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0), ground / 70.0 + 0.5), lodS).a;
+  let streak = mix(sB, sA, smoothstep(0.35, 0.65, abs(dot(contour, vec2f(0.7071, 0.7071)))));
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
     let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
@@ -292,8 +304,6 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let lichen = smoothstep(0.62, 0.74, nMid.b * 0.7 + nNear.r * 0.3) * (1.0 - joint);
     flatRock = mix(flatRock, flatRock * mix(vec3f(0.78, 0.80, 0.66), vec3f(1.12, 1.06, 0.84), nNear.a), lichen * 0.6);
     rock = mix(flatRock, rock, face);
-    let lodS = log2(max(px * 256.0 / 9.0, 1.0));
-    let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
     let steep = smoothstep(0.7, 1.6, slope);
     rock *= mix(1.0, 0.62 + 0.6 * streak, steep);
     rock *= 0.90 + 0.20 * nNear.r * face + 0.08 * grain;
@@ -311,7 +321,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let farK = smoothstep(0.6, 2.5, px);
   // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
   // (the mottling only where there is some snow: on bare ground it must add none)
-  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + ((nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * smoothstep(0.0, 0.03, L.y)) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
+  // (on steep faces it keeps to the gullies down the fall line, crisply: blurred over half a metre of depth and
+  // mottled in broad blobs, a snowy wall read from the air as grey smudges)
+  let faceS = smoothstep(0.6, 1.0, slope);
+  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, mix(4.0, 1.5, faceS), farK), L.y + ((nMid.g - 0.5) * 0.12 * (1.0 - faceS) + (nNear.b - 0.5) * 0.05 + (streak - 0.5) * 0.32 * faceS) * smoothstep(0.0, 0.03, L.y)) * mix(1.0, mix(0.8 + 0.4 * nMid.g, 1.0, faceS), farK);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
@@ -406,7 +419,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     if (beyond) { B.x = 0.0; }
     B.x *= 1.0 - wk;
     if (B.x > 0.004) {
-      let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
+      // (looked up a cell at a time, a little off by a noise: else the rim of a field of giants is a stair of 3 m steps)
+      let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z + (nNear.ga - 0.5) * 1.4), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
       var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
       var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
@@ -426,12 +440,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
-      // (a field of giants seen from above is their heads and their leaves between them, not one colour)
-      if (kind > 0) { fcol = mix(fcol, stems, 0.35 * smoothstep(0.05, 0.6, view.y)) * (0.75 + 0.5 * nNear.r); }
+      // (a field of giants seen from above is their heads and their leaves between them, not one colour: the heads
+      // hide the leaves when looked at low across the field, a good half of them show from straight above)
+      let headsShow = mix(0.88, 0.42, smoothstep(0.12, 0.8, view.y));
+      if (kind > 0) { fcol = mix(stems * 0.8, fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
       if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65); }
-      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.20, 1.0, kind > 0);
+      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.24, 1.0, kind > 0);
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
@@ -442,9 +458,17 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
         if (kind == 0) { sc = mix(fcol, sc, 0.5); }
         // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
         if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.05, 0.6, view.y)); }
+        // (the giants: heads here and there, their dark leaves between, so a field seen from the air has a grain)
+        if (kind > 0) {
+          let hn = flNoise(q / (0.45 * big), 24u) * 0.7 + flNoise(q / (1.4 * big), 25u) * 0.3;
+          let head = smoothstep(-0.04, 0.04, 0.5 + (headsShow - 0.5) * 0.55 - hn);     // (the noise gathers round a half: this covers about headsShow of it)
+          sc = mix(stems * (0.55 + 0.5 * flNoise(q / (0.8 * big), 26u)), sc, head);
+        }
         // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
         // field they hide it)
-        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.9 / max(view.y, 0.14)));
+        // (softly: a hard cut where the field thins drew a hairy ring round the nearer part of a field, seen from the air.
+        // On average as much as the wash further off covers, so that no ring shows where the one gives way to the other)
+        let scov = smoothstep(-0.15, 0.45, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.55 * max(B.x, 0.25) / max(view.y, 0.14))) * 1.15;
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(0.22, 1.0, kind > 0), strokes);
       }
       if (kind > 0) { cover *= mix(0.85, 0.6, smoothstep(0.1, 0.9, view.y)); }
