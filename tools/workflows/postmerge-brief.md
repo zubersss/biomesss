@@ -41,8 +41,9 @@ place. For each place take the same views from both builds at 1204 x 540 (`node 
 "...&nogov" --out <file>.png --w 1204 --h 540`; tests in tools/tests: views-high, views-far, far-land, views-sky,
 views-clouds, views-forest, views-water, villages-view, folk-scene, world-keep, flowers and grass views where they exist):
 at the start, on the ground in the grass and flowers, in a village, at 60 m, 300 m and 1000 m up, looking at the far
-land and the sky, and flying. Also at the governor's lower levels (the phone sits low: pass the level the test supports,
-e.g. `&lvl=` or the knob params the tests use) because that is what the owner sees most. Read each pair and judge as a
+land and the sky, and flying. Also at the governor's lower levels, because that is what the owner sees most (the phone sits low): `&res=<level>`
+pins the resolution level (src/main.js:181), `&sched=<level>` the simulation, and any knob can be forced from a test
+with `window.__game.governor.force('<knob>', <level>)` (knob names and levels in src/core/knobs.js). Read each pair and judge as a
 picky viewer: better, same, or worse, and why (seams, bands, stripes, pop-in, shimmer-prone patterns, missing things,
 wrong colours, things floating or sunk, flat or washed-out areas). Point at whatever looks worst in AFTER even if it
 was already there in BEFORE (say so). Do not touch the cloud height (a taste question waits on the owner): report it
