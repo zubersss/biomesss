@@ -490,9 +490,11 @@ export class Sim {
   // that is under way; until then the window waits (a frame or two).
   keepReady(wx, wz) {
     const w = this.map.world, from = w.x0 + ',' + w.z0, key = from + '>' + wx + ',' + wz, job = this._keep;
-    if (job && job.key === key) return job.done;
+    // (a copy finished for this move but not used at once, because the player turned back, is stale by the time
+    // the player crosses again: taken afresh)
+    if (job && job.key === key && !(job.done && performance.now() - job.at > 500)) return job.done;
     if (job && !job.done) return false;
-    const mine = this._keep = { key, done: false };
+    const mine = this._keep = { key, done: false, at: 0 };
     this._census().then(counts => {
       if (this._keep !== mine) return;
       if (this.map.world.x0 + ',' + this.map.world.z0 !== from) { this._keep = null; return; }
@@ -504,7 +506,7 @@ export class Sim {
         const name = (bx + a) + ',' + (bz + b);
         if (counts[b * T + a] > 3) this._save(a, b, name); else this.kept.delete(name);
       }
-      mine.done = true;
+      mine.done = true; mine.at = performance.now();
     }).catch(e => { if (this._keep === mine) this._keep = null; console.warn('changes:', e); });
     return false;
   }
