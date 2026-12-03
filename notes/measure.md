@@ -34,18 +34,30 @@ the phone); the new Costs run gives each part's ms of work at full clock.
 bench.gpuTimes.
 
 **Costs run** (new 'Costs (4 min)' button on the start screen, `startBenchmark('costs')`, `?bench=costs`)
-- Quality is frozen as the governor has it (freezeQuality: governor.enabled = false, levels kept, nothing forced).
+- Quality: the phone's own levels (review fix). Before the benchmark flag stops it, main loads the place's
+  remembered levels with governor.loadLevels?.() (governor branch API: place set, benching false, enabled true),
+  then applies the stored values exactly (loadLevels clamps to 3 steps below default, which would turn the phone's
+  resolution 6 into 5). With none remembered (or before the governor branch merges), the run starts with 15 s at the
+  ground spot with the governor at work, then freezes. Frozen from the first block on (freezeQuality:
+  governor.enabled = false, levels kept, nothing forced). The report says where the levels came from ('those
+  levels: remembered from the last visit to prairie' / 'found by the governor in the first 15 s' / 'fixed by ?nogov').
 - Two legs (benchscript.js costsScript): on the ground where the place's quick check starts (no casts, player and
   camera still), then a 300 m hover looking across (FlightPilot `fly: { to, hold: { height: 300 } }`: take off,
   climb toward `to`, then 'hold': let go, keep the height, fixed yaw, pitch 0.1; `pilot.holding` after 2 s there).
 - Parts (both legs): terrain, farLand, trees, groves, plants, flowers, folkNear, folkFar, sky, clouds, particles,
   rest (sim.rest). Each part: two quads of 1 s blocks, on, off, off, on (x2), the first 10 frames of each block left
-  out; 1.5 s settle first. Work = sum of slot ms (the probe's slot excluded) x clock, with clock = unitRef /
-  (probe ms / 8), from a setUnits(8) probe carried by every Costs frame. Per quad d = (A1 + A2 - B1 - B2) / 2; the
+  out; 1.5 s settle first. Work = sum of slot ms (the probe's slot excluded) / (probe ms / 8), from a setUnits(8)
+  probe carried by every Costs frame, times one reference for the whole run: the probe's 2nd-percentile (fastest)
+  ms per unit over the run's Costs frames. No cap, so the scale is linear and on and off blocks compare like for
+  like (review fix: the load burst's 160-unit reference and min(1) bent it). The numbers are ms at the fastest
+  clock seen in the run; the report says so, and that the probe follows the core clock, not the memory clock.
+- A pause from the menu or a hidden page during a part (or the sweep) re-measures it from its first block after a
+  settle, ignores results still in flight from before, and adds a 'note:' line (review fix). Per quad d = (A1 + A2 - B1 - B2) / 2; the
   table shows the mean of the two quads, ± half their gap, and the pass most of it was in.
 - Sharpness sweep on the ground leg: each RES_STEPS level held 2 s (first 20 frames dropped), picture-pass and
   all work at full clock, and a fit `picture pass = A ms + B ms per MP`.
-- Rehearsal: 6749 frames = **3 min 45 s** of virtual time (ground leg 112 s, climb ~15 s, hold leg ~96 s).
+- Rehearsal: 6749 frames = **3 min 45 s** of virtual time (ground leg 112 s, climb ~15 s, hold leg ~96 s); 4 min
+  with the 15 s settle when no levels are remembered.
 - The full benchmark keeps its ladder, fixQuality and one-off switch-off table, but that table now pushes work at
   full clock (busy x clock, probe excluded) instead of the time to the GPU's finish (pic-1 sceptic's fix); its label
   says so. Every run sets governor.benching = true; 'full' calls governor.resetLevels?.().

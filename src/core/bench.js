@@ -148,7 +148,7 @@ export class Benchmark {
     this.cAcc = new Float64Array(LEGS * PARTS_MAX * 8 * NG); this.cCnt = new Uint32Array(LEGS * PARTS_MAX * 8);
     this.sAcc = new Float64Array(LEGS * LEVELS_MAX * 2); this.sCnt = new Uint32Array(LEGS * LEVELS_MAX);
     this.sMP = new Float64Array(LEGS * LEVELS_MAX); this.sFrames = new Uint32Array(LEGS * LEVELS_MAX);   // picture size held in the sweep (from the frames themselves)
-    this.legs = []; this.costs = null; this.curTag = -1;
+    this.legs = []; this.costs = null; this.curTag = -1; this.costNotes = []; this._costCut = 0;
     this._target = 33.3; this._refresh = 16.7; this._unitRef = 0;
     this.n = 0; this.running = false; this.driver = new BenchDriver();
     this.hitches = []; this.costRows = []; this.changes = []; this.errors = []; this.ladders = [];
@@ -163,7 +163,7 @@ export class Benchmark {
 
   start() {
     this.n = 0; this.running = true; this.elapsed = 0; this.segIndex = -1; this.segEnd = 0;
-    this.hitches.length = 0; this.costRows.length = 0; this.changes.length = 0; this.errors.length = 0; this.ladders.length = 0; this.legs.length = 0;
+    this.hitches.length = 0; this.costRows.length = 0; this.changes.length = 0; this.errors.length = 0; this.ladders.length = 0; this.legs.length = 0; this.costNotes.length = 0; this._costCut = 0;
     this.cost = null; this.ladder = null; this.costs = null; this.curTag = -1;
     this.slotSum.fill(0); this.slotWork.fill(0); this.slotRuns.fill(0); this.slotFrames = 0;
     this.cAcc.fill(0); this.cCnt.fill(0); this.sAcc.fill(0); this.sCnt.fill(0); this.sMP.fill(0); this.sFrames.fill(0);
@@ -243,11 +243,13 @@ export class Benchmark {
     this.slotFrames++;
     for (let k = 0; k < this.slotSum.length; k++) if (ran ? ran[k] : ms[k] > 0) { this.slotSum[k] += ms[k]; this.slotWork[k] += ms[k] * clock; this.slotRuns[k]++; }
   }
-  // A frame of a Costs block: its work at full clock, by group, with the clock from the probe it carried (frames
-  // whose probe did not read are left out).
+  // A frame of a Costs block: its work by group, in units of the probe it carried (slot ms / probe ms per unit: the
+  // GPU's clock divides out of both). The tables turn these into ms at the fastest clock the probe was seen to run
+  // at in this run (probeRef), the same factor for every block, so the scale stays linear and on and off blocks
+  // compare like for like. Frames whose probe did not read are left out.
   _costSample(i, tag, ms) {
-    const per = this.unitMs[i] / PROBE; if (!(per > 0) || !(this._unitRef > 0)) return;
-    const clock = Math.min(1, this._unitRef / per);
+    const per = this.unitMs[i] / PROBE; if (!(per > 0) || i < this._costCut) return;
+    const clock = 1 / per;
     if (tag < 256) {
       const o = tag * NG; this.cCnt[tag]++;
       for (let k = 0; k < ms.length; k++) { const g = this.slotGroup[k]; if (g < 0) continue; const w = ms[k] * clock; this.cAcc[o] += w; this.cAcc[o + g] += w; }
@@ -263,6 +265,7 @@ export class Benchmark {
     const parts = seg.costs.parts.slice(0, PARTS_MAX);
     if (this.legs.length >= LEGS) { this.errors.push('more Costs legs than there is room for: ' + seg.name); return; }
     this.h.setUnits(PROBE);
+    if (this.h.freezeQuality) this.h.freezeQuality(true);      // (quality held still from the first block on)
     this.costs = { seg, leg: this.legs.length, parts, phase: seg.costs.wait ? 'wait' : 'settle', f: 0, p: 0, b: 0, lv: 0, waited: 0, sweep: !!seg.costs.sweep };
     this.legs.push({ name: seg.costs.leg || seg.name, at: this.elapsed, parts, sweep: !!seg.costs.sweep });
   }
@@ -275,7 +278,7 @@ export class Benchmark {
         else if (++c.waited > 30 * 45) { this.errors.push(`${c.seg.name}: the flight did not get to its height in 45 s; measured where it was`); c.phase = 'settle'; c.f = 0; }
         return;
       case 'settle':
-        if (++c.f >= SETTLE_F) { c.phase = 'parts'; c.f = 0; }
+        if (++c.f >= SETTLE_F) { c.phase = c.resume || 'parts'; c.resume = null; c.f = 0; }
         return;
       case 'parts':
         if (c.f === 0) this.h.setCostPart(c.parts[c.p], ABBA[c.b] === 1);
@@ -295,22 +298,46 @@ export class Benchmark {
         this.segEnd = Math.min(this.segEnd, this.elapsed);     // carry on at once
     }
   }
+  // The run was paused, or the page hidden: the GPU's clock falls meanwhile, a step that the blocks on either side of
+  // it cannot cancel. The part (or the sweep) being measured is measured again from its first block, after a settle.
+  interrupted(why) {
+    const c = this.costs; if (!c || (c.phase !== 'parts' && c.phase !== 'sweep')) return;
+    this._costCut = this.n;          // (results still on their way for frames before this are not counted)
+    if (c.phase === 'parts') {
+      for (let b = 0; b < ABBA.length; b++) { const t = c.leg * 128 + c.p * 8 + b; this.cCnt[t] = 0; this.cAcc.fill(0, t * NG, t * NG + NG); }
+      this.h.setCostPart(c.parts[c.p], true); c.b = 0;
+      this.costNotes.push(`${why} during '${c.parts[c.p]}' (${this.legs[c.leg].name}): that part was measured again`);
+    } else {
+      for (let lv = 0; lv < LEVELS_MAX; lv++) { const t = c.leg * LEVELS_MAX + lv; this.sCnt[t] = 0; this.sFrames[t] = 0; this.sMP[t] = 0; this.sAcc.fill(0, t * 2, t * 2 + 2); }
+      this.h.setRes(-1); c.lv = 0;
+      this.costNotes.push(`${why} during the sharpness sweep (${this.legs[c.leg].name}): it was measured again`);
+    }
+    c.resume = c.phase; c.phase = 'settle'; c.f = 0;
+  }
+  // The probe's ms per unit at the fastest clock seen over the Costs frames (the 2nd percentile, so that one odd
+  // reading does not set it), or 0 with no readings.
+  probeRef() {
+    const v = []; for (let i = 0; i < this.n; i++) if (this.costTag[i] >= 0 && this.unitMs[i] > 0) v.push(this.unitMs[i] / PROBE);
+    if (!v.length) return 0;
+    v.sort((a, b) => a - b); return v[Math.floor(0.02 * (v.length - 1))];
+  }
   // The table of one leg: per part { part, ms, spread, where (the group most of it was in), msWhere }, and the mean
   // work with everything on.
   costTable(leg) {
     const L = this.legs[leg]; if (!L) return null;
+    const ref = this.probeRef();
     let onSum = 0, onN = 0;
     const rows = L.parts.map((part, p) => {
       const m = new Array(8), g = [];
       for (let b = 0; b < 8; b++) {
         const t = leg * 128 + p * 8 + b, n = this.cCnt[t];
-        m[b] = n ? this.cAcc[t * NG] / n : NaN;
+        m[b] = n ? this.cAcc[t * NG] / n * ref : NaN;
         if (n && ABBA[b]) { onSum += m[b]; onN++; }
       }
       const r = abba(m);
       let where = '', msWhere = 0;
       if (r) for (let k = 1; k < NG; k++) {
-        const mk = new Array(8); for (let b = 0; b < 8; b++) { const t = leg * 128 + p * 8 + b, n = this.cCnt[t]; mk[b] = n ? this.cAcc[t * NG + k] / n : NaN; }
+        const mk = new Array(8); for (let b = 0; b < 8; b++) { const t = leg * 128 + p * 8 + b, n = this.cCnt[t]; mk[b] = n ? this.cAcc[t * NG + k] / n * ref : NaN; }
         const rk = abba(mk); if (rk && Math.abs(rk.ms) > Math.abs(msWhere)) { msWhere = rk.ms; where = GROUPS[k]; }
       }
       return { part, ms: r ? r.ms : NaN, spread: r ? r.spread : NaN, where, msWhere };
@@ -318,10 +345,10 @@ export class Benchmark {
     return { name: L.name, at: L.at, rows, on: onN ? onSum / onN : NaN };
   }
   sweepTable(leg) {
-    const out = [];
+    const out = [], ref = this.probeRef();
     for (let lv = 0; lv < LEVELS_MAX; lv++) {
       const t = leg * LEVELS_MAX + lv, n = this.sCnt[t], nf = this.sFrames[t];
-      if (nf) out.push({ level: lv, all: n ? this.sAcc[t * 2] / n : NaN, picture: n ? this.sAcc[t * 2 + 1] / n : NaN, mp: this.sMP[t] / nf });
+      if (nf) out.push({ level: lv, all: n ? this.sAcc[t * 2] / n * ref : NaN, picture: n ? this.sAcc[t * 2 + 1] / n * ref : NaN, mp: this.sMP[t] / nf });
     }
     return out;
   }
@@ -523,14 +550,17 @@ Benchmark.prototype.costsReport = function () {
   L.push(`=== BIOMES ${info.title || 'COSTS'} build ${info.build} ${new Date().toISOString()} ===`);
   for (const l of info.lines) L.push(l);
   if (info.quality) L.push('quality held still for the whole run: ' + info.quality);
-  L.push(`how: each part off and on in blocks of 1 s (on, off, off, on, twice); ms of GPU work at full clock it adds, on minus off. ± is half the gap between the two rounds. The clock is read from a fixed load of ${PROBE} units on every frame (one unit ${this._unitRef ? this._unitRef.toFixed(3) : '?'} ms at full clock).`);
+  const pr = this.probeRef();
+  if (info.qualityFrom) L.push('those levels: ' + info.qualityFrom);
+  L.push(`how: each part off and on in blocks of 1 s (on, off, off, on, twice); ms of GPU work it adds, on minus off, at the fastest clock seen in the run. ± is half the gap between the two rounds. The clock is read from a fixed load of ${PROBE} units on every frame (one unit ${pr ? pr.toFixed(3) : '?'} ms at the fastest; ${this._unitRef ? this._unitRef.toFixed(3) : '?'} ms in the burst while loading). The probe follows the GPU's core clock, not its memory clock.`);
+  for (const nt of this.costNotes) L.push('note: ' + nt);
   for (let g = 0; g < this.legs.length; g++) {
     const t = this.costTable(g);
     L.push(`-- ${t.name}, from ${mmss(t.at)}; everything on: ${f2(t.on)} ms of work --`);
     for (const r of t.rows) L.push(`  ${(info.partNames && info.partNames[r.part]) || r.part}: ${f2(r.ms)} ± ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ''}`);
     const sw = this.sweepTable(g);
     if (sw.length) {
-      L.push(`-- sharpness, ${t.name}: picture size MP: picture pass | all work, ms at full clock --`);
+      L.push(`-- sharpness, ${t.name}: picture size MP: picture pass | all work, ms at the fastest clock seen --`);
       L.push('  ' + sw.map(r => `${r.mp.toFixed(2)}: ${f2(r.picture)} | ${f2(r.all)}`).join('   '));
       const ok = sw.filter(r => Number.isFinite(r.picture));
       const fp = fitLine(ok.map(r => r.mp), ok.map(r => r.picture)), fa = fitLine(ok.map(r => r.mp), ok.map(r => r.all));

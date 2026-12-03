@@ -96,7 +96,9 @@ function run(parts, opts = {}) {
   while (b.running && n < 20000) {
     b.frame(1 / 30, t, player, camera); if (!b.running) break;
     // the GPU this frame: its clock wanders between 55 % and 100 % over ~20 s, the scene's own cost creeps up
-    const clock = 0.775 + 0.225 * Math.sin(n / 95) + (opts.jitter ? 0.05 * Math.sin(n * 1.7) : 0);
+    let clock = opts.clock ? opts.clock(n) : 0.775 + 0.225 * Math.sin(n / 95) + (opts.jitter ? 0.05 * Math.sin(n * 1.7) : 0);
+    if (opts.pauseAt !== undefined && n === opts.pauseAt) b.interrupted('paused');
+    if (opts.pauseAt !== undefined && n >= opts.pauseAt) clock *= 0.6;          // (the phone clocked down during the pause)
     const mp = RES[res] * RES[res] * CANVAS_MP;
     const work = new Float32Array(names.length);
     work[0] = 0.25; work[1] = 0.75 + n * 2e-5; work[2] = 1.3; work[3] = 3 + 8 * mp + n * 1e-4; work[4] = 0.67; work[6] = 0.28;
@@ -134,6 +136,24 @@ function run(parts, opts = {}) {
   const { b } = run(['terrain'], { jitter: true });
   const r = b.costTable(0).rows[0];
   check('costs run: with frame-to-frame clock jitter the land still reads 2.0 ± 0.1', near(r.ms, 2.0, 0.1), r);
+}
+{
+  // a GPU that never gets above 80 % of its clock: the scale stays linear (ms at the fastest clock seen, 0.8 here)
+  const { b } = run(['terrain', 'sky'], { clock: n => 0.6 + 0.2 * Math.sin(n / 70) });
+  const t = b.costTable(0), r = t.rows[0], sk = t.rows[1];
+  check('costs run: a GPU held at 40-80 % clock reads at its fastest (0.8): the land 2.5, the sky 0.31, no cap bending it', near(r.ms, 2.0 / 0.8, 0.03) && near(sk.ms, 0.25 / 0.8, 0.02), { land: r.ms, sky: sk.ms });
+}
+{
+  // paused in the middle of the land's blocks; the clock is 40 % lower afterwards
+  const pauseAt = Math.round(1.5 * 30) + BLOCK * 3 + 12;
+  const { b } = run(['terrain', 'sky'], { pauseAt, clock: () => 1 });
+  const t = b.costTable(0), r = t.rows[0];
+  const rep = b.report();
+  check('costs run: a pause during a part measures it again, and the step in the clock does not bend it', near(r.ms, 2.0, 0.02) && rep.includes("note: paused during 'terrain'"), { r, notes: b.costNotes });
+}
+{
+  const s = costsScript('prairie', { settle: 15 });
+  check('costsScript: with settle, the governor first works 15 s at the ground spot (no casts), then the two legs', s.length === 3 && s[0].dur === 15 && !s[0].costs && !s[0].casts && s[1].costs && s[2].fly, s.map(x => x.name));
 }
 // ---- garbage on the bench path (frame, record, gpuTimes), when gc is exposed
 if (globalThis.gc) {

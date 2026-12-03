@@ -510,12 +510,27 @@ async function startBenchmark(kind) {
   // (the governor knows a benchmark is on: it remembers no levels from it; the full benchmark starts from the defaults)
   governor.benching = true;
   if (kind === 'full') governor.resetLevels?.();
-  // the Costs run holds quality where the governor has it, for the whole run (levels kept, nothing forced)
+  // The Costs run times the parts at the phone's own quality: the levels the governor last settled on in this place
+  // (loaded now, before the benchmark flag stops it loading them), or else the levels it finds in a first 15 s at the
+  // ground spot. Quality is then held still from the first block on (levels kept, nothing forced).
   const freezeQuality = on => { governor.enabled = !on && !params.has('nogov'); };
-  if (costs) freezeQuality(true);
+  let costsSettle = 0, qualityFrom = '';
+  if (costs) {
+    if (params.has('nogov')) qualityFrom = 'fixed by ?nogov (the starting levels)';
+    else {
+      governor.benching = false; governor.enabled = true;
+      if (governor.loadLevels && map.meta.id) governor.place = map.meta.id;
+      const loaded = governor.loadLevels?.();
+      // (loadLevels keeps each knob within 3 steps of its default, a guard for play; to measure, the exact levels)
+      if (loaded) try { const saved = JSON.parse(governor.storage.getItem(governor._key())); for (const k of governor.knobs) { const v = saved[k.name]; if (Number.isInteger(v) && v >= 0 && v < k.levels) governor.force(k.name, v); } } catch (e) { /* as loaded */ }
+      governor.benching = true;
+      if (loaded) qualityFrom = `remembered from the last visit to ${map.meta.id}`;
+      else { costsSettle = 15; qualityFrom = `found by the governor in the first ${costsSettle} s at the ground spot (none remembered)`; }
+    }
+  }
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id) : testScript(+(params.get('benchsecs') || 600));
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle }) : testScript(+(params.get('benchsecs') || 600));
   const resKnob = governor.knob('resolution');
   let resKept = -1;
   bench = new Benchmark(script, {
@@ -559,7 +574,7 @@ async function startBenchmark(kind) {
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
       census: (c => (c ? `water tiles dry ${c.waterDry} of ${c.waterTiles}, ground marks quiet for ${c.marksQuiet} runs` : 'no resting tiles in this build') +
         `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}`)(engine.sim.tileCensus?.()),
-      quality: governor.describe(),
+      quality: governor.describe(), qualityFrom,
       partNames: PART_NAMES,
     }),
   });
@@ -575,7 +590,7 @@ function finishBenchmark() {
 }
 shell.onBenchmark = kind => { sound.start(); startBenchmark(kind); };
 shell.onMenu = act => {
-  if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); }
+  if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
   else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
@@ -583,7 +598,7 @@ shell.onMenu = act => {
 };
 document.addEventListener('visibilitychange', () => {
   sound.pause(document.hidden || paused || !playing);
-  if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
+  if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) { if (bench.costs) bench.interrupted('the page was hidden'); else bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
 });
 
 // For automated checks during development.

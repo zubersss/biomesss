@@ -211,9 +211,12 @@ const COST_SPOTS = {
   desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
   test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1000] },
 };
-export function costsScript(place = 'test') {
+// settle: seconds the governor is first left at work at the ground spot to find the phone's own levels (when it had
+// none remembered for the place); quality is frozen from the first block on.
+export function costsScript(place = 'test', { settle = 0 } = {}) {
   const p = COST_SPOTS[place] || COST_SPOTS.test;
   return [
+    ...(settle > 0 ? [{ name: 'the governor finds its levels', dur: settle, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : []),
     { name: 'on the ground: each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: 'on the ground', sweep: true } },
     { name: 'up to 300 m, then each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: 'hovering 300 m up', wait: true } },
   ];
