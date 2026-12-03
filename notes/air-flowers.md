@@ -56,8 +56,8 @@ before the rest (as airBetween orders it). The rest, per channel in col:
 - cloud shadow: `col * mix(0.48, 1, shadow)` (the flowers never set skyShadeDone) - a scale;
 - hazeOver: `col * T + airTint(view, a) * (1 - T)` - affine;
 - cloudsOver: `col * (1 - c.a) + c.rgb` - affine;
-- fogBanks: `mix(fogC, col, e)` = `col * e + fogC * (1 - e)` - affine (read off at col = 0 and 1 in the pass).
-So all of them compose into one `col * M + A`; nothing else needed to stay per vertex.
+- fogBanks: `mix(fogC, col, e)` = `col * e + fogC * (1 - e)` - affine, but kept per vertex (review fix, below).
+So the shadow, haze and clouds compose into one `col * M + A`; timeTint before it and fogBanks after it stay per vertex.
 
 ## The haze gate (task 3): dropped
 
@@ -129,6 +129,16 @@ are unchanged (they are made before the air, in code this package did not touch)
 - Haze gate: 0 (dropped).
 - Compaction: not done; at 21-38 % dead the upper bound was ~0.1-0.3 ms.
 
+## Review fix: mist banks per vertex again
+
+The second reviewer found that one mist value per clump (fogBanks folded into M and A) made the mist's edge over the
+grass blotchy: the banks thicken by 0.22 per metre of path, so the near and far sides of one clump differ (up to
+30/255). fogBanks is now applied per vertex in FLOWER_DRAW after `col * M + A`, only while F.fx.z > 0 (a uniform
+branch: free without mist). Mist stills (prairie start, &nofolk, banks laid by hand into scene.fx; pre-package build
+vs fix, and in brackets the reviewed build f3297bb): eye inside a bank max 2 [6]; rim 8 m ahead max 2, 21 px at 2 [22];
+a small bank 10 m ahead and 6 m aside max 2, 38 px at 2 [30]; from 10 m up max 1 [2]. Also: the timer slot is now
+marked only when the air pass runs (encodeAir takes a function for the descriptor, made once in engine.js).
+
 ## Checks
 
 - Unit tests (flight, powers, governor, lod, makerect, bench-costs, move-harness --check): all pass, before and after
@@ -136,7 +146,9 @@ are unchanged (they are made before the air, in code this package did not touch)
 - Rehearsals before the merge: prairie, snow, desert each 30.00 fps, 0 late frames, 0 hitches, `errors: none`;
   Costs run: `costs check: ok (legs 2, parts per leg 12/12, sweep yes)`. After merging the development branch (build
   361): the same three rehearsals `errors: none` (30.00 fps, 0 late, 0 hitches), costs check ok, flowers-live 0
-  creations and the same live/dead counts.
+  creations and the same live/dead counts. After the review fix and merging the development branch at 133105d
+(build 399): unit tests and move-harness pass, prairie rehearsal `errors: none` (30.00 fps, 0 late, 0 hitches),
+flowers-live 0 creations, 'pass: flowers air' at slot 24, same counts.
 
 ## Owner's next Quick check should show
 
