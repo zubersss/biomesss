@@ -92,20 +92,22 @@ const FV = new Float64Array(6);
 export function homeGround(F, x, z, seed, fine = true, n110 = NaN, n34 = NaN) {
   F.all(x, z, FV);
   const d = FV[0], s0 = FV[1], n90 = FV[5];
-  // (a glacial trough, not a canal: away from the valley's line the distance along it is shifted by a 90 m noise, so
-  // the floor's steps and the moraine end on ragged lines, not straight cuts across the valley; within 30 m of the
-  // line, where the stream, the spring and the start lie, nothing moves. The noises here are all of 90 m or more,
-  // which the coarse whole's lattice carries too; their spread is about +-0.27, hence the large factors.)
-  const s = s0 + 150 * n90 * smooth(30, 90, d);
-  const fl = floorAt(s);
+  // (a glacial trough, not a canal. The noises here are all of 90 m or more, which the coarse whole's lattice carries
+  // too; their spread is about +-0.27, hence the large factors.)
   // the valley is a trough: a nearly level floor, then walls that steepen and ease off toward the ridges; each wall
   // wanders on its own (a 300 m noise, read on each side) and the floor widens and narrows slowly (an 1100 m noise);
   // (142: the floor a little narrower on the whole than the canal's 150, so that about as many pines stand on it)
-  const half = 142 + 60 * smooth(0, vlen * 0.5, s0) + FV[4] * 230 + FV[3] * 60;
+  const half = 142 + 60 * smooth(0, vlen * 0.5, s0) + FV[4] * 150 + FV[3] * 60;
   // (the floor's edge, never nearer the line than 45 m, and a soft start to the wall over 30 m either side of it,
   // moved in and out a little by the 90 m noise: the floor's edge, the forest's and the rock's are no longer one
   // ruled crease)
-  const e = Math.max(45, half * 0.5 + 25 * n90), u = d - e;
+  const e = Math.max(45, half * 0.5 + 15 * n90), u = d - e;
+  // (on the floor, away from the valley's line, the distance along it is shifted by the 90 m noise, so the floor's
+  // steps and the moraine end on ragged lines, not straight cuts across the valley; within 30 m of the line, where the
+  // stream, the spring and the start lie, nothing moves, and up the wall the shift fades out over 80 m, so the walls
+  // are not tilted or the moraine's end made a steep face by it)
+  const s = s0 + 110 * n90 * smooth(30, 90, d) * (1 - smooth(e + 15, e + 95, d));
+  const fl = floorAt(s);
   const t = (u <= -15 ? 0 : u < 15 ? (u + 15) * (u + 15) / 60 : u) / 900;
   const wall = 300 * (1 - Math.exp(-t * 1.8)) + 60 * t;
   // the mountains themselves: ridges and a horn over the head of the valley
