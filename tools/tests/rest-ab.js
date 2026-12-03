@@ -92,6 +92,8 @@ for (const name of want) {
   let kept = null;
   for (const restOn of [false, true]) {
     restoreWorld(); h.clearBrushes(); g.engine.flowers.clearGrown();
+    // (a window shift also moves the pictures that never change, which reset() leaves alone: lay them again)
+    for (const st of sim.stills) { const r = { i0: 0, j0: 0, w: n, h: n }; sim.writeRect(st.tex, n, 1, st.bytes, sim.makeRect(st.name, n, 1, r), r); }
     sim.rest = restOn; sim.reset();
     const t0 = performance.now();
     await SC[name]();
