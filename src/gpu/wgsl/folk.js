@@ -88,110 +88,129 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
-// People: villagers, children, spearmen, archers. Rest pose (scale 1): feet at y 0, hips at 0.92, shoulders 1.40,
-// neck 1.50, head top 1.74; facing -z. Parts: 0 torso, 1 head (and nose), 2/3 left/right leg, 4/5 left/right arm,
-// 6 brimmed hat, 7 cloth / fur hat / helmet / hood, 8 robe or coat skirt, 9 scarf, 10 spear, 11 bow, 12 bowstring,
-// 13 quiver, 14 pitchfork, 15 club, 16 stone. Vertex: position, normal, part, weight (0 upper limb .. 1 lower).
+// People: villagers, children, spearmen, archers. The pose is worked out on the CPU (../folkpose.js) and comes here as
+// joint angles; this only bends the mesh to it, dresses each person by the place and its own number, and draws a face.
+// Rest pose (scale 1): feet at y 0, hips 0.92, shoulders 1.40, neck 1.50, head top 1.75; facing -z. Parts: 0 torso,
+// 1 head, 2/3 left/right leg, 4/5 left/right arm, 6 brimmed hat, 7 a cover over the head (cloth, fur hat, helmet,
+// hood, bonnet, turban, scarf), 8 skirt, robe or coat below the waist, 9 scarf or collar, 10 spear, 11 bow,
+// 12 bowstring, 13 quiver, 14 a tool's shaft, 15 club, 16 stone, 17 hair down the back, 18 nose, 19 ears, 20 fork
+// tines, 21 hoe blade, 22 axe head, 23 jar or bucket, 24 firewood, 25 an arrow on the string. Vertex: position,
+// normal, part, weight.
+// Instance (see PeoplePoser.pose): 0 x, y, z, yaw | 1 size, own number, on fire, burnt | 2 frozen, wet, struck, kind
+// + 4 * weapon + 16 * held | 3 the body's pitch, roll, offset x, y | 4 pelvis lowered, sideways, turned, rolled | 5 spine lean,
+// twist, bend, shoulders up | 6 head turn, pitch, tilt, bowstring drawn | 7, 8 legs: swing, roll, knee, foot |
+// 9, 10 arms: swing, roll, elbow, twist | 11 wrists left and right (two turns each, packed), the body's offset z,
+// what it wears (packed: see PeoplePoser.outfit).
+// (kind + 4 * weapon + 16 * what is held: 0 nothing, 1 a stone, 2 a jar on the head, 3 a bucket, 4 firewood, 5 a hoe, 6 an axe)
 export const PEOPLE = /* wgsl */`
 ${HEAD}
-${CREATURE_OUT}
-struct Pose {
-  lean : f32, twist : f32, hy : f32, hp : f32, drop : f32, level : f32, pull : f32, pad : f32,
-  lL : vec3f, rL : vec3f,      // legs: swing forward, roll outward, knee (negative folds the shin back)
-  lA : vec4f, rA : vec4f,      // arms: swing forward, roll outward, elbow (positive folds the forearm forward), twist
+struct PVOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) nrm : vec3f,
+  @location(2) loc : vec3f,                       // where on its part, at rest (the face, belts, trims)
+  @location(3) @interpolate(flat) colA : vec3f,   // the part's colour ...
+  @location(4) @interpolate(flat) colB : vec3f,   // ... and its second colour, where split > 0
+  @location(5) split : f32,
+  @location(6) @interpolate(flat) fx : vec4f,     // on fire, soot, ice, wet
+  @location(7) @interpolate(flat) fx2 : vec4f,    // struck flash, gloss, its own number, part
+  @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)
+  @location(9) @interpolate(flat) dress : vec4f,  // what is drawn on it: x patterns (bits), y face (bits), z far off 0..1, w skin's share
+  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows
 }
-fn poseMix(a : Pose, b : Pose, k : f32) -> Pose {
-  var r = a;
-  r.lean = mix(a.lean, b.lean, k); r.twist = mix(a.twist, b.twist, k); r.hy = mix(a.hy, b.hy, k); r.hp = mix(a.hp, b.hp, k);
-  r.drop = mix(a.drop, b.drop, k); r.level = mix(a.level, b.level, k); r.pull = mix(a.pull, b.pull, k);
-  r.lL = mix(a.lL, b.lL, k); r.rL = mix(a.rL, b.rL, k); r.lA = mix(a.lA, b.lA, k); r.rA = mix(a.rA, b.rA, k);
-  return r;
+// the body's frames (as PeoplePoser has them)
+fn pelvisPt(p : vec3f, b : vec4f) -> vec3f { return vec3f(b.y, 0.92 - b.x, 0.0) + rotZ(rotY(p - vec3f(0.0, 0.92, 0.0), b.z), b.w); }
+fn pelvisDir(d : vec3f, b : vec4f) -> vec3f { return rotZ(rotY(d, b.z), b.w); }
+fn spinePt(p : vec3f, s : vec4f) -> vec3f { let o = vec3f(0.0, 1.0, 0.0); return o + rotX(rotZ(rotY(p - o, s.y), s.z), -s.x); }
+fn spineDir(d : vec3f, s : vec4f) -> vec3f { return rotX(rotZ(rotY(d, s.y), s.z), -s.x); }
+fn headLoc(p : vec3f, h : vec4f) -> vec3f { let n = vec3f(0.0, 1.50, 0.0); return n + rotX(rotZ(rotY(p - n, h.x), h.z), -h.y); }
+fn headDir(d : vec3f, h : vec4f) -> vec3f { return rotX(rotZ(rotY(d, h.x), h.z), -h.y); }
+// an arm's point in the chest's frame (wgt 0 upper arm, 1 forearm and hand, between: the elbow)
+fn armLoc(v : vec3f, wgt : f32, side : f32, A : vec4f, shrug : f32) -> vec3f {
+  let S0 = vec3f(0.21 * side, 1.40, 0.0); let E0 = vec3f(0.21 * side, 1.12, 0.0);
+  let S = S0 + vec3f(0.0, shrug, 0.0);
+  let up = S + limbTurn(v - S0, A.x, A.y, A.w, side);
+  let lo = S + limbTurn(E0 - S0 + rotX(v - E0, A.z), A.x, A.y, A.w, side);
+  return mix(up, lo, clamp(wgt, 0.0, 1.0));
 }
-// A leg bent so that, with the hips lowered by drop, its foot stands fz along (negative: in front): thigh, knee.
-fn legIK(drop : f32, fz : f32) -> vec2f {
-  let a = 0.42; let b = 0.50;
-  let hy = max(0.92 - drop, 0.15);
-  let L = clamp(length(vec2f(hy, fz)), 0.12, a + b - 0.002);
-  let phi = atan2(-fz, hy);
-  let al = acos(clamp((a * a + L * L - b * b) / (2.0 * a * L), -1.0, 1.0));
-  let kn = acos(clamp((a * a + b * b - L * L) / (2.0 * a * b), -1.0, 1.0));
-  return vec2f(phi + al, -(PI - kn));
+fn armNrm(n : vec3f, wgt : f32, side : f32, A : vec4f) -> vec3f {
+  return mix(limbTurn(n, A.x, A.y, A.w, side), limbTurn(rotX(n, A.z), A.x, A.y, A.w, side), clamp(wgt, 0.0, 1.0));
 }
-// A point of an arm, posed (in the torso's frame): the upper arm turns about the shoulder, the forearm about the elbow
-// as well; wgt 0 upper arm, 1 forearm and hand, between: the elbow.
-fn armPoint(v : vec3f, wgt : f32, side : f32, A : vec4f) -> vec3f {
-  let S = vec3f(0.215 * side, 1.40, 0.0); let E = vec3f(0.225 * side, 1.11, 0.0);
-  let up = S + limbTurn(v - S, A.x, A.y, A.w, side);
-  let lo = S + limbTurn(E - S + rotX(v - E, A.z), A.x, A.y, A.w, side);
-  return mix(up, lo, wgt);
+// a direction held in the hand, in the chest's frame: wrist x the hand bent, y the forearm turned about its length
+fn handDir(d : vec3f, side : f32, A : vec4f, wrist : vec2f) -> vec3f { return limbTurn(rotX(rotY(rotX(d, wrist.x), wrist.y), A.z), A.x, A.y, A.w, side); }
+// two angles packed in one number (see pack2 in folkpose.js)
+fn unpack2(x : f32) -> vec2f { let i = i32(x + 0.5); return vec2f(f32(i / 2048), f32(i % 2048)) / 256.0 - 4.0; }
+// a leg's point in the pelvis's frame (wgt 0 thigh, 0.5 knee, 1 shin, 2 foot)
+fn legLoc(v : vec3f, wgt : f32, side : f32, G : vec4f) -> vec3f {
+  let H = vec3f(0.095 * side, 0.92, 0.0); let Kn = vec3f(0.095 * side, 0.50, 0.0); let An = vec3f(0.095 * side, 0.08, 0.0);
+  let lo = H + limbTurn(Kn - H + rotX(v - Kn, G.z), G.x, G.y, 0.0, side);
+  if (wgt <= 1.0) { let up = H + limbTurn(v - H, G.x, G.y, 0.0, side); return mix(up, lo, wgt); }
+  let ft = H + limbTurn(Kn - H + rotX(An - Kn + rotX(v - An, G.w), G.z), G.x, G.y, 0.0, side);
+  return mix(lo, ft, wgt - 1.0);
 }
-fn armNormal(n : vec3f, wgt : f32, side : f32, A : vec4f) -> vec3f {
-  return mix(limbTurn(n, A.x, A.y, A.w, side), limbTurn(rotX(n, A.z), A.x, A.y, A.w, side), wgt);
+fn legNrm(n : vec3f, wgt : f32, side : f32, G : vec4f) -> vec3f {
+  let lo = limbTurn(rotX(n, G.z), G.x, G.y, 0.0, side);
+  if (wgt <= 1.0) { return mix(limbTurn(n, G.x, G.y, 0.0, side), lo, wgt); }
+  return mix(lo, limbTurn(rotX(rotX(n, G.w), G.z), G.x, G.y, 0.0, side), wgt - 1.0);
 }
-fn legPoint(v : vec3f, wgt : f32, side : f32, G : vec3f, drop : f32) -> vec3f {
-  let Hp = vec3f(0.095 * side, 0.92, 0.0); let Kn = vec3f(0.095 * side, 0.50, 0.0);
-  let up = Hp + limbTurn(v - Hp, G.x, G.y, 0.0, side);
-  let lo = Hp + limbTurn(Kn - Hp + rotX(v - Kn, G.z), G.x, G.y, 0.0, side);
-  return mix(up, lo, wgt) - vec3f(0.0, drop, 0.0);
-}
-fn legNormal(n : vec3f, wgt : f32, side : f32, G : vec3f) -> vec3f {
-  return mix(limbTurn(n, G.x, G.y, 0.0, side), limbTurn(rotX(n, G.z), G.x, G.y, 0.0, side), wgt);
-}
-// the torso turns about the hips: twisted, leant forward, lowered; the head about the neck
-fn torsoPoint(v : vec3f, P : Pose) -> vec3f { let pv = vec3f(0.0, 0.95, 0.0); return pv + rotX(rotY(v - pv, P.twist), -P.lean) - vec3f(0.0, P.drop, 0.0); }
-fn torsoNormal(n : vec3f, P : Pose) -> vec3f { return rotX(rotY(n, P.twist), -P.lean); }
-fn headPoint(v : vec3f, P : Pose) -> vec3f { let nk = vec3f(0.0, 1.50, 0.0); return nk + rotX(rotY(v - nk, P.hy), -P.hp); }
-fn headNormal(n : vec3f, P : Pose) -> vec3f { return rotX(rotY(n, P.hy), -P.hp); }
-// The cloth, fur hat, helmet, hood or bonnet: one dome over the head, reshaped.
-// hat: 10 head cloth, 11 fur hat, 12 helmet, 13 hood, 14 bonnet
-fn coverShape(p : vec3f, hat : i32) -> vec3f {
+// how much larger than life a person is drawn where a pixel is px metres across (FolkDraw.prepare has the same, for
+// the shadows)
+fn peopleGrow(px : f32) -> f32 { return 1.0 + smoothstep(0.06, 0.55, px) + 0.35 * smoothstep(0.55, 1.0, px); }
+// The cover over the head, one dome reshaped. hat: 10 head cloth with a cord, 11 fur hat, 12 helmet, 13 hood, 14 bonnet,
+// 15 turban, 16 a woman's head scarf; flaps: a fur hat's ear flaps down
+fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var q = p;
-  if (hat == 11 || hat == 12) {
-    let puff = select(1.04, 1.16, hat == 11);
-    q.y = max(q.y, select(1.625, 1.645, hat == 11));
-    q = vec3f(q.x * puff, 1.62 + (q.y - 1.62) * puff, q.z * puff);
-    if (hat == 12) { q.y += max(q.y - 1.70, 0.0) * 0.9; }
+  if (hat == 11) {
+    // a tall fur hat (its ear flaps down, or tied up)
+    if (flaps && abs(q.x) > 0.07 && q.z > -0.07 && q.y < 1.66) { q = vec3f(q.x * 1.12, 1.655 - (1.655 - q.y) * 1.25, q.z * 1.05); }
+    else { q.y = max(q.y, 1.655); let k = smoothstep(1.66, 1.74, q.y); q = vec3f(q.x * mix(1.15, 1.04, k), 1.655 + (q.y - 1.655) * 1.95, q.z * mix(1.15, 1.04, k)); }
+  } else if (hat == 12) {
+    q.y = max(q.y, 1.64);
+    q = vec3f(q.x * 1.03, 1.63 + (q.y - 1.63) * 1.03, q.z * 1.03);
+    q.y += max(q.y - 1.72, 0.0) * 0.9;
+  } else if (hat == 15) {
+    // wound cloth: a broad, flat-topped crown above the brow
+    q.y = max(q.y, 1.672);
+    q = vec3f(q.x * 1.2, 1.67 + (q.y - 1.67) * 0.95, q.z * 1.16 + 0.006);
   } else {
-    if (q.z < -0.04 && q.y < 1.68) { q.z = select(-0.035, -0.01, hat == 14); q.x *= 1.06; }
-    if (q.z > 0.04 && q.y < 1.6 && hat != 14) { q = vec3f(q.x * 1.3, select(1.44, 1.38, hat == 13), q.z * 1.55); }
+    // a cloth, hood, bonnet or scarf: open round the face, falling behind to the shoulders
+    if (q.z < -0.03 && q.y < 1.69) {
+      let open = select(-0.05, -0.005, hat == 14);
+      q.z = max(q.z, open) - select(0.0, 0.07 * smoothstep(1.62, 1.7, q.y), hat == 14);
+      q.x *= select(1.06, 1.1, hat == 14);
+    }
+    if (q.z > 0.03 && q.y < 1.6 && hat != 14) { q = vec3f(q.x * 1.32, select(select(1.44, 1.38, hat == 13), 1.36, hat == 16), q.z * 1.5); }
+    if (hat == 16 && q.y < 1.6 && q.z <= 0.03) { q = vec3f(q.x * 1.05, max(q.y - 0.05, 1.5), q.z); }
   }
   return q;
 }
 
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
-  @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
-  var o : CVOut;
+  @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f, @location(7) i4 : vec4f, @location(8) i5 : vec4f,
+  @location(9) i6 : vec4f, @location(10) i7 : vec4f, @location(11) i8 : vec4f, @location(12) i9 : vec4f, @location(13) i10 : vec4f, @location(14) i11 : vec4f) -> PVOut {
+  var o : PVOut;
   let part = i32(pw.x + 0.5); let wgt = pw.y;
-  let kind = i32(c1.x + 0.5);
-  let dist = distance(F.cam.xyz, c0.xyz);
-  if (kind < 0 || kind > 3 || dist > 600.0) { o.pos = hidden(); return o; }
-  let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
-  let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
-  let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
-  let scale = max(c5.x, 0.05); let weapon = i32(c5.y + 0.5);
+  let flags = i32(i2.w + 0.5); let kind = flags % 4; let weapon = (flags / 4) % 4; let prop = flags / 16;
+  let dist = distance(F.cam.xyz, i0.xyz);
+  if (dist > 640.0) { o.pos = hidden(); return o; }
+  let scale = max(i1.x, 0.05); let seed = i1.y; let heat = clamp(i1.z, 0.0, 1.0); let frozen = clamp(i2.x, 0.0, 1.0);
   let biome = i32(U.info.x + 0.5);
   let t = F.cam.w;
-  let live = 1.0 - smoothstep(0.1, 0.6, frozen);       // held stiff in ice: no idle sway, no flailing
-  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
-  let h4 = hash1(seed * 23.9 + 11.0); let h5 = hash1(seed * 5.77 + 17.0);
   let guard = kind == 2 || kind == 3; let child = kind == 1;
-  let fork = weapon == 3 && h4 < 0.6;
+  let fork = weapon == 3 && fract(seed * 7.77) < 0.6;
+  // how big a pixel is there (m): far off, small parts are left out and the body thickens to stay a pixel or two wide
+  let px = dist * F.misc.w;
+  let far = smoothstep(0.035, 0.12, px);
 
-  // ---- what this one wears: a robe or coat (how low it reaches; 0 none), a hat, a scarf
-  var robe = 0.0; var hat = 0; var scarf = false;      // hat: 1 straw, 2 felt, 10..14 see coverShape
-  if (biome == 1) {
-    robe = 0.10; hat = select(0, 10, h2 < 0.88 || guard); if (kind == 3) { hat = 13; }
-  } else if (biome == 2) {
-    robe = select(0.46, 0.30, h1 < 0.35); hat = select(0, 11, h2 < 0.85); if (kind == 2) { hat = 12; }
-    scarf = h3 < 0.75;
-  } else {
-    let dress = h1 < 0.42 && !guard;
-    robe = select(0.0, select(0.14, 0.30, child), dress);
-    if (dress) { hat = select(0, 14, h2 < 0.45); } else { hat = select(0, select(2, 1, h2 < 0.6), h2 < 0.82); }
-    if (kind == 2) { hat = 12; } if (kind == 3) { hat = 13; }
-    scarf = !dress && h3 < 0.3;
-  }
-  if (child && hat != 11) { hat = select(0, hat, h2 < 0.3); }
+  // ---- what this one wears (chosen by PeoplePoser.outfit, packed in i11.w): robe how low the skirt, robe or coat
+  // reaches (0 none); hat (1 straw, 2 felt, 10.. see coverShape); hair 0 short, 1 long, 2 a bun, 3 a braid; pat: bits
+  // drawn on the body (1 belt, 2 vest, 4 braces, 8 apron, 16 sash, 32 fur trim); face: bits (1 beard, 2 rosy cheeks,
+  // 4 moustache)
+  let ob = i32(i11.w + 0.5);
+  let hat = ob & 31; let hair = (ob >> 5) & 3; let scarf = ((ob >> 7) & 1) == 1; let flaps = ((ob >> 8) & 1) == 1;
+  let fem = ((ob >> 9) & 1) == 1; let face = (ob >> 10) & 7; let pat = (ob >> 13) & 63;
+  var robes = array<f32, 8>(0.0, 0.07, 0.28, 0.3, 0.36, 0.42, 0.5, 0.1);
+  let robe = robes[(ob >> 19) & 7];
 
   // ---- which parts show
   var show = true;
@@ -201,151 +220,115 @@ fn coverShape(p : vec3f, hat : i32) -> vec3f {
   else if (part == 9) { show = scarf; }
   else if (part == 10) { show = weapon == 1; }
   else if (part >= 11 && part <= 13) { show = weapon == 2; }
-  else if (part == 14) { show = fork; }
+  else if (part == 14) { show = fork || prop == 5 || prop == 6; }
   else if (part == 15) { show = weapon == 3 && !fork; }
-  else if (part == 16) { show = act == 2 && weapon == 0 && at > 0.02 && at < 0.55; }
+  else if (part == 16) { show = prop == 1; }
+  else if (part == 17) { show = hair > 0; }
+  else if (part == 18) { show = far < 0.6; }
+  else if (part == 19) { show = far < 0.6 && (hat < 10 || hat == 15 || hat == 14); }
+  else if (part == 20) { show = fork; }
+  else if (part == 21) { show = prop == 5; }
+  else if (part == 22) { show = prop == 6; }
+  else if (part == 23) { show = prop == 2 || prop == 3; }
+  else if (part == 24) { show = prop == 4; }
+  else if (part == 25) { show = weapon == 2 && i6.w > 0.01; }
+  if (part == 12 && far > 0.5) { show = false; }
   if (!show) { o.pos = hidden(); return o; }
+  // (its own numbers, for colours and build: only for what shows)
+  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
+  let h4 = hash1(seed * 23.9 + 11.0); let h5 = hash1(seed * 5.77 + 17.0); let h6 = hash1(seed * 41.3 + 23.0);
 
-  // ---- the pose: walking or running ...
-  var g : Pose;
-  let mv = smoothstep(0.05, 0.6, spd);
-  let run = smoothstep(2.3, 3.6, spd / max(scale, 0.4));
-  let s = sin(ph); let c = cos(ph);
-  let amp = mix(0.40, 0.80, run) * mv;
-  let kneeA = mix(0.55, 1.45, run);
-  g.lL = vec3f(amp * s, 0.03, -mv * (0.08 + kneeA * max(c, 0.0)));
-  g.rL = vec3f(-amp * s, 0.03, -mv * (0.08 + kneeA * max(-c, 0.0)));
-  let elb = 0.12 + mv * mix(0.15, 1.3, run);
-  g.lA = vec4f(-amp * s * 0.8, 0.08, elb, 0.0);
-  g.rA = vec4f(amp * s * 0.8, 0.08, elb, 0.0);
-  g.lean = mv * mix(0.04, 0.22, run);
-  g.hp = -g.lean * 0.5;
-  g.drop = 0.92 * (1.0 - cos(amp * s)) * (1.0 - 0.5 * run) + run * 0.05 * (0.5 + 0.5 * cos(2.0 * ph));
-  let idle = (1.0 - mv) * live;
-  g.drop += 0.004 * sin(t * 1.8 + seed * 40.0) * idle;
-  g.lA.x += 0.04 * sin(t * 0.9 + seed * 10.0) * idle; g.rA.x += 0.04 * sin(t * 0.8 + seed * 12.0) * idle;
-  g.hy = -clamp(c3.x, -1.0, 1.0) * 1.05 + 0.18 * sin(t * 0.37 + seed * 50.0) * idle;
-  // (a weapon carried: the spear or fork upright in the right hand, the bow down in the left)
-  if (weapon == 1 || fork) { g.rA = vec4f(0.35 + g.rA.x * 0.25, 0.06, 1.25, 0.0); }
-  if (weapon == 2) { g.lA = vec4f(0.15 + g.lA.x * 0.25, 0.10, 0.35, 0.0); }
-
-  // ... then what it is doing
-  var a = g;
-  let ease = smoothstep(0.0, 0.08, at) * (1.0 - smoothstep(0.92, 1.0, at));
-  if (act == 1) {                // panic: arms flailing over the head, the head shaking
-    let f = t * 13.0 + seed * 20.0;
-    a.lA = vec4f(2.75 + 0.4 * sin(f) * live, 0.35 + 0.3 * sin(f * 0.83 + 1.0) * live, 0.6 + 0.5 * sin(f * 1.3) * live, 0.0);
-    a.rA = vec4f(2.75 + 0.4 * sin(f + 2.1) * live, 0.35 + 0.3 * sin(f * 0.91 + 2.0) * live, 0.6 + 0.5 * sin(f * 1.2 + 1.0) * live, 0.0);
-    a.hy = 0.45 * sin(t * 9.0 + seed * 7.0) * live; a.hp = -0.25; a.lean = g.lean * 0.6 - 0.04; a.level = 0.0;
-  } else if (act == 2) {
-    if (weapon == 2) {           // the bow: raised, drawn to the cheek, loosed
-      let up = smoothstep(0.0, 0.18, at); let dr = smoothstep(0.16, 0.62, at); let gone = smoothstep(0.66, 0.71, at);
-      a.twist = -0.5 * up; a.hy = 0.5 * up; a.hp = 0.0;
-      a.lA = vec4f(1.5, 0.45, 0.05, 0.0);
-      var r = mix(vec4f(1.45, -0.35, 0.15, 0.0), vec4f(0.25, 1.45, 2.3, 0.0), dr);
-      a.rA = mix(r, vec4f(0.1, 1.65, 1.4, 0.0), gone);
-      a.level = 1.0; a.pull = dr * (1.0 - gone);
-      a.lL = vec3f(0.22, 0.08, -0.05); a.rL = vec3f(-0.18, 0.08, -0.05); a.drop = 0.02;
-    } else if (weapon == 1 || fork) {   // spear or fork: drawn back, thrust, back
-      let k1 = smoothstep(0.0, 0.35, at); let k2 = smoothstep(0.38, 0.52, at) * (1.0 - smoothstep(0.62, 0.92, at));
-      a.level = 1.0;
-      a.rA = mix(mix(g.rA, vec4f(0.2, 0.25, 1.75, 0.0), k1), vec4f(1.3, 0.1, 0.2, 0.0), k2);
-      a.lA = mix(vec4f(0.95, -0.25, 0.9, 0.0), vec4f(1.35, -0.15, 0.3, 0.0), k2);
-      a.lean = 0.08 + 0.28 * k2; a.twist = 0.25 * k1 * (1.0 - k2) - 0.15 * k2;
-      a.lL = vec3f(0.30 + 0.25 * k2, 0.04, -0.15 - 0.2 * k2); a.rL = vec3f(-0.28 - 0.1 * k2, 0.03, -0.08);
-      a.drop = 0.03 + 0.07 * k2;
-    } else {                     // a stone thrown overarm (or a club brought down)
-      let wind = smoothstep(0.0, 0.45, at); let thr = smoothstep(0.45, 0.58, at); let rec = smoothstep(0.66, 1.0, at);
-      var r = mix(g.rA, vec4f(3.45, 0.3, 1.7, 0.0), wind);
-      r = mix(r, vec4f(0.85, 0.1, 0.15, 0.0), thr);
-      a.rA = mix(r, g.rA, rec);
-      a.lA = mix(g.lA, vec4f(1.25, -0.1, 0.25, 0.0), wind * (1.0 - rec));
-      a.lean = (-0.12 * wind * (1.0 - thr) + 0.35 * thr) * (1.0 - rec);
-      a.twist = (0.45 * wind * (1.0 - thr) - 0.25 * thr) * (1.0 - rec);
-      a.lL = vec3f(0.32 * wind * (1.0 - rec), 0.04, -0.1); a.rL = vec3f(-0.25 * wind * (1.0 - rec), 0.03, -0.1);
-      a.drop = 0.04 * (wind + thr) * (1.0 - rec);
-    }
-  } else if (act == 3) {         // cowering: crouched, arms over the head, trembling
-    let ik = legIK(0.40, -0.06);
-    a.lL = vec3f(ik.x, 0.14, ik.y); a.rL = vec3f(ik.x, 0.14, ik.y);
-    a.drop = 0.40 + 0.01 * sin(t * 37.0) * live; a.lean = 0.55 + 0.03 * sin(t * 29.0) * live;
-    a.lA = vec4f(2.55, 0.25, 1.9, 1.3); a.rA = vec4f(2.55, 0.25, 1.9, 1.3);
-    a.hp = 0.5; a.hy = 0.0; a.level = 0.0;
-  } else if (act == 4) {         // looking about, puzzled: the head turning side to side, a hand scratching it
-    a.hy = 0.8 * sin(t * 1.6 + seed * 30.0) * live - clamp(c3.x, -1.0, 1.0) * 0.5;
-    a.hp = -0.12 + 0.1 * sin(t * 0.9 + seed * 9.0) * live;
-    let scratch = vec4f(2.9, 0.6, 2.0 + 0.2 * sin(t * 15.0) * live, 1.57);
-    if (weapon == 0 || weapon == 2) { a.rA = scratch; } else { a.lA = scratch; }
-  }
-  var P = poseMix(g, a, ease);
-  // lying down (knocked over, or getting up): limbs loose, arms out
-  var ko = P;
-  ko.lA = vec4f(0.25, 1.2, 0.3, 0.0); ko.rA = vec4f(0.35, 1.35, 0.4, 0.0);
-  ko.lL = vec3f(0.05, 0.2, -0.12); ko.rL = vec3f(0.12, 0.25, -0.2);
-  ko.lean = 0.0; ko.drop = 0.0; ko.hy = select(-0.6, 0.6, h5 < 0.5); ko.hp = 0.0; ko.twist = 0.0; ko.level = 0.0; ko.pull = 0.0;
-  P = poseMix(P, ko, smoothstep(0.15, 0.9, tilt));
-  // thrown through the air: arms and legs flail
-  let air = smoothstep(0.3, 1.2, c0.y - c5.z) * live;
-  if (air > 0.0) {
-    var fl = P; let f = t * 9.0 + seed * 30.0;
-    fl.lA = vec4f(1.4 + 1.2 * sin(f), 1.2 + 0.4 * sin(f * 0.7), 0.9, 0.0); fl.rA = vec4f(1.4 + 1.2 * sin(f + 2.0), 1.2 + 0.4 * sin(f * 0.8 + 1.0), 0.9, 0.0);
-    fl.lL = vec3f(0.5 * sin(f * 0.9), 0.3, -0.9); fl.rL = vec3f(0.5 * sin(f * 0.9 + 2.5), 0.3, -0.6);
-    fl.drop = 0.0; fl.lean = 0.2;
-    P = poseMix(P, fl, air);
-  }
-
-  // ---- reshaping: the hat, the robe's length, a child's bigger head, a shell of ice
+  // ---- reshaping: the build, the hat, the robe's length, the hair, a child's bigger head, a shell of ice
   var q = p0; var nn = n0;
-  if (part == 7) { q = coverShape(q, hat); }
-  if (part == 8 && wgt > 0.5) { q = vec3f(q.x * mix(0.78, 1.0, (1.02 - robe) / 0.92), robe, q.z * mix(0.78, 1.0, (1.02 - robe) / 0.92)); }
-  if (child && (part == 1 || part == 6 || part == 7)) { q = vec3f(0.0, 1.50, 0.0) + (q - vec3f(0.0, 1.50, 0.0)) * 1.2; }
-  if (part < 10) { q += nn * frozen * 0.028; }
+  // (broad or slight in the shoulders, stout or lean at the waist, by its own number)
+  if (part == 0 || part == 8) {
+    let sh = mix(0.9, 1.1, h5) * select(1.0, 0.93, fem); let st = mix(0.94, 1.16, h6 * h6);
+    let kx = mix(mix(1.0, st, smoothstep(0.86, 1.05, q.y) * (1.0 - smoothstep(1.12, 1.3, q.y))), sh, smoothstep(1.2, 1.38, q.y) * (1.0 - smoothstep(1.42, 1.5, q.y)));
+    q = vec3f(q.x * kx * select(1.0, 1.06, fem && q.y < 1.02), q.y, q.z * mix(1.0, st, 0.6 * smoothstep(0.86, 1.05, q.y) * (1.0 - smoothstep(1.12, 1.3, q.y))));
+  }
+  if (part == 7) { q = coverShape(q, hat, flaps); }
+  if (part == 8 && wgt > 0.3) {
+    let k = (wgt - 0.25) / 0.75;
+    let hy = mix(0.86, robe, k);
+    let flare = mix(0.78, 1.0, (0.96 - robe) / 0.86);
+    q = vec3f(q.x * mix(1.0, flare, k), hy, q.z * mix(1.0, flare, k));
+  }
+  if (part == 17) {
+    if (hair == 2) { q = vec3f(0.0, 1.68, 0.115) + (q - vec3f(0.0, 1.58, 0.1)) * vec3f(0.55, 0.4, 0.9); }
+    else if (hair == 3) { q = vec3f(q.x * 0.32, select(q.y, q.y - (1.6 - q.y) * 0.8, q.y < 1.6), q.z + select(0.0, 0.02, q.y < 1.6)); }
+  }
+  if (child && (part == 1 || part == 6 || part == 7 || part == 17 || part == 18 || part == 19)) { q = vec3f(0.0, 1.50, 0.0) + (q - vec3f(0.0, 1.50, 0.0)) * 1.18; }
+  if (part < 10 || part == 17) { q += nn * frozen * 0.028; }
 
-  // ---- the skeleton
+  // ---- the skeleton: legs and skirt in the pelvis's frame, arms, head and the rest in the chest's
+  let side = select(1.0, -1.0, part == 2 || part == 4);
   var lp : vec3f; var ln : vec3f;
   if (part == 2 || part == 3) {
-    let side = select(1.0, -1.0, part == 2);
-    let G = select(P.rL, P.lL, part == 2);
-    lp = legPoint(q, wgt, side, G, P.drop); ln = legNormal(nn, wgt, side, G);
+    let G = select(i8, i7, part == 2);
+    lp = pelvisPt(legLoc(q, wgt, side, G), i4); ln = pelvisDir(legNrm(nn, wgt, side, G), i4);
   } else if (part == 4 || part == 5) {
-    let side = select(1.0, -1.0, part == 4);
-    let A = select(P.rA, P.lA, part == 4);
-    lp = torsoPoint(armPoint(q, wgt, side, A), P); ln = torsoNormal(armNormal(nn, wgt, side, A), P);
-  } else if (part == 1 || part == 6 || part == 7) {
-    lp = torsoPoint(headPoint(q, P), P); ln = torsoNormal(headNormal(nn, P), P);
-  } else if (part >= 10 && part != 13) {
-    // held things: each in its own frame (y along its length) at the hand that holds it
-    let rh = armPoint(vec3f(0.235, 0.80, -0.005), 1.0, 1.0, P.rA);
-    var grip = rh;
-    // (levelled, it is held level whatever the lean of the body: aimed straight ahead)
-    var ax = normalize(mix(vec3f(0.0, 1.0, -0.12), rotX(vec3f(0.0, 0.04, -1.0), P.lean), P.level));
-    if (part == 11 || part == 12) {
-      grip = armPoint(vec3f(-0.235, 0.80, -0.005), 1.0, -1.0, P.lA);
-      ax = normalize(mix(vec3f(0.0, 0.94, -0.34), vec3f(0.06, 1.0, 0.0), P.level));
-    } else if (part == 15 || part == 16) {
-      ax = normalize(rh - armPoint(vec3f(0.225, 1.11, 0.0), 1.0, 1.0, P.rA));
+    let A = select(i10, i9, part == 4);
+    lp = pelvisPt(spinePt(armLoc(q, wgt, side, A, i5.w), i5), i4); ln = pelvisDir(spineDir(armNrm(nn, wgt, side, A), i5), i4);
+  } else if (part == 1 || part == 6 || part == 7 || (part >= 17 && part <= 19) || (part == 23 && prop == 2)) {
+    var hq = q;
+    if (part == 23) { hq = vec3f(q.x, q.y + 1.745, q.z + 0.005); }
+    lp = pelvisPt(spinePt(headLoc(hq, i6), i5), i4); ln = pelvisDir(spineDir(headDir(nn, i6), i5), i4);
+  } else if (part == 8) {
+    // the hem follows the legs as they swing (each side its own leg, the middle both)
+    var sq = q;
+    if (wgt > 0.2) {
+      let ly = clamp(q.y, 0.1, 0.9); let lw = 1.0 - smoothstep(0.42, 0.58, ly);
+      let dL = legLoc(vec3f(-0.095, ly, 0.0), lw, -1.0, i7) - vec3f(-0.095, ly, 0.0);
+      let dR = legLoc(vec3f(0.095, ly, 0.0), lw, 1.0, i8) - vec3f(0.095, ly, 0.0);
+      let d = mix(dL, dR, smoothstep(-0.12, 0.12, q.x));
+      let dm = (dL + dR) * 0.5;
+      sq += mix(dm, d, 0.6) * smoothstep(0.2, 1.0, wgt);
     }
-    let Z = normalize(cross(vec3f(1.0, 0.0, 0.0), ax)); let X = cross(ax, Z);
+    lp = pelvisPt(sq, i4); ln = pelvisDir(nn, i4);
+    lp.y = max(lp.y, 0.03);            // (a hem rests on the ground when crouching)
+  } else if (part == 0) {
+    let pl = pelvisPt(q, i4); let ch = pelvisPt(spinePt(q, i5), i4);
+    lp = mix(pl, ch, wgt); ln = pelvisDir(mix(nn, spineDir(nn, i5), wgt), i4);
+  } else if (part == 23 && prop == 3) {
+    // a bucket hangs upright from the right hand
+    let grip = pelvisPt(spinePt(armLoc(vec3f(0.21, 0.82, 0.0), 1.0, 1.0, i10, i5.w), i5), i4);
+    let bq = vec3f(q.x * 1.05, q.y * 0.85, q.z * 1.05);
+    lp = grip + vec3f(bq.x, select(bq.y, 0.27, q.y > 0.22) - 0.3, bq.z); ln = nn;
+  } else if (part == 24) {
+    // firewood across the right shoulder, front to back
+    let lq = vec3f(0.19 + q.y * 0.4, 1.53 + q.y + q.x * 0.12, q.x * 0.9 + q.z * 0.6);
+    lp = pelvisPt(spinePt(lq, i5), i4); ln = pelvisDir(spineDir(vec3f(nn.y, nn.y * 0.3, nn.x), i5), i4);
+  } else if (part == 25) {
+    // the arrow: from the drawing hand through the bow's grip
+    let rg = armLoc(vec3f(0.21, 0.82, 0.0), 1.0, 1.0, i10, i5.w); let lg = armLoc(vec3f(-0.21, 0.82, 0.0), 1.0, -1.0, i9, i5.w);
+    let ay = normalize(lg - rg + vec3f(0.0, 0.0, -1e-4)); let ax = normalize(cross(ay, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0)); let az = cross(ax, ay);
+    let th = max(1.0, px * 0.8 / (0.014 * scale));
+    lp = pelvisPt(spinePt(rg + ax * q.x * th + ay * q.y + az * q.z * th, i5), i4); ln = pelvisDir(spineDir(ax * nn.x + ay * nn.y + az * nn.z, i5), i4);
+  } else if (part >= 10 && part != 13) {
+    // held things: each in its own frame (y along it, the hand at 0), turned with the hand that holds it
+    let lft = part == 11 || part == 12;
+    let sd = select(1.0, -1.0, lft);
+    let A = select(i10, i9, lft); let wr = unpack2(select(i11.y, i11.x, lft));
+    let grip = armLoc(vec3f(0.21 * sd, 0.82, 0.0), 1.0, sd, A, i5.w);
+    let ay = handDir(vec3f(0.0, 0.0, -1.0), sd, A, wr); let az = handDir(vec3f(0.0, 1.0, 0.0), sd, A, wr); let ax = cross(ay, az);
     // (thin shafts stay a pixel or two wide far off)
-    let th = select(max(1.0, dist * F.misc.w * 0.8 / (0.022 * scale)), 1.0, part == 16);
-    lp = grip + X * q.x * th + ax * q.y + Z * q.z * th;
-    ln = X * nn.x + ax * nn.y + Z * nn.z;
-    if (part == 12 && wgt > 0.5) { lp = mix(lp, rh, P.pull); }      // the string's middle comes back with the drawing hand
-    lp = torsoPoint(lp, P); ln = torsoNormal(ln, P);
+    let th = select(max(1.0, px * 0.8 / (0.022 * scale)), 1.0, part == 16 || part >= 20);
+    var cl = grip + ax * q.x * th + ay * q.y + az * q.z * th;
+    if (part == 12 && wgt > 0.5) { cl = mix(cl, armLoc(vec3f(0.21, 0.82, 0.0), 1.0, 1.0, i10, i5.w), i6.w); }
+    lp = pelvisPt(spinePt(cl, i5), i4); ln = pelvisDir(spineDir(ax * nn.x + ay * nn.y + az * nn.z, i5), i4);
   } else {
-    lp = torsoPoint(q, P); ln = torsoNormal(nn, P);
-    if (part == 8) { lp.y = max(lp.y, 0.03); }      // a hem rests on the ground when crouching
+    lp = pelvisPt(spinePt(q, i5), i4); ln = pelvisDir(spineDir(nn, i5), i4);
   }
-  // lying: onto the back, about the heels; tumbling through the air: about the middle
-  let fall = tilt * 1.5708;
-  let pvt = vec3f(0.0, 0.0, 0.12);
-  lp = pvt + rotX(lp - pvt, fall); ln = rotX(ln, fall);
-  let mid = vec3f(0.0, 0.9, 0.0);
-  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
-  var wpos = c0.xyz + toWorld(lp * scale, c0.w);
-  let wn = toWorld(ln, c0.w);
+  // the whole body: knocked over, tumbling, lunging, getting up
+  lp = rotX(rotZ(lp, i3.y), i3.x) + vec3f(i3.z, i3.w, i11.z); ln = rotX(rotZ(ln, i3.y), i3.x);
+  // far off, larger than life (up to twice as tall where a pixel is half a metre or more: it stays a figure rather
+  // than a speck), and thicker (each limb a pixel or so wide)
+  let grow = peopleGrow(px);
+  var wpos = i0.xyz + toWorld(lp * scale * grow, i0.w);
+  let wn = toWorld(ln, i0.w);
+  if (part < 10 || part == 17 || part == 23 || part == 24) { wpos += wn * clamp(px * 0.42 - 0.03, 0.0, 0.2); }
   // flames: little tongues licking up off the upper body
-  let upper = clamp((p0.y - 0.7) / 0.9, 0.0, 1.0) * select(1.0, 0.0, part >= 10);
+  let upper = clamp((p0.y - 0.7) / 0.9, 0.0, 1.0) * select(1.0, 0.0, part >= 10 && part != 17);
   if (heat > 0.02) {
     let fl = 0.5 + 0.5 * sin(t * 13.0 + hash3(p0) * 40.0 + seed * 9.0);
     wpos.y += heat * 0.16 * scale * max(wn.y, 0.0) * max(wn.y, 0.0) * fl * upper;
@@ -353,57 +336,114 @@ fn coverShape(p : vec3f, hat : i32) -> vec3f {
 
   // ---- colours (the place's palette: see PEOPLE_PALETTE)
   let skin = mix(U.pal[18].rgb, U.pal[19].rgb, h3);
-  var hair = U.pal[20 + i32(h4 * 3.99)].rgb;
+  var hairC = U.pal[20 + i32(h4 * 3.99)].rgb;
+  if (h2 > 0.88 && !child) { hairC = vec3f(0.62, 0.60, 0.58); }      // grey with age
   var top = U.pal[i32(h5 * 5.99)].rgb;
   var bottom = U.pal[6 + i32(h2 * 3.99)].rgb;
   if (kind == 2) { top = U.pal[28].rgb; bottom = U.pal[29].rgb; }
   if (kind == 3) { top = U.pal[31].rgb; bottom = U.pal[29].rgb; }
   top *= 0.9 + 0.2 * h4;
-  let robeC = select(top, U.pal[10 + i32(h4 * 3.99)].rgb, biome == 0);
+  let dressC = U.pal[10 + i32(h4 * 3.99)].rgb;
+  var robeC = select(top, dressC, biome == 0 || (biome == 1 && fem));
   var hatC = U.pal[14 + i32(h1 * 3.99)].rgb;
-  if (hat == 1) { hatC = U.pal[38].rgb; } else if (hat == 11) { hatC = U.pal[39].rgb * (0.8 + 0.3 * h1); } else if (hat == 12) { hatC = U.pal[36].rgb; } else if (hat == 13) { hatC = U.pal[32].rgb; } else if (hat == 14) { hatC = U.pal[17].rgb; }
+  if (hat == 1) { hatC = U.pal[38].rgb; } else if (hat == 11) { hatC = U.pal[39].rgb * mix(0.45, 1.0, h1 * h1); } else if (hat == 12) { hatC = U.pal[36].rgb; }
+  else if (hat == 13) { hatC = select(U.pal[32].rgb, top * 0.85, biome == 2 && kind != 3); } else if (hat == 14) { hatC = U.pal[17].rgb; }
+  else if (hat == 16) { hatC = U.pal[24 + i32(h6 * 3.99)].rgb; }
   let scarfC = U.pal[24 + i32(h1 * 3.99)].rgb;
-  let boots = select(U.pal[33].rgb, skin * 0.8, biome == 1);
+  let fur = U.pal[39].rgb;
+  let boots = select(select(U.pal[33].rgb, fur * 0.55, biome == 2), skin * 0.85, biome == 1);
   let leather = U.pal[34].rgb; let wood = U.pal[35].rgb; let metal = U.pal[36].rgb;
-  if (h2 > 0.9 && !child) { hair = vec3f(0.62, 0.60, 0.58); }      // grey with age
-  var cA = top; var cB = top; var sp = -1.0; var gloss = 0.04;
+  // the third colour: a vest or braces (prairie), the sash (desert), fur (snow); an apron's is cream
+  var cC = select(select(U.pal[30].rgb, scarfC, biome == 1), fur, biome == 2);
+  if ((pat & 4) != 0) { cC = vec3f(0.12, 0.09, 0.07); }
+  let sleeve = select(top, robeC, robe > 0.0 && biome != 0);
+   var cA = top; var cB = top; var sp = -1.0; var gloss = 0.04;
   switch (part) {
-    case 0: { cA = select(top, robeC, robe > 0.0 && biome != 0); cB = select(bottom, robeC, robe > 0.0); sp = 0.955 - p0.y;
-              if (biome == 1) { cB = scarfC; sp = 0.03 - abs(p0.y - 0.99); } }
-    case 1: { cA = skin; cB = hair; sp = dot(p0 - vec3f(0.0, 1.615, 0.0), vec3f(0.0, 0.6, 0.8)) - 0.03; }
-    case 2, 3: { cA = select(bottom, U.pal[6].rgb, biome == 1); cB = boots; sp = 0.14 - p0.y; }
-    case 4, 5: { cA = select(top, robeC, robe > 0.0 && biome != 0); cB = select(skin, leather * 0.8, biome == 2); sp = 0.865 - p0.y; }
-    case 6: { cA = hatC; cB = leather * 0.7; sp = (1.735 - p0.y) - abs(n0.y) * 0.5; }
-    case 7: { cA = hatC; cB = hatC * 0.62; sp = select(-1.0, 1.66 - q.y, hat == 11 || hat == 12); if (hat == 10) { cB = scarfC; sp = 0.012 - abs(q.y - 1.71); } gloss = select(0.04, 0.8, hat == 12); }
-    case 8: { cA = robeC; cB = select(robeC * 0.62, U.pal[39].rgb, biome == 2); sp = wgt - 0.86;
-              if (biome == 0) { cB = U.pal[2].rgb; sp = -p0.z - 0.07 - wgt * 0.1; } }
-    case 9: { cA = scarfC; cB = scarfC * 0.65; sp = p0.y - 1.48; }
+    case 0: { cA = select(top, robeC, (robe > 0.0 && biome != 0) || (fem && biome == 0)); cB = select(bottom, robeC, robe > 0.0); sp = 0.955 - p0.y;
+              if (fem && biome == 0) { cA = dressC; cB = dressC; } }
+    case 1: { cA = skin; cB = hairC; sp = dot(p0 - vec3f(0.0, 1.628, 0.0), normalize(vec3f(0.0, 0.62, 0.78))) - 0.028 - select(0.0, 0.03, h2 > 0.93 && !fem && !child); }
+    case 2, 3: { cA = select(bottom, U.pal[6].rgb, biome == 1); cB = boots; sp = select(0.15 - p0.y, 0.4 - p0.y, biome == 2); if (biome == 1) { cB = vec3f(0.3, 0.2, 0.12); sp = 0.025 - p0.y; cA = select(cA, skin, p0.y < 0.17); } }
+    case 4, 5: { cA = sleeve; cB = select(skin, select(leather * 0.8, fur * 0.75, h4 < 0.5), biome == 2); sp = 0.872 - p0.y; if (fem && biome == 0) { cA = dressC; } }
+    case 6: { cA = hatC; cB = select(leather * 0.7, vec3f(0.55, 0.16, 0.12), hat == 1 && h3 < 0.4); sp = (1.758 - p0.y) - abs(n0.y) * 0.5; }
+    case 7: { cA = hatC; cB = hatC * 0.62; sp = select(-1.0, 1.66 - q.y, hat == 11 || hat == 12);
+              if (hat == 10) { cB = vec3f(0.07, 0.06, 0.06); sp = 0.013 - abs(q.y - 1.715); }
+              if (hat == 15) { cB = hatC * 0.75; sp = sin(q.y * 150.0 + q.x * 30.0 + q.z * 20.0); }
+              if (hat == 11) { cB = mix(fur, vec3f(0.9, 0.86, 0.8), 0.5); sp = 1.715 - q.y; }
+              if (hat == 13 && biome == 2) { cB = fur; sp = 0.025 - abs(q.z - (-0.045)) - select(1.0, 0.0, q.y < 1.72); }
+              gloss = select(0.04, 0.8, hat == 12); }
+    case 8: { cA = robeC; cB = select(robeC * 0.62, fur, biome == 2); sp = wgt - 0.86;
+              if (biome == 0 && (pat & 8) != 0) { cB = U.pal[2].rgb; sp = -p0.z - 0.07 - wgt * 0.1; }
+              if (biome == 1) { cB = scarfC; sp = 0.03 - abs(wgt - 0.9); } }
+    case 9: { cA = scarfC; cB = scarfC * 0.65; sp = p0.y - 1.48; if (biome == 2 && !scarf) { cA = fur; } }
     case 10: { cA = wood; cB = metal; sp = p0.y - 1.345; gloss = 0.3; }
     case 11: { cA = U.pal[37].rgb; cB = leather; sp = 0.07 - abs(p0.y); }
     case 12: { cA = vec3f(0.85, 0.82, 0.72); cB = cA; }
     case 13: { cA = leather; cB = select(vec3f(0.95, 0.93, 0.88), vec3f(0.80, 0.18, 0.12), h3 < 0.5); sp = p0.y - 1.40; }
-    case 14: { cA = wood; cB = metal * 0.7; sp = p0.y - 0.985; gloss = 0.2; }
+    case 14: { cA = wood; cB = cA; }
     case 15: { cA = wood * 0.75; cB = wood * 0.6; sp = p0.y - 0.45; }
+    case 17: { cA = hairC; cB = select(hairC, vec3f(0.7, 0.15, 0.12), hair == 3 && biome == 0); sp = 0.01 - abs(p0.y - 1.4); }
+    case 18, 19: { cA = skin; cB = skin; }
+    case 20, 21, 22: { cA = metal * 0.75; cB = cA; gloss = 0.35; }
+    case 23: { cA = select(vec3f(0.62, 0.34, 0.2), wood * 1.1, prop == 3); cB = select(vec3f(0.85, 0.75, 0.55), metal * 0.6, prop == 3); sp = 0.012 - abs(p0.y - select(0.2, 0.08, prop == 3)); }
+    case 25: { cA = vec3f(0.72, 0.6, 0.42); cB = metal; sp = p0.y - 0.695; }
+    case 24: { cA = wood * 1.15; cB = vec3f(0.78, 0.66, 0.46); sp = abs(p0.x) - 0.425; }
     default: { cA = vec3f(0.46, 0.44, 0.41); cB = cA; }
   }
+  // (far off, colours a little stronger, so a figure stands out from the ground it is on)
+  let pop = 1.0 + 0.25 * far;
   o.pos = F.viewProj * vec4f(wpos, 1.0);
-  o.world = wpos; o.nrm = wn; o.loc = p0;
-  o.colA = cA; o.colB = cB; o.split = sp;
-  o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
-  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.world = wpos; o.nrm = wn; o.loc = select(p0, q, part == 7 || part == 17);
+  o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
+  o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
+  o.fx2 = vec4f(clamp(i2.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.dress = vec4f(f32(pat), f32(face), far, f32(biome));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
-@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+@fragment fn fs(v : PVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
-  // a belt
-  if (v.fx2.w < 0.5 && abs(v.loc.y - 0.965) < 0.022 && U.info.x < 0.5) { base = vec3f(0.16, 0.11, 0.07); }
-  // eyes
-  if (v.fx2.w > 0.5 && v.fx2.w < 1.5 && v.loc.z < -0.07) {
-    let e = vec2f(abs(v.loc.x) - 0.043, v.loc.y - 1.63);
-    if (dot(e, e) < 0.00029) { base = vec3f(0.04, 0.035, 0.035); }
+  let part = i32(v.fx2.w + 0.5); let pat = i32(v.dress.x + 0.5); let face = i32(v.dress.y + 0.5); let near = v.dress.z < 0.6;
+  let l = v.loc;
+  if (part == 0 && near) {
+    // the body's clothes: a belt, a vest open in front, braces, an apron, a sash, fur trim, an open neck
+    let front = l.z < 0.0;
+    if ((pat & 2) != 0 && l.y > 0.99 && l.y < 1.42 && !(front && abs(l.x) < 0.04 + (l.y - 1.0) * 0.05)) { base = v.colC; }
+    if ((pat & 4) != 0 && l.y > 0.99 && l.y < 1.40 && abs(abs(l.x) - 0.075 + (l.y - 1.2) * 0.03) < 0.017) { base = v.colC; }
+    if ((pat & 8) != 0 && front && l.y < 1.3 && l.y > 0.96 && abs(l.x) < 0.11) { base = vec3f(0.9, 0.87, 0.8); }
+    if ((pat & 1) != 0 && abs(l.y - 0.975) < 0.022 && (pat & 16) == 0) { base = select(vec3f(0.16, 0.11, 0.07), vec3f(0.85, 0.85, 0.8), (pat & 8) != 0 && front && abs(l.x) < 0.11); }
+    if ((pat & 16) != 0 && abs(l.y - 0.98) < 0.035) { base = v.colC; }
+    if ((pat & 32) != 0 && front && abs(l.x) < 0.02 && l.y < 1.42) { base = v.colC; }
   }
-  return creatureShade(v, base);
+  if (part == 8 && (pat & 32) != 0 && l.y < 0.6 && abs(l.x) < 0.02 && l.z < 0.0) { base = v.colC; }
+  if (part == 1 && near && l.z < -0.05) {
+    // the face: eyes, brows, a mouth, cheeks, a beard or moustache
+    let ax = abs(l.x);
+    let e = vec2f((ax - 0.041) * 1.0, (l.y - 1.641) * 0.8);
+    if (dot(e, e) < 0.00022) { base = vec3f(0.035, 0.03, 0.03); }
+    else if (abs(l.y - 1.672 + (ax - 0.04) * 0.15) < 0.0075 && abs(ax - 0.042) < 0.026) { base = v.colB * 0.6; }
+    else if (abs(l.y - 1.584 - l.x * l.x * 6.0) < 0.0058 && ax < 0.027) { base = vec3f(0.36, 0.13, 0.11); }
+    else {
+      if ((face & 2) != 0) { let c = vec2f(ax - 0.062, l.y - 1.603); base = mix(base, vec3f(0.92, 0.45, 0.42), 0.4 * (1.0 - smoothstep(0.0, 0.028, length(c)))); }
+      if ((face & 1) != 0 && l.y < 1.598 - (0.1 - ax) * 0.05) { base = v.colB; }
+      if ((face & 4) != 0 && abs(l.y - 1.596) < 0.008 && ax < 0.04) { base = v.colB; }
+    }
+  }
+  // soot, wet, ice, fire and a struck flash over the part's own colour, then the light
+  var a = base;
+  let ch = v.fx.y;
+  a = mix(a, a * vec3f(0.50, 0.36, 0.24), smoothstep(0.0, 0.45, ch));
+  a = mix(a, vec3f(0.032, 0.03, 0.028), smoothstep(0.3, 1.0, ch) * 0.93);
+  a *= 1.0 - 0.38 * v.fx.w;
+  a = mix(a, a * vec3f(0.55, 0.32, 0.16), v.fx.x * 0.7);
+  a = mix(a, vec3f(0.70, 0.85, 0.98), v.fx.z * 0.72);
+  let gloss = v.fx2.y + v.fx.w * 0.4 + v.fx.z * 1.1;
+  let t = F.cam.w;
+  let fl = 0.62 + 0.38 * sin(t * 19.0 + v.fx2.z * 50.0 + v.world.y * 7.0) * sin(t * 7.3 + v.fx2.z * 21.0 + v.world.x * 5.0);
+  var glow = v.fx.x * vec3f(3.6, 1.2, 0.2) * (0.25 + 0.75 * v.lu.y) * fl;
+  let hurt = clamp(v.fx2.x, 0.0, 1.0);
+  glow += hurt * vec3f(2.2, 0.22, 0.14);
+  a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
+  return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
 }
 `;
 
