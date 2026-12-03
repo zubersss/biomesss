@@ -226,6 +226,8 @@ const BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub };
 const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
 // How far each kind is drawn (m). Small plants shrink away over the last quarter, so nothing pops.
 const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430 };
+// What a place's forests are, seen from afar (the ground paints their crowns: see wgsl/painted.js)
+const CROWN_STYLE = { snow: 1, prairie: 2, desert: 3 };
 
 export const PLANTS = /* wgsl */`
 ${FRAME}
@@ -409,6 +411,9 @@ export class Plants {
 
   async load(map, hdrFormat, depthState) {
     const { device, sim, lFrame, sLin, paintTex } = this.engine;
+    // the kind of tree whose crowns the ground paints from afar (the crown colour's w: 1 pines, 2 broad-leaved, 3 palms;
+    // 0 where no trees grow is left as the engine set it)
+    if (this.engine.farView && this.engine.farView[3] > 0.5) this.engine.farView[3] = CROWN_STYLE[map.meta.id] || 2;
     const pl = map.plants;
     if (!pl || !pl.data.length) return false;
     // one vertex buffer and one index buffer for all kinds
