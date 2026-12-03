@@ -160,7 +160,7 @@ for (const v of views) {
   }
   await h.shot(v);
   out[v] = await count();
-  { const fl = e.farLight; out[v].farLight = { reaches: fl.reaches, cell: fl.cell, margin: fl.cell ? Math.round(32 + ((1 << fl.reaches) + 1.5 * fl.reaches + 3) * fl.cell) : 0, window: g.map.size, sun: fl.sun && fl.sun.map(x => +x.toFixed(2)) }; }
+  { const fl = e.farLight; out[v].farLight = { reaches: fl.reaches, cell: fl.cell, margin: fl.cell ? Math.round(fl._margin()) : 0, relief: Math.round(fl.relief || 0), window: g.map.size, sun: fl.sun && fl.sun.map(x => +x.toFixed(2)) }; }
   if (ab) out[v].ab = await compare();
 }
 tgt.destroy(); dep.destroy(); rb.destroy();

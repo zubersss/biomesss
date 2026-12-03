@@ -248,6 +248,19 @@ export class FarLight {
     return u;
   }
 
+  // The pack's margin (m): how far in from the window's edge a shadow cast by land outside it can reach, so that g is
+  // exactly 1 beyond it. The casting cells lie up to 32 m inside the edge. The passes carry a value at most their
+  // reaches (2^reaches - 1 cells) plus a cell and a half of sideways spread from each bilinear read; and a value
+  // carried d m has dropped by the sun's climb times d (less that spread), so it shades nothing (t under 1 m, see PACK)
+  // once that drop is more than the whole world's relief. The lesser of the two, and the cells a pixel reads round it.
+  _margin() {
+    const s = this.sun, spread = (1.5 * this.reaches + 3) * this.cell;
+    const climb = Math.max(s[1], 0) / Math.max(Math.hypot(s[0], s[2]), 1e-3);       // (as _params: the march's own)
+    const byReach = ((1 << this.reaches) - 1) * this.cell;
+    const byRelief = climb > 0 ? this.relief / climb : Infinity;
+    return 32 + Math.min(byReach, byRelief) + spread;
+  }
+
   // Each frame, before the picture: starts the work over when the sun has turned or the window has moved, and
   // encodes the next pass or two of it. now: every pass at once (while loading, in tests). timer, slot: the GPU's
   // stopwatch and this pass's slot in it, marked as run only on the frames a pass is really encoded (on the others
@@ -263,10 +276,7 @@ export class FarLight {
       this.reaches = Math.min(10, Math.max(1, Math.ceil(Math.log2(this.relief / (climb * this.cell) + 1))));
       const all = new Float32Array(64 * 13);
       for (let i = 0; i < 12; i++) all.set(this._params(i >= 1 && i <= 10 ? 1 << (i - 1) : 0), i * 64);
-      // (the pack's margin: how far the passes can carry a shadow in from the cells that cast it, which lie up to 32 m
-      // inside the window's edge: each reach d spreads it d cells and a cell more for its bilinear read; and the cells a
-      // pixel reads round it)
-      all[11 * 64 + 11] = 32 + ((1 << this.reaches) + 1.5 * this.reaches + 3) * this.cell;
+      all[11 * 64 + 11] = this._margin();
       this.device.queue.writeBuffer(this.ubo, 0, all);
       this.next = 0;
     }
