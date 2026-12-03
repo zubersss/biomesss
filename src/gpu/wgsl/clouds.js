@@ -424,10 +424,12 @@ const MAXD = 46000.0;
   r.powderK = 0.75 * (0.5 - 0.5 * r.cosT);
   r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
   r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), 0.7) * 0.42 + F.fog.rgb * 0.05;
-  // a different start along the ray for every pixel and every new march of it: the half-size pixel's own value in a
-  // tile of blue noise (no pattern in space: interleaved gradient noise here showed as a comb of stripes 9-13 pixels
-  // apart on every cloud side; and no clumps, as a plain hash has), stepped on by the golden ratio each time the
-  // same half-size pixel is marched again (every fourth frame), so that its history averages an even spread of starts
+  // a different start along the ray for every pixel and every new march of it: the march pixel's own value in a tile
+  // of blue noise (no pattern in space: interleaved gradient noise here showed as a comb of stripes 9-13 pixels apart
+  // on every cloud side; and no clumps, as a plain hash has, so that the four march samples round each history pixel,
+  // which bound its history, are well spread), plus a quarter for each of its four half-size pixels in turn (the four
+  // together take evenly spread starts), stepped on by the golden ratio each time the same half-size pixel is marched
+  // again (every fourth frame), so that its history averages an even spread of starts
   let bq = vec2i(floor(v.pos.xy)) & vec2i(63);
   let si = u32(R.sub.x + 2.0 * R.sub.y);
   let strat = select(select(0.75, 0.5, si == 3u), select(0.0, 0.25, si == 1u), si < 2u);
