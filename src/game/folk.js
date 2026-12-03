@@ -120,7 +120,7 @@ export class Folk {
   }
   _homeSpot(sx, sz, yaw0) {
     const tries = [];
-    for (const r of [110, 150, 190, 240, 300, 370, 450, 540]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a + r / 20 + (r < 150 ? 40 : 0)]);
+    for (const r of [110, 150, 190, 240, 300, 370, 450, 540]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a * 0.5 + r / 20 + (r < 150 ? 40 : 0)]);
     // the best of the dry gentle spots: in the way the player first looks, near, in sight from the start (its
     // roofs over the land between), out of the giant flowers, and where most of its houses can stand (not among
     // trees: a snowy valley may be wooded nearly everywhere)
@@ -128,16 +128,17 @@ export class Folk {
     for (const [r, a, pen] of tries) {
       const x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
       if (!this._flatDry(x, z, 30, 6)) continue;
-      cand.push([pen + this._wooded(x, z, 45) * 150 + (this._giants(x, z, 40) ? 60 : 0) + (this._giants(x, z, 75) ? 40 : 0) + (this._inSight(sx, sz, x, z) ? 0 : 90), x, z]);
+      let wet = 0; for (let k = 0; k < 12 && !wet; k++) for (const rr of [70, 110, 160]) if (this._water(x + Math.cos(k * 0.52) * rr, z + Math.sin(k * 0.52) * rr) > 0.1) { wet = 1; break; }
+      cand.push([pen + this._wooded(x, z, 45) * 100 + (this._giants(x, z, 40) ? 60 : 0) + (this._giants(x, z, 75) ? 40 : 0) + (this._inSight(sx, sz, x, z) ? 0 : 90) - wet * 30, x, z]);
     }
     cand.sort((p, q) => p[0] - q[0]);
     let best = null, bs = 1e9;
-    for (const [sc0, x, z] of cand.slice(0, 16)) {
+    for (const [sc0, x, z] of cand.slice(0, 60)) {
       const v = { id: 'home', seed: 1234567 + ((this.map.meta.seed || 7) | 0), home: true };
       settleHome(v, this._reader(), this.map.meta.id, x, z);
       const lay = layout(v, this.map.meta.id); let fit = 0;
       for (const L of lay.houses) if (L.style !== 4 && this._fits(L, x + L.x, z + L.z)) fit++;
-      const sc = sc0 - 18 * Math.min(fit, 8);
+      const sc = sc0 - 30 * Math.min(fit, 8);
       if (sc < bs) { bs = sc; best = [x, z]; }
     }
     return best;
@@ -145,8 +146,14 @@ export class Folk {
   // Whether the roofs of a village at (x, z) show over the land from a person standing at (sx, sz)
   _inSight(sx, sz, x, z) {
     const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + 4;
-    for (let k = 1; k < 24; k++) { const t = k / 24; if (m.solidAt(sx + (x - sx) * t, sz + (z - sz) * t) > y0 + (y1 - y0) * t - 0.3) return false; }
-    return true;
+    let trees = 0;
+    for (let k = 1; k < 24; k++) {
+      const t = k / 24, px = sx + (x - sx) * t, pz = sz + (z - sz) * t;
+      if (m.solidAt(px, pz) > y0 + (y1 - y0) * t - 0.3) return false;
+      // (a wood in between hides it too)
+      if (t < 0.85 && m._bilinear(m.soil, px, pz, 4, 3) > 0.5) trees++;
+    }
+    return trees < 3;
   }
   // How much of the land round here (radius r) lies under tree crowns, 0..1 (the map as built)
   _wooded(x, z, r) {
