@@ -143,6 +143,7 @@ export class Engine {
     this.sim.worldPos = this.worldPos;
     // light on the distant land: shadows cast by the whole world, the sky shut out of valleys (see farlight.js)
     this.farLight = new FarLight(this); await this.farLight.load(W, this.worldTex);
+    this.texLimit = this.gpu.texLimit || 16;       // (sampled textures a shader may use on this device; see device.js)
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { verts[k++] = i; verts[k++] = j; }
     const idx = new Uint16Array(GRID * GRID * 6);
@@ -285,12 +286,13 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
       for (const d of this._resolvePass) this.timer.attach(d, nS + 4);
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
+      this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: water depth');
     }
@@ -390,7 +392,7 @@ export class Engine {
     if (timer) timer.begin();
     scene.world.viewW = w; scene.world.viewH = h; scene.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
-    if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir);
+    if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
     // ---- clouds: marched into their own small picture, then settled into this frame's history (with their shadow)
@@ -602,6 +604,7 @@ export class Engine {
 
   destroy() {
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
+    this.farLight?.destroy();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }

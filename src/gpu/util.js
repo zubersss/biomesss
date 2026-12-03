@@ -36,6 +36,13 @@ export const L = {
 // so a breach is a mistake in the game and stops it with a message while loading.
 export const PHONE_LIMITS = { sampledTextures: 16, samplers: 16, storageTextures: 4, storageBuffers: 8, uniformBuffers: 12 };
 
+// The device's own limit on sampled textures per shader (set by device.js from what the device was given; 16 until
+// then). The ground's shader alone may use a 17th, and only where the device grants it (a texture over the limit
+// draws nothing on the phone, silently): today no shader does, so every one is held to 16.
+let texLimit = 16;
+export function setTexLimit(n) { texLimit = Math.max(16, n | 0); }
+export function sampledLimit(label) { return label === 'terrain' && texLimit >= 17 ? 17 : PHONE_LIMITS.sampledTextures; }
+
 export function checkLayout(label, entries, limits = PHONE_LIMITS) {
   const stages = { 1: 'vertex', 2: 'fragment', 4: 'compute' };
   for (const bit of [1, 2, 4]) {
@@ -47,6 +54,14 @@ export function checkLayout(label, entries, limits = PHONE_LIMITS) {
     }
     for (const k in c) if (c[k] > limits[k]) throw new Error(`"${label}" uses ${c[k]} ${k} in its ${stages[bit]} shader; the phone allows ${limits[k]}`);
   }
+}
+
+// The same for a whole pipeline: a shader stage sees every group's bindings at once, so the counts are summed over
+// its layouts (each layout alone can be inside the limits while the shader is not).
+export function checkPipeline(label, layouts) {
+  const entries = [];
+  for (const l of layouts) if (l && l.entries) entries.push(...l.entries);
+  checkLayout(label, entries, { ...PHONE_LIMITS, sampledTextures: sampledLimit(label) });
 }
 
 export function layout(device, label, entries) {
@@ -72,10 +87,12 @@ export async function shader(device, label, code) {
   return m;
 }
 export async function computePipeline(device, label, layouts, code, entryPoint = 'main') {
+  checkPipeline(label, layouts);
   const module = await shader(device, label, code);
   return device.createComputePipelineAsync({ label, layout: device.createPipelineLayout({ bindGroupLayouts: layouts }), compute: { module, entryPoint } });
 }
 export async function renderPipeline(device, label, layouts, code, desc) {
+  checkPipeline(label, layouts);
   const module = await shader(device, label, code);
   return device.createRenderPipelineAsync({
     label, layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
