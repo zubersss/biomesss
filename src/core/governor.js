@@ -61,6 +61,7 @@ const HOLD_MAX = 240;       // a reference reading is held at most this many rea
 const HOLD_FLOOR = 0.08;    // ms: a hold starts only if the reference stage's 4-mean also rose by more than this (timer steps of
                             // 0.065-0.1 ms on a 0.16 ms stage move a 4-mean by 0.075 by chance; a power slowing it 2.3x moves it
                             // 0.2 at full clock, more when clocked down); an ongoing hold needs half of it (and an eighth's rise)
+const SE_K = 0.5;        // the calibration's lean: + half a standard error (ref only falls later, so a low start would stay)
 const LONG = 256, LONG_MIN = 64;   // ref follows down only the mean of the last 256 accepted readings, once it holds 64
 
 // The newest n values, with a mean and the newest taken back (pop). No allocation.
@@ -90,7 +91,7 @@ export class Governor {
     this.refs = new Window(16);               // the last 16 accepted readings of the reference stage (lastRef is their mean)
     this.longRefs = new Window(LONG);         // the last 256 accepted readings (ref follows their mean down)
     this._raw = new Ring(8); this._rest = new Ring(8);   // the newest 8 readings, and busy minus the reference stage
-    this.holdRef = 0; this.holdRest = 0;      // the reference stage and the rest of the work just before a hold began
+    this.holdRef = 0; this.holdRest = 0; this.holdBase = 0;   // the reference stage and the rest of the work just before a hold began; what an ongoing hold is judged against
     this.held = 0; this.heldAt = -1e9; this.heldCount = 0;   // readings held in a row; the frame of the last one held; how many in all
     this.clockMax = 0; this._clkWin = 0; this._clkWins = new Ring(60);   // the highest clock over about the last minute
     // ---- steering on finish time (fallback)
@@ -158,8 +159,9 @@ export class Governor {
   // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
   setReference(ms) { if (ms > 0) this.ref = ms; }
   // The full-clock time from the readings of the loading burst: the mean of those of the last 24 that are at most 1.5x
-  // their median (the clock-up ramp's slow readings and slow strays left out; none can be fast, the stage cannot run
-  // faster than full clock; both timer steps of a stepped reading kept:
+  // their median, or the median + 0.11 ms if more (the clock-up ramp's slow readings and slow strays left out; none
+  // can be fast, the stage cannot run faster than full clock; every timer step a stepped reading takes kept, even in
+  // float32, where 3 steps of 65.5 us read a hair above 1.5 x 2 steps:
   // a trim of the highest and lowest 4 dropped more of the lower step and read 0.1 ms steps on 0.16 ms 9 % high); with
   // fewer than 24 (the software GPU's few frames), the plain mean of what there is. Not a median: timer steps of
   // 0.065-0.1 ms on a 0.16-0.25 ms stage put a median on a step, up to a third off.
@@ -168,8 +170,11 @@ export class Governor {
     if (a.length < 24) return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
     const b = a.slice(-24).sort((x, y) => x - y), med = b[12];
     let sum = 0, n = 0;
-    for (const v of b) if (v <= med * 1.5) { sum += v; n++; }
-    return sum / n;
+    const cut = Math.max(med * 1.5, med + 0.11) + 1e-6;     // (at least one 0.1 ms timer step above, and float32 readings' rounding)
+    for (const v of b) if (v <= cut) { sum += v; n++; }
+    const m = sum / n; let ss = 0;
+    for (const v of b) if (v <= cut) ss += (v - m) * (v - m);
+    return m + SE_K * Math.sqrt(ss / Math.max(1, n - 1) / n);
   }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)
@@ -203,9 +208,10 @@ export class Governor {
       if (this.held) {
         // (an ongoing hold lasts while the stage stays more than an eighth and more than HOLD_FLOOR / 2 slower: half
         // what starts one, so that one timer step of noise in the newest 4 does not end it; once ended it could not
-        // start again, as the slow readings then fill the 4 before)
-        const grew = ref / 4 / this.holdRef;
-        hold = grew > 1.125 && ref / 4 - this.holdRef > HOLD_FLOOR / 2 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+        // start again, as the slow readings then fill the 4 before. Slower than holdBase: the 4 before it began or the
+        // 16-mean then, whichever is more, so that a hold begun on 4 readings that were low by chance ends at once)
+        const grew = ref / 4 / this.holdBase;
+        hold = grew > 1.125 && ref / 4 - this.holdBase > HOLD_FLOOR / 2 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
       } else if (this.frame - this._freshFrom > P.n || this._snapKind === 'up') {
         // the newest 4 against the 4 before them (a step up adds work and makes the phone clock up: neither looks like a hold)
         this.holdRef = refBefore / 4; this.holdRest = before / 4;
@@ -220,7 +226,7 @@ export class Governor {
       }
       // (after a jump nothing is judged for a moment: the phone clocks down hard after it, and the rest of the work fell by half or more)
       if (hold) {
-        if (!this.held) { for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) { this.refs.pop(); this.longRefs.pop(); } this.lastRef = this.refs.mean(); }
+        if (!this.held) { for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) { this.refs.pop(); this.longRefs.pop(); } this.lastRef = this.refs.mean(); this.holdBase = Math.max(this.holdRef, this.lastRef); }
         this.held++; this.heldAt = this.frame; this.heldCount++;
         return;
       }

@@ -31,14 +31,38 @@ Changes:
   timer step of noise released a real power's hold, which then could not restart, since the slow readings filled the
   4 before: a 1.4x power on a stepped timer read a phantom clock-down and stepped quality up 4-5 times; the review's
   sequence, a 1.5x power at half clock on 0.1 ms steps, was never held. The old rule, 25 % for start and ongoing,
-  also lost 1.4x holds on noise.)
+  also lost 1.4x holds on noise.) An ongoing hold is judged against `holdBase`: the larger of the 4 readings before it
+  began and the 16-mean then (after the slow readings that began it are taken back), so that a hold begun on 4
+  readings that were low by chance ends at once (on 0.1 ms steps at a warm clock such holds took 4-8 % of readings).
 - Calibration (`Governor.calibrate`, called from main.js 233-234): the loading burst is 40 frames (was 28), and ref
-  and the load unit are the mean of those of the last 24 readings that are at most 1.5x their median (the clock-up
-  ramp's slow readings and slow strays left out; the stage cannot run faster than full clock, so nothing is cut below).
+  and the load unit are the mean of those of the last 24 readings that are at most max(1.5x their median, median +
+  0.11 ms) + 1e-6 (the clock-up ramp's slow readings and slow strays left out; the stage cannot run faster than full
+  clock, so nothing is cut below; at least one 0.1 ms step above the median is kept, and the float32 rounding of the
+  readings is allowed for), plus half a standard error of those readings (ref only falls later, so a start that is low
+  by chance would stay for the visit; one that is high is corrected by the long window, or errs on the safe side).
   With fewer than 24 readings (the software GPU's 5 frames) the plain mean of what there is. (Second review: the
   first version trimmed the highest and lowest 4, which on 0.1 ms steps dropped more of the lower step than its share
   and left the yardstick 9 % high (0.175 for a true 0.16). The long window could not take it down, as it lowers ref
-  only when the phone runs near full clock, which a warm phone rarely does. Now it ends within 1-3 %.)
+  only when the phone runs near full clock, which a warm phone rarely does. The second reviewer then found that a
+  plain `v <= 1.5 x median` dropped every 3-step reading on 65.5 us steps, because the readings are float32 and 3 steps
+  read 7.5e-9 above 1.5 x 2 steps: 18 % low. Hence the margin and the extra 0.11 ms.)
+  Over 200 loading bursts per row (governor.test, float32 readings, 6-frame ramp, 5 % jitter), calibration / true,
+  mean (lowest), now against the first version's trim of 4 high and 4 low:
+
+  | timer, stage | now | trim |
+  |---|---|---|
+  | 65.5 us, 0.13 ms | 1.013 (0.925) | 1.008 (0.977) |
+  | 65.5 us, 0.16 ms | 1.024 (0.922) | 0.993 (0.845) |
+  | 65.5 us, 0.23 ms | 1.014 (0.913) | 1.001 (0.855) |
+  | 0.1 ms, 0.13 ms | 1.031 (0.855) | 0.919 (0.769) |
+  | 0.1 ms, 0.16 ms | 1.033 (0.891) | 1.035 (0.820) |
+  | 0.1 ms, 0.23 ms | 1.019 (0.897) | 0.957 (0.870) |
+  | none | 1.005 (0.973-0.977) | 1.000 (0.966-0.971) |
+
+  On 0.1 ms steps no estimator over 24 readings keeps every burst above 0.9: a reading there is 0.1 or 0.2, 30-35 %
+  noise, and a mean of 24 swings about 7 %. The trim's worst is better in one row (65.5 us at 0.13 ms).
+  Warm phone for 10 minutes (clock 0.6, never near full clock), 4 bursts each: 65.5 us steps read 0.977, 1.012, 1.012,
+  1.046; 0.1 ms steps 1.129, 1.029, 0.949, 1.029.
 - bench.js: the per-frame clock behind every "work at full clock" figure is `ref / governor.lastRef` (the hooks already
   pass the governor) instead of `ref / this frame's single reading`; `clockOf` uses a mean, not a median. A new report
   line after "full-clock reference" prints the raw reference readings' count, how many different values, and the
@@ -149,7 +173,7 @@ The power is held for 100 % of its frames in every case now (base: 91 % at x1.4)
 - **After merging dev** (0372b23, with sharpen): build 345, all unit tests, move-harness --check and the three
   rehearsals pass again (`errors: none`). bench-dry has no GPU timings, so the new 'raw readings' line does not appear
   there (its block needs busy readings); bench-costs.test checks it.
-- **After the review fix and merging dev again** (3e08dcc, with the sound fix): build 363, governor.test (55 cases),
+- **After the reviews' fixes and merging dev again** (7b84eb0): build 377, governor.test (72 cases),
   bench-costs, flight, powers, lod, makerect, move-harness --check and `bench-dry check` (`errors: none`) pass.
 - **levels-test** prairie and snow: ok at both page sizes, 26 settings each, the new levels included.
 - **Rehearsals** `bench-dry check`, `&benchplace=snow`, `&benchplace=desert`: each `errors: none`.

@@ -32,7 +32,8 @@ class Phone {
     const total = js + busy + 7 + rnd() * 1.5;                        // 7 ms: queueing and the late "finished" signal
     const over = js + busy - (31.5 + rnd() * 2), late = over > 0;
     let read = refMs * refMul;
-    if (this.q) { const b = rnd() * 50 * this.q; read = Math.floor((b + read) / this.q) * this.q - Math.floor(b / this.q) * this.q; }
+    if (this.q) { const qn = Math.round(this.q * 1e6), b = Math.floor(rnd() * 50 * qn), d = Math.round(read * 1e6); read = (Math.floor((b + d) / qn) - Math.floor(b / qn)) * qn / 1e6; }
+    read = Math.fround(read);     // (the game's readings are float32: GpuTimer.ms)
     return { busy, total, interval: late ? 33.333 + 16.667 * Math.max(1, Math.ceil(over / 16.667)) : 33.333, refMs: read };
   }
 }
@@ -358,10 +359,14 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const gauss = () => { const u = Math.max(1e-9, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
   // one reading: the stage's time at this clock, with jitter, between two timestamps rounded down to the quantum
-  const read = (ms, jit, q) => { const d = ms * Math.max(0.2, 1 + jit * gauss()); if (!q) return d; const b = rnd() * q * 50; return Math.floor((b + d) / q) * q - Math.floor(b / q) * q; };
+  // (as the game gets them: integer-ns timestamps, the difference in ms stored in a Float32Array, GpuTimer.ms)
+  const read = (ms, jit, q) => {
+    const d = Math.round(ms * Math.max(0.2, 1 + jit * gauss()) * 1e6); if (!q) return Math.fround(d / 1e6);
+    const qn = Math.round(q * 1e6), b = Math.floor(rnd() * qn * 50); return Math.fround((Math.floor((b + d) / qn) - Math.floor(b / qn)) * qn / 1e6);
+  };
   const oldMid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
   const calib = a => (Governor.calibrate ? Governor.calibrate(a) : oldMid(a));
-  function clockCase({ name, ms = 0.16, jit = 0.05, q = 0, frames = 9000, ramp = 18, spikes = 0, clockAt = () => 1, floor = 0.97, heldMax = 0.01 }) {
+  function clockCase({ name, ms = 0.16, jit = 0.05, q = 0, frames = 9000, ramp = 18, spikes = 0, clockAt = () => 1, floor = 0.97, top = 1.03, heldMax = 0.01 }) {
     // the loading burst: 40 frames, the first `ramp` of them clocking up from 35 %; `spikes` stray slow readings among the rest
     const cal = [];
     for (let i = 0; i < 40; i++) {
@@ -380,7 +385,7 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
       if (f >= 240) { const k = g.clock / c; sum += k; n++; if (f % 30 === 0 && k < lo) lo = k; if (f < 540) { sum8 += k; n8++; } }
     }
     const res = { name, calibration: +calErr.toFixed(3), clock8s: +(sum8 / n8).toFixed(3), clock: +(sum / n).toFixed(3), lowest: +lo.toFixed(3), held: +(g.heldCount / readings).toFixed(4) };
-    const pass = res.calibration > 0.9 && res.calibration < 1.12 && res.clock8s >= floor && res.clock8s <= 1.03 && res.clock >= floor && res.clock <= 1.03 && res.held < heldMax;
+    const pass = res.calibration > 0.9 && res.calibration < Math.max(1.12, top) && res.clock8s >= floor && res.clock8s <= top && res.clock >= floor && res.clock <= top && res.held < heldMax;
     console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify(res));
     return pass;
   }
@@ -395,6 +400,10 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   ok &= clockCase({ name: 'clock: light 0.23 ms, 3 % jitter, 0.1 ms timer steps', ms: 0.23, jit: 0.03, q: 0.1 });
   // a slow drift: the phone's clock sinks to 55 % over two minutes and comes back (the reading must follow, not lag)
   ok &= clockCase({ name: 'clock: slow drift 1 > 0.55 > 1, 5 % jitter, 65.5 us steps', jit: 0.05, q: 0.065536, clockAt: f => 1 - 0.45 * Math.sin(Math.PI * Math.min(1, f / 7200)) ** 2 });
+  // a warm phone for 10 minutes (clock 0.6, never near full clock, so the long window never corrects the yardstick:
+  // the clock reads as true as the calibration), four loading bursts each: within 0.9-1.1 (0.88-1.15 on 0.1 ms steps)
+  for (const q of [0.065536, 0.1]) for (let k = 0; k < 4; k++)
+    ok &= clockCase({ name: `clock: warm phone 10 min, light 0.16 ms, ${(q * 1000).toFixed(1)} us steps, burst ${k + 1}`, jit: 0.05, q, ramp: 6, frames: 18000, clockAt: () => 0.6, floor: q >= 0.1 ? 0.88 : 0.9, top: q >= 0.1 ? 1.15 : 1.1, heldMax: q >= 0.1 ? 0.02 : 0.01 });
   // the burst's ramp runs long (22 of 40 frames) and three stray slow readings land among the rest
   ok &= clockCase({ name: 'clock: calibration with ramp outliers', jit: 0.05, ramp: 22, spikes: 3 });
   // the calibration alone: past the ramp and stray readings, within 3 % (the median of 12 lands on a timer step)
@@ -403,10 +412,38 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
     // (true 0.16 ms read with 0.1 ms steps: 60 % read 0.2, 40 % read 0.1; and slow strays at 0.4-0.6)
     const c = calib(a), soft = Governor.calibrate ? Governor.calibrate([0.2, 0.3]) : 0;
     // (a trim of the highest and lowest 4 read 0.175 here, 9 % high: it dropped more 0.1s than their share)
-    const pass = Math.abs(c / 0.16 - 1) < 0.05 && Math.abs(c - 0.16) < Math.abs(oldMid(a) - 0.16) && Math.abs(soft - 0.25) < 1e-9;
+    const pass = Math.abs(c / 0.16 - 1) < 0.08 && Math.abs(c - 0.16) < Math.abs(oldMid(a) - 0.16) && Math.abs(soft - 0.25) < 1e-9;
     console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'calibration: mean of the last 24 up to 1.5x their median', got: +c.toFixed(4), medianOf12: oldMid(a), softwareMean: soft }));
     ok &= pass;
   }
+}
+
+// ---- the calibration over many loading bursts (second review of gov-knobs): float32 readings of 65.5 us and 0.1 ms
+// timer steps (and none) on 0.13 / 0.16 / 0.23 ms stages; 40 frames, the first 6 clocking up from 35 %, 5 % jitter.
+// 200 bursts each: the mean within 0.95-1.05 of true, none under 0.9 (0.85 on 0.1 ms steps). (The trim of 4 high and 4 low, the first
+// version's, is printed beside it.)
+{
+  let seed = 23; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const gauss = () => { const u = Math.max(1e-9, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const read = (ms, q) => { const d = Math.round(ms * (1 + 0.05 * gauss()) * 1e6); if (!q) return Math.fround(d / 1e6); const qn = Math.round(q * 1e6), b = Math.floor(rnd() * qn * 50); return Math.fround((Math.floor((b + d) / qn) - Math.floor(b / qn)) * qn / 1e6); };
+  const trim = a => { const b = a.slice(-24).sort((x, y) => x - y).slice(4, 20); return b.reduce((x, y) => x + y, 0) / b.length; };
+  const rows = [];
+  let pass = true;
+  for (const q of [0.065536, 0.1, 0]) for (const ms of [0.13, 0.16, 0.23]) {
+    let sum = 0, lo = 9, hi = 0, tsum = 0, tlo = 9;
+    for (let k = 0; k < 200; k++) {
+      const cal = new Float32Array(40);
+      for (let i = 0; i < 40; i++) cal[i] = read(ms / (i < 6 ? 0.35 + 0.65 * i / 6 : 1), q);
+      const c = Governor.calibrate(Array.from(cal)) / ms, t = trim(Array.from(cal)) / ms;
+      sum += c; lo = Math.min(lo, c); hi = Math.max(hi, c); tsum += t; tlo = Math.min(tlo, t);
+    }
+    const row = { q: q ? +(q * 1000).toFixed(1) + ' us' : 'none', ms, mean: +(sum / 200).toFixed(3), lowest: +lo.toFixed(3), highest: +hi.toFixed(3), trimMean: +(tsum / 200).toFixed(3), trimLowest: +tlo.toFixed(3) };
+    // (on 0.1 ms steps one reading is 0.1 or 0.2: 30-35 % noise, and a mean of 24 swings 7 %: none under 0.85 there)
+    rows.push(row); if (!(row.mean >= 0.95 && row.mean <= 1.05 && row.lowest >= (q >= 0.1 ? 0.85 : 0.9))) pass = false;
+  }
+  console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'calibration over 200 bursts, float32 readings' }));
+  for (const r of rows) console.log('     ' + JSON.stringify(r));
+  ok &= pass;
 }
 
 // ---- the knob table's new levels (gov-knobs): clouds 4 levels (10 steps last), far 4 levels (worldShape off last)
