@@ -235,46 +235,98 @@ export class Sim {
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     await this.build(progress);
     this.reset();
+    await this._loadMove();
   }
 
   // What a field (or a picture that never changes) holds as the map was built, over a rectangle of its cells
   // (r: { i0, j0, w, h }); f: the field's cells per side, depth its layers. Returns the data, or null for all zeros.
-  makeRect(name, fn, depth, r) {
-    const map = this.map, n = this.n, { i0, j0, w, h } = r, W = w * h;
-    const lp = this.lapse, t0 = map.meta.airTemp, cold = map.meta.coldest === undefined ? -40 : map.meta.coldest;
-    const each = (ch, Arr, fn2) => { const d = new Arr(W * ch); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) fn2(d, (j * w + i) * ch, (j0 + j) * n + i0 + i); return d; };
+  makeRect(name, fn, depth, r) { return this._rect(this.map, name, fn, depth, r); }
+  // The bits of a 32-bit float array (a view of the same memory, kept with the array), and those bits as a 16-bit
+  // float exactly as toHalf (util.js) makes them (it goes through the same bits).
+  static _bitsOf(a) {
+    const m = Sim._bits || (Sim._bits = new WeakMap());
+    let b = m.get(a); if (!b) { const f = a instanceof Float32Array ? a : Float32Array.from(a); b = new Uint32Array(f.buffer, f.byteOffset, f.length); m.set(a, b); }
+    return b;
+  }
+  static _h16(x) {
+    const sign = (x >>> 16) & 0x8000, exp = ((x >>> 23) & 0xff) - 112; let man = x & 0x7fffff;
+    if (exp <= 0) { if (exp < -10) return sign; man = (man | 0x800000) >> (1 - exp); return sign | ((man + 0x1000) >> 13); }
+    if (exp >= 31) return sign | 0x7c00;
+    return sign | (exp << 10) | ((man + 0x1000) >> 13);
+  }
+  // toHalf(b / 255) for every byte b
+  static _byteHalves() { if (!Sim._b255) { const t = new Uint16Array(256); for (let b = 0; b < 256; b++) t[b] = toHalf(b / 255); Sim._b255 = t; } return Sim._b255; }
+
+  // The same, from any map of the window's size (the window as it will be after a move: see shiftAhead). One plain
+  // loop per field, no closures (a closure per cell made this the slow part of every window move).
+  _rect(map, name, fn, depth, r) {
+    const n = this.n, { i0, j0, w, h } = r, W = w * h;
     const ly = map.layers, so = map.soil, ice = map.ice, g = map.ground, t = Sim.halfTable;
+    // (the 32-bit floats read as their bits, and turned into 16-bit ones as toHalf does)
+    const h16 = Sim._h16, lyB = Sim._bitsOf(ly), soB = Sim._bitsOf(so), iceB = ice && Sim._bitsOf(ice), b255 = Sim._byteHalves();
     switch (name) {
-      case 'L': return each(4, Uint16Array, (d, o, k) => { d[o] = toHalf(ly[k * 4]); d[o + 1] = toHalf(ly[k * 4 + 1]); d[o + 2] = toHalf(ly[k * 4 + 2]); });
-      case 'D': return each(1, Float32Array, (d, o, k) => { d[o] = ly[k * 4 + 3]; });
+      case 'L': { const d = new Uint16Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const q = k * 4; d[o] = h16(lyB[q]); d[o + 1] = h16(lyB[q + 1]); d[o + 2] = h16(lyB[q + 2]); }
+        return d; }
+      case 'D': { const d = new Float32Array(W);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o++) d[o] = ly[k * 4 + 3];
+        return d; }
       // the solid surface must agree exactly with what the 16-bit sand and snow hold
-      case 'H': return each(1, Float32Array, (d, o, k) => { d[o] = g[k] + t[toHalf(ly[k * 4])] + t[toHalf(ly[k * 4 + 1])] + (ice ? t[toHalf(ice[k])] : 0); });
-      case 'V': return each(4, Uint16Array, (d, o, k) => { d[o + 3] = toHalf(ly[k * 4 + 3]); if (ice) d[o + 2] = toHalf(ice[k]); });
+      case 'H': { const d = new Float32Array(W);
+        if (ice) { for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o++) d[o] = g[k] + t[h16(lyB[k * 4])] + t[h16(lyB[k * 4 + 1])] + t[h16(iceB[k])]; }
+        else { for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o++) d[o] = g[k] + t[h16(lyB[k * 4])] + t[h16(lyB[k * 4 + 1])] + 0; }
+        return d; }
+      case 'V': { const d = new Uint16Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { d[o + 3] = h16(lyB[k * 4 + 3]); if (ice) d[o + 2] = h16(iceB[k]); }
+        return d; }
       // (the air cools with height; on the highest peaks of a world no colder than the place's coldest)
-      case 'S': return each(4, Uint16Array, (d, o, k) => { d[o] = toHalf(so[k * 4 + 2]); d[o + 1] = toHalf(Math.max(cold, t0 - Math.max(0, g[k]) * lp)); d[o + 2] = toHalf(so[k * 4]); });
-      case 'X': return each(4, Uint16Array, (d, o, k) => { d[o + 1] = toHalf(so[k * 4 + 3]); });
-      case 'G': case 'ground': return each(1, Float32Array, (d, o, k) => { d[o] = g[k]; });
+      case 'S': { const d = new Uint16Array(W * 4), lp = this.lapse, t0 = map.meta.airTemp, cold = map.meta.coldest === undefined ? -40 : map.meta.coldest;
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const gk = g[k]; d[o] = h16(soB[k * 4 + 2]); d[o + 1] = toHalf(Math.max(cold, t0 - Math.max(0, gk) * lp)); d[o + 2] = h16(soB[k * 4]); }
+        return d; }
+      case 'X': { const d = new Uint16Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) d[o + 1] = h16(soB[k * 4 + 3]);
+        return d; }
+      case 'G': case 'ground': { const d = new Float32Array(W);
+        for (let j = 0; j < h; j++) d.set(g.subarray((j0 + j) * n + i0, (j0 + j) * n + i0 + w), j * w);
+        return d; }
       // flowers: as thick as the map says, with all their petals
-      case 'B': { const bl = map.bloom; if (!bl) return null; const one = toHalf(1); return each(4, Uint16Array, (d, o, k) => { if (bl[k]) { d[o] = toHalf(bl[k] / 255); d[o + 1] = one; } }); }
-      case 'Gr': { const tl = map.tall; if (!tl) return null; return each(4, Uint16Array, (d, o, k) => { if (tl[k]) d[o] = toHalf(tl[k] / 255); }); }
+      case 'B': { const bl = map.bloom; if (!bl) return null; const one = toHalf(1), d = new Uint16Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const b = bl[k]; if (b) { d[o] = b255[b]; d[o + 1] = one; } }
+        return d; }
+      case 'Gr': { const tl = map.tall; if (!tl) return null; const d = new Uint16Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const b = tl[k]; if (b) d[o] = b255[b]; }
+        return d; }
       case 'wind': { const d = new Uint16Array(W * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let q = 0; q < W; q++) { d[q * 4] = wx; d[q * 4 + 1] = wz; } return d; }
       case 'grav': { const d = new Uint16Array(W * 4), one = toHalf(1); for (let q = 0; q < W; q++) d[q * 4] = one; return d; }
       // lit everywhere to begin with; the shadows grow in over the first frames
       case 'Sh': { const s2 = n / fn, d = new Uint16Array(W * 4);
-        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const c = ((j0 + j) * s2) * n + (i0 + i) * s2, hh = toHalf(g[c] + ly[c * 4] + ly[c * 4 + 1]), o = (j * w + i) * 4; d[o] = hh; d[o + 2] = hh; d[o + 3] = hh; }
+        for (let j = 0, o = 0; j < h; j++) for (let i = 0; i < w; i++, o += 4) { const c = ((j0 + j) * s2) * n + (i0 + i) * s2, hh = toHalf(g[c] + ly[c * 4] + ly[c * 4 + 1]); d[o] = hh; d[o + 2] = hh; d[o + 3] = hh; }
         return d; }
       // as built: fuel, crowns, flowers, grass (what bloom and rewind bring back)
-      case 'orig': { const bl = map.bloom, tl = map.tall; return each(4, Uint8Array, (d, o, k) => { d[o] = Math.round(255 * Math.min(1, so[k * 4])); d[o + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3])); d[o + 2] = bl ? bl[k] : 0; d[o + 3] = tl ? tl[k] : 0; }); }
+      // (x as a byte: what Math.round(255 * Math.min(1, x)) gives, without the calls for the usual 0 < x < 1)
+      case 'orig': { const bl = map.bloom, tl = map.tall, d = new Uint8Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) {
+          const a = so[k * 4], c = so[k * 4 + 3];
+          d[o] = a >= 1 ? 255 : a > 0 ? (a * 255 + 0.5) | 0 : Math.round(255 * a);
+          d[o + 1] = c >= 1 ? 255 : c > 0 ? (c * 255 + 0.5) | 0 : Math.round(255 * c);
+          d[o + 2] = bl ? bl[k] : 0; d[o + 3] = tl ? tl[k] : 0;
+        }
+        return d; }
       // ... and the sand, snow, water and ice as built (what turning time back brings back)
-      case 'L0': return each(4, Uint16Array, (d, o, k) => { d[o] = toHalf(ly[k * 4]); d[o + 1] = toHalf(ly[k * 4 + 1]); d[o + 2] = toHalf(ly[k * 4 + 3]); d[o + 3] = ice ? toHalf(ice[k]) : 0; });
+      case 'L0': { const d = new Uint16Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const q = k * 4; d[o] = h16(lyB[q]); d[o + 1] = h16(lyB[q + 1]); d[o + 2] = h16(lyB[q + 3]); d[o + 3] = ice ? h16(iceB[k]) : 0; }
+        return d; }
       // which kind of flower grows here; how tall the grass grew; how damp the water under it keeps the ground
-      case 'kind': { const bk = map.bloomKind, tl = map.tall, dp = map.damp; return each(4, Uint8Array, (d, o, k) => { if (bk) d[o] = bk[k]; if (tl) d[o + 1] = tl[k]; if (dp) d[o + 2] = dp[k]; }); }
+      case 'kind': { const bk = map.bloomKind, tl = map.tall, dp = map.damp, d = new Uint8Array(W * 4);
+        for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { if (bk) d[o] = bk[k]; if (tl) d[o + 1] = tl[k]; if (dp) d[o + 2] = dp[k]; }
+        return d; }
     }
     return null;
   }
   writeRect(tex, fn, depth, bytes, data, r) {
     if (!data) data = this._zeros(r.w * r.h * depth * bytes);
     this.device.queue.writeTexture({ texture: tex, origin: [r.i0, r.j0, 0] }, data, { bytesPerRow: r.w * bytes, rowsPerImage: r.h }, [r.w, r.h, depth]);
+    this.wake?.();
   }
   _zeros(bytes) { if (!this._z || this._z.byteLength < bytes) this._z = new Uint8Array(bytes); return this._z.subarray(0, bytes); }
   // How many metres one cell of a field covers (the air box and its map on the ground are twice the map's width).
@@ -295,6 +347,41 @@ export class Sim {
     this.steps = 0; this.probeReady = false; this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule];
   }
 
+  // What the window's moves, the count of changes before one, and the houses' fuel need, made while loading (so
+  // nothing is compiled or allocated during play): the three pipelines (with the async call, in parallel), the
+  // scratch pictures a move goes through (in this.scratch, one per format of the pictures that never change), and
+  // the buffers and textures (in this._moveRes; the same objects are kept under their old names on the Sim).
+  async _loadMove() {
+    const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
+    this.scratch = this.scratch || {};
+    // (only where the window can move: a world; shift() makes any missing one itself)
+    if (this.map.world) for (const st of this.stills) { const fmt = st.tex.format; if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: 'scratch ' + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); }
+    // the particles moved with the window
+    this.shiftUBO = uniformBuffer(device, 'particles move', 4);
+    const lay = layout(device, 'particles move', [L.ubo(0, 'c'), L.buf(1, 'c')]);
+    this.bgShift = bindGroup(device, 'particles move', lay, [this.shiftUBO, this.particleBuf]);
+    // the count of changed cells per piece (see _census1)
+    const ents = [];
+    for (let i = 0; i < 12; i++) ents.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } });
+    ents.push({ binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, { binding: 13, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } });
+    this.cLay = device.createBindGroupLayout({ label: 'changes', entries: ents });
+    this.cBuf = device.createBuffer({ label: 'changes', size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    this.cRead = device.createBuffer({ label: 'changes read', size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.cUBO = device.createBuffer({ label: 'changes', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.cUBO, 0, new Uint32Array([n, TILE_CELLS, T, 2]));
+    // the houses' fuel (see addFuel)
+    const atlas = label => device.createTexture({ label, size: [64, 64], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const buf = label => device.createBuffer({ label, size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.fuelTex = atlas('fuel atlas'); this.fuelTexL = atlas('fuel atlas (snow)');
+    this.fuelBuf = buf('fuel rects'); this.fuelBufL = buf('fuel rects (snow)');
+    this._moveRes = { shiftUBO: this.shiftUBO, cBuf: this.cBuf, cRead: this.cRead, cUBO: this.cUBO, fuelTex: this.fuelTex, fuelTexL: this.fuelTexL, fuelBuf: this.fuelBuf, fuelBufL: this.fuelBufL };
+    [this.pShift, this.cPipe, this.fuelPipe] = await Promise.all([
+      device.createComputePipelineAsync({ label: 'particles move', layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ label: 'particles move', code: SHIFT_PARTICLES }), entryPoint: 'main' } }),
+      device.createComputePipelineAsync({ label: 'changes', layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: 'changes', code: CHANGES }), entryPoint: 'main' } }),
+      device.createComputePipelineAsync({ label: 'house fuel', layout: 'auto', compute: { module: device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL }), entryPoint: 'main' } }),
+    ]);
+  }
+
   // The window has moved through the world by (dx, dz) metres (whole steps; the map's arrays are already moved
   // along and filled): every field is moved along with it on the GPU, and what comes in is set as the map has it,
   // as reset() would. Fields are moved within their own two copies (the current one into the other, shifted, then
@@ -302,35 +389,29 @@ export class Sim {
   shift(dx, dz) {
     this.folkGen++;
     const { device } = this, n = this.n;
-    const strips = (fn, cellM) => {
-      const di = Math.round(dx / cellM), dj = Math.round(dz / cellM), out = [];
-      if (di > 0) out.push({ i0: fn - di, j0: 0, w: di, h: fn }); else if (di < 0) out.push({ i0: 0, j0: 0, w: -di, h: fn });
-      if (dj > 0) out.push({ i0: 0, j0: fn - dj, w: fn, h: dj }); else if (dj < 0) out.push({ i0: 0, j0: 0, w: fn, h: -dj });
-      return { di, dj, out };
-    };
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
-    const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), fills = [], othOf = {};
+    const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), othOf = {};
     const s = this.steps, k = this.schedule;
     for (const f of Object.values(this.fields)) {
       if (f.name === 'Fi') continue;                  // (the fine window wraps round: a step is a whole number of its widths)
-      const { di, dj, out } = strips(f.n, this._fieldCell(f)), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
+      const { di, dj } = this._strips(f.n, this._fieldCell(f), dx, dz), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
       moved(enc1, cur, oth, f.n, f.depth, di, dj); othOf[f.name] = oth;
-      for (const r of out) fills.push([oth, f, r]);
       enc2.copyTextureToTexture({ texture: oth }, { texture: cur }, f.dims);
     }
-    if (!this.scratch) this.scratch = {};
-    const stillFills = [];
     for (const st of this.stills) {
-      const fmt = st.tex.format;
+      const fmt = st.tex.format, { di, dj } = this._strips(n, this.map.cell, dx, dz);
       if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: 'scratch ' + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
-      const { di, dj, out } = strips(n, this.map.cell);
       moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
       enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
-      for (const r of out) stillFills.push([st, r]);
     }
     device.queue.submit([enc1.finish()]);
-    for (const [t, f, r] of fills) this.writeRect(t, f.n, f.depth, BYTES[f.format], this.makeRect(f.name, f.n, f.depth, r), r);
-    for (const [st, r] of stillFills) this.writeRect(st.tex, n, 1, st.bytes, this.makeRect(st.name, n, 1, r), r);
+    // what comes in, as the map has it: worked out ahead of the move if it could be (see shiftAhead), else now
+    const job = this._ahead, ready = job && job.key === this._aheadKey(dx, dz) && job.i >= job.list.length && this._isMap(job.next) ? job.data : null;
+    this._ahead = null;
+    for (const it of this._shiftList(dx, dz)) {
+      const data = ready && ready.has(it.id) ? ready.get(it.id) : this.makeRect(it.name, it.fn, it.depth, it.r);
+      this.writeRect(it.field ? othOf[it.name] : it.still.tex, it.fn, it.depth, it.bytes, data, it.r);
+    }
     // (the pieces coming back that the player had changed: as they were when the window left them)
     if (this.kept.size) this._restore(dx, dz, othOf);
     device.queue.submit([enc2.finish()]);
@@ -350,15 +431,53 @@ export class Sim {
     }
     this.coverGen = (this.coverGen || 0) + 1;            // (a read-back already on its way is about where the window was)
     this.probeReady = false; this.probeHold = 3;
+    this.wake?.();
+  }
+  // The strips of a field (fn cells per side, cellM metres each) that a move of (dx, dz) m brings in: { di, dj, out: [rect] }.
+  _strips(fn, cellM, dx, dz) {
+    const di = Math.round(dx / cellM), dj = Math.round(dz / cellM), out = [];
+    if (di > 0) out.push({ i0: fn - di, j0: 0, w: di, h: fn }); else if (di < 0) out.push({ i0: 0, j0: 0, w: -di, h: fn });
+    if (dj > 0) out.push({ i0: 0, j0: fn - dj, w: fn, h: dj }); else if (dj < 0) out.push({ i0: 0, j0: 0, w: fn, h: -dj });
+    return { di, dj, out };
+  }
+  // Every rectangle a move of (dx, dz) m fills from the map, in the order shift() writes them: the fields' (into
+  // their other copy), then the pictures that never change.
+  // (each strip in pieces of at most PIECE cells, so that working one out ahead is a short job)
+  _shiftList(dx, dz) {
+    const list = [], n = this.n, PIECE = 32768;
+    const pieces = (r, push) => {
+      if (r.h >= r.w) { const s = Math.max(1, Math.floor(PIECE / r.w)); for (let j = 0; j < r.h; j += s) push({ i0: r.i0, j0: r.j0 + j, w: r.w, h: Math.min(s, r.h - j) }); }
+      else { const s = Math.max(1, Math.floor(PIECE / r.h)); for (let i = 0; i < r.w; i += s) push({ i0: r.i0 + i, j0: r.j0, w: Math.min(s, r.w - i), h: r.h }); }
+    };
+    const id = (r) => r.i0 + ' ' + r.j0 + ' ' + r.w + ' ' + r.h;
+    for (const f of Object.values(this.fields)) {
+      if (f.name === 'Fi') continue;
+      for (const r0 of this._strips(f.n, this._fieldCell(f), dx, dz).out) pieces(r0, r => list.push({ id: 'f ' + f.name + ' ' + id(r), field: f, name: f.name, fn: f.n, depth: f.depth, bytes: BYTES[f.format], r }));
+    }
+    for (const st of this.stills) for (const r0 of this._strips(n, this.map.cell, dx, dz).out) pieces(r0, r => list.push({ id: 's ' + st.name + ' ' + id(r), still: st, name: st.name, fn: n, depth: 1, bytes: st.bytes, r }));
+    return list;
+  }
+  _aheadKey(dx, dz) { return dx + ',' + dz + '|' + this.resetGen; }
+  // Whether m holds the very arrays the map holds now (the strips worked out from it are then the map's).
+  _isMap(m) { const a = this.map; for (const k of ['ground', 'layers', 'soil', 'ice', 'bloom', 'bloomKind', 'tall', 'damp']) if ((m[k] || null) !== (a[k] || null)) return false; return true; }
+  // Before a move of (dx, dz) m: works out what the strips coming in will hold, from `next` (the window's arrays as
+  // they will be after the move: stream.next), a rectangle at a time until performance.now() passes `until` (at
+  // least one each call). True once all are done. shift() uses them only if the map then holds exactly next's
+  // arrays (stream.move swapped them in), the move is the same and the world was not reset since; otherwise it
+  // works them out itself, as before.
+  shiftAhead(next, dx, dz, until) {
+    const key = this._aheadKey(dx, dz);
+    let job = this._ahead;
+    if (!job || job.key !== key || job.next !== next) job = this._ahead = { key, next, list: this._shiftList(dx, dz), i: 0, data: new Map() };
+    while (job.i < job.list.length) {
+      const it = job.list[job.i++];
+      job.data.set(it.id, this._rect(next, it.name, it.fn, it.depth, it.r));
+      if (performance.now() > until) break;
+    }
+    return job.i >= job.list.length;
   }
   _shiftParticles(dx, dz) {
     const { device } = this;
-    if (!this.pShift) {
-      this.shiftUBO = uniformBuffer(device, 'particles move', 4);
-      const lay = layout(device, 'particles move', [L.ubo(0, 'c'), L.buf(1, 'c')]);
-      this.bgShift = bindGroup(device, 'particles move', lay, [this.shiftUBO, this.particleBuf]);
-      this.pShift = device.createComputePipeline({ label: 'particles move', layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ code: SHIFT_PARTICLES }), entryPoint: 'main' } });
-    }
     const u = this.shiftUBO.data; u[0] = dx; u[1] = dz; u[2] = this.map.size; device.queue.writeBuffer(this.shiftUBO, 0, u);
     const enc = device.createCommandEncoder({ label: 'particles move' }), pass = enc.beginComputePass();
     pass.setPipeline(this.pShift); pass.setBindGroup(0, this.bgShift); pass.dispatchWorkgroups(Math.ceil(this.maxParticles / 64)); pass.end();
@@ -397,17 +516,6 @@ export class Sim {
   }
   async _census1() {
     const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
-    if (!this.cPipe) {
-      const ents = [];
-      for (let i = 0; i < 12; i++) ents.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } });
-      ents.push({ binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }, { binding: 13, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } });
-      this.cLay = device.createBindGroupLayout({ label: 'changes', entries: ents });
-      this.cPipe = device.createComputePipeline({ label: 'changes', layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: 'changes', code: CHANGES }), entryPoint: 'main' } });
-      this.cBuf = device.createBuffer({ label: 'changes', size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-      this.cRead = device.createBuffer({ label: 'changes read', size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      this.cUBO = device.createBuffer({ label: 'changes', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      device.queue.writeBuffer(this.cUBO, 0, new Uint32Array([n, TILE_CELLS, T, 2]));
-    }
     const views = ['H', 'D', 'V', 'L', 'S', 'X', 'E', 'B', 'Gr'].map(k => this.view(k)).concat([this.tGround.view, this.tL0.view, this.tOrig.view]);
     const bg = device.createBindGroup({ label: 'changes', layout: this.cLay, entries: views.map((v, i) => ({ binding: i, resource: v })).concat([{ binding: 12, resource: { buffer: this.cBuf } }, { binding: 13, resource: { buffer: this.cUBO } }]) });
     const enc = device.createCommandEncoder({ label: 'changes' });
@@ -454,6 +562,7 @@ export class Sim {
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
       this.restored = (this.restored || 0) + 1;
     }
+    this.wake?.();
   }
 
   destroy() {
@@ -657,14 +766,6 @@ export class Sim {
   // at most 8 x 8 cells, at most 64 at a time. Never lowers what is there.
   addFuel(rects) {
     const { device } = this; if (!rects.length) return;
-    if (!this.fuelPipe) {
-      const atlas = label => device.createTexture({ label, size: [64, 64], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-      const buf = label => device.createBuffer({ label, size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-      this.fuelTex = atlas('fuel atlas'); this.fuelTexL = atlas('fuel atlas (snow)');
-      this.fuelBuf = buf('fuel rects'); this.fuelBufL = buf('fuel rects (snow)');
-      const mod = device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL });
-      this.fuelPipe = device.createComputePipeline({ label: 'house fuel', layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
-    }
     const n = this.n, list = rects.slice(0, 64), enc = device.createCommandEncoder({ label: 'house fuel' });
     // the fuel (and dry timber) into S; the snow off the house's ground in L
     for (const [field, atlas, buffer, which] of [[this.fields.S, this.fuelTex, this.fuelBuf, 0], [this.fields.L, this.fuelTexL, this.fuelBufL, 1]]) {
@@ -681,6 +782,7 @@ export class Sim {
       const pass = enc.beginComputePass(); pass.setPipeline(this.fuelPipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(list.length); pass.end();
     }
     device.queue.submit([enc.finish()]);
+    this.wake?.();
   }
 
   // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.
