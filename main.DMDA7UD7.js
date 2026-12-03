@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.N4775QWO.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.TXV7AHMR.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -386,6 +386,54 @@ var Powers = class {
   }
   setMap(map2) {
     this.map = map2;
+  }
+  // The window the simulation holds has moved through the world by (dx, dz) m: everything held in its coordinates
+  // moves the other way.
+  shift(dx, dz) {
+    const b = this.b;
+    for (let i = 0; i < 8; i++) {
+      const k = i * 12;
+      b[k] -= dx;
+      b[k + 1] -= dz;
+      b[k + 8] -= dx;
+      b[k + 9] -= dz;
+    }
+    for (const p of this.pulses) {
+      p.args[0] -= dx;
+      p.args[1] -= dz;
+      p.args[10] -= dx;
+      p.args[11] -= dz;
+    }
+    this.sky.rainX -= dx;
+    this.sky.rainZ -= dz;
+    this.reticle.x -= dx;
+    this.reticle.z -= dz;
+    this.hole.x -= dx;
+    this.hole.z -= dz;
+    for (let i = 0; i < 4; i++) {
+      this.bolts[i * 4] -= dx;
+      this.bolts[i * 4 + 2] -= dz;
+    }
+    for (let i = 0; i < this.fogs.length / 4; i++) {
+      this.fogs[i * 4] -= dx;
+      this.fogs[i * 4 + 1] -= dz;
+    }
+    this.portals[0] -= dx;
+    this.portals[1] -= dz;
+    this.portals[4] -= dx;
+    this.portals[5] -= dz;
+    for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder]) {
+      o.x -= dx;
+      o.z -= dz;
+    }
+    if (this._chain) {
+      this._chain.x -= dx;
+      this._chain.z -= dz;
+    }
+    if (this.blink) {
+      this.blink.x -= dx;
+      this.blink.z -= dz;
+    }
   }
   reset() {
     this.b.fill(0);
@@ -2028,6 +2076,296 @@ var Governor = class {
   }
 };
 
+// src/world/region.js
+var WORLD = 21504;
+var STEP = 384;
+var view = (x0, z0, n, cell) => ({ x0, z0, n, cell, size: n * cell });
+
+// src/world/scatter.js
+var CHUNK = 96;
+
+// src/world/stream.js
+var TILE_CELLS = 128;
+var MARGIN = 64;
+var CH = { ground: 1, layers: 4, soil: 4, paint: 4, ice: 1, bloom: 1, bloomKind: 1, tall: 1, damp: 1 };
+var WorldStream = class {
+  // meta: the place's (it must be a world); home: the window's corner as loaded (world m); spawn(): a new map worker
+  constructor(meta, x0, z0, spawn, seed = 7) {
+    this.meta = meta;
+    this.seed = seed;
+    this.id = meta.id;
+    this.n = meta.n;
+    this.cell = meta.size / meta.n;
+    this.size = meta.size;
+    this.x0 = x0;
+    this.z0 = z0;
+    this.tiles = /* @__PURE__ */ new Map();
+    this.workers = [];
+    const cores = typeof navigator !== "undefined" && navigator.hardwareConcurrency || 4;
+    const nw = Math.max(1, Math.min(3, cores - 3));
+    for (let i = 0; i < nw; i++) {
+      const w = spawn();
+      w.busy = null;
+      w.onmessage = (e) => this._done(w, e.data);
+      w.onerror = (e) => {
+        const t = w.busy;
+        w.busy = null;
+        if (t) {
+          t.state = "wait";
+          t.fails = (t.fails || 0) + 1;
+        }
+        this.error = "tile builder failed: " + (e.message || "unknown");
+      };
+      this.workers.push(w);
+    }
+    this.counter = 0;
+    this.built = 0;
+    this.buildMs = 0;
+    this.moves = 0;
+    this.error = null;
+    this.maxTiles = 72;
+  }
+  destroy() {
+    for (const w of this.workers) w.terminate();
+    this.workers = [];
+    this.tiles.clear();
+  }
+  // ---- where the window should be
+  // The window's corner, in steps, so that the player (in window metres) is within a step of its middle; kept within the world.
+  wanted(px, pz) {
+    const half = this.size / 2, maxC = WORLD - this.size;
+    let x0 = this.x0, z0 = this.z0;
+    if (px - half > STEP) x0 += STEP;
+    else if (half - px > STEP) x0 -= STEP;
+    if (pz - half > STEP) z0 += STEP;
+    else if (half - pz > STEP) z0 -= STEP;
+    x0 = Math.max(0, Math.min(maxC, x0));
+    z0 = Math.max(0, Math.min(maxC, z0));
+    return [x0, z0];
+  }
+  // ---- tiles
+  _key(ti, tj) {
+    return ti + "," + tj;
+  }
+  tile(ti, tj) {
+    return this.tiles.get(this._key(ti, tj));
+  }
+  // Asks for the tiles of a square of the world (in tiles), with a priority (lower first).
+  want(ti0, tj0, ti1, tj1, pri) {
+    const nt = WORLD / STEP;
+    for (let tj = Math.max(0, tj0); tj <= Math.min(nt - 1, tj1); tj++) for (let ti = Math.max(0, ti0); ti <= Math.min(nt - 1, ti1); ti++) {
+      const k = this._key(ti, tj);
+      let t = this.tiles.get(k);
+      if (!t) {
+        t = { ti, tj, state: "wait", data: null, used: 0, pri };
+        this.tiles.set(k, t);
+      }
+      t.pri = Math.min(t.pri, pri);
+      t.used = this.counter;
+    }
+  }
+  // Each frame: asks for the ring of tiles round the window (the side the player is nearest first), hands work to
+  // idle workers, and forgets tiles no longer wanted.
+  update(px, pz) {
+    this.counter++;
+    const T = this.n / TILE_CELLS, wi = this.x0 / STEP, wj = this.z0 / STEP;
+    for (const t of this.tiles.values()) t.pri = 1e9;
+    const near = (ti, tj) => Math.hypot((ti + 0.5) * STEP - (this.x0 + px), (tj + 0.5) * STEP - (this.z0 + pz));
+    this.want(wi - 1, wj - 1, wi + T, wj - 1, 0);
+    this.want(wi - 1, wj + T, wi + T, wj + T, 0);
+    this.want(wi - 1, wj, wi - 1, wj + T - 1, 0);
+    this.want(wi + T, wj, wi + T, wj + T - 1, 0);
+    for (const t of this.tiles.values()) if (t.pri === 0) t.pri = near(t.ti, t.tj);
+    if (this.tiles.size > this.maxTiles) {
+      const old = [...this.tiles.values()].filter((t) => t.state !== "build" && t.pri === 1e9).sort((a, b) => a.used - b.used);
+      for (let i = 0; i < old.length && this.tiles.size > this.maxTiles; i++) this.tiles.delete(this._key(old[i].ti, old[i].tj));
+    }
+    this._dispatch();
+  }
+  _dispatch() {
+    for (const w of this.workers) {
+      if (w.busy) continue;
+      let best = null;
+      for (const t of this.tiles.values()) if (t.state === "wait" && t.pri < 1e9 && (t.fails || 0) < 3 && (!best || t.pri < best.pri)) best = t;
+      if (!best) return;
+      best.state = "build";
+      w.busy = best;
+      best.t0 = performance.now();
+      w.postMessage({ id: this.id, seed: this.seed, view: view(best.ti * STEP, best.tj * STEP, TILE_CELLS, this.cell), margin: MARGIN, tag: this._key(best.ti, best.tj) });
+    }
+  }
+  _done(w, d) {
+    if (d.progress !== void 0) return;
+    const t = w.busy;
+    w.busy = null;
+    if (!t) return;
+    if (d.error) {
+      t.state = "wait";
+      t.fails = (t.fails || 0) + 1;
+      this.error = d.error;
+    } else {
+      t.state = "ready";
+      t.data = {};
+      for (const k of Object.keys(CH)) if (d[k]) t.data[k] = d[k];
+      t.data.sources = d.sources || [];
+      t.data.plants = d.plants || null;
+      this.built++;
+      this.buildMs += performance.now() - t.t0;
+      if (!this.tiles.has(this._key(t.ti, t.tj))) this.tiles.set(this._key(t.ti, t.tj), t);
+    }
+    this._dispatch();
+  }
+  // Whether the tiles a move of the window to (x0, z0) brings in are all ready.
+  ready(x0, z0) {
+    return this._incoming(x0, z0).every(([ti, tj]) => {
+      const t = this.tile(ti, tj);
+      return t && t.state === "ready";
+    });
+  }
+  _incoming(x0, z0) {
+    const T = this.n / TILE_CELLS, out = [];
+    const ai = x0 / STEP, aj = z0 / STEP, bi = this.x0 / STEP, bj = this.z0 / STEP;
+    for (let tj = aj; tj < aj + T; tj++) for (let ti = ai; ti < ai + T; ti++) if (ti < bi || ti >= bi + T || tj < bj || tj >= bj + T) out.push([ti, tj]);
+    return out;
+  }
+  // How many tiles are still to come before a move to (x0, z0) can be made (for the player's sake: a flyer far
+  // ahead of the builders is slowed).
+  missing(x0, z0) {
+    let m = 0;
+    for (const [ti, tj] of this._incoming(x0, z0)) {
+      const t = this.tile(ti, tj);
+      if (!t || t.state !== "ready") m++;
+    }
+    return m;
+  }
+  // ---- the move itself
+  // Moves the window to (x0, z0) (one step along one or both axes): moves the map's arrays along, fills what comes in
+  // from the tiles, and returns the move in metres [dx, dz] (what everyone holding window coordinates must take off).
+  move(map2, x0, z0) {
+    const n = this.n, di = (x0 - this.x0) / this.cell, dj = (z0 - this.z0) / this.cell;
+    const inc = this._incoming(x0, z0);
+    for (const [k, ch] of Object.entries(CH)) {
+      const a = map2[k];
+      if (a) shiftArray(a, n, ch, di, dj);
+    }
+    shiftArray(map2.cover, n, 1, di, dj);
+    for (const [ti, tj] of inc) {
+      const t = this.tile(ti, tj), d = t.data;
+      const ci = (ti * STEP - x0) / this.cell, cj = (tj * STEP - z0) / this.cell;
+      for (const [k, ch] of Object.entries(CH)) {
+        const a = map2[k], b = d[k];
+        if (!a || !b) continue;
+        for (let j = 0; j < TILE_CELLS; j++) a.set(b.subarray(j * TILE_CELLS * ch, (j + 1) * TILE_CELLS * ch), ((cj + j) * n + ci) * ch);
+      }
+      for (let j = 0; j < TILE_CELLS; j++) for (let i = 0; i < TILE_CELLS; i++) {
+        const k = (cj + j) * n + ci + i;
+        map2.cover[k] = map2.layers[k * 4] + map2.layers[k * 4 + 1] + (map2.ice ? map2.ice[k] : 0);
+      }
+    }
+    const dx = x0 - this.x0, dz = z0 - this.z0;
+    const pre = this.prepared && this.prepared.x0 === x0 && this.prepared.z0 === z0 && this.prepared.from === map2.plants ? this.prepared : this.prepare(map2, x0, z0);
+    map2.sources = pre.sources;
+    if (map2.plants) map2.plants = pre.plants;
+    this.prepared = null;
+    this.x0 = x0;
+    this.z0 = z0;
+    this.moves++;
+    return [dx, dz];
+  }
+  // The springs and plants the window will hold after a move to (x0, z0): they never change, so this is worked out
+  // as soon as the tiles are ready, ahead of the move (it is the slow part).
+  prepare(map2, x0, z0) {
+    const dx = x0 - this.x0, dz = z0 - this.z0, inc = this._incoming(x0, z0);
+    const sources = [];
+    for (const s of map2.sources) {
+      const x = s.x - dx, z = s.z - dz;
+      if (x >= 0 && z >= 0 && x < this.size && z < this.size) sources.push({ ...s, x, z });
+    }
+    for (const [ti, tj] of inc) for (const s of this.tile(ti, tj).data.sources) sources.push({ ...s, x: s.x + ti * STEP - x0, z: s.z + tj * STEP - z0 });
+    const plants = map2.plants ? movePlants(map2.plants, dx, dz, this.size, inc.map(([ti, tj]) => ({ pl: this.tile(ti, tj).data.plants, ox: ti * STEP - x0, oz: tj * STEP - z0 }))) : null;
+    return this.prepared = { x0, z0, from: map2.plants, sources, plants };
+  }
+};
+function shiftArray(a, n, ch, di, dj) {
+  if (dj > 0) a.copyWithin(0, dj * n * ch, n * n * ch);
+  else if (dj < 0) a.copyWithin(-dj * n * ch, 0, (n + dj) * n * ch);
+  if (di > 0) for (let j = 0; j < n; j++) a.copyWithin(j * n * ch, (j * n + di) * ch, (j + 1) * n * ch);
+  else if (di < 0) for (let j = 0; j < n; j++) a.copyWithin((j * n - di) * ch, j * n * ch, ((j + 1) * n + di) * ch);
+}
+function movePlants(pl, dx, dz, size, extra) {
+  const perRow = Math.ceil(size / CHUNK), nc = perRow * perRow;
+  const names = pl.kinds.map((k) => k.name);
+  for (const e of extra) if (e.pl) {
+    for (const k of e.pl.kinds) if (!names.includes(k.name)) names.push(k.name);
+  }
+  const srcs = [{ p: pl, ox: -dx, oz: -dz }, ...extra.map((e) => ({ p: e.pl, ox: e.ox, oz: e.oz }))];
+  let total = 0;
+  for (const s of srcs) if (s.p) total += s.p.data.length / 4;
+  const out = new Float32Array(total * 4), kinds = [];
+  const count = new Int32Array(nc), at = new Int32Array(nc);
+  let first = 0;
+  for (const name of names) {
+    count.fill(0);
+    const runs = [];
+    for (const s of srcs) {
+      if (!s.p) continue;
+      const kd = s.p.kinds.find((k) => k.name === name);
+      if (kd) runs.push([s, kd.chunks]);
+    }
+    const each = (fn) => {
+      for (const [s, ch] of runs) {
+        const d = s.p.data, ox = s.ox, oz = s.oz;
+        for (let c = 0; c < ch.length; c += 4) for (let q = ch[c], e = ch[c] + ch[c + 1]; q < e; q++) {
+          const x = d[q * 4] + ox, z = d[q * 4 + 1] + oz;
+          if (x < 0 || z < 0 || x >= size || z >= size) continue;
+          fn((z / CHUNK | 0) * perRow + (x / CHUNK | 0), x, z, d[q * 4 + 2], d[q * 4 + 3]);
+        }
+      }
+    };
+    each((c) => count[c]++);
+    const chunks = [];
+    let p = first;
+    for (let c = 0; c < nc; c++) {
+      at[c] = p;
+      if (count[c]) {
+        chunks.push(p, count[c], (c % perRow + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK);
+        p += count[c];
+      }
+    }
+    each((c, x, z, sz, o) => {
+      const q = at[c]++ * 4;
+      out[q] = x;
+      out[q + 1] = z;
+      out[q + 2] = sz;
+      out[q + 3] = o;
+    });
+    first = p;
+    kinds.push({ name, chunks: new Float32Array(chunks) });
+  }
+  return { data: out.subarray(0, first * 4), kinds, chunk: CHUNK };
+}
+function packWorld(d) {
+  const n = Math.round(Math.sqrt(d.ground.length)), out = new Uint32Array(n * n * 4), f = new Float32Array(out.buffer);
+  const b = (x) => Math.max(0, Math.min(255, Math.round(x * 255)));
+  for (let k = 0; k < n * n; k++) {
+    const L2 = d.layers, S = d.soil, P = d.paint;
+    f[k * 4] = d.ground[k] + L2[k * 4] + L2[k * 4 + 1] + (d.ice ? d.ice[k] : 0);
+    f[k * 4 + 1] = L2[k * 4 + 3];
+    out[k * 4 + 2] = b(Math.min(1, L2[k * 4])) | b(Math.min(1, L2[k * 4 + 1] + (d.ice ? d.ice[k] : 0))) << 8 | b(Math.min(1, S[k * 4])) << 16 | b(Math.min(1, S[k * 4 + 3])) << 24;
+    out[k * 4 + 3] = (P ? P[k * 4] | P[k * 4 + 1] << 8 | P[k * 4 + 3] << 24 : 0) | (d.tall ? d.tall[k] : 0) << 16;
+  }
+  return { n, data: out };
+}
+function coarseHeight(cw, x, z) {
+  const n = cw.n, c = WORLD / n, f = cw.f || (cw.f = new Float32Array(cw.data.buffer));
+  let fx2 = x / c - 0.5, fz = z / c - 0.5;
+  fx2 = fx2 < 0 ? 0 : fx2 > n - 1.001 ? n - 1.001 : fx2;
+  fz = fz < 0 ? 0 : fz > n - 1.001 ? n - 1.001 : fz;
+  const i = fx2 | 0, j = fz | 0, u = fx2 - i, v = fz - j, k = (j * n + i) * 4;
+  const a = f[k], b2 = f[k + 4], c2 = f[k + n * 4], d2 = f[k + n * 4 + 4];
+  return a + (b2 - a) * u + (c2 - a + (d2 - c2 - b2 + a) * u) * v;
+}
+
 // src/world/map.js
 var GameMap = class {
   constructor(data) {
@@ -2050,6 +2388,7 @@ var GameMap = class {
     for (let k = 0; k < this.cover.length; k++) this.cover[k] = this.layers[k * 4] + this.layers[k * 4 + 1] + (this.ice ? this.ice[k] : 0);
     this.live = null;
     this.liveN = 0;
+    this.world = null;
   }
   // Takes over the latest read-back of what lies on the ground (a coarse grid of sand + snow + ice depths).
   setLive(cover, n) {
@@ -2076,7 +2415,9 @@ var GameMap = class {
     return this._bilinear(this.ground, x, z);
   }
   // Solid surface: ground plus sand and snow (as last read back from the GPU; as built until the first read-back).
+  // Beyond the window of a world: the world's, coarsely.
   solidAt(x, z) {
+    if (this.world && (x < 0 || z < 0 || x > this.size || z > this.size)) return coarseHeight(this.world.coarse, x + this.world.x0, z + this.world.z0);
     return this._bilinear(this.ground, x, z) + (this.live ? this._coarse(this.live, this.liveN, x, z) : this._bilinear(this.cover, x, z));
   }
   inside(x, z, margin = 0) {
@@ -2084,24 +2425,32 @@ var GameMap = class {
   }
 };
 function loadMap(id, onProgress) {
-  return new Promise((resolve, reject) => {
+  const build = (msg, report) => new Promise((resolve, reject) => {
     const w = new Worker(new URL(define_WORKERS_default.mapgen, import.meta.url), { type: "module" });
     w.onmessage = (e) => {
       const d = e.data;
       if (d.error) {
         w.terminate();
         reject(new Error(d.error));
-      } else if (d.progress !== void 0) onProgress && onProgress(d.progress);
+      } else if (d.progress !== void 0) report && report(d.progress);
       else if (d.done) {
         w.terminate();
-        resolve(new GameMap(d));
+        resolve(d);
       }
     };
     w.onerror = (e) => {
       w.terminate();
       reject(new Error("map builder failed: " + (e.message || "unknown")));
     };
-    w.postMessage({ id });
+    w.postMessage(msg);
+  });
+  return Promise.all([build({ id }, onProgress), build({ id, coarse: true, view: { x0: 0, z0: 0, n: 1024, cell: WORLD / 1024 } })]).then(([d, c]) => {
+    const map2 = new GameMap(d);
+    if (!c.none) {
+      const h = d.meta.home || [0, 0];
+      map2.world = { size: d.meta.world, x0: h[0], z0: h[1], coarse: packWorld(c) };
+    }
+    return map2;
   });
 }
 
@@ -2373,10 +2722,12 @@ var Player = class {
   // back toward the middle, harder the further out. A flyer meets it head on: the air thickens against flying
   // outward, so even at full speed they are stopped short of the edge. Returns how far into the storm the player
   // is, 0..1.
-  stormWall(dt, size, zone = 150) {
-    const rim = Math.min(this.x, this.z, size - this.x, size - this.z), edge = Math.max(0, Math.min(1, 1 - rim / zone));
+  // (lo, hi: the square the player is kept in, [x0, z0] to [x1, z1]; a plain number: 0 to it each way)
+  stormWall(dt, size, zone = 150, lo = null) {
+    const x0 = lo ? lo[0] : 0, z0 = lo ? lo[1] : 0, x1 = lo ? lo[2] : size, z1 = lo ? lo[3] : size;
+    const rim = Math.min(this.x - x0, this.z - z0, x1 - this.x, z1 - this.z), edge = Math.max(0, Math.min(1, 1 - rim / zone));
     if (edge > 0) {
-      const cx = size / 2 - this.x, cz = size / 2 - this.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
+      const cx = (x0 + x1) / 2 - this.x, cz = (z0 + z1) / 2 - this.z, cl = Math.hypot(cx, cz) || 1, push = edge * edge * 150 * dt;
       this.vx += cx / cl * push;
       this.vz += cz / cl * push;
       if (this.flying) {
@@ -2387,11 +2738,11 @@ var Player = class {
           this.vz += cz / cl * cut;
         }
       }
-      this.x = Math.max(6, Math.min(size - 6, this.x));
-      this.z = Math.max(6, Math.min(size - 6, this.z));
+      this.x = Math.max(x0 + 6, Math.min(x1 - 6, this.x));
+      this.z = Math.max(z0 + 6, Math.min(z1 - 6, this.z));
       if (this.flying) {
-        if (this.x <= 6 && this.vx < 0 || this.x >= size - 6 && this.vx > 0) this.vx = 0;
-        if (this.z <= 6 && this.vz < 0 || this.z >= size - 6 && this.vz > 0) this.vz = 0;
+        if (this.x <= x0 + 6 && this.vx < 0 || this.x >= x1 - 6 && this.vx > 0) this.vx = 0;
+        if (this.z <= z0 + 6 && this.vz < 0 || this.z >= z1 - 6 && this.vz > 0) this.vz = 0;
       }
     }
     return edge;
@@ -2432,6 +2783,19 @@ var FollowCamera = class {
     this.altitude = 0;
     this._flying = false;
     this._level = 0;
+  }
+  // The window moved through the world: the eye and what it looks at move with everything else.
+  shift(dx, dz) {
+    this.x -= dx;
+    this.z -= dz;
+    this.tx -= dx;
+    this.tz -= dz;
+    this.aim.x -= dx;
+    this.aim.z -= dz;
+    if (this._fx !== void 0) {
+      this._fx -= dx;
+      this._fz -= dz;
+    }
   }
   snap(player2) {
     this.yaw = player2.yaw;
@@ -2655,6 +3019,10 @@ var USE = {
   get sampled() {
     return TU().TEXTURE_BINDING | TU().COPY_DST;
   },
+  get still() {
+    return TU().TEXTURE_BINDING | TU().COPY_DST | TU().COPY_SRC;
+  },
+  // a picture that is only moved along with the window
   get target() {
     return TU().RENDER_ATTACHMENT | TU().TEXTURE_BINDING;
   },
@@ -2757,15 +3125,19 @@ var LEAF = 16;
 var LEVELS = 11;
 var MAX_INST = 3072;
 var TerrainLOD = class {
-  constructor(map2) {
-    const root = LEAF * (1 << LEVELS - 1);
+  // world: for a place that is a world, { size (m), x0, z0: the window's corner in it }; the land is then drawn over
+  // the whole world (in window coordinates, which move with the window)
+  constructor(map2, world2 = null) {
+    this.levels = world2 ? LEVELS + 1 : LEVELS;
+    const root = LEAF * (1 << this.levels - 1);
     this.rootX = map2.size / 2 - root / 2;
     this.rootZ = map2.size / 2 - root / 2;
     this.rootSize = root;
+    if (world2) this.setWindow(world2.size, world2.x0, world2.z0);
     this.range0 = 44;
     this.inst = new Float32Array(MAX_INST * 4);
     this._tmp = new Float32Array(MAX_INST * 4);
-    this._perLevel = new Int32Array(LEVELS + 1);
+    this._perLevel = new Int32Array(this.levels + 1);
     this.count = 0;
     this.yMin = -60;
     this.yMax = 520;
@@ -2775,6 +3147,13 @@ var TerrainLOD = class {
   }
   setDetail(range0) {
     this.range0 = range0;
+  }
+  // The root square centred on the world, in the coordinates of the window whose corner is at (x0, z0) in it.
+  // (Every corner is a whole number of leaves: the window moves in steps of 384 m.)
+  setWindow(worldSize, x0, z0) {
+    const pad = (this.rootSize - worldSize) / 2;
+    this.rootX = -x0 - pad;
+    this.rootZ = -z0 - pad;
   }
   rangeOf(level) {
     return this.range0 * (1 << level);
@@ -2819,9 +3198,9 @@ var TerrainLOD = class {
     this._setPlanes(viewProj);
     this.count = 0;
     this._perLevel.fill(0);
-    this._node(LEVELS - 1, this.rootX, this.rootZ, cx, cz);
+    this._node(this.levels - 1, this.rootX, this.rootZ, cx, cz);
     const start = this._perLevel, tmp = this._tmp, inst = this.inst;
-    for (let l = 1; l <= LEVELS; l++) start[l] += start[l - 1];
+    for (let l = 1; l <= this.levels; l++) start[l] += start[l - 1];
     for (let i = 0; i < this.count; i++) {
       const o = i * 4, d = start[tmp[o + 3]]++ * 4;
       inst[d] = tmp[o];
@@ -2867,11 +3246,12 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4;
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
 var SIM_PORTAL = SIM_MORE + 4;
 var SIM_DRIFT = SIM_PORTAL + 8;
+var SIM_WORLD = SIM_DRIFT + 4;
 var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
@@ -2918,6 +3298,8 @@ struct Sim {
   drift : vec4f,                 // how far the waves over grass and water have travelled (x, z, m) | how far the prevailing wind
                                  // has blown (x, z, m): summed a frame at a time, so a pattern carried by them moves smoothly
                                  // however the wind changes (a product of wind and clock jumps when the wind does)
+  world : vec4f,                 // a place that is a world: the window's corner in it (x, z, m); patterns that must stay put
+                                 // in the world (where flowers stand, their colours, the grass's) are worked out from x + world.xy
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -3256,15 +3638,15 @@ fn seaAt(q : vec2f) -> f32 {
 );
 var FLORA_GRID = 160;
 var FLORA_TILE = 16;
-var FLORA_CELL = 0.44;
+var FLORA_CELL = 384 / 872;
 var GIANT_GRID = 128;
 var GIANT_TILE = 16;
-var GIANT_CELL = 1.3;
+var GIANT_CELL = 384 / 295;
 var GIANT_TALL = [0, 2.6, 2.2, 4.2];
 var GIANT_HEAD = [0, 0.48, 0.6, 0.72];
 var GRASS_GRID = 176;
 var GRASS_TILE = 16;
-var GRASS_CELL = 0.44;
+var GRASS_CELL = 384 / 872;
 var GRASS_KIND = 4;
 var FLORA = (
   /* wgsl */
@@ -3506,10 +3888,13 @@ ${SIM_COMMON}
   if (tq.y > 0.0) { let k = min(1.0, baseDt() * tq.y * 1.2); let l0 = textureLoad(tL0, p, 0); d = mix(d, l0.z, k); ice = mix(ice, l0.w, k); }
   d = max(finiteOr(d, d0), 0.0); ice = max(finiteOr(ice, v0.z), 0.0);
 
-  // the rim of the map: the sea stands at its level, anything else drains away
+  // the rim of the map: the sea stands at its level, anything else drains away. (The rim of the window a world is
+  // held through stays as the world was built there: a river that crosses it keeps flowing in, and what flows out
+  // is gone on into the world beyond.)
   if (p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1) {
     let solid = textureLoad(tH, p, 0).r;
-    if (solid < U.b.x) { d = max(seaAt(q) - solid, 0.0); } else { d *= 0.5; }
+    if (U.world.z > 0.0) { d = textureLoad(tL0, p, 0).z; }
+    else if (solid < U.b.x) { d = max(seaAt(q) - solid, 0.0); } else { d *= 0.5; }
   }
   textureStore(oD, p, vec4f(d, 0.0, 0.0, 0.0));
   textureStore(oV, p, vec4f(vel, ice, d));
@@ -3681,9 +4066,12 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let dryN = vec4f(step(textureLoad(tV, pL, 0).w, 0.05), step(textureLoad(tV, pR, 0).w, 0.05), step(textureLoad(tV, pD, 0).w, 0.05), step(textureLoad(tV, pU, 0).w, 0.05));
     // (at the rim of the map nothing comes in and nothing goes out: what the wind brings to the rim stays there,
     // under the wall of storm, so that a long blow does not carry the map's sand and snow away)
+    // (the rim of a world's window lets it out, on into the world beyond, where it is not followed)
     let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
+    let wo = U.world.z > 0.0;
+    let exL = select(inL, 1.0, wo); let exR = select(inR, 1.0, wo); let exD = select(inD, 1.0, wo); let exU = select(inU, 1.0, wo);
     a = aC + k * (max(fL, 0.0) * aL * dryN.x * inL + max(-fR, 0.0) * aR * dryN.y * inR + max(fD, 0.0) * aD * dryN.z * inD + max(-fU, 0.0) * aU * dryN.w * inU
-                - (max(-fL, 0.0) * inL + max(fR, 0.0) * inR + max(-fD, 0.0) * inD + max(fU, 0.0) * inU) * aC * dryC);
+                - (max(-fL, 0.0) * exL + max(fR, 0.0) * exR + max(-fD, 0.0) * exD + max(fU, 0.0) * exU) * aC * dryC);
   }
   // (how high things hang, and the water that has been lifted, drift with the wind the old way: looked up a step up wind)
   let mAdv = textureSampleLevel(tM, sLin, uv - wnd.xy * dt / U.a.z / f32(n), 0.0);
@@ -3882,7 +4270,7 @@ ${SIM_COMMON}
   let covered = max(underWater, snowy);
 
   // ---- heat: spreads a little by itself, much more from burning neighbours down the wind and up the slope
-  let Tamb = U.b.y - U.b.z * max(h0, 0.0);
+  let Tamb = max(U.b.y - U.b.z * max(h0, 0.0), -40.0);          // (no colder than -40 on the highest peaks of a world)
   let hN4 = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
   var heatIn = 0.0; var lap = 0.0;
   for (var i = 0; i < 4; i++) {
@@ -4456,7 +4844,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
-        if (kind == 11) { let tone = floraTone(q); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
+        if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         // (a spark's own number says what made it: under a third a bolt, a third to two thirds bloom, above that a portal)
         if (kind == 12) { let pk = r2 * w[12]; own = select(select(0.67 + r6 * 0.32, 0.34 + r6 * 0.3, pk < (sparks + motes) * U.rainAt.z), r6 * 0.32, pk < sparks * U.rainAt.z); }
@@ -4639,7 +5027,7 @@ ${FLORA}
   if (scorch < 0.5) { scorch = min(scorch + smoothstep(55.0, 120.0, s.y) * dt * 0.25, 0.5); }
   scorch = min(scorch + (s.w * 1.6 + smoothstep(220.0, 420.0, s.y) * 0.8) * dt, 1.0);
   // ---- cold: they are hardened to their own climate, not to a power's cold
-  let Tamb = U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0);
+  let Tamb = max(U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0), -40.0);
   let bite = min(0.5, Tamb - 8.0);
   frost = clamp(frost + (smoothstep(bite, bite - 14.0, s.y) * 0.9 - smoothstep(bite, bite + 4.0, s.y) * 0.07) * dt, 0.0, 1.0);
   frost = max(frost, smoothstep(0.03, 0.25, v.z));                // under ice
@@ -4718,7 +5106,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sq = ${giant ? "U.flora2" : "U.flora"};
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;                  // which cell of the whole map's lattice of flower cells
   let cs = sq.z; let size = U.a.z * U.a.w;
-  let r1 = flHash(g, 11u + SEED); let r2 = flHash(g, 12u + SEED); let r3 = flHash(g, 13u + SEED); let r4 = flHash(g, 14u + SEED);
+  let gw = g + vec2i(round(U.world.xy / cs));               // (the same cell of the world wherever the window is)
+  let r1 = flHash(gw, 11u + SEED); let r2 = flHash(gw, 12u + SEED); let r3 = flHash(gw, 13u + SEED); let r4 = flHash(gw, 14u + SEED);
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
@@ -4753,10 +5142,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
   // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
-  let lean = floraLean(q, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
+  let lean = floraLean(q + U.world.xy, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? "1.2" : "0.3"}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
-  let tone = floraTone(q);
+  let tone = floraTone(q + U.world.xy);
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(b.y, b.z, b.w, s.w);
@@ -4804,7 +5193,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sq = U.flora3;
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;
   let cs = sq.z; let size = U.a.z * U.a.w;
-  let r1 = flHash(g, 51u); let r2 = flHash(g, 52u); let r3 = flHash(g, 53u); let r4 = flHash(g, 54u);
+  let gw = g + vec2i(round(U.world.xy / cs));
+  let r1 = flHash(gw, 51u); let r2 = flHash(gw, 52u); let r3 = flHash(gw, 53u); let r4 = flHash(gw, 54u);
   let q = (vec2f(g) + vec2f(r1, r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
@@ -4832,7 +5222,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
-  var lean = floraLean(q, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
+  var lean = floraLean(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
   // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
@@ -4846,7 +5236,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
   // (golden on the crests, green down in the swales where the damp gathers)
-  let dry = clamp(flNoise(q / 31.0, 55u) * 0.7 + flNoise(q / 7.0, 56u) * 0.3 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);
+  let gq = q + U.world.xy;
+  let dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
@@ -4871,14 +5262,6 @@ fn vnoise3(q : vec3f) -> f32 {
   return mix(mix(mix(hash31(i), hash31(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 0.0)), hash31(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y),
              mix(mix(hash31(i + vec3f(0.0, 0.0, 1.0)), hash31(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 1.0)), hash31(i + vec3f(1.0, 1.0, 1.0)), u.x), u.y), u.z);
 }
-// The weather that drifts in from outside the box: patches of cloud moving with the prevailing wind.
-fn weatherCloud(pos : vec3f) -> f32 {
-  let q = vec3f(pos.x - U.drift.z * 1.6, pos.y * 2.2, pos.z - U.drift.w * 1.6) / 620.0;
-  let n = vnoise3(q) * 0.65 + vnoise3(q * 2.3 + 5.0) * 0.35;
-  let band = smoothstep(450.0, 700.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  // fair-weather cloud: never heavy enough to rain by itself (rain needs more water: steam, rising damp air, or a call)
-  return min(max(n - (1.0 - U.sky.x * 0.75), 0.0) * 2.2, 0.5) * band;
-}
 `
 );
 var CLOUDS = (
@@ -4902,11 +5285,13 @@ ${CLOUD_COMMON}
   let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
   let p = vec3i(id) + vec3i(0, quarter * (dim.y / 4), 0);
   if (p.x >= dim.x || p.y >= dim.y || p.z >= dim.z) { return; }
-  let dt = stepDt();
   let size = U.a.z * U.a.w; let bs = boxSize(); let bo = boxOrigin();
   let cellH = bs / f32(dim.x);
   // where this cell is: x, z on the map (may be outside it), y up
   let pos = vec3f(bo + (f32(p.x) + 0.5) * cellH, (f32(p.z) + 0.5) * LAYER, bo + (f32(p.y) + 0.5) * cellH);
+  // (time bent here: the air moves and changes as slowly, or as fast, as time runs)
+  TS = timeAt(pos.xz).x;
+  let dt = stepDt();
   let uvm = pos.xz / size;                                        // map uv (clamped by the samplers at the edge)
   let inMap = step(0.0, uvm.x) * step(uvm.x, 1.0) * step(0.0, uvm.y) * step(uvm.y, 1.0);
   let mc = clamp(vec2i(pos.xz / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
@@ -4914,14 +5299,23 @@ ${CLOUD_COMMON}
   let hag = pos.y - ground;
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
-  let st = textureSampleLevel(tS, sLin, uvm, 0.0);
-  let wat = textureLoad(tV, mc, 0).w;        // water depth here
   // the wind up here: the ground wind near the ground, the prevailing wind (stronger) higher up
   let aloft = smoothstep(150.0, 900.0, hag);
-  let horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  // the powers' winds reach up into it: a driven wind (fading out with height), and a whirl's turning column, which
+  // draws the air in at the bottom and carries it up its middle
+  let low = 1.0 - smoothstep(300.0, 1400.0, hag);
+  let pw = powerWind(pos.xz, horiz);
+  horiz = mix(horiz, pw.v, low);
+  let wh = whirlAt(pos.xz, 1.0);
+  horiz += wh.xy * mix(0.5, 1.0, low);
   let old = textureLoad(tC, p, 0);
-  // rising: over heat, inside growing cloud; sinking where gravity is heavy, rising where it is light
-  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y;
+  // rising: over heat, inside growing cloud, in smoke (hot), up a whirl, where winds clash, where a lift raises the
+  // air; sinking where gravity is heavy
+  let lifted = lightAt(pos.xz).x;
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y
+    + min(old.z, 2.0) * 1.6 * smoothstep(1500.0, 800.0, pos.y) + wh.z * smoothstep(1800.0, 900.0, pos.y) + pw.up * low
+    + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   // (wind pushed up a mountainside lifts the air with it: damp air cools into a cap of cloud on the windward side,
   // which may snow there; down the lee it sinks and clears)
   let hl = length(horiz);
@@ -4935,18 +5329,31 @@ ${CLOUD_COMMON}
   // air that comes in over the edge of the box brings the weather with it
   let outside = max(max(-buv.x, buv.x - 1.0), max(-buv.y, buv.y - 1.0));
   let edge = smoothstep(-0.06, 0.0, outside);
-  let wc = weatherCloud(pos);
+  // (the weather's own cloud is drawn over the whole world by the sky, not held here: this air holds what the
+  // land and the powers make)
   let humid = holds(pos.y) * U.sky.y;
-  c = mix(c, vec4f(humid, wc, 0.0, 1.0), max(max(edge, dt / 240.0), step(U.b.w, 7.5)));     // (the first steps fill the whole box)
+  c = mix(c, vec4f(humid, 0.0, 0.0, 1.0), max(max(edge, dt / 240.0), step(U.b.w, 7.5)));     // (the first steps fill the whole box)
 
   var vap = c.x; var cloud = c.y; var smoke = c.z * exp(-dt * 0.03);
   if (hag < 0.0) { vap = 0.0; cloud = 0.0; smoke = 0.0; }
   // the layer just above the ground takes up vapour and smoke from it
+  // (from all over the column's patch of ground, not its middle alone: a fire or a boiling pool is far smaller
+  // than a column)
   if (hag >= 0.0 && hag < LAYER && inMap > 0.5) {
-    let open = step(0.01, wat);
-    let boil = max(st.y - 100.0, 0.0) * open;
-    vap += dt * ((open * 0.0012 + st.x * 0.0004) * (1.0 + max(st.y, 0.0) * 0.03) + boil * 0.004);
-    smoke += dt * st.w * 0.5;
+    var take = 0.0; var fume = 0.0;
+    for (var j = 0; j < 4; j++) {
+      for (var i = 0; i < 4; i++) {
+        let q = pos.xz + (vec2f(f32(i), f32(j)) - 1.5) * cellH * 0.25;
+        let qc = clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
+        let s4 = textureLoad(tS, qc, 0);
+        let open = step(0.01, textureLoad(tV, qc, 0).w);
+        let boil = max(s4.y - 100.0, 0.0) * open;
+        take += (open * 0.0012 + s4.x * 0.0004) * (1.0 + max(s4.y, 0.0) * 0.03) + boil * 0.004 + lifted * (open * 0.02 + 0.002);
+        fume += s4.w;
+      }
+    }
+    vap += dt * take / 16.0;
+    smoke += dt * fume / 16.0;
   }
   // rain being called down: the air over that spot is loaded with water
   let call = U.sky.z * falloff(distance(pos.xz, U.rainAt.xy), U.sky.w) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
@@ -5115,14 +5522,149 @@ ${SIM_COMMON}
 }
 `
 );
+var CHANGES = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var tH : texture_2d<f32>;
+@group(0) @binding(1) var tD : texture_2d<f32>;
+@group(0) @binding(2) var tV : texture_2d<f32>;
+@group(0) @binding(3) var tL : texture_2d<f32>;
+@group(0) @binding(4) var tS : texture_2d<f32>;
+@group(0) @binding(5) var tX : texture_2d<f32>;
+@group(0) @binding(6) var tE : texture_2d<f32>;
+@group(0) @binding(7) var tB : texture_2d<f32>;
+@group(0) @binding(8) var tGr : texture_2d<f32>;
+@group(0) @binding(9) var tG0 : texture_2d<f32>;     // the ground as built
+@group(0) @binding(10) var tL0 : texture_2d<f32>;    // sand, snow, water, ice as built
+@group(0) @binding(11) var tO : texture_2d<f32>;     // fuel, crowns, flowers, grass as built
+@group(0) @binding(12) var<storage, read_write> tiles : array<atomic<u32>>;
+@group(0) @binding(13) var<uniform> P : vec4u;       // cells across, cells across a piece, pieces across, stride
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id : vec3u) {
+  let p = vec2i(id.xy * P.w);
+  if (p.x >= i32(P.x) || p.y >= i32(P.x)) { return; }
+  let l0 = textureLoad(tL0, p, 0); let o = textureLoad(tO, p, 0);
+  let built = textureLoad(tG0, p, 0).r + l0.x + l0.y + l0.w;
+  let v = textureLoad(tV, p, 0); let s = textureLoad(tS, p, 0); let x = textureLoad(tX, p, 0); let e = textureLoad(tE, p, 0);
+  let l = textureLoad(tL, p, 0); let b = textureLoad(tB, p, 0); let gr = textureLoad(tGr, p, 0);
+  var c = abs(textureLoad(tH, p, 0).r - built) / 0.25;                 // raised, dug, drifted deep, frozen over
+  c = max(c, abs(textureLoad(tD, p, 0).r - l0.z) / 0.3);               // flooded or drained
+  c = max(c, abs(v.z - l0.w) / 0.2);                                   // ice
+  c = max(c, max(max(o.r - s.z, 0.0) / 0.3, s.w / 0.05));               // burnt, or burning
+  c = max(c, max(max(x.x / 0.2, x.z / 0.1), abs(o.g - x.y) / 0.3));     // charred, glass, leaves torn from the trees
+  c = max(c, l.w / 0.05);                                              // ash
+  c = max(c, max(abs(o.b - b.x) / 0.25, b.z / 0.3));                    // flowers torn out, grown, scorched
+  c = max(c, abs(o.a - gr.x) / 0.25);                                  // grass mown, burnt, grown
+  c = max(c, max(max(e.x / 0.2, e.y / 0.2), e.z / 0.3));               // cracked, pressed down, flattened
+  if (c >= 1.0) { let t = vec2u(p) / P.y; atomicAdd(&tiles[t.y * P.z + t.x], 1u); }
+}
+`
+);
+var FOLK_POINTS = 384;
+var FOLK_OUT = 5;
+var FOLK_PROBE = (
+  /* wgsl */
+  `
+${SIM_COMMON}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tD : texture_2d<f32>;
+@group(1) @binding(2) var tV : texture_2d<f32>;
+@group(1) @binding(3) var tS : texture_2d<f32>;
+@group(1) @binding(4) var tX : texture_2d<f32>;
+@group(1) @binding(5) var tWind : texture_2d<f32>;
+@group(1) @binding(6) var tGrav : texture_2d<f32>;
+@group(1) @binding(7) var tE : texture_2d<f32>;
+@group(1) @binding(8) var tL : texture_2d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var<storage, read_write> pts : array<vec4f>;
+@group(1) @binding(11) var<storage, read_write> outF : array<vec4f>;
+fn at(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  return textureLoad(t, clamp(vec2i(floor(q / U.a.z)), vec2i(0), m), 0);
+}
+fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
+  let m = vec2i(i32(U.a.w) - 1);
+  let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0); let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0); let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+@compute @workgroup_size(64) fn main(@builtin(local_invocation_index) li : u32) {
+  let n = u32(pts[0].x); let size = U.a.z * U.a.w;
+  for (var i = li; i < n; i += 64u) {
+    let P = pts[i + 1u]; let q = P.xy; let r = P.z; let uv = q / size;
+    var ice = 0.0; var fire = 0.0; var temp = -100.0; var wet = 0.0; var chr = 0.0; var flat = 0.0; var fuel = 1.0;
+    // (a house looks at five spots over its floor; anything else at one)
+    let taps = select(1, 5, r > 1.5);
+    for (var k = 0; k < taps; k++) {
+      var o = vec2f(0.0);
+      if (k == 1) { o = vec2f(r, 0.0); } else if (k == 2) { o = vec2f(-r, 0.0); } else if (k == 3) { o = vec2f(0.0, r); } else if (k == 4) { o = vec2f(0.0, -r); }
+      let p = q + o * 0.7;
+      let s = at(tS, p); let x = at(tX, p); let v = at(tV, p); let e = at(tE, p);
+      ice = max(ice, v.z); fire = max(fire, s.w); temp = max(temp, s.y); wet = max(wet, s.x);
+      chr = max(chr, x.x); flat = max(flat, e.z); fuel = min(fuel, s.z);
+    }
+    let solid = bil(tH, q).r; let depth = at(tD, q).r;
+    let v = textureSampleLevel(tV, sLin, uv, 0.0);
+    let wh = whirlAt(q, 1.0);
+    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+    let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+    let sh = shockAt(q);
+    let b = i * ${FOLK_OUT}u;
+    outF[b] = vec4f(solid, depth, ice, fire);
+    outF[b + 1u] = vec4f(temp, wet, pw.v + wh.xy);
+    outF[b + 2u] = vec4f(gr.x, gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w);
+    outF[b + 3u] = vec4f(chr, flat, v.x, v.y);
+    outF[b + 4u] = vec4f(sh.xy, at(tL, q).y, fuel);
+  }
+}
+`
+);
+var FOLK_FUEL = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var tIn : texture_2d<f32>;
+@group(0) @binding(1) var tOut : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(2) var<storage, read> rects : array<vec4f>;     // cell x, cell z, cells wide, cells deep | fuel, which, -, -
+// (which 0: the S field, its fuel raised and its damp dried; which 1: the L field, the snow on it cleared, for a house
+// stands under its own roof, and snow on the ground there would keep it from burning)
+@compute @workgroup_size(8, 8) fn main(@builtin(workgroup_id) wg : vec3u, @builtin(local_invocation_id) lid : vec3u) {
+  let r = rects[wg.x * 2u]; let f = rects[wg.x * 2u + 1u];
+  if (f32(lid.x) >= r.z || f32(lid.y) >= r.w) { return; }
+  let slot = vec2i(i32(wg.x % 8u), i32(wg.x / 8u)) * 8 + vec2i(lid.xy);
+  var s = textureLoad(tIn, slot, 0);
+  if (f.y < 0.5) { s.z = max(s.z, f.x); s.x = min(s.x, 0.15); } else { s.y = 0.0; }
+  textureStore(tOut, vec2i(r.xy) + vec2i(lid.xy), s);
+}
+`
+);
 
 // src/gpu/sim.js
 var F16 = "rgba16float";
 var R32 = "r32float";
 var BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
+var KEEP = ["L", "D", "H", "V", "S", "X", "G", "E", "B", "Gr"];
+var KEEP_MOST = 48;
 var UNF = "unfilterable-float";
 var MAX_BRUSHES = 8;
 var CYCLE = 8;
+var SHIFT_PARTICLES = (
+  /* wgsl */
+  `
+struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+struct U { d : vec4f }
+@group(0) @binding(0) var<uniform> u : U;
+@group(0) @binding(1) var<storage, read_write> parts : array<Particle>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let i = id.x; if (i >= arrayLength(&parts)) { return; }
+  var p = parts[i];
+  if (p.life <= 0.0) { return; }
+  p.pos.x -= u.d.x; p.pos.z -= u.d.y;
+  if (p.pos.x < 0.0 || p.pos.z < 0.0 || p.pos.x > u.d.z || p.pos.z > u.d.z) { p.life = 0.0; }
+  parts[i] = p;
+}
+`
+);
 var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3] };
 var SCHEDULES = [
   { ...ALWAYS },
@@ -5171,6 +5713,7 @@ var Sim = class _Sim {
     this.specs = [];
     this.sets = [];
     this.stages = [];
+    this.kept = /* @__PURE__ */ new Map();
     this.schedule = 0;
     this.wantSchedule = 0;
     this.off = /* @__PURE__ */ new Set();
@@ -5248,14 +5791,13 @@ var Sim = class _Sim {
     this.n = n;
     this.map = map2;
     this.sLin = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    this.tGround = texture2D(device, "ground", n, n, "r32float", USE.sampled | GPUTextureUsage.COPY_SRC);
-    device.queue.writeTexture({ texture: this.tGround }, map2.ground, { bytesPerRow: n * 4 }, [n, n]);
+    this.tGround = texture2D(device, "ground", n, n, "r32float", USE.still);
     const Lf = this.field("L", n, F16), D = this.field("D", n, R32), H = this.field("H", n, R32), V = this.field("V", n, F16), F = this.field("F", n, F16);
     const S = this.field("S", n, F16), X = this.field("X", n, F16), A = this.field("A", n, F16), M = this.field("M", n, F16);
     const nw = Math.max(64, n >> 2);
     const Wind = this.field("wind", nw, F16), Grav = this.field("grav", nw, F16);
     const nc = n >= 1024 ? 96 : 48;
-    const C = this.field("C", nc, F16, 24), K = this.field("K", nc, F16);
+    const C2 = this.field("C", nc, F16, 24), K = this.field("K", nc, F16);
     const Fi = this.field("Fi", FINE_N, F16);
     const Cover = this.field("cover", nw, F16);
     const Sh = this.field("Sh", n >> 1, F16);
@@ -5263,29 +5805,9 @@ var Sim = class _Sim {
     const E = this.field("E", n, F16);
     const B = this.field("B", n, F16);
     const Gr = this.field("Gr", n, F16);
-    this.tOrig = texture2D(device, "as built", n, n, "rgba8unorm", USE.sampled);
-    {
-      const d = new Uint8Array(n * n * 4), so = map2.soil, bl = map2.bloom, tl = map2.tall;
-      for (let k = 0; k < n * n; k++) {
-        d[k * 4] = Math.round(255 * Math.min(1, so[k * 4]));
-        d[k * 4 + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3]));
-        d[k * 4 + 2] = bl ? bl[k] : 0;
-        d[k * 4 + 3] = tl ? tl[k] : 0;
-      }
-      device.queue.writeTexture({ texture: this.tOrig }, d, { bytesPerRow: n * 4 }, [n, n]);
-    }
+    this.tOrig = texture2D(device, "as built", n, n, "rgba8unorm", USE.still);
     const Orig = { f: this.tOrig, type: "float" };
-    this.tL0 = texture2D(device, "layers as built", n, n, "rgba16float", USE.sampled);
-    {
-      const d = new Uint16Array(n * n * 4), ly = map2.layers, ice = map2.ice;
-      for (let k = 0; k < n * n; k++) {
-        d[k * 4] = toHalf(ly[k * 4]);
-        d[k * 4 + 1] = toHalf(ly[k * 4 + 1]);
-        d[k * 4 + 2] = toHalf(ly[k * 4 + 3]);
-        d[k * 4 + 3] = ice ? toHalf(ice[k]) : 0;
-      }
-      device.queue.writeTexture({ texture: this.tL0 }, d, { bytesPerRow: n * 8 }, [n, n]);
-    }
+    this.tL0 = texture2D(device, "layers as built", n, n, "rgba16float", USE.still);
     const L0 = { f: this.tL0, type: "float" };
     this.hasFlowers = true;
     this.floraOn = false;
@@ -5299,23 +5821,16 @@ var Sim = class _Sim {
     this.flora3 = new Float32Array(4);
     this.grassBuf = device.createBuffer({ label: "grass near", size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     const kn = n;
-    this.tKind = texture2D(device, "flower kinds, grass, damp", kn, kn, "rgba8unorm", USE.sampled);
-    {
-      const d = new Uint8Array(kn * kn * 4), bk = map2.bloomKind, tl = map2.tall, dp = map2.damp;
-      for (let k = 0; k < n * n; k++) {
-        if (bk) d[k * 4] = bk[k];
-        if (tl) d[k * 4 + 1] = tl[k];
-        if (dp) d[k * 4 + 2] = dp[k];
-      }
-      device.queue.writeTexture({ texture: this.tKind }, d, { bytesPerRow: kn * 4 }, [kn, kn]);
-    }
+    this.tKind = texture2D(device, "flower kinds, grass, damp", kn, kn, "rgba8unorm", USE.still);
+    this.stills = [{ tex: this.tGround, name: "ground", bytes: 4 }, { tex: this.tOrig, name: "orig", bytes: 4 }, { tex: this.tL0, name: "L0", bytes: 8 }, { tex: this.tKind, name: "kind", bytes: 4 }];
+    for (const st of this.stills) this.writeRect(st.tex, n, 1, st.bytes, this.makeRect(st.name, n, 1, { i0: 0, j0: 0, w: n, h: n }), { i0: 0, j0: 0, w: n, h: n });
     const Kind = { f: this.tKind, type: "float" };
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
     this.lU = layout(device, "sim uniforms", [L.ubo(0, "c")]);
     this.bgU = bindGroup(device, "sim uniforms", this.lU, [this.ubo]);
-    const G2 = { f: this.tGround, type: UNF };
+    const G3 = { f: this.tGround, type: UNF };
     const fresh = (f) => ({ f, fresh: true });
     this.maxParticles = 65536;
     this.particleCount = this.maxParticles;
@@ -5332,6 +5847,15 @@ var Sim = class _Sim {
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);
     this.probePoints = new Float32Array(PROBES * 2);
     this.probeHold = 0;
+    this.folkIn = device.createBuffer({ label: "folk points", size: (FOLK_POINTS + 1) * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.folkOut = device.createBuffer({ label: "folk probe", size: FOLK_POINTS * FOLK_OUT * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.folkRead = [0, 1, 2].map((i) => ({ buf: device.createBuffer({ label: "folk read " + i, size: FOLK_POINTS * FOLK_OUT * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.folkPoints = new Float32Array((FOLK_POINTS + 1) * 4);
+    this.folkN = 0;
+    this.folkData = new Float32Array(FOLK_POINTS * FOLK_OUT * 4);
+    this.folkSeq = 0;
+    this.folkGot = -1;
+    this.folkGen = 0;
     this.streams = new Float32Array(32);
     this.coverRead = { buf: device.createBuffer({ label: "cover read", size: nw * nw * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false };
     this.cover = new Float32Array(nw * nw);
@@ -5352,9 +5876,9 @@ var Sim = class _Sim {
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1 });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1 });
     this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
-    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G2, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1 });
-    this.declare("clouds", CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
-    this.declare("rain and shadow", SKY2D, [{ f: C }], [K], { samplers: 1 });
+    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G3, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1 });
+    this.declare("clouds", CLOUDS, [{ f: C2 }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C2], { samplers: 1 });
+    this.declare("rain and shadow", SKY2D, [{ f: C2 }], [K], { samplers: 1 });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
@@ -5364,113 +5888,364 @@ var Sim = class _Sim {
     this.declare("grass near", GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf] });
     this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
+    this.declare("folk probe", FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     await this.build(progress);
     this.reset();
   }
-  // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
-  reset() {
-    const { device, map: map2 } = this;
-    const n = this.n;
-    this.lapse = map2.meta.airTemp / map2.meta.snowLine;
-    const make = {
-      L: () => {
-        const d = new Uint16Array(n * n * 4);
-        for (let k = 0; k < n * n; k++) {
-          d[k * 4] = toHalf(map2.layers[k * 4]);
-          d[k * 4 + 1] = toHalf(map2.layers[k * 4 + 1]);
-          d[k * 4 + 2] = toHalf(map2.layers[k * 4 + 2]);
-        }
-        return d;
-      },
-      D: () => {
-        const d = new Float32Array(n * n);
-        for (let k = 0; k < n * n; k++) d[k] = map2.layers[k * 4 + 3];
-        return d;
-      },
+  // What a field (or a picture that never changes) holds as the map was built, over a rectangle of its cells
+  // (r: { i0, j0, w, h }); f: the field's cells per side, depth its layers. Returns the data, or null for all zeros.
+  makeRect(name, fn, depth, r) {
+    const map2 = this.map, n = this.n, { i0, j0, w, h } = r, W = w * h;
+    const lp = this.lapse, t0 = map2.meta.airTemp, cold = map2.meta.coldest === void 0 ? -40 : map2.meta.coldest;
+    const each = (ch, Arr, fn2) => {
+      const d = new Arr(W * ch);
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) fn2(d, (j * w + i) * ch, (j0 + j) * n + i0 + i);
+      return d;
+    };
+    const ly = map2.layers, so = map2.soil, ice = map2.ice, g = map2.ground, t = _Sim.halfTable;
+    switch (name) {
+      case "L":
+        return each(4, Uint16Array, (d, o, k) => {
+          d[o] = toHalf(ly[k * 4]);
+          d[o + 1] = toHalf(ly[k * 4 + 1]);
+          d[o + 2] = toHalf(ly[k * 4 + 2]);
+        });
+      case "D":
+        return each(1, Float32Array, (d, o, k) => {
+          d[o] = ly[k * 4 + 3];
+        });
       // the solid surface must agree exactly with what the 16-bit sand and snow hold
-      H: () => {
-        const d = new Float32Array(n * n), t = _Sim.halfTable, ice = map2.ice;
-        for (let k = 0; k < n * n; k++) d[k] = map2.ground[k] + t[toHalf(map2.layers[k * 4])] + t[toHalf(map2.layers[k * 4 + 1])] + (ice ? t[toHalf(ice[k])] : 0);
-        return d;
-      },
-      V: () => {
-        const d = new Uint16Array(n * n * 4), ice = map2.ice;
-        for (let k = 0; k < n * n; k++) {
-          d[k * 4 + 3] = toHalf(map2.layers[k * 4 + 3]);
-          if (ice) d[k * 4 + 2] = toHalf(ice[k]);
-        }
-        return d;
-      },
-      S: () => {
-        const d = new Uint16Array(n * n * 4);
-        for (let k = 0; k < n * n; k++) {
-          d[k * 4] = toHalf(map2.soil[k * 4 + 2]);
-          d[k * 4 + 1] = toHalf(map2.meta.airTemp - Math.max(0, map2.ground[k]) * this.lapse);
-          d[k * 4 + 2] = toHalf(map2.soil[k * 4]);
-        }
-        return d;
-      },
-      X: () => {
-        const d = new Uint16Array(n * n * 4);
-        for (let k = 0; k < n * n; k++) d[k * 4 + 1] = toHalf(map2.soil[k * 4 + 3]);
-        return d;
-      },
-      wind: (f) => {
-        const d = new Uint16Array(f.n * f.n * 4), wx = toHalf(map2.meta.wind[0]), wz = toHalf(map2.meta.wind[1]);
-        for (let k = 0; k < f.n * f.n; k++) {
-          d[k * 4] = wx;
-          d[k * 4 + 1] = wz;
-        }
-        return d;
-      },
-      G: () => new Float32Array(map2.ground),
+      case "H":
+        return each(1, Float32Array, (d, o, k) => {
+          d[o] = g[k] + t[toHalf(ly[k * 4])] + t[toHalf(ly[k * 4 + 1])] + (ice ? t[toHalf(ice[k])] : 0);
+        });
+      case "V":
+        return each(4, Uint16Array, (d, o, k) => {
+          d[o + 3] = toHalf(ly[k * 4 + 3]);
+          if (ice) d[o + 2] = toHalf(ice[k]);
+        });
+      // (the air cools with height; on the highest peaks of a world no colder than the place's coldest)
+      case "S":
+        return each(4, Uint16Array, (d, o, k) => {
+          d[o] = toHalf(so[k * 4 + 2]);
+          d[o + 1] = toHalf(Math.max(cold, t0 - Math.max(0, g[k]) * lp));
+          d[o + 2] = toHalf(so[k * 4]);
+        });
+      case "X":
+        return each(4, Uint16Array, (d, o, k) => {
+          d[o + 1] = toHalf(so[k * 4 + 3]);
+        });
+      case "G":
+      case "ground":
+        return each(1, Float32Array, (d, o, k) => {
+          d[o] = g[k];
+        });
       // flowers: as thick as the map says, with all their petals
-      B: () => {
-        const d = new Uint16Array(n * n * 4), bl = map2.bloom, one = toHalf(1);
-        if (bl) {
-          for (let k = 0; k < n * n; k++) if (bl[k]) {
-            d[k * 4] = toHalf(bl[k] / 255);
-            d[k * 4 + 1] = one;
+      case "B": {
+        const bl = map2.bloom;
+        if (!bl) return null;
+        const one = toHalf(1);
+        return each(4, Uint16Array, (d, o, k) => {
+          if (bl[k]) {
+            d[o] = toHalf(bl[k] / 255);
+            d[o + 1] = one;
           }
+        });
+      }
+      case "Gr": {
+        const tl = map2.tall;
+        if (!tl) return null;
+        return each(4, Uint16Array, (d, o, k) => {
+          if (tl[k]) d[o] = toHalf(tl[k] / 255);
+        });
+      }
+      case "wind": {
+        const d = new Uint16Array(W * 4), wx = toHalf(map2.meta.wind[0]), wz = toHalf(map2.meta.wind[1]);
+        for (let q = 0; q < W; q++) {
+          d[q * 4] = wx;
+          d[q * 4 + 1] = wz;
         }
-        return d;
-      },
-      // lit everywhere to begin with; the shadows grow in over the first frames
-      Sh: (f) => {
-        const d = new Uint16Array(f.n * f.n * 4), k = n / f.n;
-        for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) {
-          const c = j * k * n + i * k, h = toHalf(map2.ground[c] + map2.layers[c * 4] + map2.layers[c * 4 + 1]), o = (j * f.n + i) * 4;
-          d[o] = h;
-          d[o + 2] = h;
-          d[o + 3] = h;
-        }
-        return d;
-      },
-      Gr: () => {
-        const d = new Uint16Array(n * n * 4), tl = map2.tall;
-        if (tl) {
-          for (let k = 0; k < n * n; k++) if (tl[k]) d[k * 4] = toHalf(tl[k] / 255);
-        }
-        return d;
-      },
-      grav: (f) => {
-        const d = new Uint16Array(f.n * f.n * 4), one = toHalf(1);
-        for (let k = 0; k < f.n * f.n; k++) d[k * 4] = one;
         return d;
       }
-    };
-    for (const f of Object.values(this.fields)) {
-      const bytes = BYTES[f.format], cells = f.n * f.n * f.depth;
-      const data = make[f.name] ? make[f.name](f) : f.format === R32 ? new Float32Array(cells) : new Uint16Array(cells * 4);
-      for (const t of f.tex) device.queue.writeTexture({ texture: t }, data, { bytesPerRow: f.n * bytes, rowsPerImage: f.n }, f.dims);
+      case "grav": {
+        const d = new Uint16Array(W * 4), one = toHalf(1);
+        for (let q = 0; q < W; q++) d[q * 4] = one;
+        return d;
+      }
+      // lit everywhere to begin with; the shadows grow in over the first frames
+      case "Sh": {
+        const s2 = n / fn, d = new Uint16Array(W * 4);
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          const c = (j0 + j) * s2 * n + (i0 + i) * s2, hh = toHalf(g[c] + ly[c * 4] + ly[c * 4 + 1]), o = (j * w + i) * 4;
+          d[o] = hh;
+          d[o + 2] = hh;
+          d[o + 3] = hh;
+        }
+        return d;
+      }
+      // as built: fuel, crowns, flowers, grass (what bloom and rewind bring back)
+      case "orig": {
+        const bl = map2.bloom, tl = map2.tall;
+        return each(4, Uint8Array, (d, o, k) => {
+          d[o] = Math.round(255 * Math.min(1, so[k * 4]));
+          d[o + 1] = Math.round(255 * Math.min(1, so[k * 4 + 3]));
+          d[o + 2] = bl ? bl[k] : 0;
+          d[o + 3] = tl ? tl[k] : 0;
+        });
+      }
+      // ... and the sand, snow, water and ice as built (what turning time back brings back)
+      case "L0":
+        return each(4, Uint16Array, (d, o, k) => {
+          d[o] = toHalf(ly[k * 4]);
+          d[o + 1] = toHalf(ly[k * 4 + 1]);
+          d[o + 2] = toHalf(ly[k * 4 + 3]);
+          d[o + 3] = ice ? toHalf(ice[k]) : 0;
+        });
+      // which kind of flower grows here; how tall the grass grew; how damp the water under it keeps the ground
+      case "kind": {
+        const bk = map2.bloomKind, tl = map2.tall, dp = map2.damp;
+        return each(4, Uint8Array, (d, o, k) => {
+          if (bk) d[o] = bk[k];
+          if (tl) d[o + 1] = tl[k];
+          if (dp) d[o + 2] = dp[k];
+        });
+      }
     }
-    if (this.particleBuf) device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
+    return null;
+  }
+  writeRect(tex, fn, depth, bytes, data, r) {
+    if (!data) data = this._zeros(r.w * r.h * depth * bytes);
+    this.device.queue.writeTexture({ texture: tex, origin: [r.i0, r.j0, 0] }, data, { bytesPerRow: r.w * bytes, rowsPerImage: r.h }, [r.w, r.h, depth]);
+  }
+  _zeros(bytes) {
+    if (!this._z || this._z.byteLength < bytes) this._z = new Uint8Array(bytes);
+    return this._z.subarray(0, bytes);
+  }
+  // How many metres one cell of a field covers (the air box and its map on the ground are twice the map's width).
+  _fieldCell(f) {
+    return (f.name === "C" || f.name === "K" ? 2 : 1) * this.map.size / f.n;
+  }
+  // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
+  reset() {
+    this.resetGen = (this.resetGen || 0) + 1;
+    this.folkGen++;
+    const { map: map2 } = this;
+    this.kept.clear();
+    this._keep = null;
+    this.lapse = map2.meta.airTemp / map2.meta.snowLine;
+    for (const f of Object.values(this.fields)) {
+      const r = { i0: 0, j0: 0, w: f.n, h: f.n }, data = this.makeRect(f.name, f.n, f.depth, r);
+      for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
+    }
+    if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
     this.steps = 0;
     this.probeReady = false;
     this.schedule = this.wantSchedule;
     this.stages = this.sets[this.schedule];
   }
+  // The window has moved through the world by (dx, dz) metres (whole steps; the map's arrays are already moved
+  // along and filled): every field is moved along with it on the GPU, and what comes in is set as the map has it,
+  // as reset() would. Fields are moved within their own two copies (the current one into the other, shifted, then
+  // back whole), the pictures that never change through a scratch picture of their own format.
+  shift(dx, dz) {
+    this.folkGen++;
+    const { device } = this, n = this.n;
+    const strips = (fn, cellM) => {
+      const di = Math.round(dx / cellM), dj = Math.round(dz / cellM), out = [];
+      if (di > 0) out.push({ i0: fn - di, j0: 0, w: di, h: fn });
+      else if (di < 0) out.push({ i0: 0, j0: 0, w: -di, h: fn });
+      if (dj > 0) out.push({ i0: 0, j0: fn - dj, w: fn, h: dj });
+      else if (dj < 0) out.push({ i0: 0, j0: 0, w: fn, h: -dj });
+      return { di, dj, out };
+    };
+    const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
+    const enc1 = device.createCommandEncoder({ label: "window moves 1" }), enc2 = device.createCommandEncoder({ label: "window moves 2" }), fills = [], othOf = {};
+    const s = this.steps, k = this.schedule;
+    for (const f of Object.values(this.fields)) {
+      if (f.name === "Fi") continue;
+      const { di, dj, out } = strips(f.n, this._fieldCell(f)), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
+      moved(enc1, cur, oth, f.n, f.depth, di, dj);
+      othOf[f.name] = oth;
+      for (const r of out) fills.push([oth, f, r]);
+      enc2.copyTextureToTexture({ texture: oth }, { texture: cur }, f.dims);
+    }
+    if (!this.scratch) this.scratch = {};
+    const stillFills = [];
+    for (const st of this.stills) {
+      const fmt = st.tex.format;
+      if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: "scratch " + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+      const { di, dj, out } = strips(n, this.map.cell);
+      moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
+      enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
+      for (const r of out) stillFills.push([st, r]);
+    }
+    device.queue.submit([enc1.finish()]);
+    for (const [t, f, r] of fills) this.writeRect(t, f.n, f.depth, BYTES[f.format], this.makeRect(f.name, f.n, f.depth, r), r);
+    for (const [st, r] of stillFills) this.writeRect(st.tex, n, 1, st.bytes, this.makeRect(st.name, n, 1, r), r);
+    if (this.kept.size) this._restore(dx, dz, othOf);
+    device.queue.submit([enc2.finish()]);
+    this._shiftParticles(dx, dz);
+    const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
+    this.fineOrigin[0] -= fc;
+    this.fineOrigin[1] -= fz;
+    this.finePrev[0] -= fc;
+    this.finePrev[1] -= fz;
+    const nw = this.coverN, ci = Math.round(dx / (this.map.size / nw)), cj = Math.round(dz / (this.map.size / nw));
+    const mv = (a, ch) => {
+      shiftArray(a, nw, ch, ci, cj);
+    };
+    mv(this.cover, 1);
+    mv(this.coverWater, 1);
+    mv(this.coverWind, 2);
+    const m = this.map, cn = m.size / m.cell / nw;
+    for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
+      if (!(ci > 0 ? i >= nw - ci : ci < 0 ? i < -ci : false) && !(cj > 0 ? j >= nw - cj : cj < 0 ? j < -cj : false)) continue;
+      const q = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
+      this.cover[q] = m.cover[mk];
+      this.coverWater[q] = 0;
+      this.coverWind[q * 2] = m.meta.wind[0];
+      this.coverWind[q * 2 + 1] = m.meta.wind[1];
+    }
+    this.coverGen = (this.coverGen || 0) + 1;
+    this.probeReady = false;
+    this.probeHold = 3;
+  }
+  _shiftParticles(dx, dz) {
+    const { device } = this;
+    if (!this.pShift) {
+      this.shiftUBO = uniformBuffer(device, "particles move", 4);
+      const lay = layout(device, "particles move", [L.ubo(0, "c"), L.buf(1, "c")]);
+      this.bgShift = bindGroup(device, "particles move", lay, [this.shiftUBO, this.particleBuf]);
+      this.pShift = device.createComputePipeline({ label: "particles move", layout: device.createPipelineLayout({ bindGroupLayouts: [lay] }), compute: { module: device.createShaderModule({ code: SHIFT_PARTICLES }), entryPoint: "main" } });
+    }
+    const u = this.shiftUBO.data;
+    u[0] = dx;
+    u[1] = dz;
+    u[2] = this.map.size;
+    device.queue.writeBuffer(this.shiftUBO, 0, u);
+    const enc = device.createCommandEncoder({ label: "particles move" }), pass = enc.beginComputePass();
+    pass.setPipeline(this.pShift);
+    pass.setBindGroup(0, this.bgShift);
+    pass.dispatchWorkgroups(Math.ceil(this.maxParticles / 64));
+    pass.end();
+    device.queue.submit([enc.finish()]);
+  }
+  // ---- What the player changed in a world: kept as the window leaves it, put back when the window returns ----
+  // Before the window moves to (wx, wz) (its corner in the world): counts the changed cells of each piece, then
+  // starts copying out the changed pieces that are about to leave (and forgets those that leave as built). True once
+  // that is under way; until then the window waits (a frame or two).
+  keepReady(wx, wz) {
+    const w = this.map.world, from = w.x0 + "," + w.z0, key = from + ">" + wx + "," + wz, job = this._keep;
+    if (job && job.key === key) return job.done;
+    if (job && !job.done) return false;
+    const mine = this._keep = { key, done: false };
+    this._census().then((counts) => {
+      if (this._keep !== mine) return;
+      if (this.map.world.x0 + "," + this.map.world.z0 !== from) {
+        this._keep = null;
+        return;
+      }
+      const T = this.n / TILE_CELLS, step = TILE_CELLS * this.map.cell, ti = Math.round((wx - w.x0) / step), tj = Math.round((wz - w.z0) / step);
+      const bx = w.x0 / step, bz = w.z0 / step;
+      for (let b = 0; b < T; b++) for (let a = 0; a < T; a++) {
+        const leaves = (ti > 0 ? a < ti : ti < 0 ? a >= T + ti : false) || (tj > 0 ? b < tj : tj < 0 ? b >= T + tj : false);
+        if (!leaves) continue;
+        const name = bx + a + "," + (bz + b);
+        if (counts[b * T + a] > 3) this._save(a, b, name);
+        else this.kept.delete(name);
+      }
+      mine.done = true;
+    }).catch((e) => {
+      if (this._keep === mine) this._keep = null;
+      console.warn("changes:", e);
+    });
+    return false;
+  }
+  // How many cells of each piece of the window differ from the world as built (every other cell counted).
+  _census() {
+    const run = () => this._census1();
+    return this._cWait = this._cWait ? this._cWait.then(run, run) : run();
+  }
+  async _census1() {
+    const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
+    if (!this.cPipe) {
+      const ents = [];
+      for (let i = 0; i < 12; i++) ents.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } });
+      ents.push({ binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } }, { binding: 13, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } });
+      this.cLay = device.createBindGroupLayout({ label: "changes", entries: ents });
+      this.cPipe = device.createComputePipeline({ label: "changes", layout: device.createPipelineLayout({ bindGroupLayouts: [this.cLay] }), compute: { module: device.createShaderModule({ label: "changes", code: CHANGES }), entryPoint: "main" } });
+      this.cBuf = device.createBuffer({ label: "changes", size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      this.cRead = device.createBuffer({ label: "changes read", size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      this.cUBO = device.createBuffer({ label: "changes", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(this.cUBO, 0, new Uint32Array([n, TILE_CELLS, T, 2]));
+    }
+    const views = ["H", "D", "V", "L", "S", "X", "E", "B", "Gr"].map((k) => this.view(k)).concat([this.tGround.view, this.tL0.view, this.tOrig.view]);
+    const bg = device.createBindGroup({ label: "changes", layout: this.cLay, entries: views.map((v, i) => ({ binding: i, resource: v })).concat([{ binding: 12, resource: { buffer: this.cBuf } }, { binding: 13, resource: { buffer: this.cUBO } }]) });
+    const enc = device.createCommandEncoder({ label: "changes" });
+    enc.clearBuffer(this.cBuf);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(this.cPipe);
+    pass.setBindGroup(0, bg);
+    const g = Math.ceil(n / 2 / 8);
+    pass.dispatchWorkgroups(g, g);
+    pass.end();
+    enc.copyBufferToBuffer(this.cBuf, 0, this.cRead, 0, bytes);
+    device.queue.submit([enc.finish()]);
+    await this.cRead.mapAsync(GPUMapMode.READ);
+    const counts = new Uint32Array(this.cRead.getMappedRange().slice(0));
+    this.cRead.unmap();
+    return counts;
+  }
+  // Copies piece (a, b) of the window out of the fields that hold a change, and keeps it as world piece `name`.
+  _save(a, b, name) {
+    const { device } = this, C2 = TILE_CELLS, parts = [];
+    let size = 0;
+    for (const k of KEEP) {
+      const f = this.fields[k];
+      if (!f) continue;
+      const bytes = BYTES[f.format];
+      parts.push({ k, f, off: size, len: C2 * C2 * bytes, bytes });
+      size += C2 * C2 * bytes;
+    }
+    const buf = device.createBuffer({ label: "kept piece", size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder({ label: "keep piece" });
+    for (const p of parts) enc.copyTextureToBuffer({ texture: p.f.tex[p.f.curAt(this.steps, this.schedule)], origin: [a * C2, b * C2, 0] }, { buffer: buf, offset: p.off, bytesPerRow: C2 * p.bytes, rowsPerImage: C2 }, [C2, C2, 1]);
+    device.queue.submit([enc.finish()]);
+    const entry = { data: null, at: performance.now() };
+    this.kept.delete(name);
+    this.kept.set(name, entry);
+    while (this.kept.size > KEEP_MOST) this.kept.delete(this.kept.keys().next().value);
+    buf.mapAsync(GPUMapMode.READ).then(() => {
+      const all = buf.getMappedRange(), data = {};
+      for (const p of parts) data[p.k] = new Uint8Array(all.slice(p.off, p.off + p.len));
+      buf.unmap();
+      buf.destroy();
+      entry.data = data;
+      this.keptBytes = (this.keptBytes || 0) + size;
+    }).catch(() => buf.destroy());
+  }
+  // Puts back the kept pieces that the window (just moved by dx, dz; its new corner already in map.world) takes in
+  // again, into the other copy of each field (copied over the current one after).
+  _restore(dx, dz, othOf) {
+    const C2 = TILE_CELLS, T = this.n / C2, step = C2 * this.map.cell, ti = Math.round(dx / step), tj = Math.round(dz / step);
+    const w = this.map.world, bx = w.x0 / step, bz = w.z0 / step;
+    for (let b = 0; b < T; b++) for (let a = 0; a < T; a++) {
+      const comes = (ti > 0 ? a >= T - ti : ti < 0 ? a < -ti : false) || (tj > 0 ? b >= T - tj : tj < 0 ? b < -tj : false);
+      if (!comes) continue;
+      const got = this.kept.get(bx + a + "," + (bz + b));
+      if (!got || !got.data) continue;
+      const r = { i0: a * C2, j0: b * C2, w: C2, h: C2 };
+      for (const k of KEEP) {
+        const f = this.fields[k];
+        if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r);
+      }
+      this.restored = (this.restored || 0) + 1;
+    }
+  }
   destroy() {
+    this.cBuf?.destroy();
+    this.cRead?.destroy();
+    this.cUBO?.destroy();
     for (const f of Object.values(this.fields)) for (const t of f.tex) t.destroy();
     this.tGround?.destroy();
     this.tKind?.destroy();
@@ -5484,6 +6259,13 @@ var Sim = class _Sim {
     this.ubo?.destroy();
     this.censusBuf?.destroy();
     for (const r of this.probeRead || []) r.buf.destroy();
+    for (const r of this.folkRead || []) r.buf.destroy();
+    this.folkIn?.destroy();
+    this.folkOut?.destroy();
+    this.fuelTex?.destroy();
+    this.fuelBuf?.destroy();
+    this.fuelTexL?.destroy();
+    this.fuelBufL?.destroy();
     this.coverRead?.buf.destroy();
   }
   // The current copy of a field once `steps` steps have been taken.
@@ -5653,6 +6435,11 @@ var Sim = class _Sim {
     } else {
       for (let i = 0; i < 8; i++) u[SIM_PORTAL + i] = 0;
     }
+    if (this.worldPos) {
+      u[SIM_WORLD] = this.worldPos[0];
+      u[SIM_WORLD + 1] = this.worldPos[1];
+      u[SIM_WORLD + 2] = this.worldPos[2];
+    }
     const dr = world2.drift;
     u[SIM_DRIFT] = dr ? dr[0] : 0;
     u[SIM_DRIFT + 1] = dr ? dr[1] : 0;
@@ -5681,12 +6468,16 @@ var Sim = class _Sim {
     for (let i = 0; i < this.stages.length; i++) {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
-      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn) || st.name === "giants near" && !(this.hasFlowers && this.giantsOn) || st.name === "grass near" && !(this.hasGrass && this.grassOn)) continue;
+      if (st.name === "flowers" && !this.hasFlowers || st.name === "flowers near" && !(this.hasFlowers && this.floraOn) || st.name === "giants near" && !(this.hasFlowers && this.giantsOn) || st.name === "grass near" && !(this.hasGrass && this.grassOn) || st.name === "folk probe" && !this.folkN) continue;
       if (this.off.has(st.name)) {
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
         continue;
       }
       if (st.name === "particles") enc.clearBuffer(this.censusBuf);
+      if (st.name === "folk probe") {
+        this.folkPoints[0] = this.folkN;
+        this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4);
+      }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : void 0);
       pass.setBindGroup(0, this.bgU);
       pass.setPipeline(st.pipeline);
@@ -5707,11 +6498,23 @@ var Sim = class _Sim {
       this._pending = r;
       break;
     }
+    this._folkPending = null;
+    if (this.folkN && !this.off.has("folk probe")) {
+      for (const r of this.folkRead) if (!r.busy) {
+        enc.copyBufferToBuffer(this.folkOut, 0, r.buf, 0, this.folkN * FOLK_OUT * 16);
+        r.n = this.folkN;
+        r.seq = ++this.folkSeq;
+        r.gen = this.folkGen;
+        this._folkPending = r;
+        break;
+      }
+    }
     const cr = this.coverRead;
     if (s % 16 === 3 && !cr.busy && !this.off.has("cover")) {
       const f = this.fields.cover;
       enc.copyTextureToBuffer({ texture: f.after(s, k) }, { buffer: cr.buf, bytesPerRow: f.n * 8 }, [f.n, f.n]);
       cr.pending = true;
+      cr.gen = this.coverGen || 0;
     }
     return n;
   }
@@ -5723,7 +6526,7 @@ var Sim = class _Sim {
       cr.busy = true;
       cr.buf.mapAsync(GPUMapMode.READ).then(() => {
         const src = new Uint16Array(cr.buf.getMappedRange()), t = _Sim.halfTable, a = this.cover, b = this.coverWater, w = this.coverWind;
-        for (let k = 0; k < a.length; k++) {
+        if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) {
           a[k] = t[src[k * 4]];
           b[k] = t[src[k * 4 + 1]];
           w[k * 2] = t[src[k * 4 + 2]];
@@ -5734,6 +6537,21 @@ var Sim = class _Sim {
         this.coverFresh = true;
       }, () => {
         cr.busy = false;
+      });
+    }
+    const fr = this._folkPending;
+    if (fr) {
+      this._folkPending = null;
+      fr.busy = true;
+      fr.buf.mapAsync(GPUMapMode.READ, 0, fr.n * FOLK_OUT * 16).then(() => {
+        if (fr.gen === this.folkGen && fr.seq > this.folkGot) {
+          this.folkData.set(new Float32Array(fr.buf.getMappedRange(0, fr.n * FOLK_OUT * 16)));
+          this.folkGot = fr.seq;
+        }
+        fr.buf.unmap();
+        fr.busy = false;
+      }, () => {
+        fr.busy = false;
       });
     }
     const r = this._pending;
@@ -5764,6 +6582,44 @@ var Sim = class _Sim {
     const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
     const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
     return this.coverFresh ? [w[k], w[k + 1]] : [this.map.meta.wind[0], this.map.meta.wind[1]];
+  }
+  // Lays fuel over the floors of houses (so that fire takes them): rects of cells [i0, j0, wide, deep, fuel], each
+  // at most 8 x 8 cells, at most 64 at a time. Never lowers what is there.
+  addFuel(rects) {
+    const { device } = this;
+    if (!rects.length) return;
+    if (!this.fuelPipe) {
+      const atlas = (label) => device.createTexture({ label, size: [64, 64], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      const buf = (label) => device.createBuffer({ label, size: 64 * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this.fuelTex = atlas("fuel atlas");
+      this.fuelTexL = atlas("fuel atlas (snow)");
+      this.fuelBuf = buf("fuel rects");
+      this.fuelBufL = buf("fuel rects (snow)");
+      const mod = device.createShaderModule({ label: "house fuel", code: FOLK_FUEL });
+      this.fuelPipe = device.createComputePipeline({ label: "house fuel", layout: "auto", compute: { module: mod, entryPoint: "main" } });
+    }
+    const n = this.n, list = rects.slice(0, 64), enc = device.createCommandEncoder({ label: "house fuel" });
+    for (const [field, atlas, buffer, which] of [[this.fields.S, this.fuelTex, this.fuelBuf, 0], [this.fields.L, this.fuelTexL, this.fuelBufL, 1]]) {
+      const cur = field.tex[field.curAt(this.steps, this.schedule)], data = new Float32Array(list.length * 8);
+      list.forEach((r, k) => {
+        const i0 = Math.max(0, Math.min(n - 1, r[0] | 0)), j0 = Math.max(0, Math.min(n - 1, r[1] | 0));
+        const w = Math.max(1, Math.min(8, r[2] | 0, n - i0)), h = Math.max(1, Math.min(8, r[3] | 0, n - j0));
+        data.set([i0, j0, w, h, r[4], which, 0, 0], k * 8);
+        enc.copyTextureToTexture({ texture: cur, origin: [i0, j0, 0] }, { texture: atlas, origin: [k % 8 * 8, (k >> 3) * 8, 0] }, [w, h, 1]);
+      });
+      device.queue.writeBuffer(buffer, 0, data);
+      const bg = device.createBindGroup({ layout: this.fuelPipe.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: atlas.createView() },
+        { binding: 1, resource: cur.createView() },
+        { binding: 2, resource: { buffer } }
+      ] });
+      const pass = enc.beginComputePass();
+      pass.setPipeline(this.fuelPipe);
+      pass.setBindGroup(0, bg);
+      pass.dispatchWorkgroups(list.length);
+      pass.end();
+    }
+    device.queue.submit([enc.finish()]);
   }
   // The player was moved somewhere else at a stroke: ask about the new spot, and distrust the answers already on their way.
   jumpTo(x, z) {
@@ -5800,7 +6656,7 @@ var Sim = class _Sim {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 380;
+var FRAME_FLOATS = 432;
 var FRAME = (
   /* wgsl */
   `
@@ -5864,8 +6720,17 @@ struct Frame {
                         // how sharp their crests 0..1 (0 height: none, the map's edge goes on as it is)
   farMat : vec4f,       // what lies on the land beyond: sand (m), snow (m, off the steep faces), how much grows 0..1, how much
                         // of the map's forest is borrowed (mirrored out from the edge) 0..1
+  world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
+                        // place is one map, not a world); 1 when the window can move
+  sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
+  worldx : array<vec4f, 4>,  // the far world (slots 416..431)
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+// The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
+// the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
+// start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
+@group(0) @binding(1) var tSkyPic : texture_2d_array<f32>;
+@group(0) @binding(2) var sSkyPic : sampler;
 `
 );
 var FIELD_READ = (
@@ -5933,18 +6798,30 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // three colours, so that a warm horizon under a blue sky passes through light, not through grey
   let u0 = max(up, 0.0);
   var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
+  let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
+  if (low > 0.0) {
+    let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
+    let toward = 0.5 + 0.5 * dot(hz, sz);
+    let band = exp(-u0 * 6.0);
+    c += F.sunColor.rgb * low * band * toward * toward * 0.30;
+    let away = (1.0 - toward) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
+  }
   c = mix(c, F.fog.rgb, smoothstep(0.06, -0.04, up));
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  // a big soft sun: a wide warm glow low in the sky, a nearer bright one
-  c += F.sunColor.rgb * (pow(s, 3.0) * 0.10 * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * 0.16 + pow(s, 70.0) * 0.5);
+  // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
+  c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  return skyBase(dir) + F.sunColor.rgb * smoothstep(0.9990, 0.9996, s) * 30.0;
+  // the disc, darker toward its rim, and a tight halo round it
+  let x = clamp((1.0 - s) / (1.0 - 0.99982), 0.0, 1.0);
+  let disc = (1.0 - smoothstep(0.75, 1.0, x)) * (0.55 + 0.45 * sqrt(1.0 - x * x));
+  return skyBase(dir) + F.sunColor.rgb * (disc * 34.0 + pow(s, 900.0) * 1.5);
 }
-// The air between the eye and a point: thickest low down, thinning with height, glowing toward the sun.
-// In a sandstorm (F.air.x) it closes in and takes the colour of the dust.
 // Time bent by the power: inside a bubble everything takes its look (slowed cold and pale, stopped almost grey, sped
 // up warm, turned back like an old photograph), fading out toward its rim.
 fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
@@ -5962,18 +6839,78 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
   }
   return c;
 }
-fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
-  var col = col0;
-  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+// The haze of the air over a stretch of the given length ending at height y: 0..1.
+fn airAmt(y : f32, dist : f32) -> f32 {
   let H = max(F.air.y, 1.0);
-  let k = (world.y - F.cam.y) / H;
+  let k = (y - F.cam.y) / H;
   var f = 1.0 - k * 0.5;
   if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
   let tau = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
-  let amt = 1.0 - exp(-tau);
+  return 1.0 - exp(-tau);
+}
+// The colour of that haze, seen along a direction (view: from the point back toward the eye).
+fn airColor(view : vec3f) -> vec3f {
   let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
-  let airC = mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
-  return fogBanks(mix(col, airC, amt), view, dist);
+  return mix(skyBase(-view) * 0.92 + F.fog.rgb * 0.08, dust, F.air.x);
+}
+// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
+// pixels as steps along the clouds' edges against the sky).
+fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
+  let size = vec2f(textureDimensions(tSkyPic).xy);
+  let x = uv * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
+  return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
+       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
+}
+// The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
+// they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
+// lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
+fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
+  let clip = F.viewProj * vec4f(world, 1.0);
+  if (clip.w <= 0.0) { return vec4f(0.0); }
+  let ndc = clip.xy / clip.w;
+  let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
+  let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
+  let A = 1.0 - c.a;
+  if (A < 0.003) { return vec4f(0.0); }
+  let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0);
+  let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
+  let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
+  return vec4f(c.rgb * f, A * f);
+}
+fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
+  let c = cloudsBetween(world, dist);
+  return col * (1.0 - c.a) + c.rgb;
+}
+// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
+fn cloudShadow(world : vec3f) -> f32 {
+  let sd = F.sunDir.xyz;
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
+  let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+  let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
+  return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
+}
+// The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
+// (Anything that lights itself this way is not darkened again by airBetween.)
+var<private> skyShadeDone : bool = false;
+fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
+  skyShadeDone = true;
+  let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
+  let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));
+  return vec4f(k.x, select(1.0, k.y, inBox) * cloudShadow(world), k.z, k.w);
+}
+fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  var col = col0;
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
+  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
+  col = mix(col, airColor(view), airAmt(world.y, dist));
+  col = cloudsOver(col, world, dist);
+  return fogBanks(col, view, dist);
 }
 // Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
 // to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
@@ -6012,61 +6949,402 @@ const BOX_TOP = 1920.0;
 fn boxUVW(p : vec3f) -> vec3f { let bs = 2.0 * F.map.x; return vec3f((p.x + 0.5 * F.map.x) / bs, (p.z + 0.5 * F.map.x) / bs, p.y / BOX_TOP); }
 `
 );
+var CLOUD_FIELD = (
+  /* wgsl */
+  `
+${CLOUD_SAMPLE}
+const WTILE = 32768.0;      // the weather map spans this (m); the drift wraps round at it
+const STILE = 4096.0;       // the shape noise
+const DTILE = 512.0;        // the detail noise
+fn rot2(v : vec2f, a : f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(c * v.x - s * v.y, s * v.x + c * v.y); }
+fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
+// The highest any cloud may reach now (a storm's tower far higher than the rest).
+fn cloudTopMax() -> f32 { return F.sky[3].x + 280.0 + max(max(F.sky[3].y, 2600.0 * smoothstep(0.6, 1.0, F.sky[2].w)), 600.0 + 3800.0 * F.sky[4].w) + 100.0; }
+fn cloudFloor() -> f32 { return F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w); }
+
+// Where the clouds seen at a spot have come from: the powers turn, draw in, push and hold back the clouds over them.
+fn cloudMove(q0 : vec2f) -> vec2f {
+  var q = q0;
+  // whirls (the wind power held still): the clouds over them turn, and are drawn in toward the middle
+  for (var i = 0; i < 4; i++) {
+    let w = F.whirls[i];
+    let k = clamp((w.w * w.z - 400.0) / 2500.0, 0.0, 1.0);      // (not a dust devil: too small to reach the clouds)
+    if (k < 0.01) { continue; }
+    let R = max(w.z * 2.5, 900.0);
+    let r = q - w.xy; let d = length(r);
+    if (d >= R) { continue; }
+    let f = 1.0 - d / R; let f2 = f * f * (3.0 - 2.0 * f);
+    q = w.xy + rot2(r, -F.sky[5][i] * f2 * k) * (1.0 + 0.45 * k * f2);
+  }
+  // the black hole: a spiral of cloud wound into it, tighter the longer it lives
+  if (F.hole.w > 0.0) {
+    let R = 2400.0; let r = q - F.hole.xz; let d = length(r);
+    if (d < R) {
+      let f = 1.0 - d / R; let f2 = f * f * (3.0 - 2.0 * f); let k = F.hole.w * smoothstep(0.0, 0.2, F.hole2.z);
+      q = F.hole.xz + rot2(r, -(2.0 + F.hole2.z * 9.0) * f2 * k) * (1.0 + 1.3 * k * f2);
+    }
+  }
+  // driven winds push the clouds along
+  for (var i = 0; i < 4; i++) {
+    let s = F.streams[i * 2]; let push = F.sky[6][i];
+    if (s.w <= 0.0 || push == 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.4, 1.0, distance(q, s.xy) / max(s.z * 1.5, 600.0));
+    q -= F.streams[i * 2 + 1].xy * push * f * min(s.w / 6.0, 1.0);
+  }
+  // over bent time the clouds fall behind the wind (or run ahead, or back)
+  if (F.fx.w > 0.0) {
+    for (var i = 0; i < 4; i++) {
+      let t = F.times[i]; let lag = F.sky[7][i];
+      if (t.w <= 0.0 || lag == 0.0) { continue; }
+      let f = 1.0 - smoothstep(0.35, 1.0, distance(q, t.xy) / max(t.z * 6.0, 320.0));
+      q += F.wind.xy * lag * f;
+    }
+  }
+  return q;
+}
+
+// The storm the lightning power builds: a tower over its area that rises as it grows and spreads out at the top
+// into an anvil carried down wind; its base comes down low over the storm's middle, and the sky round it clouds over.
+struct Storm { cov : f32, base : f32, top : f32, anvil : f32, near : f32 }
+fn stormAt(p : vec2f) -> Storm {
+  var o = Storm(0.0, 0.0, 1.0, 0.0, 0.0);
+  let S = F.sky[4].w;
+  if (S <= 0.002) { return o; }
+  let R = F.sky[4].z;
+  let rel = p - F.sky[4].xy;
+  let d = length(rel) / R;
+  o.cov = S * (1.0 - smoothstep(0.25, 0.7, d));
+  o.near = S * (1.0 - smoothstep(0.6, 1.6, d));
+  o.base = F.sky[3].x - 450.0 * S * (1.0 - smoothstep(0.0, 0.8, d));
+  o.top = F.sky[3].x + 600.0 + 3800.0 * S;
+  let ad = length(rel - F.wind.xy * R * 0.6) / (R * 1.5);
+  o.anvil = smoothstep(0.45, 0.85, S) * (1.0 - smoothstep(0.45, 1.0, ad));
+  return o;
+}
+
+// x: how dense (0..1, times F.sky[3].z per metre), y: how high in its cloud 0..1, z: how much of it is the storm,
+// w: the shape noise there (for the box's own cloud). detail: how much the fine noise erodes it (0 far away).
+fn cloudAt(p : vec3f, lod : f32, detail : f32) -> vec4f {
+  var o = vec4f(0.0);
+  let lo = cloudFloor(); let hi = cloudTopMax();
+  if (p.y < lo || p.y > hi) { return o; }
+  let q = cloudMove(p.xz);
+  let wp = q + F.world.xy - F.sky[2].xy;
+  // the weather: where clouds stand, and what kind
+  let wm = textureSampleLevel(tWeather, sRep, wp / WTILE, lod * 0.5);
+  let st = stormAt(p.xz);
+  // (the black hole gathers cloud round itself and drags it down toward it as it winds it in)
+  var hk = 0.0;
+  if (F.hole.w > 0.0) {
+    let f = clamp(1.0 - distance(p.xz, F.hole.xz) / 2400.0, 0.0, 1.0);
+    hk = F.hole.w * smoothstep(0.0, 0.2, F.hole2.z) * f * f * (3.0 - 2.0 * f);
+  }
+  let C = mix(mix(F.sky[2].z, 0.92, st.near), 0.85, hk * 0.7);
+  let field = wm.r * 0.9 + (wm.b - 0.5) * 0.45 + (wm.a - 0.5) * 0.12;
+  // (a cell's cover rises from its rim to its middle, so that the noise carves it into a heap, not a block)
+  var cov = smoothstep(0.95 - C, 1.30 - C, field) * 0.95;
+  cov = mix(cov, 1.0, smoothstep(0.72, 1.0, C) * 0.9);                      // overcast: a sheet
+  let kind = clamp(F.sky[2].w + (wm.g - 0.5) * 0.5, 0.0, 1.0);
+  // heights: a flat sheet (0), heaped cloud (0.5), towers (1); heaped clouds are domed (thicker where denser)
+  let thick = mix(mix(280.0, F.sky[3].y, smoothstep(0.0, 0.5, kind)), 2600.0, smoothstep(0.5, 1.0, kind));
+  let base = F.sky[3].x - (wm.b - 0.5) * 500.0 + (wm.a - 0.5) * 60.0 - 260.0 * hk;      // (lower in the cloudier regions, higher in the fair)
+  let top = base + thick * (0.30 + 0.70 * sqrt(cov));
+  let inW = p.y > base && p.y < top && cov > 0.0;
+  let inS = st.cov + st.anvil > 0.0 && p.y > st.base && p.y < st.top;
+  if (!inW && !inS) { return o; }
+  // the shape: billows, leaning down wind with height (the wind is stronger up there), changing slowly
+  let hw = (p.y - F.sky[3].x) / 1000.0;
+  let sp = vec3f(wp.x + F.wind.x * hw * 180.0, p.y + F.cam.w * 0.4, wp.y + F.wind.y * hw * 180.0) / STILE;
+  let s = textureSampleLevel(tShape, sRep, sp, lod);
+  let fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
+  let shape = remap01(s.r, (1.0 - fbm) * 0.35, 1.0);
+  var d = 0.0; var h = 0.0;
+  if (inW) {
+    h = (p.y - base) / max(top - base, 1.0);
+    let flat = 1.0 - smoothstep(0.0, 0.45, kind);
+    let prof = smoothstep(0.0, mix(0.10, 0.25, flat), h) * (1.0 - smoothstep(mix(0.35, 0.6, flat), 1.0, h));
+    d = remap01(shape * prof, 1.0 - cov, 1.0) * cov;
+  }
+  if (inS) {
+    let hs = (p.y - st.base) / max(st.top - st.base, 1.0);
+    let prof = smoothstep(0.0, 0.05, hs) * (1.0 - smoothstep(0.86, 1.0, hs));
+    let ds = remap01(shape * prof, 1.0 - st.cov, 1.0) * st.cov;
+    let an = st.anvil * smoothstep(0.76, 0.84, hs) * (1.0 - smoothstep(0.93, 1.0, hs));
+    let da = remap01(shape * (0.6 + 0.4 * an), 1.0 - an, 1.0) * an;
+    let dd = max(ds * 1.4, da);
+    if (dd > d) { d = dd; h = hs; o.z = 1.0; }
+  }
+  if (d <= 0.0) { o.w = shape; return o; }
+  // the fine noise eats the edges: wisps at the base, cauliflower higher up
+  if (detail > 0.01) {
+    let dp = vec3f(wp.x, p.y - F.cam.w * 1.5, wp.y) / DTILE;
+    let n = textureSampleLevel(tDetail, sRep, dp, lod);
+    let nf = n.r * 0.625 + n.g * 0.25 + n.b * 0.125;
+    let m = mix(nf, 1.0 - nf, clamp(h * 4.0, 0.0, 1.0));
+    d = remap01(d, m * 0.38 * detail, 1.0);
+  }
+  return vec4f(d, h, o.z, shape);
+}
+`
+);
 var CLOUD_MARCH = (
   /* wgsl */
   `
 ${FRAME}
 ${SKY}
-${CLOUD_SAMPLE}
 @group(1) @binding(0) var tC : texture_3d<f32>;
-@group(1) @binding(1) var sLin : sampler;
+@group(1) @binding(1) var tShape : texture_3d<f32>;
+@group(1) @binding(2) var tDetail : texture_3d<f32>;
+@group(1) @binding(3) var tWeather : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+@group(1) @binding(5) var sRep : sampler;
+${CLOUD_FIELD}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return SOut(vec4f(p, 0.0, 1.0), p);
 }
-const STEPS = 22;
-@fragment fn fs(v : SOut) -> @location(0) vec4f {
-  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
-  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
-  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
-  let cam = F.cam.xyz;
-  // the stretch of this line of sight that lies inside the box, and above the sea
-  let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
-  let inv = 1.0 / (dir + vec3f(1e-5));
-  let ta = (vec3f(bo, 0.0, bo) - cam) * inv; let tb = (vec3f(bo + bs, BOX_TOP, bo + bs) - cam) * inv;
-  let tmin = min(ta, tb); let tmax = max(ta, tb);
-  let t0 = max(max(max(tmin.x, tmin.y), tmin.z), 0.0);
-  var t1 = min(min(min(tmax.x, tmax.y), tmax.z), 9000.0);
-  if (dir.y < 0.0) { t1 = min(t1, (cam.y - F.map.w) / -dir.y); }
-  if (t1 <= t0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-  let jit = fract(sin(dot(v.pos.xy + F.misc.x * 0.618, vec2f(12.9898, 78.233))) * 43758.5453);
-  var T = 1.0; var C = vec3f(0.0);
-  let sunL = F.sunColor.rgb * F.sunColor.a; let amb = mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
-  let toward = max(dot(dir, F.sunDir.xyz), 0.0);
-  let glow = 1.0 + 1.6 * pow(toward, 8.0);                     // cloud edges light up toward the sun
-  var tPrev = t0;
-  for (var i = 0; i < STEPS; i++) {
-    // steps grow with distance: fine near the eye, coarse far away
-    let f = (f32(i) + jit) / f32(STEPS);
-    let t = t0 + (t1 - t0) * f * (0.35 + 0.65 * f);
-    let fn1 = (f32(i) + 1.0) / f32(STEPS);
-    let ds = t0 + (t1 - t0) * fn1 * (0.35 + 0.65 * fn1) - tPrev;
-    tPrev += ds;
-    let c = textureSampleLevel(tC, sLin, boxUVW(cam + dir * t), 0.0);
-    let dens = c.y + c.z * 0.5;
-    if (dens > 0.004) {
-      let dT = exp(-dens * 0.011 * ds);
-      let smoky = c.z * 0.5 / dens;
-      let lit = (sunL * c.a * glow * 0.85 + amb) * mix(1.0, 0.10, smoky);
-      // far cloud takes on the colour of the air in between
-      let air = 1.0 - exp(-t * F.fog.a);
-      C += T * (1.0 - dT) * mix(lit, F.fog.rgb * 1.05, air);
-      T *= dT;
-      if (T < 0.02) { break; }
+struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
+// The state of a march: light added, how much shows through, where the cloud starts, its mean distance.
+struct Ray { o : vec3f, d : vec3f, C : vec3f, T : f32, d0 : f32, dsum : f32, wsum : f32, air : vec3f, cosT : f32, pix : f32 }
+fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }   // (x 4 pi: 1 = the same every way)
+fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80 * k), 0.55); }
+
+// One step of the march, of length ds at distance t.
+fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+  let p = (*r).o + (*r).d * t;
+  let foot = max(ds, t * (*r).pix);
+  let lod = log2(max(foot / 64.0, 1.0));
+  let detail = 1.0 - smoothstep(2500.0, 9000.0, t);
+  var cl = cloudAt(p, lod, detail);
+  let sig0 = F.sky[3].z;
+  var sigC = cl.x * sig0;
+  var sigS = 0.0;               // smoke
+  var sigR = 0.0;               // rain
+  var boxLight = 1.0;
+  // the air box: the cloud and smoke of the simulation, given the clouds' own shapes
+  let uvw = boxUVW(p);
+  if (all(uvw > vec3f(0.0)) && all(uvw < vec3f(1.0))) {
+    let c = textureSampleLevel(tC, sLin, uvw, 0.0);
+    if (c.y + c.z > 0.004) {
+      var shape = cl.w;
+      if (shape == 0.0) {
+        let q = cloudMove(p.xz); let wp = q + F.world.xy - F.sky[2].xy;
+        let s = textureSampleLevel(tShape, sRep, vec3f(wp.x, p.y + F.cam.w * 0.4, wp.y) / STILE, lod);
+        shape = remap01(s.r, (1.0 - (s.g * 0.625 + s.b * 0.25 + s.a * 0.125)) * 0.35, 1.0);
+      }
+      let bc = clamp(c.y * 1.6 - (1.0 - shape) * 0.35, 0.0, 2.0);
+      sigC += bc * 0.018;
+      sigS = c.z * (0.3 + 0.9 * shape) * 0.006;
+      boxLight = c.a;
+      if (cl.x <= 0.0) { cl.y = 0.5; }
     }
   }
-  return vec4f(C, T);
+  // rain falling from the storm: grey curtains in streaks, under its base
+  let st = stormAt(p.xz);
+  if (st.cov > 0.05 && p.y < st.base + 50.0) {
+    let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
+    let n = textureSampleLevel(tDetail, sRep, rp, 0.0);
+    sigR = smoothstep(0.35, 0.95, st.cov) * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0011 * (0.5 + 0.5 * smoothstep(st.base + 50.0, st.base - 300.0, p.y));
+  }
+  let sig = sigC + sigS + sigR;
+  if (sig < 1e-6) { return; }
+  // sunlight reaching this point: a few steps toward the sun through the clouds (and the box's own shadow)
+  var od = 0.0;
+  if (sigC > 0.0) {
+    let sd = F.sunDir.xyz;
+    let steps = select(2, 3, F.sky[3].w > 26.0);
+    var dl = 70.0; var tl = 0.0;
+    for (var k = 0; k < steps; k++) {
+      tl += dl;
+      let lp = p + sd * (tl - dl * 0.5);
+      od += cloudAt(lp, lod + 0.5 + f32(k) * 0.7, 0.0).x * dl;
+      dl *= 3.2;
+    }
+    od *= sig0;
+  }
+  let cosT = (*r).cosT;
+  let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
+  // light scattered many times inside cloud: weaker and less sharply forward each time, but it gets deeper in
+  var sunS = 0.0; var a = 1.0; var b = 1.0; var g = 1.0;
+  for (var k = 0; k < 3; k++) { sunS += a * exp(-od * b) * sunPhase(cosT, g); a *= 0.5; b *= 0.45; g *= 0.6; }
+  // a cloud's edges toward the eye catch less of the light than its insides ("powder"), unless looking at the sun
+  let powder = 1.0 - exp(-sigC * 260.0);
+  sunS *= mix(1.0, 0.35 + 0.65 * powder, 0.75 * (0.5 - 0.5 * cosT));
+  // light from the sky: blue from above at the tops, darker under the base; much darker in the storm
+  let hgt = clamp(cl.y, 0.0, 1.0);
+  let ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
+  let ambLow = (F.skyHorizon.rgb + F.skyTop.rgb) * 0.15 + F.fog.rgb * 0.06;
+  let amb = mix(ambLow, ambTop, sqrt(hgt)) * (1.0 - 0.6 * cl.z) * (0.55 + 0.45 * exp(-sigC * 40.0));
+  var Lc = (sunL * sunS * mix(1.0, 0.45, cl.z) + amb) * 0.95;
+  // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
+  for (var i = 0; i < 4; i++) {
+    let bo = F.bolts[i];
+    if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
+    let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
+    let dxz = distance(p.xz, bo.xz);
+    Lc += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, bo.y + 300.0, p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
+  }
+  Lc += vec3f(0.7, 0.75, 1.0) * 2.0 * F.fx.x * cl.z;
+  let Ls = (sunL * 0.35 * (0.3 + 0.7 * hg4(cosT, 0.5)) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
+  let Lr = amb * 0.75 + sunL * 0.04;
+  let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
+  let Ts = exp(-sig * ds);
+  // the air between the eye and this point (and, far off, the whole depth of the air: clouds tens of kilometres
+  // away fade into the sky at the horizon)
+  let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+  let dA = (*r).T * (1.0 - Ts);
+  (*r).C += dA * mix(Lin, (*r).air, amt);
+  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
+  (*r).dsum += t * dA; (*r).wsum += dA;
+  (*r).T *= Ts;
+}
+
+const MAXD = 46000.0;
+@fragment fn fs(v : SOut) -> MOut {
+  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  let rd = normalize(b.xyz / b.w - a.xyz / a.w);
+  var r : Ray;
+  r.o = F.cam.xyz; r.d = rd; r.C = vec3f(0.0); r.T = 1.0; r.d0 = -1.0; r.dsum = 0.0; r.wsum = 0.0;
+  r.air = airColor(-rd); r.cosT = dot(rd, F.sunDir.xyz); r.pix = F.misc.w * 4.0;
+  // a different start along the ray every frame and every pixel (interleaved gradient noise, turned by the golden ratio)
+  let jit = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715))) + F.misc.x * 0.61803399);
+  let ro = r.o;
+  // the cloud layer: the stretch of the ray between its lowest base and its highest top
+  let lo = cloudFloor(); let hi = cloudTopMax();
+  var s0 = 0.0; var s1 = -1.0;
+  if (abs(rd.y) > 1e-5) {
+    let ta = (lo - ro.y) / rd.y; let tb = (hi - ro.y) / rd.y;
+    s0 = max(min(ta, tb), 0.0); s1 = min(max(ta, tb), MAXD);
+  } else if (ro.y > lo && ro.y < hi) { s0 = 0.0; s1 = MAXD; }
+  // below the cloud layer, the box: smoke, steam, the rain of a storm (near: within 9 km)
+  var b0 = 0.0; var b1 = -1.0;
+  {
+    let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
+    let inv = 1.0 / (rd + vec3f(1e-6));
+    let ta = (vec3f(bo, max(F.map.w, 0.0), bo) - ro) * inv; let tb = (vec3f(bo + bs, lo, bo + bs) - ro) * inv;
+    let tn = min(ta, tb); let tf = max(ta, tb);
+    b0 = max(max(max(tn.x, tn.y), tn.z), 0.0); b1 = min(min(min(tf.x, tf.y), tf.z), 9000.0);
+  }
+  let N = i32(F.sky[3].w);
+  let boxFirst = b0 < s0;
+  for (var seg = 0; seg < 2; seg++) {
+    let isBox = (seg == 0) == boxFirst;
+    let t0 = select(s0, b0, isBox); let t1 = select(s1, b1, isBox);
+    if (t1 <= t0 || r.T < 0.01) { continue; }
+    let n = select(N, 7, isBox);
+    let len = t1 - t0;
+    // long stretches (toward the horizon) are stepped finely near and coarsely far
+    let curve = select(1.0, 1.8, len > 6000.0);
+    var prev = t0;
+    for (var i = 0; i < n; i++) {
+      let x1 = pow((f32(i) + 1.0) / f32(n), curve);
+      let tn = t0 + len * x1;
+      let ds = tn - prev;
+      marchStep(&r, prev + ds * jit, ds);
+      prev = tn;
+      if (r.T < 0.01) { break; }
+    }
+  }
+  let A = 1.0 - r.T;
+  var o : MOut;
+  o.light = vec4f(r.C, r.T);
+  let dm = select(30000.0, r.dsum / max(r.wsum, 1e-6), r.wsum > 1e-5);
+  let d0 = select(dm, r.d0, r.d0 >= 0.0);
+  o.depth = vec4f(d0 * A * 0.001, dm * A * 0.001, 0.0, 0.0);
+  return o;
+}
+`
+);
+var CLOUD_RESOLVE = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tMarch : texture_2d_array<f32>;
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f }
+// shift: the window's move since the last frame (x, z, m), how much of the new march to take, 1 if there is a history
+// size: the history's size (w, h), the march's (w, h); shadow: the shadow map's corner (world x, z), metres per texel
+@group(1) @binding(1) var<uniform> R : RU;
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), p);
+}
+struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
+@fragment fn fs(v : SOut) -> ROut {
+  let pix = vec2i(v.pos.xy);
+  let mx = vec2i(R.size.zw) - 1;
+  let cur = textureLoad(tMarch, pix, 0, 0);
+  let curD = textureLoad(tMarch, pix, 1, 0);
+  // what the new march finds around this pixel: its mean and spread
+  var m1 = vec4f(0.0); var m2 = vec4f(0.0);
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let s = textureLoad(tMarch, clamp(pix + vec2i(x, y), vec2i(0), mx), 0, 0);
+    m1 += s; m2 += s * s;
+  } }
+  m1 /= 9.0; let sd = sqrt(max(m2 / 9.0 - m1 * m1, vec4f(0.0)));
+  var o : ROut; o.light = cur; o.depth = curD;
+  if (R.shift.w < 0.5) { return o; }
+  // where this pixel's cloud was seen last frame
+  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  let rd = normalize(b.xyz / b.w - a.xyz / a.w);
+  let A = 1.0 - cur.a;
+  let dist = select(30000.0, curD.y / A * 1000.0, A > 0.02);
+  let pw = F.cam.xyz + rd * dist + vec3f(R.shift.x, 0.0, R.shift.y);
+  let clip = R.prevViewProj * vec4f(pw, 1.0);
+  if (clip.w <= 0.0) { return o; }
+  let ndc = clip.xy / clip.w;
+  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return o; }
+  let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
+  var h = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+  let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
+  h = clamp(h, m1 - sd * 1.25 - 0.002, m1 + sd * 1.25 + 0.002);
+  // (moving fast across the picture, the history counts for less)
+  let moved = length((uv - (v.ndc * vec2f(0.5, -0.5) + 0.5)) * R.size.zw);
+  let k = clamp(R.shift.z + moved * 0.04, R.shift.z, 1.0);
+  o.light = mix(h, cur, k);
+  o.depth = mix(hd, curD, k);
+  return o;
+}
+`
+);
+var CLOUD_SHADOW = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tC : texture_3d<f32>;
+@group(1) @binding(1) var tShape : texture_3d<f32>;
+@group(1) @binding(2) var tDetail : texture_3d<f32>;
+@group(1) @binding(3) var tWeather : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+@group(1) @binding(5) var sRep : sampler;
+@group(2) @binding(0) var tMarch : texture_2d_array<f32>;
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f }
+@group(2) @binding(1) var<uniform> R : RU;
+${CLOUD_FIELD}
+struct SOut { @builtin(position) pos : vec4f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0));
+}
+struct ShOut { @location(2) shade : vec4f }
+@fragment fn fs(v : SOut) -> ShOut {
+  let xz = R.shadow.xy + v.pos.xy * R.shadow.z - F.world.xy;
+  let sd = F.sunDir.xyz;
+  let lo = cloudFloor(); let hi = cloudTopMax();
+  let len = min((hi - lo) / max(sd.y, 0.12), 7000.0);
+  var od = 0.0;
+  let n = 8;
+  for (var i = 0; i < n; i++) {
+    let t = (f32(i) + 0.5) / f32(n) * len;
+    od += cloudAt(vec3f(xz.x, lo + 1.0, xz.y) + sd * t, 1.0, 0.0).x;
+  }
+  let T = exp(-od * len / f32(n) * F.sky[3].z * 0.55);
+  var o : ShOut; o.shade = vec4f(T, T, T, 1.0);
+  return o;
 }
 `
 );
@@ -6117,18 +7395,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   o.world = vec3f(xz.x, s.x, xz.y);
   o.water = s.y;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
-  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
-  let seg = o.world - F.cam.xyz; let len = length(seg);
-  var T = 1.0; var C = vec3f(0.0);
-  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
-  for (var i = 0; i < 4; i++) {
-    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
-    let dens = c.y + c.z * 0.5;
-    let dT = exp(-dens * 0.011 * len * 0.25);
-    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
-    T *= dT;
-  }
-  o.haze = vec4f(C, T);
+  // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
+  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -6178,7 +7446,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   c *= 1.0 - 0.45 * clamp(S.x, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.1, L.y));   // wet is darker
   c = mix(c, vec3f(0.72, 0.86, 0.94), smoothstep(0.0, 0.08, W.a));   // ice
 
-  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
   let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
@@ -6201,11 +7469,9 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
 
-  // air in between
+  // air in between, and the clouds
   let dist = distance(F.cam.xyz, v.world);
-  let fogAmt = 1.0 - exp(-dist * F.fog.a);
-  col = mix(col, skyColor(-view) * 0.9 + F.fog.rgb * 0.1, fogAmt);
-  col = col * v.haze.a + v.haze.rgb;
+  col = airBetween(col, v.world, view, dist);
   let mark = groundMark(xz, gw.x + gw.y);
   col = mix(col, mark.rgb, mark.a);
   return vec4f(col, 1.0);
@@ -6217,20 +7483,18 @@ var SKY_PASS = (
   `
 ${FRAME}
 ${SKY}
-@group(1) @binding(0) var tCloud : texture_2d<f32>;    // the cloud pass: light added (rgb), sky showing through (a)
-@group(1) @binding(1) var sLin : sampler;
-@group(1) @binding(2) var<uniform> CU : vec4f;         // part of the cloud picture in use: scale x, y, max x, y
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
 }
+// The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
   let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
-  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * CU.xy, CU.zw);
-  let cl = textureSampleLevel(tCloud, sLin, uv, 0.0);
+  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
+  let cl = skyPicSmooth(uv, 0);
   return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
 }
 `
@@ -6261,6 +7525,7 @@ ${FRAME}
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
 @group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
+@group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 ${FIELD_READ}
 ${SKY}
 ${MARK}
@@ -6307,13 +7572,51 @@ fn farHeight(xz : vec2f) -> f32 {
   n = mix(n, 1.0 - abs(n * 2.0 - 1.0), F.farLand.w);
   return F.farLand.x + (n - 0.35) * F.farLand.y;
 }
+// A place that is a world: beyond the window the land is the world's own, from its coarse map (whole numbers, read
+// by hand): x the height of the top of the land, y the water's depth, a: sand, snow, growth, canopy, b: rock, gravel,
+// tall grass, how green. Over the window's last 64 m the window's own land runs into it.
+struct Far { h : f32, water : f32, a : vec4f, b : vec4f }
+fn worldCell(i : vec2i) -> vec4u { let m = i32(textureDimensions(tWorld).x) - 1; return textureLoad(tWorld, clamp(i, vec2i(0), vec2i(m)), 0); }
+fn worldUV(xz : vec2f) -> vec3f {
+  let f = (xz + F.world.xy) / (F.world.z / f32(textureDimensions(tWorld).x)) - 0.5;
+  return vec3f(f, 0.0);
+}
+fn worldHeight(xz : vec2f) -> vec2f {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
+  let ha = vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)); let hb = vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y));
+  let hc = vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)); let hd = vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y));
+  return mix(mix(ha, hb, u.x), mix(hc, hd, u.x), u.y);
+}
+fn worldAt(xz : vec2f) -> Far {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
+  var o : Far;
+  let hw = mix(mix(vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)), vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y)), u.x),
+               mix(vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)), vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y)), u.x), u.y);
+  o.h = hw.x; o.water = hw.y;
+  o.a = mix(mix(unpack4x8unorm(a.z), unpack4x8unorm(b.z), u.x), mix(unpack4x8unorm(c.z), unpack4x8unorm(d.z), u.x), u.y);
+  o.b = mix(mix(unpack4x8unorm(a.w), unpack4x8unorm(b.w), u.x), mix(unpack4x8unorm(c.w), unpack4x8unorm(d.w), u.x), u.y);
+  return o;
+}
+// how far the world's own land has taken over from the window's: 0 inside, 1 at the window's edge and beyond
+fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, outsideBy(xz)), F.world.z > 0.0); }
 fn landAt(xz : vec2f) -> f32 {
-  let h = fieldBilinear(tH, xz).r;
   let o = outsideBy(xz);
+  if (F.world.z > 0.0) {
+    if (o < -64.0) { return fieldBilinear(tH, xz).r; }
+    let wh = worldHeight(xz).x;
+    if (o >= 0.0) { return wh; }
+    return mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o));
+  }
+  let h = fieldBilinear(tH, xz).r;
   if (o <= 0.0 || F.farLand.z <= 0.0) { return h; }
   return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
 }
 // (where the land beyond borrows what lies on it: the map's own ground, mirrored out from its edge)
+// Where a tiling noise is read at a spot, at a scale (m): the same wherever the window is in the world (the window's
+// corner is added as the fraction of a tile it is, so the numbers stay small and exact).
+fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
@@ -6324,7 +7627,9 @@ fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(
   let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
   let h = landAt(xz);
-  let depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
+  var depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
+  let wb = worldBlend(xz);
+  if (wb > 0.0) { depth = mix(select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0), worldHeight(xz).y, wb); }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
   let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
@@ -6334,18 +7639,8 @@ fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
-  // cloud, mist and smoke on the way from the eye: a few samples per vertex are enough for something this soft
-  let seg = o.world - F.cam.xyz; let len = length(seg);
-  var T = 1.0; var C = vec3f(0.0);
-  let lightC = F.sunColor.rgb * F.sunColor.a * 0.85 + mix(F.skyHorizon.rgb, F.skyTop.rgb, 0.6) * 0.75;
-  for (var i = 0; i < 4; i++) {
-    let c = textureSampleLevel(tC, sLin, boxUVW(F.cam.xyz + seg * ((f32(i) + 0.5) * 0.25)), 0.0);
-    let dens = c.y + c.z * 0.5;
-    let dT = exp(-dens * 0.011 * len * 0.25);
-    C += T * (1.0 - dT) * lightC * mix(1.0, 0.10, c.z * 0.5 / max(dens, 1e-4)) * (0.3 + 0.7 * c.a);
-    T *= dT;
-  }
-  o.haze = vec4f(C, T);
+  // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
+  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -6357,8 +7652,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
-  let beyond = F.farLand.z > 0.0 && outsideBy(xz) > 0.0;
-  let uv = select(xz / F.map.x, mirrorUV(xz / F.map.x), beyond);
+  let beyond = (F.farLand.z > 0.0 || F.world.z > 0.0) && outsideBy(xz) > 0.0;
+  let uv = select(xz / F.map.x, mirrorUV(xz / F.map.x), beyond && F.world.z <= 0.0);
   let toEye = F.cam.xyz - v.world;
   let dist = length(toEye);
   let view = toEye / dist;
@@ -6366,14 +7661,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
 
   // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
-  let nFar = textureSample(tNoise, sTri, xz / 331.0 + vec2f(0.37, 0.11));
-  let nMid = textureSample(tNoise, sTri, xz / 41.0);
-  let nNear = textureSample(tNoise, sTri, xz / 4.7);
+  let nFar = textureSample(tNoise, sTri, wuv(xz, 331.0) + vec2f(0.37, 0.11));
+  let nMid = textureSample(tNoise, sTri, wuv(xz, 41.0));
+  let nNear = textureSample(tNoise, sTri, wuv(xz, 4.7));
   let wd = F.wind.xy;
   let along = dot(xz, wd);
   // sand ripples: big ones a couple of metres apart that show from afar, fine ones under the feet
-  let ph1 = along / 2.7 + nMid.r * 1.0 + nFar.b * 2.2;
-  let ph2 = along / 0.21 + nNear.r * 0.55 + nMid.g * 1.6;
+  // (the ripples' phase from the window's corner, a whole number of ripples off: so they stay put as it moves)
+  let ph1 = along / 2.7 + fract(dot(F.world.xy, wd) / 2.7) + nMid.r * 1.0 + nFar.b * 2.2;
+  let ph2 = along / 0.21 + fract(dot(F.world.xy, wd) / 0.21) + nNear.r * 0.55 + nMid.g * 1.6;
   let aa1 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph1));
   let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
@@ -6386,13 +7682,17 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   var P = textureSampleLevel(tPaint, sLin, uv, 0.0);
   if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
   var Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
-  let skyMap = textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0);
+  let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
   var E = textureSampleLevel(tE, sLin, uv, 0.0);
   // (from afar thin snow lying cell by cell is seen as a whole: four reads spread over a few cells)
+  // (spread wider the further off, and turned a different way at every spot: a fixed square of reads kept the cells'
+  // shape, and the snow's edge showed as rows of scallops from high up)
   if (F.farMat.y > 0.0 && px > 0.12 && !beyond) {
-    let o = 0.9 / F.map.z;
-    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(o, -o), 0.0).y
-                + textureSampleLevel(tL, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tL, sLin, uv + vec2f(-o, -o), 0.0).y);
+    let rr = clamp(px / F.map.y * 0.7, 0.9, 2.6) / F.map.z;
+    let an = nNear.r * 6.2832 + nMid.b * 3.0;
+    let o1 = vec2f(cos(an), sin(an)) * rr; let o2 = vec2f(-o1.y, o1.x);
+    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + o1, 0.0).y + textureSampleLevel(tL, sLin, uv - o1, 0.0).y
+                + textureSampleLevel(tL, sLin, uv + o2, 0.0).y + textureSampleLevel(tL, sLin, uv - o2, 0.0).y);
   }
   // (beyond the edge: plain ground of the place's own kind, nothing that has happened, none of the map's landmarks;
   // across a band at the edge the map's own ground turns into it, so that no straight line shows where the map ends)
@@ -6401,7 +7701,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     L = mix(L, vec4f(F.farMat.x, F.farMat.y * (1.0 - smoothstep(0.8, 1.3, slope)), 0.0, 0.0), bk);
     S.z = mix(S.z, F.farMat.z, bk); X.y = mix(X.y, X.y * F.farMat.w, bk);
   }
-  if (beyond) { Vw = vec4f(0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
+  // (a world: what lies on the land beyond is the world's own, from its coarse map)
+  // (everything else read from the fields there would be their edge smeared outward in straight stripes)
+  let wk = worldBlend(xz);
+  var farTall = 0.0;
+  if (wk > 0.0) {
+    let fw = worldAt(xz);
+    L = mix(L, vec4f(fw.a.x, fw.a.y, 0.0, 0.0), wk);
+    S = mix(S, vec4f(select(0.2, 1.0, fw.water > 0.01), S.y, fw.a.z, 0.0), wk); X = mix(X, vec4f(0.0, fw.a.w, 0.0, X.w), wk);
+    P = mix(P, vec4f(fw.b.x, fw.b.y, 0.0, fw.b.w), wk);
+    Vw = mix(Vw, vec4f(0.0, 0.0, 0.0, fw.water), wk);
+    E = mix(E, vec4f(0.0), wk);
+    farTall = fw.b.z;
+  }
+  if (beyond) { Vw = select(vec4f(0.0), Vw, F.world.z > 0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
   // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
   // lying across the wind beyond the desert, broken ground elsewhere)
   if (bk > 0.0) {
@@ -6438,8 +7751,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // the playa: pale mud dried into plates, with dark cracks between
   if (P.b > 0.01) {
     let lodC = log2(max(px * 256.0 / 1.9, 1.0));
-    let k1 = textureSampleLevel(tNoise, sTri, xz / 1.9, lodC);
-    let k2 = textureSampleLevel(tNoise, sTri, xz / 7.3 + vec2f(0.5, 0.2), lodC - 1.9);
+    let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 1.9), lodC);
+    let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 7.3) + vec2f(0.5, 0.2), lodC - 1.9);
     let crack = (1.0 - smoothstep(0.012, 0.05 + px * 0.25, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.2, 0.6, px))
               + (1.0 - smoothstep(0.008, 0.03 + px * 0.06, abs(k2.g - k2.r))) * 0.7;
     var mud = mix(vec3f(0.66, 0.56, 0.44), vec3f(0.80, 0.72, 0.60), nMid.r) * (0.94 + 0.12 * k1.b);
@@ -6449,6 +7762,14 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
   // (and the ground the earth power drew up: fresh rock)
   let rockAmt = max(max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
+  // streaks down the fall line of steep ground (the weathering of rock faces; the gullies snow keeps to on them),
+  // read along whichever diagonal runs nearer the slope's contour (one alone runs along the contour on some faces,
+  // and its streaks became stripes along the slope). In world metres.
+  let lodS = log2(max(px * 256.0 / 9.0, 1.0));
+  let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));
+  let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0), ground / 70.0), lodS).a;
+  let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0), ground / 70.0 + 0.5), lodS).a;
+  let streak = mix(sB, sA, smoothstep(0.35, 0.65, abs(dot(contour, vec2f(0.7071, 0.7071)))));
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
     let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
@@ -6461,15 +7782,13 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
     // plain, it read as poured concrete)
     let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
-    let kj = textureSampleLevel(tNoise, sTri, xz / 6.0 + vec2f(0.37, 0.11), lodJ);
+    let kj = textureSampleLevel(tNoise, sTri, wuv(xz, 6.0) + vec2f(0.37, 0.11), lodJ);
     let joint = (1.0 - smoothstep(0.004, 0.016 + px * 0.12, abs(kj.r - kj.g))) * (1.0 - smoothstep(0.2, 0.8, px)) * smoothstep(0.3, 0.6, kj.b);
     var flatRock = mix(rockMid * 0.80, rockMid * 1.14, smoothstep(0.2, 0.8, nFar.a * 0.5 + nMid.a * 0.3 + nNear.g * 0.2)) * (0.90 + 0.2 * grain);
     flatRock *= 1.0 - 0.32 * joint;
     let lichen = smoothstep(0.62, 0.74, nMid.b * 0.7 + nNear.r * 0.3) * (1.0 - joint);
     flatRock = mix(flatRock, flatRock * mix(vec3f(0.78, 0.80, 0.66), vec3f(1.12, 1.06, 0.84), nNear.a), lichen * 0.6);
     rock = mix(flatRock, rock, face);
-    let lodS = log2(max(px * 256.0 / 9.0, 1.0));
-    let streak = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0, ground / 70.0), lodS).a;
     let steep = smoothstep(0.7, 1.6, slope);
     rock *= mix(1.0, 0.62 + 0.6 * streak, steep);
     rock *= 0.90 + 0.20 * nNear.r * face + 0.08 * grain;
@@ -6487,7 +7806,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let farK = smoothstep(0.6, 2.5, px);
   // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
   // (the mottling only where there is some snow: on bare ground it must add none)
-  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, 4.0, farK), L.y + ((nMid.g - 0.5) * 0.12 + (nNear.b - 0.5) * 0.05) * smoothstep(0.0, 0.03, L.y)) * mix(1.0, 0.8 + 0.4 * nMid.g, farK);
+  // (on steep faces it keeps to the gullies down the fall line, crisply: blurred over half a metre of depth and
+  // mottled in broad blobs, a snowy wall read from the air as grey smudges)
+  let faceS = smoothstep(0.6, 1.0, slope);
+  let snowCover = smoothstep(0.0, 0.12 * mix(1.0, mix(4.0, 1.5, faceS), farK), L.y + ((nMid.g - 0.5) * 0.12 * (1.0 - faceS) + (nNear.b - 0.5) * 0.05 + (streak - 0.5) * 0.32 * faceS) * smoothstep(0.0, 0.03, L.y)) * mix(1.0, mix(0.8 + 0.4 * nMid.g, 1.0, faceS), farK);
   let hollow = ground - Sh.z;                                          // above (+) or below (-) the land around
   var sand = mix(F.pal[5].rgb, F.pal[6].rgb, clamp(0.55 + hollow * 0.05 + (nFar.g - 0.5) * 0.9 + (nMid.a - 0.5) * 0.25, 0.0, 1.0));
   let smoothFace = smoothstep(0.50, 0.62, slope);                      // slip faces are swept smooth
@@ -6504,8 +7826,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let T = 2.6; let f0 = fract(F.cam.w / T); let f1 = fract(F.cam.w / T + 0.5);
     let go = wv * 0.5 * T;
     let lodB = log2(max(px * 256.0 / 6.5, 1.0));
-    let n0 = textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5)) / 6.5, lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5) - wv * 0.12) / 6.5, lodB).r;
-    let n1 = textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5)) / 6.5 + vec2f(0.37, 0.19), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5) - wv * 0.12) / 6.5 + vec2f(0.37, 0.19), lodB).r;
+    let n0 = textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5)) / 6.5 + fract(F.world.xy / 6.5), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f0 - 0.5) - wv * 0.12) / 6.5 + fract(F.world.xy / 6.5), lodB).r;
+    let n1 = textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5)) / 6.5 + fract(F.world.xy / 6.5) + vec2f(0.37, 0.19), lodB).r + textureSampleLevel(tNoise, sTri, (xz - go * (f1 - 0.5) - wv * 0.12) / 6.5 + fract(F.world.xy / 6.5) + vec2f(0.37, 0.19), lodB).r;
     let w1 = abs(f0 * 2.0 - 1.0);
     let wisp = smoothstep(0.98, 1.36, mix(n0, n1, w1)) * blowing;
     c = mix(c, vec3f(0.88, 0.70, 0.48), wisp * 0.8);
@@ -6515,12 +7837,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
   {
-    let gk = textureSampleLevel(tGr, sLin, uv, 0.0).x;
+    let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wk);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
-      let dry = clamp(flNoise(xz / 31.0, 55u) * 0.7 + flNoise(xz / 7.0, 56u) * 0.3 + clamp(hollow * 0.12, -0.35, 0.35) - 0.08, 0.0, 1.0);   // (golden on the crests, green in the swales)
-      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.66 + 0.5 * nNear.g) * (0.9 + 0.2 * nMid.r);
-      gc *= 0.80 + 0.55 * min(length(floraLean(xz, flWind(xz, wv), F.drift.xy)), 1.0);
+      let gw = xz + F.world.xy;
+      // (broad swathes of green and gold a few hundred metres across, a little variety within them: patches of
+      // the same size as the eye's distance to them read as blotches. Golden on the crests, green in the swales.)
+      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 + clamp(hollow * 0.08, -0.25, 0.25), 0.0, 1.0);
+      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
+      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wv), F.drift.xy)), 1.0);
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
       c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
@@ -6533,8 +7858,8 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
   if (E.x > 0.015) {
     let lodK = log2(max(px * 256.0 / 2.4, 1.0));
-    let k1 = textureSampleLevel(tNoise, sTri, xz / 2.4 + vec2f(0.13, 0.71), lodK);
-    let k2 = textureSampleLevel(tNoise, sTri, xz / 8.5 + vec2f(0.5, 0.2), lodK - 1.82);
+    let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 2.4) + vec2f(0.13, 0.71), lodK);
+    let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 8.5) + vec2f(0.5, 0.2), lodK - 1.82);
     let wide = 0.02 + 0.10 * E.x;
     let lines = max((1.0 - smoothstep(wide * 0.4, wide + px * 0.2, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.25, 0.8, px)),
                     1.0 - smoothstep(wide * 0.3, wide * 0.8 + px * 0.05, abs(k2.g - k2.r)));
@@ -6560,7 +7885,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let ice = smoothstep(0.0, 0.06, Vw.z);
   if (ice > 0.0) {
     let lodI = log2(max(px * 256.0 / 3.3, 1.0));
-    let ki = textureSampleLevel(tNoise, sTri, xz / 3.3 + vec2f(0.21, 0.63), lodI);
+    let ki = textureSampleLevel(tNoise, sTri, wuv(xz, 3.3) + vec2f(0.21, 0.63), lodI);
     let veins = (1.0 - smoothstep(0.012, 0.05 + px * 0.2, abs(ki.r - ki.g))) * (1.0 - smoothstep(0.3, 1.0, px));
     var iceC = mix(vec3f(0.78, 0.89, 0.96), vec3f(0.16, 0.44, 0.70), 1.0 - exp(-Vw.z * 0.5));
     iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
@@ -6577,13 +7902,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   if (F.flora[0].w > 0.5) {
     var B = textureSampleLevel(tB, sLin, uv, 0.0);
     if (beyond) { B.x = 0.0; }
+    B.x *= 1.0 - wk;
     if (B.x > 0.004) {
-      let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
+      // (looked up a cell at a time, a little off by a noise: else the rim of a field of giants is a stair of 3 m steps)
+      let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z + (nNear.ga - 0.5) * 1.4), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
       var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
       var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
       if (kind > 0) {
-        cs = ${GIANT_CELL.toFixed(1)}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
+        cs = ${GIANT_CELL}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
         if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
         else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = ${(GIANT_HEAD[2] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[2] * 0.45).toFixed(2)}; }
         else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.6; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
@@ -6591,18 +7918,21 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
       }
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
       let fine = 1.0 - smoothstep(0.10 * big, 0.28 * big, px); let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
-      var q = xz;
-      if (strokes > 0.0) { q = xz - floraLean(xz, flWind(xz, wv), F.drift.xy) * tall; }
-      let tone = floraTone(xz);
+      // (in world metres: the same flowers, by the same numbers, wherever the window is)
+      var q = xz + F.world.xy;
+      if (strokes > 0.0) { q = q - floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy) * tall; }
+      let tone = floraTone(xz + F.world.xy);
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
-      // (a field of giants seen from above is their heads and their leaves between them, not one colour)
-      if (kind > 0) { fcol = mix(fcol, stems, 0.35 * smoothstep(0.05, 0.6, view.y)) * (0.75 + 0.5 * nNear.r); }
+      // (a field of giants seen from above is their heads and their leaves between them, not one colour: the heads
+      // hide the leaves when looked at low across the field, a good half of them show from straight above)
+      let headsShow = mix(0.88, 0.42, smoothstep(0.12, 0.8, view.y));
+      if (kind > 0) { fcol = mix(stems * 0.8, fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
       if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65); }
-      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.20, 1.0, kind > 0);
+      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.24, 1.0, kind > 0);
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
@@ -6613,9 +7943,17 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
         if (kind == 0) { sc = mix(fcol, sc, 0.5); }
         // (seen from above a daisy's or a sunflower's dark middle shows, and its leaves between the heads)
         if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.05, 0.6, view.y)); }
+        // (the giants: heads here and there, their dark leaves between, so a field seen from the air has a grain)
+        if (kind > 0) {
+          let hn = flNoise(q / (0.45 * big), 24u) * 0.7 + flNoise(q / (1.4 * big), 25u) * 0.3;
+          let head = smoothstep(-0.04, 0.04, 0.5 + (headsShow - 0.5) * 0.55 - hn);     // (the noise gathers round a half: this covers about headsShow of it)
+          sc = mix(stems * (0.55 + 0.5 * flNoise(q / (0.8 * big), 26u)), sc, head);
+        }
         // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
         // field they hide it)
-        let scov = smoothstep(0.0, 0.3, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.9 / max(view.y, 0.14)));
+        // (softly: a hard cut where the field thins drew a hairy ring round the nearer part of a field, seen from the air.
+        // On average as much as the wash further off covers, so that no ring shows where the one gives way to the other)
+        let scov = smoothstep(-0.15, 0.45, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.55 * max(B.x, 0.25) / max(view.y, 0.14))) * 1.15;
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(0.22, 1.0, kind > 0), strokes);
       }
       if (kind > 0) { cover *= mix(0.85, 0.6, smoothstep(0.1, 0.9, view.y)); }
@@ -6662,16 +8000,20 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // forest is painted as its crowns: clumps of the place's leaf colour, darker in the gaps between them
   if (F.crown.w > 0.5) {
     let farW = smoothstep(0.7, 1.8, dist * F.misc.w);
-    let o = 1.2 / F.map.z;
+    // (four taps at a reach and a turn that wander, so that the forest's edge is soft over some metres; then cut
+    // with noise, so that it runs ragged in and out instead of along the cells' straight lines)
+    let an = nMid.a * 6.2832 + nNear.r * 2.0;
+    let o1 = vec2f(cos(an), sin(an)) * (1.2 + 3.0 * nMid.b) / F.map.z; let o2 = vec2f(-o1.y, o1.x);
     var xb = 0.0;
     if (farW > 0.0) {
-      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + vec2f(o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(o, -o), 0.0).y
-                 + textureSampleLevel(tX, sLin, uv + vec2f(-o, o), 0.0).y + textureSampleLevel(tX, sLin, uv + vec2f(-o, -o), 0.0).y);
-      if (beyond) { xb *= F.farMat.w; }
+      xb = 0.25 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y
+                 + textureSampleLevel(tX, sLin, uv + o2, 0.0).y + textureSampleLevel(tX, sLin, uv - o2, 0.0).y);
+      if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
     }
     if (xb > 0.02) {
       let clump = smoothstep(0.35, 0.65, nMid.g * 0.6 + nNear.r * 0.4);
-      let cover = smoothstep(0.04, 0.45, xb) * mix(0.6, 1.0, clump) * farW;
+      let ragged = ((nMid.r - 0.5) * 0.5 + (nNear.g - 0.5) * 0.2) * (1.0 - smoothstep(0.6, 0.95, xb));
+      let cover = smoothstep(0.04, 0.45, xb + ragged) * mix(0.6, 1.0, clump) * farW;
       c = mix(c, F.crown.rgb * (0.75 + 0.5 * nMid.b) * mix(0.7, 1.15, clump), cover);
       n = normalize(n + vec3f(nMid.r - 0.5, 0.0, nMid.a - 0.5) * 0.6 * cover);
     }
@@ -6689,7 +8031,11 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   lit *= 0.25 + 0.75 * skyMap.y;
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
   let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w));
-  lit *= 1.0 - leafy * (0.30 + 0.55 * smoothstep(0.38, 0.62, nNear.r + 0.06 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+  // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
+  if (leafy > 0.001) {
+    let nL = textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g;
+    lit *= 1.0 - leafy * (0.28 + 0.42 * smoothstep(0.36, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+  }
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
@@ -6722,10 +8068,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     // (two copies of each layer take turns, each sliding for three seconds and fading out before it jumps back: the
     // current differs from place to place, and slid for the whole game the ripples of neighbours would drift apart)
     let ph = fract(t / 3.0); let ph2 = fract(t / 3.0 + 0.5); let wA = 1.0 - abs(2.0 * ph - 1.0);
-    let w1 = mix(textureSampleLevel(tNoise, sTri, (xz - drift * ph2 * 3.0) / 3.1 + vec2f(0.31, 0.17), lodW).rg,
-                 textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1, lodW).rg, wA) - 0.5;
-    let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + vec2f(0.71, 0.23), lodW + 1.25).ga,
-                 textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
+    let w1 = mix(textureSampleLevel(tNoise, sTri, (xz - drift * ph2 * 3.0) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.31, 0.17), lodW).rg,
+                 textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1 + fract(F.world.xy / 3.1), lodW).rg, wA) - 0.5;
+    let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.71, 0.23), lodW + 1.25).ga,
+                 textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
     let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
@@ -6738,10 +8084,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     let wh = max(dot(wn, hv), 0.0);
     wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
     // white where it runs fast, and a thin line of foam at the edge
-    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3, lodW).b;
+    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3 + fract(F.world.xy / 2.3), lodW).b;
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
     // boiling: the surface seethes white
-    let seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, xz / 0.9 + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b);
+    let seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
   }
@@ -6797,7 +8143,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
 // src/gpu/noisetex.js
 function makeNoise(N2 = 256) {
   let seed = 12345;
-  const rnd2 = () => {
+  const rnd3 = () => {
     seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
     return seed / 4294967296;
   };
@@ -6807,7 +8153,7 @@ function makeNoise(N2 = 256) {
     let amp = 1, total = 0;
     for (const P of periods) {
       const g = new Float32Array(P * P);
-      for (let i = 0; i < g.length; i++) g[i] = rnd2();
+      for (let i = 0; i < g.length; i++) g[i] = rnd3();
       for (let y = 0; y < N2; y++) {
         const fy = y * P / N2, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
         for (let x = 0; x < N2; x++) {
@@ -6982,11 +8328,11 @@ function thorn() {
     }
     return first;
   };
-  const tube = (a, b) => {
+  const tube2 = (a, b) => {
     for (let i = 0; i < sides; i++) m.quad(a + i, b + i, b + (i + 1) % sides, a + (i + 1) % sides);
   };
   const r0 = ring([0, 0, 0], 0.26, 0, 0.3), r1 = ring(fork, 0.17, 0.12, 0.6);
-  tube(r0, r1);
+  tube2(r0, r1);
   for (let r = 0; r < 5; r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 6.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 6.1);
@@ -7304,6 +8650,22 @@ var Plants = class {
     });
     return true;
   }
+  // The window has moved: its plants are new (pl: as map.plants). The places are written again (into a bigger
+  // buffer when they no longer fit), and each kind takes its new chunks.
+  reload(pl) {
+    if (!this.pipeline || !pl) return;
+    const { device } = this.engine;
+    if (pl.data.byteLength > this.inst.size) {
+      this.inst.destroy();
+      this.inst = device.createBuffer({ label: "plants places", size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    }
+    if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
+    this.count = pl.data.length / 4;
+    for (const k of this.kinds) {
+      const nk = pl.kinds.find((q) => q.name === k.name);
+      k.chunks = nk ? nk.chunks : new Float32Array(0);
+    }
+  }
   // Draws the chunks that are near enough and in view. `seen(x0, z0, size)` says whether a square of the map is in view.
   draw(pass, cam, seen, scale = 1, above = 0) {
     if (!this.pipeline) return;
@@ -7619,8 +8981,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
     // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
     c = green * (0.18 + 0.90 * t * (0.4 + 0.6 * t)) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
-    c = mix(c, F.grass[1].rgb * 1.3, smoothstep(0.78, 1.0, t) * i3.y * 0.7);
-    c *= 1.0 + 0.35 * min(length(i1.xy), 1.0) * t;
+    c = mix(c, F.grass[1].rgb * 1.15, smoothstep(0.84, 1.0, t) * i3.y * 0.4);
+    c *= 1.0 + 0.25 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -7765,6 +9127,16 @@ var Flowers = class {
           }
         }
     }
+  }
+  // The window has moved by (dx, dz) m: so does where bloom has grown things (what comes in has none).
+  shift(dx, dz) {
+    if (!this.grown) return;
+    const nb = this.nb, g = this.grown, di = Math.round(dx / this.block), dj = Math.round(dz / this.block), o = new Uint8Array(g.length);
+    for (let j = 0; j < nb; j++) for (let i = 0; i < nb; i++) {
+      const si = i + di, sj = j + dj;
+      if (si >= 0 && sj >= 0 && si < nb && sj < nb) o[j * nb + i] = g[sj * nb + si];
+    }
+    g.set(o);
   }
   // Back to the map as built (a new place, or the world reset).
   clearGrown() {
@@ -8018,7 +9390,7 @@ var POST = (
   /* wgsl */
   `
 ${FULLSCREEN_VS}
-struct P { scale : vec4f, grade : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y | exposure, -, -, -
+struct P { scale : vec4f, grade : vec4f }     // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), -, -
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -8030,7 +9402,9 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   let uv = min(v.uv * U.scale.xy, U.scale.zw);
   let c = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
-  return vec4f(tonemap(c), 1.0);
+  // struck: the rim of the picture flushes red for a moment
+  let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
+  return vec4f(mix(tonemap(c), vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75), 1.0);
 }
 `
 );
@@ -8128,6 +9502,2370 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
 }
 `
 );
+
+// src/gpu/wgsl/folk.js
+var HEAD = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+${FIELD_READ}
+// info: x the place (0 prairie, 1 desert, 2 snow), y how big its birds are, z, w -
+// pal: the people's colours for this place (see PEOPLE_PALETTE in ../folk.js); kinds: 16 rows per animal kind 10..19
+struct FolkU { info : vec4f, pal : array<vec4f, 40>, kinds : array<vec4f, 160> }
+@group(1) @binding(0) var<uniform> U : FolkU;
+@group(1) @binding(1) var tSh : texture_2d<f32>;      // the land's shadow (and the shade under crowns)
+@group(1) @binding(2) var sLin : sampler;
+@group(1) @binding(3) var tH : texture_2d<f32>;       // the solid ground's height (for shadows lying on it)
+const PI = 3.14159265;
+fn hash1(x : f32) -> f32 { return fract(sin(x * 91.3458 + 1.7) * 47453.5453); }
+fn hash3(p : vec3f) -> f32 { return fract(sin(dot(p, vec3f(12.9898, 78.233, 37.719))) * 43758.5453); }
+// turns about x (positive: +y toward +z, a hanging limb swings forward), y (positive: forward toward -x, to the
+// left) and z (positive: +x toward +y)
+fn rotX(v : vec3f, a : f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x, v.y * c - v.z * s, v.y * s + v.z * c); }
+fn rotY(v : vec3f, a : f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
+fn rotZ(v : vec3f, a : f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
+// from a body's own frame (x right, y up, -z forward) to the world's, facing yaw (forward = (sin yaw, 0, -cos yaw))
+fn toWorld(v : vec3f, yaw : f32) -> vec3f { let c = cos(yaw); let s = sin(yaw); return vec3f(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
+fn toLocal(v : vec3f, yaw : f32) -> vec3f { let c = cos(yaw); let s = sin(yaw); return vec3f(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
+fn hidden() -> vec4f { return vec4f(2.0, 2.0, 2.0, 1.0); }
+// a limb's turn: swung forward, rolled outward (side: -1 left, 1 right), twisted about its own length
+fn limbTurn(v : vec3f, swing : f32, roll : f32, tw : f32, side : f32) -> vec3f { return rotX(rotZ(rotY(v, tw * side), roll * side), swing); }
+// in the land's shadow or under crowns the sun does not reach (as for the player's figure)
+fn landLit(w : vec3f) -> f32 {
+  let Sh = textureSampleLevel(tSh, sLin, w.xz / F.map.x, 0.0);
+  return (1.0 - smoothstep(0.0, 1.2, Sh.x - w.y)) * (1.0 - 0.55 * smoothstep(0.0, 2.0, Sh.w - w.y));
+}
+fn K(kind : i32, i : i32) -> vec4f { return U.kinds[(kind - 10) * 16 + i]; }
+// Lit like the player's figure: the sun (a little wrapped, so the shade side is not flat), the sky from above,
+// a rim of sky light, a highlight when wet, icy or metal, then the air between it and the eye.
+fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, glow : vec3f) -> vec3f {
+  let L = F.sunDir.xyz;
+  let toEye = F.cam.xyz - world; let dist = max(length(toEye), 0.001); let view = toEye / dist;
+  let sun = clamp(dot(n, L) * 0.8 + 0.2, 0.0, 1.0) * lit;
+  // the sky from above, and light thrown back up off the sunlit ground onto walls and flanks
+  let amb = mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.85
+          + F.sunColor.rgb * F.sunColor.a * max(F.sunDir.y, 0.0) * 0.12 * (1.0 - max(n.y, 0.0));
+  var col = albedo * (F.sunColor.rgb * F.sunColor.a * sun + amb);
+  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.2;
+  let hv = normalize(L + view);
+  col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 40.0) * gloss * 0.45 * lit;
+  return airBetween(col + glow, world, view, dist);
+}
+`
+);
+var CREATURE_OUT = (
+  /* wgsl */
+  `
+struct CVOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) nrm : vec3f,
+  @location(2) loc : vec3f,                       // where on its part, at rest (for small marks: eyes)
+  @location(3) @interpolate(flat) colA : vec3f,   // the part's colour ...
+  @location(4) @interpolate(flat) colB : vec3f,   // ... and its second colour, where split > 0
+  @location(5) split : f32,
+  @location(6) @interpolate(flat) fx : vec4f,     // on fire, soot, ice, wet
+  @location(7) @interpolate(flat) fx2 : vec4f,    // struck flash, gloss, its own number, part
+  @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)
+}
+// Soot, wet, ice, fire and a struck flash over the part's own colour, then the light.
+fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
+  var a = base;
+  let ch = v.fx.y;
+  a = mix(a, a * vec3f(0.50, 0.36, 0.24), smoothstep(0.0, 0.45, ch));
+  a = mix(a, vec3f(0.032, 0.03, 0.028), smoothstep(0.3, 1.0, ch) * 0.93);
+  a *= 1.0 - 0.38 * v.fx.w;
+  a = mix(a, a * vec3f(0.55, 0.32, 0.16), v.fx.x * 0.7);
+  a = mix(a, vec3f(0.70, 0.85, 0.98), v.fx.z * 0.72);
+  let gloss = v.fx2.y + v.fx.w * 0.4 + v.fx.z * 1.1;
+  let t = F.cam.w;
+  let fl = 0.62 + 0.38 * sin(t * 19.0 + v.fx2.z * 50.0 + v.world.y * 7.0) * sin(t * 7.3 + v.fx2.z * 21.0 + v.world.x * 5.0);
+  var glow = v.fx.x * vec3f(3.6, 1.2, 0.2) * (0.25 + 0.75 * v.lu.y) * fl;
+  let hurt = clamp(v.fx2.x, 0.0, 1.0);
+  glow += hurt * vec3f(2.2, 0.22, 0.14);
+  a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
+  return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
+}
+`
+);
+var PEOPLE = (
+  /* wgsl */
+  `
+${HEAD}
+${CREATURE_OUT}
+struct Pose {
+  lean : f32, twist : f32, hy : f32, hp : f32, drop : f32, level : f32, pull : f32, pad : f32,
+  lL : vec3f, rL : vec3f,      // legs: swing forward, roll outward, knee (negative folds the shin back)
+  lA : vec4f, rA : vec4f,      // arms: swing forward, roll outward, elbow (positive folds the forearm forward), twist
+}
+fn poseMix(a : Pose, b : Pose, k : f32) -> Pose {
+  var r = a;
+  r.lean = mix(a.lean, b.lean, k); r.twist = mix(a.twist, b.twist, k); r.hy = mix(a.hy, b.hy, k); r.hp = mix(a.hp, b.hp, k);
+  r.drop = mix(a.drop, b.drop, k); r.level = mix(a.level, b.level, k); r.pull = mix(a.pull, b.pull, k);
+  r.lL = mix(a.lL, b.lL, k); r.rL = mix(a.rL, b.rL, k); r.lA = mix(a.lA, b.lA, k); r.rA = mix(a.rA, b.rA, k);
+  return r;
+}
+// A leg bent so that, with the hips lowered by drop, its foot stands fz along (negative: in front): thigh, knee.
+fn legIK(drop : f32, fz : f32) -> vec2f {
+  let a = 0.42; let b = 0.50;
+  let hy = max(0.92 - drop, 0.15);
+  let L = clamp(length(vec2f(hy, fz)), 0.12, a + b - 0.002);
+  let phi = atan2(-fz, hy);
+  let al = acos(clamp((a * a + L * L - b * b) / (2.0 * a * L), -1.0, 1.0));
+  let kn = acos(clamp((a * a + b * b - L * L) / (2.0 * a * b), -1.0, 1.0));
+  return vec2f(phi + al, -(PI - kn));
+}
+// A point of an arm, posed (in the torso's frame): the upper arm turns about the shoulder, the forearm about the elbow
+// as well; wgt 0 upper arm, 1 forearm and hand, between: the elbow.
+fn armPoint(v : vec3f, wgt : f32, side : f32, A : vec4f) -> vec3f {
+  let S = vec3f(0.215 * side, 1.40, 0.0); let E = vec3f(0.225 * side, 1.11, 0.0);
+  let up = S + limbTurn(v - S, A.x, A.y, A.w, side);
+  let lo = S + limbTurn(E - S + rotX(v - E, A.z), A.x, A.y, A.w, side);
+  return mix(up, lo, wgt);
+}
+fn armNormal(n : vec3f, wgt : f32, side : f32, A : vec4f) -> vec3f {
+  return mix(limbTurn(n, A.x, A.y, A.w, side), limbTurn(rotX(n, A.z), A.x, A.y, A.w, side), wgt);
+}
+fn legPoint(v : vec3f, wgt : f32, side : f32, G : vec3f, drop : f32) -> vec3f {
+  let Hp = vec3f(0.095 * side, 0.92, 0.0); let Kn = vec3f(0.095 * side, 0.50, 0.0);
+  let up = Hp + limbTurn(v - Hp, G.x, G.y, 0.0, side);
+  let lo = Hp + limbTurn(Kn - Hp + rotX(v - Kn, G.z), G.x, G.y, 0.0, side);
+  return mix(up, lo, wgt) - vec3f(0.0, drop, 0.0);
+}
+fn legNormal(n : vec3f, wgt : f32, side : f32, G : vec3f) -> vec3f {
+  return mix(limbTurn(n, G.x, G.y, 0.0, side), limbTurn(rotX(n, G.z), G.x, G.y, 0.0, side), wgt);
+}
+// the torso turns about the hips: twisted, leant forward, lowered; the head about the neck
+fn torsoPoint(v : vec3f, P : Pose) -> vec3f { let pv = vec3f(0.0, 0.95, 0.0); return pv + rotX(rotY(v - pv, P.twist), -P.lean) - vec3f(0.0, P.drop, 0.0); }
+fn torsoNormal(n : vec3f, P : Pose) -> vec3f { return rotX(rotY(n, P.twist), -P.lean); }
+fn headPoint(v : vec3f, P : Pose) -> vec3f { let nk = vec3f(0.0, 1.50, 0.0); return nk + rotX(rotY(v - nk, P.hy), -P.hp); }
+fn headNormal(n : vec3f, P : Pose) -> vec3f { return rotX(rotY(n, P.hy), -P.hp); }
+// The cloth, fur hat, helmet, hood or bonnet: one dome over the head, reshaped.
+// hat: 10 head cloth, 11 fur hat, 12 helmet, 13 hood, 14 bonnet
+fn coverShape(p : vec3f, hat : i32) -> vec3f {
+  var q = p;
+  if (hat == 11 || hat == 12) {
+    let puff = select(1.04, 1.16, hat == 11);
+    q.y = max(q.y, select(1.625, 1.645, hat == 11));
+    q = vec3f(q.x * puff, 1.62 + (q.y - 1.62) * puff, q.z * puff);
+    if (hat == 12) { q.y += max(q.y - 1.70, 0.0) * 0.9; }
+  } else {
+    if (q.z < -0.04 && q.y < 1.68) { q.z = select(-0.035, -0.01, hat == 14); q.x *= 1.06; }
+    if (q.z > 0.04 && q.y < 1.6 && hat != 14) { q = vec3f(q.x * 1.3, select(1.44, 1.38, hat == 13), q.z * 1.55); }
+  }
+  return q;
+}
+
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
+  @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
+  var o : CVOut;
+  let part = i32(pw.x + 0.5); let wgt = pw.y;
+  let kind = i32(c1.x + 0.5);
+  let dist = distance(F.cam.xyz, c0.xyz);
+  if (kind < 0 || kind > 3 || dist > 600.0) { o.pos = hidden(); return o; }
+  let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
+  let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
+  let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
+  let scale = max(c5.x, 0.05); let weapon = i32(c5.y + 0.5);
+  let biome = i32(U.info.x + 0.5);
+  let t = F.cam.w;
+  let live = 1.0 - smoothstep(0.1, 0.6, frozen);       // held stiff in ice: no idle sway, no flailing
+  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
+  let h4 = hash1(seed * 23.9 + 11.0); let h5 = hash1(seed * 5.77 + 17.0);
+  let guard = kind == 2 || kind == 3; let child = kind == 1;
+  let fork = weapon == 3 && h4 < 0.6;
+
+  // ---- what this one wears: a robe or coat (how low it reaches; 0 none), a hat, a scarf
+  var robe = 0.0; var hat = 0; var scarf = false;      // hat: 1 straw, 2 felt, 10..14 see coverShape
+  if (biome == 1) {
+    robe = 0.10; hat = select(0, 10, h2 < 0.88 || guard); if (kind == 3) { hat = 13; }
+  } else if (biome == 2) {
+    robe = select(0.46, 0.30, h1 < 0.35); hat = select(0, 11, h2 < 0.85); if (kind == 2) { hat = 12; }
+    scarf = h3 < 0.75;
+  } else {
+    let dress = h1 < 0.42 && !guard;
+    robe = select(0.0, select(0.14, 0.30, child), dress);
+    if (dress) { hat = select(0, 14, h2 < 0.45); } else { hat = select(0, select(2, 1, h2 < 0.6), h2 < 0.82); }
+    if (kind == 2) { hat = 12; } if (kind == 3) { hat = 13; }
+    scarf = !dress && h3 < 0.3;
+  }
+  if (child && hat != 11) { hat = select(0, hat, h2 < 0.3); }
+
+  // ---- which parts show
+  var show = true;
+  if (part == 6) { show = hat == 1 || hat == 2; }
+  else if (part == 7) { show = hat >= 10; }
+  else if (part == 8) { show = robe > 0.0; }
+  else if (part == 9) { show = scarf; }
+  else if (part == 10) { show = weapon == 1; }
+  else if (part >= 11 && part <= 13) { show = weapon == 2; }
+  else if (part == 14) { show = fork; }
+  else if (part == 15) { show = weapon == 3 && !fork; }
+  else if (part == 16) { show = act == 2 && weapon == 0 && at > 0.02 && at < 0.55; }
+  if (!show) { o.pos = hidden(); return o; }
+
+  // ---- the pose: walking or running ...
+  var g : Pose;
+  let mv = smoothstep(0.05, 0.6, spd);
+  let run = smoothstep(2.3, 3.6, spd / max(scale, 0.4));
+  let s = sin(ph); let c = cos(ph);
+  let amp = mix(0.40, 0.80, run) * mv;
+  let kneeA = mix(0.55, 1.45, run);
+  g.lL = vec3f(amp * s, 0.03, -mv * (0.08 + kneeA * max(c, 0.0)));
+  g.rL = vec3f(-amp * s, 0.03, -mv * (0.08 + kneeA * max(-c, 0.0)));
+  let elb = 0.12 + mv * mix(0.15, 1.3, run);
+  g.lA = vec4f(-amp * s * 0.8, 0.08, elb, 0.0);
+  g.rA = vec4f(amp * s * 0.8, 0.08, elb, 0.0);
+  g.lean = mv * mix(0.04, 0.22, run);
+  g.hp = -g.lean * 0.5;
+  g.drop = 0.92 * (1.0 - cos(amp * s)) * (1.0 - 0.5 * run) + run * 0.05 * (0.5 + 0.5 * cos(2.0 * ph));
+  let idle = (1.0 - mv) * live;
+  g.drop += 0.004 * sin(t * 1.8 + seed * 40.0) * idle;
+  g.lA.x += 0.04 * sin(t * 0.9 + seed * 10.0) * idle; g.rA.x += 0.04 * sin(t * 0.8 + seed * 12.0) * idle;
+  g.hy = -clamp(c3.x, -1.0, 1.0) * 1.05 + 0.18 * sin(t * 0.37 + seed * 50.0) * idle;
+  // (a weapon carried: the spear or fork upright in the right hand, the bow down in the left)
+  if (weapon == 1 || fork) { g.rA = vec4f(0.35 + g.rA.x * 0.25, 0.06, 1.25, 0.0); }
+  if (weapon == 2) { g.lA = vec4f(0.15 + g.lA.x * 0.25, 0.10, 0.35, 0.0); }
+
+  // ... then what it is doing
+  var a = g;
+  let ease = smoothstep(0.0, 0.08, at) * (1.0 - smoothstep(0.92, 1.0, at));
+  if (act == 1) {                // panic: arms flailing over the head, the head shaking
+    let f = t * 13.0 + seed * 20.0;
+    a.lA = vec4f(2.75 + 0.4 * sin(f) * live, 0.35 + 0.3 * sin(f * 0.83 + 1.0) * live, 0.6 + 0.5 * sin(f * 1.3) * live, 0.0);
+    a.rA = vec4f(2.75 + 0.4 * sin(f + 2.1) * live, 0.35 + 0.3 * sin(f * 0.91 + 2.0) * live, 0.6 + 0.5 * sin(f * 1.2 + 1.0) * live, 0.0);
+    a.hy = 0.45 * sin(t * 9.0 + seed * 7.0) * live; a.hp = -0.25; a.lean = g.lean * 0.6 - 0.04; a.level = 0.0;
+  } else if (act == 2) {
+    if (weapon == 2) {           // the bow: raised, drawn to the cheek, loosed
+      let up = smoothstep(0.0, 0.18, at); let dr = smoothstep(0.16, 0.62, at); let gone = smoothstep(0.66, 0.71, at);
+      a.twist = -0.5 * up; a.hy = 0.5 * up; a.hp = 0.0;
+      a.lA = vec4f(1.5, 0.45, 0.05, 0.0);
+      var r = mix(vec4f(1.45, -0.35, 0.15, 0.0), vec4f(0.25, 1.45, 2.3, 0.0), dr);
+      a.rA = mix(r, vec4f(0.1, 1.65, 1.4, 0.0), gone);
+      a.level = 1.0; a.pull = dr * (1.0 - gone);
+      a.lL = vec3f(0.22, 0.08, -0.05); a.rL = vec3f(-0.18, 0.08, -0.05); a.drop = 0.02;
+    } else if (weapon == 1 || fork) {   // spear or fork: drawn back, thrust, back
+      let k1 = smoothstep(0.0, 0.35, at); let k2 = smoothstep(0.38, 0.52, at) * (1.0 - smoothstep(0.62, 0.92, at));
+      a.level = 1.0;
+      a.rA = mix(mix(g.rA, vec4f(0.2, 0.25, 1.75, 0.0), k1), vec4f(1.3, 0.1, 0.2, 0.0), k2);
+      a.lA = mix(vec4f(0.95, -0.25, 0.9, 0.0), vec4f(1.35, -0.15, 0.3, 0.0), k2);
+      a.lean = 0.08 + 0.28 * k2; a.twist = 0.25 * k1 * (1.0 - k2) - 0.15 * k2;
+      a.lL = vec3f(0.30 + 0.25 * k2, 0.04, -0.15 - 0.2 * k2); a.rL = vec3f(-0.28 - 0.1 * k2, 0.03, -0.08);
+      a.drop = 0.03 + 0.07 * k2;
+    } else {                     // a stone thrown overarm (or a club brought down)
+      let wind = smoothstep(0.0, 0.45, at); let thr = smoothstep(0.45, 0.58, at); let rec = smoothstep(0.66, 1.0, at);
+      var r = mix(g.rA, vec4f(3.45, 0.3, 1.7, 0.0), wind);
+      r = mix(r, vec4f(0.85, 0.1, 0.15, 0.0), thr);
+      a.rA = mix(r, g.rA, rec);
+      a.lA = mix(g.lA, vec4f(1.25, -0.1, 0.25, 0.0), wind * (1.0 - rec));
+      a.lean = (-0.12 * wind * (1.0 - thr) + 0.35 * thr) * (1.0 - rec);
+      a.twist = (0.45 * wind * (1.0 - thr) - 0.25 * thr) * (1.0 - rec);
+      a.lL = vec3f(0.32 * wind * (1.0 - rec), 0.04, -0.1); a.rL = vec3f(-0.25 * wind * (1.0 - rec), 0.03, -0.1);
+      a.drop = 0.04 * (wind + thr) * (1.0 - rec);
+    }
+  } else if (act == 3) {         // cowering: crouched, arms over the head, trembling
+    let ik = legIK(0.40, -0.06);
+    a.lL = vec3f(ik.x, 0.14, ik.y); a.rL = vec3f(ik.x, 0.14, ik.y);
+    a.drop = 0.40 + 0.01 * sin(t * 37.0) * live; a.lean = 0.55 + 0.03 * sin(t * 29.0) * live;
+    a.lA = vec4f(2.55, 0.25, 1.9, 1.3); a.rA = vec4f(2.55, 0.25, 1.9, 1.3);
+    a.hp = 0.5; a.hy = 0.0; a.level = 0.0;
+  } else if (act == 4) {         // looking about, puzzled: the head turning side to side, a hand scratching it
+    a.hy = 0.8 * sin(t * 1.6 + seed * 30.0) * live - clamp(c3.x, -1.0, 1.0) * 0.5;
+    a.hp = -0.12 + 0.1 * sin(t * 0.9 + seed * 9.0) * live;
+    let scratch = vec4f(2.9, 0.6, 2.0 + 0.2 * sin(t * 15.0) * live, 1.57);
+    if (weapon == 0 || weapon == 2) { a.rA = scratch; } else { a.lA = scratch; }
+  }
+  var P = poseMix(g, a, ease);
+  // lying down (knocked over, or getting up): limbs loose, arms out
+  var ko = P;
+  ko.lA = vec4f(0.25, 1.2, 0.3, 0.0); ko.rA = vec4f(0.35, 1.35, 0.4, 0.0);
+  ko.lL = vec3f(0.05, 0.2, -0.12); ko.rL = vec3f(0.12, 0.25, -0.2);
+  ko.lean = 0.0; ko.drop = 0.0; ko.hy = select(-0.6, 0.6, h5 < 0.5); ko.hp = 0.0; ko.twist = 0.0; ko.level = 0.0; ko.pull = 0.0;
+  P = poseMix(P, ko, smoothstep(0.15, 0.9, tilt));
+  // thrown through the air: arms and legs flail
+  let air = smoothstep(0.3, 1.2, c0.y - c5.z) * live;
+  if (air > 0.0) {
+    var fl = P; let f = t * 9.0 + seed * 30.0;
+    fl.lA = vec4f(1.4 + 1.2 * sin(f), 1.2 + 0.4 * sin(f * 0.7), 0.9, 0.0); fl.rA = vec4f(1.4 + 1.2 * sin(f + 2.0), 1.2 + 0.4 * sin(f * 0.8 + 1.0), 0.9, 0.0);
+    fl.lL = vec3f(0.5 * sin(f * 0.9), 0.3, -0.9); fl.rL = vec3f(0.5 * sin(f * 0.9 + 2.5), 0.3, -0.6);
+    fl.drop = 0.0; fl.lean = 0.2;
+    P = poseMix(P, fl, air);
+  }
+
+  // ---- reshaping: the hat, the robe's length, a child's bigger head, a shell of ice
+  var q = p0; var nn = n0;
+  if (part == 7) { q = coverShape(q, hat); }
+  if (part == 8 && wgt > 0.5) { q = vec3f(q.x * mix(0.78, 1.0, (1.02 - robe) / 0.92), robe, q.z * mix(0.78, 1.0, (1.02 - robe) / 0.92)); }
+  if (child && (part == 1 || part == 6 || part == 7)) { q = vec3f(0.0, 1.50, 0.0) + (q - vec3f(0.0, 1.50, 0.0)) * 1.2; }
+  if (part < 10) { q += nn * frozen * 0.028; }
+
+  // ---- the skeleton
+  var lp : vec3f; var ln : vec3f;
+  if (part == 2 || part == 3) {
+    let side = select(1.0, -1.0, part == 2);
+    let G = select(P.rL, P.lL, part == 2);
+    lp = legPoint(q, wgt, side, G, P.drop); ln = legNormal(nn, wgt, side, G);
+  } else if (part == 4 || part == 5) {
+    let side = select(1.0, -1.0, part == 4);
+    let A = select(P.rA, P.lA, part == 4);
+    lp = torsoPoint(armPoint(q, wgt, side, A), P); ln = torsoNormal(armNormal(nn, wgt, side, A), P);
+  } else if (part == 1 || part == 6 || part == 7) {
+    lp = torsoPoint(headPoint(q, P), P); ln = torsoNormal(headNormal(nn, P), P);
+  } else if (part >= 10 && part != 13) {
+    // held things: each in its own frame (y along its length) at the hand that holds it
+    let rh = armPoint(vec3f(0.235, 0.80, -0.005), 1.0, 1.0, P.rA);
+    var grip = rh;
+    // (levelled, it is held level whatever the lean of the body: aimed straight ahead)
+    var ax = normalize(mix(vec3f(0.0, 1.0, -0.12), rotX(vec3f(0.0, 0.04, -1.0), P.lean), P.level));
+    if (part == 11 || part == 12) {
+      grip = armPoint(vec3f(-0.235, 0.80, -0.005), 1.0, -1.0, P.lA);
+      ax = normalize(mix(vec3f(0.0, 0.94, -0.34), vec3f(0.06, 1.0, 0.0), P.level));
+    } else if (part == 15 || part == 16) {
+      ax = normalize(rh - armPoint(vec3f(0.225, 1.11, 0.0), 1.0, 1.0, P.rA));
+    }
+    let Z = normalize(cross(vec3f(1.0, 0.0, 0.0), ax)); let X = cross(ax, Z);
+    // (thin shafts stay a pixel or two wide far off)
+    let th = select(max(1.0, dist * F.misc.w * 0.8 / (0.022 * scale)), 1.0, part == 16);
+    lp = grip + X * q.x * th + ax * q.y + Z * q.z * th;
+    ln = X * nn.x + ax * nn.y + Z * nn.z;
+    if (part == 12 && wgt > 0.5) { lp = mix(lp, rh, P.pull); }      // the string's middle comes back with the drawing hand
+    lp = torsoPoint(lp, P); ln = torsoNormal(ln, P);
+  } else {
+    lp = torsoPoint(q, P); ln = torsoNormal(nn, P);
+    if (part == 8) { lp.y = max(lp.y, 0.03); }      // a hem rests on the ground when crouching
+  }
+  // lying: onto the back, about the heels; tumbling through the air: about the middle
+  let fall = tilt * 1.5708;
+  let pvt = vec3f(0.0, 0.0, 0.12);
+  lp = pvt + rotX(lp - pvt, fall); ln = rotX(ln, fall);
+  let mid = vec3f(0.0, 0.9, 0.0);
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
+  var wpos = c0.xyz + toWorld(lp * scale, c0.w);
+  let wn = toWorld(ln, c0.w);
+  // flames: little tongues licking up off the upper body
+  let upper = clamp((p0.y - 0.7) / 0.9, 0.0, 1.0) * select(1.0, 0.0, part >= 10);
+  if (heat > 0.02) {
+    let fl = 0.5 + 0.5 * sin(t * 13.0 + hash3(p0) * 40.0 + seed * 9.0);
+    wpos.y += heat * 0.16 * scale * max(wn.y, 0.0) * max(wn.y, 0.0) * fl * upper;
+  }
+
+  // ---- colours (the place's palette: see PEOPLE_PALETTE)
+  let skin = mix(U.pal[18].rgb, U.pal[19].rgb, h3);
+  var hair = U.pal[20 + i32(h4 * 3.99)].rgb;
+  var top = U.pal[i32(h5 * 5.99)].rgb;
+  var bottom = U.pal[6 + i32(h2 * 3.99)].rgb;
+  if (kind == 2) { top = U.pal[28].rgb; bottom = U.pal[29].rgb; }
+  if (kind == 3) { top = U.pal[31].rgb; bottom = U.pal[29].rgb; }
+  top *= 0.9 + 0.2 * h4;
+  let robeC = select(top, U.pal[10 + i32(h4 * 3.99)].rgb, biome == 0);
+  var hatC = U.pal[14 + i32(h1 * 3.99)].rgb;
+  if (hat == 1) { hatC = U.pal[38].rgb; } else if (hat == 11) { hatC = U.pal[39].rgb * (0.8 + 0.3 * h1); } else if (hat == 12) { hatC = U.pal[36].rgb; } else if (hat == 13) { hatC = U.pal[32].rgb; } else if (hat == 14) { hatC = U.pal[17].rgb; }
+  let scarfC = U.pal[24 + i32(h1 * 3.99)].rgb;
+  let boots = select(U.pal[33].rgb, skin * 0.8, biome == 1);
+  let leather = U.pal[34].rgb; let wood = U.pal[35].rgb; let metal = U.pal[36].rgb;
+  if (h2 > 0.9 && !child) { hair = vec3f(0.62, 0.60, 0.58); }      // grey with age
+  var cA = top; var cB = top; var sp = -1.0; var gloss = 0.04;
+  switch (part) {
+    case 0: { cA = select(top, robeC, robe > 0.0 && biome != 0); cB = select(bottom, robeC, robe > 0.0); sp = 0.955 - p0.y;
+              if (biome == 1) { cB = scarfC; sp = 0.03 - abs(p0.y - 0.99); } }
+    case 1: { cA = skin; cB = hair; sp = dot(p0 - vec3f(0.0, 1.615, 0.0), vec3f(0.0, 0.6, 0.8)) - 0.03; }
+    case 2, 3: { cA = select(bottom, U.pal[6].rgb, biome == 1); cB = boots; sp = 0.14 - p0.y; }
+    case 4, 5: { cA = select(top, robeC, robe > 0.0 && biome != 0); cB = select(skin, leather * 0.8, biome == 2); sp = 0.865 - p0.y; }
+    case 6: { cA = hatC; cB = leather * 0.7; sp = (1.735 - p0.y) - abs(n0.y) * 0.5; }
+    case 7: { cA = hatC; cB = hatC * 0.62; sp = select(-1.0, 1.66 - q.y, hat == 11 || hat == 12); if (hat == 10) { cB = scarfC; sp = 0.012 - abs(q.y - 1.71); } gloss = select(0.04, 0.8, hat == 12); }
+    case 8: { cA = robeC; cB = select(robeC * 0.62, U.pal[39].rgb, biome == 2); sp = wgt - 0.86;
+              if (biome == 0) { cB = U.pal[2].rgb; sp = -p0.z - 0.07 - wgt * 0.1; } }
+    case 9: { cA = scarfC; cB = scarfC * 0.65; sp = p0.y - 1.48; }
+    case 10: { cA = wood; cB = metal; sp = p0.y - 1.345; gloss = 0.3; }
+    case 11: { cA = U.pal[37].rgb; cB = leather; sp = 0.07 - abs(p0.y); }
+    case 12: { cA = vec3f(0.85, 0.82, 0.72); cB = cA; }
+    case 13: { cA = leather; cB = select(vec3f(0.95, 0.93, 0.88), vec3f(0.80, 0.18, 0.12), h3 < 0.5); sp = p0.y - 1.40; }
+    case 14: { cA = wood; cB = metal * 0.7; sp = p0.y - 0.985; gloss = 0.2; }
+    case 15: { cA = wood * 0.75; cB = wood * 0.6; sp = p0.y - 0.45; }
+    default: { cA = vec3f(0.46, 0.44, 0.41); cB = cA; }
+  }
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.world = wpos; o.nrm = wn; o.loc = p0;
+  o.colA = cA; o.colB = cB; o.split = sp;
+  o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
+  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.lu = vec2f(landLit(wpos), upper);
+  return o;
+}
+@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  // a belt
+  if (v.fx2.w < 0.5 && abs(v.loc.y - 0.965) < 0.022 && U.info.x < 0.5) { base = vec3f(0.16, 0.11, 0.07); }
+  // eyes
+  if (v.fx2.w > 0.5 && v.fx2.w < 1.5 && v.loc.z < -0.07) {
+    let e = vec2f(abs(v.loc.x) - 0.043, v.loc.y - 1.63);
+    if (dot(e, e) < 0.00029) { base = vec3f(0.04, 0.035, 0.035); }
+  }
+  return creatureShade(v, base);
+}
+`
+);
+var BEASTS = (
+  /* wgsl */
+  `
+${HEAD}
+${CREATURE_OUT}
+// the middle line of a neck bent evenly from angle a0 at its base to a1 at its tip (from upright toward forward)
+fn neckLine(a0 : f32, a1 : f32, s : f32, L : f32) -> vec3f {
+  let k = a1 - a0;
+  if (abs(k) < 0.01) { return vec3f(0.0, cos(a0), -sin(a0)) * s * L; }
+  let a = a0 + k * s;
+  return vec3f(0.0, (sin(a) - sin(a0)) / k, (cos(a) - cos(a0)) / k) * L;
+}
+// a tail's: from level backward (0) to hanging straight down (PI/2), g0 at its root and g1 at its tip
+fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
+  let k = g1 - g0;
+  if (abs(k) < 0.01) { return vec3f(0.0, -sin(g0), cos(g0)) * s * L; }
+  let g = g0 + k * s;
+  return vec3f(0.0, (cos(g) - cos(g0)) / k, (sin(g) - sin(g0)) / k) * L;
+}
+
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
+  @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
+  var o : CVOut;
+  let part = i32(pw.x + 0.5); let wgt = pw.y;
+  let kind = i32(c1.x + 0.5);
+  let dist = distance(F.cam.xyz, c0.xyz);
+  if (kind < 10 || kind > 19 || kind == 16 || kind == 18 || dist > 600.0) { o.pos = hidden(); return o; }
+  let B = K(kind, 0);    // body: length, height, width, height of its middle
+  let C = K(kind, 1);    // forequarters: z, y (from the body's middle), size (of the body's girth), length
+  let NK = K(kind, 2);   // neck: base z, base y (from the body's middle), length, radius
+  let NA = K(kind, 3);   // neck: angle at base, at tip (from upright toward forward), radius at tip, mane height
+  let HD = K(kind, 4);   // head: length, radius, snout (radius at the nose, of the head's), pitch (nose down)
+  let LG = K(kind, 5);   // legs: fore hip z, hind hip z, half the spread, thickness
+  let LG2 = K(kind, 6);  // legs: fore hip y, hind hip y (from the body's middle), hind leg's bend, -
+  let TL = K(kind, 7);   // tail: length, radius, droop at root, droop at tip
+  let ER = K(kind, 8);   // ears: length, width, out, back
+  let HN = K(kind, 9);   // horns: kind (1 antlers, 2 goat, 3 bison, 4 ram), length, -, -
+  let C0 = K(kind, 10);  // coat; w: the speed it trots at (m/s)
+  let C1 = K(kind, 11);  // second colour; w: pattern (1 pale belly and throat, 2 dark shaggy front, 3 dark points, 4 woolly)
+  let C2 = K(kind, 12);  // dark (nose, hooves, horns, mane); w: hump height
+  let MS = K(kind, 13);  // tail bushiness, beard, wool, rears up (1)
+  let horn = i32(HN.x + 0.5); let pat = i32(C1.w + 0.5);
+  let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
+  let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
+  let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
+  let scale = max(c5.x, 0.05);
+  let t = F.cam.w;
+  let live = 1.0 - smoothstep(0.1, 0.6, frozen);
+  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
+  let h4 = hash1(seed * 23.9 + 11.0); let h5 = hash1(seed * 5.77 + 17.0);
+  var show = true;
+  if (part == 2) { show = C2.w > 0.0; }
+  else if (part == 7) { show = horn == 1 && h2 < 0.6; }        // stags carry antlers
+  else if (part == 8) { show = horn == 2; }
+  else if (part == 9) { show = horn == 3; }
+  else if (part == 10) { show = horn == 4 && h2 < 0.45; }      // rams
+  else if (part == 11) { show = MS.y > 0.0; }
+  else if (part == 12) { show = NA.w > 0.0; }
+  if (!show) { o.pos = hidden(); return o; }
+
+  // ---- the gait: walk, trot, gallop by speed (for its size)
+  let trotV = C0.w * sqrt(scale);
+  let mv = smoothstep(0.05, 0.3 * trotV, spd);
+  let wT = smoothstep(0.55, 0.95, spd / trotV);
+  let wG = smoothstep(1.5, 2.1, spd / trotV);
+  let amp = mv * mix(mix(0.30, 0.45, wT), 0.68, wG);
+  let fold = mv * mix(mix(0.55, 0.85, wT), 1.3, wG);
+  var bodyY = mv * B.w * (mix(0.012, 0.03, wT) * cos(2.0 * ph) * (1.0 - wG) + wG * 0.06 * sin(ph + 1.0));
+  var bodyPitch = wG * mv * 0.10 * cos(ph + 0.5);
+  var bodyZ = 0.0; var rear = 0.0;
+  var a0 = NA.x + mv * (0.05 * cos(2.0 * ph) * (1.0 - wG) + 0.1 * wG * cos(ph));
+  var a1 = NA.y + mv * 0.05 * cos(2.0 * ph);
+  var headPitch = HD.w; let lk = clamp(c3.x, -1.0, 1.0);
+  var neckYaw = -lk * 0.45; var headYaw = -lk * 0.6;
+  var jaw = 0.0; var earUp = 0.0; var earBack = 0.0;
+  var foreSwing = 0.0; var foreFold = 0.0; var hindSwing = 0.0; var hindFold = 0.0;
+  // standing about: the head moves a little, the ears flick
+  let idle = (1.0 - mv) * live;
+  neckYaw += 0.18 * sin(t * 0.31 + seed * 40.0) * idle;
+  a0 += 0.05 * sin(t * 0.47 + seed * 20.0) * idle;
+  let flick = pow(max(sin(t * 0.9 + seed * 30.0), 0.0), 12.0) * live;
+  // ---- what it is doing
+  let ease = smoothstep(0.0, 0.08, at) * (1.0 - smoothstep(0.92, 1.0, at));
+  if (act == 1) {                // grazing: the muzzle down to the ground, chewing
+    let hb = B.w + NK.y;
+    let down = acos(clamp((hb - 0.04) / (NK.z + HD.x * 0.75), -1.0, 1.0));
+    let ang = PI - down;
+    a0 = mix(a0, ang - 0.12, ease); a1 = mix(a1, ang + 0.12, ease);
+    headPitch = mix(headPitch, 1.3, ease);
+    jaw = 0.12 * (0.5 + 0.5 * sin(t * 9.0 + seed * 20.0)) * ease * live;
+    bodyPitch -= 0.05 * ease; neckYaw *= 1.0 - ease;
+  } else if (act == 2) {
+    if (kind == 11 || kind == 17) {              // wolf, bear: crouch, lunge, bite
+      let crouch = smoothstep(0.0, 0.3, at) * (1.0 - smoothstep(0.35, 0.45, at));
+      let lunge = smoothstep(0.32, 0.5, at) * (1.0 - smoothstep(0.65, 0.95, at));
+      bodyZ = (0.12 * crouch - 0.45 * lunge) * B.x;
+      bodyPitch += -0.12 * crouch + 0.12 * lunge; bodyY -= 0.08 * crouch * B.w;
+      a0 = mix(a0, 1.4, ease); a1 = mix(a1, 1.45, ease); headPitch = mix(headPitch, -0.05, ease);
+      jaw = 0.6 * smoothstep(0.25, 0.45, at) * (1.0 - smoothstep(0.5, 0.56, at)) + 0.35 * smoothstep(0.6, 0.68, at) * (1.0 - smoothstep(0.76, 0.86, at));
+      earBack = ease; foreSwing = 0.5 * lunge; hindSwing = -0.4 * lunge; neckYaw = 0.0; headYaw = 0.0;
+    } else if (kind == 12 || kind == 14 || kind == 19) {   // goat, bison, sheep: head down, charge, butt
+      let low = smoothstep(0.0, 0.3, at) * ease;
+      let ram = smoothstep(0.4, 0.55, at) * (1.0 - smoothstep(0.6, 0.9, at));
+      a0 = mix(a0, 1.85, low); a1 = mix(a1, 1.95, low);
+      headPitch = mix(headPitch, 1.2, low) - 0.8 * ram * smoothstep(0.52, 0.6, at);
+      bodyZ = -0.35 * ram * B.x; bodyPitch -= 0.08 * low;
+      foreSwing = -0.2 * low + 0.35 * ram; hindSwing = -0.35 * ram; earBack = 0.6 * low; neckYaw = 0.0; headYaw = 0.0;
+    } else {                                      // horse, deer, camel: a kick with the hind legs
+      let kk = smoothstep(0.3, 0.45, at) * (1.0 - smoothstep(0.55, 0.85, at));
+      bodyPitch -= 0.25 * kk; hindSwing = -1.15 * kk; hindFold = 0.25 * kk;
+      a0 += 0.5 * kk; headPitch += 0.25 * kk; earBack = ease;
+    }
+  } else if (act == 3) {         // startled: up on the hind legs, or the head flung up
+    if (MS.w > 0.5) {
+      let r = smoothstep(0.0, 0.25, at) * (1.0 - smoothstep(0.75, 1.0, at));
+      rear = r * select(0.8, 1.25, kind == 17);
+      foreFold = r; a0 = mix(a0, select(0.2, 0.9, kind == 17), r); a1 = mix(a1, 0.1, r); headPitch = mix(headPitch, select(0.45, 0.2, kind == 17), r);
+    } else {
+      a0 = mix(a0, 0.12, ease); a1 = mix(a1, 0.0, ease); headPitch = mix(headPitch, 0.15, ease);
+      bodyY += 0.06 * B.w * sin(min(at * 10.0, PI)) * ease;
+    }
+    earUp = ease;
+  } else if (act == 4) {         // looking about: the head up and turning
+    a0 = mix(a0, a0 - 0.35, ease); a1 = mix(a1, a1 - 0.35, ease); headPitch = mix(headPitch, headPitch - 0.2, ease);
+    neckYaw += 0.6 * sin(t * 1.3 + seed * 20.0) * ease * live; headYaw += 0.4 * sin(t * 1.3 + seed * 20.0 + 0.6) * ease * live;
+    earUp = ease;
+  }
+  let air = smoothstep(0.3, 1.2, c0.y - c5.z) * live;   // thrown: the legs kick
+
+  // ---- where the part goes, in the body's frame (origin on the ground under its middle)
+  var q = p0; var nn = n0;
+  var lp = vec3f(0.0); var ln = nn;
+  let neckBase = vec3f(0.0, B.w + NK.y, NK.x);
+  let tip = neckBase + rotY(neckLine(a0, a1, 1.0, NK.z), neckYaw);
+  let hs = vec3f(2.0 * HD.y, 2.0 * HD.y, HD.x);                // the head's own size (it is built 1 long, 0.5 round)
+  let hpiv = vec3f(0.0, 0.15, 0.32) * hs;
+  let hyaw = neckYaw + headYaw;
+  if (part == 0 || part == 1) {
+    var sz = vec3f(B.z * 2.0, B.y * 2.0, B.x); var at0 = vec3f(0.0, B.w, 0.0);
+    if (part == 1) { sz = vec3f(B.z * 2.0 * C.z, B.y * 2.0 * C.z, C.w); at0 = vec3f(0.0, B.w + C.y, C.x); }
+    if (MS.z > 0.0) { q += nn * MS.z * 0.06 * (0.6 + 0.4 * sin(p0.x * 41.0 + p0.y * 37.0 + p0.z * 29.0)); }   // wool, in lumps
+    lp = at0 + q * sz; ln = normalize(nn / sz);
+  } else if (part == 2) {
+    lp = vec3f(0.0, B.w + B.y * 0.32, -0.04 * B.x) + q * vec3f(B.z * 0.42, C2.w, B.x * 0.27); ln = normalize(nn / vec3f(B.z, C2.w * 2.0, B.x * 0.6));
+  } else if (part == 3 || part == 12) {
+    let sN = clamp(q.y, 0.0, 1.0); let r = mix(NK.w, NA.z, sN); let al = a0 + (a1 - a0) * sN;
+    var off = vec3f(q.x * r, 0.0, q.z * r);
+    if (part == 12) { off = vec3f(q.x * 0.03, 0.0, r * 0.75 + q.z * NA.w); }
+    lp = neckBase + rotY(neckLine(a0, a1, sN, NK.z) + rotX(off, -al), neckYaw); ln = rotY(rotX(nn, -al), neckYaw);
+  } else if (part == 13) {
+    let sT = clamp(q.z, 0.0, 1.08);
+    let swish = 0.3 * sin(t * 2.1 + seed * 9.0) * live * (1.0 - 0.5 * mv);
+    let g0 = TL.z - 0.6 * wG * mv; let g1 = TL.w - 0.5 * wG * mv;
+    let r = TL.y * (1.0 + MS.x * sin(PI * min(sT, 1.0))) * (1.0 - 0.45 * min(sT, 1.0));
+    let gg = g0 + (g1 - g0) * min(sT, 1.0);
+    let root = vec3f(0.0, B.w + B.y * 0.22, B.x * 0.47);
+    lp = root + rotY(tailLine(g0, g1, min(sT, 1.0), TL.x) + rotX(vec3f(q.x * r, q.y * r, max(sT - 1.0, 0.0) * TL.x), gg), swish);
+    ln = rotY(rotX(nn, gg), swish);
+  } else if (part >= 20) {
+    let li = part - 20; let fore = li < 2; let side = select(1.0, -1.0, li == 0 || li == 2);
+    var offW = array<f32, 4>(0.25, 0.75, 0.0, 0.5); var offT = array<f32, 4>(0.0, 0.5, 0.5, 0.0); var offG = array<f32, 4>(0.55, 0.65, 0.0, 0.1);
+    let off = mix(mix(offW[li], offT[li], wT), offG[li], wG);
+    let phi = ph + off * 2.0 * PI;
+    let bend = select(LG2.z, 0.0, fore);
+    var swing = bend + amp * sin(phi);
+    var knee = -2.0 * bend - fold * max(cos(phi), 0.0);
+    var roll = 0.0;
+    if (fore) { swing += foreSwing + foreFold * (0.8 + 0.3 * sin(t * 9.0 + seed * 5.0) * live); knee -= 1.7 * foreFold; }
+    else { swing += hindSwing; knee += hindFold; }
+    // thrown: kicking; lying: stiff, a little apart, twitching while it gets up
+    swing += air * 0.6 * sin(t * 11.0 + f32(li) * 1.7); knee -= air * 0.5;
+    let lie = smoothstep(0.2, 0.9, tilt);
+    swing = mix(swing, select(-0.25, 0.3, fore) + 0.25 * sin(t * 7.0 + f32(li)) * (1.0 - lie) * select(0.0, 1.0, tilt > 0.05) * live, lie);
+    knee = mix(knee, -0.15, lie); roll = 0.22 * lie;
+    let hipY = B.w + select(LG2.y, LG2.x, fore);
+    let hip = vec3f(side * LG.z, hipY, select(LG.y, LG.x, fore));
+    let segL = hipY / (2.0 * cos(bend));
+    let thick = LG.w * select(1.0, 1.25, fore && pat == 2);
+    let rad = vec3f(q.x * thick, 0.0, q.z * thick);
+    let up = rad + vec3f(0.0, q.y * 2.0 * segL, 0.0);
+    let lo = vec3f(0.0, -segL, 0.0) + rotX(rad + vec3f(0.0, (q.y + 0.5) * 2.0 * segL, 0.0), knee);
+    lp = hip + limbTurn(mix(up, lo, wgt), swing, roll, 0.0, side);
+    ln = limbTurn(mix(nn, rotX(nn, knee), wgt), swing, roll, 0.0, side);
+  } else {
+    // the head and what grows on it, in the head's own frame (built 1 long, 0.5 round; the snout tapers)
+    var hq = q;
+    if (part == 4 || part == 5) {
+      let tp = mix(1.0, HD.z, clamp((0.12 - q.z) / 0.62, 0.0, 1.0));
+      hq = vec3f(q.x * tp, q.y * mix(1.0, tp, 0.7), q.z) * hs;
+      if (part == 5) { let hinge = vec3f(0.0, -0.15, 0.05) * hs; hq = hinge + rotX(hq - hinge, -jaw); nn = rotX(nn, -jaw); }
+    } else if (part == 6) {
+      let side = wgt;
+      var e = vec3f(q.x * ER.y, q.y * ER.x, q.z * ER.y * 0.5);
+      var en = nn;
+      let back = ER.w + earBack * 0.9 - earUp * 0.25 + flick * 0.3;
+      let out = ER.z * (1.0 - 0.45 * earUp) + flick * 0.2;
+      e = rotZ(rotX(e, back), -side * out); en = rotZ(rotX(en, back), -side * out);
+      hq = vec3f(side * 0.30, 0.36, 0.26) * hs + e; nn = en;
+    } else if (part >= 7 && part <= 10) {
+      hq = vec3f(0.0, 0.40, 0.20) * hs + q * HN.y;
+    } else {   // beard
+      hq = q * hs;
+    }
+    lp = tip + rotY(rotX(hq - hpiv, -headPitch), hyaw); ln = rotY(rotX(nn, -headPitch), hyaw);
+  }
+  if (part < 7) { lp += ln * frozen * 0.03; }
+  // the body's pose: pitched (nose up +) about its middle and, rearing, about its hind feet; lunging; bobbing
+  let mid = vec3f(0.0, B.w, 0.0);
+  lp = mid + rotX(lp - mid, bodyPitch); ln = rotX(ln, bodyPitch);
+  let hf = vec3f(0.0, 0.0, LG.y);
+  lp = hf + rotX(lp - hf, rear); ln = rotX(ln, rear);
+  lp += vec3f(0.0, bodyY, bodyZ);
+  // knocked over: onto its side (the spine stays over its place); tumbling: about its middle
+  let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
+  lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
+  lp.y -= (B.w - B.z * 0.5) * (1.0 - cos(fall));
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
+  var wpos = c0.xyz + toWorld(lp * scale, c0.w);
+  let wn = toWorld(ln, c0.w);
+  let upper = clamp((lp.y / max(B.w + B.y * 0.5, 0.1) - 0.4) / 0.8, 0.0, 1.0);
+  if (heat > 0.02) {
+    let fl = 0.5 + 0.5 * sin(t * 13.0 + hash3(p0 + f32(part)) * 40.0 + seed * 9.0);
+    wpos.y += heat * 0.14 * scale * max(wn.y, 0.0) * max(wn.y, 0.0) * fl * upper;
+  }
+
+  // ---- colours: the kind's coat, a shade of its own, its pattern
+  var coat = C0.rgb * (0.88 + 0.24 * h3); var second = C1.rgb; var dark = C2.rgb;
+  if (kind == 15) {          // horses: bay, chestnut, black, grey, palomino, dun
+    var hc = array<vec3f, 6>(vec3f(0.42, 0.21, 0.10), vec3f(0.60, 0.30, 0.13), vec3f(0.09, 0.08, 0.08), vec3f(0.78, 0.77, 0.74), vec3f(0.84, 0.66, 0.38), vec3f(0.58, 0.47, 0.32));
+    var hm = array<vec3f, 6>(vec3f(0.05, 0.04, 0.04), vec3f(0.50, 0.24, 0.10), vec3f(0.05, 0.05, 0.05), vec3f(0.92, 0.92, 0.90), vec3f(0.95, 0.92, 0.82), vec3f(0.12, 0.10, 0.08));
+    let i = i32(h1 * 5.99);
+    coat = hc[i] * (0.92 + 0.16 * h3); dark = hm[i];
+  }
+  if (kind == 19 && h4 < 0.35) { second = coat; }    // a white-faced sheep
+  var cA = coat; var cB = second; var sp = -1.0; var gloss = 0.04;
+  if (part == 0) {
+    if (pat == 1) { sp = -(q.y + 0.08); } else if (pat == 2) { cB = second; sp = -(q.z + 0.12); }
+  } else if (part == 1) {
+    if (pat == 2) { cA = second; } else if (pat == 1) { sp = -(q.y + 0.1); }
+  } else if (part == 2) { cB = coat * 0.82; sp = q.y - 0.7; }
+  else if (part == 3) {
+    if (pat == 2) { cA = second; } else if (pat == 1) { sp = -q.z - 0.35; }
+  } else if (part == 4 || part == 5) {
+    if (pat == 2 || kind == 19) { cA = second; }
+    cB = dark; sp = -(q.z + 0.42);
+    if (kind == 13 || kind == 10) { cB = mix(coat, dark, 0.6); }
+  } else if (part == 6) { cA = select(coat, second, pat == 2 || kind == 19); cB = mix(dark, vec3f(0.55, 0.35, 0.32), 0.5); sp = -q.z - 0.04; }
+  else if (part == 7) { cA = vec3f(0.50, 0.40, 0.28); cB = vec3f(0.86, 0.82, 0.70); sp = q.y - 0.75; gloss = 0.1; }
+  else if (part >= 8 && part <= 10) { cA = select(dark, vec3f(0.62, 0.56, 0.45), part == 10); cB = cA * 0.7; gloss = 0.15; }
+  else if (part == 11) { cA = select(dark, second, pat == 2); }
+  else if (part == 12) { cA = dark; }
+  else if (part == 13) {
+    cA = select(coat, dark, kind == 15 || kind == 14); cB = select(dark, second, pat == 1); sp = q.z - 0.72;
+    if (kind == 19) { cA = coat; }
+  } else if (part >= 20) {
+    cA = select(coat, second, pat == 2 && part < 22); cB = dark; sp = -(q.y + 0.88);
+    if (kind == 15) { sp = -(q.y + 0.62); if (h4 < 0.3) { cB = vec3f(0.9, 0.88, 0.84); } }
+    if (kind == 19) { cA = second; }
+  }
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.world = wpos; o.nrm = wn; o.loc = q;
+  o.colA = cA; o.colB = cB; o.split = sp;
+  o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
+  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.lu = vec2f(landLit(wpos), upper);
+  return o;
+}
+@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  if (v.fx2.w > 3.5 && v.fx2.w < 4.5) {          // eyes
+    let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
+    if (dot(e, e) < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) { base = vec3f(0.03, 0.025, 0.02); }
+  }
+  return creatureShade(v, base);
+}
+`
+);
+var SMALL2 = (
+  /* wgsl */
+  `
+${HEAD}
+${CREATURE_OUT}
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
+  @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
+  var o : CVOut;
+  let part = i32(pw.x + 0.5); let side = pw.y;
+  let kind = i32(c1.x + 0.5);
+  let dist = distance(F.cam.xyz, c0.xyz);
+  let bird = kind == 18;
+  if ((kind != 16 && kind != 18) || (bird != (part < 10)) || dist > 600.0) { o.pos = hidden(); return o; }
+  let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
+  let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
+  let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
+  let biome = i32(U.info.x + 0.5);
+  let t = F.cam.w;
+  let live = 1.0 - smoothstep(0.1, 0.6, frozen);
+  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h5 = hash1(seed * 5.77 + 17.0);
+  let ease = smoothstep(0.0, 0.08, at) * (1.0 - smoothstep(0.92, 1.0, at));
+  let lk = clamp(c3.x, -1.0, 1.0);
+  let above = c0.y - c5.z;
+  var scale = max(c5.x, 0.05);
+  // (a bird's kind by place: a raven in the snow, a vulture in the desert, a crow or a hawk on the prairie)
+  let hawk = biome == 0 && h2 > 0.6;
+  if (bird) { scale *= select(select(1.0, 1.2, hawk), select(1.3, 1.8, biome == 1), biome != 0); }
+  var q = p0; var nn = n0;
+  var lp = q; var ln = nn;
+  var cA = vec3f(0.5); var cB = cA; var sp = -1.0; var gloss = 0.05;
+  var mid = vec3f(0.0, 0.15, 0.0);
+  if (bird) {
+    let fly = max(smoothstep(0.15, 0.6, above), smoothstep(2.5, 4.0, spd) * (1.0 - smoothstep(0.0, 0.1, tilt)));
+    // flapping, with spells of gliding (a vulture or hawk glides most of the time)
+    let glideBias = select(select(0.0, 0.45, hawk || biome == 2), 0.75, biome == 1);
+    let glide = clamp(smoothstep(-0.2, 0.6, sin(t * 0.45 + seed * 20.0)) + glideBias, 0.0, 1.0) * live;
+    let flap = mix(1.05, 0.0, glide) * sin(ph) + mix(0.1, 0.16, glide);
+    let outer = mix(0.55, 0.0, glide) * sin(ph - 0.8) - 0.03 * glide;
+    let perch = 1.0 - fly;
+    // on the ground: hopping along, pecking
+    let hop = abs(sin(ph)) * 0.06 * smoothstep(0.05, 0.4, spd) * perch;
+    var pitch = 0.0;
+    if (act == 1) { pitch = -0.7 * ease * (0.5 + 0.5 * sin(t * 7.0 + seed * 9.0)) * perch; }
+    if (part == 4 || part == 5) {
+      let sh = vec3f(side * 0.045, 0.19, 0.0); let wr = vec3f(side * 0.25, 0.19, 0.0);
+      var w = q;
+      if (part == 5) { w = wr + rotZ(q - wr, side * outer * fly); nn = rotZ(nn, side * outer * fly); }
+      w = sh + rotZ(w - sh, side * flap * fly);
+      nn = rotZ(nn, side * flap * fly);
+      // folded: swept back along the body
+      let fw = sh + rotY(rotZ((w - sh) * vec3f(0.42, 1.0, 1.0), -side * 0.35), -side * 1.35);
+      lp = mix(w, fw, perch); ln = normalize(mix(nn, rotY(rotZ(nn, -side * 0.35), -side * 1.35), perch));
+      if (act == 3) { lp = mix(lp, sh + rotZ(w - sh, side * 0.9), ease * perch); }      // startled: wings up
+    } else if (part == 6) {
+      lp = vec3f(0.0, 0.11, 0.0) + rotX(q - vec3f(0.0, 0.11, 0.0), -1.4 * fly);
+      ln = rotX(nn, -1.4 * fly);
+    } else if (part == 1 || part == 2) {
+      let hn = vec3f(0.0, 0.2, -0.13);
+      lp = hn + rotY(q - hn, -lk * 0.7 + select(0.0, 0.6 * sin(t * 1.4 + seed * 9.0) * ease, act == 4));
+      ln = rotY(nn, -lk * 0.7);
+    }
+    let pv = vec3f(0.0, 0.1, 0.0);
+    lp = pv + rotX(lp - pv, pitch); ln = rotX(ln, pitch);
+    lp.y += hop;
+    mid = vec3f(0.0, 0.16, 0.0);
+    // colours: raven black, vulture brown with a pale head, crow black, hawk brown with a pale breast
+    var body = vec3f(0.07, 0.07, 0.085); var head = body; gloss = 0.35;
+    if (biome == 1) { body = vec3f(0.30, 0.22, 0.16); head = vec3f(0.78, 0.60, 0.52); gloss = 0.05; }
+    if (hawk) { body = vec3f(0.42, 0.28, 0.16); head = vec3f(0.48, 0.34, 0.20); gloss = 0.05; }
+    cA = body;
+    if (part == 1) { cA = head; }
+    else if (part == 2) { cA = select(vec3f(0.12, 0.11, 0.1), vec3f(0.80, 0.70, 0.25), hawk || biome == 1); }
+    else if (part == 6) { cA = select(vec3f(0.12, 0.11, 0.1), vec3f(0.75, 0.65, 0.30), hawk); }
+    else if (part == 0 && hawk) { cB = vec3f(0.85, 0.78, 0.66); sp = -(q.y - 0.15); }
+    else if (part == 5) { cB = body * 0.5; sp = abs(q.x) - 0.37; }
+    else if (part == 3 && hawk) { cA = vec3f(0.62, 0.30, 0.16); }
+  } else {
+    // a rabbit: hopping (one hop a cycle), nibbling, sitting up, thumping
+    let go = smoothstep(0.05, 0.4, spd);
+    let s = sin(ph); let c = cos(ph);
+    let up = max(s, 0.0) * go * clamp(spd / 3.0, 0.5, 1.4);
+    var pitch = 0.3 * c * go;
+    var sit = 0.0;
+    if (act == 3 || act == 4) { sit = ease; }
+    if (part == 14) {               // hind legs: pushed out back as it springs
+      let hp = vec3f(0.0, 0.09, 0.09);
+      lp = hp + rotX(q - hp, -0.9 * max(c, 0.0) * go + select(0.0, -0.5 * ease * step(0.5, fract(t * 3.0)), act == 2)); ln = nn;
+    } else if (part == 13) {        // fore legs: reaching forward in the air
+      let hp = vec3f(0.0, 0.14, -0.10);
+      lp = hp + rotX(q - hp, 0.8 * up - 0.6 * sit); ln = nn;
+    } else if (part == 11 || part == 12) {
+      let hn = vec3f(0.0, 0.22, -0.12);
+      var hq = q;
+      if (part == 12) {             // ears: up, laid back when running
+        let eb = vec3f(side * 0.025, 0.28, -0.12);
+        hq = eb + rotZ(rotX(q - eb, 0.9 * go * smoothstep(1.5, 4.0, spd) + 0.2 - 0.3 * sit), -side * 0.15 * (1.0 + 0.5 * sin(t * 2.0 + seed * 9.0) * live));
+      }
+      var nod = 0.0;
+      if (act == 1) { nod = 0.7 * ease; }
+      lp = hn + rotY(rotX(hq - hn, nod), -lk * 0.6 + select(0.0, 0.7 * sin(t * 1.5 + seed * 9.0) * ease * live, act == 4)); ln = nn;
+    }
+    // sitting up on the hind legs, about the hind feet
+    let hf = vec3f(0.0, 0.0, 0.12);
+    lp = hf + rotX(lp - hf, pitch * (1.0 - sit) + 0.95 * sit + select(0.0, -0.25 * ease, act == 1)); ln = rotX(ln, pitch * (1.0 - sit) + 0.95 * sit);
+    lp.y += up * 0.12;
+    mid = vec3f(0.0, 0.17, 0.0);
+    // white in the snow (black ear tips), sandy elsewhere with a white tail
+    let coat = select(vec3f(0.60, 0.48, 0.34) * (0.9 + 0.2 * h1), vec3f(0.92, 0.92, 0.94), biome == 2);
+    cA = coat;
+    if (part == 15) { cA = vec3f(0.94, 0.93, 0.90); }
+    else if (part == 12) { cB = select(vec3f(0.75, 0.55, 0.52), vec3f(0.05), biome == 2); sp = select(-q.z - 0.13, q.y - 0.385, biome == 2); }
+    else if (part == 11) { cB = vec3f(0.3, 0.2, 0.2); sp = -(q.z + 0.225); }
+    else if (part == 10 && biome != 2) { cB = vec3f(0.85, 0.80, 0.72); sp = -(q.y - 0.1); }
+  }
+  if (part != 4 && part != 5 && part != 3 && part != 12) { lp += ln * frozen * 0.015; }
+  // knocked over: onto its side; tumbling about its middle
+  let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
+  lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
+  lp.y -= (mid.y - 0.07) * (1.0 - cos(fall));
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
+  var wpos = c0.xyz + toWorld(lp * scale, c0.w);
+  let wn = toWorld(ln, c0.w);
+  if (heat > 0.02) { wpos.y += heat * 0.06 * scale * max(wn.y, 0.0) * (0.5 + 0.5 * sin(t * 13.0 + hash3(p0) * 40.0)); }
+  // (far off a bird is drawn at least a few pixels across, so a flock still shows)
+  if (bird) { let grow = max(1.0, dist * F.misc.w * 6.0 / (0.9 * scale)); wpos = c0.xyz + (wpos - c0.xyz) * grow; }
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.world = wpos; o.nrm = wn; o.loc = q;
+  o.colA = cA; o.colB = cB; o.split = sp;
+  o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
+  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.lu = vec2f(landLit(wpos), 0.6);
+  return o;
+}
+@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's eyes
+    let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
+    if (dot(e, e) < 0.00018 && v.loc.z > -0.2) { base = vec3f(0.03); }
+  }
+  return creatureShade(v, base);
+}
+`
+);
+var HOUSES = (
+  /* wgsl */
+  `
+${HEAD}
+struct HOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) loc : vec3f,                       // where on the house, m, in its own frame (before damage)
+  @location(2) @interpolate(flat) info : vec4f,   // style, part, its own number, damage
+  @location(3) @interpolate(flat) fx : vec4f,     // soot, burning, ice, snow on the roof
+  @location(4) @interpolate(flat) dims : vec4f,   // width, depth, wall height, yaw
+  @location(5) lit : f32,
+}
+fn canon(style : i32) -> vec3f {
+  switch (style) {
+    case 0: { return vec3f(6.0, 5.0, 3.0); }
+    case 1: { return vec3f(6.0, 5.0, 2.4); }
+    case 2: { return vec3f(7.0, 5.5, 2.8); }
+    case 3: { return vec3f(9.0, 12.0, 4.0); }
+    case 4: { return vec3f(1.8, 1.8, 0.8); }
+    default: { return vec3f(5.5, 5.5, 1.7); }
+  }
+}
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) a : vec4f,
+  @location(2) h0 : vec4f, @location(3) h1 : vec4f, @location(4) h2 : vec4f, @location(5) h3 : vec4f) -> HOut {
+  var o : HOut;
+  let style = i32(h1.w + 0.5); let own = i32(a.y + 100.5) - 100; let part = i32(a.x + 0.5); let zone = i32(a.z + 0.5);
+  let dist = distance(F.cam.xyz, h0.xyz);
+  if ((own >= 0 && own != style) || dist > 1500.0) { o.pos = hidden(); return o; }
+  let W = max(h1.x, 0.5); let D = max(h1.y, 0.5); let Hw = max(h1.z, 0.3);
+  let seed = h2.x; let dmg = clamp(h2.y, 0.0, 1.0);
+  let d1 = smoothstep(0.05, 0.6, dmg); let d2 = smoothstep(0.5, 1.0, dmg);
+  let cn = canon(style);
+  let sx = W / cn.x; let sz = D / cn.y; let sy = Hw / cn.z;
+  let rubble = own < 0;
+  if (rubble && d2 < 0.01) { o.pos = hidden(); return o; }
+  let roof = part == 1 || part == 2 || part == 12;      // (a gable or chimney stretched with the roof is still wall: it breaks)
+  if (!rubble && roof && d2 > 0.9) { o.pos = hidden(); return o; }
+  var q = vec3f(p0.x * sx, p0.y * sy, p0.z * sz);
+  if (zone == 1) { q.y = -h3.z - 0.05; }
+  else if (zone == 2) { q.y = Hw + (p0.y - cn.z) * sz; }
+  else if (zone == 3) { q.y = Hw + (p0.y - cn.z) * sx; }
+  else if (zone == 4) { q.y = p0.y; }
+  else if (zone == 7) { q.y = Hw + (p0.y - cn.z); }
+  let rnd = hash3(p0 * 3.7 + vec3f(seed * 17.0, select(f32(part), 0.0, part == 5), 0.0));     // (a gable breaks where its wall does)
+  if (rubble) {
+    // the heap, its planks and posts: as wide as the house, rising as it comes down
+    let flip = select(-1.0, 1.0, seed > 0.5);
+    q = vec3f(p0.x * W * flip, p0.y, p0.z * D);
+    let heap = clamp(min(W, D) * 0.16, 0.4, 1.6) * d2;
+    if (zone == 5) { q.y = p0.y * heap; } else if (zone == 6) { q.y = -h3.z - 0.1; } else { q.y = p0.y * Hw * 0.8 * d2; }
+  }
+  let loc = q;
+  if (a.w > 0.5) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  if (!rubble) {
+    // damaged: the walls lean and crack, the roof sags in the middle; then all of it comes down to stumps
+    let fx = clamp(2.0 * loc.x / W, -1.0, 1.0); let fz = clamp(2.0 * loc.z / D, -1.0, 1.0);
+    q.x += d1 * (1.0 - d2) * 0.1 * select(-1.0, 1.0, seed > 0.5) * max(q.y, 0.0);
+    if (roof) {
+      let inner = (1.0 - fx * fx) * (1.0 - 0.6 * fz * fz);
+      q.y = mix(q.y, min(q.y, Hw * (0.75 + 0.2 * rnd)), d1 * inner);
+      q.y = mix(q.y, min(q.y, 0.4 + 0.8 * rnd), d2);
+    } else if (q.y > 0.05) {
+      q.y = mix(q.y, min(q.y, (0.12 + 0.6 * rnd) * min(Hw, 2.2)), d2);
+    }
+  }
+  let wpos = h0.xyz + toWorld(q, h0.w);
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.world = wpos; o.loc = loc;
+  o.info = vec4f(f32(style), f32(part), seed, dmg);
+  o.fx = vec4f(clamp(h2.z, 0.0, 1.0), clamp(h2.w, 0.0, 1.0), clamp(h3.x, 0.0, 1.0), clamp(h3.y, 0.0, 1.0));
+  o.dims = vec4f(W, D, Hw, h0.w);
+  o.lit = landLit(wpos);
+  return o;
+}
+// a window: a dark pane in a frame (u across the wall, y up; centre, half width, sill, top); 1 frame, 2 glass
+fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
+  let du = abs(u - cu); if (du > hw || y < y0 || y > y1) { return 0.0; }
+  if (du > hw - 0.07 || y < y0 + 0.07 || y > y1 - 0.07) { return 1.0; }
+  return 2.0;
+}
+@fragment fn fs(v : HOut) -> @location(0) vec4f {
+  // the face's own (flat) normal, toward the eye
+  var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  let toEye = F.cam.xyz - v.world;
+  if (dot(n, toEye) < 0.0) { n = -n; }
+  let style = i32(v.info.x + 0.5); let part = i32(v.info.y + 0.5); let seed = v.info.z; let dmg = v.info.w;
+  let W = v.dims.x; let D = v.dims.y; let Hw = v.dims.z;
+  let ln = toLocal(n, v.dims.w);
+  let L = v.loc;
+  let t = F.cam.w;
+  let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0);
+  // which wall: the front (-z, where the door is), back, or a side; u runs across it
+  let frontish = abs(ln.z) > abs(ln.x);
+  let u = select(L.z, L.x, frontish);
+  let front = frontish && ln.z < 0.0;
+  let wallish = abs(ln.y) < 0.5;
+  var base = vec3f(0.6); var glowAt = 0.0; var gloss = 0.03;
+  let doorU = select((h2 - 0.5) * W * 0.25, 0.0, style == 2);     // (the timber house's porch is over the middle)
+  var win = 0.0;
+  let stone = vec3f(0.47, 0.45, 0.42) * (0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0));
+  if (part == 8 || part == 9 || part == 10) {
+    // rubble: earth, broken planks, posts; embers glow in it while it burns
+    var heap = vec3f(0.34, 0.27, 0.21);
+    if (style == 0) { heap = vec3f(0.66, 0.50, 0.36); } else if (style == 4) { heap = vec3f(0.50, 0.48, 0.45); }
+    else if (style == 5) { heap = select(vec3f(0.85, 0.82, 0.76), vec3f(0.20, 0.16, 0.14), U.info.x > 0.5 && U.info.x < 1.5); }
+    base = heap * (0.8 + 0.4 * hash3(floor(L * 2.5)));
+    if (part == 9) { base = select(vec3f(0.42, 0.30, 0.20), vec3f(0.70, 0.54, 0.38), style == 0); }
+    if (part == 10) { base = vec3f(0.36, 0.25, 0.16); }
+    glowAt = smoothstep(0.55, 0.9, hash3(floor(L * 3.0)));
+  } else if (style == 0) {
+    // adobe: plaster, mottled, darker low down; small dark windows; a wooden door, beams and awning
+    base = vec3f(0.80, 0.62, 0.44) * (0.9 + 0.15 * h1) * (0.93 + 0.07 * sin(L.x * 2.1 + L.y * 1.3) * sin(L.z * 1.7 - L.y * 2.3));
+    if (L.y < 0.35) { base *= 0.8; }
+    if (part == 3) { base = vec3f(0.40, 0.27, 0.16); }
+    else if (part == 0 && wallish) {
+      if (front) {
+        if (abs(u - doorU) < 0.5 && L.y < 1.95) { base = select(vec3f(0.30, 0.18, 0.10), vec3f(0.22, 0.13, 0.08), abs(u - doorU) > 0.43 || L.y > 1.88); glowAt = 0.6; }
+        win = max(pane(u, L.y, -W * 0.3, 0.3, 1.25, 1.85), pane(u, L.y, W * 0.3, 0.3, 1.25, 1.85));
+      } else { win = pane(u, L.y, 0.0, 0.28, 1.3, 1.85); }
+      win = max(win, pane(u, L.y, 0.0, 0.25, Hw + 0.6, Hw + 1.1));
+      if (win > 0.0) { base = select(vec3f(0.36, 0.24, 0.14), vec3f(0.05, 0.04, 0.035), win > 1.5); glowAt = 1.0; }
+    }
+  } else if (style == 1) {
+    // log cabin: logs with dark seams (and a little roundness), a steep shingled roof, a stone chimney
+    let f = fract(L.y / 0.27);
+    base = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * h1) * (0.78 + 0.22 * sin(f * PI));
+    if (f < 0.08) { base = vec3f(0.18, 0.12, 0.08); }
+    if (part == 0 && wallish) {
+      if (front && abs(u - doorU) < 0.45 && L.y < 1.9) { base = vec3f(0.34, 0.21, 0.12) * (0.85 + 0.15 * step(0.5, fract(u * 4.0))); glowAt = 0.6; }
+      win = select(pane(u, L.y, 0.0, 0.35, 0.95, 1.6), max(pane(u, L.y, doorU - 1.3, 0.32, 0.95, 1.6), pane(u, L.y, doorU + 1.3, 0.32, 0.95, 1.6)), front);
+      if (win > 0.0) { base = select(vec3f(0.55, 0.45, 0.32), vec3f(0.07, 0.08, 0.10), win > 1.5); glowAt = 1.0; }
+    }
+    if (part == 4) { base = stone; }
+  } else if (style == 2) {
+    // timber house: painted boards, a stone footing, white trim, a door, framed windows; shingles
+    var paint = vec3f(0.86, 0.84, 0.78);
+    let pk = i32(h1 * 3.99);
+    if (pk == 1) { paint = vec3f(0.60, 0.68, 0.72); } else if (pk == 2) { paint = vec3f(0.84, 0.74, 0.46); } else if (pk == 3) { paint = vec3f(0.62, 0.30, 0.22); }
+    base = paint * (0.9 + 0.1 * step(0.08, fract(L.y / 0.2)));
+    if (part == 0 && wallish) {
+      if (L.y < 0.35) { base = stone; }
+      if (abs(u) > select(D, W, frontish) * 0.5 - 0.14) { base = vec3f(0.92, 0.91, 0.88); }
+      if (front && abs(u - doorU) < 0.5 && L.y < 2.0) { base = select(vec3f(0.48, 0.22, 0.12), vec3f(0.92, 0.91, 0.88), abs(u - doorU) > 0.42 || L.y > 1.92); glowAt = 0.6; }
+      win = select(pane(u, L.y, 0.0, 0.42, 1.0, 1.85), max(pane(u, L.y, doorU - W * 0.3, 0.42, 1.0, 1.85), pane(u, L.y, doorU + W * 0.3, 0.42, 1.0, 1.85)), frontish);
+      if (win > 1.5 && (abs(u - round(u * 2.0) * 0.5) < 0.0 || abs(L.y - 1.43) < 0.03)) { win = 1.0; }
+      if (win > 0.0) { base = select(vec3f(0.92, 0.91, 0.88), vec3f(0.10, 0.13, 0.17), win > 1.5); gloss = select(0.03, 0.5, win > 1.5); glowAt = 1.0; }
+    }
+    if (part == 5) { base = paint; win = pane(u, L.y, 0.0, 0.3, Hw + 0.5, Hw + 1.05); if (win > 0.0) { base = select(vec3f(0.92, 0.91, 0.88), vec3f(0.1, 0.12, 0.16), win > 1.5); glowAt = 1.0; } }
+    if (part == 4) { base = vec3f(0.55, 0.26, 0.18) * (0.85 + 0.15 * step(0.12, fract(L.y / 0.18))); }
+    if (part == 3) { base = vec3f(0.42, 0.28, 0.17); }
+  } else if (style == 3) {
+    // barn: red (or brown) upright boards, white trim, big doors with crossed braces, a loft door; dark roof
+    let red = select(vec3f(0.62, 0.17, 0.12), vec3f(0.42, 0.27, 0.16), h1 > 0.7);
+    base = red * (0.88 + 0.12 * step(0.06, fract(u / 0.3)));
+    let white = vec3f(0.92, 0.90, 0.86);
+    if ((part == 0 || part == 5) && wallish) {
+      if (abs(u) > select(D, W, frontish) * 0.5 - 0.2) { base = white; }
+      if (frontish) {
+        let dw = W * 0.2; let dh = min(Hw * 0.78, 3.4);
+        let du = abs(u); let ry = L.y;
+        if (du < dw && ry < dh) {
+          let x = du / dw; let y = ry / dh;
+          let brace = min(abs(fract(x * 0.5 + 0.0) * 2.0 - y), abs(1.0 - fract(x * 0.5) * 2.0 - y));
+          base = select(red * 0.85, white, du > dw - 0.15 || ry > dh - 0.15 || du < 0.05 || brace < 0.06);
+          glowAt = 0.7;
+        }
+        let ly = Hw + 0.4;
+        if (du < 0.75 && ry > ly && ry < ly + 1.5) { base = select(red * 0.7, white, du > 0.62 || ry < ly + 0.13 || ry > ly + 1.37); glowAt = 0.8; }
+      }
+    }
+    if (part == 1 || part == 2) { base = select(vec3f(0.28, 0.29, 0.30), vec3f(0.36, 0.24, 0.18), h2 > 0.6); }
+    if (part == 12) { base = white; }
+  } else if (style == 4) {
+    // well: a ring of stones, dark water, wooden posts and a little roof
+    base = stone;
+    if (part == 7) { base = vec3f(0.04, 0.08, 0.10); gloss = 0.8; }
+    if (part == 3) { base = vec3f(0.40, 0.27, 0.16); }
+  } else {
+    // tent or yurt: felt (white in the snow, dark goat hair in the desert, canvas elsewhere), a bright band, ropes
+    let place = i32(U.info.x + 0.5);
+    var felt = vec3f(0.82, 0.78, 0.66);
+    if (place == 2) { felt = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { felt = vec3f(0.22, 0.17, 0.14) * (1.0 + 0.25 * step(0.5, fract(L.y * 2.2))); }
+    base = felt;
+    let band = select(vec3f(0.62, 0.12, 0.10), vec3f(0.12, 0.22, 0.50), h1 > 0.5);
+    if (part == 0 && abs(L.y - Hw * 0.55) < 0.14) { base = band; }
+    if (part == 0 && (abs(L.y - Hw * 0.2) < 0.025 || abs(L.y - Hw * 0.85) < 0.025)) { base = felt * 0.45; }
+    if (part == 1 && fract(atan2(L.z, L.x) * 1.273) < 0.06) { base = felt * 0.55; }
+    if (part == 6) { base = vec3f(0.75, 0.28, 0.10) * (0.9 + 0.1 * step(0.5, fract(L.y * 5.0))); glowAt = 0.6; }
+    if (part == 12) { base = vec3f(0.42, 0.28, 0.17); }
+  }
+  // roofs: rows of shingles or boards
+  if ((part == 1 || part == 2) && style != 0 && style != 5 && style != 4) {
+    var rc = vec3f(0.34, 0.22, 0.17);
+    if (style == 1) { rc = vec3f(0.30, 0.25, 0.21); } else if (style == 2 && h2 > 0.5) { rc = vec3f(0.33, 0.33, 0.35); }
+    if (style != 3) { base = rc * (0.85 + 0.15 * step(0.12, fract(L.y / 0.2))); }
+    if (part == 2) { base *= 0.7; }
+  }
+  if (style == 4 && part == 1) { base = vec3f(0.38, 0.27, 0.18) * (0.85 + 0.15 * step(0.12, fract(L.y / 0.15))); }
+  // cracks in a damaged wall
+  let d1 = smoothstep(0.05, 0.6, dmg);
+  if (d1 > 0.0 && part != 8 && part != 9 && part != 10) {
+    let cr = abs(sin(u * 2.3 + sin(L.y * 3.1 + seed * 20.0) * 1.4 + seed * 9.0));
+    if (cr < 0.05 * d1 && fract(L.y * 0.7 + u * 0.13) < 0.7) { base *= 0.2; }
+  }
+  // soot (and a burning roof blackens), ice, snow on the roof
+  let roofish = part == 1 || part == 2 || part == 12;
+  let soot = clamp(v.fx.x + select(0.0, v.fx.y * 0.7, roofish), 0.0, 1.0);
+  base = mix(base, base * vec3f(0.45, 0.33, 0.24), smoothstep(0.0, 0.5, soot));
+  base = mix(base, vec3f(0.035, 0.03, 0.028), smoothstep(0.35, 1.0, soot) * 0.9);
+  base = mix(base, vec3f(0.72, 0.85, 0.97), v.fx.z * 0.7); gloss += v.fx.z * 0.9;
+  let snowy = v.fx.w * smoothstep(0.3, 0.6, n.y) * select(0.0, 1.0, roofish || (style == 0 && part != 8));
+  base = mix(base, vec3f(0.92, 0.94, 0.97), clamp(snowy * (1.2 - 0.4 * hash3(floor(v.world * 2.0))), 0.0, 1.0));
+  // burning: the windows and door glow orange and flicker; a heap's embers glow
+  let fl = 0.6 + 0.4 * sin(t * 17.0 + seed * 30.0 + L.x * 2.0) * sin(t * 6.3 + L.y * 3.0);
+  let glow = v.fx.y * glowAt * fl * vec3f(3.0, 1.1, 0.22);
+  return vec4f(shadeLit(base, n, v.world, v.lit, gloss, glow), 1.0);
+}
+`
+);
+var SHOTS = (
+  /* wgsl */
+  `
+${HEAD}
+struct SOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) nrm : vec3f,
+  @location(2) @interpolate(flat) col : vec4f,    // colour; w: 1 a flame (it glows, unlit)
+  @location(3) @interpolate(flat) vis : f32,
+}
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f, @location(3) s0 : vec4f, @location(4) s1 : vec4f) -> SOut {
+  var o : SOut;
+  let part = i32(pw.x + 0.5); let kind = i32(s0.w + 0.5);
+  let dist = distance(F.cam.xyz, s0.xyz);
+  var show = s1.w >= 0.05 && dist < 400.0;
+  if (kind == 2) { show = show && part == 3; } else { show = show && part != 3 && (part != 2 || kind != 1) && (part != 4 || kind == 3); }
+  if (!show) { o.pos = hidden(); return o; }
+  let spear = kind == 1;
+  let px = dist * F.misc.w;
+  var q = p0;
+  var col = vec4f(0.55, 0.42, 0.28, 0.0);
+  if (part == 3) {
+    // a stone, turning as it goes (its turn follows where it is, so it stops when it lands)
+    let spin = s0.x * 2.1 + s0.z * 1.7 + s0.y * 2.9;
+    q = rotY(rotX(q, spin), spin * 0.7) * max(0.09, px * 1.5);
+    col = vec4f(0.47, 0.44, 0.41, 0.0);
+  } else {
+    let len = select(1.0, 2.6, spear);
+    let r = max(select(0.008, 0.022, spear), px * 0.9);
+    q = vec3f(q.x * r, q.y * len, q.z * r);
+    if (part == 1) { col = select(vec4f(0.26, 0.25, 0.24, 0.0), vec4f(0.42, 0.42, 0.44, 0.0), spear); }
+    else if (part == 2) { col = vec4f(0.85, 0.22, 0.15, 0.0); q = vec3f(p0.x * max(0.008, px * 0.9), p0.y, p0.z * max(0.008, px * 0.9)); }
+    else if (part == 4) {
+      let fl = 0.8 + 0.3 * sin(F.cam.w * 23.0 + s0.x * 9.0);
+      q = vec3f(p0.x, p0.y - 0.42, p0.z) * max(0.05, px * 2.0) * fl + vec3f(0.0, 0.40, 0.0);
+      col = vec4f(3.0, 1.3, 0.3, 1.0);
+    }
+    if (spear && part == 0) { col = vec4f(0.45, 0.32, 0.20, 0.0); }
+  }
+  let Y = normalize(s1.xyz + vec3f(0.0, 1e-5, 0.0));
+  let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(Y.y) > 0.95);
+  let X = normalize(cross(Y, up)); let Z = cross(X, Y);
+  let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;
+  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.world = wpos; o.nrm = X * n0.x + Y * n0.y + Z * n0.z;
+  o.col = col; o.vis = s1.w;
+  return o;
+}
+@fragment fn fs(v : SOut) -> @location(0) vec4f {
+  // fading out: fewer and fewer of its pixels are drawn
+  if (v.vis < 0.999 && fract(sin(dot(floor(v.pos.xy), vec2f(12.9898, 78.233))) * 43758.5453) > v.vis) { discard; }
+  if (v.col.w > 0.5) { return vec4f(v.col.rgb, 1.0); }
+  return vec4f(shadeLit(v.col.rgb, normalize(v.nrm), v.world, landLit(v.world), 0.1, vec3f(0.0)), 1.0);
+}
+`
+);
+var SHADOWS = (
+  /* wgsl */
+  `
+${HEAD}
+struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec2f }
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> BOut {
+  var o : BOut;
+  let qd = vid / 6u; let cr = vid % 6u;
+  var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
+  let ij = vec2u(qd % 3u, qd / 3u) + off[cr];
+  let uv = vec2f(ij) / 3.0 * 2.0 - 1.0;
+  let lx = uv.x * s1.y; let lz = uv.y * s1.x;
+  let c = cos(s0.w); let s = sin(s0.w);
+  let xz = vec2f(s0.x + c * lx - s * lz, s0.y + s * lx + c * lz);
+  let gy = fieldBilinear(tH, xz).x;
+  o.pos = F.viewProj * vec4f(xz.x, gy + 0.04, xz.y, 1.0);
+  o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
+  o.uv = uv; o.k = s1.zw;
+  return o;
+}
+@fragment fn fs(v : BOut) -> @location(0) vec4f {
+  var r = length(v.uv);
+  if (v.k.y > 0.5) { let a = abs(v.uv); r = pow(pow(a.x, 4.0) + pow(a.y, 4.0), 0.25); }
+  let k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
+  let a = v.k.x * k * k;
+  return vec4f(0.0, 0.0, 0.0, a);
+}
+`
+);
+var MARKS = (
+  /* wgsl */
+  `
+${HEAD}
+struct MOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec4f }
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) m0 : vec4f, @location(1) m1 : vec4f) -> MOut {
+  var o : MOut;
+  let card = vid / 6u; let cr = vid % 6u;
+  let kind = i32(m1.x + 0.5);
+  if (kind != 4 && card > 0u) { o.pos = hidden(); return o; }
+  var off = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+  let uv = off[cr];
+  var centre = m0.xyz; var sz = m0.w;
+  if (kind == 4) {
+    let ang = F.cam.w * 3.2 + f32(card) * 2.094 + m1.z * 6.28;
+    centre += vec3f(cos(ang) * m1.w, 0.06 * sin(ang * 2.0), sin(ang) * m1.w);
+    sz *= 0.42;
+  }
+  let p = centre + (F.camRight.xyz * uv.x + F.camUp.xyz * uv.y) * sz * 0.5;
+  o.pos = F.viewProj * vec4f(p, 1.0);
+  o.pos.z *= 1.002;
+  o.uv = uv * vec2f(1.0, 1.0); o.k = vec4f(f32(kind), m1.y, 0.0, 0.0);
+  return o;
+}
+fn seg(p : vec2f, a : vec2f, b : vec2f) -> f32 { let pa = p - a; let ba = b - a; let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
+fn star5(p0 : vec2f, r : f32, rf : f32) -> f32 {
+  let k1 = vec2f(0.809016994375, -0.587785252292); let k2 = vec2f(-k1.x, k1.y);
+  var p = vec2f(abs(p0.x), p0.y);
+  p -= 2.0 * max(dot(k1, p), 0.0) * k1;
+  p -= 2.0 * max(dot(k2, p), 0.0) * k2;
+  p.x = abs(p.x); p.y -= r;
+  let ba = rf * vec2f(-k1.y, k1.x) - vec2f(0.0, 1.0);
+  let h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
+  return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+}
+@fragment fn fs(v : MOut) -> @location(0) vec4f {
+  let kind = i32(v.k.x + 0.5); let p = v.uv;
+  var d = 1.0; var col = vec3f(1.0);
+  if (kind == 1) {
+    // "?": a hook round to the right and down to the middle, and a dot
+    let c = vec2f(0.0, 0.36); let q = p - c; let r = 0.30;
+    let ang = atan2(q.y, q.x);
+    var dh = abs(length(q) - r);
+    if (ang < -0.9 && ang > -2.9) { dh = 1.0; }
+    let e = c + r * vec2f(cos(-0.9), sin(-0.9));
+    dh = min(dh, min(length(q - r * vec2f(cos(-2.9), sin(-2.9))), seg(p, e, vec2f(0.0, -0.18))));
+    d = min(dh - 0.115, length(p - vec2f(0.0, -0.56)) - 0.14);
+    col = vec3f(2.2, 1.75, 0.25);
+  } else if (kind == 2 || kind == 3) {
+    // "!": a bar and a dot
+    d = min(seg(p, vec2f(0.0, -0.12), vec2f(0.0, 0.66)) - mix(0.10, 0.16, clamp((p.y + 0.12) / 0.78, 0.0, 1.0)), length(p - vec2f(0.0, -0.56)) - 0.15);
+    col = select(vec3f(2.4, 2.4, 2.3), vec3f(2.6, 0.35, 0.22), kind == 3);
+  } else {
+    d = star5(p * 1.1, 0.75, 0.45) / 1.1;
+    col = vec3f(2.4, 2.1, 0.6);
+  }
+  let w = max(fwidth(d), 0.02);
+  let fill = 1.0 - smoothstep(-w, w, d);
+  let rim = 1.0 - smoothstep(0.1 - w, 0.1 + w, d);
+  let a = rim * clamp(v.k.y, 0.0, 1.0);
+  let c = mix(vec3f(0.06, 0.05, 0.05), col, fill / max(rim, 0.001));
+  return vec4f(c * a, a);
+}
+`
+);
+
+// src/gpu/folk.js
+var MAX_CREATURES = 256;
+var CREATURE_FLOATS = 24;
+var MAX_HOUSES = 96;
+var HOUSE_FLOATS = 16;
+var MAX_SHOTS = 64;
+var SHOT_FLOATS = 8;
+var C = (r, g, b) => [r, g, b];
+var SHARED = [C(0.42, 0.3, 0.18), C(0.25, 0.22, 0.18), C(0.5, 0.5, 0.5)];
+var PEOPLE_PALETTE = {
+  prairie: [
+    C(0.3, 0.4, 0.62),
+    C(0.62, 0.18, 0.14),
+    C(0.86, 0.84, 0.78),
+    C(0.48, 0.32, 0.2),
+    C(0.3, 0.42, 0.26),
+    C(0.74, 0.56, 0.22),
+    C(0.2, 0.25, 0.4),
+    C(0.36, 0.25, 0.16),
+    C(0.54, 0.47, 0.34),
+    C(0.22, 0.21, 0.2),
+    C(0.34, 0.44, 0.66),
+    C(0.62, 0.22, 0.2),
+    C(0.36, 0.48, 0.32),
+    C(0.52, 0.36, 0.24),
+    C(0.38, 0.27, 0.18),
+    C(0.13, 0.12, 0.11),
+    C(0.46, 0.43, 0.4),
+    C(0.9, 0.88, 0.82),
+    C(0.9, 0.7, 0.56),
+    C(0.55, 0.37, 0.26),
+    C(0.3, 0.2, 0.12),
+    C(0.12, 0.09, 0.07),
+    C(0.72, 0.54, 0.28),
+    C(0.52, 0.26, 0.12),
+    C(0.72, 0.16, 0.12),
+    C(0.2, 0.3, 0.62),
+    C(0.82, 0.66, 0.2),
+    C(0.24, 0.46, 0.26),
+    ...SHARED,
+    C(0.26, 0.38, 0.2),
+    C(0.22, 0.32, 0.18),
+    C(0.24, 0.16, 0.1),
+    C(0.46, 0.31, 0.18),
+    C(0.5, 0.36, 0.22),
+    C(0.4, 0.41, 0.44),
+    C(0.44, 0.27, 0.14),
+    C(0.88, 0.76, 0.44),
+    C(0.58, 0.47, 0.36)
+  ],
+  desert: [
+    C(0.92, 0.9, 0.84),
+    C(0.18, 0.22, 0.5),
+    C(0.82, 0.71, 0.52),
+    C(0.52, 0.64, 0.8),
+    C(0.68, 0.36, 0.22),
+    C(0.88, 0.82, 0.68),
+    C(0.82, 0.77, 0.66),
+    C(0.62, 0.52, 0.4),
+    C(0.86, 0.82, 0.74),
+    C(0.4, 0.34, 0.28),
+    C(0.92, 0.9, 0.84),
+    C(0.18, 0.22, 0.5),
+    C(0.82, 0.71, 0.52),
+    C(0.68, 0.36, 0.22),
+    C(0.94, 0.92, 0.88),
+    C(0.16, 0.2, 0.48),
+    C(0.8, 0.7, 0.5),
+    C(0.74, 0.26, 0.2),
+    C(0.74, 0.53, 0.37),
+    C(0.4, 0.26, 0.17),
+    C(0.12, 0.09, 0.07),
+    C(0.2, 0.14, 0.1),
+    C(0.08, 0.07, 0.06),
+    C(0.3, 0.2, 0.12),
+    C(0.18, 0.24, 0.56),
+    C(0.74, 0.22, 0.16),
+    C(0.86, 0.66, 0.24),
+    C(0.2, 0.44, 0.44),
+    C(0.18, 0.22, 0.5),
+    C(0.8, 0.74, 0.6),
+    C(0.5, 0.5, 0.5),
+    C(0.8, 0.68, 0.48),
+    C(0.72, 0.62, 0.45),
+    C(0.3, 0.2, 0.12),
+    C(0.52, 0.35, 0.2),
+    C(0.52, 0.38, 0.24),
+    C(0.42, 0.42, 0.44),
+    C(0.46, 0.28, 0.14),
+    C(0.86, 0.74, 0.44),
+    C(0.66, 0.54, 0.4)
+  ],
+  snow: [
+    C(0.32, 0.23, 0.16),
+    C(0.24, 0.24, 0.26),
+    C(0.48, 0.15, 0.12),
+    C(0.17, 0.21, 0.34),
+    C(0.58, 0.44, 0.29),
+    C(0.21, 0.3, 0.23),
+    C(0.2, 0.18, 0.16),
+    C(0.3, 0.23, 0.16),
+    C(0.16, 0.16, 0.18),
+    C(0.34, 0.29, 0.24),
+    C(0.32, 0.23, 0.16),
+    C(0.48, 0.15, 0.12),
+    C(0.17, 0.21, 0.34),
+    C(0.58, 0.44, 0.29),
+    C(0.3, 0.22, 0.16),
+    C(0.2, 0.2, 0.22),
+    C(0.5, 0.38, 0.26),
+    C(0.88, 0.86, 0.82),
+    C(0.92, 0.76, 0.64),
+    C(0.7, 0.52, 0.4),
+    C(0.32, 0.22, 0.14),
+    C(0.14, 0.11, 0.09),
+    C(0.76, 0.62, 0.38),
+    C(0.58, 0.3, 0.14),
+    C(0.74, 0.14, 0.12),
+    C(0.18, 0.32, 0.68),
+    C(0.64, 0.1, 0.14),
+    C(0.22, 0.42, 0.72),
+    C(0.38, 0.31, 0.26),
+    C(0.22, 0.2, 0.18),
+    C(0.5, 0.5, 0.5),
+    C(0.42, 0.35, 0.27),
+    C(0.54, 0.45, 0.34),
+    C(0.18, 0.13, 0.1),
+    C(0.42, 0.3, 0.2),
+    C(0.48, 0.35, 0.22),
+    C(0.42, 0.43, 0.46),
+    C(0.42, 0.26, 0.14),
+    C(0.86, 0.74, 0.44),
+    C(0.8, 0.74, 0.64)
+  ]
+};
+var ANIMALS = {
+  10: {
+    // deer
+    body: [1.15, 0.44, 0.36, 0.92],
+    chest: [-0.28, 0.03, 1.08, 0.6],
+    neck: [-0.48, 0.1, 0.5, 0.08],
+    neckA: [0.5, 0.3, 0.06, 0],
+    head: [0.34, 0.085, 0.5, 0.55],
+    legs: [-0.4, 0.42, 0.1, 0.045],
+    legs2: [-0.05, 0, 0.25, 0],
+    tail: [0.15, 0.04, 0.45, 0.75],
+    ears: [0.15, 0.085, 0.75, 0.3],
+    horns: [1, 0.55, 0, 0],
+    misc: [0, 0, 0, 1],
+    coat: { all: [0.56, 0.4, 0.26] },
+    trot: 2.2,
+    second: [0.9, 0.86, 0.78],
+    pattern: 1,
+    dark: [0.12, 0.1, 0.08],
+    hump: 0
+  },
+  11: {
+    // wolf, jackal, coyote
+    body: [0.95, 0.34, 0.26, 0.62],
+    chest: [-0.24, 0.03, 1.18, 0.5],
+    neck: [-0.38, 0.06, 0.26, 0.1],
+    neckA: [0.95, 1.25, 0.08, 0],
+    head: [0.3, 0.085, 0.42, 0.05],
+    legs: [-0.32, 0.33, 0.08, 0.04],
+    legs2: [-0.02, 0, 0.3, 0],
+    tail: [0.42, 0.05, 0.85, 1.05],
+    ears: [0.11, 0.065, 0.25, 0.1],
+    horns: [0, 0, 0, 0],
+    misc: [1, 0, 0, 0],
+    coat: { snow: [0.56, 0.56, 0.56], desert: [0.74, 0.56, 0.34], prairie: [0.62, 0.5, 0.36] },
+    trot: 2.5,
+    second: { snow: [0.86, 0.85, 0.83], desert: [0.9, 0.82, 0.66], prairie: [0.86, 0.79, 0.66] },
+    pattern: 1,
+    dark: [0.1, 0.09, 0.08],
+    hump: 0
+  },
+  12: {
+    // goat
+    body: [0.85, 0.4, 0.3, 0.55],
+    chest: [-0.2, 0.02, 1.05, 0.45],
+    neck: [-0.36, 0.08, 0.28, 0.07],
+    neckA: [0.55, 0.45, 0.055, 0],
+    head: [0.25, 0.075, 0.55, 0.75],
+    legs: [-0.28, 0.3, 0.08, 0.04],
+    legs2: [-0.02, 0, 0.25, 0],
+    tail: [0.1, 0.03, -0.4, 0.1],
+    ears: [0.1, 0.05, 1.15, 0.2],
+    horns: [2, 0.3, 0, 0],
+    misc: [0, 1, 0, 0],
+    coat: { snow: [0.93, 0.92, 0.88], desert: [0.52, 0.36, 0.22], prairie: [0.62, 0.48, 0.34] },
+    trot: 2,
+    second: { snow: [0.93, 0.92, 0.88], desert: [0.84, 0.75, 0.6], prairie: [0.9, 0.88, 0.84] },
+    pattern: { snow: 0, desert: 1, prairie: 1 },
+    dark: { snow: [0.07, 0.07, 0.07], desert: [0.15, 0.1, 0.08], prairie: [0.15, 0.12, 0.1] },
+    hump: 0,
+    hornLen: { snow: 0.26, desert: 0.46, prairie: 0.32 }
+  },
+  13: {
+    // camel
+    body: [1.6, 0.66, 0.56, 1.55],
+    chest: [-0.42, 0, 1, 0.6],
+    neck: [-0.72, -0.05, 1, 0.12],
+    neckA: [2.05, 0.1, 0.085, 0],
+    head: [0.46, 0.11, 0.62, 0.05],
+    legs: [-0.52, 0.55, 0.17, 0.075],
+    legs2: [-0.05, 0, 0.15, 0],
+    tail: [0.5, 0.03, 1.2, 1.4],
+    ears: [0.07, 0.05, 0.6, 0.4],
+    horns: [0, 0, 0, 0],
+    misc: [0.3, 0, 0, 0],
+    coat: { all: [0.78, 0.62, 0.42] },
+    trot: 2.6,
+    second: [0.7, 0.55, 0.37],
+    pattern: 0,
+    dark: [0.32, 0.24, 0.16],
+    hump: 0.5
+  },
+  14: {
+    // bison
+    body: [1.8, 0.95, 0.8, 1.05],
+    chest: [-0.45, 0.12, 1.25, 0.9],
+    neck: [-0.85, -0.05, 0.3, 0.28],
+    neckA: [1.85, 2.05, 0.24, 0],
+    head: [0.55, 0.25, 0.75, 1],
+    legs: [-0.55, 0.62, 0.2, 0.085],
+    legs2: [-0.15, -0.05, 0.2, 0],
+    tail: [0.5, 0.04, 1.3, 1.45],
+    ears: [0.1, 0.07, 1.3, 0.3],
+    horns: [3, 0.38, 0, 0],
+    misc: [0.8, 1, 0, 0],
+    coat: { all: [0.38, 0.25, 0.15] },
+    trot: 2.8,
+    second: [0.17, 0.12, 0.08],
+    pattern: 2,
+    dark: [0.07, 0.06, 0.05],
+    hump: 0.35
+  },
+  15: {
+    // horse
+    body: [1.55, 0.62, 0.48, 1.18],
+    chest: [-0.38, 0.03, 1.05, 0.7],
+    neck: [-0.66, 0.12, 0.78, 0.13],
+    neckA: [0.6, 0.8, 0.09, 0.14],
+    head: [0.58, 0.11, 0.62, 1.1],
+    legs: [-0.52, 0.55, 0.14, 0.06],
+    legs2: [-0.05, 0.02, 0.18, 0],
+    tail: [0.78, 0.06, 0.8, 1.4],
+    ears: [0.13, 0.06, 0.2, 0.1],
+    horns: [0, 0, 0, 0],
+    misc: [0.7, 0, 0, 1],
+    coat: { all: [0.42, 0.21, 0.1] },
+    trot: 3.5,
+    second: [0.9, 0.9, 0.88],
+    pattern: 0,
+    dark: [0.05, 0.04, 0.04],
+    hump: 0
+  },
+  17: {
+    // bear
+    body: [1.3, 0.8, 0.7, 0.84],
+    chest: [-0.3, 0.08, 1.14, 0.75],
+    neck: [-0.58, 0.06, 0.24, 0.24],
+    neckA: [1.2, 1.45, 0.19, 0],
+    head: [0.4, 0.19, 0.5, 0.25],
+    legs: [-0.4, 0.42, 0.19, 0.105],
+    legs2: [-0.1, -0.04, 0.08, 0],
+    tail: [0.08, 0.05, 0.9, 1],
+    ears: [0.085, 0.1, 0.65, 0],
+    horns: [0, 0, 0, 0],
+    misc: [0, 0, 0, 0],
+    coat: { all: [0.36, 0.24, 0.15], desert: [0.46, 0.33, 0.21] },
+    trot: 2.5,
+    second: [0.36, 0.24, 0.15],
+    pattern: 0,
+    dark: [0.1, 0.08, 0.06],
+    hump: 0.12
+  },
+  19: {
+    // sheep
+    body: [0.95, 0.56, 0.5, 0.62],
+    chest: [-0.22, 0.02, 1, 0.5],
+    neck: [-0.42, 0.08, 0.18, 0.1],
+    neckA: [1, 0.9, 0.08, 0],
+    head: [0.25, 0.08, 0.6, 0.6],
+    legs: [-0.3, 0.32, 0.1, 0.035],
+    legs2: [-0.12, -0.1, 0.2, 0],
+    tail: [0.12, 0.05, 1.3, 1.4],
+    ears: [0.08, 0.045, 1.4, 0.2],
+    horns: [4, 0.22, 0, 0],
+    misc: [0, 0, 1, 0],
+    coat: { all: [0.9, 0.87, 0.78] },
+    trot: 1.8,
+    second: [0.12, 0.11, 0.1],
+    pattern: 4,
+    dark: [0.1, 0.09, 0.08],
+    hump: 0
+  }
+};
+var PLACES2 = ["prairie", "desert", "snow"];
+var byPlace = (v, place) => Array.isArray(v) || typeof v !== "object" ? v : v[place] ?? v.all ?? v.prairie;
+function animalTable(place) {
+  const t = new Float32Array(160 * 4);
+  for (const k in ANIMALS) {
+    const a = ANIMALS[k], o = (k - 10) * 64;
+    const rows = [
+      a.body,
+      a.chest,
+      a.neck,
+      a.neckA,
+      a.head,
+      a.legs,
+      a.legs2,
+      a.tail,
+      a.ears,
+      [a.horns[0], a.hornLen ? byPlace(a.hornLen, place) : a.horns[1], 0, 0],
+      [...byPlace(a.coat, place), a.trot],
+      [...byPlace(a.second, place), byPlace(a.pattern, place)],
+      [...byPlace(a.dark, place), a.hump],
+      a.misc
+    ];
+    rows.forEach((r, i) => t.set(r, o + i * 4));
+  }
+  return t;
+}
+var rotXv = (v, a) => {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+};
+function neckLine(a0, a1, L2) {
+  const k = a1 - a0;
+  if (Math.abs(k) < 0.01) return [0, Math.cos(a0) * L2, -Math.sin(a0) * L2];
+  return [0, (Math.sin(a1) - Math.sin(a0)) / k * L2, (Math.cos(a1) - Math.cos(a0)) / k * L2];
+}
+function animalHead(kind) {
+  const a = ANIMALS[kind];
+  if (!a) return [0.3, -0.2];
+  const B = a.body, N2 = a.neck, NA = a.neckA, H = a.head;
+  const tip = neckLine(NA[0], NA[1], N2[2]);
+  const hs = [2 * H[1], 2 * H[1], H[0]];
+  const back = rotXv([0, -0.15 * hs[1], -0.32 * hs[2]], -H[3]);
+  return [B[3] + N2[1] + tip[1] + back[1], N2[0] + tip[2] + back[2]];
+}
+function folkPhaseRate(kind, speed, scale = 1) {
+  if (speed <= 0) return 0;
+  let L2;
+  if (kind >= 0 && kind <= 3) L2 = (1.05 + 0.42 * Math.min(speed / scale, 7)) * scale;
+  else if (kind === 18) return 2 * Math.PI * 3.2;
+  else if (kind === 16) L2 = (0.25 + 0.18 * speed) * scale;
+  else {
+    const a = ANIMALS[kind];
+    const leg = a ? a.body[3] + a.legs2[0] : 0.8;
+    L2 = (leg * 1.9 + 0.22 * speed) * scale;
+  }
+  return 2 * Math.PI * speed / L2;
+}
+var sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+var add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+var mul2 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+var dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+var cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+var norm = (a) => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+function mesh() {
+  const v = [], idx = [];
+  const m = {
+    v,
+    idx,
+    vert(p, nr, part, w = 0) {
+      const n = norm(nr);
+      v.push(p[0], p[1], p[2], n[0], n[1], n[2], part, w);
+      return v.length / 8 - 1;
+    },
+    // (wound so that it faces the way its normals point)
+    tri(a, b, c) {
+      const P = (i) => [v[i * 8], v[i * 8 + 1], v[i * 8 + 2]], N2 = (i) => [v[i * 8 + 3], v[i * 8 + 4], v[i * 8 + 5]];
+      const cr = cross(sub(P(b), P(a)), sub(P(c), P(a)));
+      if (dot(cr, add(add(N2(a), N2(b)), N2(c))) < 0) idx.push(a, c, b);
+      else idx.push(a, b, c);
+    },
+    // a flat face (both sides when two)
+    face(pts, nr, part, w = 0, twoSided = false) {
+      const ids = pts.map((p) => m.vert(p, nr, part, w));
+      for (let i = 1; i < ids.length - 1; i++) m.tri(ids[0], ids[i], ids[i + 1]);
+      if (twoSided) {
+        const back = pts.map((p) => m.vert(p, mul2(nr, -1), part, w));
+        for (let i = 1; i < back.length - 1; i++) m.tri(back[0], back[i], back[i + 1]);
+      }
+    }
+  };
+  return m;
+}
+function tube(m, part, pts, seg, { ref = null, phase = 0 } = {}) {
+  const n = pts.length;
+  const dir = norm(sub(pts[n - 1].p, pts[0].p));
+  const R = ref || (Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]);
+  const rr = (q) => Array.isArray(q.r) ? (q.r[0] + q.r[1]) / 2 : q.r;
+  const rings = [];
+  for (let i = 0; i < n; i++) {
+    const { p, r, w = 0 } = pts[i];
+    const pa = pts[Math.max(i - 1, 0)], pb = pts[Math.min(i + 1, n - 1)];
+    const t = norm(sub(pb.p, pa.p));
+    const ru = Array.isArray(r) ? r[0] : r, rv = Array.isArray(r) ? r[1] : r;
+    if (ru <= 0) {
+      rings.push(m.vert(p, i === 0 ? mul2(t, -1) : t, part, w));
+      continue;
+    }
+    const slope = (rr(pb) - rr(pa)) / (Math.hypot(...sub(pb.p, pa.p)) || 1);
+    const U = norm(sub(R, mul2(t, dot(R, t)))), V = cross(U, t);
+    const ring = [];
+    for (let k = 0; k < seg; k++) {
+      const a = k / seg * 2 * Math.PI + phase, c = Math.cos(a), s = Math.sin(a);
+      const pos = add(p, add(mul2(U, c * ru), mul2(V, s * rv)));
+      const nr = add(norm(add(mul2(U, c / ru), mul2(V, s / rv))), mul2(t, -slope));
+      ring.push(m.vert(pos, nr, part, w));
+    }
+    rings.push(ring);
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const A = rings[i], B = rings[i + 1];
+    if (typeof A === "number" && typeof B === "number") continue;
+    for (let k = 0; k < seg; k++) {
+      const k1 = (k + 1) % seg;
+      if (typeof A === "number") m.tri(A, B[k], B[k1]);
+      else if (typeof B === "number") m.tri(A[k], A[k1], B);
+      else {
+        m.tri(A[k], A[k1], B[k]);
+        m.tri(A[k1], B[k1], B[k]);
+      }
+    }
+  }
+}
+function blob(m, part, c, r, seg, rings, { axis = "y", w = 0, phase = 0, squash = null } = {}) {
+  const first = m.v.length / 8;
+  const pts = [];
+  for (let j = 0; j <= rings + 1; j++) {
+    const th = Math.PI * j / (rings + 1), al = -Math.cos(th), rad = Math.sin(th) * (squash ? squash(al) : 1);
+    if (axis === "y") pts.push({ p: [c[0], c[1] + al * r[1], c[2]], r: rad < 1e-6 ? 0 : [r[0] * rad, r[2] * rad], w });
+    else pts.push({ p: [c[0], c[1], c[2] + al * r[2]], r: rad < 1e-6 ? 0 : [r[0] * rad, r[1] * rad], w });
+  }
+  tube(m, part, pts, seg, { phase });
+  for (let i = first; i < m.v.length / 8; i++) {
+    const d = [m.v[i * 8] - c[0], m.v[i * 8 + 1] - c[1], m.v[i * 8 + 2] - c[2]];
+    const n = norm([d[0] / (r[0] * r[0]), d[1] / (r[1] * r[1]), d[2] / (r[2] * r[2])]);
+    m.v[i * 8 + 3] = n[0];
+    m.v[i * 8 + 4] = n[1];
+    m.v[i * 8 + 5] = n[2];
+  }
+}
+function octa(m, part, c, r, w = 0, jitter = 0, seed = 1) {
+  let s = seed;
+  const rnd3 = () => {
+    s = s * 16807 % 2147483647;
+    return s / 2147483647;
+  };
+  const P = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((d) => add(c, mul2(d, r * (1 - jitter + 2 * jitter * rnd3()))));
+  const F = [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+  for (const f of F) {
+    const a = P[f[0]], b = P[f[1]], d = P[f[2]];
+    const nr = norm(sub(add(add(a, b), d), mul2(c, 3)));
+    m.tri(m.vert(a, nr, part, w), m.vert(b, nr, part, w), m.vert(d, nr, part, w));
+  }
+}
+function buildPeople() {
+  const m = mesh();
+  tube(m, 0, [
+    { p: [0, 0.8, 0], r: 0 },
+    { p: [0, 0.88, 0], r: [0.165, 0.105] },
+    { p: [0, 1.06, 5e-3], r: [0.15, 0.095] },
+    { p: [0, 1.3, 0], r: [0.19, 0.112] },
+    { p: [0, 1.44, 5e-3], r: [0.172, 0.096] },
+    { p: [0, 1.53, 0], r: [0.058, 0.055] }
+  ], 6, { phase: Math.PI / 6 });
+  blob(m, 1, [0, 1.615, 5e-3], [0.102, 0.118, 0.112], 6, 3, { phase: Math.PI / 2 });
+  {
+    const tip = [0, 1.595, -0.15], b = [[-0.022, 1.615, -0.1], [0.022, 1.615, -0.1], [0, 1.575, -0.1]];
+    m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 1), m.vert(b[1], [0.6, 0.3, -0.7], 1), m.vert(tip, [0, 0, -1], 1));
+    m.tri(m.vert(b[1], [0.7, -0.3, -0.6], 1), m.vert(b[2], [0, -0.7, -0.6], 1), m.vert(tip, [0.3, -0.3, -1], 1));
+    m.tri(m.vert(b[2], [0, -0.7, -0.6], 1), m.vert(b[0], [-0.7, -0.3, -0.6], 1), m.vert(tip, [-0.3, -0.3, -1], 1));
+  }
+  for (const [part, x] of [[2, -0.095], [3, 0.095]]) {
+    tube(m, part, [
+      { p: [x, 0.98, 0], r: 0.088, w: 0 },
+      { p: [x, 0.5, 0], r: 0.064, w: 0.5 },
+      { p: [x, 0.14, 5e-3], r: 0.05, w: 1 },
+      { p: [x, 0.065, -0.025], r: [0.052, 0.085], w: 1 },
+      { p: [x, 0.012, -0.035], r: [0.052, 0.095], w: 1 },
+      { p: [x, 0, -0.035], r: 0, w: 1 }
+    ], 6, { ref: [1, 0, 0] });
+  }
+  for (const [part, s] of [[4, -1], [5, 1]]) {
+    tube(m, part, [
+      { p: [0.212 * s, 1.475, 0], r: 0, w: 0 },
+      { p: [0.215 * s, 1.4, 0], r: 0.06, w: 0 },
+      { p: [0.225 * s, 1.11, 0], r: 0.05, w: 0.5 },
+      { p: [0.232 * s, 0.875, 0], r: 0.041, w: 1 },
+      { p: [0.235 * s, 0.84, -5e-3], r: 0.047, w: 1 },
+      { p: [0.236 * s, 0.745, -0.01], r: 0, w: 1 }
+    ], 5, { ref: [1, 0, 0] });
+  }
+  tube(m, 6, [
+    { p: [0, 1.692, 5e-3], r: 0 },
+    { p: [0, 1.692, 5e-3], r: 0.205 },
+    { p: [0, 1.708, 5e-3], r: 0.205 },
+    { p: [0, 1.712, 5e-3], r: 0.115 },
+    { p: [0, 1.815, 5e-3], r: 0.1 },
+    { p: [0, 1.822, 5e-3], r: 0 }
+  ], 6, { ref: [1, 0, 0] });
+  blob(m, 7, [0, 1.625, 8e-3], [0.126, 0.128, 0.132], 6, 3, { phase: Math.PI / 2 });
+  tube(m, 8, [{ p: [0, 1, 0], r: [0.182, 0.128], w: 0 }, { p: [0, 0.1, 0], r: [0.27, 0.22], w: 1 }], 8, { ref: [1, 0, 0], phase: Math.PI / 8 });
+  tube(m, 9, [{ p: [0, 1.452, 0], r: [0.118, 0.098] }, { p: [0, 1.535, 0], r: [0.086, 0.078] }], 6, { ref: [1, 0, 0] });
+  tube(m, 10, [{ p: [0, -1, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }], 3);
+  {
+    const pts = [];
+    for (let k = -2; k <= 2; k++) pts.push({ p: [0, 0.68 * k / 2, 0.16 * (k / 2) ** 2], r: 0.018 - 4e-3 * Math.abs(k) });
+    tube(m, 11, pts, 3, { ref: [1, 0, 0] });
+  }
+  tube(m, 12, [{ p: [0, 0.68, 0.16], r: 5e-3, w: 0 }, { p: [0, 0, 0.16], r: 5e-3, w: 1 }, { p: [0, -0.68, 0.16], r: 5e-3, w: 0 }], 3, { ref: [1, 0, 0] });
+  tube(m, 13, [
+    { p: [0.1, 0.99, 0.15], r: 0 },
+    { p: [0.1, 1, 0.15], r: 0.05 },
+    { p: [-0.06, 1.385, 0.17], r: 0.055 },
+    { p: [-0.065, 1.405, 0.17], r: 0.072 },
+    { p: [-0.08, 1.5, 0.17], r: 0 }
+  ], 4);
+  tube(m, 14, [{ p: [0, -0.75, 0], r: 0 }, { p: [0, -0.73, 0], r: 0.017 }, { p: [0, 0.99, 0], r: 0.017 }], 3);
+  tube(m, 14, [{ p: [-0.1, 0.99, 0], r: 0.013 }, { p: [0.1, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
+  for (const x of [-0.09, 0, 0.09]) tube(m, 14, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.3, -0.01], r: 0 }], 3);
+  tube(m, 15, [{ p: [0, -0.06, 0], r: 0 }, { p: [0, -0.04, 0], r: 0.022 }, { p: [0, 0.3, 0], r: 0.033 }, { p: [0, 0.53, 0], r: 0.056 }, { p: [0, 0.63, 0], r: 0 }], 4);
+  octa(m, 16, [0, 0.035, 0], 0.045, 0, 0.25, 7);
+  return m;
+}
+function buildBeasts() {
+  const m = mesh();
+  const barrel = (part, seg) => tube(m, part, [
+    { p: [0, 0, -0.5], r: 0 },
+    { p: [0, 0, -0.45], r: 0.15 },
+    { p: [0, 0, -0.27], r: 0.238 },
+    { p: [0, 0, 0.18], r: 0.243 },
+    { p: [0, 0, 0.42], r: 0.165 },
+    { p: [0, 0, 0.5], r: 0 }
+  ], seg, { ref: [1, 0, 0], phase: Math.PI / seg });
+  barrel(0, 8);
+  barrel(1, 6);
+  tube(m, 2, [{ p: [0, -0.3, 0], r: 1 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1, 0], r: 0 }], 6);
+  tube(m, 3, [0, 0.33, 0.67, 1].map((y) => ({ p: [0, y, 0], r: 1 })), 6, { ref: [1, 0, 0], phase: Math.PI / 6 });
+  {
+    const rows = [0, 0.5, 1].map((s) => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
+    const nrm = [[-1, 0, -0.3], [1, 0, -0.3], [1, 0, 0.6], [-1, 0, 0.6]];
+    const ids = rows.map((r) => r.map((p, i) => m.vert(p, nrm[i], 12)));
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) {
+      const a = ids[j][i], b = ids[j][(i + 1) % 4], c = ids[j + 1][i], d = ids[j + 1][(i + 1) % 4];
+      m.tri(a, b, c);
+      m.tri(b, d, c);
+    }
+  }
+  tube(m, 4, [
+    { p: [0, 0.1, 0.5], r: 0 },
+    { p: [0, 0.08, 0.4], r: [0.36, 0.38] },
+    { p: [0, 0.03, 0.06], r: [0.5, 0.48] },
+    { p: [0, 0.04, -0.4], r: [0.48, 0.38] },
+    { p: [0, 0.02, -0.5], r: 0 }
+  ], 6, { ref: [1, 0, 0], phase: Math.PI / 2 });
+  tube(m, 5, [{ p: [0, -0.2, 0.12], r: 0 }, { p: [0, -0.25, 0], r: [0.3, 0.11] }, { p: [0, -0.3, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 5, { ref: [1, 0, 0] });
+  for (const s of [-1, 1]) tube(m, 6, [{ p: [0, -0.05, 0], r: [0.3, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1, 0], r: 0, w: s }], 4, { ref: [1, 0, 0], phase: Math.PI / 4 });
+  for (const s of [-1, 1]) {
+    tube(m, 7, [
+      { p: [s * 0.1, -0.05, 0.02], r: 0.085 },
+      { p: [s * 0.36, 0.36, 0.12], r: 0.075 },
+      { p: [s * 0.54, 0.74, 0.06], r: 0.06 },
+      { p: [s * 0.56, 1.04, -0.1], r: 0.04 },
+      { p: [s * 0.5, 1.18, -0.22], r: 0 }
+    ], 3);
+    tube(m, 7, [{ p: [s * 0.35, 0.34, 0.11], r: 0.05 }, { p: [s * 0.3, 0.62, -0.22], r: 0 }], 3);
+    tube(m, 7, [{ p: [s * 0.53, 0.72, 0.05], r: 0.045 }, { p: [s * 0.74, 0.98, -0.02], r: 0 }], 3);
+    tube(m, 7, [{ p: [s * 0.55, 0.92, -0.02], r: 0.035 }, { p: [s * 0.4, 1.12, -0.1], r: 0 }], 3);
+  }
+  for (const s of [-1, 1]) tube(m, 8, [{ p: [s * 0.12, -0.05, 0], r: 0.13 }, { p: [s * 0.16, 0.45, 0.2], r: 0.095 }, { p: [s * 0.15, 0.72, 0.55], r: 0.05 }, { p: [s * 0.13, 0.8, 0.9], r: 0 }], 3);
+  for (const s of [-1, 1]) tube(m, 9, [{ p: [s * 0.28, 0, 0], r: 0.15 }, { p: [s * 0.62, 0.02, 0], r: 0.11 }, { p: [s * 0.8, 0.25, -0.05], r: 0.07 }, { p: [s * 0.82, 0.48, -0.1], r: 0 }], 3);
+  for (const s of [-1, 1]) {
+    const pts = [];
+    for (let i = 0; i <= 5; i++) {
+      const t = i / 5, ph = Math.PI / 2 - t * 1.65 * Math.PI, R = 0.34 * (1 - 0.45 * t);
+      pts.push({ p: [s * (0.2 + 0.32 * t), -0.18 + R * Math.sin(ph), 0.16 + R * Math.cos(ph)], r: i === 5 ? 0 : 0.13 * (1 - 0.6 * t) });
+    }
+    tube(m, 10, pts, 3, { ref: [1, 0, 0] });
+  }
+  tube(m, 11, [{ p: [0, -0.3, -0.18], r: 0.1 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], 4);
+  tube(m, 13, [{ p: [0, 0, 0], r: 1 }, { p: [0, 0, 0.33], r: 1 }, { p: [0, 0, 0.67], r: 1 }, { p: [0, 0, 1], r: 1 }, { p: [0, 0, 1.08], r: 0 }], 4, { ref: [1, 0, 0], phase: Math.PI / 4 });
+  for (let li = 0; li < 4; li++) {
+    tube(m, 20 + li, [
+      { p: [0, 0.02, 0], r: 1.12, w: 0 },
+      { p: [0, -0.5, 0], r: 0.72, w: 0.5 },
+      { p: [0, -0.86, 0], r: 0.5, w: 1 },
+      { p: [0, -0.95, 0], r: 0.62, w: 1 },
+      { p: [0, -1, 0], r: 0, w: 1 }
+    ], 5, { ref: [1, 0, 0], phase: Math.PI / 10 });
+  }
+  return m;
+}
+function buildSmall() {
+  const m = mesh();
+  blob(m, 0, [0, 0.165, 0], [0.062, 0.058, 0.15], 6, 2, { axis: "z", phase: Math.PI / 6 });
+  octa(m, 1, [0, 0.215, -0.165], 0.045);
+  tube(m, 2, [{ p: [0, 0.212, -0.2], r: 0.016 }, { p: [0, 0.205, -0.255], r: 0 }], 3, { ref: [1, 0, 0] });
+  m.face([[-0.05, 0.17, 0.12], [0.05, 0.17, 0.12], [0.07, 0.16, 0.27], [-0.07, 0.16, 0.27]], [0, 1, 0], 3, 0, true);
+  for (const s of [-1, 1]) {
+    m.face([[s * 0.04, 0.19, -0.065], [s * 0.25, 0.19, -0.06], [s * 0.25, 0.19, 0.075], [s * 0.04, 0.19, 0.09]], [0, 1, 0], 4, s, true);
+    m.face([[s * 0.25, 0.19, -0.06], [s * 0.44, 0.19, -5e-3], [s * 0.45, 0.19, 0.045], [s * 0.25, 0.19, 0.075]], [0, 1, 0], 5, s, true);
+    tube(m, 6, [{ p: [s * 0.025, 0.12, 0.01], r: 8e-3, w: s }, { p: [s * 0.03, 0, 0], r: 0, w: s }], 3);
+  }
+  blob(m, 10, [0, 0.13, 0.03], [0.072, 0.08, 0.135], 6, 2, { axis: "z", phase: Math.PI / 6 });
+  blob(m, 11, [0, 0.22, -0.125], [0.046, 0.05, 0.062], 4, 2, { axis: "z", phase: Math.PI / 4 });
+  for (const s of [-1, 1]) {
+    tube(m, 12, [{ p: [s * 0.022, 0.255, -0.12], r: [0.018, 9e-3], w: s }, { p: [s * 0.028, 0.34, -0.12], r: [0.025, 0.01], w: s }, { p: [s * 0.032, 0.42, -0.115], r: 0, w: s }], 3, { ref: [1, 0, 0] });
+    tube(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 5e-3, -0.1], r: 0 }], 3);
+    tube(m, 14, [{ p: [s * 0.05, 0.1, 0.1], r: 0.036 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 3);
+  }
+  octa(m, 15, [0, 0.15, 0.17], 0.032);
+  return m;
+}
+function buildShots() {
+  const m = mesh();
+  tube(m, 0, [{ p: [0, -0.5, 0], r: 1 }, { p: [0, 0.37, 0], r: 1 }], 3);
+  tube(m, 1, [{ p: [0, 0.36, 0], r: 0 }, { p: [0, 0.375, 0], r: 1.8 }, { p: [0, 0.5, 0], r: 0 }], 3);
+  for (const [a, b] of [[[1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0]], [[0, 0, -1], [1, 0, 0]]]) {
+    m.face([mul2(a, 0.8), add(mul2(a, 3.4), [0, -0.02, 0]), add(mul2(a, 3.4), [0, 0.06, 0]), add(mul2(a, 0.8), [0, 0.12, 0])].map((p) => add(p, [0, -0.47, 0])), b, 2, 0, true);
+  }
+  octa(m, 3, [0, 0, 0], 1, 0, 0.3, 3);
+  tube(m, 4, [{ p: [0, 0.42 - 2.8, 0], r: 0 }, { p: [0, 0.42, 0], r: 1 }, { p: [0, 0.42 + 1.1, 0], r: 0 }], 4);
+  return m;
+}
+function houseMesh() {
+  const v = [], idx = [];
+  const h = {
+    v,
+    idx,
+    style: 0,
+    vert(p, part, zone, k = 0) {
+      v.push(p[0], p[1], p[2], part, h.style, zone, k, 0);
+      return v.length / 8 - 1;
+    },
+    tri(a, b, c) {
+      idx.push(a, b, c);
+    },
+    quad(a, b, c, d) {
+      idx.push(a, b, c, a, c, d);
+    },
+    // walls round a footprint: each side in columns, the bottom down to the foundation, the top at height H
+    walls(pts, H, part = 0, cols = null) {
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const n = cols ? cols(Math.hypot(b[0] - a[0], b[1] - a[1])) : 3;
+        let pb = null, pt = null;
+        for (let j = 0; j <= n; j++) {
+          const x = a[0] + (b[0] - a[0]) * j / n, z = a[1] + (b[1] - a[1]) * j / n;
+          const bo = h.vert([x, 0, z], part, 1), to = h.vert([x, H, z], part, 0);
+          if (pb !== null) h.quad(pb, bo, to, pt);
+          pb = bo;
+          pt = to;
+        }
+      }
+    },
+    // a box, x0..x1, y0..y1, z0..z1 (zones for its bottom and top); without its bottom
+    box(x0, x1, y0, y1, z0, z1, part, zb, zt, top = true) {
+      const P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+      const B = P.map((p) => h.vert([p[0], y0, p[1]], part, zb)), T = P.map((p) => h.vert([p[0], y1, p[1]], part, zt));
+      for (let i = 0; i < 4; i++) h.quad(B[i], B[(i + 1) % 4], T[(i + 1) % 4], T[i]);
+      if (top) h.quad(T[0], T[1], T[2], T[3]);
+    },
+    // a roof panel with thickness: rows of points from its low edge (0) to its high edge (last), each row from one
+    // gable to the other; edges closed on the low side and both ends (not the high side, where it meets its fellow)
+    slab(rows, t, zone, part = 1, closeHigh = false) {
+      const top = rows.map((r) => r.map((p) => h.vert(p, part, zone, 1)));
+      const bot = rows.map((r) => r.map((p) => h.vert([p[0], p[1] - t, p[2]], 2, zone)));
+      for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < rows[0].length - 1; j++) {
+        h.quad(top[i][j], top[i][j + 1], top[i + 1][j + 1], top[i + 1][j]);
+        h.quad(bot[i][j], bot[i][j + 1], bot[i + 1][j + 1], bot[i + 1][j]);
+      }
+      const edge = (A, B) => {
+        for (let j = 0; j < A.length - 1; j++) h.quad(A[j], A[j + 1], B[j + 1], B[j]);
+      };
+      const low = rows[0].map((p) => h.vert([p[0], p[1] - t, p[2]], 2, zone)), lowT = rows[0].map((p) => h.vert(p, 2, zone));
+      edge(lowT, low);
+      if (closeHigh) {
+        const L2 = rows.length - 1;
+        edge(rows[L2].map((p) => h.vert(p, 2, zone)), rows[L2].map((p) => h.vert([p[0], p[1] - t, p[2]], 2, zone)));
+      }
+      for (const j of [0, rows[0].length - 1]) {
+        const A = rows.map((r) => h.vert(r[j], 2, zone)), B = rows.map((r) => h.vert([r[j][0], r[j][1] - t, r[j][2]], 2, zone));
+        edge(A, B);
+      }
+    }
+  };
+  return h;
+}
+var RECT = (W, D) => [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, D / 2], [-W / 2, D / 2]];
+function pitched(h, W, D, H, rise, over, overEnd, t, zone) {
+  const slope = rise / (D / 2), eaveY = H - over * slope;
+  for (const s of [-1, 1]) {
+    const xs = [-(W / 2 + overEnd), 0, W / 2 + overEnd];
+    h.slab([xs.map((x) => [x, eaveY, s * (D / 2 + over)]), xs.map((x) => [x, H + rise, 0])], t, zone);
+  }
+}
+function gables(h, W, D, H, rise, part, zone) {
+  for (const s of [-1, 1]) {
+    const x = s * W / 2, apex = h.vert([x, H + rise, 0], part, zone);
+    const base = [0, 1, 2, 3].map((j) => h.vert([x, H, -D / 2 + D * j / 3], part, 0));
+    for (let j = 0; j < 3; j++) h.tri(apex, base[j], base[j + 1]);
+  }
+}
+function buildHouses() {
+  const h = houseMesh();
+  h.style = 0;
+  {
+    const W = 6, D = 5, H = 3, c = 0.4;
+    const fp = [[-W / 2 + c, -D / 2], [W / 2 - c, -D / 2], [W / 2, -D / 2 + c], [W / 2, D / 2 - c], [W / 2 - c, D / 2], [-W / 2 + c, D / 2], [-W / 2, D / 2 - c], [-W / 2, -D / 2 + c]];
+    h.walls(fp, H, 0, (len) => len > 1 ? 3 : 1);
+    const ring = [];
+    for (let i = 0; i < fp.length; i++) {
+      const a = fp[i], b = fp[(i + 1) % fp.length], n = Math.hypot(b[0] - a[0], b[1] - a[1]) > 1 ? 3 : 1;
+      for (let j = 0; j < n; j++) ring.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
+    }
+    const mid = h.vert([0, H - 0.12, 0], 1, 0, 1), rv = ring.map((p) => h.vert([p[0] * 0.97, H - 0.12, p[1] * 0.97], 1, 0, 1));
+    for (let i = 0; i < rv.length; i++) h.tri(mid, rv[i], rv[(i + 1) % rv.length]);
+    const inner = ring.map((p) => h.vert([p[0] * 0.97, H - 0.12, p[1] * 0.97], 0, 0)), outer = ring.map((p) => h.vert([p[0] * 0.97, H, p[1] * 0.97], 0, 0));
+    for (let i = 0; i < ring.length; i++) {
+      const j = (i + 1) % ring.length;
+      h.quad(inner[i], inner[j], outer[j], outer[i]);
+    }
+    for (const x of [-2.1, -0.7, 0.7, 2.1]) h.box(x - 0.08, x + 0.08, 2.55, 2.71, -D / 2 - 0.45, -D / 2 + 0.01, 3, 0, 0);
+    const aw = [[-1.9, 2.32, -D / 2], [1.9, 2.32, -D / 2], [1.9, 2.12, -D / 2 - 1.35], [-1.9, 2.12, -D / 2 - 1.35]];
+    const at = aw.map((p) => h.vert(p, 3, 0)), ab = aw.map((p) => h.vert([p[0], p[1] - 0.07, p[2]], 3, 0));
+    h.quad(at[0], at[1], at[2], at[3]);
+    h.quad(ab[0], ab[1], ab[2], ab[3]);
+    for (let i = 1; i < 4; i++) h.quad(at[i], at[(i + 1) % 4], ab[(i + 1) % 4], ab[i]);
+    for (const x of [-1.8, 1.8]) h.box(x - 0.06, x + 0.06, 0, 2.08, -D / 2 - 1.3, -D / 2 - 1.18, 3, 1, 0, false);
+  }
+  h.style = 1;
+  {
+    const W = 6, D = 5, H = 2.4, R = 2.8;
+    h.walls(RECT(W, D), H, 0);
+    gables(h, W, D, H, R, 0, 2);
+    pitched(h, W, D, H, R, 0.4, 0.35, 0.16, 2);
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) h.box(x * W / 2 - 0.16, x * W / 2 + 0.16, 0, H + 0.05, z * D / 2 - 0.16, z * D / 2 + 0.16, 3, 1, 0);
+    h.box(W / 2 + 0.02, W / 2 + 0.62, 0, H + R + 0.55, -0.32, 0.32, 4, 1, 2);
+  }
+  h.style = 2;
+  {
+    const W = 7, D = 5.5, H = 2.8, R = 2.1;
+    h.walls(RECT(W, D), H, 0);
+    gables(h, W, D, H, R, 5, 2);
+    pitched(h, W, D, H, R, 0.45, 0.35, 0.13, 2);
+    h.box(-1.9, -1.35, H, H + R + 0.45, 0.55, 1.1, 4, 0, 2);
+    h.slab([[[-1.5, 2.2, -D / 2 - 1.5], [1.5, 2.2, -D / 2 - 1.5]], [[-1.5, 2.55, -D / 2], [1.5, 2.55, -D / 2]]], 0.08, 0, 1, true);
+    for (const x of [-1.38, 1.38]) h.box(x - 0.06, x + 0.06, 0, 2.15, -D / 2 - 1.42, -D / 2 - 1.3, 3, 1, 0, false);
+  }
+  h.style = 3;
+  {
+    const W = 9, D = 12, H = 4;
+    h.walls(RECT(W, D), H, 0);
+    const prof = [[-4.85, 3.55], [-3, 6], [0, 7.3], [3, 6], [4.85, 3.55]];
+    for (const s of [-1, 1]) {
+      const z = s * D / 2, apex = h.vert([0, 7.3, z], 5, 3), knee = [h.vert([-3, 6, z], 5, 3), h.vert([3, 6, z], 5, 3)];
+      const base = [0, 1, 2, 3].map((j) => h.vert([-W / 2 + W * j / 3, H, z], 5, 0));
+      h.tri(apex, knee[0], base[0]);
+      for (let j = 0; j < 3; j++) h.tri(apex, base[j], base[j + 1]);
+      h.tri(apex, base[3], knee[1]);
+    }
+    const zs = [-D / 2 - 0.4, 0, D / 2 + 0.4];
+    for (let i = 0; i < 4; i++) {
+      const a = prof[i], b = prof[i + 1], low = a[1] < b[1] ? a : b, high = a[1] < b[1] ? b : a;
+      h.slab([zs.map((z) => [low[0], low[1], z]), zs.map((z) => [high[0], high[1], z])], 0.15, 3);
+    }
+    h.box(-0.25, 0.25, 7.25, 7.45, -D / 2 - 0.4, D / 2 + 0.4, 12, 3, 3);
+  }
+  h.style = 4;
+  {
+    const H = 0.8, R = 0.9, r = 0.66, n = 8;
+    const ang = (i) => (i + 0.5) / n * 2 * Math.PI;
+    const ob = [], ot = [], it = [], ib = [];
+    for (let i = 0; i < n; i++) {
+      const c = Math.cos(ang(i)), s = Math.sin(ang(i));
+      ob.push(h.vert([c * R, 0, s * R], 0, 1));
+      ot.push(h.vert([c * R, H, s * R], 0, 0));
+      it.push(h.vert([c * r, H, s * r], 0, 0));
+      ib.push(h.vert([c * r, H * 0.55, s * r], 0, 0));
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      h.quad(ob[i], ob[j], ot[j], ot[i]);
+      h.quad(ot[i], ot[j], it[j], it[i]);
+      h.quad(it[i], it[j], ib[j], ib[i]);
+    }
+    const wc = h.vert([0, H * 0.6, 0], 7, 0), wr = [];
+    for (let i = 0; i < n; i++) wr.push(h.vert([Math.cos(ang(i)) * r, H * 0.6, Math.sin(ang(i)) * r], 7, 0));
+    for (let i = 0; i < n; i++) h.tri(wc, wr[i], wr[(i + 1) % n]);
+    for (const x of [-0.78, 0.78]) h.box(x - 0.06, x + 0.06, H, 2.15, -0.06, 0.06, 3, 0, 4);
+    h.box(-0.72, 0.72, 1.55, 1.65, -0.05, 0.05, 3, 4, 4);
+    for (const s of [-1, 1]) h.slab([[[-1.05, 1.95, s * 0.78], [1.05, 1.95, s * 0.78]], [[-1.05, 2.4, 0], [1.05, 2.4, 0]]], 0.06, 4);
+  }
+  h.style = 5;
+  {
+    const H = 1.7, R = 2.75, n = 8, Ro = 2.98;
+    const ang = (i) => (i + 0.5) / n * 2 * Math.PI;
+    const fp = [];
+    for (let i = 0; i < n; i++) fp.push([Math.cos(ang(i)) * R, Math.sin(ang(i)) * R]);
+    h.walls(fp, H, 0, () => 1);
+    const apex = h.vert([0, H + 1.5, 0], 1, 3, 1), rim = [], rimB = [], wallTop = [];
+    for (let i = 0; i < n; i++) {
+      const c = Math.cos(ang(i)), s = Math.sin(ang(i));
+      rim.push(h.vert([c * Ro, H - 0.1, s * Ro], 1, 3, 1));
+      rimB.push(h.vert([c * Ro, H - 0.1, s * Ro], 2, 3));
+      wallTop.push(h.vert([c * R, H, s * R], 2, 3));
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      h.tri(apex, rim[i], rim[j]);
+      h.quad(rimB[i], rimB[j], wallTop[j], wallTop[i]);
+    }
+    const cr = [], ct = [];
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * 2 * Math.PI;
+      cr.push(h.vert([Math.cos(a) * 0.32, H + 1.36, Math.sin(a) * 0.32], 12, 3));
+      ct.push(h.vert([Math.cos(a) * 0.32, H + 1.62, Math.sin(a) * 0.32], 12, 3, 1));
+    }
+    for (let i = 0; i < 6; i++) h.quad(cr[i], cr[(i + 1) % 6], ct[(i + 1) % 6], ct[i]);
+    for (let i = 1; i < 5; i++) h.tri(ct[0], ct[i], ct[i + 1]);
+    h.box(-0.48, 0.48, 0, 1.45, -R - 0.22, -R + 0.25, 6, 1, 0);
+  }
+  h.style = -1;
+  {
+    const N2 = 3, hv = [];
+    const bump = (x, z) => (1 - 4 * x * x) * (1 - 4 * z * z) * (0.75 + 0.25 * Math.sin(x * 17 + z * 11) * Math.cos(z * 13 - x * 5));
+    for (let j = 0; j <= N2; j++) for (let i = 0; i <= N2; i++) {
+      const x = i / N2 - 0.5, z = j / N2 - 0.5;
+      hv.push(h.vert([x * 1.04, bump(x, z), z * 1.04], 8, 5));
+    }
+    for (let j = 0; j < N2; j++) for (let i = 0; i < N2; i++) {
+      const a = j * (N2 + 1) + i;
+      h.quad(hv[a], hv[a + 1], hv[a + N2 + 2], hv[a + N2 + 1]);
+    }
+    const edge = [];
+    for (let i = 0; i < N2; i++) edge.push(i);
+    for (let j = 0; j < N2; j++) edge.push(j * (N2 + 1) + N2);
+    for (let i = N2; i > 0; i--) edge.push(N2 * (N2 + 1) + i);
+    for (let j = N2; j > 0; j--) edge.push(j * (N2 + 1));
+    const top = edge.map((k) => hv[k]);
+    const low = edge.map((k) => h.vert([h.v[hv[k] * 8], 0, h.v[hv[k] * 8 + 2]], 8, 6));
+    for (let i = 0; i < top.length; i++) {
+      const j = (i + 1) % top.length;
+      h.quad(top[i], top[j], low[j], low[i]);
+    }
+    const planks = [[-0.25, -0.18, 0.5, 0.5, 0.35], [0.15, 0.1, -0.6, 0.45, 0.62], [0.05, -0.28, 1.2, 0.38, 0.5], [-0.12, 0.24, 2, 0.42, 0.75]];
+    for (const [cx, cz, a, len, y] of planks) {
+      const dx = Math.cos(a) * len / 2, dz = Math.sin(a) * len / 2, wx = -Math.sin(a) * 0.035, wz = Math.cos(a) * 0.035;
+      const P = [[cx - dx - wx, y - 0.25, cz - dz - wz], [cx + dx - wx, y + 0.25, cz + dz - wz], [cx + dx + wx, y + 0.25, cz + dz + wz], [cx - dx + wx, y - 0.25, cz - dz + wz]];
+      const T = P.map((p) => h.vert([p[0], p[1] + 0.1, p[2]], 9, 5)), B = P.map((p) => h.vert(p, 9, 5));
+      h.quad(T[0], T[1], T[2], T[3]);
+      for (let i = 0; i < 4; i++) h.quad(B[i], B[(i + 1) % 4], T[(i + 1) % 4], T[i]);
+    }
+    for (const [x, z, y] of [[-0.44, -0.43, 1], [0.45, -0.4, 0.55], [0.42, 0.44, 0.8]]) {
+      const P = [[x - 0.018, z - 0.022], [x + 0.018, z - 0.022], [x + 0.018, z + 0.022], [x - 0.018, z + 0.022]];
+      const B = P.map((p) => h.vert([p[0], -0.05, p[1]], 10, 6)), T = P.map((p, i) => h.vert([p[0], y * (i === 1 ? 0.8 : 1), p[1]], 10, 8));
+      for (let i = 0; i < 4; i++) h.quad(B[i], B[(i + 1) % 4], T[(i + 1) % 4], T[i]);
+      h.quad(T[0], T[1], T[2], T[3]);
+    }
+  }
+  return h;
+}
+var FAMILY_PEOPLE = 0;
+var FAMILY_BEASTS = 1;
+var FAMILY_SMALL = 2;
+var familyOf = (k) => k >= 0 && k <= 3 ? FAMILY_PEOPLE : k === 16 || k === 18 ? FAMILY_SMALL : k >= 10 && k <= 19 ? FAMILY_BEASTS : -1;
+var smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+var SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
+var FolkDraw = class {
+  constructor(engine2) {
+    this.engine = engine2;
+    this.device = engine2.device;
+    this.creatures = new Float32Array(MAX_CREATURES * CREATURE_FLOATS);
+    this.houses = new Float32Array(MAX_HOUSES * HOUSE_FLOATS);
+    this.shots = new Float32Array(MAX_SHOTS * SHOT_FLOATS);
+    this.nCreatures = 0;
+    this.nHouses = 0;
+    this.nShots = 0;
+    this.hold = false;
+    this._rows = new Float32Array(MAX_CREATURES * CREATURE_FLOATS);
+    this._shadows = new Float32Array(SHADOW_MAX * 8);
+    this._marks = new Float32Array(MAX_CREATURES * 8);
+    this._fam = new Int32Array(3);
+    this._first = new Int32Array(3);
+    this._at = new Int32Array(3);
+    this._nShadows = 0;
+    this._nMarks = 0;
+    this._nHouses = 0;
+    this._nShots = 0;
+  }
+  async load(map2, hdrFormat, depthState) {
+    const { device, engine: engine2 } = this, sim = engine2.sim;
+    const id = map2.meta && map2.meta.id;
+    const placeIx = id === "desert" ? 1 : id === "snow" ? 2 : 0, place = PLACES2[placeIx];
+    this.ubo = uniformBuffer(device, "folk", 4 + 160 + 640);
+    const u = this.ubo.data;
+    u[0] = placeIx;
+    u[1] = [1, 1.8, 1.3][placeIx];
+    PEOPLE_PALETTE[place].forEach((c, i) => u.set(c, 4 + i * 4));
+    u.set(animalTable(place), 4 + 160);
+    device.queue.writeBuffer(this.ubo, 0, u);
+    this._head = {};
+    for (const k in ANIMALS) this._head[k] = animalHead(+k);
+    const upload = (label, m) => {
+      const vb = device.createBuffer({ label, size: m.v.length * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(vb, 0, new Float32Array(m.v));
+      const iArr = m.idx.length && m.v.length / 8 > 65535 ? new Uint32Array(m.idx) : new Uint16Array(m.idx.length + (m.idx.length & 1));
+      iArr.set(m.idx);
+      const ib = device.createBuffer({ label: label + " index", size: iArr.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(ib, 0, iArr);
+      return { vb, ib, count: m.idx.length, format: iArr instanceof Uint32Array ? "uint32" : "uint16" };
+    };
+    this.mPeople = upload("folk people", buildPeople());
+    this.mBeasts = upload("folk animals", buildBeasts());
+    this.mSmall = upload("folk birds and rabbits", buildSmall());
+    this.mShots = upload("folk thrown things", buildShots());
+    this.mHouses = upload("folk houses", buildHouses());
+    this.shown = [400, 460, 80, 130, 32];
+    this._meshes = [this.mPeople, this.mBeasts, this.mSmall];
+    const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
+    this.bCreatures = device.createBuffer({ label: "folk creatures", size: MAX_CREATURES * CREATURE_FLOATS * 4, usage: VB });
+    this.bHouses = device.createBuffer({ label: "folk houses", size: MAX_HOUSES * HOUSE_FLOATS * 4, usage: VB });
+    this.bShots = device.createBuffer({ label: "folk thrown things", size: MAX_SHOTS * SHOT_FLOATS * 4, usage: VB });
+    this.bShadows = device.createBuffer({ label: "folk shadows", size: SHADOW_MAX * 32, usage: VB });
+    this.bMarks = device.createBuffer({ label: "folk marks", size: MAX_CREATURES * 32, usage: VB });
+    this.layout = layout(device, "folk", [L.ubo(0, "vf"), L.tex(1, "vf"), L.samp(2, "vf"), L.tex(3, "v", "unfilterable-float")]);
+    this.groups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
+      this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [this.ubo, sim.viewAt("Sh", c, k), engine2.sLin, sim.viewAt("H", c, k)]));
+    const lay = [engine2.lFrame, this.layout];
+    const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }] };
+    const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: "instance", attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: "float32x4" })) });
+    const target = [{ format: hdrFormat }];
+    const blend = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
+    const over = { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" };
+    [this.pPeople, this.pBeasts, this.pSmall, this.pHouses, this.pShots, this.pShadows, this.pMarks] = await Promise.all([
+      renderPipeline(device, "folk people", lay, PEOPLE, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: "back" }),
+      renderPipeline(device, "folk animals", lay, BEASTS, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: "back" }),
+      renderPipeline(device, "folk birds and rabbits", lay, SMALL2, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: "back" }),
+      renderPipeline(device, "folk houses", lay, HOUSES, {
+        buffers: [{ arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x4" }] }, inst(2, 4, 64)],
+        targets: target,
+        depth: depthState,
+        cullMode: "none"
+      }),
+      renderPipeline(device, "folk thrown things", lay, SHOTS, { buffers: [meshBuf, inst(3, 2, 32)], targets: target, depth: depthState, cullMode: "none" }),
+      renderPipeline(device, "folk shadows", lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, "folk marks", lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over })
+    ]);
+    this._pipes = [this.pPeople, this.pBeasts, this.pSmall];
+  }
+  // Sorts this frame's creatures by family (leaving out those too far to see), works out their shadows and the marks
+  // over their heads, and sends the rows in use to the graphics chip. Makes no garbage.
+  prepare(cam, viewH) {
+    const Cr = this.creatures, rows = this._rows, fam = this._fam, first = this._first, Sd = this._shadows, Mk = this._marks;
+    const n = Math.min(Math.max(this.nCreatures | 0, 0), MAX_CREATURES);
+    const cx = cam.x, cy = cam.y, cz = cam.z;
+    fam[0] = fam[1] = fam[2] = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * CREATURE_FLOATS, f = familyOf(Math.round(Cr[o + 4]));
+      if (f < 0) continue;
+      const dx = Cr[o] - cx, dy = Cr[o + 1] - cy, dz = Cr[o + 2] - cz;
+      if (dx * dx + dy * dy + dz * dz > 600 * 600) continue;
+      fam[f]++;
+    }
+    first[0] = 0;
+    first[1] = fam[0];
+    first[2] = fam[0] + fam[1];
+    const at = this._at;
+    at[0] = first[0];
+    at[1] = first[1];
+    at[2] = first[2];
+    let ns = 0, nm = 0;
+    const mpp = 2 * Math.tan((cam.fov || 1.08) / 2) / Math.max(viewH || 540, 1);
+    for (let i = 0; i < n; i++) {
+      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]), f = familyOf(kind);
+      if (f < 0) continue;
+      const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
+      const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > 600 * 600) continue;
+      const r = at[f]++ * CREATURE_FLOATS;
+      for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
+      const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, above = y - Cr[o + 22];
+      const cs = Math.cos(yaw), sn = Math.sin(yaw);
+      let hl, hw, dark = 0.5, ox = 0, oz = 0;
+      if (f === FAMILY_PEOPLE) {
+        hl = (0.3 + 0.62 * tilt) * sc;
+        hw = (0.3 + 0.05 * tilt) * sc;
+        oz = 0.85 * tilt * sc;
+      } else if (f === FAMILY_SMALL) {
+        const big = kind === 18 ? this.ubo.data[1] : 1;
+        hl = 0.2 * sc * big;
+        hw = (kind === 18 ? 0.17 : 0.1) * sc * big;
+        dark = 0.42;
+      } else {
+        const a = ANIMALS[kind];
+        hl = a.body[0] * 0.62 * sc;
+        hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc;
+        dark = 0.55;
+      }
+      dark *= 1 - smooth(0.2, kind === 18 ? 6 : 3.5, above);
+      if (dark > 0.02 && ns < SHADOW_MAX) {
+        const s = ns++ * 8;
+        Sd[s] = x - sn * oz;
+        Sd[s + 1] = z + cs * oz;
+        Sd[s + 2] = Cr[o + 22];
+        Sd[s + 3] = yaw;
+        Sd[s + 4] = hl;
+        Sd[s + 5] = hw;
+        Sd[s + 6] = dark;
+        Sd[s + 7] = 0;
+      }
+      const mark = Cr[o + 19];
+      if (mark > 0.01 && d2 < 150 * 150 && dx * cam.dx + dy * cam.dy + dz * cam.dz > 0 && nm < MAX_CREATURES) {
+        const mk = Math.min(4, Math.ceil(mark - 1e-4)), alpha = Math.min(1, 1 - (mk - mark));
+        let hy, hz, ring;
+        if (f === FAMILY_PEOPLE) {
+          const fa = tilt * Math.PI / 2, c = Math.cos(fa), s2 = Math.sin(fa);
+          hy = 1.615 * c + 0.12 * s2;
+          hz = 1.615 * s2 - 0.12 * c + 0.12;
+          ring = 0.2;
+          if (kind === 1) hy = 1.5 * c + 0.12 * s2 + 0.14 * c;
+        } else if (f === FAMILY_SMALL) {
+          hy = 0.24 * (kind === 18 ? this.ubo.data[1] : 1);
+          hz = -0.12;
+          ring = 0.14;
+        } else {
+          const hp = this._head[kind], a = ANIMALS[kind];
+          hy = hp[0] + (a.body[2] * 0.5 + a.head[1] - hp[0]) * tilt;
+          hz = hp[1];
+          ring = Math.max(0.2, a.head[1] * 1.6);
+        }
+        const dist = Math.sqrt(d2), size = Math.min(1.5, Math.max(0.42, dist * mpp * 20));
+        const s = nm++ * 8;
+        const top = mk === 4 ? 0.16 * sc : 0.26 * sc + size * 0.55;
+        Mk[s] = x - sn * hz * sc;
+        Mk[s + 1] = y + hy * sc + top;
+        Mk[s + 2] = z + cs * hz * sc;
+        Mk[s + 3] = size;
+        Mk[s + 4] = mk;
+        Mk[s + 5] = alpha;
+        Mk[s + 6] = Cr[o + 7];
+        Mk[s + 7] = ring * sc;
+      }
+    }
+    const H = this.houses, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
+    for (let i = 0; i < nh && ns < SHADOW_MAX; i++) {
+      const o = i * HOUSE_FLOATS, s = ns++ * 8, style = Math.round(H[o + 7]);
+      const round = style === 4 || style === 5;
+      Sd[s] = H[o];
+      Sd[s + 1] = H[o + 2];
+      Sd[s + 2] = H[o + 1];
+      Sd[s + 3] = H[o + 3];
+      Sd[s + 4] = H[o + 5] / 2 + (round ? 0.5 : 0.7);
+      Sd[s + 5] = H[o + 4] / 2 + (round ? 0.5 : 0.7);
+      Sd[s + 6] = 0.34;
+      Sd[s + 7] = round ? 0 : 1;
+    }
+    this._nShadows = ns;
+    this._nMarks = nm;
+    this._nHouses = nh;
+    this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
+    const q = this.device.queue, nc = fam[0] + fam[1] + fam[2];
+    if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
+    if (nh) q.writeBuffer(this.bHouses, 0, H, 0, nh * HOUSE_FLOATS);
+    if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
+    if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
+    if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
+  }
+  // The window the simulation holds moved through the world: every row in use moves the other way with it (so the
+  // game need not move them itself; it may simply write them afresh each frame from its own, moved, state).
+  shift(dx, dz) {
+    const C2 = this.creatures, H = this.houses, S = this.shots;
+    for (let i = 0, n = Math.min(this.nCreatures | 0, MAX_CREATURES); i < n; i++) {
+      C2[i * CREATURE_FLOATS] -= dx;
+      C2[i * CREATURE_FLOATS + 2] -= dz;
+    }
+    for (let i = 0, n = Math.min(this.nHouses | 0, MAX_HOUSES); i < n; i++) {
+      H[i * HOUSE_FLOATS] -= dx;
+      H[i * HOUSE_FLOATS + 2] -= dz;
+    }
+    for (let i = 0, n = Math.min(this.nShots | 0, MAX_SHOTS); i < n; i++) {
+      S[i * SHOT_FLOATS] -= dx;
+      S[i * SHOT_FLOATS + 2] -= dz;
+    }
+  }
+  _group() {
+    const s = this.engine.sim;
+    return this.groups[s.schedule * Sim.CYCLE + s.phase];
+  }
+  // The bodies, houses and thrown things (they write depth). c: the engine's counts.
+  drawSolid(pass, c) {
+    const fam = this._fam, first = this._first;
+    if (!(fam[0] + fam[1] + fam[2] + this._nHouses + this._nShots)) return;
+    pass.setBindGroup(1, this._group());
+    const meshes = this._meshes, pipes = this._pipes;
+    for (let f = 0; f < 3; f++) {
+      if (!fam[f]) continue;
+      const m = meshes[f];
+      pass.setPipeline(pipes[f]);
+      pass.setVertexBuffer(0, m.vb);
+      pass.setVertexBuffer(1, this.bCreatures);
+      pass.setIndexBuffer(m.ib, m.format);
+      pass.drawIndexed(m.count, fam[f], 0, 0, first[f]);
+      c.draws++;
+      c.tris += this.shown[f] * fam[f];
+    }
+    if (this._nHouses) {
+      const m = this.mHouses;
+      pass.setPipeline(this.pHouses);
+      pass.setVertexBuffer(0, m.vb);
+      pass.setVertexBuffer(1, this.bHouses);
+      pass.setIndexBuffer(m.ib, m.format);
+      pass.drawIndexed(m.count, this._nHouses);
+      c.draws++;
+      c.tris += this.shown[3] * this._nHouses;
+    }
+    if (this._nShots) {
+      const m = this.mShots;
+      pass.setPipeline(this.pShots);
+      pass.setVertexBuffer(0, m.vb);
+      pass.setVertexBuffer(1, this.bShots);
+      pass.setIndexBuffer(m.ib, m.format);
+      pass.drawIndexed(m.count, this._nShots);
+      c.draws++;
+      c.tris += this.shown[4] * this._nShots;
+    }
+  }
+  // The soft shadows on the ground (after the land).
+  drawShadows(pass, c) {
+    if (!this._nShadows) return;
+    pass.setBindGroup(1, this._group());
+    pass.setPipeline(this.pShadows);
+    pass.setVertexBuffer(0, this.bShadows);
+    pass.draw(54, this._nShadows);
+    c.draws++;
+    c.tris += 18 * this._nShadows;
+  }
+  // The marks over heads (last: they write no depth, so the sky must already be drawn).
+  drawMarks(pass, c) {
+    if (!this._nMarks) return;
+    pass.setBindGroup(1, this._group());
+    pass.setPipeline(this.pMarks);
+    pass.setVertexBuffer(0, this.bMarks);
+    pass.draw(18, this._nMarks);
+    c.draws++;
+    c.tris += 6 * this._nMarks;
+  }
+  destroy() {
+    for (const m of [this.mPeople, this.mBeasts, this.mSmall, this.mShots, this.mHouses]) if (m) {
+      m.vb.destroy();
+      m.ib.destroy();
+    }
+    for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks]) b?.destroy();
+  }
+};
 
 // src/gpu/wgsl/particles.js
 var PARTICLE_DRAW = (
@@ -8236,6 +11974,177 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 `
 );
+
+// src/gpu/cloudnoise.js
+var GEN = (
+  /* wgsl */
+  `
+struct G { size : vec4f, kind : vec4f }            // size: cells per side (x, y, z); kind.x: 0 shape, 1 detail, 2 weather
+@group(0) @binding(0) var<uniform> P : G;
+@group(0) @binding(1) var out3 : texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(2) var out2 : texture_storage_2d<rgba8unorm, write>;
+
+fn pcg3(v0 : vec3u) -> vec3u {
+  var v = v0 * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> vec3u(16u);
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  return v;
+}
+fn hash3(c : vec3i, seed : u32) -> vec3f { return vec3f(pcg3(vec3u(c + 4096) + vec3u(seed, seed * 7u, seed * 13u)) & vec3u(0xffffu)) / 65535.0; }
+fn wrap(c : vec3i, n : i32) -> vec3i { return ((c % n) + n) % n; }
+// Worley: 1 - distance to the nearest of a point per cell (cells per side n, tiling), 0..1, high near the points.
+fn worley(p : vec3f, n : f32, seed : u32) -> f32 {
+  let q = p * n; let id = vec3i(floor(q)); let f = fract(q);
+  var md = 9.0;
+  for (var z = -1; z <= 1; z++) { for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec3i(x, y, z);
+    let d = vec3f(o) + hash3(wrap(id + o, i32(n)), seed) - f;
+    md = min(md, dot(d, d));
+  } } }
+  return clamp(1.0 - sqrt(md), 0.0, 1.0);
+}
+fn worley2(p : vec2f, n : f32, seed : u32) -> f32 {
+  let q = p * n; let id = vec2i(floor(q)); let f = fract(q);
+  var md = 9.0;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec2i(x, y);
+    let h = hash3(vec3i(wrap(vec3i(id + o, 0), i32(n)).xy, 0), seed).xy;
+    let d = vec2f(o) + h - f;
+    md = min(md, dot(d, d));
+  } }
+  return clamp(1.0 - sqrt(md), 0.0, 1.0);
+}
+// Gradient noise, tiling with period n cells, -1..1 roughly.
+fn grad(c : vec3i, n : i32, seed : u32) -> vec3f { return normalize(hash3(wrap(c, n), seed + 101u) * 2.0 - 1.0 + vec3f(1e-4)); }
+fn perlin(p : vec3f, n : f32, seed : u32) -> f32 {
+  let q = p * n; let i = vec3i(floor(q)); let f = fract(q); let N = i32(n);
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  var r = 0.0;
+  let a = mix(mix(mix(dot(grad(i, N, seed), f), dot(grad(i + vec3i(1, 0, 0), N, seed), f - vec3f(1.0, 0.0, 0.0)), u.x),
+                  mix(dot(grad(i + vec3i(0, 1, 0), N, seed), f - vec3f(0.0, 1.0, 0.0)), dot(grad(i + vec3i(1, 1, 0), N, seed), f - vec3f(1.0, 1.0, 0.0)), u.x), u.y),
+              mix(mix(dot(grad(i + vec3i(0, 0, 1), N, seed), f - vec3f(0.0, 0.0, 1.0)), dot(grad(i + vec3i(1, 0, 1), N, seed), f - vec3f(1.0, 0.0, 1.0)), u.x),
+                  mix(dot(grad(i + vec3i(0, 1, 1), N, seed), f - vec3f(0.0, 1.0, 1.0)), dot(grad(i + vec3i(1, 1, 1), N, seed), f - vec3f(1.0, 1.0, 1.0)), u.x), u.y), u.z);
+  return a;
+}
+fn perlinFbm(p : vec3f, n : f32, seed : u32) -> f32 {
+  var s = 0.0; var amp = 0.5; var f = n;
+  for (var k = 0u; k < 4u; k++) { s += perlin(p, f, seed + k) * amp; amp *= 0.5; f *= 2.0; }
+  return s * 0.5 + 0.5;
+}
+fn worleyFbm(p : vec3f, n : f32, seed : u32) -> f32 {
+  return worley(p, n, seed) * 0.625 + worley(p, n * 2.0, seed + 1u) * 0.25 + worley(p, n * 4.0, seed + 2u) * 0.125;
+}
+// (both spread over the whole 0..1 the texture holds: a sum of octaves keeps to the middle of it by itself)
+fn nP(x : f32) -> f32 { return clamp((x - 0.37) / 0.26, 0.0, 1.0); }
+fn nW(x : f32) -> f32 { return clamp((x - 0.28) / 0.40, 0.0, 1.0); }
+
+@compute @workgroup_size(4, 4, 4) fn main3(@builtin(global_invocation_id) id : vec3u) {
+  let n = vec3u(P.size.xyz);
+  if (any(id >= n)) { return; }
+  let p = (vec3f(id) + 0.5) / P.size.xyz;
+  if (P.kind.x < 0.5) {
+    // the shape: Perlin's soft hills given the billows of Worley's cells
+    let w = nW(worleyFbm(p, 4.0, 11u));
+    let pf = nP(perlinFbm(p, 4.0, 3u));
+    let pw = clamp(pf * 0.5 + w * 0.7 - 0.1, 0.0, 1.0);
+    textureStore(out3, id, vec4f(pw, nW(worleyFbm(p, 8.0, 21u)), nW(worleyFbm(p, 16.0, 31u)), nW(worleyFbm(p, 32.0, 41u))));
+  } else {
+    textureStore(out3, id, vec4f(nW(worleyFbm(p, 4.0, 51u)), nW(worleyFbm(p, 8.0, 61u)), nW(worleyFbm(p, 16.0, 71u)), nP(perlinFbm(p, 4.0, 81u))));
+  }
+}
+@compute @workgroup_size(8, 8) fn main2(@builtin(global_invocation_id) id : vec3u) {
+  let n = vec2u(P.size.xy);
+  if (any(id.xy >= n)) { return; }
+  let p = (vec2f(id.xy) + 0.5) / P.size.xy;
+  let p3 = vec3f(p, 0.37);
+  // cells (one cloud each, roughly), of two sizes, bunched by slow noise
+  let c1 = worley2(p, 24.0, 5u); let c2 = worley2(p + 0.31, 48.0, 9u);
+  let slow = nP(perlinFbm(p3, 3.0, 17u));
+  let cells = clamp(c1 * 0.75 + c2 * 0.35 - 0.05, 0.0, 1.0);
+  textureStore(out2, id.xy, vec4f(cells, nP(perlinFbm(p3 + 0.2, 4.0, 23u)), slow, nP(perlinFbm(p3 + 0.5, 16.0, 29u))));
+}
+`
+);
+var DOWN = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var src : texture_3d<f32>;
+@group(0) @binding(1) var dst : texture_storage_3d<rgba8unorm, write>;
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
+  if (any(id >= textureDimensions(dst))) { return; }
+  var s = vec4f(0.0);
+  for (var k = 0u; k < 8u; k++) { s += textureLoad(src, id * 2u + vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u), 0); }
+  textureStore(dst, id, s * 0.125);
+}
+`
+);
+var DOWN2 = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var src : texture_2d<f32>;
+@group(0) @binding(1) var dst : texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  if (any(id.xy >= textureDimensions(dst))) { return; }
+  var s = vec4f(0.0);
+  for (var k = 0u; k < 4u; k++) { s += textureLoad(src, id.xy * 2u + vec2u(k & 1u, k >> 1u), 0); }
+  textureStore(dst, id.xy, s * 0.25);
+}
+`
+);
+async function makeCloudNoise(device) {
+  const use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
+  const mips = (n) => Math.floor(Math.log2(n)) + 1;
+  const shape = device.createTexture({ label: "cloud shape", size: [64, 64, 64], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(64), usage: use });
+  const detail = device.createTexture({ label: "cloud detail", size: [32, 32, 32], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(32), usage: use });
+  const weather2 = device.createTexture({ label: "cloud weather", size: [256, 256], format: "rgba8unorm", mipLevelCount: mips(256), usage: use });
+  const dummy3 = device.createTexture({ size: [1, 1, 1], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.STORAGE_BINDING });
+  const dummy2 = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.STORAGE_BINDING });
+  const lGen = layout(device, "cloud noise", [L.ubo(0, "c"), L.store(1, "rgba8unorm", "3d"), L.store(2, "rgba8unorm", "2d")]);
+  const p3 = await computePipeline(device, "cloud noise 3d", [lGen], GEN, "main3");
+  const p2 = await computePipeline(device, "cloud noise 2d", [lGen], GEN, "main2");
+  const lDown = layout(device, "cloud noise mips", [L.tex(0, "c", "float", "3d"), L.store(1, "rgba8unorm", "3d")]);
+  const pDown = await computePipeline(device, "cloud noise mips", [lDown], DOWN);
+  const lDown2 = layout(device, "cloud weather mips", [L.tex(0, "c", "float", "2d"), L.store(1, "rgba8unorm", "2d")]);
+  const pDown2 = await computePipeline(device, "cloud weather mips", [lDown2], DOWN2);
+  const ubos = [];
+  const enc = device.createCommandEncoder({ label: "cloud noise" });
+  const gen = (tex, kind, n, is3) => {
+    const u = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    ubos.push(u);
+    device.queue.writeBuffer(u, 0, new Float32Array([n, n, is3 ? n : 1, 0, kind, 0, 0, 0]));
+    const v = tex.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+    const bg = bindGroup(device, "cloud noise", lGen, [u, is3 ? v : dummy3.createView(), is3 ? dummy2.createView() : v]);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(is3 ? p3 : p2);
+    pass.setBindGroup(0, bg);
+    if (is3) pass.dispatchWorkgroups(n / 4, n / 4, n / 4);
+    else pass.dispatchWorkgroups(n / 8, n / 8);
+    pass.end();
+    for (let m = 1; m < tex.mipLevelCount; m++) {
+      const s = tex.createView({ baseMipLevel: m - 1, mipLevelCount: 1 }), d = tex.createView({ baseMipLevel: m, mipLevelCount: 1 });
+      const dn = Math.max(1, n >> m);
+      const pd = enc.beginComputePass();
+      pd.setPipeline(is3 ? pDown : pDown2);
+      pd.setBindGroup(0, bindGroup(device, "mip", is3 ? lDown : lDown2, [s, d]));
+      if (is3) pd.dispatchWorkgroups(Math.ceil(dn / 4), Math.ceil(dn / 4), Math.ceil(dn / 4));
+      else pd.dispatchWorkgroups(Math.ceil(dn / 8), Math.ceil(dn / 8));
+      pd.end();
+    }
+  };
+  gen(shape, 0, 64, true);
+  gen(detail, 1, 32, true);
+  gen(weather2, 2, 256, false);
+  device.queue.submit([enc.finish()]);
+  await device.queue.onSubmittedWorkDone();
+  for (const u of ubos) u.destroy();
+  dummy3.destroy();
+  dummy2.destroy();
+  shape.view = shape.createView();
+  detail.view = detail.createView();
+  weather2.view = weather2.createView();
+  return { shape, detail, weather: weather2 };
+}
 
 // src/gpu/timer.js
 var GpuTimer = class {
@@ -8367,6 +12276,9 @@ var LoadUnit = class {
 
 // src/gpu/engine.js
 var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+var CLOUD_STEPS = [30, 22, 15];
+var SHADOW_N = 256;
+var SHADOW_TEXEL = 90;
 var MAX_CANVAS_PIXELS = 3e6;
 var Engine = class {
   constructor(gpu2) {
@@ -8378,7 +12290,7 @@ var Engine = class {
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true };
     this._afterSubmit = null;
   }
   async load(map2, progress = () => {
@@ -8399,10 +12311,23 @@ var Engine = class {
     this.hdrFormat = gpu2.features.has("rg11b10ufloat-renderable") ? "rg11b10ufloat" : "rgba16float";
     this.color = texture2D(device, "picture", this.cw, this.ch, this.hdrFormat, USE.target);
     this.depth = texture2D(device, "depth", this.cw, this.ch, "depth32float", GPUTextureUsage.RENDER_ATTACHMENT);
-    this.cloudDiv = 3;
+    this.cloudDiv = 4;
     this.cloudW = Math.ceil(this.cw / this.cloudDiv);
     this.cloudH = Math.ceil(this.ch / this.cloudDiv);
-    this.cloudRT = texture2D(device, "cloud picture", this.cloudW, this.cloudH, "rgba16float", USE.target);
+    this.histW = Math.max(this.cloudW, SHADOW_N);
+    this.histH = Math.max(this.cloudH, SHADOW_N);
+    const layered = (label, w, h, n) => {
+      const t = device.createTexture({ label, size: [w, h, n], format: "rgba16float", usage: USE.target });
+      t.layers = [];
+      for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: "2d", baseArrayLayer: l, arrayLayerCount: 1 }));
+      t.view = t.createView({ dimension: "2d-array" });
+      return t;
+    };
+    this.cloudMarch = layered("cloud march", this.cloudW, this.cloudH, 2);
+    this.cloudHist = [layered("clouds a", this.histW, this.histH, 3), layered("clouds b", this.histW, this.histH, 3)];
+    this.cloudCur = 0;
+    this.cloudPrev = null;
+    this.cloudQuality = 0;
     if (gpu2.readback) this.presentTex = texture2D(device, "present", this.cw, this.ch, "rgba8unorm", USE.targetRead);
     this.sim = new Sim(gpu2);
     await this.sim.load(map2, (f, text) => progress(0.05 + f * 0.5, text));
@@ -8411,8 +12336,10 @@ var Engine = class {
     this.sLin = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
     this.sLinClamp = this.sLin;
     this.sRep = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
-    this.lFrame = layout(device, "frame", [L.ubo(0, "vf")]);
-    this.bgFrame = bindGroup(device, "frame", this.lFrame, [this.frameUBO]);
+    this.sCloudPic = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+    this.lFrame = layout(device, "frame", [L.ubo(0, "vf"), L.tex(1, "vf", "float", "2d-array"), L.samp(2, "vf")]);
+    this.bgFrames = this.cloudHist.map((t, i) => bindGroup(device, "frame " + i, this.lFrame, [this.frameUBO, t.view, this.sCloudPic]));
+    this.bgFrame = this.bgFrames[0];
     const P = map2.meta.palette || {}, dustC = map2.meta.sky && map2.meta.sky.dust || [0.8, 0.6, 0.4];
     const pal = [
       [...P.rockDark || [0.5, 0.25, 0.14], P.banding === void 0 ? 1 : P.banding],
@@ -8465,6 +12392,7 @@ var Engine = class {
         this.farView[6] = kd[2];
         this.farView[7] = kd[3];
         this.farView.set(kd[4], 8);
+        if (map2.world) this.farView[6] = 0;
       }
     }
     this.grass = new Float32Array(8);
@@ -8474,7 +12402,8 @@ var Engine = class {
       this.grass.set(gs.dry || [0.56, 0.5, 0.22], 4);
       this.grass[7] = 1;
     }
-    this.lod = new TerrainLOD(map2);
+    const W = map2.world || null;
+    this.lod = new TerrainLOD(map2, W);
     {
       let lo = 1e9, hi = -1e9;
       const g = map2.ground;
@@ -8482,9 +12411,23 @@ var Engine = class {
         if (g[k] < lo) lo = g[k];
         if (g[k] > hi) hi = g[k];
       }
+      if (W) {
+        const f = new Float32Array(W.coarse.data.buffer);
+        for (let k = 0; k < f.length; k += 4 * 5) {
+          if (f[k] < lo) lo = f[k];
+          if (f[k] > hi) hi = f[k];
+        }
+      }
       this.lod.yMin = lo - 30;
       this.lod.yMax = hi + 60;
     }
+    {
+      const cn2 = W ? W.coarse.n : 1;
+      this.worldTex = texture2D(device, "the world, coarsely", cn2, cn2, "rgba32uint", USE.sampled);
+      device.queue.writeTexture({ texture: this.worldTex }, W ? W.coarse.data : new Uint32Array(4), { bytesPerRow: cn2 * 16 }, [cn2, cn2]);
+    }
+    this.worldPos = new Float32Array([W ? W.x0 : 0, W ? W.z0 : 0, W ? W.size : 0, W ? 1 : 0]);
+    this.sim.worldPos = this.worldPos;
     const verts = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) {
       verts[k++] = i;
@@ -8517,7 +12460,7 @@ var Engine = class {
     this.instVB = device.createBuffer({ label: "terrain instances", size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     this.painted = (this.look || map2.meta.look || "plain") !== "plain";
     const pn = map2.paint ? map2.n : 1;
-    this.paintTex = texture2D(device, "ground kinds", pn, pn, "rgba8unorm", USE.sampled);
+    this.paintTex = texture2D(device, "ground kinds", pn, pn, "rgba8unorm", USE.still);
     device.queue.writeTexture({ texture: this.paintTex }, map2.paint || new Uint8Array(4), { bytesPerRow: pn * 4 }, [pn, pn]);
     const noise = makeNoise(256);
     this.noiseTex = device.createTexture({ label: "noise", size: [256, 256], format: "rgba8unorm", mipLevelCount: noise.length, usage: USE.sampled });
@@ -8544,7 +12487,8 @@ var Engine = class {
       L.tex(16, "f"),
       L.tex(17, "f"),
       L.tex(18, "f"),
-      L.tex(19, "f")
+      L.tex(19, "f"),
+      L.tex(20, "vf", "uint")
     ]);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -8571,7 +12515,8 @@ var Engine = class {
         this.sim.viewAt("E", c, k),
         this.sim.viewAt("B", c, k),
         this.sim.tKind.view,
-        this.sim.viewAt("Gr", c, k)
+        this.sim.viewAt("Gr", c, k),
+        this.worldTex.view
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
@@ -8590,18 +12535,38 @@ var Engine = class {
     await this.flowers.load(map2, this.hdrFormat, depthState);
     this._seen = (x, z, s) => this.lod._visible(x, z, s);
     progress(0.8, "Preparing the sky");
-    this.cloudUBO = uniformBuffer(device, "cloud picture", 4);
-    this.lSky = layout(device, "sky", [L.tex(0, "f"), L.samp(1, "f"), L.ubo(2, "f")]);
-    this.bgSky = bindGroup(device, "sky", this.lSky, [this.cloudRT.view, this.sLin, this.cloudUBO]);
-    this.pSky = await renderPipeline(device, "sky", [this.lFrame, this.lSky], SKY_PASS, {
+    this.pSky = await renderPipeline(device, "sky", [this.lFrame], SKY_PASS, {
       targets: [{ format: this.hdrFormat }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" }
     });
-    this.lCloud = layout(device, "cloud march", [L.tex(0, "f", "float", "3d"), L.samp(1, "f")]);
+    this.cloudNoise = await makeCloudNoise(device);
+    this.groundMean = this._windowGround();
+    this._groundAt = null;
+    this.sRepTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
+    this.lCloud = layout(device, "cloud march", [L.tex(0, "f", "float", "3d"), L.tex(1, "f", "float", "3d"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "f")]);
     this.bgCloud = [];
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, [this.sim.viewAt("C", c, k), this.sLinClamp]));
-    this.pCloud = await renderPipeline(device, "cloud march", [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [{ format: "rgba16float" }] });
-    this._cloudPass = { label: "clouds", colorAttachments: [{ view: this.cloudRT.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] };
+    const cn = this.cloudNoise;
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(
+      device,
+      `cloud march ${k}.${c}`,
+      this.lCloud,
+      [this.sim.viewAt("C", c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri]
+    ));
+    const f16 = { format: "rgba16float" }, none = { format: "rgba16float", writeMask: 0 };
+    this.pCloud = await renderPipeline(device, "cloud march", [this.lFrame, this.lCloud], CLOUD_MARCH, { targets: [f16, f16] });
+    this.cloudUBO = uniformBuffer(device, "cloud history", 32);
+    this.lResolve = layout(device, "cloud history", [L.tex(0, "f", "float", "2d-array"), L.ubo(1, "f")]);
+    this.bgResolve = bindGroup(device, "cloud history", this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
+    this.pResolve = await renderPipeline(device, "cloud history", [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] });
+    this.pShadow = await renderPipeline(device, "cloud shadow", [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] });
+    this._cloudPass = { label: "clouds", colorAttachments: this.cloudMarch.layers.map((v) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })) };
+    this._resolvePass = this.cloudHist.map((t) => ({ label: "cloud history", colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
+    this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
+    this._prevVP = new Float32Array(16);
+    this._prevCU = new Float32Array(4);
+    this._prevWorld = [0, 0];
+    this._prevCam = [0, 0, 0];
+    this.cloudDrift = [0, 0];
     const fig = buildFigure();
     this.figVB = device.createBuffer({ label: "figure", size: fig.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figVB, 0, fig.vertices);
@@ -8618,6 +12583,8 @@ var Engine = class {
       depth: depthState,
       cullMode: "back"
     });
+    this.folk = new FolkDraw(this);
+    await this.folk.load(map2, this.hdrFormat, depthState);
     this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f"), L.samp(2, "f")]);
     this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri]);
     this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], PARTICLE_DRAW, {
@@ -8659,16 +12626,18 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
       this.timer.attach(this._mainPass, nS + 1);
       this.timer.attach(this._finalPass, nS + 2);
+      for (const d of this._resolvePass) this.timer.attach(d, nS + 4);
       this._tCloud = nS;
       this._tMain = nS + 1;
       this._tFinal = nS + 2;
       this._tUnit = nS + 3;
+      this._tResolve = nS + 4;
       this.clockSlot = names.indexOf("sim: water depth");
     }
     progress(1, "Ready");
@@ -8839,6 +12808,9 @@ var Engine = class {
     u[254] = this.flowers.fade3;
     u.set(this.grass, 256);
     u.set(this.farView, 368);
+    u.set(this.worldPos, 380);
+    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
+    this._skyUniforms(u, scene2, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
@@ -8846,6 +12818,7 @@ var Engine = class {
     p[2] = (w - 0.5) / this.cw;
     p[3] = (h - 0.5) / this.ch;
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
+    p[5] = scene2.hurt || 0;
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -8857,6 +12830,7 @@ var Engine = class {
     fu[6] = pl.onGround ? 0 : 1;
     fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
+    if (this.parts.folk) this.folk.prepare(cam, h);
     const c = this.counts;
     c.passes = 0;
     c.draws = 0;
@@ -8871,13 +12845,7 @@ var Engine = class {
     scene2.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene2.world, timer);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : void 0);
-    const cwv = Math.min(this.cloudW, Math.max(4, Math.ceil(w / this.cloudDiv))), chv = Math.min(this.cloudH, Math.max(4, Math.ceil(h / this.cloudDiv)));
-    const cu = this.cloudUBO.data;
-    cu[0] = cwv / this.cloudW;
-    cu[1] = chv / this.cloudH;
-    cu[2] = (cwv - 0.5) / this.cloudW;
-    cu[3] = (chv - 0.5) / this.cloudH;
-    device.queue.writeBuffer(this.cloudUBO, 0, cu);
+    const cur = this.cloudCur, prev = 1 - cur;
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass);
       c.passes++;
@@ -8885,13 +12853,37 @@ var Engine = class {
       cp.setViewport(0, 0, cwv, chv, 0, 1);
       cp.setScissorRect(0, 0, cwv, chv);
       cp.setPipeline(this.pCloud);
-      cp.setBindGroup(0, this.bgFrame);
+      cp.setBindGroup(0, this.bgFrames[prev]);
       cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       cp.draw(3);
       c.draws++;
       c.tris++;
       cp.end();
     }
+    {
+      const rp = enc.beginRenderPass(this._resolvePass[cur]);
+      c.passes++;
+      if (timer) timer.mark(this._tResolve);
+      if (this.parts.clouds) {
+        rp.setBindGroup(0, this.bgFrames[prev]);
+        rp.setViewport(0, 0, cwv, chv, 0, 1);
+        rp.setScissorRect(0, 0, cwv, chv);
+        rp.setPipeline(this.pResolve);
+        rp.setBindGroup(1, this.bgResolve);
+        rp.draw(3);
+        c.draws++;
+        rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1);
+        rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
+        rp.setPipeline(this.pShadow);
+        rp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
+        rp.setBindGroup(2, this.bgResolve);
+        rp.draw(3);
+        c.draws++;
+      }
+      rp.end();
+    }
+    this.bgFrame = this.bgFrames[cur];
+    this.cloudCur = prev;
     const mp = enc.beginRenderPass(this._mainPass);
     c.passes++;
     if (timer) timer.mark(this._tMain);
@@ -8908,6 +12900,7 @@ var Engine = class {
       c.draws += this.flowers.draws;
       c.tris += this.flowers.tris;
     }
+    if (this.parts.folk) this.folk.drawSolid(mp, c);
     if (nInst) {
       mp.setPipeline(this.pTerrain);
       mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
@@ -8927,9 +12920,9 @@ var Engine = class {
       c.draws++;
       c.tris += this.figCount / 3;
     }
+    if (this.parts.folk) this.folk.drawShadows(mp, c);
     if (this.parts.sky) {
       mp.setPipeline(this.pSky);
-      mp.setBindGroup(1, this.bgSky);
       mp.draw(3);
       c.draws++;
       c.tris++;
@@ -8962,6 +12955,7 @@ var Engine = class {
       c.draws++;
       c.tris += 96;
     }
+    if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
     let after = null;
     this._finalPass.colorAttachments[0].view = gpu2.readback ? this.presentTex.view : gpu2.context.getCurrentTexture().createView();
@@ -8986,6 +12980,163 @@ var Engine = class {
       });
     }
   }
+  // The window has moved through the world by (dx, dz) metres (the map's arrays are already moved along and
+  // filled): everything on the GPU that is held in window coordinates moves along with it.
+  shift(dx, dz) {
+    const map2 = this.map, n = map2.n, sim = this.sim;
+    sim.shift(dx, dz);
+    if (map2.paint) {
+      const di = Math.round(dx / map2.cell), dj = Math.round(dz / map2.cell), enc = this.device.createCommandEncoder({ label: "ground kinds move" }), sc = sim.scratch["rgba8unorm"];
+      enc.copyTextureToTexture({ texture: this.paintTex, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: sc, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [n - Math.abs(di), n - Math.abs(dj), 1]);
+      enc.copyTextureToTexture({ texture: sc }, { texture: this.paintTex }, [n, n, 1]);
+      this.device.queue.submit([enc.finish()]);
+      const rects = [];
+      if (di > 0) rects.push([n - di, 0, di, n]);
+      else if (di < 0) rects.push([0, 0, -di, n]);
+      if (dj > 0) rects.push([0, n - dj, n, dj]);
+      else if (dj < 0) rects.push([0, 0, n, -dj]);
+      for (const [i0, j0, w, h] of rects) {
+        const d = new Uint8Array(w * h * 4);
+        for (let j = 0; j < h; j++) d.set(map2.paint.subarray(((j0 + j) * n + i0) * 4, ((j0 + j) * n + i0 + w) * 4), j * w * 4);
+        this.device.queue.writeTexture({ texture: this.paintTex, origin: [i0, j0, 0] }, d, { bytesPerRow: w * 4 }, [w, h]);
+      }
+    }
+    this.worldPos[0] += dx;
+    this.worldPos[1] += dz;
+    this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    this.plants.reload(map2.plants);
+    this.flowers.shift(dx, dz);
+    this.folk.shift(dx, dz);
+  }
+  // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
+  _skyUniforms(u, scene2, cwv, chv) {
+    const cam = scene2.camera, sky = scene2.sky, cl = sky.clouds || {}, wsky = scene2.world.sky || {}, fx2 = this.skyFx;
+    const W = this.histW, H = this.histH, wpos = this.worldPos, wx = wpos ? wpos[0] : u[380], wz = wpos ? wpos[1] : u[381];
+    if (!this._groundAt || this._groundAt[0] !== wx || this._groundAt[1] !== wz) {
+      this._groundTo = this._windowGround();
+      this._groundAt = [wx, wz];
+    }
+    this.groundMean += (this._groundTo - this.groundMean) * Math.min(1, (scene2.dt || 1 / 30) / 12);
+    u[384] = cwv / W;
+    u[385] = chv / H;
+    u[386] = (cwv - 0.5) / W;
+    u[387] = (chv - 0.5) / H;
+    const base = this.groundMean + (cl.base || 900), sd = sky.sunDir, k = Math.max(base - 280 - cam.y, 0) / Math.max(sd[1], 0.12);
+    const half = SHADOW_N * SHADOW_TEXEL / 2;
+    const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
+    u[388] = ox;
+    u[389] = oz;
+    u[390] = 1 / (W * SHADOW_TEXEL);
+    u[391] = 1 / (H * SHADOW_TEXEL);
+    this._skyPowers(scene2.world);
+    const dr = this.cloudDrift;
+    u[392] = dr[0];
+    u[393] = dr[1];
+    const cloudy = wsky.cloudiness === void 0 ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
+    u[394] = Math.min(1, Math.max(0, (cl.cover === void 0 ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
+    u[395] = Math.min(1, Math.max(0, (cl.type === void 0 ? 0.5 : cl.type) + 0.45 * squall));
+    u[396] = base;
+    u[397] = cl.thick || 900;
+    u[398] = cl.sigma || 0.03;
+    u[399] = CLOUD_STEPS[this.cloudQuality] || CLOUD_STEPS[0];
+    u[400] = fx2.storm[0] - wx;
+    u[401] = fx2.storm[1] - wz;
+    u[402] = fx2.storm[2];
+    u[403] = fx2.storm[3];
+    u.set(fx2.whirl, 404);
+    u.set(fx2.push, 408);
+    u.set(fx2.lag, 412);
+    const r = this.cloudUBO.data;
+    const moved = Math.hypot(cam.x - this._prevCam[0], cam.y - this._prevCam[1], cam.z - this._prevCam[2]);
+    const shiftX = wx - this._prevWorld[0], shiftZ = wz - this._prevWorld[1];
+    const fresh = !this.cloudPrev || moved > 400 + Math.hypot(shiftX, shiftZ);
+    r.set(this._prevVP, 0);
+    r.set(this._prevCU, 16);
+    r[20] = shiftX;
+    r[21] = shiftZ;
+    r[22] = 0.12;
+    r[23] = fresh ? 0 : 1;
+    r[24] = W;
+    r[25] = H;
+    r[26] = cwv;
+    r[27] = chv;
+    r[28] = ox;
+    r[29] = oz;
+    r[30] = SHADOW_TEXEL;
+    r[31] = 0;
+    this.device.queue.writeBuffer(this.cloudUBO, 0, r);
+    this._prevVP.set(cam.viewProj);
+    this._prevCU[0] = u[384];
+    this._prevCU[1] = u[385];
+    this._prevCU[2] = u[386];
+    this._prevCU[3] = u[387];
+    this._prevWorld[0] = wx;
+    this._prevWorld[1] = wz;
+    this._prevCam[0] = cam.x;
+    this._prevCam[1] = cam.y;
+    this._prevCam[2] = cam.z;
+    this.cloudPrev = true;
+  }
+  // The mean height of the land in the window (not below the sea).
+  _windowGround() {
+    const g = this.map.ground;
+    let sum = 0, n = 0;
+    for (let k = 0; k < g.length; k += 13) {
+      sum += g[k];
+      n++;
+    }
+    return Math.max(sum / Math.max(n, 1), this.map.meta.seaLevel || 0);
+  }
+  // What the powers have done to the clouds over them, summed a frame at a time: the storm the lightning power
+  // builds (it grows while held and dies away slowly after; kept in world metres, so the window may move under it),
+  // how far each whirl has turned the clouds, each driven wind pushed them, and each bubble of bent time held them
+  // back (each kept with its slot: a power let go keeps the slot it had, or takes the first one, as the held one did).
+  // (Once a step of the simulation, drawn or not; with the clouds' drift along the prevailing wind, faster aloft.)
+  _skyPowers(world2) {
+    const fx2 = this.skyFx, b = world2.brushes, sk = world2.sky || {}, st = fx2.storm, dt = world2.dt || 1 / 30;
+    const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
+    const wb = world2.windBase || world2.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world2.wind[0], world2.wind[1]) * 1.6 + 1.5;
+    const dr = this.cloudDrift;
+    dr[0] = (dr[0] + wb[0] / wbl * sp * dt) % 32768;
+    dr[1] = (dr[1] + wb[1] / wbl * sp * dt) % 32768;
+    const rc = sk.rainCall || 0;
+    if (rc > 0) {
+      const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
+      if (st[3] < 0.01) {
+        st[0] = x;
+        st[1] = z;
+      } else {
+        const k = Math.min(1, dt * 0.4);
+        st[0] += (x - st[0]) * k;
+        st[1] += (z - st[1]) * k;
+      }
+      st[2] = 2600;
+      st[3] = st[3] < rc ? Math.min(rc, st[3] + dt * 0.12) : Math.max(rc, st[3] - dt / 40);
+    } else st[3] = Math.max(0, st[3] - dt / 40);
+    const wl = world2.whirls;
+    for (let i = 0; i < 4; i++) {
+      const v = wl ? wl[i * 4 + 3] : 0;
+      fx2.whirl[i] = v > 0 ? (fx2.whirl[i] + dt * 0.22 * Math.min(v / 25, 1.6)) % (Math.PI * 128) : 0;
+    }
+    let ns = 0, m = 0;
+    for (let i = 0; i < 8; i++) {
+      const k = i * 12, kind = b[k + 3], s = b[k + 6];
+      if (s <= 0) continue;
+      if (kind === 1 && b[k + 7] < 0.5 && ns < 4) {
+        fx2.push[ns] = Math.min(fx2.push[ns] + s * 0.7 * dt, 2500);
+        ns++;
+      } else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && ns < 4) {
+        fx2.push[ns] = 0;
+        ns++;
+      } else if (kind === 16 && m < 4) {
+        const md = Math.round(b[k + 7]), rate = md === 0 ? s : md === 1 ? -s : md === 2 ? 1 + 1.5 * s : 0.98;
+        fx2.lag[m] = Math.max(-3e3, Math.min(3e3, fx2.lag[m] + sp * rate * dt));
+        m++;
+      }
+    }
+    for (let i = ns; i < 4; i++) fx2.push[i] = 0;
+    for (let i = m; i < 4; i++) fx2.lag[i] = 0;
+  }
   // Runs the simulation alone, without drawing (tests, and settling a map while loading).
   async simulate(steps, world2) {
     for (let i = 0; i < steps; i++) {
@@ -8993,6 +13144,7 @@ var Engine = class {
       world2.time += world2.dt;
       this.flowers.markGrown(world2.brushes);
       this.sim.step(enc, world2);
+      this._skyPowers(world2);
       this.device.queue.submit([enc.finish()]);
       this.sim.afterSubmit();
       if ((i & 7) === 7) await this.device.queue.onSubmittedWorkDone();
@@ -9005,6 +13157,7 @@ var Engine = class {
     this.unit?.destroy();
     this.plants?.destroy();
     this.flowers?.destroy();
+    this.folk?.destroy();
     for (const k of Object.keys(this)) {
       const v = this[k];
       if (v && typeof v.destroy === "function" && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy();
@@ -9206,6 +13359,15 @@ var Benchmark = class {
   get special() {
     return this.cost || this.ladder;
   }
+  // The world's window moved by (dx, dz) metres: every place in the script is now that much nearer the corner.
+  shift(dx, dz) {
+    const m = (q) => q && [q[0] - dx, q[1] - dz, ...q.slice(2)];
+    for (const s of this.script) {
+      if (s.at) s.at = m(s.at);
+      if (s.go) s.go = s.go.map(m);
+      if (s.fly) s.fly = { ...s.fly, to: m(s.fly.to), back: m(s.fly.back) };
+    }
+  }
   // Call at the start of each frame; returns the driver to use as input.
   frame(dt, nowMs, player2, camera2) {
     this.elapsed += dt;
@@ -9334,18 +13496,18 @@ var Benchmark = class {
   }
   report() {
     const n = this.n, info = this.h.info();
-    const pick = (arr, f) => {
+    const pick2 = (arr, f) => {
       const out = [];
       for (let i = 10; i < n; i++) if (f(i)) out.push(arr[i]);
       return out;
     };
     const play2 = (i) => this.mode[i] === PLAY;
-    const iv = summarize(pick(this.interval, play2)), js = summarize(pick(this.js, play2));
-    const tot = summarize(pick(this.total, (i) => play2(i) && this.total[i] > 0));
+    const iv = summarize(pick2(this.interval, play2)), js = summarize(pick2(this.js, play2));
+    const tot = summarize(pick2(this.total, (i) => play2(i) && this.total[i] > 0));
     const target = info.target, refresh = info.refresh, ref = info.ref, unitRef = info.unitRef;
     const isLate = (v) => v > target + refresh * 0.5;
-    const lateIv = pick(this.interval, play2).filter(isLate).length;
-    const lateGpu = pick(this.total, (i) => play2(i) && this.total[i] > target).length;
+    const lateIv = pick2(this.interval, play2).filter(isLate).length;
+    const lateGpu = pick2(this.total, (i) => play2(i) && this.total[i] > target).length;
     const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2), pc = (v) => Math.round(100 * v) + "%";
     const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(Math.floor(t % 60)).padStart(2, "0");
     const clockOf = (a, b) => {
@@ -9356,12 +13518,12 @@ var Benchmark = class {
     const L2 = [];
     L2.push(`=== BIOMES ${info.title || "BENCH"} build ${info.build} ${(/* @__PURE__ */ new Date()).toISOString()} ===`);
     for (const l of info.lines) L2.push(l);
-    const secs = pick(this.interval, play2).reduce((a, b) => a + b, 0) / 1e3;
+    const secs = pick2(this.interval, play2).reduce((a, b) => a + b, 0) / 1e3;
     L2.push(`overall (the route, governor at work): ${f1(secs)} s, ${iv.n} frames, ${f2(iv.n / secs)} fps; late frames ${lateIv} (${f2(100 * lateIv / Math.max(1, iv.n))} %); GPU not done within ${f1(target)} ms: ${lateGpu} (${f2(100 * lateGpu / Math.max(1, tot.n))} %); hitches over 50 ms: ${this.hitches.length}`);
     L2.push(`frame interval ms: p50 ${f1(iv.p50)} p95 ${f1(iv.p95)} p99 ${f1(iv.p99)} max ${f1(iv.max)}`);
     L2.push(`start of frame to GPU finished, ms: p50 ${f1(tot.p50)} p95 ${f1(tot.p95)} p99 ${f1(tot.p99)} max ${f1(tot.max)}`);
     L2.push(`page work ms: mean ${f2(js.mean)} p95 ${f2(js.p95)} max ${f1(js.max)}`);
-    const bz = summarize(pick(this.busy, (i) => play2(i) && this.busy[i] > 0));
+    const bz = summarize(pick2(this.busy, (i) => play2(i) && this.busy[i] > 0));
     if (bz.n) {
       const ck = clockOf(10, n);
       L2.push(`GPU at work per frame (its own stopwatch), ms: mean ${f1(bz.mean)} p50 ${f1(bz.p50)} p95 ${f1(bz.p95)} max ${f1(bz.max)} = ${pc(bz.mean / target)} of the frame`);
@@ -9380,8 +13542,8 @@ var Benchmark = class {
     }
     L2.push("resolution held (MP: share of time): " + [...hist.entries()].sort((a, b) => b[0] - a[0]).map(([k, v]) => `${k}: ${Math.round(100 * v / mpN)}%`).join("  ") + `  (mean ${f2(mpSum / Math.max(1, mpN))} MP)`);
     L2.push(`particles held (full / half / quarter): ${hp.map((v) => pc(v / Math.max(1, mpN))).join(" / ")};  simulation held (every frame / in turns of 2 / in turns of 4): ${hs.map((v) => pc(v / Math.max(1, mpN))).join(" / ")}`);
-    const cv = summarize(pick(this.cover, play2));
-    L2.push(`see-through layers (particle cards, in screens covered): mean ${f2(cv.mean)} p95 ${f2(cv.p95)} max ${f2(cv.max)}; frames over 3 screens: ${f2(100 * pick(this.cover, play2).filter((v) => v > 3).length / Math.max(1, cv.n))} %`);
+    const cv = summarize(pick2(this.cover, play2));
+    L2.push(`see-through layers (particle cards, in screens covered): mean ${f2(cv.mean)} p95 ${f2(cv.p95)} max ${f2(cv.max)}; frames over 3 screens: ${f2(100 * pick2(this.cover, play2).filter((v) => v > 3).length / Math.max(1, cv.n))} %`);
     L2.push("-- minute by minute: fps | late % | GPU finished p50/p95 | GPU at work ms | clock | work at full clock ms | page ms | MP --");
     let acc = 0, start = 10, minute = 0;
     for (let i = 10; i <= n; i++) {
@@ -9732,6 +13894,11 @@ var Sound = class {
       this.hum.gain.setValueAtTime(0.7, t);
       this.hum.gain.exponentialRampToValueAtTime(1e-4, t + 0.8);
     }
+  }
+  // A blow that reaches the player (an arrow, a stone, a spear, a bite): a short dull thud.
+  thud() {
+    if (!this.ctx || this.ctx.state !== "running") return;
+    this._hit("tap", 170, 1.3, 0.95, 0.2);
   }
   // Something passing through space (a blink, a walk through a hole): a rising rush of air.
   whoosh(strength = 1) {
@@ -10200,6 +14367,1470 @@ function quickScript(seconds = 12) {
   ];
 }
 
+// src/game/folk.js
+var MAX_CREATURES2 = 256;
+var CREATURE_FLOATS2 = 24;
+var MAX_HOUSES2 = 96;
+var HOUSE_FLOATS2 = 16;
+var MAX_SHOTS2 = 64;
+var SHOT_FLOATS2 = 8;
+var SLOT_HOUSE = MAX_CREATURES2;
+var SLOT_SHOT = MAX_CREATURES2 + MAX_HOUSES2;
+var VILLAGER = 0;
+var CHILD = 1;
+var SPEAR = 2;
+var ARCHER = 3;
+var DEER = 10;
+var WOLF = 11;
+var GOAT = 12;
+var CAMEL = 13;
+var BISON = 14;
+var HORSE = 15;
+var RABBIT = 16;
+var BEAR = 17;
+var BIRD = 18;
+var SHEEP = 19;
+var KINDS = {
+  [VILLAGER]: { person: true, h: 1.7, walk: 1.3, run: 5, knock: 20, hp: 1, react: "flee", shy: 0 },
+  [CHILD]: { person: true, h: 1.15, walk: 1.2, run: 4.2, knock: 14, hp: 0.7, react: "flee", shy: 0 },
+  [SPEAR]: { person: true, h: 1.75, walk: 1.4, run: 5.6, knock: 23, hp: 1.5, react: "fight", shy: 0, reach: 2.5, armed: true },
+  [ARCHER]: { person: true, h: 1.72, walk: 1.4, run: 5.4, knock: 21, hp: 1.1, react: "fight", shy: 0, range: [16, 40], armed: true },
+  [DEER]: { h: 1.5, walk: 1.3, run: 11, knock: 22, hp: 1, react: "flee", shy: 40 },
+  [WOLF]: { h: 0.85, walk: 1.6, run: 9.5, knock: 16, hp: 1, react: "fight", shy: 0, reach: 1.9, bite: 5, hunter: 9 },
+  [GOAT]: { h: 0.9, walk: 1, run: 7, knock: 14, hp: 0.8, react: "charge", shy: 18, reach: 1.5, bite: 5 },
+  [CAMEL]: { h: 2.2, walk: 1.2, run: 7, knock: 34, hp: 1.6, react: "flee", shy: 14 },
+  [BISON]: { h: 1.8, walk: 1.1, run: 9, knock: 40, hp: 2.2, react: "charge", shy: 12, reach: 2.2, bite: 10 },
+  [HORSE]: { h: 1.7, walk: 1.5, run: 13, knock: 30, hp: 1.5, react: "flee", shy: 25 },
+  [RABBIT]: { h: 0.35, walk: 1, run: 9, knock: 9, hp: 0.35, react: "flee", shy: 16 },
+  [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: "fight", shy: 0, reach: 2.3, bite: 9, hunter: 7 },
+  [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: "flee", shy: 25, bird: true },
+  [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: "flee", shy: 9 }
+};
+var HOUSE = {
+  0: { w: [5, 7], d: [4, 6], h: [2.6, 3.2], fuel: 0.35 },
+  1: { w: [5, 7], d: [4.5, 6], h: [2.5, 2.9], fuel: 1 },
+  2: { w: [5.5, 7.5], d: [4.5, 6], h: [2.8, 3.3], fuel: 1 },
+  3: { w: [9, 11], d: [6.5, 8], h: [4.2, 5], fuel: 1 },
+  4: { w: [2.2, 2.4], d: [2.2, 2.4], h: [1, 1.1], fuel: 0 },
+  5: { w: [4, 5], d: [4, 5], h: [2.4, 2.9], fuel: 0.8 }
+};
+var PLACES3 = {
+  desert: {
+    villages: 0.32,
+    houses: [4, 0, 0, 5, 0, 0, 5, 0],
+    stock: [GOAT, GOAT, CAMEL],
+    snow: 0,
+    herds: [[CAMEL, 3, 6, 3], [GOAT, 4, 8, 3], [RABBIT, 2, 4, 2], [WOLF, 3, 5, 2], [BIRD, 3, 6, 2]]
+  },
+  snow: {
+    villages: 0.26,
+    houses: [1, 1, 5, 1, 1, 5, 1],
+    stock: [SHEEP],
+    snow: 1,
+    herds: [[DEER, 4, 8, 3], [GOAT, 3, 6, 2], [WOLF, 3, 6, 2], [BEAR, 1, 1, 1], [RABBIT, 2, 4, 2], [BIRD, 3, 6, 2]]
+  },
+  prairie: {
+    villages: 0.4,
+    houses: [4, 2, 3, 2, 2, 2, 2],
+    stock: [SHEEP, SHEEP, HORSE],
+    snow: 0,
+    herds: [[BISON, 6, 12, 3], [HORSE, 4, 8, 2], [DEER, 3, 6, 2], [RABBIT, 3, 6, 2], [WOLF, 2, 4, 2], [BIRD, 4, 8, 2]]
+  }
+};
+var VCELL = 1152;
+var NEAR = 1100;
+var FAR2 = 1500;
+var HERD_NEAR = [260, 620];
+var HERD_FAR = 950;
+var HERDS_MOST = 5;
+var DRAW_FAR = 650;
+var G2 = 9.8;
+var hash = (a, b, c) => {
+  let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519);
+  h = Math.imul(h ^ h >>> 13, 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+};
+var rngOf = (seed) => {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = s + 1831565813 >>> 0;
+    let t = s;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+};
+var rnd2 = Math.random;
+var pick = (a, r = rnd2) => a[Math.floor(r() * a.length) % a.length];
+var lerpA = (a, b, t) => {
+  let d = b - a;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return a + d * t;
+};
+var yawTo = (dx, dz) => Math.atan2(dx, -dz);
+var Folk = class {
+  constructor(map2) {
+    this.map = map2;
+    this.place = PLACES3[map2.meta.id] || null;
+    this.creatures = [];
+    this.houses = [];
+    this.shots = [];
+    this.herds = [];
+    this.villages = [];
+    this.state = /* @__PURE__ */ new Map();
+    this.hits = [];
+    this.freeSlots = [];
+    for (let i = MAX_CREATURES2 - 1; i >= 0; i--) this.freeSlots.push(i);
+    this.houseSlots = [];
+    for (let i = MAX_HOUSES2 - 1; i >= 0; i--) this.houseSlots.push(SLOT_HOUSE + i);
+    this.shotSlots = [];
+    for (let i = MAX_SHOTS2 - 1; i >= 0; i--) this.shotSlots.push(SLOT_SHOT + i);
+    this.herdClock = 0;
+    this.fuelDue = [];
+    this._resetGen = -1;
+    this._seq = 0;
+    this.seen = { village: false, fight: false };
+    this.news = [];
+    this.enabled = !!this.place;
+    if (this.enabled) this._plan();
+  }
+  get origin() {
+    const W = this.map.world;
+    return W ? [W.x0, W.z0] : [0, 0];
+  }
+  // ---- where the villages stand (world m): every square of the world may hold one, on dry gentle land (as the
+  // coarse world has it); and one near the start, on the map itself, in the way the player first looks
+  _plan() {
+    const map2 = this.map, W = map2.world, P = this.place, seed = (map2.meta.seed || 7) | 0;
+    if (W) {
+      const cw = W.coarse, n = cw.n, c = W.size / n, f = cw.f || (cw.f = new Float32Array(cw.data.buffer)), u = cw.data;
+      const at = (x, z) => {
+        const i = clamp(Math.floor(x / c), 0, n - 1), j = clamp(Math.floor(z / c), 0, n - 1);
+        return (j * n + i) * 4;
+      };
+      const hAt = (x, z) => f[at(x, z)];
+      const home = map2.meta.home || [0, 0], hs = map2.size;
+      const cells = Math.floor(W.size / VCELL);
+      for (let cj = 0; cj < cells; cj++) for (let ci = 0; ci < cells; ci++) {
+        if (hash(ci, cj, seed * 3 + 1) > P.villages) continue;
+        for (let t = 0; t < 8; t++) {
+          const x = (ci + 0.12 + 0.76 * hash(ci, cj, seed + 10 + t)) * VCELL, z = (cj + 0.12 + 0.76 * hash(ci, cj, seed + 40 + t)) * VCELL;
+          if (x > home[0] - 200 && x < home[0] + hs + 200 && z > home[1] - 200 && z < home[1] + hs + 200) continue;
+          const h0 = hAt(x, z);
+          let ok = true;
+          for (const [ox2, oz2] of [[60, 0], [-60, 0], [0, 60], [0, -60], [42, 42], [-42, -42], [42, -42], [-42, 42]]) {
+            const k = at(x + ox2, z + oz2);
+            if (Math.abs(f[k] - h0) > 7 || f[k + 1] > 0.05 || (u[k + 3] & 255) > 140) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok && f[at(x, z) + 1] <= 0.05) {
+            this.villages.push({ id: ci + "," + cj, x, z, seed: Math.floor(hash(ci, cj, seed + 99) * 1e9) });
+            break;
+          }
+        }
+      }
+    }
+    const [ox, oz] = this.origin, st = map2.meta.start || [map2.size / 2, map2.size / 2], yaw0 = map2.meta.startYaw || 0;
+    const spot = this._homeSpot(st[0], st[1], yaw0);
+    if (spot) this.villages.push({ id: "home", x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true });
+  }
+  _homeSpot(sx, sz, yaw0) {
+    const tries = [];
+    for (const r of [150, 190, 240, 300, 370, 450]) for (let a = 0; a <= 180; a += 15) for (const s of a ? [1, -1] : [1]) tries.push([r, yaw0 + s * a * Math.PI / 180, a + r / 20]);
+    tries.sort((p, q) => p[2] - q[2]);
+    for (const [r, a] of tries) {
+      const x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
+      if (this._flatDry(x, z, 34, 5)) return [x, z];
+    }
+    return null;
+  }
+  // Dry, gentle land over a round of radius r here (the map as built: heights within `rise` m, no water nor lake ice)
+  _flatDry(x, z, r, rise) {
+    const map2 = this.map;
+    if (!map2.inside(x, z, r + 30)) return false;
+    let lo = 1e9, hi = -1e9;
+    for (let k = 0; k < 13; k++) {
+      const a = k * 2.4, rr = k === 0 ? 0 : r * (k < 7 ? 0.5 : 1);
+      const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, h = map2.solidAt(px, pz);
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+      if (this._water(px, pz) > 0.03 || this._ice(px, pz) > 0.05) return false;
+    }
+    return hi - lo <= rise;
+  }
+  _water(x, z) {
+    const m = this.map;
+    return m._bilinear(m.layers, x, z, 4, 3);
+  }
+  _ice(x, z) {
+    const m = this.map;
+    return m.ice ? m._bilinear(m.ice, x, z) : 0;
+  }
+  // ---- the frame
+  // ctx: { dt, player, cam: {x, y, z}, powers, sim, world }
+  update(ctx) {
+    this.hits.length = 0;
+    this.news.length = 0;
+    if (!this.enabled) return;
+    const { player: player2, sim } = ctx, dt = ctx.dt;
+    if (sim.resetGen !== this._resetGen) {
+      if (this._resetGen !== -1) this._clearAll(true);
+      this._resetGen = sim.resetGen;
+    }
+    this.tick(dt);
+    this._villages(player2, sim);
+    this.herdClock -= dt;
+    if (this.herdClock <= 0) {
+      this.herdClock = 2 + rnd2() * 2;
+      this._roam(player2);
+    }
+    if (this.fuelDue.length) {
+      sim.addFuel(this.fuelDue.splice(0, 64));
+    }
+    const sense = this._sense(ctx);
+    for (const h of this.houses) this._house(h, dt, ctx, sense);
+    for (const g of this.herds) this._herd(g, dt, player2);
+    for (let i = this.creatures.length - 1; i >= 0; i--) {
+      const c = this.creatures[i];
+      this._creature(c, dt, ctx, sense);
+      if (c.gone) this._remove(c, i);
+    }
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i];
+      this._shot(s, dt, ctx);
+      if (s.gone) {
+        this.shotSlots.push(s.slot);
+        this.shots.splice(i, 1);
+      }
+    }
+    this._ask(sim);
+  }
+  // What the powers are doing this frame, worked out once for everyone: brushes that hurt and that only puzzle,
+  // strikes, the black hole, mist, the portals
+  _sense(ctx) {
+    const { powers: powers2, player: player2 } = ctx, b = powers2.b, harm = [], odd = [];
+    for (let i = 0; i < 8; i++) {
+      const o = i * 12, kind = b[o + 3], s = b[o + 6];
+      if (kind === 0 || s <= 0) continue;
+      const x = b[o], z = b[o + 1], r = b[o + 2];
+      if (r > 400) continue;
+      const dir = b[o + 4] !== 0 || b[o + 5] !== 0;
+      const bad = kind === 2 || kind === 5 || kind === 6 || kind === 15 && s > 0.2 || kind === 4 && (b[o + 11] >= -0.05 || s > 2.2) || kind === 1 && s > 22 || kind === 3 && (dir && s > 0.25 || s > 1.5);
+      (bad ? harm : odd).push({ x, z, r, kind, s });
+    }
+    for (const t of powers2.thunder) harm.push({ x: t.x, z: t.z, r: 6, kind: 6, s: 1, strike: true });
+    const fg = powers2.fogs;
+    for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) odd.push({ x: fg[i * 4], z: fg[i * 4 + 1], r: fg[i * 4 + 2], kind: "mist", s: fg[i * 4 + 3] });
+    const pt = powers2.portals;
+    if (pt[3] > 0) {
+      odd.push({ x: pt[0], z: pt[1], r: pt[2] + 5, kind: "portal", s: 1 });
+      if (pt[7] > 0) odd.push({ x: pt[4], z: pt[5], r: pt[2] + 5, kind: "portal", s: 1 });
+    }
+    if (powers2.blink) odd.push({ x: powers2.blink.x, z: powers2.blink.z, r: 6, kind: "blink", s: 1 });
+    const hole = powers2.hole;
+    if (hole.on) harm.push({ x: hole.x, z: hole.z, r: hole.reach, kind: "hole", s: 1 });
+    const alt = player2.y - this.map.solidAt(player2.x, player2.z);
+    if (player2.flying && alt > 2.5 && alt < 40) odd.push({ x: player2.x, z: player2.z, r: 10, kind: "flyer", s: 1 });
+    return { harm, odd, hole: hole.on ? hole : null };
+  }
+  // ---- villages come to life near the player and are put away far from it
+  _villages(player2, sim) {
+    const [ox, oz] = this.origin, map2 = this.map;
+    for (const v of this.villages) {
+      const x = v.x - ox, z = v.z - oz, d = Math.hypot(x - player2.x, z - player2.z);
+      if (!v.on && !v.none && d < NEAR && map2.inside(x, z, 90)) {
+        if (!v.firm) {
+          v.firm = true;
+          if (!this._flatDry(x, z, 34, 6)) {
+            let to = null;
+            for (let rr = 70; rr <= 420 && !to; rr += 50) for (let k = 0; k < 12 && !to; k++) {
+              const a = k / 12 * Math.PI * 2 + rr * 0.01, tx = x + Math.cos(a) * rr, tz = z + Math.sin(a) * rr;
+              if (this._flatDry(tx, tz, 34, 6)) to = [tx, tz];
+            }
+            if (!to) {
+              v.none = true;
+              continue;
+            }
+            v.x += to[0] - x;
+            v.z += to[1] - z;
+            continue;
+          }
+        }
+        this._wake(v, x, z);
+      } else if (v.on && (d > FAR2 || !map2.inside(x, z, 70))) this._sleep(v);
+    }
+  }
+  _wake(v, x, z) {
+    const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0 };
+    this.state.set(v.id, st);
+    const r = rngOf(v.seed), P = this.place, map2 = this.map;
+    const styles = P.houses, n = 4 + Math.floor(r() * (styles.length - 3));
+    v.on = true;
+    v.lx = x;
+    v.lz = z;
+    v.houses = [];
+    v.people = [];
+    v.angry = st.angry || 0;
+    v.fear = 0;
+    const placed = [];
+    for (let i = 0; i < n && this.houseSlots.length; i++) {
+      const style = styles[i % styles.length], H = HOUSE[style];
+      const w = H.w[0] + r() * (H.w[1] - H.w[0]), dd = H.d[0] + r() * (H.d[1] - H.d[0]), hh = H.h[0] + r() * (H.h[1] - H.h[0]);
+      let a = i / n * Math.PI * 2 + (r() - 0.5) * 0.5, rad = style === 4 ? r() * 4 : 13 + n * 2.2 + r() * 10;
+      let hx = x + Math.cos(a) * rad, hz = z + Math.sin(a) * rad, ok = false;
+      for (let t = 0; t < 6 && !ok; t++) {
+        ok = placed.every((p) => Math.hypot(p.x - hx, p.z - hz) > p.rad + Math.max(w, dd) / 2 + 3);
+        if (!ok) {
+          rad += 5;
+          hx = x + Math.cos(a) * rad;
+          hz = z + Math.sin(a) * rad;
+        }
+      }
+      if (!ok) continue;
+      const yaw = yawTo(x - hx, z - hz) + (style === 4 ? r() * 6.3 : 0), cy = Math.cos(yaw), sy = Math.sin(yaw);
+      let lo = 1e9, hi = -1e9, wet = 0;
+      for (const [cx, cz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const px = hx + cx * w / 2 * cy - cz * dd / 2 * sy, pz = hz + cx * w / 2 * sy + cz * dd / 2 * cy, h2 = map2.solidAt(px, pz);
+        lo = Math.min(lo, h2);
+        hi = Math.max(hi, h2);
+        wet = Math.max(wet, this._water(px, pz), this._ice(px, pz));
+      }
+      if (hi - lo > 3.5 || wet > 0.05) continue;
+      const h = {
+        v,
+        i,
+        style,
+        x: hx,
+        z: hz,
+        y: hi - 0.15,
+        yaw,
+        w,
+        d: dd,
+        hh,
+        seed: r(),
+        found: hi - lo + 0.5,
+        rad: Math.max(w, dd) / 2,
+        damage: st.damage[i] || 0,
+        burnt: st.burnt[i] || 0,
+        char: st.burnt[i] || 0,
+        fire: 0,
+        ice: 0,
+        snowRoof: P.snow,
+        slot: this.houseSlots.pop(),
+        since: -1
+      };
+      h.since = this._seq;
+      placed.push(h);
+      this.houses.push(h);
+      v.houses.push(h);
+      if (H.fuel > 0 && h.burnt < 0.5) {
+        const c = map2.cell, i0 = Math.floor((hx - h.rad) / c), j0 = Math.floor((hz - h.rad) / c), cells = Math.min(8, Math.ceil(h.rad * 2 / c) + 1);
+        this.fuelDue.push([i0, j0, cells, cells, H.fuel]);
+      }
+    }
+    const nh = v.houses.filter((h) => h.style !== 4).length;
+    const want = st.pop !== null ? st.pop : Math.round(nh * (1.6 + r() * 0.8));
+    const kinds = [];
+    for (let i = 0; i < want; i++) {
+      const k = i === 0 ? SPEAR : i === 1 && nh >= 3 ? ARCHER : i % 5 === 3 ? SPEAR : i % 7 === 5 ? ARCHER : i % 4 === 2 ? CHILD : VILLAGER;
+      kinds.push(k);
+    }
+    for (const k of kinds) {
+      const h = v.houses.length ? pick(v.houses, r) : null, a = r() * 6.3, rr = h ? h.rad + 2 + r() * 5 : r() * 20;
+      const c = this._spawn(k, (h ? h.x : x) + Math.cos(a) * rr, (h ? h.z : z) + Math.sin(a) * rr, { village: v, brave: k === VILLAGER && r() < 0.3 });
+      if (c) v.people.push(c);
+    }
+    if (st.pop === null) st.pop = want;
+    const nStock = st.stock !== void 0 ? st.stock : 3 + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
+    for (let i = 0; i < nStock; i++) {
+      const c = this._spawn(i % 3 === 2 ? pick(P.stock, r) : sk, x + Math.cos(pa) * pr + (r() - 0.5) * 14, z + Math.sin(pa) * pr + (r() - 0.5) * 14, { village: v, stock: true });
+      if (c) v.people.push(c);
+    }
+    st.stock = nStock;
+  }
+  _sleep(v) {
+    const st = this.state.get(v.id);
+    st.damage = v.houses.map((h) => h.damage);
+    st.burnt = [];
+    for (const h of v.houses) st.burnt[h.i] = h.burnt;
+    const dmg = [];
+    for (const h of v.houses) dmg[h.i] = h.damage;
+    st.damage = dmg;
+    st.pop = v.people.filter((c) => !c.gone && !c.stock).length;
+    st.stock = v.people.filter((c) => !c.gone && c.stock).length;
+    st.angry = 0;
+    for (const c of v.people) c.gone = true;
+    for (let i = this.creatures.length - 1; i >= 0; i--) if (this.creatures[i].gone) this._remove(this.creatures[i], i);
+    for (const h of v.houses) {
+      this.houseSlots.push(h.slot);
+      const k = this.houses.indexOf(h);
+      if (k >= 0) this.houses.splice(k, 1);
+    }
+    v.on = false;
+    v.houses = [];
+    v.people = [];
+  }
+  _clearAll(forget) {
+    for (const v of this.villages) if (v.on) this._sleep(v);
+    for (const c of this.creatures) c.gone = true;
+    for (let i = this.creatures.length - 1; i >= 0; i--) this._remove(this.creatures[i], i);
+    for (const s of this.shots) this.shotSlots.push(s.slot);
+    this.shots.length = 0;
+    this.herds.length = 0;
+    this.fuelDue.length = 0;
+    if (forget) this.state.clear();
+  }
+  reset() {
+    this._clearAll(true);
+  }
+  // ---- herds and packs: a few roam within reach of the player; those left far behind go
+  _roam(player2) {
+    const P = this.place, map2 = this.map;
+    for (let i = this.herds.length - 1; i >= 0; i--) {
+      const g = this.herds[i];
+      if (Math.hypot(g.x - player2.x, g.z - player2.z) > HERD_FAR || g.members.every((c) => c.gone)) {
+        for (const c of g.members) c.gone = true;
+        this.herds.splice(i, 1);
+      }
+    }
+    if (this.herds.length >= HERDS_MOST || this.creatures.length > MAX_CREATURES2 - 24) return;
+    let tot = 0;
+    for (const h of P.herds) tot += h[3];
+    let w = rnd2() * tot, H = P.herds[0];
+    for (const h of P.herds) {
+      w -= h[3];
+      if (w <= 0) {
+        H = h;
+        break;
+      }
+    }
+    for (let t = 0; t < 10; t++) {
+      const a = rnd2() * 6.283, r = HERD_NEAR[0] + rnd2() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player2.x + Math.sin(a) * r, z = player2.z - Math.cos(a) * r;
+      if (!this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
+      if (H[0] === BIRD && !map2.inside(x, z, 120)) continue;
+      if (this.villages.some((v) => v.on && Math.hypot(v.lx - x, v.lz - z) < 90)) continue;
+      const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
+      const n = H[1] + Math.floor(rnd2() * (H[2] - H[1] + 1));
+      for (let k = 0; k < n; k++) {
+        const c = this._spawn(H[0], x + (rnd2() - 0.5) * 16, z + (rnd2() - 0.5) * 16, { herd: g });
+        if (c) g.members.push(c);
+      }
+      this.herds.push(g);
+      return;
+    }
+  }
+  _herd(g, dt, player2) {
+    const alive = g.members.filter((c) => !c.gone);
+    if (!alive.length) return;
+    let mx = 0, mz = 0;
+    for (const c of alive) {
+      mx += c.x;
+      mz += c.z;
+    }
+    g.x = mx / alive.length;
+    g.z = mz / alive.length;
+    g.t -= dt;
+    if (g.t <= 0 || Math.hypot(g.gx - g.x, g.gz - g.z) < 6) {
+      g.t = 12 + rnd2() * 20;
+      const a = rnd2() * 6.283, r = 20 + rnd2() * 50;
+      g.gx = g.x + Math.cos(a) * r;
+      g.gz = g.z + Math.sin(a) * r;
+      if (!this.map.inside(g.gx, g.gz, 80) || this._water(g.gx, g.gz) > 0.05) {
+        g.gx = g.x;
+        g.gz = g.z;
+      }
+    }
+    g.scared = Math.max(0, g.scared - dt);
+    void player2;
+  }
+  // ---- making and letting go of creatures
+  _spawn(kind, x, z, o = {}) {
+    if (!this.freeSlots.length || !this.map.inside(x, z, 40)) return null;
+    const K = KINDS[kind], map2 = this.map, y = map2.solidAt(x, z);
+    const c = {
+      kind,
+      K,
+      x,
+      y,
+      z,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: rnd2() * 6.283,
+      phase: rnd2() * 6.283,
+      speed: 0,
+      seed: rnd2(),
+      scale: kind === CHILD ? 0.65 : 0.9 + rnd2() * 0.22,
+      village: o.village || null,
+      herd: o.herd || null,
+      stock: !!o.stock,
+      brave: !!o.brave,
+      state: "calm",
+      t: rnd2() * 4,
+      gx: x,
+      gz: z,
+      action: 0,
+      actionT: 0,
+      look: 0,
+      mark: 0,
+      markT: 0,
+      hp: K.hp,
+      heat: 0,
+      char: 0,
+      frozen: 0,
+      wet: 0,
+      hurt: 0,
+      tilt: 0,
+      tumble: 0,
+      spin: 0,
+      air: false,
+      hidden: false,
+      inside: null,
+      threatX: x,
+      threatZ: z,
+      cool: 1 + rnd2() * 2,
+      slot: this.freeSlots.pop(),
+      since: this._seq,
+      fix: 0,
+      gone: false,
+      out: 0,
+      lastHp: K.hp,
+      qx: x,
+      qz: z,
+      slow: 1
+    };
+    if (K.bird) {
+      c.air = true;
+      c.y = y + 20 + rnd2() * 25;
+      c.orbit = rnd2() * 6.283;
+      c.orbitR = 18 + rnd2() * 26;
+    }
+    this.creatures.push(c);
+    return c;
+  }
+  _remove(c, i) {
+    this.freeSlots.push(c.slot);
+    this.creatures.splice(i, 1);
+  }
+  // Test helpers: put a creature or a village somewhere (window m)
+  spawn(kind, x, z, o) {
+    return this._spawn(kind, x, z, o);
+  }
+  addVillage(x, z, seed = 99) {
+    const [ox, oz] = this.origin;
+    const v = { id: "test" + this.villages.length, x: x + ox, z: z + oz, seed };
+    this.villages.push(v);
+    return v;
+  }
+  // ---- what the simulation answered for a creature, house or shot (null until its first answer has come back)
+  _answer(e, sim) {
+    if (sim.folkGot <= e.since || e.slot === void 0) return null;
+    const o = e.slot * FOLK_OUT * 4, d = sim.folkData;
+    return d.subarray(o, o + FOLK_OUT * 4);
+  }
+  // asks the simulation about everyone's spot for next time
+  _ask(sim) {
+    const p = sim.folkPoints;
+    let top = 0;
+    for (const c of this.creatures) {
+      const k = (c.slot + 1) * 4;
+      p[k] = c.x;
+      p[k + 1] = c.z;
+      p[k + 2] = 0.5;
+      c.qx = c.x;
+      c.qz = c.z;
+      if (c.slot + 1 > top) top = c.slot + 1;
+    }
+    for (const h of this.houses) {
+      const k = (h.slot + 1) * 4;
+      p[k] = h.x;
+      p[k + 1] = h.z;
+      p[k + 2] = Math.max(2, h.rad);
+      if (h.slot + 1 > top) top = h.slot + 1;
+    }
+    for (const s of this.shots) {
+      const k = (s.slot + 1) * 4;
+      p[k] = s.x;
+      p[k + 1] = s.z;
+      p[k + 2] = 0.3;
+      if (s.slot + 1 > top) top = s.slot + 1;
+    }
+    for (const sl of this.freeSlots) if (sl < top) {
+      const k = (sl + 1) * 4;
+      p[k] = 1;
+      p[k + 1] = 1;
+      p[k + 2] = 0;
+    }
+    for (const sl of this.houseSlots) if (sl < top) {
+      const k = (sl + 1) * 4;
+      p[k] = 1;
+      p[k + 1] = 1;
+      p[k + 2] = 0;
+    }
+    for (const sl of this.shotSlots) if (sl < top) {
+      const k = (sl + 1) * 4;
+      p[k] = 1;
+      p[k + 1] = 1;
+      p[k + 2] = 0;
+    }
+    sim.folkN = Math.min(top, FOLK_POINTS);
+    this._seq = sim.folkSeq;
+  }
+  // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
+  // turned back; while it stands its people can hide in it
+  _house(h, dt, ctx, sense) {
+    const d = this._answer(h, ctx.sim), wasDamage = h.damage, wasFire = h.fire;
+    if (d) {
+      const fire = d[3], temp = d[4], wind = Math.hypot(d[6], d[7]), g = d[8], chr = d[12], flat = d[13], shock = Math.hypot(d[16], d[17]), fuel = d[19];
+      h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
+      h.char = Math.max(h.char * 0.999, chr);
+      if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
+      if (h.char > 0.6 && h.fire > 0.5 && HOUSE[h.style].fuel > 0) h.damage = Math.min(0.62, h.damage + h.fire * dt * 0.06);
+      if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
+      if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
+      if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
+      if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
+      if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
+      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[18] * 4, 0, 1);
+    }
+    for (const e of sense.harm) {
+      const dd = Math.hypot(e.x - h.x, e.z - h.z);
+      if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
+      if (e.kind === 5 && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
+    }
+    const tm = ctx.powers.timeAt(h.x, h.z);
+    if (tm.rewind > 0.05) {
+      h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4);
+      h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4);
+      h.char = Math.min(h.char, h.burnt);
+    }
+    if (h.damage > wasDamage + 0.02 || h.fire > 0.3 && wasFire <= 0.3) {
+      h.v.angry = 45;
+      h.v.fear = 30;
+      h.v.fx = h.x;
+      h.v.fz = h.z;
+    }
+  }
+  // ---- a creature
+  _creature(c, dt0, ctx, sense) {
+    const { player: player2, powers: powers2, sim } = ctx, K = c.K, map2 = this.map;
+    const tm = powers2.timeAt(c.x, c.z);
+    c.slow = clamp(tm.scale, 0, 8);
+    const dt = dt0 * c.slow;
+    if (c.hidden) {
+      this._hidden(c, dt0, player2);
+      return;
+    }
+    c.hurt = Math.max(0, c.hurt - dt0 * 2.5);
+    if (dt < 1e-4) {
+      c.speed = 0;
+      return;
+    }
+    const d = this._answer(c, sim);
+    let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx2 = 0, fz = 0, sx = 0, sz = 0, snow = 0;
+    if (d) {
+      depth = d[1];
+      ice = d[2];
+      fire = d[3];
+      temp = d[4];
+      wx = d[6];
+      wz = d[7];
+      g = d[8];
+      px = d[9];
+      py = d[10];
+      pz = d[11];
+      flat = d[13];
+      fx2 = d[14];
+      fz = d[15];
+      sx = d[16];
+      sz = d[17];
+      snow = d[18];
+      c.fix += (d[0] - map2.solidAt(c.qx, c.qz) - c.fix) * 0.3;
+    }
+    const ground = map2.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
+    const wind = Math.hypot(wx, wz), shock = Math.hypot(sx, sz);
+    if (fire > 0.22 || temp > 75) {
+      if (c.heat < 0.5) this._hurt(c, 0.05, true);
+      c.heat = Math.max(c.heat, 1);
+    }
+    if (depth > 0.3 || c.wet > 0.6) {
+      c.heat = Math.max(0, c.heat - dt * 3);
+    }
+    if (c.heat > 0) {
+      c.heat = Math.max(0, c.heat - dt * 0.07);
+      c.char = Math.min(1, c.char + dt * 0.12);
+      this._hurt(c, dt * 0.07, false);
+    }
+    c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
+    let iced = temp < -28;
+    for (const e of sense.harm) if (e.kind === 5 && Math.hypot(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
+    if (iced) {
+      if (c.frozen < 0.5) {
+        c.action = 0;
+        c.state = "frozen";
+      }
+      c.frozen = Math.min(1, c.frozen + dt * 2);
+    } else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
+    if (sense.hole) {
+      const h = sense.hole, dd = Math.hypot(h.x - c.x, h.z - c.z);
+      if (dd < 3 + 2 * h.pull) {
+        this._swallowed(c);
+        return;
+      }
+    }
+    if (!c.air && powers2.throughPortal) {
+      const to = powers2.throughPortal(c.x, c.z);
+      if (to && c.port !== true) {
+        c.x = to[0] + (rnd2() - 0.5) * 2;
+        c.z = to[1] + (rnd2() - 0.5) * 2;
+        c.y = map2.solidAt(c.x, c.z) + 0.5;
+        c.vy = 4;
+        c.air = true;
+        c.port = true;
+        this._puzzle(c, 8);
+      } else if (!to) c.port = false;
+    }
+    this._see(c, sense, player2);
+    const frozenHard = c.frozen > 0.6;
+    if (!K.bird) {
+      const lift = py - G2 * (g - 1);
+      if (!c.air && !frozenHard && (wind > K.knock * 1.5 || shock > 0.4 || lift > G2 * 0.55 || g < 0.3)) {
+        c.air = true;
+        c.vy = Math.max(c.vy, 2 + Math.max(0, lift) * 0.15 + shock * 4);
+        c.spin = (rnd2() - 0.5) * 8;
+        this._alarm(c, c.x - wx, c.z - wz, 0.6);
+      } else if (!c.air && (wind > K.knock || shock > 0.18) && c.state !== "down") {
+        this._knock(c, 0.08 + shock * 0.4);
+      }
+      if (flat > 0.35 || g > 2.4) {
+        this._hurt(c, Math.max(flat, (g - 2.4) / 2) * dt * 3, true);
+        if (c.state !== "down") this._knock(c, 0.2);
+      }
+    }
+    if (c.air) this._fly(c, dt, { ground, surface, wx, wz, g, px, py, pz, sx, sz, depth });
+    else {
+      const want = frozenHard ? [0, 0] : this._think(c, dt, player2, ground);
+      const grip = ice > 0.04 ? 1.5 : 8, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
+      c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt);
+      c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
+      const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
+      c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt;
+      c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
+      if (depth > 0.15) {
+        const cr = clamp(depth / 1.2, 0, 1) * 0.8;
+        c.vx += (fx2 - c.vx) * cr * dt;
+        c.vz += (fz - c.vz) * cr * dt;
+      }
+      c.x += c.vx * dt;
+      c.z += c.vz * dt;
+      const deep = depth > c.K.h * 0.55 * c.scale;
+      c.y = deep ? surface - c.K.h * 0.55 * c.scale : map2.solidAt(c.x, c.z) + c.fix;
+      c.swim = deep;
+    }
+    this._keepOut(c);
+    const sp = Math.hypot(c.vx, c.vz);
+    c.speed = c.air && !K.bird ? 0 : sp;
+    if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
+    if (sp > 0.25 && !c.air && c.state !== "down" && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
+    const lying = c.state === "down" ? 1 : 0;
+    c.tilt += (lying - c.tilt) * Math.min(1, dt * (lying ? 6 : 2));
+    if (!c.air) {
+      c.tumble *= Math.exp(-dt * 6);
+      c.spin = 0;
+    }
+    c.markT -= dt0;
+    c.mark = c.state === "down" && c.out > 0 ? 4 : c.state === "hostile" ? 3 : c.state === "flee" && c.markT > 0 ? 2 : c.state === "confused" ? 1 : 0;
+  }
+  // hidden in a house: comes out when the danger has passed, or at once if the house burns or falls
+  // (the armed, and the brave, come out to fight when their village is angry and the player comes near)
+  _hidden(c, dt, player2) {
+    const h = c.inside;
+    c.t -= dt;
+    const bad = !h || h.damage > 0.5 || h.fire > 0.3;
+    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && Math.hypot(player2.x - c.x, player2.z - c.z) < 60;
+    if (fight) {
+      c.hidden = false;
+      c.inside = null;
+      if (h) {
+        const a = Math.atan2(player2.z - h.z, player2.x - h.x);
+        c.x = h.x + Math.cos(a) * (h.rad + 1);
+        c.z = h.z + Math.sin(a) * (h.rad + 1);
+        c.y = this.map.solidAt(c.x, c.z);
+      }
+      c.since = this._seq;
+      c.state = "calm";
+      this._anger(c, 20);
+      return;
+    }
+    if (bad || c.t <= 0 && (!c.village || c.village.fear <= 0)) {
+      c.hidden = false;
+      c.inside = null;
+      if (h) {
+        const a = rnd2() * 6.283;
+        c.x = h.x + Math.cos(a) * (h.rad + 1);
+        c.z = h.z + Math.sin(a) * (h.rad + 1);
+        c.y = this.map.solidAt(c.x, c.z);
+      }
+      c.since = this._seq;
+      if (bad) {
+        if (h && h.fire > 0.3) c.heat = 1;
+        this._alarm(c, h ? h.x : c.x, h ? h.z : c.z, 1);
+      } else {
+        c.state = "calm";
+        c.t = 2;
+      }
+    }
+  }
+  // Powers it sees used near it: the harmful frighten (or anger), the harmless puzzle
+  _see(c, sense, player2) {
+    const K = c.K, far = c.K.person ? 55 : Math.max(35, K.shy + 20);
+    for (const e of sense.harm) {
+      const dd = Math.hypot(e.x - c.x, e.z - c.z);
+      if (dd > e.r + far) continue;
+      if (e.strike && dd < 4.5) {
+        this._hurt(c, 0.6, true);
+        if (rnd2() < 0.6) c.heat = 1;
+        this._knock(c, 0);
+      }
+      this._alarm(c, e.x, e.z, 1);
+      if (c.village && dd < e.r + 70) {
+        c.village.angry = Math.max(c.village.angry, 40);
+        c.village.fear = 30;
+        c.village.fx = e.x;
+        c.village.fz = e.z;
+      }
+      if (c.herd) c.herd.scared = 12;
+      if (K.react === "fight" && !K.person && dd < e.r + 30) this._anger(c, 25);
+    }
+    if (c.state === "calm" || c.state === "confused" && c.t < 1) {
+      for (const e of sense.odd) {
+        const dd = Math.hypot(e.x - c.x, e.z - c.z);
+        if (dd < e.r + (e.kind === "mist" ? 4 : 30)) {
+          this._puzzle(c, 4 + rnd2() * 4);
+          c.threatX = e.x;
+          c.threatZ = e.z;
+          break;
+        }
+      }
+    }
+    const pd = Math.hypot(player2.x - c.x, player2.z - c.z), onFoot = !player2.flying || player2.y - this.map.solidAt(player2.x, player2.z) < 3;
+    if (c.state === "calm" || c.state === "confused") {
+      if (K.shy && pd < K.shy && onFoot) {
+        this._alarm(c, player2.x, player2.z, 0.5);
+        if (c.herd) c.herd.scared = 6;
+      }
+      if (K.hunter && pd < K.hunter && onFoot) this._anger(c, 20);
+    }
+    if (c.village && c.village.angry > 0 && (K.armed || c.brave) && c.state !== "down" && c.state !== "frozen" && pd < 110) this._anger(c, 20);
+    if (c.herd && c.herd.scared > 0 && c.state === "calm") this._alarm(c, c.herd.x * 2 - c.herd.gx, c.herd.z * 2 - c.herd.gz, 0.5);
+  }
+  _alarm(c, x, z, how) {
+    if (c.state === "down" || c.state === "frozen" || c.state === "hostile") return;
+    c.threatX = x;
+    c.threatZ = z;
+    if (c.state !== "flee") {
+      c.markT = 3;
+      c.hid = false;
+    }
+    c.state = "flee";
+    c.t = Math.max(c.t, 6 + 6 * how + rnd2() * 4);
+    c.action = c.K.person ? 1 : 0;
+  }
+  _puzzle(c, secs) {
+    if (c.state === "down" || c.state === "frozen" || c.state === "hostile" || c.state === "flee") return;
+    c.state = "confused";
+    c.t = secs;
+    c.action = 4;
+    c.actionT = 0;
+  }
+  _anger(c, secs) {
+    if (c.state === "down" || c.state === "frozen") return;
+    if (c.state !== "hostile") {
+      c.markT = 3;
+      c.cool = Math.min(c.cool, 0.8 + rnd2());
+      c.action = 0;
+      if (!this.seen.fight && c.K.person) {
+        this.seen.fight = true;
+        this.news.push("The villagers are fighting back!");
+      }
+    }
+    c.state = "hostile";
+    c.t = Math.max(c.t, secs);
+  }
+  _knock(c, hurt) {
+    this._hurt(c, hurt, true);
+    if (c.state === "down") return;
+    c.state = "down";
+    c.t = 1.5 + rnd2() * 2;
+    c.action = 0;
+  }
+  _hurt(c, amount, flash) {
+    if (amount <= 0) return;
+    c.hp -= amount;
+    if (flash) c.hurt = 1;
+    if (c.village) {
+      c.village.angry = Math.max(c.village.angry, 40);
+      c.village.fear = 30;
+    }
+    if (c.K.react === "fight" || c.K.react === "charge" || c.brave) {
+      if (c.state !== "down") this._anger(c, c.K.react === "charge" ? 6 : 30);
+    } else if (c.state !== "down") this._alarm(c, c.threatX, c.threatZ, 1);
+    if (c.hp <= 0 && c.out <= 0) {
+      c.out = 25 + rnd2() * 15;
+      c.state = "down";
+      c.t = c.out;
+      c.action = 0;
+    }
+  }
+  _swallowed(c) {
+    c.gone = true;
+    if (c.village && !c.stock) {
+      const st = this.state.get(c.village.id);
+      if (st && st.pop > 0) st.pop--;
+    }
+  }
+  // In the air: thrown by a storm, carried by a lift, falling. It tumbles; landing hard hurts.
+  _fly(c, dt, f) {
+    const K = c.K;
+    if (K.bird) {
+      this._bird(c, dt, f);
+      return;
+    }
+    const drag = 0.12 + (K.knock < 12 ? 0.2 : 0);
+    c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;
+    c.vz += ((f.wz - c.vz) * drag + f.pz + f.sz * 20) * dt;
+    c.vy += (-G2 * f.g + f.py) * dt;
+    c.vy *= Math.exp(-dt * 0.15);
+    if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+    c.z += c.vz * dt;
+    c.tumble += c.spin * dt;
+    c.spin += (rnd2() - 0.5) * dt * 4;
+    c.action = c.K.person ? 1 : 0;
+    const floor = this.map.solidAt(c.x, c.z) + c.fix, water = f.depth > 0.5 ? floor + f.depth : floor;
+    if (c.y <= water) {
+      const hit = -c.vy;
+      c.y = floor;
+      c.air = false;
+      c.vy = 0;
+      if (f.depth > 0.5) {
+        c.y = water - K.h * 0.55 * c.scale;
+        c.wet = 1;
+        c.heat = 0;
+        this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
+      } else if (hit > 7) {
+        this._knock(c, (hit - 7) * 0.08);
+      } else {
+        this._alarm(c, c.threatX, c.threatZ, 0.5);
+      }
+      c.vx *= 0.3;
+      c.vz *= 0.3;
+    }
+  }
+  _bird(c, dt, f) {
+    const g = c.herd, cx = g ? g.x : c.x, cz = g ? g.z : c.z, scared = c.state === "flee";
+    c.orbit += dt * (scared ? 0.5 : 0.22) * (c.seed > 0.5 ? 1 : -1);
+    const r = c.orbitR * (scared ? 3 : 1), tx = cx + Math.cos(c.orbit) * r, tz = cz + Math.sin(c.orbit) * r;
+    const ty = f.ground + (scared ? 70 : 28 + c.seed * 25);
+    const ax = (tx - c.x) * 0.6 - c.vx * 0.8 + f.wx * 0.3, az = (tz - c.z) * 0.6 - c.vz * 0.8 + f.wz * 0.3;
+    c.vx += ax * dt;
+    c.vz += az * dt;
+    c.vy += ((ty - c.y) * 0.8 - c.vy * 1.2 + f.py) * dt;
+    if (f.wx * f.wx + f.wz * f.wz > 400) {
+      c.vx += f.wx * dt;
+      c.vz += f.wz * dt;
+    }
+    c.x += c.vx * dt;
+    c.y = Math.max(f.ground + 3, c.y + c.vy * dt);
+    c.z += c.vz * dt;
+    const sp = Math.hypot(c.vx, c.vz);
+    if (sp > 0.5) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
+    c.phase += dt * (scared ? 20 : 13 + 6 * Math.sin(c.orbit * 3));
+    if (c.state !== "calm") {
+      c.t -= dt;
+      if (c.t <= 0) c.state = "calm";
+    }
+    if (c.heat > 0 || c.hp <= 0) {
+      c.gone = c.hp <= 0;
+    }
+  }
+  // What it wants to do now, as a velocity along the ground (m/s)
+  _think(c, dt, player2, ground) {
+    const K = c.K;
+    c.t -= dt;
+    c.cool -= dt;
+    const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
+    const toward = (x, z, v) => {
+      const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz);
+      return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v];
+    };
+    if (c.state === "down" || c.state === "frozen") return this._still(c, dt);
+    if (c.heat > 0.3 && !K.bird) {
+      c.action = K.person ? 1 : 0;
+      c.actionT = (c.actionT + dt * 3) % 1;
+      if (c.t <= 0) {
+        c.t = 0.6 + rnd2() * 0.8;
+        c.gx = c.x + (rnd2() - 0.5) * 30;
+        c.gz = c.z + (rnd2() - 0.5) * 30;
+      }
+      return toward(c.gx, c.gz, run);
+    }
+    switch (c.state) {
+      case "flee": {
+        c.action = K.person ? c.markT > 0 ? 1 : 0 : 0;
+        c.actionT = (c.actionT + dt * 3) % 1;
+        if (c.t <= 0) {
+          c.state = "calm";
+          c.t = 2 + rnd2() * 3;
+          c.action = 0;
+          return [0, 0];
+        }
+        if (K.person && c.village && !c.hid) {
+          let best = null, bd = 60;
+          for (const h of c.village.houses) {
+            if (h.style === 4 || h.damage > 0.4 || h.fire > 0.2) continue;
+            const dh = Math.hypot(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
+            if (dh < bd && (away > -0.2 * dh * Math.hypot(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) {
+              best = h;
+              bd = dh;
+            }
+          }
+          if (best) {
+            if (bd < best.rad + 1.2) {
+              c.hidden = true;
+              c.inside = best;
+              c.t = 14 + rnd2() * 14;
+              c.vx = c.vz = 0;
+              return [0, 0];
+            }
+            return toward(best.x, best.z, run);
+          }
+          c.hid = true;
+        }
+        let ax = c.x - c.threatX, az = c.z - c.threatZ, al = Math.hypot(ax, az) || 1;
+        ax /= al;
+        az /= al;
+        for (let k = 0; k < 6; k++) {
+          const tx = c.x + ax * 8, tz = c.z + az * 8;
+          if (this.map.inside(tx, tz, 60) && this._water(tx, tz) < 0.3) break;
+          const a = (k % 2 ? 1 : -1) * (k + 1) * 0.5, ca = Math.cos(a), sa = Math.sin(a);
+          [ax, az] = [ax * ca - az * sa, ax * sa + az * ca];
+        }
+        return [ax * run, az * run];
+      }
+      case "confused": {
+        c.action = K.person ? 4 : 4;
+        c.actionT = (c.actionT + dt * 0.5) % 1;
+        c.look = Math.sin(c.t * 2.3 + c.seed * 6) * 0.9;
+        if (c.t <= 0) {
+          c.state = "calm";
+          c.action = 0;
+          c.look = 0;
+          c.t = 1 + rnd2() * 3;
+          return [0, 0];
+        }
+        if (Math.sin(c.t * 1.3 + c.seed * 10) > 0.6) {
+          const a = c.yaw + Math.sin(c.t * 0.7) * 2;
+          return [Math.sin(a) * walk * 0.5, -Math.cos(a) * walk * 0.5];
+        }
+        return [0, 0];
+      }
+      case "hostile":
+        return this._fight(c, dt, player2, ground);
+      default:
+        break;
+    }
+    c.look *= Math.exp(-dt * 2);
+    if (K.person) {
+      const pdx = player2.x - c.x, pdz = player2.z - c.z;
+      if (pdx * pdx + pdz * pdz < 110 && !player2.flying) {
+        c.yaw = lerpA(c.yaw, yawTo(pdx, pdz), Math.min(1, dt * 3));
+        c.action = 0;
+        return [0, 0];
+      }
+    }
+    if (c.village && c.village.fear > 0 && K.person) {
+      this._alarm(c, c.village.fx || c.threatX, c.village.fz || c.threatZ, 0.5);
+      return [0, 0];
+    }
+    if (c.t <= 0) {
+      c.t = 3 + rnd2() * 8;
+      const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
+      const r = c.herd ? 10 : c.stock ? 18 : 32, a = rnd2() * 6.283;
+      if (rnd2() < (K.person ? 0.45 : 0.3)) {
+        c.gx = c.x;
+        c.gz = c.z;
+        c.action = K.person ? 0 : 1;
+      } else {
+        c.gx = home[0] + Math.cos(a) * r * rnd2();
+        c.gz = home[1] + Math.sin(a) * r * rnd2();
+        c.action = 0;
+        if (c.stock && c.village) {
+          c.gx += (c.x - c.village.lx) * 0.6;
+          c.gz += (c.z - c.village.lz) * 0.6;
+        }
+      }
+      if (this._water(c.gx, c.gz) > 0.1) {
+        c.gx = c.x;
+        c.gz = c.z;
+      }
+    }
+    const dd = Math.hypot(c.gx - c.x, c.gz - c.z);
+    if (dd < 1) {
+      if (!K.person && c.action === 0 && rnd2() < dt * 0.3) c.action = 1;
+      return [0, 0];
+    }
+    return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
+  }
+  // lying knocked down (out cold for a while if badly hurt), or frozen: gets up, or thaws, in time
+  _still(c, dt) {
+    const K = c.K;
+    if (c.state === "frozen") {
+      if (c.frozen < 0.3) {
+        c.state = "confused";
+        c.t = 4;
+        c.action = 4;
+      }
+      return [0, 0];
+    }
+    if (c.out > 0) {
+      c.out -= dt;
+      if (c.out > 0) return [0, 0];
+      c.hp = Math.max(c.hp, K.hp * 0.35);
+      c.t = 0;
+    }
+    if (c.t <= 0 && c.heat < 0.3) {
+      c.state = "calm";
+      c.t = 0;
+      if ((K.react === "fight" || c.brave) && c.hp > K.hp * 0.3) this._anger(c, 20);
+      else this._alarm(c, c.threatX, c.threatZ, 1);
+    }
+    return [0, 0];
+  }
+  // Turned on the player: spearmen and hunters close in and strike; archers keep their distance and shoot; the brave
+  // throw stones; a grazer charges once
+  _fight(c, dt, player2, ground) {
+    const K = c.K;
+    const dx = player2.x - c.x, dz = player2.z - c.z, d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d;
+    const alt = player2.y - this.map.solidAt(player2.x, player2.z);
+    if (d > 130 || c.t <= 0) {
+      if (d > 60 || c.t <= -10) {
+        c.state = "calm";
+        c.t = 2;
+        c.action = 0;
+        if (c.village) c.village.angry = Math.min(c.village.angry, 5);
+        return [0, 0];
+      }
+    }
+    if (c.hp < K.hp * 0.25 && K.person) {
+      c.state = "calm";
+      this._alarm(c, player2.x, player2.z, 1);
+      return [0, 0];
+    }
+    c.t = Math.max(c.t, d < 70 ? 4 : c.t);
+    c.yaw = lerpA(c.yaw, yawTo(dx, dz), Math.min(1, dt * 8));
+    if (c.action === 2) {
+      const was = c.actionT;
+      c.actionT += dt / (K.range ? 0.9 : c.kind === SPEAR ? 0.55 : 0.5);
+      const at = K.range ? 0.68 : K.person ? 0.52 : K.react === "charge" ? 0.57 : 0.5;
+      if (was < at && c.actionT >= at) this._strike(c, player2, d, alt);
+      if (c.actionT >= 1) {
+        c.action = 0;
+        c.actionT = 0;
+        c.cool = K.range ? 1.6 + rnd2() * 1.2 : 1 + rnd2() * 0.8;
+        if (K.react === "charge") {
+          c.state = "calm";
+          this._alarm(c, player2.x, player2.z, 0.3);
+        }
+      }
+      return K.reach && !K.person ? [ux * K.run * 0.6, uz * K.run * 0.6] : [0, 0];
+    }
+    const thrower = K.range || c.brave && !K.reach || c.kind === SPEAR && (alt > 3 || d > 14) && d < 28;
+    if (K.range || c.brave && c.kind !== SPEAR) {
+      const [lo, hi] = K.range || [7, 18];
+      if (c.cool <= 0 && d >= lo * 0.6 && d <= hi * 1.15) {
+        c.action = 2;
+        c.actionT = 0;
+        return [0, 0];
+      }
+      if (d < lo) return [-ux * K.run * 0.7, -uz * K.run * 0.7];
+      if (d > hi) return [ux * K.run * 0.8, uz * K.run * 0.8];
+      return [-uz * K.walk * 0.5 * (c.seed > 0.5 ? 1 : -1), ux * K.walk * 0.5 * (c.seed > 0.5 ? 1 : -1)];
+    }
+    if (thrower && c.cool <= 0) {
+      c.action = 2;
+      c.actionT = 0;
+      c.throwNow = true;
+      return [0, 0];
+    }
+    const reach = K.reach || 2;
+    if (alt > reach + 1.5) {
+      c.look = Math.sin(performance.now() / 600 + c.seed * 9) * 0.6;
+      return d > 6 ? [ux * K.walk, uz * K.walk] : [0, 0];
+    }
+    if (d < reach + 0.4 && c.cool <= 0) {
+      c.action = 2;
+      c.actionT = 0;
+      c.throwNow = false;
+      return [0, 0];
+    }
+    if (!K.person && c.cool > 0 && d < 7) return [-uz * K.run * 0.5 + -ux * 2, ux * K.run * 0.5 - uz * 2];
+    return [ux * K.run, uz * K.run];
+  }
+  // the blow lands (or the shot leaves)
+  _strike(c, player2, d, alt) {
+    const K = c.K, chest = player2.y + 1.1;
+    if (K.range || c.brave && c.kind !== SPEAR || c.throwNow) {
+      const kind = K.range ? rnd2() < 0.15 ? 3 : 0 : c.kind === SPEAR ? 1 : 2, speed = kind === 2 ? 15 : kind === 1 ? 21 : 34;
+      const sx = c.x + Math.sin(c.yaw) * 0.4, sy = c.y + 1.45 * c.scale, sz = c.z - Math.cos(c.yaw) * 0.4;
+      const T = d / speed, tx = player2.x + player2.vx * T * 0.8 + (rnd2() - 0.5) * d * 0.04, tz = player2.z + player2.vz * T * 0.8 + (rnd2() - 0.5) * d * 0.04, ty = chest + (player2.flying ? player2.vy * T * 0.5 : 0);
+      this._launch(kind, sx, sy, sz, tx, ty, tz, speed, c);
+      return;
+    }
+    if (d < (K.reach || 2) + 0.8 && alt < (K.reach || 2) + 1) {
+      const push = K.bite || 6, ux = (player2.x - c.x) / (d || 1), uz = (player2.z - c.z) / (d || 1);
+      this.hits.push({ x: ux, z: uz, push, up: push * 0.45, hurt: 0.5 + push / 20, what: c.kind === SPEAR ? "spear" : c.kind === BEAR ? "claw" : !K.person && K.react === "fight" ? "bite" : "butt" });
+    }
+  }
+  _launch(kind, x, y, z, tx, ty, tz, v, by) {
+    if (!this.shotSlots.length) return;
+    const dx = tx - x, dz = tz - z, dy = ty - y, dh = Math.hypot(dx, dz) || 1;
+    const g = G2, v2 = v * v, disc2 = v2 * v2 - g * (g * dh * dh + 2 * dy * v2);
+    const ang = disc2 >= 0 ? Math.atan((v2 - Math.sqrt(disc2)) / (g * dh)) : Math.PI / 4;
+    const ch = Math.cos(ang) * v, s = { kind, x, y, z, vx: dx / dh * ch, vy: Math.sin(ang) * v, vz: dz / dh * ch, life: 0, stuck: 0, fade: 1, by, slot: this.shotSlots.pop(), since: this._seq, bounced: false };
+    this.shots.push(s);
+  }
+  // A thing in flight: falls, drifts in the wind (a storm sweeps it away), burns in a fire, sticks in the ground;
+  // one that reaches the player knocks them back
+  _shot(s, dt, ctx) {
+    const { player: player2, sim } = ctx, map2 = this.map;
+    s.life += dt;
+    if (s.stuck) {
+      s.fade -= dt / 8;
+      if (s.fade <= 0) s.gone = true;
+      return;
+    }
+    const d = this._answer(s, sim);
+    let wx = 0, wz = 0, fire = 0, wpy = 0;
+    if (d) {
+      wx = d[6];
+      wz = d[7];
+      fire = d[3];
+      wpy = d[10] - G2 * (d[8] - 1);
+    }
+    if (fire > 0.4 && s.kind !== 2) {
+      s.gone = true;
+      return;
+    }
+    const drag = s.kind === 0 || s.kind === 3 ? 0.18 : s.kind === 1 ? 0.08 : 0.04;
+    const ox = s.x, oy = s.y, oz = s.z;
+    s.vx += (wx - s.vx) * drag * dt;
+    s.vz += (wz - s.vz) * drag * dt;
+    s.vy += (-G2 + wpy) * dt;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.z += s.vz * dt;
+    const bx = player2.x, bz = player2.z, by0 = player2.y + 0.3, by1 = player2.y + 1.7;
+    const sx = s.x - ox, sy = s.y - oy, sz = s.z - oz, L2 = sx * sx + sy * sy + sz * sz || 1e-6;
+    let t = ((bx - ox) * sx + (clamp(oy, by0, by1) - oy) * sy + (bz - oz) * sz) / L2;
+    t = clamp(t, 0, 1);
+    const qx = ox + sx * t, qy = oy + sy * t, qz = oz + sz * t, dd = Math.hypot(qx - bx, Math.max(0, qy - by1, by0 - qy), qz - bz);
+    if (dd < 0.5 && s.life > 0.05) {
+      const sp = Math.hypot(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
+      this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ["arrow", "spear", "stone", "arrow"][s.kind], burn: s.kind === 3 });
+      s.gone = true;
+      return;
+    }
+    const floor = map2.solidAt(s.x, s.z);
+    if (s.y <= floor) {
+      if (s.kind === 2 && !s.bounced) {
+        s.bounced = true;
+        s.y = floor + 0.05;
+        s.vy = Math.abs(s.vy) * 0.3;
+        s.vx *= 0.4;
+        s.vz *= 0.4;
+        return;
+      }
+      s.y = floor + (s.kind === 2 ? 0.08 : 0.25);
+      s.stuck = 1;
+    }
+    if (s.life > 12 || !map2.inside(s.x, s.z, 5)) s.gone = true;
+  }
+  // keeps creatures out of the houses (unless hiding in one) and inside the window
+  _keepOut(c) {
+    for (const h of this.houses) {
+      if (h.damage > 0.7) continue;
+      const dx = c.x - h.x, dz = c.z - h.z, d = Math.hypot(dx, dz), r = h.rad + 0.4;
+      if (d < r && d > 0.01) {
+        c.x = h.x + dx / d * r;
+        c.z = h.z + dz / d * r;
+      }
+    }
+    const m = 30, s = this.map.size;
+    if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) {
+      if (!c.village) c.gone = true;
+      c.x = clamp(c.x, m, s - m);
+      c.z = clamp(c.z, m, s - m);
+    }
+  }
+  // the player is kept out of standing houses too: returns how far to move them [dx, dz]
+  pushOut(x, z, y) {
+    let ox = 0, oz = 0;
+    for (const h of this.houses) {
+      if (h.damage > 0.7 || y > h.y + h.hh + 1.5) continue;
+      const dx = x - h.x, dz = z - h.z, d = Math.hypot(dx, dz), r = h.rad + 0.35;
+      if (d < r && d > 0.01) {
+        ox += dx / d * (r - d);
+        oz += dz / d * (r - d);
+      }
+    }
+    return [ox, oz];
+  }
+  // The window moved by (dx, dz) metres: everything here moves with it
+  shift(dx, dz) {
+    for (const c of this.creatures) {
+      c.x -= dx;
+      c.z -= dz;
+      c.gx -= dx;
+      c.gz -= dz;
+      c.threatX -= dx;
+      c.threatZ -= dz;
+      c.qx -= dx;
+      c.qz -= dz;
+      c.since = this._seq;
+    }
+    for (const h of this.houses) {
+      h.x -= dx;
+      h.z -= dz;
+      h.since = this._seq;
+    }
+    for (const s of this.shots) {
+      s.x -= dx;
+      s.z -= dz;
+      s.since = this._seq;
+    }
+    for (const g of this.herds) {
+      g.x -= dx;
+      g.z -= dz;
+      g.gx -= dx;
+      g.gz -= dz;
+    }
+    for (const v of this.villages) if (v.on) {
+      v.lx -= dx;
+      v.lz -= dz;
+      if (v.fx !== void 0) {
+        v.fx -= dx;
+        v.fz -= dz;
+      }
+    }
+  }
+  // Ages the villages' moods (call once a frame)
+  tick(dt) {
+    for (const v of this.villages) if (v.on) {
+      v.angry = Math.max(0, v.angry - dt);
+      v.fear = Math.max(0, v.fear - dt);
+    }
+  }
+  // ---- for the drawing: fills the arrays (nothing beyond what can be seen well)
+  fill(draw, cam) {
+    if (!draw || draw.hold) return;
+    let n = 0;
+    const C2 = draw.creatures;
+    if (this.enabled) for (const c of this.creatures) {
+      if (c.hidden || n >= MAX_CREATURES2) continue;
+      if (Math.hypot(c.x - cam.x, c.z - cam.z) > DRAW_FAR) continue;
+      const o = n * CREATURE_FLOATS2;
+      n++;
+      C2[o] = c.x;
+      C2[o + 1] = c.y;
+      C2[o + 2] = c.z;
+      C2[o + 3] = c.yaw;
+      C2[o + 4] = c.kind;
+      C2[o + 5] = c.phase;
+      C2[o + 6] = c.speed;
+      C2[o + 7] = c.seed;
+      C2[o + 8] = c.tilt;
+      C2[o + 9] = c.tumble;
+      C2[o + 10] = c.action;
+      C2[o + 11] = c.actionT;
+      C2[o + 12] = c.look;
+      C2[o + 13] = clamp(c.heat, 0, 1);
+      C2[o + 14] = c.char;
+      C2[o + 15] = 0;
+      C2[o + 16] = c.frozen;
+      C2[o + 17] = c.wet;
+      C2[o + 18] = c.hurt;
+      C2[o + 19] = c.mark;
+      C2[o + 20] = c.scale;
+      C2[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
+      C2[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y;
+      C2[o + 23] = 0;
+    }
+    draw.nCreatures = n;
+    let m = 0;
+    const H = draw.houses;
+    if (this.enabled) for (const h of this.houses) {
+      if (m >= MAX_HOUSES2) break;
+      const o = m * HOUSE_FLOATS2;
+      m++;
+      H[o] = h.x;
+      H[o + 1] = h.y;
+      H[o + 2] = h.z;
+      H[o + 3] = h.yaw;
+      H[o + 4] = h.w;
+      H[o + 5] = h.d;
+      H[o + 6] = h.hh;
+      H[o + 7] = h.style;
+      H[o + 8] = h.seed;
+      H[o + 9] = h.damage;
+      H[o + 10] = Math.max(h.char, h.burnt);
+      H[o + 11] = h.fire;
+      H[o + 12] = h.ice;
+      H[o + 13] = h.snowRoof;
+      H[o + 14] = h.found;
+      H[o + 15] = 0;
+    }
+    draw.nHouses = m;
+    let k = 0;
+    const S = draw.shots;
+    for (const s of this.shots) {
+      if (k >= MAX_SHOTS2) break;
+      const o = k * SHOT_FLOATS2;
+      k++;
+      const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
+      if (!s.stuck) {
+        s.dx = s.vx / sp;
+        s.dy = s.vy / sp;
+        s.dz = s.vz / sp;
+      }
+      S[o] = s.x;
+      S[o + 1] = s.y;
+      S[o + 2] = s.z;
+      S[o + 3] = s.kind;
+      S[o + 4] = s.dx || 0;
+      S[o + 5] = s.dy || 0;
+      S[o + 6] = s.dz || 1;
+      S[o + 7] = s.stuck ? Math.max(0.06, s.fade) : 1;
+    }
+    draw.nShots = k;
+  }
+  // How many of each there are now (for tests and the meter)
+  count() {
+    const o = { people: 0, animals: 0, houses: this.houses.length, villages: this.villages.filter((v) => v.on).length, shots: this.shots.length, states: {} };
+    for (const c of this.creatures) {
+      if (c.K.person) o.people++;
+      else o.animals++;
+      o.states[c.state] = (o.states[c.state] || 0) + 1;
+    }
+    return o;
+  }
+};
+
 // src/main.js
 var params = new URLSearchParams(location.search);
 var canvas = document.getElementById("view");
@@ -10214,6 +15845,7 @@ var gpu = null;
 var engine = null;
 var map = null;
 var governor = null;
+var stream = null;
 var playing = false;
 var paused = false;
 var lastHint = "";
@@ -10250,6 +15882,8 @@ var EDGE = 150;
 var SKY2 = 1400;
 var pilot = null;
 var flown = false;
+var folk = null;
+var hurtSeen = 0;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 var weather = { clock: 0, gust: 0.3, cloud: 0.5, squall: 0, lull: true };
 function turnWeather(dt) {
@@ -10266,6 +15900,7 @@ function turnWeather(dt) {
   world.sky.cloudiness = Math.max(0, Math.min(1, W.cloud + 0.12 * Math.sin(t / 61 + 2) + 0.2 * sq));
   W.squall = sq;
   W.lull = f < 1;
+  world.sky.squall = sq;
   const wl = Math.hypot(world.wind[0], world.wind[1]) || 1, d = world.drift;
   d[0] += world.wind[0] / wl * (1.5 + 0.5 * wl) * dt;
   d[1] += world.wind[1] / wl * (1.5 + 0.5 * wl) * dt;
@@ -10319,10 +15954,28 @@ var scene = {
 };
 var PLAIN_SKY = { sunDir: [0.55, 0.42, 0.42], sunColor: [1, 0.93, 0.8, 1.55], skyTop: [0.2, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 11e-5] };
 var PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
+var CLOUDS2 = {
+  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650, sigma: 0.028 },
+  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, sigma: 0.032 },
+  snow: { cover: 0.1, coverK: 0.9, type: 0.3, base: 1050, thick: 750, sigma: 0.03 },
+  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900, sigma: 0.03 }
+};
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
   const mid = s.skyMid || [0, 1, 2].map((i) => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
-  scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, exposure: s.exposure || 0.72, leaf: s.leaf || null };
+  scene.sky = {
+    sunDir: norm2(s.sunDir),
+    sunColor: s.sunColor.slice(),
+    skyTop: s.skyTop.slice(),
+    skyHorizon: s.skyHorizon.slice(),
+    skyMid: mid,
+    fog: s.fog.slice(),
+    hazeHeight: s.hazeHeight || 260,
+    hazeFloor: s.hazeFloor || 0,
+    exposure: s.exposure || 0.72,
+    leaf: s.leaf || null,
+    clouds: meta.clouds || CLOUDS2[meta.id] || CLOUDS2.plain
+  };
   world.wind = [meta.wind[0], meta.wind[1]];
   world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness;
@@ -10334,9 +15987,27 @@ function setPlace(meta) {
   weather.clock = 0;
   world.drift.fill(0);
 }
-function norm(v) {
+function norm2(v) {
   const l = Math.hypot(v[0], v[1], v[2]);
   return [v[0] / l, v[1] / l, v[2] / l];
+}
+function setSun(el) {
+  const s = scene.sky, b = s.base || (s.base = { sunDir: s.sunDir.slice(), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyMid: s.skyMid.slice(), skyHorizon: s.skyHorizon.slice(), fog: s.fog.slice() });
+  const az = Math.atan2(b.sunDir[0], -b.sunDir[2]), ce = Math.cos(el);
+  s.sunDir[0] = Math.sin(az) * ce;
+  s.sunDir[1] = Math.sin(el);
+  s.sunDir[2] = -Math.cos(az) * ce;
+  const mass = (h) => 1 / (Math.sin(Math.max(h, 0)) + 0.50572 * Math.pow(Math.max(h, 0) * 57.2958 + 6.07995, -1.6364));
+  const more = Math.max(0, mass(el) - mass(Math.asin(Math.min(1, b.sunDir[1])))), t = Math.min(1, more / 12);
+  const tau = [0.018, 0.055, 0.13], warm = [1, 0.62, 0.36];
+  for (let i = 0; i < 3; i++) {
+    s.sunColor[i] = b.sunColor[i] * Math.exp(-tau[i] * more);
+    s.skyTop[i] = b.skyTop[i] * (1 - 0.45 * t);
+    s.skyMid[i] = b.skyMid[i] * (1 - 0.35 * t) * (1 - t * 0.4 * (1 - warm[i]));
+    s.skyHorizon[i] = (b.skyHorizon[i] * (1 - 0.6 * t) + warm[i] * 0.85 * 0.6 * t) * (1 - 0.15 * t);
+    s.fog[i] = (b.fog[i] * (1 - 0.6 * t) + warm[i] * 0.8 * 0.6 * t) * (1 - 0.2 * t);
+  }
+  s.sunColor[3] = b.sunColor[3] * (1 - 0.35 * t);
 }
 function problem(e) {
   playing = false;
@@ -10372,11 +16043,23 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await pacer.calibrate();
     shell.loading("Loading", 0.08, "Building the land");
+    if (stream) {
+      stream.destroy();
+      stream = null;
+    }
     map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
     powers.setMap(map);
     powers.reset();
     setPlace(map.meta);
     around.top = Math.max(0, map.meta.seaLevel) + SKY2;
+    camera.far = map.world ? 3e4 : 9e3;
+    if (map.world) {
+      const f = new Float32Array(map.world.coarse.data.buffer);
+      let hi = -1e9;
+      for (let k = 0; k < f.length; k += 4) if (f[k] > hi) hi = f[k];
+      around.top = Math.max(around.top, hi + 700);
+      if (!params.has("nostream")) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, () => new Worker(new URL(define_WORKERS_default.mapgen, import.meta.url), { type: "module" }));
+    }
     if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has("notimer");
@@ -10387,6 +16070,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase];
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
+    folk = params.has("nofolk") ? null : new Folk(map);
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total;
@@ -10418,6 +16102,9 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       }
     });
     governor.addKnob({ name: "simulation", kind: "work", levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine.sim.setSchedule(l) });
+    governor.addKnob({ name: "clouds", kind: "work", levels: 3, level: 0, loss: [1.2, 3.5], gain: 0.25, apply: (l) => {
+      engine.cloudQuality = l;
+    } });
     if (engine.plants.count) governor.addKnob({ name: "plants", kind: "work", levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: (l) => {
       engine.plantReach = [1, 0.72, 0.5, 0.36][l];
     } });
@@ -10566,6 +16253,42 @@ function updateWhirls(dt) {
   sh[7] = h.flash;
 }
 var clock = () => performance.now();
+function followWindow() {
+  stream.update(player.x, player.z);
+  if (stream.error) {
+    events.mark("tiles: " + String(stream.error).slice(0, 120));
+    stream.error = null;
+  }
+  const [wx, wz] = stream.wanted(player.x, player.z);
+  if (wx === stream.x0 && wz === stream.z0) return;
+  if (!stream.ready(wx, wz)) return;
+  if (!engine.sim.keepReady(wx, wz)) return;
+  const pre = stream.prepared;
+  if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) {
+    stream.prepare(map, wx, wz);
+    return;
+  }
+  const t = performance.now();
+  const [dx, dz] = stream.move(map, wx, wz);
+  map.world.x0 = stream.x0;
+  map.world.z0 = stream.z0;
+  engine.shift(dx, dz);
+  player.x -= dx;
+  player.z -= dz;
+  camera.shift(dx, dz);
+  powers.shift(dx, dz);
+  for (const v of devils) {
+    v.x -= dx;
+    v.z -= dz;
+  }
+  if (bench) bench.shift(dx, dz);
+  if (folk) folk.shift(dx, dz);
+  for (let i = 0; i < 4; i++) {
+    world.whirls[i * 4] -= dx;
+    world.whirls[i * 4 + 1] -= dz;
+  }
+  events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
+}
 function frame(t, interval) {
   if (!playing || paused) return;
   if (gpu.readback && gpu.readback.busy) return;
@@ -10630,11 +16353,23 @@ function frame(t, interval) {
     }
   }
   touch.setFlying(player.flying);
-  const edge = player.stormWall(dt, map.size, EDGE);
+  if (folk) {
+    const [ox, oz] = folk.pushOut(player.x, player.z, player.y);
+    if (ox || oz) {
+      player.x += ox;
+      player.z += oz;
+    }
+  }
+  if (stream) followWindow();
+  const edge = player.stormWall(dt, map.size, EDGE, stream ? [-stream.x0, -stream.z0, WORLD - stream.x0, WORLD - stream.z0] : null);
+  if (stream && !map.inside(player.x, player.z, 160)) {
+    player.x = Math.max(160, Math.min(map.size - 160, player.x));
+    player.z = Math.max(160, Math.min(map.size - 160, player.z));
+  }
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5);
   scene.storm = stormSeen;
-  camera.shake = powers.shake;
+  camera.shake = Math.max(powers.shake, hurtSeen * 0.6);
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
@@ -10769,6 +16504,24 @@ function frame(t, interval) {
   sim.probePoints[1] = player.z;
   sim.probePoints[2] = camera.aim.x;
   sim.probePoints[3] = camera.aim.z;
+  if (folk) {
+    folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world });
+    for (const h of folk.hits) {
+      player.vx += h.x * h.push;
+      player.vz += h.z * h.push;
+      if (!player.flying) {
+        player.vy = Math.max(player.vy, h.up);
+        player.onGround = false;
+      }
+      hurtSeen = Math.min(1, hurtSeen + h.hurt);
+      sound.thud();
+      events.mark("hit by " + h.what);
+    }
+    for (const t2 of folk.news) shell.toast(t2, 2600);
+    folk.fill(engine.folk, camera);
+  }
+  hurtSeen = Math.max(0, hurtSeen - dt * 1.4);
+  scene.hurt = hurtSeen;
   scene.dt = 1 / 30;
   world.dt = 1 / 30;
   world.time += world.dt;
@@ -10808,7 +16561,7 @@ async function startBenchmark(kind) {
   if (!playing) return;
   touch.setEnabled(false);
   const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
-  const drawParts = ["terrain", "plants", "figure", "sky", "particles", "clouds"];
+  const drawParts = ["terrain", "plants", "figure", "folk", "sky", "particles", "clouds"];
   const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : testScript(+(params.get("benchsecs") || 600));
   bench = new Benchmark(script, {
     governor,
@@ -10862,7 +16615,8 @@ async function startBenchmark(kind) {
       lines: [
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
-        `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`
+        `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`,
+        folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`
     })
@@ -10901,6 +16655,7 @@ shell.onMenu = (act) => {
     pacer.lastFrame = 0;
     sound.pause(false);
   } else if (act === "reset") {
+    if (folk) folk.reset();
     engine.sim.reset();
     engine.flowers.clearGrown();
     powers.reset();
@@ -10911,6 +16666,10 @@ shell.onMenu = (act) => {
     playing = false;
     pacer.stop();
     sound.pause(true);
+    if (stream) {
+      stream.destroy();
+      stream = null;
+    }
     shell.leavePlay();
     shell.showStart(AVAILABLE);
   }
@@ -10926,7 +16685,13 @@ document.addEventListener("visibilitychange", () => {
     events.mark("page shown");
   }
 });
-window.__game = { devils, forced, startBenchmark: (q) => startBenchmark(q), setClock(fn) {
+window.__game = { get folk() {
+  return folk;
+}, get stream() {
+  return stream;
+}, follow() {
+  if (stream) followWindow();
+}, devils, forced, setSun, startBenchmark: (q) => startBenchmark(q), setClock(fn) {
   clock = fn;
 }, get bench() {
   return bench;
