@@ -44,7 +44,7 @@ export class WorldStream {
     this.workers = []; this.tiles.clear();
     this.spare = null; this.job = null; this.next = null; this.prepared = null;
   }
-  // Behind the loading screen: the plants sorted as a move would sort them (a step along x, z and back x, with the
+  // A warm-up (move-harness.mjs runs it; the game does not, see notes/lifecycle.md): the plants sorted as a move would sort them (a step along x, z and back x, with the
   // window's own plants standing in for a tile's), the results thrown away. The first runs of this, the slow part
   // of a move's prepare frame, are slower still (compiled, the memory found); this takes that off the first moves.
   // (movePlants only reads the plants it is given: map.plants is left as it was)

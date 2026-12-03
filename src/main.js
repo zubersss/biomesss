@@ -219,10 +219,6 @@ async function play(placeId) {
     camera.snap(player);
     // the simulation is asked about the player's own spot from the first step (not the map's corner)
     engine.sim.jumpTo(player.x, player.z); engine.sim.probeHold = 0;
-    // The slow first runs of a window move's page work (the plants sorted for the moved window, each field's strips
-    // worked out), done once now behind the loading screen and thrown away, so the first moves in play are as quick
-    // as the later ones. (The same two calls as tools/tests/move-harness.mjs makes; they change nothing.)
-    if (stream) { stream.warm(map); engine.sim.warmMove(); }
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');

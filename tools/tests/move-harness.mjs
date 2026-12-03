@@ -11,7 +11,7 @@
 //  --check: also compares, byte for byte, the map's arrays after every move, every strip written to the GPU and
 //  the flowers' grown blocks with what the old way of moving (all at once) gives; exits 1 on any difference;
 //  --noahead: nothing worked out ahead, all of it on the move frame: the fallback, and makeRect's own cost;
-//  --nowarm: skip the warm-up the game runs behind its loading screen (stream.warm and sim.warmMove), for before/after)
+//  --nowarm: skip the harness's warm-up (stream.warm and sim.warmMove), for before/after)
 // The mock device offers 'timestamp-query' and makes up time stamps (3 ms shifted, 5 ms back), so the move's copy
 // timing (sim.moveCopyMs, read back after the move) runs here too.
 //
@@ -112,7 +112,8 @@ await sim.load(map, () => {});
 // (anything the package makes behind the loading screen is made by now: load is awaited before play)
 say(`sim loaded in ${(performance.now() - t).toFixed(0)} ms; pipelines made with the async call: ${rec.pipelines.length}, sync: ${rec.pipelinesSync.length}`);
 const afterLoad = { scratch: Object.keys(sim.scratch || {}), moveRes: Object.keys(sim._moveRes || {}) };
-// the warm-up main.js runs behind the loading screen (the same two calls; sources without them skip it)
+// a warm-up of the move's slow first runs (WorldStream.warm, Sim.warmMove), so the first moves' numbers are steadier
+// (the game does not run it: it saves about 2 ms once and would cost 0.1-0.5 s of every world's loading on the phone)
 let warmMs = null;
 if (!NOWARM && typeof stream.warm === 'function') {
   const t0 = performance.now(); stream.warm(map); if (typeof sim.warmMove === 'function') sim.warmMove(); warmMs = performance.now() - t0;

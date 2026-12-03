@@ -37,8 +37,10 @@ the build-number label).
 6. **Warm-up** (sim-4): `WorldStream.warm(map)` runs `movePlants` three times (a step along x, z, back x) on the
    home window's plants, the window's plants standing in for a tile (movePlants only reads its inputs);
    `Sim.warmMove()` builds one `_rect` strip piece per field and still for a move along x and one along z, from the
-   live map, never written to the GPU. main.js calls both after `jumpTo`, behind the loading screen (worlds only);
-   move-harness.mjs calls the same two after `sim.load` (`--nowarm` skips them). 40-140 ms in node.
+   live map, never written to the GPU. 40-140 ms in node. **The game does not call them** (coordinator's decision
+   after review): by the numbers below they save about 2 ms once (the first move's prepare frame) and would add
+   roughly 0.1-0.5 s to every world's loading on the phone. Only move-harness.mjs calls them, after `sim.load`
+   (`--nowarm` skips them), where they steady the first moves' numbers.
 7. **Move copy timing** (sim-3 step 1): where the device has `timestamp-query`, `_loadMove` makes a 4-stamp query set
    with a resolve and a read buffer (worlds only). `Sim.shift` stamps an empty compute pass before and after enc1's
    copies (shifted) and enc2's copies (back), resolves in enc2 and maps the result after submit into
@@ -82,7 +84,7 @@ flag r[55] is 1 on that frame and 0 on every later one. ok.
 | no warm-up | 6.8 ms | 4.4 | 5.1 | 6.6 |
 | warm-up | 4.6 ms | 4.5 | 4.7 | 7.8 |
 
-So the warm-up takes about 2 ms off the first prepare frame and nothing measurable elsewhere; the first move frame
+So the warm-up (harness only; not in the game) takes about 2 ms off the first prepare frame and nothing measurable elsewhere; the first move frame
 is no better (within noise, possibly the warm-up's garbage collected then). It does not remove all of sim-4: what
 is left of the prepare frame's first-call cost (about 3 ms over the warm 1.2 ms of `movePlants` in node) comes back
 **on every move with new tiles** (`--trace-deopt`: V8 recompiles `movePlants`' per-call closures each time new
@@ -104,14 +106,13 @@ gone at once.
   destroyed buffers and reject). The menu's Reset is guarded.
 - The timestamp passes add two empty compute passes per encoder on a move frame (only then), and one 32-byte map.
   Without `timestamp-query` nothing changes.
-- The warm-up adds 40-140 ms (node; phone 2-4x) to loading a world.
 
 ## For the coordinator when merging
 
 - main.js: my hunks are the place-change block (around old 163-191; it removes the old `if (engine)
   engine.destroy()` line and the `if (governor) governor.saveLevels()` line next to `governor = new Governor(`, which
-  gov-knobs' line 199 edit sits near), a 4-line block after `engine.sim.jumpTo(...)`, 6 lines at the top of
-  `followWindow`, and the reset line (`&& engine`).
+  gov-knobs' line 199 edit sits near), 6 lines at the top of `followWindow`, and the reset line (`&& engine`). (The
+  warm-up block after `jumpTo` was removed after review.)
 - engine.js: `destroy()` and one line out of `resetSky()` (the coordinator allowed it).
 - sim.js: `_loadMove` (query set, after `_moveRes`), `warmMove` right after `_loadMove`, `shift` (stamps), `destroy`.
 - Interfaces: `WorldStream.warm(map)`, `Sim.warmMove()`, `sim.moveCopyMs` / `sim.moveCopySeq`, event `move copies`.

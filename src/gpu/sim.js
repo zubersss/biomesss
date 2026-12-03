@@ -462,7 +462,7 @@ export class Sim {
       device.createComputePipelineAsync({ label: 'house fuel', layout: 'auto', compute: { module: device.createShaderModule({ label: 'house fuel', code: FOLK_FUEL }), entryPoint: 'main' } }),
     ]);
   }
-  // Behind the loading screen: one strip piece of each field and still worked out as a move along x and one as a move
+  // A warm-up (move-harness.mjs runs it; the game does not, see notes/lifecycle.md): one strip piece of each field and still worked out as a move along x and one as a move
   // along z would (from the map as it is; read only), and thrown away, never written to the GPU. The first use of
   // each field's loop is slow (compiled, its tables made); this takes that off the session's first window moves.
   warmMove() {
