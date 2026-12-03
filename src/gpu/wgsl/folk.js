@@ -797,7 +797,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   if (part == 0) {
     if (pat == 1) { sp = -(q.y + 0.06); } else if (pat == 2) { cB = second; sp = -(q.z + 0.12); }
     if (mark == 1) { sp = max(sp, min(q.z - 0.36, 0.16 - q.y) * 2.0); }                     // a deer's pale rump
-    if (mark == 2) { cA = mix(coat, dark, 0.7 * smoothstep(0.04, 0.18, q.y) * bump(q.z * 2.0, -0.1, 1.3)); }   // a wolf's saddle
+    if (mark == 2) { cA = mix(coat, dark, 0.75 * smoothstep(-0.02, 0.12, q.y) * bump(q.z * 2.0, -0.1, 1.3)); }   // a wolf's saddle
     if (mark == 4) { cA = mix(coat, coat * 1.35, smoothstep(0.05, 0.2, q.y) * smoothstep(0.1, -0.2, q.z)); }   // a bison's cape
     if (mark == 7) { cA = mix(coat, second, 0.7 * smoothstep(0.12, 0.24, q.y)); }           // a bear's grizzled back
     if (mark == 6) { cA = mix(coat, coat * 0.85, smoothstep(0.1, 0.2, q.y)); }
