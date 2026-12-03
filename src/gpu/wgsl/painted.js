@@ -1,6 +1,7 @@
 import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
+import { FAR_LIGHT_READ } from '../farlight.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -31,11 +32,29 @@ ${FRAME}
 @group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
+@group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
 ${FIELD_READ}
 ${SKY}
 ${MARK}
 ${CLOUD_SAMPLE}
 ${FLORA}
+${FAR_LIGHT_READ}
+// The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
+// valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
+// land's own shapes carry this and it fades out, so the near light stays as it was.
+fn farShade(fl : vec4f, dist : f32) -> vec2f {
+  let w = smoothstep(60.0, 600.0, dist);
+  let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
+  return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
+}
+// The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
+// plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
+// the small ripples painted on it) is tilted further, and sunward sides stay brighter than the sides turned away.
+fn farSlope(n : vec3f, nm : vec3f, dist : f32) -> vec3f {
+  let m = normalize(nm);
+  // (more again kilometres off, where the haze has most of the colour: there the light and shade are all that is left)
+  return normalize(n + vec3f(m.x, 0.0, m.z) * (1.2 * smoothstep(200.0, 2500.0, dist) + 0.9 * smoothstep(3000.0, 9000.0, dist)));
+}
 // The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
 // simulation works them in (they are too small for the wind's own grid).
 fn flWind(base : vec2f, field : vec2f) -> vec2f {
@@ -583,6 +602,10 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
   lit *= 0.25 + 0.75 * skyMap.y;
+  // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
+  // whose own shadows the light field above draws; beyond the window all of them)
+  let farL4 = farLightAt(xz);
+  lit *= mix(farL4.y, farL4.x, wk);
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
   let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w));
   // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
@@ -593,14 +616,16 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
-  let nl = dot(n, sunDir);
+  let nl = dot(farSlope(n, v.nrm, dist), sunDir);
   let soft = mix(0.0, 0.22, max(sandCover, snow));                     // sand and snow take light a little past the edge
   let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
   let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
-  var col = c * (sunC * direct + (skyL + bounce) * open);
+  // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
+  let farS = farShade(farL4, dist);
+  var col = c * (sunC * direct * farS.y + (skyL + bounce) * open * farS.x);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
