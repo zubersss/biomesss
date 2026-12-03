@@ -196,7 +196,7 @@ async function play(placeId) {
         `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
     } });
     addKnobs(governor, engine, { params, resSteps: RES_STEPS });     // (the table is in core/knobs.js; ?sched is applied there)
-    if (params.has('clouds')) governor.force('clouds', Math.max(0, Math.min(2, +params.get('clouds') || 0)));      // (pictures: the phone's clouds level)
+    if (params.has('clouds')) governor.force('clouds', Math.max(0, Math.min(3, +params.get('clouds') || 0)));      // (pictures: the phone's clouds level)
     // what the eye is doing, for judging trials and remembering levels per place (one object, filled in place)
     { let casts = powers.casts; governor.setContextSource(c => {
       c.x = camera.x + (map.world ? map.world.x0 : 0); c.z = camera.z + (map.world ? map.world.z0 : 0); c.yaw = camera.yaw;
@@ -222,7 +222,7 @@ async function play(placeId) {
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
     // The same frames carry a burst of pure load, which makes the phone clock its GPU right up: how long the
     // reference stage takes now is its time at full clock, the yardstick the governor reads the clock from later.
-    const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 28 : 5;
+    const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 40 : 5;
     const cal = { ref: [], unit: [] };
     if (engine.timer) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
     engine.loadUnits = burst;
@@ -230,8 +230,8 @@ async function play(placeId) {
     for (let i = 0; i < calFrames; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
     engine.loadUnits = 0;
     await new Promise(r => setTimeout(r, 80));
-    const mid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
-    calibration.ref = mid(cal.ref); calibration.unit = mid(cal.unit);
+    // (a trimmed mean of the last 24 readings, past the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
+    calibration.ref = Governor.calibrate(cal.ref); calibration.unit = Governor.calibrate(cal.unit);
     governor.setReference(calibration.ref);
     if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
       stat.busy.push(busy); governor.workSample(busy, ms[engine.clockSlot]);

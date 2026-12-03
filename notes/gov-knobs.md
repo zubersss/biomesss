@@ -1,0 +1,134 @@
+# gov-knobs (round 2): a true clock reading, two new cheap governor steps, and the no-compile test
+
+Findings: sim-2 and integration-2 (one fix), gpu-8 (clouds level 3), gpu-10 (the far knob's worldShape step).
+Branch `ccr-b27f577a-uc4k9k-gov-knobs`.
+
+## What changed, and why
+
+### 1. The clock reading (governor.js, main.js calibration, bench.js)
+The clock is `ref / lastRef`: the reference stage's time at full clock over its time now. Since sim-tiles the
+reference stage is 'sim: light', 0.16-0.25 ms at full clock: two or three steps of a timer that may round its
+timestamps, with 5-10 % jitter of its own. Three things read the clock low on such a short stage:
+- **The ratchet.** `ref` followed the 16-reading mean down and never up, so it settled at the lowest 16-mean of the
+  session: a few standard errors under the truth.
+- **The calibration.** The median of the last 12 readings of the loading burst lands on a timer step (true 0.16 ms
+  with 0.1 ms steps reads 0.2, 25 % off).
+- **The hold.** The rule that holds readings while a power slows the stage (newest 4 more than 25 % above the 4
+  before, the rest of the work not grown) fired on timer noise: 13-33 % of readings on a stepped timer, and each hold
+  takes back the slow readings, which biases lastRef and the ratchet low.
+
+Changes:
+- `ref` now follows down only a long window: a second `Window(256)` of accepted readings (the 16-reading window stays
+  for lastRef). Once it holds 64 readings, `ref` is lowered to its mean **plus two standard errors** when that is below
+  `ref`. The plan said "to its mean"; in the test the plain 256-mean still read 4-5.5 % low on stepped timers (the
+  lowest of many 256-means, with one reading's noise at 20-31 %). Plus two standard errors only lowers on a fall that
+  noise alone would rarely show; at steady jitter that error is 0.6-2 %, so it costs nothing when the yardstick is
+  right and still corrects a high calibration within about 8 s.
+- The hold needs the 4-mean to rise by more than 25 % **and by more than 0.1 ms** (`HOLD_FLOOR`). The plan said
+  0.06 ms; with 0.1 ms steps on 0.16 ms a 4-mean rises by 3 steps of 0.025 (0.075 ms) by chance, which still held
+  7.7 % of readings at 0.06 and 0.4 % at 0.1. A power slowing the stage 2.3x (the time power) raises it about
+  0.2 ms at full clock, more at lower clocks, so it is still caught (the time-power tests pass).
+- Calibration (`Governor.calibrate`, called from main.js 233-234): the loading burst is 40 frames (was 28), and ref
+  and the load unit are the mean of the last 24 readings less their highest 4 and lowest 4 (the clock-up ramp's slow
+  readings and strays). With fewer than 24 readings (the software GPU's 5 frames) the plain mean of what there is.
+- bench.js: the per-frame clock behind every "work at full clock" figure is `ref / governor.lastRef` (the hooks already
+  pass the governor) instead of `ref / this frame's single reading`; `clockOf` uses a mean, not a median. A new report
+  line after "full-clock reference" prints the raw reference readings' count, how many different values, and the
+  smallest step between two of them (`smallestStep(readings)`, exported, pure): the phone's timer quantum if it has one
+  (65.54 us, 100 us), or about 0.001 us if it has none. It is in every report, the Quick check included.
+
+### 2. Clouds level 3: 10 steps (gpu-8)
+`CLOUD_STEPS = [30, 22, 15, 10]` (engine.js:30); the clouds knob has 4 levels, loss [1.2, 3.5, 5]; `?clouds=` clamps to
+0..3 (main.js:199). The march step layout in clouds.js is unchanged (see the pictures: no bands near the eye), so levels
+0-2 draw exactly as before. Light steps stay 2 (`select(2, 3, N > 16)`). The box below the layer keeps its 7 steps.
+
+### 3. The far knob's 4th level: worldShape off beyond the window (gpu-10, knob side)
+Level 3 keeps level 2's reaches (landDetail 0.65, groveReach 0.35, farFolk 2) and sets `engine.farShape = 0`; levels
+0-2 set `farShape = 1`. far-flight writes it to u[416] and reads it as `F.worldx[0].x`: until far-flight merges this
+step changes nothing on the GPU (it is a free step the governor may take and learn saves nothing; see risks).
+Look lost: FAR_GROUND [3, 6, 9], FAR_HIGH [0.8, 2, 3] (the far knob still ranks first above 150 m).
+`plantReach` keeps [1, .72, .5, .36] and `farFolk` keeps 0..2.
+
+### 4. KNOBS_VERSION = 2
+Remembered levels under version 1 are ignored (the calibration changed the units of every remembered level, and the
+two knobs have a new level).
+
+### 5. tools/tests/no-compile.js (new)
+After load it wraps `createRenderPipeline(Async)`, `createComputePipeline(Async)`, `createShaderModule` and
+`createBindGroupLayout`, draws 8 frames, walks every level of every knob (governor.force, 4 frames each), then every
+knob at its cheapest and every knob at its best together, and fails on any call (listed with the knob, level and
+where it was made). A last, deliberate `createShaderModule` checks that the wrapper sees calls. About 116 frames:
+some 20 minutes at 1204x540 in the software browser (give it `timeout 2400`).
+
+## The knob table now
+
+| knob | levels | what each level does | look lost per step |
+|---|---|---|---|
+| resolution | 7 | RES_STEPS 1 .. 0.5 | 1, 1.5, 2.5, 4, 6, 9 |
+| particles | 3 | all, half, quarter | 3, 6 |
+| simulation | 3 | every frame, turns of 2 (default), turns of 4 | 0.6, 10 |
+| clouds | **4** | 30, 22, 15, **10** steps | 1.2, 3.5, **5** |
+| plants | 4 | plantReach 1/.72/.5/.36, treeLetGo 1/1.25/1.6/2 | 2, 5, 8 |
+| far | **4** | landDetail 1/.8/.65/.65, groveReach 1/.6/.35/.35, farFolk 0/1/2/2, **farShape 1/1/1/0** | ground 3, 6, **9**; above 150 m 0.8, 2, **3** |
+
+## Numbers
+
+### The governor's clock (tools/tests/governor.test.mjs, new cases; true clock 1 unless drifting)
+Mean of `governor.clock / true clock` from 8 s on, over 5 minutes; "8-18 s" is the mean from 8 to 18 s; "held" is the
+share of readings the hold rule took. Old = the governor and calibration at the base (`GOVERNOR=<old governor.js>`).
+
+| case | old: clock (8-18 s) / held | new: clock (8-18 s) / held |
+|---|---|---|
+| light 0.16 ms, 5 % jitter | 0.961 (0.964) / 0 | **0.995** (0.995) / 0 |
+| light 0.16 ms, 10 % jitter | 0.914 (0.947) / 0.2 % | **0.976** (0.980) / 0 |
+| light 0.23 ms, 10 % jitter | 0.916 (0.933) / 0.2 % | **0.988** (0.996) / 0 |
+| light 0.16 ms, 3 %, 0.1 ms timer steps | 0.774 (0.848) / 33 % | **0.955** (0.989) / 0.4 % |
+| light 0.16 ms, 3 %, 65.5 us timer steps | 0.860 (0.849) / 20 % | **0.981** (0.994) / 0 |
+| light 0.23 ms, 3 %, 0.1 ms timer steps | 0.905 (0.910) / 17 % | **0.974** (0.991) / 0.3 % |
+| slow drift 1 > 0.55 > 1, 5 %, 65.5 us steps | 0.841 (0.846) / 13 % | **1.009** (0.991) / 0 |
+| calibration with a long ramp and 3 strays | 0.957 (0.962) / 0 | **0.994** (0.996) / 0 |
+
+The one case under 0.97 (0.1 ms steps on 0.16 ms): the yardstick itself ends within 2 % (0.984), but at full clock the
+16-reading mean's noise (8 %) is clipped at a clock of 1, which reads about 3 % low. The phone's raw reading of 1.51 ms
+in build 222 rules that timer out (it is not a multiple of 0.1); the new report line will say which timer it has.
+The calibration alone, on 0.1 ms readings of a true 0.16 ms with 4 strays: trimmed mean 0.175 (median of 12: 0.2).
+
+Work = busy x clock, so the work figure is 4-14 % truer at full clock on the realistic timers (no quantum or 65.5 us),
+as the plan expected: about 0.5-1.8 ms at 13 ms of work.
+
+All 28 earlier governor cases still pass; the ones whose final levels moved did so because clouds and far have a 4th
+level now (e.g. 'far too heavy' ends at clouds 3, far 3; 'flight at 300 m' at far 3).
+
+### bench.js (tools/tests/bench-costs.test.mjs, new cases)
+- smallestStep: 0.1 ms timestamps read 100 us; 65.536 us read 65.54 us; an exact timer reads under 0.1 us with
+  hundreds of different values; zeros left out, float noise is not a step.
+- The per-frame clock on a reference reading 0.4 / 0.6 ms around a true 0.5 (two timer steps): from a single reading
+  (capped at 1) the work at full clock read 8 % low; from the governor's mean it is exact.
+
+PLACEHOLDER-RESULTS
+
+## What the owner's next Quick check should show
+- A new line under "full-clock reference": `reference stage's raw readings: N, D different; smallest step ...`. If the
+  step is 65.54 us or 100 us the phone's timer rounds; about 0.001 us means it does not.
+- The clock % and the "work at full clock" columns read a little higher at full clock (4-14 %), so the governor
+  should hold sharpness about 0.5-1.8 ms lower near the ceiling. No frame time changes.
+- Clouds may be seen at level 3 (10 steps) when the phone is over budget at the floor: grainier cloud edges.
+
+## Risks
+- **The far step before far-flight merges is a no-op on the GPU.** The governor may take far 3, measure no saving and
+  learn it saves nothing (then it sinks to the end of the order, as designed). After far-flight merges it saves 0.1-0.3
+  ms at 300 m. Remembered levels are reset by the version bump anyway.
+- **Clouds at 10 steps** are grainier at edges; from inside the layer looking level, a faint brighter arc shows at the
+  top where rays leave the layer. Its loss (5) ranks it after plants 1 and resolution's middle steps.
+- **The hold floor of 0.1 ms** is larger than the plan's 0.06. A power that slows the reference stage by less than about
+  1.6x at full clock is no longer held; the only powers known to do it (time, portals) slow it about 2.3x.
+- **The calibration** now starts a little high when strays fall in the last 24 (up to about 9 % on a stepped timer):
+  the long window brings ref down within about 8 s (64 readings), as the test shows.
+
+## For the coordinator when merging
+- main.js: only line 199 (`Math.min(3, ...)`) and 225, 233-234 (calFrames 40, `Governor.calibrate`). Lines 192-198 and
+  215-224 are untouched; lifecycle's 163-191 / after 214 / 311-338 / 610 are not touched.
+- engine.js: only line 30. far-flight (u[416]) must read `this.farShape ?? 1`; the knob sets it on every far level.
+- The no-compile test should be run on the merged tree (it is the check for every package's pipelines):
+  `timeout 2400 node tools/phys.cjs tools/tests/no-compile.js --url "?place=prairie&nogov" --w 1204 --h 540`.
+- far-knobs.js now steps the real governor table (plants 3, far 3) and records `farShape` and the far level.

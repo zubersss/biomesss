@@ -42,6 +42,8 @@
 //     (resolution straight to the level whose pixels fit), judged after 4 + 12 frames.
 //   - The clock is read from the mean of the last 16 readings of the reference stage. A reading that says the
 //     clock fell while the rest of the GPU's work did not grow (a power slowing that stage, not the phone) is held.
+//     The full-clock time it is divided into follows down only a long mean (256 readings): the stage is short
+//     (0.16-0.25 ms, a few timer steps), and the lowest of many noisy short means read the clock 4-14 % low.
 //   - The levels it settles on are remembered per place (localStorage) and are where the next visit starts.
 // Without a GPU stopwatch it falls back to the finish time, and learns the idle plateau from savings that
 // saved nothing.
@@ -56,6 +58,9 @@ const OVERLOAD = 1.4;       // work over this many ceilings is a big overload: j
 const RANK_GAIN = 1.0;      // the saving a step is ranked with until it has been measured (so the designed order holds)
 const TURN = 30 * Math.PI / 180;
 const HOLD_MAX = 240;       // a reference reading is held at most this many readings in a row (8 s)
+const HOLD_FLOOR = 0.1;     // ms: a hold needs the reference stage's 4-mean to have risen by more than this too (timer steps of
+                            // 0.065-0.1 ms on a 0.16 ms stage move a 4-mean by 0.075 by chance; a power slowing it 2.3x moves it 0.2)
+const LONG = 256, LONG_MIN = 64;   // ref follows down only the mean of the last 256 accepted readings, once it holds 64
 
 // The newest n values, with a mean and the newest taken back (pop). No allocation.
 class Window {
@@ -64,6 +69,8 @@ class Window {
   last() { return this.a[(this.i - 1 + this.n) % this.n]; }
   pop() { if (!this.count) return; this.i = (this.i - 1 + this.n) % this.n; this.count--; }
   mean() { if (!this.count) return 0; let s = 0; for (let j = 0; j < this.count; j++) s += this.a[(this.i - 1 - j + 2 * this.n) % this.n]; return s / this.count; }
+  // the standard error of the mean (the spread of the values over the square root of their count)
+  stderr(m) { if (this.count < 2) return 0; let s = 0; for (let j = 0; j < this.count; j++) { const d = this.a[(this.i - 1 - j + 2 * this.n) % this.n] - m; s += d * d; } return Math.sqrt(s / (this.count - 1) / this.count); }
   clear() { this.i = 0; this.count = 0; }
 }
 
@@ -80,9 +87,10 @@ export class Governor {
     this.busy = new Ring(64); this.works = new Ring(64); this.lastRef = 0;
     this.work = 0; this.util = 0; this.utilLong = 0;
     this.refs = new Window(16);               // the last 16 accepted readings of the reference stage (lastRef is their mean)
+    this.longRefs = new Window(LONG);         // the last 256 accepted readings (ref follows their mean down)
     this._raw = new Ring(8); this._rest = new Ring(8);   // the newest 8 readings, and busy minus the reference stage
     this.holdRef = 0; this.holdRest = 0;      // the reference stage and the rest of the work just before a hold began
-    this.held = 0; this.heldAt = -1e9; this.heldCount = 0;   // readings held in a row; the frame of the last one held; how many in all   // readings held in a row; the frame of the last one held; how many in all
+    this.held = 0; this.heldAt = -1e9; this.heldCount = 0;   // readings held in a row; the frame of the last one held; how many in all
     this.clockMax = 0; this._clkWin = 0; this._clkWins = new Ring(60);   // the highest clock over about the last minute
     // ---- steering on finish time (fallback)
     this.limit = opt.limit ?? 30.0;           // a total above this risks a late frame
@@ -148,6 +156,16 @@ export class Governor {
   settle() { this.busy.clear(); this.works.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame; }
   // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
   setReference(ms) { if (ms > 0) this.ref = ms; }
+  // The full-clock time from the readings of the loading burst: the mean of the last 24 less their highest 4 and
+  // lowest 4 (the clock-up ramp's slow readings, and stray fast ones); with fewer than 24 (the software GPU's few
+  // frames), the plain mean of what there is. Not a median: timer steps of 0.065-0.1 ms on a 0.16-0.25 ms stage put a
+  // median on a step, up to a third off.
+  static calibrate(readings) {
+    const a = readings.filter(v => v > 0);
+    if (a.length < 24) return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+    const b = a.slice(-24).sort((x, y) => x - y).slice(4, 20);
+    return b.reduce((x, y) => x + y, 0) / b.length;
+  }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)
   workSample(busy, refMs) {
@@ -159,47 +177,51 @@ export class Governor {
   }
 
   // One reading of the reference stage. lastRef is the mean of the last 16 accepted readings (Chrome may round
-  // timestamps to 0.1 ms, so a mean, not a median), and ref follows it down if the GPU runs faster than was learned.
+  // timestamps to 0.1 ms, so a mean, not a median), and ref follows the mean of the last 256 down if the GPU runs
+  // faster than was learned (not the 16-mean: the lowest of many of those sits at the noise's floor).
   // Readings are held (not accepted) while the newest 4 are more than a quarter slower than the 4 before them but the
   // rest of the GPU's work grew by less than 0.4 of that: a power (time, portals) slowing that one stage, not the
   // phone clocking down (which slows every stage alike); the readings that began it are taken back. Both are compared
   // with their level just before, not with medians of the last seconds: after a big saving the phone clocks down and
   // the rest of the work grows back to where it was, which a median of the heavier seconds before would take for no
   // growth. Just after a step down, the newest 4 are compared with the moment of the change instead (see below).
+  // A rise must also be more than HOLD_FLOOR ms: on a stage of 2-3 timer steps, a quarter is one step of noise.
   _reading(refMs, busy) {
     const P = this._raw, R = this._rest;
     P.push(refMs); R.push(Math.max(0, busy - refMs));
-    if (this.held >= HOLD_MAX) { this.held = 0; this.refs.clear(); }     // held too long to be a power: the stage really is slower now
+    if (this.held >= HOLD_MAX) { this.held = 0; this.refs.clear(); this.longRefs.clear(); }     // held too long to be a power: the stage really is slower now
     if (this.refs.count > 0 && P.count === P.n) {
       let ref = 0, refBefore = 0, now = 0, before = 0;
       for (let j = 0; j < 4; j++) { ref += P.last(j); refBefore += P.last(j + 4); now += R.last(j); before += R.last(j + 4); }
       let hold = false;
       if (this.held) {
         const grew = ref / 4 / this.holdRef;
-        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+        hold = grew > 1.25 && ref / 4 - this.holdRef > HOLD_FLOOR && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
       } else if (this.frame - this._freshFrom > P.n || this._snapKind === 'up') {
         // the newest 4 against the 4 before them (a step up adds work and makes the phone clock up: neither looks like a hold)
         this.holdRef = refBefore / 4; this.holdRest = before / 4;
         const grew = ref / 4 / this.holdRef;
-        hold = grew > 1.25 && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
+        hold = grew > 1.25 && ref / 4 - this.holdRef > HOLD_FLOOR && now / 4 < this.holdRest * (1 + 0.4 * (grew - 1));
       } else if (this._snapKind === 'down' && this._snapRef > 0 && this._snapRest > 0) {
         // Just after a step down the rest of the work fell, so it is not compared with the 4 before. Instead, against
         // the moment of the change: the phone clocking down slows the stage and the rest alike (their ratio keeps,
         // less what the step saved), while a power slows the stage alone.
         const grew = ref / 4 / this._snapRef;
-        if (grew > 1.25 && (now / ref) < 0.75 * (this._snapRest / this._snapRef)) { this.holdRef = this._snapRef; this.holdRest = this._snapRest; hold = true; }
+        if (grew > 1.25 && ref / 4 - this._snapRef > HOLD_FLOOR && (now / ref) < 0.75 * (this._snapRest / this._snapRef)) { this.holdRef = this._snapRef; this.holdRest = this._snapRest; hold = true; }
       }
       // (after a jump nothing is judged for a moment: the phone clocks down hard after it, and the rest of the work fell by half or more)
       if (hold) {
-        if (!this.held) { for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) this.refs.pop(); this.lastRef = this.refs.mean(); }
+        if (!this.held) { for (let j = 0; j < 3 && this.refs.count > 1 && this.refs.last() > this.holdRef * 1.25; j++) { this.refs.pop(); this.longRefs.pop(); } this.lastRef = this.refs.mean(); }
         this.held++; this.heldAt = this.frame; this.heldCount++;
         return;
       }
     }
     this.held = 0;
-    this.refs.push(refMs);
+    this.refs.push(refMs); this.longRefs.push(refMs);
     this.lastRef = this.refs.mean();
-    if (this.refs.count >= 16 && this.ref > 0 && this.lastRef < this.ref) this.ref = this.lastRef;
+    // (to the long mean plus two of its standard errors: a fall that noise alone would rarely show. The lowest of many
+    // noisy means sits a few standard errors under the truth, and with timer steps a reading's noise is up to a third.)
+    if (this.longRefs.count >= LONG_MIN && this.ref > 0) { const m = this.longRefs.mean(), d = m + 2 * this.longRefs.stderr(m); if (d < this.ref) this.ref = d; }
   }
 
   _work() {
