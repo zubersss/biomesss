@@ -31,3 +31,6 @@ Check each against the build you audit; some may be fixed by the time you read t
   should go after the biggest remaining costs.
 - Far roads at 600-900 m show as dashes at every far level and on both field grids: the road decal looks to dip under
   the terrain's coarser far LOD mesh (villages-look session, pre-existing; not changed in round 2).
+- villages-look's near-smoke tint `mix(col, airColor(view), 0.25*t*t)` (wgsl/folk.js SMOKE fs) is not gated by `near`, so
+  far plumes' tops are slightly tinted where they were not before (second reviewer, minor; barely visible at 3 km).
+- Low sun backlights near chimney plumes into fairly solid dark-grey columns (villages-look re-check, lighting).
