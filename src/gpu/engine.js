@@ -404,6 +404,8 @@ export class Engine {
 
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
+    this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
+    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
