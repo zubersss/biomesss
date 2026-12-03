@@ -4,6 +4,8 @@
 // during development the canvas path does not work, so there the final picture is drawn to an off-screen
 // texture, read back and copied to a 2D canvas (slow, but it makes true screenshots possible).
 
+import { setTexLimit } from './util.js';
+
 export class Problem extends Error {
   constructor(title, text, detail) { super(text); this.title = title; this.detail = detail || ''; }
 }
@@ -20,6 +22,7 @@ export async function initGPU(canvas, opt = {}) {
   const info = adapter.info || {};
   const features = WANTED.filter(f => adapter.features.has(f));
   const lim = adapter.limits;
+  const tex16 = typeof location !== 'undefined' && new URLSearchParams(location.search).has('tex16');
   const requiredLimits = {
     maxStorageTexturesPerShaderStage: Math.min(8, lim.maxStorageTexturesPerShaderStage),
     maxStorageBuffersPerShaderStage: Math.min(10, lim.maxStorageBuffersPerShaderStage),
@@ -27,14 +30,21 @@ export async function initGPU(canvas, opt = {}) {
     maxTextureDimension2D: Math.min(8192, lim.maxTextureDimension2D),
     maxBufferSize: Math.min(1 << 29, lim.maxBufferSize),
     maxStorageBufferBindingSize: Math.min(1 << 29, lim.maxStorageBufferBindingSize),
+    // (more than WebGPU's 16 sampled textures a shader where the chip has them, up to 24: the phone offers 48. Only the
+    // ground's shader may then use a 17th, and only on the device that grants it; ?tex16 keeps to 16, see util.js)
+    maxSampledTexturesPerShaderStage: Math.min(tex16 ? 16 : 24, lim.maxSampledTexturesPerShaderStage),
   };
   for (const k of Object.keys(requiredLimits)) if (!Number.isFinite(requiredLimits[k])) delete requiredLimits[k];   // a limit this browser does not know
   let device;
   try { device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits }); }
   catch (e) { throw new Problem('The graphics chip refused to start', 'WebGPU would not start on this device.', String(e && e.message || e)); }
 
+  // (what the chip offers and what the device was given: the shaders are checked against the latter while loading)
+  const texLimit = tex16 ? 16 : (device.limits.maxSampledTexturesPerShaderStage || 16);
+  setTexLimit(texLimit);
+  console.log(`sampled textures per shader: adapter ${lim.maxSampledTexturesPerShaderStage}, device ${device.limits.maxSampledTexturesPerShaderStage}, used ${texLimit}${tex16 ? ' (?tex16)' : ''}`);
   const gpu = {
-    adapter, device, info, features: new Set(features), limits: device.limits,
+    adapter, device, info, features: new Set(features), limits: device.limits, texLimit,
     software: info.architecture === 'swiftshader' || !!adapter.isFallbackAdapter || !!info.isFallbackAdapter,
     canvas, format: navigator.gpu.getPreferredCanvasFormat(), context: null, readback: null,
     lost: false, errors: 0, onError: opt.onError || (() => {}),
