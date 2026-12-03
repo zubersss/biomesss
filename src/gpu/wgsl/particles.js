@@ -95,6 +95,19 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     if (lit < 0.5) { o.color = vec4f(o.color.rgb * hazeThrough(airTau(pt.pos.y, de)), o.color.a); }
     else { o.color = vec4f(hazeOver(o.color.rgb, pt.pos, toEye / de, de), o.color.a); }
   }
+  // and the clouds between: seen from over a deck or from inside a cloud, smoke and sparks below are hidden as much
+  // as the land behind them (the picture there already carries the cloud's own light). A lit particle has its
+  // see-through scaled (the pixel stage multiplies its colour by it); a glow its light. (One that is wholly hidden
+  // is dropped: at see-through 0 it would read as a glow.)
+  let cb = cloudsBetween(pt.pos, de);
+  if (cb.a > 0.0) {
+    if (lit < 0.5) { o.color = vec4f(o.color.rgb * (1.0 - cb.a), 0.0); }
+    else {
+      let ca = o.color.a * (1.0 - cb.a);
+      if (ca < 0.002) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+      o.color.a = ca;
+    }
+  }
   o.shape = shape; o.own = own;
   return o;
 }

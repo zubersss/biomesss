@@ -16,8 +16,9 @@ import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
-import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW } from './wgsl/clouds.js';
+import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
+import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
 import { FarLight } from './farlight.js';
@@ -27,8 +28,9 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
 // (texels a side, metres a texel).
 export const CLOUD_STEPS = [30, 22, 15];
-const SHADOW_N = 256, SHADOW_TEXEL = 90;
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
+const mod = (a, m) => a - Math.floor(a / m) * m;
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const MAX_CANVAS_PIXELS = 3.0e6;
 
 export class Engine {
@@ -66,11 +68,15 @@ export class Engine {
     // the shadow map), which everything drawn afterwards reads. The histories are at half the size: each frame's
     // march takes one of the four half-size pixels in each of its own (a different one each frame, in turn), so
     // the clouds' edges come out twice as sharp for the march's cost.
-    this.halfW = Math.ceil(this.cw / 2); this.halfH = Math.ceil(this.ch / 2);
+    // (no bigger than at the resolution's third step, RES_STEPS[2]: above it, sharper pictures do not make the clouds
+    // dearer (they cost 1.6-2.6x as much at full sharpness), and the targets are not cleared and stored whole for
+    // the quarter of them used at the phone's floor; the clouds there come out a little softer than the land)
+    this.halfW = Math.ceil(this.cw * RES_STEPS[2] / 2); this.halfH = Math.ceil(this.ch * RES_STEPS[2] / 2);
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n) => {
-      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target });
+      // (copied out only by the tests, on the software GPU: tools/tests/cloud-history.js)
+      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target | (gpu.readback ? GPUTextureUsage.COPY_SRC : 0) });
       t.layers = []; for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: '2d', baseArrayLayer: l, arrayLayerCount: 1 }));
       t.view = t.createView({ dimension: '2d-array' }); return t;
     };
@@ -201,18 +207,19 @@ export class Engine {
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
     // ---- clouds: the noise they are made of, the march, the settling into the history, their shadow
     this.cloudNoise = await makeCloudNoise(device);
-    // (the ground's height the clouds stand over: the map's mean)
-    // (the clouds' base stands over the mean height of the land in the window: over high ground it is higher. When
-    // the window moves through a world the mean is worked out again and the base eases to it over some seconds.)
-    this.groundMean = this._windowGround(); this._groundAt = null;
+    // (the ground the clouds' base stands over: fixed in the world, or in a world of high ranges and low valleys a weak
+    // share of a very wide mean of the land, eased over 40 s: never the window's own mean, see cloudground.js)
+    this.cloudGround = makeCloudGround(W, map.meta, this._windowGround());
+    this.groundMean = this._cloudGroundAt(); this._groundAt = null;
     this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f')]);
+    // (6: the march's blue noise; this group is the march's and the shadow's own, not the frame's)
+    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f')]);
     this.bgCloud = [];
     const cn = this.cloudNoise;
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud,
-      [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri]));
+      [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view]));
     const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
-    this.cloudUBO = uniformBuffer(device, 'cloud history', 36);
+    this.cloudUBO = uniformBuffer(device, 'cloud history', CLOUD_RU_FLOATS);
     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
     this.bgResolve = bindGroup(device, 'cloud history', this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
     // (the march reads the history's uniforms too: which of the four half-size pixels it takes this frame)
@@ -391,6 +398,7 @@ export class Engine {
     u.set(this.worldPos, 380);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
+    this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
 
@@ -526,8 +534,8 @@ export class Engine {
   _skyUniforms(u, scene, hwv, hhv, cwv, chv) {
     const cam = scene.camera, sky = scene.sky, cl = sky.clouds || {}, wsky = scene.world.sky || {}, fx = this.skyFx;
     const W = this.histW, H = this.histH, wpos = this.worldPos, wx = wpos ? wpos[0] : u[380], wz = wpos ? wpos[1] : u[381];
-    if (!this._groundAt || this._groundAt[0] !== wx || this._groundAt[1] !== wz) { this._groundTo = this._windowGround(); this._groundAt = [wx, wz]; }
-    this.groundMean += (this._groundTo - this.groundMean) * Math.min(1, (scene.dt || 1 / 30) / 12);
+    if (!this._groundAt || this._groundAt[0] !== wx || this._groundAt[1] !== wz) { this._groundTo = this._cloudGroundAt(); this._groundAt = [wx, wz]; }
+    this.groundMean += (this._groundTo - this.groundMean) * Math.min(1, (scene.dt || 1 / 30) / CLOUD_GROUND_EASE);
     // 0: the part of the history in use
     u[384] = hwv / W; u[385] = hhv / H; u[386] = (hwv - 0.5) / W; u[387] = (hhv - 0.5) / H;
     // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
@@ -539,8 +547,9 @@ export class Engine {
     u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
     // 2: how far the clouds have drifted (with the prevailing wind, faster up there), how much sky they cover, what kind
     this._skyPowers(scene.world);
+    // (the drift is kept whole; each noise that reads it gets it reduced by its own tile, see CLOUD_RU)
     const dr = this.cloudDrift;
-    u[392] = dr[0]; u[393] = dr[1];
+    u[392] = mod(dr[0], 32768); u[393] = mod(dr[1], 32768);
     const cloudy = wsky.cloudiness === undefined ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
@@ -555,18 +564,65 @@ export class Engine {
     const shiftX = wx - this._prevWorld[0], shiftZ = wz - this._prevWorld[1];
     const fresh = !this.cloudPrev || moved > 400 + Math.hypot(shiftX, shiftZ);
     r.set(this._prevVP, 0); r.set(this._prevCU, 16);
-    // (each half-size pixel gets a new march every fourth frame: it takes somewhat over a quarter of it)
-    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.28; r[23] = fresh ? 0 : 1;
+    // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
+    // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
+    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.18; r[23] = fresh ? 0 : 1;
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = 0;
     // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the
     // half-size picture's own size
     const sub = SUB_ORDER[this.frameNo & 3];
     r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
+    // the cloud layer's floor and top (as cloudFloor/cloudTopMax had them), whether any power moves the clouds over
+    // it, whether any bolt is in flight
+    const storm = u[403], hole = u[171];
+    r[36] = base - 280 - Math.max(450 * storm, 260 * hole);
+    r[37] = base + 140 + Math.max(Math.max(u[397], 2600 * ss(0.15, 0.6, u[395])), 600 + 3800 * storm) + 60;
+    let moves = hole > 0;
+    for (let i = 0; i < 4; i++) {
+      if (u[100 + i * 4 + 3] * u[100 + i * 4 + 2] > 400 + 0.01 * 2500) moves = true;           // (a whirl big enough to turn them)
+      if (u[136 + i * 8 + 3] > 0 && fx.push[i] !== 0) moves = true;
+      if (u[323] > 0 && u[348 + i * 4 + 3] > 0 && fx.lag[i] !== 0) moves = true;
+    }
+    r[38] = moves ? 1 : 0;
+    let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
+    r[39] = bolt;
+    // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and
+    // across the wind for its streaks)
+    const WT = 32768 * 1.3, d16x = dr[0] * 1.6, d16z = dr[1] * 1.6, d24x = dr[0] * 2.4, d24z = dr[1] * 2.4;
+    const wdl = Math.hypot(u[88] + 1e-4, u[89]) || 1, wdx = (u[88] + 1e-4) / wdl, wdz = u[89] / wdl;
+    r[40] = mod(dr[0], 640); r[41] = mod(dr[1], 640); r[42] = mod(d16x, WT); r[43] = mod(d16z, WT);
+    r[44] = mod(d16x, 2600); r[45] = mod(d16z, 2600); r[46] = mod(d24x, WT); r[47] = mod(d24z, WT);
+    r[48] = mod(d24x * wdx + d24z * wdz, 16000); r[49] = mod(-d24x * wdz + d24z * wdx, 1500);
+    // (how many picture pixels a half-size pixel spans: 1, or more where the clouds' picture is capped)
+    r[50] = this._cloudPix || 1; r[51] = 0;
+    // the shadow map: its move since last frame (whole texels), this frame's band of 64 rows, and whether all of it
+    // is marched afresh (a power moving the clouds, a storm, the weather's jump, no map last frame)
+    const sh = this._shadowRef || (this._shadowRef = { ok: false, ox: 0, oz: 0, base: 0, cover: 0, kind: 0 });
+    const jump = Math.abs(base - sh.base) > 15 || Math.abs(u[394] - sh.cover) > 0.01 || Math.abs(u[395] - sh.kind) > 0.01;
+    const full = !sh.ok || moves || storm > 0.002 || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
+    r[52] = Math.round((ox - sh.ox) / SHADOW_TEXEL); r[53] = Math.round((oz - sh.oz) / SHADOW_TEXEL);
+    r[54] = (this.frameNo & 3) * (SHADOW_N / 4); r[55] = full ? 1 : 0;
+    sh.ok = !!this.parts.clouds; sh.ox = ox; sh.oz = oz;
+    if (full) { sh.base = base; sh.cover = u[394]; sh.kind = u[395]; }
     this.device.queue.writeBuffer(this.cloudUBO, 0, r);
     this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
     this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
     this.cloudPrev = true;
+  }
+
+  // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
+  // lag); the shadow map and the history are made afresh next frame.
+  resetSky() {
+    const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
+    if (this._shadowRef) this._shadowRef.ok = false;
+    this.cloudPrev = null;
+  }
+
+  // The ground the clouds stand over, for the window where it is now (see cloudground.js).
+  _cloudGroundAt() {
+    const cg = this.cloudGround, wp = this.worldPos, half = this.map.size / 2;
+    return cg.fixed ? cg.at() : cg.at(wp[0] + half, wp[1] + half);
   }
 
   // The mean height of the land in the window (not below the sea).
@@ -586,7 +642,9 @@ export class Engine {
     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
     const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5;
     const dr = this.cloudDrift;
-    dr[0] = (dr[0] + wb[0] / wbl * sp * dt) % 32768; dr[1] = (dr[1] + wb[1] / wbl * sp * dt) % 32768;
+    // (kept whole, in doubles: each noise that reads it gets it reduced by its own tile, see _skyUniforms; wrapped at
+    // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
+    dr[0] += wb[0] / wbl * sp * dt; dr[1] += wb[1] / wbl * sp * dt;
     const rc = sk.rainCall || 0;
     if (rc > 0) {
       const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
@@ -628,6 +686,9 @@ export class Engine {
   destroy() {
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy();
+    // (the clouds' histories are an array, their noise an object: not caught by the sweep below)
+    for (const t of this.cloudHist || []) t.destroy();
+    for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }
