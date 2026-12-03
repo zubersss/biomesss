@@ -32,7 +32,7 @@ the branches and notes files instead).
 | far-land (**merged** 895a44b) | session_01XG1DZ35AFpeT5y3Df6mJh8 | ccr-d59877e4-vnyh0i-far-land | painted.js far functions (farHeight, worldAt, landAt, worldBlend, far materials), terrainlod.js, wgsl/terrain.js |
 | far-light (**merged** 64ffd8a) | session_01XG1DZ3cXA1PdanwXoQdtrF | ccr-d59877e4-vnyh0i-far-light | new src/gpu/farlight.js + WGSL, engine.js hook-up, a few lines of far light in painted.js |
 | air (**merged** e95c2a3) | session_01XG1DZ7d4G87FyNTi9M3Jug | ccr-d59877e4-vnyh0i-air | common.js air functions (skyBase, skyColor, timeTint, airAmt, airColor, airBetween, fogBanks), post.js |
-| clouds | session_01XG1DZ4E6obH3HuhwuyEdRd | ccr-d59877e4-vnyh0i-clouds | wgsl/clouds.js, cloudnoise.js, common.js cloud functions, engine.js sky uniforms/cloud passes |
+| clouds (**merged** 8587507) | session_01XG1DZ4E6obH3HuhwuyEdRd | ccr-d59877e4-vnyh0i-clouds | wgsl/clouds.js, cloudnoise.js, common.js cloud functions, engine.js sky uniforms/cloud passes |
 | forests (**merged**) | session_01XG1DZ6bdR9RKwbEwTX7nCq | ccr-d59877e4-vnyh0i-forests | plants.js (+ shaders), painted.js crown wash and grass/flower-from-afar |
 | water (**merged** b0178fc) | session_01XG1DZ3CM7K8WrQBEo3YPF4 | ccr-d59877e4-vnyh0i-water | painted.js "---- water" section, far water colour |
 | places (**merged** ff594e9) | session_01XG1DZ5GiM4UJFofzusUDRD | ccr-d59877e4-vnyh0i-places | src/world/places/*-world.js, snow world parts, stream.js packWorld, region.js |
