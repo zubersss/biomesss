@@ -36,6 +36,9 @@ const all = {
     south1000: [1500, 2500, 1000, 2.84, 0.25, 24],      // frozen lakes far south
     lake300: [600, 1300, 300, -1.165, 0.12, 24],
     north450: [1500, 0, 450, -0.205, 0.12, 24],         // a frozen lake 6 km north
+    // (with ?go=0,4224: a frozen lake in the far world 1.5 km beyond the window's edge, from 300 and 800 m)
+    frozen300: [2700, 7000, 300, 2.8, 0.22, 24],
+    frozen800: [2400, 6800, 800, 2.75, 0.35, 24],
   },
 }[place] || {};
 const out = {};
