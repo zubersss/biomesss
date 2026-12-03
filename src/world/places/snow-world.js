@@ -67,8 +67,9 @@ function make(seed) {
     h += lift;
     // the horns: great pyramids of rock standing over the range (rising only well above the valley floors, so that
     // none is dammed: by the height of the valley sides there over the lowest valley floor round the horn, which
-    // changes smoothly, unlike the height over the floor of whichever valley is nearest)
-    for (const H of HORNS) { const dx = x - H.x, dz = z - H.z, d2 = dx * dx + dz * dz; if (d2 < H.r * H.r) h += hornH(H, dx, dz, Math.sqrt(d2)) * smooth(hb[H.i] + 20, hb[H.i] + 260, e); }
+    // changes smoothly, unlike the height over the floor of whichever valley is nearest); their faces broken into
+    // buttresses and gullies
+    for (const H of HORNS) { const dx = x - H.x, dz = z - H.z, d2 = dx * dx + dz * dz; if (d2 < H.r * H.r) { const hc = hornH(H, dx, dz, Math.sqrt(d2)) * smooth(hb[H.i] + 20, hb[H.i] + 260, e); h += hc * (1 + 0.16 * (N3.ridged(x / 300 + 5.5, z / 300, 2) - 0.45)); } }
     out[o + W_H] = h; out[o + W_FLOOR] = f + lift; out[o + W_U] = u; out[o + W_REL] = h - f - lift;
     // (the lake the valley drains to: wherever the ground is below its level, its water stands; the floors rise
     // from each lake, so that is only round it, and in hollows that hold their own pool at its level)
