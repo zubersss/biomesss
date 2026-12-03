@@ -130,7 +130,7 @@ export class Governor {
   addKnob({ name, kind, levels, level = 0, loss, apply, gain = 1.0, min = 0, pixels = null, context = null, rankGain = RANK_GAIN }) {
     const k = { name, kind, levels, level, def: level, min, loss: loss || new Array(levels - 1).fill(1), apply, pixels, context,
       gainMs: new Float32Array(Math.max(1, levels - 1)).fill(gain), gainKnown: new Uint8Array(Math.max(1, levels - 1)),
-      rankGain, blockedUntil: 0, backoff: 150, uselessUntil: 0, lastUp: -1e9 };
+      rankGain, blockedUntil: 0, backoff: 150, uselessUntil: 0, lastUp: -1e9, jumpedFrom: -1 };
     this.knobs.push(k);
     apply(level);
     return k;
@@ -281,13 +281,14 @@ export class Governor {
       const v = saved[k.name]; if (typeof v !== 'number' || !isFinite(v)) continue;
       const l = Math.max(k.min, k.def, Math.min(k.levels - 1, k.def + 3, Math.round(v)));
       if (l !== k.level) { const from = k.level; k.level = l; k.apply(l); this.onChange(k, from, l, 'remembered from the last visit', null); }
+      k.jumpedFrom = -1;
     }
     this.trial = null; this.wait = SETTLE;
     return true;
   }
   // Back to the default levels, and this place's remembered levels forgotten.
   resetLevels() {
-    for (const k of this.knobs) if (k.level !== k.def) { k.level = k.def; k.apply(k.def); }
+    for (const k of this.knobs) { k.jumpedFrom = -1; if (k.level !== k.def) { k.level = k.def; k.apply(k.def); } }
     this.trial = null; this.wait = SETTLE; this._dirty = false;
     try { if (this.storage && this.place) this.storage.removeItem(this._key()); } catch (e) { /* storage may be blocked */ }
   }
@@ -560,7 +561,7 @@ export class Governor {
     // (not the usual back-off: when a short overload ends, the jumped knob may come back as soon as a step up fits,
     // in its turn by look per ms, so resolution is not left at the floor while the other knobs take the spare capacity)
     best.blockedUntil = this.frame + JUMP_SETTLE + JUMP_MEASURE + 30;
-    if (!(best.jumpedFrom >= 0)) best.jumpedFrom = best.level;
+    if (!(best.jumpedFrom >= 0) || best.level < best.jumpedFrom) best.jumpedFrom = best.level;
     this._begin(best, bestTo, -1, 'far over the work ceiling', this.work, 'gpu');
     this.trial.jump = true; this.trial.settle = JUMP_SETTLE; this.trial.measure = JUMP_MEASURE; this._changed('jump', JUMP_SETTLE);
     return true;
