@@ -5,6 +5,7 @@ const prm = new URLSearchParams(location.search);
 const [sx, sz] = (prm.get('at') || g.map.meta.start.join(',')).split(',').map(Number);
 const views = (prm.get('views') || 'ground,60,300,1000,1000d').split(',');
 const yaw = +(prm.get('yaw') || g.map.meta.startYaw || 0);
+const counts = {};
 g.pause(true); await h.run(6);
 for (const v of views) {
   const down = v.endsWith('d'), H = v === 'ground' ? 0 : parseFloat(v);
@@ -16,5 +17,7 @@ for (const v of views) {
   g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
   await h.run(2);
   await h.shot(v);
+  const lv = []; for (let i = 0; i < g.engine.lod.count; i++) { const l = g.engine.lod.inst[i * 4 + 3]; lv[l] = (lv[l] || 0) + 1; }
+  counts[v] = { pieces: g.engine.lod.count, tris: g.engine.lod.tris, perLevel: lv.join(" ") };
 }
-return { views, lod: g.engine.lod.count };
+return counts;

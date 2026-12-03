@@ -6,14 +6,27 @@
 
 export const GRID = 16;                // quads along one side of the mesh (one quadrant of a node)
 const LEAF = 16;                       // metres: size of the finest node
-const LEVELS = 11;                     // node sizes 16 m .. 16384 m (12 for a world: up to 32768 m)
+const LEVELS = 11;                     // node sizes 16 m .. 16384 m (13 for a world: up to 65536 m)
 const MAX_INST = 3072;
+// How far each level reaches, as a share of range0 doubled level by level: the levels beyond about 11 km (in the haze,
+// mostly the land past a world's edge) hand over to coarser pieces sooner, so that drawing a world out to 60 km costs
+// little. (Each level must still reach at least half again as far as the one before, or neighbours could differ by
+// two levels and crack; and the vertex shader slides vertices by the same reach: see LOD_WGSL.)
+const REACH = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.7, 0.6, 0.5];
+// (the same for the vertex shader: the reach of level l, with l a float holding a whole number)
+export const LOD_WGSL = /* wgsl */`
+fn lodReach(l : f32) -> f32 {
+  let r = array<f32, ${REACH.length}>(${REACH.map(x => x.toFixed(3)).join(', ')});
+  return F.lod.x * exp2(l) * r[min(u32(l), ${REACH.length - 1}u)];
+}`;
 
 export class TerrainLOD {
   // world: for a place that is a world, { size (m), x0, z0: the window's corner in it }; the land is then drawn over
   // the whole world (in window coordinates, which move with the window)
   constructor(map, world = null) {
-    this.levels = world ? LEVELS + 1 : LEVELS;
+    // (a world is drawn well past its edges, the world mirrored there, so that from anywhere in it, high up too, the
+    // land runs on into the haze: with 32 km the land's end showed as a band of sky under the horizon)
+    this.levels = world ? LEVELS + 2 : LEVELS;
     const root = LEAF * (1 << (this.levels - 1));
     this.rootX = map.size / 2 - root / 2; this.rootZ = map.size / 2 - root / 2; this.rootSize = root;
     if (world) this.setWindow(world.size, world.x0, world.z0);
@@ -30,7 +43,7 @@ export class TerrainLOD {
   // The root square centred on the world, in the coordinates of the window whose corner is at (x0, z0) in it.
   // (Every corner is a whole number of leaves: the window moves in steps of 384 m.)
   setWindow(worldSize, x0, z0) { const pad = (this.rootSize - worldSize) / 2; this.rootX = -x0 - pad; this.rootZ = -z0 - pad; }
-  rangeOf(level) { return this.range0 * (1 << level); }
+  rangeOf(level) { return this.range0 * (1 << level) * REACH[Math.min(level, REACH.length - 1)]; }
 
   _setPlanes(m) {
     const p = this._planes;
