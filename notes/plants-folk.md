@@ -187,3 +187,16 @@ tests, and the bench-dry check plus the snow and desert rehearsals (`errors: non
   - tools/tests/plants-alloc.cjs: bytes per frame.
   - tools/tests/far-knobs.js: forced reaches.
   - tools/tests/still-ab.js: deterministic pixel A/B.
+
+## Add-on: near-3 (awake villages' houses vanished from high up)
+
+The HOUSES vertex stage (wgsl/folk.js) hid an awake village's house when the eye was more than 1500 m from it in 3D.
+But villages wake and sleep by distance across the land (1100 / 1500 m from the player to the village middle), and an
+awake village is never drawn as far houses. So flying high over a ring of villages left a hole where the awake ones
+stood. The cut is now across the land (`length(h0.xz - F.cam.xz) > 1800`). The extra 300 m allows for a house standing
+off its village's middle and for the eye behind the player. Awake houses are not swapped to FAR_HOUSES, as the
+sceptic advised. This is consistent with the farFolk fades: those act only on far (asleep) houses and on creatures.
+
+Picture: `notes/plants-folk/near3-before-after.png` (top before, bottom after). It is a crop of the home village seen
+from 1000 m up and 1300 m off (3D distance about 1640 m, the village awake). Before, only its smoke shows; after, its
+houses are there.
