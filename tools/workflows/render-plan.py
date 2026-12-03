@@ -8,12 +8,14 @@ d = json.load(open(src))
 r = d.get('result', d)
 if isinstance(r, str):
     r = json.loads(r)
-plan, crit, ver = r['plan'], r.get('critique') or {}, r.get('verified') or []
+plan, ver = r['plan'], r.get('verified') or []
+crits = r.get('critiques') or ([r['critique']] if r.get('critique') else [])
+ledger = (r.get('ledger') or {}).get('items') or []
 out = []
 w = out.append
 w(f'# Plan for round {rnd} (from build at {sha})\n')
 w('Made by the round-plan workflow (`tools/workflows/round-plan.js`): a sceptic per audit lens checked the auditors\' findings,')
-w('then planner -> critic -> final. Each package is worked by its own cloud session on branch `ccr-b27f577a-uc4k9k-<name>`,')
+w('a judge merged them into one ledger (from round 3), then planner(s) -> critic(s) -> final. Each package is worked by its own cloud session on branch `ccr-b27f577a-uc4k9k-<name>`,')
 w('reviewed adversarially by a reviewer session and merged by the coordinator in the merge order. The audit itself is in')
 w(f'`AUDIT-R{rnd}.md`.\n')
 w('**Merge order:** ' + ' -> '.join(plan['merge_order']) + '\n')
@@ -42,12 +44,19 @@ for p in plan['packages']:
 w('## Deferred\n')
 for x in plan['deferred']:
     w(f"- {x['id']}: {x['why']}")
-w('\n## The critic\'s review of the draft (addressed in the final plan above)\n')
-for k in ('issues', 'missing_findings', 'overlaps'):
-    for x in crit.get(k, []):
-        w(f'- ({k}) {x}')
-if crit.get('verdict'):
-    w(f"\nVerdict: {crit['verdict']}\n")
+w('\n## The critics\' reviews of the draft (addressed in the final plan above)\n')
+for crit in crits:
+    for k in ('issues', 'missing_findings', 'overlaps'):
+        for x in crit.get(k, []):
+            w(f'- ({k}) {x}')
+    if crit.get('verdict'):
+        w(f"\nVerdict: {crit['verdict']}\n")
+if ledger:
+    w('## The judge\'s ledger (findings merged across lenses)\n')
+    for x in ledger:
+        w(f"- **{', '.join(x['ids'])}** [{x['status']}, {x['severity']}, {x['kind']}] {x['title']}. {x['ruling']}"
+          + (f" Fix: {x['best_fix']}. Gain: {x['phone_gain']}" if x['status'] != 'refuted' else ''))
+    w('')
 w('## The sceptics\' verdicts on the audit\n')
 for v in ver:
     w(f"### Lens `{v['lens']}`\n")

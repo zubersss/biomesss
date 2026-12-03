@@ -2,12 +2,15 @@ export const meta = {
   name: 'round-plan',
   description: 'Start-of-round plan: a sceptic checks each audit lens, then planner -> critic -> final plan of parallel work packages with disjoint files',
   phases: [
-    { title: 'Verify', detail: 'one sceptic per audit lens re-checks its findings in the code' },
-    { title: 'Plan', detail: 'planner -> critic -> final plan' },
+    { title: 'Verify', detail: 'one sceptic per audit lens re-checks its findings in the code (skipped for lenses whose verdicts come in args.verified)' },
+    { title: 'Resolve', detail: 'one judge merges duplicate findings across lenses and settles contradictions' },
+    { title: 'Plan', detail: 'a panel of planners (perf-first, look-first, robustness-first) -> synthesis -> two critics -> final plan' },
   ],
 }
 
-// args: { round, sha, audit, prior, leads, scratch, packages, lenses: ['gpu','sim','look','integration'] }
+// args: { round, sha, audit, prior, leads, scratch, packages, lenses: ['gpu','sim','look','integration'],
+//         verified?: [{lens, verdicts, summary}] (verdicts already made by sceptic cloud sessions; their lenses skip Verify),
+//         panel?: true (three planners with different emphasis, then a synthesis; default one planner), extra?: string }
 //   audit: path of the file holding every auditor's report, one '# AUDIT <lens>' section each
 const A = args || {}
 const SCR = `${A.scratch}/plan-r${A.round}`
@@ -44,13 +47,17 @@ const VERD = {
 }
 
 phase('Verify')
-const checks = await parallel((A.lenses || []).map(L => () => agent(`${CTX}
+const given = new Map((A.verified || []).map(v => [v.lens, v]))
+const todo = (A.lenses || []).filter(L => !given.has(L))
+if (given.size) log(`verdicts from sceptic sessions: ${[...given.keys()].join(', ')}; read-only sceptics for: ${todo.join(', ') || 'none'}`)
+const checks = await parallel(todo.map(L => () => agent(`${CTX}
 You are a SCEPTIC for the auditor of lens "${L}". Read its section ("# AUDIT ${L}") in ${A.audit}. For EACH finding, check it yourself in
 the code (and in the evidence it cites, where you can read it): is it real on ${A.sha}, is the cause right, is the phone estimate fair
 (say how you would estimate it), would the fix keep the look and the physics, is there a smaller or safer fix, is it already handled
 somewhere? Default to refuted=true when you cannot confirm it from the code. Give every finding a verdict, by its id.`,
   { label: `verify:${L}`, phase: 'Verify', schema: VERD })))
-const verified = (A.lenses || []).map((L, i) => ({ lens: L, ...(checks[i] || { verdicts: [], summary: 'sceptic failed: use the auditor\'s findings as they are, marked unverified' }) }))
+const verified = (A.lenses || []).map(L => given.has(L) ? given.get(L)
+  : { lens: L, ...(checks[todo.indexOf(L)] || { verdicts: [], summary: 'sceptic failed: use the auditor\'s findings as they are, marked unverified' }) })
 log(`verified: ${verified.map(v => `${v.lens} ${v.verdicts.filter(x => !x.refuted).length}/${v.verdicts.length}`).join(', ')}`)
 
 const PLAN = {
@@ -85,9 +92,42 @@ const PLAN = {
   required: ['packages', 'merge_order', 'deferred', 'rationale'],
 }
 
+
+phase('Resolve')
+const LEDGER = {
+  type: 'object',
+  properties: {
+    items: { type: 'array', items: { type: 'object', properties: {
+      ids: { type: 'array', items: { type: 'string' }, description: 'every finding id (across lenses) this item stands for' },
+      title: { type: 'string' }, kind: { type: 'string', enum: ['perf', 'quality', 'robustness', 'owner', 'cleanup'] },
+      status: { type: 'string', enum: ['confirmed', 'partly', 'refuted', 'contested'] },
+      severity: { type: 'string', enum: ['high', 'medium', 'low'] },
+      phone_gain: { type: 'string' }, best_fix: { type: 'string', description: 'files and functions' },
+      ruling: { type: 'string', description: 'why, especially where sceptics or auditors disagreed' } },
+      required: ['ids', 'title', 'kind', 'status', 'severity', 'phone_gain', 'best_fix', 'ruling'] } },
+    summary: { type: 'string' },
+  },
+  required: ['items', 'summary'],
+}
+const ledger = await agent(`${CTX}
+THE SCEPTICS' VERDICTS ON THE AUDIT, lens by lens:
+${JSON.stringify(verified, null, 1)}
+
+You are the JUDGE between lenses. Several auditors looked at the same build from different sides, so the same defect can appear under
+two ids, and two lenses can contradict each other (one says a cost is real, another refuted it). Build one ledger: merge duplicates
+(list every id), settle every contradiction by reading the code and the evidence both sides cite (say which side is right and why; if
+it cannot be settled from the code, mark it contested and say what measurement would settle it), and keep each sceptic's severity
+unless the merged evidence changes it. Keep refuted findings in the ledger, marked refuted, so the planner sees them.`,
+  { label: 'resolve:judge', phase: 'Resolve', schema: LEDGER })
+log(`ledger: ${ledger ? ledger.items.length + ' items, ' + ledger.items.filter(x => x.status !== 'refuted').length + ' standing' : 'judge failed'}`)
+
 const planPrompt = (extra) => `${CTX}
 THE SCEPTICS' VERDICTS ON THE AUDIT (use the sceptic's severity and better fix; do not plan refuted findings):
 ${JSON.stringify(verified, null, 1)}
+
+THE JUDGE'S LEDGER (duplicates across lenses merged, contradictions settled; where it differs from a single sceptic, follow it):
+${JSON.stringify(ledger, null, 1)}
+${A.extra || ''}
 
 You are planning ROUND ${A.round}. ${N} work packages will each be implemented by a separate Claude cloud session started now, in
 parallel (its own container: 4 CPUs, a software GPU that renders correctly but measures no phone timings, about one simulation step per
@@ -112,8 +152,25 @@ builds); counts; for simulation skips a bit-exact A/B of fields (tools/tests/res
 not publish. Put low-value or risky findings in deferred with a reason.
 ${extra || ''}`
 
+
 phase('Plan')
-const draft = await agent(planPrompt(''), { label: 'plan:draft', phase: 'Plan', schema: PLAN })
+const EMPH = A.panel ? [
+  ['perf', 'Your emphasis: PERFORMANCE FIRST. Plan so the phone gains the most ms of work at full clock (and hitch ms) with the look kept; quality and robustness items ride along where they share files.'],
+  ['look', 'Your emphasis: WHAT THE OWNER SEES. Plan so the most visible defects at the phone\'s real levels are fixed at no phone cost (or behind a knob), with the biggest cheap perf items still in.'],
+  ['sound', 'Your emphasis: ROBUSTNESS AND THE OWNER\'S EXPERIENCE. Plan so nothing breaks on the real phone (device loss, memory, limits, long sessions, place changes, the menus and messages a non-programmer meets), with the biggest perf items still in.'],
+] : [['one', '']]
+const drafts = (await parallel(EMPH.map(([k, e]) => () =>
+  agent(planPrompt(e), { label: `plan:${k}`, phase: 'Plan', schema: PLAN })))).filter(Boolean)
+let draft = drafts[0]
+if (drafts.length > 1) {
+  draft = await agent(planPrompt(`
+THREE INDEPENDENT DRAFT PLANS, each made with a different emphasis (perf-first, look-first, robustness-first):
+${drafts.map((d, i) => `--- DRAFT ${i + 1} (${EMPH[i] ? EMPH[i][0] : ''}) ---\n${JSON.stringify(d, null, 1)}`).join('\n')}
+
+You are the SYNTHESIZER. Score each draft for phone gain, visible quality, robustness, and how cleanly it splits into parallel work
+with disjoint files. Build ONE plan: take the best draft as its spine and graft the best packages and ideas from the others, without
+breaking file ownership. Say in rationale what you took from which draft and what you dropped.`), { label: 'plan:synth', phase: 'Plan', schema: PLAN }) || drafts[0]
+}
 
 const CRIT = {
   type: 'object',
@@ -125,27 +182,31 @@ const CRIT = {
   },
   required: ['issues', 'missing_findings', 'overlaps', 'verdict'],
 }
-const critique = await agent(`${CTX}
-THE SCEPTICS' VERDICTS ON THE AUDIT:
-${JSON.stringify(verified, null, 1)}
+const CRITICS = [
+  ['split', `Check above all: is file ownership really disjoint (do two packages need the same function? read the files and give file:line),
+are the interfaces exact enough for parallel work, are packages too big or too vague for one session, is the merge order risky, and can
+each acceptance check really run in a cloud container and catch a regression (look, physics, the other places: prairie, desert, snow and
+the grey test place ?place=test; window shifts; place changes; reset; the governor)?`],
+  ['value', `Check above all: does the plan go after the biggest remaining costs on the phone, were standing high/medium ledger items left
+out without reason, would anything raise phone cost without a knob or change the physics or the cloud height, are the gain estimates
+fair, and is there a package whose value is too small for its risk?`],
+]
+const critiques = (await parallel(CRITICS.map(([k, focus]) => () => agent(`${CTX}
+THE JUDGE'S LEDGER OF THE AUDIT:
+${JSON.stringify(ledger, null, 1)}
 
-You are a CRITIC of the round ${A.round} work plan below. Read the files it names. Check: is file ownership really disjoint (do two
-packages need the same function? give file:line), are the interfaces exact enough for parallel work, are packages too big or too vague
-for one session, can each acceptance check really run in a cloud container and would it catch a regression (look, physics, the other
-places: prairie, desert, snow and the grey test place ?place=test; window shifts; place changes; reset; the governor), is the merge
-order risky, were verified high/medium findings left out without reason, would anything raise phone cost without a knob, and does the
-plan go after the biggest remaining costs? Be specific.
+You are a CRITIC of the round ${A.round} work plan below. Read the files it names. ${focus} Be specific.
 
 PLAN:
-${JSON.stringify(draft, null, 1)}`, { label: 'plan:critic', phase: 'Plan', schema: CRIT })
+${JSON.stringify(draft, null, 1)}`, { label: `plan:critic-${k}`, phase: 'Plan', schema: CRIT })))).filter(Boolean)
 
 const finalPlan = await agent(planPrompt(`
 YOUR EARLIER DRAFT:
 ${JSON.stringify(draft, null, 1)}
 
-A CRITIC'S REVIEW (address every point, or say in rationale why not):
-${JSON.stringify(critique, null, 1)}
+THE CRITICS' REVIEWS (address every point, or say in rationale why not):
+${JSON.stringify(critiques, null, 1)}
 
 Produce the FINAL plan.`), { label: 'plan:final', phase: 'Plan', schema: PLAN })
 
-return { plan: finalPlan || draft, draft, critique, verified }
+return { plan: finalPlan || draft, draft, drafts, critiques, critique: critiques[0], ledger, verified }
