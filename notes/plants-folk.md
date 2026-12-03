@@ -37,7 +37,9 @@ gov-3 / pic-10 (the knobs' far costs: trees, groves, far folk).
   pixel, so nothing changes.
 - The tree let-go scale is eased the same way (u[87] = the eased `treeLetGo`), so the painted crown wash also moves smoothly.
 
-**Part switches.** `parts.trees` (kinds with reach > 1000) and `parts.groves` in plants.js. Inside FolkDraw:
+**Part switches.** (Costs run: 'villages afar', parts.folkFar, now also switches off the village ground (fields, paths,
+roads) and the chimney smoke, near villages' as well as far ones, as these have no Costs part of their own; folkGround
+and smoke still switch them alone.) `parts.trees` (kinds with reach > 1000) and `parts.groves` in plants.js. Inside FolkDraw:
 `folkNear` (drawSolid, drawShadows, drawMarks), `folkFar` (drawFar: far houses and fences), `folkGround`
 (drawGround), `smoke` (drawSmoke). All are read with `!== false`, so they are on unless measure sets them false.
 
@@ -74,6 +76,8 @@ life's chance is `Math.random`, and village waking uses its own seeded rngOf(v.s
   ones are written out with sqrt or squared compares. One load-time spread call is left.
 - The literal arrays in `flowers._square` are now module constants.
 - The roads loop in `_fillVillages` no longer builds 5 arrays per road per frame.
+- (After review: a kept pose also takes frozen, wet and hurt from this frame's row, and a slot's cache is used only
+  if it was posed in the last 2 frames, so a person who left the reach and came back is posed afresh.)
 - People beyond 150 m are posed every other frame, half of them each frame by their slot's parity. In between, they
   keep their cached pose (by slot) at their current position, yaw, heat and char. They are posed afresh whenever their
   seed, action, chore/throw or weapon changes. The poser's clock integrates over the skipped frame (dt = 2 frames).

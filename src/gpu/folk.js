@@ -717,6 +717,7 @@ export class FolkDraw {
     this.poser = new PeoplePoser(MAX_CREATURES); this._people = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
     // (the last pose of each person by their slot, for the frames a far one is not posed afresh, and what they were at)
     this._posed = new Float32Array((MAX_CREATURES + 1) * PERSON_FLOATS); this._posedAt = new Float32Array((MAX_CREATURES + 1) * 4).fill(-1);
+    this._posedFrame = new Int32Array(MAX_CREATURES + 1).fill(-100);   // (the frame each slot was last posed: a cache older than 2 frames is not used)
     this._fadeP = new Float32Array(MAX_CREATURES); this.posedNow = 0;
     // the reaches now (m), eased toward the far knob's step
     this.reachPeople = PEOPLE_FAR[0]; this.reachAnimals = ANIMAL_FAR[0];
@@ -905,24 +906,25 @@ export class FolkDraw {
     // (people further off than POSE_HALF are posed every other frame, half of them each frame by their slot, and in
     // between keep their pose where they now stand; always afresh when what they are at changes)
     if (fam[0]) {
-      const now = this.engine.time || 0, odd = (this.engine.frameNo || 0) & 1, P = this._people, PC = this._posed, PA = this._posedAt;
+      const now = this.engine.time || 0, fno = this.engine.frameNo || 0, odd = fno & 1, PF = this._posedFrame, P = this._people, PC = this._posed, PA = this._posedAt;
       let posed = 0;
       for (let i = 0; i < fam[0]; i++) {
         const r = i * CREATURE_FLOATS, o = i * PERSON_FLOATS, slot = Math.floor(rows[r + 23]);
         const dx = rows[r] - cx, dy = rows[r + 1] - cy, dz = rows[r + 2] - cz;
-        const keep = slot > 0 && slot <= MAX_CREATURES && (slot & 1) !== odd && dx * dx + dy * dy + dz * dz > POSE_HALF * POSE_HALF &&
+        const keep = slot > 0 && slot <= MAX_CREATURES && (slot & 1) !== odd && dx * dx + dy * dy + dz * dz > POSE_HALF * POSE_HALF && fno - PF[slot] <= 2 &&
           PA[slot * 4] === rows[r + 7] && PA[slot * 4 + 1] === rows[r + 10] && PA[slot * 4 + 2] === rows[r + 15] && PA[slot * 4 + 3] === rows[r + 21];
         if (keep) {
           const c = slot * PERSON_FLOATS;
           for (let k = 0; k < PERSON_FLOATS; k++) P[o + k] = PC[c + k];
           P[o] = rows[r]; P[o + 1] = rows[r + 1]; P[o + 2] = rows[r + 2]; P[o + 3] = rows[r + 3];
           P[o + 6] = Math.min(1, Math.max(0, rows[r + 13])); P[o + 7] = Math.min(1, Math.max(0, rows[r + 14]));
+          P[o + 8] = Math.min(1, Math.max(0, rows[r + 16])); P[o + 9] = Math.min(1, Math.max(0, rows[r + 17])); P[o + 10] = Math.min(1, Math.max(0, rows[r + 18]));
         } else {
           this.poser.pose(rows, r, P, o, now); posed++;
           if (slot > 0 && slot <= MAX_CREATURES) {
             const c = slot * PERSON_FLOATS;
             for (let k = 0; k < PERSON_FLOATS; k++) PC[c + k] = P[o + k];
-            PA[slot * 4] = rows[r + 7]; PA[slot * 4 + 1] = rows[r + 10]; PA[slot * 4 + 2] = rows[r + 15]; PA[slot * 4 + 3] = rows[r + 21];
+            PA[slot * 4] = rows[r + 7]; PA[slot * 4 + 1] = rows[r + 10]; PA[slot * 4 + 2] = rows[r + 15]; PA[slot * 4 + 3] = rows[r + 21]; PF[slot] = fno;
           }
         }
         P[o + 4] *= this._fadeP[i];
@@ -1014,13 +1016,15 @@ export class FolkDraw {
   }
   // Fields, paths, roads and trodden ground (after the land, before the shadows)
   drawGround(pass, c) {
-    const n = this._v[1]; if (!this.pGround || !n || !this._on('folkGround')) return;
+    // (part of 'villages afar' in the Costs run too, near ones and all)
+    const n = this._v[1]; if (!this.pGround || !n || !this._on('folkGround') || !this._on('folkFar')) return;
     pass.setBindGroup(1, this._vGroup());
     pass.setPipeline(this.pGround); pass.setVertexBuffer(0, this.bGround); pass.draw(96, n); c.draws++; c.tris += n * 32;
   }
   // Chimney smoke (after the sky: it writes no depth)
   drawSmoke(pass, c) {
-    const n = this._v[3]; if (!this.pSmoke || !n || !this._on('smoke')) return;
+    // (part of 'villages afar' in the Costs run too, near ones and all)
+    const n = this._v[3]; if (!this.pSmoke || !n || !this._on('smoke') || !this._on('folkFar')) return;
     pass.setBindGroup(1, this._vGroup());
     pass.setPipeline(this.pSmoke); pass.setVertexBuffer(0, this.bSmoke); pass.draw(48, n); c.draws++; c.tris += n * 16;
   }
