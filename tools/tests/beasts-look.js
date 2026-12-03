@@ -122,10 +122,13 @@ function herds() {
   let n = 0;
   const rnd = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
   const put = (kind, cx, cz, num, spread, o) => { for (let i = 0; i < num; i++) { const [x, z] = at(cx + (rnd() - 0.5) * spread, cz + (rnd() - 0.5) * spread); creature(n++, { x, z, kind, yaw: side + (rnd() - 0.5) * 0.6, phase: rnd() * 6, seed: rnd(), ...o(i) }); } };
-  put(14, -20, 150, 14, 40, i => (i % 3 ? { act: 1, at: 0.3 + 0.05 * i } : { speed: 1.1 }));
-  put(15, 40, 120, 7, 25, () => ({ speed: 4.5 }));
-  put(10, -60, 100, 6, 20, () => ({ speed: 9 }));
-  put(11, 70, 170, 4, 15, () => ({ speed: 6, yaw: side + Math.PI }));
+  // (each place's own: the prairie's bison, horses, deer and wolves; the desert's camels, goats and jackals; the
+  // snow's deer, goats, wolves and a bear)
+  const id = g.map.meta.id, K = id === 'desert' ? [13, 12, 12, 11] : id === 'snow' ? [10, 12, 17, 11] : [14, 15, 10, 11];
+  put(K[0], -20, 150, 14, 40, i => (i % 3 ? { act: 1, at: 0.3 + 0.05 * i } : { speed: 1.1 }));
+  put(K[1], 40, 120, 7, 25, () => ({ speed: 4.5 }));
+  put(K[2], -60, 100, 6, 20, () => ({ speed: 9 }));
+  put(K[3], 70, 170, 4, 15, () => ({ speed: 6, yaw: side + Math.PI }));
   put(18, 0, 130, 6, 30, () => ({ up: 25, speed: 8 }));
   F.nCreatures = n;
 }

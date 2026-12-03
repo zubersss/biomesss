@@ -516,6 +516,7 @@ export class Folk {
       if (c.rise > 0) c.tilt = Math.max(0, c.tilt - dt * 5);
       const limp = c.air && !K.bird && (c.out > 0 || c.hp < K.hp * 0.35 || Math.abs(c.spin) > 3.5) ? 1 : 0;
       c.limp += (limp - c.limp) * Math.min(1, dt * 4);
+      if (!K.bird) this._blendAct(c, dt0);
     }
     if (!c.air) { c.tumble *= Math.exp(-dt * 6); c.spin = 0; }
     c.markT -= dt0;
@@ -858,6 +859,21 @@ export class Folk {
     const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
     return [v[0] + px, v[1] + pz];
   }
+  // What an animal is seen doing (c.dAct, c.dAt, for the drawing) follows what it does (c.action, c.actionT) without
+  // jumps: the pose it holds (grazing, staring, lying to rest) is eased out before the next begins, and eased in
+  // (BEASTS eases a pose in over the first 0.08 of its time and out over the last).
+  _blendAct(c, dt) {
+    const want = c.action, held = want === 1 || want === 4 || want === 5;
+    if (c.dAct === undefined) { c.dAct = want; c.dAt = c.actionT; return; }
+    if (c.dAct !== want) {
+      if (c.dAct === 0 || c.dAt >= 1) { c.dAct = want; c.dAt = held ? 0 : c.actionT; return; }
+      const out = c.dAct === 5 ? 1.2 : want === 2 || want === 3 ? 0.12 : 0.3;
+      c.dAt = Math.min(1, Math.max(c.dAt, 0.92) + dt * 0.08 / out);
+      return;
+    }
+    const to = want === 4 ? 0.5 : c.actionT;            // (staring or puzzled, the pose is simply held)
+    c.dAt = held && c.dAt < 0.08 ? Math.min(to, c.dAt + dt * 0.08 / (want === 5 ? 1.2 : 0.3)) : to;
+  }
   // a step aside from those of its herd that stand too close
   _apart(c) {
     const g = c.herd; if (!g || !g.gap) return [0, 0];
@@ -1027,7 +1043,10 @@ export class Folk {
       C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
       C[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
-      if (!c.K.person) { C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0; }
+      if (!c.K.person) {
+        C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0;
+        if (!c.K.bird && c.dAct !== undefined) { C[o + 10] = c.dAct; C[o + 11] = c.dAt; }
+      }
     }
     draw.nCreatures = n;
     let m = 0; const H = draw.houses;
