@@ -42,11 +42,14 @@ export function makeCloudGround(W, meta, windowMean) {
   ms.sort((a, b) => a - b);
   const spread = ms.length ? ms[Math.floor(0.9 * (ms.length - 1))] - ms[Math.floor(0.1 * (ms.length - 1))] : 0;
   const t = Math.min(1, Math.max(0, (spread - 250) / 200)), k = WIDE_K * t * t * (3 - 2 * t);
-  // the window the place starts in (its home): its mean ground is what the clouds stood over before, at the start,
-  // and still do there (the engine's own figure when it loads at home, as it does; else the coarse world's)
+  // the window the place starts in (its home, meta.home: every world sets it): its mean ground is what the clouds stood
+  // over before, at the start, and still do there. It is worked out once per world and kept on it (W.cloudG0), from
+  // the engine's own figure when it loads at home, as it does; an engine made later with the window elsewhere (the
+  // same world) reuses it, so the clouds stay where they were; only a world never loaded at home takes the coarse
+  // world's figure for its home window
   const home = meta.home || [W.x0, W.z0], hw2 = WIN / 2;
   const sx = home[0] + hw2, sz = home[1] + hw2;
-  const atHome = W.x0 === home[0] && W.z0 === home[1];
-  const g0 = atHome ? windowMean : box(sx, sz), w0 = wide(sx, sz);
+  if (W.cloudG0 === undefined) W.cloudG0 = W.x0 === home[0] && W.z0 === home[1] ? windowMean : box(sx, sz);
+  const g0 = W.cloudG0, w0 = wide(sx, sz);
   return { fixed: k === 0, k, spread, g0, at: k === 0 ? () => g0 : (cx, cz) => g0 + k * (wide(cx, cz) - w0) };
 }

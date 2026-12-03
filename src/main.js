@@ -606,7 +606,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.resetSky(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {

@@ -610,6 +610,14 @@ export class Engine {
     this.cloudPrev = true;
   }
 
+  // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
+  // lag); the shadow map and the history are made afresh next frame.
+  resetSky() {
+    const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
+    if (this._shadowRef) this._shadowRef.ok = false;
+    this.cloudPrev = null;
+  }
+
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
   _cloudGroundAt() {
     const cg = this.cloudGround, wp = this.worldPos, half = this.map.size / 2;
@@ -677,6 +685,9 @@ export class Engine {
   destroy() {
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy();
+    // (the clouds' histories are an array, their noise an object: not caught by the sweep below)
+    for (const t of this.cloudHist || []) t.destroy();
+    for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();
     for (const k of Object.keys(this)) { const v = this[k]; if (v && typeof v.destroy === 'function' && (v instanceof GPUTexture || v instanceof GPUBuffer)) v.destroy(); }
   }
 }
