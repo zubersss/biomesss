@@ -14,6 +14,44 @@ are planned from the audit once the performance packages' files are known. The p
 written. Note: a fresh clone is shallow; run `git fetch --unshallow origin` before building or the build number
 is wrong.
 
+The owner then asked (11:00 UTC): "after you're done do 3 rounds of reviews and implementations and fixes or pretty
+much what you just did with the same agent usage and cloud session usage allowed for all then come back to me". So:
+round 1 (this one) + three more rounds of audit -> plan -> parallel sessions -> adversarial review -> merge -> fix,
+then the checkpoint to the owner. Don't message the owner between rounds.
+
+Round 1 performance sessions (started 11:50 UTC from 08a1da8; plan in PLAN-227.md; each told to read
+tools/workflows/session-brief.md, report with send_message and wait for its review):
+
+| package | session | branch |
+|---|---|---|
+| governor | session_01R5Bri2iKnco7sAYLimu8zu | ccr-b27f577a-uc4k9k-governor |
+| sim-tiles | session_01R5Bri2MmXnd8xGpufEJDVn | ccr-b27f577a-uc4k9k-sim-tiles |
+| land-lod | session_01R5Bri1a8eo97HSYUzUbFEc | ccr-b27f577a-uc4k9k-land-lod |
+| ground-shader | session_01R5Bri1J3GQXL1jfb82LPhq | ccr-b27f577a-uc4k9k-ground-shader |
+| plants-folk | session_01R5Bri3ftyisB97xFZWREVa | ccr-b27f577a-uc4k9k-plants-folk |
+| window-move | session_01R5Bri4g5Qwi7PL9FDBxCfQ | ccr-b27f577a-uc4k9k-window-move |
+| measure | session_01R5BrhzRTy7bDyMGwBBjrwa | ccr-b27f577a-uc4k9k-measure |
+| clouds (quality, 12:28) | session_01R5Bri2tdAV4FaHPmQVquSx | ccr-b27f577a-uc4k9k-clouds-r1 |
+| villages-life (quality, 12:28) | session_01R5Bri1uroGjJqQs6eHBNNx | ccr-b27f577a-uc4k9k-villages-life |
+
+Add-ons sent: merge-1 (far light mirrored at the rim) to ground-shader; near-3 (houses cut on horizontal distance) to
+plants-folk. The quality audit is AUDIT-227.md; round 1's quality packages and what waits for round 2 are at the end
+of PLAN-227.md.
+
+Round 1 progress (13:35 UTC): merged into the dev branch after review and fixes: land-lod (bf61dd4), measure
+(52f8172), governor (f3275b1). Reviews now run in reviewer cloud sessions (tools/workflows/reviewer-brief.md; this
+container's two local review workflows overloaded it to a load of 20); the implementing session checks each finding
+itself and fixes or rebuts it, which replaces a separate sceptic. Reviewer sessions: land-lod
+session_01R5Bri22Z8bbb54hZiPR8hX, measure session_01R5Bri36BT3x5rNW69p8p1h, ground-shader
+session_01R5Bri4UfphLST9uNTvrBat (verdict merge, one small fix asked), villages-life session_01R5Bri3bVJXjrbUHVRedh4u.
+Merged since: ground-shader (b936c84), governor's follow-up (b5ce7d2 + ce0b9de), villages-life (1aab087),
+window-move (6c5cdeb + c020d1b). plants-folk reviewer: session_01R5Bri1W8JL7QeK3iL3kGhM. Clouds pushed to
+ccr-b27f577a-uc4k9k-clouds-r1 (not -clouds). sim-tiles' destroy must sweep this.scratch, this._moveRes and shiftUBO (window-move makes them at load on worlds).
+
+Review before merge (local variant): `tools/workflows/review-branch.js` (args: name, branch, worktree, base_sha, base_port,
+branch_port, scratch, spec, notes, round): check the branch out in a worktree with the dev branch merged in, build
+it into its own dist, serve it on another port, run the workflow, send the confirmed findings to the session to fix.
+
 ## The project and the owner
 - biomesss: a WebGPU physics sandbox (powers acting on living worlds), played by the owner on a Samsung S23 Ultra,
   Chrome for Android, landscape, touch, 30 fps target. Live at https://zubersss.github.io/biomesss/ (build number

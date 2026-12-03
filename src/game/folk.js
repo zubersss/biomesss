@@ -23,7 +23,7 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
-import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, F_GARDEN } from './villages.js';
+import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN } from './villages.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 
 // what the drawing takes (see gpu/folk.js)
@@ -200,18 +200,12 @@ export class Folk {
     }
     return hi - lo <= rise;
   }
-  // Whether a house of the layout can stand here (window m): its corners within 3.5 m of each other in height, none
-  // in water, on ice or among trees. Returns the lowest and highest of them, or null.
+  // Whether a house of the layout can stand here (window m): by the one rule the far drawing uses too (houseFits in
+  // villages.js: its corners within 3.5 m of each other in height, none in water, on ice or among trees, off rock,
+  // out of the giant flowers), read from the map as built. Returns the lowest and highest corner, or null.
   _fits(L, hx, hz) {
-    const map = this.map, cy = Math.cos(L.yaw), sy = Math.sin(L.yaw);
-    if (!map.inside(hx, hz, 8)) return null;
-    let lo = 1e9, hi = -1e9, wet = 0, wood = 0;
-    for (const [cx, cz] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const px = hx + (cx * L.w / 2) * cy - (cz * L.d / 2) * sy, pz = hz + (cx * L.w / 2) * sy + (cz * L.d / 2) * cy, h = map.solidAt(px, pz);
-      lo = Math.min(lo, h); hi = Math.max(hi, h); wet = Math.max(wet, this._water(px, pz), this._ice(px, pz));
-      wood = Math.max(wood, map._bilinear(map.soil, px, pz, 4, 3));
-    }
-    return hi - lo > 3.5 || wet > 0.05 || wood > 0.45 || this._giants(hx, hz, 0) ? null : { lo, hi };
+    if (!this.map.inside(hx, hz, 8)) return null;
+    return houseFits(this._reader(), L, hx, hz);
   }
   _water(x, z) { const m = this.map; return m._bilinear(m.layers, x, z, 4, 3); }
   _ice(x, z) { const m = this.map; return m.ice ? m._bilinear(m.ice, x, z) : 0; }
@@ -913,20 +907,27 @@ export class Folk {
     // grazing or resting, for a while
     if (c.action === 1 || c.action === 5) {
       c.actionT += dt / c.actDur;
-      if (c.actionT < 1) { const [px, pz] = this._apart(c); return [px * 0.3, pz * 0.3]; }
+      if (c.actionT < 1) { const [px, pz] = c.herd ? this._apart(c) : this._stockApart(c); return [px * 0.3, pz * 0.3]; }
       c.action = 0; c.actionT = 0; c.t = 0;
     }
     if (c.t <= 0) {
       c.t = 3 + rnd() * 8;
       const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
       const r = c.herd ? (c.herd.spread || 10) : c.stock ? 18 : 32, a = rnd() * 6.283, w = rnd();
+      // (livestock wander within their pasture or paddock: anywhere in it, 2 m in from the fence; those of a
+      // village with none, about its middle)
+      const pas = c.stock && c.village && !c.herd && c.village.lay ? c.village.lay.pasture : null;
       c.action = 0; c.actionT = 0;
       if (w < 0.5) { c.gx = c.x; c.gz = c.z; c.action = 1; c.actDur = 8 + rnd() * 16; }
       else if (w < 0.5 + B.rest * 0.4) { c.gx = c.x; c.gz = c.z; c.action = 5; c.actDur = 15 + rnd() * 25; }
-      else { c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); if (c.stock && c.village) { c.gx += (c.x - c.village.lx) * 0.6; c.gz += (c.z - c.village.lz) * 0.6; } }
+      else if (pas && pas.ok !== false) {
+        const ca = Math.cos(pas.yaw), sa = Math.sin(pas.yaw), u = (rnd() * 2 - 1) * Math.max(0, pas.hl - 2), s = (rnd() * 2 - 1) * Math.max(0, pas.hw - 2);
+        c.gx = c.village.lx + pas.x + ca * u - sa * s; c.gz = c.village.lz + pas.z + sa * u + ca * s;
+      }
+      else { c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); }
       if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
     }
-    const dd = Math.hypot(c.gx - c.x, c.gz - c.z), [px, pz] = this._apart(c);
+    const dd = Math.hypot(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
     if (dd < 1) return [px * 0.3, pz * 0.3];
     const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
     return [v[0] + px, v[1] + pz];
@@ -956,6 +957,20 @@ export class Folk {
       if (d2 < R * R && d2 > 1e-6) { const d = Math.sqrt(d2), k = (R - d) / R; sx += dx / d * k; sz += dz / d * k; }
     }
     return [sx * 1.5, sz * 1.5];
+  }
+
+  // a step aside from the other livestock of its village that stand too close (3-7 of them; [0, 0] for any other
+  // creature without a herd). Returns a shared pair, read at once.
+  _stockApart(c) {
+    const out = this._sa || (this._sa = [0, 0]); out[0] = 0; out[1] = 0;
+    if (!c.stock || !c.village) return out;
+    const R = folkBody(c.kind).length * 1.4;
+    for (const o of c.village.people) {
+      if (o === c || o.gone || !o.stock) continue;
+      const dx = c.x - o.x, dz = c.z - o.z, d2 = dx * dx + dz * dz;
+      if (d2 < R * R && d2 > 1e-6) { const d = Math.sqrt(d2), k = (R - d) / R; out[0] += dx / d * k * 1.5; out[1] += dz / d * k * 1.5; }
+    }
+    return out;
   }
 
   // what a person does standing about in its village (see CHORES)
@@ -1127,7 +1142,7 @@ export class Folk {
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
       C[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
       // (people: what they are at, a chore or a throw, and their slot, by which the drawing remembers their pose)
-      if (c.K.person) { C[o + 15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === SPEAR ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[o + 23] = c.slot + 1; }
+      if (c.K.person) { C[o + 15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === SPEAR ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[o + 23] = c.slot + 1 + Math.min(c.slow, 7.99) / 16; }    // (and how fast time runs where it stands, for its pose clock)
       if (!c.K.person) {
         C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0;
         if (!c.K.bird && c.dAct !== undefined) { C[o + 10] = c.dAct; C[o + 11] = c.dAt; }

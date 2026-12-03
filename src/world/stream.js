@@ -121,23 +121,31 @@ export class WorldStream {
   // ---- the move itself
   // Moves the window to (x0, z0) (one step along one or both axes): moves the map's arrays along, fills what comes in
   // from the tiles, and returns the move in metres [dx, dz] (what everyone holding window coordinates must take off).
+  // If ahead() has built the arrays as they will be, they only change places with the map's (the old ones are kept
+  // to build the next move's in); otherwise the arrays are moved and filled here and now.
   move(map, x0, z0) {
     const n = this.n, di = (x0 - this.x0) / this.cell, dj = (z0 - this.z0) / this.cell;
-    const inc = this._incoming(x0, z0);
-    // move what stays
-    for (const [k, ch] of Object.entries(CH)) { const a = map[k]; if (a) shiftArray(a, n, ch, di, dj); }
-    shiftArray(map.cover, n, 1, di, dj);
-    // fill what comes in, tile by tile
-    for (const [ti, tj] of inc) {
-      const t = this.tile(ti, tj), d = t.data;
-      const ci = (ti * STEP - x0) / this.cell, cj = (tj * STEP - z0) / this.cell;
-      for (const [k, ch] of Object.entries(CH)) {
-        const a = map[k], b = d[k]; if (!a || !b) continue;
-        for (let j = 0; j < TILE_CELLS; j++) a.set(b.subarray(j * TILE_CELLS * ch, (j + 1) * TILE_CELLS * ch), ((cj + j) * n + ci) * ch);
-      }
-      for (let j = 0; j < TILE_CELLS; j++) for (let i = 0; i < TILE_CELLS; i++) {
-        const k = (cj + j) * n + ci + i;
-        map.cover[k] = map.layers[k * 4] + map.layers[k * 4 + 1] + (map.ice ? map.ice[k] : 0);
+    const inc = this._incoming(x0, z0), job = this.job;
+    this.job = null; this.next = null;
+    if (job && job.done && job.map === map && job.key === this._jobKey(x0, z0)) {
+      for (const k of job.keys) { this.spare[k] = map[k]; map[k] = job.next[k]; }
+    } else {
+      if (job) for (const k of job.keys) if (job.next[k]) this.spare[k] = job.next[k];
+      // move what stays
+      for (const [k, ch] of Object.entries(CH)) { const a = map[k]; if (a) shiftArray(a, n, ch, di, dj); }
+      shiftArray(map.cover, n, 1, di, dj);
+      // fill what comes in, tile by tile
+      for (const [ti, tj] of inc) {
+        const t = this.tile(ti, tj), d = t.data;
+        const ci = (ti * STEP - x0) / this.cell, cj = (tj * STEP - z0) / this.cell;
+        for (const [k, ch] of Object.entries(CH)) {
+          const a = map[k], b = d[k]; if (!a || !b) continue;
+          for (let j = 0; j < TILE_CELLS; j++) a.set(b.subarray(j * TILE_CELLS * ch, (j + 1) * TILE_CELLS * ch), ((cj + j) * n + ci) * ch);
+        }
+        for (let j = 0; j < TILE_CELLS; j++) for (let i = 0; i < TILE_CELLS; i++) {
+          const k = (cj + j) * n + ci + i;
+          map.cover[k] = map.layers[k * 4] + map.layers[k * 4 + 1] + (map.ice ? map.ice[k] : 0);
+        }
       }
     }
     const dx = x0 - this.x0, dz = z0 - this.z0;
@@ -146,6 +154,77 @@ export class WorldStream {
     this.prepared = null;
     this.x0 = x0; this.z0 = z0; this.moves++;
     return [dx, dz];
+  }
+  // Before a move to (x0, z0) (its tiles ready): builds the window's arrays as they will be after it (stream.next,
+  // the map's arrays moved along and filled from the tiles, exactly as move() would leave them) in arrays of its
+  // own, a band of rows of one array at a time until performance.now() passes `until` (at least one band a call).
+  // True once they are all built; move() then only swaps them in. Spread over the frames before the move, this is
+  // what took most of the move frame (about 50 MB moved through memory). Holds a second set of the arrays (about
+  // 48 MB on the prairie), kept from move to move.
+  ahead(map, x0, z0, until) {
+    const key = this._jobKey(x0, z0);
+    let job = this.job;
+    if (!job || job.key !== key || job.map !== map) {
+      // (the arrays of a job given up on go back to be built in again)
+      if (job) for (const k of job.keys) if (job.next[k]) this.spare[k] = job.next[k];
+      job = this.job = this._newJob(map, x0, z0, key);
+    }
+    while (!job.done) {
+      this._aheadBand(job);
+      if (performance.now() > until) break;
+    }
+    if (job.done) this.next = job.next;
+    return job.done;
+  }
+  _jobKey(x0, z0) { return this.x0 + ',' + this.z0 + '>' + x0 + ',' + z0; }
+  _newJob(map, x0, z0, key) {
+    const n = this.n, di = (x0 - this.x0) / this.cell, dj = (z0 - this.z0) / this.cell;
+    if (!this.spare) this.spare = {};
+    // (cover last: it is worked out from the new sand, snow and ice where the tiles come in)
+    const keys = Object.keys(CH).filter(k => map[k]).concat(['cover']);
+    const tiles = this._incoming(x0, z0).map(([ti, tj]) => ({ d: this.tile(ti, tj).data, ci: (ti * STEP - x0) / this.cell, cj: (tj * STEP - z0) / this.cell }));
+    const next = { n, meta: map.meta, size: map.size, cell: map.cell, world: map.world };
+    for (const k of Object.keys(CH)) next[k] = null;
+    return { key, map, x0, z0, di, dj, keys, tiles, next, at: 0, row: 0, done: false };
+  }
+  // One band of rows of one array of the job.
+  _aheadBand(job) {
+    const n = this.n, k = job.keys[job.at], ch = k === 'cover' ? 1 : CH[k], src = job.map[k];
+    let dst = job.next[k];
+    if (!dst) {
+      // (the spare from the last move, or a new one the first time: one per call, it can take a moment)
+      const sp = this.spare[k];
+      if (sp && sp.constructor === src.constructor && sp.length === src.length) { dst = sp; this.spare[k] = null; }
+      else { job.next[k] = new src.constructor(src.length); return; }
+      job.next[k] = dst;
+    }
+    // (about half a megabyte a band; the cover is worked out cell by cell where tiles come in, so fewer rows of it)
+    const band = Math.max(8, Math.floor((1 << 19) / (n * (k === 'cover' ? 16 : ch * src.BYTES_PER_ELEMENT)))), j0 = job.row, j1 = Math.min(n, j0 + band), di = job.di, dj = job.dj;
+    // what stays: row j of the window after the move was row j + dj, its cells moved along by di
+    const a0 = Math.max(-di, 0), a1 = n - Math.max(di, 0);
+    for (let j = j0; j < j1; j++) {
+      const sj = j + dj;
+      if (sj < 0 || sj >= n || a1 <= a0) continue;
+      dst.set(src.subarray((sj * n + a0 + di) * ch, (sj * n + a1 + di) * ch), (j * n + a0) * ch);
+    }
+    // what comes in, from the tiles (each its rows within the band)
+    for (const t of job.tiles) {
+      const r0 = Math.max(j0, t.cj), r1 = Math.min(j1, t.cj + TILE_CELLS);
+      if (r0 >= r1) continue;
+      if (k === 'cover') {
+        const ly = job.next.layers, ice = job.next.ice;
+        for (let j = r0; j < r1; j++) for (let i = 0; i < TILE_CELLS; i++) { const q = j * n + t.ci + i; dst[q] = ly[q * 4] + ly[q * 4 + 1] + (ice ? ice[q] : 0); }
+        continue;
+      }
+      // (a tile without an array the window has: zeros there, where a move made at once leaves what was there)
+      const b = t.d[k];
+      for (let j = r0; j < r1; j++) {
+        if (b) dst.set(b.subarray((j - t.cj) * TILE_CELLS * ch, (j - t.cj + 1) * TILE_CELLS * ch), ((j * n) + t.ci) * ch);
+        else dst.fill(0, (j * n + t.ci) * ch, (j * n + t.ci + TILE_CELLS) * ch);
+      }
+    }
+    job.row = j1;
+    if (job.row >= n) { job.row = 0; job.at++; if (job.at >= job.keys.length) job.done = true; }
   }
   // The springs and plants the window will hold after a move to (x0, z0): they never change, so this is worked out
   // as soon as the tiles are ready, ahead of the move (it is the slow part).
