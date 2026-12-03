@@ -105,7 +105,24 @@ level now (e.g. 'far too heavy' ends at clouds 3, far 3; 'flight at 300 m' at fa
 - The per-frame clock on a reference reading 0.4 / 0.6 ms around a true 0.5 (two timer steps): from a single reading
   (capped at 1) the work at full clock read 8 % low; from the governor's mean it is exact.
 
-PLACEHOLDER-RESULTS
+### In the software browser
+- **no-compile.js** (prairie, 1204x540): `PASS: 0 creations at every level`. 28 steps: start, resolution 0-6,
+  particles 0-2, simulation 0-2, clouds 0-3, plants 0-3, far 0-3, all knobs at their cheapest, all at their best. 0
+  calls at each step, and the wrapper caught its own test module. 887 s.
+- **levels-test** prairie and snow: ok at both page sizes, 26 settings each, the new levels included.
+- **Rehearsals** `bench-dry check`, `&benchplace=snow`, `&benchplace=desert`: each `errors: none`.
+- **still-ab** at ?clouds=0, 1, 2 against the base (dev tip 92593f4, served on 8081), 1204x540, prairie start and
+  h300out, snow start and h300: 12 pairs, pixel-identical apart from the build-number label (every differing pixel is
+  inside x 44-108, y 522-533: "build 327" vs "326").
+- **Clouds level 3** (pictures in `notes/gov-knobs/`, level 2 on top, level 3 below, half size):
+  - inside the layer (1485 m, base 860 m, 1250 m thick) looking out; inside looking level (1173 m); just below the base
+    (710 m); 500 m over the start; the snow start. There are no bands near the eye at level 3. Cloud edges and wisps are
+    grainier. From inside, looking level, a faint brighter arc shows at the top of the picture, where rays leave the
+    layer (fewer samples per km); that is far from the eye and mild. I left clouds.js's step layout unchanged, so
+    levels 0-2 stay exactly as they were.
+  - cloud-history (300 m, prairie): 100 % of pixels hold 8 marches at level 3, the same as at level 2.
+  - (made with a scratch script that flies at the layer's base + a share of its thickness: the views in
+    views-clouds.js stop at 500 and 2000 m, below and above the layer.)
 
 ## What the owner's next Quick check should show
 - A new line under "full-clock reference": `reference stage's raw readings: N, D different; smallest step ...`. If the
