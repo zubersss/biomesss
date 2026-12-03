@@ -18,6 +18,10 @@ strips of grass ran across wheat, and yards sank in places. Both grids come from
   hysteresis needed. It costs little because the frustum cull keeps near fields few. Near fields counted at R = 400 /
   1500 m: 10 / 10 at 160 m back, 0 / 10 at 600 m back, 0 / 10 at 900 m, 0 / 10 at 1300 m, 1 / 8 at 1000 m up. Each is
   864 vertices instead of 96 (+768).
+- **Distance with height (second review).** The near test and the path piece length use the 3D distance to the row,
+  with the land's height under its middle from `engine.map.solidAt`. That is cheap and makes no garbage, and it is
+  only asked within 2.7 km. Fields far below the eye count as far: prairie air1000 has 0 near fields. Snow air1000
+  keeps 2: they lie about 1.0-1.2 km off, inside the 1500 m line, by the same rule as everywhere (+1.5k vertices).
 - **Paths and roads** are cut into pieces, drawn on the coarse grid: 24 m near the eye, longer with distance
   (`max(24, 0.06 x d)` m; a game piece is at most about 160 m), on every knob level. The cells then stay about as many
   pixels long anywhere, so no step in that shows either. At far-knob level 2 the road no longer breaks where it crosses
@@ -51,8 +55,12 @@ strips of grass ran across wheat, and yards sank in places. Both grids come from
 - The 1.005 depth nudge is kept.
 
 **Smoke (look-3).** The plume's height comes from its foot's distance, worked out before `plumeAt`:
-`Hn = mix(24, 42, smoothstep(300, 1500, dist)) * size`. Near, peak alpha is 0.4 (it was 0.6), it thins out faster
-toward the top (`1 - 0.7 * near * smoothstep(0.1, 0.85, t)`), and the top colour is mixed toward `airColor` (0.55 t²).
+`Hn = mix(26, 42, smoothstep(150, 1000, dist)) * size`. Near, it thins out toward the top
+(`1 - 0.4 * near * smoothstep(0.3, 0.95, t)`), and the top colour is mixed toward `airColor` (0.25 t²).
+- **Second review:** the first version (peak alpha 0.4, a stronger fade, 24 m) was nearly invisible within 300 m.
+  Smoke is a sign of life, so near peak alpha is now 0.75 (far 0.6, as before).
+- The result is a thin, soft wisp, plain to see low down and fading higher, shorter than the old pillar.
+- Pictures at 30, 120 and 300 m, before | after: `smoke-prairie.jpg` and `smoke-desert.jpg`.
 The lean floor, the blue-grey base and the far widening are unchanged, so far plumes still mark villages.
 
 **Shadows (look-6).** Each shadow row's s0.z is now the caster's height, not the ground height (which the shader never
@@ -77,7 +85,9 @@ Vertices 54-107 are the cast shadow:
 side planes in `engine.lod._planes` (the `TerrainLOD._visible` test, `boxSeen`) are left out:
 - **Box sizes.** People: 2 x size x growth wide and tall. Animals: their length or height x size x growth (up to 3.2).
   Houses: half the diagonal plus 0.8 m, and the roof and chimney over the walls, plus the walls' foot below.
-- **Shadows** get their own box, the footprint plus the cast length. A caster just off screen still casts its shadow
+- **Shadows** get their own box, the footprint plus the cast length, and as high and low as the cast length plus 2 m
+  (3 m for houses), so a long low-sun shadow lying up or down a slope is not culled at the screen edge (second review).
+  A creature with a mark over its head gets 2.5 m more on its box's top. A caster just off screen still casts its shadow
   into view.
 - **Marks** are drawn only for creatures in view.
 - **Ground rows** are culled too, with the world's height range as the box's height (`lod.yMin`..`yMax`) and the rim a

@@ -704,7 +704,7 @@ const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
 // a field is a pixel or less, so the switch does not show in flight (at 400 m it did: strips came and went). Paths and
 // roads are cut into pieces of PATH_PIECE m near the eye, longer with distance (PATH_GROW of it), on every knob level:
 // the pieces' cells stay about as many pixels long anywhere, so no step in that shows either.
-const DRAW_FLOATS = 12, NEAR_FIELD = 1500, PATH_PIECE = 24, PATH_GROW = 0.06, MAX_NEAR_FIELDS = 512, MAX_GROUND_DRAW = MAX_GROUND + 1024;
+const DRAW_FLOATS = 12, NEAR_FIELD = 1500, PATH_PIECE = 24, PATH_GROW = 0.06, PATH_FAR = 160 / PATH_GROW, MAX_NEAR_FIELDS = 512, MAX_GROUND_DRAW = MAX_GROUND + 1024;
 // A roof's rise over the walls (m) for each house style at its canonical size (adobe, log cabin, timber house, barn,
 // well, tent), and what it is stretched with: 1 the house's depth over the canonical 5 / 5 / 5.5, 2 the width over 9,
 // 0 nothing (as HOUSES stretches its roof)
@@ -889,6 +889,8 @@ export class FolkDraw {
         if (f === FAMILY_PEOPLE) { const gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); R = 2 * sc * gr; top = 2 * sc * gr; }
         else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; R = 1.2 * sc * big; top = R; }
         else { const L = Math.max(this._bodyL[kind], this._bodyH[kind]) * sc, grow = Math.min(3.2, Math.max(1, pxm * 7 / L)); R = L * grow; top = this._bodyH[kind] * sc * grow; }
+        // (and the mark over its head, up to about 2.5 m over the head)
+        if (Cr[o + 19] > 0.01 && d2 < 150 * 150) top += 2.5;
         if (!boxSeen(P, x - R - 0.5, y - 1, z - R - 0.5, x + R + 0.5, y + top + 0.5, z + R + 0.5)) { st.culledCreatures++; seen[i] = 2; continue; }
       }
       seen[i] = 1;
@@ -927,8 +929,9 @@ export class FolkDraw {
       dark *= 1 - smooth(0.2, kind === 18 ? 6 : 3.5, above);
       tall *= 1 - 0.8 * tilt;
       if (dark > 0.02 && ns < SHADOW_MAX) {
-        const sx = x - sn * oz, sz = z + cs * oz, gy = Cr[o + 22], Rs = Math.max(hl, hw) + castK * tall + 0.5;
-        if (vis === 1 || !P || boxSeen(P, sx - Rs, gy - 2, sz - Rs, sx + Rs, gy + 2, sz + Rs)) {
+        // (the shadow's box: as far as it is cast, and as high or low, for one lying up or down a slope)
+        const sx = x - sn * oz, sz = z + cs * oz, gy = Cr[o + 22], cast = castK * tall, Rs = Math.max(hl, hw) + cast + 0.5;
+        if (vis === 1 || !P || boxSeen(P, sx - Rs, gy - cast - 2, sz - Rs, sx + Rs, gy + cast + 2, sz + Rs)) {
           const s = ns++ * 8;
           Sd[s] = sx; Sd[s + 1] = sz; Sd[s + 2] = tall; Sd[s + 3] = yaw;
           Sd[s + 4] = hl; Sd[s + 5] = hw; Sd[s + 6] = dark; Sd[s + 7] = 0;
@@ -968,8 +971,8 @@ export class FolkDraw {
         nhv++;
       } else st.culledHouses++;
       if (ns >= SHADOW_MAX) continue;
-      const Rs = half + castK * tall + 0.5;
-      if (P && !boxSeen(P, x - Rs, y - 3, z - Rs, x + Rs, y + 3, z + Rs)) { st.culledShadows++; continue; }
+      const cast = castK * tall, Rs = half + cast + 0.5;
+      if (P && !boxSeen(P, x - Rs, y - cast - 3, z - Rs, x + Rs, y + cast + 3, z + Rs)) { st.culledShadows++; continue; }
       const s = ns++ * 8, round = style === 4 || style === 5;
       Sd[s] = x; Sd[s + 1] = z; Sd[s + 2] = tall; Sd[s + 3] = H[o + 3];
       Sd[s + 4] = D / 2 + (round ? 0.5 : 0.7); Sd[s + 5] = W / 2 + (round ? 0.5 : 0.7); Sd[s + 6] = 0.34; Sd[s + 7] = round ? 0 : 1;
@@ -1030,14 +1033,17 @@ export class FolkDraw {
   // copied with the stretch each piece covers, those out of view left out, near fields to the fine grid's rows and
   // near paths cut into pieces. Sets this._v[1] (rows on the coarse grid) and this._nNear.
   _prepareGround(cx, cy, cz, n, P) {
-    const G = this.ground, A = this._gFar, B = this._gNear, st = this.stats, lod = this.engine.lod;
+    const G = this.ground, A = this._gFar, B = this._gNear, st = this.stats, lod = this.engine.lod, map = this.engine.map;
     const fine = (this.engine.farFolk ?? 0) < 2, y0 = lod ? lod.yMin : -1e4, y1 = lod ? lod.yMax : 1e4;
     let na = 0, nb = 0, cut = 0, culled = 0;
     for (let i = 0; i < n; i++) {
       const o = i * GROUND_FLOATS, x = G[o], z = G[o + 1], hl = G[o + 4], hw = G[o + 5], R = hyp(hl, hw) + 2;
       // (the rim a field or road grows far off, to stay a pixel or two wide, is part of its box: about 1.2 pixels)
-      const d = Math.max(hyp(x - cx, z - cz) - R, 0), rim = Math.max(0.6, hyp(d, cy - y1) * 0.0025);
+      const dh = Math.max(hyp(x - cx, z - cz) - R, 0), rim = Math.max(0.6, hyp(dh, cy - y1) * 0.006);
       if (P && !boxSeen(P, x - R - rim, y0, z - R - rim, x + R + rim, y1, z + R + rim)) { culled++; continue; }
+      // (how far off it is, height and all: fields a kilometre below the eye are as far as a kilometre across the land;
+      // the land's height under its middle only where it can matter)
+      const d = map && dh < PATH_FAR ? Math.max(hyp3(x - cx, cy - map.solidAt(x, z), z - cz) - R, 0) : dh;
       const kind = Math.round(G[o + 3]);
       if (kind !== 0 && fine && d < (this.nearField ?? NEAR_FIELD) && nb < MAX_NEAR_FIELDS) {
         const b = nb++ * DRAW_FLOATS;

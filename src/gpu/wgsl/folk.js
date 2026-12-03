@@ -1787,9 +1787,9 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let t = (f32(seg) + c.y) / f32(SEGS);
   let size = s1.y;
   let foot = vec3f(s0.x, groundY(s0.xy) + s0.z, s0.y);
-  // near, a wisp some 24 m tall (wood smoke thins out within a few house heights); from 300 m on it grows back to the
+  // near, a wisp some 26 m tall (wood smoke thins out within a few house heights); from 150 m on it grows back to the
   // 42 m column that marks a village from afar
-  let Hn = mix(24.0, 42.0, smoothstep(300.0, 1500.0, distance(F.cam.xyz, foot))) * size;
+  let Hn = mix(26.0, 42.0, smoothstep(150.0, 1000.0, distance(F.cam.xyz, foot))) * size;
   let H = Hn * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
   let ws = F.wind.z;
@@ -1826,10 +1826,11 @@ fn sNoise(p : vec2f) -> f32 {
   let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
   let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
   let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
-  // (near it is fainter, 0.4 at its thickest instead of 0.6, and thins out faster as it rises: a wisp, not a pillar)
-  let dist = distance(F.cam.xyz, v.world); let near = 1.0 - smoothstep(300.0, 1500.0, dist);
-  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * mix(0.6, 0.4, near) * clamp(v.k.x, 0.0, 1.0);
-  a *= 1.0 - near * 0.7 * smoothstep(0.1, 0.85, t);
+  // (near it thins out faster as it rises, a wisp rather than a pillar, but stays plain to see low down: smoke is a
+  // sign of life in a village)
+  let dist = distance(F.cam.xyz, v.world); let near = 1.0 - smoothstep(150.0, 1000.0, dist);
+  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * mix(0.6, 0.75, near) * clamp(v.k.x, 0.0, 1.0);
+  a *= 1.0 - near * 0.4 * smoothstep(0.3, 0.95, t);
   // (widened far off: fainter by as much, but not below a half, so it still shows)
   a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
   if (a < 0.004) { discard; }
@@ -1840,7 +1841,7 @@ fn sNoise(p : vec2f) -> f32 {
   let sun = mix(F.sunColor.rgb, vec3f(dot(F.sunColor.rgb, vec3f(0.333))), 0.5) * F.sunColor.a;   // (half its warmth: smoke greys the light)
   var col = base * (sun * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.6 + vec3f(0.08));
   // (toward its top it takes the colour of the air it is thinning into)
-  col = mix(col, airColor(view), 0.55 * t * t);
+  col = mix(col, airColor(view), 0.25 * t * t);
   col = airBetween(col, v.world, view, dist);
   return vec4f(col * a, a);
 }
