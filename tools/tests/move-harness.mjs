@@ -148,7 +148,7 @@ wrap(flowers, 'shift', 'flowers.shift');
 wrap(sim, '_shiftParticles', 'sim._shiftParticles');
 wrap(sim, 'shift', 'sim.shift');
 
-// the moves: as followWindow makes them (keepReady, prepare on one frame, the move on a later one)
+// the moves: as followWindow makes them (prepare on one frame, the work ahead over the next, keepReady, the move)
 const pattern = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const rows = [], aheadFrames = [];
 // (all the tiles the moves need, built first: in the game workers build them, off the page thread)
@@ -160,8 +160,6 @@ for (let m = 0; m < MOVES; m++) {
   const [a, b] = pattern[m % pattern.length], wx = stream.x0 + a * STEP, wz = stream.z0 + b * STEP;
   for (const [ti, tj] of stream._incoming(wx, wz)) tileFor(ti, tj);
   if (!stream.ready(wx, wz)) throw new Error('tiles not ready');
-  // keepReady: a census (mock: nothing changed), a frame or two
-  let k = 0; while (!sim.keepReady(wx, wz)) { await new Promise(r => setTimeout(r, 0)); if (++k > 100) throw new Error('keepReady never ready'); }
   const pre0 = performance.now(); stream.prepare(map, wx, wz); const prepMs = performance.now() - pre0;
   // the frames between prepare and the move, as followWindow makes them (when the sources have them)
   let between = 0, betweenMax = 0, betweenN = 0;
@@ -174,6 +172,8 @@ for (let m = 0; m < MOVES; m++) {
   // (--check, every other move: a few frames of a job that is then given up, its half-built arrays used again)
   if (CHECK && typeof stream.ahead === 'function' && m % 2) { const decoy = Object.assign(Object.create(Object.getPrototypeOf(map)), map); for (let f = 0; f < 3; f++) stream.ahead(decoy, wx, wz, 0); }
   for (let f = 0; f < 1000 && !tick(); f++);
+  // keepReady last (the frame that finished the work ahead does not move; then a census, a frame or two)
+  let k = 0; while (!sim.keepReady(wx, wz)) { await new Promise(r => setTimeout(r, 0)); if (++k > 100) throw new Error('keepReady never ready'); }
   // (--check: the old way, all at once, on copies)
   let ref = null;
   if (CHECK) {

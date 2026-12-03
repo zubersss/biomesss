@@ -15,8 +15,6 @@ const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
 // for the pieces of a world the window leaves, and the most pieces kept (each is about 1.1 MB).
 const KEEP = ['L', 'D', 'H', 'V', 'S', 'X', 'G', 'E', 'B', 'Gr'];
 const KEEP_MOST = 48;
-// the map's arrays the strips of a window move are made from (see shiftAhead)
-const MAP_ARRAYS = ['ground', 'layers', 'soil', 'ice', 'bloom', 'bloomKind', 'tall', 'damp'];
 const UNF = 'unfilterable-float';
 export const MAX_BRUSHES = 8;
 const CYCLE = 8;               // steps after which the pattern of current copies repeats (periods 1, 2, 4)
@@ -54,20 +52,6 @@ export const SCHEDULES = [
   { ...ALWAYS, 'sand and snow': [4, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [4, 2] },
 ];
 const SLABS = { 'clouds': 4 };      // stages that do a part of their field each frame instead of all of it on their turn
-
-// The bits of a 32-bit float array (a view of the same memory, kept with the array), and those bits as a 16-bit
-// float exactly as toHalf (util.js) makes them (it goes through the same bits).
-const _bits = new WeakMap();
-function bitsOf(a) { let b = _bits.get(a); if (!b) { const f = a instanceof Float32Array ? a : Float32Array.from(a); b = new Uint32Array(f.buffer, f.byteOffset, f.length); _bits.set(a, b); } return b; }
-function h16(x) {
-  const sign = (x >>> 16) & 0x8000, exp = ((x >>> 23) & 0xff) - 112; let man = x & 0x7fffff;
-  if (exp <= 0) { if (exp < -10) return sign; man = (man | 0x800000) >> (1 - exp); return sign | ((man + 0x1000) >> 13); }
-  if (exp >= 31) return sign | 0x7c00;
-  return sign | (exp << 10) | ((man + 0x1000) >> 13);
-}
-// toHalf(b / 255) for every byte b
-let _b255 = null;
-function byteHalves() { if (!_b255) { _b255 = new Uint16Array(256); for (let b = 0; b < 256; b++) _b255[b] = toHalf(b / 255); } return _b255; }
 
 class Field {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
@@ -257,13 +241,29 @@ export class Sim {
   // What a field (or a picture that never changes) holds as the map was built, over a rectangle of its cells
   // (r: { i0, j0, w, h }); f: the field's cells per side, depth its layers. Returns the data, or null for all zeros.
   makeRect(name, fn, depth, r) { return this._rect(this.map, name, fn, depth, r); }
+  // The bits of a 32-bit float array (a view of the same memory, kept with the array), and those bits as a 16-bit
+  // float exactly as toHalf (util.js) makes them (it goes through the same bits).
+  static _bitsOf(a) {
+    const m = Sim._bits || (Sim._bits = new WeakMap());
+    let b = m.get(a); if (!b) { const f = a instanceof Float32Array ? a : Float32Array.from(a); b = new Uint32Array(f.buffer, f.byteOffset, f.length); m.set(a, b); }
+    return b;
+  }
+  static _h16(x) {
+    const sign = (x >>> 16) & 0x8000, exp = ((x >>> 23) & 0xff) - 112; let man = x & 0x7fffff;
+    if (exp <= 0) { if (exp < -10) return sign; man = (man | 0x800000) >> (1 - exp); return sign | ((man + 0x1000) >> 13); }
+    if (exp >= 31) return sign | 0x7c00;
+    return sign | (exp << 10) | ((man + 0x1000) >> 13);
+  }
+  // toHalf(b / 255) for every byte b
+  static _byteHalves() { if (!Sim._b255) { const t = new Uint16Array(256); for (let b = 0; b < 256; b++) t[b] = toHalf(b / 255); Sim._b255 = t; } return Sim._b255; }
+
   // The same, from any map of the window's size (the window as it will be after a move: see shiftAhead). One plain
   // loop per field, no closures (a closure per cell made this the slow part of every window move).
   _rect(map, name, fn, depth, r) {
     const n = this.n, { i0, j0, w, h } = r, W = w * h;
     const ly = map.layers, so = map.soil, ice = map.ice, g = map.ground, t = Sim.halfTable;
     // (the 32-bit floats read as their bits, and turned into 16-bit ones as toHalf does)
-    const lyB = bitsOf(ly), soB = bitsOf(so), iceB = ice && bitsOf(ice), b255 = byteHalves();
+    const h16 = Sim._h16, lyB = Sim._bitsOf(ly), soB = Sim._bitsOf(so), iceB = ice && Sim._bitsOf(ice), b255 = Sim._byteHalves();
     switch (name) {
       case 'L': { const d = new Uint16Array(W * 4);
         for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const q = k * 4; d[o] = h16(lyB[q]); d[o + 1] = h16(lyB[q + 1]); d[o + 2] = h16(lyB[q + 2]); }
@@ -354,7 +354,8 @@ export class Sim {
   async _loadMove() {
     const { device } = this, n = this.n, T = n / TILE_CELLS, bytes = Math.max(16, T * T * 4);
     this.scratch = this.scratch || {};
-    for (const st of this.stills) { const fmt = st.tex.format; if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: 'scratch ' + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); }
+    // (only where the window can move: a world; shift() makes any missing one itself)
+    if (this.map.world) for (const st of this.stills) { const fmt = st.tex.format; if (!this.scratch[fmt]) this.scratch[fmt] = device.createTexture({ label: 'scratch ' + fmt, size: [n, n], format: fmt, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); }
     // the particles moved with the window
     this.shiftUBO = uniformBuffer(device, 'particles move', 4);
     const lay = layout(device, 'particles move', [L.ubo(0, 'c'), L.buf(1, 'c')]);
@@ -458,7 +459,7 @@ export class Sim {
   }
   _aheadKey(dx, dz) { return dx + ',' + dz + '|' + this.resetGen; }
   // Whether m holds the very arrays the map holds now (the strips worked out from it are then the map's).
-  _isMap(m) { const a = this.map; for (const k of MAP_ARRAYS) if ((m[k] || null) !== (a[k] || null)) return false; return true; }
+  _isMap(m) { const a = this.map; for (const k of ['ground', 'layers', 'soil', 'ice', 'bloom', 'bloomKind', 'tall', 'damp']) if ((m[k] || null) !== (a[k] || null)) return false; return true; }
   // Before a move of (dx, dz) m: works out what the strips coming in will hold, from `next` (the window's arrays as
   // they will be after the move: stream.next), a rectangle at a time until performance.now() passes `until` (at
   // least one each call). True once all are done. shift() uses them only if the map then holds exactly next's

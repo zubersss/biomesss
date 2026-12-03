@@ -33,7 +33,10 @@ built.
    present, at 0 moves.
 3. **The work is spread over the frames before the move** (cpu-2 and the plan's task 7). The harness showed that the
    plain loops alone still leave about 26-29 ms on the move frame, far above "a few ms". So after `stream.prepare`,
-   `followWindow` now spends up to `AHEAD_MS = 2` ms of page work per frame on two jobs before it moves:
+   `followWindow` now spends up to `AHEAD_MS = 2` ms of page work per frame on two jobs before it moves. The order is
+   ready, prepare, the jobs, then one frame that does nothing more, then keepReady (the census and the copy of the
+   changed pieces about to leave), then the move. So the snapshot of what the player changed is still taken a
+   frame or two before the move, as before, and the move never shares a frame with ahead work:
    - `stream.ahead(map, x0, z0, until)` builds the window's arrays as they will be after the move, in back buffers
      (`stream.next`): ground, layers, soil, paint, ice, bloom, bloomKind, tall, damp, then cover. Each band of rows
      is about 0.5 MB: the rows that stay are copied shifted from the map, and the incoming cells are copied from the
@@ -54,6 +57,27 @@ built.
    written, and no new array. It goes from 0.47 to 0.05 ms, checked identical by the harness.
 
 `engine.shift` is unchanged. The ground-kinds strips are 0.5 MB and cost little.
+
+## Review round 1 (code lens), fixed
+
+1. The kept-piece snapshot was taken 15-40 frames before the move, because keepReady came before the jobs. Changes
+   made in that gap to leaving pieces would have been lost. keepReady now comes last (see 3 above).
+2. The last ahead slice could run on the move frame. The frame that finishes the jobs now returns
+   (`followWindow.ahead` holds the finished move's key), so the move is always on a later frame.
+3. The scratch pictures (16 MB) are now made at load only for a world. Elsewhere the window never moves, and
+   `shift()` still makes any missing one itself. On `?place=test`, `sim.scratch` is empty after load. I chose
+   **not** to free them in my own code: freeing needs `destroy()`, which sim-tiles owns. sim-tiles' sweep must cover
+   `this.scratch`, `this._moveRes` and `shiftUBO` (16 bytes, still made everywhere: it is tiny, and the census and
+   fuel objects are needed on any place with folk).
+4. Nothing of mine is at module scope any more in sim.js or main.js. The helpers are statics next to `_rect`
+   (`Sim._bitsOf`, `Sim._h16`, `Sim._byteHalves`, with their caches `Sim._bits` and `Sim._b255`). The array list is
+   inside `_isMap`. `AHEAD_MS` is a local of `followWindow`. Speed is unchanged: best-of-40 per strip, the sum over
+   L, H, S, orig, L0 and V was 8.4-8.6 ms both ways.
+
+The container was restarted between the rounds and the new one is slower and noisier. On it, the base build
+measured 55-57 ms on a warm move frame (max 84-86) and 66-71 ms on the first move. This branch measured 4.3-5.1 ms
+warm (max 8.6-10.9) and 8-14 ms cold. Frames ahead: median 2.1 ms, 99th percentile 4.2-5.5. The table below is from
+the first container.
 
 ## Numbers (node, mock GPU, prairie, 12 moves E/W/S/N, `node tools/tests/move-harness.mjs`)
 
@@ -128,12 +152,12 @@ which a player cannot see: the window moves when the player is a step (384 m) fr
 - **sim.js, conflict-prone with sim-tiles:** the one new line `await this._loadMove();` right after `this.reset();`
   at the end of `load`. The new `_loadMove()` sits just before `shift()`. Inside my ranges are makeRect/_rect,
   writeRect (wake), shift, `_strips`, `_shiftList`, `_aheadKey`, `_isMap`, `shiftAhead`, `_shiftParticles`,
-  `_census1`, `_restore` (wake) and `addFuel`. New module-level helpers sit above `class Field`: `MAP_ARRAYS` next to
-  `KEEP_MOST`, and `bitsOf`, `h16` and `byteHalves`. sim-tiles' new `destroy()` should sweep `this.scratch`,
+  `_census1`, `_restore` (wake) and `addFuel`, plus the statics `_bitsOf`, `_h16` and `_byteHalves` next to `_rect`.
+  Nothing is added at module scope. sim-tiles' new `destroy()` should sweep `this.scratch`,
   `this._moveRes` and `shiftUBO` as the plan says. Until then today's destroy frees the census and fuel objects (old
   names kept) but, as before, not the scratch pictures or shiftUBO.
 - **wake:** called as `this.wake?.()`, so it works with or without sim-tiles.
-- **main.js:** only `followWindow` and the `AHEAD_MS` constant above it.
+- **main.js:** only `followWindow` (its comment above it changed too).
 - **stream.js:** `move` (swap or old path), new `ahead`, `_jobKey`, `_newJob` and `_aheadBand`. `prepare` and
   `movePlants` are untouched.
 - **flowers.js:** only `shift()`. engine.js: untouched.
