@@ -13,6 +13,21 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - **Round 2**: audited by four auditor sessions on dev + the then-pending packages (`AUDIT-R2.md`). Planned by
   `tools/workflows/round-plan.js` (a sceptic per lens, then planner -> critic -> final), rendered into `PLAN-R2.md`
   with `tools/workflows/render-plan.py`. Sessions, reviewers and merges are listed below as they start.
+- **Round 2 sessions** (started 17:23 UTC from 92593f4; each read `tools/workflows/r2-prompts/<package>.txt`). Merge
+  order: far-flight -> air-flowers -> sand-rest -> gov-knobs -> snow-valley -> sharpen -> village-grass ->
+  villages-look -> lifecycle.
+
+| package | session | branch | reviewer |
+|---|---|---|---|
+| sand-rest | session_01R5Bri1x4kZLNXB4ghHP2V8 | ccr-b27f577a-uc4k9k-sand-rest | |
+| far-flight | session_01R5Bri1YjZ4ThrUiWE7En3A | ccr-b27f577a-uc4k9k-far-flight | |
+| air-flowers | session_01R5Brhyy6iRPLXBAU4JSLN8 | ccr-b27f577a-uc4k9k-air-flowers | |
+| gov-knobs | session_01R5Bri44Ag32STfZDSqtNVg | ccr-b27f577a-uc4k9k-gov-knobs | |
+| sharpen | session_01R5Bri3zcMh6Yo2XaMDFQgn | ccr-b27f577a-uc4k9k-sharpen | session_01R5Bri2mr88vyZaDD2xednt |
+| village-grass | session_01R5Bri1ihLKPB7GMfJWrWvn | ccr-b27f577a-uc4k9k-village-grass | session_01R5BrhzYqjatjmKAprYVaGv |
+| villages-look | session_01R5BrhzLQ7kVgmiDtEKqsSq | ccr-b27f577a-uc4k9k-villages-look | |
+| snow-valley | session_01R5Bri2wQLrSxdgSH9FHxv4 | ccr-b27f577a-uc4k9k-snow-valley | |
+| lifecycle | session_01R5Bri24KYCxKMtAZKbGdrc | ccr-b27f577a-uc4k9k-lifecycle | |
 - **How a round runs** (rounds 3 and 4 the same way):
   1. Audit: four auditor cloud sessions (lenses gpu, sim, look, integration), each told to follow
      `tools/workflows/auditor-brief.md` and send its report. Collect the reports into `AUDIT-R<n>.md`.
