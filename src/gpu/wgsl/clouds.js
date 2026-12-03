@@ -254,9 +254,9 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
     let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
     let dxz = distance(p.xz, bo.xz);
-    Lc += vec3f(0.75, 0.80, 1.0) * 60.0 * flick * exp(-dxz / 320.0) * smoothstep(bo.y, bo.y + 300.0, p.y) * exp(-max(p.y - bo.y - 1500.0, 0.0) / 1200.0);
+    Lc += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, bo.y + 300.0, p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
   }
-  Lc += vec3f(0.7, 0.75, 1.0) * 6.0 * F.fx.x * cl.z;
+  Lc += vec3f(0.7, 0.75, 1.0) * 2.0 * F.fx.x * cl.z;
   let Ls = (sunL * 0.35 * (0.3 + 0.7 * hg4(cosT, 0.5)) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
   let Lr = amb * 0.75 + sunL * 0.04;
   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
