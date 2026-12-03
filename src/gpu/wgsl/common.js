@@ -137,9 +137,12 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
   let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
   let up = clamp(dir.y + dip, -0.2, 1.0);
-  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  // (the falls with height, exp(-u0 * k) for k = 5, 6, 7, 9 and 14, are all powers of one exp(-u0), and the sun's
+  // glows pow(s, 3), pow(s, 12) and pow(s, 70) products of squares: the same numbers to float rounding, at two exps)
   let u0 = max(up, 0.0);
-  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  let e1 = exp(-u0); let e2 = e1 * e1; let e4 = e2 * e2; let e5 = e4 * e1; let e7 = e5 * e2;
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - e5 * e4), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
   // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
   // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
   // world); the glow toward the sun and the cool away from it below act on it as on the sky
@@ -148,21 +151,31 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   let toward = 0.5 + 0.5 * dot(hz, sz);
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
   // from it, at any height of the sun
-  let band = exp(-u0 * 7.0);
+  let band = e7;
   c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
   if (low > 0.0) {
-    let band6 = exp(-u0 * 6.0);
+    let band6 = e4 * e2;
     c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
     let away = (1.0 - toward) * low;
-    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
-    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * (e7 * e7) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * e5 * low;
   }
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
+  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
+}
+// An upper bound of skyBase's channels over every direction, from the frame's numbers alone (for the haze's gate):
+// the three colours and the haze below (times the warm band's most, 1.10), the low sun's glow and band, and the sun's
+// glows at their peak.
+fn skyBaseMost() -> f32 {
+  let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
+  let k = max(max(F.skyHorizon.rgb, F.skyMid.rgb), max(F.skyTop.rgb, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6)));
+  let sun = max(F.sunColor.r, max(F.sunColor.g, F.sunColor.b));
+  return max(k.r, max(k.g, k.b)) * 1.10 + sun * (0.76 + 0.54 * low) + 0.10 * low;
 }
 fn skyColor(dir : vec3f) -> vec3f {
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
@@ -211,6 +224,13 @@ fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f
 fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   let t = airTau(world.y, dist);
   let T = hazeThrough(t);
+  // (haze too thin to see is not worked out: where the most it could add, the share it takes times an upper bound
+  // of its colour, is under 0.8 % of what shows through it (and a floor for the darkest), it is left out; that keeps
+  // the change under about 1/255 on the screen, also in the dark toe of the tonemap)
+  let thin = max(1.0 - T.r, max(1.0 - T.g, 1.0 - T.b));
+  if (thin < 0.02) {
+    if (thin * airTintMost() < 0.008 * dot(col * T, vec3f(0.30, 0.59, 0.11)) + 3e-5) { return col * T; }
+  }
   return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
 }
 fn airAmt(y : f32, dist : f32) -> f32 {
@@ -226,6 +246,16 @@ fn airColor(view : vec3f) -> vec3f {
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
 // of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
 // one the pale haze of the horizon.
+// An upper bound of airTint's channels over every direction and amount, from the frame's numbers alone: the sky's
+// colour (skyBaseMost) or the dust, and the thin veil's blue (that colour's brightness given the haze's hue, plus the
+// forward glow at its most).
+fn airTintMost() -> f32 {
+  let d = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
+  let full = max(skyBaseMost(), max(d.r, max(d.g, d.b)));
+  let hue = F.skyMid.rgb + F.fog.rgb * 0.8;
+  let sun = max(F.sunColor.r, max(F.sunColor.g, F.sunColor.b));
+  return full * max(1.0, max(hue.r, max(hue.g, hue.b)) / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * 0.92 + sun * 1.3);
+}
 fn airTint(view : vec3f, a : f32) -> vec3f {
   let full = airColor(view);
   let lum = dot(full, vec3f(0.30, 0.59, 0.11));
