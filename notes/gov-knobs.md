@@ -33,8 +33,12 @@ Changes:
   sequence, a 1.5x power at half clock on 0.1 ms steps, was never held. The old rule, 25 % for start and ongoing,
   also lost 1.4x holds on noise.)
 - Calibration (`Governor.calibrate`, called from main.js 233-234): the loading burst is 40 frames (was 28), and ref
-  and the load unit are the mean of the last 24 readings less their highest 4 and lowest 4 (the clock-up ramp's slow
-  readings and strays). With fewer than 24 readings (the software GPU's 5 frames) the plain mean of what there is.
+  and the load unit are the mean of those of the last 24 readings that are at most 1.5x their median (the clock-up
+  ramp's slow readings and slow strays left out; the stage cannot run faster than full clock, so nothing is cut below).
+  With fewer than 24 readings (the software GPU's 5 frames) the plain mean of what there is. (Second review: the
+  first version trimmed the highest and lowest 4, which on 0.1 ms steps dropped more of the lower step than its share
+  and left the yardstick 9 % high (0.175 for a true 0.16). The long window could not take it down, as it lowers ref
+  only when the phone runs near full clock, which a warm phone rarely does. Now it ends within 1-3 %.)
 - bench.js: the per-frame clock behind every "work at full clock" figure is `ref / governor.lastRef` (the hooks already
   pass the governor) instead of `ref / this frame's single reading`; `clockOf` uses a mean, not a median. A new report
   line after "full-clock reference" prints the raw reference readings' count, how many different values, and the
@@ -84,18 +88,18 @@ share of readings the hold rule took. Old = the governor and calibration at the 
 | case | old: clock (8-18 s) / held | new: clock (8-18 s) / held |
 |---|---|---|
 | light 0.16 ms, 5 % jitter | 0.961 (0.964) / 0 | **0.995** (0.995) / 0 |
-| light 0.16 ms, 10 % jitter | 0.914 (0.947) / 0.2 % | **0.976** (0.980) / 0 |
+| light 0.16 ms, 10 % jitter | 0.914 (0.947) / 0.2 % | **0.973** (0.977) / 0 |
 | light 0.23 ms, 10 % jitter | 0.916 (0.933) / 0.2 % | **0.988** (0.996) / 0 |
-| light 0.16 ms, 3 %, 0.1 ms timer steps | 0.774 (0.848) / 33 % | **0.955** (0.989) / 1.9 % |
+| light 0.16 ms, 3 %, 0.1 ms timer steps | 0.774 (0.848) / 33 % | **0.955** (0.985) / 1.9 % |
 | light 0.16 ms, 3 %, 65.5 us timer steps | 0.860 (0.849) / 20 % | **0.981** (0.994) / 0 |
-| light 0.23 ms, 3 %, 0.1 ms timer steps | 0.905 (0.910) / 17 % | **0.974** (0.991) / 0.8 % |
+| light 0.23 ms, 3 %, 0.1 ms timer steps | 0.905 (0.910) / 17 % | **0.974** (0.992) / 0.8 % |
 | slow drift 1 > 0.55 > 1, 5 %, 65.5 us steps | 0.841 (0.846) / 13 % | **1.009** (0.991) / 0 |
 | calibration with a long ramp and 3 strays | 0.957 (0.962) / 0 | **0.994** (0.996) / 0 |
 
 The one case under 0.97 (0.1 ms steps on 0.16 ms): the yardstick itself ends within 2 % (0.984), but at full clock the
 16-reading mean's noise (8 %) is clipped at a clock of 1, which reads about 3 % low. The phone's raw reading of 1.51 ms
 in build 222 rules that timer out (it is not a multiple of 0.1); the new report line will say which timer it has.
-The calibration alone, on 0.1 ms readings of a true 0.16 ms with 4 strays: trimmed mean 0.175 (median of 12: 0.2).
+The calibration alone, on 0.1 ms readings of a true 0.16 ms with 4 strays: 0.164 (the first version's trimmed mean 0.175, the median of 12 0.2).
 
 Work = busy x clock, so the work figure is 4-14 % truer at full clock on the realistic timers (no quantum or 65.5 us),
 as the plan expected: about 0.5-1.8 ms at 13 ms of work.
@@ -114,6 +118,19 @@ unchanged, a 6 s power, 4 start frames each. Steps up during the power, summed o
 | x1.6, 65.5 us steps | 0 | 0 | 0 |
 | x2.3, 0.1 ms steps | 0 | 0 | 0 |
 | review's sequence: 1.5x at half clock, 0.1 ms steps | held throughout, clock kept 0.533 | never held, clock 0.356 | **held throughout, clock 0.533** |
+
+### A power every minute for 8 minutes (second review's cases, governor.test.mjs 11d)
+Stage 0.16 ms, a power slowing it for 6 s every minute, 8 minutes. Knob changes, against the same phone with no power:
+
+| power, timer, load | no power | base governor | first version (5739b55) | now |
+|---|---|---|---|---|
+| x1.4, 65.5 us, extra 4 | 15 | 23 | 71 | **15** |
+| x1.5, 65.5 us, extra 4 | 15 | 15 | 52 | **15** |
+| x2.3, 65.5 us, extra 4 | 15 | 15 | 15 | 15 |
+| x1.5, 0.1 ms, extra 4 | 13-14 | 14 | 72 | **13** |
+| x1.7, 65.5 us, extra 9 (heavily loaded) | 22-25 | 25 | 22 | 22 |
+
+The power is held for 100 % of its frames in every case now (base: 91 % at x1.4).
 
 ### bench.js (tools/tests/bench-costs.test.mjs, new cases)
 - smallestStep: 0.1 ms timestamps read 100 us; 65.536 us read 65.54 us; an exact timer reads under 0.1 us with
@@ -166,8 +183,9 @@ unchanged, a 6 s power, 4 start frames each. Steps up during the power, summed o
   the reference stage by more than 1.5x to start a hold; clocked down it needs less (at half clock 1.27x). The only
   powers known to do it (time, portals) slow it about 2.3x. A 1.4x power at half clock on 0.1 ms steps can still miss
   its start when a stray step sits in the 4 readings before (1 start of 4 in the test, the same as the base).
-- **The calibration** now starts a little high when strays fall in the last 24 (up to about 9 % on a stepped timer):
-  the long window brings ref down within about 8 s (64 readings), as the test shows.
+- **The calibration** ends within about 1-3 % on the test's timers. A yardstick that starts high is brought down by the
+  long window only once the phone runs near full clock for a few seconds; a warm phone that never does keeps it,
+  reading the clock (and work) that much high: the safe side, it holds less sharpness, not more.
 
 ## For the coordinator when merging
 - main.js: only line 199 (`Math.min(3, ...)`) and 225, 233-234 (calFrames 40, `Governor.calibrate`). Lines 192-198 and

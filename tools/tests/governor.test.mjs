@@ -152,6 +152,22 @@ for (const s0 of [3000, 3007, 3013, 3021]) {
     expect: r => (r.stepsUp === 0 || ++missed <= allowed) && r.lateWarm === 0 });
 }
 }
+// 11d. A power every minute for 8 minutes (second review of gov-knobs): stage 0.16 ms through 65.5 us (and 0.1 ms)
+// timer steps, a power slowing it 1.4-2.3 times for 6 s each minute. Knob changes over the 8 minutes must stay near
+// what the same phone shows with no power at all (the hold must keep each power from reading as the phone clocking).
+{
+  const cases = process.env.EVERY ? JSON.parse(process.env.EVERY) : [[1.4, 0.065536, 4], [1.5, 0.065536, 4], [2.3, 0.065536, 4], [1.5, 0.1, 4], [1.7, 0.065536, 9]];
+  const quiet = {};
+  for (const [mul, q, extra] of cases) {
+    const key = q + '/' + extra;
+    if (!(key in quiet)) { quiet[key] = 0; run({ name: `no power, ${(q * 1000).toFixed(1)} us steps, extra ${extra}`, frames: 14400, extra, refBusy: 'same', stage: 0.16, q, expect: r => { quiet[key] = r.changes; return true; } }); }
+    let held = 0, inPower = 0;
+    ok &= run({ name: `power x${mul} every minute, ${(q * 1000).toFixed(1)} us steps, extra ${extra}`, frames: 14400, extra, refBusy: 'same', stage: 0.16, q,
+      refMul: f => (f % 1800 >= 900 && f % 1800 < 1080 ? mul : 1),
+      watch: { frame(g, f) { if (f % 1800 >= 920 && f % 1800 < 1080) { inPower++; if (g.heldAt === g.frame - 1) held++; } }, result: () => ({ quietChanges: quiet[key], heldInPower: +(held / inPower).toFixed(2) }) },
+      expect: r => r.changes <= r.quietChanges + 12 && r.lateWarm <= 2 });
+  }
+}
 // 11c. The review's exact sequence: at about half clock (0.3 ms on a 0.16 ms stage, 0.1 ms timer), a power slows the
 // stage 1.5 times (readings 0.4 or 0.5) while the rest of the work stays flat: held from start to end, the clock kept.
 {
@@ -386,9 +402,9 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
     const a = [0.5, 0.42, 0.33, 0.26, 0.2, 0.19, 0.4, 0.16, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.1, 0.45, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.6, 0.1, 0.2, 0.2];
     // (true 0.16 ms read with 0.1 ms steps: 60 % read 0.2, 40 % read 0.1; and slow strays at 0.4-0.6)
     const c = calib(a), soft = Governor.calibrate ? Governor.calibrate([0.2, 0.3]) : 0;
-    // (dropping the 4 lowest with the 4 strays leaves a two-valued mean about 9 % high: the long window takes it down)
-    const pass = Math.abs(c / 0.16 - 1) < 0.1 && Math.abs(c - 0.16) < Math.abs(oldMid(a) - 0.16) && Math.abs(soft - 0.25) < 1e-9;
-    console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'calibration: trimmed mean of the last 24', got: +c.toFixed(4), medianOf12: oldMid(a), softwareMean: soft }));
+    // (a trim of the highest and lowest 4 read 0.175 here, 9 % high: it dropped more 0.1s than their share)
+    const pass = Math.abs(c / 0.16 - 1) < 0.05 && Math.abs(c - 0.16) < Math.abs(oldMid(a) - 0.16) && Math.abs(soft - 0.25) < 1e-9;
+    console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'calibration: mean of the last 24 up to 1.5x their median', got: +c.toFixed(4), medianOf12: oldMid(a), softwareMean: soft }));
     ok &= pass;
   }
 }

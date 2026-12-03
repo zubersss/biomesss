@@ -157,15 +157,19 @@ export class Governor {
   settle() { this.busy.clear(); this.works.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame; }
   // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
   setReference(ms) { if (ms > 0) this.ref = ms; }
-  // The full-clock time from the readings of the loading burst: the mean of the last 24 less their highest 4 and
-  // lowest 4 (the clock-up ramp's slow readings, and stray fast ones); with fewer than 24 (the software GPU's few
-  // frames), the plain mean of what there is. Not a median: timer steps of 0.065-0.1 ms on a 0.16-0.25 ms stage put a
-  // median on a step, up to a third off.
+  // The full-clock time from the readings of the loading burst: the mean of those of the last 24 that are at most 1.5x
+  // their median (the clock-up ramp's slow readings and slow strays left out; none can be fast, the stage cannot run
+  // faster than full clock; both timer steps of a stepped reading kept:
+  // a trim of the highest and lowest 4 dropped more of the lower step and read 0.1 ms steps on 0.16 ms 9 % high); with
+  // fewer than 24 (the software GPU's few frames), the plain mean of what there is. Not a median: timer steps of
+  // 0.065-0.1 ms on a 0.16-0.25 ms stage put a median on a step, up to a third off.
   static calibrate(readings) {
     const a = readings.filter(v => v > 0);
     if (a.length < 24) return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
-    const b = a.slice(-24).sort((x, y) => x - y).slice(4, 20);
-    return b.reduce((x, y) => x + y, 0) / b.length;
+    const b = a.slice(-24).sort((x, y) => x - y), med = b[12];
+    let sum = 0, n = 0;
+    for (const v of b) if (v <= med * 1.5) { sum += v; n++; }
+    return sum / n;
   }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)

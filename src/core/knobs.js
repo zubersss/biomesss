@@ -12,7 +12,7 @@
 //   cloudQuality  the clouds' steps along each ray, as an index into CLOUD_STEPS (engine.js)   0 | 1 | 2 | 3 (30, 22, 15, 10)
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-export const KNOBS_VERSION = 2;     // 2: clouds and far got a 4th level; the clock's yardstick is calibrated by a trimmed mean
+export const KNOBS_VERSION = 2;     // 2: clouds and far got a 4th level; the clock's yardstick is calibrated by a mean, not a median
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
 // (the far knob's 4th level keeps the 3rd's reaches and turns the far land's worldShape off beyond the window)

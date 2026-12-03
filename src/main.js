@@ -230,7 +230,7 @@ async function play(placeId) {
     for (let i = 0; i < calFrames; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
     engine.loadUnits = 0;
     await new Promise(r => setTimeout(r, 80));
-    // (a trimmed mean of the last 24 readings, past the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
+    // (the mean of the last 24 readings less slow ones past 1.5x their median: the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
     calibration.ref = Governor.calibrate(cal.ref); calibration.unit = Governor.calibrate(cal.unit);
     governor.setReference(calibration.ref);
     if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
