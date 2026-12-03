@@ -75,7 +75,8 @@ export class Engine {
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n) => {
-      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target });
+      // (copied out only by the tests, on the software GPU: tools/tests/cloud-history.js)
+      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target | (gpu.readback ? GPUTextureUsage.COPY_SRC : 0) });
       t.layers = []; for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: '2d', baseArrayLayer: l, arrayLayerCount: 1 }));
       t.view = t.createView({ dimension: '2d-array' }); return t;
     };

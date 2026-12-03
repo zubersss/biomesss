@@ -245,7 +245,7 @@ struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
 // The state of a march: light added, how much shows through, where the cloud starts, its mean distance; and what
 // stays the same all along the ray (worked out once: the sun's phase for the three orders of scattering and for
 // smoke, how much the "powder" darkening counts, the sky's light at the tops and under the base). dyn: how much of
-// what it found was rain or lit by lightning (which changes from frame to frame: the history follows it faster).
+// what it found was lit by lightning (which changes from frame to frame: the history follows it faster).
 struct Ray { o : vec3f, d : vec3f, C : vec3f, T : f32, d0 : f32, dsum : f32, wsum : f32, air : vec3f, cosT : f32, pix : f32,
   ph : vec3f, smokePh : f32, powderK : f32, ambTop : vec3f, ambLow : vec3f, dyn : f32 }
 fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }   // (x 4 pi: 1 = the same every way)
@@ -360,9 +360,10 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   (*r).C += dA * mix(Lin, (*r).air, amt);
   if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
   (*r).dsum += t * dA; (*r).wsum += dA;
-  // (the share of this step that changes from frame to frame: rain, and cloud lit by lightning)
+  // (the share of this step that changes from frame to frame: cloud lit by lightning. Not the rain: its streaks are
+  // read at their footprint's mip and settle like the rest; followed faster, the march's own grain showed through)
   let litK = clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0);
-  (*r).dyn += dA * clamp((sigR + sigC * litK) / sig, 0.0, 1.0);
+  (*r).dyn += dA * clamp(sigC * litK / sig, 0.0, 1.0);
   (*r).T *= Ts;
 }
 
@@ -427,8 +428,10 @@ const MAXD = 46000.0;
   // tile of blue noise (no pattern in space: interleaved gradient noise here showed as a comb of stripes 9-13 pixels
   // apart on every cloud side; and no clumps, as a plain hash has), stepped on by the golden ratio each time the
   // same half-size pixel is marched again (every fourth frame), so that its history averages an even spread of starts
-  let bq = (vec2i(floor(v.pos.xy)) * 2 + vec2i(R.sub.xy)) & vec2i(63);
-  let jit = fract(textureLoad(tBlue, bq, 0).r + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
+  let bq = vec2i(floor(v.pos.xy)) & vec2i(63);
+  let si = u32(R.sub.x + 2.0 * R.sub.y);
+  let strat = select(select(0.75, 0.5, si == 3u), select(0.0, 0.25, si == 1u), si < 2u);
+  let jit = fract(textureLoad(tBlue, bq, 0).r + strat + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
   let ro = r.o;
   // the cloud layer: the stretch of the ray between its lowest base and its highest top; never further than the
   // deep air lets anything be seen (about twice the place's haze distance: beyond it a sample only paints the sky's
@@ -498,8 +501,8 @@ const MAXD = 46000.0;
 // pixels in each of its own: that one takes the new march; the other three keep their history, drawn slowly toward
 // the march read smoothly between its pixels (and take that alone where there is no history). Each pixel counts the
 // marches it holds (layer 1 .w, up to 8): a pixel with few takes a new one at 1/(n+1), so that after a turn or a
-// jump the clouds are sharp in four frames, not thirty. What is rain or lit by lightning (layer 1 .z, from the
-// march) follows the march faster, so that storms do not sparkle. Also: the clouds' shadow on the land, made fresh
+// jump the clouds are sharp in four frames, not thirty. Cloud lit by lightning (layer 1 .z, from the march) follows
+// the march faster, so that a flash lights all four pixels of a block together, not one in four (a checker). Also: the clouds' shadow on the land, made fresh
 // each frame in layer 2.
 export const CLOUD_RESOLVE = /* wgsl */`
 ${FRAME}
@@ -556,8 +559,8 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   let dyn = curD.z;
-  let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.5 * dyn);
-  let k = clamp(select(mix(0.03, 0.5, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
+  let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn);
+  let k = clamp(select(mix(0.03, 0.35, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
   o.light = mix(h, cur, k);
   o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 8.0), own));
   return o;
