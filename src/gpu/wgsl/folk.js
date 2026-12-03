@@ -1354,8 +1354,9 @@ struct GOut {
   let al = uv.y * (hl + rim); let ac = uv.x * (hw + rim);
   let xz = vec2f(g0.x + c * al - s * ac, g0.y + s * al + c * ac);
   let y = groundY(xz);
-  let e = 1.5;
-  let n = normalize(vec3f(groundY(xz - vec2f(e, 0.0)) - groundY(xz + vec2f(e, 0.0)), 2.0 * e, groundY(xz - vec2f(0.0, e)) - groundY(xz + vec2f(0.0, e))));
+  // the land's slope (lit as the land is); far off the light on a slope hardly shows, and it is not worth the reads
+  var n = vec3f(0.0, 1.0, 0.0);
+  if (dist < 1500.0) { let e = 2.0; n = normalize(vec3f(y - groundY(xz + vec2f(e, 0.0)), e, y - groundY(xz + vec2f(0.0, e)))); }
   let wpos = vec3f(xz.x, y + 0.05, xz.y);
   o.pos = F.viewProj * vec4f(wpos, 1.0);
   o.pos.z *= 1.005;            // (a little toward the eye, so the land's own triangles do not cut it)
@@ -1402,14 +1403,14 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
     var field = vec3f(0.0);
     if (kind == 1) {
       // wheat: gold, some fields greener (not yet ripe); rows along its length; darker where the wind lays it
-      field = mix(vec3f(0.80, 0.66, 0.33), vec3f(0.66, 0.64, 0.33), k * 0.7) * (0.9 + 0.14 * mott);
+      field = mix(vec3f(0.86, 0.71, 0.36), vec3f(0.70, 0.66, 0.34), k * 0.6) * (0.9 + 0.14 * mott);
       field *= 0.93 + 0.07 * rows(v.loc.y, 0.8, mpp);
     } else if (kind == 2) {
       // green crops in rows, the earth between them
-      field = mix(vec3f(0.36, 0.28, 0.18), mix(vec3f(0.30, 0.46, 0.17), vec3f(0.42, 0.50, 0.20), k), 0.35 + 0.65 * rows(v.loc.y, 1.1, mpp)) * (0.92 + 0.12 * mott);
+      field = mix(vec3f(0.36, 0.28, 0.18), mix(vec3f(0.24, 0.45, 0.13), vec3f(0.38, 0.52, 0.16), k), 0.35 + 0.65 * rows(v.loc.y, 1.1, mpp)) * (0.92 + 0.12 * mott);
     } else if (kind == 3) {
       // ploughed: furrows of dark and lighter earth
-      field = mix(vec3f(0.30, 0.22, 0.15), vec3f(0.44, 0.33, 0.22), rows(v.loc.y, 0.7, mpp)) * (0.9 + 0.15 * mott);
+      field = mix(vec3f(0.25, 0.18, 0.12), vec3f(0.40, 0.30, 0.20), rows(v.loc.y, 0.7, mpp)) * (0.9 + 0.15 * mott);
     } else if (kind == 4) {
       // pasture: grazed grass, a little lighter and patchy
       field = vec3f(0.46, 0.56, 0.26) * (0.85 + 0.25 * mott);
@@ -1551,8 +1552,9 @@ fn sNoise(p : vec2f) -> f32 {
   // wood smoke: blue-grey, lit by the sun from the side it faces and the sky
   let L = F.sunDir.xyz; let view = normalize(F.cam.xyz - v.world);
   let fwd = 0.5 + 0.5 * dot(-view, L);              // (brighter with the sun behind it: light through the smoke)
-  let base = mix(vec3f(0.66, 0.67, 0.71), vec3f(0.84, 0.84, 0.86), t);
-  var col = base * (F.sunColor.rgb * F.sunColor.a * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.55 + vec3f(0.08));
+  let base = mix(vec3f(0.62, 0.65, 0.72), vec3f(0.82, 0.83, 0.86), t);
+  let sun = mix(F.sunColor.rgb, vec3f(dot(F.sunColor.rgb, vec3f(0.333))), 0.5) * F.sunColor.a;   // (half its warmth: smoke greys the light)
+  var col = base * (sun * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.6 + vec3f(0.08));
   col = airBetween(col, v.world, view, distance(F.cam.xyz, v.world));
   return vec4f(col * a, a);
 }
