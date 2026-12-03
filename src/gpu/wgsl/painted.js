@@ -111,11 +111,12 @@ fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, out
 // The lie of the world's land at a spot, read per pixel from the coarse world over a reach of s metres (at least a
 // cell). Far off the mesh is coarser than the world's cells (a piece 10 km off is 100 m across), so the shape between
 // its vertices, ridges and gullies of a few cells, is given by the light. (Differences across the spot, so the light
-// runs smoothly over the cells' edges: no grid.)
-fn worldNormal(xz : vec2f, s : f32) -> vec3f {
+// runs smoothly over the cells' edges: no grid.) w: the mean height round the spot, so that h - w tells a crest (+)
+// from a hollow (-), as the light field's smoothed height does inside the window.
+fn worldShape(xz : vec2f, s : f32) -> vec4f {
   let hx0 = worldHeight(xz - vec2f(s, 0.0)).x; let hx1 = worldHeight(xz + vec2f(s, 0.0)).x;
   let hz0 = worldHeight(xz - vec2f(0.0, s)).x; let hz1 = worldHeight(xz + vec2f(0.0, s)).x;
-  return normalize(vec3f(hx0 - hx1, 2.0 * s, hz0 - hz1));
+  return vec4f(normalize(vec3f(hx0 - hx1, 2.0 * s, hz0 - hz1)), 0.25 * (hx0 + hx1 + hz0 + hz1));
 }
 // ---- what the world's coarse cells cannot hold: the land's smaller shapes, of the place's own kind and following its
 // lie (in world metres, so they stay put as the window moves). Dunes lie across the prevailing wind where there is sand;
@@ -246,11 +247,15 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let wk = worldBlend(xz);
   let wpx = fwidth(xz.x) + fwidth(xz.y);
   let wpxD = abs(dot(dpdx(xz), DUNE_DIR)) + abs(dot(dpdy(xz), DUNE_DIR));
+  let wpxH = fwidth(v.world.y);                                         // how much height a pixel spans (steep faces far off)
+  var farHollow = 0.0;
   var fw : Far;
   if (wk > 0.0) {
     fw = worldAt(xz);
     let cellW = F.world.z / f32(textureDimensions(tWorld).x);
-    var wn = worldNormal(xz, clamp(wpx * 0.5, cellW, 6.0 * cellW));
+    let ws = worldShape(xz, clamp(wpx * 0.5, cellW, 6.0 * cellW));
+    var wn = ws.xyz;
+    farHollow = (fw.h - ws.w) * 3.0;
     wn = normalize(mix(normalize(v.nrm), wn, 1.0 - smoothstep(3.0 * cellW, 6.0 * cellW, wpx * 0.5)));
     // (and the smaller shapes the coarse world has no room for)
     let rs = reliefSlope(xz, fw, outsideBy(xz), wpx, wpxD);
@@ -311,7 +316,37 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
     E = mix(E, vec4f(0.0), wk);
     farTall = fw.b.z;
   }
-  if (beyond) { Vw = select(vec4f(0.0), Vw, F.world.z > 0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
+  if (beyond) { Vw = select(vec4f(0.0), Vw, F.world.z > 0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y - v.water - farHollow, -1.0e6); }
+  // (the world's land from afar: what lies on it varies at every size, following its lie, so that no stretch of it is
+  // one flat colour and nothing repeats. Patches of a few hundred metres to a few kilometres, in world metres:
+  // pavements of dark gravel and streaks of sand blown out along the wind over bare rock and hard ground; greener and
+  // drier ground, and bare earth on steep and stony ground, where things grow; snow blown off the crests and sliding
+  // off the steepest faces, kept in the hollows)
+  var farTone = 1.0;
+  if (wk > 0.0) {
+    let q = xz + F.world.xy;
+    let lv = log2(max(wpx, 1.0) / 10.2);                                   // (texel of a 2600 m tile: 10.2 m)
+    let m1 = textureSampleLevel(tNoise, sTri, q / 2600.0 + vec2f(0.11, 0.47), lv);
+    let m2 = textureSampleLevel(tNoise, sTri, q / 9100.0 + vec2f(0.73, 0.19), lv - 1.81);
+    let ax = vec2f(dot(q, DUNE_DIR), dot(q, vec2f(-DUNE_DIR.y, DUNE_DIR.x)));
+    let st = textureSampleLevel(tNoise, sTri, ax / vec2f(2300.0, 420.0) + vec2f(0.5, 0.3), lv - 0.4).g;
+    let flat = 1.0 - smoothstep(0.12, 0.45, slope);
+    let bare = (1.0 - smoothstep(0.1, 0.5, L.x)) * (1.0 - smoothstep(0.1, 0.5, L.y));
+    // pavement: dark gravel over level hard ground
+    P.g = mix(P.g, max(P.g, smoothstep(0.48, 0.70, m1.r * 0.7 + m2.b * 0.3) * 0.8 * flat * bare), wk);
+    // sand blown out in streaks along the wind, where the place has sand
+    let streaks = smoothstep(0.52, 0.80, st + (m1.g - 0.5) * 0.5) * smoothstep(0.35, 0.65, m2.a) * flat * clamp(F.farMat.x * 0.5, 0.0, 1.0);
+    L.x = mix(L.x, max(L.x, 0.11 * streaks), wk);
+    // growth: broad patches greener and drier, thinner on stony and steep ground
+    P.a = mix(P.a, clamp(P.a + (m2.g - 0.5) * 0.7 + (m1.a - 0.5) * 0.3, 0.0, 1.0), wk);
+    S.z = mix(S.z, S.z * (0.55 + 0.7 * smoothstep(0.2, 0.7, m1.b)) * (1.0 - 0.7 * smoothstep(0.35, 0.9, slope)) * (1.0 - 0.6 * P.g), wk);
+    farTall *= smoothstep(0.22, 0.5, m1.g * 0.6 + m2.r * 0.4) * (1.0 - smoothstep(0.4, 0.8, slope));
+    // snow: blown off the crests, sliding off the steepest faces (keeping to its gullies), lying deep in the hollows
+    let off = smoothstep(0.85, 1.5, slope + (m1.r - 0.5) * 0.5 + (nMid.a - 0.5) * 0.5) + smoothstep(2.0, 8.0, farHollow) * 0.5;
+    L.y = mix(L.y, L.y * clamp(1.0 - off, 0.0, 1.0) + smoothstep(-1.0, -6.0, farHollow) * 0.3 * step(0.05, L.y), wk);
+    // (and the tone of it all, a little darker or paler in broad patches: weathered, varnished, washed)
+    farTone = mix(1.0, (0.84 + 0.32 * (m1.a * 0.55 + m2.r * 0.45)) * (1.0 - 0.18 * smoothstep(0.55, 0.8, m1.r * 0.7 + m2.b * 0.3) * flat * bare), wk);
+  }
   // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
   // lying across the wind beyond the desert, broken ground elsewhere)
   if (bk > 0.0) {
@@ -362,20 +397,25 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // streaks down the fall line of steep ground (the weathering of rock faces; the gullies snow keeps to on them),
   // read along whichever diagonal runs nearer the slope's contour (one alone runs along the contour on some faces,
   // and its streaks became stripes along the slope). In world metres.
-  let lodS = log2(max(px * 256.0 / 9.0, 1.0));
+  // (and as much as the height a pixel spans needs: on a steep face far off the streaks' other way runs through many
+  // of its texels in a pixel, and shimmered as combs)
+  let lodS = max(log2(max(px * 256.0 / 9.0, 1.0)), log2(max(wpxH * 256.0 / 70.0, 1.0)));
   let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));
   let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0), ground / 70.0), lodS).a;
   let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0), ground / 70.0 + 0.5), lodS).a;
   let streak = mix(sB, sA, smoothstep(0.35, 0.65, abs(dot(contour, vec2f(0.7071, 0.7071)))));
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
-    let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
+    let bt = fract(band); var tone = fract(floor(band) * 0.618 + 0.3);
+    // (bands thinner than a few pixels are seen as their average: a stack of seams under a pixel is a moire of combs)
+    let bandSeen = 1.0 - smoothstep(0.12, 0.35, wpxH * 0.075);
+    tone = mix(0.5, tone, bandSeen);
     // (the bands show on faces; level rock is weathered to one tone)
     let face = smoothstep(0.25, 0.75, slope);
     let rockMid = mix(F.pal[0].rgb, F.pal[1].rgb, 0.5);
     var rock = mix(rockMid, mix(F.pal[0].rgb, F.pal[1].rgb, tone), F.pal[0].w);
     rock = mix(rock, F.pal[2].rgb, smoothstep(0.75, 0.95, tone) * 0.6 * F.pal[0].w);
-    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w;
+    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w * bandSeen - 0.04 * (1.0 - bandSeen) * F.pal[0].w;
     // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
     // plain, it read as poured concrete)
     let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
@@ -620,6 +660,7 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
+  c *= farTone;
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;
