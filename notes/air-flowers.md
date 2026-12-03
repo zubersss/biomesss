@@ -109,7 +109,11 @@ views-sky.js and views-air.js run the live frame loop (clouds move, the grass wa
 the base build alone differ by up to 115/255 there. Their mean shift base -> new is under 0.1/255 on sky and ground
 (noise). The skyBase proof is the exact test above plus still-ab's sky (sunward, h300out: no sky pixel over 1).
 
-Lab pictures (lab-flowers, lab-giants, lab-grass; also live, so compared by eye): LAB_RESULTS
+Lab pictures (lab-flowers, lab-giants, lab-grass; also live, so compared by eye, base left, new right):
+`notes/air-flowers/labs-fire-frost-burnt.jpg` (flowers on fire, frosted, burnt; grass burning and burnt) and
+`notes/air-flowers/labs-giants.jpg` (stripped flowers, blown dandelions, sunflowers). Fire, scorch and frost colours
+are unchanged (they are made before the air, in code this package did not touch); lab-flowers and lab-grass report
+`fails: []` on both builds. (Only the figure's pose differs: the live frame loop.)
 
 ## Estimate
 
