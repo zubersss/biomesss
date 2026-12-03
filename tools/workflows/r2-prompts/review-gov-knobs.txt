@@ -1,0 +1,10 @@
+You are the independent, adversarial reviewer of the work package `gov-knobs` of biomesss, round 2 (mixed: the governor's clock reference made true on stepped timers, a cheaper clouds level 3, a far level 3, a no-compile test). First read tools/workflows/reviewer-brief.md in the repository and follow it exactly (BEFORE on 8080 = dev branch, AFTER on 8081 = package branch with dev merged in, the three lenses, the report format). Do not change, push or publish anything.
+
+- Package branch: ccr-b27f577a-uc4k9k-gov-knobs (head 5739b55 or later; review the head you check out, and at the end `git fetch` and say in your report whether the head moved).
+- Development branch: ccr-b27f577a-uc4k9k (head cf8858a or later).
+- The package's spec: the section "Package `gov-knobs`" of PLAN-R2.md (read its "Since this plan was written" section too, and skim the other packages to know who owns what). The findings it addresses, in full: AUDIT-R2.md. The package's notes: notes/gov-knobs.md on the package branch.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Go after what this package could break: its own claims (re-count them), the other places (prairie, desert, snow, ?place=test), window shifts, place changes, the menu's reset, the governor's levels, the phone's limits, and the look where it acts. Report only real defects this branch causes, each with a concrete failing case.
+
+Note: this package touches the governor, which steers the phone's quality every second; go after it with the node governor harness (tools/tests/governor.test.mjs and your own cases): a warm phone whose clock drops for minutes, timers with 0.1 ms steps, the time power, a place change with remembered levels (KNOBS_VERSION went to 2: old remembered levels must be dropped, not misread), the new clouds level 3 and far level 3 being taken and given back without flapping. far-flight (which makes far level 3 actually save work through engine.farShape) is not merged yet: the far step is a GPU no-op until then; say whether that can mislead the governor's learned gains.
