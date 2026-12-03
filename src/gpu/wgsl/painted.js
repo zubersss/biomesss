@@ -132,10 +132,12 @@ fn worldBlendMat(xz : vec2f, wk : f32) -> f32 {
 // its vertices, ridges and gullies of a few cells, is given by the light. (Differences across the spot, so the light
 // runs smoothly over the cells' edges: no grid.) w: the mean height round the spot, so that h - w tells a crest (+)
 // from a hollow (-), as the light field's smoothed height does inside the window.
+// (three reads on a triangle round the spot: the plane through them is centred on it, as two pairs across it would be)
 fn worldShape(xz : vec2f, s : f32) -> vec4f {
-  let hx0 = worldHeight(xz - vec2f(s, 0.0)).x; let hx1 = worldHeight(xz + vec2f(s, 0.0)).x;
-  let hz0 = worldHeight(xz - vec2f(0.0, s)).x; let hz1 = worldHeight(xz + vec2f(0.0, s)).x;
-  return vec4f(normalize(vec3f(hx0 - hx1, 2.0 * s, hz0 - hz1)), 0.25 * (hx0 + hx1 + hz0 + hz1));
+  let a0 = vec2f(s, 0.0); let a1 = vec2f(-0.5, 0.8660254) * s; let a2 = vec2f(-0.5, -0.8660254) * s;
+  let h0 = worldHeight(xz + a0).x; let h1 = worldHeight(xz + a1).x; let h2 = worldHeight(xz + a2).x;
+  let g = (a0 * h0 + a1 * h1 + a2 * h2) * (2.0 / (3.0 * s * s));
+  return vec4f(normalize(vec3f(-g.x, 1.0, -g.y)), (h0 + h1 + h2) / 3.0);
 }
 // ---- what the world's coarse cells cannot hold: the land's smaller shapes, of the place's own kind and following its
 // lie (in world metres, so they stay put as the window moves). Dunes lie across the prevailing wind where there is sand;
@@ -423,8 +425,11 @@ fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   // of its texels in a pixel, and shimmered as combs)
   let lodS = max(log2(max(px * 256.0 / 9.0, 1.0)), log2(max(wpxH * 256.0 / 70.0, 1.0)));
   let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));
-  let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0), ground / 70.0), lodS).a;
-  let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0), ground / 70.0 + 0.5), lodS).a;
+  // (wandering across the slope with the slow noise: the noise repeats every 9 m across, and unwarped the streaks, and
+  // the snow kept to them, ran in a perfectly even comb over a whole mountainside)
+  let sW = (nFar.g - 0.5) * 5.0 + (nMid.r - 0.5) * 0.4;
+  let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0) + sW, ground / 70.0), lodS).a;
+  let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0) + sW, ground / 70.0 + 0.5), lodS).a;
   let streak = mix(sB, sA, smoothstep(0.35, 0.65, abs(dot(contour, vec2f(0.7071, 0.7071)))));
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
