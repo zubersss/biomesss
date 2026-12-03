@@ -1,0 +1,16 @@
+You are the implementing session for the work package `village-grass` of biomesss, round 2 (quality, size M). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-village-grass (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `village-grass`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Keep tall grass and small flowers off village yards, paths and crops, and give wheat and pasture their own look (look-5), with an analytic test against the field rows the village code already writes each frame.
+
+Findings: look-5. Expected gain: Quality: yards, paths and crops show from the ground. Cost: about +0.01-0.03 ms of compute when a village is near, partly paid back by the culled clumps' draws; off at the plants knob's lowest level.
+
+Files you own: src/gpu/wgsl/sim.js: the flowersNear template and GRASS_NEAR, 2016-2208; src/gpu/sim.js: the instance-buffer block 206-212, the declares at 277 and 279, and the new setVillageRows method inserted before read() (908); src/gpu/engine.js: one new line inserted after 347; tools/tests/village-grass.js (new); notes/village-grass.md.
+Do not touch: src/gpu/wgsl/sim.js outside 2016-2208 (sand-rest owns the Sim struct, REST, GRANULAR and GROUND); src/gpu/sim.js outside the named ranges (sand-rest: 108, 111, 259-270, 405-413, 662-836; lifecycle: 415-500, 636-651); src/gpu/folk.js, src/gpu/wgsl/folk.js, src/game/folk.js (villages-look); src/gpu/flowers.js (air-flowers); the Sim uniform struct: no new lanes.
+Interfaces: Reads engine.folk.ground (a Float32Array, GROUND_FLOATS = 8 per row: g0 = (x, z, yaw, kind), g1 = (halfLen, halfWidth, seed, strength), in window coordinates, moved by FolkDraw.shift) and engine.folk.nGround. They are filled by folk.fill (main.js 485) before engine.frame (490). The kind codes are those of the FIELDS comment at src/gpu/wgsl/folk.js 1559-1560 (0 path or road, 1 wheat, 2 green crop, 3 ploughed, 4 pasture, 5 kitchen garden, 6 trodden yard, 7 paddock, 8 desert garden); villages-look freezes them. Adds Sim.setVillageRows(rows, n, camX, camZ, on) and Sim.villageRows (a GPUBuffer whose header holds the row count). flowerBuf, giantBuf and grassBuf keep their names, sizes and 64 B layout (air-flowers reads them). Reads engine.plantReach.
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/village-grass.md, merge the development branch before reporting, and stay available for the review.

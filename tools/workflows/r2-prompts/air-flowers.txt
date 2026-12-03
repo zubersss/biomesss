@@ -1,0 +1,16 @@
+You are the implementing session for the work package `air-flowers` of biomesss, round 2 (perf, size M). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-air-flowers (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `air-flowers`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Cut what the air (haze, cloud shadow, veil) costs on the ground. Count the dead flower instances first, make skyBase cheap, skip haze too faint to see, and work out the flowers' and grass's air once per instance instead of once per vertex, from the cloud picture of the same frame, in a timed pass.
+
+Findings: gpu-5, gpu-7. Expected gain: On the prairie ground: about 0.15-0.4 ms of work at full clock. Per-instance air gives 0.1-0.25 (render pass only), the skyBase rewrite 0.03-0.08 (part of it in the sky pass in every view), and the haze gate 0.03-0.1 on plants, folk and near ground. The stretch compaction could add 0.3-1 ms if most instances are dead; that is unknown until flowers-live runs.
+
+Files you own: src/gpu/wgsl/common.js (whole file except line 67); src/gpu/flowers.js (whole file); src/gpu/engine.js: the timer names at line 300, one new line after 306 (_tAir), and a new block inserted after 446 (the encodeAir call); tools/tests/flowers-live.js (new); notes/air-flowers.md.
+Do not touch: src/gpu/wgsl/common.js line 67 and the Frame struct (far-flight); src/gpu/wgsl/sim.js and src/gpu/sim.js (the instance layout a, b, c, d of 64 B and the buffer names stay as they are); src/gpu/engine.js outside lines 300, the new line after 306 and the new block after 446 (in particular _skyUniforms 534-603 and 405-407); src/gpu/wgsl/painted.js, src/gpu/wgsl/clouds.js; the cloud height.
+Interfaces: Consumes engine.sim.flowerBuf, giantBuf and grassBuf: 64 B instances in the existing layout, written by the 'flowers near', 'giants near' and 'grass near' stages in sim.step (engine.js about 419), before the new call after 446. village-grass keeps that layout and those names. Adds Flowers.encodeAir(enc, cur, show, desc): cur is the history index made current at 446, show is engine.parts, desc is the timer descriptor or undefined. New timer slot 'pass: flowers air' at index nS + 6; bench groups it under 'other', so busy and work include it. hazeOver and skyBase keep their signatures, so every caller compiles unchanged.
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/air-flowers.md, merge the development branch before reporting, and stay available for the review.

@@ -1,0 +1,16 @@
+You are the implementing session for the work package `snow-valley` of biomesss, round 2 (quality, size M). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-snow-valley (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `snow-valley`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Make the snow home valley read as a glacial trough instead of a ruled canal with a rectangular floor forest (look-1, the only high-severity look item), in the window and the coarse world alike. Restore the broken 'mouth' regression view (look-10). Diagnose, with tests only, which layer draws the dark forest 'mat' from the air (look-9's lead), for round 3.
+
+Findings: look-1, look-10, look-9. Expected gain: 0 ms on the GPU: it is map data built in workers at load, with at most one extra 2D noise per home-map cell. Look: the first view after take-off in snow reads as a glacial trough, seen alike near and from afar.
+
+Files you own: src/world/places/snow-home.js; tools/tests/views-snow.js; tools/tests/far-forest.js (new); notes/snow-valley.md.
+Do not touch: VALLEY, SPRING, sBed, LAKE_LEVEL, the start spot, snow-net.js, snow-rivers.js, snow.js; other places' map code (only the snow home hash may change); any GPU code (painted.js included: the look-9 change waits for round 3).
+Interfaces: None at runtime: the snow home map data changes on purpose, in the window and the coarse world alike. The plants scattered on the floor follow the new floor.
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/snow-valley.md, merge the development branch before reporting, and stay available for the review.

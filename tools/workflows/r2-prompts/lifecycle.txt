@@ -1,0 +1,16 @@
+You are the implementing session for the work package `lifecycle` of biomesss, round 2 (robustness, size L). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-lifecycle (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `lifecycle`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Free the old place before the new one loads, and catch GPU objects that outlive their engine on the merged tree. Clear the storm on Reset, take out the cold first-move hitches with a warm-up both the game and the harness run, time the move's GPU copies, and fix the stale notes.
+
+Findings: sim-8, integration-1, integration-5, integration-7, sim-4, sim-3, integration-4, integration-6. Expected gain: No frame time. About 50-60 MB lower peak CPU memory on a typical place change (up to about 100 MB with a full kept set) and about 25 MB lower peak GPU memory, so less risk of Android killing the tab. The 10-30 ms page-work spikes of a session's first 2-3 window moves go away. After Reset the sky matches the world at once instead of up to 40 s later. The copy timings decide the deferred sim-3 flip.
+
+Files you own: src/main.js: lines 163-191 (place change), a new block inserted after 214 (warm-up), 311-338 (followWindow: the copy-timing event only), 610 (reset branch); src/gpu/engine.js: destroy() 678-682; src/gpu/sim.js: _loadMove 419-453 (not the comment at 415-418), the new warmMove inserted after 453, shift() 455-500, destroy() 636-651; src/world/stream.js: destroy() (41), the spare handling it needs, and the new warm(map) method; src/gpu/util.js: the comment at 34-37; tools/tests/place-change.js, tools/tests/move-harness.mjs; NOTES.md; notes/lifecycle.md.
+Do not touch: src/main.js 192-199, 215-235 and 545-592 (gov-knobs edits 199 and 225-235); src/gpu/engine.js outside destroy(); src/gpu/sim.js outside the named ranges (sand-rest: 108, 111, 259-270, 405-413, 662-836; village-grass: 206-212, 277-279, before read()); the window move's output bytes (move-harness --check must stay byte-exact); cloudPrev (keep the history on Reset).
+Interfaces: Every package that creates GPU objects destroys them in its own destroy(), or keeps them as top-level GPUTexture or GPUBuffer fields of Engine or Sim (or {buf} objects on Sim), which the sweeps catch; place-change.js enforces this on the merged tree. Adds WorldStream.warm(map), Sim.warmMove() and sim.moveCopyMs with its sequence number, and a 'move copies' event.
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/lifecycle.md, merge the development branch before reporting, and stay available for the review.

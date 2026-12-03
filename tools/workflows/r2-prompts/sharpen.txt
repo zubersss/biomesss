@@ -1,0 +1,16 @@
+You are the implementing session for the work package `sharpen` of biomesss, round 2 (quality, size S). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-sharpen (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `sharpen`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Sharpen the picture at the two lowest sharpness steps, where the phone sits about 92 % of the time and the browser stretches a 0.75-0.94 MP picture to the screen (look-8). Its cost belongs to the resolution knob: it is on only at levels 5-6, where the post pass works 1:1 instead of over 3 MP, and off (amount 0, branch skipped) at levels 0-4. So the default level-2 pictures of every other package stay identical.
+
+Findings: look-8, gpu-9. Expected gain: A cost, not a saving: about +0.03-0.06 ms at levels 5-6, inside a step that saves about 0.5 ms of post work, and 0 at levels 0-4. Look: crisper ridges, houses and cloud edges at the phone's real sharpness.
+
+Files you own: src/gpu/wgsl/post.js; src/gpu/engine.js: lines 405-407 (post UBO) only; tools/tests/sharpen.js (new); notes/sharpen.md.
+Do not touch: src/gpu/engine.js outside 405-407 (far-flight's new line after 398 sits just above: leave 399-404 as they are); src/core/knobs.js and governor.js (no new knob: the resolution knob owns the cost); the tonemap curve and exposure.
+Interfaces: postUBO p[6] (U.grade.z) holds the sharpen amount, 0 at resolution levels 0-4; p[7] stays spare. ?sharpen=0 forces it off. It reads engine.resLevel and this.cw only.
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/sharpen.md, merge the development branch before reporting, and stay available for the review.
