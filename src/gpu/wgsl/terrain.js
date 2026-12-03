@@ -1,5 +1,5 @@
 import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
-import { GRID } from '../terrainlod.js';
+import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 
 // The ground and the water on it are one surface, drawn plainly: grey land, and each material in its own flat
@@ -19,6 +19,7 @@ ${FRAME}
 @group(1) @binding(9) var sRep : sampler;
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 ${FIELD_READ}
+${LOD_WGSL}
 ${SKY}
 ${MARK}
 ${CLOUD_SAMPLE}
@@ -38,7 +39,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
-  let range = F.lod.x * exp2(inst.w);
+  let range = lodReach(inst.w);
   let d = distance(xz, F.cam.xz);
   let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;

@@ -166,7 +166,7 @@ async function play(placeId) {
     around.top = Math.max(0, map.meta.seaLevel) + SKY;
     // a place that is a world: the window follows the player through it (unless told to stay, for tests), the far
     // land is drawn to the world's edge, and a flyer may go well over its highest ground
-    camera.far = map.world ? 30000 : 9000;
+    camera.far = map.world ? 60000 : 9000;
     if (map.world) {
       const f = new Float32Array(map.world.coarse.data.buffer); let hi = -1e9; for (let k = 0; k < f.length; k += 4) if (f[k] > hi) hi = f[k];
       around.top = Math.max(around.top, hi + 700);
