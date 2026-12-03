@@ -1,6 +1,8 @@
 import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
+import { LOD_WGSL } from '../terrainlod.js';
+import { FAR_LIGHT_READ } from '../farlight.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -8,6 +10,204 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js'
 //   - sunlit sides are warm, shaded sides take the sky's blue and the warm light thrown back by the sand around
 //   - air between the eye and the ground: thicker low down and far off, glowing toward the sun
 // Per pixel: 7 field reads, 3 reads of a small tiling noise picture, and near the player 3 of the fine window.
+// The land's height as the terrain draws it, and the coarse world it reads beyond the window (with the made-up relief
+// there): shared with what must stand on that land (villages afar, in wgsl/folk.js). Needs F, tH, tWorld, tNoise,
+// sTri and FIELD_READ.
+export const LAND_WGSL = /* wgsl */`
+// Beyond the map's edge the land goes on to the horizon: hills of the place's own kind (low dunes and mesas past the
+// desert, mountains round the snow, rolling ground round the prairie), from noise, rising out of the map's own edge
+// over a few hundred metres. (Stretching the edge outward made a flat plain with straight seams running off it.)
+fn outsideBy(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
+fn farHeight(xz : vec2f) -> f32 {
+  let q = xz / F.farLand.z;
+  let a = textureSampleLevel(tNoise, sTri, q * 0.37 + vec2f(0.13, 0.71), 0.0);
+  let b = textureSampleLevel(tNoise, sTri, q + vec2f(0.41, 0.27), 0.0);
+  let c = textureSampleLevel(tNoise, sTri, q * 2.7 + vec2f(0.77, 0.05), 0.0);
+  var n = a.r * 0.55 + b.g * 0.30 + c.b * 0.15;
+  n = mix(n, 1.0 - abs(n * 2.0 - 1.0), F.farLand.w);
+  return F.farLand.x + (n - 0.35) * F.farLand.y;
+}
+// A place that is a world: beyond the window the land is the world's own, from its coarse map (whole numbers, read
+// by hand): x the height of the top of the land, y the water's depth, a: sand, snow, growth, canopy, b: rock, gravel,
+// tall grass, how green. Over the window's last 64 m the window's own land runs into it.
+struct Far { h : f32, water : f32, a : vec4f, b : vec4f, ice : f32, shore : f32, g : vec2f }   // (g: the slope of the land, rise per metre in x and z)
+// (beyond the world's edge the land is the world mirrored: held at its edge, the last cells were smeared outward to
+// the horizon in straight stripes)
+fn worldCell(i : vec2i) -> vec4u {
+  let n = i32(textureDimensions(tWorld).x); let p = 2 * n;
+  var k = ((i % vec2i(p)) + vec2i(p)) % vec2i(p);
+  k = select(k, vec2i(p - 1) - k, k >= vec2i(n));
+  return textureLoad(tWorld, k, 0);
+}
+fn worldUV(xz : vec2f) -> vec3f {
+  let f = (xz + F.world.xy) / (F.world.z / f32(textureDimensions(tWorld).x)) - 0.5;
+  return vec3f(f, 0.0);
+}
+fn worldHeight(xz : vec2f) -> vec2f {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
+  let ha = vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)); let hb = vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y));
+  let hc = vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)); let hd = vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y));
+  return mix(mix(ha, hb, u.x), mix(hc, hd, u.x), u.y);
+}
+fn worldAt(xz : vec2f) -> Far {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
+  var o : Far;
+  let hw = mix(mix(vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)), vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y)), u.x),
+               mix(vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)), vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y)), u.x), u.y);
+  o.h = hw.x;
+  let fw = farWaterMix(a.y, b.y, c.y, d.y, u);
+  o.water = fw.x; o.ice = fw.y; o.shore = fw.z;
+  let ha = bitcast<f32>(a.x); let hb = bitcast<f32>(b.x); let hc = bitcast<f32>(c.x); let hd = bitcast<f32>(d.x);
+  o.g = vec2f(mix(hb - ha, hd - hc, u.y), mix(hc - ha, hd - hb, u.x)) / (F.world.z / f32(textureDimensions(tWorld).x));
+  o.a = mix(mix(unpack4x8unorm(a.z), unpack4x8unorm(b.z), u.x), mix(unpack4x8unorm(c.z), unpack4x8unorm(d.z), u.x), u.y);
+  o.b = mix(mix(unpack4x8unorm(a.w), unpack4x8unorm(b.w), u.x), mix(unpack4x8unorm(c.w), unpack4x8unorm(d.w), u.x), u.y);
+  return o;
+}
+// The water's number in the coarse world, per cell (see stream.js shoreCode): over water its depth, over lake ice
+// 8192 + its thickness, over dry land minus its distance to the water (/64 m). Read for each of the four cells round
+// a spot and mixed: the depth of open water, the ice's thickness, and the shore's signed distance (crossing nothing
+// at the water's edge; below nothing on the land near it). (A world packed without the code reads the same: its
+// water's depth, no ice, no shore.)
+fn farCode(u : u32) -> vec3f {
+  let w = bitcast<f32>(u);
+  if (w > 4096.0) { return vec3f(0.25, min(w - 8192.0, 4.0), 1.0); }   // (ice: as if a shallow water, for the shore)
+  return vec3f(w, 0.0, 0.0);
+}
+fn farWaterMix(a : u32, b : u32, c : u32, d : u32, u : vec2f) -> vec3f {
+  let ca = farCode(a); let cb = farCode(b); let cc = farCode(c); let cd = farCode(d);
+  let m = mix(mix(ca, cb, u.x), mix(cc, cd, u.x), u.y);
+  // (the shore a few metres out from where the number crosses nothing: a stream one cell wide keeps about the width
+  // it has; open water stops short of ice; the ice ends at the shore)
+  let dry = mix(mix(step(ca.x, -0.001), step(cb.x, -0.001), u.x), mix(step(cc.x, -0.001), step(cd.x, -0.001), u.x), u.y);
+  let sh = m.x + 0.15 * dry;
+  let open = max(sh, 0.0) * (1.0 - smoothstep(0.0, 0.5, m.z));
+  let ice = m.y * smoothstep(0.3, 0.7, m.z) * smoothstep(-0.03, 0.04, sh);
+  return vec3f(open, ice, sh);
+}
+fn farWater(xz : vec2f) -> f32 {
+  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  return farWaterMix(worldCell(i).y, worldCell(i + vec2i(1, 0)).y, worldCell(i + vec2i(0, 1)).y, worldCell(i + vec2i(1, 1)).y, u).x;
+}
+// how far the world's own land has taken over from the window's: 0 inside, 1 at the window's edge and beyond
+fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, outsideBy(xz)), F.world.z > 0.0); }
+// ...and how far what the land is made of (rock, gravel, sand, snow, what grows) has: over a wider band that wanders in
+// and out, between about 80 and 400 m inside the window's edge, so that where the window's ground and the coarse
+// world's differ a little no straight line shows from the air. (What has happened there, burnt, glassed, marked, stays
+// the window's own but for the last 64 m.)
+fn worldBlendMat(xz : vec2f, wk : f32) -> f32 {
+  let o = outsideBy(xz);
+  if (F.world.z <= 0.0 || o < -420.0 || o >= 0.0) { return wk; }
+  let e0 = -80.0 - 280.0 * textureSampleLevel(tNoise, sTri, wuv(xz, 1900.0) + vec2f(0.61, 0.37), 0.0).r;
+  return max(wk, smoothstep(e0, e0 + 60.0, o));
+}
+// The lie of the world's land at a spot, read per pixel from the coarse world over a reach of s metres (at least a
+// cell). Far off the mesh is coarser than the world's cells (a piece 10 km off is 100 m across), so the shape between
+// its vertices, ridges and gullies of a few cells, is given by the light. (Differences across the spot, so the light
+// runs smoothly over the cells' edges: no grid.) w: the mean height round the spot, so that h - w tells a crest (+)
+// from a hollow (-), as the light field's smoothed height does inside the window.
+// (three reads on a triangle round the spot: the plane through them is centred on it, as two pairs across it would be)
+fn worldShape(xz : vec2f, s : f32) -> vec4f {
+  let a0 = vec2f(s, 0.0); let a1 = vec2f(-0.5, 0.8660254) * s; let a2 = vec2f(-0.5, -0.8660254) * s;
+  let h0 = worldHeight(xz + a0).x; let h1 = worldHeight(xz + a1).x; let h2 = worldHeight(xz + a2).x;
+  let g = (a0 * h0 + a1 * h1 + a2 * h2) * (2.0 / (3.0 * s * s));
+  return vec4f(normalize(vec3f(-g.x, 1.0, -g.y)), (h0 + h1 + h2) / 3.0);
+}
+// ---- what the world's coarse cells cannot hold: the land's smaller shapes, of the place's own kind and following its
+// lie (in world metres, so they stay put as the window moves). Dunes lie across the prevailing wind where there is sand;
+// steep and rocky ground is broken into crags and ribs (far more round the mountains); everywhere the ground swells a
+// little. Beyond the window only, coming in over its first 400 m. Each part fades where it would be finer than the mesh
+// (vertices) or a pixel (light): nothing shimmers far off, nothing pops.
+// (the dunes' way: across the prevailing wind of every place, west by a little north; fixed, as the wind veers in play)
+const DUNE_DIR = vec2f(0.963, 0.270);
+struct Relief { h : f32, g : vec2f }
+// How much of each kind of shape a spot of the coarse world has: dunes, crags, swells (metres of height).
+fn reliefAmp(fw : Far, ob : f32) -> vec3f {
+  let slope = length(fw.g);
+  // (none on water or ice, and coming in over the first 60 m or so of shore, so that lakes keep a level rim; a world
+  // packed without the shore's code reads nothing there, and has the shapes everywhere off the water)
+  let shoreK = select(smoothstep(0.02, 1.0, -fw.shore), 1.0, fw.shore == 0.0);
+  let dry = (1.0 - smoothstep(0.02, 0.4, fw.water)) * (1.0 - smoothstep(0.05, 0.5, fw.ice)) * shoreK;
+  let sand = smoothstep(0.15, 0.7, fw.a.x) * (1.0 - smoothstep(0.35, 0.7, slope));
+  let rugged = F.farLand.w;                       // (how sharp this place's hills are: the mountains most)
+  let crag = (2.0 + 26.0 * rugged) * smoothstep(0.15, 0.8, slope) + 5.0 * fw.b.x * (1.0 - sand);
+  return vec3f(12.0 * sand, crag, 2.5 + 3.0 * rugged) * dry * smoothstep(0.0, 400.0, ob);
+}
+// The dunes: a long gentle back to the wind, a sharp brink, a steep slip face; their crests bent by a slow noise and
+// broken into lengths, in fields with flat floors between. (height 0..1 and its slope per metre, from the profile)
+fn duneAt(q : vec2f) -> vec3f {
+  let w = textureSampleLevel(tNoise, sTri, q / 3100.0 + vec2f(0.21, 0.57), 0.0);
+  let p = dot(q, DUNE_DIR) / 150.0 + w.r * 3.0 + w.b * 1.2;
+  let s = fract(p); let c = 0.72;
+  let back = 1.0 - (1.0 - s / c) * (1.0 - s / c);
+  let h = select((1.0 - s) / (1.0 - c), back, s < c);
+  let dh = select(-1.0 / (1.0 - c), 2.0 * (1.0 - s / c) / c, s < c);
+  let field = smoothstep(0.30, 0.62, w.g) * (0.55 + 0.45 * smoothstep(0.25, 0.65, textureSampleLevel(tNoise, sTri, q / 900.0 + vec2f(0.43, 0.09), 0.0).a));
+  return vec3f(h - 0.5, DUNE_DIR * dh / 150.0) * field;
+}
+// Crags and ribs (ridged noise, two sizes) and swells (plain noise): x crag, y swell, each about -0.5..0.5.
+// (texel of the first: 1500 m / 256 = 5.9 m; lod is the mip level read)
+// (the smaller ribs are read only while they are bigger than a pixel or a piece: lod under 2.5)
+fn cragAt(q : vec2f, lod : f32) -> vec2f {
+  let a = textureSampleLevel(tNoise, sTri, q / 1500.0 + vec2f(0.31, 0.83), lod);
+  var b = 0.5;
+  if (lod < 2.5) { b = mix(textureSampleLevel(tNoise, sTri, q / 420.0 + vec2f(0.67, 0.29), lod - 1.84).g, 0.5, smoothstep(1.5, 2.5, lod)); }
+  let ra = 1.0 - abs(2.0 * a.r - 1.0); let rb = 1.0 - abs(2.0 * b - 1.0);
+  return vec2f((ra * ra - 0.42) * 0.7 + (rb * rb - 0.42) * 0.3, a.a - 0.5);
+}
+// Height of these shapes at a spot, for a vertex of the mesh (whose pieces are about d / 66 m across at d m off).
+fn reliefHeight(xz : vec2f, fw : Far, ob : f32) -> f32 {
+  let amp = reliefAmp(fw, ob);
+  if (amp.x + amp.y + amp.z < 0.01) { return 0.0; }
+  let q = xz + F.world.xy;
+  let cell = distance(xz, F.cam.xz) / 66.0;
+  // (the dunes, 150 m from crest to crest, while a piece is under a quarter of that; the crags read from the mips that
+  // a piece spans, and let go as those become a blur)
+  var h = 0.0;
+  let dk = amp.x * (1.0 - smoothstep(24.0, 40.0, cell));
+  if (dk > 0.01) { h = duneAt(q).x * dk; }
+  let lod = log2(max(cell * 1.5, 1.0) / 5.86);
+  let k = cragAt(q, lod);
+  h += (k.x * amp.y * (1.0 - smoothstep(2.5, 4.5, lod)) + k.y * amp.z) ;
+  return h;
+}
+// The same shapes for the light, at a pixel spanning px metres: their slope (rise per metre in x, z).
+// (pxD: how far a pixel reaches across the dunes' crests, which is what makes them shimmer, not the pixel's length)
+fn reliefSlope(xz : vec2f, fw : Far, ob : f32, px : f32, pxD : f32) -> vec2f {
+  let amp = reliefAmp(fw, ob);
+  if (amp.x + amp.y + amp.z < 0.01) { return vec2f(0.0); }
+  let q = xz + F.world.xy;
+  var g = vec2f(0.0);
+  let dk = amp.x * (1.0 - smoothstep(35.0, 70.0, pxD));
+  if (dk > 0.01) { g = duneAt(q).yz * dk; }
+  let s = max(px * 0.5, 4.0);
+  let lod = log2(max(px * 0.5, 1.0) / 5.86);
+  let k0 = cragAt(q, lod); let kx = cragAt(q + vec2f(s, 0.0), lod); let kz = cragAt(q + vec2f(0.0, s), lod);
+  let fade = 1.0 - smoothstep(3.0, 5.0, lod);
+  g += (vec2f(kx.x - k0.x, kz.x - k0.x) * amp.y * fade + vec2f(kx.y - k0.y, kz.y - k0.y) * amp.z) / s;
+  return g;
+}
+fn landAt(xz : vec2f) -> f32 {
+  let o = outsideBy(xz);
+  if (F.world.z > 0.0) {
+    if (o < -64.0) { return fieldBilinear(tH, xz).r; }
+    let fw = worldAt(xz);
+    var wh = fw.h;
+    if (o > 0.0) { wh += reliefHeight(xz, fw, o); }
+    if (o >= 0.0) { return wh; }
+    return mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o));
+  }
+  let h = fieldBilinear(tH, xz).r;
+  if (o <= 0.0 || F.farLand.z <= 0.0) { return h; }
+  return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
+}
+// (where the land beyond borrows what lies on it: the map's own ground, mirrored out from its edge)
+// Where a tiling noise is read at a spot, at a scale (m): the same wherever the window is in the world (the window's
+// corner is added as the fraction of a tile it is, so the numbers stay small and exact).
+fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
+`;
+
 export const TERRAIN_PAINTED = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
@@ -31,11 +231,30 @@ ${FRAME}
 @group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
+@group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
 ${FIELD_READ}
+${LOD_WGSL}
 ${SKY}
 ${MARK}
 ${CLOUD_SAMPLE}
 ${FLORA}
+${FAR_LIGHT_READ}
+// The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
+// valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
+// land's own shapes carry this and it fades out, so the near light stays as it was.
+fn farShade(fl : vec4f, dist : f32) -> vec2f {
+  let w = smoothstep(60.0, 600.0, dist);
+  let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
+  return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
+}
+// The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
+// plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
+// the small ripples painted on it) is tilted further, and sunward sides stay brighter than the sides turned away.
+fn farSlope(n : vec3f, nm : vec3f, dist : f32) -> vec3f {
+  let m = normalize(nm);
+  // (more again kilometres off, where the haze has most of the colour: there the light and shade are all that is left)
+  return normalize(n + vec3f(m.x, 0.0, m.z) * (1.2 * smoothstep(200.0, 2500.0, dist) + 0.9 * smoothstep(3000.0, 9000.0, dist)));
+}
 // The wind at a spot as flowers feel it: the field's, with the winds and whirls a power drives worked in as the
 // simulation works them in (they are too small for the wind's own grid).
 fn flWind(base : vec2f, field : vec2f) -> vec2f {
@@ -64,77 +283,19 @@ struct VOut {
   @location(3) water : f32,        // water depth at this vertex
 }
 
-// Beyond the map's edge the land goes on to the horizon: hills of the place's own kind (low dunes and mesas past the
-// desert, mountains round the snow, rolling ground round the prairie), from noise, rising out of the map's own edge
-// over a few hundred metres. (Stretching the edge outward made a flat plain with straight seams running off it.)
-fn outsideBy(xz : vec2f) -> f32 { return max(max(-xz.x, xz.x - F.map.x), max(-xz.y, xz.y - F.map.x)); }
-fn farHeight(xz : vec2f) -> f32 {
-  let q = xz / F.farLand.z;
-  let a = textureSampleLevel(tNoise, sTri, q * 0.37 + vec2f(0.13, 0.71), 0.0);
-  let b = textureSampleLevel(tNoise, sTri, q + vec2f(0.41, 0.27), 0.0);
-  let c = textureSampleLevel(tNoise, sTri, q * 2.7 + vec2f(0.77, 0.05), 0.0);
-  var n = a.r * 0.55 + b.g * 0.30 + c.b * 0.15;
-  n = mix(n, 1.0 - abs(n * 2.0 - 1.0), F.farLand.w);
-  return F.farLand.x + (n - 0.35) * F.farLand.y;
-}
-// A place that is a world: beyond the window the land is the world's own, from its coarse map (whole numbers, read
-// by hand): x the height of the top of the land, y the water's depth, a: sand, snow, growth, canopy, b: rock, gravel,
-// tall grass, how green. Over the window's last 64 m the window's own land runs into it.
-struct Far { h : f32, water : f32, a : vec4f, b : vec4f }
-fn worldCell(i : vec2i) -> vec4u { let m = i32(textureDimensions(tWorld).x) - 1; return textureLoad(tWorld, clamp(i, vec2i(0), vec2i(m)), 0); }
-fn worldUV(xz : vec2f) -> vec3f {
-  let f = (xz + F.world.xy) / (F.world.z / f32(textureDimensions(tWorld).x)) - 0.5;
-  return vec3f(f, 0.0);
-}
-fn worldHeight(xz : vec2f) -> vec2f {
-  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
-  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
-  let ha = vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)); let hb = vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y));
-  let hc = vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)); let hd = vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y));
-  return mix(mix(ha, hb, u.x), mix(hc, hd, u.x), u.y);
-}
-fn worldAt(xz : vec2f) -> Far {
-  let f = worldUV(xz).xy; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
-  let a = worldCell(i); let b = worldCell(i + vec2i(1, 0)); let c = worldCell(i + vec2i(0, 1)); let d = worldCell(i + vec2i(1, 1));
-  var o : Far;
-  let hw = mix(mix(vec2f(bitcast<f32>(a.x), bitcast<f32>(a.y)), vec2f(bitcast<f32>(b.x), bitcast<f32>(b.y)), u.x),
-               mix(vec2f(bitcast<f32>(c.x), bitcast<f32>(c.y)), vec2f(bitcast<f32>(d.x), bitcast<f32>(d.y)), u.x), u.y);
-  o.h = hw.x; o.water = hw.y;
-  o.a = mix(mix(unpack4x8unorm(a.z), unpack4x8unorm(b.z), u.x), mix(unpack4x8unorm(c.z), unpack4x8unorm(d.z), u.x), u.y);
-  o.b = mix(mix(unpack4x8unorm(a.w), unpack4x8unorm(b.w), u.x), mix(unpack4x8unorm(c.w), unpack4x8unorm(d.w), u.x), u.y);
-  return o;
-}
-// how far the world's own land has taken over from the window's: 0 inside, 1 at the window's edge and beyond
-fn worldBlend(xz : vec2f) -> f32 { return select(0.0, smoothstep(-64.0, 0.0, outsideBy(xz)), F.world.z > 0.0); }
-fn landAt(xz : vec2f) -> f32 {
-  let o = outsideBy(xz);
-  if (F.world.z > 0.0) {
-    if (o < -64.0) { return fieldBilinear(tH, xz).r; }
-    let wh = worldHeight(xz).x;
-    if (o >= 0.0) { return wh; }
-    return mix(fieldBilinear(tH, xz).r, wh, smoothstep(-64.0, 0.0, o));
-  }
-  let h = fieldBilinear(tH, xz).r;
-  if (o <= 0.0 || F.farLand.z <= 0.0) { return h; }
-  return mix(h, farHeight(xz), smoothstep(0.0, 400.0, o));
-}
-// (where the land beyond borrows what lies on it: the map's own ground, mirrored out from its edge)
-// Where a tiling noise is read at a spot, at a scale (m): the same wherever the window is in the world (the window's
-// corner is added as the fraction of a tile it is, so the numbers stay small and exact).
-fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
-fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
+${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
-  let range = F.lod.x * exp2(inst.w);
+  let range = lodReach(inst.w);
   let d = distance(xz, F.cam.xz);
   let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
   let h = landAt(xz);
   var depth = select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0 && F.farLand.z > 0.0);
   let wb = worldBlend(xz);
-  if (wb > 0.0) { depth = mix(select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0), worldHeight(xz).y, wb); }
+  if (wb > 0.0) { depth = mix(select(fieldBilinear(tD, xz).r, 0.0, outsideBy(xz) > 0.0), farWater(xz), wb); }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
   let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
@@ -149,6 +310,26 @@ fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(
   return o;
 }
 
+// The clouds' shadow map (how clear the sky is over a spot) read smoothly: a cubic B-spline from four reads, over
+// pairs of its texels (they are 90 m, and read as they are their steps showed as jagged rims on the clouds
+// reflected in water; a reflection on a ruffled surface is soft anyway).
+fn cloudMapSmooth(uv : vec2f) -> f32 {
+  let size = vec2f(textureDimensions(tSkyPic).xy) * 0.5;
+  let x = clamp(uv, vec2f(0.0), vec2f(1.0)) * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let a = (i + w1 / g0 - 0.5) / size; let b = (i + 1.5 + w3 / g1) / size;
+  return (textureSampleLevel(tSkyPic, sSkyPic, a, 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), 2, 0.0).r * g1.x) * g0.y
+       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, 2, 0.0).r * g1.x) * g1.y;
+}
+// A number 0..1 from a cell and a seed (the water's sparkles).
+fn hash2i(c : vec2i, k : i32) -> f32 {
+  var h = u32(c.x) * 374761393u + u32(c.y) * 668265263u + u32(k) * 2246822519u;
+  h = (h ^ (h >> 13u)) * 1274126177u; h = h ^ (h >> 16u);
+  return f32(h & 0xffffu) / 65535.0;
+}
 // Distance from p to the segment a-b.
 fn segDist(p : vec2f, a : vec2f, b : vec2f) -> f32 {
   let ab = b - a; let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
@@ -238,6 +419,32 @@ fn grassPatch(p : vec2f) -> vec3f {
   let dist = length(toEye);
   let view = toEye / dist;
   var n = normalize(v.nrm);
+  // (a world: beyond the window the shape between the mesh's vertices is read per pixel from the coarse world, over
+  // about a pixel's reach; where a pixel spans many cells the mesh's own smooth shape is the better average)
+  let wk = worldBlend(xz);
+  let wpx = fwidth(xz.x) + fwidth(xz.y);
+  let wpxD = abs(dot(dpdx(xz), DUNE_DIR)) + abs(dot(dpdy(xz), DUNE_DIR));
+  let wpxH = fwidth(v.world.y);                                         // how much height a pixel spans (steep faces far off)
+  var farHollow = 0.0;
+  let wkM = worldBlendMat(xz, wk);
+  var fw : Far;
+  if (wkM > 0.0) { fw = worldAt(xz); }
+  if (wk > 0.0) {
+    let cellW = F.world.z / f32(textureDimensions(tWorld).x);
+    // (only while a pixel spans under three cells or so: further off the cells are too small to show one by one, and
+    // the mesh's smooth shape is as good and costs no reads)
+    var wn = normalize(v.nrm);
+    let near3 = 1.0 - smoothstep(2.0 * cellW, 3.0 * cellW, wpx * 0.5);
+    if (near3 > 0.0) {
+      let ws = worldShape(xz, clamp(wpx * 0.5, cellW, 3.0 * cellW));
+      farHollow = (fw.h - ws.w) * 3.0 * near3;
+      wn = normalize(mix(wn, ws.xyz, near3));
+    }
+    // (and the smaller shapes the coarse world has no room for)
+    let rs = reliefSlope(xz, fw, outsideBy(xz), wpx, wpxD);
+    wn = normalize(wn - vec3f(rs.x, 0.0, rs.y) * wn.y);
+    n = normalize(mix(n, wn, wk));
+  }
   let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
 
   // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
@@ -283,18 +490,50 @@ fn grassPatch(p : vec2f) -> vec3f {
   }
   // (a world: what lies on the land beyond is the world's own, from its coarse map)
   // (everything else read from the fields there would be their edge smeared outward in straight stripes)
-  let wk = worldBlend(xz);
-  var farTall = 0.0;
-  if (wk > 0.0) {
-    let fw = worldAt(xz);
-    L = mix(L, vec4f(fw.a.x, fw.a.y, 0.0, 0.0), wk);
-    S = mix(S, vec4f(select(0.2, 1.0, fw.water > 0.01), S.y, fw.a.z, 0.0), wk); X = mix(X, vec4f(0.0, fw.a.w, 0.0, X.w), wk);
-    P = mix(P, vec4f(fw.b.x, fw.b.y, 0.0, fw.b.w), wk);
-    Vw = mix(Vw, vec4f(0.0, 0.0, 0.0, fw.water), wk);
+  var farTall = 0.0; var farShore = 0.0;
+  if (wkM > 0.0) {
+    farShore = fw.shore;
+    L = vec4f(mix(L.xy, fw.a.xy, wkM), mix(L.zw, vec2f(0.0), wk));
+    S = vec4f(mix(S.x, select(0.2, 1.0, fw.water > 0.01), wk), S.y, mix(S.z, fw.a.z, wkM), mix(S.w, 0.0, wk));
+    X = vec4f(mix(X.x, 0.0, wk), mix(X.y, fw.a.w, wkM), mix(X.z, 0.0, wk), X.w);
+    P = mix(P, vec4f(fw.b.x, fw.b.y, 0.0, fw.b.w), wkM);
+    Vw = mix(Vw, vec4f(0.0, 0.0, fw.ice, fw.water), wk);
     E = mix(E, vec4f(0.0), wk);
     farTall = fw.b.z;
   }
-  if (beyond) { Vw = select(vec4f(0.0), Vw, F.world.z > 0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y, -1.0e6); }
+  if (beyond) { Vw = select(vec4f(0.0), Vw, F.world.z > 0.0); S = vec4f(S.x, 20.0, S.z, 0.0); X = vec4f(0.0, X.y, 0.0, X.w); E = vec4f(0.0); Sh = vec4f(v.world.y, 0.0, v.world.y - v.water - farHollow, -1.0e6); }
+  // (the world's land from afar: what lies on it varies at every size, following its lie, so that no stretch of it is
+  // one flat colour and nothing repeats. Patches of a few hundred metres to a few kilometres, in world metres:
+  // pavements of dark gravel and streaks of sand blown out along the wind over bare rock and hard ground; greener and
+  // drier ground, and bare earth on steep and stony ground, where things grow; snow blown off the crests and sliding
+  // off the steepest faces, kept in the hollows)
+  var farTone = 1.0; var farDry = 0.0;
+  if (wkM > 0.0) {
+    let q = xz + F.world.xy;
+    let lv = log2(max(wpx, 1.0) / 10.2);                                   // (texel of a 2600 m tile: 10.2 m)
+    let m1 = textureSampleLevel(tNoise, sTri, q / 2600.0 + vec2f(0.11, 0.47), lv);
+    let m2 = textureSampleLevel(tNoise, sTri, q / 9100.0 + vec2f(0.73, 0.19), lv - 1.81);
+    let ax = vec2f(dot(q, DUNE_DIR), dot(q, vec2f(-DUNE_DIR.y, DUNE_DIR.x)));
+    var st = 0.0;
+    if (F.farMat.x > 0.5) { st = textureSampleLevel(tNoise, sTri, ax / vec2f(2600.0, 900.0) + vec2f(0.5, 0.3), max(lv - 0.4, 1.0)).g; }
+    let flat = 1.0 - smoothstep(0.12, 0.45, slope);
+    let bare = (1.0 - smoothstep(0.1, 0.5, L.x)) * (1.0 - smoothstep(0.1, 0.5, L.y));
+    // pavement: dark gravel over level hard ground
+    P.g = mix(P.g, max(P.g, smoothstep(0.48, 0.70, m1.r * 0.7 + m2.b * 0.3) * 0.8 * flat * bare), wkM);
+    // sand blown out in streaks along the wind, where the place has sand
+    let streaks = smoothstep(0.52, 0.80, st + (m1.g - 0.5) * 0.5) * smoothstep(0.35, 0.65, m2.a) * flat * clamp(F.farMat.x * 0.5, 0.0, 1.0);
+    L.x = mix(L.x, max(L.x, 0.11 * streaks), wkM);
+    // growth: broad patches greener and drier, thinner on stony and steep ground
+    P.a = mix(P.a, clamp(P.a + (m2.g - 0.5) * 0.7 + (m1.a - 0.5) * 0.3, 0.0, 1.0), wkM);
+    S.z = mix(S.z, S.z * (0.55 + 0.7 * smoothstep(0.2, 0.7, m1.b)) * (1.0 - 0.7 * smoothstep(0.35, 0.9, slope)) * (1.0 - 0.6 * P.g), wkM);
+    farTall *= (0.45 + 0.55 * smoothstep(0.22, 0.5, m1.g * 0.6 + m2.r * 0.4)) * (1.0 - 0.7 * smoothstep(0.4, 0.8, slope));
+    farDry = ((m2.g - 0.5) * 0.55 + (m1.b - 0.5) * 0.35) * wkM;
+    // snow: blown off the crests, sliding off the steepest faces (keeping to its gullies), lying deep in the hollows
+    let off = smoothstep(0.85, 1.5, slope + (m1.r - 0.5) * 0.5 + (nMid.a - 0.5) * 0.5) + smoothstep(2.0, 8.0, farHollow) * 0.5;
+    L.y = mix(L.y, L.y * clamp(1.0 - off, 0.0, 1.0) + smoothstep(-1.0, -6.0, farHollow) * 0.3 * step(0.05, L.y), wkM);
+    // (and the tone of it all, a little darker or paler in broad patches: weathered, varnished, washed)
+    farTone = mix(1.0, (0.84 + 0.32 * (m1.a * 0.55 + m2.r * 0.45)) * (1.0 - 0.18 * smoothstep(0.55, 0.8, m1.r * 0.7 + m2.b * 0.3) * flat * bare), wkM);
+  }
   // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
   // lying across the wind beyond the desert, broken ground elsewhere)
   if (bk > 0.0) {
@@ -345,20 +584,28 @@ fn grassPatch(p : vec2f) -> vec3f {
   // streaks down the fall line of steep ground (the weathering of rock faces; the gullies snow keeps to on them),
   // read along whichever diagonal runs nearer the slope's contour (one alone runs along the contour on some faces,
   // and its streaks became stripes along the slope). In world metres.
-  let lodS = log2(max(px * 256.0 / 9.0, 1.0));
+  // (and as much as the height a pixel spans needs: on a steep face far off the streaks' other way runs through many
+  // of its texels in a pixel, and shimmered as combs)
+  let lodS = max(log2(max(px * 256.0 / 9.0, 1.0)), log2(max(wpxH * 256.0 / 70.0, 1.0)));
   let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));
-  let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0), ground / 70.0), lodS).a;
-  let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0), ground / 70.0 + 0.5), lodS).a;
+  // (wandering across the slope with the slow noise: the noise repeats every 9 m across, and unwarped the streaks, and
+  // the snow kept to them, ran in a perfectly even comb over a whole mountainside)
+  let sW = (nFar.g - 0.5) * 5.0 + (nMid.r - 0.5) * 0.4;
+  let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0) + sW, ground / 70.0), lodS).a;
+  let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0) + sW, ground / 70.0 + 0.5), lodS).a;
   let streak = mix(sB, sA, smoothstep(0.35, 0.65, abs(dot(contour, vec2f(0.7071, 0.7071)))));
   if (rockAmt > 0.01) {
     let band = ground * 0.075 + nMid.g * 0.55 + nFar.r * 1.6;
-    let bt = fract(band); let tone = fract(floor(band) * 0.618 + 0.3);
+    let bt = fract(band); var tone = fract(floor(band) * 0.618 + 0.3);
+    // (bands thinner than a few pixels are seen as their average: a stack of seams under a pixel is a moire of combs)
+    let bandSeen = 1.0 - smoothstep(0.12, 0.35, wpxH * 0.075);
+    tone = mix(0.5, tone, bandSeen);
     // (the bands show on faces; level rock is weathered to one tone)
     let face = smoothstep(0.25, 0.75, slope);
     let rockMid = mix(F.pal[0].rgb, F.pal[1].rgb, 0.5);
     var rock = mix(rockMid, mix(F.pal[0].rgb, F.pal[1].rgb, tone), F.pal[0].w);
     rock = mix(rock, F.pal[2].rgb, smoothstep(0.75, 0.95, tone) * 0.6 * F.pal[0].w);
-    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w;
+    rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w * bandSeen - 0.04 * (1.0 - bandSeen) * F.pal[0].w;
     // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
     // plain, it read as poured concrete)
     let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
@@ -418,14 +665,14 @@ fn grassPatch(p : vec2f) -> vec3f {
   // wind or burnt, it is gone (the char shows).
   var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
   {
-    let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wk);
+    let gk = mix(textureSampleLevel(tGr, sLin, uv, 0.0).x, farTall, wkM);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let gw = xz + F.world.xy;
       // (broad swathes of green and gold a few hundred metres across, a little variety within them: patches of
       // the same size as the eye's distance to them read as blotches. Golden on the crests, green in the swales.)
       // (the finest of them only while a pixel is smaller than they are: further off they flickered)
-      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)) + clamp(hollow * 0.08, -0.25, 0.25), 0.0, 1.0);
+      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)) + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
       // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
       gc *= mix(vec3f(1.0), grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0), smoothstep(0.15, 0.8, px));
@@ -493,7 +740,9 @@ fn grassPatch(p : vec2f) -> vec3f {
     iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
     c = mix(c, iceC, ice);
     // a dusting of snow on the ice lies in drifts
-    c = mix(c, vec3f(0.92, 0.94, 0.98), snow * smoothstep(0.42, 0.68, nMid.r + (nNear.g - 0.5) * 0.2) * 0.85);
+    // (from afar the drifts' edges are soft: a hard edge drawn a few pixels across made scales of the ice far off)
+    let dw = smoothstep(0.4, 4.0, px) * 0.22;
+    c = mix(c, vec3f(0.92, 0.94, 0.98), snow * smoothstep(0.42 - dw, 0.68 + dw, nMid.r + (nNear.g - 0.5) * 0.2) * 0.85);
   }
 
   // ---- flowers. Near the eye they are drawn one by one; everywhere else they are painted here: each one a dab
@@ -504,7 +753,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   if (F.flora[0].w > 0.5) {
     var B = textureSampleLevel(tB, sLin, uv, 0.0);
     if (beyond) { B.x = 0.0; }
-    B.x *= 1.0 - wk;
+    B.x *= 1.0 - wkM;
     if (B.x > 0.004) {
       // (looked up a cell at a time, a little off by a noise: else the rim of a field of giants is a stair of 3 m steps)
       let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z + (nNear.ga - 0.5) * 1.4), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
@@ -713,12 +962,17 @@ fn grassPatch(p : vec2f) -> vec3f {
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
+  c *= farTone;
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
   lit *= 0.25 + 0.75 * skyMap.y;
+  // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
+  // whose own shadows the light field above draws; beyond the window all of them)
+  let farL4 = farLightAt(xz);
+  lit *= mix(farL4.y, farL4.x, wk);
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
   let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w));
   // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
@@ -729,14 +983,16 @@ fn grassPatch(p : vec2f) -> vec3f {
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
-  let nl = dot(n, sunDir);
+  let nl = dot(farSlope(n, v.nrm, dist), sunDir);
   let soft = mix(0.0, 0.22, max(sandCover, snow));                     // sand and snow take light a little past the edge
   let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
   let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
-  var col = c * (sunC * direct + (skyL + bounce) * open);
+  // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
+  let farS = farShade(farL4, dist);
+  var col = c * (sunC * direct * farS.y + (skyL + bounce) * open * farS.x);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
@@ -748,7 +1004,13 @@ fn grassPatch(p : vec2f) -> vec3f {
   // glass mirrors the sky at a glancing angle
   col = mix(col, skyBase(reflect(-view, n) * vec3f(1.0, -1.0, 1.0) * vec3f(1.0, sign(reflect(-view, n).y) * -1.0, 1.0)), glass * (0.06 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0)));
 
-  // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky lies on it
+  // ---- water: the ground shows through the shallows; deeper it turns blue-green; the sky and its clouds lie on it,
+  // mirror-bright at a glancing angle and faint looking down from the air; the sun's glitter on it
+  // (round the far world's water the ground at its edge is dark with wet, a band given by the coarse world's shore
+  // distance; the window's own shores are wet as the simulation has them)
+  let shoreBand = select(0.0, smoothstep(-0.16, -0.005, farShore), farShore < 0.0) * wk * (1.0 - smoothstep(0.002, 0.012, depth));
+  col *= 1.0 - 0.40 * shoreBand * (1.0 - ice) * (1.0 - snow * 0.7);
+  let pxAcross = min(length(dpdx(xz)), length(dpdy(xz)));             // a pixel's width on the ground, across the line of sight
   if (depth > 0.002) {
     let flow = Vw.xy; let speed = length(flow);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
@@ -762,17 +1024,74 @@ fn grassPatch(p : vec2f) -> vec3f {
                  textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1 + fract(F.world.xy / 3.1), lodW).rg, wA) - 0.5;
     let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.71, 0.23), lodW + 1.25).ga,
                  textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
-    let rough = 0.05 + 0.04 * F.wind.z * 0.2 + 0.13 * smoothstep(0.5, 5.0, speed);
+    // the wind on open water seen from afar: rougher patches (cat's paws) running with the wind and calm slicks
+    // between, in streaks along it. Two reads of the noise, carried by how far the wind has blown (so they stay put
+    // in the world and move as the wind does), read at the size of a pixel (no shimmer).
+    let wdir = F.wind.xy; let wside = vec2f(-wdir.y, wdir.x);
+    let blown = F.world.xy - F.drift.zw;                                 // the world's corner, less the wind's travel
+    let gS = vec2f(dot(xz, wdir) / 170.0 + fract(dot(blown, wdir) / 170.0), dot(xz, wside) / 34.0 + fract(dot(blown, wside) / 34.0));
+    let gA = textureSampleLevel(tNoise, sTri, gS + vec2f(0.23, 0.61), log2(max(px * 256.0 / 34.0, 1.0))).r;
+    let gB = textureSampleLevel(tNoise, sTri, xz / 83.0 + fract((F.world.xy - F.drift.zw * 0.7) / 83.0) + vec2f(0.57, 0.09), log2(max(px * 256.0 / 83.0, 1.0))).g;
+    let gust = smoothstep(0.30, 0.72, gA * 0.55 + gB * 0.45 + (nFar.a - 0.5) * 0.25);
+    // (a pond in the lee is calmer than open water; a current roughens it)
+    let rf = (0.35 + 1.25 * gust) * (0.75 + 0.25 * F.wind.w);
+    let rough = (0.05 + 0.04 * F.wind.z * 0.2) * mix(1.0, rf, 0.6) + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
-    let through = exp(-depth * vec3f(1.6, 0.42, 0.30));
-    let deep = vec3f(0.01, 0.16, 0.19) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
-    var wc = col * through + deep * (1.0 - through.g);
-    let fres = 0.025 + 0.975 * pow(1.0 - max(dot(wn, view), 0.0), 5.0);
+    // the slope the ripples have that is too fine to be drawn at this distance (read away by the noise's smaller
+    // copies): it widens the sun's glitter and blurs the sky in the water instead
+    let unres = smoothstep(2.5, 6.5, lodW);
+    let sig = max((0.035 + 0.011 * F.wind.z) * rf + 0.06 * smoothstep(0.5, 5.0, speed), 0.02) * unres;
+    let nv = max(dot(wn, view), 0.0);
+    // (from far off the water must still read as water: a thin stream's shallows, a pixel across, are given a little
+    // of the colour of deeper water)
+    let dLook = max(depth, smoothstep(0.15, 1.2, px) * 0.7 * smoothstep(0.002, 0.04, depth));
+    let through = exp(-dLook * vec3f(1.6, 0.42, 0.30));
+    // (a pond's few metres are green-blue; a lake deeper than that is dark blue, seen from the air)
+    let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
+    // the shallows: the bed shows pale and warm through a hand's depth of clear water in the sun
+    let shoal = smoothstep(0.01, 0.10, dLook) * (1.0 - smoothstep(0.25, 1.4, dLook)) * (1.0 - snow);
+    var wc = col * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
+    // the sky in it, and the clouds: where the reflected ray meets the clouds' floor, how much cloud the clouds'
+    // shadow map has there (its texels are 90 m: blurred, as a ruffled surface blurs a reflection anyway)
     let rdir = reflect(-view, wn);
-    wc = mix(wc, skyBase(vec3f(rdir.x, abs(rdir.y), rdir.z)), fres);
-    // the sun's glitter
+    let ry = length(vec2f(max(rdir.y, 0.0), 1.0 * sig));
+    let rd = normalize(vec3f(rdir.x, max(ry, 0.004), rdir.z));
+    var refl = skyBase(rd);
+    let base = F.sky[3].x - 120.0;
+    let reach = min(max(base - v.world.y, 50.0) / rd.y, 9000.0);
+    // (the ripples break up the clouds' rims in it, as they break the sky's in a real lake)
+    let hit = xz + rd.xz * reach + (w1 + w2 * 0.6) * reach * 0.10;
+    let cuv = (hit + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+    let clear = cloudMapSmooth(cuv);
+    let cloud = (1.0 - clear) * (1.0 - smoothstep(8000.0, 9500.0, reach + distance(xz, F.cam.xz) * 0.3)) * (1.0 - smoothstep(0.0, 0.02, -rdir.y));
+    // (clouds seen from under: sunlit at their edges and grey in their middles, a little warm toward the sun)
+    let toSun = max(dot(rd.xz, normalize(F.sunDir.xz + 1e-4)), 0.0);
+    let cloudC = mix(F.skyHorizon.rgb * 0.55 + vec3f(0.30, 0.31, 0.34), sunC * 0.30 + vec3f(0.18), smoothstep(0.15, 0.75, clear + 0.3 * toSun)) * (0.85 + 0.25 * F.sunDir.y);
+    refl = mix(refl, cloudC, smoothstep(0.05, 0.85, cloud) * 0.85);
+    // (just above the horizon the far shore lies in it, dark under the haze, not the bright sky's rim)
+    refl = mix(refl, mix(F.pal[9].rgb * (sunC * 0.25 + skyL * 0.5), mix(F.skyHorizon.rgb, F.fog.rgb, 0.5), 0.55), (1.0 - smoothstep(0.004, 0.03, rd.y)) * 0.5 * (1.0 - smoothstep(0.03, 0.10, sig)));
+    // Fresnel (Schlick), with the facets too fine to draw: a ruffled surface never shows a perfectly glancing mirror
+    // (and the rougher patches, seen from above, catch a little more of the sky than the slicks between)
+    let fres = 0.02 + 0.98 * pow(1.0 - max(nv, 0.7 * sig), 5.0) + 0.025 * (gust - 0.4) * unres;
+    wc = mix(wc, refl, fres);
+    // the sun's glitter: near the eye each ripple's glint; further off the same glints, too small to draw one by one,
+    // spread into a broad path of light toward the sun (the wider the rougher the water), sparkling where a pixel
+    // still holds only a few of them (in cells of a pixel or so, put in the world, each flashing for a moment)
     let wh = max(dot(wn, hv), 0.0);
-    wc += sunC * lit * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
+    let near = (1.0 - unres) * (pow(wh, 380.0) * 14.0 + pow(wh, 40.0) * 0.12);
+    let s2 = max(sig * sig, 0.0004);
+    let ch = max(wh, 0.05); let ch2 = ch * ch;
+    let beck = exp(-(1.0 - ch2) / (ch2 * s2)) / (3.1416 * s2 * ch2 * ch2);
+    let fh = 0.02 + 0.98 * pow(1.0 - max(dot(view, hv), 0.0), 5.0);
+    var broad = min(beck * fh / (4.0 * max(nv, 0.1)), 40.0) * unres * smoothstep(-0.02, 0.06, sunDir.y);
+    // (the cells as wide as a pixel is across the line of sight: a pixel's length along it, at a glancing angle,
+    // made long bright bars of them)
+    let cs = exp2(round(log2(max(pxAcross * 0.9, 0.05))));
+    let cid = vec2i(floor((xz + fract(F.world.xy / 1024.0) * 1024.0) / cs));
+    let hs = hash2i(cid, i32(floor(t * 7.0 + hash2i(cid, 3) * 7.0)));
+    let sparkle = unres * (1.0 - smoothstep(1.0, 5.0, px));
+    broad *= mix(1.0, step(hs, 0.2) / 0.2, sparkle * 0.6);
+    wc += sunC * lit * (near + broad);
     // white where it runs fast, and a thin line of foam at the edge
     let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3 + fract(F.world.xy / 2.3), lodW).b;
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
