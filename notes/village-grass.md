@@ -19,8 +19,10 @@ clump on a yard, path or crop is not grown, wheat stands even and straw-coloured
   - New `setVillageRows(rows, n, camX, camZ, on)`, placed before `read()`. It goes through `engine.folk.ground` (the
     uncut rows, exactly as `_fillVillages` writes them) and keeps the nearest 64 whose rectangle comes within
     `Sim.VROW_REACH` = 75 m of the eye, nearest first (an insertion list, no sort and no garbage). It then makes one
-    `writeBuffer` of 16 + 32·k bytes. A box test before the trig skips rows far away. When `on` is false the count is
-    0, and an empty list is uploaded only once, not every frame.
+    `writeBuffer` of 16 + 32·k bytes, and only when the list differs from the last upload (kept in `_vrLast`, compared
+    float by float). The rows change only on a window move, when villages come or go, or when their fade changes, so
+    with the eye still there are no uploads (review fix). A box test before the trig skips rows far away. When `on`
+    is false the count is 0.
 - **src/gpu/engine.js**: one new line after the `flowers.prepare` line (347):
   `this.sim.setVillageRows(folk.ground, folk.nGround, cam.x, cam.z, on)`, with
   `on = parts.folk !== false && (sim.floraOn || sim.grassOn) && plantReach > 0.36`. Two conditions go beyond the
@@ -72,6 +74,7 @@ it on. "Off-row" means a culled clump that is not within a metre of any uploaded
   covers the whole grass square (it reaches about 72 m ahead), so a row the square touches is always picked.
   The 64 cap was never reached: at most 21 rows near the home village (404 rows written in all).
 - **Pipelines or shader modules made after load: 0** (wrapped in the test).
+- **Uploads while the eye is still** (`uploadsWhileStill`, every view): 0. In a mock, one moved row gives one upload.
 - **CPU, setVillageRows** (node, mock device): 4.6 µs a frame with 400 rows, 20 µs with the 1536-row maximum (55 µs
   before the box test). It makes no garbage, and with the test off it makes 1 upload in 10 frames.
 - **GPU** (estimate; none of this was measured on the phone): about 57k invocations (grass and small flowers) × up to

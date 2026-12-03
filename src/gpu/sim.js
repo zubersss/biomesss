@@ -212,7 +212,7 @@ export class Sim {
     // what a village lays on the land near the eye (yards, paths, fields), for the small flowers and the grass to keep
     // off or to follow: [count, -, -, -], then up to 64 of its ground rows (see setVillageRows)
     this.villageRows = device.createBuffer({ label: 'village rows', size: (1 + Sim.VROWS * 2) * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this._vr = new Float32Array(4 + Sim.VROWS * 8); this._vrPick = new Int32Array(Sim.VROWS); this._vrDist = new Float32Array(Sim.VROWS); this.villageRowsN = -1;
+    this._vr = new Float32Array(4 + Sim.VROWS * 8); this._vrPick = new Int32Array(Sim.VROWS); this._vrDist = new Float32Array(Sim.VROWS); this._vrLast = new Float32Array(4 + Sim.VROWS * 8); this.villageRowsN = -1; this.villageRowsWrites = 0;
     // the tall grass has the finest square of all; how tall it grows where is the second number of the kinds picture
     this.hasGrass = true; this.grassOn = false; this.flora3 = new Float32Array(4);
     this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
@@ -921,7 +921,8 @@ export class Sim {
   // The village's ground rows near the eye, for the small flowers and the grass (look-5): from rows (engine.folk.ground,
   // GROUND_FLOATS = 8 per row, in window coordinates, n of them) the nearest 64 whose rectangle comes within
   // VROW_REACH m of the eye (camX, camZ), nearest first, uploaded to this.villageRows. on false: none (count 0).
-  // (No garbage: the pick and the upload use arrays made once; an empty list is uploaded once, not every frame.)
+  // (No garbage: the pick and the upload use arrays made once; the rows are uploaded only when they differ from the
+  // last upload, so an unchanged list, empty or not, costs no writeBuffer.)
   // (VROWS is V_ROWS in wgsl/sim.js; VROW_REACH covers the grass's square, which reaches about 72 m ahead of the eye)
   static VROWS = 64;
   static VROW_REACH = 75;
@@ -943,8 +944,14 @@ export class Sim {
     if (k === 0 && this.villageRowsN === 0) return;
     out[0] = k; out[1] = 0; out[2] = 0; out[3] = 0;
     for (let j = 0; j < k; j++) { const o = pick[j] * 8; for (let f = 0; f < 8; f++) out[4 + j * 8 + f] = rows[o + f]; }
-    this.device.queue.writeBuffer(this.villageRows, 0, out, 0, 4 + k * 8);
-    this.villageRowsN = k;
+    // (the rows change only when the window moves, villages come and go or fade: upload only then)
+    const last = this._vrLast, len = 4 + k * 8;
+    let same = k === this.villageRowsN;
+    for (let f = 0; same && f < len; f++) same = out[f] === last[f];
+    if (same) return;
+    last.set(out.subarray(0, len));
+    this.device.queue.writeBuffer(this.villageRows, 0, out, 0, len);
+    this.villageRowsN = k; this.villageRowsWrites++;
   }
 
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).

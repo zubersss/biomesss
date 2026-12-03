@@ -52,11 +52,12 @@ async function measure(name, pics) {
   force = false; await h.show(2);
   if (pics && shots) await window.__shot(name + '-off');
   const gOff = await readBuf(GRASS, GRASS.size), fOff = await readBuf(FLOW, FLOW.size);
-  force = null; await h.show(2);
+  force = null; await h.show(1);
+  const w0 = sim.villageRowsWrites; await h.show(2);
   if (pics && shots) await window.__shot(name);
   const gOn = await readBuf(GRASS, GRASS.size), fOn = await readBuf(FLOW, FLOW.size);
   const R = sim._vr.slice(0, 4 + sim._vr[0] * 8);
-  const res = { rows: R[0], kinds: {}, grassOn: sim.grassOn, floraOn: sim.floraOn };
+  const res = { rows: R[0], kinds: {}, grassOn: sim.grassOn, floraOn: sim.floraOn, uploadsWhileStill: sim.villageRowsWrites - w0 };   // (the eye still: the rows unchanged, so 0)
   for (let i = 0; i < R[0]; i++) { const k = Math.round(R[4 + i * 8 + 3]); res.kinds[k] = (res.kinds[k] || 0) + 1; }
   // (how even the wheat and how short the pasture: only clumps clear of the square's rim, where all of them fade)
   const sq3 = sim.flora3, mid = [(sq3[0] + 88) * sq3[2], (sq3[1] + 88) * sq3[2]];
