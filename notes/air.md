@@ -33,11 +33,16 @@ All in the SKY section of `src/gpu/wgsl/common.js` unless said.
   and the sky beyond it are one.
 - **The horizon sinks with height** (`skyBase`): the sky's gradient is lowered by (eye height over the haze floor) /
   24 km, at most 0.06, so from high up the bright band of haze lies where the land is lost, not above it.
+- **A thin veil toward the sun shines** (`airTint`): forward scattering adds the sun's colour, times
+  `max(dot(toward eye's view, sun), 0)^6`, to the thin part only (the thick part is the sky's colour, which has that
+  glow already), so hills against a low sun stand in a glow.
 - **Warm toward the sun, cool away** at any sun height: the band low in the sky is tinted (1.10, 1.02, 0.90) toward the
   sun and (0.86, 0.93, 1.05) away, fading out over the first few degrees up. The sky under the horizon follows the
   same tint.
 - **Under the horizon**: the haze over the land is a colour between the horizon's and the place's haze colour, eased
-  in over 0.03 .. -0.10 (it was the fog colour, 0.06 .. -0.04: a grey line).
+  in over 0.03 .. -0.10 (it was the fog colour, 0.06 .. -0.04: a grey line). It is laid down before the warm/cool
+  tint and the low sun's glow, so those carry on below the horizon (with a low sun the land toward it was a dark
+  strip under a glowing sky).
 - **The haze lies on the low ground round the eye** (`src/game/air.js`, `HazeFloor`, called once a frame from
   `main.js`; `engine.js` writes `sky.hazeLow` into `F.air.z`): every half second, the height below which a fifth of
   the land within 4.5 km lies (49 heights from `map.solidAt`, the coarse world beyond the window), never lower than
@@ -63,7 +68,10 @@ deep air too, so far clouds fade into the same haze as the land under them). `ai
 ## Pictures
 - `node tools/phys.cjs tools/tests/views-air.js --url "?place=prairie&nogov&views=ground,sun,away,h300,h1000,topaway" --out shots/air.png --w 1204 --h 540`
   (also desert, snow; `topsun` at 1400 m toward the sun; `&noclouds` leaves the clouds out to see the land's horizon).
-- `views-high.js`, `views-clouds.js` (horizon, sunset, high2000, fire).
+- `views-high.js`, `views-clouds.js` (horizon, sunset, high2000). (The `fire` view, which would show smoke in
+  the haze, takes longer than 15 minutes here and gave no picture; the speck change is not shown in a picture.)
+- Merged `ccr-d59877e4-vnyh0i` (places, water, people) at 5c35a41: people go through `shadeLit` -> `airBetween`;
+  the new water reflects `skyBase`. Unit tests and `bench-dry.cjs check` (errors: none) pass after the merge.
 
 ## Left / known
 - In the snow world at 1000 m over the start the eye is about level with the cloud layer's base, and the clouds'
