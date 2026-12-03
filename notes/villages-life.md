@@ -91,7 +91,10 @@ waterOn; lake ice drawn in an ice colour). villages.js's raw > 0.02 test is left
   awake houses 11: unchanged). Snow home village: fences 0 -> 17 (before, one paddock that cannot lie hid every
   fence of the village; now only its own fence goes), ground rows 110 -> 109, awake houses 5 -> 5.
 - maps-stats snow: all well.
-- Phone cost: none per frame. CPU only at wake (a reader object per `_fits` call) and one 2-octave noise per cell
+- Phone cost: in the snow world, the pines up the walls fill plant chunks that used to be empty: the reviewer counted
+  +1-5 % plant instances, +10-18 % plant draw calls (66->73 at the start, 156->184 at the mouth) and +1-3 % triangles
+  at the views-snow standpoints. The plants knob (reach) turns this down; if draws matter on the phone, tighten the
+  edgeN > 0 tongue (the 0.20/0.25 dial). Elsewhere none per frame. CPU only at wake (a reader object per `_fits` call) and one 2-octave noise per cell
   in the snow map build. The stock push is 3-7 animals x 3-7 per calm animal per frame.
 
 ## Pictures
