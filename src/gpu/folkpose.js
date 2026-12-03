@@ -44,6 +44,18 @@ const rZ = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c 
 const limb = (v, sw, ro, tw, side) => rX(rZ(rY(v, tw * side), ro * side), sw);
 const limbInv = (v, sw, ro, tw, side) => rY(rZ(rX(v, -sw), -ro * side), -tw * side);
 
+const lerp3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+// turning one direction into another at an even pace (two almost opposite go round by the front of the body)
+function slerp(a0, b0, t) {
+  const a = nrm(a0), b = nrm(b0), d = clamp(dot(a, b), -1, 1);
+  if (d > 0.9995) return nrm(lerp3(a, b, t));
+  let w = sub(b, mul(a, d));
+  if (d < -0.995) { w = sub([0, 0, -1], mul(a, a[2] * -1)); if (len(w) < 1e-3) w = [1, 0, 0]; }
+  w = nrm(w);
+  const th = Math.acos(d) * t;
+  return add(mul(a, Math.cos(th)), mul(w, Math.sin(th)));
+}
+
 // ---- the body's frames, as the shader has them
 const P0 = [0, 0.92, 0], SP = [0, 1.0, 0], NECK = [0, 1.50, 0];
 function pelvisDir(P, d) { return rZ(rY(d, P[PYAW]), P[PROLL]); }
@@ -75,14 +87,35 @@ function armIK(P, side, target, pole) {
   let pn = sub(pl, mul(dn, dot(pl, dn))); if (len(pn) < 1e-4) pn = Math.abs(dn[1]) < 0.9 ? [0, 1, 0] : [0, 0, 1]; pn = nrm(pn);
   const cA = clamp((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), sA = Math.sqrt(1 - cA * cA);
   const u = nrm(add(mul(dn, cA), mul(pn, sA)));              // along the upper arm
-  const E = add(S, mul(u, L1)), W = add(S, mul(dn, D));
-  const f = nrm(sub(W, E));
-  let n = sub(f, mul(u, dot(f, u))); if (len(n) < 1e-4) n = sub(mul(pn, -1), mul(u, dot(mul(pn, -1), u)));
-  n = nrm(n);
+  armFrom(P, side, u, sub(add(S, mul(dn, D)), add(S, mul(u, L1))), mul(pn, -1));
+}
+// Sets an arm's angles from the way its upper arm points (u, unit) and its forearm (f), in the chest's frame; `hint`
+// is the way the forearm folds when the arm is straight
+function armFrom(P, side, u, f0, hint) {
+  const A = side < 0 ? LA : RA;
+  const f = nrm(f0);
+  let n = sub(f, mul(u, dot(f, u))); if (len(n) < 1e-3) n = sub(hint, mul(u, dot(hint, u)));
+  if (len(n) < 1e-4) n = Math.abs(u[2]) < 0.9 ? [0, 0, -1] : [0, 1, 0];
+  n = nrm(sub(n, mul(u, dot(n, u))));
   const x = cross(u, n);
   // the turn whose columns are (u x n, -u, -n), as rotX(a) . rotZ(b) . rotY(c)
   const b = Math.asin(clamp(u[0], -1, 1)), a = Math.atan2(-u[2], -u[1]), c = Math.atan2(-n[0], x[0]);
   P[A] = a; P[A + 1] = b * side; P[A + 3] = c * side; P[A + 2] = Math.atan2(dot(f, n), dot(f, u));
+}
+// An arm's upper arm and forearm directions (chest frame) from its angles
+function armDirs(P, side) {
+  const A = side < 0 ? LA : RA;
+  return [limb([0, -1, 0], P[A], P[A + 1], P[A + 3], side), limb(rX([0, -1, 0], P[A + 2]), P[A], P[A + 1], P[A + 3], side),
+    limb(rX([0, 0, -1], P[A + 2]), P[A], P[A + 1], P[A + 3], side)];
+}
+// Blends pose Q toward pose P by k (into P): angles as numbers, but the arms by where they point (so an arm swings
+// the short way round, never through its own body), and the wrists from whichever is nearer
+function blendPose(Q, P, k) {
+  const dl = armDirs(Q, -1), dr = armDirs(Q, 1), el = armDirs(P, -1), er = armDirs(P, 1);
+  for (let i = 0; i < N; i++) if (i !== WL && i !== WR) P[i] = mix(Q[i], P[i], k);
+  armFrom(P, -1, slerp(dl[0], el[0], k), slerp(dl[1], el[1], k), slerp(dl[2], el[2], k));
+  armFrom(P, 1, slerp(dr[0], er[0], k), slerp(dr[1], er[1], k), slerp(dr[2], er[2], k));
+  if (k < 0.5) { P[WL] = Q[WL]; P[WR] = Q[WR]; }
 }
 // The wrist's turns that point a held thing (its shaft) along `dir` (body frame): the forearm turned about its own
 // length (pr), then the hand bent (w). Returns both packed in one number (see pack2).
@@ -345,7 +378,7 @@ function attack(P, o) {
   armIK(P, -1, lerp3(lh, [-0.24, 0.86, -0.04], rec), [-1, -0.4, 0.2]);
   if (o.throw) P[WR] = wristFor(P, 1, nrm([0, 0.28, -1]));
 }
-const lerp3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+
 const chestDirV = (P, d) => chestDir(P, d);
 
 // The chores and idle habits (standing)
@@ -356,8 +389,8 @@ function chore(P, o) {
     // a hoe (or an axe) lifted over the right shoulder and brought down to the ground in front
     const per = k === CHORE.HOE ? 1.7 : 2.0;
     const c = ((t / per + seed * 7) % 1 + 1) % 1;
-    const lift = smooth(0, 0.42, c) * (1 - smooth(0.5, 0.62, c));
-    const hit = smooth(0.5, 0.62, c) * (1 - smooth(0.8, 1, c));
+    const lift = smooth(0, 0.42, c) * (1 - smooth(0.5, 0.66, c));
+    const hit = smooth(0.5, 0.66, c) * (1 - smooth(0.8, 1, c));
     P[LEAN] = 0.12 + 0.35 * hit - 0.06 * lift; P[DROP] = 0.03 + 0.08 * hit; P[TWIST] = 0.25 * lift - 0.05 * hit; P[PYAW] = 0.15;
     P[HY] = -0.1 - P[TWIST] * 0.5; P[HP] = 0.35 * hit + 0.1; P[SWAY] = 0; P[PROLL] = 0; P[BEND] = 0;
     stance(P, 0.22, -0.12, 0.15);
@@ -365,8 +398,9 @@ function chore(P, o) {
     const down = k === CHORE.HOE ? [0.05, 1.0, -0.42] : [0.03, 0.95, -0.5];
     const rest = [0.12, 1.12, -0.28];
     let rh = lerp3(rest, up, lift); rh = lerp3(rh, down, hit);
-    const dUp = nrm([-0.1, 0.6, 0.8]), dDown = nrm([0, -0.75, -0.7]), dRest = nrm([0, -0.45, -0.9]);
-    let dir = nrm(lerp3(lerp3(dRest, dUp, lift), dDown, hit));
+    // (the shaft's pitch from straight ahead, so it swings over the top rather than through the body)
+    const pitch = mix(mix(-0.45, 2.3, lift), -0.85, hit);
+    const dir = [-0.08 * lift, Math.sin(pitch), -Math.cos(pitch)];
     armIK(P, 1, rh, [1, -0.3, 0.4]);
     P[WR] = wristFor(P, 1, dir);
     const g = handPt(P, 1);
@@ -453,7 +487,8 @@ function lying(P, o, k) {
   Q[SHRUG] = 0.01 * Math.sin(o.t * 1.4 + s * 9);            // (breathing, out cold)
   // falling: knees buckle, arms fly up
   const fall = smooth(0, 1, k), mid = Math.sin(PI * clamp(k, 0, 1));
-  for (let i = 0; i < N; i++) if (i !== WL && i !== WR) P[i] = mix(P[i], Q[i], smooth(0.15, 0.95, k));
+  Q[WL] = P[WL]; Q[WR] = P[WR];
+  const P0 = P.slice(); P.set(Q); blendPose(P0, P, smooth(0.15, 0.95, k));
   P[LA] += 1.2 * mid; P[RA] += 1.3 * mid; P[LL + 2] -= 0.5 * mid; P[RL + 2] -= 0.6 * mid; P[LL] += 0.3 * mid; P[RL] += 0.2 * mid;
   // the body pivots back about the heels
   const a = fall * PI / 2;
@@ -519,7 +554,8 @@ function airborne(P, o, k) {
   Q[LL] = 0.35 + 0.25 * Math.sin(f * 0.8); Q[LL + 1] = 0.25 + 0.2 * sp; Q[LL + 2] = -0.7 + 0.3 * Math.sin(f * 0.6); Q[LL + 3] = -0.3;
   Q[RL] = 0.15 + 0.25 * Math.sin(f * 0.8 + 2.5); Q[RL + 1] = 0.3 + 0.2 * sp; Q[RL + 2] = -0.4 + 0.3 * Math.sin(f * 0.7 + 1); Q[RL + 3] = -0.3;
   Q[LEAN] = -0.15; Q[HP] = -0.35; Q[HY] = 0.2 * Math.sin(f * 0.4); Q[DROP] = 0; Q[SWAY] = 0; Q[PYAW] = 0; Q[PROLL] = 0; Q[TWIST] = 0.15 * Math.sin(f * 0.5); Q[BEND] = 0;
-  for (let i = 5; i < N; i++) if (i !== WL && i !== WR) P[i] = mix(P[i], Q[i], k);
+  for (let i = 0; i < 5; i++) Q[i] = P[i];
+  const P0 = P.slice(); P.set(Q); blendPose(P0, P, k);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -587,7 +623,7 @@ export class PeoplePoser {
           // what it did until now goes on being worked out while the new action blends in over it
           m.pAct = m.act; m.pChore = m.chore; m.blend = m.act < 0 ? 1 : 0; m.act = a; m.chore = extra;
         }
-        m.blend = Math.min(1, m.blend + dt * (a === 2 ? 9 : 5));
+        m.blend = Math.min(1, m.blend + dt * (a === 2 ? 7 : a === 0 || a === 4 || a === 6 ? 2.5 : 4.5));   // (unhurried changes are slower)
         const B = tmpB; B.set(P);
         if (m.blend < 1 && m.pAct !== 5) {
           const c2 = { ...ctx, chore: m.pChore, at: m.pAct === 2 ? 1 : at, throw: false };
@@ -595,8 +631,7 @@ export class PeoplePoser {
           if (m.blend < 0.5 && c2.prop) ctx.prop = c2.prop;
         }
         act(P, a, ctx);
-        const k = smooth(0, 1, m.blend);
-        for (let i = 0; i < N; i++) if (i !== WL && i !== WR) P[i] = mix(B[i], P[i], k);
+        if (m.blend < 1) blendPose(B, P, smooth(0, 1, m.blend));
       } else act(P, a, ctx);
       // struck: a flinch
       const hurt = clamp(row[r + 18], 0, 1);

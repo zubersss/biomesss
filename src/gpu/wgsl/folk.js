@@ -94,7 +94,8 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
 // 1 head, 2/3 left/right leg, 4/5 left/right arm, 6 brimmed hat, 7 a cover over the head (cloth, fur hat, helmet,
 // hood, bonnet, turban, scarf), 8 skirt, robe or coat below the waist, 9 scarf or collar, 10 spear, 11 bow,
 // 12 bowstring, 13 quiver, 14 a tool's shaft, 15 club, 16 stone, 17 hair down the back, 18 nose, 19 ears, 20 fork
-// tines, 21 hoe blade, 22 axe head, 23 jar or bucket, 24 firewood. Vertex: position, normal, part, weight.
+// tines, 21 hoe blade, 22 axe head, 23 jar or bucket, 24 firewood, 25 an arrow on the string. Vertex: position,
+// normal, part, weight.
 // Instance (see PeoplePoser.pose): 0 x, y, z, yaw | 1 size, own number, on fire, burnt | 2 frozen, wet, struck, kind
 // + 4 * weapon + 16 * held | 3 the body's pitch, roll, offset x, y | 4 pelvis lowered, sideways, turned, rolled | 5 spine lean,
 // twist, bend, shoulders up | 6 head turn, pitch, tilt, bowstring drawn | 7, 8 legs: swing, roll, knee, foot |
@@ -151,17 +152,21 @@ fn legNrm(n : vec3f, wgt : f32, side : f32, G : vec4f) -> vec3f {
   if (wgt <= 1.0) { return mix(limbTurn(n, G.x, G.y, 0.0, side), lo, wgt); }
   return mix(lo, limbTurn(rotX(rotX(n, G.w), G.z), G.x, G.y, 0.0, side), wgt - 1.0);
 }
+// how much larger than life a person is drawn where a pixel is px metres across (FolkDraw.prepare has the same, for
+// the shadows)
+fn peopleGrow(px : f32) -> f32 { return 1.0 + smoothstep(0.06, 0.55, px) + 0.35 * smoothstep(0.55, 1.0, px); }
 // The cover over the head, one dome reshaped. hat: 10 head cloth with a cord, 11 fur hat, 12 helmet, 13 hood, 14 bonnet,
 // 15 turban, 16 a woman's head scarf; flaps: a fur hat's ear flaps down
 fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var q = p;
-  if (hat == 11 || hat == 12) {
-    let puff = select(1.03, 1.15, hat == 11);
-    let low = select(1.64, 1.655, hat == 11);
-    if (hat == 11 && flaps && abs(q.x) > 0.07 && q.z > -0.07) { q = vec3f(q.x * 1.08, min(q.y, 1.66) - (1.66 - min(q.y, 1.66)) * 0.9 - 0.02, q.z); }
-    else { q.y = max(q.y, low); }
-    q = vec3f(q.x * puff, 1.63 + (q.y - 1.63) * puff, q.z * puff);
-    if (hat == 12) { q.y += max(q.y - 1.72, 0.0) * 0.9; }
+  if (hat == 11) {
+    // a tall fur hat (its ear flaps down, or tied up)
+    if (flaps && abs(q.x) > 0.07 && q.z > -0.07 && q.y < 1.66) { q = vec3f(q.x * 1.12, 1.655 - (1.655 - q.y) * 1.25, q.z * 1.05); }
+    else { q.y = max(q.y, 1.655); let k = smoothstep(1.66, 1.74, q.y); q = vec3f(q.x * mix(1.15, 1.04, k), 1.655 + (q.y - 1.655) * 1.95, q.z * mix(1.15, 1.04, k)); }
+  } else if (hat == 12) {
+    q.y = max(q.y, 1.64);
+    q = vec3f(q.x * 1.03, 1.63 + (q.y - 1.63) * 1.03, q.z * 1.03);
+    q.y += max(q.y - 1.72, 0.0) * 0.9;
   } else if (hat == 15) {
     // wound cloth: a broad, flat-topped crown above the brow
     q.y = max(q.y, 1.672);
@@ -255,6 +260,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   else if (part == 22) { show = prop == 6; }
   else if (part == 23) { show = prop == 2 || prop == 3; }
   else if (part == 24) { show = prop == 4; }
+  else if (part == 25) { show = weapon == 2 && i6.w > 0.01; }
   if (part == 12 && far > 0.5) { show = false; }
   if (!show) { o.pos = hidden(); return o; }
 
@@ -318,6 +324,12 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     // firewood across the right shoulder, front to back
     let lq = vec3f(0.19 + q.y * 0.4, 1.53 + q.y + q.x * 0.12, q.x * 0.9 + q.z * 0.6);
     lp = pelvisPt(spinePt(lq, i5), i4); ln = pelvisDir(spineDir(vec3f(nn.y, nn.y * 0.3, nn.x), i5), i4);
+  } else if (part == 25) {
+    // the arrow: from the drawing hand through the bow's grip
+    let rg = armLoc(vec3f(0.21, 0.82, 0.0), 1.0, 1.0, i10, i5.w); let lg = armLoc(vec3f(-0.21, 0.82, 0.0), 1.0, -1.0, i9, i5.w);
+    let ay = normalize(lg - rg + vec3f(0.0, 0.0, -1e-4)); let ax = normalize(cross(ay, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0)); let az = cross(ax, ay);
+    let th = max(1.0, px * 0.8 / (0.014 * scale));
+    lp = pelvisPt(spinePt(rg + ax * q.x * th + ay * q.y + az * q.z * th, i5), i4); ln = pelvisDir(spineDir(ax * nn.x + ay * nn.y + az * nn.z, i5), i4);
   } else if (part >= 10 && part != 13) {
     // held things: each in its own frame (y along it, the hand at 0), turned with the hand that holds it
     let lft = part == 11 || part == 12;
@@ -335,8 +347,9 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   }
   // the whole body: knocked over, tumbling, lunging, getting up
   lp = rotX(rotZ(lp, i3.y), i3.x) + vec3f(i3.z, i3.w, i11.z); ln = rotX(rotZ(ln, i3.y), i3.x);
-  // far off, a little larger than life (it stays a figure rather than a speck), and thicker
-  let grow = 1.0 + 0.45 * smoothstep(0.07, 0.3, px);
+  // far off, larger than life (up to twice as tall where a pixel is half a metre or more: it stays a figure rather
+  // than a speck), and thicker (each limb a pixel or so wide)
+  let grow = peopleGrow(px);
   var wpos = i0.xyz + toWorld(lp * scale * grow, i0.w);
   let wn = toWorld(ln, i0.w);
   if (part < 10 || part == 17 || part == 23 || part == 24) { wpos += wn * clamp(px * 0.42 - 0.03, 0.0, 0.2); }
@@ -359,7 +372,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   let dressC = U.pal[10 + i32(h4 * 3.99)].rgb;
   var robeC = select(top, dressC, biome == 0 || (biome == 1 && fem));
   var hatC = U.pal[14 + i32(h1 * 3.99)].rgb;
-  if (hat == 1) { hatC = U.pal[38].rgb; } else if (hat == 11) { hatC = U.pal[39].rgb * (0.8 + 0.3 * h1); } else if (hat == 12) { hatC = U.pal[36].rgb; }
+  if (hat == 1) { hatC = U.pal[38].rgb; } else if (hat == 11) { hatC = U.pal[39].rgb * mix(0.45, 1.0, h1 * h1); } else if (hat == 12) { hatC = U.pal[36].rgb; }
   else if (hat == 13) { hatC = select(U.pal[32].rgb, top * 0.85, biome == 2 && kind != 3); } else if (hat == 14) { hatC = U.pal[17].rgb; }
   else if (hat == 16) { hatC = U.pal[24 + i32(h6 * 3.99)].rgb; }
   let scarfC = U.pal[24 + i32(h1 * 3.99)].rgb;
@@ -381,7 +394,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     case 7: { cA = hatC; cB = hatC * 0.62; sp = select(-1.0, 1.66 - q.y, hat == 11 || hat == 12);
               if (hat == 10) { cB = vec3f(0.07, 0.06, 0.06); sp = 0.013 - abs(q.y - 1.715); }
               if (hat == 15) { cB = hatC * 0.75; sp = sin(q.y * 150.0 + q.x * 30.0 + q.z * 20.0); }
-              if (hat == 11 && flaps) { sp = max(sp, select(-1.0, 1.0, q.y < 1.6)); cB = fur * 0.9; }
+              if (hat == 11) { cB = mix(fur, vec3f(0.9, 0.86, 0.8), 0.5); sp = 1.715 - q.y; }
               if (hat == 13 && biome == 2) { cB = fur; sp = 0.025 - abs(q.z - (-0.045)) - select(1.0, 0.0, q.y < 1.72); }
               gloss = select(0.04, 0.8, hat == 12); }
     case 8: { cA = robeC; cB = select(robeC * 0.62, fur, biome == 2); sp = wgt - 0.86;
@@ -398,6 +411,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     case 18, 19: { cA = skin; cB = skin; }
     case 20, 21, 22: { cA = metal * 0.75; cB = cA; gloss = 0.35; }
     case 23: { cA = select(vec3f(0.62, 0.34, 0.2), wood * 1.1, prop == 3); cB = select(vec3f(0.85, 0.75, 0.55), metal * 0.6, prop == 3); sp = 0.012 - abs(p0.y - select(0.2, 0.08, prop == 3)); }
+    case 25: { cA = vec3f(0.72, 0.6, 0.42); cB = metal; sp = p0.y - 0.695; }
     case 24: { cA = wood * 1.15; cB = vec3f(0.78, 0.66, 0.46); sp = abs(p0.x) - 0.425; }
     default: { cA = vec3f(0.46, 0.44, 0.41); cB = cA; }
   }

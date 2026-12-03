@@ -335,6 +335,8 @@ function buildPeople() {
   // 23 a jar (on the head) or a bucket (in the hand): its own frame, the base at 0
   tube(m, 23, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.0, 0], r: 0.075 }, { p: [0, 0.10, 0], r: 0.12 }, { p: [0, 0.22, 0], r: 0.1 }, { p: [0, 0.27, 0], r: 0.05 },
     { p: [0, 0.31, 0], r: 0.06 }, { p: [0, 0.31, 0], r: 0 }], 7);
+  // 25 an arrow on the string (y along it from the nock)
+  tube(m, 25, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.01, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.016 }, { p: [0, 0.76, 0], r: 0 }], 3);
   // 24 a bundle of firewood (on the shoulder, along x)
   for (const [y, z] of [[0, 0], [0.07, 0.03], [0.02, 0.075], [0.08, -0.04]]) tube(m, 24, [{ p: [-0.45, y, z], r: 0 }, { p: [-0.44, y, z], r: 0.038 }, { p: [0.42, y, z], r: 0.038 }, { p: [0.43, y, z], r: 0 }], 4, { ref: [0, 1, 0] });
   return m;
@@ -739,7 +741,7 @@ export class FolkDraw {
       const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, above = y - Cr[o + 22];
       const cs = Math.cos(yaw), sn = Math.sin(yaw);
       let hl, hw, dark = 0.5, ox = 0, oz = 0;
-      if (f === FAMILY_PEOPLE) { hl = (0.30 + 0.62 * tilt) * sc; hw = (0.30 + 0.05 * tilt) * sc; oz = 0.85 * tilt * sc; }
+      if (f === FAMILY_PEOPLE) { const pxm = Math.sqrt(d2) * mpp, gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); hl = (0.30 + 0.62 * tilt) * sc * gr; hw = (0.30 + 0.05 * tilt) * sc * gr; oz = 0.85 * tilt * sc * gr; }
       else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; hl = 0.20 * sc * big; hw = (kind === 18 ? 0.17 : 0.10) * sc * big; dark = 0.42; }
       else { const a = ANIMALS[kind]; hl = a.body[0] * 0.62 * sc; hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc; dark = 0.55; }
       dark *= 1 - smooth(0.2, kind === 18 ? 6 : 3.5, above);
