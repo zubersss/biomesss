@@ -2,6 +2,18 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## Coordinator changed (2026-12-03 10:40 UTC)
+A new coordinating session, `session_01R5Bri2bX21ZErPTnAC9z8G`, took over from `session_01XG1DZ5MJv2pKy4j7GKba5H`
+(that one is gone). **The development branch is now `ccr-b27f577a-uc4k9k`** (it started equal to
+`ccr-d59877e4-vnyh0i` at ee8f974; the old branch is left as it was). Parallel sessions branch from it with
+`outcome_branch` `ccr-b27f577a-uc4k9k-<package>`. The audit-and-plan run never returned (no AUDIT-222.md), so it
+was split: `perf-plan` (planner -> critic -> final, from the verified phone-report findings, condensed in
+`tools/workflows/phone-findings.md`) and `quality-audit` (5 lenses: afar and near with pictures, sky cost,
+integration/limits, merge correctness; a sceptic each). The performance packages start first; the quality packages
+are planned from the audit once the performance packages' files are known. The plan is in `PLAN-227.md` once
+written. Note: a fresh clone is shallow; run `git fetch --unshallow origin` before building or the build number
+is wrong.
+
 ## The project and the owner
 - biomesss: a WebGPU physics sandbox (powers acting on living worlds), played by the owner on a Samsung S23 Ultra,
   Chrome for Android, landscape, touch, 30 fps target. Live at https://zubersss.github.io/biomesss/ (build number
