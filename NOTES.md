@@ -1941,6 +1941,1456 @@ golden jackals, white mountain goats).
 - Village livestock graze and rest but do not travel as herds.
 - Fire: a burning animal runs about as before (no rolling).
 
+## Round 1: performance first, then the worst-looking things (2026-12-03, after the phone's Quick check of build 222: 17.4 ms of work at full clock against a ceiling of 8-11, sharpness at its floor 92 % of the time)
+Planned from an audit of build 222 (`AUDIT-227.md`, the plan and what was deferred in `PLAN-227.md`). Nine packages, each
+built by its own Claude cloud session on its own branch (`ccr-b27f577a-uc4k9k-<package>`). A separate reviewer session
+tried to break each one (`tools/workflows/reviewer-brief.md`), the package's session fixed what was confirmed, and the
+packages were merged here one at a time: land-lod, measure, governor, ground-shader, villages-life, window-move,
+plants-folk, sim-tiles, clouds. Merge notes that matter later:
+- **No free texture slot on the ground.** The terrain's fragment stage reads 16 sampled textures, the phone's limit (and
+  WebGPU's guaranteed minimum). util.js `checkPipeline` stops, while loading, any pipeline whose groups together pass the
+  limit (`sampledLimit` lets only terrain have a 17th, and only where the device grants it; the phone does not). New
+  data for the ground goes in a storage buffer (as far light's binding 21) or into a texture already bound.
+- **The governor** (third version rebuilt: `src/core/governor.js`, knobs in `src/core/knobs.js`). It reads the clock
+  off the `sim: light` stage (water depth now rests on dry tiles, so its work changes). Knobs: resolution, particles,
+  simulation, clouds, plants (trees let go: `engine.treeLetGo`, u[87]), far (`landDetail`, `groveReach` u[83],
+  `farFolk`). A new cost on the phone gets a knob there; levels are remembered per place.
+- **Tiles at rest** (sim-tiles): the `Sim` uniform struct gained `rest` at its end (a new uniform after `world` goes
+  after `rest`); `sim.tileCensus()` feeds the report; a step wakes on a window move by watching `coverGen` and
+  `restored`; `destroy()` frees `this.scratch` and `this._moveRes` (window-move's load-time objects). The census object
+  is `this._tiles` (`_census()` is window-move's method). `tools/tests/rest-ab.js` proves the fields bit-exact with rest
+  on and off.
+- **The moved window is built ahead** (window-move: `stream.ahead`, `sim.shiftAhead`). `tools/tests/move-harness.mjs
+  --check` takes its field list from `sim._shiftList`.
+- **People's slot C[o+23] is fractional** (slot + 1 + slow/16): read it with floor.
+- **Clouds**: the base no longer follows the window (one figure per world in the prairie and desert; the snow's eased
+  over 40 s), anchored at the old start figure: the height itself is unchanged (the owner's taste question, afar-1,
+  is open). The cloud uniform block is 56 floats (`CLOUD_RU`); the march's group 1 holds the blue-noise tile
+  (binding 6); cloud textures are capped at RES_STEPS[2]'s size; the menu's Reset calls `engine.resetSky()`.
+- **Measuring**: the Quick check reports page work by part, per-stage simulation cost and a census; a new Costs run
+  (`?bench=costs`, 'Costs (4 min)') times each part of the picture switched off in turn at the phone's own levels.
+- **Tests added**: `still-ab.js` (identical stills from two builds), `rest-ab.js`, `move-harness.mjs`,
+  `makerect.test.mjs`, `lod.test.mjs`, `bench-costs.test.mjs`, `plants-draws.js`, `plants-alloc.cjs`, `far-knobs.js`,
+  `cloud-base.js`, `cloud-history.js`.
+- Statements earlier in these notes that round 1 made untrue are corrected in place, marked "(round 1: ...)".
+What each session wrote follows, as written (headings two levels down; pictures under `notes/<package>/`).
+
+### Package land-lod (round 1, performance): the ground mesh at the detail the screen can show
+
+Findings addressed: pic-6, gov-4, gov-7 (see `tools/workflows/phone-findings.md`). Branch
+`ccr-b27f577a-uc4k9k-land-lod`.
+
+#### What changed and why
+
+1. **Height pyramid** (`terrainlod.js setHeights`, called from engine.load). Built once at load: min/max of the top of
+   the land plus the water on it (what a vertex stands at), over the coarse world (1024 cells of 21 m) for a world, or
+   over the map's own land for a place that is not one (test, lab). Level 0 is a plain array of the cells (4 MB for a
+   world), levels 1-10 hold min and max (2.8 MB). No per-cell work after load: a window move only re-queries the
+   window's box from the pyramid (`setWindow`, called from engine.shift, unchanged signature).
+2. **Per-node height bounds for culling** (`_visibleNode`, used by select/_node/_emit). A node inside the world uses
+   its own pyramid range with today's margins (-30, +60). Where it overlaps the window, 40 m more on top (the
+   simulation piles sand, snow, ice and water) and the window's lowest underneath. Nodes beyond the world's edges
+   (mirrored land), places without a pyramid, `?lod3d=0`, and an eye less than 40 m over the ground use today's
+   global box (on the ground nearly every node is in view, so the query would only cost page time).
+   `_visible` (plants and flowers, through engine._seen) is unchanged.
+3. **3D distance with one height per frame.** `hc = max(0, camY - yRef)`, where yRef is the highest land in the
+   pyramid within max(1 km, 3 x the eye's height over the ground) of the eye, plus 60 m. `_dist2` adds hc², and the
+   vertex shaders use the same number (`u[66]` = `F.lod.z`, through `lodDist` in LOD_WGSL), so the CPU's choice and
+   the vertex sliding agree. Beyond the radius a higher hill is drawn at most about 5 % coarser than true 3D distance
+   would give. On the ground hc is 0: nothing changes there.
+   - Deviation from the plan's text: the plan wrote `yRefCam = max(lod.yMax, ...)`. lod.yMax is the box of *all* the
+     land (the world's highest + 60, 596 m on the prairie), which would make hc 0 at 300 m and give no gain; the
+     sceptic's note it came from took lod.yMax to be the window's box. I use the pyramid's local maximum instead, and
+     the test measures how far the window's own (finer) land and water stand over the pyramid: at most 9.2 m over
+     and 23.6 m under it (desert; prairie 4.4/2.5, snow 6.3/4.9), against margins of 60 and 30.
+4. **Crack-free edges, whatever range0** (new; needed for the resolution tie). The node test found that today's
+   mesh already has crack mismatches: on every view, about 850 of 19000 neighbouring pairs, all at the far levels
+   9-12 (11-60 km, where REACH < 1 makes each level reach only 1.65-1.7x the one before, so a coarse piece is still
+   sliding where its finer neighbour has finished). With range0 under about 57 m the same happens near the eye
+   (at range0 27.5: slides of up to 0.6 of a cell at levels 0-8). Fix: each piece carries 4 flags in the fraction
+   of its level (`inst.w = level + edges / 16`): an edge whose neighbour square lies within the finer level's range
+   (exactly the CPU's own rule for drawing that neighbour finer) is held on this level's grid (`lodMorph` in
+   LOD_WGSL). The finer side always reaches k = 1 at that edge by the selection rule, so the vertices meet. Result:
+   0 mismatches on every view, at both range0 44 and 27.5. Where today's slides were 0 (near levels at range0 44)
+   nothing changes; at the far levels the slits are gone.
+5. **Detail follows the picture and the far knob** (engine.frame, before select):
+   `lod.setDetail(max(20, 44 * clamp(renderH / 875, 0.6, 1) * (landDetail ?? 1)))`. At the phone's level 2 and up
+   range0 stays 44; at levels 5-6 (render height 612/546) it is 30.8/27.5.
+6. **skipBeyond** (`select(viewProj, cx, cz, cy, skipBeyond)`): engine passes `parts.farLand === false` (measure's
+   Costs run) and then nothing beyond the window is drawn.
+7. **gov-7: the canvas follows the picture at levels 5-6** (`engine.setResolution` -> new `_fitCanvas`). The canvas
+   backing store becomes renderW x renderH (CSS size unchanged, so the browser stretches it); below level 5 it goes
+   back to cw x ch. Separate fields `canvasW/canvasH`; `cw/ch`, the targets and RES_STEPS are untouched. Only on a
+   level change, never per frame, never with the read-back presenter. engine.load (line 60) records the full size
+   and re-applies the fit (a place loaded while at level 5-6). The post shader already scales uv by w/cw, so the
+   pass to the screen copies the picture 1:1 into the smaller canvas.
+8. **Vertex shader, small exact saving** (painted.js vs): beyond the window of a world (worldBlend = 1) the window's
+   water depth (a 4-texel bilinear read, twice) is no longer read and then thrown away; the world's water is used
+   directly (mix(x, w, 1) = w).
+
+`?lod3d=0` restores today's metric and box for A/B (the edge flags stay: they only remove cracks).
+
+#### Before / after counts
+
+`node tools/tests/lod.test.mjs` (node, no GPU; phone aspect 2746x1093, three spots x eight yaws per case, the
+worlds built at their home windows). Pieces of 512 triangles each; "floor" is range0 27.5 (levels 5-6).
+
+| world | view | pieces before | after (range0 44) | after at the floor |
+|---|---|---|---|---|
+| prairie | ground 2 m, pitch 0.08 | 402 | 402 | 215 |
+| prairie | 300 m, pitch 0.35 | 593 | 274 | 139 |
+| prairie | 300 m, level | 390 | 236 | 123 |
+| prairie | 300 m, looking down | 430 | 186 | 98 |
+| prairie | 1000 m, pitch 0.35 | 248 | 190 | 93 |
+| desert | ground | 397 | 397 | 211 |
+| desert | 300 m, pitch 0.35 | 586 | 280 | 144 |
+| desert | 1000 m, pitch 0.35 | 333 | 191 | 94 |
+| snow | ground | 429 | 429 | 234 |
+| snow | 300 m, pitch 0.35 | 623 | 315 | 163 |
+| snow | 300 m, looking down | 478 | 467 | 250 |
+| snow | 1000 m, pitch 0.35 | 708 | 227 | 118 |
+
+- Ground: within 0 % of today at range0 44, and no piece within 300 m coarser than today (checked piece by piece).
+- Crack mismatches: before 845-1086 per case (300-360 looking down), after 0 at range0 44 and at 27.5.
+- Snow looking down from 300 m barely changes: the peaks within a kilometre stand over the eye, so hc is 0 (correct:
+  that land is near).
+- The phone flies at levels 5-6: 300 m pitch 0.35 goes from about 590-620 to 140-165 pieces (about 300k -> 75k
+  terrain triangles), each with the 5-landAt vertex shader in both the binning and the render pass.
+- Page time of select (node, prairie, 4000 runs): ground 21 -> 21 µs; 300 m 30 -> 55 µs (the pyramid queries; fewer
+  than half the pieces come out).
+- In the game (software GPU, views-high.js on the prairie, all draws): 300 m out 648k -> 444k triangles, 300 m down
+  688k -> 450k; 1000 m out 471k -> 410k.
+
+#### Pictures
+
+1204x540, before (build 230) and after, same scripts, software GPU. Note: this container's picture is 540 px tall, so
+range0 here is already 27 (the floor's value), the hardest case for the look.
+
+| views | mean / max difference (0-255), share of pixels over 8 | seen |
+|---|---|---|
+| views-high prairie 300 m out / down | 1.07 / 1.63; 1.0 % / 1.6 % | same; faint sub-pixel shading on the far hill and rocks |
+| views-high prairie 1000 m out / down | 0.66 / 0.51; 0.1 % | same |
+| views-prairie start, feet, knoll | 0.08, 1.97, 2.08 | same (differences are grass sway and timing) |
+| views-desert start, dunes, mesa | 0.43, 0.15, 0.39 | same (the first dunes/mesa run differed: the rig's probe put the player at another height in one of the runs, not the drawing; rerun matched) |
+| views-snow start, ridge, down | 0.49, 1.41, 0.52 | same |
+| ?place=test, 2 m and 300 m | 0.17-0.99 | same |
+
+Maximum differences of ~100-140 are single pixels at cloud edges and grass blades (temporal noise). No cracks, no
+holes, no pops in any. Committed: `notes/land-lod/prairie-300m-before-after.jpg`,
+`notes/land-lod/desert-mesa-before-after.jpg` (top before, bottom after).
+
+Other checks: world-walk.js on the prairie (two window moves, pictures after: no cracks), world-keep.js (ok: true).
+`?lod3d=0` runs (300 m: 526k triangles against 444k with it on, 648k before). `?present=canvas` does not start on
+this container's software GPU for the old build either ("device destroyed"), so `_fitCanvas` was checked with the
+read-back presenter set aside for the call: levels 4 and 3 keep the canvas 1204x540; 5 gives 674x302, 6 gives 602x270
+(the render size), the targets and cw/ch stay 1204x540; with the read-back presenter nothing changes.
+
+#### What the next Quick check should show
+
+- Flying at 300 m: fewer ground triangles (the census line's tris), the picture pass in flight down by about 1.5-3 ms
+  at full clock if the terrain vertex work is what the critic thinks; fewer hitches over the far view.
+- On the ground at the floor: range0 27.5 instead of 44 (about half the near pieces), a few tenths of a ms.
+- 'pass: to screen' at levels 5-6: about 0.67 -> 0.3 ms at full clock (the canvas is 0.6-0.75 MP instead of 3).
+  A short hitch when the governor crosses between level 4 and 5 (the swap chain is resized).
+- No slits in the far land (they were rare and hazy before; now none).
+
+#### Review fixes (coordinator's adversarial review of 6f05801)
+
+- [major, fixed] `_fitCanvas` ran inside `setResolution`, which the governor calls after `engine.frame` has
+  submitted (main.js:475 frame, :480 governor.update): resizing the canvas in that task drops the frame being
+  presented (one black frame per level 4<->5 change). Now `setResolution` only marks `_canvasDirty`, and
+  `engine.frame` applies the fit at its start, before `getCurrentTexture`. The load-time call stays.
+- [remark] Window nodes are culled with their pyramid range + 100 m on top and the window's lowest - 30 m underneath.
+  What the simulation can do to the land is far inside that: the tallest thing a power raises is an ice wall of at
+  most 12 m (powers.js ICE: min(clamp(R x 0.6, 2.5, 12), ...)); the black hole leaves a hole 7 m deep (HOLE.deep);
+  heavy gravity presses soft ground in by about press x soft (metres); the lift heaves it by a fraction of a metre; every
+  power but the wind reaches 50 m at most. Sand and snow drift by metres. So no margin change.
+- [remark] The held-edge snap of up to about 0.7 of a cell at levels 5-6: see the risks below.
+
+#### Risks
+
+- Culling trusts the pyramid: a node inside the world whose land rose more than 60 m over the coarse cells (100 m in
+  the window) could be culled while in view. Measured static difference is under 10 m; powers pile metres, not tens.
+- hc trusts the pyramid within the radius; a spire finer than 21 m cells standing more than 60 m over its cells would
+  be drawn a level coarser from above. None found on the three worlds.
+- Edge flags pack 4 bits into the instance's level (exact in f32 for levels <= 12); anything else that reads
+  `lod.inst[...+3]` as an integer must floor it (nothing does today besides terrainlod's own sort).
+- At range0 27.5 a held edge stays on its level's grid while the piece's middle slides: where the neighbour switches
+  finer, its odd vertices on that edge snap back by up to about 0.7 of a cell. Sub-pixel on gentle land; maybe a
+  pixel or two on steep slopes, only at levels 5-6. (Before, this would have been a crack.)
+- Two-level jumps between neighbours (not fixed by the flags) need range0 x (2 R(l-1) - R(l-2)) >= 22.6 m; with the
+  far REACH values that holds down to range0 about 32 for levels 9-10 and not for 11-12 below range0 45-56. The test
+  finds none in any case (they would show as mismatches); they are 30-60 km off in the haze.
+- `_fitCanvas` resizes the canvas on a level 4<->5 change: one swap-chain rebuild, possibly a one-frame hitch on
+  Chrome Android. The browser's stretch is bilinear like the post pass's.
+
+#### For the coordinator when merging
+
+- engine.js: my lines are 52-60 (line 60: canvasW/H and `_fitCanvas()` at load), 134-140 (pyramid, `use3d`,
+  `setHeights`), 304-313 (`setResolution` + `_fitCanvas`), the `setDetail` line before select (~329), select (~330)
+  and u[64..67] (~345). Nothing in 138-146 (ground-shader's bake goes after my block; the line numbers shifted by
+  +4 below my block).
+- painted.js: only `vs` (lodMorph, and the depth block). terrain.js: only its vs. LOD_WGSL (terrainlod.js) gains
+  `lodDist` and `lodMorph`; `lodReach` is unchanged.
+- Interfaces kept: `F.lod` = (range0, 0.7, hc, 0); `select(viewProj, cx, cz, cy, skipBeyond)`; `_visible`
+  unchanged; `setResolution(level)` same signature; RES_STEPS untouched; reads `engine.landDetail ?? 1` and
+  `engine.parts.farLand !== false`.
+- governor: nothing to do; `landDetail` (if the 'far' knob sets it) scales range0 down to 20.
+- ground-shader: `reliefHeight` (LAND_WGSL, theirs) still takes `distance(xz, F.cam.xz) / 66` as the mesh's cell
+  size; with the 3D metric pieces under a high eye are coarser than that guess, so the dunes there fade a little
+  later than the mesh can hold. Harmless (they are beyond the window, a few hundred m below), but `lodDist(xz)`
+  would be the matching number if they touch it.
+
+#### The terrain vertex shader's five landAt calls (asked for; one small exact part shipped)
+
+Each vertex reads landAt at its own spot and at xz +- e on both axes for the normal (e = max(3 m, cell x (1 + k))).
+
+- **Shipped (exact):** beyond a world's window the vertex read the window's water depth (bilinear, 4 texels; written
+  twice) and then threw it away (mix(.., farWater, 1)). Now skipped there. About 4-8 of roughly 45 reads per far
+  vertex.
+- **Inside the window, near pieces (levels 0-2, e = the map's 3 m cell):** the five bilinear reads land one texel
+  apart and share texels: 12 distinct texels instead of 20. A helper that loads the plus-shaped 4x4 block once and
+  does the same mixes gives the same heights up to the last bit of (xz +- 3) / 3 against xz / 3 +- 1. Saves 8 of
+  ~24 loads per near vertex: about 10 % of the terrain vertex reads on the ground, about 0 in flight (hc removes
+  those levels from 300 m up). Not shipped: it needs a helper next to fieldBilinear/landAt (ground-shader's
+  LAND_WGSL / FIELD_READ), and the branch (only where e == 3 m and the 4x4 block is inside the map) has to be
+  measured on Adreno before it is worth it.
+- **Beyond the window (the bulk in flight):** landAt = worldAt (4 loads, unpacking, the water code) plus
+  reliefHeight (2-4 noise reads, dunes and crags), five times. No exact saving: the normal needs the relief at the
+  four neighbours. But note: the fragment shader adds the relief's slope again per pixel beyond the window
+  (painted.js fs: `rs = reliefSlope(...)`, `wn = normalize(wn - rs * wn.y)`, `n = mix(n, wn, wk)` with wk = 1 there)
+  on top of `v.nrm`, which already holds the relief at the mesh's scale. So where the mesh resolves a crag or a dune
+  its slope is counted about twice. If that emphasis is not intended, the vertex normal beyond the window could come
+  from worldHeight alone (4 loads, no relief, no unpacking: roughly half the far vertex work), leaving the small
+  shapes to the fragment once. That changes the look (crags and dunes a little softer from afar), so it is a
+  decision for the quality round or ground-shader, not this package.
+- Forward differences (3 reads instead of 5) would cut 40 % everywhere but shift every normal by half a step: a look
+  change, not taken.
+
+### Package `measure` (round 1, performance): a truthful Quick check and a Costs run
+
+Findings addressed: gov-2, gov-9 (bench side), cpu-9, sim-10, cpu-4 (bench side), pic-1 (bench side).
+Expected gain: 0 ms of work in play. The Quick check loses its parts block (4 hitches and about 8 s of overload on
+the phone); the new Costs run gives each part's ms of work at full clock.
+
+#### What changed
+
+**Quick check (benchscript.js, bench.js)**
+- The prairie check's parts block ('what each part of the picture costs, in the flowers') is gone. It forced
+  quality up to 1.92 MP (fixQuality) and timed the finish (which follows the phone's clock, hence the negative
+  numbers). Rehearsal: 6997 -> 6667 frames (11 s shorter); the button now says 4 min.
+- New report lines:
+  - `page work by part (the governor after it), ms mean/p95:` window | folk | folk fill | engine prepare |
+    engine encode | engine to screen | submit | rest | governor. Marks are `performance.now()` into a reused
+    Float32Array (main.js `pageW`) and `engine.pageMarks` (a Float64Array(5) made on the first frame). 'submit'
+    includes the bookkeeping right after it (sim/timer afterSubmit, onSubmittedWorkDone). 'rest' is the page work
+    left over (player, camera, powers, sound...). The governor runs after `js` is measured, so it is shown beside
+    the rest and is not in the mean page work.
+  - The GPU-time block prints, for each simulation stage, ms of work each time it runs and in what share of
+    frames (format: `sim: water depth <ms per frame as run> | <at full clock> | <ms per run at full clock> in <share of frames>%`). Runs are counted from the timer's ran flags, not from
+    ms > 0 (sim-10's caveat).
+  - `census:` sim.tileCensus?.() (water tiles dry, ground marks quiet; 'no resting tiles in this build' until
+    sim-tiles merges), ground pieces, draw calls, triangles, textures per shader allowed (engine.texLimit, or
+    device.limits.maxSampledTexturesPerShaderStage until ground-shader merges).
+- One reference and one clock cap: bench.gpuTimes reads `hooks.ref()` = `governor.ref ?? calibration.ref`, the
+  report's clockOf uses the same reference, both cap the clock at 1 (it was 1.0 per frame, 1.2 per minute).
+- No info() per frame: target, refresh and the probe's full-clock unit time are read once at start; the ladder no
+  longer calls info() per frame either. Node, the bench path (frame + record + gpuTimes) with an info() as light
+  as main's: **729 -> 27 bytes per frame** (scratch measure, `--expose-gc --max-semi-space-size=64`, 20000 frames
+  warm). Also BenchDriver no longer makes two empty arrays per frame (`seg.go || []`).
+
+**timer.js**: `onResult(frame, ms, busy, ran)`; ran is a reused Uint8Array (`timer.ranDone`). main.js passes it on to
+bench.gpuTimes.
+
+**Costs run** (new 'Costs (4 min)' button on the start screen, `startBenchmark('costs')`, `?bench=costs`)
+- Quality: the phone's own levels (review fix). Before the benchmark flag stops it, main loads the place's
+  remembered levels with governor.loadLevels?.() (governor branch API: place set, benching false, enabled true),
+  then applies the stored values exactly (loadLevels clamps to 3 steps below default, which would turn the phone's
+  resolution 6 into 5). With none remembered (or before the governor branch merges), the run starts with 15 s at the
+  ground spot with the governor at work, then freezes. Frozen from the first block on (freezeQuality:
+  governor.enabled = false, levels kept, nothing forced). The report says where the levels came from ('those
+  levels: remembered from the last visit to prairie' / 'found by the governor in the first 15 s' / 'fixed by ?nogov').
+- Two legs (benchscript.js costsScript): on the ground where the place's quick check starts (no casts, player and
+  camera still), then a 300 m hover looking across (FlightPilot `fly: { to, hold: { height: 300 } }`: take off,
+  climb toward `to`, then 'hold': let go, keep the height, fixed yaw, pitch 0.1; `pilot.holding` after 2 s there).
+- Parts (both legs): terrain, farLand, trees, groves, plants, flowers, folkNear, folkFar, sky, clouds, particles,
+  rest (sim.rest). Each part: two quads of 1 s blocks, on, off, off, on (x2), the first 10 frames of each block left
+  out; 1.5 s settle first. Work = sum of slot ms (the probe's slot excluded) / (probe ms / 8), from a setUnits(8)
+  probe carried by every Costs frame, times one reference for the whole run: the probe's 2nd-percentile (fastest)
+  ms per unit over the run's Costs frames. No cap, so the scale is linear and on and off blocks compare like for
+  like (review fix: the load burst's 160-unit reference and min(1) bent it). The numbers are ms at the fastest
+  clock seen in the run; the report says so, and that the probe follows the core clock, not the memory clock.
+- A pause from the menu or a hidden page during a part (or the sweep) re-measures it from its first block after a
+  settle, ignores results still in flight from before, and adds a 'note:' line (review fix). Per quad d = (A1 + A2 - B1 - B2) / 2; the
+  table shows the mean of the two quads, ± half their gap, and the pass most of it was in.
+- Sharpness sweep on the ground leg: each RES_STEPS level held 2 s (first 20 frames dropped), picture-pass and
+  all work at full clock, and a fit `picture pass = A ms + B ms per MP`.
+- Rehearsal: 6749 frames = **3 min 45 s** of virtual time (ground leg 112 s, climb ~15 s, hold leg ~96 s); 4 min
+  with the 15 s settle when no levels are remembered.
+- The full benchmark keeps its ladder, fixQuality and one-off switch-off table, but that table now pushes work at
+  full clock (busy x clock, probe excluded) instead of the time to the GPU's finish (pic-1 sceptic's fix); its label
+  says so. Every run sets governor.benching = true; 'full' calls governor.resetLevels?.().
+
+**Tests**: `tools/tests/bench-costs.test.mjs`: abba() (sign, mean, steady drift cancels exactly, spread, a missing
+block), fitLine, the scripts (both legs, every part, no casts; the check has no parts block), the 300 m hold flown
+by the real Player and pilot (reaches it in ~13 s, stays 280-320 m, drifts 10 m calm / 82 m in a 6 m/s wind over
+2 min), a whole synthetic Costs run through Benchmark (clock wandering 55-100 %, results two frames late: a 2.0 ms
+part reads 2.00, 0.25 reads 0.25, a -0.5 ms 'rest' reads -0.50 in sim, a dead switch reads 0.00; the sweep fit
+recovers 8 ms/MP), zero info() calls per frame, and bench-path garbage under 64 B/frame (with --expose-gc).
+
+#### Not done / limits
+- The page-work marks are `performance.now()`, coarse on Android (~0.1 ms): read the means, not single frames.
+  In the dry rehearsal engine.frame is stubbed, so the engine parts read 0 there.
+- No encoder-call counter (optional in cpu-9). No shader-section flags, no split passes, no 1000 m leg (deferred
+  by the plan).
+- The parts are the engine's switches as they are: 'terrain' off also hides plants and flowers (engine.js draws them
+  only when land pieces are in view), so the land's line includes what stands on it; the report says so.
+- Before plants-folk, land-lod and sim-tiles merge, farLand, trees, groves, folkNear, folkFar and rest have no
+  switch behind them and read about 0 ms (folkNear/folkFar are read with `!== false` by plants-folk; rest only
+  where `'rest' in sim`).
+- Flicker: parts toggle once a second during the Costs run only (the hint says 'measuring').
+
+#### What the owner's next Quick check should show
+- No 'what each part of the picture costs' block; no hitches or quality changes at 00:24-00:32.
+- A `page work by part` line, the simulation's per-run ms, and a `census:` line.
+And a new Costs report (if asked for): two tables of 12 parts (ground, 300 m), a sharpness line with
+'picture pass = A ms + B ms per MP', 'errors: none'.
+
+#### For the coordinator (merge last, as planned)
+- main.js, conflict-prone: the import line (costsScript), `pageW` after `benchLevels`, onResult (231-234), the five
+  mark lines in frame() (followWindow, folk.update, folk.fill, engine.frame, governor.update), bench.record's
+  last argument, startBenchmark (PART_NAMES above it; hooks ref, freezeQuality, setCostPart, ready, setRes,
+  census, quality, partNames). After the governor package: `governor.ref`, `governor.benching`,
+  `governor.resetLevels` are read with fallbacks; if knobs move to knobs.js, `governor.knob('resolution')` must
+  still exist (setRes falls back to engine.setResolution otherwise).
+- engine.js: 5 single lines (frame top, after folk.prepare, before the final pass's view, around submit). If
+  ground-shader changes line 393 or plants-folk adds lines near 383, the marks keep their meaning as long as
+  `pm[1]` stays after folk.prepare and `pm[2]` before getCurrentTexture.
+- timer.js: ground-shader uses timer.compute unchanged; its 'pass: far light' slot falls in the 'other' group in
+  the Costs table and counts in busy; ran flags keep idle frames out of per-run averages.
+- sim-tiles: tileCensus() must return {waterDry, waterTiles, marksQuiet}; sim.rest must be writable.
+- After the merges, run `node tools/bench-dry.cjs costs` and check every part line is there; then the three check
+  rehearsals.
+
+### Package `governor` (round 1, performance) — notes
+
+Branch `ccr-b27f577a-uc4k9k-governor`, from `ccr-b27f577a-uc4k9k` at 08a1da8. Findings: gov-1, gov-3, gov-5, gov-6
+(part c and per-place memory), gov-8, cpu-4, pic-10 (the knobs), sim-3 (the governor's half: the 16-reading mean;
+moving `clockSlot` off water depth is sim-tiles' line 295).
+
+#### What changed
+
+**src/core/governor.js**
+- **Clock (gov-1, sim-3).** `lastRef` is the mean of the last 16 accepted readings of the reference stage (was a 0.7/0.3
+  average); `ref = min(ref, lastRef)` once 16 are in (was a 0.02 creep on every dip). `clock` is now a getter
+  (`min(1, ref/lastRef)`); `ref` stays a field. Both are what `measure` reads.
+- **Held readings (gov-1 d).** A reading is held (not accepted) while the newest 4 readings are more than 25 % slower
+  than the 4 before them *and* the rest of the GPU's work (busy minus the reference stage) grew by less than 0.4 of
+  that. The time power and portals slow only that stage; a real clock drop slows every stage alike. The 1-3
+  readings that began a hold are taken back. Not judged in the 8 frames after a knob changes. A hold longer than
+  240 readings (8 s) is taken as a real change and the readings are accepted.
+  - **Deviation from the plan** (which said "3 s medians of lastRef and busy"): with medians, the clock drop that
+    follows a big saving (the phone clocks down once the load falls, and the rest of the work grows back to where
+    it was) looked exactly like the time power. The test "start at 2.2 x the ceiling" read work 26-70 % too high for
+    8 s and stepped the simulation down for nothing. The short before/after comparison tells the two apart.
+  - Busy minus the stage is used rather than busy itself, so the rule does not depend on whether the stage's extra
+    time counts as "busy unchanged" (the test runs both ways).
+- **Cap guard (gov-1 d, DVFS lag).** A step-up trial never lowers the cap if a reading was held during it, or if the
+  clock is under 0.85 of its highest in the last minute (`clockMax`, from 30-frame maxima). While the clock lags
+  like that, a step-up that looks saturated is extended by 30 frames, at most twice. (Saturation outside a trial
+  still lowers the cap: that is how heat is learned; the guard there broke the "hotter still" test.)
+- **Review fixes (round 1).**
+  1. Hold check blind spot: the check used to be off for 8 frames after every change, so a slowdown that began
+     inside that window was accepted for good. Now, after a step down, the newest 4 readings are compared with the
+     moment of the change. A clock drop keeps the ratio of the stage to the rest of the work (less the step's
+     saving); a power slows only the stage, so it is held when the stage is 25 % slower and the rest/stage ratio fell
+     below 0.75 of what it was. After a step up there is no window (the normal test is safe there). Only jumps keep a
+     short window. Test 11b: the power starts 3 frames into a step-down trial. Pushed code: 5 false step-ups and a
+     5.3 ms learned saving. Now: 0 step-ups, largest learned saving 0.86.
+  2. Unsteady step-downs are no longer simply kept. One is kept only if work clearly fell; otherwise it is put back,
+     nothing is learned, `uselessFor` is untouched, and that knob rests 3 s (doubling while this repeats, at most a
+     minute) so the next step tries another knob instead of pumping this one. Test 13b (the -0.5 ms knob while
+     looking about every 60/120 frames): the knob was down 2990 frames, now 160/64. Swinging round: 10 changes, work
+     9.6, nothing learned.
+  3. `saveLevels` saves a knob under trial at the level it came from. Loaded levels are clamped to [default,
+     default+3]: a remembered level never makes the start more expensive.
+  4. `window.__game.play` pauses the frame loop before loading (play() unpauses at the end).
+- **Review fix (round 2, behaviour lens).** After an overload jump the jumped knob was blocked for the usual
+  back-off (150+ frames). Its step costs were never learned, and the 0.5 ms first guess is pessimistic for
+  resolution's low steps. So when a short overload ended, the spare capacity went to other knobs and resolution
+  stayed at its floor. Now the jumped knob is blocked only for the judging window (4 + 12 + 30 frames). Until it is
+  back at its level from before the jump, its step up may come once it fits under the step-down line (0.9 x
+  ceiling), in its normal turn by look per ms. Test 15b (2 s of +12 ms after settling): pushed code: resolution
+  stayed at 6 for the rest of the run. Now: back at 3 about 10 s after the overload ends; clouds' cheap step comes
+  first by look per ms, and the simulation steps up only after resolution is back.
+- **Context (gov-5).** `setContextSource(fn)`: once per update `fn(ctx)` fills one reused object `{above, x, z, yaw,
+  casting, place}`; knobs may have a `context(ctx, knob)` hook. A work-judged trial is *unsteady* when, during it, the eye
+  moved more than max(40 m, 0.5 x above), turned more than 30 degrees, or casting changed. Then nothing is learned and
+  `uselessFor` is untouched.
+  - Unsteady step-downs: see review fix 2 (put back unless work clearly fell, with a per-knob rest against pumping).
+    The flight test shows that at 300 m and 30-77 m/s trials still conclude (8 conclusive, 0 unsteady).
+- **Ranking (gov-3, gov-5).** Step-down picks the lowest `loss / max(gain, 0.05)`; step-up picks the highest among knobs
+  whose learned cost fits. `gain` is the learned saving, or until measured the knob's `rankGain` (1 by default). So
+  the designed order (by loss) holds until savings are known, and a knob found to save nothing sinks. A conclusive
+  "saved nothing" now records the measured saving (clamped at 0). Its wait doubles, or quadruples if the step made
+  things worse. Every knob's look losses are unchanged.
+- **Overload jump (gov-6 c, cpu-4).** When work > 1.4 x cap and no trial runs, one knob jumps: the one whose whole jump
+  loses least look per ms it should save. Resolution jumps straight to the level whose pixels fit (MP x cap x fill /
+  work, using the knob's `pixels` table). Work is taken as all per pixel, so this under-cuts and never over-cuts.
+  Other knobs jump up to 3 levels, as many as their savings say. It is judged after 4 + 12 frames. Overload steps
+  are kept without learning, except that a single step that clearly saved nothing in a steady scene is put back.
+  After a jump the governor waits 30 frames, so the phone can clock down before the next trial is judged.
+  `work` is now averaged only over readings taken since the last change settled (4-24 of them), so no decision
+  still sees the frames before a jump.
+- **Remembered levels (cpu-4, gov-6 per place).** When `ctx.place` changes, the governor saves the current levels to
+  `localStorage['biomesss.levels.<place>.<KNOBS_VERSION>']` (try/catch), goes back to the defaults, and loads the new
+  place's levels. Each loaded level is clamped to between the knob's default and 3 steps below it. Levels
+  are also saved at most every 10 s while they change, and by main.js just before a new Governor replaces the old
+  one (play() makes a new one per place). Nothing is loaded or saved when `memory` is off, while `benching`, while
+  disabled (`?nogov`, `fixQuality`), or before the place is known. `resetLevels()` puts every knob back to its
+  default and forgets this place's entry. `benching` is a plain flag.
+  - **Interpretation:** the plan says "benching (no trials, no saving)". I made it "no remembered levels loaded or
+    saved". Stopping trials would freeze the Quick check at the default levels, and the Quick check exists to show
+    the governor working. Freezing for the Costs run is `enabled = false` (measure's freezeQuality).
+
+**src/core/knobs.js (new)**: `KNOBS_VERSION = 1`, `addKnobs(governor, engine, {params, resSteps})`, and
+`memoryAllowed(params, software)` (the skip list, shared with the test). The table keeps the same levels, losses,
+kinds and first-guess gains as main.js had. New:
+- `resolution` gets `pixels = resSteps²`.
+- `plants` also sets `engine.treeLetGo = [1, 1.25, 1.6, 2]`.
+- New `far` knob (kind work, levels 0-2): `engine.landDetail = [1, 0.8, 0.65]`, `engine.groveReach = [1, 0.6,
+  0.35]`, `engine.farFolk = [0, 1, 2]`. Its loss is [3, 6] on the ground and [0.8, 2] above 150 m. Until its
+  saving is measured it ranks as 0.32 ms a step on the ground and 1 ms above 150 m. So on the ground it comes after
+  resolution's last step (9) and before the simulation's coarsening (10). High up it comes first.
+- `?sched` is applied here.
+
+**src/main.js**
+- Lines 189-204 (now 190-207): `governor.saveLevels()` on the old governor, then the new Governor with
+  `version: KNOBS_VERSION, memory: memoryAllowed(params, gpu.software)`, then `addKnobs(...)`. The context closure
+  fills ctx in place: world x/z (camera + window corner), yaw, height over the land, casting (`powers.active >= 0`,
+  or a new cast since the last frame) and `map.meta.id`. It also sets `governor.benching = true` whenever a bench
+  exists. The `?nogov` line is unchanged.
+- Line 563 (now 565): `window.__game.play`.
+- **Outside my lines:** one import line at the top (`import { addKnobs, memoryAllowed, KNOBS_VERSION } from
+  './core/knobs.js'`). There was nowhere else to put it.
+
+**tools/tests/governor.test.mjs** imports the real table (knobs.js) on a stub engine. RES_STEPS comes from engine.js.
+`GOVERNOR=<path>` runs it against another governor module (that is how the "old" column below was made). All 11 old
+cases kept, 17 new ones (28 lines of output, all PASS).
+**tools/levels-test.cjs** takes a place argument (`lab` default; other places use two sizes, since they are slow on
+the software GPU) and honours `PORT`. **tools/tests/place-change.js** is new.
+
+#### Numbers (simulated phone, node; same seeds; old = governor at 08a1da8 with the same knob table)
+
+| scenario | old | new |
+|---|---|---|
+| start at 2.2 x the ceiling (work 24.4, resolution 2): frames until work is under 11 | 357 (11.9 s) | 45 (the governor's first frame: one jump 2 -> 6) |
+| time power, ref x2.3 for 6 s, busy unchanged: step-ups / learned / cap | 5 step-ups, gains learned | 0 / nothing / 11 unchanged |
+| same with the stage's time in busy | 5 step-ups | 0 step-ups (some steps down: the frame really is heavier), cap 11 |
+| DVFS lag 60 frames, a heavy picture: lowest cap | 9.2 | 11 |
+| knob saving -0.5 ms, at the floor: tries in 3 min | 3 | 2, never kept |
+| walking, far knob stepped while resolution had room | 273 frames | 0 |
+| swinging round during trials: savings learned from moving scenes | 10 | 0 (9 marked unsteady) |
+| flight at 300 m: far stepped first | frame 239 | frame 44 (first step), 8 conclusive trials |
+
+Governor CPU in node: 0.30 µs a frame (old 0.18). Allocation over 100k frames on the same input: 5.1 B/frame (old
+6.5); it comes from the trial objects, made once per change. The context closure allocates nothing.
+
+#### Browser checks (this container, software GPU)
+- `node tools/tests/governor.test.mjs`: all 23 PASS. `flight.test.mjs` and `powers.test.mjs`: all passed.
+- `node tools/levels-test.cjs` (lab, 4 sizes): ok, 20 settings each. `node tools/levels-test.cjs prairie`: ok, 24
+  settings each (all six knobs, all levels, no graphics errors).
+- `place-change.js` (`?place=prairie&govmem=1`): prairie -> desert -> test -> snow in one page. No errors, and the old
+  engine is destroyed each time with no validation errors. Exactly one key per place
+  (`biomesss.levels.{desert,prairie,snow,test}.1`). The test place arrives at the default levels (it has no plants
+  knob, so 5 knobs).
+- Pictures at 1204x540, `?place=prairie&nogov`, start view and views-high at 60 m: before and after are the same within
+  run-to-run noise. Pixels differing by more than 15/255: start 508 of 650k; 60 m out 1426, before vs before 984;
+  60 m down 5006, before vs before 3974. Level 0 is unchanged, and the new engine properties are not read yet.
+  Triangles: start 829k (826k before, folk moving), draws 455 (456).
+- Rehearsals: `bench-dry.cjs check`, `&benchplace=snow` and `&benchplace=desert` each end `errors: none`.
+
+#### What the owner's next Quick check should show
+- The start: one quality change in the first 2 s ("resolution 2 > 6: far over the work ceiling") instead of ten
+  changes over 11 s, and no start hitches from overload. Remembered levels are not used in benchmarks, so every
+  Quick check starts from the defaults.
+- Under the time power (the pond part): no "spare capacity" step-up, and the ceiling stays at 11 (not cut to 8.1).
+- Fewer "saved nothing, put back" lines that repeat, and "far 0 > 1" lines in flight once land-lod and plants-folk
+  read the far properties. Until then the far knob saves nothing measurable and sinks after one try.
+- In play (not benchmarks), a second visit to a place starts from the levels it settled on last time.
+
+#### Risks
+- The hold rule is a guess about the phone: it holds when the reference stage slows by more than 25 % within 4
+  readings while the rest of the work grows less than 0.4 of that. A real clock drop at the same moment as a
+  load drop of 30 % or more could be held for a while. The error is safe (work reads too high, so quality is cut
+  needlessly), lasts at most 8 s, and is not judged in the 8 frames after a knob change.
+- An unsteady step-down that happened to coincide with a lighter scene is kept, and is undone only when there is
+  room for a step-up.
+- Remembered levels from a hot session start the next visit lower, by at most 3 steps per knob. Step-ups restore
+  them within seconds once there is room.
+- The far knob's `rankGain` (0.32 ground, 1 high) is a first guess, chosen to keep the plan's order. Learned savings
+  replace it within a session.
+
+#### For the coordinator when merging
+- **main.js**: my edits are the import line (top), the block at 190-207 (governor creation, addKnobs, context source),
+  and `play:` at the start of the `window.__game` line. plants-folk adds one line before 225, measure edits 231-234
+  and startBenchmark, and window-move edits followWindow. None of these overlap, but the line numbers shift by +3
+  after my block.
+- **Interfaces as written in the plan:** `governor.ref` (field), `governor.clock` (getter), `setContextSource`,
+  `resetLevels()`, `benching`, `enabled`; `KNOBS_VERSION` and `addKnobs` from core/knobs.js; engine.treeLetGo,
+  landDetail, groveReach and farFolk (set by the knobs, read with `??` by land-lod and plants-folk); `?govmem=1`;
+  `window.__game.play`.
+- measure should keep calling `governor.force(...)` / `enabled = false` as now. `benching` only stops the
+  remembered levels.
+- sim-tiles moves `clockSlot` (engine.js 295). Nothing in the governor depends on which stage it is.
+
+### Package ground-shader (round 1, performance): notes
+
+Branch `ccr-b27f577a-uc4k9k-ground-shader`, from `ccr-b27f577a-uc4k9k` at 08a1da8 (development branch merged in
+before reporting). Findings: phone-pic-4, pic-5, pic-2 (bake: **deferred**, see below), gov-9; plus the audit's
+merge-1 / afar-4 (far light mirrored at the world's rim), which the coordinator added, in its own commit.
+
+#### What changed and why
+
+**painted.js (ground's fragment shader): exact gates.** Each gate skips work whose result is multiplied by exactly 0
+(or added as exactly 0) where it is skipped, so the picture is bit-identical (proved below, not just "within 2/255").
+- Tall grass from afar (pic-4):
+  - the 7 m dry octave (1 flNoise = 4 hashes) only while `px < 6` (its weight `1 - smoothstep(2, 6, px)`);
+  - the patchwork `grassPatch` (4 crownHash, 4 exp) only while `px > 0.15` (its weight `smoothstep(0.15, 0.8, px)`);
+  - the gust block (4 flNoise = 16 hashes) only while `wl > 1 && 0.3 < px < 60`. Its two outputs are sheen (weighted
+    by `smoothstep(1, 7, wl)`, `1 - smoothstep(25, 60, px)`, `smoothstep(0.3, 1.5, px)`) and gustK, whose one other use
+    (the flowers, about line 856) is weighted by `smoothstep(0.3, 1.2, px)`. The test is on these factors, not on
+    `sheen > 0` (which needs the noise), as the sceptic said.
+  - floraLean's 2 flNoise stay: no factor of it is ever exactly 0, so it cannot be gated exactly.
+- pic-5:
+  - the rock streak (2 noise samples) only where `rockAmt > 0.01 || (L.y > 0 && slope > 0.6)`: its uses are the rock
+    branch and the snow on steep faces (`faceS > 0` iff `slope > 0.6`, times `smoothstep(0, 0.03, L.y)`);
+  - the sky in wet ground's shine (`skyColor` = skyBase + the disc) only where `shine > 0`, the sky in glass (skyBase)
+    only where `glass > 0`. skyBase evaluations per ground pixel go from 3 to about 1.0-1.9 (the one left is the air's,
+    in airBetween; "evaluate it once and reuse" is impossible, the three look along three different directions);
+  - (a near-eye far-light skip, exact but almost never firing at the places' suns and costing 4 loads for its box,
+    was dropped after review: the ground reads farLightAt on every pixel as before)
+- Crown wash (`farW`) and the palms' leafy shade: `dist * F.misc.w * max(F.fine.w, 1.0)`, so they follow the tree
+  let-go that plants-folk will write to u[87]. Today u[87] is 0, which reads as 1: no change (exact).
+
+**device.js / util.js (texture limit).** device.js requests `maxSampledTexturesPerShaderStage = min(24, adapter)` (16
+with `?tex16`), logs `sampled textures per shader: adapter A, device D, used U`, and gives `gpu.texLimit`; engine.js
+sets `engine.texLimit` from it (for measure's census line). util.js: `setTexLimit`, `sampledLimit(label)` (17 only
+for the pipeline labelled `terrain` and only when texLimit >= 17; 16 for everything else) and `checkPipeline`, which
+sums every bind group layout of a pipeline (a stage sees all groups at once) and is now called by `renderPipeline`
+and `computePipeline`. Every pipeline passes it today (terrain: 16 fragment textures, 15 in group 1 + tSkyPic).
+BRIEF.md has the one line about the 17th texture.
+
+**The bake (pic-2): deferred, not shipped.** This container's adapter (SwiftShader) offers 16 sampled textures and
+the device grants 16 (checked with `requestDevice({ requiredLimits: { maxSampledTexturesPerShaderStage: 24 } })` →
+16), so a 17-texture terrain path cannot be tested here, and the plan says not to ship it untested. The plumbing it
+needs (the limit request, engine.texLimit, the per-pipeline check that allows 17 for terrain only when granted, the
+BRIEF line) is in. No landbake.js, no binding 22.
+
+**Far light (gov-9, destroy, merge-1).**
+- engine.js: 'pass: far light' is appended to the timer names (after 'pass: cloud history'), `this._tFarLight = nS +
+  5`, and the frame calls `farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight)`. encode takes
+  `(enc, sunDir, now = false, timer = null, slot = -1)` and passes `timer.compute(slot)` as the pass descriptor only
+  when it really encodes a pass; on idle frames it returns before that, so the slot's ran flag stays false and its ms
+  0, and busy (the sum of ran slots) now includes far light whenever it runs. timer.js is unchanged.
+- `FarLight.destroy()` (buffer, uniforms, the three textures) and `this.farLight?.destroy()` in engine.destroy.
+- merge-1 / afar-4 (separate commit 21844e5): `farLightCell` mirrors its index beyond the world's edge exactly as
+  worldCell does, and only for cells outside the world (a branch, so no integer division on the common path).
+
+**tools/tests/ground-gates.js (new).** Imports the ground shader's own source (serve the repository root), counts per
+pixel by instrumenting it (texture reads, flHash, crownHash, skyBase, far-light cell loads; fieldBilinear counted as
+its 4 loads), draws it over the view just shown into a float picture with the engine's own buffers and bind groups,
+and reports means per path (window, edge band, beyond), within/beyond 60 m, and for grass pixels by pixel size.
+`&ab=/src0` also draws another checkout's shader and this one, uninstrumented, with the very same inputs, and compares
+them pixel by pixel (the game's own picture differs between runs: clouds move with the clock, the player's footing
+wobbles). `&gatesrc=` picks the source counted. tools/tests/far-edge.js (new): prairie, 1400 m, clouds off, over the rim.
+
+#### Numbers (this container; counts are true on any device)
+
+Exact A/B, old shader (08a1da8) vs new, same frame, same inputs, every ground pixel of 1204x540:
+| place | ground | 300 m | 1000 m |
+|---|---|---|---|
+| prairie | 409641 px, 100 % identical | 414325 px, 100 % identical | 398543 px, 100 % identical |
+| desert | 414162 px, 100 % identical | 423718 px, 100 % identical | 404899 px, 100 % identical |
+| snow | 617234 px, 100 % identical | 544654 px, 100 % identical | - |
+(maxAbs 0 everywhere: bit-identical, including with the far-light skip.) With the rim mirror added, prairie 1400 m:
+91.4 % identical; the rest, the mirrored land past the rim, changes by up to 20/255 (the stripes going).
+
+Per ground pixel, prairie, old -> new (mean over the ground of each view):
+| view | tex reads | flHash | crownHash | skyBase | far-light loads |
+|---|---|---|---|---|---|
+| ground (2 m), all | 22.5 -> 20.5 | 72.1 -> 59.2 | 4.1 -> 1.4 | 3.0 -> 1.9 | 4 -> 4 |
+| 300 m, all | 27.9 -> 26.1 | 35.1 -> 30.8 | 4.9 -> 4.9 | 3.0 -> 1.2 | 4 -> 4 |
+| 1000 m, all | 41.0 -> 39.2 | 34.4 -> 26.2 | 6.1 -> 6.1 | 3.0 -> 1.5 | 4 -> 4 |
+| far grass (px > 60), 300 m | 36.1 -> 34.5 | 36 -> 16 | 7.6 -> 7.6 | 3.0 -> 1.5 | |
+| grass px 6-60, 300 m | 29.8 -> 27.9 | 36.1 -> 32.1 | 5.0 -> 5.0 | 3.0 -> 1.2 | |
+| grass px < 0.3, ground | 22 -> 20 | 75.5 -> 59.5 | 4 -> 0.6 | 3.0 -> 2.0 | |
+(flHash near the eye includes the flowers' dabs. Far grass: 36 -> 16, not the plan's "at most 12": the remaining 16 are
+the 173 m and 31 m dry octaves and floraLean, none of which has an exactly-zero factor; making them cheaper changes the
+look.) Snow: no grass hashes; skyBase 3 -> 1.5 (ground), 1.1 (300 m).
+
+Pictures (1204x540, before = 08a1da8 on its own server, after = this branch): views-prairie (start, tallgrass, pond,
+knoll), views-far at 2/300/1000 m in prairie, desert and snow, views-high 300/1000 m (prairie), views-desert, views-snow,
+?place=test at 2/60/300 m. Differences match the run-to-run noise of a second "before" run (build-number label ~0.1 %
+of pixels, moving clouds, one bad desert placement in the first before run); the exact A/B above is the proof.
+Far edge before/after/difference: `notes/ground-shader/edge-1400m-before-after-diff.jpg`.
+
+Expected phone gain (unchanged from the plan's sceptic-sized range): about 0.3-0.5 ms of ground fragment work at full
+clock (grass gates mostly from the air; the sky gates everywhere on dry ground, 2 skyBase per pixel fewer; the streak
+2 samples fewer off rock). Flight: no bake, so not the 1-3 ms. gov-9: 0 ms, but 'GPU at work' is complete after moves.
+
+Checks run after merging the development branch (8add967): flight, powers and governor unit tests pass; bench-dry
+check, &benchplace=desert and &benchplace=snow all end 'errors: none' (0 hitches over 50 ms). This container's GPU has
+no timestamp-query, so no timer slots are listed in its rehearsal at all: 'pass: far light' in the slot list and in
+busy can only be seen on a device with timestamps (the phone). ?tex16 loads and draws the same picture.
+
+#### What the owner's next Quick check should show
+Nothing different to the eye (except: no light streaks over the land past the world's edge from high up). The timer
+list gains 'pass: far light', non-zero only for a few frames after each window move or sun change, and it is now part
+of 'GPU at work'. The census line can print engine.texLimit (measure's): on the S23 expect `device 24` (the phone
+offers 48) while every shader still uses at most 16.
+
+#### Known limit (review finding, left for later)
+Past the world's rim the far light is mirrored as the land is, but the sun is not: the r channel (sunlit, all land
+casting) puts a mirrored hill's shadow on its sunward side along one axis. b (sky openness) and a (ridge/gully) are
+symmetric and correct. It lies 10 km and more out in the haze and is far better than the old stripes. Fix later: mirror
+b and a only and read r (and g) as 1 past the rim.
+
+#### Risks
+- The gates are exact by construction and the A/B says bit-identical on this GPU; a driver that reorders float maths
+  differently could differ by an ulp, nowhere near 1/255.
+- Requesting 24 sampled textures: legal wherever the adapter offers it; nothing uses more than 16 yet. ?tex16 forces 16.
+- The far-light buffer grew by 16 bytes; anything copying it should copy n*n*4 bytes of cells (far-light-map.js does).
+
+#### For the coordinator when merging
+- engine.js lines touched: the far-light load line (+1 line: texLimit, ~146), the timer names (288) and a new line after
+  289 (`_tFarLight`), the farLight.encode call (393), destroy (+1 line). measure owns timer.js and the bench: it should
+  read 'pass: far light' by name (the slot index is nS + 5).
+- painted.js: vs untouched (land-lod's). Gate edits at the rock streak (~590), grass (~677-700), crown wash farW (~881),
+  far light / leafy (~987-990), shine/glass (~1016-1024). The crown wash reads `max(F.fine.w, 1.0)` as the plan says.
+- farlight.js FAR_LIGHT_READ has a mirrored farLightCell; the bake, if a later round does it, must
+  mirror too (or use a mirror-repeat sampler).
+- util.js renderPipeline/computePipeline now call checkPipeline; a package adding a pipeline whose groups together
+  exceed 16 fragment textures will now be stopped while loading (that would draw nothing on the phone).
+- The adapter's limit is 16 here, so the 17-texture path stays deferred: say so in the round's notes.
+
+### villages-life (round 1, quality package)
+
+Findings: near-4, near-6, near-10, afar-8, integ-8 (AUDIT-227.md; the sceptics' better fixes were used).
+Branch `ccr-b27f577a-uc4k9k-villages-life`, from c514b3d.
+
+#### What changed and why
+
+**near-4: one rule for a house, far and at wake** (src/game/villages.js, src/game/folk.js `_fits`).
+- New `houseFits(r, L, hx, hz)` in villages.js: the middle and four corners of the footprint, rise of 3.5 m or
+  less, no water or lake ice (> 0.05), canopy 0.45 or less; middle off rock (< 0.6) and clear of the giant flowers.
+  `r` is either reader (the coarse world far off, the map as built in the window).
+- `checkLayout` marks houses with it (it used to test the middle only, for water, rock and giants), and
+  `folk._fits` is now `map.inside(hx, hz, 8)` plus `houseFits(this._reader(), ...)`. So the houses drawn from afar
+  are the houses built when the village wakes. (The one new thing at wake is the rock test, which the far test
+  always had; layouts sit on land with little rock, so no probe village lost a house to it.)
+- `layout()` records which house a spoke path (square, road/shore, scatter) or kitchen garden belongs to
+  (`p.house`, `f.house`). checkLayout marks them not-ok when their house is not ok, so no path runs to nothing.
+- Fences are kept per field: `lay.fenceAll` holds every fence segment with its field (`e.f`), and checkLayout puts
+  the segments of the fields that can lie in `lay.fences` (`lay.fenceOk` = any left). Before, one bad fenced field
+  hid every fence of the village. `_fillVillages` is unchanged: it still reads `lay.fenceOk` and `lay.fences`.
+- No nudging and no canopy clearing (the sceptic's advice).
+
+**near-6: livestock stay in their pasture** (folk.js `_beast` calm-goal branch, new `_stockApart`).
+- Stock of a village whose layout has a pasture or paddock (`lay.pasture`, unless checkLayout marked it not-ok)
+  pick a goal uniformly in its rotated rectangle, 2 m in from the fence. The 0.6 pull toward the village middle is
+  gone. Villages with no pasture (the desert) keep the old goal round the middle, without the pull.
+- `_stockApart(c)`: a pairwise push among one village's stock (gap 1.4 x body length, as herds use), used while
+  grazing/resting and walking calm. It returns a shared pair, so no garbage. No hard clamp: an animal that fled
+  just walks back to a goal inside.
+- The people branch of `_think` still has an unreachable stock clause (animals return earlier to `_beast`); left
+  alone.
+
+**near-10: people's idle poses follow bent time** (folk.js C[o+23] line for people, src/gpu/folkpose.js).
+- People's row 23 = `slot + 1 + min(slow, 7.99) / 16`. The poser reads `slot = Math.floor(row[r+23])` (it used
+  Math.round, which a fraction would have broken) and `slow = fract * 16`.
+- The poser's `dt` is multiplied by `slow` right where it is measured, so the clock (`m.time`: idle sway,
+  breathing, chores, turning steps) and every smoothing (spd, puff, turn, spin, blend) run at the time where the
+  person stands. The turn and spin rates are divided by the same scaled dt, so they are rates in that time. With
+  time stopped, dt is 0: the pose holds. The GPU never reads row 23 for people.
+
+**afar-8: a ragged forest edge in the snow world** (src/world/places/snow.js, pines). Stronger than the sceptic's
+numbers, on purpose (see below).
+- `edgeN = clamp(2.6 (0.6 gn(x/130) + 0.4 gn(x/62)), -1, 1)`: a 60-150 m noise from M's gradient noise, computed for
+  coarse and fine views alike. The x2.6 matters: the two-octave sum alone spans only +-0.36 (5th-95th percentile),
+  so the thresholds barely moved.
+- Wall side: `pines = ... slope < 0.95 ... smooth(0.75 + 0.20 edgeN, 0.35 + 0.25 edgeN, slope) ...` (was
+  `slope < 0.66`, `smooth(0.66, 0.36, slope)`). For n = +1, density at slope 0.65 / 0.75 / 0.85 is 0.97 / 0.65 /
+  0.26: tongues of trees up the wall. For n = 0 it is about 0.16 at slope 0.65; for n = -1 it is 0. The floor
+  (slope ~0.02) is unaffected for any n.
+- Floor side: where edgeN < 0, `bay = 1 + edgeN * smooth(0.05, 0.22, wide)`, with `wide` the slope over 36 m
+  each way (`Math.max(1, round(36 / cell))` cells, so one cell in the coarse whole, whose own cells are 21 m). It
+  climbs over the last ~30 m of floor before a wall, so bays of open snow reach in from the foot.
+- Why not the sceptic's exact numbers: transects across the trough at the start show the floor flat
+  (slope 0.01-0.05) right to the foot, then 0.6-0.7 at once, rising to 0.9 over ~100 m. With smooth(0.72+0.18n,
+  0.30+0.10n) and gate 0.90 (and even with n spread to +-1) the wall got 0.2-0.37 density at best and no bays.
+  Canopy cells > 0.45 rose by only 0.4 % (1 % with the spread), and the 300 m picture and the canopy map were
+  unchanged: still a straight-sided strip. No treeBand jitter (it does nothing on the floor).
+
+**integ-8: tools/horizon.mjs decodes the shore code** (depth = code > 4096 ? 0 : max(code, 0), as farlight.js
+waterOn; lake ice drawn in an ice colour). villages.js's raw > 0.02 test is left as it is (intentional).
+
+#### Numbers, before -> after
+
+- Houses drawn far (checkLayout ok, map reader) vs built at wake, every village within 3 km of the start whose
+  layout is checked on the map (probe: wakes each one, counts, puts it back to sleep):
+  - snow: home village 7 far / 5 built / 2 spokes to nothing -> 5 / 5 / 0.
+  - prairie: 11 / 11 / 0 -> 11 / 11 / 0 (home and the farm at 1 km).
+  - desert: 8 / 8 / 0 -> 8 / 8 / 0.
+  Only these villages lie inside the window within 3 km of the starts; the others within 3 km are off the map
+  and drawn from the coarse world, which now uses the same rule (they cannot be woken in a probe).
+- Whole worlds by the coarse reader (seed 7, node): houses drawn far prairie 684 -> 661, desert 121 -> 120, snow
+  153 -> 153; paths prairie 624 -> 602, desert 131 -> 130. These are houses that used to be drawn from afar and
+  vanish at wake (mostly canopy).
+- Livestock, prairie home village, 7 animals, pasture 23 x 53 m, 240 s of calm (CPU updates) then 200 simulated
+  steps: outside the pasture at 0/60/120/180/240 s: 0/1/3/4/6 -> 0/0/0/0/0; mean distance from the pasture's
+  middle 5.9/12.4/20.5/28.1/36.9 m -> 5.9/7.2/8.8/5.3/4.3 m; after the 200 steps 6 outside (37.2 m) -> 0 (4.1 m).
+  Closest pair later on: 0.5-6 m -> 1.2-1.8 m.
+- Time bubble (node, folkpose.js directly, 10 s of real time, idle): m.time at slow 1 / 0.25 / 0 / 3:
+  10 / 10 / 10 / 10 s -> 10 / 2.5 / 0 / 30 s.
+- Snow home map: pines 10189 -> 11077 (+888, +8.7 %); shrubs 7787 and grass 53653 unchanged; cells with canopy
+  > 0.45: 33515 -> 36932 (+10 %). (The sceptic's numbers alone: +377 pines, +126 canopy cells, no visible change.)
+- home-hash (snow): soil d870f17c14 -> 8f650749ba, plants 4c6f7c9419 -> affe38f960; damp, ground, ice, layers,
+  paint, sources unchanged. Prairie and desert identical. (No expected values are stored in home-hash.mjs or
+  coarse-match.mjs, and NOTES.md records none for snow after the world work, so there was nothing to update there.)
+- coarse-match snow: the same output before and after (it does not test canopy). A scratch check of canopy (mean
+  of 7 x 7 fine cells against each 21 m coarse cell, four windows plus the start): mean |fine - coarse| 0.022 /
+  0 / 0.019 / 0 / 0.039 -> 0.021 / 0 / 0.020 / 0 / 0.036. The new terms agree in both views.
+- Snow world villages: siting reads canopy, so a few spots in the snow world shift (still 40 villages; houses by
+  the coarse reader 153 -> 159). Far houses in the snow village pictures 88 -> 94 for the same reason.
+- Village pictures' counts (villages-view): prairie far houses 181 -> 175 (ground 395, fences 78, smoke 59,
+  awake houses 11: unchanged). Snow home village: fences 0 -> 17 (before, one paddock that cannot lie hid every
+  fence of the village; now only its own fence goes), ground rows 110 -> 109, awake houses 5 -> 5.
+- maps-stats snow: all well.
+- Phone cost: in the snow world, the pines up the walls fill plant chunks that used to be empty: the reviewer counted
+  +1-5 % plant instances, +10-18 % plant draw calls (66->73 at the start, 156->184 at the mouth) and +1-3 % triangles
+  at the views-snow standpoints. The plants knob (reach) turns this down; if draws matter on the phone, tighten the
+  edgeN > 0 tongue (the 0.20/0.25 dial). Elsewhere none per frame. CPU only at wake (a reader object per `_fits` call) and one 2-octave noise per cell
+  in the snow map build. The stock push is 3-7 animals x 3-7 per calm animal per frame.
+
+#### Pictures
+
+Committed (small, before above, after below), in notes/villages-life/:
+- `notes/villages-life/snow-canopy.jpg`: the snow home map's canopy round the start (1.2 km square, top down; left before, right
+  after; red dot the start). Before: a straight-sided green strip. After: tongues of trees up the left wall and
+  bays of open snow along the right edge.
+- `notes/villages-life/snow-300m.jpg`: views-air h300 in the snow world. Before: the valley forest is a dark rectangle with straight
+  sides. After: its edge is ragged (bays on the right, tongues reaching out at the lower left).
+- `notes/villages-life/pasture.jpg`: the prairie home village after 240 s of calm plus 200 steps, from above the pasture. Before: the
+  sheep stand among the houses by the square. After: they graze inside the fenced pasture.
+- `notes/villages-life/snow-village.jpg`: villages-view near, snow home village. The spoke that ran from the square into the pines
+  to the right is gone. Pines also now climb the valley wall behind it.
+Not committed (scratch): villages-view ground/home60/near in prairie (the same look before and after; only the
+clouds differ) and snow (home60 shows the fringe of pines up the left wall foot).
+
+#### What the owner's next Quick check should show
+
+Nothing in the numbers (no cost change). In play: in the snow start village no paths into the trees; sheep and
+horses grazing inside their fenced pastures; people in a slowed-time bubble moving their arms and heads slowly too;
+the snow start's valley forest with a ragged edge from the air and a few pines up the wall foot. In the snow
+home village the good paddock now has its fence.
+
+#### Risks
+
+- Fewer far houses in wooded villages (they now agree with what wakes): about 3 % of prairie houses.
+- The snow home map changes on purpose: +888 pines (+8.7 %) in the home map, some of them on the wall foot near the
+  start. Plants are a measured cost, so the plants knob covers them. If the owner finds the tongues too bold,
+  0.20/0.25 in the smooth() are the dial.
+- Snow world village spots shift a little (siting reads canopy).
+- A village whose pasture is marked not-ok keeps the old goal round its middle (no pull): its stock may stand among
+  houses as before.
+- Houses on rock (>= 0.6 at the middle) are now not built at wake either; none found in the probes.
+
+#### For the coordinator when merging
+
+- src/game/folk.js: my hunks are `_fits` (205-215 before), the import line (26), the calm-goal branch of `_beast`
+  (about 915-935) plus the new `_stockApart` just before `_chore`, and the one people line that writes C[o+23]
+  (about 1130). plants-folk also edits folk.js (warm(), far reaches, posing rate, Math.hypot replacements): if it
+  replaced the `Math.hypot` in my calm branch's `dd` line, keep its form.
+- Interface: C[o+23] for people is now fractional (slot + 1 + slow/16). folkpose reads it with floor. plants-folk's
+  half-rate posing is fine: pose() measures its own real dt per mind (now - m.t0, clamped to 0.2 s) and scales it.
+  If plants-folk raises that 0.2 s clamp or skips pose() for longer, the clamp is what to check.
+- villages.js `checkLayout` now reads `lay.fenceAll` (set by `layout()`); any other code building layouts by hand
+  must set it.
+- The snow home map hashes change (soil, plants): expected.
+
+### Package `window-move` (round 1, performance): notes
+
+Branch `ccr-b27f577a-uc4k9k-window-move`, from `ccr-b27f577a-uc4k9k` at 08a1da8. Findings cpu-1, cpu-2, cpu-3
+(`tools/workflows/phone-findings.md`, phone-cpu-1..3).
+
+#### What changed, and why
+
+The phone's report showed window moves of 57-104 ms of page work on one frame. In node with a mock GPU the move
+frame cost 45-57 ms warm and 65-110 ms cold here, with makeRect's per-cell closures about 70% of it and
+stream.move's 50 MB of memmove most of the rest. All of that work is now either faster or done ahead of the move,
+a couple of ms per frame. The move frame itself only swaps array references and uploads bytes that are already
+built.
+
+1. **`sim.makeRect`: one plain loop per field** (`src/gpu/sim.js`, `_rect`). There are no closures, the arrays are
+   hoisted, and the 32-bit floats are read as their bits through a cached `Uint32Array` view. They are turned into
+   16-bit floats by `h16`, the same integer code as `toHalf`. `b / 255` comes from a 256-entry table, and
+   `Math.round(255 * Math.min(1, x))` becomes `x >= 1 ? 255 : x > 0 ? (x * 255 + 0.5) | 0 : Math.round(255 * x)`
+   (it is exact, see the test). The `makeRect(name, fn, depth, r)` and `writeRect` signatures are unchanged.
+   `makeRect` calls `_rect(this.map, ...)`, and `_rect` can also read another map of the window's size.
+   `tools/tests/makerect.test.mjs` compares it byte for byte against the old code (embedded verbatim) and passes:
+   756 cases, 239 MB. It covers every field and picture, whole-window and strip rectangles in both directions on
+   both axes, odd rectangles, the prairie and snow home windows, and made-up data with NaN, -0, negatives, values
+   above 1, tiny values, huge values and missing optional arrays. A deliberately wrong rounding makes it fail.
+2. **Everything a move needs is made at load** (`sim._loadMove()`, called from one new line right after
+   `this.reset()` in `load`). This covers the 'particles move', 'changes' and 'house fuel' pipelines, made with
+   `createComputePipelineAsync` in parallel and awaited before load returns ('house fuel' keeps layout 'auto' and
+   still uses `getBindGroupLayout(0)` when its bind group is made). It also makes the three scratch pictures, one per
+   format of the stills, in `this.scratch` (so `engine.shift`'s `sim.scratch['rgba8unorm']` still works), and
+   shiftUBO plus the census and fuel buffers and atlases in `this._moveRes`. The same objects keep their old names on
+   the Sim, so today's `destroy()` still frees the fuel and census ones. `grep -n 'createComputePipeline(' src/gpu/sim.js`
+   finds nothing. In a browser run on the prairie, `sim.scratch` = [r32float, rgba8unorm, rgba16float] and
+   `sim._moveRes` = [shiftUBO, cBuf, cRead, cUBO, fuelTex, fuelTexL, fuelBuf, fuelBufL], with all three pipelines
+   present, at 0 moves.
+3. **The work is spread over the frames before the move** (cpu-2 and the plan's task 7). The harness showed that the
+   plain loops alone still leave about 26-29 ms on the move frame, far above "a few ms". So after `stream.prepare`,
+   `followWindow` now spends up to `AHEAD_MS = 2` ms of page work per frame on two jobs before it moves. The order is
+   ready, prepare, the jobs, then one frame that does nothing more, then keepReady (the census and the copy of the
+   changed pieces about to leave), then the move. So the snapshot of what the player changed is still taken a
+   frame or two before the move, as before, and the move never shares a frame with ahead work:
+   - `stream.ahead(map, x0, z0, until)` builds the window's arrays as they will be after the move, in back buffers
+     (`stream.next`): ground, layers, soil, paint, ice, bloom, bloomKind, tall, damp, then cover. Each band of rows
+     is about 0.5 MB: the rows that stay are copied shifted from the map, and the incoming cells are copied from the
+     tiles. Cover comes last, worked out from the new layers and ice where the tiles come in, exactly as move() did.
+     On the move frame, `stream.move` swaps the references in `map`, and the old arrays become the spares for the
+     next move. If no finished job matches, it moves the arrays the old way. Every reader fetches `map.X` afresh
+     (I grepped `src/`: folk, flowers, engine, main and sim only keep local copies inside a call), so swapping is
+     safe.
+   - `sim.shiftAhead(stream.next, dx, dz, until)` works out the bytes of every strip the move brings in, in pieces
+     of at most 32k cells, from `stream.next`. `sim.shift` uses them only if the map then holds exactly those arrays
+     (identity check), the move is the same, and the world was not reset since. Otherwise it calls makeRect as
+     before. Writes go in the same order as before, and `_restore` (KEEP) still writes after the strips.
+   `tools/tests/move-harness.mjs --check` compares every move with the old way, all at once, byte for byte: every
+   map array, every strip written to the GPU, and flowers' grown blocks. Every other move also abandons a job first
+   and reuses its half-built arrays. Result: identical.
+4. **`this.wake?.()`** at the end of `shift`, `_restore`, `writeRect` and `addFuel`.
+5. **`flowers.shift` moves the blocks in place**: rows with `copyWithin`, in the order that never reads a row already
+   written, and no new array. It goes from 0.47 to 0.05 ms, checked identical by the harness.
+
+`engine.shift` is unchanged. The ground-kinds strips are 0.5 MB and cost little.
+
+#### Review round 1 (code lens), fixed
+
+1. The kept-piece snapshot was taken 15-40 frames before the move, because keepReady came before the jobs. Changes
+   made in that gap to leaving pieces would have been lost. keepReady now comes last (see 3 above).
+2. The last ahead slice could run on the move frame. The frame that finishes the jobs now returns
+   (`followWindow.ahead` holds the finished move's key), so the move is always on a later frame.
+3. The scratch pictures (16 MB) are now made at load only for a world. Elsewhere the window never moves, and
+   `shift()` still makes any missing one itself. On `?place=test`, `sim.scratch` is empty after load. I chose
+   **not** to free them in my own code: freeing needs `destroy()`, which sim-tiles owns. sim-tiles' sweep must cover
+   `this.scratch`, `this._moveRes` and `shiftUBO` (16 bytes, still made everywhere: it is tiny, and the census and
+   fuel objects are needed on any place with folk).
+4. Nothing of mine is at module scope any more in sim.js or main.js. The helpers are statics next to `_rect`
+   (`Sim._bitsOf`, `Sim._h16`, `Sim._byteHalves`, with their caches `Sim._bits` and `Sim._b255`). The array list is
+   inside `_isMap`. `AHEAD_MS` is a local of `followWindow`. Speed is unchanged: best-of-40 per strip, the sum over
+   L, H, S, orig, L0 and V was 8.4-8.6 ms both ways.
+
+The container was restarted between the rounds and the new one is slower and noisier. On it, the base build
+measured 55-57 ms on a warm move frame (max 84-86) and 66-71 ms on the first move. This branch measured 4.3-5.1 ms
+warm (max 8.6-10.9) and 8-14 ms cold. Frames ahead: median 2.1 ms, 99th percentile 4.2-5.5. The table below is from
+the first container.
+
+#### Numbers (node, mock GPU, prairie, 12 moves E/W/S/N, `node tools/tests/move-harness.mjs`)
+
+The mock's writeTexture copies the bytes, as Chrome's page does into shared memory. This container's CPU is about
+2-4x faster than the phone's page thread.
+
+| | before (08a1da8) | after |
+|---|---|---|
+| move frame, warm mean (max) | 45-57 ms (71-87) | **3.4-3.5 ms (5.3)** |
+| move frame, cold first move | 65-110 ms | **6.5-10 ms** |
+| makeRect on the move frame | 31-40 ms | 0 (done ahead) |
+| makeRect for one move, all of it (`--noahead`) | 31-40 ms | 13-15 ms |
+| stream.move | 11-15 ms | 0.05 ms (swap) |
+| flowers.shift | 0.47 ms | 0.05 ms |
+| writeRect (the 15.78 MB copy) | 1-1.6 ms | 1.5 ms (unchanged) |
+| frames ahead of the move | none | about 14 frames: median 2.1 ms, 90% 2.6, 99% 4.0, max 4.5 |
+| prepare frame (movePlants, not touched) | mean 3.1, max 6-8 ms | mean 2.6-2.9, max 7-8 ms |
+| textures made / sync pipelines on the first move | 3 scratch, 'particles move' | none, none |
+| sync pipelines in play | 'particles move', 'changes', 'house fuel' | none |
+| move frame GPU calls | 24 writeTexture, 15.78 MB, 48 copies, 4 submits | 75 writeTexture (pieces), 15.78 MB, 48 copies, 4 submits |
+
+With `--noahead` (nothing worked out ahead: the fallback) the move frame is 26-29 ms warm.
+
+#### Pictures
+
+`world-walk.js` and `world-keep.js` on the prairie, at 1204x540, were run with the commit before and with this branch.
+- world-keep: the same result before and after. The burnt patch and the pond are kept and restored (char 230.32,
+  water 427.9 both times, restored 2, ok).
+- world-walk: the fields agree with the map exactly after the move (`most: 0`) before and after. The picture before
+  the move matches a second run of the old build pixel for pixel. The pictures after the moves differ from the old
+  build by less than two runs of the old build differ from each other (the clouds and the moment of the move depend
+  on wall-clock time). Ground area, mean per-pixel difference: old vs old 1.02 / 2.73, old vs new 0.18 / 1.23.
+  `notes/window-move/walk-after2-before-vs-after.jpg` (top: old build, bottom: this branch) shows the same view.
+
+#### What the owner's next Quick check should show
+
+The "window moved to ... (N ms)" events (main.js times stream.move + engine.shift and the rest of the move frame)
+should fall from 57-104 ms to roughly 7-15 ms. There should be no page-work hitch near a move over about 15 ms
+beyond the GPU's own. A move happens about 1 s later than before (20-40 frames of about 2-4 ms each on the phone),
+which a player cannot see: the window moves when the player is a step (384 m) from its middle, 1.1 km from its edge.
+
+#### Not done, and why
+
+- **The prepare frame** (2.6-2.9 ms mean, up to 8 ms here, perhaps 5-25 ms on the phone) is `movePlants`, which
+  the plan says not to touch. It is now the largest single frame of a move. Slicing movePlants by kind across
+  frames would be the next step (the plants owner's call).
+- **Staging the strips on the GPU ahead of the move** (cpu-1's full fix) would remove the last 1.5 ms (15.78 MB
+  writeTexture copy, of which about 4 MB is zeros for A, F, E, M, cover) from the move frame. It costs about 16 MB of
+  GPU memory for staging. I left it out: the copy is small next to what is left.
+- **makeRect's total** is 13-15 ms per move in node, not the plan's "at most 7". It no longer lands on the move frame
+  (0 ms there), and each piece is about 0.3-0.7 ms. The remaining cost is the float to half conversion itself
+  (S, with its temperature per cell, and L0 are the largest).
+- **rest-ab.js** (the plan's window-shift scenario) does not exist on this branch: sim-tiles adds it. Run it after
+  merging.
+
+#### Risks
+
+- **Memory:** the spare set of map arrays holds about 48 MB more CPU memory for good on the prairie, from the first
+  move. The strip bytes (about 16 MB) are held for the frames between the jobs and the move. The scratch pictures
+  (16 MB GPU) now exist from load instead of from the first move.
+- **Latency:** a move waits for the jobs (about 14 frames in node, perhaps 20-40 on the phone). A change of target
+  mid-job restarts it, and the half-built arrays are reused. `keepReady`, `ready` and `prepare` still gate first,
+  as before.
+- **Byte-exactness** is proven by the two tests above. One deliberate difference: if a tile ever lacked an array
+  the window has, the ahead path writes zeros where the old path left whatever was there. That never happens
+  today: all views of a place have the same arrays.
+- `AHEAD_MS` is a fixed constant (2 ms), not a governor knob. It adds no cost: it is the move frame's own work,
+  spread out and reduced.
+
+#### For the coordinator when merging
+
+- **sim.js, conflict-prone with sim-tiles:** the one new line `await this._loadMove();` right after `this.reset();`
+  at the end of `load`. The new `_loadMove()` sits just before `shift()`. Inside my ranges are makeRect/_rect,
+  writeRect (wake), shift, `_strips`, `_shiftList`, `_aheadKey`, `_isMap`, `shiftAhead`, `_shiftParticles`,
+  `_census1`, `_restore` (wake) and `addFuel`, plus the statics `_bitsOf`, `_h16` and `_byteHalves` next to `_rect`.
+  Nothing is added at module scope. sim-tiles' new `destroy()` should sweep `this.scratch`,
+  `this._moveRes` and `shiftUBO` as the plan says. Until then today's destroy frees the census and fuel objects (old
+  names kept) but, as before, not the scratch pictures or shiftUBO.
+- **wake:** called as `this.wake?.()`, so it works with or without sim-tiles.
+- **main.js:** only `followWindow` (its comment above it changed too).
+- **stream.js:** `move` (swap or old path), new `ahead`, `_jobKey`, `_newJob` and `_aheadBand`. `prepare` and
+  `movePlants` are untouched.
+- **flowers.js:** only `shift()`. engine.js: untouched.
+- After merging, run `node tools/tests/makerect.test.mjs`, `node tools/tests/move-harness.mjs --check` and
+  world-walk / world-keep on the prairie. If sim-tiles changes which fields exist, `--check` still covers them: it
+  takes the list from `sim._shiftList`.
+
+### Package plants-folk (round 1, performance)
+
+Branch `ccr-b27f577a-uc4k9k-plants-folk`. Findings: pic-8, cpu-5, cpu-6, cpu-7 (cheap part), cpu-8 (posing part),
+gov-3 / pic-10 (the knobs' far costs: trees, groves, far folk).
+
+#### What changed and why
+
+**Trees (pic-8), src/gpu/plants.js.**
+- The plants' vertex shader now reads the ground height first, works out the distance, the size on the screen and
+  whether the plant is let go, and returns before the other 8 reads (S, X, Sh, wind, E, paint, the stream and whirl
+  loops). The test and its result are the same as before, only earlier, so the picture cannot change.
+- The let-go size for trees (kinds 0-1 in the shader: palms, pines, thorn trees) is scaled by `max(F.fine.w, 1)`,
+  which is u[87] = the trees' let-go scale. The ground's crown wash (ground-shader, painted.js) reads the same lane the
+  same way, so drawn trees and painted crowns move together. The grove cards' let-go (`7 / (dist0 * misc.w)`) is
+  scaled the same way.
+- CPU cull in `Plants.draw`: for each tree chunk, the biggest tree in it is known (`_chunkSizes`, worked out at load
+  and on every window move). A chunk is not drawn when even its biggest tree is let go at the chunk's nearest corner:
+  `dist(centre) > 7 * biggest / (2.5 * misc.w * letGo) + half * 1.42`. This is exact, because the shader lets go at
+  `toCam >= 7 * size / (2.5 * misc.w * letGo)`, and toCam (3D) is at least the horizontal distance. There is no
+  `above` term for trees (the sceptic's warning about trees on a hill).
+
+**Joined draws (cpu-6).**
+- `Plants.draw`: consecutive visible chunks of one kind with the same mesh (near or far mesh) whose instances follow
+  on are drawn as one `drawIndexed`. The order and the state are the same, so the picture is the same.
+- `Plants.drawGroves`: the same for the grove chunks.
+- `Flowers._square`: the tiles are now ordered by detail band (near, mid, far: the bands are distance rings), then kind,
+  then instance offset, instead of by exact distance. `Flowers.draw` then joins neighbouring tiles of one mesh. The
+  sort is now an insertion sort into the preallocated arrays (no comparator closure, no garbage). The pixel A/B below
+  shows the same picture; the sceptic's overdraw worry (losing front-to-back order inside a band) is not measurable
+  here: check the picture pass on the phone's Costs run.
+
+**Grove reach (gov-3), plants.js and the engine line.**
+- `drawGroves` draws chunks out to `groveR + half * 1.42`. groveR = 16000 * min(1, plantReach * groveReach * 1.2),
+  eased (`Plants.glide`, about 0.3 s time constant), so a knob step is never a pop.
+- The grove vertex shader shrinks cards into the ground over the last 15 % of the reach, using u[83] (camUp.w) = groveR.
+  This is a geometry fade, not alpha. At the default levels the reach is 16000 m, where the cards are already under a
+  pixel, so nothing changes.
+- The tree let-go scale is eased the same way (u[87] = the eased `treeLetGo`), so the painted crown wash also moves smoothly.
+
+**Part switches.** (Costs run: 'villages afar', parts.folkFar, now also switches off the village ground (fields, paths,
+roads) and the chimney smoke, near villages' as well as far ones, as these have no Costs part of their own; folkGround
+and smoke still switch them alone.) `parts.trees` (kinds with reach > 1000) and `parts.groves` in plants.js. Inside FolkDraw:
+`folkNear` (drawSolid, drawShadows, drawMarks), `folkFar` (drawFar: far houses and fences), `folkGround`
+(drawGround), `smoke` (drawSmoke). All are read with `!== false`, so they are on unless measure sets them false.
+
+**Far folk (gov-3), src/gpu/folk.js, src/game/folk.js, src/gpu/wgsl/folk.js.** engine.farFolk 0/1/2 sets these reaches:
+
+| reach | farFolk 0 | 1 | 2 |
+|---|---|---|---|
+| people | 600 | 450 | 300 |
+| animals | 1300 | 900 | 600 |
+| far houses | 9000 | 5000 | 3000 |
+| fields, paths, roads | 7000 | 4500 | 3000 |
+| villages (and their smoke) | 14000 | 8000 | 5000 |
+
+- `FolkDraw._glide` eases each reach toward its step by a tenth per frame (about 1 s).
+- Over the last 15 % of each reach, things go away gradually:
+  - People shrink: the pose's scale is multiplied after posing, so the gait is unchanged.
+  - Animals shrink through their size.
+  - Far houses shrink into the ground: the free lane h2.w = Fa[11] multiplies `grow` in FAR_HOUSES.
+  - Smoke shrinks.
+  - Fields and roads thin through their strength. They are blended decals already, so this costs nothing. It is not an
+    alpha fade on an opaque object.
+- Birds (the one creature whose shader grows it to a constant size on screen far off) cannot shrink through their size
+  and still drop out at the reach edge, as before. They are a pixel or two there.
+
+**Folk warm-up (cpu-5).** `Folk.warm(draw, ctx)` runs `update` and `fill` twice. It is called from one new line in
+main.js, just before the calibration frames, so `engine.frame` in those frames also prepares and draws the folk rows.
+What it does stays: every village's layout and check, the woken home village with its people, animals and fuel, the
+first herds, and the JIT. Only that frame's toasts and blows are dropped. There is no RNG state to restore: the village
+life's chance is `Math.random`, and village waking uses its own seeded rngOf(v.seed). The world clock is not touched.
+
+**Garbage and JS (cpu-7 cheap part, cpu-8).**
+- `Math.hypot` is replaced by module helpers `hyp(a, b)` / `hyp3(a, b, c)` (`Math.sqrt` of the sum of squares, fixed
+  arity, so no arguments list) in game/folk.js (48 calls), game/powers.js (19) and gpu/folk.js (3). Flowers' per-frame
+  ones are written out with sqrt or squared compares. One load-time spread call is left.
+- The literal arrays in `flowers._square` are now module constants.
+- The roads loop in `_fillVillages` no longer builds 5 arrays per road per frame.
+- (After review: a kept pose also takes frozen, wet and hurt from this frame's row, and a slot's cache is used only
+  if it was posed in the last 2 frames, so a person who left the reach and came back is posed afresh.)
+- People beyond 150 m are posed every other frame, half of them each frame by their slot's parity. In between, they
+  keep their cached pose (by slot) at their current position, yaw, heat and char. They are posed afresh whenever their
+  seed, action, chore/throw or weapon changes. The poser's clock integrates over the skipped frame (dt = 2 frames).
+
+#### Numbers (container, prairie start view, 1204x540, ?nogov)
+
+`node tools/phys.cjs tools/tests/plants-draws.js --url "?place=prairie&nogov" --w 1204 --h 540`. Before = development
+branch at 08a1da8; after = this branch (before the dev merge; the merged run gives the same counts).
+
+| | before 0 m | after 0 m | before 300 m | after 300 m |
+|---|---|---|---|---|
+| pass/encoder calls per frame | 604 | 227 | 442 | 176 |
+| draw calls | 454 | 77 | 313 | 47 |
+| plant chunk draws | 270 | 26 | 279 | 26 |
+| grove draws | 18 | 5 | 18 | 5 |
+| flower draws | 150 | 30 | 0 | 0 |
+| tree instances sent | 616 | 299 | 636 | 305 |
+| of which let go where they stand | 410 | 93 | 444 | 113 |
+| tree instances shown | 206 | 206 | 192 | 192 |
+
+On the shown trees: no chunk is drawn whose every tree is let go. The 93-113 let-go instances left are in boundary
+chunks, and they now exit after one field read instead of about 10.
+
+Bytes allocated per frame: `node tools/tests/plants-alloc.cjs --frames 40 --warm 100` (CDP sampling heap profiler,
+standing at the start, JIT warmed by 100 frames):
+- before: 472 kB/frame. Top: _fillVillages 62, subarray 33, _creature 29, _square 29, gait 25, pose 22, Math.hypot
+  20, path 19.
+- after: 306 kB/frame. Top: subarray 35 (not ours), _fillVillages 29, _creature 24, mapAsync callback 20 (sim
+  readback, not ours), _square 15, _keepOut 10, folkpose helpers.
+- Without the JIT warm-up (40 frames): 548 to 415 kB/frame.
+
+First play frame, JS as the page timed it (`firstFramesJs`), three runs each:
+- before: 58, 62 and 94 ms.
+- after: 8, 16 and 27 ms.
+
+The plan's "at most 10 ms" is met in one run of three. The rest is noisy in this container (first use of the main
+loop's other paths, GC).
+
+Pictures (repeated after the dev merge against the dev head c020d1b, with the same result): `tools/tests/still-ab.js` (new) holds the game, resets the simulation and draws a fixed number of frames by
+hand, so two builds draw exactly alike. Two runs of the same build are identical to the pixel.
+
+Before/after at default levels, `&nofolk`, 13 views:
+- prairie: start, daisies, dandelions, sunward, 60 m, 300 m out and down.
+- snow: start (a dense pine wood), 60 m, two views at 300 m.
+- desert: start, 300 m.
+
+All are identical, apart from the build-number label in the corner (about 500 px). The game-loop pictures
+(views-prairie, -forest, -high, -desert, folk-scene, villages-view) cannot be compared to the pixel: the weather,
+herds and village life differ between runs. Looked at side by side, they show the same villages, houses, people,
+woods and flowers.
+
+Forced cheap levels while flying at 300 m (`tools/tests/far-knobs.js`: plantReach 0.36, treeLetGo 2, groveReach 0.35,
+farFolk 2, then back):
+- The grove reach eases 16000 → 8265 → 5871 → … → 2566 m over about 40 frames.
+- The far-house reach eases 9000 → 5583 → … → 3065 m.
+- Grove cards drawn: 18196 → 2764.
+- Far houses drawn: 168 → 19.
+- Village ground pieces drawn: 389 → 103.
+- Draw calls: 49 → 26.
+- Back at full, everything returns to the same counts.
+
+Tests passed: folk-act.js, folk-anim.js, beasts-act.js, flight / powers / governor / bench-costs / lod / makerect unit
+tests, and the bench-dry check plus the snow and desert rehearsals (`errors: none`).
+
+#### Unowned costs the critic named
+
+- **Flowers' fixed vertex cost (about 395 draws: 100 small + 64 x 3 giant + 121 grass tiles at most).** Joining takes
+  the draws from 150 to 30 here. The vertex work remains: every tile draws all tile x tile instance slots, and in the
+  giants' square each of the 3 kinds draws them all again, with the shader dropping slots of other kinds. The only
+  exact saving left is compacting each kind's flowers on the GPU (the sim's 'flowers near' stage would write an
+  indirect count). That is sim work, outside this package. Not done.
+- **Grove cards (12-14k cards x 13 vertices).** Now joined into 5 draws and owned by groveReach (2764 cards at the
+  cheapest step). No further exact CPU cull pays: the size cull (`px < 0.6`) only bites beyond about 15 km at the
+  phone's sharpness floor, inside the 16 km reach.
+
+#### What the owner's next Quick check should show
+
+- Page work a little lower. The phone's page-work split (measure) should show fewer encoder calls in the picture pass:
+  about 600 → 230 per frame on the ground.
+- No hitch on the first frame of play.
+- In flight, the governor's plants and far knobs now save GPU time: trees, groves, far houses, fields, far
+  people/animals.
+
+#### Risks
+
+- The flower band order loses exact front-to-back order inside a band. It is identical in the pictures, but early-z
+  could lose a little on the phone. Check the flowers' part in Costs.
+- The half-rate posing of far people: a cached pose is reused for one frame at the new position. It is posed afresh on
+  any change of action, chore, weapon or seed.
+- Far houses now read FAR_HOUSES' h2.w as a size factor. Any other writer of far rows must write Fa[11] = 1 (only
+  game/folk.js writes them).
+- `Folk.warm` runs two village-life frames behind the loading screen (the home village wakes there). A
+  test that counts village life from frame 0 sees it two frames older.
+
+#### For the coordinator when merging
+
+- engine.js:
+  - One line after the camera rows (the `u[76] = cam.view…` line): `plants.glide(...)` and the u[83] / u[87] writes.
+  - The plants draw call site passes `this.parts`.
+  - Nothing else.
+- main.js: one line before the calibration loop (`folk.warm(...)`).
+- painted.js is not touched. It already reads `max(F.fine.w, 1.0)` (ground-shader), which now receives the eased
+  treeLetGo.
+- knobs.js (governor) sets engine.treeLetGo, groveReach and farFolk. They are read here with `??` defaults.
+- flowers.js shift() (window-move) is not touched. The merge of window-move's flowers.js changes was clean.
+- game/folk.js: the dev merge had one conflict, in `_herd`'s step (`_stockApart` from villages-life against hyp). It
+  is resolved as `hyp(...)` with the new `c.herd ? _apart : _stockApart`.
+- The C[o+23] slot now carries a fraction (villages-life's slow time). The pose cache uses `Math.floor` like folkpose.
+- New tools:
+  - tools/tests/plants-draws.js: counts.
+  - tools/tests/plants-alloc.cjs: bytes per frame.
+  - tools/tests/far-knobs.js: forced reaches.
+  - tools/tests/still-ab.js: deterministic pixel A/B.
+
+#### Add-on: near-3 (awake villages' houses vanished from high up)
+
+The HOUSES vertex stage (wgsl/folk.js) hid an awake village's house when the eye was more than 1500 m from it in 3D.
+But villages wake and sleep by distance across the land (1100 / 1500 m from the player to the village middle), and an
+awake village is never drawn as far houses. So flying high over a ring of villages left a hole where the awake ones
+stood. The cut is now across the land (`length(h0.xz - F.cam.xz) > 1800`). The extra 300 m allows for a house standing
+off its village's middle and for the eye behind the player. Awake houses are not swapped to FAR_HOUSES, as the
+sceptic advised. This is consistent with the farFolk fades: those act only on far (asleep) houses and on creatures.
+
+Picture: `notes/plants-folk/near3-before-after.png` (top before, bottom after). It is a crop of the home village seen
+from 1000 m up and 1300 m off (3D distance about 1640 m, the village awake). Before, only its smoke shows; after, its
+houses are there.
+
+### Package sim-tiles: tiles at rest (round 1, performance)
+
+Findings: phone-sim-2 (water depth/flux DRY class), sim-3 (clock reference), sim-4 (A/B harness), sim-5 (ground
+marks quiet), sim-7 (micro-skips), sim-10 (schedule comment, census). Branch `ccr-b27f577a-uc4k9k-sim-tiles`.
+
+#### What changed
+
+1. **Clock reference** (sim-3): `engine.js:295` `clockSlot = names.indexOf('sim: light')`. Light runs every frame at
+   every level, with a fixed sun and no power loops, so its cost does not depend on what the world holds. Water depth
+   now does (it rests on dry tiles), so it can no longer be the yardstick. `rest-ab.js` prints `clockStage` (it reads
+   `engine.timer.names[engine.clockSlot]`; the software GPU has no timer, so the phone's report is where it shows).
+   Light must stay every frame (the light half of sim-9 stays deferred).
+2. **`sim.rest`** (runtime boolean, default on; `?rest=0` turns it off). Flipping it calls `wake()` and applies at the
+   next step. Everything is allocated the same way on or off; with it off every tile is worked in full and the tile
+   words are still written.
+3. **Tile words** (`Words` class in sim.js, `REST` block in wgsl/sim.js): a u32 per 8x8 tile (one workgroup), two
+   storage buffers flipped on the writing stage's schedule like a field's copies, bound per step of the cycle by
+   `build()` (new `words` option of `declare`). Four of them:
+   - water depth: bit 1 every cell stored D=+0, V=(+0,+0,+0,+0) (tested on the bits, so -0 or a tiny flow is "wet");
+     bits 2-3 how many runs in a row (0..3); bit 8 the tile was skipped (DRY) this run (the census counts it);
+   - water flux: bits 1-2 runs in a row the tile sent nothing;
+   - sand and snow: 1 some cell stores snow > 0, 2 some cell has lifted water (M.w) > 0;
+   - ground state: 1 some cell stores T > 0 degrees.
+   Sand and snow and ground state reduce their bits with a workgroup atomic and one barrier (their bodies moved into
+   `granCell`/`groundCell` so the early return for cells outside the map no longer skips the barrier).
+4. **Water depth DRY class** (sim-2). Lane 0 judges the tile, broadcast with `workgroupUniformLoad`. A tile is DRY
+   when the step's `U.rest.x` is 1 and: it is not a rim tile; it and its four edge neighbours are dry (so no inflow);
+   no lifted water (M.w) over it; not (snow AND warm) (melt: the sand-and-snow word in step with L, the ground word in
+   step with S); no spring within its radius (+1 cell); no water (3) or ice (5) brush whose stroke box reaches it;
+   and either the ground is not warm or the rain is zero at every K texel its cells' bilinear samples can touch
+   (lanes 0-15 load up to 4x4 texels; a footprint wider than that counts as rain) with `U.wind.w` = 0.
+   `U.rest.x` is 0 (every tile in full) while time is bent, a portal is open, a bolt or ring or a lift acts, a stage
+   of theirs is off, or for 2 runs after `wake()`. Whirls, streams (dust devils, the wind power) are not in that list:
+   spout, clash, lift and splash only ever multiply the old depth (0 on a dry tile); what they lift comes back through
+   M.w, which is in the tile test.
+   A DRY tile stores +0 with no reads; from the 3rd DRY run in a row (both copies hold it) it stores nothing.
+   Full tiles run the old body unchanged (`depthCell`), which now returns whether its result is all +0.
+5. **Water flux**: a tile whose water word says "dry" sends nothing (each cell would stop at its first test); it skips
+   the read, and the write once both copies hold zeros. Reuses water depth's words (same schedule, runs just before).
+6. **Ground marks quiet** (sim-5). `writeUniforms` sets `U.rest.z` when `marksQuiet >= 2` (GROUND runs, not frames,
+   without heavy gravity, lift, bolt/ring, black hole, bloom or time) and no such power now. Then GROUND skips the E
+   read, the canopy-vs-flat line and the G/E stores (ground0 read with them). Why it is exact: with those powers off,
+   crack/down/flat/taken are identities of E and G = ground0 - E.y; after the first quiet run both copies hold the
+   same. The canopy line: crowns only fall without bloom/rewind, and a crown that rounded above the bound on its way
+   into f16 rounds to the same f16 again, so skipping the min stores the same bits (proved by the A/B runs).
+7. **`wake()`**: counter-only (`wakeRuns` for flux and depth = 2, `marksQuiet` = 0), safe before load, idempotent.
+   Called by `reset()`, a schedule change when it takes effect in `step()` (not in `setSchedule`, which only asks),
+   a flip of `rest`, and by `step()` itself when it sees the set of rest-related stages switched off change, the
+   window move (`coverGen`) or a restore (`restored`). So it works whether or not window-move's `this.wake?.()`
+   calls have landed. `addFuel` needs no wake: it only lowers snow (the snow word stays conservative) and adds fuel.
+   A stage switched off now also hands its tile words on (`copyBufferToBuffer`), like its fields.
+8. **`tileCensus()`** returns one reused `{ waterDry, waterTiles, marksQuiet }`; water counts come from an async copy
+   of the water words (staging buffer made in load, `mapAsync` only) every 2 s at most, from step 8 after a reset. Zeros until then. (The object is `this._tiles`: window-move has a `_census()` method.)
+9. **`Sim.destroy`**: a generic sweep of every GPU texture/buffer among the Sim's fields, inside `this.scratch` and
+   `this._moveRes`, the fields' and words' copies, the read-back buffers and `shiftUBO`, each destroyed once.
+10. **sim-7** (exact in logic): the K sample in sand and snow only when `s0.y <= 0.5` (the snowfall line, kept as it
+   was inside the branch); `dither16c` makes the random number only when the value is not already a whole f16 step
+   (then the result is the same whatever the number); the water and ice brush loops in water depth only while such a
+   brush exists (`U.rest.w`). Not done: the aWater gate (`mix(a, b, 0)` is not bit-exact for a = -0 when b's sign
+   changes), the spring flags (the prairie always has springs).
+11. Schedule comment rewritten with build 222's per-run costs and the rest classes (sim-10).
+12. New uniform `rest : vec4f` at the end of the `Sim` struct (`SIM_REST`, `SIM_FLOATS` + 4).
+
+#### Proof: tools/tests/rest-ab.js (sim-4)
+
+Each scenario runs twice in one page from `sim.reset()`, rest off then on, with `&nofolk`; every flat field (L, A, M,
+H, D, V, F, S, X, G, E, B, Gr, wind, grav, K, Sh, Fi, cover), **both copies**, is hashed as raw bytes and compared.
+Scenarios: dry, water poured on dry ground, a pond topped up, ice brush, fire on snow, burn in 6 m/s wind (ash),
+warm rain (`world.rain`), pour then rewind, slowed time, a portal, lift then drop, crush, weightless gravity then
+release, pour at the rim, a bench `off` toggle of water depth and ground state, a window shift (`sim.shift(384, 0)`,
+places with a stream). `&ab=` picks scenarios, `&abn=` scales the steps.
+
+Every scenario starts with 12 steps of nothing (so tiles are at rest when it acts: a reset works every tile in full
+for two runs, and the marks need two quiet runs). `&ab=sched` (a change of level mid-pour) also exists.
+
+**Results on the merged build (build 287, after the dev merge): 16 runs, 85 scenario comparisons, all bit-identical.**
+
+| place | level 0 | level 1 | level 2 |
+|---|---|---|---|
+| lab (256²) | all 15 | all 15 | all 15 |
+| prairie | - | - | all 16 |
+| desert | - | - | 12 (dry, water, fireSnow, rain, rewind, ice, crush, off, portal, lift, rim, shift) |
+| snow | - | - | the same 12 |
+
+(lab has no stream, so no shift scenario there.) Levels 0 and 1 on the big maps were run before the dev merge and
+before the settle step was added (26 runs, all identical incl. prairie/desert/snow at levels 0 and 1); the
+coordinator asked to keep the rest short once the independent review (which ran 14 more scenarios of its own) passed.
+
+**Negative control:** a build with the rain test removed from the DRY class makes the `rain` scenario differ (D, V, F
+and cover, both copies), so the harness does catch a missed source. (Light rain, 0.4 mm/s, soaks away whole in the
+full path too, so it cannot tell: the scenario uses 4 mm/s. Without the settle step every source arrived during the
+post-reset full runs and nothing was tested; both found by the control and fixed.)
+
+**Census on dry ground after 3+ runs (level 2):** prairie 15376 of 16384 water tiles DRY (93.8 %), desert 15808
+(96.5 %), snow 15045 (91.8 %); ground marks quiet 22-25 runs. Acceptance: >= 80 % and marksQuiet >= 2.
+
+#### Numbers
+
+Counted per cell (texture reads / stores), for one run of the stage:
+
+| stage | full cell | DRY or quiet cell | per tile (64 cells) extra |
+|---|---|---|---|
+| water depth | 12 reads (D, V, F x5, L, S, M, grav, K) + 2 stores, about 104 bytes | 0 reads; 2 stores for the first two DRY runs, then 0 | 7 word reads, <= 16 K texels, 1 word store (both paths) |
+| water flux (dry cell) | 1 read + 1 store | 0 + 0 (after 2 runs) | 2 word reads, 1 word store |
+| ground state | ~14 reads + 4 stores | 12 reads + 2 stores (E and ground0 reads, G and E stores gone) | 1 barrier, 1 word store |
+| sand and snow | as before | K sample skipped on warm cells, the pcg hash skipped for unchanged values | 1 barrier, 1 word store |
+
+On dry prairie (93.8 % DRY) the water depth's memory traffic falls from about 109 MB to about 7 MB a run, and the
+flux's from about 12 MB to under 1 MB: the source of the expected 0.6-0.85 ms per frame at full clock. No new
+passes, draw calls or textures; one more uniform vec4; 4 pairs of 64 KB storage buffers and a 64 KB read-back buffer.
+No allocation per frame (the census reuses its object and buffer). On the software GPU (CPU) the whole step runs
+about 8-13 % faster with rest on (it is not the phone's cost profile; the phone report will tell).
+
+#### Pictures
+
+After pictures at 1204 x 540 (merged build, rest on): `notes/sim-tiles/{prairie,desert,snow}.jpg`.
+The same build with `?rest=0` against rest on: snow 1 pixel off by 1; desert 47 pixels (the wind button's highlight
+animation and 3 sky pixels off by 1); prairie 879 pixels, less than the same build against itself run twice (1730:
+particles and timing). Fields are bit-identical (above), so the picture cannot change; the look is kept.
+
+Rehearsals on the merged build: `bench-dry.cjs check`, `&benchplace=snow`, `&benchplace=desert`: all `errors: none`.
+The report's census line reads "water tiles dry 0 of 0" on the software GPU: its frame loop makes so few steps after
+the bench's last reset that no read-back was due yet (the read-back waits for step 8 and runs every 2 s); on the
+phone it fills within 2 s.
+
+#### What the owner's next Quick check should show
+
+- GPU time per frame: water depth about 0.75 -> 0.05-0.15 ms, flux 0.16 -> 0.02-0.08, ground state 0.65 -> about
+  0.5 ms in dry weather on prairie, desert and snow (0.7-1.0 ms of work at full clock in all). Near no change under
+  warm rain or while pouring water everywhere.
+- The full-clock reference is now light's (about 0.16-0.25 ms instead of 1.5), so the "reference" figure in the
+  report drops; the clock percentages should read as before (the governor's mean of readings smooths the noise).
+
+#### Risks
+
+- A missed source of water would leave a tile dry: the A/B harness is the gate, run at every level on lab, prairie,
+  desert and snow (see above for what was run). A new power that brings water must either set a global flag that
+  zeroes `U.rest.x` (writeUniforms) or be added to `tileQuiet`.
+- The light stage is a short reference (0.16-0.25 ms) and so noisier; governor package's mean of 16 readings covers it.
+- Moving the stage bodies into functions and the added barrier could in principle change FMA contraction on the
+  phone's compiler; the arithmetic of the full path is unchanged text.
+- `U.rest.x` is 0 under the time power, portals, bolts and lifts: no gain while those act.
+- Not done: a governor.test case for a content-dependent reference (governor.test.mjs belongs to the governor
+  package; light does the same work every frame, so there is nothing new to test on this side).
+
+#### For the coordinator (merging)
+
+- engine.js: only line 295.
+- sim.js: `step()` now decides the schedule switch before `writeUniforms` (unchanged effect), wakes on the window
+  move by watching `this.coverGen` and `this.restored` (window-move's counters; keep them incremented in shift and
+  _restore). window-move's `this.wake?.()` calls are harmless extra wakes.
+- `destroy()` sweeps `this.scratch` and `this._moveRes`: window-move should put its load-time objects there.
+- wgsl/sim.js: the `Sim` struct gained `rest` at the end; SIM_FLOATS + 4. Any package adding a uniform after `world`
+  must go after `rest` (or move SIM_REST).
+- measure: `sim.rest` toggles the 'rest' part; `sim.tileCensus()` for the report.
+
+### Package `clouds` (round 1, quality): notes
+
+Branch `ccr-b27f577a-uc4k9k-clouds-r1`. Findings from `AUDIT-227.md`; the sceptics' better fixes are used where given.
+The cloud height is not changed (afar-1, the owner's taste question, is still open). No texture or binding was added
+to the frame bind group (lFrame).
+
+#### What changed, and why
+
+| finding | what was done | where |
+|---|---|---|
+| afar-3 | The clouds' base no longer follows the window's mean ground. Prairie and desert: one fixed figure for the whole world. Snow (its 3 km window means spread by 660 m): 0.4 of a very wide mean (a tent 12 km in radius round the window's middle), eased over 40 s. Both are anchored at the home window's old figure, so the base at the start is exactly what it was. The choice is made from the data (the spread of the window means), not from the place's name. | new `src/gpu/cloudground.js`; engine.js `_cloudGroundAt`, the load line, `_skyUniforms` |
+| afar-2 | The march's start along each ray (the jitter) = the march pixel's value in a 64x64 blue-noise tile, + 0, 1/4, 3/4 or 1/2 for its four half-size pixels (so the four take evenly spread starts), stepped on by the golden ratio each time the same half-size pixel is marched again (every 4th frame, in integer arithmetic). Before: interleaved gradient noise plus a per-frame value offset, which drew a fixed comb of stripes 8-13 px apart. Two simpler versions were tried and dropped: a PCG hash per half-size pixel, and blue noise read per half-size pixel. Both had no comb, but they were 2x grainier in still views and flickered 3-4x more. Their four march samples round each history pixel clumped (white-noise-like at stride 2), and the history's clamp to those four samples kept yanking the history. The tile was made once by void-and-cluster and is kept as base64 in cloudnoise.js (4 KB, uploaded while loading). It is bound in the march's own group 1 (binding 6), not the frame group: the march's fragment stage now has 6 sampled textures. | clouds.js `fs`; cloudnoise.js; engine.js `lCloud` |
+| sky-2, afar-5 | The march stops at `maxd = min(46000, 1.9 * max(farHaze, 8000))`: prairie 26.6 km, desert 24.7 km, snow 31.4 km. Beyond that a sample only paints the sky's own colour. The power curve is kept. Where the eye is inside the cloud layer and the ray runs long and level (stretch over 6-15 km, blended in), the steps grow by a constant factor from about 100 m (k = 0.7 ln(len/40)). This blend is faded out for rays that end at the layer's floor within the cap, so rays looking down onto decks keep the power curve (the sceptic's objection). `?clouds=N` forces the clouds knob (0-2) for pictures. | clouds.js `fs`; main.js one line |
+| sky-6 | (a) Each history pixel counts the marches it holds (layer 1 .w, up to 8), and its own update takes `max(k, 1/(n+1))` with k = 0.18 (was a flat 0.28). The count is reset where reprojection fails or the history is fresh. A fresh block is sharp after 4 frames, and a settled one averages more marches. A reset when the clamp moves the history far was tried and dropped: it kept edges noisy. (b) The march writes the share of what it found that is cloud lit by lightning (layer 1 .z). The resolve uses `k_nonown = mix(0.03, 0.35, dyn)` and `k_own = max(k, 0.35 dyn)`, so a flash lights all four pixels of a block together. Rain is left out, and the cap is 0.35, not 0.5: with rain in and 0.5 the history followed the noisy march under the whole storm and flickered 4.5x more (measured). (c) dropped, as the plan says. (d) The rain noise's mip comes from the footprint across the picture: `log2(max(t*pix, 2.8)/2.8)`. | clouds.js `marchStep`, `CLOUD_RESOLVE`; engine.js r[22] |
+| sky-7 | The base ramp is widened by how far the sample reaches up and down: `soft = t*pix + ds*abs(rd.y)`, width = `clamp(soft/thick, old, 0.3)`. It is spread about the old ramp's middle, so it dips below the base as much as it rises above it and the cloud keeps its mass. Widening only upward, the sceptic's literal version, thinned cloud bottoms seen from below and showed sky through them. The same rule applies to the storm's base. Light and shadow samples pass 0. | clouds.js `cloudAtW` |
+| sky-12 | The drift is kept whole in JS doubles. Each noise gets it reduced by its own tile: weather and shape mod 32768 (F.sky[2] as before), detail mod 640, the altocumulus' weather mod 42598.4 and shape mod 2600, the cirrus' weather mod 42598.4, and its streaks along and across the wind mod 16000 and 1500. | engine.js `_skyPowers`, `_skyUniforms`; clouds.js `cloudAtW`, `highLayers`; RU drA..drC |
+| sky-3 | The layer's floor and top, "any power moves the clouds" and "any bolt in flight" are worked out once a frame on the CPU (RU.slab). `cloudMove` returns at once when no power acts on the clouds, and the bolt loop is skipped when no bolt flies. The 3 orders of sun phase, the smoke phase, the powder factor, ambTop and ambLow are worked out once per ray (in Ray). In the resolve, the two duplicate loads for the pixel's own march sample are gone (the smooth read is exact there), and the line of sight is interpolated from the vertex stage (two mat4 x vec4 fewer per pixel). Not done: airAmt's per-frame exp, which is in common.js's air functions (not this package's). | clouds.js, engine.js |
+| sky-4 | Only the sceptic's safe part: the nearest light sample (22 m toward the sun) reuses the primary sample's weather read. Light samples read the noise a mip coarser (+1.0 instead of +0.5). The detail fetch is skipped once 70 % of the ray is hidden (T < 0.3). The od reuse was dropped. | clouds.js `marchStep` |
+| sky-11 | Particles: `cloudsBetween` in the vertex stage. A lit particle's see-through is scaled (the pixel stage premultiplies), a glow's light is scaled. A lit particle wholly hidden is dropped (at alpha 0 it would read as a glow). Bolts and portal rims: scaled per corner. | particles.js, streaks.js (adds SKY) |
+| sky-8 | The sceptic's version, with no new bindings. Each frame the shadow pass marches a 64-row band of the 256x256 map afresh (all of it every 4 frames), plus the rows and columns brought in by a move of the map. The rest is last frame's map (tSkyPic layer 2 of the history being read), moved by whole texels. All of it is marched afresh when a power moves the clouds, a storm is up, the base moves 15 m, cover or kind moves 0.01, or there was no map last frame (clouds switched off). | clouds.js `CLOUD_SHADOW`; engine.js RU.shd |
+| sky-5 | The cloud picture is capped at RES_STEPS[2]'s size. The textures are allocated at the cap (march and history 0.64x the pixels of before), and above the cap `r.pix` is corrected (RU.drC.z = renderH/(2 hhv)). | engine.js load, `frame()` |
+
+The cloud UBO (RU) grew from 36 to 56 floats: slab, drA, drB, drC, shd. Its WGSL struct is now one shared string
+(`CLOUD_RU`). SHADOW_N/SHADOW_TEXEL moved into clouds.js (the shader needs SHADOW_N).
+
+#### Counts (true on any device)
+
+- Passes, draw calls, triangles: unchanged (the cloud passes are the same three draws).
+- Bindings: frame group unchanged (3). The march/shadow group has 7 (+1 blue-noise texture). The march's fragment stage reads 6 sampled textures; terrain is unchanged at 16.
+- Cloud textures (2746x1093 phone canvas): march 687x274x2 -> 550x219x2; histories 2 x 1373x547x3 -> 2 x 1099x438x3, all rgba16float. Cleared and stored each frame (the passes clear whole attachments: the march and one history): about 21 MB -> 13.5 MB. Allocated: 39 MB -> 25 MB. At the phone's floor (0.75 MP) the drawn area is unchanged (343x137 march, 686x273 history).
+- Shadow map: `cloudAt` calls per frame 524k -> about 135k when nothing forces a full refresh (64 of 256 rows marched, plus new rows/columns after a snap; the rest is one textureLoad each). Full refreshes while a power moves the clouds or a storm is up.
+- March per lit step (level 2): the 6 hg4 (pow 1.5) + 1 smoke hg4 + ambTop/ambLow per step are gone (about 20 transcendentals per lit step). One weather fetch fewer per lit step (the nearest light sample). No detail fetch behind T < 0.3. cloudMove's 4+4 loops and the hole branch are gone without powers. Per primary step: +2 ALU for the soft ramp.
+- Steps within 2 km of the eye, flying inside the layer, level ray (15 steps, what the phone runs): prairie 2 -> 6 (bounds 101, 237, 422, 672, 1011, 1469 m; before 351, 1224, 2539), snow 2 -> 6, desert 2 -> 7. At 30 steps 5 -> 13-14.
+- Resolve per pixel: 9 -> 7 fetches, 3 -> 1 mat4 x vec4.
+- Garbage per frame: none added (`mod`/`ss` are module-level; `_shadowRef` is made once).
+- Load: makeCloudGround about 10-50 ms in node (one pass over every other coarse cell); blue noise 4 KB uploaded once.
+- Estimated phone gain (not measured: the software GPU here times nothing): march 0.05-0.15 ms (sky-3) + 0.03-0.1 ms (sky-4) at the floor; shadow map about 0.05-0.1 ms (sky-8); attachment clear/store 0.05-0.2 ms (sky-5, depends on the driver's fast clear); resolve 0.02-0.04 ms. Total maybe 0.2-0.5 ms at full clock. **For the governor:** the clouds knob's per-level gain prior (0.25) can stay; the march at level 2 is perhaps 10-15 % cheaper than before.
+
+#### Pictures and measurements (1204 x 540, ?nogov&clouds=2, software GPU)
+
+Tools: `views-sky.js` (+`settle`: a fresh history at frames 4, 12, 28), `views-clouds.js` (+`stormflick`: five
+pictures a few frames apart under a storm), `cloud-base.js` (new: the base along 8 flights from the start),
+`cloud-history.js` (new: reads back the history's sample count). The stripe measure: a 2D spectrum of a crop
+(detail = picture minus a 31 px box blur), strongest peak with a 6-16 px period over the median of that ring.
+Grain: rms of the detail; its frame-to-frame part: rms of the difference of two pictures of the same still view
+(f12 and f28), divided by sqrt 2.
+
+| measure | before | after |
+|---|---|---|
+| comb peak, prairie settle (deck interior), f4 / f12 / f28 | 7170 / 1177 / 1744 at 7.7-13 px | 27 / 24 / 17 (no peak) |
+| comb peak, snow settle (deck underside), f4 / f12 / f28 | 13451 / 4951 / 2460 at 7.7-9 px | 23 / 28 / 46 (no peak) |
+| comb peak, prairie a300 (heap top-centre) | 283 at 12.3 px | 44 (no peak) |
+| grain rms, prairie settle f28 / snow settle f28 | 0.39 / 1.40 | 0.35 / 1.35 |
+| grain's frame-to-frame part, prairie cloud edges / snow deck | 5.53 / 1.31 | 4.81 / 1.33 |
+| storm from below, five pictures: mean change per pixel / pixels changing by > 12 of 255 | 0.88 / 0.6 % | 1.49 / 0.6 % |
+| history sample count after 40 still frames (prairie 300 m) | (none kept) | 100 % of pixels at 8 |
+| cloud base along 8 flights from the start, snow: worst change | up to ~950 m (it followed the 3 km window mean: 962-2120 m) | 143 m (1185-1330 m) |
+| cloud base, prairie / desert | followed the window: 836-988 / 1104-1362 m | 860 / 1139 m everywhere |
+| cloud base at the start, prairie / snow | 860.26 / 1186.41 m | 860.26 / 1186.41 m (unchanged) |
+
+Pictures (in `notes/clouds-r1/`, before above, after below):
+- `notes/clouds-r1/prairie-settle-f4-before-after.jpg`, `notes/clouds-r1/prairie-settle-f28-before-after.jpg`: flying just under the base, sideways
+  to the sun, 4 and 28 frames after a fresh history. Before: a diagonal comb over every cloud, still there at f28.
+  After: no comb; fine grain at the edges at f4, smooth interiors by f28. The near heaps also look different (finer
+  near steps from inside the layer, the soft base).
+- `notes/clouds-r1/prairie-a300-before-after.jpg`: 300 m over the start. The checker on the big heap is gone, and the heap shows
+  its billows.
+- `notes/clouds-r1/snow-above-before-after.jpg`: over the snow decks at 1900 m. The diagonal stripes on the deck tops are gone, and
+  the far decks read fluffier.
+- `notes/clouds-r1/storm-up-before-after.jpg`: under a held storm, looking up. Before: smooth with a fine comb, and a bolt in
+  flight. After: no comb; the storm's thin edge shows some speckle (sky through it, see Risks); a little darker
+  underneath (the soft base puts the base's mass a little lower).
+- Also looked at, not committed: prairie a1000, top and above; snow a300, a1000 and top; the grey test place
+  (`?place=test`, groundup: its sky and clouds draw). Snow a1000, just under a deck: the same picture, and the
+  bright streaky band where the deck meets the far mountains is softer. Prairie top (looking down at a deck from
+  1395 m): the petals that showed through the deck before are hidden now (sky-11).
+
+Checks: `node tools/build.mjs`; `flight`, `powers`, `governor` unit tests pass (after merging the development
+branch); rehearsals `node tools/bench-dry.cjs check` (prairie, snow, desert) end `errors: none`
+(all three: errors: none, on build 275 after merging the development branch at ce0b9de, and again on build 290 after merging it at 5f34dea). No new bindings in the frame group; the march's fragment stage reads 6 sampled
+textures.
+
+#### What the owner's next Quick check should show
+
+- Flying in the snow world: the clouds stay where they are. They no longer rise and sink by hundreds of metres as you fly toward the high range.
+- No comb of fine stripes on the clouds' sides while flying or turning. What grain is left is fine and even, and it settles within a few frames after a turn (not a second).
+- Flying inside the cloud layer (600-1400 m over the prairie): near clouds have crisper edges.
+- Smoke, sparks and bolts below a deck or inside a cloud are hidden by it.
+- Clouds' cost: the Costs table (measure package) should show the clouds' passes a little cheaper.
+
+#### Risks
+
+- **Grain instead of stripes.** The jitter now gives a fine random grain instead of a fixed comb. In still views its size is the old comb's or a little less (table above). Under a storm the mean frame-to-frame change is 1.7x the old (1.49 vs 0.88), but the share of large changes is the same (0.6 % of pixels). The thin edge of a storm seen from below shows some sky-coloured speckle. Watch it on the phone in a storm.
+- **History 0.18 instead of 0.28** once a pixel holds 5+ marches: a cloud that changes takes about 1.6x as long to follow. Moving across the picture still raises the weight (`moved*0.02`), the clamp to the 4 march samples bounds ghosting, and lightning raises it (dyn). The clouds' own drift is 0.3 m a frame, which is invisible.
+- **The soft base** spreads the base's ramp over the sample's vertical reach (up to 30 % of the cloud's thickness far off or seen steeply through long steps). The mass is kept, but bases seen from below are a little softer and darker, and a storm's underside a little darker.
+- **Fine near steps** apply only with the eye inside the layer and level rays. Far heaps at 15-26 km get coarser last steps (they are 80-95 % haze there).
+- **Snow world on the high range:** the base there is now up to ~140 m higher than at the start instead of up to ~950 m, so decks lie lower against the high ground. A player walking high in a deck system is in fog.
+- **Shadow band refresh:** a missed full-refresh trigger would make the shadows of a power's clouds lag by up to 4 frames. The triggers are derived from the same arrays as cloudMove (whirl size, hole, push, lag) plus the storm and jumps in base, cover and kind.
+- **sky-5 cap with land-lod's canvas fit (gov-7):** the cap is computed from `this.cw/ch` at load. If land-lod changes `cw/ch` at run time, hwv/hhv are still clamped to the allocated size, which is safe, but the cap then sits at a different share of the canvas.
+
+#### Not done
+
+- Pictures at the default clouds level (`?nogov` without `clouds=2`: 30 steps), `views-high.js`, and the other
+  power views in `views-clouds.js` (fire, hole, whirl, lift): not re-run, for lack of browser time (about 5 min a
+  view here). The changes that touch them are the same as at level 2. The whirl/hole/push/lag paths go through
+  `anyMove`, which is derived from the same arrays as before.
+- sky-3: airAmt's per-frame exp is still worked out per call (it is in common.js's air functions, not this
+  package's). The march still un-projects its two points per pixel (cheap next to its 15 steps); only the resolve's
+  were moved to the vertex stage.
+- sky-4: the od reuse (dropped, as the sceptic advised).
+- `?clouds=N` is not added to knobs.js's "do not remember levels" list (governor's file). With `?nogov`, which the
+  picture tests use, nothing is remembered anyway.
+
+#### After the review (round 1)
+
+- **The home cloud ground is kept per world** (`W.cloudG0`, cloudground.js). The review said `meta.home` is never
+  set. In fact every world sets it (prairie, desert, snow and proto metas; map.js passes it on). But an engine made
+  after the window had moved away from home fell back to the coarse world's figure for the home window, a few
+  metres off (23 m in the snow). Now the figure is worked out once per world, when it loads at home, and every
+  later engine for the same world reuses it.
+- **Engine.destroy** frees the cloud histories (an array) and the cloud noise (shape, detail, weather, blue noise):
+  about 25 MB at phone size that leaked per place change, Quick check or benchmark start.
+- **The menu's Reset** calls `engine.resetSky()`: the storm, the whirls' turn, the winds' push and bent time's lag
+  are cleared, and the shadow map and history are made afresh. Before, a storm built to 1 kept its tower and shadow
+  for up to 40 s. It is one call in main.js's reset branch.
+- **Storm-edge speckle:** left as it is. The tried variant (the pixel the march took keeps at least 0.28 while a
+  storm is up) measured worse on the same merged build. Mean change per pixel over stormflick: 1.48 now, 1.72 with
+  the variant. Pixels changing by > 12: 0.65 % now, 0.75 % with it. Frame-to-frame rms at the storm's edge: 2.94
+  now, 3.27 with it. A wider clamp would let more ghosting through, so it was not tried. Rehearsals after the merge
+  at 899b975: prairie, snow and desert end errors: none.
+
+#### For the coordinator: merging
+
+- `src/main.js`: my only line, `if (params.has('clouds')) governor.force('clouds', ...)`, is now right after `addKnobs(...)` (merged with the governor package's move of the table into knobs.js; the conflict there is resolved in my merge commit). It needs the 'clouds' knob to exist.
+- `src/gpu/engine.js`:
+  - My lines: the imports (clouds.js, cloudground.js), `SHADOW_N/SHADOW_TEXEL` removed from engine.js (now imported), module-level `mod`/`ss`, the cloud texture block (load: `halfW/halfH` from RES_STEPS[2]), the cloud-ground line where `groundMean` was set, `lCloud` (+binding 6) and `bgCloud` (+blue view), `cloudUBO` size, `this._cloudPix` after hwv/hhv in `frame()`, `_skyUniforms`, the new `_cloudGroundAt`, and `_skyPowers`'s drift line.
+  - Conflict-prone spots: line 27 RES_STEPS (I only read it), the `frame()` lines near hwv/hhv (371-373), and the import list.
+  - `destroy()` is not touched. The blue-noise texture lives in `cloudNoise` like the other noise textures (integ-1, leaks on place change, is round 2).
+- `src/gpu/wgsl/common.js`: not changed (cloudShadow still computes its own floor, matching RU.slab.x).
+- New files: `src/gpu/cloudground.js`, `tools/tests/cloud-base.js`. Tests changed: `views-sky.js` (+`settle` view), `views-clouds.js` (+`stormflick` view).
+- Interfaces: `?clouds=N`; `engine.cloudGround` / `_cloudGroundAt()`; the clouds knob is unchanged (levels and losses).
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
