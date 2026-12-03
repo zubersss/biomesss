@@ -4,7 +4,7 @@
 // Run: node tools/tests/bench-costs.test.mjs   (with node --expose-gc it also measures the bench path's garbage)
 import { Benchmark, abba, fitLine, ABBA, BLOCK, DROP, PROBE } from '../../src/core/bench.js';
 import { costsScript, COST_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
-import { BenchDriver } from '../../src/core/bench.js';
+import { BenchDriver, smallestStep } from '../../src/core/bench.js';
 import { Player } from '../../src/game/player.js';
 import { FollowCamera } from '../../src/game/camera.js';
 
@@ -155,6 +155,32 @@ function run(parts, opts = {}) {
   const s = costsScript('prairie', { settle: 15 });
   check('costsScript: with settle, the governor first works 15 s at the ground spot (no casts), then the two legs', s.length === 3 && s[0].dur === 15 && !s[0].costs && !s[0].casts && s[1].costs && s[2].fly, s.map(x => x.name));
 }
+// ---- the timer's quantum (smallestStep) and the per-frame clock from the governor's mean (gov-knobs)
+{
+  // readings of a 0.16 ms stage between timestamps rounded down to q (stored as the report stores them: Float32Array)
+  let seed = 5; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const readings = (q, n = 600) => Float32Array.from({ length: n }, () => { const d = 0.16 * (1 + 0.05 * (rnd() - 0.5)); if (!q) return d; const b = rnd() * 50 * q; return Math.floor((b + d) / q) * q - Math.floor(b / q) * q; });
+  const a = smallestStep(readings(0.1)), b = smallestStep(readings(0.065536)), c = smallestStep(readings(0)), d = smallestStep([]);
+  const e = smallestStep([0.2, 0, 0.2, 0.30000001, 0.1]);
+  check('smallestStep: 0.1 ms timestamps read a 0.1 ms step', near(a.step, 0.1, 1e-5) && a.distinct <= 3 && a.n === 600, a);
+  check('smallestStep: 65.5 us timestamps read a 65.536 us step', near(b.step, 0.065536, 1e-5) && b.distinct <= 3, b);
+  check('smallestStep: an exact timer reads a step under 0.1 us, with hundreds of different readings', c.step > 0 && c.step < 1e-4 && c.distinct > 300, c);
+  check('smallestStep: no readings: step 0; zeros left out, float noise is not a step', d.step === 0 && d.n === 0 && near(e.step, 0.1, 1e-6) && e.n === 4 && e.distinct === 3, { d, e });
+  // the per-frame clock behind 'work at full clock': one reading of a stage two timer steps long jumps 0.4 / 0.6 ms
+  // around its true 0.5; read alone each frame (capped at 1) that is 8 % low; from the governor's mean it is true
+  const mk = gov => {
+    const hooks = { timerNames: names, clockSlot: 1, unitSlot: 5, levels: () => [0, 1], ref: () => 0.5, setUnits() {}, teleport() {}, mark() {}, governor: gov,
+      info: () => ({ target: 33.4, refresh: 16.7, unitRef, ref: 0.5, cap: 11, lines: [], counts: '' }) };
+    const bm = new Benchmark([{ name: 'still', dur: 1e6 }], hooks); bm.start();
+    const ms = new Float32Array(names.length), ran = new Uint8Array(names.length).fill(1), events = { near: () => [] };
+    for (let q = 0; q < 400; q++) { bm.frame(1 / 30, q * 33, { x: 0, z: 0 }, { yaw: 0, pitch: 0.2, sens: 0.004 }); const i = bm.record(33.3, 1, 0.75, events, q * 33, 0, null); ms.fill(0); ms[1] = q % 2 ? 0.4 : 0.6; ms[3] = 5; bm.gpuTimes(i, ms, 5 + ms[1], ran); }
+    return { k: bm.slotWork[3] / bm.slotSum[3], rep: bm.report() };
+  };
+  const alone = mk(null), mean = mk({ lastRef: 0.5 });
+  check('bench clock: from the governor\'s 16-reading mean, not this frame\'s one reading', near(mean.k, 1, 1e-6) && alone.k < 0.95, { alone: alone.k, mean: mean.k });
+  check('bench report: the reference stage\'s smallest step is printed (200 us here)', /reference stage's raw readings: \d+, 2 different; smallest step between two of them 200\.00 us/.test(mean.rep), mean.rep.split('\n').find(l => l.includes('raw readings')));
+}
+
 // ---- garbage on the bench path (frame, record, gpuTimes), when gc is exposed
 if (globalThis.gc) {
   const hooks = { timerNames: names, clockSlot: 1, unitSlot: 5, levels: (a => () => a)([0, 1]), ref: () => 0.5, setUnits() {}, teleport() {}, mark() {},

@@ -38,11 +38,11 @@ class Phone {
 function stubEngine(resLevel) {
   return { resLevel, setResolution(l) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, l)); },
     sim: { maxParticles: 1 << 16, particleCount: 1 << 16, sched: 1, setSchedule(l) { this.sched = l; } },
-    cloudQuality: 0, plants: { count: 1 }, plantReach: 1, treeLetGo: 1, landDetail: 1, groveReach: 1, farFolk: 0 };
+    cloudQuality: 0, plants: { count: 1 }, plantReach: 1, treeLetGo: 1, landDetail: 1, groveReach: 1, farFolk: 0, farShape: 1 };
 }
 // Work at full clock, as measured on the phone: simulation by level, picture by megapixels, the rest. The knobs added
 // since build 15 (clouds, plants, far) cost a little each.
-const CLOUDS = [0.3, 0.2, 0.15], PLANTS = [0.3, 0.22, 0.17, 0.14], FAR = [0.3, 0.2, 0.15];
+const CLOUDS = [0.3, 0.2, 0.15, 0.1], PLANTS = [0.3, 0.22, 0.17, 0.14], FAR = [0.3, 0.2, 0.15, 0.12];
 const lv = (g, n) => { const k = g.knob(n); return k ? k.level : 0; };
 function baseWork(g, e, extra) {
   const s = RES_STEPS[e.resLevel];
@@ -205,7 +205,7 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
 {
   let under = -1;
   ok &= run({ name: 'start at 2.2 x the ceiling', frames: 1500, res0: 2,
-    model: (g, e) => { const s = RES_STEPS[e.resLevel]; return 35 * s * s + [0.7, 0.5, 0.4][lv(g, 'simulation')] + [0.3, 0.2, 0.15][lv(g, 'particles')] + 0.4 + CLOUDS[lv(g, 'clouds')] + PLANTS[lv(g, 'plants')] + [0.2, 0.15, 0.1][lv(g, 'far')]; },
+    model: (g, e) => { const s = RES_STEPS[e.resLevel]; return 35 * s * s + [0.7, 0.5, 0.4][lv(g, 'simulation')] + [0.3, 0.2, 0.15][lv(g, 'particles')] + 0.4 + CLOUDS[lv(g, 'clouds')] + PLANTS[lv(g, 'plants')] + [0.2, 0.15, 0.1, 0.08][lv(g, 'far')]; },
     watch: { w0: 0, frame(g, f, W) { if (f === 0) this.w0 = W; if (W < 11) { if (under < 0) under = f; } else under = -1; }, result() { return { startWork: +this.w0.toFixed(1), underCapFrom: under }; } },
     expect: r => r.startWork >= 24 && r.underCapFrom >= 0 && r.underCapFrom <= 90 && r.lateWarm === 0 });
 }
@@ -214,7 +214,7 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
 {
   let conclusive = 0, unsteady = 0, farAt = -1, floorAt = -1, x = 0, z = 0, yaw = 0;
   ok &= run({ name: 'flight at 300 m', frames: 4000, extra: 0,
-    model: (g, e) => baseWork(g, e, 2.5) - FAR[lv(g, 'far')] + [2.5, 1.5, 1.0][lv(g, 'far')],
+    model: (g, e) => baseWork(g, e, 2.5) - FAR[lv(g, 'far')] + [2.5, 1.5, 1.0, 0.8][lv(g, 'far')],
     ctx: (f, c) => { const v = (30 + 47 * (0.5 + 0.5 * Math.sin(f / 300))) / 30; yaw += 0.002; x += Math.sin(yaw) * v; z -= Math.cos(yaw) * v; c.x = x; c.z = z; c.yaw = yaw; c.above = 300; c.casting = false; c.place = 'prairie'; },
     watch: {
       change(g, k, from, to, why, info) { if (info && info.unsteady) unsteady++; else if (info && (info.gain !== undefined || info.cost !== undefined)) conclusive++; },
@@ -296,5 +296,79 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   const failed = checks.filter(x => !x[1]).map(x => x[0]);
   console.log((failed.length ? 'FAIL ' : 'PASS ') + JSON.stringify({ name: 'remembered levels', checks: checks.length, failed }));
   ok &= !failed.length;
+}
+// ---- the clock's reading on a short reference stage (findings sim-2, integration-2)
+// The reference stage ('sim: light') takes 0.16-0.25 ms at full clock: a few steps of a timer that may round its
+// timestamps (0.1 ms, or Dawn's 65.536 us), with 5-10 % jitter of its own. The yardstick is calibrated from a
+// loading burst whose first frames are the phone still clocking up, then the clock is read every frame. It must read
+// 0.97-1.03 of the true clock from 8 s on, and timer steps must not set off the hold (which takes readings back and
+// biases the clock). (GOVERNOR=<old governor.js> shows the old: the median of 12 and the ratchet on 16-reading means.)
+{
+  let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const gauss = () => { const u = Math.max(1e-9, rnd()), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  // one reading: the stage's time at this clock, with jitter, between two timestamps rounded down to the quantum
+  const read = (ms, jit, q) => { const d = ms * Math.max(0.2, 1 + jit * gauss()); if (!q) return d; const b = rnd() * q * 50; return Math.floor((b + d) / q) * q - Math.floor(b / q) * q; };
+  const oldMid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
+  const calib = a => (Governor.calibrate ? Governor.calibrate(a) : oldMid(a));
+  function clockCase({ name, ms = 0.16, jit = 0.05, q = 0, frames = 9000, ramp = 18, spikes = 0, clockAt = () => 1, floor = 0.97 }) {
+    // the loading burst: 40 frames, the first `ramp` of them clocking up from 35 %; `spikes` stray slow readings among the rest
+    const cal = [];
+    for (let i = 0; i < 40; i++) {
+      const c = i < ramp ? 0.35 + 0.65 * i / ramp : 1;
+      let r = read(ms / c, jit, q);
+      if (spikes && i >= ramp && i % 7 === 3 && cal.filter((_, j) => j >= ramp).length < 40) { r *= 1.8 + rnd(); spikes--; }
+      cal.push(r);
+    }
+    const g = new Governor(); g.enabled = false; g.setReference(calib(cal));
+    const calErr = g.ref / ms;
+    let sum = 0, n = 0, lo = 9, sum8 = 0, n8 = 0, readings = 0;
+    for (let f = 0; f < frames; f++) {
+      const c = clockAt(f), r = read(ms / c, jit, q); readings++;
+      g.workSample(10 / c * (1 + 0.03 * gauss()), r);
+      g.update(33.3, 1.5, 25);
+      if (f >= 240) { const k = g.clock / c; sum += k; n++; if (f % 30 === 0 && k < lo) lo = k; if (f < 540) { sum8 += k; n8++; } }
+    }
+    const res = { name, calibration: +calErr.toFixed(3), clock8s: +(sum8 / n8).toFixed(3), clock: +(sum / n).toFixed(3), lowest: +lo.toFixed(3), held: +(g.heldCount / readings).toFixed(4) };
+    const pass = res.calibration > 0.9 && res.calibration < 1.12 && res.clock8s >= floor && res.clock8s <= 1.03 && res.clock >= floor && res.clock <= 1.03 && res.held < 0.01;
+    console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify(res));
+    return pass;
+  }
+  ok &= clockCase({ name: 'clock: light 0.16 ms, 5 % jitter', jit: 0.05 });
+  ok &= clockCase({ name: 'clock: light 0.16 ms, 10 % jitter', jit: 0.10 });
+  ok &= clockCase({ name: 'clock: light 0.23 ms, 10 % jitter', ms: 0.23, jit: 0.10 });
+  // (0.1 ms steps on 0.16 ms: one reading is 0.1 or 0.2, a third off; the yardstick itself ends within 2 %, but at full
+  // clock the 16-reading mean's noise (8 %) is clipped at a clock of 1, which reads about 3 % low. The phone's raw
+  // reading of 1.51 ms in build 222 rules this timer out; the Quick check's 'smallest step' line will say.)
+  ok &= clockCase({ name: 'clock: light 0.16 ms, 3 % jitter, 0.1 ms timer steps', jit: 0.03, q: 0.1, floor: 0.95 });
+  ok &= clockCase({ name: 'clock: light 0.16 ms, 3 % jitter, 65.5 us timer steps', jit: 0.03, q: 0.065536 });
+  ok &= clockCase({ name: 'clock: light 0.23 ms, 3 % jitter, 0.1 ms timer steps', ms: 0.23, jit: 0.03, q: 0.1 });
+  // a slow drift: the phone's clock sinks to 55 % over two minutes and comes back (the reading must follow, not lag)
+  ok &= clockCase({ name: 'clock: slow drift 1 > 0.55 > 1, 5 % jitter, 65.5 us steps', jit: 0.05, q: 0.065536, clockAt: f => 1 - 0.45 * Math.sin(Math.PI * Math.min(1, f / 7200)) ** 2 });
+  // the burst's ramp runs long (22 of 40 frames) and three stray slow readings land among the rest
+  ok &= clockCase({ name: 'clock: calibration with ramp outliers', jit: 0.05, ramp: 22, spikes: 3 });
+  // the calibration alone: past the ramp and stray readings, within 3 % (the median of 12 lands on a timer step)
+  {
+    const a = [0.5, 0.42, 0.33, 0.26, 0.2, 0.19, 0.4, 0.16, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.1, 0.45, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.1, 0.2, 0.2, 0.1, 0.2, 0.6, 0.1, 0.2, 0.2];
+    // (true 0.16 ms read with 0.1 ms steps: 60 % read 0.2, 40 % read 0.1; and slow strays at 0.4-0.6)
+    const c = calib(a), soft = Governor.calibrate ? Governor.calibrate([0.2, 0.3]) : 0;
+    // (dropping the 4 lowest with the 4 strays leaves a two-valued mean about 9 % high: the long window takes it down)
+    const pass = Math.abs(c / 0.16 - 1) < 0.1 && Math.abs(c - 0.16) < Math.abs(oldMid(a) - 0.16) && Math.abs(soft - 0.25) < 1e-9;
+    console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'calibration: trimmed mean of the last 24', got: +c.toFixed(4), medianOf12: oldMid(a), softwareMean: soft }));
+    ok &= pass;
+  }
+}
+
+// ---- the knob table's new levels (gov-knobs): clouds 4 levels (10 steps last), far 4 levels (worldShape off last)
+{
+  const g = new Governor(), e = stubEngine(2);
+  addKnobs(g, e, { resSteps: RES_STEPS });
+  const far = [], cl = [];
+  for (let l = 0; l < 4; l++) { g.force('far', l); far.push([e.landDetail, e.groveReach, e.farFolk, e.farShape]); g.force('clouds', l); cl.push(e.cloudQuality); }
+  const { CLOUD_STEPS } = await import('../../src/gpu/engine.js');
+  const pass = KNOBS_VERSION === 2 && g.knob('far').levels === 4 && g.knob('clouds').levels === 4 && g.knob('clouds').loss.length === 3 &&
+    JSON.stringify(far) === JSON.stringify([[1, 1, 0, 1], [0.8, 0.6, 1, 1], [0.65, 0.35, 2, 1], [0.65, 0.35, 2, 0]]) &&
+    JSON.stringify(cl) === '[0,1,2,3]' && CLOUD_STEPS[3] === 10 && CLOUD_STEPS.length === 4;
+  console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'knob table', far, clouds: cl.map(l => CLOUD_STEPS[l]) }));
+  ok &= pass;
 }
 process.exit(ok ? 0 : 1);
