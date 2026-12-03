@@ -48,6 +48,6 @@ for (const [name, [d, H, dp]] of Object.entries(views)) {
   g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => m.solidAt(a, b));
   await h.run(2);
   await h.shot(name);
-  out[name] = { tris: g.engine.counts.tris, draws: g.engine.counts.draws, plants: g.engine.plants.tris };
+  out[name] = { tris: g.engine.counts.tris, draws: g.engine.counts.draws, plants: g.engine.plants.tris, groveDraws: g.engine.plants.groveDraws, groveCards: g.engine.plants.groveCards };
 }
 return out;

@@ -415,7 +415,7 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 // themselves have been let go, and only as long as the live canopy there stands (a burnt wood loses them).
 // Instance: world x, z; the height of the ground there (coarse; the card reaches below it); canopy 0..1 + 2 x (0 edge,
 // 1 ridge, 2 inside).
-const GROVE_CHUNK = 1536;
+const GROVE_CHUNK = 3072;
 function buildGroves(coarse) {
   const n = coarse.n, cell = coarse.size / n, data = coarse.data, f = new Float32Array(data.buffer, data.byteOffset, data.length);
   const can = k => (data[k * 4 + 2] >>> 24) / 255;
@@ -476,28 +476,30 @@ fn gHash(i : u32) -> vec4f {
   let hs = gHash(u32(inst.x * 7.0) * 92821u + u32(inst.y * 7.0));
   var tall = 11.0; if (style > 2.5) { tall = 10.0; } else if (style > 1.5) { tall = 8.0; }
   tall *= 0.85 + 0.35 * hs.x;
-  // the ground: inside the window its own, beyond the coarse world's
+  // (first what costs nothing to know, so that most cards, too near, too far or looked down on, are let go at once)
   let o0 = max(max(-base.x, base.x - F.map.x), max(-base.y, base.y - F.map.x));
-  var ground = inst.z; var live = 1.0;
-  let toCam0 = distance(vec3f(base.x, ground, base.y), F.cam.xyz);
+  let inside = o0 < -48.0;
+  let toEye0 = F.cam.xyz - vec3f(base.x, inst.z, base.y);
+  let dist0 = length(toEye0);
   // (where the trees themselves are drawn, the card is not: it grows in as they are let go, at the same size on the
   // screen that a tree is let go at)
-  var letgo = 1.0;
-  if (o0 < -48.0) {
+  let letgo = select(1.0, 1.0 - smoothstep(3.0, 6.0, 7.0 / max(dist0 * F.misc.w, 1e-4)), inside);
+  // (looked down on from high, the painted crowns are the forest; a card would stand on edge)
+  let steep = 1.0 - smoothstep(0.7, 0.92, toEye0.y / dist0);
+  // (a little taller the further off: a wood kilometres away is a line of a pixel or two, and lost)
+  tall *= 1.0 + 0.5 * smoothstep(1500.0, 6000.0, dist0);
+  // (too small to see: not drawn at all)
+  let px = tall / max(dist0 * F.misc.w, 1e-4);
+  var k = letgo * steep * smoothstep(0.6, 1.4, px) * mix(0.75, 1.0, smoothstep(0.3, 0.7, canopy));
+  if (k <= 0.01) { return o; }
+  // the ground: inside the window its own, beyond the coarse world's; and inside, only while the wood stands
+  var ground = inst.z;
+  if (inside) {
     ground = fieldBilinear(tH, base).r;
-    live = smoothstep(0.08, 0.35, textureSampleLevel(tX, sLin, base / F.map.x, 0.0).y);
-    letgo = 1.0 - smoothstep(3.0, 6.0, 7.0 / max(toCam0 * F.misc.w, 1e-4));
+    k *= smoothstep(0.08, 0.35, textureSampleLevel(tX, sLin, base / F.map.x, 0.0).y);
+    if (k <= 0.01) { return o; }
   }
   let toEye = F.cam.xyz - vec3f(base.x, ground, base.y);
-  let dist = length(toEye);
-  // (a little taller the further off: a wood kilometres away is a line of a pixel or two, and lost)
-  tall *= 1.0 + 0.5 * smoothstep(1500.0, 6000.0, dist);
-  // (looked down on from high, the painted crowns are the forest; a card would stand on edge)
-  let steep = 1.0 - smoothstep(0.7, 0.92, toEye.y / dist);
-  // (too small to see: not drawn at all)
-  let px = tall / max(dist * F.misc.w, 1e-4);
-  let k = live * letgo * steep * smoothstep(0.6, 1.4, px) * mix(0.75, 1.0, smoothstep(0.3, 0.7, canopy));
-  if (k <= 0.01) { return o; }
   // the card's own shape
   var u = 0.0; var y = 0.0; var nx = 0.0; var ny = 1.0; var shade = 1.0;
   let width = 21.0 * (0.95 + 0.4 * hs.y) * mix(0.8, 1.15, canopy);
@@ -525,12 +527,12 @@ fn gHash(i : u32) -> vec4f {
   var leaf = F.crown.rgb * (0.80 + 0.40 * hs.w) * shade;
   if (style > 1.5 && style < 2.5) { leaf *= mix(vec3f(1.12, 1.06, 0.82), vec3f(0.88, 1.0, 1.10), hs.z); }
   var cold = 0.0;
-  if (o0 < -48.0) { cold = 1.0 - smoothstep(-3.0, 1.0, textureSampleLevel(tS, sLin, base / F.map.x, 0.0).y); }
+  if (inside) { cold = 1.0 - smoothstep(-3.0, 1.0, textureSampleLevel(tS, sLin, base / F.map.x, 0.0).y); }
   else { cold = step(0.5, F.farMat.y) * 0.6; }
   leaf = mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * step(0.5, y) * 0.35);
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   var lit = 1.0;
-  if (o0 < -48.0) { lit = 1.0 - smoothstep(0.0, 1.4, textureSampleLevel(tSh, sLin, base / F.map.x, 0.0).x - world.y); }
+  if (inside) { lit = 1.0 - smoothstep(0.0, 1.4, textureSampleLevel(tSh, sLin, base / F.map.x, 0.0).x - world.y); }
   let nl = max(dot(n, sunDir), 0.0) * 0.8 + 0.2;
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
   let col = leaf * (sunC * nl * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
@@ -565,11 +567,12 @@ export class Plants {
     this.groves = { inst, ib, groups, pipeline, chunks: g.chunks, count: g.data.length / 4 };
   }
 
-  drawGroves(pass, cam, seen) {
+  drawGroves(pass, cam, seen, scale = 1) {
     const G = this.groves; if (!G) return;
     const wp = this.engine.worldPos, half = GROVE_CHUNK / 2, ch = G.chunks, sim = this.engine.sim;
     // (as far as the air lets anything be seen, about; the cards themselves give up where they are under a pixel)
-    const far = 16000 + half * 1.42;
+    // (and nearer when the governor draws plants less far)
+    const far = 16000 * Math.min(1, scale * 1.2) + half * 1.42;
     pass.setPipeline(G.pipeline); pass.setBindGroup(1, G.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, G.inst); pass.setIndexBuffer(G.ib, 'uint16');
     let draws = 0, n = 0;
@@ -580,7 +583,7 @@ export class Plants {
       pass.drawIndexed(GROVE_INDEX.length, ch[i + 1], 0, 0, ch[i]);
       draws++; n += ch[i + 1];
     }
-    this.draws += draws; this.tris += n * 9;
+    this.draws += draws; this.tris += n * 9; this.groveDraws = draws; this.groveCards = n;
   }
 
   async load(map, hdrFormat, depthState) {
@@ -655,7 +658,7 @@ export class Plants {
       }
     }
     this.draws = draws; this.tris = tris;
-    this.drawGroves(pass, cam, seen);
+    this.drawGroves(pass, cam, seen, scale);
   }
 
   destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); }
