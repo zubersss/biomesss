@@ -77,6 +77,14 @@ const NEAR = 1100, FAR = 1500; // a village is lived in within this of the playe
 const HERD_NEAR = [260, 620], HERD_FAR = 950, HERDS_MOST = 5;
 const DRAW_FAR = 650;          // creatures further from the eye than this are not drawn
 const ANIMAL_FAR = 1300;       // (animals further than this: a herd still shows from the air)
+// what people do when nothing is the matter (see CHORE in gpu/folkpose.js): standing about by place and kind, and
+// what they carry when they walk somewhere
+const HOE = 1, CHOP = 2, GATHER = 3, JAR = 4, BUCKET = 5, LOGS = 6, FOLD = 7, HIPS = 8, BACK = 9, WAVE = 10, HOP = 11;
+const CHORES = {
+  prairie: { work: [HOE, HOE, GATHER, FOLD, HIPS, BACK, 0, 0], carry: BUCKET },
+  desert: { work: [GATHER, GATHER, FOLD, BACK, HIPS, 0, 0], carry: JAR },
+  snow: { work: [CHOP, CHOP, GATHER, FOLD, BACK, 0, 0], carry: LOGS },
+};
 const G = 9.8;
 
 const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
@@ -380,8 +388,9 @@ export class Folk {
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
       hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, hurt: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
-      qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2] };
+      qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
+    if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; c.t += c.chore ? 3 + rnd() * 6 : 0; }      // (busy from the start)
     this.creatures.push(c);
     return c;
   }
@@ -509,8 +518,11 @@ export class Folk {
     const sp = Math.hypot(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
     if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
-    const lying = c.state === 'down' ? 1 : 0;
-    c.tilt += (lying - c.tilt) * Math.min(1, dt * (lying ? 6 : 2));
+    // (lying while down; getting up, the body comes up off the ground over the action's course)
+    const lying = c.state === 'down' ? (c.action === 5 ? 1 - smoothstep(0.15, 0.8, c.actionT) : 1) : 0;
+    // (a person goes over like a felled tree: slowly at first, then fast)
+    if (K.person && lying === 1 && c.tilt < 1) c.tilt = Math.min(1, c.tilt + dt * (0.9 + 2.6 * Math.sqrt(1 - Math.cos(c.tilt * 1.5708))));
+    else c.tilt += (lying - c.tilt) * Math.min(1, dt * (lying ? 6 : 2));
     if (!K.person) {
       // an animal getting up rolls off its side onto its chest at once; thrown hard or out cold, it goes limp
       if (c.rise > 0) c.tilt = Math.max(0, c.tilt - dt * 5);
@@ -595,7 +607,7 @@ export class Folk {
   }
   _knock(c, hurt) {
     this._hurt(c, hurt, true);
-    if (c.state === 'down') return;
+    if (c.state === 'down') { if (c.action === 5) { c.action = 0; c.actionT = 0; c.t = 1.5 + rnd() * 2; } return; }
     c.state = 'down'; c.t = 1.5 + rnd() * 2; c.action = 0;
   }
   _hurt(c, amount, flash) {
@@ -729,7 +741,7 @@ export class Folk {
     switch (c.state) {
       case 'flee': {
         c.action = K.person ? (c.markT > 0 ? 1 : 0) : 0; c.actionT = (c.actionT + dt * 3) % 1;
-        if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; return [0, 0]; }
+        if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.cowered = false; c.chore = 0; return [0, 0]; }
         // people make for a house of theirs that stands away from the danger, and hide in it
         if (K.person && c.village && !c.hid) {
           let best = null, bd = 60;
@@ -744,6 +756,9 @@ export class Folk {
           }
           c.hid = true;           // (none to hide in: run)
         }
+        // the timid (and children), caught close with nowhere to hide, crouch where they are and cover their heads
+        if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && Math.hypot(c.x - c.threatX, c.z - c.threatZ) < 16) { c.cowered = true; c.choreT = 2.5 + rnd() * 2.5; }
+        if (c.choreT > 0 && c.cowered) { c.choreT -= dt; c.action = c.choreT > 0 ? 3 : 1; if (c.choreT > 0) return [0, 0]; }
         // away from the danger, turning aside from water and the map's rim
         let ax = c.x - c.threatX, az = c.z - c.threatZ, al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
         for (let k = 0; k < 6; k++) {
@@ -767,14 +782,33 @@ export class Folk {
     // ---- calm: people potter about their village; animals graze about their herd (or their village's pasture)
     c.look *= Math.exp(-dt * 2);
     // (a stranger walking up: people stop and turn to look at them)
-    if (K.person) { const pdx = player.x - c.x, pdz = player.z - c.z; if (pdx * pdx + pdz * pdz < 110 && !player.flying) { c.yaw = lerpA(c.yaw, yawTo(pdx, pdz), Math.min(1, dt * 3)); c.action = 0; return [0, 0]; } }
+    // (a stranger walking up: people stop and turn to look at them, and some wave)
+    if (K.person) {
+      const pdx = player.x - c.x, pdz = player.z - c.z, pd2 = pdx * pdx + pdz * pdz;
+      if (pd2 < 110 && !player.flying) {
+        c.yaw = lerpA(c.yaw, yawTo(pdx, pdz), Math.min(1, dt * 3));
+        if (!c.greeted) { c.greeted = true; c.choreT = rnd() < 0.6 ? 1.8 + rnd() * 1.5 : 0; }
+        c.choreT -= dt;
+        if (c.choreT > 0) { c.action = 6; c.chore = WAVE; } else { c.action = 0; if (c.chore === WAVE || c.chore === HOE || c.chore === CHOP || c.chore === GATHER || c.chore === HOP) c.chore = 0; }
+        return [0, 0];
+      }
+      if (pd2 > 900) c.greeted = false;
+    }
     if (c.village && c.village.fear > 0 && K.person) { this._alarm(c, c.village.fx || c.threatX, c.village.fz || c.threatZ, 0.5); return [0, 0]; }
     if (c.t <= 0) {
       c.t = 3 + rnd() * 8;
       const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
       const r = c.herd ? 10 : c.stock ? 18 : 32, a = rnd() * 6.283;
-      if (rnd() < (K.person ? 0.45 : 0.3)) { c.gx = c.x; c.gz = c.z; c.action = K.person ? 0 : 1; }
-      else { c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); c.action = 0; if (c.stock && c.village) { c.gx += (c.x - c.village.lx) * 0.6; c.gz += (c.z - c.village.lz) * 0.6; } }
+      if (rnd() < (K.person ? 0.45 : 0.3)) {
+        c.gx = c.x; c.gz = c.z; c.action = K.person ? 0 : 1;
+        // people stand at some work or other: hoeing, chopping wood, gathering, or just standing about
+        if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; if (c.chore) c.t += 4 + rnd() * 6; }
+      }
+      else {
+        c.gx = home[0] + Math.cos(a) * r * rnd(); c.gz = home[1] + Math.sin(a) * r * rnd(); c.action = 0; if (c.stock && c.village) { c.gx += (c.x - c.village.lx) * 0.6; c.gz += (c.z - c.village.lz) * 0.6; }
+        // (villagers walking somewhere often carry something: a bucket, a jar on the head, firewood)
+        if (K.person) c.chore = c.kind === VILLAGER && rnd() < 0.35 ? (CHORES[this.map.meta.id] || CHORES.prairie).carry : 0;
+      }
       if (this._water(c.gx, c.gz) > 0.1) { c.gx = c.x; c.gz = c.z; }
     }
     const dd = Math.hypot(c.gx - c.x, c.gz - c.z);
@@ -886,12 +920,23 @@ export class Folk {
     return [sx * 1.5, sz * 1.5];
   }
 
+  // what a person does standing about in its village (see CHORES)
+  _chore(c) {
+    const P = CHORES[this.map.meta.id] || CHORES.prairie;
+    if (c.kind === CHILD) return pick([HOP, HOP, GATHER, 0]);
+    if (c.K.armed) return pick([0, 0, FOLD, BACK, HIPS]);
+    return pick(P.work);
+  }
+
   // lying knocked down (out cold for a while if badly hurt), or frozen: gets up, or thaws, in time
   _still(c, dt) {
     const K = c.K;
     if (c.state === 'frozen') { if (c.frozen < 0.3) { c.state = 'confused'; c.t = 4; c.action = 4; } return [0, 0]; }
     if (c.out > 0) { c.out -= dt; if (c.out > 0) return [0, 0]; c.hp = Math.max(c.hp, K.hp * 0.35); c.t = 0; }
     if (c.t <= 0 && c.heat < 0.3) {
+      // people get up in their own time: sitting up, onto a knee, up (the drawing follows actionT)
+      if (K.person && c.tilt > 0.5 && c.action !== 5) { c.action = 5; c.actionT = 0; }
+      if (c.action === 5) { c.actionT += dt / (1.6 + c.seed * 0.6); if (c.actionT < 1) return [0, 0]; c.action = 0; c.actionT = 0; }
       c.state = 'calm'; c.t = 0;
       if (!K.person && !K.bird && c.kind !== RABBIT) c.rise = 1;      // (an animal gets up fore legs first: see _think)
       if ((K.react === 'fight' || c.brave) && c.hp > K.hp * 0.3) this._anger(c, 20); else this._alarm(c, c.threatX, c.threatZ, 1);
@@ -1043,6 +1088,8 @@ export class Folk {
       C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
       C[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
+      // (people: what they are at, a chore or a throw, and their slot, by which the drawing remembers their pose)
+      if (c.K.person) { C[o + 15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === SPEAR ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[o + 23] = c.slot + 1; }
       if (!c.K.person) {
         C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0;
         if (!c.K.bird && c.dAct !== undefined) { C[o + 10] = c.dAct; C[o + 11] = c.dAt; }

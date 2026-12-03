@@ -37,7 +37,8 @@ export const meta = {
 const SM = (a, b, x) => { let t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 // the oases beyond the home basin: the level each is laid out at (from the land's shape there), worked out once
 let OAS = null;
-const oases = seed => OAS && OAS.seed === seed ? OAS.list : (OAS = { seed, list: OASES.map(([x, z]) => { const lo = macro(x, z, seed, seed + 1000); return { x, z, lo, pool: lo - 1.3 }; }) }).list;
+// (each drawn out along a way of its own, as a grove spreads along a shallow valley: ca, sa)
+const oases = seed => OAS && OAS.seed === seed ? OAS.list : (OAS = { seed, list: OASES.map(([x, z], q) => { const lo = macro(x, z, seed, seed + 1000), a = 6.283 * ((Math.sin(q * 12.9898 + seed * 0.37) * 43758.5453) % 1); return { x, z, lo, pool: lo - 1.3, ca: Math.cos(a), sa: Math.sin(a) }; }) }).list;
 
 // A lone spike (a cell more than 1.5 m above all four of its neighbours: where a canyon's stepped wall crosses a
 // cliff, or at the peak of a dune whose sides meet sharply across the cells) is taken down to a metre above the
@@ -66,7 +67,7 @@ export function generate(v, seed, progress, info) {
   const hr = homeRange(v), HS = hr ? homeSetup(v, seed, hr) : null;
   const WG = worldGrid(v, seed, coarse), rowW = new Float32Array(n * WCH);
   const DG = drainGrid(v, seed), rowD = new Float32Array(n * 3);
-  const OA = oases(seed).filter(o => o.x > v.x0 - 700 && o.z > v.z0 - 700 && o.x < v.x0 + n * cell + 700 && o.z < v.z0 + n * cell + 700);
+  const OA = oases(seed).filter(o => o.x > v.x0 - 1000 && o.z > v.z0 - 1000 && o.x < v.x0 + n * cell + 1000 && o.z < v.z0 + n * cell + 1000);
   const x1 = v.x0 + n * cell, z1 = v.z0 + n * cell;
   const PL = PLAYAS.filter(b => { const R = Math.max(b.a, b.b) * 1.45; return b.x + R > v.x0 && b.x - R < x1 && b.z + R > v.z0 && b.z - R < z1; });
   const oh = new Float64Array(NO), ow = new Float64Array(NO);
@@ -114,7 +115,8 @@ export function generate(v, seed, progress, info) {
           rock = Math.max(rock * (1 - inBed), SM(2, 10, wallUp) * (1 - inBed));
           mud *= 1 - inBed; tufts *= 1 - inBed; aloe *= 1 - inBed * 0.7; thorn *= 1 - inBed;
         }
-        if (wH < 1 && fine) {
+        // (in the coarse whole too: from the air a wadi is a pale line of gravel between dotted lines of thorn trees)
+        if (wH < 1) {
           const lowW = SM(35, 8, inc) * (1 - wH);
           const nB = rowW[i * WCH + 13], nT = rowW[i * WCH + 14];
           scrub = Math.max(scrub, SM(hw - 3, hw + 5, dd) * SM(hw + 50, hw + 14, dd) * SM(-0.05, 0.3, nB + 0.1) * lowW * 0.6);
@@ -137,25 +139,32 @@ export function generate(v, seed, progress, info) {
       }
 
       // ---- the oases out in the world: level ground with a hollow, a pool, palms, grass and reeds
+      // (big enough to be seen from the air: a grove of palms some 800 m across in clumps, a green ring of grass round
+      // it, thorn trees scattered beyond; the ground made level only where it lies near the oasis's own level, so that
+      // a cliff or a dune near by is left standing)
       for (let q = 0; q < OA.length; q++) {
         const oa = OA[q], ax = x - oa.x, az = z - oa.z, d2 = ax * ax + az * az;
-        if (d2 > 640 * 640) continue;
-        const nB = rowW[i * WCH + 13];
-        const od = Math.sqrt(d2) + nB * 12, oasis = SM(340, 160, od) * (1 - rock * 0.5);
+        if (d2 > 960 * 960) continue;
+        const nB = rowW[i * WCH + 13], nT = rowW[i * WCH + 14], nA = rowW[i * WCH + 12];
+        const ou = (ax * oa.ca + az * oa.sa) / 1.8, ow2 = (az * oa.ca - ax * oa.sa) / 0.85, odP = Math.sqrt(d2) + nB * 12;
+        const od = Math.min(Math.sqrt(ou * ou + ow2 * ow2), Math.sqrt(d2) * 1.4) + nB * 12 + nA * 60, near = SM(30, 10, Math.abs(h - oa.lo)), oasis = SM(420, 190, od) * (1 - rock * 0.6) * Math.max(near, SM(260, 140, od));
         h = h * (1 - oasis) + oa.lo * oasis;
-        h -= SM(96, 18, od) * 4.6;
-        h += SM(140, 104, od) * SM(72, 104, od) * 0.7;
-        sand *= (1 - SM(300, 185, od)) * (1 - SM(75, 40, od) * 0.8);
-        rock *= 1 - SM(200, 120, od); gravel *= 1 - SM(200, 100, od);
-        const patch = nB, lush = SM(270, 120, od) * SM(48, 64, od);
-        grass = Math.max(grass, lush * (0.55 + 0.45 * SM(-0.3, 0.3, patch)));
-        palm = Math.max(palm, SM(52, 68, od) * SM(250, 120, od) * SM(-0.22, 0.14, rowW[i * WCH + 14] + 0.08));
-        reed = Math.max(reed, SM(104, 86, od) * SM(56, 70, od) * (0.5 + 0.5 * SM(-0.3, 0.2, patch)));
-        thorn = Math.max(thorn, SM(600, 320, od) * SM(170, 250, od) * 0.65 * SM(0.0, 0.34, rowW[i * WCH + 14] + 0.12));
+        h -= SM(150, 26, odP) * 4.6;
+        h += SM(200, 160, odP) * SM(120, 160, odP) * 0.7;
+        const open = oasis * near;
+        sand *= (1 - SM(470, 280, od) * near) * (1 - SM(110, 60, odP) * 0.8);
+        rock *= 1 - SM(300, 170, od) * near; gravel *= 1 - SM(300, 150, od) * near;
+        const patch = nB, lush = SM(440, 200, od) * SM(70, 92, odP) * Math.max(open, SM(260, 160, od));
+        // (grass the game draws clump by clump only near the pool, as the oasis was; further out green turf)
+        grass = Math.max(grass, lush * (0.55 + 0.45 * SM(-0.3, 0.3, patch)) * SM(290, 210, odP));
+        green = Math.max(green, lush * 0.8); fuel = Math.max(fuel, lush * 0.5);
+        palm = Math.max(palm, SM(76, 96, odP) * SM(410, 220, od) * SM(-0.22, 0.14, nT + 0.08 + 0.15 * SM(320, 120, od)) * Math.max(open, SM(260, 160, od)));
+        reed = Math.max(reed, SM(150, 124, odP) * SM(80, 100, odP) * (0.5 + 0.5 * SM(-0.3, 0.2, patch)));
+        thorn = Math.max(thorn, SM(950, 560, od) * SM(300, 420, od) * 0.65 * SM(0.0, 0.34, nT + 0.12));
         green = Math.max(green, lush * (0.6 + 0.4 * SM(-0.2, 0.4, patch)) + palm * 0.5);
         fuel = Math.max(fuel, grass * 0.9, reed * 0.5);
-        if (od < 110 && h < oa.pool) water = oa.pool - h;
-        wet = Math.max(wet, water > 0 ? 1 : 0.8 * SM(2.5, 0.3, h - oa.pool) * SM(200, 100, od));
+        if (odP < 158 && h < oa.pool) water = oa.pool - h;
+        wet = Math.max(wet, water > 0 ? 1 : 0.8 * SM(2.5, 0.3, h - oa.pool) * SM(320, 160, od));
       }
 
       ground[k] = h;

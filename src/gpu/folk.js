@@ -7,6 +7,7 @@
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
 import { Sim } from './sim.js';
 import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS } from './wgsl/folk.js';
+import { PeoplePoser, PERSON_FLOATS } from './folkpose.js';
 
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24;
 export const MAX_HOUSES = 96, HOUSE_FLOATS = 16;
@@ -200,7 +201,7 @@ function beastStride(kind, speed, scale) {
 export function folkPhaseRate(kind, speed, scale = 1) {
   if (speed <= 0) return 0;
   let L;
-  if (kind >= 0 && kind <= 3) L = (1.05 + 0.42 * Math.min(speed / scale, 7)) * scale;
+  if (kind >= 0 && kind <= 3) L = (0.8 + 0.45 * Math.min(speed / scale, 7)) * scale;     // (as the feet in folkpose.js)
   else if (kind === 18) return 2 * Math.PI * 3.2;                       // a bird beats its wings about three times a second
   else if (kind === 16) L = (0.25 + 0.18 * speed) * scale;               // a rabbit: one hop a cycle
   else L = beastStride(kind, speed, scale);
@@ -293,37 +294,53 @@ function octa(m, part, c, r, w = 0, jitter = 0, seed = 1) {
   for (const f of F) { const a = P[f[0]], b = P[f[1]], d = P[f[2]]; const nr = norm(sub(add(add(a, b), d), mul(c, 3))); m.tri(m.vert(a, nr, part, w), m.vert(b, nr, part, w), m.vert(d, nr, part, w)); }
 }
 
-// People (see PEOPLE in wgsl/folk.js for the parts and the skeleton).
+// People (see PEOPLE in wgsl/folk.js for the parts, and folkpose.js for the skeleton). A sturdy, slightly toy-like
+// build, the head a little large, so that a figure still reads as a person when it is only a few pixels tall.
+// Weights: torso 0 moves with the pelvis .. 1 with the chest; legs 0 thigh, 0.5 knee, 1 shin, 2 foot; arms 0 upper,
+// 0.5 elbow, 1 forearm and hand; skirt 0 waist .. 1 hem; the bowstring 1 at its middle.
 function buildPeople() {
   const m = mesh();
-  // 0 torso: hips to neck
-  tube(m, 0, [{ p: [0, 0.80, 0], r: 0 }, { p: [0, 0.88, 0], r: [0.165, 0.105] }, { p: [0, 1.06, 0.005], r: [0.150, 0.095] },
-    { p: [0, 1.30, 0], r: [0.190, 0.112] }, { p: [0, 1.44, 0.005], r: [0.172, 0.096] }, { p: [0, 1.53, 0.0], r: [0.058, 0.055] }], 6, { phase: Math.PI / 6 });
-  // 1 head and nose
-  blob(m, 1, [0, 1.615, 0.005], [0.102, 0.118, 0.112], 6, 3, { phase: Math.PI / 2 });
-  { const tip = [0, 1.595, -0.150], b = [[-0.022, 1.615, -0.100], [0.022, 1.615, -0.100], [0, 1.575, -0.100]];
-    m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 1), m.vert(b[1], [0.6, 0.3, -0.7], 1), m.vert(tip, [0, 0, -1], 1));
-    m.tri(m.vert(b[1], [0.7, -0.3, -0.6], 1), m.vert(b[2], [0, -0.7, -0.6], 1), m.vert(tip, [0.3, -0.3, -1], 1));
-    m.tri(m.vert(b[2], [0, -0.7, -0.6], 1), m.vert(b[0], [-0.7, -0.3, -0.6], 1), m.vert(tip, [-0.3, -0.3, -1], 1)); }
-  // 2, 3 legs (weight: 0 thigh, 0.5 the knee, 1 shin and foot)
+  // 0 torso: hips, waist, chest, shoulders, neck
+  tube(m, 0, [{ p: [0, 0.79, 0.0], r: 0, w: 0 }, { p: [0, 0.83, 0.0], r: [0.135, 0.095], w: 0 }, { p: [0, 0.93, 0.0], r: [0.158, 0.108], w: 0 },
+    { p: [0, 1.05, 0.0], r: [0.142, 0.098], w: 0.35 }, { p: [0, 1.18, 0.0], r: [0.158, 0.108], w: 0.8 }, { p: [0, 1.30, -0.005], r: [0.182, 0.118], w: 1 },
+    { p: [0, 1.395, 0.0], r: [0.19, 0.108], w: 1 }, { p: [0, 1.45, 0.0], r: [0.12, 0.08], w: 1 }, { p: [0, 1.49, 0.0], r: [0.055, 0.052], w: 1 },
+    { p: [0, 1.56, 0.0], r: [0.05, 0.048], w: 1 }, { p: [0, 1.57, 0.0], r: 0, w: 1 }], 8, { ref: [1, 0, 0], phase: Math.PI / 8 });
+  // 1 head: round, the jaw a little narrower, the chin forward
+  blob(m, 1, [0, 1.628, -0.004], [0.104, 0.124, 0.114], 8, 5, { phase: Math.PI / 2, squash: al => al < 0 ? 1 - 0.16 * al * al : 1 });
+  // 18 nose: a small wedge
+  { const tip = [0, 1.607, -0.142], b = [[-0.021, 1.632, -0.108], [0.021, 1.632, -0.108], [0, 1.592, -0.112]];
+    m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 18), m.vert(b[1], [0.6, 0.3, -0.7], 18), m.vert(tip, [0, 0.4, -1], 18));
+    m.tri(m.vert(b[1], [0.7, -0.3, -0.6], 18), m.vert(b[2], [0, -0.7, -0.6], 18), m.vert(tip, [0.3, -0.3, -1], 18));
+    m.tri(m.vert(b[2], [0, -0.7, -0.6], 18), m.vert(b[0], [-0.7, -0.3, -0.6], 18), m.vert(tip, [-0.3, -0.3, -1], 18)); }
+  // 19 ears
+  for (const s of [-1, 1]) blob(m, 19, [0.104 * s, 1.622, 0.008], [0.016, 0.034, 0.026], 4, 1, { phase: Math.PI / 4 });
+  // 17 hair down the back (reshaped in the shader: long, a bun, a braid, or none)
+  tube(m, 17, [{ p: [0, 1.73, 0.03], r: 0, w: 0 }, { p: [0, 1.70, 0.075], r: [0.098, 0.06], w: 0 }, { p: [0, 1.58, 0.105], r: [0.104, 0.05], w: 0.5 },
+    { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 }, { p: [0, 1.36, 0.1], r: 0, w: 1 }], 6, { ref: [1, 0, 0] });
+  // 2, 3 legs: thigh, knee, calf, ankle; then the foot (a shoe) along the ground
   for (const [part, x] of [[2, -0.095], [3, 0.095]]) {
-    tube(m, part, [{ p: [x, 0.98, 0], r: 0.088, w: 0 }, { p: [x, 0.50, 0], r: 0.064, w: 0.5 }, { p: [x, 0.14, 0.005], r: 0.050, w: 1 },
-      { p: [x, 0.065, -0.025], r: [0.052, 0.085], w: 1 }, { p: [x, 0.012, -0.035], r: [0.052, 0.095], w: 1 }, { p: [x, 0.0, -0.035], r: 0, w: 1 }], 6, { ref: [1, 0, 0] });
+    tube(m, part, [{ p: [x, 1.0, 0], r: 0.075, w: 0 }, { p: [x, 0.86, 0], r: 0.082, w: 0 }, { p: [x, 0.68, 0.0], r: 0.07, w: 0 },
+      { p: [x, 0.50, 0.0], r: 0.056, w: 0.5 }, { p: [x, 0.36, 0.008], r: 0.057, w: 1 }, { p: [x, 0.17, 0.004], r: 0.044, w: 1 },
+      { p: [x, 0.09, 0.0], r: 0.046, w: 1.5 }], 6, { ref: [1, 0, 0] });
+    tube(m, part, [{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.05, 0.062], r: [0.045, 0.05], w: 2 }, { p: [x, 0.055, -0.02], r: [0.052, 0.055], w: 2 },
+      { p: [x, 0.04, -0.12], r: [0.048, 0.04], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }], 6, { ref: [1, 0, 0], phase: Math.PI / 6 });
   }
-  // 4, 5 arms (weight: 0 upper arm, 0.5 the elbow, 1 forearm and hand)
+  // 4, 5 arms: shoulder, upper arm, elbow, forearm; then a fist
   for (const [part, s] of [[4, -1], [5, 1]]) {
-    tube(m, part, [{ p: [0.212 * s, 1.475, 0], r: 0, w: 0 }, { p: [0.215 * s, 1.40, 0], r: 0.060, w: 0 }, { p: [0.225 * s, 1.11, 0], r: 0.050, w: 0.5 },
-      { p: [0.232 * s, 0.875, 0], r: 0.041, w: 1 }, { p: [0.235 * s, 0.84, -0.005], r: 0.047, w: 1 }, { p: [0.236 * s, 0.745, -0.01], r: 0, w: 1 }], 5, { ref: [1, 0, 0] });
+    tube(m, part, [{ p: [0.205 * s, 1.465, 0], r: 0, w: 0 }, { p: [0.21 * s, 1.425, 0], r: 0.066, w: 0 }, { p: [0.21 * s, 1.30, 0], r: 0.058, w: 0 },
+      { p: [0.21 * s, 1.12, 0], r: 0.049, w: 0.5 }, { p: [0.21 * s, 1.0, -0.004], r: 0.047, w: 1 }, { p: [0.21 * s, 0.875, 0], r: 0.036, w: 1 },
+      { p: [0.21 * s, 0.86, 0], r: 0, w: 1 }], 6, { ref: [1, 0, 0] });
+    blob(m, part, [0.21 * s, 0.825, -0.006], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
   }
   // 6 a brimmed hat (straw or felt)
-  tube(m, 6, [{ p: [0, 1.692, 0.005], r: 0 }, { p: [0, 1.692, 0.005], r: 0.205 }, { p: [0, 1.708, 0.005], r: 0.205 }, { p: [0, 1.712, 0.005], r: 0.115 },
-    { p: [0, 1.815, 0.005], r: 0.100 }, { p: [0, 1.822, 0.005], r: 0 }], 6, { ref: [1, 0, 0] });
-  // 7 a cover over the head (reshaped in the shader: head cloth, fur hat, helmet, hood, bonnet)
-  blob(m, 7, [0, 1.625, 0.008], [0.126, 0.128, 0.132], 6, 3, { phase: Math.PI / 2 });
-  // 8 robe, dress or coat skirt (its hem set in the shader)
-  tube(m, 8, [{ p: [0, 1.0, 0.0], r: [0.182, 0.128], w: 0 }, { p: [0, 0.10, 0.0], r: [0.27, 0.22], w: 1 }], 8, { ref: [1, 0, 0], phase: Math.PI / 8 });
-  // 9 scarf
-  tube(m, 9, [{ p: [0, 1.452, 0.0], r: [0.118, 0.098] }, { p: [0, 1.535, 0.0], r: [0.086, 0.078] }], 6, { ref: [1, 0, 0] });
+  tube(m, 6, [{ p: [0, 1.705, 0.0], r: 0 }, { p: [0, 1.705, 0.0], r: 0.215 }, { p: [0, 1.722, 0.0], r: 0.212 }, { p: [0, 1.728, 0.0], r: 0.12 },
+    { p: [0, 1.835, 0.0], r: 0.104 }, { p: [0, 1.845, 0.0], r: 0 }], 8, { ref: [1, 0, 0] });
+  // 7 a cover over the head (reshaped in the shader: head cloth, fur hat, helmet, hood, bonnet, turban)
+  blob(m, 7, [0, 1.635, 0.004], [0.128, 0.13, 0.136], 8, 4, { phase: Math.PI / 2 });
+  // 8 skirt, robe or coat below the waist (its hem set in the shader)
+  tube(m, 8, [{ p: [0, 1.04, 0.0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0.0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.10, 0.0], r: [0.27, 0.22], w: 1 }], 10, { ref: [1, 0, 0], phase: Math.PI / 10 });
+  // 9 scarf (or a collar)
+  tube(m, 9, [{ p: [0, 1.43, 0.0], r: [0.13, 0.095] }, { p: [0, 1.535, 0.0], r: [0.078, 0.072] }], 8, { ref: [1, 0, 0] });
   // 10 spear (in its own frame: y along it, the hand at 0)
   tube(m, 10, [{ p: [0, -1.0, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }], 3);
   // 11 bow, 12 its string (the middle follows the drawing hand), 13 quiver on the back
@@ -332,13 +349,22 @@ function buildPeople() {
   tube(m, 12, [{ p: [0, 0.68, 0.16], r: 0.005, w: 0 }, { p: [0, 0, 0.16], r: 0.005, w: 1 }, { p: [0, -0.68, 0.16], r: 0.005, w: 0 }], 3, { ref: [1, 0, 0] });
   tube(m, 13, [{ p: [0.10, 0.99, 0.15], r: 0 }, { p: [0.10, 1.0, 0.15], r: 0.050 }, { p: [-0.06, 1.385, 0.17], r: 0.055 }, { p: [-0.065, 1.405, 0.17], r: 0.072 },
     { p: [-0.08, 1.50, 0.17], r: 0 }], 4);
-  // 14 pitchfork
-  tube(m, 14, [{ p: [0, -0.75, 0], r: 0 }, { p: [0, -0.73, 0], r: 0.017 }, { p: [0, 0.99, 0], r: 0.017 }], 3);
-  tube(m, 14, [{ p: [-0.10, 0.99, 0], r: 0.013 }, { p: [0.10, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
-  for (const x of [-0.09, 0, 0.09]) tube(m, 14, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.30, -0.01], r: 0 }], 3);
+  // 14 a tool's shaft (pitchfork, hoe, axe), 20 fork tines, 21 hoe blade, 22 axe head (in the tool's frame)
+  tube(m, 14, [{ p: [0, -0.3, 0], r: 0 }, { p: [0, -0.28, 0], r: 0.017 }, { p: [0, 1.0, 0], r: 0.017 }], 3);
+  tube(m, 20, [{ p: [-0.10, 0.99, 0], r: 0.013 }, { p: [0.10, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
+  for (const x of [-0.09, 0, 0.09]) tube(m, 20, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.30, -0.01], r: 0 }], 3);
+  m.face([[-0.09, 1.0, 0.0], [0.09, 1.0, 0.0], [0.08, 0.99, 0.2], [-0.08, 0.99, 0.2]], [0, 1, 0], 21, 0, true);
+  m.face([[0, 0.92, 0.0], [0, 1.02, 0.0], [0, 0.99, 0.16], [0, 0.86, 0.16]], [1, 0, 0], 22, 0, true);
   // 15 club (hanging from the hand), 16 a stone in the hand
   tube(m, 15, [{ p: [0, -0.06, 0], r: 0 }, { p: [0, -0.04, 0], r: 0.022 }, { p: [0, 0.30, 0], r: 0.033 }, { p: [0, 0.53, 0], r: 0.056 }, { p: [0, 0.63, 0], r: 0 }], 4);
   octa(m, 16, [0, 0.035, 0], 0.045, 0, 0.25, 7);
+  // 23 a jar (on the head) or a bucket (in the hand): its own frame, the base at 0
+  tube(m, 23, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.0, 0], r: 0.075 }, { p: [0, 0.10, 0], r: 0.12 }, { p: [0, 0.22, 0], r: 0.1 }, { p: [0, 0.27, 0], r: 0.05 },
+    { p: [0, 0.31, 0], r: 0.06 }, { p: [0, 0.31, 0], r: 0 }], 7);
+  // 25 an arrow on the string (y along it from the nock)
+  tube(m, 25, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.01, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.016 }, { p: [0, 0.76, 0], r: 0 }], 3);
+  // 24 a bundle of firewood (on the shoulder, along x)
+  for (const [y, z] of [[0, 0], [0.07, 0.03], [0.02, 0.075], [0.08, -0.04]]) tube(m, 24, [{ p: [-0.45, y, z], r: 0 }, { p: [-0.44, y, z], r: 0.038 }, { p: [0.42, y, z], r: 0.038 }, { p: [0.43, y, z], r: 0 }], 4, { ref: [0, 1, 0] });
   return m;
 }
 
@@ -657,6 +683,8 @@ export class FolkDraw {
     this._marks = new Float32Array(MAX_CREATURES * 8);
     this._fam = new Int32Array(4); this._first = new Int32Array(4); this._at = new Int32Array(4);
     this._nShadows = 0; this._nMarks = 0; this._nHouses = 0; this._nShots = 0;
+    // the people's poses, worked out here and handed to their shader (see folkpose.js)
+    this.poser = new PeoplePoser(MAX_CREATURES); this._people = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
   }
 
   async load(map, hdrFormat, depthState) {
@@ -665,6 +693,7 @@ export class FolkDraw {
     const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : 0, place = PLACES[placeIx];
     // the place, its clothes and its animals
     this.ubo = uniformBuffer(device, 'folk', 4 + 160 + 640);
+    this.poser.biome = placeIx;
     const u = this.ubo.data;
     u[0] = placeIx; u[1] = [1, 1.8, 1.3][placeIx];
     PEOPLE_PALETTE[place].forEach((c, i) => u.set(c, 4 + i * 4));
@@ -689,7 +718,7 @@ export class FolkDraw {
     this.mShots = upload('folk thrown things', buildShots());
     this.mHouses = upload('folk houses', buildHouses());
     // (triangles a member shows, at most, for the counts: the rest of its mesh is other kinds' parts, folded away)
-    this.shown = [400, 760, 80, 130, 32, 240];
+    this.shown = [720, 760, 80, 130, 32, 240];
     this._meshes = [this.mPeople, this.mBeasts, this.mSmall, this.mBeastsFar];
     const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.bCreatures = device.createBuffer({ label: 'folk creatures', size: MAX_CREATURES * CREATURE_FLOATS * 4, usage: VB });
@@ -697,6 +726,7 @@ export class FolkDraw {
     this.bShots = device.createBuffer({ label: 'folk thrown things', size: MAX_SHOTS * SHOT_FLOATS * 4, usage: VB });
     this.bShadows = device.createBuffer({ label: 'folk shadows', size: SHADOW_MAX * 32, usage: VB });
     this.bMarks = device.createBuffer({ label: 'folk marks', size: MAX_CREATURES * 32, usage: VB });
+    this.bPeople = device.createBuffer({ label: 'folk people poses', size: MAX_CREATURES * PERSON_FLOATS * 4, usage: VB });
     // what the shaders read: the uniforms, the land's shadow and its height, one set per step of the simulation
     this.layout = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float')]);
     this.groups = [];
@@ -710,7 +740,7 @@ export class FolkDraw {
     const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
     const over = { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' };
     [this.pPeople, this.pBeasts, this.pSmall, this.pHouses, this.pShots, this.pShadows, this.pMarks] = await Promise.all([
-      renderPipeline(device, 'folk people', lay, PEOPLE, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
+      renderPipeline(device, 'folk people', lay, PEOPLE, { buffers: [meshBuf, inst(3, 12, PERSON_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'back' }),
       renderPipeline(device, 'folk animals', lay, BEASTS, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
       renderPipeline(device, 'folk birds and rabbits', lay, SMALL, { buffers: [meshBuf, inst(3, 6, 96)], targets: target, depth: depthState, cullMode: 'back' }),
       renderPipeline(device, 'folk houses', lay, HOUSES, { buffers: [{ arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] }, inst(2, 4, 64)],
@@ -752,8 +782,8 @@ export class FolkDraw {
       // the shadow: round, longer as it lies down, fading as it rises off the ground
       const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, above = y - Cr[o + 22];
       const cs = Math.cos(yaw), sn = Math.sin(yaw);
-      let hl, hw, dark = 0.5, ox = 0, oz = 0;
-      if (f === FAMILY_PEOPLE) { hl = (0.30 + 0.62 * tilt) * sc; hw = (0.30 + 0.05 * tilt) * sc; oz = 0.85 * tilt * sc; }
+      let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1;
+      if (f === FAMILY_PEOPLE) { const pxm = Math.sqrt(d2) * mpp; gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); hl = (0.30 + 0.62 * tilt) * sc * gr; hw = (0.30 + 0.05 * tilt) * sc * gr; oz = 0.85 * tilt * sc * gr; }
       else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; hl = 0.20 * sc * big; hw = (kind === 18 ? 0.17 : 0.10) * sc * big; dark = 0.42; }
       else {
         // (grown far off as BEASTS grows the animal, and longer lying folded)
@@ -774,7 +804,7 @@ export class FolkDraw {
         let hy, hz, ring;
         if (f === FAMILY_PEOPLE) {
           const fa = tilt * Math.PI / 2, c = Math.cos(fa), s = Math.sin(fa);
-          hy = 1.615 * c + 0.12 * s; hz = 1.615 * s - 0.12 * c + 0.12; ring = 0.2;
+          hy = (1.615 * c + 0.12 * s) * gr; hz = (1.615 * s - 0.12 * c + 0.12) * gr; ring = 0.2;   // (far off, people are drawn larger)
           if (kind === 1) hy = 1.5 * c + 0.12 * s + 0.14 * c;
         } else if (f === FAMILY_SMALL) { hy = 0.24 * (kind === 18 ? this.ubo.data[1] : 1); hz = -0.12; ring = 0.14; }
         else { const hp = this._head[kind], a = ANIMALS[kind]; hy = hp[0] + (a.body[2] * 0.5 + a.head[1] - hp[0]) * tilt; hz = hp[1]; ring = Math.max(0.2, a.head[1] * 1.6); }
@@ -797,6 +827,12 @@ export class FolkDraw {
     this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
     const q = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
     if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
+    // (the people, first among the rows: their poses)
+    if (fam[0]) {
+      const now = this.engine.time || 0;
+      for (let i = 0; i < fam[0]; i++) this.poser.pose(rows, i * CREATURE_FLOATS, this._people, i * PERSON_FLOATS, now);
+      q.writeBuffer(this.bPeople, 0, this._people, 0, fam[0] * PERSON_FLOATS);
+    }
     if (nh) q.writeBuffer(this.bHouses, 0, H, 0, nh * HOUSE_FLOATS);
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
     if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
@@ -823,8 +859,8 @@ export class FolkDraw {
     for (let f = 0; f < 4; f++) {
       if (!fam[f]) continue;
       const m = meshes[f];
-      pass.setPipeline(pipes[f]); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bCreatures); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
+      pass.setPipeline(pipes[f]); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, f === FAMILY_PEOPLE ? this.bPeople : this.bCreatures); pass.setIndexBuffer(m.ib, m.format);
+      pass.drawIndexed(m.count, fam[f], 0, 0, f === FAMILY_PEOPLE ? 0 : first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
     }
     if (this._nHouses) {
       const m = this.mHouses;
@@ -854,6 +890,6 @@ export class FolkDraw {
 
   destroy() {
     for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
-    for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks]) b?.destroy();
+    for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople]) b?.destroy();
   }
 }

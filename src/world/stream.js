@@ -208,14 +208,41 @@ export function movePlants(pl, dx, dz, size, extra) {
 export function packWorld(d) {
   const n = Math.round(Math.sqrt(d.ground.length)), out = new Uint32Array(n * n * 4), f = new Float32Array(out.buffer);
   const b = (x) => Math.max(0, Math.min(255, Math.round(x * 255)));
+  const wc = shoreCode(d, n);
   for (let k = 0; k < n * n; k++) {
     const L = d.layers, S = d.soil, P = d.paint;
     f[k * 4] = d.ground[k] + L[k * 4] + L[k * 4 + 1] + (d.ice ? d.ice[k] : 0);
-    f[k * 4 + 1] = L[k * 4 + 3];
+    f[k * 4 + 1] = wc[k];
     out[k * 4 + 2] = b(Math.min(1, L[k * 4])) | (b(Math.min(1, L[k * 4 + 1] + (d.ice ? d.ice[k] : 0))) << 8) | (b(Math.min(1, S[k * 4])) << 16) | (b(Math.min(1, S[k * 4 + 3])) << 24);
     out[k * 4 + 3] = (P ? P[k * 4] | (P[k * 4 + 1] << 8) | (P[k * 4 + 3] << 24) : 0) | ((d.tall ? d.tall[k] : 0) << 16);
   }
   return { n, data: out };
+}
+// The water's number in the coarse world (read by painted.js farCode): over water its depth (m); over lake ice
+// 8192 + the ice's thickness; over dry land minus the distance to the nearest water or ice, over 64 m (down to -1).
+// Read smoothly between cells the shore is where it crosses nothing: a smooth line, not a blob round each wet cell,
+// and the land just past it knows it is at the water's edge (wet and dark there, from afar).
+function shoreCode(d, n) {
+  const W = d.layers, I = d.ice, c = WORLD / n, out = new Float32Array(n * n), far = 1e9, dg = c * Math.SQRT2;
+  for (let k = 0; k < n * n; k++) out[k] = W[k * 4 + 3] > 0 || (I && I[k] > 0.05) ? 0 : far;
+  // (distances by two sweeps, straight and diagonal steps)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i; let v = out[k]; if (v === 0) continue;
+    if (i > 0) v = Math.min(v, out[k - 1] + c);
+    if (j > 0) { v = Math.min(v, out[k - n] + c); if (i > 0) v = Math.min(v, out[k - n - 1] + dg); if (i < n - 1) v = Math.min(v, out[k - n + 1] + dg); }
+    out[k] = v;
+  }
+  for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) {
+    const k = j * n + i; let v = out[k]; if (v === 0) continue;
+    if (i < n - 1) v = Math.min(v, out[k + 1] + c);
+    if (j < n - 1) { v = Math.min(v, out[k + n] + c); if (i < n - 1) v = Math.min(v, out[k + n + 1] + dg); if (i > 0) v = Math.min(v, out[k + n - 1] + dg); }
+    out[k] = v;
+  }
+  for (let k = 0; k < n * n; k++) {
+    const w = W[k * 4 + 3];
+    out[k] = w > 0 ? w : I && I[k] > 0.05 ? 8192 + Math.min(I[k], 64) : -Math.min(out[k], 64) / 64;
+  }
+  return out;
 }
 // Height of the top of the land anywhere in the world (world m), from the coarse world (bilinear).
 export function coarseHeight(cw, x, z) {
