@@ -67,6 +67,7 @@ const VCELL = 1152;            // villages: one at most in each square of this s
 const NEAR = 1100, FAR = 1500; // a village is lived in within this of the player, and put away beyond that
 const HERD_NEAR = [260, 620], HERD_FAR = 950, HERDS_MOST = 5;
 const DRAW_FAR = 650;          // creatures further from the eye than this are not drawn
+const ANIMAL_FAR = 1000;       // (animals further than this: a herd still shows from the air)
 const G = 9.8;
 
 const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
@@ -807,7 +808,7 @@ export class Folk {
     let n = 0; const C = draw.creatures;
     if (this.enabled) for (const c of this.creatures) {
       if (c.hidden || n >= MAX_CREATURES) continue;
-      if (Math.hypot(c.x - cam.x, c.z - cam.z) > DRAW_FAR) continue;
+      if (Math.hypot(c.x - cam.x, c.z - cam.z) > (c.K.person ? DRAW_FAR : ANIMAL_FAR)) continue;
       const o = n * CREATURE_FLOATS; n++;
       C[o] = c.x; C[o + 1] = c.y; C[o + 2] = c.z; C[o + 3] = c.yaw;
       C[o + 4] = c.kind; C[o + 5] = c.phase; C[o + 6] = c.speed; C[o + 7] = c.seed;

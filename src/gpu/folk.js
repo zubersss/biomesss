@@ -72,8 +72,9 @@ export const PEOPLE_PALETTE = {
 //  2 neck: base z, base y (from the body's middle), length, radius at the base
 //  3 neck: angle at the base, at the tip (radians from upright toward forward), radius at the tip, mane height
 //  4 head: length, radius, radius of the nose (of the head's), pitch (nose down)
-//  5 legs: fore hip z, hind hip z, half the spread, thickness
-//  6 legs: fore hip y, hind hip y (from the body's middle), how bent the hind legs stand, -
+//  5 legs: fore hip z, hind hip z, half the spread, thickness (of the cannon bone, or the wrist)
+//  6 legs: fore hip y, hind hip y (from the body's middle), how far behind the hip a hind foot stands (of the hip's
+//    height), foot (0 hoof, 1 paw, 2 a bear's flat foot, 3 a camel's pad)
 //  7 tail: length, radius, droop at the root, droop at the tip (0 level backward, 1.57 straight down)
 //  8 ears: length, width, how far out (radians), how far back
 //  9 horns: kind (1 antlers, 2 goat, 3 bison, 4 ram), length, -, -
@@ -81,50 +82,67 @@ export const PEOPLE_PALETTE = {
 // 11 second colour (rgb), pattern (1 pale belly and throat, 2 dark shaggy front, 4 woolly)
 // 12 dark colour: nose, hooves, horns, mane (rgb); hump height (m)
 // 13 tail bushiness, beard (1), wool (1), rears up (1)
+// 14 the body's outline (shares of its height): chest deeper below the shoulders, belly tucked up before the hind
+//    legs, withers raised over the shoulders, rump raised over the hips (negative: sloping away)
+// 15 gait (0 walk, trot, canter, gallop: the hoofed; 1 a dog's lope and rotary gallop, the back flexing; 2 a camel's
+//    pace; 3 a bear's amble and rotary gallop; 4 a deer's bounds), thigh (times the leg's thickness), markings (see
+//    BEASTS: 1 a deer's pale rump, 2 a wolf's dark saddle, 3 a horse's socks and blaze, 4 a bison's pale cape, 5 a
+//    goat's or sheep's dark face and legs, 6 a camel's darker hump, 7 a bear's pale tips), -
 const ANIMALS = {
   10: { // deer
-    body: [1.15, 0.44, 0.36, 0.92], chest: [-0.28, 0.03, 1.08, 0.60], neck: [-0.48, 0.10, 0.50, 0.08], neckA: [0.50, 0.30, 0.06, 0],
-    head: [0.34, 0.085, 0.50, 0.55], legs: [-0.40, 0.42, 0.10, 0.045], legs2: [-0.05, 0.0, 0.25, 0], tail: [0.15, 0.04, 0.45, 0.75],
-    ears: [0.15, 0.085, 0.75, 0.30], horns: [1, 0.55, 0, 0], misc: [0, 0, 0, 1],
-    coat: { all: [0.56, 0.40, 0.26] }, trot: 2.2, second: [0.90, 0.86, 0.78], pattern: 1, dark: [0.12, 0.10, 0.08], hump: 0 },
+    body: [1.10, 0.44, 0.34, 0.92], chest: [-0.27, 0.02, 1.06, 0.58], neck: [-0.47, 0.11, 0.52, 0.085], neckA: [0.45, 0.22, 0.055, 0],
+    head: [0.32, 0.080, 0.46, 0.62], legs: [-0.39, 0.38, 0.10, 0.036], legs2: [-0.06, 0.02, 0.10, 0], tail: [0.16, 0.045, 0.35, 0.70],
+    ears: [0.16, 0.085, 0.80, 0.30], horns: [1, 0.58, 0, 0], misc: [0.3, 0, 0, 1],
+    coat: { all: [0.55, 0.38, 0.24], snow: [0.46, 0.38, 0.30] }, trot: 2.2,
+    second: { all: [0.92, 0.88, 0.80], snow: [0.88, 0.85, 0.80] }, pattern: 1, dark: [0.12, 0.10, 0.08], hump: 0,
+    shape: [0.12, 0.30, 0.06, 0.08], gait: [4, 2.1, 1, 0] },
   11: { // wolf, jackal, coyote
-    body: [0.95, 0.34, 0.26, 0.62], chest: [-0.24, 0.03, 1.18, 0.50], neck: [-0.38, 0.06, 0.26, 0.10], neckA: [0.95, 1.25, 0.08, 0],
-    head: [0.30, 0.085, 0.42, 0.05], legs: [-0.32, 0.33, 0.08, 0.04], legs2: [-0.02, 0.0, 0.30, 0], tail: [0.42, 0.05, 0.85, 1.05],
-    ears: [0.11, 0.065, 0.25, 0.10], horns: [0, 0, 0, 0], misc: [1.0, 0, 0, 0],
-    coat: { snow: [0.56, 0.56, 0.56], desert: [0.74, 0.56, 0.34], prairie: [0.62, 0.50, 0.36] }, trot: 2.5,
-    second: { snow: [0.86, 0.85, 0.83], desert: [0.90, 0.82, 0.66], prairie: [0.86, 0.79, 0.66] }, pattern: 1, dark: [0.10, 0.09, 0.08], hump: 0 },
+    body: [0.92, 0.34, 0.26, 0.60], chest: [-0.23, 0.02, 1.14, 0.48], neck: [-0.37, 0.07, 0.27, 0.11], neckA: [0.95, 1.25, 0.085, 0],
+    head: [0.31, 0.085, 0.40, 0.08], legs: [-0.31, 0.32, 0.08, 0.034], legs2: [-0.04, 0.0, 0.14, 1], tail: [0.42, 0.055, 0.90, 1.10],
+    ears: [0.12, 0.068, 0.22, 0.08], horns: [0, 0, 0, 0], misc: [1.1, 0, 0, 0],
+    coat: { snow: [0.55, 0.55, 0.55], desert: [0.76, 0.57, 0.34], prairie: [0.64, 0.51, 0.37] }, trot: 2.5,
+    second: { snow: [0.88, 0.87, 0.85], desert: [0.92, 0.84, 0.68], prairie: [0.88, 0.81, 0.68] }, pattern: 1,
+    dark: { snow: [0.16, 0.15, 0.15], desert: [0.30, 0.22, 0.15], prairie: [0.22, 0.18, 0.15] }, hump: 0,
+    shape: [0.16, 0.38, 0.06, -0.04], gait: [1, 1.9, 2, 0] },
   12: { // goat
     body: [0.85, 0.40, 0.30, 0.55], chest: [-0.20, 0.02, 1.05, 0.45], neck: [-0.36, 0.08, 0.28, 0.07], neckA: [0.55, 0.45, 0.055, 0],
-    head: [0.25, 0.075, 0.55, 0.75], legs: [-0.28, 0.30, 0.08, 0.04], legs2: [-0.02, 0.0, 0.25, 0], tail: [0.10, 0.03, -0.4, 0.1],
+    head: [0.25, 0.075, 0.55, 0.75], legs: [-0.28, 0.29, 0.08, 0.034], legs2: [-0.02, 0.02, 0.10, 0], tail: [0.10, 0.03, -0.4, 0.1],
     ears: [0.10, 0.05, 1.15, 0.20], horns: [2, 0.30, 0, 0], misc: [0, 1, 0, 0],
-    coat: { snow: [0.93, 0.92, 0.88], desert: [0.52, 0.36, 0.22], prairie: [0.62, 0.48, 0.34] }, trot: 2.0,
-    second: { snow: [0.93, 0.92, 0.88], desert: [0.84, 0.75, 0.60], prairie: [0.90, 0.88, 0.84] }, pattern: { snow: 0, desert: 1, prairie: 1 },
-    dark: { snow: [0.07, 0.07, 0.07], desert: [0.15, 0.10, 0.08], prairie: [0.15, 0.12, 0.10] }, hump: 0, hornLen: { snow: 0.26, desert: 0.46, prairie: 0.32 } },
+    coat: { snow: [0.93, 0.92, 0.88], desert: [0.40, 0.28, 0.18], prairie: [0.62, 0.48, 0.34] }, trot: 2.0,
+    second: { snow: [0.93, 0.92, 0.88], desert: [0.86, 0.78, 0.64], prairie: [0.92, 0.90, 0.86] }, pattern: { snow: 0, desert: 1, prairie: 1 },
+    dark: { snow: [0.07, 0.07, 0.07], desert: [0.10, 0.08, 0.07], prairie: [0.15, 0.12, 0.10] }, hump: 0, hornLen: { snow: 0.26, desert: 0.46, prairie: 0.32 },
+    shape: [0.08, 0.14, 0.02, 0.06], gait: [0, 1.8, { snow: 0, desert: 5, prairie: 5 }, 0] },
   13: { // camel
-    body: [1.60, 0.66, 0.56, 1.55], chest: [-0.42, 0.0, 1.0, 0.60], neck: [-0.72, -0.05, 1.00, 0.12], neckA: [2.05, 0.10, 0.085, 0],
-    head: [0.46, 0.11, 0.62, 0.05], legs: [-0.52, 0.55, 0.17, 0.075], legs2: [-0.05, 0.0, 0.15, 0], tail: [0.50, 0.03, 1.2, 1.4],
+    body: [1.55, 0.66, 0.54, 1.55], chest: [-0.40, 0.0, 1.0, 0.60], neck: [-0.70, -0.05, 1.00, 0.12], neckA: [2.05, 0.10, 0.085, 0],
+    head: [0.46, 0.11, 0.62, 0.05], legs: [-0.50, 0.52, 0.17, 0.055], legs2: [-0.08, 0.0, 0.06, 3], tail: [0.50, 0.03, 1.2, 1.4],
     ears: [0.07, 0.05, 0.6, 0.4], horns: [0, 0, 0, 0], misc: [0.3, 0, 0, 0],
-    coat: { all: [0.78, 0.62, 0.42] }, trot: 2.6, second: [0.70, 0.55, 0.37], pattern: 0, dark: [0.32, 0.24, 0.16], hump: 0.50 },
+    coat: { all: [0.78, 0.62, 0.42] }, trot: 2.6, second: [0.88, 0.76, 0.58], pattern: 1, dark: [0.38, 0.28, 0.18], hump: 0.50,
+    shape: [0.04, 0.32, -0.04, -0.06], gait: [2, 1.9, 6, 0] },
   14: { // bison
     body: [1.80, 0.95, 0.80, 1.05], chest: [-0.45, 0.12, 1.25, 0.90], neck: [-0.85, -0.05, 0.30, 0.28], neckA: [1.85, 2.05, 0.24, 0],
-    head: [0.55, 0.25, 0.75, 1.0], legs: [-0.55, 0.62, 0.20, 0.085], legs2: [-0.15, -0.05, 0.20, 0], tail: [0.50, 0.04, 1.3, 1.45],
+    head: [0.55, 0.25, 0.75, 1.0], legs: [-0.55, 0.60, 0.20, 0.062], legs2: [-0.15, -0.05, 0.08, 0], tail: [0.50, 0.04, 1.3, 1.45],
     ears: [0.10, 0.07, 1.3, 0.3], horns: [3, 0.38, 0, 0], misc: [0.8, 1, 0, 0],
-    coat: { all: [0.38, 0.25, 0.15] }, trot: 2.8, second: [0.17, 0.12, 0.08], pattern: 2, dark: [0.07, 0.06, 0.05], hump: 0.35 },
+    coat: { all: [0.36, 0.24, 0.14] }, trot: 2.8, second: [0.16, 0.11, 0.07], pattern: 2, dark: [0.07, 0.06, 0.05], hump: 0.35,
+    shape: [0.22, 0.10, 0.22, -0.18], gait: [0, 1.7, 4, 0] },
   15: { // horse
-    body: [1.55, 0.62, 0.48, 1.18], chest: [-0.38, 0.03, 1.05, 0.70], neck: [-0.66, 0.12, 0.78, 0.13], neckA: [0.60, 0.80, 0.09, 0.14],
-    head: [0.58, 0.11, 0.62, 1.10], legs: [-0.52, 0.55, 0.14, 0.06], legs2: [-0.05, 0.02, 0.18, 0], tail: [0.78, 0.06, 0.8, 1.4],
+    body: [1.50, 0.62, 0.46, 1.18], chest: [-0.37, 0.03, 1.05, 0.70], neck: [-0.64, 0.13, 0.80, 0.135], neckA: [0.62, 0.85, 0.09, 0.15],
+    head: [0.58, 0.105, 0.60, 1.12], legs: [-0.50, 0.52, 0.14, 0.046], legs2: [-0.05, 0.02, 0.10, 0], tail: [0.80, 0.065, 0.75, 1.40],
     ears: [0.13, 0.06, 0.2, 0.1], horns: [0, 0, 0, 0], misc: [0.7, 0, 0, 1],
-    coat: { all: [0.42, 0.21, 0.10] }, trot: 3.5, second: [0.90, 0.90, 0.88], pattern: 0, dark: [0.05, 0.04, 0.04], hump: 0 },
+    coat: { all: [0.42, 0.21, 0.10] }, trot: 3.5, second: [0.90, 0.90, 0.88], pattern: 0, dark: [0.05, 0.04, 0.04], hump: 0,
+    shape: [0.10, 0.12, 0.08, 0.10], gait: [0, 2.0, 3, 0] },
   17: { // bear
     body: [1.30, 0.80, 0.70, 0.84], chest: [-0.30, 0.08, 1.14, 0.75], neck: [-0.58, 0.06, 0.24, 0.24], neckA: [1.20, 1.45, 0.19, 0],
-    head: [0.40, 0.19, 0.50, 0.25], legs: [-0.40, 0.42, 0.19, 0.105], legs2: [-0.10, -0.04, 0.08, 0], tail: [0.08, 0.05, 0.9, 1.0],
+    head: [0.40, 0.19, 0.50, 0.25], legs: [-0.40, 0.42, 0.20, 0.085], legs2: [-0.10, -0.04, 0.0, 2], tail: [0.08, 0.05, 0.9, 1.0],
     ears: [0.085, 0.10, 0.65, 0.0], horns: [0, 0, 0, 0], misc: [0, 0, 0, 0],
-    coat: { all: [0.36, 0.24, 0.15], desert: [0.46, 0.33, 0.21] }, trot: 2.5, second: [0.36, 0.24, 0.15], pattern: 0, dark: [0.10, 0.08, 0.06], hump: 0.12 },
+    coat: { all: [0.36, 0.24, 0.15], desert: [0.46, 0.33, 0.21], snow: [0.30, 0.21, 0.14] }, trot: 2.5,
+    second: { all: [0.52, 0.40, 0.28], snow: [0.62, 0.52, 0.40] }, pattern: 0, dark: [0.10, 0.08, 0.06], hump: 0.14,
+    shape: [0.06, 0.02, 0.12, 0.04], gait: [3, 1.5, 7, 0] },
   19: { // sheep
     body: [0.95, 0.56, 0.50, 0.62], chest: [-0.22, 0.02, 1.0, 0.50], neck: [-0.42, 0.08, 0.18, 0.10], neckA: [1.0, 0.9, 0.08, 0],
-    head: [0.25, 0.08, 0.60, 0.60], legs: [-0.30, 0.32, 0.10, 0.035], legs2: [-0.12, -0.10, 0.20, 0], tail: [0.12, 0.05, 1.3, 1.4],
+    head: [0.25, 0.08, 0.60, 0.60], legs: [-0.30, 0.31, 0.10, 0.030], legs2: [-0.12, -0.10, 0.08, 0], tail: [0.12, 0.05, 1.3, 1.4],
     ears: [0.08, 0.045, 1.4, 0.2], horns: [4, 0.22, 0, 0], misc: [0, 0, 1, 0],
-    coat: { all: [0.90, 0.87, 0.78] }, trot: 1.8, second: [0.12, 0.11, 0.10], pattern: 4, dark: [0.10, 0.09, 0.08], hump: 0 },
+    coat: { all: [0.90, 0.87, 0.78] }, trot: 1.8, second: [0.12, 0.11, 0.10], pattern: 4, dark: [0.10, 0.09, 0.08], hump: 0,
+    shape: [0.04, 0.02, 0.04, 0.04], gait: [0, 1.3, 5, 0] },
 };
 const PLACES = ['prairie', 'desert', 'snow'];
 const byPlace = (v, place) => (Array.isArray(v) || typeof v !== 'object') ? v : (v[place] ?? v.all ?? v.prairie);
@@ -135,7 +153,8 @@ function animalTable(place) {
     const a = ANIMALS[k], o = (k - 10) * 64;
     const rows = [a.body, a.chest, a.neck, a.neckA, a.head, a.legs, a.legs2, a.tail, a.ears,
       [a.horns[0], a.hornLen ? byPlace(a.hornLen, place) : a.horns[1], 0, 0],
-      [...byPlace(a.coat, place), a.trot], [...byPlace(a.second, place), byPlace(a.pattern, place)], [...byPlace(a.dark, place), a.hump], a.misc];
+      [...byPlace(a.coat, place), a.trot], [...byPlace(a.second, place), byPlace(a.pattern, place)], [...byPlace(a.dark, place), a.hump], a.misc,
+      a.shape, a.gait.map(g => byPlace(g, place))];
     rows.forEach((r, i) => t.set(r, o + i * 4));
   }
   return t;
@@ -169,6 +188,13 @@ export function folkBody(kind) {
   return { height: Math.max(h[0] + a.head[1], a.body[3] + a.body[1] / 2 + (a.hump || 0)), middle: a.body[3], head: h[0],
     length: Math.max(a.body[0] / 2 - h[1] + a.head[0] / 2, a.body[0]) + a.tail[0] * 0.5, width: a.body[2] };
 }
+// A four-legged animal's stride (m a cycle: each foot lands once): longer as it goes faster, for its legs' length, as
+// a horse's runs from 1.8 m walking to 5 m at a gallop. BEASTS (wgsl/folk.js) works out the same to set its feet down
+// where they stay put.
+function beastStride(kind, speed, scale) {
+  const a = ANIMALS[kind], leg = (a ? a.body[3] + a.legs2[0] : 0.8) * scale;
+  return leg * (1.25 + 0.85 * speed / Math.sqrt(9.8 * leg));
+}
 // How fast to turn a creature's gait phase (radians per second) so its feet do not slide: one cycle is a pair of
 // strides, longer as it goes faster.
 export function folkPhaseRate(kind, speed, scale = 1) {
@@ -177,7 +203,7 @@ export function folkPhaseRate(kind, speed, scale = 1) {
   if (kind >= 0 && kind <= 3) L = (1.05 + 0.42 * Math.min(speed / scale, 7)) * scale;
   else if (kind === 18) return 2 * Math.PI * 3.2;                       // a bird beats its wings about three times a second
   else if (kind === 16) L = (0.25 + 0.18 * speed) * scale;               // a rabbit: one hop a cycle
-  else { const a = ANIMALS[kind]; const leg = a ? a.body[3] + a.legs2[0] : 0.8; L = (leg * 1.9 + 0.22 * speed) * scale; }
+  else L = beastStride(kind, speed, scale);
   return 2 * Math.PI * speed / L;
 }
 
@@ -316,35 +342,44 @@ function buildPeople() {
   return m;
 }
 
-// Four-legged animals, each part at a unit size (see BEASTS in wgsl/folk.js).
-function buildBeasts() {
+// Four-legged animals, each part at a unit size (see BEASTS in wgsl/folk.js). Two of them: a fine one for those near
+// the eye, and a coarse one (about a quarter of the triangles) for those far off, where a fine one would only cost
+// the graphics chip tiny triangles it shades several times over.
+function buildBeasts(fine = true) {
   const m = mesh();
-  // 0 body, 1 forequarters: a barrel 0.5 round, 1 long
-  const barrel = (part, seg) => tube(m, part, [{ p: [0, 0, -0.5], r: 0 }, { p: [0, 0, -0.45], r: 0.15 }, { p: [0, 0, -0.27], r: 0.238 }, { p: [0, 0, 0.18], r: 0.243 },
-    { p: [0, 0, 0.42], r: 0.165 }, { p: [0, 0, 0.5], r: 0 }], seg, { ref: [1, 0, 0], phase: Math.PI / seg });
-  barrel(0, 8); barrel(1, 6);
+  const S = (f, c) => fine ? f : c;
+  // 0 body, 1 forequarters: a barrel 0.5 round, 1 long, its ends rounded (the shader gives each kind its outline)
+  const barrel = (part, seg, zs) => tube(m, part, zs.map(z => { const r = 0.245 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(2 * z), 3)), 0.42); return { p: [0, 0, z], r: r < 1e-3 ? 0 : r }; }),
+    seg, { ref: [1, 0, 0], phase: Math.PI / seg });
+  barrel(0, S(10, 6), S([-0.5, -0.475, -0.40, -0.27, -0.10, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
+  barrel(1, S(8, 5), S([-0.5, -0.45, -0.28, 0.0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
   // 2 hump
-  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], 6);
+  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(7, 5));
   // 3 neck (rings round the unit circle, from its base at 0 to its tip at 1)
-  tube(m, 3, [0, 0.33, 0.67, 1.0].map(y => ({ p: [0, y, 0], r: 1 })), 6, { ref: [1, 0, 0], phase: Math.PI / 6 });
+  tube(m, 3, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(y => ({ p: [0, y, 0], r: 1 })), S(7, 4), { ref: [1, 0, 0], phase: Math.PI / 7 });
   // 12 mane: a thin crest along the neck
-  { const rows = [0, 0.5, 1.0].map(s => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
+  { const rows = S([0, 0.33, 0.67, 1.0], [0, 1.0]).map(s => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
     const nrm = [[-1, 0, -0.3], [1, 0, -0.3], [1, 0, 0.6], [-1, 0, 0.6]];
     const ids = rows.map(r => r.map((p, i) => m.vert(p, nrm[i], 12)));
-    for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) { const a = ids[j][i], b = ids[j][(i + 1) % 4], c = ids[j + 1][i], d = ids[j + 1][(i + 1) % 4]; m.tri(a, b, c); m.tri(b, d, c); } }
+    for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < 4; i++) { const a = ids[j][i], b = ids[j][(i + 1) % 4], c = ids[j + 1][i], d = ids[j + 1][(i + 1) % 4]; m.tri(a, b, c); m.tri(b, d, c); } }
   // 4 head (1 long, 0.5 round; the shader narrows the nose), 5 jaw
-  tube(m, 4, [{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.08, 0.40], r: [0.36, 0.38] }, { p: [0, 0.03, 0.06], r: [0.50, 0.48] }, { p: [0, 0.04, -0.40], r: [0.48, 0.38] },
-    { p: [0, 0.02, -0.50], r: 0 }], 6, { ref: [1, 0, 0], phase: Math.PI / 2 });
-  tube(m, 5, [{ p: [0, -0.20, 0.12], r: 0 }, { p: [0, -0.25, 0.0], r: [0.30, 0.11] }, { p: [0, -0.30, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 5, { ref: [1, 0, 0] });
+  tube(m, 4, S([{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.10, 0.44], r: [0.30, 0.30] }, { p: [0, 0.06, 0.30], r: [0.48, 0.46] }, { p: [0, 0.03, 0.06], r: [0.50, 0.48] },
+    { p: [0, 0.02, -0.18], r: [0.46, 0.42] }, { p: [0, 0.03, -0.40], r: [0.44, 0.36] }, { p: [0, 0.0, -0.49], r: [0.24, 0.2] }, { p: [0, 0.0, -0.51], r: 0 }],
+    [{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.04, 0.2], r: [0.5, 0.48] }, { p: [0, 0.03, -0.40], r: [0.44, 0.36] }, { p: [0, 0.0, -0.51], r: 0 }]),
+    S(7, 4), { ref: [1, 0, 0], phase: Math.PI / 2 });
+  if (fine) tube(m, 5, [{ p: [0, -0.20, 0.12], r: 0 }, { p: [0, -0.25, 0.0], r: [0.30, 0.11] }, { p: [0, -0.30, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 5, { ref: [1, 0, 0] });
   // 6 ears (weight: the side, -1 left, 1 right), built at the origin
-  for (const s of [-1, 1]) tube(m, 6, [{ p: [0, -0.05, 0], r: [0.30, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1.0, 0], r: 0, w: s }], 4, { ref: [1, 0, 0], phase: Math.PI / 4 });
+  for (const s of [-1, 1]) tube(m, 6, S([{ p: [0, -0.05, 0], r: [0.30, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1.0, 0], r: 0, w: s }],
+    [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1.0, 0], r: 0, w: s }]), S(4, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   // 7 antlers: a beam each side, with tines
   for (const s of [-1, 1]) {
     tube(m, 7, [{ p: [s * 0.10, -0.05, 0.02], r: 0.085 }, { p: [s * 0.36, 0.36, 0.12], r: 0.075 }, { p: [s * 0.54, 0.74, 0.06], r: 0.06 }, { p: [s * 0.56, 1.04, -0.10], r: 0.04 },
       { p: [s * 0.50, 1.18, -0.22], r: 0 }], 3);
     tube(m, 7, [{ p: [s * 0.35, 0.34, 0.11], r: 0.05 }, { p: [s * 0.30, 0.62, -0.22], r: 0 }], 3);
-    tube(m, 7, [{ p: [s * 0.53, 0.72, 0.05], r: 0.045 }, { p: [s * 0.74, 0.98, -0.02], r: 0 }], 3);
-    tube(m, 7, [{ p: [s * 0.55, 0.92, -0.02], r: 0.035 }, { p: [s * 0.40, 1.12, -0.10], r: 0 }], 3);
+    if (fine) {
+      tube(m, 7, [{ p: [s * 0.53, 0.72, 0.05], r: 0.045 }, { p: [s * 0.74, 0.98, -0.02], r: 0 }], 3);
+      tube(m, 7, [{ p: [s * 0.55, 0.92, -0.02], r: 0.035 }, { p: [s * 0.40, 1.12, -0.10], r: 0 }], 3);
+    }
   }
   // 8 goat horns: back-swept
   for (const s of [-1, 1]) tube(m, 8, [{ p: [s * 0.12, -0.05, 0.0], r: 0.13 }, { p: [s * 0.16, 0.45, 0.20], r: 0.095 }, { p: [s * 0.15, 0.72, 0.55], r: 0.05 }, { p: [s * 0.13, 0.80, 0.90], r: 0 }], 3);
@@ -352,21 +387,23 @@ function buildBeasts() {
   for (const s of [-1, 1]) tube(m, 9, [{ p: [s * 0.28, 0, 0], r: 0.15 }, { p: [s * 0.62, 0.02, 0], r: 0.11 }, { p: [s * 0.80, 0.25, -0.05], r: 0.07 }, { p: [s * 0.82, 0.48, -0.10], r: 0 }], 3);
   // 10 ram's horns: curled round beside the ears
   for (const s of [-1, 1]) {
-    const pts = [];
-    for (let i = 0; i <= 5; i++) {
-      const t = i / 5, ph = Math.PI / 2 - t * 1.65 * Math.PI, R = 0.34 * (1 - 0.45 * t);
-      pts.push({ p: [s * (0.20 + 0.32 * t), -0.18 + R * Math.sin(ph), 0.16 + R * Math.cos(ph)], r: i === 5 ? 0 : 0.13 * (1 - 0.6 * t) });
+    const pts = [], n = S(5, 3);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, ph = Math.PI / 2 - t * 1.65 * Math.PI, R = 0.34 * (1 - 0.45 * t);
+      pts.push({ p: [s * (0.20 + 0.32 * t), -0.18 + R * Math.sin(ph), 0.16 + R * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
     }
     tube(m, 10, pts, 3, { ref: [1, 0, 0] });
   }
   // 11 beard (in the head's frame)
-  tube(m, 11, [{ p: [0, -0.30, -0.18], r: 0.10 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], 4);
+  tube(m, 11, [{ p: [0, -0.30, -0.18], r: 0.10 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], S(4, 3));
   // 13 tail (rings round the unit circle along z, from its root at 0 to its tip at 1)
-  tube(m, 13, [{ p: [0, 0, 0], r: 1 }, { p: [0, 0, 0.33], r: 1 }, { p: [0, 0, 0.67], r: 1 }, { p: [0, 0, 1.0], r: 1 }, { p: [0, 0, 1.08], r: 0 }], 4, { ref: [1, 0, 0], phase: Math.PI / 4 });
-  // 20..23 legs: left fore, right fore, left hind, right hind (unit thickness; 0 the hip down to -1 the hoof)
+  tube(m, 13, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(z => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(5, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  // 20..23 legs: left fore, right fore, left hind, right hind. Each is a jointed column the shader bends to put its
+  // foot where the gait wants it: y runs from 0 at the hip down to -3 at the ground, a unit down each bone (the
+  // upper leg, the cannon, the pastern and hoof, or the paw); the rings are unit circles the shader sizes.
+  const legS = S([0, 0.35, 0.72, 1.0, 1.3, 1.7, 2.0, 2.3, 2.6, 2.84, 2.96, 3.0], [0, 1.0, 2.0, 2.8, 3.0]);
   for (let li = 0; li < 4; li++) {
-    tube(m, 20 + li, [{ p: [0, 0.02, 0], r: 1.12, w: 0 }, { p: [0, -0.5, 0], r: 0.72, w: 0.5 }, { p: [0, -0.86, 0], r: 0.50, w: 1 }, { p: [0, -0.95, 0], r: 0.62, w: 1 },
-      { p: [0, -1.0, 0], r: 0, w: 1 }], 5, { ref: [1, 0, 0], phase: Math.PI / 10 });
+    tube(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / S(6, 3) });
   }
   return m;
 }
@@ -599,7 +636,9 @@ function buildHouses() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-const FAMILY_PEOPLE = 0, FAMILY_BEASTS = 1, FAMILY_SMALL = 2;
+const FAMILY_PEOPLE = 0, FAMILY_BEASTS = 1, FAMILY_SMALL = 2, FAMILY_BEASTS_FAR = 3;
+const BEAST_FINE = 70;                     // (m: animals nearer than this are drawn with the fine mesh)
+const ANIMAL_FAR = 1000, PEOPLE_FAR = 600; // (m: nothing is drawn further off than this)
 const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 19) ? FAMILY_BEASTS : -1;
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
@@ -616,7 +655,7 @@ export class FolkDraw {
     this._rows = new Float32Array(MAX_CREATURES * CREATURE_FLOATS);
     this._shadows = new Float32Array(SHADOW_MAX * 8);
     this._marks = new Float32Array(MAX_CREATURES * 8);
-    this._fam = new Int32Array(3); this._first = new Int32Array(3); this._at = new Int32Array(3);
+    this._fam = new Int32Array(4); this._first = new Int32Array(4); this._at = new Int32Array(4);
     this._nShadows = 0; this._nMarks = 0; this._nHouses = 0; this._nShots = 0;
   }
 
@@ -644,13 +683,14 @@ export class FolkDraw {
       return { vb, ib, count: m.idx.length, format: iArr instanceof Uint32Array ? 'uint32' : 'uint16' };
     };
     this.mPeople = upload('folk people', buildPeople());
-    this.mBeasts = upload('folk animals', buildBeasts());
+    this.mBeasts = upload('folk animals', buildBeasts(true));
+    this.mBeastsFar = upload('folk animals far off', buildBeasts(false));
     this.mSmall = upload('folk birds and rabbits', buildSmall());
     this.mShots = upload('folk thrown things', buildShots());
     this.mHouses = upload('folk houses', buildHouses());
     // (triangles a member shows, at most, for the counts: the rest of its mesh is other kinds' parts, folded away)
-    this.shown = [400, 460, 80, 130, 32];
-    this._meshes = [this.mPeople, this.mBeasts, this.mSmall];
+    this.shown = [400, 760, 80, 130, 32, 240];
+    this._meshes = [this.mPeople, this.mBeasts, this.mSmall, this.mBeastsFar];
     const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.bCreatures = device.createBuffer({ label: 'folk creatures', size: MAX_CREATURES * CREATURE_FLOATS * 4, usage: VB });
     this.bHouses = device.createBuffer({ label: 'folk houses', size: MAX_HOUSES * HOUSE_FLOATS * 4, usage: VB });
@@ -679,7 +719,7 @@ export class FolkDraw {
       renderPipeline(device, 'folk shadows', lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
       renderPipeline(device, 'folk marks', lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
     ]);
-    this._pipes = [this.pPeople, this.pBeasts, this.pSmall];
+    this._pipes = [this.pPeople, this.pBeasts, this.pSmall, this.pBeasts];
   }
 
   // Sorts this frame's creatures by family (leaving out those too far to see), works out their shadows and the marks
@@ -688,25 +728,26 @@ export class FolkDraw {
     const Cr = this.creatures, rows = this._rows, fam = this._fam, first = this._first, Sd = this._shadows, Mk = this._marks;
     const n = Math.min(Math.max(this.nCreatures | 0, 0), MAX_CREATURES);
     const cx = cam.x, cy = cam.y, cz = cam.z;
-    fam[0] = fam[1] = fam[2] = 0;
+    fam[0] = fam[1] = fam[2] = fam[3] = 0;
     for (let i = 0; i < n; i++) {
-      const o = i * CREATURE_FLOATS, f = familyOf(Math.round(Cr[o + 4]));
+      const o = i * CREATURE_FLOATS; let f = familyOf(Math.round(Cr[o + 4]));
       if (f < 0) continue;
-      const dx = Cr[o] - cx, dy = Cr[o + 1] - cy, dz = Cr[o + 2] - cz;
-      if (dx * dx + dy * dy + dz * dz > 600 * 600) continue;
+      const dx = Cr[o] - cx, dy = Cr[o + 1] - cy, dz = Cr[o + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > (f === FAMILY_PEOPLE ? PEOPLE_FAR * PEOPLE_FAR : ANIMAL_FAR * ANIMAL_FAR)) continue;
+      if (f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE) f = FAMILY_BEASTS_FAR;
       fam[f]++;
     }
-    first[0] = 0; first[1] = fam[0]; first[2] = fam[0] + fam[1];
-    const at = this._at; at[0] = first[0]; at[1] = first[1]; at[2] = first[2];
+    first[0] = 0; first[1] = fam[0]; first[2] = fam[0] + fam[1]; first[3] = first[2] + fam[2];
+    const at = this._at; at[0] = first[0]; at[1] = first[1]; at[2] = first[2]; at[3] = first[3];
     let ns = 0, nm = 0;
     const mpp = 2 * Math.tan((cam.fov || 1.08) / 2) / Math.max(viewH || 540, 1);
     for (let i = 0; i < n; i++) {
-      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]), f = familyOf(kind);
+      const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]); let f = familyOf(kind);
       if (f < 0) continue;
       const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
       const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > 600 * 600) continue;
-      const r = at[f]++ * CREATURE_FLOATS;
+      if (d2 > (f === FAMILY_PEOPLE ? PEOPLE_FAR * PEOPLE_FAR : ANIMAL_FAR * ANIMAL_FAR)) continue;
+      const r = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++ * CREATURE_FLOATS;
       for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
       // the shadow: round, longer as it lies down, fading as it rises off the ground
       const yaw = Cr[o + 3], tilt = Math.min(1, Math.max(0, Cr[o + 8])), sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, above = y - Cr[o + 22];
@@ -714,7 +755,11 @@ export class FolkDraw {
       let hl, hw, dark = 0.5, ox = 0, oz = 0;
       if (f === FAMILY_PEOPLE) { hl = (0.30 + 0.62 * tilt) * sc; hw = (0.30 + 0.05 * tilt) * sc; oz = 0.85 * tilt * sc; }
       else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; hl = 0.20 * sc * big; hw = (kind === 18 ? 0.17 : 0.10) * sc * big; dark = 0.42; }
-      else { const a = ANIMALS[kind]; hl = a.body[0] * 0.62 * sc; hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc; dark = 0.55; }
+      else {
+        // (grown far off as BEASTS grows the animal, and longer lying folded)
+        const a = ANIMALS[kind], grow = Math.min(2.6, Math.max(1, Math.sqrt(d2) * mpp * 7 / (Math.max(a.body[0], a.body[3]) * sc)));
+        hl = a.body[0] * 0.62 * sc * grow; hw = (a.body[2] * 0.75 + a.body[1] * 0.45 * tilt) * sc * grow; dark = 0.55;
+      }
       dark *= 1 - smooth(0.2, kind === 18 ? 6 : 3.5, above);
       if (dark > 0.02 && ns < SHADOW_MAX) {
         const s = ns++ * 8;
@@ -750,7 +795,7 @@ export class FolkDraw {
     }
     this._nShadows = ns; this._nMarks = nm; this._nHouses = nh;
     this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
-    const q = this.device.queue, nc = fam[0] + fam[1] + fam[2];
+    const q = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
     if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
     if (nh) q.writeBuffer(this.bHouses, 0, H, 0, nh * HOUSE_FLOATS);
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
@@ -772,14 +817,14 @@ export class FolkDraw {
   // The bodies, houses and thrown things (they write depth). c: the engine's counts.
   drawSolid(pass, c) {
     const fam = this._fam, first = this._first;
-    if (!(fam[0] + fam[1] + fam[2] + this._nHouses + this._nShots)) return;
+    if (!(fam[0] + fam[1] + fam[2] + fam[3] + this._nHouses + this._nShots)) return;
     pass.setBindGroup(1, this._group());
     const meshes = this._meshes, pipes = this._pipes;
-    for (let f = 0; f < 3; f++) {
+    for (let f = 0; f < 4; f++) {
       if (!fam[f]) continue;
       const m = meshes[f];
       pass.setPipeline(pipes[f]); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bCreatures); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f] * fam[f];
+      pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
     }
     if (this._nHouses) {
       const m = this.mHouses;
@@ -808,7 +853,7 @@ export class FolkDraw {
   }
 
   destroy() {
-    for (const m of [this.mPeople, this.mBeasts, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
+    for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
     for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks]) b?.destroy();
   }
 }

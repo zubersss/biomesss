@@ -411,7 +411,11 @@ fn coverShape(p : vec3f, hat : i32) -> vec3f {
 // Four-legged animals: one mesh whose parts take each kind's sizes from the table (../folk.js, ANIMALS).
 // Parts: 0 body, 1 chest (forequarters), 2 hump, 3 neck, 4 head, 5 jaw, 6 ears (weight: side), 7 antlers,
 // 8 goat horns, 9 bison horns, 10 ram's horns, 11 beard, 12 mane, 13 tail, 20..23 legs (left fore, right fore,
-// left hind, right hind; weight 0 upper .. 1 lower). Each part is built at a unit size and placed here.
+// left hind, right hind; built down -y from the hip, a unit a bone: weight is how far down, 0..3). Each part is
+// built at a unit size and placed here.
+// The legs are not swung as stiff sticks: the gait says where each foot is (planted on the ground and left behind as
+// the body goes on, or lifted and carried forward), and each leg is bent to reach it (a knee that folds forward, a
+// hock that points back), so feet do not slide and the body can bob, pitch, crouch and lie down over them.
 export const BEASTS = /* wgsl */`
 ${HEAD}
 ${CREATURE_OUT}
@@ -429,6 +433,20 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
   let g = g0 + k * s;
   return vec3f(0.0, (cos(g) - cos(g0)) / k, (sin(g) - sin(g0)) / k) * L;
 }
+fn bump(u : f32, c : f32, w : f32) -> f32 { let d = (u - c) / w; let k = max(1.0 - d * d, 0.0); return k * k; }
+// a two-boned limb from H reaching for T (z, y: seen from the side), its joint pushed out behind (bulge 1, a hock)
+// or ahead (-1, a knee); out of reach, it stretches straight toward T
+fn joint2(H : vec2f, T : vec2f, l1 : f32, l2 : f32, bulge : f32) -> vec2f {
+  let d = T - H; let len = max(length(d), 1e-4); let u = d / len; let D = min(len, (l1 + l2) * 0.999);
+  let ca = clamp((l1 * l1 + D * D - l2 * l2) / (2.0 * l1 * D), -1.0, 1.0);
+  return H + l1 * (u * ca + vec2f(-u.y, u.x) * bulge * sqrt(max(1.0 - ca * ca, 0.0)));
+}
+// the body's own movement: bent along its spine (ends down for bend > 0), pitched (nose up +) about its middle, moved
+fn bodyPose(p : vec3f, midY : f32, half : f32, bend : f32, pitch : f32, shift : vec3f) -> vec3f {
+  let mid = vec3f(0.0, midY, 0.0);
+  return mid + rotX(p - mid, pitch + bend * clamp(p.z / half, -1.0, 1.0)) + shift;
+}
+fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { return rotX(n, pitch + bend * clamp(z / half, -1.0, 1.0)); }
 
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
   @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
@@ -436,26 +454,30 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
   let part = i32(pw.x + 0.5); let wgt = pw.y;
   let kind = i32(c1.x + 0.5);
   let dist = distance(F.cam.xyz, c0.xyz);
-  if (kind < 10 || kind > 19 || kind == 16 || kind == 18 || dist > 600.0) { o.pos = hidden(); return o; }
+  if (kind < 10 || kind > 19 || kind == 16 || kind == 18 || dist > 1000.0) { o.pos = hidden(); return o; }
   let B = K(kind, 0);    // body: length, height, width, height of its middle
   let C = K(kind, 1);    // forequarters: z, y (from the body's middle), size (of the body's girth), length
   let NK = K(kind, 2);   // neck: base z, base y (from the body's middle), length, radius
   let NA = K(kind, 3);   // neck: angle at base, at tip (from upright toward forward), radius at tip, mane height
   let HD = K(kind, 4);   // head: length, radius, snout (radius at the nose, of the head's), pitch (nose down)
   let LG = K(kind, 5);   // legs: fore hip z, hind hip z, half the spread, thickness
-  let LG2 = K(kind, 6);  // legs: fore hip y, hind hip y (from the body's middle), hind leg's bend, -
+  let LG2 = K(kind, 6);  // legs: fore hip y, hind hip y (from the body's middle), hind foot behind the hip, foot kind
   let TL = K(kind, 7);   // tail: length, radius, droop at root, droop at tip
   let ER = K(kind, 8);   // ears: length, width, out, back
   let HN = K(kind, 9);   // horns: kind (1 antlers, 2 goat, 3 bison, 4 ram), length, -, -
   let C0 = K(kind, 10);  // coat; w: the speed it trots at (m/s)
-  let C1 = K(kind, 11);  // second colour; w: pattern (1 pale belly and throat, 2 dark shaggy front, 3 dark points, 4 woolly)
+  let C1 = K(kind, 11);  // second colour; w: pattern (1 pale belly and throat, 2 dark shaggy front, 4 woolly)
   let C2 = K(kind, 12);  // dark (nose, hooves, horns, mane); w: hump height
   let MS = K(kind, 13);  // tail bushiness, beard, wool, rears up (1)
-  let horn = i32(HN.x + 0.5); let pat = i32(C1.w + 0.5);
+  let SH = K(kind, 14);  // outline: chest drop, belly tuck, withers, rump
+  let GT = K(kind, 15);  // gait family, thigh, markings, -
+  let horn = i32(HN.x + 0.5); let pat = i32(C1.w + 0.5); let fam = i32(GT.x + 0.5); let mark = i32(GT.z + 0.5);
+  let foot = i32(LG2.w + 0.5);
   let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
   let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
   let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
-  let scale = max(c5.x, 0.05);
+  let rise = clamp(c3.w, 0.0, 1.0); let limp = clamp(c5.w, 0.0, 1.0);
+  var scale = max(c5.x, 0.05);
   let t = F.cam.w;
   let live = 1.0 - smoothstep(0.1, 0.6, frozen);
   let h1 = hash1(seed * 7.13); let h2 = hash1(seed * 13.7 + 3.0); let h3 = hash1(seed * 3.31 + 7.0);
@@ -470,76 +492,123 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
   else if (part == 12) { show = NA.w > 0.0; }
   if (!show) { o.pos = hidden(); return o; }
 
-  // ---- the gait: walk, trot, gallop by speed (for its size)
+  // ---- the gait, by speed for its size: walk, then trot (a camel paces, a bear ambles), canter or lope, gallop
   let trotV = C0.w * sqrt(scale);
-  let mv = smoothstep(0.05, 0.3 * trotV, spd);
-  let wT = smoothstep(0.55, 0.95, spd / trotV);
-  let wG = smoothstep(1.5, 2.1, spd / trotV);
-  let amp = mv * mix(mix(0.30, 0.45, wT), 0.68, wG);
-  let fold = mv * mix(mix(0.55, 0.85, wT), 1.3, wG);
-  var bodyY = mv * B.w * (mix(0.012, 0.03, wT) * cos(2.0 * ph) * (1.0 - wG) + wG * 0.06 * sin(ph + 1.0));
-  var bodyPitch = wG * mv * 0.10 * cos(ph + 0.5);
-  var bodyZ = 0.0; var rear = 0.0;
-  var a0 = NA.x + mv * (0.05 * cos(2.0 * ph) * (1.0 - wG) + 0.1 * wG * cos(ph));
-  var a1 = NA.y + mv * 0.05 * cos(2.0 * ph);
-  var headPitch = HD.w; let lk = clamp(c3.x, -1.0, 1.0);
+  let mv = smoothstep(0.05, 0.3 * trotV, spd) * live;
+  let r = spd / trotV;
+  let wT = smoothstep(0.55, 0.85, r); let wC = smoothstep(1.35, 1.7, r); let wG = smoothstep(2.1, 2.7, r);
+  let cyc = ph / (2.0 * PI);
+  let legH = B.w + LG2.x;                                       // the fore leg's length, standing (m at size 1)
+  // the stride: as folkPhaseRate in ../folk.js, so that a planted foot stays where it was put down
+  let stride = legH * (1.25 + 0.85 * spd / sqrt(9.8 * legH * scale));
+  let duty = mix(mix(mix(select(0.62, 0.66, fam == 3), select(0.42, 0.5, fam >= 2 && fam <= 3), wT), 0.38, wC), select(0.28, 0.3, fam == 4), wG);
+  let lift = mix(mix(mix(0.10, 0.17, wT), 0.2, wC), select(0.22, 0.3, fam == 4), wG) * mv;
+  var bodyY = 0.0; var bodyZ = 0.0; var bodyPitch = 0.0; var bend = 0.0; var rear = 0.0;
+  {
+    // up and down twice a cycle walking and trotting (most at a trot, between the diagonal pairs); rocking once a
+    // cycle at a canter and a gallop, nose up as the hind feet land; the back flexing in a lope and bounds
+    let two = -cos(4.0 * PI * (cyc - 0.21));
+    let one = cos(2.0 * PI * (cyc - 0.12));
+    bodyY = mv * legH * (two * mix(0.012, 0.03, wT) * (1.0 - wC) + wC * mix(0.035, 0.06, wG) * -cos(2.0 * PI * (cyc - 0.15)));
+    bodyPitch = mv * wC * mix(0.07, 0.10, wG) * one;
+    var flex = 0.04;
+    if (fam == 1) { flex = 0.24; } else if (fam == 3) { flex = 0.14; } else if (fam == 4) { flex = 0.2; } else if (fam == 2) { flex = 0.07; }
+    bend = mv * wC * flex * one;
+  }
+  var a0 = NA.x; var a1 = NA.y;
+  // a nod with each step at a walk and at a gallop (the horse's head swings with its legs), none at a trot
+  a0 += mv * (0.05 * (1.0 - wT) * cos(4.0 * PI * (cyc - 0.05)) + 0.10 * wC * cos(2.0 * PI * (cyc - 0.4)));
+  a0 += 0.18 * mv * wG * select(1.0, 0.4, fam == 1);            // the neck reaching out at speed
+  var headPitch = HD.w - 0.25 * mv * wG; let lk = clamp(c3.x, -1.0, 1.0);
   var neckYaw = -lk * 0.45; var headYaw = -lk * 0.6;
-  var jaw = 0.0; var earUp = 0.0; var earBack = 0.0;
-  var foreSwing = 0.0; var foreFold = 0.0; var hindSwing = 0.0; var hindFold = 0.0;
-  // standing about: the head moves a little, the ears flick
+  var jaw = 0.0; var earUp = 0.0; var earBack = 0.35 * mv * wG; var tailUp = 0.0;
+  // standing about: the head moves a little, the ears flick, it shifts its weight
   let idle = (1.0 - mv) * live;
   neckYaw += 0.18 * sin(t * 0.31 + seed * 40.0) * idle;
   a0 += 0.05 * sin(t * 0.47 + seed * 20.0) * idle;
   let flick = pow(max(sin(t * 0.9 + seed * 30.0), 0.0), 12.0) * live;
+  // where each foot goes, as the gait has it, can be changed by what it does: (z, y) taken from the gait, or set
+  // outright (fT: the foot's place, fW: how much of it)
+  var foreLift = 0.0; var hindLift = 0.0; var foreFwd = 0.0; var hindBack = 0.0;
+  var foldF = 0.0; var foldH = 0.0;                // lying with the legs folded under (0 standing)
+  var graze = 0.0;
   // ---- what it is doing
   let ease = smoothstep(0.0, 0.08, at) * (1.0 - smoothstep(0.92, 1.0, at));
-  if (act == 1) {                // grazing: the muzzle down to the ground, chewing
+  if (act == 1) {                // grazing: the muzzle down to the grass, a fore foot forward, chewing, a step now and then
     let hb = B.w + NK.y;
     let down = acos(clamp((hb - 0.04) / (NK.z + HD.x * 0.75), -1.0, 1.0));
     let ang = PI - down;
-    a0 = mix(a0, ang - 0.12, ease); a1 = mix(a1, ang + 0.12, ease);
-    headPitch = mix(headPitch, 1.3, ease);
-    jaw = 0.12 * (0.5 + 0.5 * sin(t * 9.0 + seed * 20.0)) * ease * live;
-    bodyPitch -= 0.05 * ease; neckYaw *= 1.0 - ease;
+    graze = ease * (1.0 - mv);
+    let up = smoothstep(0.55, 0.6, fract(at * 3.0 + h1)) * (1.0 - smoothstep(0.7, 0.78, fract(at * 3.0 + h1)));   // a look round now and then
+    a0 = mix(a0, mix(ang - 0.12, NA.x - 0.1, up), graze); a1 = mix(a1, mix(ang + 0.12, NA.y, up), graze);
+    headPitch = mix(headPitch, mix(1.3, HD.w, up), graze);
+    jaw = 0.12 * (0.5 + 0.5 * sin(t * 9.0 + seed * 20.0)) * graze * live * (1.0 - up);
+    bodyPitch -= 0.04 * graze; neckYaw *= 1.0 - graze; neckYaw += 0.25 * sin(t * 0.2 + seed * 9.0) * graze;
   } else if (act == 2) {
     if (kind == 11 || kind == 17) {              // wolf, bear: crouch, lunge, bite
       let crouch = smoothstep(0.0, 0.3, at) * (1.0 - smoothstep(0.35, 0.45, at));
       let lunge = smoothstep(0.32, 0.5, at) * (1.0 - smoothstep(0.65, 0.95, at));
       bodyZ = (0.12 * crouch - 0.45 * lunge) * B.x;
-      bodyPitch += -0.12 * crouch + 0.12 * lunge; bodyY -= 0.08 * crouch * B.w;
+      bodyPitch += -0.12 * crouch + 0.12 * lunge; bodyY -= 0.14 * crouch * B.w;
       a0 = mix(a0, 1.4, ease); a1 = mix(a1, 1.45, ease); headPitch = mix(headPitch, -0.05, ease);
       jaw = 0.6 * smoothstep(0.25, 0.45, at) * (1.0 - smoothstep(0.5, 0.56, at)) + 0.35 * smoothstep(0.6, 0.68, at) * (1.0 - smoothstep(0.76, 0.86, at));
-      earBack = ease; foreSwing = 0.5 * lunge; hindSwing = -0.4 * lunge; neckYaw = 0.0; headYaw = 0.0;
-    } else if (kind == 12 || kind == 14 || kind == 19) {   // goat, bison, sheep: head down, charge, butt
+      earBack = ease; foreFwd = 0.35 * lunge; foreLift = 0.25 * lunge; neckYaw = 0.0; headYaw = 0.0; tailUp = -0.4 * ease;
+    } else if (kind == 12 || kind == 14 || kind == 19) {   // goat, bison, sheep: head down, a stamp, charge, butt
       let low = smoothstep(0.0, 0.3, at) * ease;
       let ram = smoothstep(0.4, 0.55, at) * (1.0 - smoothstep(0.6, 0.9, at));
       a0 = mix(a0, 1.85, low); a1 = mix(a1, 1.95, low);
       headPitch = mix(headPitch, 1.2, low) - 0.8 * ram * smoothstep(0.52, 0.6, at);
       bodyZ = -0.35 * ram * B.x; bodyPitch -= 0.08 * low;
-      foreSwing = -0.2 * low + 0.35 * ram; hindSwing = -0.35 * ram; earBack = 0.6 * low; neckYaw = 0.0; headYaw = 0.0;
+      foreLift = 0.25 * smoothstep(0.1, 0.2, at) * (1.0 - smoothstep(0.25, 0.35, at));
+      earBack = 0.6 * low; neckYaw = 0.0; headYaw = 0.0; tailUp = 0.5 * low;
     } else {                                      // horse, deer, camel: a kick with the hind legs
       let kk = smoothstep(0.3, 0.45, at) * (1.0 - smoothstep(0.55, 0.85, at));
-      bodyPitch -= 0.25 * kk; hindSwing = -1.15 * kk; hindFold = 0.25 * kk;
+      bodyPitch -= 0.22 * kk; hindLift = 0.5 * kk; hindBack = 0.65 * kk;
       a0 += 0.5 * kk; headPitch += 0.25 * kk; earBack = ease;
     }
-  } else if (act == 3) {         // startled: up on the hind legs, or the head flung up
-    if (MS.w > 0.5) {
-      let r = smoothstep(0.0, 0.25, at) * (1.0 - smoothstep(0.75, 1.0, at));
-      rear = r * select(0.8, 1.25, kind == 17);
-      foreFold = r; a0 = mix(a0, select(0.2, 0.9, kind == 17), r); a1 = mix(a1, 0.1, r); headPitch = mix(headPitch, select(0.45, 0.2, kind == 17), r);
+  } else if (act == 3) {         // startled: up on the hind legs, a leap away, or the head flung up
+    let r3 = smoothstep(0.0, 0.25, at) * (1.0 - smoothstep(0.75, 1.0, at));
+    if (MS.w > 0.5 && kind != 10) {
+      rear = r3 * select(0.75, 1.2, kind == 17);
+      foreLift = r3 * 0.5 + 0.12 * r3 * sin(t * 9.0 + seed * 5.0) * live; foreFwd = -0.1 * r3;
+      a0 = mix(a0, select(0.2, 0.9, kind == 17), r3); a1 = mix(a1, 0.1, r3); headPitch = mix(headPitch, select(0.45, 0.2, kind == 17), r3);
+      tailUp = 0.6 * r3;
+    } else if (kind == 10) {     // a deer springs up on all four legs, its white tail raised
+      let hop = sin(min(at * 2.0, 1.0) * PI);
+      bodyY += hop * 0.45 * B.w; foreLift = 0.35 * hop; hindLift = 0.35 * hop; bend += 0.12 * hop;
+      a0 = mix(a0, 0.15, ease); headPitch = mix(headPitch, 0.35, ease); tailUp = 1.4 * ease;
     } else {
       a0 = mix(a0, 0.12, ease); a1 = mix(a1, 0.0, ease); headPitch = mix(headPitch, 0.15, ease);
       bodyY += 0.06 * B.w * sin(min(at * 10.0, PI)) * ease;
     }
     earUp = ease;
-  } else if (act == 4) {         // looking about: the head up and turning
+  } else if (act == 4) {         // alert: the head high and still, the ears forward, looking at what it heard
     a0 = mix(a0, a0 - 0.35, ease); a1 = mix(a1, a1 - 0.35, ease); headPitch = mix(headPitch, headPitch - 0.2, ease);
-    neckYaw += 0.6 * sin(t * 1.3 + seed * 20.0) * ease * live; headYaw += 0.4 * sin(t * 1.3 + seed * 20.0 + 0.6) * ease * live;
-    earUp = ease;
+    neckYaw += 0.3 * sin(t * 0.9 + seed * 20.0) * ease * live * (1.0 - abs(lk)); headYaw += 0.2 * sin(t * 1.3 + seed * 20.0 + 0.6) * ease * live;
+    earUp = ease; tailUp = select(0.0, 0.6, kind == 10) * ease;
+  } else if (act == 5) {         // lying down to rest, legs folded under, chewing
+    foldF = ease; foldH = ease; jaw = 0.08 * (0.5 + 0.5 * sin(t * 6.0 + seed * 20.0)) * ease * live;
+    a0 = mix(a0, NA.x - 0.1, ease);
   }
-  let air = smoothstep(0.3, 1.2, c0.y - c5.z) * live;   // thrown: the legs kick
+  // getting up: from lying folded, the fore legs straighten first, then the hind (rise 1 lying .. 0 up)
+  foldF = max(foldF, smoothstep(0.45, 0.8, rise)); foldH = max(foldH, smoothstep(0.1, 0.45, rise));
+  // fleeing a deer raises its white tail; a horse at the gallop carries its tail high
+  tailUp += wG * mv * select(select(0.4, 0.9, kind == 15), 1.2, kind == 10);
+  let lie = smoothstep(0.2, 0.9, tilt);
+  let above = c0.y - c5.z;
+  let air = smoothstep(0.3, 1.2, above) * live;                 // thrown: kicking, or limp
+  // the folded body lies low: front and back each lowered by how folded its legs are
+  {
+    let low = -(B.w - B.y * 0.55);
+    let fd = low * foldF; let hd = low * foldH;
+    bodyY += 0.5 * (fd + hd); bodyPitch += (fd - hd) / max(LG.y - LG.x, 0.2);
+  }
+  // knocked out or thrown limp: the neck and ears hang
+  let slack = max(limp, lie * 0.6);
+  a0 = mix(a0, 1.75, slack * select(0.5, 1.0, air > 0.5)); a1 = mix(a1, 2.1, slack * 0.7); headPitch = mix(headPitch, 0.9, slack * 0.6);
+  earBack = mix(earBack, 0.9, slack);
 
-  // ---- where the part goes, in the body's frame (origin on the ground under its middle)
+  // ---- where the part goes, in the body's frame (origin on the ground under its middle), before the body's pose
   var q = p0; var nn = n0;
   var lp = vec3f(0.0); var ln = nn;
   let neckBase = vec3f(0.0, B.w + NK.y, NK.x);
@@ -547,52 +616,119 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
   let hs = vec3f(2.0 * HD.y, 2.0 * HD.y, HD.x);                // the head's own size (it is built 1 long, 0.5 round)
   let hpiv = vec3f(0.0, 0.15, 0.32) * hs;
   let hyaw = neckYaw + headYaw;
+  let half = B.x * 0.5;
+  var posed = false;                                            // (legs are placed already posed)
   if (part == 0 || part == 1) {
     var sz = vec3f(B.z * 2.0, B.y * 2.0, B.x); var at0 = vec3f(0.0, B.w, 0.0);
     if (part == 1) { sz = vec3f(B.z * 2.0 * C.z, B.y * 2.0 * C.z, C.w); at0 = vec3f(0.0, B.w + C.y, C.x); }
     if (MS.z > 0.0) { q += nn * MS.z * 0.06 * (0.6 + 0.4 * sin(p0.x * 41.0 + p0.y * 37.0 + p0.z * 29.0)); }   // wool, in lumps
+    if (part == 0) {
+      // its outline: a deep chest, the belly tucked up before the hind legs, withers and rump
+      let u = q.z * 2.0;
+      if (q.y < 0.0) { q.y *= 1.0 + SH.x * 2.0 * bump(u, -0.45, 0.6) - SH.y * 2.0 * bump(u, 0.42, 0.42); }
+      else { q.y *= 1.0 + SH.z * 2.0 * bump(u, -0.6, 0.45) + SH.w * 2.0 * bump(u, 0.62, 0.42); }
+    }
     lp = at0 + q * sz; ln = normalize(nn / sz);
   } else if (part == 2) {
     lp = vec3f(0.0, B.w + B.y * 0.32, -0.04 * B.x) + q * vec3f(B.z * 0.42, C2.w, B.x * 0.27); ln = normalize(nn / vec3f(B.z, C2.w * 2.0, B.x * 0.6));
   } else if (part == 3 || part == 12) {
-    let sN = clamp(q.y, 0.0, 1.0); let r = mix(NK.w, NA.z, sN); let al = a0 + (a1 - a0) * sN;
-    var off = vec3f(q.x * r, 0.0, q.z * r);
-    if (part == 12) { off = vec3f(q.x * 0.03, 0.0, r * 0.75 + q.z * NA.w); }
+    let sN = clamp(q.y, 0.0, 1.0); let rN = mix(NK.w, NA.z, sN); let al = a0 + (a1 - a0) * sN;
+    var off = vec3f(q.x * rN, 0.0, q.z * rN);
+    if (part == 12) { off = vec3f(q.x * 0.03, 0.0, rN * 0.75 + q.z * NA.w); }
     lp = neckBase + rotY(neckLine(a0, a1, sN, NK.z) + rotX(off, -al), neckYaw); ln = rotY(rotX(nn, -al), neckYaw);
   } else if (part == 13) {
     let sT = clamp(q.z, 0.0, 1.08);
-    let swish = 0.3 * sin(t * 2.1 + seed * 9.0) * live * (1.0 - 0.5 * mv);
-    let g0 = TL.z - 0.6 * wG * mv; let g1 = TL.w - 0.5 * wG * mv;
-    let r = TL.y * (1.0 + MS.x * sin(PI * min(sT, 1.0))) * (1.0 - 0.45 * min(sT, 1.0));
+    let swish = (0.3 * sin(t * 2.1 + seed * 9.0) * (1.0 - 0.6 * mv) + 0.12 * mv * sin(ph)) * live * (1.0 - slack);
+    let g0 = TL.z - 0.6 * tailUp - 0.3 * wG * mv; let g1 = TL.w - 0.5 * tailUp - 0.6 * wG * mv;
+    let rT = TL.y * (1.0 + MS.x * sin(PI * min(sT, 1.0))) * (1.0 - 0.45 * min(sT, 1.0));
     let gg = g0 + (g1 - g0) * min(sT, 1.0);
-    let root = vec3f(0.0, B.w + B.y * 0.22, B.x * 0.47);
-    lp = root + rotY(tailLine(g0, g1, min(sT, 1.0), TL.x) + rotX(vec3f(q.x * r, q.y * r, max(sT - 1.0, 0.0) * TL.x), gg), swish);
+    let root = vec3f(0.0, B.w + B.y * (0.22 + 0.5 * SH.w), B.x * 0.47);
+    lp = root + rotY(tailLine(g0, g1, min(sT, 1.0), TL.x) + rotX(vec3f(q.x * rT, q.y * rT, max(sT - 1.0, 0.0) * TL.x), gg), swish);
     ln = rotY(rotX(nn, gg), swish);
   } else if (part >= 20) {
+    // ---- a leg: where its foot goes, then the leg bent to reach it
     let li = part - 20; let fore = li < 2; let side = select(1.0, -1.0, li == 0 || li == 2);
-    var offW = array<f32, 4>(0.25, 0.75, 0.0, 0.5); var offT = array<f32, 4>(0.0, 0.5, 0.5, 0.0); var offG = array<f32, 4>(0.55, 0.65, 0.0, 0.1);
-    let off = mix(mix(offW[li], offT[li], wT), offG[li], wG);
-    let phi = ph + off * 2.0 * PI;
-    let bend = select(LG2.z, 0.0, fore);
-    var swing = bend + amp * sin(phi);
-    var knee = -2.0 * bend - fold * max(cos(phi), 0.0);
-    var roll = 0.0;
-    if (fore) { swing += foreSwing + foreFold * (0.8 + 0.3 * sin(t * 9.0 + seed * 5.0) * live); knee -= 1.7 * foreFold; }
-    else { swing += hindSwing; knee += hindFold; }
-    // thrown: kicking; lying: stiff, a little apart, twitching while it gets up
-    swing += air * 0.6 * sin(t * 11.0 + f32(li) * 1.7); knee -= air * 0.5;
-    let lie = smoothstep(0.2, 0.9, tilt);
-    swing = mix(swing, select(-0.25, 0.3, fore) + 0.25 * sin(t * 7.0 + f32(li)) * (1.0 - lie) * select(0.0, 1.0, tilt > 0.05) * live, lie);
-    knee = mix(knee, -0.15, lie); roll = 0.22 * lie;
-    let hipY = B.w + select(LG2.y, LG2.x, fore);
-    let hip = vec3f(side * LG.z, hipY, select(LG.y, LG.x, fore));
-    let segL = hipY / (2.0 * cos(bend));
-    let thick = LG.w * select(1.0, 1.25, fore && pat == 2);
-    let rad = vec3f(q.x * thick, 0.0, q.z * thick);
-    let up = rad + vec3f(0.0, q.y * 2.0 * segL, 0.0);
-    let lo = vec3f(0.0, -segL, 0.0) + rotX(rad + vec3f(0.0, (q.y + 0.5) * 2.0 * segL, 0.0), knee);
-    lp = hip + limbTurn(mix(up, lo, wgt), swing, roll, 0.0, side);
-    ln = limbTurn(mix(nn, rotX(nn, knee), wgt), swing, roll, 0.0, side);
+    let hipY = B.w + select(LG2.y, LG2.x, fore); let hipZ = select(LG.y, LG.x, fore);
+    let hip = bodyPose(vec3f(side * LG.z, hipY, hipZ), B.w, half, bend, bodyPitch, vec3f(0.0, bodyY, bodyZ));
+    // bones (of the hip's height): upper, cannon, pastern and hoof (or the paw, or a bear's foot), and how the last
+    // one stands (radians from upright, the foot ahead of the joint above it)
+    var l = select(vec3f(0.58, 0.41, 0.13), vec3f(0.56, 0.33, 0.14), fore);
+    var a3 = 0.5;
+    if (foot == 1) { l = select(vec3f(0.55, 0.42, 0.12), vec3f(0.55, 0.34, 0.14), fore); a3 = 0.45; }
+    else if (foot == 2) { l = select(vec3f(0.56, 0.32, 0.24), vec3f(0.55, 0.35, 0.2), fore); a3 = 1.38; }
+    else if (foot == 3) { l = select(vec3f(0.58, 0.40, 0.12), vec3f(0.56, 0.34, 0.12), fore); a3 = 0.75; }
+    l *= hipY;
+    // the gait: each foot's turn (left fore, right fore, left hind, right hind) in each gait
+    let oW = vec4f(0.25, 0.75, 0.0, 0.5);
+    var oT = vec4f(0.0, 0.5, 0.5, 0.0);                          // trot: the diagonal pairs
+    if (fam == 2) { oT = vec4f(0.0, 0.5, 0.0, 0.5); }            // pace: the pairs on each side
+    else if (fam == 3) { oT = vec4f(0.12, 0.62, 0.0, 0.5); }     // amble
+    let rot = vec4f(0.5, 0.6, 0.1, 0.0);                         // rotary gallop: hinds right, left; fores left, right
+    var oC = vec4f(0.62, 0.36, 0.36, 0.0);                       // canter: a hind, the diagonal pair, the leading fore
+    var oG = vec4f(0.6, 0.5, 0.1, 0.0);                          // transverse gallop
+    if (fam >= 1 && fam <= 3) { oC = rot; oG = rot; }
+    else if (fam == 4) { oG = vec4f(0.55, 0.58, 0.03, 0.0); }    // bounds: the hinds together, then the fores
+    let offs = mix(mix(mix(oW, oT, wT), oC, wC), oG, wG);
+    let sPh = fract(cyc + offs[li]);
+    let home = hipZ + select(LG2.z * hipY, 0.0, fore);
+    let S = stride * duty * mv;
+    var fz = home; var fy = 0.0;
+    var fold = 0.0;
+    if (sPh < duty) {
+      let u = sPh / duty;
+      fz = home + (u - 0.5) * S;
+      fold = 0.35 * smoothstep(0.7, 1.0, u) * mv;                // the heel lifts as it pushes off
+    } else {
+      let v = (sPh - duty) / (1.0 - duty);
+      fz = home + (0.5 - smoothstep(0.0, 1.0, v)) * S;
+      fy = lift * hipY * pow(sin(PI * v), 0.8) * select(0.75, 1.0, fore);
+      fold = sin(PI * pow(v, 0.7)) * mv * select(0.9, 1.7, fore);   // a fore hoof flicks back as the knee folds
+    }
+    if (graze > 0.0 && li == 0) { fz -= 0.14 * hipY * graze; }
+    if (fore) { fy += foreLift * hipY; fz -= foreFwd * hipY; fold += 1.3 * foreLift; }
+    else { fy += hindLift * hipY; fz += hindBack * hipY; }
+    // folded under, lying: a fore hoof tucked back under the chest, a hind one forward under the belly
+    let fo = select(foldH, foldF, fore);
+    fz = mix(fz, hipZ + select(-0.42, 0.12, fore) * hipY, fo); fy = mix(fy, 0.0, fo); fold = mix(fold, select(0.6, 1.8, fore), fo);
+    var F3 = vec3f(side * LG.z * 0.9, fy, fz);
+    // lying on its side the legs stick out stiffly (twitching as it struggles); thrown they kick, or hang limp
+    let reachL = l.x + l.y + l.z;
+    let wob = sin(t * 7.0 + f32(li) * 1.9) * live;
+    let stiff = hip + vec3f(0.0, -0.9 * reachL, select(0.12, -0.18, fore) * hipY + 0.08 * hipY * wob * (1.0 - lie) * step(0.05, tilt));
+    F3 = mix(F3, stiff, lie);
+    let kick = hip + reachL * vec3f(0.0, -0.75 + 0.1 * sin(t * 11.0 + f32(li) * 1.7), 0.35 * sin(t * 11.0 + f32(li) * 1.7));
+    let hang = hip + reachL * vec3f(0.0, -0.8, select(0.15, -0.1, fore) + 0.06 * sin(t * 2.0 + f32(li)));
+    F3 = mix(F3, mix(kick, hang, limp), air);
+    fold = mix(fold, 0.3, max(lie, air));
+    a3 += fold;
+    // the bones: the last from the foot up, the other two bent to meet it
+    let F2 = vec2f(F3.z, F3.y);
+    let J2 = F2 + l.z * vec2f(sin(a3), cos(a3));
+    let J1 = joint2(vec2f(hip.z, hip.y), J2, l.x, l.y, select(1.0, -1.0, fore));
+    let x0 = hip.x; let x3 = F3.x;
+    let P0 = hip; let P1 = vec3f(mix(x0, x3, 0.5), J1.y, J1.x); let P2 = vec3f(mix(x0, x3, 0.85), J2.y, J2.x); let P3 = F3;
+    let s = clamp(-q.y, 0.0, 3.0);
+    let si = i32(min(floor(s), 2.0)); let f = s - f32(si);
+    let d0 = normalize(P1 - P0); let d1 = normalize(P2 - P1); let d2 = normalize(P3 - P2);
+    var A = P0; var Bq = P1; var dir = d0; var prev = d0; var next = d1;
+    if (si == 1) { A = P1; Bq = P2; dir = d1; prev = d0; next = d2; } else if (si == 2) { A = P2; Bq = P3; dir = d2; prev = d1; next = d2; }
+    var tt = dir;
+    if (f < 0.15) { tt = normalize(mix(prev, dir, 0.5 + f / 0.3)); } else if (f > 0.85) { tt = normalize(mix(dir, next, (f - 0.85) / 0.3)); }
+    // its girth down the leg: a thick thigh or forearm, a bony joint, the slim cannon, a hoof or a paw
+    let T = LG.w; let thigh = T * GT.y * select(1.0, 0.8, fore);
+    var rr = T;
+    if (si == 0) { rr = mix(thigh, T * 1.12, smoothstep(0.0, 0.9, f)); }
+    else if (si == 1) { rr = T * (1.06 - 0.2 * sin(PI * f)); }
+    else {
+      var fr = 1.28; if (foot == 1) { fr = 1.35; } else if (foot == 2) { fr = 1.25; } else if (foot == 3) { fr = 1.8; }
+      rr = T * mix(0.92, fr, smoothstep(0.5, 0.9, f));
+    }
+    if (q.y < -2.999) { rr = 0.0; }
+    let X = vec3f(1.0, 0.0, 0.0); let W = cross(tt, X);
+    let rq = vec2f(q.x, q.z) / max(length(vec2f(q.x, q.z)), 1e-4) * step(1e-3, length(vec2f(q.x, q.z)));
+    lp = mix(A, Bq, f) + (X * rq.x + W * rq.y) * rr;
+    ln = select(normalize(X * rq.x + W * rq.y), tt, length(rq) < 0.5);
+    posed = true;
   } else {
     // the head and what grows on it, in the head's own frame (built 1 long, 0.5 round; the snout tapers)
     var hq = q;
@@ -605,7 +741,7 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
       var e = vec3f(q.x * ER.y, q.y * ER.x, q.z * ER.y * 0.5);
       var en = nn;
       let back = ER.w + earBack * 0.9 - earUp * 0.25 + flick * 0.3;
-      let out = ER.z * (1.0 - 0.45 * earUp) + flick * 0.2;
+      let out = ER.z * (1.0 - 0.45 * earUp) + flick * 0.2 + slack * 0.5;
       e = rotZ(rotX(e, back), -side * out); en = rotZ(rotX(en, back), -side * out);
       hq = vec3f(side * 0.30, 0.36, 0.26) * hs + e; nn = en;
     } else if (part >= 7 && part <= 10) {
@@ -615,19 +751,23 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
     }
     lp = tip + rotY(rotX(hq - hpiv, -headPitch), hyaw); ln = rotY(rotX(nn, -headPitch), hyaw);
   }
+  if (!posed) {
+    let z0 = lp.z;
+    lp = bodyPose(lp, B.w, half, bend, bodyPitch, vec3f(0.0, bodyY, bodyZ)); ln = bodyTurn(ln, z0, half, bend, bodyPitch);
+  }
   if (part < 7) { lp += ln * frozen * 0.03; }
-  // the body's pose: pitched (nose up +) about its middle and, rearing, about its hind feet; lunging; bobbing
-  let mid = vec3f(0.0, B.w, 0.0);
-  lp = mid + rotX(lp - mid, bodyPitch); ln = rotX(ln, bodyPitch);
+  // rearing: about its hind feet
   let hf = vec3f(0.0, 0.0, LG.y);
   lp = hf + rotX(lp - hf, rear); ln = rotX(ln, rear);
-  lp += vec3f(0.0, bodyY, bodyZ);
   // knocked over: onto its side (the spine stays over its place); tumbling: about its middle
+  let mid = vec3f(0.0, B.w, 0.0);
   let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
   lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
   lp.y -= (B.w - B.z * 0.5) * (1.0 - cos(fall));
   lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
-  var wpos = c0.xyz + toWorld(lp * scale, c0.w);
+  // far off it is drawn a little bigger, so that a herd still reads as animals from the air and across the plain
+  let grow = clamp(dist * F.misc.w * 7.0 / (max(B.x, B.w) * scale), 1.0, 2.6);
+  var wpos = c0.xyz + toWorld(lp * scale * grow, c0.w);
   let wn = toWorld(ln, c0.w);
   let upper = clamp((lp.y / max(B.w + B.y * 0.5, 0.1) - 0.4) / 0.8, 0.0, 1.0);
   if (heat > 0.02) {
@@ -635,7 +775,8 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
     wpos.y += heat * 0.14 * scale * max(wn.y, 0.0) * max(wn.y, 0.0) * fl * upper;
   }
 
-  // ---- colours: the kind's coat, a shade of its own, its pattern
+  // ---- colours: the kind's coat, a shade of its own, its markings (a colour may change from facet to facet: the
+  // first colour is not blended across a triangle)
   var coat = C0.rgb * (0.88 + 0.24 * h3); var second = C1.rgb; var dark = C2.rgb;
   if (kind == 15) {          // horses: bay, chestnut, black, grey, palomino, dun
     var hc = array<vec3f, 6>(vec3f(0.42, 0.21, 0.10), vec3f(0.60, 0.30, 0.13), vec3f(0.09, 0.08, 0.08), vec3f(0.78, 0.77, 0.74), vec3f(0.84, 0.66, 0.38), vec3f(0.58, 0.47, 0.32));
@@ -643,31 +784,60 @@ fn tailLine(g0 : f32, g1 : f32, s : f32, L : f32) -> vec3f {
     let i = i32(h1 * 5.99);
     coat = hc[i] * (0.92 + 0.16 * h3); dark = hm[i];
   }
+  // goats come in black, brown, white and patched; some sheep are dark-faced
+  var patched = false;
+  if (kind == 12 && mark == 5) {
+    if (h4 < 0.3) { coat = vec3f(0.12, 0.10, 0.09); } else if (h4 < 0.5) { coat = vec3f(0.90, 0.88, 0.83); second = vec3f(0.90, 0.88, 0.83); }
+    patched = h4 > 0.72;
+  }
   if (kind == 19 && h4 < 0.35) { second = coat; }    // a white-faced sheep
+  let blot = hash3(floor(p0 * 3.0 + vec3f(f32(part) * 7.0 + seed * 31.0)));
+  if (patched && blot > 0.55 && part != 13) { coat = vec3f(0.90, 0.88, 0.83); }
   var cA = coat; var cB = second; var sp = -1.0; var gloss = 0.04;
   if (part == 0) {
-    if (pat == 1) { sp = -(q.y + 0.08); } else if (pat == 2) { cB = second; sp = -(q.z + 0.12); }
+    if (pat == 1) { sp = -(q.y + 0.06); } else if (pat == 2) { cB = second; sp = -(q.z + 0.12); }
+    if (mark == 1) { sp = max(sp, min(q.z - 0.36, 0.16 - q.y) * 2.0); }                     // a deer's pale rump
+    if (mark == 2) { cA = mix(coat, dark, 0.55 * smoothstep(0.1, 0.22, q.y) * bump(q.z * 2.0, 0.0, 1.1)); }   // a wolf's saddle
+    if (mark == 4) { cA = mix(coat, coat * 1.35, smoothstep(0.05, 0.2, q.y) * smoothstep(0.1, -0.2, q.z)); }   // a bison's cape
+    if (mark == 7) { cA = mix(coat, second, smoothstep(0.08, 0.22, q.y)); }                 // a bear's grizzled back
+    if (mark == 6) { cA = mix(coat, coat * 0.85, smoothstep(0.1, 0.2, q.y)); }
   } else if (part == 1) {
     if (pat == 2) { cA = second; } else if (pat == 1) { sp = -(q.y + 0.1); }
-  } else if (part == 2) { cB = coat * 0.82; sp = q.y - 0.7; }
+    if (mark == 7 || mark == 4) { cA = mix(cA, select(second, coat * 1.35, mark == 4), smoothstep(0.08, 0.22, q.y)); }
+  } else if (part == 2) { cB = coat * 0.82; sp = q.y - 0.7; if (mark == 7) { cA = second; } if (mark == 4) { cA = coat * 1.3; } }
   else if (part == 3) {
     if (pat == 2) { cA = second; } else if (pat == 1) { sp = -q.z - 0.35; }
+    if (mark == 2) { cA = mix(coat, dark, 0.4 * smoothstep(0.3, 0.9, q.z)); }
   } else if (part == 4 || part == 5) {
     if (pat == 2 || kind == 19) { cA = second; }
     cB = dark; sp = -(q.z + 0.42);
     if (kind == 13 || kind == 10) { cB = mix(coat, dark, 0.6); }
-  } else if (part == 6) { cA = select(coat, second, pat == 2 || kind == 19); cB = mix(dark, vec3f(0.55, 0.35, 0.32), 0.5); sp = -q.z - 0.04; }
+    if (mark == 2) { cB = second; sp = -(q.y + 0.02); if (q.z < -0.44) { cA = dark; } }      // a pale muzzle and cheeks
+    if (mark == 7) { cB = mix(coat, second, 0.8); sp = -(q.z + 0.3); }
+    if (mark == 3 && h2 < 0.55) { cB = vec3f(0.92, 0.91, 0.88); sp = min(0.11 - abs(q.x), q.y + 0.05) * 3.0; }   // a blaze
+    if (mark == 5 && kind == 12 && h4 > 0.5 && h4 < 0.72) { cA = dark; }
+  } else if (part == 6) { cA = select(coat, second, pat == 2 || kind == 19); cB = mix(dark, vec3f(0.55, 0.35, 0.32), 0.5); sp = -q.z - 0.04; if (mark == 2) { cB = dark; sp = q.y - 0.6; } }
   else if (part == 7) { cA = vec3f(0.50, 0.40, 0.28); cB = vec3f(0.86, 0.82, 0.70); sp = q.y - 0.75; gloss = 0.1; }
   else if (part >= 8 && part <= 10) { cA = select(dark, vec3f(0.62, 0.56, 0.45), part == 10); cB = cA * 0.7; gloss = 0.15; }
-  else if (part == 11) { cA = select(dark, second, pat == 2); }
+  else if (part == 11) { cA = select(dark, second, pat == 2); if (kind == 12 && mark == 0) { cA = coat; } }
   else if (part == 12) { cA = dark; }
   else if (part == 13) {
     cA = select(coat, dark, kind == 15 || kind == 14); cB = select(dark, second, pat == 1); sp = q.z - 0.72;
     if (kind == 19) { cA = coat; }
+    if (mark == 1) { cB = second; sp = -q.y; }                    // a deer's tail: white beneath
+    if (mark == 2) { cA = mix(coat, dark, 0.3); cB = dark; sp = q.z - 0.8; }   // a wolf's: a dark tip
   } else if (part >= 20) {
-    cA = select(coat, second, pat == 2 && part < 22); cB = dark; sp = -(q.y + 0.88);
-    if (kind == 15) { sp = -(q.y + 0.62); if (h4 < 0.3) { cB = vec3f(0.9, 0.88, 0.84); } }
+    let s = -q.y;
+    cA = select(coat, second, pat == 2 && part < 22); cB = dark; sp = s - select(2.6, 2.7, foot != 0);
+    if (foot == 2) { sp = s - 2.85; }
+    if (kind == 15) {               // socks
+      let sock = hash1(seed * 3.7 + f32(part) * 1.3) < 0.35;
+      if (sock) { cB = vec3f(0.92, 0.91, 0.88); sp = s - 1.75; } else { sp = s - 2.62; }
+    }
     if (kind == 19) { cA = second; }
+    if (mark == 2) { cB = second; sp = s - 1.3; }                 // a wolf's pale lower legs
+    if (mark == 5 && kind == 12 && h4 > 0.5 && h4 < 0.72) { cA = dark; }
+    if (kind == 10 || kind == 13) { cA = mix(coat, second, 0.25 * smoothstep(1.0, 2.0, s)); }
   }
   o.pos = F.viewProj * vec4f(wpos, 1.0);
   o.world = wpos; o.nrm = wn; o.loc = q;
@@ -700,7 +870,7 @@ ${CREATURE_OUT}
   let kind = i32(c1.x + 0.5);
   let dist = distance(F.cam.xyz, c0.xyz);
   let bird = kind == 18;
-  if ((kind != 16 && kind != 18) || (bird != (part < 10)) || dist > 600.0) { o.pos = hidden(); return o; }
+  if ((kind != 16 && kind != 18) || (bird != (part < 10)) || dist > 1000.0) { o.pos = hidden(); return o; }
   let seed = c1.w; let spd = max(c1.z, 0.0); let ph = c1.y;
   let tilt = clamp(c2.x, 0.0, 1.0); let act = i32(c2.z + 0.5); let at = clamp(c2.w, 0.0, 1.0);
   let heat = clamp(c3.y, 0.0, 1.0); let frozen = clamp(c4.x, 0.0, 1.0);
