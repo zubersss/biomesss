@@ -393,7 +393,7 @@ export class Sim {
     if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
     // (the tile words say nothing is at rest until the stages have worked every tile again)
     for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));
-    if (this.censusRead) this.censusRead.at = -1e9;
+    if (this.censusRead) { this.censusRead.at = -1e9; }
     this.steps = 0; this.probeReady = false; this.schedule = this.wantSchedule; this.stages = this.sets[this.schedule];
     this.wake();
   }
@@ -409,7 +409,8 @@ export class Sim {
 
   // How many tiles rest: { waterDry: tiles the water depth skipped (DRY) in the run counted, waterTiles: all its tiles,
   // marksQuiet: ground-state runs in a row without a power that makes marks (2 and more: the marks rest) }. One
-  // object, reused; counted from a read-back of the tile words at most every 2 s (60 steps), so a few steps old.
+  // object, reused; counted from a read-back of the tile words at most every 2 s (and not in the first steps after a
+  // reset, when nothing can rest yet), so a few steps old.
   tileCensus() { this._tiles.marksQuiet = this.marksQuiet; return this._tiles; }
 
   // What the window's moves, the count of changes before one, and the houses' fuel need, made while loading (so
@@ -807,9 +808,10 @@ export class Sim {
     }
     // every 2 s at most: the tile words of the water, to count how many tiles rest (tileCensus)
     const tr = this.censusRead;
-    if (tr && s - tr.at >= 60 && !tr.busy && !tr.pending) {
+    const now = performance.now();
+    if (tr && now - tr.at >= 2000 && s >= 8 && !tr.busy && !tr.pending) {
       enc.copyBufferToBuffer(this.words.water.after(s, k), 0, tr.buf, 0, this.words.water.bytes);
-      tr.pending = true; tr.at = s;
+      tr.pending = true; tr.at = now;
     }
     // about twice a second: what lies on the ground, for the camera and the aim
     const cr = this.coverRead;
