@@ -69,8 +69,8 @@ least as exact as the word it replaces.
 
 **Other readers of the removed sand word:** none. A grep of src and tools finds no `words.gran`, `wG` (apart from an
 unrelated local in folk.js) or `tiles: sand`. `Object.values(this.words)` (reset, destroy, window move) now simply
-holds three words. One nit: `REST_STAGES` in src/gpu/sim.js:96 still lists 'sand and snow', but nothing reads that
-constant (dead code, harmless).
+holds three words. The dead `REST_STAGES` constant that still listed 'sand and snow' is already removed on the development
+branch, which I merged.
 
 ## 4. Unit tests and rehearsals: PASS
 
@@ -111,6 +111,8 @@ is still slow, the shader is not the cause (it is byte for byte 222's). Try `?te
 
 ## For the coordinator
 
-- No src changes on this branch: only this notes file.
+- No src changes on this branch: only this notes file and the merge of the development branch (at 73dc549).
+  After the merge, GRANULAR, WATER_DEPTH and the expanded GRANULAR WGSL are unchanged from 43c405f, so the
+  rest-ab runs stand. I re-ran the unit tests, move-harness and the three rehearsals on the merged tree (build 448).
 - Watch ground state on the next phone report. Its shader has the same wrapper shape the sand shader had at 426.
   The phone showed no cliff there at 426, but if it ever grows, the same cure applies.
