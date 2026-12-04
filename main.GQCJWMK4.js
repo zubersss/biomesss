@@ -2846,6 +2846,10 @@ var BANK = {
   felt: 0.3
 };
 var PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };
+var PORTAL_STEP = 6;
+var PORTAL_TALL = 2.2;
+var PORTAL_SINK = 0.1;
+var PORTAL_DISK = 0.6;
 var STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, near: 220, drift: 0.3 };
 var STORM_FLOATS = 12;
 var STORM_SLOTS = 4;
@@ -2900,8 +2904,10 @@ var Powers = class {
       return out;
     };
     this._w = [0, 0];
-    this.portals = new Float32Array(8);
+    this.portals = new Float32Array(12);
     this.portalCells = [0, 0];
+    this.portalGen = 0;
+    this._carry = { x: 0, y: 0, z: 0, vx: 0, vz: 0, turn: 0, dy: 0 };
     this._ends = [];
     this._pr = 0;
     this._plife = 0;
@@ -2961,6 +2967,10 @@ var Powers = class {
     this.portals[1] -= dz;
     this.portals[4] -= dx;
     this.portals[5] -= dz;
+    for (const o of this._fogs) {
+      o.px -= dx;
+      o.pz -= dz;
+    }
     for (const o of [...this._bolts, ...this._fogs, ...this._banks, ...this._clears, ...this._ends, ...this.thunder, ...this._storms]) {
       o.x -= dx;
       o.z -= dz;
@@ -3127,6 +3137,59 @@ var Powers = class {
     t.rewind = Math.min(1, rewind);
     return t;
   }
+  // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
+  // How far (m) a spot lies in front of portal k (behind: below 0). Unchanged by a window move.
+  portalSide(k, x, z) {
+    const p = this.portals, o = k * 4, y = p[8 + k];
+    return (x - p[o]) * Math.sin(y) - (z - p[o + 1]) * Math.cos(y);
+  }
+  // Whether the doorway k can take anything through now: both are there, more than half open, and it is not being
+  // held (a doorway dragged about does not sweep things through).
+  portalOpen(k) {
+    const p = this.portals;
+    return p[7] >= 1 && p[3] > 0.5 && !this._hold && k >= 0 && k <= 1;
+  }
+  // Whether something that was s0 in front of doorway k and is now at (x, y, z), s1 in front of it, has gone through:
+  // from its front to its back, inside the oval (y: the height of its middle; undefined: anything low on the ground).
+  portalCross(k, s0, s1, x, y, z) {
+    if (!(s0 > 0 && s1 <= 0) || s0 - s1 > PORTAL_STEP || !this.portalOpen(k)) return false;
+    const p = this.portals, o = k * 4, r = p[2] * (0.25 + 0.75 * Math.min(1, p[3])), yw = p[8 + k];
+    const t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
+    if (y === void 0) return Math.abs(t) < r;
+    const H = PORTAL_TALL * r, h = y - p[10 + k] - (0.5 - PORTAL_SINK) * H;
+    return (t / r) ** 2 + (h / (0.5 * H)) ** 2 < 1;
+  }
+  // Something gone into doorway k at (x, y, z), moving (vx, vz), comes out of the other's front: its place carried
+  // by the pair (turned by turn = the other's facing - this one's + pi, the height by the grounds' difference), its
+  // way turned as much, its speed kept. Writes this._carry and returns it (no garbage).
+  portalCarry(k, x, y, z, vx, vz) {
+    const p = this.portals, a = k * 4, b = (1 - k) * 4, turn = p[9 - k] - p[8 + k] + Math.PI;
+    const c = Math.cos(turn), s = Math.sin(turn), ox = x - p[a], oz = z - p[a + 1], o = this._carry;
+    o.x = p[b] + ox * c - oz * s;
+    o.z = p[b + 1] + ox * s + oz * c;
+    o.dy = p[11 - k] - p[10 + k];
+    o.y = y + o.dy;
+    o.vx = vx * c - vz * s;
+    o.vz = vx * s + vz * c;
+    o.turn = turn;
+    return o;
+  }
+  // A point aimed at the foot of either doorway (a bolt striking, a puff drifting in): where it comes out (a little
+  // in front of the other's foot, turned as the pair turns), in this._carry; null if it is not in either doorway.
+  portalPoint(x, z) {
+    const p = this.portals;
+    if (!this.portalOpen(0)) return null;
+    for (let k = 0; k < 2; k++) {
+      const yw = p[8 + k], o = k * 4, s = this.portalSide(k, x, z), t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
+      if (s > -0.3 && s < Math.max(1.5, 0.15 * p[2]) && Math.abs(t) < p[2]) {
+        const c = this.portalCarry(k, x, 0, z, 0, 0), yo = p[9 - k];
+        c.x += Math.sin(yo) * 1.5;
+        c.z -= Math.cos(yo) * 1.5;
+        return c;
+      }
+    }
+    return null;
+  }
   // How time runs for what has one clock for the whole world (the sway of the trees, the ripples on the water, the
   // waves over the grass, the weather, the clouds' drift): time as it is at the eye, each area of bent time counted
   // by how wide it is (one of 60 m or less not at all: only what is in it changes; from 400 m up in full: the eye
@@ -3153,14 +3216,6 @@ var Powers = class {
     }
     this.clock.pace = clamp(scale * (1 - rewind) - 1.5 * rewind, -1.5, 8);
     this.clock.look = look;
-  }
-  // Where something at (x, z) comes out if it has gone into the entrance (null: it has not). Only once both
-  // portals are there and more than half open.
-  throughPortal(x, z) {
-    const p = this.portals;
-    if (p[7] < 1 || p[3] <= 0.5 || hyp2(x - p[0], z - p[1]) >= p[2]) return null;
-    const cell = this._cell();
-    return [x + this.portalCells[0] * cell, z + this.portalCells[1] * cell];
   }
   // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
@@ -3204,10 +3259,10 @@ var Powers = class {
       bx = hole.x;
       bz = hole.z;
     }
-    const out = this.throughPortal(bx, bz);
+    const out = this.portalPoint(bx, bz);
     if (out) {
-      bx = out[0];
-      bz = out[1];
+      bx = out.x;
+      bz = out.z;
     }
     const y = this._height(bx, bz);
     this._pulse(STRIKE_S, bx, bz, 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
@@ -3836,11 +3891,19 @@ var Powers = class {
       else p.rise = Math.max(0, p.rise - sdt);
       if (press > 0) p.rise = Math.max(0, p.rise - press * sdt);
       p.life -= dt * pace;
-      const out = this.throughPortal(p.x, p.z);
-      if (out) {
-        p.x = out[0];
-        p.z = out[1];
+      for (let k = 0; k < 2; k++) {
+        if (p.px === void 0 || !this.portalOpen(k)) break;
+        if (this.portalCross(k, this.portalSide(k, p.px, p.pz), this.portalSide(k, p.x, p.z), p.x, void 0, p.z)) {
+          const c = this.portalCarry(k, p.x, 0, p.z, p.vx, p.vz);
+          p.x = c.x;
+          p.z = c.z;
+          p.vx = c.vx;
+          p.vz = c.vz;
+          break;
+        }
       }
+      p.px = p.x;
+      p.pz = p.z;
     }
     this._fogs = this._fogs.filter((p) => p.d > 5e-3 && p.life > 0);
     this.fogs.fill(0);
@@ -3893,6 +3956,10 @@ var Powers = class {
     P[5] = b.z;
     P[6] = this._plife;
     P[7] = linked ? 1 : 0;
+    P[8] = a.yaw;
+    P[9] = b.yaw;
+    P[10] = this._height(a.x, a.z);
+    P[11] = this._height(b.x, b.z);
     this.portalCells[0] = linked ? b.di : 0;
     this.portalCells[1] = linked ? b.dj : 0;
   }
@@ -4117,22 +4184,27 @@ var Powers = class {
         if (hasDir) {
           this.form = "Portal pair";
           if (this._hold !== "pair") {
-            this._ends = [{ x: mx, z: mz, open: 0 }, { x: mx, z: mz, open: 0 }];
+            this._ends = [{ x: mx, z: mz, open: 0, yaw: 0 }, { x: mx, z: mz, open: 0, yaw: 0 }];
             this._hold = "pair";
+            this.portalGen++;
           }
           const a = this._ends[0], far = 15 + 135 * ch;
           a.x = mx;
           a.z = mz;
+          a.yaw = camYaw + Math.PI;
           this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
+          this._ends[1].yaw = Math.atan2(dx, -dz);
           this._pr = Math.min(R, PORTAL.most);
         } else {
           this.form = "Portal";
           if (this._hold !== "one") {
             if (this._ends.length >= 2) this._ends.shift();
-            this._ends.push({ x: mx, z: mz, open: 0 });
+            this._ends.push({ x: mx, z: mz, open: 0, yaw: 0 });
             this._hold = "one";
+            this.portalGen++;
           }
           const e = this._ends[this._ends.length - 1];
+          e.yaw = camYaw + Math.PI;
           if (this._ends.length === 2) this._exit(e, this._ends[0], mx, mz, mapSize);
           else {
             e.x = mx;
@@ -5975,6 +6047,10 @@ var FAR_HIGH = [0.8, 2, 3];
 var FAR_RANK_GROUND = 0.32;
 var FAR_RANK_HIGH = 1;
 var HIGH = 150;
+var PORTAL_SCALE = [0.75, 0.5, 0];
+var PORTAL_COARSE = [2, 3, 3];
+var PORTAL_LOSS = [0.3, 0.8];
+var PORTAL_UNSEEN = [99, 99];
 function memoryAllowed(params2, software) {
   if (params2.get("govmem") === "1") return true;
   return !(params2.has("nogov") || params2.has("res") || params2.has("sched") || params2.has("bench") || software);
@@ -6050,6 +6126,22 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     },
     context: (ctx, k) => {
       if (!(engine2.cuts && engine2.cuts.count > 0)) k.uselessUntil = Math.max(k.uselessUntil, governor2.frame + 2);
+    }
+  });
+  if (engine2.portal) governor2.addKnob({
+    name: "portals",
+    kind: "work",
+    levels: 3,
+    level: 0,
+    loss: PORTAL_UNSEEN,
+    gain: 0.3,
+    rankGain: 0.5,
+    apply: (l) => {
+      engine2.portal.scale = PORTAL_SCALE[l];
+      engine2.portal.coarse = PORTAL_COARSE[l];
+    },
+    context: (ctx, k) => {
+      k.loss = engine2.portal.seen ? PORTAL_LOSS : PORTAL_UNSEEN;
     }
   });
   if (params2.has("sched")) governor2.force("simulation", +params2.get("sched"));
@@ -6928,6 +7020,19 @@ var FollowCamera = class {
     this._fy = player2.y;
     this._fz = player2.z;
   }
+  // Carried through a doorway of space: turned by turn, the point it follows put where the doorway carries it (fx, fy,
+  // fz); how far back it hangs, its pitch and its flight are kept, so the picture goes on as it was (the game calls
+  // update(0, ...) right after, to rebuild the eye and the matrices for this frame).
+  carry(turn, fx2, fy, fz) {
+    this.yaw += turn;
+    this._fx = fx2;
+    this._fy = fy;
+    this._fz = fz;
+  }
+  // A doorway of space just come out of (wallK: which, in the doorways' array `portals`; -1 none): the eye is not let
+  // behind its plane (where it would look at the doorway's back) while it stands there; main.js sets and clears it.
+  wallK = -1;
+  portals = null;
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player2, aspect, heightAt2) {
     const flying = !!player2.flying;
@@ -6976,6 +7081,11 @@ var FollowCamera = class {
         free = Math.max(0.8, want * (i - 1) / steps);
         break;
       }
+    }
+    if (this.wallK >= 0 && this.portals) {
+      const p = this.portals, o = this.wallK * 4, nx = Math.sin(p[8 + this.wallK]), nz = -Math.cos(p[8 + this.wallK]);
+      const st = (this.tx - p[o]) * nx + (this.tz - p[o + 1]) * nz, fn = fx2 * nx + fz * nz;
+      if (fn > 1e-3) free = Math.min(free, Math.max(0.8, (st - 0.3) / fn));
     }
     this._d = free < this._d ? free : damp(this._d, free, 4, dt);
     this.x = this.tx - fx2 * this._d;
@@ -7622,6 +7732,408 @@ var TerrainLOD = class {
   }
 };
 
+// src/gpu/wgsl/common.js
+var FRAME_FLOATS = 476;
+var CLOUD_DIP = 190;
+var CLOUD_STORM_DIP = 260;
+var CLOUD_HOLE_DIP = 160;
+var FRAME = (
+  /* wgsl */
+  `
+struct Frame {
+  viewProj : mat4x4f,
+  invViewProj : mat4x4f,
+  cam : vec4f,          // eye xyz, time
+  sunDir : vec4f,       // toward the sun
+  sunColor : vec4f,     // rgb, strength
+  skyTop : vec4f,
+  skyHorizon : vec4f,
+  fog : vec4f,          // rgb, density per metre
+  map : vec4f,          // size m, cell m, cells per side, sea level
+  viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
+  lod : vec4f,          // range of finest level, morph start fraction, -, -
+  player : vec4f,       // xyz, facing
+  misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
+  camRight : vec4f,
+  camUp : vec4f,
+  fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
+  wind : vec4f,         // the prevailing wind: direction x, z; speed (m/s); gustiness
+  air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
+  skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop); w: how far the deep air lets one see (m)
+  whirls : array<vec4f, 4>,   // whirls (the wind power's and dust devils): x, z, radius, speed of the air (0: none)
+  reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
+  reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
+  whirlY : vec4f,       // height of the ground under each whirl
+  whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
+  leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
+  streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
+  hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
+  hole2 : vec4f,        // its radius of no return (m), how far it pulls (m), how far through its life 0..1, its last flash 0..1
+  // the colours of this place's bare land: 0 rock dark (w: how strongly it is banded), 1 rock light, 2 rock pale,
+  // 3 earth dark, 4 earth light, 5 sand dark, 6 sand light, 7 gravel dark, 8 gravel light, 9 turf dry, 10 turf green,
+  // 11 dust in a storm
+  pal : array<vec4f, 12>,
+  // this place's flowers: 0, 1, 2: the three colours of their petals (0.w: 1 if any grow here; 1.w: how upright the
+  // petals stand, 0 open like a daisy .. 1 a cup; 2.w: half the width of a flower's head, m); 3: the colour of the
+  // head's middle (w: how tall they stand, m); 4: the stems and leaves (w: -); 5: where the flowers drawn one by one
+  // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
+  // 6: the same for the giant flowers' wider square; 7: and for the tall grass's
+  flora : array<vec4f, 8>,
+  // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
+  grass : array<vec4f, 2>,
+  // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
+  // puffs of mist (x, z, radius, how thick 0..1) and the height of each one's floor (the ground under it, raised by
+  // as far as the lift has carried it); fx: x the flash of a bolt 0..1, y 1 when the two holes of space are linked,
+  // z 1 when there is any mist; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the holes
+  // of space (x, y, z, radius; 0: none; the first is the way in); time bent (x, z, radius, what: 1 slowed, 2 sped up,
+  // 3 turned back, 4 stopped, and how strongly it shows as the part after the point; 0: none)
+  bolts : array<vec4f, 4>,
+  fogs : array<vec4f, 8>,
+  fogY : array<vec4f, 2>,
+  fx : vec4f,
+  rings : array<vec4f, 4>,
+  portals : array<vec4f, 2>,
+  times : array<vec4f, 4>,
+  drift : vec4f,        // how far the waves over grass and water have travelled (x, z, m) | how far the wind has blown (x, z, m)
+  crown : vec4f,        // the colour of this place's tree crowns seen from afar (rgb); 1 if any trees grow here
+  farLand : vec4f,      // the land beyond the map's edge: its height (m), how high its hills rise (m), how wide they are (m),
+                        // how sharp their crests 0..1 (0 height: none, the map's edge goes on as it is)
+  farMat : vec4f,       // what lies on the land beyond: sand (m), snow (m, off the steep faces), how much grows 0..1, how much
+                        // of the map's forest is borrowed (mirrored out from the edge) 0..1
+  world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
+                        // place is one map, not a world); 1 when the window can move
+  sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
+  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
+  // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
+  // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
+  // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
+  // levelled), and the radius inside which it is level (m). 3, 4: a clearing: x, z, radius, how much less the fog
+  // hides a metre at its middle. 5: x, y for each bank, the share of a line of sight to the ground that runs above
+  // its fog (0: the eye is in it, or level with it); z, w for each bank, how far its top stands over the eye (m; 0:
+  // the eye is above it). 6: x time bent over a wide area, for the sky's look (which, and how strongly as the part
+  // after the point, as in times; 0: none); y, z for each bank the height of its fog's top near the eye (m; far
+  // below when none). (A bank is always in slot 0 before one is in slot 1.)
+  mist : array<vec4f, 7>,
+  picVP : mat4x4f,           // the main eye's viewProj, through which the clouds' picture is read (slots 460..475): the
+                             // same as viewProj, but in the picture seen through a doorway, drawn from another eye
+}
+@group(0) @binding(0) var<uniform> F : Frame;
+// The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
+// the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
+// start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
+@group(0) @binding(1) var tSkyPic : texture_2d_array<f32>;
+@group(0) @binding(2) var sSkyPic : sampler;
+`
+);
+var FIELD_READ = (
+  /* wgsl */
+  `
+fn fieldBilinear(t : texture_2d<f32>, xz : vec2f) -> vec4f {
+  let m = vec2i(i32(F.map.z) - 1);
+  let f = xz / F.map.y - 0.5;
+  let fl = floor(f);
+  let i = vec2i(fl); let u = f - fl;
+  let a = textureLoad(t, clamp(i, vec2i(0), m), 0);
+  let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
+  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0);
+  let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`
+);
+var MARK = (
+  /* wgsl */
+  `
+fn groundMark(xz : vec2f, px : f32) -> vec4f {
+  let kind = i32(F.reticle.w);
+  if (kind == 0) { return vec4f(0.0); }
+  var c = vec3f(0.56, 0.89, 0.82);
+  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
+  else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.86, 0.91, 0.96); } else if (kind == 8) { c = vec3f(0.50, 0.88, 0.42); }
+  else if (kind == 9) { c = vec3f(1.0, 0.82, 0.45); } else if (kind == 10) { c = vec3f(0.62, 0.52, 1.0); }
+  let glow = F.reticle2.w;
+  let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
+  let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
+  var a = 1.0 - smoothstep(w * 1.5, w * 3.0, d);       // the middle
+  if (R > 0.0) {
+    a = max(a, 1.0 - smoothstep(w, w * 2.0, abs(d - R)));                              // the rim
+    a = max(a, (1.0 - smoothstep(R * 0.5, R, d)) * 0.09 * smoothstep(0.3, 1.0, glow));  // a wash inside while it is at work
+  }
+  let L = F.reticle2.z;
+  if (L > 0.0) {
+    let dir = F.reticle2.xy;
+    let along = dot(o, dir); let across = dot(o, vec2f(-dir.y, dir.x));
+    let shaft = (1.0 - smoothstep(w, w * 2.0, abs(across))) * step(0.0, along) * step(along, L);
+    let tx = along - L; let ty = abs(across);
+    let head = (1.0 - smoothstep(w, w * 2.0, abs(tx + ty) * 0.7071)) * step(-L * 0.32, tx) * step(tx, w);
+    a = max(a, max(shaft, head));
+  }
+  // (where a pixel spans far more ground than the mark's own lines, on the edge of a hill against the sky or at the
+  // horizon, its lines would widen to hundreds of metres: a bright jagged line along the horizon through a wide fog.
+  // There it fades out instead)
+  let Rf = max(R, 20.0);
+  a *= 1.0 - smoothstep(min(0.06 * Rf, 30.0), min(0.2 * Rf, 120.0), px);
+  return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
+}
+`
+);
+var FULLSCREEN_VS = (
+  /* wgsl */
+  `
+struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+`
+);
+var SKY = (
+  /* wgsl */
+  `
+fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
+  // the higher the eye, the further below level the land fades into the haze: the horizon's band sinks with it
+  // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
+  let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
+  let up = clamp(dir.y + dip, -0.2, 1.0);
+  // (the falls with height, exp(-u0 * k) for k = 5, 6, 7, 9 and 14, are all powers of one exp(-u0), and the sun's
+  // glows pow(s, 3), pow(s, 12) and pow(s, 70) products of squares: the same numbers to float rounding, at two exps)
+  let u0 = max(up, 0.0);
+  let e1 = exp(-u0); let e2 = e1 * e1; let e4 = e2 * e2; let e5 = e4 * e1; let e7 = e5 * e2;
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - e5 * e4), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
+  // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
+  // world); the glow toward the sun and the cool away from it below act on it as on the sky
+  c = mix(c, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6), smoothstep(0.03, -0.10, up));
+  let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
+  let toward = 0.5 + 0.5 * dot(hz, sz);
+  // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
+  // from it, at any height of the sun
+  let band = e7;
+  c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
+  // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
+  let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
+  if (low > 0.0) {
+    let band6 = e4 * e2;
+    c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
+    let away = (1.0 - toward) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * (e7 * e7) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * e5 * low;
+  }
+  let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
+  // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
+  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
+  return c;
+}
+fn skyColor(dir : vec3f) -> vec3f {
+  let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  // the disc, darker toward its rim, and a tight halo round it
+  let x = clamp((1.0 - s) / (1.0 - 0.99982), 0.0, 1.0);
+  let disc = (1.0 - smoothstep(0.75, 1.0, x)) * (0.55 + 0.45 * sqrt(1.0 - x * x));
+  return skyBase(dir) + F.sunColor.rgb * (disc * 34.0 + pow(s, 900.0) * 1.5);
+}
+// Time bent by the power: inside a bubble everything takes its look (slowed cold and pale, stopped almost grey, sped
+// up warm, turned back like an old photograph), fading out toward its rim.
+fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
+  var c = col;
+  for (var i = 0; i < 4; i++) {
+    let t = F.times[i]; if (t.w <= 0.0) { continue; }
+    let d = distance(xz, t.xy) / max(t.z, 0.5);
+    if (d >= 1.0) { continue; }
+    let what = i32(floor(t.w)); let shown = fract(t.w) * (1.0 - smoothstep(0.6, 1.0, d));
+    let grey = vec3f(dot(c, vec3f(0.30, 0.59, 0.11)));
+    if (what == 1) { c = mix(c, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
+    else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
+    else if (what == 3) { c = mix(c, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
+    else { c = mix(c, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9)); }
+  }
+  return c;
+}
+// The haze of the air over a stretch of the given length ending at height y: 0..1. Two parts: the haze lying low
+// (thickest at the place's haze floor, thinning with height over F.air.y metres; summed along the slant of the
+// stretch, so that valleys and the low land fill with it and the eye above it sees through), and the deep air of the
+// whole sky, which takes little within a few kilometres but has hidden everything by the far end of the land
+// (F.skyMid.w: the distance at which it has taken about two thirds), so the land meets the sky in haze, not at an edge.
+fn airTau(y : f32, dist : f32) -> vec3f {      // the haze lying low; the clear air's blue; the deep air's haze
+  let H = max(F.air.y, 1.0);
+  let k = (y - F.cam.y) / H;
+  var f = 1.0 - k * 0.5;
+  if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
+  let low = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
+  let D = max(F.skyMid.w, 2000.0); let r = dist / D;
+  // (a little from the first kilometre on, so that ridge behind ridge steps back paler and bluer; then quickly more)
+  let thin = exp(-max(0.5 * (y + F.cam.y) - F.air.z, 0.0) / 6000.0);
+  return vec3f(low, 0.35 * r * thin, r * r * r * thin);
+}
+// How much of what lies at a point still shows through the haze, per colour (the clear air takes the blue most, the
+// red least: what stands far off turns blue before it turns pale).
+fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f(0.55, 1.0, 1.8))); }
+// The haze alone laid over a colour (no clouds): for the ground, plants, people (through airBetween) and specks.
+fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  let t = airTau(world.y, dist);
+  let T = hazeThrough(t);
+  return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+}
+fn airAmt(y : f32, dist : f32) -> f32 {
+  let t = airTau(y, dist);
+  return 1.0 - exp(-(t.x + t.y + t.z));
+}
+// The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
+// the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
+fn airColor(view : vec3f) -> vec3f {
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
+  return mix(skyBase(-view), dust, F.air.x);
+}
+// The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
+// of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
+// one the pale haze of the horizon.
+fn airTint(view : vec3f, a : f32) -> vec3f {
+  let full = airColor(view);
+  let lum = dot(full, vec3f(0.30, 0.59, 0.11));
+  let hue = F.skyMid.rgb + F.fog.rgb * 0.8;
+  // (toward the sun even a thin veil shines: it throws the light forward, so the land against a low sun stands in a
+  // glow, not as a dark strip; a thick one is the sky there, which has that glow already)
+  let fwd = pow(max(dot(-view, F.sunDir.xyz), 0.0), 6.0);
+  let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92 + F.sunColor.rgb * lum * fwd * 1.3;
+  return mix(mix(blue, full, F.air.x), full, a * a);
+}
+// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
+// pixels as steps along the clouds' edges against the sky).
+fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
+  let size = vec2f(textureDimensions(tSkyPic).xy);
+  let x = uv * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
+  return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
+       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
+}
+// The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
+// they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
+// lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
+fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
+  let clip = F.picVP * vec4f(world, 1.0);
+  if (clip.w <= 0.0) { return vec4f(0.0); }
+  let ndc = clip.xy / clip.w;
+  if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
+  let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
+  let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
+  let A = 1.0 - c.a;
+  if (A < 0.003) { return vec4f(0.0); }
+  let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0);
+  let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
+  let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
+  return vec4f(c.rgb * f, A * f);
+}
+fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
+  let c = cloudsBetween(world, dist);
+  return col * (1.0 - c.a) + c.rgb;
+}
+// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
+fn cloudShadow(world : vec3f) -> f32 {
+  let sd = F.sunDir.xyz;
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
+  let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+  let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
+  return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
+}
+// The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
+// (Anything that lights itself this way is not darkened again by airBetween.)
+var<private> skyShadeDone : bool = false;
+fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
+  skyShadeDone = true;
+  let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
+  let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));
+  return vec4f(k.x, select(1.0, k.y, inBox) * cloudShadow(world), k.z, k.w);
+}
+fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
+  var col = col0;
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
+  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
+  col = hazeOver(col, world, view, dist);
+  col = cloudsOver(col, world, dist);
+  return fogBanks(col, view, dist);
+}
+// The length of the stretch ta..tb of a line of sight that lies in a round bank of fog (seen from above), each metre
+// counted by how thick the bank is there: 1 in its middle, falling to nothing at its rim as 1 - (distance from the
+// middle / radius)^2. oc: where the line starts, from the bank's middle; d: its direction (both on the ground);
+// a: dot(d, d). A line that misses the bank gets 0. (No branches; the cubes' difference is taken as a product, which
+// keeps its digits where the line is nearly upright and the two are huge.)
+fn bankPath(oc : vec2f, d : vec2f, a : f32, r : f32, ta : f32, tb : f32) -> f32 {
+  let r2 = max(r * r, 1.0); let b = dot(oc, d); let c = dot(oc, oc);
+  let sq = sqrt(max(b * b - a * (c - r2), 0.0));
+  let t0 = clamp((-b - sq) / a, ta, tb); let t1 = clamp((-b + sq) / a, ta, tb);
+  let tc = -b / a; let e0 = t0 - tc; let e1 = t1 - tc;
+  return max((t1 - t0) * (1.0 - (max(c - b * b / a, 0.0) + a * (e1 * e1 + e1 * e0 + e0 * e0) / 3.0) / r2), 0.0);
+}
+// Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
+// to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
+// behind it to the fog's own colour, lit by the sun and the sky.
+fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
+  if (F.fx.z <= 0.0) { return col; }
+  let ro = F.cam.xyz; let rd = -view;
+  var tau = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
+    let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
+    let disc = b * b - a * c; if (disc <= 0.0) { continue; }
+    let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
+    if (t1 <= t0) { continue; }
+    // a puff on the ground is a bank about fifteen metres deep; one the lift has carried up is a cloud with a floor
+    let floor = F.fogY[i / 4][i % 4];
+    let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - floor;
+    // thickest in its middle, thinning to nothing at its rim (so that it has no hard edge): the thickness
+    // 1 - (distance from the middle / radius)^2, summed along the part of the ray inside it
+    let tc = -b / a; let r2 = f.z * f.z; let h2 = max(dot(oc, oc) - b * b / a, 0.0);
+    let e0 = t0 - tc; let e1 = t1 - tc;
+    let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
+    tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+  }
+  // Mist over a wide area (F.mist): a blanket of fog some tens of metres deep that follows the ground. The line of
+  // sight is taken to come down evenly from the eye's height over the ground to the ground where it ends, so the fog
+  // fills its last part (all of it when the eye is in the fog). Each bank is round, level over its middle and thinning
+  // over its rim (a plain round bank made K times thicker, less K - 1 times the bank inside which that would pass
+  // level); a clearing is a round bank taken out again.
+  if (F.mist[0].w > 0.0) {
+    // (a line of sight that climbs leaves the fog once it has risen past the fog's top over the eye, F.mist[5].z, .w:
+    // so a far ridge seen through a bank is hazed as the sky above it is, not cut out white; the sky's own line ends so)
+    // (and from above the fog, a line coming down enters it no sooner than it has sunk to the fog's top, F.mist[6].y,
+    // .z: a flyer, a bird or smoke over a fogged valley is not fogged as if it stood on the ground. Each start is kept
+    // at most its end: clamp with its low end over its high end is not the same on every GPU)
+    let a = max(dot(rd.xz, rd.xz), 1e-5); let k = F.mist[2];
+    let up = 1.0 / max(rd.y, 0.02); let down = 1.0 / max(-rd.y, 1e-3);
+    let ta0 = max(F.mist[5].x * dist, select(0.0, (ro.y - F.mist[6].y) * down, rd.y < 0.0));
+    let tb0 = max(F.mist[5].y * dist, select(0.0, (ro.y - F.mist[6].z) * down, rd.y < 0.0));
+    let ea = select(dist, min(dist, max(F.mist[5].z, 0.0) * up), rd.y > 0.0); let eb = select(dist, min(dist, max(F.mist[5].w, 0.0) * up), rd.y > 0.0);
+    let ta = min(ta0, ea); let tb = min(tb0, eb);
+    let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
+    // (the level part only where a bank has one: K is 1 for the whole map's, and that part would be worked out only to
+    // be multiplied by nought. K comes from the uniforms, so the test is the same for every pixel)
+    var w0 = k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea);
+    if (k.x > 1.0) { w0 -= (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea); }
+    var wide = w0 * F.mist[0].w;
+    if (F.mist[1].w > 0.0) {
+      var w1 = k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb);
+      if (k.z > 1.0) { w1 -= (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb); }
+      wide += w1 * F.mist[1].w;
+    }
+    if (F.mist[3].w + F.mist[4].w > 0.0) {
+      let tc = min(ta, tb); let ec = max(ea, eb);   // (a clearing may lie in either bank: the widest stretch of the two)
+      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, tc, ec) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, tc, ec) * F.mist[4].w;
+    }
+    tau += max(wide, 0.0);
+  }
+  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+  return mix(fogC, col, exp(-tau));
+}
+`
+);
+
 // src/gpu/wgsl/sim.js
 var SIM_HEAD = 48;
 var FINE_N = 512;
@@ -7679,7 +8191,8 @@ struct Sim {
   fogs : array<vec4f, 8>,        // puffs of fog the mist power has laid: x, z, radius, how thick 0..1 where it touches the ground (0: none;
                                  // below nought: a clearing in a bank of fog)
   more : vec4f,                  // 1 while there is anywhere: x the time power, y a bolt or a ring of force, z bloom, w fog
-  portal : array<vec4f, 2>,      // the space power's portals: entrance x, z, radius, how far open 0..1 | exit x, z; the exit's
+  portal : array<vec4f, 2>,      // the space power's doorways: entrance x, z, the radius of the disk at its foot that is carried (PORTAL_DISK x
+                                 // the doorway's half-width), how far open 0..1 | the entrance's facing, the exit's (yaw); the exit's
                                  // offset from the entrance in whole cells x, z (what falls into the one comes out of the other)
   drift : vec4f,                 // how far the waves over grass and water have travelled (x, z, m) | how far the prevailing wind
                                  // has blown (x, z, m): summed a frame at a time, so a pattern carried by them moves smoothly
@@ -9242,6 +9755,27 @@ fn surface(q : vec2f) -> vec4f {
   let depth = bil(tD, q).r;
   return vec4f(bil(tH, q).r + depth, depth, textureSampleLevel(tV, sLin, q / (U.a.z * U.a.w), 0.0).xy);
 }
+// A particle going from p0 to p1 (moving v) through doorway k (0 the way in, 1 the way out): where it comes out of
+// the other (xyz) and 1 in w if it crossed from the doorway's front inside its oval this step, else w 0.
+fn portalPass(p0 : vec3f, p1 : vec3f, v : vec3f, k : f32) -> vec4f {
+  let off = U.portal[1].zw * U.a.z; let a = U.portal[0].xy + off * k; let b = U.portal[0].xy + off * (1.0 - k);
+  let ya = select(U.portal[1].x, U.portal[1].y, k > 0.5); let yb = select(U.portal[1].y, U.portal[1].x, k > 0.5);
+  let n = vec2f(sin(ya), -cos(ya)); let t = vec2f(cos(ya), sin(ya));
+  let s0 = dot(p0.xz - a, n); let s1 = dot(p1.xz - a, n);
+  if (!(s0 > 0.0 && s1 <= 0.0)) { return vec4f(0.0); }
+  let r = U.portal[0].z / ${PORTAL_DISK}; let H = ${PORTAL_TALL} * r; let ga = surface(a).x;
+  let along = dot(p1.xz - a, t) / r; let up = (p1.y - ga - ${(0.5 - PORTAL_SINK).toFixed(3)} * H) / (0.5 * H);
+  if (along * along + up * up >= 1.0) { return vec4f(0.0); }
+  let turn = yb - ya + 3.14159265; let c = cos(turn); let s = sin(turn); let o = p1.xz - a;
+  let q = b + vec2f(o.x * c - o.y * s, o.x * s + o.y * c);
+  return vec4f(q.x, p1.y - ga + surface(b).x, q.y, 1.0);
+}
+// A way (v) turned as doorway k turns it.
+fn portalTurn(v : vec3f, k : f32) -> vec3f {
+  let ya = select(U.portal[1].x, U.portal[1].y, k > 0.5); let yb = select(U.portal[1].y, U.portal[1].x, k > 0.5);
+  let turn = yb - ya + 3.14159265; let c = cos(turn); let s = sin(turn);
+  return vec3f(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+}
 
 // A whirl as a particle feels it: drawn to the wall of a funnel (narrow at the ground, widening with height),
 // carried round it, and up. q: where it is on the map; hag: how high above the ground.
@@ -9323,12 +9857,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       // (motes of growth only where it is still growing: they glitter at the spreading front and die away as the flowers
       // fill in; left on over a field in full bloom they read as a pale disc laid on the land)
       if (motes > 0.0) { motes *= (1.0 - smoothstep(0.3, 0.5, textureSampleLevel(tB, sLin, uv, 0.0).x)) * (1.0 - step(0.05, sf.y)); }
-      // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
+      // a ring of force raises dust as it runs; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
-      if (U.portal[0].w > 0.0) {
-        let ra = abs(distance(q, U.portal[0].xy) / max(U.portal[0].z, 0.5) - 0.92); let rb = abs(distance(q, U.portal[1].xy) / max(U.portal[0].z, 0.5) - 0.92);
-        glints += U.portal[0].w * (1.0 - smoothstep(0.0, 0.06, min(ra, select(9.0, rb, U.portal[1].z != 0.0 || U.portal[1].w != 0.0)))) * 0.35;
-      }
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
       let blades = grassHere * max(length(wnd.xy) - 15.0, 0.0) * 0.06;
       var w : array<f32, 16>;
@@ -9503,10 +10033,11 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
   if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
-  // through a portal: what comes near the ground at the entrance comes out at the exit, thrown up
-  if (U.portal[0].w > 0.5 && (U.portal[1].z != 0.0 || U.portal[1].w != 0.0) && distance(pos.xz, U.portal[0].xy) < U.portal[0].z && pos.y < sf.x + 4.0) {
-    pos = vec3f(pos.x + U.portal[1].z * U.a.z, 0.0, pos.z + U.portal[1].w * U.a.z);
-    pos.y = surface(pos.xz).x + 0.6; v = vec3f(v.x * 0.5, abs(v.y) + 5.0, v.z * 0.5);
+  // through a doorway: what crosses one from its front, inside the oval, comes out of the other's front, turned as
+  // the pair turns, its speed kept
+  if (U.portal[0].w > 0.5 && (U.portal[1].z != 0.0 || U.portal[1].w != 0.0)) {
+    let pa = portalPass(pt.pos, pos, v, 0.0); let pb = portalPass(pt.pos, pos, v, 1.0);
+    if (pa.w > 0.5) { pos = pa.xyz; v = portalTurn(v, 0.0); } else if (pb.w > 0.5) { pos = pb.xyz; v = portalTurn(v, 1.0); }
   }
   if (gone) { life = 0.0; }
   if (burntUp) { life = min(life, 0.25); }
@@ -10621,6 +11152,819 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let dith = (hashC(cell, u32(U.b.w)) - 0.5) / 255.0;
   let dith2 = (hashC(cell, u32(U.b.w) + 7919u) - 0.5) / 255.0;
   textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, oS / OD_MAX + dith2, oK / OD_MAX - dith2));
+}
+`
+);
+
+// src/gpu/wgsl/clouds.js
+var SHADOW_N = 256;
+var SHADOW_TEXEL = 90;
+var EDIT_N = 512;
+var EDIT_TEXEL = 64;
+var EDIT_STAMPS = 12;
+var EDIT_FLOATS = 4 + EDIT_STAMPS * 8;
+var CLOUD_RU = (
+  /* wgsl */
+  `
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2> }
+`
+);
+var CLOUD_RU_FLOATS = 92;
+var CLOUD_SAMPLE = (
+  /* wgsl */
+  `
+const BOX_TOP = 1920.0;
+fn boxUVW(p : vec3f) -> vec3f { let bs = 2.0 * F.map.x; return vec3f((p.x + 0.5 * F.map.x) / bs, (p.z + 0.5 * F.map.x) / bs, p.y / BOX_TOP); }
+`
+);
+var MARCH_HELPERS = (
+  /* wgsl */
+  `
+// The state of a march: light added, how much shows through, where the cloud starts, its mean distance; and what
+// stays the same all along the ray (worked out once: the sun's phase for the three orders of scattering and for
+// smoke, how much the "powder" darkening counts, the sky's light at the tops and under the base). dyn: how much of
+// what it found was lit by lightning (which changes from frame to frame: the history follows it faster).
+struct Ray { o : vec3f, d : vec3f, C : vec3f, T : f32, d0 : f32, dsum : f32, wsum : f32, air : vec3f, cosT : f32, pix : f32,
+  ph : vec3f, smokePh : f32, powderK : f32, ambTop : vec3f, ambLow : vec3f, dyn : f32 }
+fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }   // (x 4 pi: 1 = the same every way)
+fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80 * k), 0.55); }
+fn lum3(c : vec3f) -> f32 { return dot(c, vec3f(0.30, 0.59, 0.11)); }
+`
+);
+var HIGH_LAYERS = (
+  /* wgsl */
+  `
+// The high layers, thin sheets far over the heaped clouds, laid behind everything else (two reads each, once per
+// ray): altocumulus in flocks some 3 km over the heaped clouds' base, cirrus in streaks along the wind at 7 km.
+// Both are thicker in the cloudier weather systems and drift faster than the clouds below (each read moved by the
+// drift reduced by its own tile, R.drA..drC, so that none jumps when the drift is wrapped).
+fn highLayers(r : ptr<function, Ray>) {
+  let ro = (*r).o; let rd = (*r).d;
+  if (rd.y <= 0.004) { return; }
+  let sunL = F.sunColor.rgb * F.sunColor.a;
+  let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+  for (var k = 0; k < 2; k++) {
+    let H = F.sky[3].x + select(3200.0, 6800.0, k == 1);
+    if (ro.y >= H) { continue; }
+    let t = (H - ro.y) / rd.y;
+    if (t > 70000.0) { continue; }
+    let P = ro.xz + rd.xz * t + F.world.xy;
+    let lod = log2(max(t * (*r).pix / 48.0, 1.0));
+    let wm = textureSampleLevel(tWeather, sRep, (P - select(R.drA.zw, R.drB.zw, k == 1)) / (WTILE * 1.3) + vec2f(0.37, 0.61) * f32(k + 1), 1.0 + lod * 0.5);
+    var a = 0.0;
+    if (k == 0) {
+      let cov = clamp(F.sky[2].z * 0.6 + (wm.b - 0.5) * 1.3 + (wm.g - 0.5) * 0.5 - 0.12, 0.0, 1.0);
+      let wp = P - R.drB.xy;
+      let s = textureSampleLevel(tShape, sRep, vec3f(wp.x / 2600.0, 0.5, wp.y / 2600.0), lod);
+      a = remap01(s.r * (0.55 + 0.45 * s.b), 1.0 - cov * 0.8, 1.0) * 0.9;
+    } else {
+      let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
+      let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
+      let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 1500.0, 0.3), lod);
+      a = smoothstep(1.0 - cov, 1.05, n.a * 0.65 + n.r * 0.35) * 0.5;
+    }
+    // (seen edge on near the horizon a thin sheet is all haze)
+    a *= smoothstep(0.004, 0.05, rd.y);
+    if (a < 0.002) { continue; }
+    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * select(0.75, 0.6, k == 1) + (*r).ambTop * 0.9;
+    let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+    let dA = (*r).T * a;
+    (*r).C += dA * mix(L, (*r).air, amt);
+    if ((*r).d0 < 0.0) { (*r).d0 = t; }
+    (*r).dsum += t * dA; (*r).wsum += dA;
+    (*r).T *= 1.0 - a;
+  }
+}
+
+`
+);
+var CLOUD_RESOLVE = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tMarch : texture_2d_array<f32>;
+${CLOUD_RU}
+@group(1) @binding(1) var<uniform> R : RU;
+// (the line of sight through each pixel: the two points it passes, before the divide, which are linear across the
+// picture, so they are worked out at the corners and divided per pixel)
+struct SOut { @builtin(position) pos : vec4f, @location(0) a : vec4f, @location(1) b : vec4f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), F.invViewProj * vec4f(p, 1.0, 1.0), F.invViewProj * vec4f(p, 0.25, 1.0));
+}
+struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
+@fragment fn fs(v : SOut) -> ROut {
+  let hp = vec2i(v.pos.xy);
+  let qp = hp / 2;
+  let mx = vec2i(R.size.zw) - 1;
+  let own = all(hp - qp * 2 == vec2i(R.sub.xy));
+  // the march read smoothly at this pixel from its four nearest samples (which stand at 2 q + sub + 0.5 in half-size
+  // pixels), and the range they span: the history is held within it (a little widened), so that the bounds change
+  // smoothly from pixel to pixel and do not show the march's own squares
+  // (for the pixel the march took this frame the smooth read is exactly its own sample: f falls on it)
+  let f = (vec2f(hp) - R.sub.xy) * 0.5;
+  let q0 = vec2i(floor(f)); let w = f - floor(f);
+  let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
+  let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
+  let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
+  let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
+  let cur = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
+  let msz = vec2f(textureDimensions(tMarch).xy);
+  let curD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
+  var o : ROut; o.light = cur; o.depth = vec4f(curD.xyz, select(0.0, 1.0, own));
+  if (R.shift.w < 0.5) { return o; }
+  // (the box the history is held in: the least and greatest of the nine march samples round the pixel (the four
+  // nearest and the ring beyond them on the far side), a plain box: a rim's history no longer collapses onto one
+  // frame's grain when its few nearest samples happen to agree)
+  let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
+  let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
+  let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
+  let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
+  let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
+  let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
+  let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
+  let pad = (hi - lo) * 0.2 + 0.004;
+  // where this pixel's cloud was seen last frame
+  let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
+  let rd = normalize(v.b.xyz / v.b.w - v.a.xyz / v.a.w);
+  let A = 1.0 - cur.a;
+  let dist = select(30000.0, curD.y / A * 1000.0, A > 0.02);
+  let pw = F.cam.xyz + rd * dist + vec3f(R.shift.x, 0.0, R.shift.y);
+  let clip = R.prevViewProj * vec4f(pw, 1.0);
+  if (clip.w <= 0.0) { return o; }
+  let pn = clip.xy / clip.w;
+  let uv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return o; }
+  let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
+  let h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+  let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
+  let h = clamp(h0, lo - pad, hi + pad);
+  // (the marches the history holds)
+  let n = hd.w;
+  // (moving fast across the picture, the history counts for less)
+  let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
+  let dyn = curD.z;
+  let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn);
+  let k = clamp(select(mix(0.03, 0.35, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
+  o.light = mix(h, cur, k);
+  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 16.0), own));
+  return o;
+}
+`
+);
+var CLOUD_EDIT = (
+  /* wgsl */
+  `
+struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
+@group(0) @binding(0) var tOld : texture_2d<f32>;
+@group(0) @binding(1) var<uniform> E : EU;
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return vec4f(p, 0.0, 1.0);
+}
+// (a lumpy rim, the same for a texel whatever stamps it: value noise in cells of 1/78 and 1/192 of the map, which
+// repeat with it; a stamp reaches 0.75 to 1.25 of its radius)
+fn eHash(c : vec2f, k : f32) -> f32 {
+  let m = vec2u(c - k * floor(c / k));
+  var h = (m.x * 73856093u) ^ (m.y * 19349663u) ^ (u32(k) * 83492791u);
+  h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
+  return f32(h & 0xffffu) / 65535.0;
+}
+fn eNoise(x : vec2f, k : f32) -> f32 {
+  let c = x * (k / ${EDIT_N * EDIT_TEXEL}.0); let i = floor(c); var f = c - i; f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(eHash(i, k), eHash(i + vec2f(1.0, 0.0), k), f.x), mix(eHash(i + vec2f(0.0, 1.0), k), eHash(i + vec2f(1.0, 1.0), k), f.x), f.y);
+}
+@fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
+  let tx = vec2i(pos.xy);
+  var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
+  let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
+  let n = i32(E.k.z);
+  let lump = 0.75 + 0.5 * (eNoise(x, 78.0) * 0.65 + eNoise(x, 192.0) * 0.35);
+  for (var i = 0; i < n; i++) {
+    let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
+    var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
+    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z * lump, 1.0));
+    if (f <= 0.0) { continue; }
+    let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
+    // (each takes from the other before it adds to its own)
+    let eat = min(burn, e.y); let fill = min(gather, e.x);
+    e = vec2f(e.x - fill + (burn - eat) * (1.0 - e.x), e.y - eat + (gather - fill) * (1.0 - e.y));
+    e *= 1.0 - min(b.z * f, 1.0);
+  }
+  e = floor(clamp(e, vec2f(0.0), vec2f(1.0)) * 2048.0) / 2048.0;
+  return vec4f(e, 0.0, 1.0);
+}
+`
+);
+var VOL_FIELD = (
+  /* wgsl */
+  `
+${VOL_COMMON}
+const SPM = 21504.0;
+const NEAR_IN = 2640.0; const NEAR_OUT = 2960.0;     // (the near volume fades out between these, the far sky in)
+fn volAt(p : vec3f) -> vec4f {
+  let uv = vec3f((p.xz + R.vol.xy) / VOL_SPAN, clamp(volW(p.y, R.vol.z), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
+  return textureSampleLevel(tV, sRep, uv, 0.0);
+}
+fn boxFar(p : vec2f) -> f32 { let d = abs(p - vec2f(R.vol2.w)); return smoothstep(NEAR_IN, NEAR_OUT, max(d.x, d.y)); }
+// The far sky at a spot: x how dense, y optical depth toward the sun, z from above, w how high in its cloud 0..1.
+fn farAt(p : vec3f) -> vec4f {
+  let m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
+  let base = R.vol2.z + m.y; let top = base + m.z;
+  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
+  let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
+  let above = (top - p.y) * min(m.x, 2.0) * R.vol.w;
+  // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
+  return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
+}
+`
+);
+var volMarch = () => (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+@group(1) @binding(0) var tV : texture_3d<f32>;
+@group(1) @binding(1) var tM : texture_2d<f32>;
+@group(1) @binding(2) var tDetail : texture_3d<f32>;
+@group(1) @binding(3) var tWeather : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+@group(1) @binding(5) var sRep : sampler;
+@group(1) @binding(6) var tBlue : texture_2d<f32>;
+@group(1) @binding(7) var tShape : texture_3d<f32>;
+${CLOUD_RU}
+@group(2) @binding(0) var<uniform> R : RU;
+const WTILE = 32768.0;
+fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
+${VOL_FIELD}
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), p);
+}
+struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
+${MARCH_HELPERS}
+${HIGH_LAYERS}
+var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
+// Light a sample of cloud (density sigC per m, optical depths odS toward the sun and odK from above, its height in the
+// cloud h) and of murk (sigS), over a step ds at distance t, into the ray.
+fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) { shadeR(r, p, t, ds, sigC, sigS, 0.0, odS, odK); }
+fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, sigR : f32, odS : f32, odK : f32) {
+  let sig = sigC + sigS + sigR;
+  if (sig < 1e-6) { return; }
+  let sunL = F.sunColor.rgb * F.sunColor.a;
+  let up = exp(-0.35 * odK);
+  // light scattered once and many times inside cloud: weaker and less forward each time, but deeper in; and the grey
+  // that diffuses through a thick body (a deck seen from under it is grey, not black)
+  // (the stored depths stop at OD_MAX: deep enough that the sun's own light is gone; the many-times-scattered part
+  // fades over the whole of it, so a body is lit on its sun side and grey in its depths)
+  var sunS = exp(-odS) * (*r).ph.x + 0.4 * exp(-odS * 0.5) * (*r).ph.y + 0.16 * exp(-odS * 0.25) * (*r).ph.z;
+  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * up);
+  let powder = 1.0 - exp(-sigC * 260.0);
+  sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
+  // the sky's light: blue-white at the tops, a dark grey under a deep body
+  // (a deep body's underside darker: the flat grey base that shows a cloud floats)
+  let amb = mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) * (0.62 + 0.38 * exp(-sigC * 40.0));
+  var Lc = (sunL * sunS + amb) * 0.95;
+  // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
+  if (R.slab.w > 0.5) {
+    var Lb = vec3f(0.0);
+    for (var i = 0; i < 4; i++) {
+      let bo = F.bolts[i];
+      if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
+      let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
+      let dxz = distance(p.xz, bo.xz);
+      Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, bo.y + 300.0, p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
+    }
+    Lc += Lb;
+    (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
+  }
+  let Ls = (sunL * 0.35 * exp(-odS * 0.5) * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
+  let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
+  let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
+  let Ts = exp(-sig * ds);
+  let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+  let dA = (*r).T * (1.0 - Ts);
+  (*r).C += dA * mix(Lin, (*r).air, amt);
+  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
+  (*r).dsum += t * dA; (*r).wsum += dA;
+  (*r).T *= Ts;
+}
+// (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
+// and the figure can be seen in it)
+fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeIn); }
+// How much of the cloud a Sword's cut leaves at a spot (s: x0, z0, x1, z1; k: half width, how open 0..1).
+fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
+  if (k.y <= 0.0) { return 1.0; }
+  let ab = s.zw - s.xy; let tt = clamp(dot(q - s.xy, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
+  return 1.0 - k.y * (1.0 - smoothstep(k.x, k.x + 6.0, distance(q, s.xy + ab * tt)));
+}
+// One step in the band: the volume, carved at its rims.
+fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+  let p = (*r).o + (*r).d * t;
+  let near = 1.0 - boxFar(p.xz);
+  if (near <= 0.0) { return; }
+  let v = volAt(p);
+  let f = v.r * 2.0; let murk = v.g;
+  if (f < 0.01 && murk < 0.004) { return; }
+  var odS = v.b * OD_MAX; var odK = v.a * OD_MAX;
+  // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
+  // dark grey through, its base near black)
+  let heavy = smoothstep(1.05, 1.8, f);
+  odS += 4.0 * heavy; odK += 6.0 * heavy;
+  var d = 0.0;
+  if (f >= 0.01) {
+    // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
+    let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odK));
+    // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
+    // so that flying through one passes lumps and gaps
+    // (more at the tops, where the light from above is least dimmed: cauliflower)
+    // (and faded to nothing where a step is far longer than the lumps: carved by a few far-apart samples, a rim would
+    // only sparkle from frame to frame; prefiltered there instead, below)
+    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odK)) * (1.0 - smoothstep(90.0, 420.0, ds));
+    let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
+    var n = 0.5;
+    if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
+      let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
+      let foot = max(ds, t * (*r).pix);
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)));
+      n = dn.r * 0.6 + dn.g * 0.4;
+    }
+    // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
+    // itself is carved into lumps and gaps
+    let carve = er * (1.0 - n);
+    let wd = clamp(ds / 1600.0, 0.0, 0.22);
+    d = smoothstep(0.12 - wd, 0.42 + wd, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
+    // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
+    let cs = smoothstep(0.0, 0.5, er) * 0.5;
+    odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
+  }
+  // (the Sword's cuts: a clean slit along each, while it lives)
+  if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
+  // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
+  // shaded cloud to see through, never a grey screen)
+  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeIn));
+  let sigS = murk * murk * 0.03 * near;
+  shade(r, p, t, ds, sigC, sigS, odS, odK);
+}
+// One step of the far sky: the seed map's column.
+fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+  let p = (*r).o + (*r).d * t;
+  let k = boxFar(p.xz);
+  if (k <= 0.0) { return; }
+  let c = farAt(p);
+  if (c.x <= 0.0) { return; }
+  let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
+  let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
+  // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
+  let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y + 4.0 * heavy, c.z + 6.0 * heavy);
+}
+// (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
+fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
+  if (abs(rd.y) > 1e-5) {
+    let ta = (lo - ro.y) / rd.y; let tb = (hi - ro.y) / rd.y;
+    return vec2f(max(min(ta, tb), 0.0), min(max(ta, tb), maxd));
+  }
+  if (ro.y > lo && ro.y < hi) { return vec2f(0.0, maxd); }
+  return vec2f(0.0, -1.0);
+}
+// (t where a ray leaves the square of half side h round the box's middle, looking along xz)
+fn squareOut(ro : vec3f, rd : vec3f, h : f32) -> f32 {
+  let c = vec2f(R.vol2.w);
+  let inv = 1.0 / (rd.xz + vec2f(1e-7));
+  let ta = (c - h - ro.xz) * inv; let tb = (c + h - ro.xz) * inv;
+  let tf = max(ta, tb);
+  return max(min(tf.x, tf.y), 0.0);
+}
+// The storms' rain: for each shaft (a round column under the storm, from the ground up to its base), one sample where
+// the ray passes nearest its middle, covering the whole stretch of the ray inside it, near or far (out to maxd), as
+// grey curtains in streaks.
+fn rainShafts(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
+  let top = R.vol2.z - 20.0;
+  let vs = slabT(ro, rd, R.vol.z, top, maxd);
+  if (vs.y <= vs.x) { return; }
+  let h2 = max(dot(rd.xz, rd.xz), 1e-6);
+  for (var k = 0; k < 4; k++) {
+    let rs = R.rain[k];
+    if (rs.w <= 0.0) { continue; }
+    let Rs = rs.z * 0.8;
+    let tc = dot(rs.xy - ro.xz, rd.xz) / h2;
+    let dc = distance(ro.xz + rd.xz * tc, rs.xy);
+    if (dc >= Rs) { continue; }
+    let hw = sqrt(Rs * Rs - dc * dc) / sqrt(h2);
+    let t0 = max(max(tc - hw, vs.x), 0.0); let t1 = min(tc + hw, vs.y);
+    if (t1 <= t0 || (*r).T < 0.01) { continue; }
+    let t = 0.5 * (t0 + t1); let p = ro + rd * t;
+    let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
+    let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * (*r).pix, 2.8) / 2.8));
+    let rk = rs.w * (1.0 - smoothstep(0.35, 0.8, dc / max(rs.z, 1.0)));
+    let sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014;
+    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);
+  }
+}
+// Under the band: the murk (smoke, steam, fog) in the volume, 4 steps.
+fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd : f32, jit : f32) {
+    let mb = slabT(ro, rd, R.vol.z, lo, nearEnd);
+    let len = mb.y - mb.x;
+    if (len > 1.0) {
+      var prev = mb.x;
+      for (var i = 0; i < 4; i++) {
+        let tn = mb.x + len * pow((f32(i) + 1.0) / 4.0, 1.5);
+        let ds = tn - prev;
+        let t = prev + ds * jit;
+        let p = ro + rd * t;
+        let vv = volAt(p);
+        let f = vv.r * 2.0;
+        shade(r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, vv.b * OD_MAX, vv.a * OD_MAX);
+        prev = tn;
+      }
+    }
+}
+const MAXD = 46000.0;
+@fragment fn fs(v : SOut) -> MOut {
+  let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
+  let ndc = vec2f(hp.x / R.sub.z * 2.0 - 1.0, 1.0 - hp.y / R.sub.w * 2.0);
+  let a = F.invViewProj * vec4f(ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(ndc, 0.25, 1.0);
+  let rd = normalize(b.xyz / b.w - a.xyz / a.w);
+  var r : Ray;
+  r.o = F.cam.xyz; r.d = rd; r.C = vec3f(0.0); r.T = 1.0; r.d0 = -1.0; r.dsum = 0.0; r.wsum = 0.0; r.dyn = 0.0;
+  r.air = airColor(-rd); r.cosT = dot(rd, F.sunDir.xyz); r.pix = F.misc.w * 4.0 * R.drC.z;
+  r.ph = vec3f(sunPhase(r.cosT, 1.0), sunPhase(r.cosT, 0.6), sunPhase(r.cosT, 0.36)); r.smokePh = hg4(r.cosT, 0.5);
+  r.powderK = 0.75 * (0.5 - 0.5 * r.cosT);
+  r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
+  r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), 0.7) * 0.42 + F.fog.rgb * 0.05;
+  let bq = vec2i(floor(v.pos.xy)) & vec2i(63);
+  let si = u32(R.sub.x + 2.0 * R.sub.y);
+  let strat = select(select(0.75, 0.5, si == 3u), select(0.0, 0.25, si == 1u), si < 2u);
+  let jit = fract(textureLoad(tBlue, bq, 0).r + strat + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
+  let ro = r.o;
+  eyeIn = smoothstep(0.1, 0.6, volAt(ro).r * 2.0) * (1.0 - boxFar(ro.xz));
+  let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
+  let lo = R.band.x; let hi = R.band.y;
+  let band = slabT(ro, rd, lo, hi, maxd);
+  let nearEnd = squareOut(ro, rd, NEAR_OUT);
+  let farStart = squareOut(ro, rd, NEAR_IN);
+  let N = i32(F.sky[3].w);
+  // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
+  let murkFirst = ro.y < lo;
+  if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
+  // (from under the rain's top the curtains stand between the eye and the storm's base: they come before the band,
+  // else a ray that met the heavy base near by was used up first and the rain under it was not drawn)
+  let rainFirst = ro.y < R.vol2.z - 20.0;
+  if (rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
+  // the band, in the volume: N steps, finer near, from where the ray enters it
+  {
+    let t0 = band.x; let t1 = min(band.y, nearEnd);
+    let len = t1 - t0;
+    if (len > 1.0 && r.T > 0.01) {
+      let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
+      var prev = t0;
+      for (var i = 0; i < N; i++) {
+        let xf = (f32(i) + 1.0) / f32(N);
+        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+        let ds = tn - prev;
+        bandStep(&r, prev + ds * jit, ds);
+        prev = tn;
+        if (r.T < 0.01) { break; }
+      }
+    }
+  }
+  if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
+  if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
+  // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
+  {
+    let t0 = max(band.x, farStart); let t1 = band.y;
+    let len = t1 - t0;
+    if (len > 1.0 && r.T > 0.01) {
+      let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
+      var prev = t0;
+      let nf = i32(R.slab.x);
+      for (var i = 0; i < nf; i++) {
+        let xf = (f32(i) + 1.0) / f32(nf);
+        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+        let ds = tn - prev;
+        farStep(&r, prev + ds * jit, ds);
+        prev = tn;
+        if (r.T < 0.01) { break; }
+      }
+    }
+  }
+  if (r.T > 0.01) { highLayers(&r); }
+  let A = 1.0 - r.T;
+  var o : MOut;
+  o.light = vec4f(r.C, r.T);
+  let dm = select(30000.0, r.dsum / max(r.wsum, 1e-6), r.wsum > 1e-5);
+  let d0 = select(dm, r.d0, r.d0 >= 0.0);
+  o.depth = vec4f(d0 * A * 0.001, dm * A * 0.001, clamp(r.dyn / max(A, 1e-4), 0.0, 1.0), 0.0);
+  return o;
+}
+`
+);
+var volShadow = () => (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tV : texture_3d<f32>;
+@group(1) @binding(1) var tM : texture_2d<f32>;
+@group(1) @binding(2) var tDetail : texture_3d<f32>;
+@group(1) @binding(3) var tWeather : texture_2d<f32>;
+@group(1) @binding(4) var sLin : sampler;
+@group(1) @binding(5) var sRep : sampler;
+@group(2) @binding(0) var tMarch : texture_2d_array<f32>;
+${CLOUD_RU}
+@group(2) @binding(1) var<uniform> R : RU;
+${VOL_FIELD}
+struct SOut { @builtin(position) pos : vec4f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0));
+}
+struct ShOut { @location(2) shade : vec4f }
+@fragment fn fs(v : SOut) -> ShOut {
+  var o : ShOut;
+  let xz = R.shadow.xy + v.pos.xy * R.shadow.z - F.world.xy;
+  let hp = F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w);
+  let p = vec3f(xz.x, hp, xz.y);
+  let k = boxFar(xz);
+  var od = 0.0;
+  if (k < 1.0) { od = volAt(p).b * OD_MAX * (1.0 - k); }
+  if (k > 0.0) {
+    // (the far columns: the sun's ray from the floor meets the column some way toward the sun; read there)
+    let sd = F.sunDir.xyz;
+    let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
+    od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
+  }
+  let T = exp(-od);
+  o.shade = vec4f(T, T, T, 1.0);
+  return o;
+}
+`
+);
+var VOL_MARCH = volMarch();
+var VOL_SHADOW = volShadow();
+
+// src/gpu/wgsl/terrain.js
+var TERRAIN = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
+@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
+@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
+@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
+@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
+@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
+@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
+@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
+@group(1) @binding(9) var sRep : sampler;
+@group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
+${FIELD_READ}
+${LOD_WGSL}
+${SKY}
+${MARK}
+${CLOUD_SAMPLE}
+
+struct VOut {
+  @builtin(position) pos : vec4f,
+  @location(0) world : vec3f,
+  @location(1) water : f32,        // water depth at this vertex
+}
+
+fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
+  let depth = fieldBilinear(tD, xz).r;
+  return vec2f(fieldBilinear(tH, xz).r + depth, depth);
+}
+
+@vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
+  var xz = inst.xy + grid * inst.z;
+  // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
+  let k = lodMorph(grid, inst, xz);
+  xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
+  let s = surfaceAt(xz);
+  var o : VOut;
+  o.world = vec3f(xz.x, s.x, xz.y);
+  o.water = s.y;
+  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
+  return o;
+}
+
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  if (n.y < 0.0) { n = -n; }
+  let xz = v.world.xz;
+  // near the player: footprints and ripples from the fine window tilt the surface a little
+  let fuv = xz / F.fine.x;
+  let near = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
+  var tread = 0.0;
+  if (near > 0.0) {
+    let e = 0.25 / F.fine.x;
+    let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
+    let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
+    let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
+    tread = f0.x * near;
+    let d = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
+    n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
+  }
+  let uv = xz / F.map.x;
+  let L = textureSampleLevel(tL, sLin, uv, 0.0);
+  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  let W = vec4f(Vw.w, Vw.x, Vw.y, Vw.z);                 // depth, velocity x, velocity z, ice
+  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+
+  // what is on top, from the ground up
+  var c = vec3f(0.36, 0.37, 0.39);                                   // bare grey ground
+  // a measuring grid on the test ground: a line every 12 m, a bolder one every 96 m
+  let gw = fwidth(xz);
+  let g12 = abs(fract(xz / 12.0 + 0.5) - 0.5) * 12.0 / max(gw, vec2f(1e-4));
+  let g96 = abs(fract(xz / 96.0 + 0.5) - 0.5) * 96.0 / max(gw, vec2f(1e-4));
+  let fade12 = clamp(1.0 - max(gw.x, gw.y) / 3.0, 0.0, 1.0);
+  let fade96 = clamp(1.0 - max(gw.x, gw.y) / 24.0, 0.0, 1.0);
+  c *= 1.0 - 0.16 * fade12 * (1.0 - clamp(min(g12.x, g12.y), 0.0, 1.0)) - 0.22 * fade96 * (1.0 - clamp(min(g96.x, g96.y) * 0.6, 0.0, 1.0));
+  let E = textureSampleLevel(tE, sLin, uv, 0.0);
+  c *= 1.0 - 0.4 * clamp(E.x, 0.0, 1.0) - 0.15 * clamp(E.y * 0.6, 0.0, 1.0);     // cracked and pressed by heavy gravity
+  c = mix(c, vec3f(0.42, 0.43, 0.30), clamp(S.z, 0.0, 1.0) * 0.8);   // dry grass and other fuel
+  c = mix(c, vec3f(0.07, 0.065, 0.06), clamp(X.x, 0.0, 1.0));        // char
+  c = mix(c, vec3f(0.80, 0.66, 0.42), smoothstep(0.0, 0.25, L.x));   // sand
+  c = mix(c, vec3f(0.35, 0.62, 0.58), clamp(X.z, 0.0, 1.0) * smoothstep(0.0, 0.1, L.x));   // glass
+  c = mix(c, vec3f(0.62, 0.30, 0.10), smoothstep(0.0, 0.04, L.z));   // fallen leaves
+  c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.0, 0.03, L.w));   // ash
+  c = mix(c, vec3f(0.93, 0.95, 0.98), smoothstep(0.0, 0.12, L.y));   // snow
+  c *= 1.0 - 0.3 * tread * clamp((L.x + L.y) * 8.0 + S.x, 0.0, 1.0);  // footprints show in sand, snow and wet ground
+  c *= 1.0 - 0.45 * clamp(S.x, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.1, L.y));   // wet is darker
+  c = mix(c, vec3f(0.72, 0.86, 0.94), smoothstep(0.0, 0.08, W.a));   // ice
+
+  let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
+  let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
+  let sky = 0.5 + 0.5 * n.y;
+  let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
+  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+
+  // water: deeper is bluer and darker; the sky shows on it at a glancing angle
+  let view = normalize(F.cam.xyz - v.world);
+  if (W.r > 0.002) {
+    let depth = W.r;
+    let through = exp(-depth * vec3f(0.9, 0.35, 0.22));
+    var wc = col * through + vec3f(0.02, 0.10, 0.14) * (1.0 - through.b) * (0.4 + 0.6 * sun);
+    let fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
+    let refl = skyColor(reflect(-view, n));
+    wc = mix(wc, refl, fres);
+    let speed = length(W.yz);
+    wc += vec3f(0.9) * smoothstep(1.5, 5.0, speed) * 0.35;           // fast water shows white
+    col = mix(col, wc, smoothstep(0.002, 0.03, depth));
+  }
+  // fire glows
+  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
+
+  // air in between, and the clouds
+  let dist = distance(F.cam.xyz, v.world);
+  col = airBetween(col, v.world, view, dist);
+  let mark = groundMark(xz, gw.x + gw.y);
+  col = mix(col, mark.rgb, mark.a);
+  return vec4f(col, 1.0);
+}
+`
+);
+var SKY_PASS = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
+}
+// Time bent over a wide area: the sky takes its look too, as the land in it does (timeTint in common.js: slowed cold
+// and pale, sped up warm, turned back like an old photograph, stopped almost grey). F.mist[6].x: which, and how
+// strongly as the part after the point.
+fn timeSky(col : vec3f) -> vec3f {
+  let w = F.mist[6].x;
+  if (w <= 0.0) { return col; }
+  let what = i32(floor(w)); let shown = fract(w);
+  let grey = vec3f(dot(col, vec3f(0.30, 0.59, 0.11)));
+  if (what == 1) { return mix(col, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
+  if (what == 2) { return mix(col, col * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
+  if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
+  return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
+}
+// The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
+@fragment fn fs(v : SOut) -> @location(0) vec4f {
+  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
+  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
+  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
+  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
+  let cl = skyPicSmooth(uv, 0);
+  // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
+  // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
+  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
+}
+`
+);
+
+// src/gpu/wgsl/portal.js
+var TIME_SKY = SKY_PASS.slice(SKY_PASS.indexOf("fn timeSky"), SKY_PASS.indexOf("// The sky where nothing stands"));
+var PORTAL_SKY = (
+  /* wgsl */
+  `
+${FRAME}
+${SKY}
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
+}
+${TIME_SKY}
+@fragment fn fs(v : SOut) -> @location(0) vec4f {
+  // (its near plane is slanted onto the way out and its far plane lies past every point: two depths near the near
+  // one, on this pixel's ray, give the way along it; the eye's place is not used, so the way does not turn over at
+  // grazing angles nor vanish with the eye in the doorway's plane)
+  let a = F.invViewProj * vec4f(v.ndc, 0.95, 1.0); let b = F.invViewProj * vec4f(v.ndc, 0.9, 1.0);
+  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
+  var cl = vec4f(0.0, 0.0, 0.0, 1.0);
+  var edge = 0.0;
+  let pc = F.picVP * vec4f(dir, 0.0);
+  if (pc.w > 1e-4) {
+    let nd = pc.xy / pc.w;
+    edge = 1.0 - smoothstep(0.85, 1.0, max(abs(nd.x), abs(nd.y)));
+    if (edge > 0.0) {
+      let uv = min(vec2f(nd.x * 0.5 + 0.5, 0.5 - nd.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
+      cl = skyPicSmooth(uv, 0);
+    }
+  }
+  // where the main eye's picture does not reach (a turned pair looks elsewhere), the clouds as a flat layer: how much
+  // sunlight the clouds over the layer's floor let through there (their shadow map, a map round the eye), lit as the
+  // sky is lit, fading with distance
+  if (edge < 1.0 && dir.y > 0.02) {
+    let t = (F.sky[3].x - ${CLOUD_DIP}.0 - F.cam.y) / dir.y;
+    let uv = (F.cam.xz + dir.xz * t + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+    if (t > 0.0 && all(uv > vec2f(0.0)) && all(uv < vec2f(1.0))) {
+      let cover = (1.0 - textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r) * (1.0 - smoothstep(5000.0, 11000.0, t));
+      let lit = (F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyHorizon.rgb * 0.45 + F.skyTop.rgb * 0.1) * mix(1.05, 0.62, cover);
+      cl = mix(vec4f(lit * cover, 1.0 - cover), cl, edge);
+    }
+  }
+  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
+}
+`
+);
+var OVAL_SEG = 40;
+var PORTAL_OVAL = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tView : texture_2d<f32>;
+@group(1) @binding(1) var sView : sampler;
+// box: the view's box on the picture (ndc x0, y0, x1, y1); fill: the share of the view texture it fills (u, v),
+// which doorway shows it (0 or 1; -1 none), how far open the pair is
+struct Oval { box : vec4f, fill : vec4f }
+@group(1) @binding(2) var<uniform> O : Oval;
+struct VOut { @builtin(position) pos : vec4f, @location(0) local : vec2f, @location(1) @interpolate(flat) which : f32, @location(2) @interpolate(flat) front : f32 }
+const SEG = ${OVAL_SEG}u;
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0); o.local = vec2f(0.0); o.which = f32(ii); o.front = 0.0;
+  let h = F.portals[ii];
+  if (h.w <= 0.0) { return o; }
+  let yaw = select(F.worldx[1].x, F.worldx[1].y, ii == 1u);
+  let across = vec3f(cos(yaw), 0.0, sin(yaw)); let n = vec3f(sin(yaw), 0.0, -cos(yaw));
+  let H = ${PORTAL_TALL} * h.w;
+  let foot = vec3f(h.x, h.y, h.z);
+  let mid = foot + vec3f(0.0, ${(0.5 - PORTAL_SINK).toFixed(3)} * H, 0.0);
+  let tri = vi / 3u; let corner = vi % 3u;
+  var l = vec2f(0.0);
+  if (corner != 0u) { let a = f32(tri + corner - 1u) / f32(SEG) * 6.2831853; l = vec2f(cos(a), sin(a)); }
+  // (a few centimetres off its plane, away from the eye: the ring of light drawn over it is not cut by it)
+  let side = select(-1.0, 1.0, dot(F.cam.xyz - foot, n) >= 0.0);
+  let p = mid + across * (l.x * h.w) + vec3f(0.0, l.y * 0.5 * H, 0.0) - n * side * 0.04;
+  o.pos = F.viewProj * vec4f(p, 1.0); o.local = l; o.front = side;
+  return o;
+}
+fn swirl(l : vec2f, which : f32, dim : f32) -> vec3f {
+  let d = length(l); let spin = select(1.0, -1.0, which > 0.5);
+  let arms = 0.5 + 0.5 * sin(atan2(l.y, l.x) * 3.0 + spin * F.cam.w * 2.5 + d * 9.0 * spin);
+  let hue = select(vec3f(0.55, 0.30, 1.0), vec3f(0.20, 0.85, 0.80), which > 0.5);
+  return mix(vec3f(0.012, 0.006, 0.024), hue * 0.45, arms * smoothstep(0.05, 0.95, d)) * dim;
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let front = v.front > 0.0;
+  let l = v.local; let d = length(l);
+  if (front && abs(O.fill.z - v.which) < 0.5) {
+    // where this pixel falls in the view's box, and so in the view's texture
+    let ndc = vec2f(v.pos.x * F.viewport.z * 2.0 - 1.0, 1.0 - v.pos.y * F.viewport.w * 2.0);
+    let t = (ndc - O.box.xy) / max(O.box.zw - O.box.xy, vec2f(1e-5));
+    let uv = clamp(vec2f(t.x, 1.0 - t.y), vec2f(0.0), vec2f(1.0)) * O.fill.xy;
+    let seen = textureSampleLevel(tView, sView, uv, 0.0).rgb;
+    // (a thin shimmer of the swirl at the rim, so the doorway reads as a doorway)
+    return vec4f(mix(seen, swirl(l, v.which, 1.0), smoothstep(0.86, 1.0, d) * 0.6), 1.0);
+  }
+  return vec4f(swirl(l, v.which, select(0.35, 1.0, front)), 1.0);
 }
 `
 );
@@ -11991,10 +13335,10 @@ var Sim = class _Sim {
       const di = Math.round((pt[4] - pt[0]) / cell), dj = Math.round((pt[5] - pt[1]) / cell);
       u[SIM_PORTAL] = pt[0];
       u[SIM_PORTAL + 1] = pt[1];
-      u[SIM_PORTAL + 2] = pt[2];
+      u[SIM_PORTAL + 2] = pt[2] * PORTAL_DISK;
       u[SIM_PORTAL + 3] = di || dj ? Math.min(1, pt[3]) : 0;
-      u[SIM_PORTAL + 4] = pt[4];
-      u[SIM_PORTAL + 5] = pt[5];
+      u[SIM_PORTAL + 4] = pt.length > 9 ? pt[8] : 0;
+      u[SIM_PORTAL + 5] = pt.length > 9 ? pt[9] : 0;
       u[SIM_PORTAL + 6] = di;
       u[SIM_PORTAL + 7] = dj;
     } else {
@@ -12324,1116 +13668,264 @@ var Sim = class _Sim {
   }
 };
 
-// src/gpu/wgsl/common.js
-var FRAME_FLOATS = 460;
-var CLOUD_DIP = 190;
-var CLOUD_STORM_DIP = 260;
-var CLOUD_HOLE_DIP = 160;
-var FRAME = (
-  /* wgsl */
-  `
-struct Frame {
-  viewProj : mat4x4f,
-  invViewProj : mat4x4f,
-  cam : vec4f,          // eye xyz, time
-  sunDir : vec4f,       // toward the sun
-  sunColor : vec4f,     // rgb, strength
-  skyTop : vec4f,
-  skyHorizon : vec4f,
-  fog : vec4f,          // rgb, density per metre
-  map : vec4f,          // size m, cell m, cells per side, sea level
-  viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
-  lod : vec4f,          // range of finest level, morph start fraction, -, -
-  player : vec4f,       // xyz, facing
-  misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
-  camRight : vec4f,
-  camUp : vec4f,
-  fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
-  wind : vec4f,         // the prevailing wind: direction x, z; speed (m/s); gustiness
-  air : vec4f,          // dust around the eye 0..1 (a storm); height over which the haze thins (m); height where it is thickest; how far small plants are drawn (1 = full)
-  skyMid : vec4f,       // the sky a little above the horizon (between skyHorizon and skyTop); w: how far the deep air lets one see (m)
-  whirls : array<vec4f, 4>,   // whirls (the wind power's and dust devils): x, z, radius, speed of the air (0: none)
-  reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
-  reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
-  whirlY : vec4f,       // height of the ground under each whirl
-  whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
-  leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
-  streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
-  hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
-  hole2 : vec4f,        // its radius of no return (m), how far it pulls (m), how far through its life 0..1, its last flash 0..1
-  // the colours of this place's bare land: 0 rock dark (w: how strongly it is banded), 1 rock light, 2 rock pale,
-  // 3 earth dark, 4 earth light, 5 sand dark, 6 sand light, 7 gravel dark, 8 gravel light, 9 turf dry, 10 turf green,
-  // 11 dust in a storm
-  pal : array<vec4f, 12>,
-  // this place's flowers: 0, 1, 2: the three colours of their petals (0.w: 1 if any grow here; 1.w: how upright the
-  // petals stand, 0 open like a daisy .. 1 a cup; 2.w: half the width of a flower's head, m); 3: the colour of the
-  // head's middle (w: how tall they stand, m); 4: the stems and leaves (w: -); 5: where the flowers drawn one by one
-  // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
-  // 6: the same for the giant flowers' wider square; 7: and for the tall grass's
-  flora : array<vec4f, 8>,
-  // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
-  grass : array<vec4f, 2>,
-  // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
-  // puffs of mist (x, z, radius, how thick 0..1) and the height of each one's floor (the ground under it, raised by
-  // as far as the lift has carried it); fx: x the flash of a bolt 0..1, y 1 when the two holes of space are linked,
-  // z 1 when there is any mist; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the holes
-  // of space (x, y, z, radius; 0: none; the first is the way in); time bent (x, z, radius, what: 1 slowed, 2 sped up,
-  // 3 turned back, 4 stopped, and how strongly it shows as the part after the point; 0: none)
-  bolts : array<vec4f, 4>,
-  fogs : array<vec4f, 8>,
-  fogY : array<vec4f, 2>,
-  fx : vec4f,
-  rings : array<vec4f, 4>,
-  portals : array<vec4f, 2>,
-  times : array<vec4f, 4>,
-  drift : vec4f,        // how far the waves over grass and water have travelled (x, z, m) | how far the wind has blown (x, z, m)
-  crown : vec4f,        // the colour of this place's tree crowns seen from afar (rgb); 1 if any trees grow here
-  farLand : vec4f,      // the land beyond the map's edge: its height (m), how high its hills rise (m), how wide they are (m),
-                        // how sharp their crests 0..1 (0 height: none, the map's edge goes on as it is)
-  farMat : vec4f,       // what lies on the land beyond: sand (m), snow (m, off the steep faces), how much grows 0..1, how much
-                        // of the map's forest is borrowed (mirrored out from the edge) 0..1
-  world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
-                        // place is one map, not a world); 1 when the window can move
-  sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
-  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
-  // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
-  // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
-  // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
-  // levelled), and the radius inside which it is level (m). 3, 4: a clearing: x, z, radius, how much less the fog
-  // hides a metre at its middle. 5: x, y for each bank, the share of a line of sight to the ground that runs above
-  // its fog (0: the eye is in it, or level with it); z, w for each bank, how far its top stands over the eye (m; 0:
-  // the eye is above it). 6: x time bent over a wide area, for the sky's look (which, and how strongly as the part
-  // after the point, as in times; 0: none); y, z for each bank the height of its fog's top near the eye (m; far
-  // below when none). (A bank is always in slot 0 before one is in slot 1.)
-  mist : array<vec4f, 7>,
-}
-@group(0) @binding(0) var<uniform> F : Frame;
-// The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
-// the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
-// start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
-@group(0) @binding(1) var tSkyPic : texture_2d_array<f32>;
-@group(0) @binding(2) var sSkyPic : sampler;
-`
-);
-var FIELD_READ = (
-  /* wgsl */
-  `
-fn fieldBilinear(t : texture_2d<f32>, xz : vec2f) -> vec4f {
-  let m = vec2i(i32(F.map.z) - 1);
-  let f = xz / F.map.y - 0.5;
-  let fl = floor(f);
-  let i = vec2i(fl); let u = f - fl;
-  let a = textureLoad(t, clamp(i, vec2i(0), m), 0);
-  let b = textureLoad(t, clamp(i + vec2i(1, 0), vec2i(0), m), 0);
-  let c = textureLoad(t, clamp(i + vec2i(0, 1), vec2i(0), m), 0);
-  let d = textureLoad(t, clamp(i + vec2i(1, 1), vec2i(0), m), 0);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-`
-);
-var MARK = (
-  /* wgsl */
-  `
-fn groundMark(xz : vec2f, px : f32) -> vec4f {
-  let kind = i32(F.reticle.w);
-  if (kind == 0) { return vec4f(0.0); }
-  var c = vec3f(0.56, 0.89, 0.82);
-  if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
-  else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.86, 0.91, 0.96); } else if (kind == 8) { c = vec3f(0.50, 0.88, 0.42); }
-  else if (kind == 9) { c = vec3f(1.0, 0.82, 0.45); } else if (kind == 10) { c = vec3f(0.62, 0.52, 1.0); }
-  let glow = F.reticle2.w;
-  let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
-  let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel
-  var a = 1.0 - smoothstep(w * 1.5, w * 3.0, d);       // the middle
-  if (R > 0.0) {
-    a = max(a, 1.0 - smoothstep(w, w * 2.0, abs(d - R)));                              // the rim
-    a = max(a, (1.0 - smoothstep(R * 0.5, R, d)) * 0.09 * smoothstep(0.3, 1.0, glow));  // a wash inside while it is at work
+// src/gpu/portal.js
+var RIM = 16;
+var SLANT = 0.6;
+var PortalView = class {
+  constructor(engine2) {
+    this.e = engine2;
+    this.scale = 0.75;
+    this.coarse = 2;
+    this.drawn = false;
+    this.seen = false;
+    this.which = -1;
+    this.w = 0;
+    this.h = 0;
+    this.pieces = 0;
+    this.box = new Float32Array(4);
+    this._M = new Float32Array(16);
+    this._V = new Float32Array(16);
+    this._PV = new Float32Array(16);
+    this._C = new Float32Array(16);
+    this._VP = new Float32Array(16);
+    this._inv = new Float32Array(16);
+    this._tmp = new Float32Array(16);
+    this._eye = new Float32Array(3);
+    this.noSlant = typeof location !== "undefined" && new URLSearchParams(location.search).has("noslant");
   }
-  let L = F.reticle2.z;
-  if (L > 0.0) {
-    let dir = F.reticle2.xy;
-    let along = dot(o, dir); let across = dot(o, vec2f(-dir.y, dir.x));
-    let shaft = (1.0 - smoothstep(w, w * 2.0, abs(across))) * step(0.0, along) * step(along, L);
-    let tx = along - L; let ty = abs(across);
-    let head = (1.0 - smoothstep(w, w * 2.0, abs(tx + ty) * 0.7071)) * step(-L * 0.32, tx) * step(tx, w);
-    a = max(a, max(shaft, head));
+  async load(map2, W, heights) {
+    const e = this.e, device = e.device;
+    this.texW = e.halfW;
+    this.texH = e.halfH;
+    this.color = texture2D(device, "portal view", this.texW, this.texH, e.hdrFormat, USE.target);
+    this.depth = texture2D(device, "portal depth", this.texW, this.texH, "depth32float", GPUTextureUsage.RENDER_ATTACHMENT);
+    this.ubo = uniformBuffer(device, "portal frame", FRAME_FLOATS);
+    this.bgFrames = e.cloudHist.map((t, i) => bindGroup(device, "portal frame " + i, e.lFrame, [this.ubo, t.view, e.sCloudPic]));
+    this.lod = new TerrainLOD(map2, W);
+    this.lod.yMin = e.lod.yMin;
+    this.lod.yMax = e.lod.yMax;
+    this.lod.use3d = e.lod.use3d;
+    this.lod.setHeights(map2, W, heights[0], heights[1]);
+    this.instVB = device.createBuffer({ label: "portal terrain instances", size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.pSky = await renderPipeline(device, "portal sky", [e.lFrame], PORTAL_SKY, {
+      targets: [{ format: e.hdrFormat }],
+      depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" }
+    });
+    this.ovalUBO = uniformBuffer(device, "portal oval", 8);
+    this.lOval = layout(device, "portal oval", [L.tex(0, "f"), L.samp(1, "f"), L.ubo(2, "vf")]);
+    this.bgOval = bindGroup(device, "portal oval", this.lOval, [this.color.view, e.sLin, this.ovalUBO]);
+    this.pOval = await renderPipeline(device, "portal oval", [e.lFrame, this.lOval], PORTAL_OVAL, {
+      targets: [{ format: e.hdrFormat }],
+      depth: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" }
+    });
+    this._pass = {
+      label: "portal view",
+      colorAttachments: [{ view: this.color.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }],
+      depthStencilAttachment: { view: this.depth.view, depthLoadOp: "clear", depthStoreOp: "discard", depthClearValue: 0 }
+    };
   }
-  // (where a pixel spans far more ground than the mark's own lines, on the edge of a hill against the sky or at the
-  // horizon, its lines would widen to hundreds of metres: a bright jagged line along the horizon through a wide fog.
-  // There it fades out instead)
-  let Rf = max(R, 20.0);
-  a *= 1.0 - smoothstep(min(0.06 * Rf, 30.0), min(0.2 * Rf, 120.0), px);
-  return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
-}
-`
-);
-var FULLSCREEN_VS = (
-  /* wgsl */
-  `
-struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
-@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
-}
-`
-);
-var SKY = (
-  /* wgsl */
-  `
-fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflections and for air in front of things)
-  // the higher the eye, the further below level the land fades into the haze: the horizon's band sinks with it
-  // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
-  let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
-  let up = clamp(dir.y + dip, -0.2, 1.0);
-  // (the falls with height, exp(-u0 * k) for k = 5, 6, 7, 9 and 14, are all powers of one exp(-u0), and the sun's
-  // glows pow(s, 3), pow(s, 12) and pow(s, 70) products of squares: the same numbers to float rounding, at two exps)
-  let u0 = max(up, 0.0);
-  let e1 = exp(-u0); let e2 = e1 * e1; let e4 = e2 * e2; let e5 = e4 * e1; let e7 = e5 * e2;
-  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
-  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - e5 * e4), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
-  // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
-  // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
-  // world); the glow toward the sun and the cool away from it below act on it as on the sky
-  c = mix(c, mix(F.skyHorizon.rgb, F.fog.rgb, 0.6), smoothstep(0.03, -0.10, up));
-  let hz = normalize(dir.xz + vec2f(1e-5)); let sz = normalize(F.sunDir.xz + vec2f(1e-5));
-  let toward = 0.5 + 0.5 * dot(hz, sz);
-  // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
-  // from it, at any height of the sun
-  let band = e7;
-  c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
-  // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
-  let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
-  if (low > 0.0) {
-    let band6 = e4 * e2;
-    c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
-    let away = (1.0 - toward) * low;
-    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * (e7 * e7) * 0.8);
-    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * e5 * low;
+  setWindow(size, x0, z0) {
+    this.lod.setWindow(size, x0, z0);
   }
-  let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
-  // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
-  return c;
-}
-fn skyColor(dir : vec3f) -> vec3f {
-  let s = max(dot(dir, F.sunDir.xyz), 0.0);
-  // the disc, darker toward its rim, and a tight halo round it
-  let x = clamp((1.0 - s) / (1.0 - 0.99982), 0.0, 1.0);
-  let disc = (1.0 - smoothstep(0.75, 1.0, x)) * (0.55 + 0.45 * sqrt(1.0 - x * x));
-  return skyBase(dir) + F.sunColor.rgb * (disc * 34.0 + pow(s, 900.0) * 1.5);
-}
-// Time bent by the power: inside a bubble everything takes its look (slowed cold and pale, stopped almost grey, sped
-// up warm, turned back like an old photograph), fading out toward its rim.
-fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
-  var c = col;
-  for (var i = 0; i < 4; i++) {
-    let t = F.times[i]; if (t.w <= 0.0) { continue; }
-    let d = distance(xz, t.xy) / max(t.z, 0.5);
-    if (d >= 1.0) { continue; }
-    let what = i32(floor(t.w)); let shown = fract(t.w) * (1.0 - smoothstep(0.6, 1.0, d));
-    let grey = vec3f(dot(c, vec3f(0.30, 0.59, 0.11)));
-    if (what == 1) { c = mix(c, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
-    else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
-    else if (what == 3) { c = mix(c, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
-    else { c = mix(c, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9)); }
+  destroy() {
+    for (const b of [this.color, this.depth, this.ubo, this.ovalUBO, this.instVB]) b?.destroy();
   }
-  return c;
-}
-// The haze of the air over a stretch of the given length ending at height y: 0..1. Two parts: the haze lying low
-// (thickest at the place's haze floor, thinning with height over F.air.y metres; summed along the slant of the
-// stretch, so that valleys and the low land fill with it and the eye above it sees through), and the deep air of the
-// whole sky, which takes little within a few kilometres but has hidden everything by the far end of the land
-// (F.skyMid.w: the distance at which it has taken about two thirds), so the land meets the sky in haze, not at an edge.
-fn airTau(y : f32, dist : f32) -> vec3f {      // the haze lying low; the clear air's blue; the deep air's haze
-  let H = max(F.air.y, 1.0);
-  let k = (y - F.cam.y) / H;
-  var f = 1.0 - k * 0.5;
-  if (abs(k) > 0.01) { f = (1.0 - exp(-k)) / k; }
-  let low = F.fog.a * dist * exp(-max(F.cam.y - F.air.z, -H) / H) * f * (1.0 + 14.0 * F.air.x);
-  let D = max(F.skyMid.w, 2000.0); let r = dist / D;
-  // (a little from the first kilometre on, so that ridge behind ridge steps back paler and bluer; then quickly more)
-  let thin = exp(-max(0.5 * (y + F.cam.y) - F.air.z, 0.0) / 6000.0);
-  return vec3f(low, 0.35 * r * thin, r * r * r * thin);
-}
-// How much of what lies at a point still shows through the haze, per colour (the clear air takes the blue most, the
-// red least: what stands far off turns blue before it turns pale).
-fn hazeThrough(t : vec3f) -> vec3f { return exp(-(vec3f(t.x + t.z) + t.y * vec3f(0.55, 1.0, 1.8))); }
-// The haze alone laid over a colour (no clouds): for the ground, plants, people (through airBetween) and specks.
-fn hazeOver(col : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
-  let t = airTau(world.y, dist);
-  let T = hazeThrough(t);
-  return col * T + airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
-}
-fn airAmt(y : f32, dist : f32) -> f32 {
-  let t = airTau(y, dist);
-  return 1.0 - exp(-(t.x + t.y + t.z));
-}
-// The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
-// the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
-fn airColor(view : vec3f) -> vec3f {
-  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
-  return mix(skyBase(-view), dust, F.air.x);
-}
-// The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
-// of the place's own haze (the far ridges step back paler and bluer in clear air, dustier in the desert's), a thick
-// one the pale haze of the horizon.
-fn airTint(view : vec3f, a : f32) -> vec3f {
-  let full = airColor(view);
-  let lum = dot(full, vec3f(0.30, 0.59, 0.11));
-  let hue = F.skyMid.rgb + F.fog.rgb * 0.8;
-  // (toward the sun even a thin veil shines: it throws the light forward, so the land against a low sun stands in a
-  // glow, not as a dark strip; a thick one is the sky there, which has that glow already)
-  let fwd = pow(max(dot(-view, F.sunDir.xyz), 0.0), 6.0);
-  let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92 + F.sunColor.rgb * lum * fwd * 1.3;
-  return mix(mix(blue, full, F.air.x), full, a * a);
-}
-// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
-// pixels as steps along the clouds' edges against the sky).
-fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
-  let size = vec2f(textureDimensions(tSkyPic).xy);
-  let x = uv * size - 0.5; let i = floor(x); let f = x - i;
-  let f2 = f * f; let f3 = f2 * f;
-  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
-  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
-  let g0 = w0 + w1; let g1 = w2 + w3;
-  let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
-  return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
-       + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
-}
-// The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
-// they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
-// lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
-fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
-  let clip = F.viewProj * vec4f(world, 1.0);
-  if (clip.w <= 0.0) { return vec4f(0.0); }
-  let ndc = clip.xy / clip.w;
-  let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
-  let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
-  let A = 1.0 - c.a;
-  if (A < 0.003) { return vec4f(0.0); }
-  let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0);
-  let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
-  let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
-  return vec4f(c.rgb * f, A * f);
-}
-fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
-  let c = cloudsBetween(world, dist);
-  return col * (1.0 - c.a) + c.rgb;
-}
-// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
-fn cloudShadow(world : vec3f) -> f32 {
-  let sd = F.sunDir.xyz;
-  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
-  let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
-  let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
-  return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
-}
-// The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
-// (Anything that lights itself this way is not darkened again by airBetween.)
-var<private> skyShadeDone : bool = false;
-fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
-  skyShadeDone = true;
-  let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
-  let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));
-  return vec4f(k.x, select(1.0, k.y, inBox) * cloudShadow(world), k.z, k.w);
-}
-fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
-  var col = col0;
-  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
-  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
-  col = hazeOver(col, world, view, dist);
-  col = cloudsOver(col, world, dist);
-  return fogBanks(col, view, dist);
-}
-// The length of the stretch ta..tb of a line of sight that lies in a round bank of fog (seen from above), each metre
-// counted by how thick the bank is there: 1 in its middle, falling to nothing at its rim as 1 - (distance from the
-// middle / radius)^2. oc: where the line starts, from the bank's middle; d: its direction (both on the ground);
-// a: dot(d, d). A line that misses the bank gets 0. (No branches; the cubes' difference is taken as a product, which
-// keeps its digits where the line is nearly upright and the two are huge.)
-fn bankPath(oc : vec2f, d : vec2f, a : f32, r : f32, ta : f32, tb : f32) -> f32 {
-  let r2 = max(r * r, 1.0); let b = dot(oc, d); let c = dot(oc, oc);
-  let sq = sqrt(max(b * b - a * (c - r2), 0.0));
-  let t0 = clamp((-b - sq) / a, ta, tb); let t1 = clamp((-b + sq) / a, ta, tb);
-  let tc = -b / a; let e0 = t0 - tc; let e1 = t1 - tc;
-  return max((t1 - t0) * (1.0 - (max(c - b * b / a, 0.0) + a * (e1 * e1 + e1 * e0 + e0 * e0) / 3.0) / r2), 0.0);
-}
-// Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
-// to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
-// behind it to the fog's own colour, lit by the sun and the sky.
-fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
-  if (F.fx.z <= 0.0) { return col; }
-  let ro = F.cam.xyz; let rd = -view;
-  var tau = 0.0;
-  for (var i = 0; i < 8; i++) {
-    let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
-    let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
-    let disc = b * b - a * c; if (disc <= 0.0) { continue; }
-    let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
-    if (t1 <= t0) { continue; }
-    // a puff on the ground is a bank about fifteen metres deep; one the lift has carried up is a cloud with a floor
-    let floor = F.fogY[i / 4][i % 4];
-    let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - floor;
-    // thickest in its middle, thinning to nothing at its rim (so that it has no hard edge): the thickness
-    // 1 - (distance from the middle / radius)^2, summed along the part of the ray inside it
-    let tc = -b / a; let r2 = f.z * f.z; let h2 = max(dot(oc, oc) - b * b / a, 0.0);
-    let e0 = t0 - tc; let e1 = t1 - tc;
-    let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
-    tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
-  }
-  // Mist over a wide area (F.mist): a blanket of fog some tens of metres deep that follows the ground. The line of
-  // sight is taken to come down evenly from the eye's height over the ground to the ground where it ends, so the fog
-  // fills its last part (all of it when the eye is in the fog). Each bank is round, level over its middle and thinning
-  // over its rim (a plain round bank made K times thicker, less K - 1 times the bank inside which that would pass
-  // level); a clearing is a round bank taken out again.
-  if (F.mist[0].w > 0.0) {
-    // (a line of sight that climbs leaves the fog once it has risen past the fog's top over the eye, F.mist[5].z, .w:
-    // so a far ridge seen through a bank is hazed as the sky above it is, not cut out white; the sky's own line ends so)
-    // (and from above the fog, a line coming down enters it no sooner than it has sunk to the fog's top, F.mist[6].y,
-    // .z: a flyer, a bird or smoke over a fogged valley is not fogged as if it stood on the ground. Each start is kept
-    // at most its end: clamp with its low end over its high end is not the same on every GPU)
-    let a = max(dot(rd.xz, rd.xz), 1e-5); let k = F.mist[2];
-    let up = 1.0 / max(rd.y, 0.02); let down = 1.0 / max(-rd.y, 1e-3);
-    let ta0 = max(F.mist[5].x * dist, select(0.0, (ro.y - F.mist[6].y) * down, rd.y < 0.0));
-    let tb0 = max(F.mist[5].y * dist, select(0.0, (ro.y - F.mist[6].z) * down, rd.y < 0.0));
-    let ea = select(dist, min(dist, max(F.mist[5].z, 0.0) * up), rd.y > 0.0); let eb = select(dist, min(dist, max(F.mist[5].w, 0.0) * up), rd.y > 0.0);
-    let ta = min(ta0, ea); let tb = min(tb0, eb);
-    let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
-    // (the level part only where a bank has one: K is 1 for the whole map's, and that part would be worked out only to
-    // be multiplied by nought. K comes from the uniforms, so the test is the same for every pixel)
-    var w0 = k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea);
-    if (k.x > 1.0) { w0 -= (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea); }
-    var wide = w0 * F.mist[0].w;
-    if (F.mist[1].w > 0.0) {
-      var w1 = k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb);
-      if (k.z > 1.0) { w1 -= (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb); }
-      wide += w1 * F.mist[1].w;
+  // Decides what this frame draws, and prepares it. pt: the powers' portals (12 floats; see game/powers.js), u: this
+  // frame's uniforms (already written), cam: the main camera, w, h: the picture's size.
+  prepare(pt, u, cam, w, h) {
+    const e = this.e, ov = this.ovalUBO.data;
+    this.drawn = false;
+    this.seen = false;
+    this.which = -1;
+    ov[6] = -1;
+    ov[7] = 0;
+    if (!pt || pt[3] <= 0) {
+      e.device.queue.writeBuffer(this.ovalUBO, 0, ov);
+      return false;
     }
-    if (F.mist[3].w + F.mist[4].w > 0.0) {
-      let tc = min(ta, tb); let ec = max(ea, eb);   // (a clearing may lie in either bank: the widest stretch of the two)
-      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, tc, ec) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, tc, ec) * F.mist[4].w;
-    }
-    tau += max(wide, 0.0);
-  }
-  let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
-  return mix(fogC, col, exp(-tau));
-}
-`
-);
-
-// src/gpu/wgsl/clouds.js
-var SHADOW_N = 256;
-var SHADOW_TEXEL = 90;
-var EDIT_N = 512;
-var EDIT_TEXEL = 64;
-var EDIT_STAMPS = 12;
-var EDIT_FLOATS = 4 + EDIT_STAMPS * 8;
-var CLOUD_RU = (
-  /* wgsl */
-  `
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2> }
-`
-);
-var CLOUD_RU_FLOATS = 92;
-var CLOUD_SAMPLE = (
-  /* wgsl */
-  `
-const BOX_TOP = 1920.0;
-fn boxUVW(p : vec3f) -> vec3f { let bs = 2.0 * F.map.x; return vec3f((p.x + 0.5 * F.map.x) / bs, (p.z + 0.5 * F.map.x) / bs, p.y / BOX_TOP); }
-`
-);
-var MARCH_HELPERS = (
-  /* wgsl */
-  `
-// The state of a march: light added, how much shows through, where the cloud starts, its mean distance; and what
-// stays the same all along the ray (worked out once: the sun's phase for the three orders of scattering and for
-// smoke, how much the "powder" darkening counts, the sky's light at the tops and under the base). dyn: how much of
-// what it found was lit by lightning (which changes from frame to frame: the history follows it faster).
-struct Ray { o : vec3f, d : vec3f, C : vec3f, T : f32, d0 : f32, dsum : f32, wsum : f32, air : vec3f, cosT : f32, pix : f32,
-  ph : vec3f, smokePh : f32, powderK : f32, ambTop : vec3f, ambLow : vec3f, dyn : f32 }
-fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }   // (x 4 pi: 1 = the same every way)
-fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80 * k), 0.55); }
-fn lum3(c : vec3f) -> f32 { return dot(c, vec3f(0.30, 0.59, 0.11)); }
-`
-);
-var HIGH_LAYERS = (
-  /* wgsl */
-  `
-// The high layers, thin sheets far over the heaped clouds, laid behind everything else (two reads each, once per
-// ray): altocumulus in flocks some 3 km over the heaped clouds' base, cirrus in streaks along the wind at 7 km.
-// Both are thicker in the cloudier weather systems and drift faster than the clouds below (each read moved by the
-// drift reduced by its own tile, R.drA..drC, so that none jumps when the drift is wrapped).
-fn highLayers(r : ptr<function, Ray>) {
-  let ro = (*r).o; let rd = (*r).d;
-  if (rd.y <= 0.004) { return; }
-  let sunL = F.sunColor.rgb * F.sunColor.a;
-  let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
-  for (var k = 0; k < 2; k++) {
-    let H = F.sky[3].x + select(3200.0, 6800.0, k == 1);
-    if (ro.y >= H) { continue; }
-    let t = (H - ro.y) / rd.y;
-    if (t > 70000.0) { continue; }
-    let P = ro.xz + rd.xz * t + F.world.xy;
-    let lod = log2(max(t * (*r).pix / 48.0, 1.0));
-    let wm = textureSampleLevel(tWeather, sRep, (P - select(R.drA.zw, R.drB.zw, k == 1)) / (WTILE * 1.3) + vec2f(0.37, 0.61) * f32(k + 1), 1.0 + lod * 0.5);
-    var a = 0.0;
-    if (k == 0) {
-      let cov = clamp(F.sky[2].z * 0.6 + (wm.b - 0.5) * 1.3 + (wm.g - 0.5) * 0.5 - 0.12, 0.0, 1.0);
-      let wp = P - R.drB.xy;
-      let s = textureSampleLevel(tShape, sRep, vec3f(wp.x / 2600.0, 0.5, wp.y / 2600.0), lod);
-      a = remap01(s.r * (0.55 + 0.45 * s.b), 1.0 - cov * 0.8, 1.0) * 0.9;
-    } else {
-      let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
-      let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
-      let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 1500.0, 0.3), lod);
-      a = smoothstep(1.0 - cov, 1.05, n.a * 0.65 + n.r * 0.35) * 0.5;
-    }
-    // (seen edge on near the horizon a thin sheet is all haze)
-    a *= smoothstep(0.004, 0.05, rd.y);
-    if (a < 0.002) { continue; }
-    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * select(0.75, 0.6, k == 1) + (*r).ambTop * 0.9;
-    let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
-    let dA = (*r).T * a;
-    (*r).C += dA * mix(L, (*r).air, amt);
-    if ((*r).d0 < 0.0) { (*r).d0 = t; }
-    (*r).dsum += t * dA; (*r).wsum += dA;
-    (*r).T *= 1.0 - a;
-  }
-}
-
-`
-);
-var CLOUD_RESOLVE = (
-  /* wgsl */
-  `
-${FRAME}
-@group(1) @binding(0) var tMarch : texture_2d_array<f32>;
-${CLOUD_RU}
-@group(1) @binding(1) var<uniform> R : RU;
-// (the line of sight through each pixel: the two points it passes, before the divide, which are linear across the
-// picture, so they are worked out at the corners and divided per pixel)
-struct SOut { @builtin(position) pos : vec4f, @location(0) a : vec4f, @location(1) b : vec4f }
-@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-  return SOut(vec4f(p, 0.0, 1.0), F.invViewProj * vec4f(p, 1.0, 1.0), F.invViewProj * vec4f(p, 0.25, 1.0));
-}
-struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
-@fragment fn fs(v : SOut) -> ROut {
-  let hp = vec2i(v.pos.xy);
-  let qp = hp / 2;
-  let mx = vec2i(R.size.zw) - 1;
-  let own = all(hp - qp * 2 == vec2i(R.sub.xy));
-  // the march read smoothly at this pixel from its four nearest samples (which stand at 2 q + sub + 0.5 in half-size
-  // pixels), and the range they span: the history is held within it (a little widened), so that the bounds change
-  // smoothly from pixel to pixel and do not show the march's own squares
-  // (for the pixel the march took this frame the smooth read is exactly its own sample: f falls on it)
-  let f = (vec2f(hp) - R.sub.xy) * 0.5;
-  let q0 = vec2i(floor(f)); let w = f - floor(f);
-  let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
-  let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
-  let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
-  let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
-  let cur = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
-  let msz = vec2f(textureDimensions(tMarch).xy);
-  let curD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
-  var o : ROut; o.light = cur; o.depth = vec4f(curD.xyz, select(0.0, 1.0, own));
-  if (R.shift.w < 0.5) { return o; }
-  // (the box the history is held in: the least and greatest of the nine march samples round the pixel (the four
-  // nearest and the ring beyond them on the far side), a plain box: a rim's history no longer collapses onto one
-  // frame's grain when its few nearest samples happen to agree)
-  let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
-  let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
-  let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
-  let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
-  let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
-  let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
-  let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
-  let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
-  let pad = (hi - lo) * 0.2 + 0.004;
-  // where this pixel's cloud was seen last frame
-  let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
-  let rd = normalize(v.b.xyz / v.b.w - v.a.xyz / v.a.w);
-  let A = 1.0 - cur.a;
-  let dist = select(30000.0, curD.y / A * 1000.0, A > 0.02);
-  let pw = F.cam.xyz + rd * dist + vec3f(R.shift.x, 0.0, R.shift.y);
-  let clip = R.prevViewProj * vec4f(pw, 1.0);
-  if (clip.w <= 0.0) { return o; }
-  let pn = clip.xy / clip.w;
-  let uv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return o; }
-  let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
-  let h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
-  let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
-  let h = clamp(h0, lo - pad, hi + pad);
-  // (the marches the history holds)
-  let n = hd.w;
-  // (moving fast across the picture, the history counts for less)
-  let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
-  let dyn = curD.z;
-  let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn);
-  let k = clamp(select(mix(0.03, 0.35, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
-  o.light = mix(h, cur, k);
-  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 16.0), own));
-  return o;
-}
-`
-);
-var CLOUD_EDIT = (
-  /* wgsl */
-  `
-struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
-@group(0) @binding(0) var tOld : texture_2d<f32>;
-@group(0) @binding(1) var<uniform> E : EU;
-@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-  return vec4f(p, 0.0, 1.0);
-}
-// (a lumpy rim, the same for a texel whatever stamps it: value noise in cells of 1/78 and 1/192 of the map, which
-// repeat with it; a stamp reaches 0.75 to 1.25 of its radius)
-fn eHash(c : vec2f, k : f32) -> f32 {
-  let m = vec2u(c - k * floor(c / k));
-  var h = (m.x * 73856093u) ^ (m.y * 19349663u) ^ (u32(k) * 83492791u);
-  h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
-  return f32(h & 0xffffu) / 65535.0;
-}
-fn eNoise(x : vec2f, k : f32) -> f32 {
-  let c = x * (k / ${EDIT_N * EDIT_TEXEL}.0); let i = floor(c); var f = c - i; f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(eHash(i, k), eHash(i + vec2f(1.0, 0.0), k), f.x), mix(eHash(i + vec2f(0.0, 1.0), k), eHash(i + vec2f(1.0, 1.0), k), f.x), f.y);
-}
-@fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
-  let tx = vec2i(pos.xy);
-  var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
-  let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
-  let n = i32(E.k.z);
-  let lump = 0.75 + 0.5 * (eNoise(x, 78.0) * 0.65 + eNoise(x, 192.0) * 0.35);
-  for (var i = 0; i < n; i++) {
-    let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
-    var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
-    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z * lump, 1.0));
-    if (f <= 0.0) { continue; }
-    let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
-    // (each takes from the other before it adds to its own)
-    let eat = min(burn, e.y); let fill = min(gather, e.x);
-    e = vec2f(e.x - fill + (burn - eat) * (1.0 - e.x), e.y - eat + (gather - fill) * (1.0 - e.y));
-    e *= 1.0 - min(b.z * f, 1.0);
-  }
-  e = floor(clamp(e, vec2f(0.0), vec2f(1.0)) * 2048.0) / 2048.0;
-  return vec4f(e, 0.0, 1.0);
-}
-`
-);
-var VOL_FIELD = (
-  /* wgsl */
-  `
-${VOL_COMMON}
-const SPM = 21504.0;
-const NEAR_IN = 2640.0; const NEAR_OUT = 2960.0;     // (the near volume fades out between these, the far sky in)
-fn volAt(p : vec3f) -> vec4f {
-  let uv = vec3f((p.xz + R.vol.xy) / VOL_SPAN, clamp(volW(p.y, R.vol.z), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
-  return textureSampleLevel(tV, sRep, uv, 0.0);
-}
-fn boxFar(p : vec2f) -> f32 { let d = abs(p - vec2f(R.vol2.w)); return smoothstep(NEAR_IN, NEAR_OUT, max(d.x, d.y)); }
-// The far sky at a spot: x how dense, y optical depth toward the sun, z from above, w how high in its cloud 0..1.
-fn farAt(p : vec3f) -> vec4f {
-  let m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
-  let base = R.vol2.z + m.y; let top = base + m.z;
-  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
-  let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
-  let above = (top - p.y) * min(m.x, 2.0) * R.vol.w;
-  // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
-  return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
-}
-`
-);
-var volMarch = () => (
-  /* wgsl */
-  `
-${FRAME}
-${SKY}
-@group(1) @binding(0) var tV : texture_3d<f32>;
-@group(1) @binding(1) var tM : texture_2d<f32>;
-@group(1) @binding(2) var tDetail : texture_3d<f32>;
-@group(1) @binding(3) var tWeather : texture_2d<f32>;
-@group(1) @binding(4) var sLin : sampler;
-@group(1) @binding(5) var sRep : sampler;
-@group(1) @binding(6) var tBlue : texture_2d<f32>;
-@group(1) @binding(7) var tShape : texture_3d<f32>;
-${CLOUD_RU}
-@group(2) @binding(0) var<uniform> R : RU;
-const WTILE = 32768.0;
-fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
-${VOL_FIELD}
-struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
-@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-  return SOut(vec4f(p, 0.0, 1.0), p);
-}
-struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
-${MARCH_HELPERS}
-${HIGH_LAYERS}
-var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
-// Light a sample of cloud (density sigC per m, optical depths odS toward the sun and odK from above, its height in the
-// cloud h) and of murk (sigS), over a step ds at distance t, into the ray.
-fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) { shadeR(r, p, t, ds, sigC, sigS, 0.0, odS, odK); }
-fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, sigR : f32, odS : f32, odK : f32) {
-  let sig = sigC + sigS + sigR;
-  if (sig < 1e-6) { return; }
-  let sunL = F.sunColor.rgb * F.sunColor.a;
-  let up = exp(-0.35 * odK);
-  // light scattered once and many times inside cloud: weaker and less forward each time, but deeper in; and the grey
-  // that diffuses through a thick body (a deck seen from under it is grey, not black)
-  // (the stored depths stop at OD_MAX: deep enough that the sun's own light is gone; the many-times-scattered part
-  // fades over the whole of it, so a body is lit on its sun side and grey in its depths)
-  var sunS = exp(-odS) * (*r).ph.x + 0.4 * exp(-odS * 0.5) * (*r).ph.y + 0.16 * exp(-odS * 0.25) * (*r).ph.z;
-  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * up);
-  let powder = 1.0 - exp(-sigC * 260.0);
-  sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
-  // the sky's light: blue-white at the tops, a dark grey under a deep body
-  // (a deep body's underside darker: the flat grey base that shows a cloud floats)
-  let amb = mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) * (0.62 + 0.38 * exp(-sigC * 40.0));
-  var Lc = (sunL * sunS + amb) * 0.95;
-  // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
-  if (R.slab.w > 0.5) {
-    var Lb = vec3f(0.0);
-    for (var i = 0; i < 4; i++) {
-      let bo = F.bolts[i];
-      if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
-      let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
-      let dxz = distance(p.xz, bo.xz);
-      Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, bo.y + 300.0, p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
-    }
-    Lc += Lb;
-    (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
-  }
-  let Ls = (sunL * 0.35 * exp(-odS * 0.5) * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
-  let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
-  let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
-  let Ts = exp(-sig * ds);
-  let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
-  let dA = (*r).T * (1.0 - Ts);
-  (*r).C += dA * mix(Lin, (*r).air, amt);
-  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
-  (*r).dsum += t * dA; (*r).wsum += dA;
-  (*r).T *= Ts;
-}
-// (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
-// and the figure can be seen in it)
-fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeIn); }
-// How much of the cloud a Sword's cut leaves at a spot (s: x0, z0, x1, z1; k: half width, how open 0..1).
-fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
-  if (k.y <= 0.0) { return 1.0; }
-  let ab = s.zw - s.xy; let tt = clamp(dot(q - s.xy, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
-  return 1.0 - k.y * (1.0 - smoothstep(k.x, k.x + 6.0, distance(q, s.xy + ab * tt)));
-}
-// One step in the band: the volume, carved at its rims.
-fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
-  let p = (*r).o + (*r).d * t;
-  let near = 1.0 - boxFar(p.xz);
-  if (near <= 0.0) { return; }
-  let v = volAt(p);
-  let f = v.r * 2.0; let murk = v.g;
-  if (f < 0.01 && murk < 0.004) { return; }
-  var odS = v.b * OD_MAX; var odK = v.a * OD_MAX;
-  // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
-  // dark grey through, its base near black)
-  let heavy = smoothstep(1.05, 1.8, f);
-  odS += 4.0 * heavy; odK += 6.0 * heavy;
-  var d = 0.0;
-  if (f >= 0.01) {
-    // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
-    let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odK));
-    // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
-    // so that flying through one passes lumps and gaps
-    // (more at the tops, where the light from above is least dimmed: cauliflower)
-    // (and faded to nothing where a step is far longer than the lumps: carved by a few far-apart samples, a rim would
-    // only sparkle from frame to frame; prefiltered there instead, below)
-    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odK)) * (1.0 - smoothstep(90.0, 420.0, ds));
-    let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
-    var n = 0.5;
-    if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
-      let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
-      let foot = max(ds, t * (*r).pix);
-      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)));
-      n = dn.r * 0.6 + dn.g * 0.4;
-    }
-    // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
-    // itself is carved into lumps and gaps
-    let carve = er * (1.0 - n);
-    let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    d = smoothstep(0.12 - wd, 0.42 + wd, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
-    // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
-    let cs = smoothstep(0.0, 0.5, er) * 0.5;
-    odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
-  }
-  // (the Sword's cuts: a clean slit along each, while it lives)
-  if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
-  // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
-  // shaded cloud to see through, never a grey screen)
-  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeIn));
-  let sigS = murk * murk * 0.03 * near;
-  shade(r, p, t, ds, sigC, sigS, odS, odK);
-}
-// One step of the far sky: the seed map's column.
-fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
-  let p = (*r).o + (*r).d * t;
-  let k = boxFar(p.xz);
-  if (k <= 0.0) { return; }
-  let c = farAt(p);
-  if (c.x <= 0.0) { return; }
-  let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
-  let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
-  // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y + 4.0 * heavy, c.z + 6.0 * heavy);
-}
-// (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
-fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
-  if (abs(rd.y) > 1e-5) {
-    let ta = (lo - ro.y) / rd.y; let tb = (hi - ro.y) / rd.y;
-    return vec2f(max(min(ta, tb), 0.0), min(max(ta, tb), maxd));
-  }
-  if (ro.y > lo && ro.y < hi) { return vec2f(0.0, maxd); }
-  return vec2f(0.0, -1.0);
-}
-// (t where a ray leaves the square of half side h round the box's middle, looking along xz)
-fn squareOut(ro : vec3f, rd : vec3f, h : f32) -> f32 {
-  let c = vec2f(R.vol2.w);
-  let inv = 1.0 / (rd.xz + vec2f(1e-7));
-  let ta = (c - h - ro.xz) * inv; let tb = (c + h - ro.xz) * inv;
-  let tf = max(ta, tb);
-  return max(min(tf.x, tf.y), 0.0);
-}
-// The storms' rain: for each shaft (a round column under the storm, from the ground up to its base), one sample where
-// the ray passes nearest its middle, covering the whole stretch of the ray inside it, near or far (out to maxd), as
-// grey curtains in streaks.
-fn rainShafts(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
-  let top = R.vol2.z - 20.0;
-  let vs = slabT(ro, rd, R.vol.z, top, maxd);
-  if (vs.y <= vs.x) { return; }
-  let h2 = max(dot(rd.xz, rd.xz), 1e-6);
-  for (var k = 0; k < 4; k++) {
-    let rs = R.rain[k];
-    if (rs.w <= 0.0) { continue; }
-    let Rs = rs.z * 0.8;
-    let tc = dot(rs.xy - ro.xz, rd.xz) / h2;
-    let dc = distance(ro.xz + rd.xz * tc, rs.xy);
-    if (dc >= Rs) { continue; }
-    let hw = sqrt(Rs * Rs - dc * dc) / sqrt(h2);
-    let t0 = max(max(tc - hw, vs.x), 0.0); let t1 = min(tc + hw, vs.y);
-    if (t1 <= t0 || (*r).T < 0.01) { continue; }
-    let t = 0.5 * (t0 + t1); let p = ro + rd * t;
-    let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
-    let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * (*r).pix, 2.8) / 2.8));
-    let rk = rs.w * (1.0 - smoothstep(0.35, 0.8, dc / max(rs.z, 1.0)));
-    let sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014;
-    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);
-  }
-}
-// Under the band: the murk (smoke, steam, fog) in the volume, 4 steps.
-fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd : f32, jit : f32) {
-    let mb = slabT(ro, rd, R.vol.z, lo, nearEnd);
-    let len = mb.y - mb.x;
-    if (len > 1.0) {
-      var prev = mb.x;
-      for (var i = 0; i < 4; i++) {
-        let tn = mb.x + len * pow((f32(i) + 1.0) / 4.0, 1.5);
-        let ds = tn - prev;
-        let t = prev + ds * jit;
-        let p = ro + rd * t;
-        let vv = volAt(p);
-        let f = vv.r * 2.0;
-        shade(r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, vv.b * OD_MAX, vv.a * OD_MAX);
-        prev = tn;
+    if (pt[7] >= 1 && pt[3] > 0.5 && e.parts.terrain !== false) {
+      let best = -1, bestA = 0;
+      for (let k = 0; k < 2; k++) {
+        const ya = pt[8 + k], s = (cam.x - pt[k * 4]) * Math.sin(ya) - (cam.z - pt[k * 4 + 1]) * Math.cos(ya);
+        if (s <= 0.05) continue;
+        const a = this._boxOf(pt, k, cam);
+        if (a > bestA) {
+          bestA = a;
+          best = k;
+        }
+      }
+      if (best >= 0) {
+        this._boxOf(pt, best, cam);
+      }
+      const bh = (this.box[3] - this.box[1]) * 0.5 * h;
+      const far = best >= 0 && Math.hypot(cam.x - pt[best * 4], cam.z - pt[best * 4 + 1]) > 300;
+      this.seen = best >= 0 && bh > 32 && !far;
+      if (this.seen && this.scale > 0) {
+        this.which = best;
+        const b = this.box, bw = (b[2] - b[0]) * 0.5 * w;
+        const cap = this.scale / 0.75;
+        this.w = Math.max(8, Math.min(Math.floor(this.texW * cap), Math.ceil(bw * this.scale)));
+        this.h = Math.max(8, Math.min(Math.floor(this.texH * cap), Math.ceil(bh * this.scale)));
+        this._frame(pt, best, u, cam);
+        this.drawn = this.pieces > 0;
+        ov[0] = b[0];
+        ov[1] = b[1];
+        ov[2] = b[2];
+        ov[3] = b[3];
+        ov[4] = this.w / this.texW;
+        ov[5] = this.h / this.texH;
+        ov[6] = this.drawn ? best : -1;
+        ov[7] = Math.min(1, pt[3]);
       }
     }
-}
-const MAXD = 46000.0;
-@fragment fn fs(v : SOut) -> MOut {
-  let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
-  let ndc = vec2f(hp.x / R.sub.z * 2.0 - 1.0, 1.0 - hp.y / R.sub.w * 2.0);
-  let a = F.invViewProj * vec4f(ndc, 1.0, 1.0);
-  let b = F.invViewProj * vec4f(ndc, 0.25, 1.0);
-  let rd = normalize(b.xyz / b.w - a.xyz / a.w);
-  var r : Ray;
-  r.o = F.cam.xyz; r.d = rd; r.C = vec3f(0.0); r.T = 1.0; r.d0 = -1.0; r.dsum = 0.0; r.wsum = 0.0; r.dyn = 0.0;
-  r.air = airColor(-rd); r.cosT = dot(rd, F.sunDir.xyz); r.pix = F.misc.w * 4.0 * R.drC.z;
-  r.ph = vec3f(sunPhase(r.cosT, 1.0), sunPhase(r.cosT, 0.6), sunPhase(r.cosT, 0.36)); r.smokePh = hg4(r.cosT, 0.5);
-  r.powderK = 0.75 * (0.5 - 0.5 * r.cosT);
-  r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
-  r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), 0.7) * 0.42 + F.fog.rgb * 0.05;
-  let bq = vec2i(floor(v.pos.xy)) & vec2i(63);
-  let si = u32(R.sub.x + 2.0 * R.sub.y);
-  let strat = select(select(0.75, 0.5, si == 3u), select(0.0, 0.25, si == 1u), si < 2u);
-  let jit = fract(textureLoad(tBlue, bq, 0).r + strat + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
-  let ro = r.o;
-  eyeIn = smoothstep(0.1, 0.6, volAt(ro).r * 2.0) * (1.0 - boxFar(ro.xz));
-  let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
-  let lo = R.band.x; let hi = R.band.y;
-  let band = slabT(ro, rd, lo, hi, maxd);
-  let nearEnd = squareOut(ro, rd, NEAR_OUT);
-  let farStart = squareOut(ro, rd, NEAR_IN);
-  let N = i32(F.sky[3].w);
-  // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
-  let murkFirst = ro.y < lo;
-  if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
-  // (from under the rain's top the curtains stand between the eye and the storm's base: they come before the band,
-  // else a ray that met the heavy base near by was used up first and the rain under it was not drawn)
-  let rainFirst = ro.y < R.vol2.z - 20.0;
-  if (rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
-  // the band, in the volume: N steps, finer near, from where the ray enters it
-  {
-    let t0 = band.x; let t1 = min(band.y, nearEnd);
-    let len = t1 - t0;
-    if (len > 1.0 && r.T > 0.01) {
-      let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
-      var prev = t0;
-      for (var i = 0; i < N; i++) {
-        let xf = (f32(i) + 1.0) / f32(N);
-        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-        let ds = tn - prev;
-        bandStep(&r, prev + ds * jit, ds);
-        prev = tn;
-        if (r.T < 0.01) { break; }
+    e.device.queue.writeBuffer(this.ovalUBO, 0, ov);
+    return this.drawn;
+  }
+  // The doorway k's box on the picture (ndc x0, y0, x1, y1 into this.box), padded a little and kept on the picture;
+  // the whole picture when it reaches round behind the eye. Returns its area (ndc squared).
+  _boxOf(pt, k, cam) {
+    const r = pt[2] * (0.25 + 0.75 * Math.min(1, pt[3])), H = PORTAL_TALL * r, ya = pt[8 + k];
+    const cx = Math.cos(ya), cz = Math.sin(ya), fx2 = pt[k * 4], fz = pt[k * 4 + 1], my = pt[10 + k] + (0.5 - PORTAL_SINK) * H;
+    const m = cam.viewProj;
+    let x0 = 9, y0 = 9, x1 = -9, y1 = -9, behind = false;
+    for (let i = 0; i < RIM; i++) {
+      const a = i / RIM * 6.2831853, px2 = fx2 + cx * Math.cos(a) * r, py2 = my + Math.sin(a) * 0.5 * H, pz = fz + cz * Math.cos(a) * r;
+      const X = m[0] * px2 + m[4] * py2 + m[8] * pz + m[12], Y = m[1] * px2 + m[5] * py2 + m[9] * pz + m[13], Wc = m[3] * px2 + m[7] * py2 + m[11] * pz + m[15];
+      if (Wc < 0.3) {
+        behind = true;
+        break;
       }
+      const nx = X / Wc, ny = Y / Wc;
+      if (nx < x0) x0 = nx;
+      if (nx > x1) x1 = nx;
+      if (ny < y0) y0 = ny;
+      if (ny > y1) y1 = ny;
     }
-  }
-  if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
-  if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
-  // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
-  {
-    let t0 = max(band.x, farStart); let t1 = band.y;
-    let len = t1 - t0;
-    if (len > 1.0 && r.T > 0.01) {
-      let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
-      var prev = t0;
-      let nf = i32(R.slab.x);
-      for (var i = 0; i < nf; i++) {
-        let xf = (f32(i) + 1.0) / f32(nf);
-        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-        let ds = tn - prev;
-        farStep(&r, prev + ds * jit, ds);
-        prev = tn;
-        if (r.T < 0.01) { break; }
-      }
+    const b = this.box;
+    if (behind) {
+      b[0] = -1;
+      b[1] = -1;
+      b[2] = 1;
+      b[3] = 1;
+      return 4;
     }
+    const px = (x1 - x0) * 0.04 + 0.01, py = (y1 - y0) * 0.04 + 0.01;
+    b[0] = Math.max(-1, x0 - px);
+    b[1] = Math.max(-1, y0 - py);
+    b[2] = Math.min(1, x1 + px);
+    b[3] = Math.min(1, y1 + py);
+    return b[2] > b[0] && b[3] > b[1] ? (b[2] - b[0]) * (b[3] - b[1]) : 0;
   }
-  if (r.T > 0.01) { highLayers(&r); }
-  let A = 1.0 - r.T;
-  var o : MOut;
-  o.light = vec4f(r.C, r.T);
-  let dm = select(30000.0, r.dsum / max(r.wsum, 1e-6), r.wsum > 1e-5);
-  let d0 = select(dm, r.d0, r.d0 >= 0.0);
-  o.depth = vec4f(d0 * A * 0.001, dm * A * 0.001, clamp(r.dyn / max(A, 1e-4), 0.0, 1.0), 0.0);
-  return o;
-}
-`
-);
-var volShadow = () => (
-  /* wgsl */
-  `
-${FRAME}
-@group(1) @binding(0) var tV : texture_3d<f32>;
-@group(1) @binding(1) var tM : texture_2d<f32>;
-@group(1) @binding(2) var tDetail : texture_3d<f32>;
-@group(1) @binding(3) var tWeather : texture_2d<f32>;
-@group(1) @binding(4) var sLin : sampler;
-@group(1) @binding(5) var sRep : sampler;
-@group(2) @binding(0) var tMarch : texture_2d_array<f32>;
-${CLOUD_RU}
-@group(2) @binding(1) var<uniform> R : RU;
-${VOL_FIELD}
-struct SOut { @builtin(position) pos : vec4f }
-@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-  return SOut(vec4f(p, 0.0, 1.0));
-}
-struct ShOut { @location(2) shade : vec4f }
-@fragment fn fs(v : SOut) -> ShOut {
-  var o : ShOut;
-  let xz = R.shadow.xy + v.pos.xy * R.shadow.z - F.world.xy;
-  let hp = F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w);
-  let p = vec3f(xz.x, hp, xz.y);
-  let k = boxFar(xz);
-  var od = 0.0;
-  if (k < 1.0) { od = volAt(p).b * OD_MAX * (1.0 - k); }
-  if (k > 0.0) {
-    // (the far columns: the sun's ray from the floor meets the column some way toward the sun; read there)
-    let sd = F.sunDir.xyz;
-    let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
-    od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
+  // The carried eye's matrices and frame uniforms, and its choice of the land's pieces.
+  _frame(pt, k, u, cam) {
+    const e = this.e, o = (1 - k) * 4, ia = k * 4;
+    const back = pt[8 + k] - pt[9 - k] + Math.PI, c = Math.cos(back), s = Math.sin(back), M = this._M;
+    M.fill(0);
+    M[0] = c;
+    M[2] = s;
+    M[8] = -s;
+    M[10] = c;
+    M[5] = 1;
+    M[15] = 1;
+    const bx = pt[o], bz = pt[o + 1];
+    M[12] = pt[ia] - (bx * c - bz * s);
+    M[14] = pt[ia + 1] - (bx * s + bz * c);
+    M[13] = pt[10 + k] - pt[11 - k];
+    mul(this._V, cam.view, M);
+    const turn = -back, ct = Math.cos(turn), st = Math.sin(turn), ex = cam.x - pt[ia], ez = cam.z - pt[ia + 1], eye = this._eye;
+    eye[0] = bx + ex * ct - ez * st;
+    eye[2] = bz + ex * st + ez * ct;
+    eye[1] = cam.y + pt[11 - k] - pt[10 + k];
+    const b = this.box, sx = 2 / (b[2] - b[0]), sy = 2 / (b[3] - b[1]), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2, C2 = this._C;
+    C2.fill(0);
+    C2[0] = sx;
+    C2[5] = sy;
+    C2[10] = 1;
+    C2[15] = 1;
+    C2[12] = -sx * mx;
+    C2[13] = -sy * my;
+    mul(this._PV, cam.proj, this._V);
+    mul(this._VP, C2, this._PV);
+    const yb = pt[9 - k], nx = Math.sin(yb), nz = -Math.cos(yb), pd = -(nx * bx + nz * bz) + 0.05, VP = this._VP;
+    if (!this.noSlant) for (let col = 0; col < 4; col++) {
+      const pc = col === 0 ? nx : col === 1 ? 0 : col === 2 ? nz : pd;
+      VP[col * 4 + 2] = VP[col * 4 + 3] - SLANT * pc;
+    }
+    invert(this._inv, VP);
+    const L22 = this.lod;
+    L22.setDetail(e.lod.range0 / this.coarse);
+    const n = e.parts.terrain ? L22.select(VP, eye[0], eye[2], eye[1], e.parts.farLand === false) : 0;
+    if (n) e.device.queue.writeBuffer(this.instVB, 0, L22.inst, 0, n * 4);
+    this.pieces = n;
+    const q = this.ubo.data;
+    q.set(u.subarray(0, FRAME_FLOATS));
+    q.set(VP, 0);
+    q.set(this._inv, 16);
+    q[32] = eye[0];
+    q[33] = eye[1];
+    q[34] = eye[2];
+    q[60] = this.w;
+    q[61] = this.h;
+    q[62] = 1 / this.w;
+    q[63] = 1 / this.h;
+    q[64] = L22.range0;
+    q[66] = L22.hc;
+    q[75] = 2 * Math.tan(cam.fov / 2) / (sy * this.h);
+    const V = this._V;
+    q[76] = V[0];
+    q[77] = V[4];
+    q[78] = V[8];
+    q[80] = V[1];
+    q[81] = V[5];
+    q[82] = V[9];
+    q[87] = 1e3;
+    q.set(cam.viewProj, 460);
+    e.device.queue.writeBuffer(this.ubo, 0, q);
   }
-  let T = exp(-od);
-  o.shade = vec4f(T, T, T, 1.0);
-  return o;
-}
-`
-);
-var VOL_MARCH = volMarch();
-var VOL_SHADOW = volShadow();
-
-// src/gpu/wgsl/terrain.js
-var TERRAIN = (
-  /* wgsl */
-  `
-${FRAME}
-@group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
-@group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
-@group(1) @binding(2) var tL : texture_2d<f32>;        // sand, snow, leaves, ash (depths, m)
-@group(1) @binding(10) var tV : texture_2d<f32>;       // water velocity x, z, ice, depth
-@group(1) @binding(3) var tS : texture_2d<f32>;        // wetness, temperature, fuel, fire
-@group(1) @binding(4) var tX : texture_2d<f32>;        // char, canopy, glass, embers
-@group(1) @binding(5) var sLin : sampler;
-@group(1) @binding(6) var tK : texture_2d<f32>;        // sky map: rain, sunlight reaching the ground, cloud, smoke
-@group(1) @binding(7) var tC : texture_3d<f32>;        // the air box: vapour, cloud, smoke, sunlight
-@group(1) @binding(8) var tFi : texture_2d<f32>;       // the fine window: trodden, ripple height, ripple speed, brushed
-@group(1) @binding(9) var sRep : sampler;
-@group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
-${FIELD_READ}
-${LOD_WGSL}
-${SKY}
-${MARK}
-${CLOUD_SAMPLE}
-
-struct VOut {
-  @builtin(position) pos : vec4f,
-  @location(0) world : vec3f,
-  @location(1) water : f32,        // water depth at this vertex
-}
-
-fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
-  let depth = fieldBilinear(tD, xz).r;
-  return vec2f(fieldBilinear(tH, xz).r + depth, depth);
-}
-
-@vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
-  var xz = inst.xy + grid * inst.z;
-  // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
-  let k = lodMorph(grid, inst, xz);
-  xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
-  let s = surfaceAt(xz);
-  var o : VOut;
-  o.world = vec3f(xz.x, s.x, xz.y);
-  o.water = s.y;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
-  // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
-  return o;
-}
-
-@fragment fn fs(v : VOut) -> @location(0) vec4f {
-  var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
-  if (n.y < 0.0) { n = -n; }
-  let xz = v.world.xz;
-  // near the player: footprints and ripples from the fine window tilt the surface a little
-  let fuv = xz / F.fine.x;
-  let near = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
-  var tread = 0.0;
-  if (near > 0.0) {
-    let e = 0.25 / F.fine.x;
-    let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
-    let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
-    let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
-    tread = f0.x * near;
-    let d = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
-    n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
+  // The pass that draws the view (before the main picture; cur: the cloud history this frame reads).
+  encode(enc, cur, c) {
+    if (!this.drawn) return;
+    const e = this.e, p = enc.beginRenderPass(this._pass);
+    c.passes++;
+    if (e.timer) e.timer.mark(e._tPortal);
+    p.setViewport(0, 0, this.w, this.h, 0, 1);
+    p.setScissorRect(0, 0, this.w, this.h);
+    p.setBindGroup(0, this.bgFrames[cur]);
+    const set = e.sim.schedule * Sim.CYCLE + e.sim.phase;
+    p.setPipeline(e.pTerrain);
+    p.setBindGroup(1, e.bgTerrain[set]);
+    p.setVertexBuffer(0, e.gridVB);
+    p.setVertexBuffer(1, this.instVB);
+    p.setIndexBuffer(e.gridIB, "uint16");
+    p.drawIndexed(e.gridIndexCount, this.pieces);
+    c.draws++;
+    c.tris += this.lod.tris;
+    if (e.parts.figure) {
+      p.setPipeline(e.pFig);
+      p.setBindGroup(1, e.bgFig[set]);
+      p.setVertexBuffer(0, e.figVB);
+      p.setIndexBuffer(e.figIB, "uint16");
+      p.drawIndexed(e.figCount);
+      c.draws++;
+      c.tris += e.figCount / 3;
+    }
+    if (e.parts.sky) {
+      p.setPipeline(this.pSky);
+      p.draw(3);
+      c.draws++;
+      c.tris++;
+    }
+    p.end();
   }
-  let uv = xz / F.map.x;
-  let L = textureSampleLevel(tL, sLin, uv, 0.0);
-  let Vw = textureSampleLevel(tV, sLin, uv, 0.0);
-  let W = vec4f(Vw.w, Vw.x, Vw.y, Vw.z);                 // depth, velocity x, velocity z, ice
-  let S = textureSampleLevel(tS, sLin, uv, 0.0);
-  let X = textureSampleLevel(tX, sLin, uv, 0.0);
-
-  // what is on top, from the ground up
-  var c = vec3f(0.36, 0.37, 0.39);                                   // bare grey ground
-  // a measuring grid on the test ground: a line every 12 m, a bolder one every 96 m
-  let gw = fwidth(xz);
-  let g12 = abs(fract(xz / 12.0 + 0.5) - 0.5) * 12.0 / max(gw, vec2f(1e-4));
-  let g96 = abs(fract(xz / 96.0 + 0.5) - 0.5) * 96.0 / max(gw, vec2f(1e-4));
-  let fade12 = clamp(1.0 - max(gw.x, gw.y) / 3.0, 0.0, 1.0);
-  let fade96 = clamp(1.0 - max(gw.x, gw.y) / 24.0, 0.0, 1.0);
-  c *= 1.0 - 0.16 * fade12 * (1.0 - clamp(min(g12.x, g12.y), 0.0, 1.0)) - 0.22 * fade96 * (1.0 - clamp(min(g96.x, g96.y) * 0.6, 0.0, 1.0));
-  let E = textureSampleLevel(tE, sLin, uv, 0.0);
-  c *= 1.0 - 0.4 * clamp(E.x, 0.0, 1.0) - 0.15 * clamp(E.y * 0.6, 0.0, 1.0);     // cracked and pressed by heavy gravity
-  c = mix(c, vec3f(0.42, 0.43, 0.30), clamp(S.z, 0.0, 1.0) * 0.8);   // dry grass and other fuel
-  c = mix(c, vec3f(0.07, 0.065, 0.06), clamp(X.x, 0.0, 1.0));        // char
-  c = mix(c, vec3f(0.80, 0.66, 0.42), smoothstep(0.0, 0.25, L.x));   // sand
-  c = mix(c, vec3f(0.35, 0.62, 0.58), clamp(X.z, 0.0, 1.0) * smoothstep(0.0, 0.1, L.x));   // glass
-  c = mix(c, vec3f(0.62, 0.30, 0.10), smoothstep(0.0, 0.04, L.z));   // fallen leaves
-  c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.0, 0.03, L.w));   // ash
-  c = mix(c, vec3f(0.93, 0.95, 0.98), smoothstep(0.0, 0.12, L.y));   // snow
-  c *= 1.0 - 0.3 * tread * clamp((L.x + L.y) * 8.0 + S.x, 0.0, 1.0);  // footprints show in sand, snow and wet ground
-  c *= 1.0 - 0.45 * clamp(S.x, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.1, L.y));   // wet is darker
-  c = mix(c, vec3f(0.72, 0.86, 0.94), smoothstep(0.0, 0.08, W.a));   // ice
-
-  let skyMap = cloudSky(textureSampleLevel(tK, sLin, xz / (2.0 * F.map.x) + 0.25, 0.0), v.world);
-  let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
-  let sky = 0.5 + 0.5 * n.y;
-  let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
-  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
-
-  // water: deeper is bluer and darker; the sky shows on it at a glancing angle
-  let view = normalize(F.cam.xyz - v.world);
-  if (W.r > 0.002) {
-    let depth = W.r;
-    let through = exp(-depth * vec3f(0.9, 0.35, 0.22));
-    var wc = col * through + vec3f(0.02, 0.10, 0.14) * (1.0 - through.b) * (0.4 + 0.6 * sun);
-    let fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
-    let refl = skyColor(reflect(-view, n));
-    wc = mix(wc, refl, fres);
-    let speed = length(W.yz);
-    wc += vec3f(0.9) * smoothstep(1.5, 5.0, speed) * 0.35;           // fast water shows white
-    col = mix(col, wc, smoothstep(0.002, 0.03, depth));
+  // The doorways in the main picture (first in it: see wgsl/portal.js).
+  drawOvals(mp, c) {
+    mp.setPipeline(this.pOval);
+    mp.setBindGroup(1, this.bgOval);
+    mp.draw(OVAL_SEG * 3, 2);
+    c.draws++;
+    c.tris += OVAL_SEG * 2;
   }
-  // fire glows
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
-  col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
-
-  // air in between, and the clouds
-  let dist = distance(F.cam.xyz, v.world);
-  col = airBetween(col, v.world, view, dist);
-  let mark = groundMark(xz, gw.x + gw.y);
-  col = mix(col, mark.rgb, mark.a);
-  return vec4f(col, 1.0);
-}
-`
-);
-var SKY_PASS = (
-  /* wgsl */
-  `
-${FRAME}
-${SKY}
-struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
-@vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-  return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
-}
-// Time bent over a wide area: the sky takes its look too, as the land in it does (timeTint in common.js: slowed cold
-// and pale, sped up warm, turned back like an old photograph, stopped almost grey). F.mist[6].x: which, and how
-// strongly as the part after the point.
-fn timeSky(col : vec3f) -> vec3f {
-  let w = F.mist[6].x;
-  if (w <= 0.0) { return col; }
-  let what = i32(floor(w)); let shown = fract(w);
-  let grey = vec3f(dot(col, vec3f(0.30, 0.59, 0.11)));
-  if (what == 1) { return mix(col, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
-  if (what == 2) { return mix(col, col * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
-  if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
-  return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
-}
-// The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
-@fragment fn fs(v : SOut) -> @location(0) vec4f {
-  let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
-  let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
-  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
-  let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
-  let cl = skyPicSmooth(uv, 0);
-  // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
-  // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
-  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
-}
-`
-);
+};
 
 // src/gpu/farlight.js
 var WG = 8;
@@ -14949,21 +15441,8 @@ fn grassPatch(p : vec2f) -> vec3f {
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
 
-  // ---- the holes of space and time bent: shown on the ground they lie on
+  // ---- time bent: shown on the ground it lies on (the doorways of space stand upright: drawn by their own pass)
   if (F.fx.w > 0.0) {
-    for (var i = 0; i < 2; i++) {
-      let h = F.portals[i]; if (h.w <= 0.0) { continue; }
-      let o = xz - h.xz; let d = length(o) / h.w;
-      if (d < 1.2) {
-        // a hole: dark arms turning into it (the way in one way, the way out the other), a bright rim
-        let spin = select(1.0, -1.0, i == 1);
-        let arms = 0.5 + 0.5 * sin(atan2(o.y, o.x) * 3.0 + spin * F.cam.w * 2.5 + d * 9.0 * spin);
-        let hue = select(vec3f(0.55, 0.30, 1.0), vec3f(0.20, 0.85, 0.80), i == 1);
-        let inside = (1.0 - smoothstep(0.90, 1.0, d)) * (0.55 + 0.4 * F.fx.y);
-        col = mix(col, mix(vec3f(0.012, 0.006, 0.024), hue * 0.45, arms * smoothstep(0.05, 0.95, d)), inside);
-        col += hue * 1.6 * (1.0 - smoothstep(0.0, 0.05 + px / h.w, abs(d - 0.97)));
-      }
-    }
     for (var i = 0; i < 4; i++) {
       let t = F.times[i]; if (t.w <= 0.0) { continue; }
       let d = distance(xz, t.xy) / max(t.z, 0.5);
@@ -17587,13 +18066,17 @@ fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
     if (ii < 4u) { width = 0.35; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick; }
     else { width = 3.2; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick; }
   } else {
-    // a hole of space: a ring of light round its rim, turning slowly, brighter where it is linked to the other
+    // a doorway of space: a ring of light round its upright oval (its foot sunk a little into the ground), turning
+    // slowly, brighter where it is linked to the other
     let w = ii - 8u; let h = F.portals[w % 2u];
     if (h.w <= 0.0) { return o; }
+    let yaw = select(F.worldx[1].x, F.worldx[1].y, (w % 2u) == 1u);
+    let across0 = vec3f(cos(yaw), 0.0, sin(yaw)); let H = ${PORTAL_TALL} * h.w;
+    let mid = vec3f(h.x, h.y + ${(0.5 - PORTAL_SINK).toFixed(3)} * H, h.z);
     let a = k * 6.2831853 + F.cam.w * select(0.7, -0.7, (w % 2u) == 1u);
-    let wob = 1.0 + 0.04 * sin(a * 5.0 + F.cam.w * 3.0);
-    p = vec3f(h.x + cos(a) * h.w * wob, h.y + 0.5 + 0.25 * sin(a * 3.0 + F.cam.w * 2.0), h.z + sin(a) * h.w * wob);
-    tang = normalize(vec3f(-sin(a), 0.0, cos(a)));
+    let wob = 1.0 + 0.03 * sin(a * 5.0 + F.cam.w * 3.0);
+    p = mid + across0 * (cos(a) * h.w * wob) + vec3f(0.0, sin(a) * 0.5 * H * wob, 0.0);
+    tang = normalize(across0 * (-sin(a) * h.w) + vec3f(0.0, cos(a) * 0.5 * H, 0.0));
     let linked = 0.55 + 0.45 * F.fx.y;
     let hue = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), (w % 2u) == 1u);
     if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }
@@ -25492,6 +25975,7 @@ var Engine = class {
       this.lod.yMax = hi + 60;
       this.lod.use3d = !(typeof location !== "undefined" && new URLSearchParams(location.search).get("lod3d") === "0");
       this.lod.setHeights(map2, W, gLo, gHi);
+      this._lodHeights = [gLo, gHi];
     }
     {
       const cn2 = W ? W.coarse.n : 1;
@@ -25743,6 +26227,8 @@ var Engine = class {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
+    this.portal = new PortalView(this);
+    await this.portal.load(map2, W, this._lodHeights);
     this.postUBO = uniformBuffer(device, "post", 16);
     this.lPost = layout(device, "post", [L.ubo(0, "f"), L.tex(1, "f"), L.samp(2, "f")]);
     this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
@@ -25758,7 +26244,7 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
@@ -25775,6 +26261,8 @@ var Engine = class {
       this._tEdit = nS + 7;
       this.timer.attach(this._editPass, nS + 7);
       this._tCuts = nS + 8;
+      this._tPortal = nS + 9;
+      this.timer.attach(this.portal._pass, nS + 9);
       this.clockSlot = names.indexOf("sim: light");
     }
     progress(1, "Ready");
@@ -25938,6 +26426,8 @@ var Engine = class {
       u[321] = fx2.linked || 0;
       u[322] = fx2.anyFog || 0;
       u.set(fx2.portals, 340);
+      u[420] = fx2.portalYaw ? fx2.portalYaw[0] : 0;
+      u[421] = fx2.portalYaw ? fx2.portalYaw[1] : 0;
       if (fx2.mist) u.set(fx2.mist, 432);
     }
     {
@@ -25964,7 +26454,7 @@ var Engine = class {
       }
       u.set(r, 324);
       u.set(t, 348);
-      u[323] = m > 0 || fx2 && fx2.portals && (fx2.portals[3] > 0 || fx2.portals[7] > 0) ? 1 : 0;
+      u[323] = m > 0 ? 1 : 0;
     }
     u.set(this.flora, 224);
     u[244] = this.flowers.mid[0];
@@ -25980,11 +26470,14 @@ var Engine = class {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    u.set(cam.viewProj, 460);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this._cloudPix = h / (2 * hhv);
     this._skyUniforms(u, scene2, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
+    const portals = scene2.world && scene2.world.portals;
+    this.portal.prepare(portals, u, cam, w, h);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
     p[1] = h / this.ch;
@@ -26103,6 +26596,7 @@ var Engine = class {
     this.bgFrame = this.bgFrames[cur];
     this.cloudCur = prev;
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? this._airDesc ??= () => this.timer.compute(this._tAir) : void 0);
+    this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
     if (this.cuts) this.cuts.prepare(cam, scene2.world.sword, w, h);
     this.plants.cutTrees?.(scene2.world.sword, this.map);
     const mp = enc.beginRenderPass(this._mainPass);
@@ -26111,6 +26605,7 @@ var Engine = class {
     mp.setViewport(0, 0, w, h, 0, 1);
     mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
+    if (portals && portals[3] > 0) this.portal.drawOvals(mp, c);
     if (this.parts.plants && this.plants.count && nInst) {
       this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), this.parts);
       c.draws += this.plants.draws;
@@ -26237,6 +26732,7 @@ var Engine = class {
     this.worldPos[0] += dx;
     this.worldPos[1] += dz;
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    if (this.portal) this.portal.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     this.plants.reload(map2.plants);
     this.flowers.shift(dx, dz);
     const gb = sim.grownBack;
@@ -26866,6 +27362,7 @@ var Engine = class {
     this.flowers?.destroy();
     this.folk?.destroy();
     this.farLight?.destroy();
+    this.portal?.destroy();
     for (const t of this.cloudHist || []) t.destroy();
     for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();
     for (const k of Object.keys(this)) {
@@ -26900,7 +27397,7 @@ var PARTS_MAX = 16;
 var LEVELS_MAX = 8;
 var GROUPS = ["all", "sim", "picture", "clouds", "to screen", "other"];
 var NG = GROUPS.length;
-var groupOf = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" ? 2 : name === "pass: clouds" || name === "pass: cloud history" || name === "pass: cloud edits" ? 3 : name === "pass: to screen" ? 4 : 5;
+var groupOf = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" || name === "pass: portal view" ? 2 : name === "pass: clouds" || name === "pass: cloud history" || name === "pass: cloud edits" ? 3 : name === "pass: to screen" ? 4 : 5;
 var PAGE_PARTS = ["window", "folk", "folk fill", "engine prepare", "engine encode", "engine to screen", "submit", "rest", "governor"];
 var NP2 = PAGE_PARTS.length;
 var IN_JS = 7;
@@ -30561,7 +31058,7 @@ var WEATHER = { wide: 60, whole: 400 };
 var SAW = {
   fly: "They saw you fly.",
   blink: "They saw you vanish into thin air.",
-  portal: "They saw you step through a hole in the air.",
+  portal: "They saw you step through a doorway in the air.",
   cast: "They saw it come from your hands.",
   sword: "They saw your blade cut.",
   act: "They saw what you did."
@@ -31988,17 +32485,31 @@ var Folk = class {
         return;
       }
     }
-    if (!c.air && powers2.throughPortal) {
-      const to = powers2.throughPortal(c.x, c.z);
-      if (to && c.port !== true) {
-        c.x = to[0] + (rnd2() - 0.5) * 2;
-        c.z = to[1] + (rnd2() - 0.5) * 2;
-        c.y = map2.solidAt(c.x, c.z) + 0.5;
-        c.vy = 4;
-        c.air = true;
-        c.port = true;
+    if (powers2.portalSide && powers2.portals[7] > 0) {
+      if (c.pgen !== powers2.portalGen) {
+        c.pgen = powers2.portalGen;
+        c.ps0 = NaN;
+        c.ps1 = NaN;
+      }
+      for (let k = 0; k < 2; k++) {
+        const s1 = powers2.portalSide(k, c.x, c.z), s0 = k ? c.ps1 : c.ps0;
+        if (k) c.ps1 = s1;
+        else c.ps0 = s1;
+        if (!powers2.portalCross(k, s0, s1, c.x, c.y + 0.8, c.z)) continue;
+        const t = powers2.portalCarry(k, c.x, c.y, c.z, c.vx || 0, c.vz || 0);
+        c.x = t.x;
+        c.z = t.z;
+        c.y = Math.max(t.y, map2.solidAt(c.x, c.z));
+        if (c.vx !== void 0) {
+          c.vx = t.vx;
+          c.vz = t.vz;
+        }
+        if (c.yaw !== void 0) c.yaw += t.turn;
+        c.ps0 = powers2.portalSide(0, c.x, c.z);
+        c.ps1 = powers2.portalSide(1, c.x, c.z);
         this._puzzle(c, 8);
-      } else if (!to) c.port = false;
+        break;
+      }
     }
     this._nearPlayer(c, player2);
     const frozenHard = c.frozen > 0.6;
@@ -33470,6 +33981,7 @@ var swordHints = (() => {
   }
 })();
 var dashWas = false;
+camera.portals = powers.portals;
 world.sky.storms = powers.storms;
 world.sky.falls = powers.falls;
 powers.skyWind = () => world.wind;
@@ -33483,8 +33995,14 @@ powers.windAt = (x, z, out = [0, 0]) => {
 };
 var bankSeen = 0;
 var bankWhat = { x: 0, z: 0, r: 0, kind: "mist", harm: 0, fromPlayer: false };
-var fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
+var fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 var portalWait = 0;
+var portalSide = [NaN, NaN];
+var camSide = [NaN, NaN];
+var portalGen = -1;
+var camVia = -1;
+var viaT = 0;
+var camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: void 0, speed: 0, altitude: 0 };
 var leap = { how: "", x: 0, y: 0, z: 0 };
 var scene = {
   camera,
@@ -33536,6 +34054,89 @@ function setPlace(meta) {
   weather.cloud = w.cloudiness;
   weather.clock = 0;
   world.drift.fill(0);
+}
+function viaPlayer() {
+  const c = powers.portalCarry(1 - camVia, player.x, player.y, player.z, player.vx, player.vz), o = camPlayer;
+  o.x = c.x;
+  o.y = c.y;
+  o.z = c.z;
+  o.yaw = player.yaw + c.turn;
+  o.flying = player.flying;
+  o.flyBlend = player.flyBlend;
+  o.airSpeed = player.airSpeed;
+  o.speed = player.speed;
+  o.altitude = player.altitude;
+  return o;
+}
+function portalPassage(dt) {
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  const gone = powers.portals[7] < 1 || powers.portals[3] <= 0;
+  if (powers.portalGen !== portalGen || camVia >= 0 && gone) {
+    portalGen = powers.portalGen;
+    portalSide[0] = portalSide[1] = camSide[0] = camSide[1] = NaN;
+    if (camVia >= 0) {
+      camVia = -1;
+      camera.snap(player);
+      camera.update(0, 0, 0, player, aspect, heightAt);
+    }
+    camera.wallK = -1;
+  }
+  if (camera.wallK >= 0) {
+    const sp = powers.portalSide(camera.wallK, player.x, player.z);
+    if (sp > 12 || sp < -1) camera.wallK = -1;
+  }
+  if (camVia >= 0) {
+    viaT += dt;
+    const k = camVia, s1 = powers.portalSide(k, camera.x, camera.z);
+    if (camSide[k] > 0 && s1 <= 0 || !powers.portalOpen(k) && !powers._hold || viaT > 4 || s1 < -2) {
+      const c = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0);
+      camera.carry(c.turn, c.x, c.y, c.z);
+      camVia = -1;
+      camera.wallK = 1 - k;
+      camera.update(0, 0, 0, player, aspect, heightAt);
+    }
+    camSide[k] = s1;
+  }
+  for (let k = 0; k < 2; k++) {
+    const s1 = powers.portalSide(k, player.x, player.z), s0 = portalSide[k];
+    portalSide[k] = s1;
+    if (portalWait > 0 || camVia >= 0 || !powers.portalCross(k, s0, s1, player.x, player.y + 0.9, player.z)) continue;
+    if (!leap.how) {
+      leap.how = "portal";
+      leap.x = player.x;
+      leap.y = player.y;
+      leap.z = player.z;
+    }
+    const c = powers.portalCarry(k, player.x, player.y, player.z, player.vx, player.vz);
+    const x = Math.max(8, Math.min(map.size - 8, c.x)), z = Math.max(8, Math.min(map.size - 8, c.z)), g = map.solidAt(x, z);
+    player.x = x;
+    player.z = z;
+    player.vx = c.vx;
+    player.vz = c.vz;
+    player.yaw += c.turn;
+    player.y = Math.max(c.y, g);
+    if (!player.flying && player.y < g + 0.5) {
+      player.y = g;
+    }
+    engine.sim.jumpTo(x, z);
+    sound.whoosh(1);
+    events.mark("through a portal");
+    portalWait = 0.3;
+    portalSide[0] = powers.portalSide(0, x, z);
+    portalSide[1] = powers.portalSide(1, x, z);
+    const sc = powers.portalSide(k, camera.x, camera.z);
+    if (sc <= 0) {
+      const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0);
+      camera.carry(f.turn, f.x, f.y, f.z);
+      camera.wallK = 1 - k;
+      camera.update(0, 0, 0, player, aspect, heightAt);
+    } else {
+      camVia = k;
+      viaT = 0;
+      camSide[k] = sc;
+    }
+    break;
+  }
 }
 function norm2(v) {
   const l = Math.hypot(v[0], v[1], v[2]);
@@ -33915,7 +34516,7 @@ function frame(t, interval) {
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt);
   }
   const wasFlying = player.flying;
-  player.update(dt, input, camera.yaw, around, camera.pitch);
+  player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
   if (player.flying !== wasFlying) {
     events.mark(player.flying ? "take off" : "stop flying");
     if (player.flying && !flown && !bench) {
@@ -33950,7 +34551,7 @@ function frame(t, interval) {
   camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
   camera.fovScale = sword.cam[0];
   camera.pull = sword.cam[1];
-  camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
@@ -34011,6 +34612,8 @@ function frame(t, interval) {
   world.sky.rainZ = powers.sky.rainZ;
   world.sky.rainRadius = powers.sky.radius || 90;
   const moveTo = (x, z, how) => {
+    camVia = -1;
+    camera.wallK = -1;
     x = Math.max(8, Math.min(map.size - 8, x));
     z = Math.max(8, Math.min(map.size - 8, z));
     if (!leap.how) {
@@ -34046,19 +34649,7 @@ function frame(t, interval) {
     }
   }
   portalWait = Math.max(0, portalWait - dt);
-  if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
-    const to = powers.throughPortal(player.x, player.z);
-    if (to) {
-      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
-      const vy = player.vy;
-      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5, "portal");
-      player.vy = Math.max(0, -vy) + 4;
-      player.y += 0.3;
-      player.onGround = false;
-      portalWait = 1.2;
-      events.mark("through a portal");
-    }
-  }
+  portalPassage(dt);
   fx.bolts = powers.bolts;
   fx.fogs = powers.fogs;
   fx.flash = powers.flash;
@@ -34080,15 +34671,17 @@ function frame(t, interval) {
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
       o[0] = pt[0];
-      o[1] = map.solidAt(pt[0], pt[1]);
+      o[1] = pt[10];
       o[2] = pt[1];
       o[3] = r;
       if (pt[7] > 0) {
         o[4] = pt[4];
-        o[5] = map.solidAt(pt[4], pt[5]);
+        o[5] = pt[11];
         o[6] = pt[5];
         o[7] = r;
       }
+      fx.portalYaw[0] = pt[8];
+      fx.portalYaw[1] = pt[9];
     }
     fx.linked = pt && pt[7] > 0 ? 1 : 0;
   }
@@ -34322,6 +34915,8 @@ async function startBenchmark(kind) {
       } else engine.parts[name.slice(6)] = on;
     },
     teleport: (x, z, yaw) => {
+      camVia = -1;
+      camera.wallK = -1;
       powers.endStorms();
       engine.endStorms();
       player.place(x, map.solidAt(x, z), z, yaw);
