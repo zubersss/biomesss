@@ -23,6 +23,30 @@ Work in progress: this file is written as the work goes.
   cuts never throws; cuts.js sets `sim.lastKept = []` at load).
 - `src/core/knobs.js`: the knob 'sword' (work, 3 levels, loss [0.6, 2], gain 0.3, `engine.swordDetail = l`).
 
+## What each ability now does, for this part (in plain words)
+
+- **One Line** (realm I): a razor-thin slit with flat walls and a bright steel rim line, 12 m deep by default, exactly
+  from A to B. The grass along it is laid down and fire cannot cross it. Seen from far off it is a dark hairline. In
+  dry sand or snow its walls stand 3 s, then pour in and leave a trough that stays. Across water it parts the water,
+  which closes over it after 1.5 s.
+- **Crescent** (realm I): a level cut. Hillocks and drifts above the plane are planed exactly flat: a flat face with
+  fine planing lines, a sharp wall where the sector's edge meets the ground left standing.
+- **Flying Sword** (realm I): its groove is drawn as one path, the walls meeting cleanly at each turn. The Piercing
+  Bore is a round shaft with walls and a floor.
+- **Heaven Splitter** (realm II): a cleft 15 m wide (from 130 m strokes), carved for real at least 60 m deep and down
+  below the lowest ground its line crosses: mountains split to their foot, water pours in, the player and the folk
+  fall in and show inside. Whole map: it runs across the window and on into new ground as the window moves. From
+  inside: exact walls, the sky through the opening. Its rim is gold, fading to steel in 10 s.
+- **Mountain Leveller** (realm II): hills planed flat at the aimed height, up to the whole window (spread over four
+  frames), with the exact flat cap and walls; sand, snow and ice above the plane trimmed, fire put out.
+- **Ten-Thousand Swords** (realm II): a carved swath 24 m wide along the swords' path; the Sky Piercer a carved shaft
+  15 m round and 150 m deep that drains lakes.
+- **Space Cut** (realm II): the rift is a bottomless black slit while it lives; sealed, a gold hairline seam.
+- **Time Cut** (realm II): the stop beyond the line freezes the simulation only on that side (the half-plane line in
+  the simulation's time); the picture's own time tint skips it (the post seam greys that side). Severing strokes into
+  the frozen world are pale hairlines until they land, then cut like a One Line.
+- **Iaido Dash, Sword Ward**: no cut in the ground (nothing of this package).
+
 ## Decisions (and where this differs from the design)
 
 - **`cuts.shift(dx, dz)` takes metres**, not `(di, dj)`: both sides are this package's, and the queue is in metres.
