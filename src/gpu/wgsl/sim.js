@@ -17,13 +17,16 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
 export const SIM_DRIFT = SIM_PORTAL + 8;                                                  // and `drift`
 export const SIM_WORLD = SIM_DRIFT + 4;                                                   // and `world`
 export const SIM_REST = SIM_WORLD + 4;                                                    // and `rest`
+export const SIM_STORMS = SIM_REST + 4;                                                   // and `storms`
+// the slots of world.sky.storms and the numbers in each (game/powers.js STORM_SLOTS, STORM_FLOATS: tested equal)
+export const STORM_SLOTS = 4, STORM_FLOATS = 12;
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
@@ -72,6 +75,9 @@ struct Sim {
   rest : vec4f,                  // tiles at rest (see REST below): x 1 when the water stages may let dry tiles rest (0: work every
                                  // tile in full this run), y the same for the water flux, z 1 when the ground state may leave the
                                  // marks (G, E) as they are, w 1 while there is a water brush anywhere + 2 while there is an ice brush
+  storms : array<vec4f, 4>,      // where rain is called down (game/powers.js Powers.storms: the three storms, and the Water's
+                                 // wide rain): x, z, the radius of its rain (m; no narrower than the air's columns can hold),
+                                 // the rain it calls down 0..1 (0: none). Read by the air's two stages only
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2263,6 +2269,13 @@ fn boxOrigin() -> f32 { return -0.5 * U.a.z * U.a.w; }
 fn boxSize() -> f32 { return 2.0 * U.a.z * U.a.w; }
 // How much vapour the air can hold at a height (arbitrary units: 1 at sea level).
 fn holds(y : f32) -> f32 { return exp(-y / 520.0); }
+// Rain being called down over a spot, 0..1: the sky's one call (round U.rainAt.xy), and the four in U.storms, each full over
+// the inner half of its area and nothing at its rim; where they overlap, the strongest.
+fn rainCalled(q : vec2f) -> f32 {
+  let a = U.storms[0]; let b = U.storms[1]; let c = U.storms[2]; let e = U.storms[3];
+  return max(max(U.sky.z * falloff(distance(q, U.rainAt.xy), U.sky.w), max(a.w * areaOf(distance(q, a.xy), a.z), e.w * areaOf(distance(q, e.xy), e.z))),
+             max(b.w * areaOf(distance(q, b.xy), b.z), c.w * areaOf(distance(q, c.xy), c.z)));
+}
 fn hash31(q : vec3f) -> f32 { return fract(sin(dot(q, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
 fn vnoise3(q : vec3f) -> f32 {
   let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
@@ -2359,16 +2372,23 @@ ${CLOUD_COMMON}
     vap += dt * take / 16.0;
     smoke += dt * fume / 16.0;
   }
-  // rain being called down: the air over that spot is loaded with water
-  let call = U.sky.z * falloff(distance(pos.xz, U.rainAt.xy), U.sky.w) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  cloud += call * dt * 0.5;
+  // rain being called down over this spot (it loads the air with water: below)
+  let call = rainCalled(pos.xz) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
   // vapour the air cannot hold turns to cloud; cloud in dry air turns back
   let cap = holds(pos.y);
   if (vap > cap) { let k = (vap - cap) * min(dt * 0.6, 1.0); vap -= k; cloud += k; }
   else { let k = min(cloud, (cap - vap) * min(dt * 0.05, 1.0)); cloud -= k; vap += k; }
-  // heavy cloud rains out (the rain reaching the ground is added up by the next stage)
+  // heavy cloud rains out (the rain reaching the ground is added up by the next stage); where rain is called down
+  // it rains out faster, so that what is called stays a heavy rain, not a flood (a whole-map storm settles at about
+  // 0.7 mm a second, a small one at about half that over its few columns)
+  // (where rain is called, the excess and the load are stepped exactly, as e' = e x(1 - f) + call / k x f with
+  // f = 1 - exp(-k dt): the excess then settles at call / k whatever the step, so the rain is the same under fast
+  // or slow time and with the simulation in turns; with no call, as it always was)
+  let kc = 0.25 + 3.0 * call;
+  let fk = select(min(dt * 0.25, 1.0), 1.0 - exp(-dt * kc), call > 0.0);
   let heavy = max(cloud - 0.55 * (1.0 - 0.6 * call), 0.0);
-  cloud -= heavy * min(dt * 0.25, 1.0);
+  cloud -= heavy * fk;
+  cloud += call / kc * fk;
   // sunlight: how much gets here through the cloud and smoke toward the sun
   var through = 0.0;
   let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);
@@ -2397,7 +2417,7 @@ ${CLOUD_COMMON}
   let bs = boxSize(); let bo = boxOrigin();
   let pos = vec2f(bo + (f32(p.x) + 0.5) * bs / f32(dim.x), bo + (f32(p.y) + 0.5) * bs / f32(dim.y));
   var rain = 0.0; var cloud = 0.0; var smoke = 0.0; var shade = 0.0;
-  let call = U.sky.z * falloff(distance(pos, U.rainAt.xy), U.sky.w);
+  let call = rainCalled(pos);
   for (var k = 0; k < dim.z; k++) {
     let c = textureLoad(tC, vec3i(p, k), 0);
     cloud += c.y; smoke += c.z;
@@ -2408,7 +2428,9 @@ ${CLOUD_COMMON}
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
     shade += s.y * 1.6 + s.z * 0.8;
   }
-  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55), cloud, smoke));
+  // (under rain being called down the light is dimmed by up to a half besides: a storm's own dark, which its cloud,
+  // a few columns wide and its shadow cast along the sun, does not always give the ground right under it)
+  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
 }
 `;
 
