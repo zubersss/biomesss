@@ -186,3 +186,6 @@ The fix, kept small:
   lines (NAMES with Storm and the Sword, WIDE with the Sword false, sword.tick beside the storm's flag, both setup
   blocks in main.js), taken as the union; and one test line of sword-core's in powers.test.mjs: `Powers.timeAt` now
   hands back one reused object, so the half-plane check copies each result at once. Unit tests all pass after it.
+- **Rehearsals** (after the merge, software GPU): `bench-dry check` default, `&benchplace=snow`, `&benchplace=desert`:
+  each "errors: none", no hitch over 50 ms; `bench-dry costs`: "errors: none", costs check ok (legs 2, parts per leg
+  12/12, sweep yes).
