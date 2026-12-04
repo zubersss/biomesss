@@ -31,6 +31,12 @@ The packages of this round, and what each owns:
   it will keep reading: the sky's storm call (world.sky.rainCall, rainX, rainZ, rainRadius -> engine.skyFx.storm)
   and the powers' marks (engine._cloudEdits: which power stamps what into the marks map). If your package changes
   what the sky is told, write the exact interface in your notes under "Interface for the clouds".
+- folk-blame: the folk turn on the player only for what they can perceive to be the player's doing (the owner:
+  "make the only react to powers that can forsure be blamed to me from there field of awareness things like mist
+  and other stuff are not mine same for lighting and stuff unless I start flying which proves I have powers"). It
+  owns the awareness, proof and blame logic in src/game/folk.js.
+- sword-* (starting after its design is written: tools/workflows/sword/DESIGN.md): an eleventh power, the Sword
+  (the Dao of the Sword): exact, perfect cuts of anything, people and animals too; two realms of five abilities.
 - Gravity, Fire and Space keep their sizes (4 to 50 m). The Wind is already wide.
 
 How a power gets wide: src/game/powers.js has `WIDE` (by power, in the order of NAMES). Set your powers' entries to

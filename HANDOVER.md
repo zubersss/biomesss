@@ -25,6 +25,7 @@ weird when its full sized make it better".
 | wide-mist-time | session_01R5BrhzGS17bVu2nF3vSP6G | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
 | storm | session_01R5Bri3KcaC2gQ9FY66FErk | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
 | bloom | session_01R5Bri1pBz57nn2YgCEmmG1 | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
+| folk-blame | (starting) | ccr-b27f577a-uc4k9k-folk-blame | the folk blame the player only for what they can perceive to be the player's doing (flying is proof); brief r5-prompts/folk-blame.txt |
 | cloud search 3 | session_01R5BrhzA5WfGLyiiLpCGCRG | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
 | cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
 | clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
@@ -42,7 +43,13 @@ weird when its full sized make it better".
   perfect faces, of anything (ground, sand, trees, water, portals ...); two realms (a sword cultivator; the Dao of
   the Sword, which cuts time and space too); five unlike abilities in each; in realm II, 1-3 are super versions of
   realm I's 1-3 (animation and effects must show it), 4-5 are new; the interface changes while the Sword is chosen.
-  **Design workflow wf_1f498b10-778** (map the code, three designs, judges, spec, sceptics, revision) writes
+  Asked whether the folk should be spared, the owner answered (03:15 UTC): "No cut them and they are highly
+  aggressive to alot of powers make the only react to powers that can forsure be blamed to me from there field of
+  awareness things like mist and other stuff are not mine same for lighting and stuff unless I start flying which
+  proves I have powers". So the Sword cuts people and animals too (cleanly, no gore), and a new package folk-blame
+  reworks whom the folk blame. The first design run (wf_1f498b10-778) was stopped five minutes in and restarted
+  with this.
+  **Design workflow wf_3d108d24-650** (map the code, three designs, judges, spec, sceptics, revision) writes
   tools/workflows/sword/DESIGN.md and the briefs tools/workflows/r5-prompts/sword-common.txt, sword-<package>.txt.
   When it ends: read them, commit, start one session per package (branches ccr-b27f577a-uc4k9k-sword-<package>).
 - **Then:** review each branch (tools/workflows/review-branch.js), merge (storm and the wide packages touch
