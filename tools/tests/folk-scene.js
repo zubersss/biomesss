@@ -1,5 +1,5 @@
 // Pictures of the village near the start living its life and answering the powers (behaviour and drawing together):
-// calm; mist over calm people (puzzled); a house set alight (its people run and hide, the armed come at the player); the fight; a storm over a herd;
+// calm; mist over calm people (puzzled); the player seen flying, then a house set alight (its people run and hide, the armed come at the player); the fight; a storm over a herd;
 // the burnt village from above.
 // node tools/phys.cjs tools/tests/folk-scene.js --url "?place=prairie&nogov" --out shots/folk.png --w 1204 --h 540
 const F = g.folk; if (!F) return 'no folk';
@@ -7,7 +7,7 @@ const sim = g.engine.sim, out = {}, P = new URLSearchParams(location.search), on
 g.pause(true);
 async function step(n) {
   for (let i = 0; i < n; i++) {
-    F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world });
+    F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world, leap: { how: '' } });
     await g.engine.simulate(1, g.world);
     if ((i & 3) === 3) await new Promise(r => setTimeout(r, 0));
   }
@@ -41,6 +41,12 @@ if (only.includes('mist')) {
 }
 const [px, pz] = at(40, 22), hs = v.houses.filter(h => h.style !== 4).sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz))[0];
 if (only.includes('fire') || only.includes('fight')) {
+  // (first the village sees the player fly: only then is a fire near them the player's to blame; see folk-blame.js)
+  if (only.includes('fight')) {
+    for (const c of F.creatures) if (c.K.person && !c.hidden) c.yaw = Math.atan2(px - c.x, -(pz - c.z));
+    look(px, pz, v.lx, v.lz, 0.12, 7); await step(45); look(px, pz, v.lx, v.lz); g.player.flying = false;
+    out.knows = v.knows;
+  }
   h.brush(0, { kind: 2, x: hs.x, z: hs.z, r: 8, s: 2500, mode: 1 });
   await step(40);
   h.brush(0, { kind: 0, x: 0, z: 0, s: 0 });
