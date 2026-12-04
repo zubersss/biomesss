@@ -1267,10 +1267,11 @@ fn groundCell(id : vec3u) -> u32 {
     // made rich (fuel: grass and flowers), wherever it is not under water or ice
     if (grow > 0.0) {
       let orig = textureLoad(tOrig, p, 0);
-      let soil = (1.0 - underWater) * (1.0 - step(0.05, v0.z));
-      let thrive = (0.6 + 0.8 * wet) * smoothstep(-8.0, 2.0, T) * (1.0 - smoothstep(50.0, 90.0, T)) * (1.0 - smoothstep(0.02, 0.1, fire));
-      fuel = max(fuel, mix(fuel, max(orig.x, 0.7 * soil), min(1.0, dt * grow * 1.2 * thrive)));
-      canopy = max(canopy, mix(canopy, orig.y, min(1.0, dt * grow * 0.7) * (1.0 - step(0.1, fire))));
+      // (as the flowers stage: anywhere but under water, whatever the cold or the heat)
+      let soil = 1.0 - underWater;
+      let thrive = (1.0 + 0.6 * wet) * (1.0 - smoothstep(0.02, 0.1, fire));
+      fuel = max(fuel, mix(fuel, max(orig.x, 0.7 * soil), min(1.0, dt * grow * 3.0 * thrive)));
+      canopy = max(canopy, mix(canopy, orig.y, min(1.0, dt * grow * 1.6) * (1.0 - step(0.1, fire))));
       char = char * (1.0 - min(1.0, dt * grow * 0.9));
       wet = min(wet + grow * dt * 0.06, 1.0);
     }
@@ -1690,7 +1691,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
         // the newer powers show themselves: sparks where a bolt strikes (and all over water it strikes), motes of bloom
         else if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); }
-        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1; }
+        // (per square metre fewer the wider it is: a whole field of them read as a pale disc laid on the land)
+        else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1 * clamp(12.0 / max(b.p.z, 1.0), 0.02, 1.0); }
       }
       // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
@@ -1931,9 +1933,10 @@ ${FLORA}
   let b0 = textureLoad(tB, p, 0);
   let g0 = textureLoad(tGr, p, 0).x;
   let orig = textureLoad(tOrig, p, 0);
-  // bloom grows flowers and grass wherever it is cast (on any ground but water, ice and bare rock)
+  // bloom grows flowers and grass wherever it is cast, on any ground but open water (sand, rock, snow, ice, a dry lake,
+  // burnt ground, a street); its rim wanders (a noise some 20 m across lets it in further here, less there)
   var bloom = 0.0;
-  if (U.more.z > 0.0) { bloom = growAt(q); }
+  if (U.more.z > 0.0) { bloom = growAt(q); if (bloom > 0.0) { bloom *= smoothstep(0.0, 0.3, bloom + (vnoise(q / 19.0) - 0.5) * 0.45); } }
   let tq = timeAt(q); TS = tq.x;
   // (most of the map grows neither flowers nor grass, and nothing is making them grow there: nothing to work out)
   if (b0.x <= 0.004 && g0 <= 0.004 && bloom <= 0.0 && orig.w <= 0.0 && orig.z <= 0.0 && tq.y <= 0.0) { textureStore(oB, p, vec4f(0.0)); textureStore(oGr, p, vec4f(0.0)); return; }
@@ -1984,12 +1987,17 @@ ${FLORA}
   // (and the flowers the map grew come back too, as slowly)
   grow += (orig.z - grow) * step(grow, orig.z) * calm * soil * dt / 150.0;
 
-  // ---- bloom: flowers spring up and open, thick, with all their petals; the grass grows tall and dense
+  // ---- bloom: flowers spring up and open, thick, with all their petals; the grass grows tall and dense. It is the
+  // power's doing, not the weather's: cold, heat, dry ground, snow and ice do not hold it back (only a fire burning
+  // there, and open water). Not one even carpet: as a meadow grows, in patches thicker and thinner, the grass taller
+  // here and shorter there, a few gaps (two noises, some 9 m and 35 m across)
   if (bloom > 0.0) {
-    let thrive = (0.6 + 0.8 * s.x) * smoothstep(-8.0, 2.0, s.y) * (1.0 - smoothstep(50.0, 90.0, s.y)) * (1.0 - smoothstep(0.02, 0.1, s.w));
-    let k = min(1.0, dt * bloom * 1.2 * thrive) * soil;
-    grow = mix(grow, max(grow, max(orig.z, 0.85)), k);
-    grass = mix(grass, max(grass, 1.0), k * 0.8);
+    let open = 1.0 - smoothstep(0.05, 0.3, v.w);
+    let thrive = (1.0 + 0.6 * s.x) * (1.0 - smoothstep(0.02, 0.1, s.w));
+    let k = min(1.0, dt * bloom * 3.5 * thrive) * open;
+    let pn = vnoise(q / 9.0) * 0.55 + vnoise(q / 35.0 + 7.3) * 0.45;
+    grow = mix(grow, max(grow, max(orig.z, 0.45 + 0.55 * smoothstep(0.2, 0.75, pn))), k);
+    grass = mix(grass, max(grass, 0.55 + 0.45 * smoothstep(0.15, 0.8, 1.0 - pn * 0.7 - vnoise(q / 5.0 + 3.1) * 0.3)), k * 0.8);
     petals = mix(petals, 1.0, k); scorch = scorch * (1.0 - k); frost = frost * (1.0 - k);
   }
   // ---- rewind: flowers and grass go back to how they were when the map was made

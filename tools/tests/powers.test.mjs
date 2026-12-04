@@ -97,7 +97,7 @@ input.sel = 4; input.cast.down = true; input.cast.pressed = true; input.cast.hel
 input.cast.pressed = false; input.cast.down = false; input.cast.released = true; input.cast.heldMs = 100; const hint2 = P.update(1 / 30, input, player, aim, yaw, 3072); input.cast.released = false;
 check('ice tapped: a burst', hint2 === 'Ice burst' && [1, 2, 3, 4, 5, 6, 7].map(B).some(b => b.kind === 5), [1, 2, 3, 4, 5, 6, 7].map(B));
 check('size labels', sizeLabel(0) === '4 m' && sizeLabel(0.2) === '15 m' && sizeLabel(WHOLE) === 'whole map' && sizeLabel(0.9).endsWith(' m'), [sizeLabel(0), sizeLabel(0.2), sizeLabel(0.5), sizeLabel(0.9), sizeLabel(1)]);
-check('every power but the wind: 4 m to 50 m, never the whole map', [1, 2, 3, 4, 5, 6, 7, 8, 9].every(p => sizeLabel(0, p) === '4 m' && sizeLabel(1, p) === '50 m' && sizeLabel(WHOLE, p) !== 'whole map'), [1, 5, 9].map(p => [sizeLabel(0, p), sizeLabel(0.5, p), sizeLabel(1, p)]));
+check('every power but the wind and bloom: 4 m to 50 m, never the whole map', [1, 2, 3, 4, 5, 6, 8, 9].every(p => sizeLabel(0, p) === '4 m' && sizeLabel(1, p) === '50 m' && sizeLabel(WHOLE, p) !== 'whole map'), [1, 5, 9].map(p => [sizeLabel(0, p), sizeLabel(0.5, p), sizeLabel(1, p)]));
 
 // ---- the newer five: lightning, mist, bloom, time, space; and how they meet the others
 const ALL = [1, 2, 3, 4, 5, 6, 7];
@@ -207,6 +207,7 @@ check('rewound, a puff fades away (drawn back to how it was: no mist)', puffs().
 letGo();
 
 // bloom
+check('bloom: 4 m to 1500 m, and the whole map', sizeLabel(0, BLOOM) === '4 m' && sizeLabel(1, BLOOM) === 'whole map' && sizeLabel(WHOLE, BLOOM) === 'whole map', [sizeLabel(0, BLOOM), sizeLabel(0.9, BLOOM), sizeLabel(1, BLOOM)]);
 P.reset();
 r = hold(BLOOM, 0.5, 2000); check('bloom held: everything grows back over the area', r.form === 'Bloom' && r.b.kind === 9 && r.b.mode === 0 && r.b.s > 0.6 && r.b.x === 500 && r.reticle.kind === BLOOM + 1, r);
 r = hold(BLOOM, 0.5, 1500, [1, 0]); check('bloom sent right: wild growth runs out east', r.form === 'Wild growth' && r.b.kind === 9 && r.b.mode === 1 && r.b.x > 510, r);

@@ -743,7 +743,7 @@ fn grassPatch(p : vec2f) -> vec3f {
       }
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -896,8 +896,10 @@ fn grassPatch(p : vec2f) -> vec3f {
       // less is painted under those drawn one by one (enough that the ground between them is never bare);
       // none under water or ice, or where they were torn out
       cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
-      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
-      cover *= (1.0 - rockAmt) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));   // (none on rock, cliffs, fresh rock walls, chasms)
+      // (on ice only those bloom keeps open: frost-bitten under it they are gone)
+      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z * B.w)) * (1.0 - clamp(E.w, 0.0, 1.0));
+      // (none on cliffs, fresh rock walls, chasms; on bare rock only where bloom grew them: the map grew none there)
+      cover *= (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
   }

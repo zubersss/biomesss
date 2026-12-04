@@ -60,7 +60,7 @@ export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: i
 export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
 // Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
 // the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
-export const WIDE = [true, false, false, false, false, false, false, false, false, false];
+export const WIDE = [true, false, false, false, false, false, false, true, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep)
 
@@ -473,7 +473,8 @@ export class Powers {
           this._next = FOG.every;
         }
       } else if (i === BLOOM) {
-        if (hasDir) { const len = Math.min(R * 2, LIMIT); this.form = 'Wild growth'; this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show); }
+        // (bloom reaches the whole map: a strip of wild growth runs out twice the area's size, as far as the map is wide)
+        if (hasDir) { const len = Math.min(R * 2, whole ? mapSize : 2 * R_MAX); this.form = 'Wild growth'; this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show); }
         else { this.form = 'Bloom'; this._set(0, mx, mz, R, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show); }
       } else if (i === TIME) {
         // a bubble of changed time over the area. Held still it runs slow (at full strength a twentieth of the
