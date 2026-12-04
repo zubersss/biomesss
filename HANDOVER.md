@@ -15,6 +15,12 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   wide-mist-time f5dd173 (dev merged; asks the phone to compare 'pass: picture' with no mist against 507's 8.99 ms:
   +8 % on the software GPU with no shader cause found), ground-grass e620632 (all five ports built; its own checks
   and adversarial review running), water-look c3aff0e (port 1; caustics next; told to merge dev for ports 2/3).
+- **Update ~12:45 UTC:** the Sword's code lenses are done: 57 confirmed (18 major), split by package in
+  tools/workflows/sword/review-1/{core,ground,things}.json. Fixing: sword-all session (core + show items, then
+  integrates) on -sword-fix-core, sword-ground on -sword-fix-ground (incl. LOD over cuts, now in scope), sword-things
+  on -sword-fix-things; all cut from fd9fc66. The Sword's behaviour/look lenses run in the wide-mist-time session's
+  container (notes to -review-sword-run). Reviews in sessions: storm session reviews ground-grass 4af7c0f; sword-show
+  session reviews wide-mist-time f5dd173. water-look e9fc7c3 (ports 1-4 built; told three times that storm landed).
 - **For later (storm, notes/storm.md "For later"):** small storms reach about half a tower against the old
   thunderstorm's full one; decide after clouds-new merges.
 
