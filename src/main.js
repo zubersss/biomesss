@@ -597,7 +597,7 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { powers.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => { powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
       title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
@@ -616,6 +616,9 @@ async function startBenchmark(kind) {
     }),
   });
   bench.driver.areaOf = benchArea;      // (the scripts' sizes stay what they were in metres when a power becomes wide)
+  // (a storm cast in the run ends when the next power is cast, and its sky with it: the old lightning was gone when
+  // the thumb lifted, and the stages after it were measured without one)
+  bench.driver.onCast = power => { if (power !== 5) { powers.endStorms(); engine.endStorms(); } };
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
   bench.start();
 }

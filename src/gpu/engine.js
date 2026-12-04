@@ -692,6 +692,9 @@ export class Engine {
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
   // lag); the shadow map is marched afresh next frame. (The history is kept: started afresh it shows the start-up
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
+  // The storms gone at once from the sky (the benchmark ends the powers' storms): their tower and list, not the
+  // marks they left (those fade as they would).
+  endStorms() { this.skyFx.storm.fill(0); this.skyFx.storms.fill(0); if (this._stormRef) this._stormRef.fill(0); if (this._shadowRef) this._shadowRef.ok = false; }
   resetSky() {
     const fx = this.skyFx; fx.storm.fill(0); fx.storms.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;

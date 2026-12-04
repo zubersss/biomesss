@@ -188,8 +188,12 @@ export class Powers {
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
   // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false) {
-    let p = this.pulses[0]; for (const q of this.pulses) if (q.t < p.t) p = q;
+  // (high: of the free slots, the last one: a storm's gusts, which hold theirs for minutes, so that the driven winds
+  // let go before them keep their order, which the sky's push on the clouds follows)
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false) {
+    const L = this.pulses; let p = L[high ? L.length - 1 : 0];
+    if (high) { let free = null; for (let i = L.length - 1; i >= 0 && !free; i--) if (L[i].t <= 0) free = L[i]; if (free) p = free; else for (const q of L) if (q.t < p.t) p = q; }
+    else for (const q of L) if (q.t < p.t) p = q;
     p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep; p.vx = 0; p.vz = 0; p.wob = rnd() * 6.2832;
     const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
@@ -220,7 +224,9 @@ export class Powers {
       else if (mode === 2) rewind = Math.max(rewind, s * f);
       else scale *= 1 - s * f;
     }
-    return { scale, rewind: Math.min(1, rewind) };
+    // (one object, written afresh on each call: no garbage per frame; read it before the next call)
+    const t = this._time || (this._time = { scale: 1, rewind: 0 }); t.scale = scale; t.rewind = Math.min(1, rewind);
+    return t;
   }
   // Where something at (x, z) comes out if it has gone into the entrance (null: it has not). Only once both
   // portals are there and more than half open.
@@ -235,7 +241,7 @@ export class Powers {
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  _strike(x, z, power, look = 6) {
+  _strike(x, z, power, look = 6, lit = 1) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -268,7 +274,7 @@ export class Powers {
     this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
     this._bolts.push({ x: bx, y, z: bz, age: 0 });
     if (this._bolts.length > 4) this._bolts.shift();
-    this.flash = Math.max(this.flash, 0.4 + 0.6 * power);
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit);      // (lit: how much of its flash reaches the eye, see _stormsStep)
     this.thunder.push({ x: bx, z: bz, power });
     // the mist it strikes through is thinned
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
@@ -281,7 +287,11 @@ export class Powers {
     const L = this._storms;
     for (const st of L) {
       if (st.whole !== whole) continue;
-      if (whole || (hyp(st.x - x, st.z - z) < 0.5 * Math.max(st.r, r) && r < 2 * st.r && st.r < 2 * r)) { st.held = true; this._endGust(st); return st; }
+      if (whole || (hyp(st.x - x, st.z - z) < 0.5 * Math.max(st.r, r) && r < 2 * st.r && st.r < 2 * r)) {
+        // (what it was is kept, in case the thumb slides at once: then it was a chain cast over it, not a hold)
+        st.was = st.was || {}; const w = st.was; w.left = st.left; w.T = st.T; w.top = st.top; w.s = st.s; w.x = st.x; w.z = st.z; w.r = st.r;
+        st.held = true; st.heldT = 0; this._endGust(st); return st;
+      }
     }
     // (the one it ends is kept aside until the new one is sure: if the thumb slides at once, the new one was the start
     // of a chain and is dropped, and the old one comes back)
@@ -366,7 +376,9 @@ export class Powers {
         let bx, bz;
         if (under && (st.whole || rnd() < 0.7)) { const d = st.whole && rnd() > 0.7 ? STORM.near + q * 700 : 15 + q * (STORM.near - 15); bx = player.x + Math.cos(a) * d; bz = player.z + Math.sin(a) * d; }
         else { const d = q * st.r * 0.9; bx = st.x + Math.cos(a) * d; bz = st.z + Math.sin(a) * d; }
-        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw);
+        // (a storm let go far off lights the sky less: from full within 300 m to nothing at 2.5 km; the one held flashes in full)
+        const lit = st.held ? 1 : 1 - smoothstep(300, 2500, hyp(bx - player.x, bz - player.z));
+        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit);
         st.next = st.held ? 2.4 - 2.0 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
       }
       // its gusts: the brush of the power while it is held, a pulse of its own after (fading out over its last seconds)
@@ -379,7 +391,7 @@ export class Powers {
       else {
         // (its pulse never runs out while the storm lives, so no tap or strike takes its place: _pulse takes the
         // one nearest its end)
-        if (!st.p || st.p.t < 1e5) st.p = this._pulse(1e6, st.x, st.z, gr, 1, ux, uz, gs, GUST, gy, 0.3, undefined, undefined, 0, true);
+        if (!st.p || st.p.t < 1e5) st.p = this._pulse(1e6, st.x, st.z, gr, 1, ux, uz, gs, GUST, gy, 0.3, undefined, undefined, 0, true, true);
         const a = st.p.args; a[0] = a[10] = st.x; a[1] = a[11] = st.z; a[2] = gr; a[4] = ux; a[5] = uz; a[6] = gs; a[8] = gy; st.p.t = 1e6;
       }
     }
@@ -722,6 +734,9 @@ export class Powers {
       if (c.down && st.T === 0 && st.heldT < 0.5) {
         this._storms.splice(this._storms.indexOf(st), 1); this._held = null;
         const a = this._aside; if (a) { this._storms.splice(Math.min(a.at, this._storms.length), 0, a.st); this._aside = null; }
+      } else if (c.down && st.T > 0 && st.heldT < 0.5 && st.was) {
+        // a standing storm taken hold of and slid from at once: it goes on as it was
+        const w = st.was; st.left = w.left; st.T = w.T; st.top = w.top; st.s = w.s; st.x = w.x; st.z = w.z; st.r = w.r; st.held = false; this._held = null;
       } else this._letGo(st);
     }
     this._stormsStep(dt, player, mapSize);
