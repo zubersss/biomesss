@@ -79,7 +79,7 @@ The full record is NOTES.md, "Sand and snow back to 5 ms, the powers mark the cl
 
 | package | session | branch | job |
 |---|---|---|---|
-| sand-verify | session_01R5Brhzhvw5vkJBjHV8VupT | ccr-b27f577a-uc4k9k-sand-verify | prove the sand fix: GRANULAR == 222, rest-ab on every place/level, rehearsals |
+| sand-verify | session_01R5Brhzhvw5vkJBjHV8VupT | ccr-b27f577a-uc4k9k-sand-verify | DONE, merged (notes/sand-verify.md): the fix is right, no source change. GRANULAR is byte-identical to 222's; rest-ab bit-identical everywhere; rehearsals clean. Two things to remember: the software GPU's timestamps DID show sand +38 % at 426 (so time stages here before and after); 'ground state' is about 60 % slower than 222 on the software GPU at 426 and now, though the phone showed 2.4 -> 2.51 ms: watch it in the next phone report. If the phone still shows sand slow: try ?tex16 |
 | cloud-marks | session_01R5BrhzACD31DCFTKirbZAS | ccr-b27f577a-uc4k9k-cloud-marks | told to merge f36d6f3, then: no-compile and place-change with a power stamping, pictures at 1/3/5 min and from flight, marked-vs-plain cost ratio, rectangle painting if the ratio is over 1.1 |
 | regression | session_01R5Bri2hZujvNvXw5MqNKeA | ccr-b27f577a-uc4k9k-regression | still-ab vs 426, no-compile, place-change, rehearsals, costs (on 43c405f: rerun the cloud parts on f36d6f3) |
 | cloud-light | session_01R5Bri1nfxds7WtanPg7eJA | ccr-b27f577a-uc4k9k-cloud-light | DONE, nothing shipped: no cheaper sunlight met the bar (>= 0.1 ms, no visible change). Its counts and pictures are in notes/cloud-light.md (merged). Where the reads go: the weather read at every step in the slab, 10-30 a ray; skipping empty sky would be its own package |
