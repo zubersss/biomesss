@@ -1,0 +1,55 @@
+# bloom (round 5): full bloom, everywhere, the whole map, and better at full size
+
+Branch ccr-b27f577a-uc4k9k-bloom. Restarted package: the stopped session had taken only its first look (before
+pictures and two picture scripts, tools/tests/bloom-spots.js and bloom-views.js); everything after is new here.
+
+## What was weak and weird (first look, build 445)
+
+- From above, a bloomed area was one round pale-lime disc, the same over grass, sand and snow, unlike the place's
+  own flower fields: mostly the glowing motes bloom raises, a fixed number per square metre (a 50 m area held
+  thousands), with a hard round edge.
+- From the ground: tall grass of one even height everywhere, only a few small flowers in it.
+- It would not grow in the cold (nothing below about -8 C: the snow place), on ice, and was painted away on rock.
+- At most 50 m; the slid form cut at 50 m.
+
+## What it does now (plain words)
+
+PENDING
+
+## Changes
+
+- src/game/powers.js: `WIDE[BLOOM] = true` (4 m .. 1500 m, and the whole map from WHOLE up, as the wind); the slid
+  form's strip runs twice the area's size (up to the map) instead of stopping at 50 m. The tap's burst takes the size
+  as it is.
+- src/gpu/wgsl/sim.js, flowers stage: under the power growth ignores the cold, the heat and dry ground (only a fire
+  burning there and open water stop it), and runs about three times faster (full in a few seconds at full strength);
+  it grows toward a patchy target (two value noises, ~9 m and ~35 m: flowers 0.45..1, grass 0.55..1, so thicker and
+  thinner patches, taller and shorter grass, a few thin gaps) instead of one even level; the area's rim is ragged
+  (a ~19 m noise moves it in and out). Ground-state stage: the soil is made rich anywhere but under water, crowns of
+  burnt trees come back about twice as fast. Motes: per square metre fewer the wider the area (12 m / r, at least a
+  fiftieth): the whole count grows with the radius, not its square.
+- src/gpu/wgsl/painted.js: bloom-grown flowers and grass are painted on bare rock (the map grew none there, so
+  only bloom's show); flowers on ice show while bloom keeps them from frost (frost-bitten under ice, as before, they
+  are hidden). Figures only: two factors dropped, one multiplied; no new loop, branch or read.
+- src/gpu/flowers.js: a whole-map bloom marks the flower blocks once instead of 65k blocks every frame.
+- tools/tests/powers.test.mjs: "every power but the wind and bloom: 4 m to 50 m"; "bloom: 4 m to 1500 m, and the
+  whole map".
+
+## Costs
+
+PENDING
+
+## Pictures
+
+PENDING
+
+## Risks for the phone
+
+- The sim's flowers stage gains two value-noise calls (vnoise: 4 hashes) only where bloom works, and one more at
+  the rim test; a whole-map bloom makes every cell of the window work the flowers stage (it otherwise skips the
+  cells with nothing growing) on its steps (every 4th). Counted below.
+- The drawing of flowers and grass is bounded by the near squares (the governor's plantReach knob sheds them).
+
+## Not finished
+
+PENDING
