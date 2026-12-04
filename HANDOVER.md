@@ -2,7 +2,17 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~17:30 UTC): SWORD FIRST (the owner), clouds paused
+## NOW (2026-12-04 ~18:50 UTC): THE SWORD IS IN THE MAIN LINK (build 774, dc14e80; deployment 8294520429 success)
+- The owner: "Forget the long checks once its done put it in the main link". The sword-finish workflow was stopped after
+  the house fix (look-1, ee82b5c) and the minors agent's look-5 (831f8eb) and look-4 (ff05443) and notes (66a3980).
+  Merged -sword-house into dev (dc14e80); all unit tests pass; a load check on 8107 builds the faces, lids and light
+  with no gpuNotes. The /sword/ test copy is removed.
+- NOT run (owner skipped): no-compile with cuts, sword-cost, place-change with a cut, rehearsals x3, costs, every
+  ability through the real input, the sceptic. Partial check outputs in scratchpad/sword-final/checks/. Unknown: whether
+  the phone still refuses 'cut lids' (it now shows a 30 s note instead of stopping) or the bigger house cut shader.
+- Next: the clouds (-clouds-thin 59e01b9: base 140, extinction 0.045; sweep, verify, publish); portals report.
+
+## EARLIER (2026-12-04 ~17:30 UTC): SWORD FIRST (the owner), clouds paused
 - The owner: "just focus on finishing up the sword first before the clouds give me the link when its done then continue
   working on everything else". The Sword test copy crashed on the phone ('cut lids' VK_ERROR_UNKNOWN on Adreno 740):
   42c4e4f leaves a refused face pipeline out (allSettled + per-stage diagnosis to engine.gpuNotes, shown 30 s) and
