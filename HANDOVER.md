@@ -2,7 +2,53 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-03, late): the owner stopped the rounds; build 426 published
+## NOW (2026-12-04 ~02:40 UTC): build 439 published (the clouds brought down); checks and three repo searches run on
+The full record is NOTES.md, "Sand and snow back to 5 ms, the powers mark the clouds, full screen by itself".
+- **Published: build 439 (efeda4b).** The owner, on build 434 in the desert (picture:
+  tools/workflows/owner-434-desert-clouds.jpg): "The clouds are way too high bring them down relative to the ground
+  also maybe look for different clouds on github that fit this better". Done: the base stands 370-490 m over the
+  ground (was 730-1090 m); the figures are CLOUD_LIFT, CLOUD_BASE_K and the three dips in wgsl/common.js, so
+  "higher" or "lower" is one figure. Pictures before the publish: desert (start, toward the sun, from 500 m up),
+  prairie (start, a storm held: the storm's cloud hangs low and dark, the ground is not fogged). The plain cloud
+  shaders are no longer build 426's to the letter (four figures differ), their shape is the same.
+  The second half of the ask is the cloud search 2 session below.
+- **Before it: build 434 (f36d6f3).** The owner asked for the link as soon as the cloud reactions worked, said the
+  checks may go on in the background, and wants the link to go full screen by itself from now on. In it:
+  the sand-and-snow fix (GRANULAR back to build 222's text; 30 ms a run on the phone at 426, 5.1 at 222), the
+  powers' marks on the clouds, full screen at the first touch plus a home-screen manifest.
+- **Asked of the owner:** a new Quick check. To read in it: 'sim: sand and snow' near 5 ms a run; 'sim: water
+  depth' a run against 1.06 at 426; 'pass: clouds' (marks will be live for most of the route: the marked shaders'
+  cost is in that number; with no marks it should be near 426's 2.34 ms: the plain shaders have 426's shape, and
+  lower clouds fill a little more of the screen).
+- **Cloud marks as published** (reworked at f36d6f3 after the review workflow's findings): two shader forms, marks
+  last minutes (EDIT_TAU 300, EDIT_LIN 1200), fading on a 2 s tick, 12 stamps (heat, crush, slam, lift, gather,
+  gale, great whirl, wide rain, wide freeze, black hole, called storm, time back and fast). cloud-edits.js's
+  pictures show a hole burnt in a grey deck 600 m ahead.
+- **Not yet done from the reviews** (none blocks play; the sim.js nits went at f146be3, 'sand and snow' stays in
+  `restOk` and `seen` on purpose, diagnostic only): the 1 MB copy after a painting is
+  untimed; a heal does not lower the bound (the marked shaders stay on until the bound fades); paint and copy only
+  the stamps' rectangle; warm the paint pipeline in a load frame. Review run: wf_caff9782-7ab (its journal is under
+  this session's subagents/workflows folder; the lens results are quoted in NOTES.md where they changed the code).
+- **In flight** (all children of this session; message them, or read their branch):
+
+| package | session | branch | job |
+|---|---|---|---|
+| sand-verify | session_01R5Brhzhvw5vkJBjHV8VupT | ccr-b27f577a-uc4k9k-sand-verify | prove the sand fix: GRANULAR == 222, rest-ab on every place/level, rehearsals |
+| cloud-marks | session_01R5BrhzACD31DCFTKirbZAS | ccr-b27f577a-uc4k9k-cloud-marks | told to merge f36d6f3, then: no-compile and place-change with a power stamping, pictures at 1/3/5 min and from flight, marked-vs-plain cost ratio, rectangle painting if the ratio is over 1.1 |
+| regression | session_01R5Bri2hZujvNvXw5MqNKeA | ccr-b27f577a-uc4k9k-regression | still-ab vs 426, no-compile, place-change, rehearsals, costs (on 43c405f: rerun the cloud parts on f36d6f3) |
+| cloud-light | session_01R5Bri1nfxds7WtanPg7eJA | ccr-b27f577a-uc4k9k-cloud-light | DONE, nothing shipped: no cheaper sunlight met the bar (>= 0.1 ms, no visible change). Its counts and pictures are in notes/cloud-light.md (merged). Where the reads go: the weather read at every step in the slab, 10-30 a ray; skipping empty sky would be its own package |
+| physics search 1 | session_01R5Bri4Sw8iG13TGFRxdYsR | ccr-b27f577a-uc4k9k-physics-water-wind | the owner asked for two sessions searching GitHub for physics ideas, with the security checks: water, wind, air, weather; report tools/workflows/physics-repos-water-wind.md |
+| physics search 2 | session_01R5Bri1pZKMeskogUE3mkiG | ccr-b27f577a-uc4k9k-physics-ground | the same for the ground and everything else; report tools/workflows/physics-repos-ground.md |
+| cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | the owner asked for different clouds from GitHub that fit the game better (their picture: flat, lens-shaped, grainy-rimmed, evenly white); same security rules; report tools/workflows/cloud-repos-2.md |
+
+- **Next:** fold the sessions' results as they arrive (merge the three reports, tell the owner the top picks in
+  plain words; third-party code is never copied or run, ideas only); do the review nits; merge cloud-light if it
+  earns it; regression on the merged head; republish; read the owner's Quick check.
+- **sand-rest (d9b6afb) must not be merged as it is**: it builds on the granCell + barrier form that cost 6x on the
+  phone; a redesign would decide rest in a separate small pass.
+- New child sessions: the owner asked for the newest model at extra-high effort and allowed multi-agent workflows.
+
+## EARLIER (2026-12-03, late): the owner stopped the rounds; build 426 published
 The owner asked to compile everything finished into a playable link and stop everything else. Done:
 - **Stopped**: the round-3 plan workflow (it had not finished), the branch monitor, and the sessions still at work
   (sand-rest, its two reviewers, the look-far sceptic) were interrupted. Rounds 3 and 4 did not run.
@@ -78,7 +124,9 @@ The owner asked to compile everything finished into a playable link and stop eve
   6. After the last merge: an integration-review session (how the merged packages interact) and a look-panel
      session (pictures of the published build against the new one, every place). Fix what they confirm.
   7. Regression, fold `notes/*.md` into NOTES.md (as round 1's were), update this file, publish.
-- The cloud height (afar-1) is a taste question for the owner: do not change it.
+- The cloud height (afar-1): answered by the owner on 2026-12-04 ("way too high, bring them down relative to the
+  ground"): the base came down to 370-490 m over the ground (`CLOUD_LIFT`, `CLOUD_BASE_K` in wgsl/common.js). Higher
+  or lower from here is one figure; ask the owner how it looks.
 
 ## Coordinator changed (2026-12-03 10:40 UTC)
 A new coordinating session, `session_01R5Bri2bX21ZErPTnAC9z8G`, took over from `session_01XG1DZ5MJv2pKy4j7GKba5H`

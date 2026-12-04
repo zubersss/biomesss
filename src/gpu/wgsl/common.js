@@ -1,5 +1,12 @@
 // WGSL shared by the drawing shaders.
 export const FRAME_FLOATS = 432;
+// How high the clouds stand (the owner, on build 434: "way too high, bring them down relative to the ground"; they
+// stood at 300 + 0.45 x the place's figure: 730 to 1090 m): their base is the ground they stand over (see
+// cloudground.js) + CLOUD_LIFT + CLOUD_BASE_K x the place's own figure (main.js CLOUDS): 370 to 490 m. And how far
+// under that a base can come: by the region and under a deck (CLOUD_DIP, the sum of the shares in cloudAtW), under
+// the middle of a storm, round a black hole. One set of figures for the engine and every shader that needs the
+// layer's floor.
+export const CLOUD_LIFT = 230, CLOUD_BASE_K = 0.15, CLOUD_DIP = 190, CLOUD_STORM_DIP = 260, CLOUD_HOLE_DIP = 160;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -276,7 +283,7 @@ fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
 // Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
 fn cloudShadow(world : vec3f) -> f32 {
   let sd = F.sunDir.xyz;
-  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
   let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
   let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
   return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
