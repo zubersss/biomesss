@@ -2374,16 +2374,16 @@ ${CLOUD_COMMON}
   }
   // rain being called down: the air over that spot is loaded with water
   let call = rainCalled(pos.xz) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  cloud += call * dt * 0.5;
+  cloud += call * dt;
   // vapour the air cannot hold turns to cloud; cloud in dry air turns back
   let cap = holds(pos.y);
   if (vap > cap) { let k = (vap - cap) * min(dt * 0.6, 1.0); vap -= k; cloud += k; }
   else { let k = min(cloud, (cap - vap) * min(dt * 0.05, 1.0)); cloud -= k; vap += k; }
   // heavy cloud rains out (the rain reaching the ground is added up by the next stage); where rain is called down
   // it rains out faster, so that what is called stays a heavy rain, not a flood (a whole-map storm settles at about
-  // 0.65 mm a second, a small one at about half that)
+  // 0.7 mm a second, a small one at about half that over its few columns)
   let heavy = max(cloud - 0.55 * (1.0 - 0.6 * call), 0.0);
-  cloud -= heavy * min(dt * (0.25 + 1.5 * call), 1.0);
+  cloud -= heavy * min(dt * (0.25 + 3.0 * call), 1.0);
   // sunlight: how much gets here through the cloud and smoke toward the sun
   var through = 0.0;
   let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);
@@ -2425,7 +2425,7 @@ ${CLOUD_COMMON}
   }
   // (under rain being called down the light is dimmed by up to a half besides: a storm's own dark, which its cloud,
   // a few columns wide and its shadow cast along the sun, does not always give the ground right under it)
-  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55) * (1.0 - 0.5 * call), cloud, smoke));
+  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
 }
 `;
 

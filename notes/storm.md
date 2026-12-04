@@ -95,3 +95,11 @@ marks map.
     seconds on and still rising: checking where it settles (a two-minute storm at several mm/s would flood the map).
 - The benchmark: a storm cast in a segment would live on into the next (and its flight); `Powers.endStorms()` is
   called by the benchmark's teleport to its next place, so the run's segments stay as they were.
+- Whole-map rain, measured (software GPU, prairie, held 5.2 s then let go, the sky map read every 30 steps): before
+  the change below it was still rising after 10 s (0.26, 0.72, 1.29, 1.70, 2.06, 2.30, 2.51, 2.66 mm/s from 3 s on;
+  98,500 m3 on the window in 10 s). Why: the CLOUDS stage loads the air with `call x 0.5` a second and rains out a
+  quarter of the excess a second, so the excess (which SKY2D reports as rain) settles at twice the call per layer:
+  about 4.5 x call mm/s over the 14 layers, i.e. a two-minute whole-map storm would put half a metre of water on the
+  map. Changed (one figure in the CLOUDS stage): rain called down rains out faster, `0.25 + 1.5 x call` a second
+  instead of 0.25, so the excess settles at `0.5 call / (0.25 + 1.5 call)` per layer: about 0.65 mm/s under a full
+  wide storm, 0.5 mm/s under a 50 m one (a few columns), with the onset as fast as before.
