@@ -2421,7 +2421,9 @@ ${CLOUD_COMMON}
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
     shade += s.y * 1.6 + s.z * 0.8;
   }
-  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55), cloud, smoke));
+  // (under rain being called down the light is dimmed by up to a half besides: a storm's own dark, which its cloud,
+  // a few columns wide and its shadow cast along the sun, does not always give the ground right under it)
+  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55) * (1.0 - 0.5 * call), cloud, smoke));
 }
 `;
 

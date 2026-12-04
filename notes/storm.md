@@ -84,3 +84,14 @@ marks map.
 
 - Recovered work applied and merged with build 479; unit tests pass (powers, storm, flight, governor, lod,
   cloud-forms).
+- First pictures (prairie, software GPU, 1204 x 540, held 5.2 s at full then 30 steps by itself):
+  - 50 m, aim 60 m ahead: rain streaks round the eye, the old tower's grey over the left of the sky, 4 bolts in
+    6 s, petals and seeds blown off by the gusts (16 m/s). Sky-map rain 0.2 mm/s held, 0.4 mm/s by itself, over 3-4
+    columns (64 m each). The ground under it stayed fully sunlit (sky-map light 1.0 at the storm's middle): its cloud
+    is a few columns wide and its shadow falls along the sun, off to the side. Fixed: SKY2D now dims the light by up
+    to a half where rain is called down (one figure in its store line, no new work).
+  - Whole map: dark grey sky, rain everywhere (7744 of 9216 sky columns: the whole air box over the map), light 0,
+    the ground wet everywhere after 36 steps, bolts at 20..250 m round the player. Rain 1.5 mm/s held, 2.0 mm/s six
+    seconds on and still rising: checking where it settles (a two-minute storm at several mm/s would flood the map).
+- The benchmark: a storm cast in a segment would live on into the next (and its flight); `Powers.endStorms()` is
+  called by the benchmark's teleport to its next place, so the run's segments stay as they were.
