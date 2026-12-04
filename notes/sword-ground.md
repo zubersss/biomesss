@@ -3,7 +3,6 @@
 Branch `ccr-b27f577a-uc4k9k-sword-ground`, from the development branch at 66d9448 (build 507). Built to
 tools/workflows/sword/DESIGN.md 3.5, 3.6, 3.8, 3.11, 10, 12 and sword-common.txt (the interfaces).
 
-Work in progress: this file is written as the work goes.
 
 ## What is built
 
@@ -201,3 +200,37 @@ The fix, kept small:
   its core uncarved during the 20 s hold (loose cells wait for the release, as designed), so the field's floor was the
   surface and the cleft drew shallow for 20 s. Fixed: before the release a carved record's floor is never above the
   floor it is cut to (min(H at the middle, min(lower rim - depth, R_A0))); after it, the field's own.
+
+## Pictures (notes/sword-ground/, 1204 x 540)
+
+prairie-oneline-2m, prairie-splitter-rim, prairie-splitter-300m, prairie-inside-cleft-3m (the eye 3 m below the rim
+of a 600 m Heaven Splitter: exact walls, the sky through the opening, the player inside), prairie-skypiercer,
+prairie-leveller (the shelf's cap with planing lines), prairie-whole-map-after-move (a whole-map line running on into
+new ground after a window move), prairie-pending (a pending cut's pale hairline), desert-range-split (the range cut to
+its foot, strata in the walls), desert-water-parted, desert-water-closed, desert-sand-12s, snow-oneline-2m,
+snow-splitter-rim, snow-inside-cleft-3m, snow-leveller.
+
+## What the owner's Quick check should show
+
+The Quick check has no Sword segment (sword-core's `&benchsword` adds one); its numbers should be as before: with no
+cut nothing of this package runs (no pass, no draw, no upload).
+
+## Risks for the phone
+
+- The carve's cost is estimated from the software GPU (115 x, from the light and wind stages in the same frames), not
+  measured on the phone: watch "pass: sword cuts" in the benchmark; lower `cuts.frameTiles` if a frame runs over.
+- The faces' fragment work is unmeasured here (the software GPU does not stamp render passes): 2 draws, pixels of slots
+  and caps only, discard only for the dithered fades and the cap's test, no frag_depth. Watch 'pass: picture' with
+  many cuts in view, and from inside a cleft.
+- The half-plane line runs in every stage's timeAt while a time brush exists: within noise here, water flux +8 % and
+  particles +9 % in one run; check on the phone's stage timer with a Time Cut alive.
+- A whole-window Leveller's level caps: up to about 2300 tiles of 64 m, culled by view and by the built ground above
+  the plane; each a discard test where nothing was cut.
+
+## Not finished
+
+- LOD over cuts (above): the land's coarse mesh sags round carved cuts seen from the air, and shows bits of its own
+  trench from deep inside a cleft. A later package, queued by the coordinator.
+- 30 s of sand in a test (12 s measured; `&sandlong` runs to 30 s, too slow here).
+- The rewind picture and the slope-from-downhill picture were not taken (the scenes exist in sword-cuts.js: `rewind`;
+  the slope check was judged from the range split and the hill pictures only).
