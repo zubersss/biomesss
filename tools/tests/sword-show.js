@@ -75,12 +75,12 @@ const V = {
     const c = [pl.x, pl.y + 1.1, pl.z], b0 = Math.atan2(fwd()[1], fwd()[0]);
     fx(FX_ARC, 0.32, 1, 0.5, c, [8, b0 - 1.4, 2.8], [0.5, 0, 0]);
     await swing(1, 2, 0.55); await shot('crescent');
-    clear(); view(yaw0, 0.75, 40, 0.2);
-    const c2 = [pl.x, pl.y + 4, pl.z];
-    fx(FX_ARC, 0.5, 2, 3, c2, [40, b0 - 2.2, 4.4], [3, 0, 0]);
-    fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 4, pl.z], [40, 0, 0]);
+    clear(); view(yaw0, 0.6, 30, 0.2);
+    const c2 = [pl.x, pl.y + 12, pl.z];
+    fx(FX_ARC, 0.5, 2, 3, c2, [30, b0 - 2.2, 4.4], [3, 0, 0]);
+    fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 12, pl.z], [30, 0, 0]);
     const f = fwd(), r = right();
-    fx(FX_SPARKS, 0.3, 2, 3, [pl.x + f[0] * 40 - r[0] * 20, pl.y + 4, pl.z + f[1] * 40 - r[1] * 20], [pl.x + f[0] * 40 + r[0] * 20, pl.y + 4, pl.z + f[1] * 40 + r[1] * 20], [0, 0, 0], 0.7);
+    fx(FX_SPARKS, 0.3, 2, 3, [pl.x + f[0] * 30 - r[0] * 20, pl.y + 12, pl.z + f[1] * 30 - r[1] * 20], [pl.x + f[0] * 30 + r[0] * 20, pl.y + 12, pl.z + f[1] * 30 + r[1] * 20], [0, 0, 0], 0.7);
     await swing(2, 2, 0.55); await shot('leveller');
   },
   // twelve gold swords in a turning ring 12 m round a point that runs across 40 m ahead

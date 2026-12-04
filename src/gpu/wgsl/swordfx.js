@@ -148,12 +148,13 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let col = v.col.rgb; let L = v.col.a; let age = v.q.x; let gold = v.q.y > 1.5;
   let x = abs(v.uv.y); let t = v.uv.x;
+  let wc = select(vec3f(1.0), vec3f(1.0, 0.78, 0.42), gold);   // the white of the core: warm in realm II
   let ft = fwidth(t);                                // (before the branches: derivatives want them all alike)
   switch v.kind {
     case 0u: {                                       // slash: core and glow
       let core = 1.0 - smoothstep(v.q.w * 0.5, v.q.w, x);
       let glow = exp(-x * x * 5.0);
-      return vec4f((vec3f(1.0) * core * 5.0 + col * (core * 3.0 + glow * 0.7)) * L, 0.0);
+      return vec4f((wc * core * 4.0 + col * (core * 3.0 + glow * 0.8)) * L, 0.0);
     }
     case 1u: {                                       // the phantom blade: black edge, gold-white body
       let up = v.uv.y * 0.5 + 0.5;                   // 0 at the edge, 1 at the spine
@@ -209,7 +210,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     case 9u: {                                       // the level arc, its leading edge brightest while it sweeps
       let a = 1.0 - x;
       let lead = smoothstep(0.8, 1.0, t) * (1.0 - step(1.0, v.q.w));
-      return vec4f((col * (a * a * 2.6) + vec3f(2.0) * a * a * a * (0.5 + 2.0 * lead)) * L, 0.0);
+      return vec4f((col * (a * a * 2.6) + wc * a * a * a * (0.3 + 2.0 * lead)) * L, 0.0);
     }
     default: { return vec4f(0.0); }
   }
