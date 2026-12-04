@@ -1,0 +1,166 @@
+{
+ "review": "combined Sword, code lenses (wf_be4b2d39-5c0) on sword-all fd9fc66",
+ "package": "things",
+ "findings": [
+  {
+   "id": "things-1",
+   "title": "The 512-tree pool overflows on big strokes: tops vanish without falling, and upright-cut halves are frozen standing as 'stumps'",
+   "severity": "major",
+   "where": "src/gpu/plants.js:1011-1027 (_takeTree / _addStump), taken at 987",
+   "failing_case": "I ran levelstats.mjs on the home window with seed 7. A whole-window Mountain Leveller crosses up to 1446 trees in the desert (plane at 27 m), 949 in the snow (115 m) and 935 in the prairie (46 m). The pool holds 512 (MAX_CUT_TREES). At TAKE_MOST 64 hits a frame it is full after 8 frames. From then on _takeTree evicts L[_treeHead] about 0.27 s after the tree was taken, while it is still inside STILL 0.25 + V_DELAY or the 1.6 s FALL_T. Level cuts: about 934 desert tops disappear at once. They never fall, and the design says an evicted top 'fades away'. Upright cuts (every LINE has falls=[1,1]): a whole-map One Line or Heaven Splitter through the snow crosses about 518 pines. Because mask&1 is set, the evicted tree's piece 0 goes to _addStump and is frozen by _rowOf at its current angle, which is about 0 during the delay. A vertical half-tree with half a crown is left standing for good, and its other half vanishes.",
+   "fix": "In _takeQueue/_takeTree, evict only a tree whose fall has finished (T.still, or T.t >= T.delay + FALL_T with its knock done). If the oldest tree has not finished, stop taking this frame and leave the hit in the queue (QUEUE is 16384). Trees then fall slightly later instead of vanishing. Raising MAX_CUT_TREES to 1024-2048 is optional (cutBuf grows by 80 B per piece). Keep sending piece 0 to the stump list: after a finished fall it is either a real stump or a lying half at its final angle. The reviewer's 'never put an upright piece in the stump list' would make those lying halves vanish, so it is not needed. Fading evicted lying tops is the design's wish and optional.",
+   "lens": "things",
+   "sceptic": "Real, and new in this branch. The pool holds MAX_CUT_TREES 512 and takes TAKE_MOST 64 hits a frame (plants.js:607, 612). When it is full, _takeTree (1011-1019) evicts the next tree in turn without checking whether its fall has finished. The top is dropped at once, although DESIGN 9.5 says it 'fades away'. Piece 0 is frozen into the stump rows by _rowOf at its current angle. I reran the reviewer's levelstats.mjs (copied to verify-things/levelstats.mjs; desert, snow, prairie) and got the same counts: 1446, 949 and 935 trees crossed. I also simulated it: verify-things/pool.mjs imports the real Plants and runs one stroke over 1200 trees. Result: 688 trees (1200 - 512) were evicted, all frozen at a fall angle under 0.2 rad. For a level cut that means 688 tops vanish without falling. For a line it means 688 upright half-trees stay standing for good while their other halves vanish. On the phone, TAKE_MS 0.4 ms can only lower the take rate. Even at about 9 hits a frame, evictions would still come before 0.25 + 1.6 s, so the failing case holds."
+  },
+  {
+   "id": "things-2",
+   "title": "A knock that reaches a half still in its stillness bakes it upright for good (mode 5), so the swarm leaves standing half-bodies",
+   "severity": "major",
+   "where": "src/game/folkcut.js:373-436 (_knockPieces bakes at 382; _bake at 431)",
+   "failing_case": "Ten-Thousand Swords: half 12, a record every 8 m at 90 m/s, so about one event every 2.7 frames and about 3 events covering each point. Event k cuts a wolf or a person (STILL 0.25 s + delay, R still identity). Event k+1 arrives within about 0.09 s. _knockPieces runs eventHits on the halves, then _bake(q), which copies the current P/M, sets mode=5, t=0, delay=0. Mode 5 holds R at identity and only falls. The halves never topple: they stand upright as half-bodies (people) or quarters (animals, after the pl2 split) and slide 2 m spinning only about the vertical. The same happens to an Iaido's halves (0.85 s hang) when any second stroke comes within the hang.",
+   "fix": "In _knockPieces, call _bake only for a half that has finished its own motion (mode 5, q.rest, or tau past its slide or topple). Otherwise keep its mode, delay and topple pivot, and fold any earlier push (kx, kz times the eased kt) into A0/px/pz before the new _knock so it does not snap back. The knock's offset and spin then add on top, as _half already applies them after the mode's pose. The animal split's second plane, taken from q.M, is already right. Alternative: when a baked half is still upright (|M[4]| > 0.7), have mode 5 start a topple about the knock direction.",
+   "lens": "things",
+   "sceptic": "Real, and new. _knockPieces (folkcut.js:382) calls _bake on any half it reaches, still or toppling. _bake sets mode 5, t 0 and delay 0, and in mode 5 _half holds R at identity and only lets the half fall. Simulated with verify-things/halves.mjs, which drives the real FolkCut with hand-made events. One half-12 line through a person: after 5 s both halves are in mode 3 with up-axis y 0.12 (toppled). The same line plus a second half-12 line 8 m on, 0.1 s later (the swarm's spacing at 90 m/s): both halves are in mode 5 with up-axis y 1.00, standing upright for good. Ten-Thousand Swords covers each point about 3 times, so nearly every swarm-cut creature ends like this."
+  },
+  {
+   "id": "things-4",
+   "title": "Sleeping villages ignore cuts, and woken houses are placed from the as-built map, so they float above levelled or carved ground",
+   "severity": "major",
+   "where": "src/game/folk.js:287 (_fits), 719-721 (_wake places at g.hi - 0.15)",
+   "failing_case": "A Mountain Leveller of 300 m planes a hilltop village; its houses become rubble at V_Y. The player flies more than 1500 m away (FAR), so the village sleeps, then comes back. _wake calls _fits, which reads map heights 'as built', not Sword.floorAt, so the houses come back whole or as rubble at the old hilltop height, floating in the air above the shelf. Likewise, a whole-map Leveller or Heaven Splitter never reaches villages beyond NEAR 1100 m (only woken houses are tested in _cutEvent). When the player later arrives, those villages stand whole and floating over the planed or carved ground. DESIGN.md does not mention this.",
+   "fix": "In _wake, read the floor with sword.floorAt(hx, hz, g.hi, true), or give the reader an h that includes it. Where the floor is more than about 1 m below the built height, place the house at the floor and set damage 1, as _cutEvent does for a house wholly above a level cut. If houseFits fails on the new ground, skip the house. Recording every event into sleeping villages' state is not needed for this.",
+   "lens": "things",
+   "sceptic": "Real, and new with the Sword's large ground changes. _wake (folk.js:719-721) places each house at g.hi - 0.15 from _fits, which calls houseFits(this._reader()), whose h is map.solidAt. That is map.ground as built plus cover; nothing in src writes map.ground (checked with grep), and the cuts live only in the records and the GPU field. _cutEvent tests only this.houses, which are the awake villages' houses. DESIGN.md says nothing about sleeping villages. So a village planed while awake keeps damage 1 when it sleeps but comes back as rubble at the old height, floating. Villages asleep when a whole-window Leveller or Heaven Splitter lands wake whole, at the built height, above the cut ground."
+  },
+  {
+   "id": "integration-01",
+   "title": "After a window move, Reset and rewind cannot stand cut trees, stumps or hidden bushes up again. The built sizes kept aside are taken from places that are already zeroed.",
+   "severity": "major",
+   "where": "src/gpu/plants.js:816-821 (_shadow) with reapplyCuts, clearCuts and _restore; src/world/stream.js:250 and 266 (movePlants copies d[q*4+2] from the current map.plants)",
+   "failing_case": "The Sword zeroes cut plants in map.plants.data itself. On a window move, movePlants copies those zeroed sizes into the new places. plants.reload then calls reapplyCuts, which calls _shadow(pl), and _shadow rebuilds _size0 from pl.data, so every cut plant still in the window gets _size0 = 0. Clear Cuts on Reset (DESIGN 11) then writes 0 back, and so does _restore on rewind (DESIGN 9.5). I reproduced this against the worktree's own modules (scratch plants-move-reset.mjs): a tree of size 1.5, cut by an E_CUT LINE, then the window moved 384 m with the tree still inside it. Before the move, Reset gives 1.5 (the control). After the move: size0 = 0; rewind gives size 0, and since T.on goes false its pieces are dropped too, so the tree vanishes completely; Reset gives size 0 against a built size of 1.5. An uncut tree nearby keeps 1.2. In play: cut a few trees, walk or fly about 400 m so the window moves while they are still in it, then press Reset ('The world is as it was.'). Those trees, stumps and bushes stay invisible, with no stump or top drawn, until they stream out of the window and back in.",
+   "fix": "Keep each record's built size outside map.plants.data. Write it when the hit is recorded (T.size0 on the cut tree, plus a Float32Array of sizes for stumps and one for hidden plants, all made at load), and have _restore and clearCuts use the record's own size, not _size0[i]. The other option is to read the old _size0[T.i] (and the stump and hidden indices) in reapplyCuts before calling _shadow, because _shadow overwrites _size0 in place, then write it to _size0[newI] after each record is found again. Either fix is small. The finding's third option, zeroing a separate draw copy, is not minimal: plants.js:817-818 says the zeroes are in the places on purpose so that sword.aimAt passes through cut trunks, and that would break. Add a sword-things test: cut, move the window with the tree still inside, then check Reset, rewind and bloom each give back the built size.",
+   "lens": "integration",
+   "sceptic": "Confirmed in the code and by running it. The cut-tree system (_size0, _shadow, reapplyCuts, clearCuts, _restore) is new on this branch: 8f2a079's plants.js has none of it. _setSize writes the zeroes into this._data, which is pl.data, which is map.plants.data. stream.prepare (stream.js:250) runs movePlants over map.plants a few frames before the move, so a cut plant's size of 0 is copied into the new window's plants (movePlants copies d[q*4+2]). After the move, engine.shift calls plants.reload(map.plants), then reapplyCuts, then _shadow(this._pl). _shadow refills _size0 in place from the new pl.data (plants.js:819-821), so every cut tree, stump and hidden plant still in the window gets _size0 = 0. clearCuts (plants.js:1212) and _restore (plants.js:1126) then write that 0 back. Reset (main.js:669) does not reload map.plants, so nothing else puts the size back. Commands: (1) node review-sword/integration/plants-move-reset.mjs <wt>: control Reset 1.5; after the move size0 0, rewind 0, Reset 0; the uncut tree keeps 1.2. (2) My own script /tmp/claude-0/s/755881504675/scratchpad/review-sword/verify-integration/v01-move-reset.mjs, which skips the integration script's 'put the cut back' step and runs rewind through the real cutTrees -> _comeBack path. Without a move: Reset and rewind both give 1.5. After a 384 m move: Reset gives size0 0, size 0; rewind gives size 0, restored 1, cut trees on 0, pieces 0, so the tree disappears completely. The window moves once the player is 384 m (STEP) from its middle, so 'about 400 m' is right. Bloom (kind 9, 2 s) also goes through _restore and is hit the same way. The owner would see this in play: Reset says 'The world is as it was.' and leaves trees missing, and rewinding a cut tree makes it vanish. Major is fair; it does not break play as a whole, so it is not a blocker."
+  },
+  {
+   "id": "spec-4",
+   "title": "Houses of villages that are not awake (beyond 1100 m) are never cut, and re-woken houses ignore the Sword's cuts and float",
+   "severity": "major",
+   "where": "src/game/folkcut.js:139 (only folk.houses, the awake villages); src/game/folk.js:149 (NEAR 1100 / FAR 1500), src/game/folk.js:721 (_wake places houses at g.hi from map.solidAt, which ignores the carve and the planing; src/game/villages.js:352-359), src/game/folk.js:1733 (far houses drawn whole on the live field)",
+   "failing_case": "A whole-map Heaven Splitter or a whole-map Mountain Leveller (slider at the top: 'the most powerful' move) across the ~3 km window, with a village 1.2 to 1.5 km away. That village's houses are drawn from its layout, not in folk.houses, so they are not cut, not made rubble, and not blamed. Their far boxes sit whole on the carved or planed field. When the player comes within 1100 m, _wake builds the houses at the built map's height: whole houses stand over the cleft or float above the shelf by however much was planed. Houses of an awake village cut by a Leveller come back the same way after the player goes beyond 1500 m and returns: as damage-1 rubble at the old height, floating above the shelf.",
+   "fix": "On wake, use a reader whose h is sword.floorAt(x, z, map.solidAt(x, z), true). That puts houses on the shelf and cleft floor, and the 3.5 m rule then drops houses that straddle a cleft. In FolkCut.sever, also test the layout houses of asleep villages inside the window against each E_CUT event and set this.state.get(v.id).damage[i] = 1, so both the far drawing and a later wake show them broken. Caveat: floorAt forgets records that have been folded or healed, while the GPU field keeps the carve.",
+   "lens": "spec",
+   "sceptic": "Confirmed in the code. FolkCut._cutEvent only loops over F.houses, which holds the awake villages only (NEAR 1100 / FAR 1500 in folk.js). Villages that are asleep are drawn by _fillVillages from their layout (Fa[o+1] = 0, placed by groundY on the GPU's live field), so they sit whole on a carved or planed field and are never cut or damaged. _wake places houses at houseFits(this._reader()).hi, and the reader's h is map.solidAt: the built ground plus the coarse sand/snow/ice readback. It does not see the carve or the planing. Houses therefore wake whole over a cleft (the 3.5 m footprint test reads built ground) or float above a planed shelf. For awake villages, a house dropped onto the shelf as rubble by a Leveller (h.y = V_Y, damage 1) has its damage saved by _sleep but not its height, so after the player leaves past 1500 m and returns, the rubble comes back at the built height, floating. The design does not cover this; it is new with the Sword. Seeing it takes a large or whole-map cut and then a walk to the village, but floating houses are obvious. Major is fair."
+  },
+  {
+   "id": "things-3",
+   "title": "A house the plane misses but the hit radius reaches is hidden and replaced by an uncut whole copy or nothing; there is no move-the-plane-through-the-middle step",
+   "severity": "minor",
+   "where": "src/game/folkcut.js:139-149 (_cutEvent houses) and 301 (_cutHouse)",
+   "failing_case": "(a) A Sky Piercer (SHAFT, radius 15 m, plane through the centre along the view) dropped on a village. Every house within about 15 + 0.42*diag m counts as hit, but for most of them the vertical plane through the shaft centre does not cross the box. _cutHouse hides the house and makes two halves. One half discards everything; the other keeps the whole house, which sinks 1 m and turns to rubble. The house is never visibly cut. (b) A One Line parallel to the long side of a 6x5 house, 2.6-3.2 m from its centre: inside 0.42*hypot(6,5) = 3.28 m but outside the 2.5 m half-depth. Same result. Creatures (_cutCreature line 169) and trees both move the plane when |dc| > 0.95*reach; houses do not.",
+   "fix": "For a thin plane (a LINE with half < 1.2, or the Iaido), test the box exactly. Put the normal in the house frame; if |dc| > |n.x|*w/2 + |n.z|*d/2 + |n.y|*(hh+2.5)/2, the house is not hit and stays whole. For a SHAFT, move pl[3] by dc so the plane passes through the middle, as _cutCreature does. Moving the plane for a thin One Line that visibly missed would wrongly cut the house, so do not apply the move to lines.",
+   "lens": "things",
+   "sceptic": "Real, but major overstates it. Simulated with verify-things/house.mjs: a One Line 2.8 m and 3.2 m from the middle of a 6 x 5 house, along its long side (half-depth 2.5), still counts as a hit. The house is hidden with damage 1, and its two halves keep 8 and 0 of the box's 8 corners: one whole copy and one empty one. At 2.0 m the split is 4 and 4. House w and d are full extents (sword.js _rayBox uses w/2), so r = 0.42*hyp(w, d) does reach past the box. Sky Piercer houses whose box the centre plane misses get the same treatment. What the player sees: a whole house sinks 1 m over 8 s, then turns to rubble. That is a quiet oddity in a 0.8 m band beside thin lines, and next to a 30 m shaft a destroyed house is plausible. Houses also never follow carved ground, but that belongs with things-4."
+  },
+  {
+   "id": "things-5",
+   "title": "Resting halves count their age twice, so LIFE 600 s becomes about 320 s and they pop out with no fade",
+   "severity": "minor",
+   "where": "src/game/folkcut.js:542-543 (bodies) with _half's q.age += dt0",
+   "failing_case": "A half comes to rest. On 7 of every 8 frames line 542 does q.age += dt and q.restDt += dt. On the 8th frame _half(q, restDt + dt) adds the whole restDt + dt to q.age again. After it comes to rest (about 40 s), age grows at about 2x real time, so a half put down at t=0 passes LIFE 600 at about t=320 s and is removed (q.on=false) in a single frame.",
+   "fix": "Remove q.age += dt from the skip branch at line 542, and keep q.restDt += dt. _half then adds the whole interval once.",
+   "lens": "things",
+   "sceptic": "Real, and new. In folkcut.js:542, every skipped frame adds dt to both q.age and q.restDt. Then 543 passes restDt + dt to _half, which adds it to q.age again (554). Simulated with verify-things/halves.mjs: a person's resting halves were removed after 322 s of play instead of LIFE 600, in one frame with no fade. (Rest begins about 3-4 s after the cut, not 40 s as the finding says, but the result is the same.)"
+  },
+  {
+   "id": "things-6",
+   "title": "Once there are 4096 stumps, the oldest stump's tree is restored to full size instead of only dropping the stump",
+   "severity": "minor",
+   "where": "src/gpu/plants.js:1021-1023 (_addStump -> _restoreStump at 1129)",
+   "failing_case": "In the snow (11269 pines in the home window), more than 4608 cut pines (512 pieces in flight + 4096 stumps). This is a few whole-map lines or one Leveller pass plus a swarm run. When the stump list wraps, _restoreStump(s) calls _restore, which writes _size0 back into map.plants.data. The earliest cut pines stand whole again where the player saw them fall. DESIGN.md says only 'the oldest stump goes'.",
+   "fix": "On wrap, drop the oldest stump's row (set _stumpKi[s] = -1 and _stumpsDirty) without calling _restore, so the plant's size stays 0. Reset still restores every size from _size0. Do the same for the hidden-plant wrap at line 982.",
+   "lens": "things",
+   "sceptic": "Real, and new. When the stump list wraps, _addStump calls _restoreStump, which calls _restore and writes _size0 back (plants.js:1023, 1123-1129). Simulated with verify-things/pool.mjs on 5000 cut trees: 392 trees (5000 - 512 - 4096) stand whole again. DESIGN 9.5 only says 'the oldest stump goes'. The small-plant list has the same pattern: past 8192 hidden plants, _restoreHidden at line 982 brings the oldest bush back. Reaching this takes more than 4608 cut trees, so it is rare."
+  },
+  {
+   "id": "things-7",
+   "title": "A second cut on a house half or a standing stump trims the far side away instead of splitting it; lying tops are never cut. The notes do not mention this departure from DESIGN 5.11/9.1/9.5",
+   "severity": "minor",
+   "where": "src/game/folkcut.js:392-405 (house halves in _knockPieces); src/gpu/plants.js:1066-1090 (_knockPieces, pl2 only for !T.falls[p])",
+   "failing_case": "A house is cut by One Line, then a second One Line crosses one of its halves. Only pl2 is set (keeping the side its middle is on) and x0 is pushed 2 m. No new entry is made, so the other part vanishes without a trace. Under Ten-Thousand Swords a house quickly becomes a quarter with three quarters missing. The same happens to a stump crossed again: the far part disappears. A felled top lying on the ground is never tested at all, so a second stroke passes through it.",
+   "fix": "Take a free house-half entry (or tree entry) for the far side with the flipped plane, as _take already does for animal halves, and fall back to trimming only when the pool is full. Or write the departure and its reason into the notes and DESIGN 9.1/9.5.",
+   "lens": "things",
+   "sceptic": "Real for house halves and standing stumps. A second cut on a house half only sets pl2 and pushes x0 2 m (folkcut.js:398-403); a stump only gets P2 (plants.js:1086-1089). No new entry is made, so the far side vanishes, which departs from DESIGN 9.1 step 5 and 9.5. Two claims overstate it. Under a swarm, about half of each house is lost (two quarters kept, not three quarters missing), and only until the 8 s swap to rubble. 'A lying top is never tested' is wrong: plants.js:1072-1084 tests lying tops at their place along the fall and knocks them 2 m. They are knocked but not split. The notes say only that house halves 'take a second plane and are pushed' (line 27) and that 'a stump is cut once more' (line 117); the decisions section does not flag the trimming as a departure."
+  },
+  {
+   "id": "things-8",
+   "title": "Folk hiding inside a house that is cut in half come out unharmed",
+   "severity": "minor",
+   "where": "src/game/folkcut.js:129 (_cutEvent: if (c.gone || c.hidden) continue)",
+   "failing_case": "A villager hides in a house (c.hidden). A One Line cuts that house in two and both halves fall away. The creature loop skips hidden folk, so the villager is not cut. When _hidden ends it walks out of a house that no longer exists, whole. Folk-blame still counts the house damage, but the person who was visibly inside the cut is spared.",
+   "fix": "For each house that is cut, cut its hidden occupants (c.inside === h) with the house's plane at the house centre before they are put out. Or at least hurt them as they come out.",
+   "lens": "things",
+   "sceptic": "Real. _cutEvent skips hidden creatures (folkcut.js:129). On the next frame, _hidden (folk.js:1032) sees h.damage = 1 > 0.5 and places the villager beside the house, whole and alarmed. This follows the game's existing rule that occupants come out at once when a house burns or falls, and DESIGN is silent on it, so it is a gap closer to an enhancement than a defect."
+  },
+  {
+   "id": "things-10",
+   "title": "A level cut just above the feet is moved to the creature's middle, so a person is cut at the waist instead of the ankles",
+   "severity": "minor",
+   "where": "src/game/folkcut.js:166-169 (_cutCreature: if (Math.abs(dc) > reach * 0.95) pl[3] -= dc)",
+   "failing_case": "A LEVEL event with V_Y between c.y + 0.02 (it passes the 'wholly above' skip) and about c.y + 0.045, at a person of height H > 1.2 m. dc = V_Y - (c.y + H/2) is about -0.58 to -0.6, and reach for a horizontal plane = |ny|*B.height*0.5*s is about 0.6. So |dc| > 0.95*reach, and the plane is moved by dc to the middle: the person is cut at the waist, although the Leveller's shelf passes through their ankles.",
+   "fix": "Move the plane only when it is not horizontal: if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > reach * 0.95) pl[3] -= dc. The trees already use this gate (plants.js:952).",
+   "lens": "things",
+   "sceptic": "Real, and wider than the finding says. A person's middle is at 1.15 m, not H/2 (folkBody: height 1.74, middle 1.15), and reach = 0.87*s. So any level plane from 0.02 m to about 0.32*s m above the feet has |dc| > 0.95*reach and is moved to 1.15 m, chest height. Simulated with verify-things/halves.mjs: planes at 0.05, 0.2 and 0.3 m are cut at 1.15 m; planes at 0.35, 0.5 and 1.0 m are cut where they are. The owner would still just see people cut, so it stays minor."
+  },
+  {
+   "id": "things-11",
+   "title": "Cut tree pieces and stumps are drawn with the full tree mesh, with no culling and no governor step",
+   "severity": "minor",
+   "where": "src/gpu/plants.js:1133 (_stageCuts) and 1178 (drawCut)",
+   "failing_case": "After mass cuts in the snow there can be up to 1024 pieces (512 trees x 2) plus 4096 stumps. drawCut draws K.indexCount (the whole near pine mesh, 72 verts / 62 tris, crown included) for every row, every frame, even rows behind the camera or kilometres away. The plane discard runs per pixel (late-Z on tile GPUs). That is about 5120 x 72 vertex invocations plus overdraw each frame, which the governor cannot turn down. The main PLANTS draw culls by chunk, reach and view.",
+   "fix": "While staging, cull rows on the CPU by view and reach. Stumps change only when the list or the window changes, so cull them per chunk or once per stage. Use the kind's far mesh beyond k.far.beyond, as the main draw does. A short stump mesh is optional.",
+   "lens": "things",
+   "sceptic": "Partly real. drawCut (plants.js:1178-1191) draws every piece and stump row with the kind's near mesh, with no CPU view or reach cull and no far mesh. Two claims overstate it. The cut twin keeps the PLANTS vertex shader's let-go (plants.js:269-271, scaled by the governor's F.fine.w), so far pieces are collapsed before raster and the governor's let-go does reach them. Rows behind the camera are clipped, so they cost vertex work only. What remains: vertex invocations for every row every frame, and near stumps rasterising their whole crown just to discard it. In the desert it is worse than the pine estimate: the palm mesh is 326 verts / 395 tris per row (reviewer's meshcount2.mjs), so a whole-window Leveller's ~2000 rows are about 650k vertices a frame. Unmeasured on the phone; worth a timing."
+  },
+  {
+   "id": "integration-03",
+   "title": "The engine calls plants.drawCut without the frame counter, so the draw and triangle counts miss the cut tree pieces and stumps.",
+   "severity": "minor",
+   "where": "src/gpu/engine.js:563 (this.plants.drawCut?.(mp);) against src/gpu/plants.js:1178-1191 (drawCut(pass, c) counts only if c is given)",
+   "failing_case": "With cut trees in view, plants.drawCut issues up to 2 drawIndexed calls per tree kind (pieces and stumps), each instanced over up to 1024 pieces and 4096 stumps. c.draws and c.tris do not include any of them, so the HUD, the bench report and the per-part costs under-count the Sword's tree cost. The folk call on the same line passes c, and notes/sword-things.md says drawCut(pass, c) counts draws when given c.",
+   "fix": "engine.js:563: this.plants.drawCut?.(mp, c);",
+   "lens": "integration",
+   "sceptic": "Confirmed. engine.js:563 calls this.plants.drawCut?.(mp) with no counter. plants.drawCut (plants.js:1178-1191) adds to c.draws and c.tris only when c is given, and the engine never adds plants.cutDraws anywhere: cutDraws appears only in plants.js and the sword-things tests. So the HUD, bench and per-part draw and triangle counts leave out up to 2 instanced draws per tree kind: the pieces (up to 1024, from MAX_CUT_TREES 512 x 2) and the stumps (up to 4096). The folk call on the same line passes c, and notes/sword-things.md:159 says drawCut counts into c when given it. Both drawCut functions are new on this branch. Only the reported counts are wrong; the picture and the phone's work are not affected, so minor is right."
+  },
+  {
+   "id": "integration-04",
+   "title": "gpu/folk.js drawCut makes a new closure on every frame while any cut halves exist.",
+   "severity": "minor",
+   "where": "src/gpu/folk.js:1234-1237 (const one = (pipe, m, buf, n, first, shown) => {...} inside drawCut)",
+   "failing_case": "For as long as cut bodies, houses or thrown things lie on the ground (N[0..4] > 0), every frame allocates one function object that captures pass and c. That is per-frame garbage in the main pass, in a file whose prepare paths are documented as making no garbage, and halves can lie there for a long time after a Swarm or Heaven Splitter through a village.",
+   "fix": "Turn 'one' into a method, for example _drawCutOne(pass, c, pipe, m, buf, n, first, shown), and call it five times, or write the five draws out inline. Nothing else changes.",
+   "lens": "integration",
+   "sceptic": "Confirmed. folk.js drawCut (lines 1231-1243, new on this branch) builds the arrow function 'one', which captures pass and c, on every call that gets past the early return. That is every frame while any cut halves exist (N[0..4] > 0) and folkNear is on. It breaks BRIEF.md:115 ('no garbage created per frame') and the 'makes no garbage' note on folk.js's per-frame paths (folk.js:898). The garbage is one function and its context a frame, about 100 B, so it costs almost nothing. Minor, close to a nit, is fair."
+  },
+  {
+   "id": "spec-8",
+   "title": "Clouds are cut as a broad, soft, scalloped burnt lane, not a clean cut",
+   "severity": "minor",
+   "where": "src/game/sword.js:402-406 (a stamp every 120 m, R 160 m), src/gpu/engine.js _cloudEdits (Sword stamps through the 64 m-texel marks map); DESIGN.md 8.6; notes/sword-show.md:74-78",
+   "failing_case": "A Heaven Splitter (15 m cleft) under the clouds burns a lane about 320 m wide with round, scalloped edges that fade over seconds. The owner asked for precise cuts 'of anything', the clouds in realm II included. The design knows: it asks clouds-new for a narrow line stamp. Also, there is no engine.cloudCut call yet, so when clouds-new replaces _cloudEdits, the Sword stops cutting clouds unless it is rewired.",
+   "fix": "No code change in this merge. Tell the owner that the cloud cut is a wide burnt lane for now. Add to the clouds-new merge checklist: wire sword.stamps, or a segment stamp (x0, z0, x1, z1, half-width, burn), into its cloud-cut interface, and check that a realm-II line still opens the clouds afterwards.",
+   "lens": "spec",
+   "sceptic": "Confirmed, but the design chose it and knows it. _stampLine puts a stamp every 120 m with R 160 and burn 1.5, each living 2 s, and engine._cloudEdits feeds up to 4 a frame into the 64 m-texel marks map. That gives a lane about 320 m wide with scalloped rims. DESIGN.md 8.6 and notes/sword-show.md say so and ask clouds-new for a segment stamp. There is no engine.cloudCut in src, so the clouds-new merge must rewire the Sword. That is a future risk, not a bug today. Minor is fair."
+  },
+  {
+   "id": "spec-9",
+   "title": "Lying animals and knocked-down people are hit as if standing, and their halves are drawn standing",
+   "severity": "minor",
+   "where": "src/game/folkcut.js:128-135 (hit test from c.y to c.y + standing height); notes/sword-things.md:175 ('Halves of a creature cut while lying are drawn standing')",
+   "failing_case": "A waist-high Crescent (feet + 1.1 m) through a herd lying at rest, or through villagers knocked down by wind or gravity. eventHits uses the standing height, so a body lying 0.5 m high is 'cut' by a plane that passes over it, and its two halves appear in the standing pose and then topple. Seen whenever the owner sweeps a resting herd.",
+   "fix": "The minimal fix: in _cutEvent, when c.state === 'down' or an animal is lying at rest, use a lying top (about B.width * scale, or roughly 0.5 m) as y1 in eventHits. Drawing the halves in the lying pose needs the cut-twin pose change and can wait.",
+   "lens": "spec",
+   "sceptic": "Confirmed. FolkCut._cutEvent tests every creature from c.y to c.y + B.height * scale, the standing height. folk.js has lying states: c.state === 'down' (knocked down) and animals lying at rest (action 5; the lying factor at folk.js:1012). So a waist-high level cut (feet + 1.1 m) counts as hitting a body lying lower than the plane. The halves are drawn standing; notes/sword-things.md lists this under 'Left open'. It shows up only when a resting herd or knocked-down folk are swept. Minor is fair."
+  }
+ ]
+}

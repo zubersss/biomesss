@@ -847,6 +847,8 @@ towers, non-numbers, how far the land moves). The simulation's side:
   clock, not chance, so a benchmark sees the same weather); dust devils rise only in lulls.
 - **The player**: deep snow is heavy going (about half speed at knee depth), soft sand gives going uphill; tall grass
   stays bent along the trail walked for a minute and a half.
+  (Round 5, ground-grass: the trail also parts to both sides along the slope of the stored brushed value, an idea
+  from Bonkahe/DetailEnviromentInteractions, MIT, (c) 2024 David House; and its fade is dithered so it really heals.)
 The maps' side (a helper agent; `tools/tests/maps-stats.mjs [desert|snow|prairie]` checks each against the rules):
 - **Settle** (`src/world/settle.js`, a work list): no loose layer stands steeper than the simulation lets it (desert
   sand 3,683 cells over tan 0.66 and four lone towers, snow 17,870 cells over 0.84: both now none), so nothing
@@ -3494,6 +3496,19 @@ Home screen" open it full screen with no browser bars at all.
 **To confirm on the phone's next Quick check:** 'sim: sand and snow' near 5 ms a run again; 'sim: water depth' a run
 (1.06 at build 426; it now reads one or two more texels per cell on dry tiles); 'pass: clouds' not above 426's 2.34
 ms with no marks.
+
+## Ground and grass ports (round 5, ground-grass; see notes/ground-grass.md)
+Ideas from other projects (ground-grass). Nothing was copied, so no licence notice is required; the credits in the
+code comments are a courtesy. Bonkahe/DetailEnviromentInteractions (MIT, (c) 2024 David House): grass parts along the
+slope of the stored trodden value (ours: central differences on the 0.25 m fine window, faded by the slope's size,
+per clump in compute). 2Retr0/GodotGrass (MIT, (c) 2024 Ethan Truong): the remap-then-square of the wind's waves, a
+generic curve. Noniv/snowflow_demo (MIT, (c) 2026 Maksymilian Dendura) and kirbycope/snow-deformation (MIT, (c) 2026
+Timothy Cope): the observation that slow fades below a half float's step stick or race (the fix uses our own
+dither16). Clocktown/CUDA-3D-Hydraulic-Erosion-Simulation-with-Layered-Stacks (MIT, (c) 2023 Max Nilles; Nilles,
+Guenther, Wagner, Mueller, VMV 2024, DOI 10.2312/vmv.20241211): rock cut under running water, gated by its sand cover.
+joshbrew/webgpu_hydraulic_thermal_erosion_Jako2011 (MIT, (c) 2026 Joshua Brewster): the cut limited to half the drop
+to the lowest neighbour and to the water's depth. Smooth shores are our own logic. The licences were read (not the
+code run) from raw.githubusercontent.com/<owner>/<repo>/HEAD/LICENSE by the planners.
 
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
