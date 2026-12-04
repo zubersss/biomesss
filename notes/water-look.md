@@ -119,3 +119,31 @@ identical to before.
   boiling. Still to judge under the Storm and the Water's wide rain once those packages land.
 - Cost: FINE gains four hashes (a sin each) per open-water cell in rain only; no new loads. FINE was 0.09 ms on the
   phone.
+
+## Where I stopped (paused 2026-12-04 ~13:20 UTC: the owner cut cloud sessions to two)
+
+The development branch is merged (3bcc89e, with storm, wide-water-ice, folk-weather, storm-snow), build 569. Unit
+tests pass; the three rehearsals (prairie, snow, desert) ended "errors: none" on the head before that merge (e9fc7c3).
+
+- Port 1 (moving water): done and tested (water-time.js, ground-gates A/B, views-water, no-compile, timing).
+- Port 4 (caustics): done and tested, except two things: (1) the rain-flicker check under the Water's sunlit wide
+  rain (now possible: wide-water-ice is merged), and (2) the retune after port 3. Next step: run
+  tools/tests/caustics.js with the Water's wide rain cast (or the Storm) and compare 'knee' and 'knee2'; skyMap.x is
+  K.x, which after wide-water-ice includes the Water's rain, so the fine-window part should fade. If it flickers,
+  check that fade first; then the noise part (it does not fade in rain).
+- Port 3 (rain on ponds): built and tested with world.rain (fine-rain.js passes: mean 0.000 m, 0 % on stops at 1e-4
+  and 7e-4). Changed from the recipe (drops balanced by their four neighbours; reasons above). Next step: pictures of
+  the prairie pond under the real Storm (tools/tests/storm.js at the pond) and under the Water's wide rain, before
+  (build 509 / port 2) and after; lower the kick (0.5) or cap (0.05) if heavy rain looks like boiling.
+- Port 2 (puddles): code built and checked (dry views, 300 m and 1000 m pixel-identical; no dry-view rise). The
+  ship gate is NOT run: tools/tests/puddle-gate.js (new) was running when paused and was stopped without a result
+  (a 300 m Storm over the desert start, 12 simulated minutes with only the water's stages). Next step: run
+  `node tools/phys.cjs tools/tests/puddle-gate.js --url "?place=desert&nogov&nofolk" --out shots/pg.png --w 1204 --h 540`
+  (timeout ~2 h; untried: check it reaches its first sample, e.g. with ?after=60&shots=0 first). Ship port 2 only
+  if bandPct (share of cells within 60 m at 3-22 mm) is well above 0 for tens of seconds; otherwise revert the two
+  painted.js hunks of port 2 (the `microH ... wAmt` block and the veil line) and report it.
+- rest-ab.js (prairie, sched=2) was also stopped without a result after a long run; port 3 changes FINE, which does
+  not rest, so it should stay identical. Rerun it on the final head.
+- Port 5 (lasting foam): not started; waits for bloom.
+- Not done: the adversarial review of my own diff; the NOTES.md paragraph "Ideas from other projects (water-look)"
+  (text is in the plan, water-look.txt, "Licence notices for NOTES.md"); the final merge, rehearsals and report.
