@@ -314,3 +314,38 @@ In the replayed worktree (6b1662a plus the patch), with node_modules linked from
 - No shader was compiled here (the build bundles; the WGSL change in SKY2D was compiled only in the session's own
   experiment and picture runs, which ran without a reported error: "sampled textures per shader: adapter 16, device
   16, used 16", exit 0).
+
+## Check
+
+A second agent checked this package on 2026-12-04, without trusting it.
+
+- Applies: yes. In a fresh worktree at 6b1662a, `git apply --index wide-water-ice.patch` applied cleanly. It changed
+  src/game/powers.js and tools/tests/rest-ab.js and added tools/tests/wide-water-ice.js. In a second worktree at
+  e0f4655, `wide-water-ice-from-e0f4655.patch` also applied cleanly (6 files, +212 -27). Both give the same index,
+  file for file (`git ls-files -s` identical).
+- Builds: yes. `DIST=... node tools/build.mjs` printed "build 447 (6b1662a+)  main.NFIFI63Z.js 1134 kB
+  mapgen.worker.GB7HF6SI.js 215 kB".
+- Tests: all pass. flight, powers, governor, lod, makerect (756 cases, byte-identical) and cloud-forms all passed.
+  The two browser test files in the patch cannot be checked with `node --check`, because, like every
+  tools/tests/*.js browser script, each is an async function body that ends in a top-level `return`. Both compile
+  as an AsyncFunction body with parameters g and h. They were not run, because the rules forbid starting a browser.
+- Confirmed against the transcript (the last 100 assistant events, plus the pages back to 03:24:26). These are the
+  five changes the session made after its push, and each is in the patch exactly:
+  1. 03:25:26 Write of tools/tests/wide-water-ice.js. Undoing the 03:28:34 edits on the patched file gives back the
+     Write's content. Its distinctive lines (pulses, stats with rainAtAim_mm_s, census rainDrops/snowFlakes, the
+     reset with resetSky) are all present.
+  2. 03:27:15 rest-ab.js: four scenarios skyRain, skyRainAll, flood and wideIce after `shift`. These are in the patch
+     exactly.
+  3. 03:27:41 powers.js: a released Rain (charge > 0.15) leaves a 3 s kind-7 `_pulse` that eases off, placed before
+     the TIME release branch. This is in the patch exactly.
+  4. 03:28:34 wide-water-ice.js: the held/slid form is at full charge at once (heldMs = 3000, 12 frames, then
+     `h.run` for the rest of the hold). This is in the patch.
+  5. Same edit: the after-run steps the powers for at most 150 frames, then runs the fields alone, and the comment
+     reads "held at full (3)". This is in the patch.
+  After 03:28:34 the session only listed files, waited for its two phys.cjs picture runs, and was cut off at 03:39:01
+  by the usage limit. It wrote no other file. No file it wrote is missing from the patch.
+- Corrected: nothing. The patches are unchanged.
+- Still missing (as NOTES.md says above): the pictures pw-heldwhole.png and pi-heldwhole.png and the results of
+  the held300 runs (/tmp/claude-0/s/837988333354/scratchpad/p1/ in the lost container). They were never viewed and
+  cannot be recovered. Neither the rest-ab scenarios nor tools/tests/wide-water-ice.js has ever been run to
+  completion with a result anyone has seen.
