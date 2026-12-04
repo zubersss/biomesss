@@ -81,7 +81,7 @@ world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
-powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
+powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out); out[0] = world.wind[0]; out[1] = world.wind[1]; return out; };
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
 let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
@@ -511,7 +511,7 @@ function frame(t, interval) {
     // (a new fog bank up to 400 m across: those near where it was cast (a sent one rolls in there) stop and puzzle at
     // it, once; wider is weather. Strange only,
     // never the player's doing: harm 0 and not from the player's body, so nobody blames the player for it)
-    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = powers.reticle.x; bankWhat.z = powers.reticle.z; bankWhat.r = p.r; folk.happened(bankWhat); } }
+    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = powers.reticle.x; bankWhat.z = powers.reticle.z; bankWhat.r = Math.min(p.r, 60); folk.happened(bankWhat); } }   // (the folk take anything wider than 60 m as weather and skip it: they puzzle at the part near the cast)
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }

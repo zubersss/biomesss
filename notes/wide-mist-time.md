@@ -17,7 +17,8 @@ Mist (the size slider now runs 4 m .. 1500 m, then "whole map"):
 - Other powers on it: a gale thins and blows it away (a whole-map gale clears a whole-map fog in a couple of seconds),
   heat burns a clearing in it, ice freezes it out, a whirl's core and the black hole open holes, a gather draws puffs
   of it in, a lift raises a cloud of it, a bolt thins it, slowed or rewound time holds it or takes it back. The folk
-  near a new bank (up to 400 m) stop and puzzle at it once; nobody blames the player for fog.
+  near where a new bank (up to 400 m) was cast stop and puzzle at it once; nobody blames the player for fog, and a
+  bank hides the player from the folk as it hides them from the player.
 Time (4 m .. 1500 m, then the whole map):
 - Held still: slow time; slid away: fast forward (up to 8x); slid toward you: rewind; tapped: time stops (3 s small,
   up to 8 s wide). Over the whole map all of it runs so: the fields, the plants' sway, rain and weather, the clouds'
@@ -31,11 +32,14 @@ snow-mist-held-whole, snow-mist-whole-gale-lane, snow-mist-whole-heat-clearing, 
 desert-mist-slid-1500-2s, desert-time-slow-whole. (All forms at 50, 300, 1500 m and the whole map were taken in the
 three places and looked at: tools/tests/wide-views.js.)
 
-What the owner's Quick check should show: 'pass: picture' with no mist within 3 % of build 507's (see Timings); with a
-whole-map fog held, a few % more at most; no new knob is needed (no pass, draw, texture or particle added).
+What the owner's Quick check should show: 'pass: picture' with no mist within 3 % of build 507's (see Timings). The
+Quick check casts no bank and no wide time (benchArea keeps its route the same as earlier builds), so the whole-map
+fog's phone cost is the per-pixel estimate under Risks, not a Quick-check figure. No new knob is needed (no pass,
+draw, texture or particle added).
 
-Seen in the pictures and not this package's: a thin bright seam where the near land meets the far land (the desert's
-horizon, a snow mountain face) shows in clear weather too, and stands out more against fog.
+Seen in the pictures: a thin bright line along the horizon through a wide fog. It was not a land seam but the power's
+ground mark on edge pixels (its lines are drawn at least a pixel wide, and there a pixel spans hundreds of metres);
+the coordinator's fix round fades the mark out where a pixel spans far more ground than its lines.
 
 ## Steps since the restart
 
@@ -130,3 +134,25 @@ the wall clock per frame with the simulation and the clouds switched off; 8 fram
   restructuring once cost 6x on the phone). The water depth stage: one select inside the rewind branch.
 - Frame uniform 432 -> 460 floats (`mist : array<vec4f, 7>`, slots 432..459). Any other package that appends to the
   Frame collides here: the coordinator must lay them one after the other.
+
+## The coordinator's fix round (2026-12-04, branch ccr-b27f577a-uc4k9k-wide-mist-time-fix)
+
+The review (wf_18df03a8-6a6: 1 major, 7 minor; with the partial review on -review-wide-mist-time d038c5f) and what
+was done, on f5dd173 with dev 23ab1aa+ merged:
+- code-F1 (major): a third wide cast dropped the fainter bank in one frame (a whole-map fog vanished at a stroke).
+  Now the bank that gives way (never the whole map's while another can, else the fainter) lifts over a second, and the
+  new bank waits for its place at nought (one already waiting gives its turn to the newer cast). The reviewer's probes
+  (probe2-4) show no drop over 0.03 in a frame.
+- behaviour-F2: a stop and a rewind together drove the clock to -2.48; now pace = scale (1 - rewind) - 1.5 rewind,
+  clamped to [-1.5, 8].
+- code-F2: the folk hook told the folk the bank's whole radius, and folk skip anything wider than 60 m as weather;
+  now they are told min(r, 60) round the cast, so those near it puzzle.
+- code-F3 / behaviour-F1: folk sight through banks: folk.js _thin also reads Powers.banks (exp of BANK's density by
+  the share of the line inside the bank): a full whole-map bank gives 0.12 over 60 m (puffs as before).
+- code-F4: windAt writes into an array it is given (sim.js, main.js, powers.js this._w): no garbage per frame.
+- code-F5 / C2: the level part of a bank's fog is worked out only where K > 1 (a uniform test).
+- look-F1 / L2: groundMark fades out where a pixel spans far more ground than its lines (the bright specks and the
+  horizon line through fog).
+- behaviour-F3: the notes now say the Quick check measures only the no-mist case.
+- Left: C3 (a long whole-map rewind in a place's first seconds holds world.time at 0: the rain-drop hash and the
+  wind crests stand still until it ends); B1 (the time hint lags the pace, unverified).

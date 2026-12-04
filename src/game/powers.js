@@ -194,9 +194,11 @@ export class Powers {
     // the same for the simulation, as entries like the puffs': x, z, radius, how thick (a clearing: below nought)
     this.wide = new Float32Array((BANK.most + BANK.clears) * 4);
     this._banks = []; this._bank = null;      // (the bank the power being held feeds)
+    this._slot = new Array(BANK.most).fill(null);
     this._clears = []; for (let k = 0; k < BANK.clears; k++) this._clears.push({ by: -1, x: 0, z: 0, r: 0, k: 0, on: false });
     this._mid = 0;                            // the middle of the map (the whole map's fog lies about it)
-    this.windAt = () => [0, 0];               // the weather's wind at a spot, m/s (the game sets this)
+    this.windAt = (x, z, out = [0, 0]) => { out[0] = 0; out[1] = 0; return out; };   // the weather's wind at a spot, m/s (the game sets this; out: written into)
+    this._w = [0, 0];                         // (one array the per-frame callers of windAt write into: no garbage)
     // the portals: entrance x, z, radius (both), how far open 0..1 | exit x, z, seconds left, 1 when there are two.
     // The exit is a whole number of map cells from the entrance: portalCells is that offset (di, dj)
     this.portals = new Float32Array(8); this.portalCells = [0, 0];
@@ -239,7 +241,7 @@ export class Powers {
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
-    this._banks.length = 0; this._bank = null; this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
+    this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
@@ -317,7 +319,8 @@ export class Powers {
       const shown = timeShown(s, mode, b[o + 2], b[o + 11]) * f;
       if (shown > most) { most = shown; look = (mode === 3 ? 4 : mode + 1) + Math.min(0.999, shown); }
     }
-    this.clock.pace = scale - 2.5 * rewind; this.clock.look = look;
+    // (a stop and a rewind over the same spot: the rewind wins, never faster backward than its own -1.5)
+    this.clock.pace = clamp(scale * (1 - rewind) - 1.5 * rewind, -1.5, 8); this.clock.look = look;
   }
   // Where something at (x, z) comes out if it has gone into the entrance (null: it has not). Only once both
   // portals are there and more than half open.
@@ -448,7 +451,7 @@ export class Powers {
       }
       // the black hole swallows a storm within the reach it clears the sky in
       if (hole.on && hyp(hole.x - px, hole.z - pz) < 1600 + size) wear += 15 * hole.pull * Math.min(1, (1600 / size) ** 2);
-      const sky = this.skyWind ? this.skyWind() : this.windAt(px, pz), ax = ((sky && sky[0]) || 0) + wx, az = ((sky && sky[1]) || 0) + wz;
+      const sky = this.skyWind ? this.skyWind() : this.windAt(px, pz, this._w), ax = ((sky && sky[0]) || 0) + wx, az = ((sky && sky[1]) || 0) + wz;
       if (!st.held) {
         st.left -= dt * (pace * (1 + wear) + 40 * tm.rewind);
         if (feed > 0) st.left = Math.min(st.T, st.left + dt * pace * feed);
@@ -539,10 +542,19 @@ export class Powers {
     if (p) { p.d = this._shown(p); p.life = Math.max(p.life, life); p.T = p.life; }
     else {
       p = { x, z, r, over: -1, d: 0, want: 0, rate: BANK.grow, vx: 0, vz: 0, life, T: life, whole, sent, front: false, held: false, go: 0, lim: 0, next: 0 };
-      if (this._banks.length >= BANK.most) {
-        let k = 0; for (let i = 1; i < this._banks.length; i++) if (this._shown(this._banks[i]) < this._shown(this._banks[k])) k = i;
-        this._banks.splice(k, 1);
+      // (both places taken: one gives way, never the whole map's while another can, else the fainter. A bank still
+      // to be seen is not dropped in one frame (a whole-map fog vanished at a stroke): it lifts over a second, and the
+      // new one waits for its place, kept at nought till then. Going, it lifts at its own pace whatever time does.)
+      // (one already waiting is not seen yet: the newer cast takes its turn instead)
+      for (let i = this._banks.length - 1; i >= 0; i--) if (this._banks[i].wait) { if (this._bank === this._banks[i]) this._bank = null; this._banks.splice(i, 1); }
+      const live = this._banks.filter(q => !q.wait && !q.going);
+      if (live.length >= BANK.most) {
+        let v = live[0];
+        for (const q of live) if ((q.whole ? 1 : 0) < (v.whole ? 1 : 0) || ((q.whole ? 1 : 0) === (v.whole ? 1 : 0) && this._shown(q) < this._shown(v))) v = q;
+        if (this._shown(v) > 0.03) { v.d = this._shown(v); v.T = 2.5; v.life = 1; v.want = 0; v.going = true; if (this._bank === v) this._bank = null; }
+        else { this._banks.splice(this._banks.indexOf(v), 1); if (this._bank === v) this._bank = null; }
       }
+      if (this._banks.filter(q => !q.wait).length >= BANK.most) p.wait = true;
       this._banks.push(p);
       // (a new bank by a cast: the folk near it may stop and puzzle at it, once; see main.js. Weather, never proof)
       this.bankNo++; this.bankNew = p;
@@ -565,7 +577,7 @@ export class Powers {
     for (const c of C) c.on = false;
     for (const p of this._banks) {
       if (p.whole) { p.x = this._mid; p.z = this._mid; }
-      const w = this.windAt(p.x, p.z) || [0, 0];
+      const w = this.windAt(p.x, p.z, this._w) || this._w;
       let wx = w[0] || 0, wz = w[1] || 0, gx = 0, gz = 0, thin = 0;
       let scale = 1, rewind = 0;
       p.next -= dt;
@@ -622,18 +634,26 @@ export class Powers {
       // until it has come)
       if (p.want > 0) { p.d = Math.max(p.d, Math.min(p.want, p.d + Math.max(p.rate, p.d < BANK.first ? BANK.quick : 0) * dt)); if (!p.held && p.d >= p.want) p.want = 0; }
       p.d -= dt * (thin * pace + (fast > 1 ? 0.05 * fast : 0) + 0.6 * rewind);
-      if (p.held) { p.life = p.T; p.held = false; } else p.life -= dt * pace;     // (the power holding it says so afresh each frame)
+      if (p.going) { p.life -= dt; p.held = false; }
+      else if (p.held) { p.life = p.T; p.held = false; } else p.life -= dt * pace;     // (the power holding it says so afresh each frame)
+      if (p.wait) p.d = 0;
     }
     // (a bank being fed is kept however thin it is yet)
     let any = false; for (const p of this._banks) if (!(p.life > 0 && (p.d > 0.005 || p.want > 0))) any = true;
-    if (any) { this._banks = this._banks.filter(p => p.life > 0 && (p.d > 0.005 || p.want > 0)); if (!this._banks.includes(this._bank)) this._bank = null; }
+    if (any) { this._banks = this._banks.filter(p => (p.wait && p.life > 0) || (p.life > 0 && (p.d > 0.005 || p.want > 0))); if (!this._banks.includes(this._bank)) this._bank = null; }
+    // (a waiting bank takes the place one going has left)
+    { let n = 0; for (const p of this._banks) if (!p.wait) n++; for (const p of this._banks) if (p.wait && n < BANK.most) { p.wait = false; n++; } }
     for (const c of C) { if (!c.on) { c.k -= BANK.shut * dt; if (c.k <= 0) { c.k = 0; c.by = -1; } } }
     const B = this.banks, I = this.bankIn, O = this.clears; B.fill(0); I.fill(0); O.fill(0);
-    for (let k = 0; k < this._banks.length; k++) {
-      const p = this._banks[k], o = k * 4, rim = p.whole ? p.r / 2 : Math.min(BANK.rim * p.r, p.sent ? BANK.rimSent : BANK.rimMost);
+    const slot = this._slot; slot.fill(null);                      // (which bank each place shows, for the picture)
+    for (let j = 0, k = 0; j < this._banks.length && k < BANK.most; j++) {
+      const p = this._banks[j]; if (p.wait) continue;              // (one waiting for its place is not shown yet)
+      slot[k] = p;
+      const o = k * 4, rim = p.whole ? p.r / 2 : Math.min(BANK.rim * p.r, p.sent ? BANK.rimSent : BANK.rimMost);
       B[o] = p.x; B[o + 1] = p.z; B[o + 2] = p.r; B[o + 3] = Math.max(0.001, this._shown(p));
       // (thickest within this radius, thinning over the rim outside it; see bankPath in wgsl/common.js)
       I[k] = p.r * Math.sqrt(Math.max(0, 1 - 2 * rim / p.r));
+      k++;
     }
     if (this._banks.length) for (let k = 0; k < C.length; k++) { const c = C[k], o = k * 4; if (c.k > 0) { O[o] = c.x; O[o + 1] = c.z; O[o + 2] = c.r; O[o + 3] = c.k; } }
     // for the simulation: a bank wets, cools and rimes the ground under it less than a puff does; a clearing takes
@@ -659,7 +679,7 @@ export class Powers {
       m[o + 3] = t > 0 ? (BANK.dense + BANK.denser * (1 - smoothstep(50, 250, r))) * t * t : 0;
       m[8 + k * 2] = 1 / Math.max(1 - q * q, 1e-3); m[9 + k * 2] = I[k];
       m[20 + k] = 0; m[22 + k] = 0; m[25 + k] = -1e6;
-      const p = this._banks[k];
+      const p = this._slot[k];
       if (!(t > 0) || !p) continue;
       any = true;
       const deep = clamp(0.2 * r, BANK.deep[0], BANK.deep[1]), dx = ex - B[o], dz = ez - B[o + 1], d = hyp(dx, dz), f = d > r ? r / d : 1;
@@ -698,7 +718,7 @@ export class Powers {
     this._mistWide(dt);
     for (const p of this._fogs) {
       const t = this.timeAt(p.x, p.z), slow = Math.min(1, t.scale), fast = Math.max(1, t.scale), pace = slow * fast;
-      const w = this.windAt(p.x, p.z) || [0, 0];
+      const w = this.windAt(p.x, p.z, this._w) || this._w;
       let wx = w[0] || 0, wz = w[1] || 0;         // the air it rides on
       let gx = 0, gz = 0;                         // what else draws it along, m/s
       let thin = 0, spread = 0, lift = 0, press = 0;
@@ -1097,7 +1117,7 @@ export class Powers {
         const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
         if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
         if (a[3] === 1 && a[7] >= 0.5) {
-          const w = this.windAt(a[0], a[1]) || [0, 0], age = p.T - p.t + p.wob;
+          const w = this.windAt(a[0], a[1], this._w) || this._w, age = p.T - p.t + p.wob;
           a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
         }
         a[7] += p.grow * sdt;

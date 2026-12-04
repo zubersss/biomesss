@@ -133,6 +133,11 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
     let head = (1.0 - smoothstep(w, w * 2.0, abs(tx + ty) * 0.7071)) * step(-L * 0.32, tx) * step(tx, w);
     a = max(a, max(shaft, head));
   }
+  // (where a pixel spans far more ground than the mark's own lines, on the edge of a hill against the sky or at the
+  // horizon, its lines would widen to hundreds of metres: a bright jagged line along the horizon through a wide fog.
+  // There it fades out instead)
+  let Rf = max(R, 20.0);
+  a *= 1.0 - smoothstep(min(0.06 * Rf, 30.0), min(0.2 * Rf, 120.0), px);
   return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
 }
 `;
@@ -369,8 +374,16 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     let ea = select(dist, min(dist, max(F.mist[5].z, 0.0) * up), rd.y > 0.0); let eb = select(dist, min(dist, max(F.mist[5].w, 0.0) * up), rd.y > 0.0);
     let ta = min(ta0, ea); let tb = min(tb0, eb);
     let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
-    var wide = (k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea) - (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea)) * F.mist[0].w;
-    if (F.mist[1].w > 0.0) { wide += (k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb) - (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb)) * F.mist[1].w; }
+    // (the level part only where a bank has one: K is 1 for the whole map's, and that part would be worked out only to
+    // be multiplied by nought. K comes from the uniforms, so the test is the same for every pixel)
+    var w0 = k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea);
+    if (k.x > 1.0) { w0 -= (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea); }
+    var wide = w0 * F.mist[0].w;
+    if (F.mist[1].w > 0.0) {
+      var w1 = k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb);
+      if (k.z > 1.0) { w1 -= (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb); }
+      wide += w1 * F.mist[1].w;
+    }
     if (F.mist[3].w + F.mist[4].w > 0.0) {
       let tc = min(ta, tb); let ec = max(ea, eb);   // (a clearing may lie in either bank: the widest stretch of the two)
       wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, tc, ec) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, tc, ec) * F.mist[4].w;

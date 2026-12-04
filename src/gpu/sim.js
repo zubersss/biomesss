@@ -945,10 +945,12 @@ export class Sim {
   }
 
   // The wind at a spot as the simulation last reported it (about half a second old), m/s along x and z.
-  windAt(x, z) {
+  // (out: an array of two to write into, so that callers every frame make no garbage)
+  windAt(x, z, out = [0, 0]) {
     const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
     const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
-    return this.coverFresh ? [w[k], w[k + 1]] : [this.map.meta.wind[0], this.map.meta.wind[1]];
+    if (this.coverFresh) { out[0] = w[k]; out[1] = w[k + 1]; } else { out[0] = this.map.meta.wind[0]; out[1] = this.map.meta.wind[1]; }
+    return out;
   }
 
   // Lays fuel over the floors of houses (so that fire takes them): rects of cells [i0, j0, wide, deep, fuel], each
