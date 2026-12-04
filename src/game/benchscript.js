@@ -231,3 +231,18 @@ export function quickScript(seconds = 12) {
       casts: [{ t: 1, power: WIND, hold: 2, pitch: 0.06 }, { t: 4, power: WATER, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }] },
   ];
 }
+
+// &benchsword: the Sword's own segment, at the end of the chosen script: ten realm-I cuts and two realm-II cuts (a
+// Heaven Splitter and a Leveller), then a Costs block that switches the Sword's drawing (engine.parts.sword) off and on.
+// The Quick check itself does not change. A stroke is drawn by turning the view while held (sweep).
+export function swordSegment(at = [1536, 1536], yaw = 0.6) {
+  const S = 10, I = (t, ability, extra = {}) => ({ t, power: S, realm: 1, ability, pitch: 0.12, ...extra });
+  return [
+    { name: 'the Sword', dur: 26, at, yaw, face: yaw, pitch: 0.12,
+      casts: [I(1, 0), I(2, 0, { hold: 0.8, sweep: 0.5 }), I(3.5, 1), I(4.5, 1, { hold: 0.8, sweep: 0.8, area: 0.4 }), I(6, 2), I(7, 2, { hold: 2, sweep: 0.6 }),
+              I(10, 3), I(11.5, 4), I(12.5, 4, { hold: 1.5 }), I(15, 0, { hold: 0.6, sweep: 0.4, area: 0.8 }),
+              { t: 17, power: S, realm: 2, ability: 0, area: 0.5, pitch: 0.1 }, { t: 20, power: S, realm: 2, ability: 1, hold: 0.8, sweep: 0.6, area: 0.3, pitch: 0.2 }] },
+    { name: 'the Sword: its drawing off and on', dur: 1, at, yaw, face: yaw, pitch: 0.12, costs: { parts: ['sword'], leg: 'the Sword', sweep: false } },
+  ];
+}
+

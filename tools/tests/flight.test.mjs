@@ -212,7 +212,7 @@ const cam = (p, steps, { heightAt = flat, lookDY = 0, fps = 30 } = {}) => { cons
 
 // ---- the fly button and the keys (a stand-in for the page, enough for the controls to build and lay out)
 class El {
-  constructor() { this.style = { setProperty() {} }; this.className = ''; this.textContent = ''; this._html = ''; this._kids = []; this.clientWidth = 0; this.clientHeight = 0;
+  constructor() { this.style = { setProperty() {} }; this.dataset = {}; this.className = ''; this.textContent = ''; this._html = ''; this._kids = []; this.clientWidth = 0; this.clientHeight = 0;
     const set = this._cls = new Set(); this.classList = { add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c), toggle: (c, on) => { if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c); } }; }
   set innerHTML(h) { this._html = h; this._kids = []; }
   get innerHTML() { return this._html; }
@@ -240,6 +240,19 @@ const { TouchControls } = await import('../../src/ui/touch.js');
     if (!(near(f.cy + f.r, j.cy + j.r, 0.01) && f.cx < j.cx && f.r < j.r && f.r > 19)) bad.push(`${W}x${H}: fly not beside jump`);
   }
   check('the fly button sits left of the jump button on every page tried, on the page, clear of every other button, the slider and the stick', bad.length === 0, bad);
+  { const sb = [];
+    for (const [W, H] of pages) { const el = new El(); el.clientWidth = W; el.clientHeight = H; const t = new TouchControls(el), B = t.buttons, sw = B.find(b => b.kind === 'sword');
+      if (!sw) { sb.push(`${W}x${H}: no Sword button`); continue; }
+      for (const q of B) if (q !== sw && !(Math.hypot(q.cx - sw.cx, q.cy - sw.cy) > q.r + sw.r + 2)) sb.push(`${W}x${H}: the Sword button and ${q.kind} overlap`);
+      const z = t.size; if (sw.cx + sw.r > z.x - 12 && sw.cy - sw.r < z.y + z.h + 10) sb.push(`${W}x${H}: the Sword button on the slider`); }
+    check('the Sword button: on every page tried, at least 2 px clear of every button and off the slider', sb.length === 0, sb); }
+  { const el = new El(); el.clientWidth = 802; el.clientHeight = 319; const t = new TouchControls(el);
+    t.setSel(3); t.setPage(0); t.setSword(true);
+    const inSword = t.sword && t.sel === 10 && t.elSel.every((e, i) => e.className.includes('tc-ab') && e.className.includes('tc-r1') && !e.className.includes('tc-super'));
+    t.setRealm(2); const r2 = t.elSel.map(e => e.className.includes('tc-super')).join() === 'true,true,true,false,false' && t.elPage.innerHTML.includes('II');
+    t._castBegin(0, 0, 0); const refused = !t.setRealm(1) && !t.setAbility(3); t._castEnd(100);
+    t.setSword(false); const back = !t.sword && t.sel === 3 && t.elPage.innerHTML.includes('tc-dots');
+    check('the Sword chosen: the buttons become abilities, the page button the realm (II: the halo on 1 to 3 only), refused mid-cast; leaving brings the power back', inSword && r2 && refused && back, { inSword, r2, refused, back }); }
 
   const el = new El(); el.clientWidth = 802; el.clientHeight = 319; globalThis.innerWidth = 802; globalThis.innerHeight = 319;
   const t = new TouchControls(el), f = t.buttons.find(b => b.kind === 'fly');
