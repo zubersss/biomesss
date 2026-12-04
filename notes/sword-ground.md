@@ -139,3 +139,8 @@ Work in progress: this file is written as the work goes.
   of each kind: a One Line, a carved 120 m line, a whole-map line, a full Crescent, a Sky Piercer, a rift and a
   pending line, so the carve and both faces draw), then the walk of every knob, the new 'sword' one included:
   "PASS: 0 creations at every level" (35 steps, prairie).
+- **A One Line in dry sand** (desert, sword-cuts.js `scn=sand`): the walls stand 3 s, then fade pixel by pixel where
+  the rim is loose; at the release the trough lowers the line's centre cell 1.14 m (26.48 m to 25.34 m; DESIGN.md
+  expects 1.1 m for a default One Line), 0.55 m on average along the band, and it is still there at 12 s (the
+  software GPU is too slow for 30 s in a test's time: `&sandlong` runs to 30 s). Pieces of the slit whose rim is not
+  loose (firm or damp ground) keep their walls, as the design says.
