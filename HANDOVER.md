@@ -2,7 +2,17 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~16:40 UTC): build 674 PUBLISHED: new clouds + bloom grass fix + whole-map range (all but fire, gravity, space)
+## NOW (2026-12-04 ~16:55 UTC): the CLOUDS are handed to another agent (Gemini in Antigravity, on the owner's computer)
+- The owner: "give a handover for what gemni antigravity will need to finish and upgrade the clouds make sure it doesnt
+  touch anything else besides cloud stuff while you finish up the powers". Written: CLOUDS-HANDOVER.md (scope,
+  interfaces, phone rules, what to do, tests, git). It works on branch `clouds-antigravity` from dev and never pushes
+  dev/gh-pages or publishes; the coordinator reviews (review-branch.js) and merges it. The clouds-new Claude session
+  is retired (idle). The coordinator keeps the powers: portals (child session), then the Sword (needs porting onto
+  the new clouds: sword-all was built on the old ones: flowers.js cloudHist/sCloudPic air frame, common.js F.sky
+  reads, painted.js cloud base reads), then bloom/ground-grass/water-look leftovers.
+- Told the portals session (16:50): dev moved; mist owns frame 432-459, move picVP to 460-475 (FRAME_FLOATS 476).
+
+## EARLIER (2026-12-04 ~16:40 UTC): build 674 PUBLISHED: new clouds + bloom grass fix + whole-map range (all but fire, gravity, space)
 - The owner ("I dont have 2 hours of usage left implement it faster", 16:32 UTC): the two reviews (clouds r3, bloom r3)
   were STOPPED part way and build 674 (dev 51ae95b = -merge-r6 7a1ddef) published after unit tests, a GPU smoke run
   (no errors) and one rehearsal (prairie: errors none). Deployment 8291380072 success (gh-pages f914cf3).
