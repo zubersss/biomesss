@@ -2382,10 +2382,10 @@ var Sword = class {
     if (this._bGen === this.gen && !this._bDirty) return;
     this._bGen = this.gen;
     this._bDirty = false;
-    const off = this._bOff, pool = this._bPool, all = this._bAll, S = this._size(), cell = Math.max(B_M, S / B_N);
+    const off = this._bOff, pool = this._bPool, all2 = this._bAll, S = this._size(), cell = Math.max(B_M, S / B_N);
     this._bCell = cell;
     off.fill(0);
-    all.fill(0);
+    all2.fill(0);
     const r = this.records;
     for (let pass = 0; pass < 2; pass++) {
       if (pass === 1) {
@@ -2395,7 +2395,7 @@ var Sword = class {
           off[k] = acc;
           acc += n;
           if (acc > B_POOL) {
-            all[k] = 1;
+            all2[k] = 1;
           }
         }
         off[B_N * B_N] = acc;
@@ -2411,34 +2411,34 @@ var Sword = class {
         for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
           const q = j * B_N + ii;
           if (pass === 0) off[q]++;
-          else if (!all[q]) {
+          else if (!all2[q]) {
             const at = this._bFill[q]++;
             if (at < B_POOL) pool[at] = i;
-            else all[q] = 1;
+            else all2[q] = 1;
           }
         }
       }
     }
   }
   // The ground at (x, z): the lower of `ground` and the floors of the live records counted there (3.7)
-  floorAt(x, z, ground, all = false) {
+  floorAt(x, z, ground, all2 = false) {
     if (!this.count) return ground;
     this._buckets();
     const cell = this._bCell, bi = Math.min(B_N - 1, Math.max(0, Math.floor(x / cell))), bj = Math.min(B_N - 1, Math.max(0, Math.floor(z / cell)));
     let y = ground;
     const q = bj * B_N + bi;
     if (this._bAll[q]) {
-      for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all, y);
+      for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all2, y);
       return y;
     }
     const a = this._bOff[q], b = this._bOff[q + 1];
-    for (let n = a; n < b; n++) y = this._floorOf(this._bPool[n], x, z, ground, all, y);
+    for (let n = a; n < b; n++) y = this._floorOf(this._bPool[n], x, z, ground, all2, y);
     return y;
   }
   // The plain loop over every record (for the test that the buckets agree)
-  floorAtAll(x, z, ground, all = false) {
+  floorAtAll(x, z, ground, all2 = false) {
     let y = ground;
-    for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all, y);
+    for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all2, y);
     return y;
   }
   // (u, v) of (x, z) in record i's slot, and whether it is inside it: into this._u, this._v; returns 0 outside, 1 in
@@ -2465,7 +2465,7 @@ var Sword = class {
     if (!openB && !(f & F_JOIN_B) && u > L3 - 4.25) return 1;
     return 2;
   }
-  _floorOf(i, x, z, ground, all, y) {
+  _floorOf(i, x, z, ground, all2, y) {
     const r = this.records, o = i * REC, k = r[o + R_KIND], f = r[o + R_FLAGS] | 0;
     if (f & (F_FOLDED | F_PENDING)) return y;
     if (k === K_LEVEL) {
@@ -2478,14 +2478,14 @@ var Sword = class {
         a = (a % TAU2 + TAU2) % TAU2;
         if (a > Math.abs(sw)) return y;
       }
-      if (!all && this.clock - r[o + R_BORN] > 2) return y;
+      if (!all2 && this.clock - r[o + R_BORN] > 2) return y;
       const fl2 = r[o + R_Y], h = r[o + R_HEAL], g2 = Math.min(ground, fl2), v2 = ground - (ground - g2) * (1 - h);
       return v2 < y ? v2 : y;
     }
     if (r[o + R_HALF] < 1.2) return y;
     const at = this._inSlot(i, x, z);
     if (!at) return y;
-    if (at === 2 && !all && this.clock - r[o + R_BORN] > 2 && k !== K_VOID) return ground < y ? ground : y;
+    if (at === 2 && !all2 && this.clock - r[o + R_BORN] > 2 && k !== K_VOID) return ground < y ? ground : y;
     let fl;
     if (k === K_VOID) fl = ground - 1e4;
     else fl = Math.min(this._ground(x, z) - r[o + R_DEPTH], r[o + R_A0]);
@@ -10860,7 +10860,9 @@ var VOL_UNDER = 120;
 var SEEDMAP_N = 256;
 var OD_MAX = 8;
 var CP_FLOATS = 40;
-var CLOUD_BASE = 190;
+var CLOUD_BASE = 110;
+var CLOUD_EXT = 0.07;
+var CLOUD_NEAR = 0.5;
 var VOL_COMMON = (
   /* wgsl */
   `
@@ -11407,6 +11409,7 @@ struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
 ${MARCH_HELPERS}
 ${HIGH_LAYERS}
 var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
+var<private> eyeK : f32 = 0.0;       // (eyeIn, less the share of the near thinning taken back: R.slab.y, see CLOUD_NEAR)
 // Light a sample of cloud (density sigC per m, optical depths odS toward the sun and odK from above, its height in the
 // cloud h) and of murk (sigS), over a step ds at distance t, into the ray.
 fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) { shadeR(r, p, t, ds, sigC, sigS, 0.0, odS, odK); }
@@ -11453,7 +11456,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
 }
 // (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
 // and the figure can be seen in it)
-fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeIn); }
+fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeK); }
 // How much of the cloud a Sword's cut leaves at a spot (s: x0, z0, x1, z1; k: half width, how open 0..1).
 fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
   if (k.y <= 0.0) { return 1.0; }
@@ -11504,7 +11507,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
-  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeIn));
+  // (CLOUD_NEAR, R.slab.y, raises that cap: 0 the old ghost, 0.5 twice as dense, 1 none)
+  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.004 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
@@ -11602,6 +11606,7 @@ const MAXD = 46000.0;
   let jit = fract(textureLoad(tBlue, bq, 0).r + strat + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
   let ro = r.o;
   eyeIn = smoothstep(0.1, 0.6, volAt(ro).r * 2.0) * (1.0 - boxFar(ro.xz));
+  eyeK = eyeIn * (1.0 - clamp(R.slab.y, 0.0, 1.0));
   let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
   let lo = R.band.x; let hi = R.band.y;
   let band = slabT(ro, rd, lo, hi, maxd);
@@ -12648,12 +12653,12 @@ var Sim = class _Sim {
       case "B": {
         const bl = map2.bloom;
         if (!bl) return null;
-        const one = toHalf(1), d = new Uint16Array(W * 4);
+        const one2 = toHalf(1), d = new Uint16Array(W * 4);
         for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) {
           const b = bl[k];
           if (b) {
             d[o] = b255[b];
-            d[o + 1] = one;
+            d[o + 1] = one2;
           }
         }
         return d;
@@ -12677,8 +12682,8 @@ var Sim = class _Sim {
         return d;
       }
       case "grav": {
-        const d = new Uint16Array(W * 4), one = toHalf(1);
-        for (let q = 0; q < W; q++) d[q * 4] = one;
+        const d = new Uint16Array(W * 4), one2 = toHalf(1);
+        for (let q = 0; q < W; q++) d[q * 4] = one2;
         return d;
       }
       // lit everywhere to begin with; the shadows grow in over the first frames
@@ -13076,8 +13081,8 @@ var Sim = class _Sim {
     this.kept.set(name, entry);
     while (this.kept.size > KEEP_MOST) this.kept.delete(this.kept.keys().next().value);
     buf.mapAsync(GPUMapMode.READ).then(() => {
-      const all = buf.getMappedRange(), data = {};
-      for (const p of parts) data[p.k] = new Uint8Array(all.slice(p.off, p.off + p.len));
+      const all2 = buf.getMappedRange(), data = {};
+      for (const p of parts) data[p.k] = new Uint8Array(all2.slice(p.off, p.off + p.len));
       buf.unmap();
       buf.destroy();
       entry.data = data;
@@ -13474,16 +13479,16 @@ var Sim = class _Sim {
       tr.pending = false;
       tr.busy = true;
       tr.buf.mapAsync(GPUMapMode.READ).then(() => {
-        const w = new Uint32Array(tr.buf.getMappedRange()), all = w.length;
+        const w = new Uint32Array(tr.buf.getMappedRange()), all2 = w.length;
         let dry = 0;
-        for (let i = 0; i < all; i++) if (w[i] & 8) dry++;
+        for (let i = 0; i < all2; i++) if (w[i] & 8) dry++;
         tr.buf.unmap();
         tr.busy = false;
         const tl = this._tiles;
         tl.waterDry = dry;
-        tl.waterTiles = all;
+        tl.waterTiles = all2;
         tl.looks++;
-        this._drySum += dry / all;
+        this._drySum += dry / all2;
         tl.dryShare = this._drySum / tl.looks;
       }, () => {
         tr.busy = false;
@@ -13536,9 +13541,9 @@ var Sim = class _Sim {
       r.busy = false;
       if (this.probeHold > 0) this.probeHold--;
       else this.probeReady = true;
-      let all = 0;
-      for (let k = 17; k < 31; k++) all += c[k];
-      this.seeThrough = all / 65536;
+      let all2 = 0;
+      for (let k = 17; k < 31; k++) all2 += c[k];
+      this.seeThrough = all2 / 65536;
       this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
       this.smallGate = Math.max(0, Math.min(1, (5 - (this.seeThrough - this.puffs)) / 2));
@@ -14188,17 +14193,17 @@ var FarLight = class {
       this.win = [wp[0], wp[1]];
       const climb = Math.max(s[1], 0.02) / Math.max(Math.hypot(s[0], s[2]), 1e-3);
       this.reaches = Math.min(10, Math.max(1, Math.ceil(Math.log2(this.relief / (climb * this.cell) + 1))));
-      const all2 = new Float32Array(64 * 13);
-      for (let i = 0; i < 12; i++) all2.set(this._params(i >= 1 && i <= 10 ? 1 << i - 1 : 0), i * 64);
-      this.device.queue.writeBuffer(this.ubo, 0, all2);
+      const all3 = new Float32Array(64 * 13);
+      for (let i = 0; i < 12; i++) all3.set(this._params(i >= 1 && i <= 10 ? 1 << i - 1 : 0), i * 64);
+      this.device.queue.writeBuffer(this.ubo, 0, all3);
       this.next = 0;
     }
     if (this.next < 0) return;
     const g = Math.ceil(this.n / WG);
     const cp = enc.beginComputePass(timer && slot >= 0 ? timer.compute(slot) : FAR_PASS);
-    const all = now || !this.ready;
+    const all2 = now || !this.ready;
     this.ready = true;
-    for (let k = 0; k < (all ? 99 : PASSES_PER_FRAME) && this.next >= 0; k++) {
+    for (let k = 0; k < (all2 ? 99 : PASSES_PER_FRAME) && this.next >= 0; k++) {
       if (this.next <= this.reaches) {
         const p = this.passes[this.next];
         cp.setPipeline(p.pipe);
@@ -15959,12 +15964,12 @@ function buildGroves(coarse, least = 0.3) {
     }
     a.push(x, z, coarseHeightAt(coarse, x, z), Math.min(c, 0.999) + 2 * what);
   }
-  const all = [], chunks = [];
+  const all2 = [], chunks = [];
   for (const [b, a] of [...buckets.entries()].sort((p, q) => p[0] - q[0])) {
-    chunks.push(all.length / 4, a.length / 4, (b % per + 0.5) * GROVE_CHUNK, (Math.floor(b / per) + 0.5) * GROVE_CHUNK);
-    for (const v of a) all.push(v);
+    chunks.push(all2.length / 4, a.length / 4, (b % per + 0.5) * GROVE_CHUNK, (Math.floor(b / per) + 0.5) * GROVE_CHUNK);
+    for (const v of a) all2.push(v);
   }
-  return { data: new Float32Array(all), chunks };
+  return { data: new Float32Array(all2), chunks };
 }
 function coarseHeightAt(cw, x, z) {
   const n = cw.n, c = cw.size / n, f = cw.f || (cw.f = new Float32Array(cw.data.buffer, cw.data.byteOffset, cw.data.length));
@@ -17623,16 +17628,16 @@ var Flowers = class {
     this.block = 12;
     this.nb = Math.ceil(map2.size / this.block);
     this.grown = new Uint8Array(this.nb * this.nb);
-    const verts = [], all = [];
+    const verts = [], all2 = [];
     this.mesh = [];
     for (let kind = 0; kind < BUILD2.length; kind++) for (let detail = 0; detail < 3; detail++) {
       const m = BUILD2[kind](detail);
-      this.mesh.push({ first: all.length, count: m.idx.length, base: verts.length / 10 });
+      this.mesh.push({ first: all2.length, count: m.idx.length, base: verts.length / 10 });
       for (const x of m.v) verts.push(x);
-      for (const i of m.idx) all.push(i);
+      for (const i of m.idx) all2.push(i);
     }
-    const vb = new Float32Array(verts), ib = new Uint16Array(all.length + (all.length & 1));
-    ib.set(all);
+    const vb = new Float32Array(verts), ib = new Uint16Array(all2.length + (all2.length & 1));
+    ib.set(all2);
     this.vb = device.createBuffer({ label: "flowers", size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: "flowers index", size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
@@ -18823,6 +18828,13 @@ var K_SLASH = 0;
 var TRAILED = [false, true, true, true, true, true, true, false, false, false, true];
 var ADD = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
 var SwordFx = class {
+  // (its buffer let go with the place: Engine.destroy calls this; without it each place change kept one alive)
+  destroy() {
+    this.buf?.destroy();
+    this.buf = null;
+    this.bg = null;
+    this.pipe = null;
+  }
   constructor(engine2) {
     this.e = engine2;
     this.count = 0;
@@ -24551,7 +24563,6 @@ var FACES_VS = (lid) => (
     let capA = (o.flags & (F_JOIN_A | F_INFINITE)) == 0u && u0 <= 1e-3;
     let capB = (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u && u1 >= o.L - 1e-3;
     let li = hd - 4.25;
-    var liner = li;
     ${lid ? `
     if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; } }
     else if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; }
@@ -24560,7 +24571,7 @@ var FACES_VS = (lid) => (
       // the long liners, back to back, at |w| = half - 4.25 (or just past the eye where it stands in the band)
       let s = select(-1.0, 1.0, q <= 2);
       var lw = li;
-      if (pc.b.z != 0.0 && sign(pc.b.z) == s) { lw = abs(pc.b.z); }
+      if (pc.b.z * s > 0.0) { lw = abs(pc.b.z); }      // (s is exactly -1 or +1: no sign(), no bool compare)
       w0 = s * lw; w1 = w0; face = W_LINER; side = s;
       ua = select(u0, max(u0, 4.25), (o.flags & (F_JOIN_A | F_INFINITE)) == 0u);
       ub = select(u1, min(u1, o.L - 4.25), (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u);
@@ -24569,7 +24580,8 @@ var FACES_VS = (lid) => (
     } else if (o.carved && q <= 8) {
       // the end liners, 4.25 m in from each end that has a cap
       let atA = q <= 6; let ue = select(o.L - 4.25, 4.25, atA);
-      let has = select((o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u, (o.flags & (F_JOIN_A | F_INFINITE)) == 0u, atA) && ue >= u0 && ue < u1;
+      let capMask = select(F_JOIN_B | F_INFINITE | F_RAY, F_JOIN_A | F_INFINITE, atA);      // (a u32 select, not a bool one)
+      let has = (o.flags & capMask) == 0u && ue >= u0 && ue < u1;
       if (has) { face = W_LINER; ua = ue; ub = ue; w0 = li; w1 = -li; n = vec3f(o.t.x, 0.0, o.t.y) * select(-1.0, 1.0, (q & 1) == 0); }
     } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; if (pc.b.w != 0.0) { w0 = -hd + 0.05; w1 = hd - 0.05; } }
     /*N>*/
@@ -24795,34 +24807,59 @@ fn standing(v : VOut) -> f32 {
 }
 `
 );
+function one(s, from, to, what) {
+  const n = typeof from === "string" ? s.split(from).length - 1 : (s.match(new RegExp(from.source, "g")) || []).length;
+  if (n !== 1) throw new Error(`facesCode: ${what}: ${n} matches, 1 wanted`);
+  return s.replace(from, to);
+}
+function all(s, re, to, what) {
+  if (!re.global) throw new Error("facesCode: " + what + ": not a global regex");
+  if (!(s.match(re) || []).length) throw new Error(`facesCode: ${what}: no match`);
+  return s.replace(re, to);
+}
+var region = (k) => new RegExp("/\\*<" + k + "\\*/[\\s\\S]*?/\\*" + k + ">\\*/");
 function facesCode(lid, { kinds = "LSCA", u32 = false, local = false, line = 0 } = {}) {
   let s = lid ? FACES_LID : FACES_COLOR;
-  for (const k of "LSCA") if (!kinds.includes(k)) s = s.replace(new RegExp("/\\*<" + k + "\\*/[\\s\\S]*?/\\*" + k + ">\\*/"), "");
+  for (const k of "LSCA") if (!kinds.includes(k) && (lid ? k !== "A" : true)) s = one(s, region(k), "", "kind " + k);
   if (line > 0) {
-    s = s.replace(/\/\*<L\*\/[\s\S]*?\/\*L>\*\//, (br) => {
-      let b = br.replace("let o = lineOf(ri);", `let r0l = rec(ri, 0); let r1l = rec(ri, 1); let r2l = rec(ri, 2);
+    if (!kinds.includes("L")) throw new Error("facesCode: a line form without the lines");
+    const m = s.match(region("L"));
+    let b = m[0];
+    b = one(b, "let o = lineOf(ri);", `let r0l = rec(ri, 0); let r1l = rec(ri, 1); let r2l = rec(ri, 2);
     let oA = r0l.xy; let od = r0l.zw - r0l.xy; let oL = max(length(od), 1e-4); let ot = od / oL; let ol = vec2f(ot.y, -ot.x);
     let ohalf = r1l.x; let odepth = r1l.y; let oa0 = r2l.w; let oflags = u32(r2l.x + 0.5);
-    let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`);
-      b = b.replace(/floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m, u, a, c) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a}, ${c})`);
-      b = b.replace(/\bP\(o, /g, "Pl(oA, ot, ol, ");
-      b = b.replace(/\bo\.carved\b/g, "(ocarved != 0u)").replace(/\bo\.void_\b/g, "(ovoid != 0u)");
-      b = b.replace(/\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, "o$1");
-      if (line >= 2) {
-        b = b.replace(/\bsurf\(/g, "surfN(").replace(/floorAtL\(/g, "floorAtN(").replace(/fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`);
-      }
-      if (line >= 3) b = b.replace(/\/\*<M\*\/[\s\S]*?\/\*M>\*\//, "").replace(/\/\*<N\*\/[\s\S]*?\/\*N>\*\//, "");
-      return b;
-    });
+    let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`, "lineOf");
+    b = all(b, /floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m0, u, a1, c1) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a1}, ${c1})`, "floorAt");
+    b = all(b, /\bP\(o, /g, "Pl(oA, ot, ol, ", "P(o");
+    b = all(b, /\bo\.carved\b/g, "(ocarved != 0u)", "o.carved");
+    b = all(b, /\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, "o$1", "o.fields");
+    if (/\bo\.\w/.test(b) || /\blineOf\(/.test(b)) throw new Error("facesCode: struct Line still used in a line form");
+    if (line >= 2) {
+      b = all(b, /\bsurf\(/g, "surfN(", "surf");
+      b = all(b, /floorAtL\(/g, "floorAtN(", "floorAtL");
+      b = all(b, /fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m0, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`, "fieldBilinear");
+    }
+    if (line >= 3) {
+      b = one(b, region("M"), "", "mitres");
+      if (lid) b = one(b, region("N"), "", "liners");
+    }
+    s = s.replace(m[0], () => b);
   }
   if (u32) {
-    s = s.replace("carved : bool, void_ : bool }", "carved : u32, void_ : u32 }").replace(
+    s = one(s, "carved : bool, void_ : bool }", "carved : u32, void_ : u32 }", "Line bools");
+    s = one(
+      s,
       "o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;",
-      "o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);"
-    ).replace(/o\.(carved|void_)(?!\s*=[^=])/g, "(o.$1 != 0u)");
+      "o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);",
+      "Line flags set"
+    );
+    s = all(s, /o\.(carved|void_)(?!\s*=[^=])/g, "(o.$1 != 0u)", "Line flags used");
   }
   if (local) {
-    s = s.replace("var<private> vo : VOut;\n", "").replace("var<private> quadN : vec3f;\n", "").replace("fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }", "fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }").replace("-> VOut {\n  let pc = pieces[ii];", "-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];");
+    s = one(s, "var<private> vo : VOut;\n", "", "private vo");
+    s = one(s, "var<private> quadN : vec3f;\n", "", "quadN");
+    s = one(s, "fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }", "fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }", "emit");
+    s = one(s, "-> VOut {\n  let pc = pieces[ii];", "-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];", "local vo");
   }
   return s;
 }
@@ -25091,13 +25128,7 @@ var Cuts = class {
     }
     const prm = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
     const refuse = prm.get("cutsrefuse"), line0 = Math.max(0, Math.min(3, +(prm.get("cutsline") || 0)));
-    const build = (w, opts) => renderPipeline(
-      device,
-      w.name,
-      [e.lFrame, lF],
-      facesCode(w.lid, opts) + (refuse === GROUPS[w.g] || opts.line !== void 0 && refuse === "L" + opts.line ? "\nfn broken( {" : ""),
-      { targets: w.targets, depth: depthState, cullMode: "back" }
-    );
+    const build = (w, opts) => refuse === GROUPS[w.g] || opts.line !== void 0 && refuse === "L" + opts.line ? Promise.reject(new Error("refused for the test (?cutsrefuse)")) : renderPipeline(device, w.name, [e.lFrame, lF], facesCode(w.lid, opts), { targets: w.targets, depth: depthState, cullMode: "back" });
     this.pColor = GROUPS.map(() => null);
     this.pLid = GROUPS.map(() => null);
     this.lineForm = [-1, -1];
@@ -26304,6 +26335,12 @@ var Engine = class {
     this._cpData = new Float32Array(CP_FLOATS);
     this.cloudBand = [0, 0];
     this.cloudBase = 0;
+    {
+      const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null, b = q && +q.get("cloudbase"), x = q && +q.get("cloudext"), n = q && q.get("cloudnear");
+      this.cloudBaseM = b > 0 ? b : CLOUD_BASE;
+      this.cloudExt = x > 0 ? x : CLOUD_EXT;
+      this.cloudNear = n !== null && n !== "" && +n >= 0 ? +n : CLOUD_NEAR;
+    }
     this.cloudCuts = new Float32Array(2 * 8);
     this._volFresh = -1;
     this._volShift = [0, 0, 0];
@@ -27063,7 +27100,8 @@ var Engine = class {
     r[34] = hwv;
     r[35] = hhv;
     r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0];
-    r[37] = r[38] = 0;
+    r[37] = this.cloudNear;
+    r[38] = 0;
     let bolt = 0;
     for (let i = 0; i < 4; i++) {
       const w = u[264 + i * 4 + 3];
@@ -27165,7 +27203,7 @@ var Engine = class {
       if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
       sd.dirty0 = sd.dirty1 = 0;
     }
-    const gm = this.groundMean, base = gm + CLOUD_BASE + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
+    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
     const cp = this._cpData;
     cp[0] = mod2(wx - dr[0], VOL_SPAN);
     cp[1] = mod2(wz - dr[1], VOL_SPAN);
@@ -27175,7 +27213,7 @@ var Engine = class {
     cp[5] = base;
     cp[6] = this.map.size / 2;
     cp[7] = this.sim.steps < this._volFresh ? 1 : 0;
-    cp[8] = 0.03;
+    cp[8] = this.cloudExt;
     cp[9] = this._driftV[0];
     cp[10] = this._driftV[1];
     cp[11] = scene2.player && scene2.player.flying ? 1 : 0;
@@ -27265,8 +27303,8 @@ var Engine = class {
       if (kind === 1) {
         if (md < 0.5) {
           if (s > 25) {
-            const all = r > 1600;
-            stamp(all ? u[32] : x, all ? u[34] : z, Math.min(1600, Math.max(400, 1.5 * r)), 0.01 * (s - 25), 0, 0);
+            const all2 = r > 1600;
+            stamp(all2 ? u[32] : x, all2 ? u[34] : z, Math.min(1600, Math.max(400, 1.5 * r)), 0.01 * (s - 25), 0, 0);
           }
         } else {
           const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500));
@@ -27293,8 +27331,8 @@ var Engine = class {
     for (let i = 0; i < STORMS; i++) {
       const j = i * STORM_FLOATS2, s = fs[j + 3];
       if (s <= 0.05 || fs[j + 11] > 0) continue;
-      const all = fs[j + 9] > 0;
-      stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3e3 : Math.min(3e3, 600 + fs[j + 2]), 0, 0.25 * s, 0);
+      const all2 = fs[j + 9] > 0;
+      stamp(all2 ? u[32] : fs[j] - wx, all2 ? u[34] : fs[j + 1] - wz, all2 ? 3e3 : Math.min(3e3, 600 + fs[j + 2]), 0, 0.25 * s, 0);
     }
     const sk = scene2.world.sky, rc = sk && sk.rainCall || 0;
     if (rc > 0.05) stamp(sk.rainX || 0, sk.rainZ || 0, Math.min(3e3, 600 + (sk.rainRadius || 90)), 0, 0.08 * rc, 0);
@@ -27447,15 +27485,15 @@ var Engine = class {
       for (let k = 0; k < STORM_FLOATS2; k++) fs[j + k] = sts[j + k];
       fs[j] += wx;
       fs[j + 1] += wz;
-      const r = sts[j + 2], all = sts[j + 9] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
-      const sc = all ? 10 * s : sts[j + 8] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
+      const r = sts[j + 2], all2 = sts[j + 9] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
+      const sc = all2 ? 10 * s : sts[j + 8] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
       if (sc > score) {
         score = sc;
-        tx = all && cam ? cam.x + wx : fs[j];
-        tz = all && cam ? cam.z + wz : fs[j + 1];
-        tr = all ? 2600 : 1e3 + 1.6 * r;
-        ts = all ? 0.6 * s : s * (0.5 + 0.5 * ss2(4, 300, r));
-        wholeT = all;
+        tx = all2 && cam ? cam.x + wx : fs[j];
+        tz = all2 && cam ? cam.z + wz : fs[j + 1];
+        tr = all2 ? 2600 : 1e3 + 1.6 * r;
+        ts = all2 ? 0.6 * s : s * (0.5 + 0.5 * ss2(4, 300, r));
+        wholeT = all2;
       }
     }
     const rc = sk.rainCall || 0;
@@ -28284,15 +28322,15 @@ var Benchmark = class {
     L3.push("-- GPU finished at (ms after start of frame): share of frames | next frame late % (route only) --");
     const edges = [0, 16, 19, 22, 25, 28, 31, target, 1e9], row = [];
     for (let e = 0; e < edges.length - 1; e++) {
-      let c = 0, late = 0, all = 0;
+      let c = 0, late = 0, all2 = 0;
       for (let k = 10; k < n - 1; k++) if (play2(k) && play2(k + 1) && this.total[k] > 0) {
-        all++;
+        all2++;
         if (this.total[k] >= edges[e] && this.total[k] < edges[e + 1]) {
           c++;
           if (isLate(this.interval[k + 1])) late++;
         }
       }
-      if (c) row.push(`${e === edges.length - 2 ? "over " + f1(target) : f1(edges[e]) + "-" + f1(edges[e + 1])}: ${f1(100 * c / Math.max(1, all))}% | ${f1(100 * late / c)}%`);
+      if (c) row.push(`${e === edges.length - 2 ? "over " + f1(target) : f1(edges[e]) + "-" + f1(edges[e + 1])}: ${f1(100 * c / Math.max(1, all2))}% | ${f1(100 * late / c)}%`);
     }
     L3.push("  " + row.join("   "));
     const tn = this.h.timerNames || [];
