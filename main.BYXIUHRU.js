@@ -24466,10 +24466,10 @@ var<private> vo : VOut;
 var<private> quadN : vec3f;
 // A quad's corner for this vertex: the two triangles of corners (0,0) (1,0) (0,1) and (1,0) (1,1) (0,1), in the
 // other order when the corners turn the wrong way about the face's normal seen from its front (flip).
+// (the two orders packed two bits a corner, 0 2 1 1 2 3 flipped and 0 1 2 1 3 2 not, read by shifting: no array
+// indexed by the vertex, which phone compilers turn into scratch memory or refuse)
 fn cornerOf(c : u32, flip : bool) -> vec2f {
-  var k = c;
-  var tf = array<u32, 6>(0u, 2u, 1u, 1u, 2u, 3u); var tn = array<u32, 6>(0u, 1u, 2u, 1u, 3u, 2u);
-  if (flip) { k = tf[c]; } else { k = tn[c]; }
+  let k = (select(2916u, 3672u, flip) >> (2u * c)) & 3u;
   return vec2f(f32(k & 1u), f32(k >> 1u));
 }
 // does an upright face from a to b (seen in the ground plane) turn its front toward n? A level one with edges e1, e2 toward n.y?
@@ -24523,6 +24523,7 @@ var FACES_VS = (lid) => (
   if (kind == P_WARM) { if (q == 0) { vo.id.y = f32(W_HAIR); vo.pos = vec4f(vec2f(f32(c & 1u), f32(c >> 1u)) * 0.001, 0.5, 1.0); } return vo; }
   let r1 = rec(ri, 1); let r2 = rec(ri, 2);
   let px1 = F.misc.w;                                 // metres a pixel spans at one metre away
+  /*<L*/
   if (kind == P_LINE) {
     let o = lineOf(ri);
     let u0 = pc.a.y; let u1 = pc.a.z;
@@ -24607,6 +24608,8 @@ var FACES_VS = (lid) => (
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*L>*/
+  /*<S*/
   if (kind == P_SHAFT) {
     let r0 = rec(ri, 0); let C = r0.xy; let R = r1.x; let qd = pc.a.y;
     let carved = R >= 6.5;
@@ -24670,6 +24673,8 @@ var FACES_VS = (lid) => (
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*S>*/
+  /*<C*/
   if (kind == P_CAP) {
     if (q != 0) { return vo; }
     let y = r1.z; let x0 = pc.a.y; let z0 = pc.a.z;
@@ -24680,7 +24685,9 @@ var FACES_VS = (lid) => (
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*C>*/
   ${lid ? "" : `
+  /*<A*/
   if (kind == P_ARC || kind == P_EDGE) {
     if (q != 0) { return vo; }
     let r0 = rec(ri, 0); let C = r0.xy; let R = r1.x; let y = r1.z; let a0 = r2.w; let sw = rec(ri, 3).x;
@@ -24705,6 +24712,7 @@ var FACES_VS = (lid) => (
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*A>*/
   `}
   return vo;
 }
@@ -24770,6 +24778,20 @@ fn standing(v : VOut) -> f32 {
 }
 `
 );
+function facesCode(lid, { kinds = "LSCA", u32 = false, local = false } = {}) {
+  let s = lid ? FACES_LID : FACES_COLOR;
+  for (const k of "LSCA") if (!kinds.includes(k)) s = s.replace(new RegExp("/\\*<" + k + "\\*/[\\s\\S]*?/\\*" + k + ">\\*/"), "");
+  if (u32) {
+    s = s.replace("carved : bool, void_ : bool }", "carved : u32, void_ : u32 }").replace(
+      "o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;",
+      "o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);"
+    ).replace(/o\.(carved|void_)(?!\s*=[^=])/g, "(o.$1 != 0u)");
+  }
+  if (local) {
+    s = s.replace("var<private> vo : VOut;\n", "").replace("var<private> quadN : vec3f;\n", "").replace("fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }", "fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }").replace("-> VOut {\n  let pc = pieces[ii];", "-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];");
+  }
+  return s;
+}
 var FACES_LID = (
   /* wgsl */
   `
@@ -24911,6 +24933,8 @@ var P_ARC = 3;
 var P_EDGE = 4;
 var P_WARM = 7;
 var P_HAIR = 256;
+var GROUPS = ["L", "S", "CA"];
+var groupOf = (kind) => kind === P_LINE ? 0 : kind === P_SHAFT ? 1 : kind === P_WARM ? -1 : 2;
 var FIELDS_G = ["E", "G", "H", "L"];
 var FIELDS_S = ["S", "X", "V", "F"];
 var READS = ["H", "G", "E", "L", "V", "S", "X", "D", "F"];
@@ -25027,39 +25051,72 @@ var Cuts = class {
       ]
     ));
     const e = this.engine;
-    const want = [["cut faces", FACES_COLOR, [{ format: hdrFormat }]], ["cut lids", FACES_LID, [{ format: hdrFormat, writeMask: 0 }]]];
-    const made = await Promise.allSettled(want.map(([n, code, targets]) => renderPipeline(device, n, [e.lFrame, lF], code, { targets, depth: depthState, cullMode: "back" })));
-    for (let i = 0; i < 2; i++) if (made[i].status === "rejected") await this._diagnose(device, want[i], [e.lFrame, lF], depthState, made[i].reason);
-    this.pColor = made[0].status === "fulfilled" ? made[0].value : null;
-    this.pLid = made[1].status === "fulfilled" ? made[1].value : null;
+    const want = [];
+    for (let g = 0; g < GROUPS.length; g++) for (const lid of [false, true]) {
+      if (lid && GROUPS[g] === "A") continue;
+      want.push({
+        g,
+        lid,
+        name: (lid ? "cut lids " : "cut faces ") + GROUPS[g],
+        code: facesCode(lid, { kinds: GROUPS[g], u32: true, local: true }),
+        targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }]
+      });
+    }
+    const refuse = typeof location !== "undefined" ? new URLSearchParams(location.search).get("cutsrefuse") : null;
+    if (refuse) {
+      for (const w of want) if (GROUPS[w.g] === refuse) w.code += "\nfn broken( {";
+    }
+    const made = await Promise.allSettled(want.map((w) => renderPipeline(device, w.name, [e.lFrame, lF], w.code, { targets: w.targets, depth: depthState, cullMode: "back" })));
+    this.pColor = GROUPS.map(() => null);
+    this.pLid = GROUPS.map(() => null);
+    const refused = [];
+    for (let i = 0; i < want.length; i++) {
+      if (made[i].status === "fulfilled") (want[i].lid ? this.pLid : this.pColor)[want[i].g] = made[i].value;
+      else refused.push(want[i].name + " (" + String(made[i].reason && made[i].reason.message || made[i].reason).split("\n")[0].slice(0, 70) + ")");
+    }
+    if (refused.length) await this._diagnose(device, refused, [e.lFrame, lF], depthState, hdrFormat);
+    this.groupFirst = new Uint32Array(GROUPS.length);
+    this.groupCount = new Uint32Array(GROUPS.length);
+    this.sorted = new Float32Array(MAX_PIECES * 8);
     this.sim.lastKept = [];
     this.capDirty = true;
   }
-  // A face pipeline the driver refused: is it the vertex stage or the fragment stage? Each is tried with a plain other
-  // stage (loading only, never in play); the answer goes to engine.gpuNotes.
-  async _diagnose(device, [name, code, targets], layouts, depth, err) {
-    const plain = code + `
+  // Face pipelines the driver refused (loading only, never in play): the vertex stage tried in variants, each with a
+  // plain fragment stage, and which build goes to engine.gpuNotes, one letter each (+ builds, - refused): F the whole
+  // vertex stage as it was (bool flags, a private output), L S C A only the lines', shafts', caps', arcs' and edges'
+  // branch, b all with the flags as u32, v all with a local output; and the fragment stage alone (f).
+  async _diagnose(device, refused, layouts, depth, hdrFormat) {
+    const tryVs = async (lid, opts, fsOwn) => {
+      const code = facesCode(lid, opts) + `
 @vertex fn vsPlain(@builtin(vertex_index) vi : u32) -> VOut { var o : VOut; o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
 @fragment fn fsPlain(v : VOut) -> @location(0) vec4f { return vec4f(0.0); }`;
-    const try2 = async (vs2, fs2) => {
       try {
-        const module = device.createShaderModule({ label: name + " test", code: plain });
+        const module = device.createShaderModule({ label: "cut faces test", code });
         await device.createRenderPipelineAsync({
-          label: name + " test",
+          label: "cut faces test",
           layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
-          vertex: { module, entryPoint: vs2 },
-          fragment: { module, entryPoint: fs2, targets },
+          vertex: { module, entryPoint: fsOwn ? "vsPlain" : "vs" },
+          fragment: { module, entryPoint: fsOwn ? "fs" : "fsPlain", targets: [{ format: hdrFormat }] },
           primitive: { topology: "triangle-list", cullMode: "back" },
           depthStencil: depth
         });
-        return "builds";
+        return "+";
       } catch (e) {
-        return "refused";
+        return "-";
       }
     };
-    const vs = await try2("vs", "fsPlain"), fs = await try2("vsPlain", "fs");
-    const msg = String(err && err.message || err).split("\n")[0].slice(0, 90);
-    (this.engine.gpuNotes ||= []).push(`${name} left out (${msg}); its vertex stage alone ${vs}, its fragment stage alone ${fs}`);
+    const parts = [];
+    for (const lid of [false, true]) {
+      const r = [["F", {}], ["L", { kinds: "L" }], ["S", { kinds: "S" }], ["C", { kinds: "C" }], ["A", { kinds: "A" }], ["b", { u32: true }], ["v", { local: true }]];
+      let line = (lid ? "lids" : "faces") + " vs:";
+      for (const [k, o] of r) {
+        if (lid && k === "A") continue;
+        line += " " + k + await tryVs(lid, o, false);
+      }
+      line += " f" + await tryVs(lid, {}, true);
+      parts.push(line);
+    }
+    (this.engine.gpuNotes ||= []).push(refused.join(", ") + " left out; " + parts.join(" | "));
   }
   // ---- the carve pass: right after sim.step, into the same encoder (engine.frame)
   encode(enc, sw) {
@@ -25576,10 +25633,14 @@ var Cuts = class {
     const fu = this.facesU.data, det = this.engine.swordDetail || 0;
     if (sw.warm > 0) {
       const p = this.pieces;
-      p.fill(0, 0, 8);
-      p[3] = P_WARM;
-      this.device.queue.writeBuffer(this.pieceBuf, 0, p, 0, 8);
-      this.count = 1;
+      p.fill(0, 0, 8 * GROUPS.length);
+      for (let g = 0; g < GROUPS.length; g++) {
+        p[g * 8 + 3] = P_WARM;
+        this.groupFirst[g] = g;
+        this.groupCount[g] = 1;
+      }
+      this.device.queue.writeBuffer(this.pieceBuf, 0, p, 0, 8 * GROUPS.length);
+      this.count = GROUPS.length;
       this.eye[0] = 1e30;
     } else {
       if (!sw.count) {
@@ -25601,7 +25662,7 @@ var Cuts = class {
         this.facesGen = sw.gen;
         this.facesDetail = det;
         this._pieces(cam, sw, h, det);
-        if (this.nPieces) this.device.queue.writeBuffer(this.pieceBuf, 0, this.pieces, 0, this.nPieces * 8);
+        if (this.nPieces) this.device.queue.writeBuffer(this.pieceBuf, 0, this._byGroup(), 0, this.nPieces * 8);
         this.stats.rebuilt++;
       }
       this.count = this.nPieces;
@@ -25612,20 +25673,47 @@ var Cuts = class {
     fu[3] = det;
     this.device.queue.writeBuffer(this.facesU, 0, fu);
   }
+  // The pieces in order of their group (counted, then placed: no garbage), each group's range noted.
+  _byGroup() {
+    const src = this.pieces, dst = this.sorted, n = this.nPieces, first = this.groupFirst, cnt = this.groupCount;
+    cnt.fill(0);
+    for (let i = 0; i < n; i++) {
+      const g = groupOf((src[i * 8 + 3] | 0) & 255);
+      cnt[g < 0 ? 0 : g]++;
+    }
+    let at = 0;
+    for (let g = 0; g < GROUPS.length; g++) {
+      first[g] = at;
+      at += cnt[g];
+    }
+    const put = this._put || (this._put = new Uint32Array(GROUPS.length));
+    put.set(first);
+    for (let i = 0; i < n; i++) {
+      const g0 = groupOf((src[i * 8 + 3] | 0) & 255), g = g0 < 0 ? 0 : g0, d = put[g]++ * 8, o = i * 8;
+      for (let k = 0; k < 8; k++) dst[d + k] = src[o + k];
+    }
+    return dst;
+  }
   draw(mp, c) {
     if (!this.count) return;
     const sim = this.sim, bg = this.bgF[sim.schedule * Sim.CYCLE + sim.phase];
-    if (this.pColor) {
-      mp.setPipeline(this.pColor);
-      mp.setBindGroup(1, bg);
-      mp.draw(FACE_VERTS, this.count);
+    for (let g = 0; g < GROUPS.length; g++) {
+      const n = this.groupCount[g];
+      if (!n) continue;
+      const pc = this.pColor[g], pl = this.pLid[g];
+      if (pc) {
+        mp.setPipeline(pc);
+        mp.setBindGroup(1, bg);
+        mp.draw(FACE_VERTS, n, 0, this.groupFirst[g]);
+        c.draws++;
+      }
+      if (pl) {
+        mp.setPipeline(pl);
+        mp.setBindGroup(1, bg);
+        mp.draw(LID_VERTS, n, 0, this.groupFirst[g]);
+        c.draws++;
+      }
     }
-    if (this.pLid) {
-      mp.setPipeline(this.pLid);
-      mp.setBindGroup(1, bg);
-      mp.draw(LID_VERTS, this.count);
-    }
-    c.draws += 2;
     c.tris += this.count * (FACE_VERTS + LID_VERTS) / 3;
   }
   // The piece list: each record not folded whose box is in view, cut into pieces by distance (LINE and VOID), its
@@ -27395,9 +27483,9 @@ var PROBE2 = 8;
 var LEGS = 2;
 var PARTS_MAX = 16;
 var LEVELS_MAX = 8;
-var GROUPS = ["all", "sim", "picture", "clouds", "to screen", "other"];
-var NG = GROUPS.length;
-var groupOf = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" || name === "pass: portal view" ? 2 : name === "pass: clouds" || name === "pass: cloud history" || name === "pass: cloud edits" ? 3 : name === "pass: to screen" ? 4 : 5;
+var GROUPS2 = ["all", "sim", "picture", "clouds", "to screen", "other"];
+var NG = GROUPS2.length;
+var groupOf2 = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" || name === "pass: portal view" ? 2 : name === "pass: clouds" || name === "pass: cloud history" || name === "pass: cloud edits" ? 3 : name === "pass: to screen" ? 4 : 5;
 var PAGE_PARTS = ["window", "folk", "folk fill", "engine prepare", "engine encode", "engine to screen", "submit", "rest", "governor"];
 var NP2 = PAGE_PARTS.length;
 var IN_JS = 7;
@@ -27584,7 +27672,7 @@ var Benchmark = class {
     this.slotWork = new Float64Array(nt);
     this.slotRuns = new Uint32Array(nt);
     this.slotFrames = 0;
-    this.slotGroup = Int8Array.from((hooks.timerNames || []).map(groupOf));
+    this.slotGroup = Int8Array.from((hooks.timerNames || []).map(groupOf2));
     this.cAcc = new Float64Array(LEGS * PARTS_MAX * 8 * NG);
     this.cCnt = new Uint32Array(LEGS * PARTS_MAX * 8);
     this.sAcc = new Float64Array(LEGS * LEVELS_MAX * 2);
@@ -27919,7 +28007,7 @@ var Benchmark = class {
         const rk = abba(mk);
         if (rk && Math.abs(rk.ms) > Math.abs(msWhere)) {
           msWhere = rk.ms;
-          where = GROUPS[k];
+          where = GROUPS2[k];
         }
       }
       return { part, ms: r ? r.ms : NaN, spread: r ? r.spread : NaN, where, msWhere };
