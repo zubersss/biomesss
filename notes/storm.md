@@ -27,6 +27,8 @@ below under "Changed from the recovered work".
   about 0.5 mm a second at every size from about 300 m up (heavy rain: puddles in hollows over its life, not a flood).
   Thunder fades with distance up to 3 km.
 
+Tapped: one bolt at the aim (checked: 1 strike, 60 m ahead). Slid: 23 strikes in 3 s along the slide, no storm left.
+
 Pictures (small, notes/storm/): p50-free (50 m, let go), p300-free (300 m), pwhole-free (whole map, prairie),
 swhole-free (whole map, snow: a snowstorm), d300-held (desert, 300 m), pslid-slid (chain lightning).
 
@@ -54,7 +56,8 @@ flight that follows is as before. Nothing else in the run changes.
 - With the present clouds, a storm of a few hundred metres still shows a mostly blue sky beside its grey tower (the
   desert most of all). A sky-wide dark comes only with the whole-map storm. The new clouds (clouds-new) can read
   the storm list and do better.
-- A no-compile run with storms cast during it (the storm adds no pipeline: only uniforms and figures).
+- A no-compile run with storms cast during it (the storm adds no pipeline: only uniforms and figures). no-compile.js
+  as it is (heat and lift marks, every knob level) passes on this branch: 0 creations at every level.
 
 ## Interface for the clouds
 
