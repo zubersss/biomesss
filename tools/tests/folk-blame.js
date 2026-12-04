@@ -34,8 +34,10 @@ await step(10);
 look(px, pz, v.lx, v.lz);
 out.unknown = { states: states(), angry: Math.round(v.angry), knows: v.knows, shots: F.shots.length, news: out.news.slice() };
 await h.shot('unknown');
-// 2. the player flies up before their eyes (those come out of hiding see it; the rest are told)
-for (const c of F.creatures) if (c.K.person && c.hidden && c.inside) { c.hidden = false; c.inside = null; c.state = 'calm'; c.t = 3; c.yaw = Math.atan2(px - c.x, -(pz - c.z)); }
+// 2. some time later (the fright over: the half minute it lasts is cut short here), the player flies up before their
+// eyes (those come out of hiding see it; the rest are told)
+v.fear = 0;
+for (const c of F.creatures) if (c.K.person && !c.gone && c.state !== 'down') { c.hidden = false; c.inside = null; c.hid = false; c.state = 'calm'; c.t = 3; c.yaw = Math.atan2(px - c.x, -(pz - c.z)); }
 look(px, pz, v.lx, v.lz, 0.18, 7);
 await step(60);
 out.flew = { states: states(), knows: v.knows, know: F.count().know, news: out.news.slice() };
