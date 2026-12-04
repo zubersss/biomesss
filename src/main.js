@@ -94,10 +94,10 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // weather at all and how much more the weather's cloudiness adds; what kind (0 flat layers, 0.5 heaped fair-weather
 // cumulus, 1 towers); the base over the land's mean height and how thick heaped ones grow (m); how dense.
 const CLOUDS = {
-  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650, sigma: 0.028 },
-  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, sigma: 0.032 },
-  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750, sigma: 0.030 },
-  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900, sigma: 0.03 },
+  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650 },
+  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250 },
+  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750 },
+  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900 },
 };
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;

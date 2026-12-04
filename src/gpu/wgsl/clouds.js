@@ -13,7 +13,7 @@ import { VOL_COMMON } from './cloudbody.js';
 //   2  how far the clouds have drifted (world m, x, z); how much of the sky they cover 0..1; what kind 0 flat ..
 //      0.5 heaped .. 1 towers
 //   3  the floor of the band the clouds stand in + CLOUD_DIP (m: the readers take CLOUD_DIP off again, see
-//      cloudShadow); how thick heaped cloud grows (m); how dense (the place's figure); steps through the band
+//      cloudShadow); how thick heaped cloud grows (m); - ; steps through the band
 //   4  the storm's one tower: x, z (window m), radius (m), how far it has grown 0..1 (the readers dip the floor
 //      under it)
 // The clouds' own uniforms (the history's, shared by the march, the history and the shadow):
@@ -104,7 +104,7 @@ fn highLayers(r : ptr<function, Ray>) {
 // march finds around the pixel, and blended with it. Each frame's march stands for one of the four half-size
 // pixels in each of its own: that one takes the new march; the other three keep their history, drawn slowly toward
 // the march read smoothly between its pixels (and take that alone where there is no history). Each pixel counts the
-// marches it holds (layer 1 .w, up to 8): a pixel with few takes a new one at 1/(n+1), so that after a turn or a
+// marches it holds (layer 1 .w, up to 16): a pixel with few takes a new one at 1/(n+1), so that after a turn or a
 // jump the clouds are sharp in four frames, not thirty. Cloud lit by lightning (layer 1 .z, from the march) follows
 // the march faster, so that a flash lights all four pixels of a block together, not one in four (a checker). Also: the clouds' shadow on the land, made fresh
 // each frame in layer 2.

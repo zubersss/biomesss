@@ -136,7 +136,8 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let uvm = p / size;
   let inMap = step(0.0, uvm.x) * step(uvm.x, 1.0) * step(0.0, uvm.y) * step(uvm.y, 1.0);
   let mc = clamp(vec2i(p / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
-  let ground = max(textureLoad(tH, mc, 0).r, U.b.x);
+  // (outside the map the ground is not known: taken as the sea, so no cloud is cut away there by the map's edge)
+  let ground = select(U.b.x, max(textureLoad(tH, mc, 0).r, U.b.x), inMap > 0.5);
   let hag = y - ground;
   let tm = timeAt(p); TS = tm.x;
   let dt = stepDt();
@@ -155,7 +156,8 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
   let aloft = smoothstep(150.0, 900.0, hag);
-  var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  // (aloft: the drifting frame's own motion, so the clouds up there are carried by the frame alone, not resampled)
+  var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);
   let pw = powerWind(p, horiz);
   // (a power's wind carries the clouds harder than it blows at the ground: at a kilometre a wind of 15 m/s barely
@@ -236,7 +238,7 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let sig = CP.c.x;
   let u1 = ldV(cell + vec3i(0, 0, 1)); let u2 = ldV(cell + vec3i(0, 0, 2)); let u3 = ldV(cell + vec3i(0, 0, 3));
   let dz1 = volDz(w + 1.0 / VOL_L); let dz2 = volDz(w + 2.0 / VOL_L); let dz3 = volDz(w + 3.0 / VOL_L);
-  let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * f * sig * dz + 0.6 * murk * dz * sig, OD_MAX);
+  let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * f * sig * dz + 0.6 * sig * (murk * dz + u1.g * dz1 + u2.g * dz2), OD_MAX);
   let L = 72.0;
   let sd = U.sun.xyz;
   let sp = vec3f((ax + sd.xz * L) / VOL_SPAN, clamp(volW(y + sd.y * L, y0), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));

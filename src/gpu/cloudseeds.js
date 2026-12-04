@@ -1,7 +1,7 @@
 // The weather's own clouds, as seeds (after Dobashi et al.'s cloud automaton as lukaciko/CloudRenderer has it, MIT,
 // (c) 2013 Luka Cindro: cloud keeps forming inside a seed and evaporating outside it; the idea only, written anew).
 // A seed is one cloud the weather wants: a place, a size, how much of it stands. The simulated cloud body (the cloud
-// volume, wgsl/sim.js CLOUD_BODY) grows cloud inside the seeds and lets it go outside them; the far sky is drawn
+// volume, wgsl/cloudbody.js CLOUD_BODY) grows cloud inside the seeds and lets it go outside them; the far sky is drawn
 // from the same seeds; the powers leave their lasting marks on them (a hole burnt, cloud gathered, a storm).
 //
 // One seed per cell of a grid of SEED_GRID x SEED_GRID cells of SEED_CELL metres laid over the world (it repeats with

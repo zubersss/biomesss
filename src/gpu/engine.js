@@ -32,6 +32,7 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps through the band they stand in at each quality level (the governor's 'clouds' knob); the murk and
 // the far sky take 4 and FAR_STEPS more, and the inside of a body takes no noise read. (VOL_MARCH in wgsl/clouds.js)
 export const VOL_STEPS = [18, 14, 12, 10], FAR_STEPS = [8, 6, 5, 4];
+const VOL_FRESH = 14;
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -272,7 +273,10 @@ export class Engine {
       renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
     ]);
     this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0];
-    this._volFresh = 4; this._volShift = [0, 0, 0];     // (frames left to set every cell afresh; the window's last move, frames left)
+    // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
+    // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
+    // moves, frames left)
+    this._volFresh = VOL_FRESH; this._volShift = [0, 0, 0];
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     this.skyFx = { storm: new Float32Array(4) };
@@ -599,7 +603,8 @@ export class Engine {
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
     this.folk.shift(dx, dz);
-    if (this._volShift) { this._volShift[0] = dx; this._volShift[1] = dz; this._volShift[2] = 4; }
+    // (moves within 4 frames of each other add up: the strips of both are set afresh)
+    if (this._volShift) { const ms = this._volShift; if (ms[2] > 0) { ms[0] += dx; ms[1] += dz; } else { ms[0] = dx; ms[1] = dz; } ms[2] = 4; }
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
@@ -612,13 +617,14 @@ export class Engine {
     u[384] = hwv / W; u[385] = hhv / H; u[386] = (hwv - 0.5) / W; u[387] = (hhv - 0.5) / H;
     // 1: the shadow map, round the point where the sun's ray from the eye meets the band the clouds stand in (on whole
     // texels: still). (`base` is that band's floor + CLOUD_DIP: what the readers take off again, see cloudShadow.)
+    this._skyPowers(scene.world);
     this._cloudBody(scene, cl, wsky, wx, wz);
     const base = this.cloudBand[0] + CLOUD_DIP, sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
     u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
-    // 2: how far the clouds have drifted (with the prevailing wind, faster up there), how much sky they cover, what kind
-    this._skyPowers(scene.world);
+    // 2: how far the clouds have drifted (with the prevailing wind, faster up there: _skyPowers, above), how much sky
+    // they cover, what kind
     // (the drift is kept whole; each noise that reads it gets it reduced by its own tile, see CLOUD_RU)
     const dr = this.cloudDrift;
     u[392] = mod(dr[0], 32768); u[393] = mod(dr[1], 32768);
@@ -626,7 +632,7 @@ export class Engine {
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
     // 3: the band's floor (+ CLOUD_DIP), how thick heaped cloud grows, how dense, steps through the band
-    u[396] = base; u[397] = cl.thick || 900; u[398] = 1.5 * (cl.sigma || 0.03); u[399] = VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];
+    u[396] = base; u[397] = cl.thick || 900; u[398] = 0; u[399] = VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];
     // 4: the storm's one tower (for the readers that dip the band's floor under it, see cloudShadow)
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     // the history's own: last frame's camera, the window's move since, how much of each new march to take
@@ -692,8 +698,8 @@ export class Engine {
       if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
       sd.dirty0 = sd.dirty1 = 0;
     }
-    const mod = (x, m) => x - Math.floor(x / m) * m;
-    const gm = this.groundMean, base = gm + CLOUD_BASE + (cl.baseK || 0), y0 = gm - VOL_UNDER;
+    // (the place's own figure moves its base a little: the desert's higher, the snow's lower)
+    const gm = this.groundMean, base = gm + CLOUD_BASE + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
     cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this._volFresh > 0 ? 1 : 0;
@@ -703,7 +709,12 @@ export class Engine {
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     if (this._volFresh > 0) this._volFresh--;
     if (ms[2] > 0) ms[2]--;
-    this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40); this.cloudBand[1] = Math.min(y0 + VOL_H, base + sd.highest + 60);
+    // (the band's top: the seeds' highest, or the most a gathering mark heaps up (see the body), or the whole volume
+    // while a storm or called rain loads the air with cloud up high)
+    let stormy = (wsky.rainCall || 0) > 0 || fx.storm[3] > 0.01;
+    if (fx.storms) for (let i = 3; i < fx.storms.length; i += 12) if (fx.storms[i] > 0) stormy = true;
+    this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40);
+    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 + 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
   }
 
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, the marks). (The history is kept: started afresh it shows the start-up
@@ -713,7 +724,7 @@ export class Engine {
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
     // (the cloud body: the weather's seeds worked out afresh, every cell set to what they want over the next 4 frames)
     if (this.cloudSeeds) this.cloudSeeds.reset();
-    this._volFresh = 4;
+    this._volFresh = VOL_FRESH;
   }
 
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
