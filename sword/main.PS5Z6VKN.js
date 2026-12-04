@@ -24201,9 +24201,10 @@ var FACES_FADE = (
   /* wgsl */
   `
 fn dither(p : vec2f) -> f32 {
-  let i = vec2u(p) & vec2u(3u);
-  var b = array<u32, 16>(0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
-  return (f32(b[i.y * 4u + i.x]) + 0.5) / 16.0;
+  // (the 4 x 4 Bayer matrix by bits, not a table indexed at run time: one fewer thing for a phone's compiler to choke on)
+  let i = vec2u(p) & vec2u(3u); let a = i.x ^ i.y;
+  let b = ((a & 1u) << 3u) | ((i.y & 1u) << 2u) | (a & 2u) | ((i.y & 2u) >> 1u);
+  return (f32(b) + 0.5) / 16.0;
 }
 fn looseAt(c : vec2i) -> bool { let l = textureLoad(tL, c, 0); return l.x + l.y > 0.3 && textureLoad(tS, c, 0).x < 0.25 && textureLoad(tX, c, 0).z < 0.5; }
 fn standing(v : VOut) -> f32 {
@@ -24511,12 +24512,39 @@ var Cuts = class {
       ]
     ));
     const e = this.engine;
-    [this.pColor, this.pLid] = await Promise.all([
-      renderPipeline(device, "cut faces", [e.lFrame, lF], FACES_COLOR, { targets: [{ format: hdrFormat }], depth: depthState, cullMode: "back" }),
-      renderPipeline(device, "cut lids", [e.lFrame, lF], FACES_LID, { targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: "back" })
-    ]);
+    const want = [["cut faces", FACES_COLOR, [{ format: hdrFormat }]], ["cut lids", FACES_LID, [{ format: hdrFormat, writeMask: 0 }]]];
+    const made = await Promise.allSettled(want.map(([n, code, targets]) => renderPipeline(device, n, [e.lFrame, lF], code, { targets, depth: depthState, cullMode: "back" })));
+    for (let i = 0; i < 2; i++) if (made[i].status === "rejected") await this._diagnose(device, want[i], [e.lFrame, lF], depthState, made[i].reason);
+    this.pColor = made[0].status === "fulfilled" ? made[0].value : null;
+    this.pLid = made[1].status === "fulfilled" ? made[1].value : null;
     this.sim.lastKept = [];
     this.capDirty = true;
+  }
+  // A face pipeline the driver refused: is it the vertex stage or the fragment stage? Each is tried with a plain other
+  // stage (loading only, never in play); the answer goes to engine.gpuNotes.
+  async _diagnose(device, [name, code, targets], layouts, depth, err) {
+    const plain = code + `
+@vertex fn vsPlain(@builtin(vertex_index) vi : u32) -> VOut { var o : VOut; o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
+@fragment fn fsPlain(v : VOut) -> @location(0) vec4f { return vec4f(0.0); }`;
+    const try2 = async (vs2, fs2) => {
+      try {
+        const module = device.createShaderModule({ label: name + " test", code: plain });
+        await device.createRenderPipelineAsync({
+          label: name + " test",
+          layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+          vertex: { module, entryPoint: vs2 },
+          fragment: { module, entryPoint: fs2, targets },
+          primitive: { topology: "triangle-list", cullMode: "back" },
+          depthStencil: depth
+        });
+        return "builds";
+      } catch (e) {
+        return "refused";
+      }
+    };
+    const vs = await try2("vs", "fsPlain"), fs = await try2("vsPlain", "fs");
+    const msg = String(err && err.message || err).split("\n")[0].slice(0, 90);
+    (this.engine.gpuNotes ||= []).push(`${name} left out (${msg}); its vertex stage alone ${vs}, its fragment stage alone ${fs}`);
   }
   // ---- the carve pass: right after sim.step, into the same encoder (engine.frame)
   encode(enc, sw) {
@@ -25072,12 +25100,16 @@ var Cuts = class {
   draw(mp, c) {
     if (!this.count) return;
     const sim = this.sim, bg = this.bgF[sim.schedule * Sim.CYCLE + sim.phase];
-    mp.setPipeline(this.pColor);
-    mp.setBindGroup(1, bg);
-    mp.draw(FACE_VERTS, this.count);
-    mp.setPipeline(this.pLid);
-    mp.setBindGroup(1, bg);
-    mp.draw(LID_VERTS, this.count);
+    if (this.pColor) {
+      mp.setPipeline(this.pColor);
+      mp.setBindGroup(1, bg);
+      mp.draw(FACE_VERTS, this.count);
+    }
+    if (this.pLid) {
+      mp.setPipeline(this.pLid);
+      mp.setBindGroup(1, bg);
+      mp.draw(LID_VERTS, this.count);
+    }
     c.draws += 2;
     c.tris += this.count * (FACE_VERTS + LID_VERTS) / 3;
   }
@@ -25668,7 +25700,12 @@ var Engine = class {
     this._rings = new Float32Array(16);
     this._times = new Float32Array(16);
     this.swordfx = new SwordFx(this);
-    await this.swordfx.load(this.hdrFormat, depthState);
+    try {
+      await this.swordfx.load(this.hdrFormat, depthState);
+    } catch (err) {
+      (this.gpuNotes ||= []).push("sword light left out (" + String(err && err.message || err).split("\n")[0].slice(0, 90) + ")");
+      this.swordfx = null;
+    }
     this.pHole = await renderPipeline(device, "black hole", [this.lFrame, this.lDevil], HOLE2, {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
@@ -33637,6 +33674,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     shell.inGame(true);
     touch.layout();
     if (!bench && !params.has("nogov")) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
+    if (engine.gpuNotes && engine.gpuNotes.length) {
+      console.warn("gpu notes:", engine.gpuNotes);
+      shell.toast("This phone refused some Sword graphics: " + engine.gpuNotes.join(" | ") + " \xB7 build " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"), 3e4);
+    }
     playing = true;
     paused = false;
     stat.frames = 0;
