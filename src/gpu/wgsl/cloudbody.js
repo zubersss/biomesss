@@ -191,7 +191,7 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   }
   // (time rewound runs the air back)
   let back = select(1.0, -1.0, tm.y > 0.5);
-  let mv = (horiz * TS - CP.c.yz) * back * baseDt();
+  let mv = (horiz * TS * back - CP.c.yz) * baseDt();
   let bw = volW(y - rise * TS * back * baseDt(), y0);
   let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
   var f = a0.r * 2.0;
@@ -238,6 +238,9 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   f *= exp(-adt * sink);
   // the air box's steam and cloud: all of it under the clouds' base (steam, fog, a lift's cloud), above it only what
   // it holds beyond the weather's own (its coarse cells condense at their own heights)
+  // (the box's cloud is drawn, but casts no shade in the body's light: its shadow on the ground is the box's own (K.y,
+  // which the ground's warming and drying read too), so it is not counted twice)
+  let fL = f;
   let cb = min(1.6 * c.y, 1.5);
   f = max(f, select(cb, max(cb - t - 0.3, 0.0), y < CP.b.y));
   // heavy cloud rains out
@@ -245,16 +248,17 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
   if (y < ground) { f = 0.0; murk = 0.0; }
   f = clamp(f, 0.0, 2.0);
-  // the light: from the copy before
+  let fS = clamp(min(fL, f), 0.0, 2.0);
+  // the light: from the copy before (the cell's own share from its cloud less the box's: fS)
   let sig = CP.c.x;
   let u1 = ldV(cell + vec3i(0, 0, 1)); let u2 = ldV(cell + vec3i(0, 0, 2)); let u3 = ldV(cell + vec3i(0, 0, 3));
   let dz1 = volDz(w + 1.0 / VOL_L); let dz2 = volDz(w + 2.0 / VOL_L); let dz3 = volDz(w + 3.0 / VOL_L);
-  let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * f * sig * dz + 0.6 * sig * (murk * dz + u1.g * dz1 + u2.g * dz2), OD_MAX);
+  let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * fS * sig * dz + 0.6 * sig * (murk * dz + u1.g * dz1 + u2.g * dz2), OD_MAX);
   let L = 72.0;
   let sd = U.sun.xyz;
   let sp = vec3f((ax + sd.xz * L) / VOL_SPAN, clamp(volW(y + sd.y * L, y0), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
   let s = select(textureSampleLevel(tV, sRep, sp, 0.0), vec4f(0.0), y + sd.y * L > y0 + VOL_H);
-  let odS = min(OD_MAX * s.b + 0.5 * (f + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
+  let odS = min(OD_MAX * s.b + 0.5 * (fS + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
   // (under the ground a cell carries the light of the cell over it: the shadow map, read at the band's floor, then gives
   // a slope higher than that floor the light at its own surface, not the light under the cloud lying below it)
   var oS = odS; var oK = odK;

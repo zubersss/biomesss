@@ -126,9 +126,10 @@ review gap goes with them), cloud-map.js (a copy of weatherAt), cloud-marks-cost
 the noise textures (the high layers and the rim noise read them), the air box C (it feeds the body; rain and K), the
 marks map (read by the body), CLOUD_RESOLVE (now a 9-sample box, count to 16), CLOUD_EDIT.
 Bundle 1180 -> 1148 kB.
-Physics note: K.y (sunlight reaching the ground, read by the ground state's drying in shade) is now the smoke's shade
-alone; it used to hold the air box's own cloud too (the weather's clouds were never in it). Drying under a power-made
-cloud is a little faster than before.
+(K.y, sunlight reaching the ground through the air box: first made the smoke's shade alone, put back after the
+coordinator's review: the ground state's warming, snow melt and drying read it. To keep the box's cloud from shadowing
+the ground twice, the body's light leaves out each cell's own share of the box's cloud (it still counts in the
+neighbours' hops: under power-made cloud the ground is a little darker than the box alone made it).)
 
 ## Checks after step 5 (head f862e51 and later)
 - Rehearsals: `bench-dry check` prairie, snow, desert: each `errors: none`. `bench-dry costs`: "costs check: ok (legs 2,
@@ -207,7 +208,7 @@ body is the way in); the body's update share as a governor knob; from above the 
 
 **For the merge**: src/gpu/engine.js _skyPowers lost the whirl/push/lag warps (the storm branch changes this function
 too: keep its storm list and tower, drop the warps); the storm list is read from engine.skyFx.storms when present
-(the fallback is skyFx.storm); src/gpu/sim.js SKY2D's K.y is the smoke's shade alone; Sim.declare gained `reps`
+(the fallback is skyFx.storm); src/gpu/sim.js SKY2D unchanged; Sim.declare gained `reps`
 (repeating samplers) and fields can be `wraps` (skipped by shift).
 
 ## Interface for the Sword (sword-show's request: a narrow line stamp)
@@ -219,3 +220,11 @@ does (cloud re-forms in its seeds, tau ~18 s). Two cuts at once; a new one repla
 none while no cut lives (a uniform branch in the march, a skipped loop in the body); with one, a few ALU a step.
 `engine.cloudBase` (window y of the clouds' base) is set every drawn frame, as sword-show asks. The Sword's round burn
 stamps through the marks map (sword-show's _cloudEdits lines) still work: the body reads the marks map.
+
+## The coordinator's code review (of 7302d6f), checked at 51a9fcd and fixed
+- F2: the murk stretch was marched before the band even for an eye in or over the band looking down (murk behind a
+  cloud drawn in front of it, first contact taken from it): the stretches now go in the order the ray meets them.
+- F4: K.y put back with the box's cloud in it (the ground's warming, melt and drying read it; see step 5's note).
+- F5: under a rewind the clouds aloft moved downwind faster: now mv = (horiz TS back - frame) dt.
+- F6: the rim lumps' tile (760 m) did not divide the frame's wrap (6144 m): now 768 m.
+- The other four (Reset refill, band top and gather, closures, ?oldclouds) were already fixed by my own review.

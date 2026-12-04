@@ -369,9 +369,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
     var n = 0.5;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
-      let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud)
+      let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
       let foot = max(ds, t * (*r).pix);
-      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 760.0, log2(max(foot / 24.0, 1.0)));
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)));
       n = dn.r * 0.6 + dn.g * 0.4;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
@@ -416,6 +416,35 @@ fn squareOut(ro : vec3f, rd : vec3f, h : f32) -> f32 {
   let tf = max(ta, tb);
   return max(min(tf.x, tf.y), 0.0);
 }
+// Under the band: the murk (smoke, steam, fog) in the volume, and the storms' rain, 4 steps.
+fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd : f32, jit : f32) {
+    let mb = slabT(ro, rd, R.vol.z, lo, min(nearEnd, 2500.0));
+    let len = mb.y - mb.x;
+    if (len > 1.0) {
+      var prev = mb.x;
+      for (var i = 0; i < 4; i++) {
+        let tn = mb.x + len * pow((f32(i) + 1.0) / 4.0, 1.5);
+        let ds = tn - prev;
+        let t = prev + ds * jit;
+        let p = ro + rd * t;
+        let vv = volAt(p);
+        let f = vv.r * 2.0;
+        // rain falling from the storms: grey curtains in streaks under their base
+        var sigR = 0.0;
+        if (R.band.w > 0.5) {
+          var rk = 0.0;
+          for (var k = 0; k < 4; k++) { let rs = R.rain[k]; if (rs.w > 0.0) { rk = max(rk, rs.w * (1.0 - smoothstep(0.35, 0.8, distance(p.xz, rs.xy) / max(rs.z, 1.0)))); } }
+          if (rk > 0.01) {
+            let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
+            let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * (*r).pix, 2.8) / 2.8));
+            sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014 * (1.0 - smoothstep(R.vol2.z - 30.0, R.vol2.z + 40.0, p.y));
+          }
+        }
+        shadeR(r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, sigR, vv.b * OD_MAX, vv.a * OD_MAX);
+        prev = tn;
+      }
+    }
+}
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
   let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
@@ -442,35 +471,9 @@ const MAXD = 46000.0;
   let nearEnd = squareOut(ro, rd, NEAR_OUT);
   let farStart = squareOut(ro, rd, NEAR_IN);
   let N = i32(F.sky[3].w);
-  // under the band: the murk (smoke, steam, fog) in the volume, 4 steps
-  {
-    let mb = slabT(ro, rd, R.vol.z, lo, min(nearEnd, 2500.0));
-    let len = mb.y - mb.x;
-    if (len > 1.0) {
-      var prev = mb.x;
-      for (var i = 0; i < 4; i++) {
-        let tn = mb.x + len * pow((f32(i) + 1.0) / 4.0, 1.5);
-        let ds = tn - prev;
-        let t = prev + ds * jit;
-        let p = ro + rd * t;
-        let vv = volAt(p);
-        let f = vv.r * 2.0;
-        // rain falling from the storms: grey curtains in streaks under their base
-        var sigR = 0.0;
-        if (R.band.w > 0.5) {
-          var rk = 0.0;
-          for (var k = 0; k < 4; k++) { let rs = R.rain[k]; if (rs.w > 0.0) { rk = max(rk, rs.w * (1.0 - smoothstep(0.35, 0.8, distance(p.xz, rs.xy) / max(rs.z, 1.0)))); } }
-          if (rk > 0.01) {
-            let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
-            let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * r.pix, 2.8) / 2.8));
-            sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014 * (1.0 - smoothstep(R.vol2.z - 30.0, R.vol2.z + 40.0, p.y));
-          }
-        }
-        shadeR(&r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, sigR, vv.b * OD_MAX, vv.a * OD_MAX);
-        prev = tn;
-      }
-    }
-  }
+  // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
+  let murkFirst = ro.y < lo;
+  if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   // the band, in the volume: N steps, finer near, from where the ray enters it
   {
     let t0 = band.x; let t1 = min(band.y, nearEnd);
@@ -488,6 +491,7 @@ const MAXD = 46000.0;
       }
     }
   }
+  if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
   {
     let t0 = max(band.x, farStart); let t1 = band.y;
