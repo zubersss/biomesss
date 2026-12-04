@@ -77,3 +77,14 @@ afterwards. Standing knee-deep (0.6 m) in the prairie pond, sun behind the eye, 
   pass and shadows differ run to run), so the "pixel-identical" checks were made in one page with ground-gates.js's
   A/B (?ab=/src1, the port-1 source, against this one), which draws both shaders over the same inputs.
 - The rain-flicker check waits for wide-water-ice (the Water's rain).
+- ground-gates.js in one page, this source against port 1's (?ab=/src1): prairie and desert, ground view, 300 m and
+  1000 m: 100 % identical inside the window, at the edge and beyond; reads on the window path unchanged (19.96
+  prairie, 20.8-22.6 desert). So nothing new appears from 300 m or 1000 m, nor on dry ground.
+- Under a cloud's full shadow (lit 0.25) and in the player's own shadow (lit <= 0.15) the light gate
+  smoothstep(0.3, 0.9, lit) is exactly 0, so cK = 0, the branch is skipped and bed = col: identical by construction.
+- no-compile.js (prairie): PASS, 0 creations.
+- Timing (water-cost.js, as for port 1; port 1 build against port 4, alternating): pond 384 / 375 / 374 / 377 ms,
+  dry 367 / 365 / 367 / 363 ms: no change beyond noise. The plan expects about 0.04 ms on the phone at a pond.
+- Counts: +2 fine-window reads per water pixel inside the fine window, +2 noise reads where the caustics show within
+  about 3-6 m of the eye (pxK > 0), all inside branches that dry ground and far water skip. No new binding.
+- Left: the rain flicker check and re-tuning after port 3 (the Water's rain needs wide-water-ice).
