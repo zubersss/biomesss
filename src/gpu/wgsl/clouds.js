@@ -501,6 +501,10 @@ const MAXD = 46000.0;
   // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
   let murkFirst = ro.y < lo;
   if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
+  // (from under the rain's top the curtains stand between the eye and the storm's base: they come before the band,
+  // else a ray that met the heavy base near by was used up first and the rain under it was not drawn)
+  let rainFirst = ro.y < R.vol2.z - 20.0;
+  if (rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
   // the band, in the volume: N steps, finer near, from where the ray enters it
   {
     let t0 = band.x; let t1 = min(band.y, nearEnd);
@@ -519,7 +523,7 @@ const MAXD = 46000.0;
     }
   }
   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
-  if (R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
+  if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
   // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
   {
     let t0 = max(band.x, farStart); let t1 = band.y;
