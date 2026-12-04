@@ -579,7 +579,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   // near the player: footprints and ripples on water from the fine window
   let fuv = xz / F.fine.x;
   let nearWin = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
-  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0);
+  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0); var waveLap = 0.0;
   if (nearWin > 0.0) {
     let e = 0.25 / F.fine.x;
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
@@ -588,6 +588,12 @@ fn grassPatch(p : vec2f) -> vec3f {
     tread = f0.x * nearWin;
     fineTilt = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 * nearWin;
     waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
+    // (and how the ripples curve, for the light they gather on the bed under them: two more reads, over water only)
+    if (depth > 0.002) {
+      let fxm = textureSampleLevel(tFi, sRep, fuv - vec2f(e, 0.0), 0.0);
+      let fzm = textureSampleLevel(tFi, sRep, fuv - vec2f(0.0, e), 0.0);
+      waveLap = (fx.y + fxm.y + fz.y + fzm.y - 4.0 * f0.y) * 16.0 * nearWin;   // per m (cells of 0.25 m: 1 / 0.0625)
+    }
   }
 
   // ---- what the bare ground is
@@ -1112,7 +1118,34 @@ fn grassPatch(p : vec2f) -> vec3f {
     let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
     // the shallows: the bed shows pale and warm through a hand's depth of clear water in the sun
     let shoal = smoothstep(0.01, 0.10, dLook) * (1.0 - smoothstep(0.25, 1.4, dLook)) * (1.0 - snow);
-    var wc = col * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
+    // caustics: the ripples gather the sun into bright lines on the bed and spread it thin between them. Light through
+    // a crest lands on less bed than the crest's area: to first order the bed is 1 / (1 + g d curvature) as bright (the
+    // shadowgraph law; the idea after evanw/webgl-water's light mesh, no code taken), g from the sun's refraction, d the
+    // depth. Near the player the fine window's ripples (rings, wind bands), not in rain (drops churn it cell by cell);
+    // near the eye the ripples too small for any grid, two layers of noise. Only in sunlight (none under a cloud's
+    // shadow or the player's), only the sun's own share of the bed's light, capped at 3x, the noise's part divided by
+    // its mean so the shallows are not brighter overall.
+    var bed = col;
+    let cK = (1.0 - unres) * smoothstep(0.02, 0.08, depth) * exp(-depth / 3.0) * (1.0 - snow) * smoothstep(0.3, 0.9, lit);
+    if (cK * direct > 0.001) {
+      let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
+      let gd = (1.0 - sunDir.y / (1.333 * ct)) / ct * depth;
+      let rk = clamp(rough * 8.0, 0.5, 1.5);
+      var lapN = 0.0; var sx = 0.0;
+      let pxK = 1.0 - smoothstep(0.015, 0.06, px);
+      if (pxK > 0.0) {
+        let lc = log2(max(px * 256.0 / 1.7, 1.0));
+        let cdr = F.drift.zw * 0.05;                                         // (drifting at a twentieth of the wind)
+        let na = textureSampleLevel(tNoise, sTri, xz / 1.7 + fract((F.world.xy - cdr) / 1.7) + vec2f(0.13, 0.57), lc).a;
+        let nb = textureSampleLevel(tNoise, sTri, xz / 1.1 + fract((F.world.xy + cdr * 0.7) / 1.1) + vec2f(0.71, 0.29), lc + 0.63).a;
+        lapN = (na + nb - 1.0) * 8.0 * rk * pxK;                             // (curvature, per m)
+        sx = gd * 1.9 * rk * pxK;                                            // (its spread: 0.237 x 8)
+      }
+      let focus = gd * (waveLap * 1.5 * (1.0 - smoothstep(5e-6, 5e-5, skyMap.x)) + lapN);
+      let bright = clamp(1.0 / max(abs(1.0 + focus), 0.33), 0.3, 3.0) / (1.0 + min(1.1 * sx * sx, 0.33));
+      bed += c * sunC * direct * farS.y * (bright - 1.0) * cK;
+    }
+    var wc = bed * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
     // the sky in it, and the clouds: where the reflected ray meets the clouds' floor, how much cloud the clouds'
     // shadow map has there (its texels are 90 m: blurred, as a ruffled surface blurs a reflection anyway)
     let rdir = reflect(-view, wn);
