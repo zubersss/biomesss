@@ -69,6 +69,12 @@ export class Sound {
     const hum = ctx.createGain(); hum.gain.value = 0; hum.connect(out);
     this.humOsc = [55, 57.4, 110.6].map((hz, i) => { const o = ctx.createOscillator(); o.type = i === 2 ? 'triangle' : 'sine'; o.frequency.value = hz; const g = ctx.createGain(); g.gain.value = i === 2 ? 0.25 : 0.6; o.connect(g); g.connect(hum); o.start(); return o; });
     this.hum = hum; this.stepFlip = false;
+    // the Sword: a bell (partials at 1, 2.76 and 5.4 times its note), a second ringing voice, and a sub
+    const ring = (type, hz, gain) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = hz; const g = ctx.createGain(); g.gain.value = 0; o.connect(g); g.connect(out); o.start(); return { o, g }; };
+    this.bell = [1, 2.76, 5.4].map((k, i) => ring('sine', 660 * k, 0));
+    this.ring2 = ring('triangle', 1320, 0);
+    this.sub = ring('sine', 46, 0);
+    this.swordLoop = '';
   }
   setEnabled(on) { this.enabled = on; if (!this.ctx) return; if (on) this.ctx.resume(); else this.ctx.suspend(); }
   pause(on) { if (!this.ctx || !this.enabled) return; if (on) this.ctx.suspend(); else this.ctx.resume(); }
@@ -125,9 +131,11 @@ export class Sound {
     b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near)); b.g.gain.exponentialRampToValueAtTime(0.0001, t + roll * (0.6 + 0.6 * (1 - near)));
     if (near > 0.2) { const c = this.v.crack; c.g.gain.cancelScheduledValues(t); c.g.gain.setValueAtTime(0.0001, t); c.g.gain.linearRampToValueAtTime(0.8 * near * k, t + 0.004); c.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18); }
   }
-  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space
+  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space,
+  // 10 the Sword
   tap(i) {
     if (!this.ctx || this.ctx.state !== 'running') return;
+    if (i === 10) { this.sword('cut', 0.6); return; }
     if (i === 0) this._hit('tap', 900, 0.8, 0.7, 0.45);
     else if (i === 1) this._hit('tap', 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit('tap', 700, 0.9, 0.6, 0.5);
@@ -139,6 +147,39 @@ export class Sound {
       v.f.frequency.setValueAtTime(3600, t + 0.32); v.f.Q.setValueAtTime(9, t + 0.32); v.g.gain.setValueAtTime(0.0001, t + 0.32); v.g.gain.linearRampToValueAtTime(0.4, t + 0.326); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42); }
     else if (i === 9) this.whoosh(0.7);
     else { this._hit('tap', 90, 2.0, 0.9, 0.7); const t = this.ctx.currentTime; this.hum.gain.cancelScheduledValues(t); this.hum.gain.setValueAtTime(0.7, t); this.hum.gain.exponentialRampToValueAtTime(0.0001, t + 0.8); }
+  }
+  // A ringing voice struck: its note, how loud, how long it rings (s), and when (s from now)
+  _ring(v, hz, peak, dur, at = 0) {
+    const t = this.ctx.currentTime + at;
+    v.o.frequency.cancelScheduledValues(t); v.o.frequency.setValueAtTime(hz, t);
+    v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0.0001, t); v.g.gain.linearRampToValueAtTime(peak, t + 0.004); v.g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  }
+  _bell(hz, peak, dur) { const k = [1, 2.76, 5.4], g = [1, 0.5, 0.25]; for (let i = 0; i < 3; i++) this._ring(this.bell[i], hz * k[i], peak * g[i], dur / (1 + i * 0.6)); }
+  // The Sword's sounds: 'draw', 'cut', 'heavy', 'thrust', 'sheath', 'parry', 'tick'; loops 'fly', 'ward', 'swarm' (power 0
+  // stops them); 'rift', 'seal', 'stop', 'resume'. Nothing is made: the voices built in start are struck again.
+  sword(what, power = 1) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.bell) return;
+    const t = this.ctx.currentTime, p = Math.max(0, Math.min(1.5, power));
+    if (what === 'draw') this._ring(this.ring2, 2400, 0.08 * p, 0.25);
+    else if (what === 'cut') { this._bell(1250, 0.22 * p, 0.9); this._hit('tap', 3200, 0.9, 0.5 * p, 0.18); }
+    else if (what === 'heavy') { this._bell(392, 0.4 * p, 3.2); this._ring(this.sub, 41, 0.6 * p, 2.0); this.thunder(0, p, 1); }
+    else if (what === 'thrust') { this._bell(520, 0.3 * p, 1.4); this._hit('boom', 120, 0.8, 0.8 * p, 0.35); }
+    else if (what === 'sheath') this._hit('tap', 4200, 6, 0.6 * p, 0.06);
+    else if (what === 'parry') { this._bell(1800, 0.25 * p, 0.6); this._hit('crack', 3000, 1.2, 0.4 * p, 0.08); }
+    else if (what === 'tick') this._hit('stepA', 4800, 8, 0.12 * p, 0.04);
+    else if (what === 'whoosh') this.whoosh(p);
+    else if (what === 'fly' || what === 'ward' || what === 'swarm') {
+      // a held ring: the second voice and (the swarm) the bell's partials detuned, while it lives
+      const g = this.ring2.g.gain, hz = what === 'fly' ? 1760 : what === 'ward' ? 1480 : 990;
+      g.cancelScheduledValues(t); this.ring2.o.frequency.setTargetAtTime(hz, t, 0.05);
+      g.setTargetAtTime(p > 0 ? (what === 'swarm' ? 0.07 : 0.045) : 0, t, p > 0 ? 0.08 : 0.15);
+      if (what === 'swarm') for (let i = 0; i < 3; i++) { const v = this.bell[i]; v.o.frequency.setTargetAtTime(990 * (1 + i * 0.013), t, 0.05); v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(p > 0 ? 0.03 : 0, t, 0.1); }
+      this.swordLoop = p > 0 ? what : '';
+    }
+    else if (what === 'rift') { this._ring(this.sub, 33, 0.7 * p, 6); this._ring(this.ring2, 2960, 0.05 * p, 6); this._hit('boom', 70, 0.6, 0.7 * p, 1.2); }
+    else if (what === 'seal') { this._hit('boom', 110, 0.8, 0.9 * p, 0.5); this._bell(587, 0.35 * p, 2.4); }
+    else if (what === 'stop') { const v = this.ring2; v.o.frequency.cancelScheduledValues(t); v.o.frequency.setValueAtTime(2600, t); v.o.frequency.exponentialRampToValueAtTime(330, t + 0.9); v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0.0001, t); v.g.gain.linearRampToValueAtTime(0.12 * p, t + 0.02); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4); }
+    else if (what === 'resume') { const v = this.ring2; v.o.frequency.cancelScheduledValues(t); v.o.frequency.setValueAtTime(330, t); v.o.frequency.exponentialRampToValueAtTime(2600, t + 0.7); v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0.0001, t); v.g.gain.linearRampToValueAtTime(0.1 * p, t + 0.02); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 1.0); }
   }
   // A blow that reaches the player (an arrow, a stone, a spear, a bite): a short dull thud.
   thud() { if (!this.ctx || this.ctx.state !== 'running') return; this._hit('tap', 170, 1.3, 0.95, 0.2); }
