@@ -36,11 +36,12 @@ export const SHADOW_N = 256, SHADOW_TEXEL = 90;      // the clouds' shadow map: 
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4> }
 `;
-export const CLOUD_RU_FLOATS = 68;
-// (vol, vol2, band: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's base,
-// the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor, -)
+export const CLOUD_RU_FLOATS = 84;
+// (vol, vol2, band, rain: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's
+// base, the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor,
+// 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1)
 
 export const CLOUD_SAMPLE = /* wgsl */`
 const BOX_TOP = 1920.0;
@@ -801,8 +802,9 @@ ${HIGH_LAYERS}
 var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
 // Light a sample of cloud (density sigC per m, optical depths odS toward the sun and odK from above, its height in the
 // cloud h) and of murk (sigS), over a step ds at distance t, into the ray.
-fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) {
-  let sig = sigC + sigS;
+fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) { shadeR(r, p, t, ds, sigC, sigS, 0.0, odS, odK); }
+fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, sigR : f32, odS : f32, odK : f32) {
+  let sig = sigC + sigS + sigR;
   if (sig < 1e-6) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
   let up = exp(-0.35 * odK);
@@ -831,7 +833,8 @@ fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS 
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
   }
   let Ls = (sunL * 0.35 * exp(-odS * 0.5) * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
-  let Lin = (Lc * sigC + Ls * sigS) / sig;
+  let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
+  let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
   let Ts = exp(-sig * ds);
   let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
   let dA = (*r).T * (1.0 - Ts);
@@ -946,7 +949,18 @@ const MAXD = 46000.0;
         let p = ro + rd * t;
         let vv = volAt(p);
         let f = vv.r * 2.0;
-        shade(&r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, vv.b * OD_MAX, vv.a * OD_MAX);
+        // rain falling from the storms: grey curtains in streaks under their base
+        var sigR = 0.0;
+        if (R.band.w > 0.5) {
+          var rk = 0.0;
+          for (var k = 0; k < 4; k++) { let rs = R.rain[k]; if (rs.w > 0.0) { rk = max(rk, rs.w * (1.0 - smoothstep(0.35, 0.8, distance(p.xz, rs.xy) / max(rs.z, 1.0)))); } }
+          if (rk > 0.01) {
+            let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
+            let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * r.pix, 2.8) / 2.8));
+            sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014 * (1.0 - smoothstep(R.vol2.z - 30.0, R.vol2.z + 40.0, p.y));
+          }
+        }
+        shadeR(&r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, sigR, vv.b * OD_MAX, vv.a * OD_MAX);
         prev = tn;
       }
     }

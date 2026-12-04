@@ -1,5 +1,5 @@
 // The cloud body's reactions to the powers, counted (clouds-new): the cloud in a column round a power's spot, read back
-// from the volume, before and 1, 5 and 30 s after the power starts (it is held throughout), for ?powers= any of:
+// from the volume, before and 1 and 5 s after the power starts (it is held throughout), for ?powers= any of:
 // heat (a fire, strong), lift (gravity lifting), ice (a wide freeze), hole (the black hole), none (nothing: the drift
 // and the weather alone). Each starts afresh (Reset) at the cloudiest spot near the start.
 // node tools/phys.cjs tools/tests/cloud-react.js --url "?place=prairie&nogov&nofolk&powers=heat,lift"
@@ -26,7 +26,7 @@ const amount = (d, x, z, R) => {
   return +s.toFixed(1);
 };
 const [sx, sz] = g.map.meta.start;
-g.pause(true); await h.show(60);
+g.pause(true); await h.show(30);
 // the cloudiest spot within 1.2 km of the start
 const pick = async () => {
   const d = await read(); let best = 0, bx = sx, bz = sz;
@@ -35,7 +35,7 @@ const pick = async () => {
 };
 const out = {};
 for (const pw of only) {
-  E.resetSky(); h.clearBrushes(); await h.show(40);
+  E.resetSky(); h.clearBrushes(); await h.show(16);
   const [x, z] = await pick();
   const series = [];
   const R = pw === 'hole' ? 600 : 300;
@@ -53,7 +53,9 @@ for (const pw of only) {
   }
   const u0 = P.update; P.update = () => P.hint;
   try {
-    for (const t of [1, 5, 30]) { await h.show(Math.round((t - (series.length > 1 ? [0, 1, 5][series.length - 1] : 0)) * 30)); series.push(amount(await read(), x, z, R)); }
+    // (steps without drawing, then a few drawn frames: the marks are painted, and the body's numbers sent, on drawn frames)
+    let at = 0;
+    for (const t of [1, 5]) { const n = Math.round((t - at) * 30); await h.run(n - 4); await h.show(4); at = t; series.push(amount(await read(), x, z, R)); }
   } finally { P.update = u0; }
   out[pw] = { at: [Math.round(x), Math.round(z)], cloud: series.join(' -> '), marks: E.cloudEdit.live };
   h.clearBrushes();

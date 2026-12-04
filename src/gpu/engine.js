@@ -699,7 +699,13 @@ export class Engine {
     r[52] = Math.round((ox - sh.ox) / SHADOW_TEXEL); r[53] = Math.round((oz - sh.oz) / SHADOW_TEXEL);
     r[54] = (this.frameNo & 3) * (SHADOW_N / 4); r[55] = full || vol ? 1 : 0;
     if (vol) { const cp = this._cpData; r[56] = cp[0]; r[57] = cp[1]; r[58] = cp[4]; r[59] = cp[8]; r[60] = cp[2]; r[61] = cp[3]; r[62] = cp[5]; r[63] = cp[6];
-      r[64] = this.cloudBand[0]; r[65] = this.cloudBand[1]; r[66] = 1 / Math.max(sd[1], 0.2); r[67] = 0; }
+      r[64] = this.cloudBand[0]; r[65] = this.cloudBand[1]; r[66] = 1 / Math.max(sd[1], 0.2);
+      // the rain shafts: from the storm power's list (engine.skyFx.storms, world m), or the one tower without one
+      let any = 0; const sl = fx.storms; r.fill(0, 68, 84);
+      if (sl) { for (let k = 0; k < 4 && (k + 1) * 12 <= sl.length; k++) { const o = k * 12, rn = sl[o + 10]; if (!(sl[o + 3] > 0) || !(rn > 0)) continue;
+        r[68 + k * 4] = sl[o] - wx; r[69 + k * 4] = sl[o + 1] - wz; r[70 + k * 4] = Math.min(Math.max(sl[o + 2], 200), 1e5); r[71 + k * 4] = rn; any = 1; } }
+      else if (fx.storm[3] > 0.05) { r[68] = fx.storm[0] - wx; r[69] = fx.storm[1] - wz; r[70] = fx.storm[2] * 0.4; r[71] = fx.storm[3]; any = 1; }
+      r[67] = any; }
     sh.ok = !!this.parts.clouds; sh.ox = ox; sh.oz = oz;
     if (full) { sh.base = base; sh.cover = u[394]; sh.kind = u[395]; }
     this.device.queue.writeBuffer(this.cloudUBO, 0, r);
