@@ -61,7 +61,7 @@ Software GPU in this container (no phone timings), 1204 x 540, bloom-views.js at
 - Rock (prairie): flowers 0 -> 0.80, grass 0.08 -> 0.77 (an earlier build of the change). Snowfield: flowers 0 ->
   0.81 (before the change nothing grew there).
 - The flowers and grass drawn are bounded by the near squares, whose reach the governor's plantReach knob already
-  sheds; no new draw, pass or texture. bench-dry costs and rehearsals: see the report section below.
+  sheds; no new draw, pass or texture. bench-dry costs (build 492): page work 0.34 / 0.90 ms mean / p95, errors none, "costs check: ok". Rehearsals prairie, snow, desert (build 492): each "errors: none". After merging the development branch (build 518): unit tests pass.
 
 ## Pictures (notes/bloom/, small)
 
