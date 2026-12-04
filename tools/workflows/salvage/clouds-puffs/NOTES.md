@@ -317,3 +317,37 @@ In the worktree (cef6326 + patch, node_modules linked):
 - The session added no test.
 - `import('./src/gpu/puffs.js')` loads in node, and PuffField runs (see the salvage check under "Measured"). The WGSL
   was not compiled: there is no WGSL compiler here, and browsers are not to be started.
+
+## Check
+
+A second, sceptical check, 2026-12-04, in a fresh worktree at cef6326 (the commit in base.txt).
+
+- Applies: yes. `git apply --index clouds-puffs.patch` applied cleanly and staged exactly two new files,
+  src/gpu/puffs.js and src/gpu/wgsl/puffs.js. Their md5s after applying (fa53a1ad..., ac383049...) match the md5s
+  of the content of the session's two Write calls, which I computed from the transcript again for this check.
+- Builds: yes. With node_modules linked, `node tools/build.mjs` printed "build 457 (cef6326+)  main.3SH6A2YQ.js
+  1132 kB  mapgen.worker.GB7HF6SI.js 215 kB".
+- Tests: all pass. flight "all passed", powers "all passed", governor "PASS", lod "all passed", makerect
+  "byte-identical for every field", cloud-forms "all passed {"march":[44312,46018,3],"shadow":[18058,19566,2]}".
+  These only show that nothing existing broke. Nothing imports the new files, and the WGSL has still never been
+  compiled.
+- Transcript read: the newest page of 100 assistant events (03:29:46-03:39:49) and the page before it, which
+  starts at the session's first event (03:20:59). Together they cover the whole session. The only calls that
+  changed files are two Write calls: src/gpu/wgsl/puffs.js at 03:36:35 (15991 chars) and src/gpu/puffs.js at
+  03:39:48 (26504 chars). There are no Edit calls. The session wrote no other repository file, so the patch is
+  missing nothing. The last text before the limit errors was "Shader written; now the CPU side (seeds, clusters,
+  sorting, instances) and the hooks in the engine." The hooks were never written.
+- Confirmed in the patch, as the main things the session did near the end:
+  1. PUFF_DRAW and PUFF_DRAW_CUTS (puffDraw(false/true)) in src/gpu/wgsl/puffs.js.
+  2. PUFF_SHADOW in the same file.
+  3. The CesiumJS credit with the Apache 2.0 line in that file's header.
+  4. The class PuffField in src/gpu/puffs.js (seeds, clusters, the eye fog, reset()).
+  5. The class PuffSky with load, prepare, drawShadow and reset in src/gpu/puffs.js.
+  Also confirmed: `this._inside` appears only once, at the `this._inside++` in src/gpu/puffs.js line 241, and is
+  never initialised. `fogStorm += 0` is a placeholder there. The Reactions section that line 14 refers to does not
+  exist.
+- Corrected: nothing. The patch already matches the transcript.
+- Still missing: the same things listed above. These are the two baseline pictures, which are lost; the session's
+  reasoning, since the transcript has empty thinking apart from short narration lines; the verbatim Cesium shader
+  text from the subagent; and all the unfinished work (the engine.js/main.js hooks, Reactions, storm clusters and
+  rain, the _inside fix, the NOTES Credits section, compiling the WGSL, pictures, timings, tests).

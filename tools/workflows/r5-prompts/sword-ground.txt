@@ -1,0 +1,88 @@
+You are the implementing session for the work package `sword-ground` of biomesss, round 5. Read
+tools/workflows/r5-prompts/sword-common.txt first, then this. sword-common.txt has the owner's words, who owns what
+and the fixed interfaces, and it sends you to common.txt, session-brief.md and tools/workflows/sword/DESIGN.md.
+
+Your branch: ccr-b27f577a-uc4k9k-sword-ground. You merge second, after sword-core.
+
+The owner asked that "the places that are cut are perfect", of "anything from portals to sand to the ground". You make
+every cut real in the ground and exact on screen:
+- the carve pass writes the simulation's fields under each cut
+- the faces draw each cut's flat walls, floor and sharp rims at any distance
+- the main pass is reordered so the player, the folk and the halves show inside a cut
+
+Goal (DESIGN.md sections 3.5, 3.6, 3.8, 3.11, 10, 12):
+- **The carve pass:** src/gpu/cuts.js and src/gpu/wgsl/cuts.js.
+  - Two compute pipelines, CUT_GROUND (writes E, G, H, L) and CUT_STATE (writes S, X, V, F; the water's push goes
+    into the flux F, DESIGN.md 3.5).
+  - One dispatch each over a tile list, at most 64 rects and 4096 tiles a frame, with a queue.
+  - They read the current copies, write the other copies, copy the rects back, then call sim.wake().
+  - Every rule of 3.5, exactly: the scar band (marker, laid grass, firebreak, crowns, water push); the carved core
+    from half 6.5 m, cells 4.25 m inside; the loose cells at the release; the level bake; the fold of 3.10.
+  - Window moves: the re-bake over incoming strips, skipping kept ones, via one line in Sim.shift (`lastKept`).
+  - It runs only on frames with work. Bind groups for every schedule and cycle are made at load.
+- **The faces:** the piece list on the CPU, with no garbage, rebuilt only when the eye or the records change.
+  - Two instanced draws, FACES_COLOR (frag_depth at the ray-cast hit) and FACES_LID (frag_depth at the opening,
+    pulled toward the eye; colour writeMask 0), both depth 'greater' with depth write.
+  - The shading: light, the far rim's shadow, strata from the fields, a dark deep floor, the rim line (gold fading to
+    steel in 10 s).
+  - Dithered fades: heal, water closing, loose pouring, filled. Pending records are drawn as hairlines. Pads keep a
+    slot at least 1.5 px wide.
+- **engine.js:** every line of sword-common.txt section 3 that is yours, including the new main-pass order and the
+  optional calls into the things and the show.
+  - The `_times` exclusion of half-plane brushes (431). `sword: true` in engine.parts.
+- **The GPU half-plane line** in timeAt (wgsl/sim.js:264, 3.4). Time every stage before and after it on the software
+  GPU's timestamps. Report the numbers, and treat any rise as a warning for the phone.
+- **The knob 'sword'** in src/core/knobs.js (DESIGN.md 10).
+- **Warm-up:** while `sword.warm > 0`, draw one piece that discards everything and run the carve once on an
+  unchanged 8 x 8 rect.
+- **Tests:** tools/tests/sword-cuts.js (pictures) and tools/tests/sword-cost.js (timings: faces with 0, 10 and 100
+  records in view; the carve for 60, 300 and 1500 m and the whole map).
+
+You own: everything sword-common.txt lists for sword-ground.
+
+Do not touch:
+- GRANULAR, GROUND, WATER and any other stage's text, except the one timeAt line
+- painted.js and terrain.js
+- the folk, the plants, the figure, the post pass, swordfx (only their optional calls in your main-pass block)
+- powers.js, main.js, touch.js
+
+You rely on:
+- the shared head (src/game/sword.js, sword-common.txt section 1)
+- `scene.world.sword` with records, count, gen, events, nEvents, clock and warm
+
+You provide:
+- `engine.cuts` with load, encode, prepare, draw, shift and reset
+- `engine.swordDetail`
+- the main pass's hook lines that call `folk.drawCut`, `plants.drawCut`, `plants.cutTrees` and `swordfx.draw` with
+  optional chaining
+
+Stand-ins until sword-core lands:
+- Carry the shared head and the stand-in class as src/game/sword.js.
+- In your tests, set a plain object with the fields of sword-common.txt section 2 on `__game.world.sword`. Write
+  records and events into its arrays: a One Line, a Heaven Splitter of 600 m, a whole-map line, a Crescent, a
+  Leveller, a Bore, a Sky Piercer, a VOID, a pending line.
+- To stand in for the halves and the folk drawn in a cut, use the player figure: put it inside a carved cleft.
+
+Acceptance checks:
+- With no records: the passes, draws and the picture are bit-identical to the development branch (still-ab.js), and
+  the fields are bit for bit the same (rest-ab.js), the half-plane line included.
+- A Heaven Splitter of 600 m: water pours in, a lake drains, sand slumps after 20 s, and the player falls in and shows
+  inside.
+- A One Line in grass: an exact slit at 2 m, 50 m and 300 m, and a hairline beyond. Rewind closes it pixel by pixel.
+- A window move keeps a whole-map line whole.
+- The costs are inside DESIGN.md 10's targets: idle 0; at most 0.3 ms alive; at most 2 ms on the cut's frame. If
+  not, say by how much and what you shed.
+- no-compile.js lists no call, including with the knob 'sword' walked and a cut of each kind made before the walk.
+- `node tools/bench-dry.cjs costs` and the three rehearsals end `errors: none`.
+- The unit tests of session-brief.md pass.
+
+Pictures (1204 x 540; prairie, desert, snow; a handful under notes/sword-ground/):
+- One Line close and far
+- Heaven Splitter from its rim and from 300 m up, at 600 m and the whole map
+- a level shelf
+- a bore and the Sky Piercer
+- a slot in water (parted, then closed)
+- a slot in dry sand at 0, 2 and 6 s
+- the player inside a cleft
+- rewind closing a cut
+- the same view before and after a window move
