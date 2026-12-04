@@ -61,3 +61,19 @@ figure and particles left out, the fine detail measured as the mean |4-neighbour
 
 What the coordinator should check at the merge: painted.js's water block only (inside `if (depth > 0.002) {`), no
 overlap with bloom (743-905). Once wide-mist-time lands F.cam.w is engine.shown: water-time.js already sets both.
+
+## Port 4. Caustics: light on the bed of sunny shallows
+
+Built as written in the plan (painted.js): STEP 1, two more fine-window reads over water (waveLap); STEP 2, the
+caustic factor on the bed between `let shoal` and `var wc`, and `var wc = bed * ...`. Gains as given (noise 8,
+fine window 1.5): on the prairie pond in its breeze the net reads as light on the bed and the mean is kept, so they
+were not changed.
+
+Test: tools/tests/caustics.js (new) takes still pictures (clock held, drift put back, stages off) that are compared
+afterwards. Standing knee-deep (0.6 m) in the prairie pond, sun behind the eye, 3 s of simulation:
+- over the bottom of the picture (the bed near the player, 900 x 210 px): mean luminance 99.99 -> 99.86 (-0.1 %),
+  SD 11.9 -> 17.1 (+43 %). Picture: notes/water-look/p4-knee-deep-old-top-new-bottom.jpg.
+- Two separate browser runs do not draw identical pictures at 300 m or under the clouds (the clouds, their history
+  pass and shadows differ run to run), so the "pixel-identical" checks were made in one page with ground-gates.js's
+  A/B (?ab=/src1, the port-1 source, against this one), which draws both shaders over the same inputs.
+- The rain-flicker check waits for wide-water-ice (the Water's rain).
