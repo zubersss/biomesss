@@ -421,3 +421,43 @@ In the replay worktree (node_modules linked from the repository for the run only
   a node test, and was not run (no servers or browsers here).
 - The patch applies: `git apply --cached --check -R` of it against the staged tree passes (it is the staged diff
   from e0f4655).
+
+## Check
+
+A second agent checked this package on 2026-12-04, sceptically, against the transcript; nothing was committed,
+pushed or sent.
+
+- Applies: yes. In a fresh detached worktree at e0f4655, `git apply --index wide-mist-time.patch` applied cleanly
+  (9 files, 488 insertions, 48 deletions; tools/tests/wide-views.js is a new file).
+- Builds: yes. `node tools/build.mjs` printed `build 446 (e0f4655+)  main.O2GVTJR4.js 1153 kB`, the same bundle
+  hash the session's own last build printed at 03:39:33.
+- Tests: flight, governor, lod, makerect and cloud-forms pass. powers prints SOME FAILED, on one check only:
+  `FAIL ... let go, nothing lingers [{"x":500,"z":470,"r":14.1,"kind":16,...,"mode":2,"last":0.62}]`. This is
+  word for word the session's last test output (03:39:33), so it is the session's state, not a replay fault. The
+  lingering brush is kind 16 mode 2 (rewind), which fits the rewind ease-off pulse (powers.js, `this._pulse(0.6, ...,
+  2, ...)` after "a rewind let go eases off over half a second") added in its 03:38:53 edit.
+- Confirmed against the session's last assistant events (03:33 to 03:39), each present in the patched tree:
+  1. The BANK constants rewritten (quick 0.5, first 0.3, grow 0.13, come 0.8, tap 0.75, rimSent 100, ...) with the
+     "quick, first, grow" comment: the patch2.py script, run at 03:38:14 (it printed `ok 0.13 0.543`).
+  2. The bank code block from bank_block.txt (`_bankAt`, `_mistWide`, `wideFog`, `_clear2` and the rest): its whole
+     10.7 kB text is in src/game/powers.js.
+  3. Stop time lasting `3 + 5 * smoothstep(LIMIT, R_MAX, Rs)` s, stopped time fading over its last 0.4 s, the
+     'Time stopped · whole map' hint, and the rewind ease-off pulse (03:38:53 edit).
+  4. From the same 03:38:53 edit, in other files: engine.shown advancing by scene.pace, world.time kept >= 0 at the
+     shown pace (main.js), wideFog called with the eye's x, y, z and heightAt, timeShown(...) * f in the clock, and
+     the ' · whole map' hint (powers.js, main.js, engine.js, common.js, terrain.js).
+  5. The last edit (03:39:32): `mist` as 28 floats, FRAME_FLOATS 460, wideFog writing m[22 + k] (each bank's top over
+     the eye) and m[24] = clock.look, timeSky reading F.mist[6].x, the sky's fogD using max(F.mist[5].z, F.mist[5].w).
+  Method: every replacement text of the edit scripts run at 03:37:33/03:38:14, 03:38:53 and 03:39:32 was searched
+  for in the patched tree. All are present except texts a later edit in that same list replaced, and each of those
+  later replacements is present.
+- Files the patch might lack: none found. In these last events the session wrote no file into the repository
+  outside these scripts. The only other file written there is the phone-cost critic's report (wc/r.txt, in the
+  session's scratch folder, not in the repository); its content is the phone-cost report already in this file.
+  Only the newest page of assistant events (41 events, 03:33 to 03:39) was read for this check; the earlier
+  transcript was not re-read, so a file written earlier and never mentioned again cannot be ruled out by this check
+  alone. The first recovery's matching bundle hash is strong evidence against one, but only for files that go
+  into the bundle.
+- Corrected: nothing. The patch was not changed.
+- Still missing (as the first recovery said): the 3 pictures and what the session made of them; the open failing
+  check above, which still needs a decision; and everything in its "left" list.
