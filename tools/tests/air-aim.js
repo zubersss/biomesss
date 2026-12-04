@@ -7,16 +7,16 @@ g.pause(true); await h.run(20);
 const sd = E.cloudSeeds, d = sd.data, dr = E.cloudDrift, wp = E.worldPos || [0, 0], P = 21504;
 const [sx, sz] = g.map.meta.start;
 // the nearest well-standing cloud (in window metres) within 2 km of the start
-let best = null;
+let best = null, standing = 0;
 for (let q = 0; q < d.length / 8; q++) {
-  const o = q * 8; if (d[o + 4] < 0.4 || d[o + 2] < 150) continue;
+  const o = q * 8; if (d[o + 4] < 0.15 || d[o + 2] < 80) continue; standing++;
   let x = d[o] + dr[0] - wp[0], z = d[o + 1] + dr[1] - wp[1];
   x -= P * Math.round((x - sx) / P); z -= P * Math.round((z - sz) / P);
   const dist = Math.hypot(x - sx, z - sz);
-  if (dist > 300 && dist < 2000 && (!best || dist < best.dist)) best = { x, z, r: d[o + 2], h: d[o + 3], base: E.cloudBase + d[o + 5], dist };
+  if (dist > 300 && dist < 4000 && (!best || dist < best.dist)) best = { x, z, r: d[o + 2], h: d[o + 3], base: E.cloudBase + d[o + 5], dist };
 }
 out.cloud = best && { x: +best.x.toFixed(0), z: +best.z.toFixed(0), r: +best.r.toFixed(0), h: +best.h.toFixed(0), base: +best.base.toFixed(0), dist: +best.dist.toFixed(0) };
-out.band = E.cloudBand.map(v => +v.toFixed(0)); out.cloudBase = +E.cloudBase.toFixed(0);
+out.standing = standing; out.band = E.cloudBand.map(v => +v.toFixed(0)); out.cloudBase = +E.cloudBase.toFixed(0);
 const ap = () => { const a = g.airPoint; return { on: a.on, cloud: a.cloud, x: +a.x.toFixed(0), y: +a.y.toFixed(0), z: +a.z.toFixed(0), dist: +a.dist.toFixed(0) }; };
 const look = (fx, fy, fz, tx, ty, tz) => { const dx = tx - fx, dz = tz - fz, yaw = Math.atan2(dx, -dz), pitch = -Math.atan2(ty - fy, Math.hypot(dx, dz)); return [yaw, pitch]; };
 const still = async name => { await h.show(6); await h.shot(name); };
