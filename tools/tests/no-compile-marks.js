@@ -1,9 +1,7 @@
 // Nothing is made on the GPU when a power first marks the clouds (BRIEF.md: "no shader compiles during play"; nor a
-// texture, buffer or bind group): the marked cloud shaders and the paint pass are all built while loading, and the
-// engine only switches to them (see `marks` in wgsl/clouds.js, Engine._cloudEdits). After load it wraps the device's
-// creating calls, draws 6 frames with no power, then holds a heat 600 m ahead for 10 frames (the map is painted, the
-// march and the shadow go over to the marked pair), then clears it with Reset and draws 4 more (back to the plain
-// pair). Any call is a failure. Last, one module made on purpose shows the wrapper sees it.
+// texture, buffer or bind group): the paint pass is built while loading, and the cloud body reads the map always
+// (Engine._cloudEdits, wgsl/cloudbody.js). After load it wraps the device's creating calls, draws 6 frames with no
+// power, then holds a heat 600 m ahead for 10 frames (the map is painted), then clears it with Reset and draws 4 more. Any call is a failure. Last, one module made on purpose shows the wrapper sees it.
 // node tools/phys.cjs tools/tests/no-compile-marks.js --url "?place=prairie&nogov&nofolk" --out shots/ncm.png --w 1204 --h 540
 const dev = g.gpu.device, E = g.engine;
 const NAMES = ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync', 'createShaderModule', 'createBindGroupLayout', 'createPipelineLayout', 'createBindGroup', 'createTexture', 'createBuffer', 'createSampler'];

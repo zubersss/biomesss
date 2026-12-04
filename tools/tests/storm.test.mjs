@@ -15,7 +15,7 @@ check('the simulation\'s uniforms end with the four rain slots and their falls',
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 1500, z: 1500 }, aim = { x: 1500, y: 3, z: 1440 };
 const input = { sel: LIGHTNING, area: 0.4, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
-const fx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
+const fx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS) };
 const E = { skyFx: fx, worldPos: [9000, 7000, 0], cloudDrift: [0, 0] };
 const world = { brushes, dt: 1 / 30, wind: [5, 1], windBase: [5, 1], whirls: null, cam: { x: 1500, z: 1500 }, sky: { rainCall: 0, rainX: 0, rainZ: 0, rainRadius: 90, storms: P.storms } };
 const sky = () => Engine.prototype._skyPowers.call(E, world);
@@ -66,19 +66,20 @@ world.sky.rainCall = 1; world.sky.rainX = 700; world.sky.rainZ = 800; idle(30 * 
 world.sky.rainCall = 0; idle(30 * 41);
 check('... and it dies away over forty seconds', tower()[3] === 0, tower());
 
-// a storm's gusts do not push the clouds; a wind does
+// a storm's gusts are a driven wind marked GUST (the cloud body does not let them carry the clouds: Sim.writeUniforms
+// marks their stream, wgsl/cloudbody.js skips it); a wind sent by the player is not
 press(A(50)); keep(3000);
 { const g = brushes[3] === 1 && brushes[7] === GUST;
-  check('a storm\'s own gusts are a driven wind that does not push the clouds', g && fx.push[0] === 0, { g, push: Array.from(fx.push) });
+  check('a storm\'s own gusts are a driven wind marked as gusts', g, { g });
   letGo(); idle(5);
   press(0.3, WIND); input.cast.hasDir = true; input.cast.dx = 1; input.cast.dy = 0; keep(2000);
-  check('... a wind sent over the land beside it does (the first driven wind is the held one)', brushes[3] === 1 && brushes[7] === 0 && fx.push[0] > 20 && fx.push[1] === 0, Array.from(fx.push));
+  check('... a wind sent over the land is not marked so (the first driven wind is the held one)', brushes[3] === 1 && brushes[7] === 0, Array.from(brushes.slice(0, 12)));
   input.cast.hasDir = false; letGo(); }
 
 // the benchmark ends the storms: the sky's tower and list go at once (the marks stay to fade)
 press(A(50)); keep(3000); letGo(); idle(30);
-{ const before = tower()[3]; const E2 = { skyFx: fx, _stormRef: new Float32Array(4).fill(1), _shadowRef: { ok: true } }; Engine.prototype.endStorms.call(E2);
-  check('the benchmark\'s end of the storms clears the tower and the list at once', before > 0.1 && fx.storm.every(v => v === 0) && fx.storms.every(v => v === 0) && E2._shadowRef.ok === false, { before }); }
+{ const before = tower()[3]; const E2 = { skyFx: fx }; Engine.prototype.endStorms.call(E2);
+  check('the benchmark\'s end of the storms clears the tower and the list at once', before > 0.1 && fx.storm.every(v => v === 0) && fx.storms.every(v => v === 0), { before }); }
 P.reset();
 
 console.log(ok ? 'all passed' : 'SOME FAILED');

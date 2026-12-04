@@ -62,7 +62,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN } from './villages.js';
-import { FIRE, WATER, GRAVITY, ICE } from './powers.js';
+import { FIRE, WATER, GRAVITY, ICE, BANK } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -338,7 +338,7 @@ export class Folk {
   _airNow(ctx) {
     const A = this._air, w = ctx.world, pw = ctx.powers, pl = ctx.player, P = this._pl;
     A.light = w && w.sunDir ? 0.3 + 0.7 * smoothstep(-0.05, 0.15, w.sunDir[1]) : 1;
-    A.fogs = pw.fogs || null; A.rise = pw.fogRise || null;
+    A.fogs = pw.fogs || null; A.rise = pw.fogRise || null; A.banks = pw.banks || null;
     // (rain: the sky's call, a thunderstorm being held, and the storms and rains that live on (powers.storms, the
     // Storm package's list, notes/storm.md: 12 numbers a slot: x, z, radius (1e5 the whole map), strength (0: an empty
     // slot), ..., whole at 9, rain 0..1 at 10, kind at 11 (0 a storm, 1 rain only)), wherever there is one)
@@ -354,14 +354,27 @@ export class Folk {
   // How much of a creature's sight is left along a line over the ground: less through mist the line passes through
   // (by its thickness; not mist lifted over their heads) and in a called storm's rain (1: all of it)
   _thin(x0, z0, x1, z1) {
-    const A = this._air, f = A.fogs; let k = 1;
-    if (f) {
+    const A = this._air, f = A.fogs, B = A.banks; let k = 1;
+    if (f || B) {
       const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz || 1e-6; let m = 0;
-      for (let i = 0; i < f.length; i += 4) {
+      if (f) for (let i = 0; i < f.length; i += 4) {
         const th = f[i + 3]; if (th <= m || (A.rise && A.rise[i >> 2] > 3)) continue;
         let t = ((f[i] - x0) * dx + (f[i + 1] - z0) * dz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
         const qx = x0 + dx * t - f[i], qz = z0 + dz * t - f[i + 1], r = f[i + 2];
         if (qx * qx + qz * qz < r * r) m = th;
+      }
+      // a wide bank of fog (Powers.banks: x, z, radius, how thick it shows): it hides what lies across it as it hides it
+      // from the player's eye, by how much of the line lies inside it (BANK: how much a metre of it hides at its
+      // thickest, by the square of how thick it is). A whole-map fog that hides nineteen parts in twenty at 45 m from
+      // the player hides as much from the folk
+      if (B) for (let i = 0; i + 3 < B.length; i += 4) {
+        const th = B[i + 3], r = B[i + 2]; if (!(th > 0) || !(r > 0)) continue;
+        const ox = x0 - B[i], oz = z0 - B[i + 1], b = (ox * dx + oz * dz) / L2, c = (ox * ox + oz * oz - r * r) / L2, disc = b * b - c;
+        if (disc <= 0) continue;
+        const sq = Math.sqrt(disc), t0 = Math.max(0, -b - sq), t1 = Math.min(1, -b + sq); if (t1 <= t0) continue;
+        const per = (BANK.dense + BANK.denser * (1 - smoothstep(50, 250, r))) * th * th;
+        const hide = 1 - Math.exp(-per * (t1 - t0) * Math.sqrt(L2));
+        if (hide > m) m = hide;
       }
       k = 1 - SENSE.mist * Math.min(1, m);
     }

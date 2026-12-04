@@ -7,10 +7,12 @@
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
+import { CLOUD_SEEDS, CLOUD_BODY, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS } from './wgsl/cloudbody.js';
+import { SEED_COUNT, SEED_FLOATS } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
-const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
+const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
 // The fields that hold what the player changed in the land (all else settles back by itself within moments), kept
 // for the pieces of a world the window leaves, and the most pieces kept (each is about 1.1 MB).
 const KEEP = ['L', 'D', 'H', 'V', 'S', 'X', 'G', 'E', 'B', 'Gr'];
@@ -52,13 +54,13 @@ struct U { d : vec4f }
 // 1.5 without at build 222. The sand has no part in it since build 434: its shader is build 222's again, see NOTES.md.)
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
-const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3] };
+const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3], 'cloud seeds': [4, 0], 'cloud body': [4, 1] };
 export const SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, 'sand and snow': [2, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [2, 1] },
   { ...ALWAYS, 'sand and snow': [4, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [4, 2] },
 ];
-const SLABS = { 'clouds': 4 };      // stages that do a part of their field each frame instead of all of it on their turn
+const SLABS = { 'clouds': 4, 'cloud body': 4, 'cloud seeds': 4 };      // stages that do a part of their field each frame instead of all of it on their turn
 
 class Field {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
@@ -120,8 +122,9 @@ export class Sim {
   // Declares a stage. inputs: list of { f: Field | texture, fresh?: bool, type? } ; outputs: list of Field.
   // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
   // words: list of { w: Words, out?: bool, fresh?: bool } (read-only unless out; out binds the copy this run writes).
-  declare(name, code, inputs, outputs, { samplers = 0, buffers = [], words = [] } = {}) {
-    this.specs.push({ name, code, inputs, outputs, samplers, buffers, words });
+  // (reps: repeating samplers, bound after the clamping ones)
+  declare(name, code, inputs, outputs, { samplers = 0, reps = 0, buffers = [], words = [] } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, reps, buffers, words });
   }
 
   // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
@@ -133,7 +136,7 @@ export class Sim {
     for (const sp of this.specs) {
       const entries = []; let b = 0;
       for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.f.depth > 1 ? '3d' : '2d'));
-      for (let k = 0; k < sp.samplers; k++) entries.push(L.samp(b++, 'c'));
+      for (let k = 0; k < sp.samplers + sp.reps; k++) entries.push(L.samp(b++, 'c'));
       for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
       for (const bf of sp.buffers) entries.push(L.buf(b++, 'c'));
       for (const w of sp.words) entries.push(L.buf(b++, 'c', !w.out));
@@ -154,6 +157,7 @@ export class Sim {
           const res = [];
           for (const i of sp.inputs) res.push(i.f instanceof Field ? (i.fresh ? i.f.after(s, k) : i.f.old(s, k)).view : i.f.view);
           for (let j = 0; j < sp.samplers; j++) res.push(this.sLin);
+          for (let j = 0; j < sp.reps; j++) res.push(this.sRepLin);
           for (const o of sp.outputs) res.push(o.target(s, k).view);
           for (const bf of sp.buffers) res.push(bf);
           for (const w of sp.words) res.push(w.out ? w.w.target(s, k) : w.fresh ? w.w.after(s, k) : w.w.old(s, k));
@@ -161,7 +165,7 @@ export class Sim {
         }
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
         set.push({ name: sp.name, pipeline: pipes.get(sp.name + '|' + period + '|' + phase), groups, outputs: sp.outputs, words: sp.words.filter(w => w.out).map(w => w.w), period, phase, slabs,
-          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8), 1] });
+          dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8 / (slabs || 1)), 1] });
       }
       this.sets.push(set);
     }
@@ -178,6 +182,7 @@ export class Sim {
   async load(map, progress = () => {}) {
     const { device } = this; const n = map.n; this.n = n; this.map = map;
     this.sLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    this.sRepLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     this.tGround = texture2D(device, 'ground', n, n, 'r32float', USE.still);
     const Lf = this.field('L', n, F16), D = this.field('D', n, R32), H = this.field('H', n, R32), V = this.field('V', n, F16), F = this.field('F', n, F16);
     const S = this.field('S', n, F16), X = this.field('X', n, F16), A = this.field('A', n, F16), M = this.field('M', n, F16);
@@ -187,6 +192,14 @@ export class Sim {
     // does to the ground (rain, shadow) one frame later
     const nc = n >= 1024 ? 96 : 48;
     const C = this.field('C', nc, F16, 24), K = this.field('K', nc, F16);
+    // the cloud body (wgsl/cloudbody.js): a volume that wraps in a frame drifting with the wind aloft, and the map of
+    // what the weather's seeds want, in the same frame: neither is moved with the window (see shift)
+    const CV = this.field('CV', VOL_N, 'rgba8unorm', VOL_L), CM = this.field('CM', SEEDMAP_N, F16);
+    CV.wraps = CM.wraps = true;
+    // (the powers' marks on the clouds: the engine's map, made before the simulation; standing alone, an empty one)
+    if (!this.cloudEditTex) { const t = this.cloudEditTex = device.createTexture({ label: 'cloud marks (none)', size: [1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); this._ownEdit = t; }
+    this.cloudSeedBuf = device.createBuffer({ label: 'cloud seeds', size: SEED_COUNT * SEED_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.cloudParamBuf = device.createBuffer({ label: 'cloud numbers', size: CP_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const Fi = this.field('Fi', FINE_N, F16);        // the fine window that follows the player
     const Cover = this.field('cover', nw, F16);      // what lies on the ground, coarsely, for the game to read back
     const Sh = this.field('Sh', n >> 1, F16);        // shadow of the land, and its smoothed height (for the picture)
@@ -274,6 +287,8 @@ export class Sim {
     this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
+    this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
+    this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf] });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
@@ -306,6 +321,8 @@ export class Sim {
     return sign | (exp << 10) | ((man + 0x1000) >> 13);
   }
   // toHalf(b / 255) for every byte b
+  // (per byte value b of the map's flowers or grass: the bits of the half b / 255 + 0.05, what bloom grew past it)
+  static _grownBits() { if (!Sim._gb) { const t = new Uint16Array(256); for (let b = 0; b < 256; b++) t[b] = toHalf(b / 255 + 0.05); Sim._gb = t; } return Sim._gb; }
   static _byteHalves() { if (!Sim._b255) { const t = new Uint16Array(256); for (let b = 0; b < 256; b++) t[b] = toHalf(b / 255); Sim._b255 = t; } return Sim._b255; }
 
   // The same, from any map of the window's size (the window as it will be after a move: see shiftAhead). One plain
@@ -390,10 +407,15 @@ export class Sim {
     this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
     this.lapse = map.meta.airTemp / map.meta.snowLine;
+    // (the cloud body and its seed map are not cleared once they exist: the engine sets every cell afresh from the
+    // weather's seeds over the next frames (Engine.resetSky), so the sky does not blink empty; their first clearing is
+    // the one made while loading)
     for (const f of Object.values(this.fields)) {
+      if (f.wraps && this._resetOnce) continue;
       const r = { i0: 0, j0: 0, w: f.n, h: f.n }, data = this.makeRect(f.name, f.n, f.depth, r);
       for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
     }
+    this._resetOnce = true;
     if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
     // (the tile words say nothing is at rest until the stages have worked every tile again)
     for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));
@@ -495,7 +517,7 @@ export class Sim {
     const stamp = (enc, i, end) => enc.beginComputePass({ label: 'window move copies', timestampWrites: end ? { querySet: q, endOfPassWriteIndex: i } : { querySet: q, beginningOfPassWriteIndex: i } }).end();
     if (q) { stamp(enc1, 0, false); stamp(enc2, 2, false); }
     for (const f of Object.values(this.fields)) {
-      if (f.name === 'Fi') continue;                  // (the fine window wraps round: a step is a whole number of its widths)
+      if (f.name === 'Fi' || f.wraps) continue;       // (the fine window wraps round: a step is a whole number of its widths; the cloud body is laid in the drifting air)
       const { di, dj } = this._strips(f.n, this._fieldCell(f), dx, dz), cur = f.tex[f.curAt(s, k)], oth = f.tex[1 - f.curAt(s, k)];
       moved(enc1, cur, oth, f.n, f.depth, di, dj); othOf[f.name] = oth;
       enc2.copyTextureToTexture({ texture: oth }, { texture: cur }, f.dims);
@@ -563,7 +585,7 @@ export class Sim {
     };
     const id = (r) => r.i0 + ' ' + r.j0 + ' ' + r.w + ' ' + r.h;
     for (const f of Object.values(this.fields)) {
-      if (f.name === 'Fi') continue;
+      if (f.name === 'Fi' || f.wraps) continue;
       for (const r0 of this._strips(f.n, this._fieldCell(f), dx, dz).out) pieces(r0, r => list.push({ id: 'f ' + f.name + ' ' + id(r), field: f, name: f.name, fn: f.n, depth: f.depth, bytes: BYTES[f.format], r }));
     }
     for (const st of this.stills) for (const r0 of this._strips(n, this.map.cell, dx, dz).out) pieces(r0, r => list.push({ id: 's ' + st.name + ' ' + id(r), still: st, name: st.name, fn: n, depth: 1, bytes: st.bytes, r }));
@@ -675,6 +697,24 @@ export class Sim {
       const r = { i0: a * C, j0: b * C, w: C, h: C };
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
       this.lastKept?.push(r.i0, r.j0, got.clock ?? -Infinity);       // (the Sword's cuts re-bake a kept piece only for records made after it was kept)
+      // (a piece comes back where bloom had grown flowers or grass past the map's own: the flowers' near squares must
+      // know they grow there again. Only those 12 m squares: the map's own flowers and grass are on nearly every
+      // piece of the prairie, and marking a whole piece for them drew some 90 empty tiles of flowers where bloom
+      // was never cast. The texels are rgba16float, x in their first two bytes; a positive half's bits grow with
+      // its value, so they are compared as bits with the map's own value plus 0.05)
+      const hb = got.data.B, hg = got.data.Gr;
+      if (hb || hg) {
+        const thr = Sim._grownBits(), bl = this.map.bloom, tl = this.map.tall, n = this.n, G = 4;
+        for (let gj = 0; gj < C; gj += G) for (let gi = 0; gi < C; gi += G) {
+          let hit = false;
+          for (let j = gj; j < gj + G && !hit; j++) for (let i = gi; i < gi + G && !hit; i++) {
+            const q = (j * C + i) * 8, k = (r.j0 + j) * n + r.i0 + i;
+            if (hb) { const v = hb[q] | (hb[q + 1] << 8); if (v < 0x8000 && v > thr[bl ? bl[k] : 0]) hit = true; }
+            if (!hit && hg) { const v = hg[q] | (hg[q + 1] << 8); if (v < 0x8000 && v > thr[tl ? tl[k] : 0]) hit = true; }
+          }
+          if (hit) (this.grownBack || (this.grownBack = [])).push(r.i0 + gi, r.j0 + gj, G);
+        }
+      }
       this.restored = (this.restored || 0) + 1;
     }
     this.wake?.();
@@ -754,11 +794,13 @@ export class Sim {
     if (world.whirls) u.set(world.whirls, SIM_WHIRLS);
     // the winds a power drives, picked out of the brushes (a wind sent one way; a fire's draft), and whether any
     // power is making gravity heavy (so that the stages need not look when none is)
+    // (a stream's spare slot 6: 1 for a storm's gusts (a wind brush of mode 0.25): the cloud body does not let them
+    // carry the clouds, notes/storm.md)
     const b = world.brushes, st = this.streams; let ns = 0, heavy = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], o = ns * 8;
-      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
-      else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; ns++; }
+      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = b[k + 7] === 0.25 ? 1 : 0; ns++; }
+      else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = 0; ns++; }
       else if (kind === 4 && ((b[k + 7] > 0.5 && b[k + 7] < 1.5) || (b[k + 7] > 2.5 && b[k + 11] > 0)) && b[k + 6] > 0) heavy = 1;
     }
     for (let i = ns; i < 4; i++) st[i * 8 + 3] = 0;
@@ -777,6 +819,13 @@ export class Sim {
       const o = SIM_FOGS + i * 4, have = fg && fg.length >= i * 4 + 4;
       const rise = fr && fr.length > i ? fr[i] : 0, t = Math.min(1, Math.max(0, (rise - 4) / 6)), d = have ? fg[i * 4 + 3] * (1 - t * t * (3 - 2 * t)) : 0;
       u[o] = have ? fg[i * 4] : 0; u[o + 1] = have ? fg[i * 4 + 1] : 0; u[o + 2] = have ? fg[i * 4 + 2] : 0; u[o + 3] = d > 0 ? d : 0; if (d > 0) anyFog = 1;
+    }
+    // mist over a wide area: its banks, and the clearings in them (entries below nought), take the last slots before
+    // any puff (a bank over the whole map matters more to the land than a puff; a puff put out here is still drawn)
+    const fw = world.fogWide;
+    if (fw) for (let j = 0, i = 7; j < fw.length / 4 && i >= 0; j++) {
+      if (fw[j * 4 + 3] === 0) continue;
+      const o = SIM_FOGS + i * 4; u[o] = fw[j * 4]; u[o + 1] = fw[j * 4 + 1]; u[o + 2] = fw[j * 4 + 2]; u[o + 3] = fw[j * 4 + 3]; anyFog = 1; i--;
     }
     // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
     let mTime = 0, mStrike = 0, mBloom = 0;
@@ -799,12 +848,13 @@ export class Sim {
     // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state
     // leave the marks alone? Not while a stage of theirs is switched off, nor for two runs after a wake; the water
     // not while time is bent, a portal is open, a bolt or a ring of force or a lift acts anywhere (those are rare and
-    // short: every tile is then worked in full); the marks not while any power that makes them acts.
+    // short: every tile is then worked in full); the marks not while any power that makes them acts (the water power now
+    // cuts bare ground where its flood runs fast: the marks wake while a water brush is held).
     const off = this.off, restOk = this._rest && !(off.size && (off.has('water flux') || off.has('water depth') || off.has('sand and snow') || off.has('ground state')));
     let anyWater = 0, anyIce = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) { if (b[i * 12 + 3] === 3) anyWater = 1; else if (b[i * 12 + 3] === 5) anyIce = 2; }
     const calm = !mTime && !mStrike && !light && !(u[SIM_PORTAL + 3] > 0);
-    const marks = heavy || light || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0;
+    const marks = heavy || light || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1;
     this._marksNow = marks;
     u[SIM_REST] = restOk && calm && this.wakeRuns['water depth'] === 0 ? 1 : 0;
     u[SIM_REST + 1] = restOk && this.wakeRuns['water flux'] === 0 ? 1 : 0;
@@ -938,10 +988,12 @@ export class Sim {
   }
 
   // The wind at a spot as the simulation last reported it (about half a second old), m/s along x and z.
-  windAt(x, z) {
+  // (out: an array of two to write into, so that callers every frame make no garbage)
+  windAt(x, z, out = [0, 0]) {
     const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
     const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
-    return this.coverFresh ? [w[k], w[k + 1]] : [this.map.meta.wind[0], this.map.meta.wind[1]];
+    if (this.coverFresh) { out[0] = w[k]; out[1] = w[k + 1]; } else { out[0] = this.map.meta.wind[0]; out[1] = this.map.meta.wind[1]; }
+    return out;
   }
 
   // Lays fuel over the floors of houses (so that fire takes them): rects of cells [i0, j0, wide, deep, fuel], each

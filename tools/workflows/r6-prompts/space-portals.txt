@@ -1,0 +1,75 @@
+You are the implementing session for the work package `space-portals` of biomesss, round 6 (2026-12-04). Read
+tools/workflows/r5-prompts/common.txt first (who owns what, the rules, how to report; the round-5 package list there is
+history now: storm, wide-water-ice and ground-grass are merged and published), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-space-portals (create it from the development branch ccr-b27f577a-uc4k9k).
+Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+The owner allows only ONE child session at a time: you are it. Use workflows inside your own container (a design
+panel before you build, an adversarial review of your own diff before you report); the container has 4 CPUs: about
+two workflow agents and at most two browsers at once.
+
+The owner's words (2026-12-04, after build 583), the part that is yours:
+"change spaces portals up make them vertical and let me see through what's on the otherside before going in"
+
+What the Space power does today (src/game/powers.js, `i === SPACE`, PORTAL, _exit, _portals, throughPortal; drawn in
+src/gpu/wgsl/streaks.js, the portal part; the player taken through in src/main.js near `portalWait`; the folk in
+src/game/folk.js "a portal takes it through"; water, sand and things carried cell for cell in the simulation by
+portalCells, an exit a whole number of map cells from the entrance): a portal is a hole lying on the ground. Held
+still, one portal opens at the aim, wider the longer it is held (up to 12 m); the next one held is its exit. Slid, a
+pair: the entrance at the aim and the exit 15 to 150 m off the way it is sent. What falls in comes out of the other:
+the player, the folk, water, sand, bolts.
+
+Goal:
+1. Vertical. A portal stands upright on the ground, a doorway (an oval or a ring of light, about as tall as it is
+   wide, its foot on the ground and following it), facing a way:
+   - one portal held: it faces the player (its front toward the eye) as it opens;
+   - a pair (slid): the entrance faces the player, the exit stands that far off the way it was sent and faces on that
+     way, so that walking straight through the entrance you walk straight on out of the exit;
+   - two portals made one by one: each faces the player as they stood when it was made.
+   Going through: whatever crosses the doorway's plane inside the oval (the player walking or flying, the folk and
+   animals, thrown things, particles, bolts, flowing water and sliding sand) comes out of the other portal's front,
+   its heading turned by the difference between the two portals' facings, its speed kept. The camera follows the player
+   through without a jerk (the view turns with the player). Walking round a portal and through its back: decide
+   (through the other's back, or nothing; say which in the notes). The folk keep their reactions to portals (they saw
+   you step through a hole in the air).
+2. See through. Looking into a portal from in front shows, inside the oval, the world as seen out of the other portal
+   (from where the eye would be if it had already gone through: the eye's place and heading carried through the pair,
+   so the picture moves with parallax as you walk), lit and fogged as it is there: the land, the water, the sky and
+   the clouds at least; trees, houses and folk too if the phone affords it. A single portal with no exit yet shows a
+   swirl. The rim stays a ring of light so the doorway reads as a doorway.
+
+The phone (BRIEF.md "Rules of this kind of phone"): Samsung S23 Ultra, Adreno 740, Chrome, 1204 x 540, 30 fps, the
+governor's ceiling about 11 ms of GPU work, tile-based GPU, at most 16 sampled textures per stage, nothing compiled,
+created or uploaded during play (tools/tests/no-compile.js, no-compile-marks.js), no garbage per frame. The view
+through a portal is the expensive part. Decide it with a design panel before you build. Some candidates (find
+others):
+   (a) a second, low-resolution render from the portal's camera into a texture made at load, only when a portal is
+       in view and only of the passes that matter (terrain, water, sky; the plants at a reduced reach), drawn into
+       the oval by its screen position;
+   (b) a march through the height field (and the water) in the oval's own fragment shader from the carried eye, with
+       the sky and the clouds' picture behind, costing only the oval's pixels;
+   (c) a blend: (b) for the land and sky, with the far pictures the engine already makes.
+   Measure on the software GPU, before and after, per run, the frame with no portal, with one portal in view at 10 m
+   and at 40 m, and with the oval filling the screen; write the counts (passes, draws, triangles, texture reads per
+   pixel) and give the governor a knob to shed it (src/core/knobs.js: lower resolution or fewer passes, then a plain
+   swirl). Treat any rise in a hot shader as a warning (common.txt says why).
+
+You own: the SPACE branch of src/game/powers.js (held, slid, tapped; PORTAL, _exit, _portals, throughPortal), the
+portal drawing (the portal part of src/gpu/wgsl/streaks.js, or a new file and pass for it), the view through, the
+player's and the camera's passage (src/main.js near portalWait), the folk's passage (src/game/folk.js, the portal
+part only), the simulation's portal carrying (portalCells in src/gpu/sim.js and src/gpu/wgsl/sim.js), Space's lines in
+tools/tests/powers.test.mjs and tests of your own under tools/tests/. Space stays 4 m to 50 m (not wide).
+Do not touch: the other powers' branches; the clouds' shaders (src/gpu/wgsl/clouds.js) beyond reading their
+pictures; the Sword (it is on paused branches: stay off its files where you can, and list any shared file you change
+in your notes so its integration can follow).
+
+Checks before you report: unit tests (flight, powers, governor); the three rehearsals (PORT=... node
+tools/bench-dry.cjs check, and with &benchplace=snow and =desert: each "errors: none"); no-compile.js and
+no-compile-marks.js (0 creations); bench-dry costs; pictures at 1204 x 540 in the prairie, the desert and the snow:
+a single portal and a pair, from in front at 10 m and 40 m, from the side, from behind, from 100 m up, and a picture
+through the entrance set beside a picture taken from the carried eye at the exit (they should match), plus walking
+through (before, in the doorway, after). Look at them yourself and fix what looks wrong. Keep a handful, small,
+under notes/space-portals/.
+
+Report (send_message to the coordinator, and notes/space-portals.md): branch and head; what the portals now do, in
+plain words the owner could read; the counts and costs; the risks for the phone; what you did not finish.

@@ -2,7 +2,123 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~09:35 UTC): eight sessions at work; storm and wide-water-ice fixed and waiting on the last review lens
+## NOW (2026-12-04 ~16:55 UTC): the CLOUDS are handed to another agent (Gemini in Antigravity, on the owner's computer)
+- The owner: "give a handover for what gemni antigravity will need to finish and upgrade the clouds make sure it doesnt
+  touch anything else besides cloud stuff while you finish up the powers". Written: CLOUDS-HANDOVER.md (scope,
+  interfaces, phone rules, what to do, tests, git). It works on branch `clouds-antigravity` from dev and never pushes
+  dev/gh-pages or publishes; the coordinator reviews (review-branch.js) and merges it. The clouds-new Claude session
+  is retired (idle). The coordinator keeps the powers: portals (child session), then the Sword (needs porting onto
+  the new clouds: sword-all was built on the old ones: flowers.js cloudHist/sCloudPic air frame, common.js F.sky
+  reads, painted.js cloud base reads), then bloom/ground-grass/water-look leftovers.
+- Told the portals session (16:50): dev moved; mist owns frame 432-459, move picVP to 460-475 (FRAME_FLOATS 476).
+
+## EARLIER (2026-12-04 ~16:40 UTC): build 674 PUBLISHED: new clouds + bloom grass fix + whole-map range (all but fire, gravity, space)
+- The owner ("I dont have 2 hours of usage left implement it faster", 16:32 UTC): the two reviews (clouds r3, bloom r3)
+  were STOPPED part way and build 674 (dev 51ae95b = -merge-r6 7a1ddef) published after unit tests, a GPU smoke run
+  (no errors) and one rehearsal (prairie: errors none). Deployment 8291380072 success (gh-pages f914cf3).
+- Not done before publishing: the clouds look lens (pictures so far in scratchpad/review-clouds-new-r3/look: at
+  600 m the old build is a grey screen, the new one soft heaps; from high up heaps can still read as domes), the
+  bloom look/bloomchecks lenses (snow, bloom-cost, window move, knoll), no-compile on the merged head (the clouds
+  behaviour lens ran no-compile-marks on the clouds branch: 0), snow/desert rehearsals. Run these next and fix.
+
+## EARLIER (2026-12-04 ~14:45 UTC): build 583 published (ground-grass); owner's round 6 asks; one child at work (portals)
+- **Published:** build 583 (23ab1aa): ground-grass (grass gusts, footprint/trail fade, parted trails, smooth shores,
+  water cuts rock).
+- **The owner's words (~14:05 UTC, with two phone pictures, build 583):** "Are the new clouds implemented make sure
+  thats done thats an important one for me but first fix this grass glitch whenever I use bloom a tuff of grass
+  follows my screen around the circle of power and also bloom still doesnt bloom anything and make its range the
+  whole map same for all abilities besides fire and gravity and space and change spaces portals up make them vertical
+  and let me see through what's on the otherside before going in"
+- **The grass glitch, found:** the tall clumps are drawn one by one only in a square near the eye (flowers.js GRASS,
+  on the phone ~30 m, since the governor sheds plantReach, and kept 22 m ahead, so it began in front of the feet);
+  beyond it the painted grass is multiplied by (1 - sandCover) (and the snow is laid over it), so on sand or snow the
+  grass bloom grew showed only inside that square, which moved with the view. Fix on branch
+  ccr-b27f577a-uc4k9k-bloom-fix (worktree wt-bloomfix, port 8100): bloom 47bf938 + dev 23ab1aa merged + grown grass
+  painted over sand and through snow (`grown`), round rims for the three near squares (sim.js both near stages,
+  painted.js rim3 and the flowers' rim, flowers.js tile cull), and the square drawn smaller comes back toward the eye
+  (q.back). tools/tests/grass-square.js shows it (reach 1 and 0.4, two headings).
+- **Range:** WIDE after wide-mist-time and bloom merge = all but fire, gravity, space (exactly the owner's ask).
+  Trial merge dev + wide-mist-time + bloom-fix: two one-line conflicts (WIDE: all true but 1, 3, 9; the test line).
+- **Grass glitch verified (14:20-14:45 UTC):** grass-square.js desert at=764,2276, base 8101 vs branch 8100
+  (scratchpad gs/before-*.png, after-*.png): base = a square of tall grass ahead of the player on bare sand (the
+  owner's picture); branch = one meadow from the feet out. Left: the near blades (yellow-green) give way to a paler
+  painted ground with lavender drifts at ~15-35 m; judged by the bloom review's look lens.
+- **Trial merge pushed:** ccr-b27f577a-uc4k9k-merge-r6 9812bb0 = dev + wide-mist-time-fix 1d8fffb (fast-forward) +
+  bloom-fix 4478693 (WIDE = all but 1, 3, 9; one test line). Unit tests flight 59, powers 223, governor 72,
+  folk-blame 106, storm 15 all pass; build 604. Worktree scratchpad/wt-merge (not served yet).
+- **15:25-15:45 UTC fixes and full trial merge:** bloom code lens (4 findings) fixed in wt-bloom2 -> -bloom-fix bc9a4e3
+  (grown read filtered like the field: no grass bands on rock at cell edges; frost outruns the thaw on snowfields;
+  growth dithered; restored pieces mark only 12 m squares grown past the map's own). clouds code lens F1 major (wind,
+  whirl, time moved clouds only inside the brush) fixed in wt-clouds3 -> -clouds-new 0cdb2a6 (old reaches: push 1.5x
+  /600 m, strong whirl 2.5x/900 m, time 6x/320 m). Still open from clouds code lens: F2 reset-storm slot 55 + empty
+  seed check (test), F3 rain shafts behind the band near a storm, F4 wrapped strip after a window move, F5
+  cloud-react's fresh flag (test). -merge-r6 44567ab = dev + mist/time fix + bloom-fix bc9a4e3 + clouds-new 0cdb2a6:
+  conflicts resolved by hand (FRAME_FLOATS 460 = clouds' slots to 431 + mist 432-459; drift and the body's frame
+  motion at world.pace; old whirl/push/lag gone). Unit tests all pass; served on 8103 (wt-merge).
+- **Reviews running here:** clouds-new r3 wf_6489f29c-2b3 (task w0pa7kj6x; args scratchpad/clouds-r3-args.json);
+  bloom-fix r3 wf_b2268922-cd6 (task wvg755a7r; lenses code, look, bloomchecks; args scratchpad/bloomfix-review-args.json).
+- **Portals (the one child):** create_session was refused by the permission check, so the idle Storm session
+  (session_01R5BrhzAt8gpaN9QZSziWuL) took the brief tools/workflows/r6-prompts/space-portals.txt on
+  ccr-b27f577a-uc4k9k-space-portals; it sends a design note first. Then the Sword (sword-ground first), bloom
+  follow-ups, ground-grass minors, water-look.
+- **clouds-new:** session idle at 1d24fda (dev 8331d09 merged in at 2b41a29); under review here (above). Merge only if
+  clearly better than build 583 from the ground, 300 m, 600 m in prairie, desert, snow and no dearer on the phone.
+
+## EARLIER (2026-12-04 ~13:25 UTC): the owner cut cloud sessions to TWO COUNTING THE COORDINATOR: one child at work
+- **The owner's words (13:20 UTC):** "Down to 2 total cloud sessions". Two child sessions at work at once (the
+  coordinator not counted). Every other session was told to commit (WIP marked "WIP, paused"), write "Where I
+  stopped" in its notes, push and wait. Nothing is lost; pick each up from its branch and notes.
+- **"Counting you" (13:22 UTC):** the cap counts the coordinator, so ONE child session at work: clouds-new
+  (closest to shipping). sword-ground was paused too (WIP pushed, "Where I stopped" in notes/sword-ground.md); it
+  resumes first after clouds-new. When it resumes: its ground fixes (incl. LOD over cuts), then it integrates onto -sword-all 6386222 (core 9776bf8 + things f5aa9fb already merged), takes the two open
+  things items (folk.js snaps y before pushOut; a stroke frame up to 8 ms in desert/snow) and runs the full checks.
+- **At work (the one):** clouds-new (session_01R5Bri291aY9bhnojAzJoJp): the 10 review findings
+  (reviews/clouds-new-cec64a7.json).
+- **Paused:** bloom (fixing reviews/bloom-9854026.json), ground-grass (creek flow-gate major + house rock-cut
+  minor), water-look (ports 1-4 built, port 2's storm gate, port 5 waits for bloom), sword-things, sword-all
+  (integrator), storm (idle), wide-mist-time session (was running the Sword's behaviour/look review: partial
+  results to -review-sword-run), sword-show session (was reviewing wide-mist-time: partial results to
+  -review-wide-mist-time).
+- **In this box:** wide-mist-time review wf_18df03a8-6a6 (task wjn9jl3ox). Next here: the Sword's behaviour/look
+  lenses on the integrated head; water-look ports 1-4 review; small fixes for paused packages myself.
+- **Paused heads (13:20-13:22 UTC), each with "Where I stopped" in its notes:** water-look a8b5c2f (ports 1, 4 done;
+  3 built, needs storm/rain pictures; 2's ship gate tools/tests/puddle-gate.js not run: don't ship 2 before it; 5 not
+  started), bloom 47bf938 (all 12 fixes in code, dev df8c047 merged; code-F2 half; no pictures/rehearsals/no-compile
+  on the fixes yet), partial reviews: -review-wide-mist-time d038c5f (no blockers/majors; minors L2 far-land specks,
+  C3 early whole-map rewind freezes world.time at 0, C2 wasted bankPath; C1 idle +8 % not reproduced on GPU),
+  -review-sword-run 114839c (notes/review-sword-run.md, 47 pictures, no sceptic: MAJOR look-1 a cut house renders
+  as a flat grey slab (folk.js cutHouses face test?); minors: rim saw-teeth at 50 m from the air, walls short from
+  inside a cleft (ground-4?), faint realm-II intent blade, ordered dither on sand walls; not run: no-Sword A/B,
+  window shift/place change/rewind after a cut, village blame, pour, water/snow, Leveller + second cut).
+- **Restart order when the place frees:** sword-ground (Sword fixes + integration), then bloom, ground-grass, water-look.
+
+## EARLIER (2026-12-04 ~11:25 UTC): build 551 published; reviews of clouds-new, bloom and the combined Sword running
+- **Published:** build 551 (9f24196): storm, wide-water-ice, folk-weather (build 547) + storm-snow ca7c9ba.
+- **Reviews running** (one browser per agent; the 4-core box is the limit, so at most two browser-heavy reviews):
+  bloom wf_88c063ba-761 (wt-bloom 8095, base f0df5ae on 8093); clouds-new wf_5484828e-cbf (wt-clouds cec64a7 on 8096,
+  base 8f2a079 on 8097); the combined Sword wf_be4b2d39-5c0 (tools/workflows/review-sword.js, code lenses only:
+  core, ground, show, things, integration, spec; wt-sword fd9fc66 on 8099). Next: the Sword's behaviour and look
+  lenses (same script, only: ["behaviour","look"]), then wide-mist-time (wt-mist f5dd173 on 8098, base 8097).
+- **Port 8097** now serves the scratchpad worktree wt-dev547 (8f2a079), so building or publishing in the main tree
+  no longer changes a running review's base. Don't rebuild a served worktree while a review uses it.
+- **Done, waiting on review:** sword-all fd9fc66 (all four packages, stand-ins dropped, all checks green),
+  wide-mist-time f5dd173 (dev merged; asks the phone to compare 'pass: picture' with no mist against 507's 8.99 ms:
+  +8 % on the software GPU with no shader cause found), ground-grass e620632 (all five ports built; its own checks
+  and adversarial review running), water-look c3aff0e (port 1; caustics next; told to merge dev for ports 2/3).
+- **Update ~12:45 UTC:** the Sword's code lenses are done: 57 confirmed (18 major), split by package in
+  tools/workflows/sword/review-1/{core,ground,things}.json. Fixing: sword-all session (core + show items, then
+  integrates) on -sword-fix-core, sword-ground on -sword-fix-ground (incl. LOD over cuts, now in scope), sword-things
+  on -sword-fix-things; all cut from fd9fc66. The Sword's behaviour/look lenses run in the wide-mist-time session's
+  container (notes to -review-sword-run). Reviews in sessions: storm session reviews ground-grass 4af7c0f; sword-show
+  session reviews wide-mist-time f5dd173. water-look e9fc7c3 (ports 1-4 built; told three times that storm landed).
+- **Update ~13:10 UTC:** clouds-new review done (tools/workflows/reviews/clouds-new-cec64a7.json: 10 confirmed,
+  4 major) and bloom review done (reviews/bloom-9854026.json: 12 confirmed, 5 major; ids rebuilt by hand because
+  two lenses reused F1..F3: review-branch.js now prefixes ids with the lens). Both sessions are fixing. sword-fix-core
+  is done at 9776bf8 (all 26); sword-all waits to integrate ground and things. Eight sessions at work; this box idle.
+- **For later (storm, notes/storm.md "For later"):** small storms reach about half a tower against the old
+  thunderstorm's full one; decide after clouds-new merges.
+
+## EARLIER (2026-12-04 ~09:35 UTC): eight sessions at work; storm and wide-water-ice fixed and waiting on the last review lens
 - **Published:** build 507 (folk-blame).
 - **Done, waiting to merge (merge order):** storm 568a9e2 (all 7 code-lens findings fixed; review wf_bf4786a1-59f's
   behaviour/look lenses still running), wide-water-ice dc0e0f5 (storm merged), folk-weather 5bc39de (folk gusts,

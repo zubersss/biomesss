@@ -63,6 +63,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
+  // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
+  // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
+  // drawn at all (the haze has it); near flakes are as they were
+  if (kind == 2) { fade *= mix(1.0, 0.1, smoothstep(8.0, 35.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
@@ -94,6 +98,14 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   if (de > 60.0) {
     if (lit < 0.5) { o.color = vec4f(o.color.rgb * hazeThrough(airTau(pt.pos.y, de)), o.color.a); }
     else { o.color = vec4f(hazeOver(o.color.rgb, pt.pos, toEye / de, de), o.color.a); }
+  }
+  // and the mist's fog between (puffs and banks): a lit one goes the fog's colour as the land behind it does, a glow
+  // only dims (one call: what the fog adds over black is its colour times how much it hides)
+  if (F.fx.z > 0.0) {
+    let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+    let over = fogBanks(vec3f(0.0), toEye / de, de);
+    let left = clamp(1.0 - dot(over, vec3f(1.0)) / max(dot(fogC, vec3f(1.0)), 1e-3), 0.0, 1.0);
+    o.color = vec4f(select(o.color.rgb * left, o.color.rgb * left + over, lit >= 0.5), o.color.a);
   }
   // and the clouds between: seen from over a deck or from inside a cloud, smoke and sparks below are hidden as much
   // as the land behind them (the picture there already carries the cloud's own light). A lit particle has its

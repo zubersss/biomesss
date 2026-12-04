@@ -50,6 +50,7 @@ try {
   for (const n of NAMES) dev[n] = orig[n];
 }
 const levels = gov.knobs.map(k => `${k.name}: ${k.levels}`).join(', ');
-return { result: calls.length === 0 && seen ? 'PASS: 0 creations at every level' : (seen ? `FAIL: ${calls.length} creations` : 'FAIL: the wrapper saw nothing'),
+// (the marks must have been live, or the walk proved nothing about the map's painting and the clouds' reading of it)
+return { result: !marks ? 'FAIL: no mark was ever live (the powers did not mark the clouds)' : calls.length === 0 && seen ? 'PASS: 0 creations at every level' : (seen ? `FAIL: ${calls.length} creations` : 'FAIL: the wrapper saw nothing'),
   knobs: levels, steps: perLevel.length, perLevel, calls: calls.slice(0, 20), wrapperSeesACall: seen,
   farShape: g.engine.farShape, cloudQuality: g.engine.cloudQuality, cloudMarksLive: marks, cloudMarksLiveAtEnd: g.engine.cloudEdit.live };
