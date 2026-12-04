@@ -51,3 +51,13 @@ figure and particles left out, the fine detail measured as the mean |4-neighbour
   more than 8 of 255: 1.1 %, 8.1 % (pondwest: the glitter path toward the sun), 2.3 %, 2.1 %, all on water.
 - rest-ab.js and water.js were not run for this port: the change is in the picture's shader only (painted.js), which
   the simulation never runs, so they cannot change.
+- Timing (tools/tests/water-cost.js, 'pass: picture' on the software GPU's timer, 602 x 270, plants, grass, figure,
+  folk and particles off, simulation stages off; old, new, old, new run one after the other; median ms of 40
+  frames): pond 460 / 485 / 463 / 475, dry start view 465 / 491 / 448 / 433. The same shader varies by 5-10 % from
+  run to run here, so this says only: no change beyond that noise. The phone's Quick check (picture pass at a lake
+  view and in a dry view) is the real measure; expected: no change.
+- Counts: texture reads per water pixel 12 before, 12 after when not boiling (13 when boiling); about +30 ALU on
+  water pixels; no new uniform, binding, texture, pipeline or JS.
+
+What the coordinator should check at the merge: painted.js's water block only (inside `if (depth > 0.002) {`), no
+overlap with bloom (743-905). Once wide-mist-time lands F.cam.w is engine.shown: water-time.js already sets both.
