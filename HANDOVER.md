@@ -2,7 +2,31 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~04:05 UTC): the Fable limit stopped every round-5 session; recovering their work; max 4 sessions from here
+## NOW (2026-12-04 ~04:50 UTC): build 479 published; three restarted sessions at work; Sword design and salvage running
+- **Build 479 (28004c4) published** on the owner's "Give me playable link with everything done now" (deployment
+  8276937976 success): build 439 + cloud-marks (box painting, heaped gathered cloud, lumpy rims) with two review
+  fixes (review workflow wf_bb914016-d14: the gathered heap's cap made continuous in ed.y, a seam at a lift's rim;
+  ed.has dropped when the map is known empty). Smoke-checked on snow with heat and a lift: marks live, no errors.
+  Regression (8fa2f88) and cloud-marks merged; both sessions archived.
+- **Restarted sessions (Opus, at most 4 at work; 3 now, the 4th place kept for the Sword build):**
+
+| place | session | packages, in order | branches |
+|---|---|---|---|
+| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new (carries clouds-volume on; owns the far sky; may use clouds-puffs' recovered puffs) | ccr-b27f577a-uc4k9k-clouds-new |
+| 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm, then wide-water-ice | -storm, -wide-water-ice |
+| 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | folk-blame, then bloom, then wide-mist-time | -folk-blame, -bloom, -wide-mist-time |
+| 4 | (Sword build, when tools/workflows/sword/DESIGN.md lands) | | |
+
+- **Briefs for restarts:** tools/workflows/r5-prompts/restart.txt (apply the recovered patch first, push within half
+  an hour, push work in progress every 20-30 min, no new sessions) and clouds-new.txt.
+- **Still running here:** salvage workflow wf_480ede32-f7c (recovered so far: clouds-volume, storm, folk-blame,
+  wide-water-ice, wide-mist-time, bloom, clouds-puffs; the searches' REPORT.md and every patch's independent check
+  still to come; when cloud-search-2/3 REPORT.md land, tell the clouds-new session); Sword design workflow
+  wf_3d108d24-650 resumed (writes tools/workflows/sword/DESIGN.md and the sword-*.txt briefs).
+- Archive the stopped Fable sessions only after the salvage checks have read their transcripts.
+- Review notes for the clouds-new session (test gaps found in cloud-marks, none a bug today) are in clouds-new.txt.
+
+## EARLIER (2026-12-04 ~04:05 UTC): the Fable limit stopped every round-5 session; recovering their work; max 4 sessions from here
 - **What happened:** at about 03:39-03:53 UTC the account hit its Fable weekly limit (resets 2026-12-11 01:00 UTC).
   Every child made on Fable stopped mid-turn with unpushed work (get_session: unpushed_work true): clouds-volume,
   clouds-puffs, storm, folk-blame, wide-water-ice (its branch has a partial push, 6b1662a), wide-mist-time, bloom,
