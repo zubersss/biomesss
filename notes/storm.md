@@ -224,3 +224,29 @@ as long; the governor's simulation and particle knobs shed them as for the wind 
   base by 260 m over the whole map (a flyer 250 m up sat in grey cloud for two minutes). Now the whole map's tower is
   2600 m round the eye, at most 0.6 grown (as the old rain call's), following the eye; the sky-wide dark comes from
   the dimmed light, the rain and the marks (tested in storm.test.mjs).
+
+## For later (after the new clouds): small storms' strength in the sky
+
+The coordinator's taste note: at 50 m (and the Quick check's 30 m) the old clouds' tower now grows to about 0.53 of a
+full one (`_skyPowers`: target `s x (0.5 + 0.5 smoothstep(4, 300, r))`, radius 1000 + 1.6 r = 1080 m), where the old
+thunderstorm reached 1.0 over 2600 m (its rain call, about 0.69 strength, built the 2600 m tower to full). For a
+small storm to look as strong as before it would need: target `s` (drop the size factor, or floor it at 0.9 from
+about 20 m up) and a radius of at least 2000 m, so that the cover and the base dip reach the old ones; its rain call
+`0.35 + 0.65 smoothstep` could rise to about 0.7 for 30-50 m so the sky map darkens as before (the light dimming is
+already at its full half from a call of 0.5). Not built: the new clouds will read the storm list (strength, grown,
+rain) and decide their own body; this is the knob if small storms read as weak there.
+
+## Snow under a whole-map storm (storm-snow, after build 547)
+
+The look finding: in the snow place a whole-map storm drives the snowfall to the particle cap round the eye, and
+the far flakes, each drawn at its pixel or two minimum, covered the upper half of the picture as screen static.
+Fixed in the particles' draw (src/gpu/wgsl/particles.js, kind 2 only): a flake fades from about 8 m out to a tenth of
+its strength by 35 m, and past 200-320 m it is not drawn (degenerate, no fragments). Near flakes are as they were.
+One smoothstep pair in the vertex stage, nothing in the fragment stage, no new pipeline.
+- Picture, the same view from the snow start after a whole-map storm held 2 s (notes/storm/snow-whole-before-after.jpg,
+  top before, bottom after): pixel-to-pixel luma difference in the upper half 7.87 before, 3.79 after (the review's
+  measure, on its own view: 17.2 against 2.0 with no storm). The far snowfall reads as a soft veil with a few flakes,
+  the near ones fall as before.
+- Cost (software GPU, wall ms per drawn frame, particles on minus off, two rounds): before +2.06 / +2.97 s, after
+  +1.40 / +1.11 s: the particle draw got cheaper (the far ones are no longer drawn).
+- A 50 m snowstorm (aim 60 m ahead): after, see the numbers below; snow rehearsal `bench-dry check` errors none.

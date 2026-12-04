@@ -63,6 +63,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
+  // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
+  // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
+  // drawn at all (the haze has it); near flakes are as they were
+  if (kind == 2) { fade *= mix(1.0, 0.1, smoothstep(8.0, 35.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
