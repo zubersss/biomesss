@@ -299,7 +299,9 @@ export class Folk {
   // game's and is not moved here.)
   warm(draw, ctx) {
     if (!this.enabled) return;
+    this._cut.warm(ctx, ctx.powers && ctx.powers.sword);          // (the Sword's cut, run once on its own two bodies)
     for (let i = 0; i < 2; i++) { this.update(ctx); this.fill(draw, ctx.cam); }
+    this._cut.clearWarm();
     this.hits.length = 0; this.news.length = 0; this._told.length = 0; this._sayT = 0;
   }
 

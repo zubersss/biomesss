@@ -419,9 +419,18 @@ if (want('strokes')) {
   F._cut.sever = (...a) => { const t0 = performance.now(); const r = oSev(...a); sev += performance.now() - t0; return r; };
   F.happened = (...a) => { const t0 = performance.now(); const r = oDoor(...a); door += performance.now() - t0; return r; };
   let acc = 0; const control = () => { const t0 = performance.now(); for (let i = 0; i < 20000; i++) acc += Math.sqrt(i); return performance.now() - t0; };
-  const frame = () => { sev = 0; door = 0; const t0 = performance.now(); F.update(ctx); const t1 = performance.now(); P.cutTrees(sw, map, 1 / 30); const t2 = performance.now(); sw.nEvents = 0; sw.ward[3] = 0; return { folk: t1 - t0, trees: t2 - t1, all: t2 - t0, sever: sev, door }; };
+  // (each sub-step's time on this frame, to tell a slow step from a pause of the page)
+  const parts = {}; const wrapT = (o, names, pre) => { for (const n of names) { const f = o[n].bind(o); o['__' + n] = f; o[n] = (...a) => { const t0 = performance.now(); const r = f(...a); parts[pre + n] = (parts[pre + n] || 0) + performance.now() - t0; return r; }; } };
+  wrapT(P, ['_scan', '_takeQueue', '_fall', '_stageCuts', '_comeBack'], 'tree');
+  wrapT(F._cut, ['_cutEvent', '_cutAsleep', '_tell', '_knockPieces', '_giveBodies', 'bodies'], 'cut');
+  wrapT(F, ['_villages', '_watch', '_sense', '_bodies'], 'folk');
+  const slow = [];
+  const frame = () => { sev = 0; door = 0; for (const k in parts) parts[k] = 0; const t0 = performance.now(); F.update(ctx); const t1 = performance.now(); P.cutTrees(sw, map, 1 / 30); const t2 = performance.now(); sw.nEvents = 0; sw.ward[3] = 0; if (t2 - t0 > 4) { const o = { all: +(t2 - t0).toFixed(1) }; for (const k in parts) if (parts[k] > 0.5) o[k] = +parts[k].toFixed(1); slow.push(o); } return { folk: t1 - t0, trees: t2 - t1, all: t2 - t0, sever: sev, door }; };
   const rows = [];
-  for (let s = 0; s < 20; s++) {
+  const N = +(new URLSearchParams(location.search).get('strokes') || 20);
+  // (&settle=ms: idle first, so that what loading left to do (its compiling and collecting) is over before the first stroke)
+  { const ms = +(new URLSearchParams(location.search).get('settle') || 0); if (ms) await new Promise(r => setTimeout(r, ms)); }
+  for (let s = 0; s < N; s++) {
     calm();
     const hs = houses[s % houses.length], a = s * 2.4, cx = hs.x + Math.cos(a) * (hs.rad + 8), cz = hs.z + Math.sin(a) * (hs.rad + 8);
     for (let i = 0; i < 3; i++) F.spawn(i === 2 ? 2 : 0, cx + i * 1.2, cz + (i & 1) * 0.8, { village: v });
@@ -437,10 +446,15 @@ if (want('strokes')) {
     await new Promise(r => setTimeout(r, 0));
   }
   F._cut.sever = oSev; F.happened = oDoor;
-  const stat = k => { const a = rows.map(r => r[k]).sort((x, y) => x - y); return { median: +a[a.length >> 1].toFixed(2), worst: +a[a.length - 1].toFixed(2) }; };
+  for (const [o, names] of [[P, ['_scan', '_takeQueue', '_fall', '_stageCuts', '_comeBack']], [F._cut, ['_cutEvent', '_cutAsleep', '_tell', '_knockPieces', '_giveBodies', 'bodies']], [F, ['_villages', '_watch', '_sense', '_bodies']]]) for (const n of names) { o[n] = o['__' + n]; delete o['__' + n]; }
+  out.slowFrames = slow;
+  const all = rows.slice();
+  const statOf = (R, k) => { const a = R.map(r => r[k]).sort((x, y) => x - y); return { median: +a[a.length >> 1].toFixed(2), worst: +a[a.length - 1].toFixed(2) }; };
+  let stat = k => statOf(rows, k);
+  if (rows.length > 20) { out.strokesCold = { first20: ['hit', 'folk', 'trees', 'sever', 'ctlLoop'].map(k => k + ' ' + JSON.stringify(statOf(rows.slice(0, 20), k))) }; rows.splice(0, rows.length - 20); }
   out.strokes = { n: rows.length, strokeFrame: stat('hit'), noStrokeFrame: stat('ctl'), strokeFolk: stat('folk'), strokeTrees: stat('trees'), sever: stat('sever'), door: stat('door'),
     worstOf20After: stat('after'), plainControl: stat('ctlLoop'), first: { hit: +rows[0].hit.toFixed(2), ctl: +rows[0].ctl.toFixed(2), sever: +rows[0].sever.toFixed(2) },
-    each: rows.map(r => [+r.hit.toFixed(1), +r.ctl.toFixed(1), +r.sever.toFixed(1), +r.trees.toFixed(1)]) };
+    each: all.map(r => [+r.hit.toFixed(1), +r.ctl.toFixed(1), +r.sever.toFixed(1), +r.trees.toFixed(1), +r.ctlLoop.toFixed(1)]) };
 }
 
 // ---- 15. (review integration-01) A cut tree, then a window move with it still inside: Reset and rewind give back

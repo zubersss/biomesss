@@ -19,7 +19,7 @@
 //
 // No garbage per frame: every pool is made once. Coordinates are the window's (as the player's).
 import { EV, E_CUT, E_THING, K_LEVEL, K_SHAFT, F_PENDING, endsOf,
-  V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_DELAY, V_A0, V_A1, V_FLAGS, eventHits, eventPlane } from './sword.js';
+  V_TYPE, V_REC, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_DELAY, V_A0, V_A1, V_FLAGS, eventHits, eventPlane } from './sword.js';
 import { layout } from './villages.js';
 import { folkBody, MAX_HALVES, CUT_FLOATS, MAX_HOUSE_HALVES, HOUSE_CUT_FLOATS, MAX_SHOT_HALVES, SHOT_CUT_FLOATS } from '../gpu/folk.js';
 
@@ -94,6 +94,48 @@ export class FolkCut {
     for (const q of this.houseHalves) { if (q.on && q.h) q.h.cut = false; q.on = false; q.h = null; }
     for (const q of this.shotHalves) q.on = false;
     this._nCand = 0; this.hurt.length = 0;
+  }
+  // Behind the loading screen (Folk.warm): the cut's code run once, so that the first strokes of play find it ready.
+  // Measured settled in the browser, the first stroke's cut cost 3-9 ms of compiling and the next 1-2 ms, against
+  // 0.2 ms warm. A person and an animal are made for it on a clear spot 60-200 m from the player, cut by a One Line
+  // of its own (not the Sword's events: the door is not told, no village counts them), and a house's halves are made
+  // and put back; their halves fall for 1.5 s and are drawn in the warm-up's frames, then cleared (clearWarm).
+  warm(ctx, sw) {
+    const F = this.folk, map = F.map, p = ctx.player;
+    if (!sw || !F.enabled || !p || this._warmEv) return;
+    const ev = this._warmEv = new Float32Array(EV);
+    let x = 0, z = 0, ok = false;
+    for (let t = 0; t < 24 && !ok; t++) {
+      const a = t * 2.39996, d = 60 + (t % 6) * 28;
+      x = p.x + Math.cos(a) * d; z = p.z + Math.sin(a) * d; ok = map.inside ? map.inside(x, z, 40) : true;
+      for (const c of F.creatures) if (ok && !c.gone && hyp(c.x - x, c.z - z) < 10) ok = false;
+      for (const h of F.houses) if (ok && hyp(h.x - x, h.z - z) < h.rad + 10) ok = false;
+    }
+    if (!ok) return;
+    const stats = Object.assign({}, this.stats), made = [F.spawn(0, x, z), F.spawn(11, x + 3, z + 0.3)];
+    const g = map.solidAt(x, z);
+    ev[V_TYPE] = E_CUT; ev[V_REC] = -1; ev[V_KIND] = 0; ev[V_X0] = x - 3; ev[V_Z0] = z - 0.4; ev[V_X1] = x + 6; ev[V_Z1] = z + 0.8;
+    ev[V_HALF] = 0.15; ev[V_DEPTH] = 12; ev[V_Y] = g + 40; ev[V_A0] = 1e4;
+    this.hurt.length = 0;
+    this._cutEvent(ctx, sw, ev, 0);
+    // a house's halves (a real house, put back as it was)
+    const h = F.houses.find(h => !h.cut && h.damage < 0.3);
+    if (h) {
+      const cut = h.cut, dmg = h.damage;
+      eventPlane(ev, 0, h.x, h.y + h.hh * 0.5, h.z, h.seed, this._pl); this._pl[3] = -(this._pl[0] * h.x + this._pl[1] * (h.y + h.hh * 0.5) + this._pl[2] * h.z);
+      this._cutHouse(h, this._pl, ev, 0);
+      this._warmHouse = { h, cut, dmg };
+    }
+    this._giveBodies(ctx);
+    for (let i = 0; i < 45; i++) { this.bodies(1 / 30, sw); if (i === 20) this._knockPieces(ev, 0, Infinity); }
+    this.hurt.length = 0;
+    for (const c of made) if (c) c.gone = true;
+    Object.assign(this.stats, stats);
+  }
+  clearWarm() {
+    if (!this._warmEv) return;
+    this.clear();
+    const w = this._warmHouse; if (w) { w.h.cut = w.cut; w.h.damage = w.dmg; this._warmHouse = null; }
   }
   get live() { let n = 0; for (const q of this.halves) if (q.on) n++; return n; }
 
