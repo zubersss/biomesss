@@ -529,7 +529,7 @@ function frame(t, interval) {
     lastChange = input.sizeChangedAt;
     if (input.sel === SWORD) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
-      shell.toast('Sword ' + (R === 2 ? 'II' : 'I') + ' · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
+      shell.toast('Sword · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
     } else shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100);
   }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
