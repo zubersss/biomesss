@@ -102,3 +102,20 @@ median (+1.2 ms on the software GPU's 21 ms), little on the minimum. Scaled to t
 +0.005 ms, inside the plan's expected +0.002..0.02. Accepted; the phone's Quick check should show 'fine detail'
 within noise of before. (Where the window is untouched both guards fail at two compares; the cost is likely the
 larger shader, the two pcg calls being compiled in.)
+
+### Port 4 in the game: a correction to the recipe (the dry-hollow flood)
+The first pictures (prairie pond60) showed the edge smoothed but with light-green dashes outside it, beyond where
+the old edge was. Reading the fields round the pond (a scratch probe): of 189 rim blocks, 41 dry cells lie 0.7 cm to
+59 cm (median 9 cm) below the pond's level: the map fills a pond only out to 1.3 r (prairie-world.js pondApply), so
+lower ground beyond that stays dry. The recipe's bone-dry corners (z = 1) take their wet neighbours' level, and in
+the fragment the ratio x/y of a triangle with one wet corner is that level: the hollow was drawn as up to 0.5 m of
+water. (The recipe's `under` guard sets y = 0 only in the blocks that touch the hollow, not in the all-dry blocks
+beyond, and where it does act it brings the old jagged band back, as dashes.)
+
+The fix, kept small: the drawn depth is never more than the cells' own bilinear depth, at the vertex
+(`min(L - h, depth)`) and per pixel (`min(lvl, Vw.w)`). At rest this never binds: across a rim the cells' bilinear
+depth is at least the level's (a dry cell reads 0 where the level would read below 0), so the smooth edge is exactly
+as before (the unit test's edges are identical to the digit). In a dry hollow it holds the water to what the cells
+hold. With that cap the `under` guard is no longer needed and was removed (it only brought the old band back). The
+unit test gained a case with dry ground below the level right at the rim: without the cap 591 of 40,000 points draw
+water where the cells hold none (up to 46 cm deep); with it none.

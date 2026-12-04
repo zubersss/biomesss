@@ -299,10 +299,12 @@ struct VOut {
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
 // The level of a pond at rest about a spot of the window, from the four cells round it (those fieldBilinear reads):
-// x the level times y, y how sure 0..1 (every wet cell at one level within 2-4 cm, no dry cell below it), z how much of
-// it to use (y where there is water; 1 on bone-dry ground, which has no level of its own but takes its wet
-// neighbours'). A cell's say grows over its first 4 mm of water, so the first film of rain fades the edge out over a
-// second or so and never switches it in a frame.
+// x the level times y, y how sure 0..1 (every wet cell at one level within 2-4 cm), z how much of it to use (y where
+// there is water; 1 on bone-dry ground, which has no level of its own but takes its wet neighbours'). A cell's say
+// grows over its first 4 mm of water, so the first film of rain fades the edge out over a second or so and never
+// switches it in a frame. (Where it is used the depth drawn is never more than the cells' own: at rest that never
+// binds, as the cells' depth read across a rim is at least the level's; but a dry hollow below a pond's level, which
+// the map leaves beyond the pond's rim and the water has not reached, stays dry instead of taking the pond's level.)
 fn shoreLevel(xz : vec2f) -> vec3f {
   let m = vec2i(i32(F.map.z) - 1);
   let fl = floor(xz / F.map.y - 0.5);
@@ -314,8 +316,7 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   let say = smoothstep(vec4f(0.0), vec4f(0.004), d);
   let L = dot(hc + d, say) / max(dot(say, vec4f(1.0)), 1e-6);
   let off = abs(hc + d - vec4f(L)) * say;
-  let under = (vec4f(1.0) - say) * step(hc, vec4f(L - 0.005));
-  let y = (1.0 - smoothstep(0.02, 0.04, max(max(off.x, off.y), max(off.z, off.w)))) * (1.0 - min(dot(under, vec4f(1.0)), 1.0));
+  let y = 1.0 - smoothstep(0.02, 0.04, max(max(off.x, off.y), max(off.z, off.w)));
   return vec3f(L * y, y, y);
 }
 
@@ -346,7 +347,7 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   let lw = select(0.0, select(1.0 - k, 1.0, inst.z < 3.0), inst.z < 6.0);
   if (lw > 0.0 && wb <= 0.0 && outsideBy(xz) <= 0.0) {
     let sl = shoreLevel(xz);
-    let own = select(0.0, max(sl.x / max(sl.y, 1e-4) - h, 0.0), sl.y > 1e-4);
+    let own = select(0.0, min(max(sl.x / max(sl.y, 1e-4) - h, 0.0), depth), sl.y > 1e-4);
     shore = vec3f(sl.x, sl.y, sl.z * lw);
     depth = mix(depth, own, shore.z);
   }
@@ -609,7 +610,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   // (near the eye a pond at rest is drawn to its own level where it meets the drawn ground: see shoreLevel. Only the
   // corners that know the level count: the ratio of the two interpolated values is their level, perspective-correct)
   if (v.shore.z > 0.0) {
-    let lvl = select(0.0, max(v.shore.x / max(v.shore.y, 1e-4) - (v.world.y - v.water), 0.0), v.shore.y > 1e-4);
+    let lvl = select(0.0, min(max(v.shore.x / max(v.shore.y, 1e-4) - (v.world.y - v.water), 0.0), Vw.w), v.shore.y > 1e-4);
     depth = mix(Vw.w, lvl, v.shore.z);
   }
   let ground = v.world.y - v.water;                                    // height of the solid surface here

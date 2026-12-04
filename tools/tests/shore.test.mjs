@@ -39,8 +39,7 @@ function shoreLevel(F, x, z) {
   const ssum = say.reduce((s, v) => s + v, 0);
   const L = hc.reduce((s, h, k) => s + (h + d[k]) * say[k], 0) / Math.max(ssum, 1e-6);
   const off = hc.map((h, k) => Math.abs(h + d[k] - L) * say[k]);
-  const under = hc.map((h, k) => (1 - say[k]) * (h >= L - 0.005 ? 0 : 1));
-  const y = (1 - sstep(0.02, 0.04, Math.max(...off))) * (1 - Math.min(under.reduce((s, v) => s + v, 0), 1));
+  const y = 1 - sstep(0.02, 0.04, Math.max(...off));
   return [L * y, y, y];
 }
 // what a vertex hands on: its ground, the depth it draws and the shore interpolant (lw = 1: a 0.5-2 m piece)
@@ -48,7 +47,7 @@ function vertex(F, x, z, on) {
   const h = bil(F.H, x, z); let depth = bil(F.D, x, z); let shore = [0, 0, 0];
   if (on) {
     const sl = shoreLevel(F, x, z);
-    const own = sl[1] > 1e-4 ? Math.max(sl[0] / Math.max(sl[1], 1e-4) - h, 0) : 0;
+    const own = sl[1] > 1e-4 ? Math.min(Math.max(sl[0] / Math.max(sl[1], 1e-4) - h, 0), depth) : 0;
     shore = [sl[0], sl[1], sl[2]];
     depth = depth * (1 - shore[2]) + own * shore[2];
   }
@@ -66,7 +65,7 @@ function pixel(F, x, z, s, on, cache) {
   if (!on) return { depth: Vw, ground };
   const sx = lerp(r => r.shore[0]), sy = lerp(r => r.shore[1]), sz = lerp(r => r.shore[2]);
   let depth = Vw;
-  if (sz > 0) { const lvl = sy > 1e-4 ? Math.max(sx / Math.max(sy, 1e-4) - ground, 0) : 0; depth = Vw * (1 - sz) + lvl * sz; }
+  if (sz > 0) { const lvl = sy > 1e-4 ? Math.min(Math.max(sx / Math.max(sy, 1e-4) - ground, 0), Vw) : 0; depth = Vw * (1 - sz) + lvl * sz; }
   return { depth, ground };
 }
 // along a ray from (x0, z0) in direction (dx, dz), from deep water out: where the drawn depth falls under 1 cm, where
@@ -124,11 +123,18 @@ for (const deg of [20, 37]) for (const sl of [0.03, 0.1, 0.2]) {
     if (g >= 0.08 && y > 1e-6) fails.push(`a sheet sloping ${g} m per cell should give plain bilinear (y ${y})`);
     if (worst > 0.015) fails.push(`a sheet sloping ${g} m per cell draws ${worst.toFixed(3)} m off the bilinear depth`);
   }
-  // one dry cell with its ground below a pond's level (a dam, a cell the water has not reached): no level of its own
-  const L = 20; const F = makeField(() => L - 1, L); const k = 40 * N + 40; F.D[k] = 0;
-  const sl = shoreLevel(F, 40.5 * C + 1, 40.5 * C + 1);
-  rows.push(`a dry cell below the level: how sure y = ${sl[1]}`);
-  if (sl[1] !== 0) fails.push('a dry cell below the level must give plain bilinear');
+  // dry hollows below a pond's level that the water has not reached (the map fills a pond only out to 1.3 r): no water
+  // may be drawn where the cells hold none, nor deeper than they hold anywhere
+  {
+    const L = 20, cx = 180.4, cz = 179.6, r = 30;
+    const F = makeField((x, z) => { const d = Math.hypot(x - cx, z - cz); return L - 2 + 3 * sstep(r * 0.5, r * 1.5, d); }, L);       // (below the level out to about 1.2 r)
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (Math.hypot((i + 0.5) * C - cx, (j + 0.5) * C - cz) > r) F.D[j * N + i] = 0;
+    let worst = 0, wetInHollow = 0; const cache = new Map();
+    for (let k = 0; k < 40000; k++) { const a = k * 2.399963, d = r * 0.9 + (k % 200) / 200 * r * 1.2, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      const p = pixel(F, x, z, 1, true, cache), b = bil(F.D, x, z); worst = Math.max(worst, p.depth - b); if (b === 0 && p.depth > 0.002) wetInHollow++; }
+    rows.push(`dry hollows below the level beyond a pond: drawn deeper than the cells by at most ${(worst * 100).toFixed(3)} cm; water where the cells hold none: ${wetInHollow} of 40000 points`);
+    if (worst > 1e-6 || wetInHollow) fails.push('water drawn in a dry hollow below the level');
+  }
   // bone dry all round: z = 1, no level
   const Fd = makeField(() => 5, 0); const s0 = shoreLevel(Fd, 50, 50);
   if (s0[0] !== 0 || s0[1] !== 0 || s0[2] !== 1) fails.push('bone-dry corners should give (0, 0, 1)');
