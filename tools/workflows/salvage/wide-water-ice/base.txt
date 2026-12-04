@@ -1,0 +1,25 @@
+6b1662a556c446b74dbdb19bc42b8ba8df3885de
+
+wide-water-ice.patch applies on this commit: 6b1662a, the session's own pushed head on
+origin/ccr-b27f577a-uc4k9k-wide-water-ice (a partial push). The patch holds only what the session changed after that
+push: tools/tests/wide-water-ice.js (new), tools/tests/rest-ab.js, and three lines in src/game/powers.js.
+
+The session's own start commit: e0f4655022201ac75a7cef20ea5645036a5bfa40.
+wide-water-ice-from-e0f4655.patch applies on e0f4655 and holds all of the session's work (the pushed commit plus the
+later changes) in one diff.
+
+How this is known (from the session's transcript, session_01R5Bri2m9hbbW1MKhdJhCqw):
+- 03:05:40 UTC, its first git command (`git status && git branch -a`) printed "On branch
+  ccr-b27f577a-uc4k9k-wide-water-ice / nothing to commit, working tree clean". The branch already existed locally and
+  on origin.
+- e0f4655 ("Round 5 on the owner's word: briefs for the wide powers ...", 03:04:56) is the parent of 6b1662a, and it
+  is the merge-base of origin/ccr-b27f577a-uc4k9k-wide-water-ice and the development branch. The build line the
+  session printed at 03:19 read "build 446 (e0f4655+)".
+- 03:24:08 `git add -A src tools/tests/powers.test.mjs && git commit ... && git push -q -u origin
+  ccr-b27f577a-uc4k9k-wide-water-ice`, then `git log --oneline | head -2` printed 6b1662a above e0f4655. The session
+  made no other commit, merge or push. `git fetch` on 2026-12-04 shows the branch on origin still at 6b1662a.
+- Before the push the session changed only src/game/powers.js, src/gpu/engine.js, src/gpu/wgsl/sim.js and
+  tools/tests/powers.test.mjs inside the repository, and all four are in 6b1662a (`git add -A src` took all of src).
+  A grep the session ran at 03:27:27 over powers.js matches 6b1662a's powers.js byte for byte (checked).
+- After the push it wrote tools/tests/wide-water-ice.js (03:25:26) and edited tools/tests/rest-ab.js (03:27:15),
+  src/game/powers.js (03:27:41) and tools/tests/wide-water-ice.js (03:28:34). Those four changes are the replay.

@@ -1,0 +1,13 @@
+fdfcb2bc2f0b29b1c9ba53125129e38cac7f05aa
+
+How this is known (from the session's transcript, session_01R5Bri3mGS1UtNiZjhMPXCF):
+- 03:21:00 its first `git status` said "On branch ccr-b27f577a-uc4k9k-clouds-volume, nothing to commit, working tree
+  clean"; 03:21:09 `git log --oneline` put cef6326 on top.
+- 03:22:58 `git log --oneline HEAD..origin/ccr-b27f577a-uc4k9k` printed only fdfcb2b ("Handover: the two cloud
+  builds' sessions"), so HEAD was cef6326, one commit behind the development branch.
+- 03:23:02 `git merge -q --no-edit origin/ccr-b27f577a-uc4k9k`, then `git log --oneline | head -2` printed fdfcb2b and
+  cef6326: a fast-forward, no merge commit (fdfcb2b changes HANDOVER.md only).
+- 03:26:34 `git push -q -u origin ccr-b27f577a-uc4k9k-clouds-volume` and `git log --oneline -1` printed fdfcb2b. The
+  branch on origin is still fdfcb2bc2f0b (checked with git fetch on 2026-12-04).
+- Every change the session made to the repository's files came after 03:23:02 (tools/tests/cloud-time.js at
+  03:26:52, src/gpu/cloudseeds.js at 03:38:42), so fdfcb2b is the start commit for the patch.

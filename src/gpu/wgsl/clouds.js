@@ -192,16 +192,24 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
 ${marks ? `  // (the powers' marks: gathered cloud fills in the clear sky, and what is burnt or cleared away goes, the storm's
   // too; they change how much cloud stands and how deep it grows, never where its base is)
   let ed = cloudEdit(p.xz);
-  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind; let deck = w.deck;
-  st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;` : `  let cov = w.cov; let kind = w.kind; let deck = w.deck;`}
+  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind;
+  st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;
+  // (gathered cloud is rising air: it heaps up, and a deck's flat top breaks into heaps; the base stays the deck's:
+  // deckB)
+  let deckB = w.deck; let deck = w.deck * (1.0 - 0.85 * ed.y);` : `  let cov = w.cov; let kind = w.kind; let deck = w.deck;`}
   // heights: one flat base over a region (lower where it is cloudier), heaped clouds domed (taller where denser),
   // towers where the air builds them; a deck a few hundred metres thick, its top lumpy
   let towers = smoothstep(0.55, 1.0, kind);
   // (fair-weather heaps a few hundred metres deep, a flyer can go over them; where the air builds, taller)
-  let thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
+  ${marks ? 'var' : 'let'} thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);${marks ? `
+  thickC = mix(thickC, max(thickC, 1500.0 * (0.4 + 0.6 * cov)), ed.y);` : ''}
   let thickD = 230.0 + 220.0 * smoothstep(0.3, 0.9, w.field);
-  let thick = mix(thickC, thickD, deck);
-  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deck - ${CLOUD_HOLE_DIP}.0 * hk;      // (at most CLOUD_DIP under it, but at a hole)
+${marks ? `  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deckB - ${CLOUD_HOLE_DIP}.0 * hk;
+  // (a heap gathered taller stays within the layer's top, so that it keeps its round top: cloudAt cuts flat at
+  // cloudTopMax; elsewhere as it always was)
+  let thick0 = mix(thickC, thickD, deck);
+  let thick = min(thick0, max(cloudTopMax() - 40.0 - base, mix(thick0, 60.0, ed.y)));   // (the cap grows with the gather: no seam at a mark's rim)` : `  let thick = mix(thickC, thickD, deck);
+  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deck - ${CLOUD_HOLE_DIP}.0 * hk;      // (at most CLOUD_DIP under it, but at a hole)`}
   let top = base + thick;
   // (the base's ramp, spread over at least the sample's reach up and down, about its own middle: what it takes from
   // above the base it gives below it, so a cloud keeps its mass and its flat look; see soft)
@@ -681,15 +689,28 @@ struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return vec4f(p, 0.0, 1.0);
 }
+// (a lumpy rim, the same for a texel whatever stamps it: value noise in cells of 1/78 and 1/192 of the map, which
+// repeat with it; a stamp reaches 0.75 to 1.25 of its radius)
+fn eHash(c : vec2f, k : f32) -> f32 {
+  let m = vec2u(c - k * floor(c / k));
+  var h = (m.x * 73856093u) ^ (m.y * 19349663u) ^ (u32(k) * 83492791u);
+  h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
+  return f32(h & 0xffffu) / 65535.0;
+}
+fn eNoise(x : vec2f, k : f32) -> f32 {
+  let c = x * (k / ${EDIT_N * EDIT_TEXEL}.0); let i = floor(c); var f = c - i; f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(eHash(i, k), eHash(i + vec2f(1.0, 0.0), k), f.x), mix(eHash(i + vec2f(0.0, 1.0), k), eHash(i + vec2f(1.0, 1.0), k), f.x), f.y);
+}
 @fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
   let tx = vec2i(pos.xy);
   var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
   let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
   let n = i32(E.k.z);
+  let lump = 0.75 + 0.5 * (eNoise(x, 78.0) * 0.65 + eNoise(x, 192.0) * 0.35);
   for (var i = 0; i < n; i++) {
     let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
     var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
-    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z, 1.0));
+    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z * lump, 1.0));
     if (f <= 0.0) { continue; }
     let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
     // (each takes from the other before it adds to its own)

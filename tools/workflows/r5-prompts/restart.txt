@@ -1,0 +1,47 @@
+Restart of a round-5 package (2026-12-04, after about 04:00 UTC). Read it after common.txt and before your own prompt file.
+
+What happened: at about 03:39-03:53 UTC the account reached its weekly limit for the model the round-5 sessions ran
+on, and every one of them stopped in the middle of its work, mostly without committing. Their work was recovered
+from their transcripts into tools/workflows/salvage/<package>/ on the development branch:
+- base.txt: the commit the stopped session started from;
+- <package>.patch: every change it had made to the repository, replayed in order (git apply --index onto base.txt's
+  commit applies it; apply it to a branch made from that commit, then merge the development branch);
+- NOTES.md: what it understood, decided, built and measured, what it told others, its "Left to do" in its own order,
+  how faithful the replay is, and a "Check" section by an independent agent (applies, builds, tests);
+- pictures it took, where the transcript kept them.
+You carry that session's work on: start from its patch, not from nothing, and do not redo what it finished unless the
+notes or your own check show it is wrong. Its decisions stand unless you find a reason; say so in your notes when
+you change one.
+
+The owner's word after the stop: "Resume work but max 4 total cloud sessions though now make sure you dont lose the
+work the others were working on". So:
+- At most 4 sessions are at work at once. Do not create sessions. A workflow inside your own session is fine where it
+  clearly helps (a design panel, one adversarial review of your own diff): about two agents at once in your
+  container.
+- Do not lose work: commit and push your branch often, as work in progress (every 20-30 minutes of work, before any
+  long run and after any step that works), so that a stop at any moment loses at most a few minutes. Write your
+  decisions and findings into your notes file as you go, not at the end.
+- The new model's weekly limit is also showing a warning: spend sensibly (no agent fan-outs for small questions,
+  no repeated runs of slow tests without a change between them).
+
+What changed on the development branch since the stopped sessions started (read these before you build):
+- Build 479 (28004c4) is published. It holds round 4, the clouds lowered to 370-490 m over the ground (build 439), the
+  benchmark's slider places kept for powers that become wide (src/game/powers.js areaFor/benchArea, src/core/bench.js
+  areaOf), and cloud-marks merged: the powers' marks map is painted only inside the box marked since it was last
+  empty, gathered cloud heaps up into a cumulus (marked shader form only, base unchanged), lumpy rims, and
+  notes/cloud-marks.md "Interface for the new clouds" (the map's format, addressing, lifetime, the stamp table by
+  power, the bound and live flag, Reset). Two review fixes were made at the merge (see the merge commit 28004c4).
+- notes/regression-439.md: on build 439 no-compile and no-compile-marks pass (0 creations); the cloud pass costs
+  about 2x where the eye is just under the new base (300 m prairie); at 600 m the eye is inside the cloud (the
+  prairie's whole screen grey, a flat grey ceiling over the snow). Ground views are unchanged.
+- The other restarted packages work at the same time; the coordinator merges. If you need a figure or an interface
+  from another package, ask the coordinator (session_01R5Bri2bX21ZErPTnAC9z8G) and go on with the rest meanwhile.
+
+First steps:
+1. Read your salvage folder whole (NOTES.md first, including Check), your prompt file, and common.txt.
+2. git checkout -b ccr-b27f577a-uc4k9k-<package> $(cat tools/workflows/salvage/<package>/base.txt), git apply --index
+   the patch, commit it as "Recovered work of the stopped session (from its transcript)", then merge the development
+   branch and resolve conflicts (the development branch's side where it is newer, the recovered work on top).
+   Build, run the unit tests, push. That is your first push, within your first half hour.
+3. Then go on from the notes' "Left to do", in its order unless you have a reason, and finish the package as your
+   prompt file asks, with the report it asks for.
