@@ -234,3 +234,58 @@ cut nothing of this package runs (no pass, no draw, no upload).
   trench from deep inside a cleft. A later package, queued by the coordinator.
 - 30 s of sand in a test (12 s measured; `&sandlong` runs to 30 s, too slow here).
 - The slope-from-downhill picture was not taken as its own scene (judged from the range split and the hill pictures).
+
+## Review 1 (tools/workflows/sword/review-1/ground.json): fixes on ccr-b27f577a-uc4k9k-sword-fix-ground
+
+Branch cut from sword-all fd9fc66. Each finding, what was done:
+
+- **ground-1 (major), water in a carved chasm**: the floor of a carved record is drawn at the water's surface (H + D)
+  whenever water stands in it (D > 0.05 m at the middle), not only when it is under 1 m deep; a dry loose core before
+  the release keeps the cut floor. Check: `scn=checks` lakeCut (a cleft through a lake: 5.9 m of water in it after
+  8 s, its floor drawn as water; picture checks-lake-cut).
+- **ground-2 (major), the raised floor liner hid near effects**: raised only on pieces more than 28 m along the cleft
+  from the eye (the coarse far land is what it is for); near pieces keep the floor's liner at the floor; none in a
+  shaft. Check: raisedLinerNearEye (0 raised pieces within 28 m, 30 beyond).
+- **ground-3 (major), whole-map Leveller edges**: the radial edges are always drawn for a sector, walked only over
+  the part inside the window (clipped as a line is); only the arc keeps its "near the window" test. Check:
+  wholeLevellerEdges (199 edge pieces for a 90 degree whole-map sector; there were 0).
+- **ground-4 (major), culling box**: each piece's box reaches min(ground - depth, R_A0) - 60 m (a rift 400 m). Check:
+  deepCleftNearPieces (13 pieces within 40-160 m of an eye on the floor of a cleft split 300 m down; there were 0).
+- **ground-12 (major), cap tiles on every move**: worked out lazily, only when a level cut is drawn after loading or a
+  move (`capDirty`). Check: capTilesOnMove (a move with no level cut: 0.2 ms, the walk not done).
+- **spec-3 (major), LOD over cuts, built now** (the coordinator's call): the land's level-of-detail distance, on the
+  CPU (terrainlod.js `_dist2`) and in the land's vertex stage (LOD_WGSL `lodDist`, so the morph agrees), becomes
+  min(d, d / 4 + distance to the nearest carved cut) near the 8 carved records nearest the eye (LINE and SHAFT with
+  half >= 6.5 m as capsules, LEVEL rims as rings and their radial edges as lines; gpu/cuts.js `lodCuts`, a uniform at
+  binding 22 of the land's layout, written only when it changes). Up to two levels finer at a cut, back to the eye's
+  own distance 0.75 d away; the metric's slope stays under 1.6, so neighbouring pieces still differ by at most one
+  level (no cracks seen). With no carved cut the count is 0 and both the CPU and the shader take the old distance
+  exactly: still-ab with no cut identical to sword-all fd9fc66 (7 views, only the build label differs), fields
+  bit-identical (5 scenarios). Counts from 300 m up looking along a whole-map Heaven Splitter: land pieces 121 -> 302,
+  triangles 381 k -> 477 k for the frame; back to 121 when the cut goes. The rims of a whole-map line from 300 m are
+  now clean (checks-lod-300m) where they were saw-toothed. Timing: the software GPU does not stamp render passes, so
+  'pass: picture' (the land is drawn in it) cannot be timed here; see the counts above and below, and measure the
+  land's vertex stage on the phone with a cut in view. Risk for the phone: the land's vertex stage gains a loop of up
+  to 8 segment distances, run only while a carved cut exists (0 iterations otherwise), and more pieces near cuts.
+  What is left round a Sky Piercer seen from the air: its walls in the mesh are now steep, but a square dark band
+  stays round it: that is the land's shading from its smoothed height field Sh (6 m cells, the light stage), which
+  sees a 150 m hole and darkens round it; not the mesh, and not this package's shader.
+- **ground-5 (minor), kept pieces on the wall clock**: kept pieces are stamped with the Sword's clock (`sim.keepClock`,
+  set by cuts.encode each frame; sim._save stores it as `entry.clock`, _restore pushes it into lastKept), so pauses
+  and a hidden tab cannot skew it; a record released in the same frame as a window move is not released again.
+- **ground-6 (minor), a seam's trough on re-bake**: F_SEAM records are not treated as released.
+- **ground-7 (minor), cap rim by ray**: each radial edge's distance is to its ray, measured in its own pixels (fwidth of
+  that distance, in uniform flow).
+- **ground-8 (minor), deep caps speckled**: the cap's test allows H above the plane by max(0.1, depth / 1024 + 0.02).
+- **ground-9 (minor), the hold through dry snow**: kept as is, as the sceptic says each fix undoes a design decision
+  (the floor at H brings back the shallow cleft; carving the loose core at once starts the pour at once). The player's
+  side is sword-core's floorAt (not this package): if wanted, floorAt could treat a carved record's core as open until
+  its release. Left for the coordinator.
+- **ground-10 (minor), lift and heave erase the marker**: the fix is on the CPU in sword-core's `_heal` (heal or remove
+  a record under a lift or heave brush, as for rewind): not this package's file, and the GPU side must not change (a
+  hot stage). Left for sword-core, with that suggested fix.
+- **ground-11 (minor), rules spread across a keep**: a kept piece is re-baked for records born up to 2 s before it was
+  kept (a re-bake is harmless; the rules compose).
+- **ground-13 (minor), closures**: `_segClip`'s slabs and `_setPlanes`'s rows written out; no closure per rebuild.
+- **ground-14 (minor), destroy**: `Cuts.destroy()` lets go of its buffers; engine.destroy calls it and
+  `swordfx?.destroy?.()` (sword-show has no destroy yet: listed for it), then drops both.
