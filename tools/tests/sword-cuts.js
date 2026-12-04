@@ -239,9 +239,13 @@ for (const scn of want) {
     await run(60); await shot('sand-2s', 2);
     await run(120); await shot('sand-6s', 2);
     const H6 = await h.read('H');
-    await run(720); await shot('sand-30s', 2);
-    const H30 = await h.read('H');
-    out.sand = { at: spot.map(Math.round), before: +H0[k0].toFixed(2), at6s: +H6[k0].toFixed(2), at30s: +H30[k0].toFixed(2), trough30: +(H0[k0] - H30[k0]).toFixed(2) };
+    // (&sandlong: on to 30 s; by default 12 s, the software GPU's steps being slow)
+    const late = prm.has('sandlong') ? 30 : 12;
+    await run((late - 6) * 30); await shot('sand-' + late + 's', 2);
+    const HL = await h.read('H');
+    // the trough: the band along the line against the same cells before
+    let drop = 0, n = 0; for (let t = -5; t <= 5; t += 1) { const k = h.cell(spot[0] + fx * t, spot[1] + fz * t); drop += H0[k] - HL[k]; n++; }
+    out.sand = { at: spot.map(Math.round), before: +H0[k0].toFixed(2), at6s: +H6[k0].toFixed(2), late, atLate: +HL[k0].toFixed(2), meanTroughAlongLine: +(drop / n).toFixed(2) };
   }
   if (scn === 'water') {
     // a One Line across standing water: parted, then closed over after 1.5 s
