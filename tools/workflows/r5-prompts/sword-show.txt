@@ -6,36 +6,48 @@ Your branch: ccr-b27f577a-uc4k9k-sword-show. You merge third, after sword-core a
 
 The owner asked that the realm-II abilities be super versions and that "the animation and the effects should show
 it". You make the Sword seen:
-- a sword in the player's hand that floats at the shoulder in realm II
+- a sword in the player's hand that floats at the shoulder in realm II, and swings that show which realm-I ability
+  each super version is (the same swing at 1.5 ×), with swings of their own for Space Cut and Time Cut
 - the sword light: slashes, the phantom blade, rings, flying swords, the rift's black core, the time sheet, portal
-  half rims, sparks and the blade-tip trail
-- the post seam that shears the picture along a rift and greys the stopped half
+  half rims, sparks, the level arc and the blade-tip trail
+- the post seam that shears the picture in a band along a rift and greys the stopped half
 - the Sword's marks on the clouds
 
-Goal (DESIGN.md sections 8.1-8.3, 8.5, 8.6, 3.11, 10, 12):
+Goal (DESIGN.md sections 8.1-8.3, 8.5, 8.6, 3.11, 10, 12, 18):
 - **figure.js** (8.1):
   - parts 6 (the blade) and 7 (the guard), about 40 triangles, with the vertex layout unchanged
   - `Fig` gains `sword : vec4f` (floats 8..11: drawn, swing phase, swing kind, realm)
   - rotY and rotZ helpers and a trunk twist
-  - every swing kind of SWING_* as 8.1 gives it, the float at the shoulder in realm II, and the blade's glow
+  - every swing kind of SWING_* as 8.1 gives it, `SWING_TEAR` and `SWING_STILL` included; in realm II, kinds 1, 2,
+    3 and 7 at 1.5 × the arc and trunk twist, the blade flying to the hand for the swing and back to the shoulder
+    after it; the float at the shoulder in realm II; and the blade's glow
   - figUBO 8 → 12 floats (engine.js:286), written from `sw.pose` (457-459)
 - **swordfx.js and wgsl/swordfx.js** (8.2):
   - one pipeline made at load: premultiplied blend, depth 'greater', no depth write
   - a storage buffer of 64 instances × 16 floats, written from `sw.fx` and `nFx`, plus your own FX_TRAIL instance
-  - every kind of the table in 8.2
+  - every kind of the table in 8.2, `FX_ARC` included (a level band swept on over the first 40 % of its age)
   - one draw, only while instances live or while warming
   - `prepare(sw, cam, player)` and `draw(pass, c)`
   - the blade tip computed on the CPU from the same pose math as the figure's vertex shader
   - at the knob's level 1 (`engine.swordDetail`), no afterimages and no sparks, and the trail every other frame; at
     level 2, also no trails behind the flying swords
 - **post.js and engine.js:327 and 451-455** (8.3):
-  - `struct P { scale, grade, seam }`, 12 floats
-  - the two flat lines of 8.3: the side test, the shifted uv, and the grey; still one texture read
-  - each frame, the core's seam line (`sw.post[2..7]`) projected to the screen with the camera's viewProj
+  - `struct P { scale, grade, seam, band }`, 16 floats
+  - the flat lines of 8.3: the side test, the band (between the rift's two ends, the sheet's height wide), the
+    shifted uv, and the grey over the whole far half; still one texture read, no branch
+  - each frame, the core's seam line (`sw.post[2..7]`) projected to the screen with the camera's viewProj; for a
+    rift (`post[6]` above 0), its two ends as t0, t1 along the line and the 40 m sheet's projected height as the
+    band's half-width; otherwise t0 = −1e3, t1 = 1e3
   - exposure × `sw.post[0]`; grey = `sw.post[1]`
   - all zero when there is no Sword (a picture bit-identical to today's)
-- **_cloudEdits** (engine.js:695-760, 8.6): up to 4 of `sw.stamps` a frame, round robin, through `_editStampAt`.
-  Write "Interface for the clouds" in your notes: what the Sword stamps, how big and how often. clouds-new keeps
+- **_cloudEdits** (engine.js:695-760, 8.6): up to 4 of `sw.stamps` on each frame that paints, the round robin
+  advanced only on painting frames, leaving at least 8 of the 12 places to the other powers, through
+  `_editStampAt`. At 726 the kind-16 branch becomes `else if (kind === 16 && still)`, so half-plane time brushes
+  never heal or speed the clouds as a disc.
+- **engine.cloudBase:** in `_skyUniforms` (engine.js:610), `this.cloudBase = base;` (main.js copies it to
+  `sword.cloudBase`, so the core knows when a Leveller is at cloud height).
+- Write "Interface for the clouds" in your notes: what the Sword stamps, how big and how often, and a request to
+  clouds-new for a narrow line stamp (64 m texels make a lane no cleaner than about two texels). clouds-new keeps
   reading it.
 - **Warm-up:** while `sw.warm > 0`, draw one transparent instance.
 - **Test:** tools/tests/sword-show.js (pictures).
@@ -66,15 +78,17 @@ Stand-ins until the others land:
 - Until sword-ground's main-pass block lands, add the one draw line after the streaks yourself, in its own commit
   marked "stand-in, drop at merge".
 - In tests, set a plain object on `__game.world.sword` (sword-common.txt section 2) and drive pose, post, fx and
-  stamps by hand: each swing kind; a realm-II strike at −0.2, 0 and 0.3 s; a rift with a seam; a time stop with the
-  grey half; a ring; twelve flying swords; a portal's half rims.
+  stamps by hand: each swing kind in both realms; a realm-II strike at −0.2, 0 and 0.3 s; a rift with a seam; a
+  time stop with the grey half; a ring; a white and a gold arc; twelve flying swords; a portal's half rims.
 
 Acceptance checks:
 - With no Sword: the picture is bit-identical to the development branch (still-ab.js). The figure with drawn = 0 is
   unchanged.
 - The figure holds the sword in realm I and it floats at the shoulder in realm II. Each swing reads clearly in a
-  picture taken at its middle.
-- The rift's shear and the time cut's grey follow their line on screen as the camera turns.
+  picture taken at its middle; a realm-II swing is plainly its realm-I swing made bigger; the tear and the still are
+  unlike every other swing.
+- The rift's shear and the time cut's grey follow their line on screen as the camera turns. The shear stays in its
+  band between the rift's ends: the sky and the land beyond its ends, and the near side, do not move.
 - The sword light costs one draw only while alive, and nothing idle (counters before and after).
 - The post pass's time is unchanged within noise, with and without a seam.
 - no-compile.js lists no call. `node tools/bench-dry.cjs costs` and the three rehearsals end `errors: none`. The unit
@@ -82,11 +96,11 @@ Acceptance checks:
 
 Pictures (1204 x 540; prairie, desert, snow; a handful under notes/sword-show/):
 - realm I and realm II idle
-- each swing at its middle
+- each swing at its middle, realm I and realm II
 - a One Line slash
 - the realm-II signature at −0.2 s, 0 and 0.3 s
 - the Heaven Splitter's phantom blade
-- the Leveller's ring
+- the Crescent's white arc and the Leveller's gold arc and ring
 - Ten-Thousand Swords
 - the rift with its seam
 - the time cut's grey half and its sheet

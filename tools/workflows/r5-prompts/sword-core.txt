@@ -15,32 +15,55 @@ brain and its hands:
 
 The other three packages draw and carve what you publish.
 
-Goal (DESIGN.md sections 3.1-3.4, 3.7, 3.9-3.10, 4, 5, 6, 7, 8.4, 8.5, 8.7, 11):
+Goal (DESIGN.md sections 3.1-3.4, 3.7, 3.9-3.10, 4, 5, 6, 7, 8.4-8.7, 11, 18):
 - src/game/sword.js:
   - It begins with the shared head of sword-common.txt, unchanged, followed by the real `Sword` class with exactly
     the fields and methods of sword-common.txt section 2.
-  - The records: packed, `gen`, merge and fold at 512 (3.10), heal under rewind (3.9), shift and reset.
-  - The events: emptied each update; a queue past 16 a frame.
-  - `floorAt` with `all`, `pushOut`, and `aimAt`, which tests folk capsules, house boxes, trunks and carved ground
-    (3.7).
+  - `tick(dt, player, cam)`, called every frame whether or not the Sword is chosen: it empties the events and fx,
+    moves queued events in, and advances the clock, the releases, the heal, rifts, stops, pending cuts, stamps, fx
+    ages, pose, post, cam and warm. `cast(...)` only reads the gesture and makes strokes (DESIGN.md 4).
+  - The records: packed, `gen`, mitres at joins (3.1), merge and fold at 512 (3.10), heal under rewind (3.9: only
+    while a rewind brush is live, through `timeInto` with one scratch object), shift and reset (reset keeps warm,
+    realm and ability).
+  - The events: emptied by tick; a queue past 16 a frame. `E_RELEASE` at `born + hold` for every LINE and SHAFT,
+    drawn-only ones included (the trough, 3.5).
+  - `floorAt` with `all`, counting the whole slot (the carved band included, never past an end cap), with the 32 m
+    buckets (3.7); `pushOut`; `aimAt`, which tests folk capsules, house boxes, trunks and carved ground; `timeAt`
+    (one scratch object); `cuts(x, y0, y1, z, r)`.
 - The ten abilities, each as section 5 gives it: thumb, slider, reach, sizes, timing, pulses (at most 2 a stroke,
-  3.4), the fx instances they write, the pose, post, cam and ward values, the sounds, and the hints.
+  3.4), the fx instances they write, the pose, post, cam and ward values, the sounds, and the hints. In particular:
+  - Heaven Splitter cuts exactly from A to B. Its taps start half + 4 m ahead of the feet; a whole-map tap is
+    `F_RAY`; a whole-map drag whose run would pass within half + 3 m of the feet is `F_RAY` from the near end. Its
+    floor is min(rim − 60 m, Ylow − 20 m), with Ylow the lowest `map.solidAt` on the line in the window, sampled
+    every 24 m, carried in `R_A0`.
+  - One Line's tap starts 1 m ahead of the feet; Space Cut's tap half + 4 m ahead.
+  - The Leveller reaches 1500 m and the whole map. The Time Cut's default reach is the whole map.
+  - The Time Cut's severing strokes (6.2): with a stop alive, a stroke makes a pending LINE exactly A→B on the
+    stopped side (at most 8), a stroke on the running side is refused ("beyond the line"), a tap lands them all.
+  - Realm II's poses: the realm-I swing at 1.5 × for abilities 1 to 3, `SWING_TEAR` for the rift, `SWING_STILL`
+    for the Time Cut; `FX_ARC` for Crescent (white) and Leveller (gold); One Line's slash under the phantom blade.
   - The realm-II signature timeline (8.5).
   - The Iaido dash's still 0.6 s (`V_DELAY`).
-  - Pending cuts into stopped time, landing together (6.2).
+  - Pending cuts into stopped time, landing together (6.2), from `tick`.
   - The rift's portal pair through `_ends` and `_exit`, its fall-through and its seal (6.1).
   - The Time Cut's half-plane stop and rewind pulses (6.2).
-  - Cloud stamps (8.6).
+  - Cloud stamps (8.6): every 120 m along Heaven Splitter, the swath and the rift; a Leveller's disc when its plane
+    is above `cloudBase` − 280 m.
 - The CPU cuts (5.11): mist puffs split with `_puff`, bolts snuffed, the black hole collapsed early, portals cut (the
-  half rims as FX_HALFRIM instances, then `_ends` cleared).
-- powers.js: only the hook lines of DESIGN.md 4, and the CPU half-plane line in timeAt (179, 3.4). Line 548's bare
-  `else` must become `else if (i === SPACE)`.
+  half rims as FX_HALFRIM instances, then `_ends` cleared), dust devils ended (main.js).
+- powers.js: only the hook lines of DESIGN.md 4: `timeSide` next to areaOf (87) and its factor in timeAt (179);
+  `this.sword.tick(dt, player, cam)` at 383-384; the guards at 389 and 512; after 511, the `cast` line and
+  `if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }`; line 548's bare `else` becomes
+  `else if (i === SPACE)`; the mark at 619. If wide-mist-time has landed, its `_clock` f gains
+  `* timeSide(b, o, x, z)`.
 - touch.js and site/index.html:
-  - the Sword button (`#tc-sword`, 212°, radius 138 s, size 15 s)
-  - the ability buttons and the realm switch, with the hidden dots
+  - the Sword button (`#tc-sword`, 214°, radius 142 s, size 15 s), red (class `cancel`) while a release would cancel
+  - the ability buttons and the realm switch, with the hidden dots; realm II's buttons 1 to 3 with the halo
+    (`tc-super`), its buttons 4 and 5 with their own icons (space cut, time cut) and no halo
   - `sword`, `realm`, `ability`, `swordAreas` and `cast.cancelled`
-  - the thumb turning the view while drawing (gain 0.3 to 1 by speed)
-  - cancel on the lit button; `releaseAll` cancels
+  - the thumb turning the view while drawing (gain 0.3 to 1 by speed), and the edge turn in `take()` (40°/s at an
+    edge, 32 s px deep)
+  - cancel by resting 0.3 s on the lit button; passing over it does nothing; `releaseAll` cancels
   - the slider's label from `swordSlider`, the meter, the keyboard (`g`, 1-5, tab), the icons and the CSS
   - POWERS stays at ten.
 - camera.js: `fovScale` and `pull` (8.4). main.js: every line of sword-common.txt section 5, plus the toast
@@ -51,11 +74,11 @@ Goal (DESIGN.md sections 3.1-3.4, 3.7, 3.9-3.10, 4, 5, 6, 7, 8.4, 8.5, 8.7, 11):
   `{ power: 10, realm, ability }`. `&benchsword` appends the Sword segment (DESIGN.md 10). The Quick check itself
   does not change.
 - Tests:
-  - tools/tests/sword.test.mjs (DESIGN.md 12)
-  - the Sword lines in powers.test.mjs (3, 100, 118, 416, 418, plus a tapped Sword never blinks, plus the CPU
-    half-plane)
+  - tools/tests/sword.test.mjs (DESIGN.md 12, every line of it)
+  - the Sword lines in powers.test.mjs (3, 100, 118, 416, 418, plus a tapped Sword never blinks, the CPU
+    half-plane, and `active` back to −1 after a Sword stroke)
   - flight.test.mjs (the Sword button among the buttons 2 px apart on eight page sizes)
-  - touch-test.cjs (a Sword run)
+  - touch-test.cjs (a Sword run: the halo on 1 to 3 only, the edge turn, the resting cancel)
 
 You own: everything sword-common.txt lists for sword-core.
 
@@ -81,9 +104,10 @@ Acceptance checks:
   `node --expose-gc tools/tests/bench-costs.test.mjs` and `node tools/tests/move-harness.mjs --check` pass.
 - node tools/touch-test.cjs passes, both its old runs and the new Sword run.
 - In the game, at 1204 x 540: choosing the Sword changes the five buttons and the page button; a press-turn-release
-  makes one record from A to B; a tap cuts along the view; back to A cancels; the menu cancels; leaving brings the
-  last power back.
-- A tapped Sword never blinks the player.
+  makes one record from A to B; a tap cuts along the view; back to A cancels; resting on the button cancels; the
+  menu cancels; leaving brings the last power back.
+- A tapped Sword never blinks the player. A Heaven Splitter tap never drops the player into its own cleft.
+- A cut made just before switching to another power still releases, lands and heals (tick runs every frame).
 - `node tools/bench-dry.cjs costs` and the three rehearsals end `errors: none`, and once more with `&benchsword`.
 - no-compile.js lists no call (you add no pipeline, but check the merged tree once the others land).
 

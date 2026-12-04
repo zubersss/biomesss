@@ -79,7 +79,8 @@ A cut acts on the world in four ways.
 
 1. **The fields.** A one-shot compute pass runs only on frames that carry events. It writes the simulation's fields
    under the cut:
-   - A scar line on every cut: a firebreak, mown grass, crowns cleared, and an outward push on water.
+   - A scar line on every cut: a firebreak, grass laid down (and taken inside the slot), crowns cleared under wide
+     cuts, and an outward push on water. After the hold, dry sand and snow along a narrow cut sink into a trough.
    - For cuts at least 13 m wide, the real carve: the ground lowered to the floor, sand, snow and ice removed. Water
      pours in, and the player and the folk fall in.
    - For level cuts, the exact plane: the ground and its layers trimmed to the plane.
@@ -142,7 +143,7 @@ Flags in `R_FLAGS` are whole numbers stored as a float; read them with `f | 0`:
 | bit | name | meaning |
 |---|---|---|
 | 1 | `F_CARVED` | the field carve has been written for its firm cells (half ≥ 6.5 m, or a level cut, or a carved shaft) |
-| 2 | `F_RELEASED` | the hold is over: its loose cells have been carved, and its loose faces fade |
+| 2 | `F_RELEASED` | the hold is over: its loose cells have been carved (a carved record) or lowered into a trough (a drawn-only LINE or SHAFT), and its loose faces fade. The core emits `E_RELEASE` at `born + hold` for every LINE and SHAFT |
 | 4 | `F_REALM2` | made in realm II |
 | 8 | `F_INFINITE` | a whole-map line: it runs on through A and B to the window's edges and beyond |
 | 16 | `F_PENDING` | made into stopped time (section 6.2): drawn as a pale hairline only; no carve, nothing cut yet |
@@ -216,14 +217,21 @@ export const R_X0 = 0, R_Z0 = 1, R_X1 = 2, R_Z1 = 3, R_HALF = 4, R_DEPTH = 5, R_
 export const V_TYPE = 0, V_REC = 1, V_KIND = 2, V_REALM = 3, V_X0 = 4, V_Z0 = 5, V_X1 = 6, V_Z1 = 7, V_HALF = 8,
   V_DEPTH = 9, V_Y = 10, V_REACH = 11, V_PX = 12, V_PY = 13, V_PZ = 14, V_DELAY = 15, V_NX = 16, V_NY = 17,
   V_NZ = 18, V_A0 = 19, V_A1 = 20, V_OX = 21, V_OZ = 22, V_FLAGS = 23;
+export const FX_SLASH = 0, FX_PHANTOM = 1, FX_RING = 2, FX_FLYING = 3, FX_RIFT = 4, FX_TIME = 5, FX_HALFRIM = 6,
+  FX_TRAIL = 7, FX_SPARKS = 8, FX_ARC = 9;                                    // sword light (8.2)
+export const SWING_NONE = 0, SWING_CHOP = 1, SWING_SWEEP = 2, SWING_THRUST = 3, SWING_DASH = 4, SWING_SHEATHE = 5,
+  SWING_GUARD = 6, SWING_GUIDE = 7, SWING_FLOAT = 8, SWING_TEAR = 9, SWING_STILL = 10;   // the figure (8.1)
 export const ABILITY_NAMES = [
   ['One Line', 'Crescent', 'Flying Sword', 'Iaido Dash', 'Sword Ward'],
   ['Heaven Splitter', 'Mountain Leveller', 'Ten-Thousand Swords', 'Space Cut', 'Time Cut']];
+// The sliders (SLIDERS, SWORD_WHOLE = 0.95) are in the head: sword-common.txt has the exact text.
 // The size slider's meaning for an ability: value in metres (Infinity for the whole map), its label for the slider
 // ('length 600 m', 'whole map') and its short form for the toast ('600 m', 'whole map'). One object, reused.
 export function swordSlider(realm, ability, area) -> { value, label, short }
 // The slider's place that gives a value (the inverse; for the defaults)
 export function swordAreaFor(realm, ability, value) -> area
+// How a line's ends are read from its flags: 0 the segment A-B, 1 the whole line (F_INFINITE), 2 the ray from A (F_RAY)
+export const endsOf = f => ((f | 0) & F_INFINITE) ? 1 : ((f | 0) & F_RAY) ? 2 : 0;
 // Does event k cut a thing standing from y0 to y1 at (x, z) with radius r (window m)? No allocation.
 export function eventHits(ev, k, x, y0, y1, z, r) -> boolean
 // The plane event k cuts a thing at (x, y, z) by, into out[0..3] = nx, ny, nz, d (world: n·p + d = 0, unit n).
@@ -1028,7 +1036,7 @@ These are the same for every ability that makes a cut. "The plane" is `eventPlan
 
 1. **The tear.** After 0.3 s of intent, a VOID record stands on A-B: half 2.5 m, depth 1e4, top (`R_Y`) 1e4, life
    6 s.
-   - It is drawn as a bottomless black slit. The faces have no floor; the hit is black at 400 m down.
+   - It is drawn as a bottomless black slit: its walls run 400 m down to a black floor (3.6), dark all the way.
    - Above it stands a black-cored rift sheet 40 m tall, with violet-gold rims (sword light, kind 4). Its core is
      black under the premultiplied blend, as the black hole's is (devils.js:79-80).
 2. **What it crosses** at the moment it opens is cut, by the normal `E_CUT` rules: things split, and the ground gets
@@ -1581,22 +1589,26 @@ Nothing is compiled or created after load. Bind groups are built at load for eve
 ## 11. Reset, rewind, bloom and window moves
 
 - **Reset** (the menu, main.js:625):
-  - `sim.reset` rewrites every field: carves, scars and levels are gone.
+  - `sim.reset` rewrites every field: carves, scars, troughs and levels are gone.
   - `powers.reset` → `sword.reset`: records, events, pending cuts, stamps, sword-light instances, the ward and
     paths are cleared, and an open rift or stop ends. The chosen realm and ability are kept: they are a choice in the
-    interface.
+    interface. `warm` is not touched.
   - `folk.reset` clears bodies, house halves and shot halves; cut houses come back whole.
   - `engine.cuts.reset()` clears the piece list and queued rects.
-  - `plants.clearCuts()` restores every instance's size and empties `cutTrees` and stumps.
+  - `plants.clearCuts()` restores every instance's size from the map's data and empties `cutTrees`, stumps and the
+    hidden plants.
   - main.js calls the last two next to `powers.reset()` (sword-core's line, with optional chaining).
 - **Rewind** (the Time power's rewind, or the Time Cut's rewind tap):
   - It fades E.y where it reaches, so the marker and carves go, faces close pixel by pixel, and carved floors rise.
+    It draws the layers back toward the built map, so a trough fills again. A level cap goes by its own test when
+    the ground rises above it (3.6).
   - The CPU heal (3.9) removes records at 0.97.
-  - Cut trees stand whole again (9.5). Halves fade.
+  - Cut trees and hidden bushes stand whole again (9.5). Halves fade.
   - Houses already rubble stay rubble, as folk.js keeps damage.
-- **Bloom** brings back fuel and grass on the scar and stands cut trees up whole (9.5). It does not lower E.y, so
-  slots stay.
-- **Window moves:** 3.8 (records shift, re-bake over incoming strips) and 9.5 (trees re-zeroed after reload).
+- **Bloom** brings back fuel, and laid and taken grass, on the scar (wgsl/sim.js:1347), and stands cut trees up whole
+  (9.5). It does not lower E.y, so slots stay.
+- **Window moves:** 3.8 (records and queued rects shift, re-bake over incoming strips) and 9.5 (trees re-zeroed
+  after reload).
 
 ---------------------------------------------------------------------------------------------------------------------
 
@@ -1605,29 +1617,50 @@ Nothing is compiled or created after load. Bind groups are built at load for eve
 **Unit (node, no GPU)**
 
 - **`tools/tests/sword.test.mjs`** (new, sword-core):
-  - The record layout and flags, `swordSlider` labels at the ends and the middle of each slider, and "whole map"
-    from 0.95.
-  - `eventHits` and `eventPlane` on known cases: a vertical line through a capsule, a level plane at 1.1 m, a sector
-    edge, an infinite line, rule 2 inside a wide kerf.
-  - `floorAt` inside and outside each kind, with heal and with the loose release. `pushOut`.
-  - A press-turn-release with a mock camera makes one record A→B exactly, to 1 cm. A tap makes 12 m along the view.
-    Bringing the aim back to A cancels. `cancelled` never cuts. The realm switch is refused mid-cast.
-  - Pending cuts land together when the stop ends. The stop brush's dx, dz is the normal away from the player.
-  - Merge and fold at 512 records. `shift` moves records. `reset` empties.
-  - No allocation per frame: run 600 frames of a held Flying Sword with `--expose-gc` and check the heap.
+  - The record layout and flags (`F_RAY` included), `swordSlider` labels at the ends and the middle of each slider,
+    and "whole map" from 0.95 (the Leveller's and the Time Cut's too; the Time Cut's default is the whole map).
+  - `eventHits` and `eventPlane` on known cases: a vertical line through a capsule, a level plane at 1.1 m, a thing
+    standing wholly above a level plane (a hit, with the plane under its feet), a sector edge, an infinite line, an
+    `F_RAY` line (no hit behind A), rule 2 inside a wide kerf.
+  - `floorAt` inside and outside each kind: in the 4.25 m band of a carved record (the record's floor, never the
+    rim), past an end cap (not counted), with heal and with the loose release. The buckets give the same answers as
+    the plain loop over all records on 10000 random points. `pushOut`.
+  - A press-turn-release with a mock camera makes one record A→B exactly, to 1 cm, for every ability that draws a
+    line (Heaven Splitter included: no stretch past A or B). A tap of One Line starts 1 m ahead of the feet; a tap of
+    Heaven Splitter or Space Cut, half + 4 m ahead. Bringing the aim back to A cancels. `cancelled` never cuts. The
+    realm switch is refused mid-cast.
+  - **Never under the feet:** a tap, a whole-map tap, and a whole-map drag whose two ends both lie more than half +
+    3 m from the feet but whose line runs through the feet never leave the player's feet within half + 3 m of a
+    carved record's slot. (A drag the player starts at their own feet is their own choice, and is not tested.)
+  - **The floor's cap:** on a mock map with a 400 m range across the line, Heaven Splitter's `R_A0` is the lowest
+    ground on the line less 20 m, and `floorAt` there gives min(rim − 60 m, `R_A0`).
+  - **tick runs without the Sword chosen:** make a cut, switch to FIRE, run 60 updates. nEvents is 0 after the first,
+    the release event arrives at `born + hold`, a stop ends at 8 s and its pending cuts land.
+  - **Time Cut:** two severing strokes during a stop make two pending records; a tap lands both in one frame; a stroke
+    on the running side is refused. The stop brush's dx, dz is the normal away from the player.
+  - Merge and fold at 512 records (a LEVEL folds with no rule). `shift` moves records and queued rects. `reset`
+    empties, and keeps `warm`, the realm and the ability.
+  - No allocation per frame, with `--expose-gc`: 600 frames of a held Flying Sword, and 600 frames with 100 records
+    under a rewind brush (the heal).
+  - After wide-mist-time has merged: a whole-map Time Cut with the player on the running side leaves
+    `P.clock.pace` at 1 and `P.clock.look` at 0.
 - **`tools/tests/powers.test.mjs`** (sword-core changes these lines only):
   - 3: the import
   - 100: the size line keeps `[1..9]`; the Sword uses its own slider
   - 118: NAMES now has 11
   - 416: `p < 11` where it walks powers
   - 418: the known kinds list stays (no new kind)
-  - one new line: a tapped Sword never blinks (`powers.blink === null`)
-  - one new line: the CPU half-plane time
+  - new: a tapped Sword never blinks (`powers.blink === null`)
+  - new: the CPU half-plane time (`timeSide`)
+  - new: release a Sword stroke, then select FIRE: `P.active` is −1 and `P.reticle.kind` is FIRE + 1
 - **`tools/tests/flight.test.mjs:230-241`**: the Sword button joins the buttons checked 2 px apart on the eight page
   sizes.
-- **`tools/touch-test.cjs`**: a new run that taps the Sword button, checks the five ability icons and the realm
-  switch, draws a stroke with the pad thumb (the view turns, `hasDir` stays false), lets go (one record), and leaves
-  (the last power comes back).
+- **`tools/touch-test.cjs`**: a new run that taps the Sword button; checks the five ability icons, that realm II's
+  buttons 1 to 3 carry the halo, and that its buttons 4 and 5 differ from realm I's 4 and 5 and carry none; checks the
+  realm switch; draws a stroke with the pad thumb (the view turns, `hasDir` stays false); draws a stroke whose B lies
+  60° right of A with the thumb held at the right edge (the edge turn); rests on the Sword button 0.3 s and lets go
+  (no record), passes over it on a long drag (a record); lets go (one record); and leaves (the last power comes
+  back).
 - **`tools/tests/governor.test.mjs`**, **`lod.test.mjs`**, **`makerect.test.mjs`**, `node --expose-gc
   tools/tests/bench-costs.test.mjs` and `node tools/tests/move-harness.mjs --check` still pass.
 
@@ -1636,23 +1669,38 @@ Nothing is compiled or created after load. Bind groups are built at load for eve
 - **`tools/tests/sword-cuts.js`** (sword-ground):
   - A realm-I One Line in grass: close, at 50 m and at 300 m. The hairline from afar.
   - A Heaven Splitter at 600 m and the whole map: the cleft from its rim, from 300 m up, and after a window move.
-  - A Crescent through a hillock, and a Leveller over a hill.
+  - A whole-map line across the desert's north-west range: the range split to its foot, and water pouring in
+    without the water step blowing up.
+  - A 10 m drawn-only line and a 300 m carved Heaven Splitter across a 30° slope, each seen from the downhill side:
+    the uphill wall shows exact.
+  - A Crescent through a hillock and a Leveller over a hill, close up: a flat face and a sharp wall.
   - A Bore and a Sky Piercer.
   - A slot under standing water: parted, then closed.
-  - A slot in dry sand: at 0 s, 2 s and 6 s.
+  - A slot in dry sand at 0, 2, 6 and 30 s: the trough is still there at 30 s.
   - The player standing in a carved cleft, seen from the rim: the figure must show.
+  - The camera 3 m below the rim inside a 600 m Heaven Splitter, looking along it and up: exact walls, the sky and
+    far land through the opening, no black.
+  - Two crossing One Lines in the same frame give fields bit-equal to the same two cut in two frames (a field
+    compare, not a picture).
   - Rewind closing a cut.
 - **`tools/tests/sword-things.js`** (sword-things):
   - A person, a wolf and a house cut by One Line: at the cut, at 0.5 s and at 3 s, with the faces flat and pale.
+  - A Crescent through a group of 20 creatures (20 bodies, the tops sliding off) and through a house (the roof slides
+    off).
   - A spearman's spear cut by the Ward.
-  - Trees cut by a Crescent: stumps with rings, tops falling.
+  - Trees cut by a Crescent (stumps with rings, tops falling) and by an upright One Line (both halves fall).
+  - A Leveller under a hilltop house and its folk: the house drops onto the shelf as rubble, the folk fall onto it.
   - Folk walking into a cleft and falling in.
   - Iaido: still at 0.4 s, falling at 1 s.
+  - A second stroke through a wolf's halves splits them again; through a person's halves it knocks them.
+  - `happened` is called once per event and once per ward frame, with the clipped ends for a whole-map line and the
+    bisector stroke for a 30° Leveller.
 - **`tools/tests/sword-show.js`** (sword-show):
   - Realm I and realm II idle (the sword in the hand, then floating).
-  - Each swing kind at its middle.
+  - Each swing kind at its middle, tear and still included, and the super swings at 1.5 ×.
   - The realm-II signature at −0.2 s, 0 and 0.3 s.
-  - The rift at 1 s with its seam.
+  - The Crescent's white arc and the Leveller's gold arc.
+  - The rift at 1 s with its seam: the band shears, the sky beyond its ends does not.
   - The time cut at 2 s with the grey half.
   - A portal cut in two.
   - Ten-Thousand Swords.
@@ -1682,10 +1730,10 @@ most four sessions run in total, and three are at work. The briefs are in tools/
 
 | merge | package | branch | owns |
 |---|---|---|---|
-| 1 | sword-core | ccr-b27f577a-uc4k9k-sword-core | src/game/sword.js (all of it); the Sword hook lines in src/game/powers.js (4); the CPU half-plane line (powers.js:179); src/ui/touch.js changes; site/index.html Sword CSS; src/main.js Sword wiring; src/game/camera.js (fovScale, pull); src/audio/sound.js (voices, `sword()`, tap(10)); src/core/bench.js and src/game/benchscript.js (Sword casts, `&benchsword`); tools/tests/sword.test.mjs; the Sword lines of powers.test.mjs, flight.test.mjs, touch-test.cjs |
-| 2 | sword-ground | ccr-b27f577a-uc4k9k-sword-ground | src/gpu/cuts.js, src/gpu/wgsl/cuts.js (carve pass, faces); engine.js: cuts construction and load, the cut call after `sim.step`, the main-pass order block (515-548) with every Sword hook line in it, `cuts.shift` in `engine.shift`, the `_times` exclusion (431); the GPU half-plane line (wgsl/sim.js:264); one line in `Sim.shift` (`lastKept`); the knob 'sword' in knobs.js; tools/tests/sword-cuts.js, sword-cost.js |
-| 3 | sword-show | ccr-b27f577a-uc4k9k-sword-show | src/gpu/figure.js; src/gpu/swordfx.js, src/gpu/wgsl/swordfx.js; src/gpu/wgsl/post.js; engine.js: figUBO (286, 457-459), postUBO (327, 451-455), swordfx construction and load, the Sword stamps in `_cloudEdits`; tools/tests/sword-show.js |
-| 4 | sword-things | ccr-b27f577a-uc4k9k-sword-things | src/game/folk.js: `_sever`, `_bodies`, the floor hook, shots cut, cut-house flag, reset of its pools (not the blame logic); src/gpu/folk.js and src/gpu/wgsl/folk.js cut twins and `drawCut`; src/gpu/plants.js cut trees, cut twin, `reapplyCuts`, `clearCuts`, `drawCut`; tools/tests/sword-things.js. Merges after folk-blame. |
+| 1 | sword-core | ccr-b27f577a-uc4k9k-sword-core | src/game/sword.js (all of it); in src/game/powers.js the Sword hook lines (4), the `timeSide` export and the half-plane factor in `timeAt` (179) and in wide-mist-time's `_clock`; src/ui/touch.js changes; site/index.html Sword CSS; every Sword line in src/main.js (the wiring, the warm-up count, the dust devils' line, the `cloudBase` copy); src/game/camera.js (fovScale, pull); src/audio/sound.js (voices, `sword()`, tap(10)); src/core/bench.js and src/game/benchscript.js (Sword casts, `&benchsword`); tools/tests/sword.test.mjs; the Sword lines of powers.test.mjs, flight.test.mjs, touch-test.cjs |
+| 2 | sword-ground | ccr-b27f577a-uc4k9k-sword-ground | src/gpu/cuts.js, src/gpu/wgsl/cuts.js (carve pass, faces); engine.js: cuts construction and load, the cut call after `sim.step`, `cuts.prepare` and `plants.cutTrees` before the main pass, the main-pass order block (515-548) with every Sword hook line in it, `cuts.shift` in `engine.shift`, the `_times` exclusion (431), `sword: true` in engine.parts (56); the GPU half-plane line (wgsl/sim.js:264); one line in `Sim._restore` (`lastKept`, sim.js:667-679); the knob 'sword' in knobs.js; tools/tests/sword-cuts.js, sword-cost.js |
+| 3 | sword-show | ccr-b27f577a-uc4k9k-sword-show | src/gpu/figure.js; src/gpu/swordfx.js, src/gpu/wgsl/swordfx.js; src/gpu/wgsl/post.js; engine.js: figUBO (286, 457-459), postUBO (327, 451-455), swordfx construction, load and prepare, the Sword stamps and the half-plane skip in `_cloudEdits` (695-760), `this.cloudBase = base` in `_skyUniforms` (610); tools/tests/sword-show.js |
+| 4 | sword-things | ccr-b27f577a-uc4k9k-sword-things | src/game/folk.js: `_sever`, `_bodies`, the floor hook, the `c.gone` line at the top of the creature loop (242), shots cut, cut-house flag, reset of its pools (not the blame logic); src/gpu/folk.js and src/gpu/wgsl/folk.js cut twins (with second planes) and `drawCut`; src/gpu/plants.js cut trees, the size shadow, hidden plants, cut twin, `reapplyCuts`, `clearCuts`, `drawCut`; tools/tests/sword-things.js. Merges after folk-blame. |
 
 **Merge order:** core → ground → show → things, after the round-5 packages that edit the same files (storm,
 wide-water-ice, wide-mist-time, bloom, folk-blame).
@@ -1697,39 +1745,50 @@ wide-water-ice, wide-mist-time, bloom, folk-blame).
 1. **The half-plane line is in every stage's `timeAt`.** It is flat, but it changes the shape of every hot shader by
    one select. Time the stages before and after. If any stage rises by more than 3 %, move the test so it runs once
    per brush per stage, not per cell.
-2. **`frag_depth` in the faces** turns off early depth for slot pixels. Wide realm-II clefts close to the eye cover
-   much of the screen. The cost is bounded by those pixels and saved again by the land they hide; measure with 10
-   and 100 records.
-3. **The carve frame:** 23 rects × 8 copies for a whole-map line. Target 2 ms. If over, spread the rects of one event
-   over two frames. The queue already allows it.
-4. **mTime during a time stop** keeps water and marks awake for 8 s.
-5. **Pulse slots.** The intent pulse and a ring per strike can take the slot with the least time left from a storm's
+2. **The faces' discard.** The faces discard only for the dithered fades and the level cap's test. A draw with
+   discard may lose its own early depth on some GPUs, but not the rest of the pass, and nothing writes `frag_depth`.
+   Measure the whole main pass with 0, 1, 10 and 100 records.
+3. **Deep clefts.** A whole-map Heaven Splitter across a range drops E.y by 400-650 m (half-float step 0.5 m there:
+   fine for a floor) and pours a lake into a deep slot. Watch the water step (the picture test across the
+   north-west range, 12).
+4. **The carve frame:** 23 rects × 8 copies for a whole-map line; four frames of 4096 tiles for a whole-window
+   Leveller. Target 2 ms. If over, the queue takes fewer rules or tiles a frame.
+5. **mTime during a time stop** keeps water and marks awake for 8 s, over the whole map at the default reach.
+6. **Pulse slots.** The intent pulse and a ring per strike can take the slot with the least time left from a storm's
    slot (powers.js:155).
-6. **wide-mist-time** must skip half-plane brushes in its wide-time sky tint (F.mist[6]). This is in
-   sword-common.txt's interface list for the coordinator to pass on.
-7. **The cut twins of the folk shaders** are copies of long shaders, so they compile at load (load time, not play).
+7. **wide-mist-time's world clock** must follow the half-plane (3.4): the `timeSide` factor in `_clock`. sword-core
+   adds it when it merges after wide-mist-time; the coordinator tells wide-mist-time too.
+8. **The cut twins of the folk shaders** are copies of long shaders, so they compile at load (load time, not play).
    Check no-compile.
+9. **Inside a carved cleft,** particles, smoke and sword light drawn behind a liner are hidden (3.6). Accepted as
+   minor; look at the inside picture.
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 15. Decisions taken against a judge's proposed answer
+## 15. Decisions taken against a judge's or a sceptic's proposed answer
 
 - **Compositing.**
-  - The owner's judge asked for a stencil test. This design needs none: the faces are drawn before the land and
-    write their depth, and a lid pass writes the opening's depth. It handles the player, folk, halves and trees in
-    cuts without redrawing anything and without changing the depth format, which is written literally in many
-    pipelines.
+  - The owner's judge asked for a stencil test. This design needs none: the faces are drawn before the land as real
+    geometry with their own depth, and a depth-only pass (the lids, and the liners inside a carved cleft) closes the
+    opening for the land. It handles the player, folk, halves and trees in cuts without redrawing anything and
+    without changing the depth format, which is written literally in many pipelines.
   - The phone's judge asked for faces after the land with no depth write and the folk redrawn after them. That
     paints over the player and keeps physical things out of drawn slots.
   - Both judges' requirements are met: everything in a cut shows, there is no stencil, the picture's depth is never
     sampled, and nothing is redrawn.
+- **No `frag_depth`** (the build sceptic's b10). Of its two answers, this design takes the first: walls, floors,
+  caps and lids are real geometry. Its second, faces at the end of the pass, would shade the land under every cut and
+  still hide what stands in it.
+- **The eye inside a cleft** (b3). The sceptic proposed front-face culling and a ray started at the eye. With
+  geometry faces neither is needed: the walls face inward and so are seen from inside, the lid is culled from below,
+  and the liners (3.6) hide the field's own soft trench, which the sceptic did not raise.
 - **The loose wall hold.** The owner's judge asked for a hold through X.w. That cannot work: X.w is recomputed every
-  run (wgsl/sim.js:1302, 1318). Instead, the loose cells are carved only when the hold ends, and the faces fade then.
-  The rule is the owner's judge's: 3 s and 20 s, the same for drawn and carved cuts.
+  run (wgsl/sim.js:1302, 1318). Instead, the loose cells are carved, or lowered into a trough, only when the hold
+  ends, and the faces fade then. The rule is the owner's judge's: 3 s and 20 s, the same for drawn and carved cuts.
 - **The space cut's world shear** is dropped (6.1). Both judges doubted it, and the phone's judge dropped it.
 - **"Rewinds 3 s"** becomes "drawn back toward how it was built for 3 s". The game keeps no history.
-- **Water parting** is done by the carve pass's one-shot push into the water's flux F, not by B's two kind-3 pulses. It takes no
-  pulse slots and adds no hot-shader line.
+- **Water parting** is done by the carve pass's one-shot push into the water's flux F, not by B's two kind-3 pulses.
+  It takes no pulse slots and adds no hot-shader line.
 
 ---------------------------------------------------------------------------------------------------------------------
 
@@ -1742,23 +1801,23 @@ wide-water-ice, wide-mist-time, bloom, folk-blame).
 | the one-shot carve pass over tiles, other copy then copy back then wake | design A; the ground map (sim.js:486-521); the phone's judge |
 | carve only cells ≥ 4.25 m inside, from a kerf of 13 m | design A (4.25 m); the phone's judge (12.75 m) |
 | the level bake, exact to the plane | design B; both judges |
-| ray-cast faces: walls, mitred ends, floor, strata, the far rim's shadow, strips ≥ 1.5 px | design A; the ground map; both judges |
-| faces before the land with a frag_depth wall pass and a lid depth pass | this synthesis (answering both judges' compositing must-fix) |
+| exact faces: walls, mitred ends, floor, strata, the far rim's shadow, strips ≥ 1.5 px (first ray-cast, now real geometry) | design A; the ground map; both judges; the build sceptic (b10) |
+| faces before the land as geometry, with a depth-only lid (slanted between the rims) and liners | this synthesis (answering both judges' compositing must-fix); the sceptics (o5, b3, b10) |
 | faces fade where water stands, where loose rims pour in, by E.y under rewind | the phone's judge; design A (E.y fade) |
 | `floorAt` for the player, the folk and halves; `pushOut` | design A; the owner's judge (folk too) |
 | the refined aim at folk, houses, trees and carved ground | the owner's judge (must fix 1); the phone's judge (must fix 6) |
 | the gesture: press A, the pad thumb turns the view, release; tap along the view; drag gain by speed; FOV 0.6 ×; cancel back to A or on the button; `cancelled` | the input map; designs A, B, C; the owner's judge (must fix 5) |
 | One Line, Crescent (with B's arc drag), Flying Sword with the Piercing Bore, Iaido Dash | design A; design B (arc drag); the owner's judge |
 | Sword Ward cutting shots and charging creatures | design B; the owner's judge (must fixes 5, 7) |
-| Heaven Splitter to the whole map, 60 m, with a 0.4 s stopped-time hold | design A; design C (the hold); the owner's judge (must fix 4) |
+| Heaven Splitter to the whole map, exactly A to B, down to the lowest ground, with a 0.4 s stopped-time hold | design A; design C (the hold); the owner's judge (must fix 4); the owner-words sceptic (o1, o7) |
 | Mountain Leveller, its gold ring and dust burst | design A; design B (bake); the owner's judge |
 | Ten-Thousand Swords with the Sky Piercer, 150 m | design B; design A (shaft); the owner's judge |
 | the Void Rift: black core, post shear, ends as the portal pair, ring at the seal | design C; the show map; both judges |
 | the half-plane time stop, pending hairlines landing together, a tap resumes, grey half | all three designs; design C (pending, tap, grey); the things map; the phone's judge |
 | the rewind tap healing cuts beyond the aim | design B, corrected (no history) by the phone's judge |
 | the realm-II signature: intent, phantom blade, afterimages, bell and thunder, gold rims, the floating sword | design B; the owner's judge |
-| the Sword button at 212°, abilities on the arc, the page button as realm switch, hidden dots, slider label, toast | the input map; all three designs; the owner's judge |
-| realm-II icons in gold with a halo; hints for the first three uses | the owner's judge (must fix 10) |
+| the Sword button at 214°, abilities on the arc, the page button as realm switch, hidden dots, slider label, toast | the input map; all three designs; the owner's judge; the build sceptic (b21) |
+| realm-II icons 1-3 in gold with a halo, their own icons for 4 and 5; hints for the first three uses | the owner's judge (must fix 10); the owner-words sceptic (o2) |
 | figure parts 6-7 and a vec4 in Fig; poses per ability; the tip trail | the show map; design A; the owner's judge (must fix 11) |
 | the sword-light pipeline, one draw after the streaks | the show map; designs A, C |
 | the post seam, +4 floats, two flat lines | the show map; design C |
@@ -1774,6 +1833,8 @@ wide-water-ice, wide-mist-time, bloom, folk-blame).
 | half-float tolerances | the phone's judge (must fix 9) |
 | `else if (i === SPACE)` at powers.js:548 | design A; the input map |
 | the four packages and their order | designs A, B, C; both judges |
+| `tick` and `cast`; the release line; unique tiles; S, X and L bound; the push only in a fresh cut; `floorAt` over the whole slot; taken grass in the kerf; crowns cleared only from 1.2 m; the queue in window metres; buckets and `timeInto`; the size shadow; LEVEL hits `y1 > V_Y`; the warm-up counted in main.js; newer records re-baked into kept strips | the build sceptic (b1, b4, b2, b6, b7, b8, b9, b11, b12, b13, b14, b20, b22) |
+| the level cap and walls; the slanted lid; the trough; the floor's cap; the edge turn and the resting cancel; severing strokes; `FX_ARC` and realm-II poses; the folk door's true shapes; halves by the plane's lie; clouds and dust devils; the Leveller to the whole map; the seam's band; pieces cut again | the owner-words sceptic (o4, o5, o6, o7, o8, o9, o3, o10, o11, o12, o13, o14, o15) |
 
 ---------------------------------------------------------------------------------------------------------------------
 
@@ -1784,15 +1845,15 @@ wide-water-ice, wide-mist-time, bloom, folk-blame).
 | # | must fix | answer |
 |---|---|---|
 | 1 | the cut misses what the crosshair is on | `sword.aimAt` tests folk capsules, house boxes, trunks and carved ground (3.7) |
-| 2 | the player, folk and halves must show inside a cut | faces before the land, frag_depth walls, a lid depth pass; the land fails in the opening (3.6, 15) |
+| 2 | the player, folk and halves must show inside a cut | geometry faces before the land, a depth-only lid and liners; the land fails in the opening; it holds with the eye inside a cleft too (3.6, 15) |
 | 3 | folk fall in too | the folk's ground and the halves use `sword.floorAt`; `pushOut` (3.7, 9.1) |
-| 4 | the strongest move reaches the whole map | Heaven Splitter: 4 m → 1500 m → the whole map, infinite line, re-baked after moves (5, 3.8) |
-| 5 | holding the cut steady | drag gain 0.3 to 1 by speed; FOV 0.6 ×; preview of length, depth and height; cancel back to A or on the button; `cancelled` (4) |
+| 4 | the strongest move reaches the whole map | Heaven Splitter: 4 m → 1500 m → the whole map, infinite line, split down to the lowest ground it crosses, re-baked after moves (5, 3.8) |
+| 5 | holding the cut steady | drag gain 0.3 to 1 by speed; the edge turn; FOV 0.6 ×; preview of length, depth and height; cancel back to A or by resting on the button; `cancelled` (4) |
 | 6 | portals only close | two half rims slide apart and fold shut; one end cut kills that end (5.11) |
 | 7 | shots in flight | cut by any stroke, the ward and the parry (9.1) |
 | 8 | one rule for loose faces | 3 s and 20 s, then pour in; wet sand, glass, rock and ice hold; drawn and carved alike (3.5, 3.6) |
 | 9 | nothing heals before Reset unless rewound | paths merged, then the oldest folded into the fields (3.10) |
-| 10 | learnable on the phone | ten icons; realm-II icons in gold with a halo; the same gestures; hints for the first three uses (7) |
+| 10 | learnable on the phone | ten icons; realm-II icons 1-3 in gold with a halo, 4 and 5 their own; the same gestures; hints for the first three uses (7) |
 | 11 | the swing must read on the stand-in figure | a pose per ability, the trunk twist, the tip trail (8.1, 8.2) |
 
 **The phone's judge**
@@ -1802,11 +1863,74 @@ wide-water-ice, wide-mist-time, bloom, folk-blame).
 | 1 | compositing | 3.6, 15 |
 | 2 | carve threshold | carve from 13 m, cells ≥ 4.25 m inside; narrower cuts are drawn only (3.5) |
 | 3 | brush kinds and slots | no new kind; at most 2 pulses per stroke; cuts never as brushes (3.4) |
-| 4 | window moves | re-bake over incoming strips except kept ones; faces fade where the carve is lost (3.8) |
+| 4 | window moves | re-bake over incoming strips, except kept ones that hold no newer record; faces fade where the carve is lost (3.8) |
 | 5 | trees on reset and reload | re-zeroed after reload; restored on Reset, rewind and bloom (9.5) |
 | 6 | aim | min(solidAt, floorAt) and object hits (3.7) |
-| 7 | time-cut tint and cost | excluded from `_times` and from wide-mist-time's tint; post-seam grey; mTime counted (3.4, 10) |
+| 7 | time-cut tint and cost | excluded from `_times`, `_cloudEdits` and wide-mist-time's world clock and tint (`timeSide`); post-seam grey; mTime counted (3.4, 10) |
 | 8 | costs | targets, timings, warm-up, knob (10) |
 | 9 | half-float E | tolerances in tests (3.5, 12) |
 | 10 | merges | hook lines only in shared files; merge after the round-5 packages (13) |
 | 11 | folk door timing | `_sever` is inside `folk.update` (9.1) |
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 18. Every sceptic's finding, answered
+
+Each finding was checked against the code and the owner's words. All were right in substance. Two (b3, b10) are
+answered by a different fix from the one proposed, for the reasons in section 15. "Head" means the shared head in
+sword-common.txt.
+
+**The owner-words sceptic**
+
+| # | finding | answer, and where |
+|---|---|---|
+| o1 | Heaven Splitter stretched past A and B; its taps ran under the player's feet | A drag cuts exactly A→B; taps start half + 4 m ahead; a whole-map tap is `F_RAY`; a whole-map drag whose run would pass the feet is `F_RAY` from the near end; tested (3.1, 3.3, 3.5, 5, 12; head: `F_RAY`, `segDist` ends) |
+| o2 | Space Cut and Time Cut showed realm I's icons with the "super" halo | their own icons; the halo (`tc-super`) only on realm II's 1 to 3; touch-test checks it (1, 7, 12) |
+| o3 | realm II had no poses; Crescent's arc could not be drawn | realm II plays its realm-I swing at 1.5 ×, the blade flies to the hand; `SWING_TEAR` and `SWING_STILL` for 4 and 5; `FX_ARC` for Crescent and Leveller; One Line's slash under the phantom blade (5, 8.1, 8.2, 8.5; head) |
+| o4 | level cuts drew no exact face or wall | LEVEL records draw an exact cap and walls; the bake reaches 2.2 m past the edge; pictures close up (3.5, 3.6, 12) |
+| o5 | the flat lid at the higher rim lost the uphill wall on slopes | the lid is the slanted face between the two rims, raised by any bulge; a slope picture (3.6, 12) |
+| o6 | a realm-I cut in dry sand or snow left no trace | at its release a drawn-only LINE or SHAFT lowers the loose layers along it into a trough that stays; sword-core emits `E_RELEASE` for every LINE and SHAFT, drawn-only ones included (3.5, 3.6, 5.11, 12) |
+| o7 | the cleft followed the terrain and did not split a mountain | floor = min(rim − 60 m, Ylow − 20 m), carried in `R_A0`; a picture across the north-west range (3.1, 3.5, 3.6, 3.7, 5, 12, 14) |
+| o8 | the pad thumb could hardly turn right or down; the button cancel lay on the drag's path | the edge turn; the cancel needs a 0.3 s rest on the button, which turns red (4, 7, 12) |
+| o9 | Time Cut was the Time power's stop and rewind again | severing strokes: with a stop alive, the Time Cut's own strokes make pending cuts that a tap lands together (5, 6.2, 12) |
+| o10 | the door got A-B for infinite lines, a full disc for a sector, nothing for the ward | the clipped line; a bisector stroke for a sector under 180°; once per ward frame (9.1, 12) |
+| o11 | how halves come apart was defined only for a tilted plane | by the plane's lie: level slides the top off, upright topples both apart; houses' roofs slide off a level cut; an upright cut fells both halves of a tree (9.1, 9.5, 5.11) |
+| o12 | only Heaven Splitter reached the clouds; dust devils were not cut | the swath, the rift and a Leveller at cloud height burn too; a narrow line stamp asked of clouds-new; a cut ends a dust devil (5.11, 8.6) |
+| o13 | the Leveller stopped at 400 m while page-1 powers reach the whole map | 10 m to 1500 m, then the whole map, spread over frames by the queue (5, 10; head `SLIDERS`). The slider table is a fixed number (sword-common.txt 7), so it is changed here, before any package starts |
+| o14 | the seam sheared and greyed the whole screen | the shear is a band along the rift between its ends; the grey keeps the half, and the Time Cut's default reach is the whole map so all of it is stopped (3.11, 6.1, 6.2, 8.3; head `SLIDERS`) |
+| o15 | a second stroke through a piece did nothing | a stroke knocks any piece apart; animals' halves, house halves, shot pieces and tree pieces carry a second plane and split once more; people's halves cannot (all 16 attributes used), and the notes tell the owner (5.11, 9.1, 9.2, 9.5, 3.11) |
+
+**The build sceptic**
+
+| # | finding | answer, and where |
+|---|---|---|
+| b1 | events were emptied only while the Sword was chosen | `sword.tick` runs every frame at powers.js:383-384; `sword.cast` reads the gesture; tested (3.2, 4, 12; sword-common.txt 2) |
+| b2 | overlapping rects raced on the same texels | the frame's tiles are unique, each with a 64-bit mask of its rules, applied in order in one invocation; a crossing test (3.5, 12) |
+| b3 | the faces failed with the eye inside a cleft | answered with geometry: walls face inward and are seen from inside, the lid is culled from below, and liners hide the field's own soft trench (which the sceptic did not raise); a picture and a timing from inside (3.6, 10, 12, 15) |
+| b4 | the release guard left `active` at 10 | `if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }` beside the guard; tested (4, 12) |
+| b5 | wide-mist-time's `_clock` would freeze the whole world's clock | `timeSide` in `_clock` too; the coordinator's line is changed (3.4, 4, 14; sword-common.txt 6) |
+| b6 | the carve read fields it did not bind; the push was not idempotent | both pipelines read H, G, E, L, V, S, X, D, F and tGround (10 of 16); the push only in a fresh cut, once a cell a frame (3.5) |
+| b7 | `floorAt` stood bodies at rim height in the uncarved band | anywhere in the slot `floorAt` gives the record's floor; the carve's inset is for the simulation only. Also corrected: the slot ends at its end caps, not in a round end (3.7) |
+| b8 | grass and bushes stood across drawn slots | E.w = 1 (taken) in a kerf of half ≥ 0.6 m; bushes in a kerf are hidden (3.5, 9.5) |
+| b9 | zeroing X.y stripped uncut crowns; the falling top drew shrunken | X.y = 0 only in a kerf of half ≥ 1.2 m; the twin uses the crown life stored at the cut (3.5, 9.5) |
+| b10 | `frag_depth` turns off the Adreno's early depth for the rest of the pass | no `frag_depth`: the faces are real geometry (2, 3.6, 10, 14, 15) |
+| b11 | the queue did not move with the window | rects wait in window metres, moved and dropped by `shift`, made cells only when taken (3.5, 3.8) |
+| b12 | `floorAt` cost about 150 000 tests a frame; the heal made garbage | 32 m buckets rebuilt on `gen`; `timeInto` with one scratch object, only while a rewind brush is live; `sword.timeAt` for the halves; counted (3.7, 3.9, 9.1, 10) |
+| b13 | one writeBuffer per tree flooded the queue | a CPU size shadow, one upload per changed chunk, at most 256 new hits a frame, bounds-first reapply (9.5, 10) |
+| b14 | things wholly above a level shelf were not hit | head: LEVEL hits when `y1 > V_Y`, and the plane lies under such a thing; creatures fall onto the shelf, houses drop as rubble, trees ride the field down. They are dropped, not removed, because what is cut away is the ground under them (3.3, 9.1, 9.5) |
+| b15 | "wholly inside" in the text, "centre inside" in the head | the text says the head's rule (3.3) |
+| b16 | laid grass does not stand up by itself | corrected: it stays laid until bloom or rewind (5.11) |
+| b17 | the cloud stamps' round robin skipped stamps, and kind 16 ignored the half-plane | the round robin advances only on painting frames; at most 4 of the 12 places; the kind-16 branch skips half-plane brushes (8.6) |
+| b18 | a creature cut this frame ran `_creature` once more | one line at the top of the creature loop (9.1, 13) |
+| b19 | the 24-body pool had no overflow rule | a new body takes the oldest slot; past 24 in a frame, the nearest 24 get bodies; a test with 20 creatures (9.1, 12) |
+| b20 | `warm` never counted down in the warm-up frames; the warm carve woke the simulation | main.js counts it down after each warm-up frame; the warm carve does not wake (3.5, 10; sword-common.txt 2, 5) |
+| b21 | the Sword button's gap was 9.0 px, not 9.9 | moved to 214°, radius 142 s: at least 10.3 px from every arc button at s = 0.8 (7) |
+| b22 | kept strips skipped records made after they were kept | a kept strip is re-baked for every record born after its keep time, from one line in `Sim._restore` (3.8) |
+
+**Found in the revision, raised by neither sceptic**
+- Inside a carved cleft, the field's own soft trench (4.25 m inside the walls) stood in front of the exact walls, and
+  its floor fought the drawn floor: the liners (3.6).
+- A round core would carve 3.25 m past each end cap: the core is a box (3.5).
+- The walls of a joined path left gaps or overlaps at the joints: mitres (3.1, 3.6).
+- A re-bake must never carve loose cells (sand that poured in since would vanish), and the trough is made only at
+  the release, so a re-bake cannot deepen it (3.5).

@@ -29,16 +29,17 @@ and stuff unless I start flying which proves I have powers"
 
 HOW WE READ THEM (DESIGN.md section 1):
 - An eleventh power, the Sword (SWORD = 10). It is the most powerful in the game.
-- Precise: both ends of a cut go exactly where the crosshair is, and the crosshair hits people, trunks, roofs and
-  carved ground.
-- Perfect: flat walls, sharp rims and exact faces on everything cut. Nothing crumbles at the cut. The world answers
-  afterwards by its own physics: loose sand and snow pour in after a hold, water pours into carved chasms, and cut
-  things fall.
+- Precise: both ends of a cut go exactly where the crosshair is, the cut runs exactly between them, and the crosshair
+  hits people, trunks, roofs and carved ground. The view turns under the drawing thumb in every direction.
+- Perfect: flat walls, sharp rims and exact faces on everything cut, level cuts included, seen from outside or from
+  inside a cut. Nothing crumbles at the cut. The world answers afterwards by its own physics: loose sand and snow
+  pour in after a hold and leave a trough, water pours into carved chasms, and cut things fall.
 - Of anything: ground, rock, sand, snow, ice, water, fire, trees, grass, people, animals, houses, shots in flight,
   mist, bolts, the black hole, portals, the clouds (realm II), space (II-4) and time (II-5).
 - Two realms of five abilities. Realm II's 1 to 3 are super versions of realm I's 1 to 3: the same gesture, the same
-  icon in gold, far bigger, with one shared realm-II signature in the animation and effects. Realm II's 4 and 5 are
-  new: Space Cut and Time Cut.
+  icon in gold with a halo, the same swing at 1.5 × and the same light made gold, far bigger, with one shared
+  realm-II signature. Realm II's 4 and 5 are new and unlike anything else: Space Cut and Time Cut, with their own
+  icons (no halo), swings and light.
 - The interface changes while the Sword is chosen: the five buttons become the realm's abilities, and the page button
   becomes the realm switch.
 - The folk are cut cleanly into two halves with flat, bloodless faces. Who blames whom is folk-blame's: the Sword
@@ -46,7 +47,8 @@ HOW WE READ THEM (DESIGN.md section 1):
   about blame.
 
 THE TEN ABILITIES (DESIGN.md section 5 has every number):
-I-1 One Line: an exact vertical slit from A to B; tap: 12 m straight ahead. Slider: depth.
+I-1 One Line: an exact vertical slit from A to B; tap: 12 m straight ahead, from 1 m in front of the feet. Slider:
+    depth.
 I-2 Crescent: a level cut over the sector from A's bearing to B's, at A's height; tap: a full circle at the waist.
     Slider: radius.
 I-3 Flying Sword: held, a sword follows the aim and cuts a groove; tap: the Piercing Bore, a round shaft straight
@@ -55,22 +57,28 @@ I-4 Iaido Dash: the player crosses 6-40 m in 0.15 s, one slash plane cuts everyt
     0.6 s, then all falls together.
 I-5 Sword Ward: held, blades orbit and cut arrows, spears and stones and sever attackers inside the radius; tap: one
     360° parry.
-II-1 Heaven Splitter (super I-1): a cleft 60 m deep, up to 1500 m long, or the whole map, after 0.4 s of stopped time.
-II-2 Mountain Leveller (super I-2): hills and mountains cut off flat at the aimed height, up to 400 m round.
+II-1 Heaven Splitter (super I-1): a cleft exactly from A to B, at least 60 m deep and down to below the lowest ground
+     the line crosses, so it splits mountains; at "whole map" it runs on to the window's edges; a tap runs the
+     slider's length (4 m to 1500 m, or the whole map) from just ahead of the player; after 0.4 s of stopped time.
+II-2 Mountain Leveller (super I-2): hills and mountains cut off flat at the aimed height, with an exact flat face, up
+     to 1500 m round or the whole map.
 II-3 Ten-Thousand Swords (super I-3): twelve gold swords follow the aim and cut a 24 m swath; tap: the Sky Piercer,
      a shaft 150 m deep.
 II-4 Space Cut: a black-cored rift for 6 s; its two ends are one place; the picture shears along it; it seals with a
      ring of force, leaving a hairline seam.
-II-5 Time Cut: time stops beyond the line for 8 s and that half of the screen greys; cuts made into it wait and land
-     together; a tap resumes, or with no stop alive rewinds the far side toward how it was built for 3 s.
+II-5 Time Cut: a stroke stops time beyond the line for 8 s (the whole map by default) and that half of the screen
+     greys; more strokes cut the frozen world and hang there; a tap lets them all land at once and resumes; with no
+     stop alive, a tap rewinds the far side toward how it was built for 3 s.
 
 THE PACKAGES, AND WHAT EACH OWNS (merge order: core, ground, show, things; each after the round-5 packages that edit
 the same files: storm, wide-water-ice, wide-mist-time, bloom, folk-blame):
 - sword-core:
   - src/game/sword.js (all of it)
-  - in src/game/powers.js only the Sword hook lines (DESIGN.md 4) and the CPU half-plane line in timeAt (179)
+  - in src/game/powers.js only the Sword hook lines (DESIGN.md 4): `tick` and `cast`, the release line, the guards,
+    `else if (i === SPACE)`, the mark, the `timeSide` export and its factor in timeAt (179) and in wide-mist-time's
+    `_clock`
   - src/ui/touch.js changes, and the Sword CSS in site/index.html
-  - every Sword line in src/main.js
+  - every Sword line in src/main.js (section 5 below)
   - src/game/camera.js (fovScale, pull)
   - src/audio/sound.js (voices, sword(), tap(10))
   - src/core/bench.js and src/game/benchscript.js (Sword casts, &benchsword)
@@ -82,7 +90,7 @@ the same files: storm, wide-water-ice, wide-mist-time, bloom, folk-blame):
     (515-548) with every Sword hook line in it, `cuts.prepare` and `plants.cutTrees` before the main pass,
     `cuts.shift` in engine.shift, the `_times` exclusion (431), and `sword: true` in engine.parts (56)
   - the GPU half-plane line in src/gpu/wgsl/sim.js (264)
-  - one line in Sim.shift (`lastKept`)
+  - one line in Sim._restore (`lastKept`, sim.js:667-679)
   - the knob 'sword' in src/core/knobs.js
   - tools/tests/sword-cuts.js and tools/tests/sword-cost.js
 - sword-show:
@@ -90,13 +98,16 @@ the same files: storm, wide-water-ice, wide-mist-time, bloom, folk-blame):
   - src/gpu/swordfx.js and src/gpu/wgsl/swordfx.js
   - src/gpu/wgsl/post.js
   - in src/gpu/engine.js: figUBO (286, 457-459), postUBO (327, 451-455), the swordfx construction, load and prepare,
-    and the Sword stamps in `_cloudEdits`
+    the Sword stamps and the half-plane skip in `_cloudEdits` (695-760), and `this.cloudBase = base;` in
+    `_skyUniforms` (610)
   - tools/tests/sword-show.js
 - sword-things:
-  - in src/game/folk.js: `_sever`, `_bodies`, the floor hook, shots cut, the cut-house flag, and the clearing of its
-    own pools in reset; not the awareness or blame logic, which is folk-blame's
-  - the cut twins and `drawCut` in src/gpu/folk.js and src/gpu/wgsl/folk.js
-  - in src/gpu/plants.js: cut trees, the cut twin, `cutTrees`, `drawCut`, `reapplyCuts` and `clearCuts`
+  - in src/game/folk.js: `_sever`, `_bodies`, the floor hook, the `c.gone` line at the top of the creature loop
+    (242), shots cut, the cut-house flag, and the clearing of its own pools in reset; not the awareness or blame
+    logic, which is folk-blame's
+  - the cut twins (with second planes where there is room) and `drawCut` in src/gpu/folk.js and src/gpu/wgsl/folk.js
+  - in src/gpu/plants.js: cut trees, the size shadow, hidden bushes, the cut twin, `cutTrees`, `drawCut`,
+    `reapplyCuts` and `clearCuts`
   - tools/tests/sword-things.js
   - It merges after folk-blame.
 
@@ -119,7 +130,7 @@ import { clamp } from '../core/math.js';
 export const REC = 16, MAX_RECORDS = 512, EV = 24, MAX_EVENTS = 16, MAX_STAMPS = 64, FX = 16, MAX_FX = 64;
 export const K_LINE = 0, K_LEVEL = 1, K_SHAFT = 2, K_VOID = 3;
 export const F_CARVED = 1, F_RELEASED = 2, F_REALM2 = 4, F_INFINITE = 8, F_PENDING = 16, F_JOIN_A = 32,
-  F_JOIN_B = 64, F_SEAM = 128, F_FOLDED = 512;
+  F_JOIN_B = 64, F_SEAM = 128, F_RAY = 256, F_FOLDED = 512;
 export const E_CUT = 1, E_RELEASE = 2, E_SEAL = 3, E_THING = 4;
 export const R_X0 = 0, R_Z0 = 1, R_X1 = 2, R_Z1 = 3, R_HALF = 4, R_DEPTH = 5, R_Y = 6, R_KIND = 7, R_FLAGS = 8,
   R_BORN = 9, R_HOLD = 10, R_A0 = 11, R_A1 = 12, R_GOLD = 13, R_HEAL = 14, R_ID = 15;
@@ -127,11 +138,12 @@ export const V_TYPE = 0, V_REC = 1, V_KIND = 2, V_REALM = 3, V_X0 = 4, V_Z0 = 5,
   V_DEPTH = 9, V_Y = 10, V_REACH = 11, V_PX = 12, V_PY = 13, V_PZ = 14, V_DELAY = 15, V_NX = 16, V_NY = 17,
   V_NZ = 18, V_A0 = 19, V_A1 = 20, V_OX = 21, V_OZ = 22, V_FLAGS = 23;
 // sword light (sword.fx: MAX_FX instances of FX floats: kind, age 0..1, realm, width | p0 xyz, - | p1 xyz, - | p2 xyz, seed)
+// (FX_ARC: a level band at height p0.y about p0.xz, radius p1.x, start bearing p1.y, signed sweep p1.z, width p2.x)
 export const FX_SLASH = 0, FX_PHANTOM = 1, FX_RING = 2, FX_FLYING = 3, FX_RIFT = 4, FX_TIME = 5, FX_HALFRIM = 6,
-  FX_TRAIL = 7, FX_SPARKS = 8;
-// the figure's swing kinds (sword.pose[2])
+  FX_TRAIL = 7, FX_SPARKS = 8, FX_ARC = 9;
+// the figure's swing kinds (sword.pose[2]); realm II plays 1, 2, 3 and 7 at 1.5 x; 9 and 10 are realm II's own
 export const SWING_NONE = 0, SWING_CHOP = 1, SWING_SWEEP = 2, SWING_THRUST = 3, SWING_DASH = 4, SWING_SHEATHE = 5,
-  SWING_GUARD = 6, SWING_GUIDE = 7, SWING_FLOAT = 8;
+  SWING_GUARD = 6, SWING_GUIDE = 7, SWING_FLOAT = 8, SWING_TEAR = 9, SWING_STILL = 10;
 export const ABILITY_NAMES = [
   ['One Line', 'Crescent', 'Flying Sword', 'Iaido Dash', 'Sword Ward'],
   ['Heaven Splitter', 'Mountain Leveller', 'Ten-Thousand Swords', 'Space Cut', 'Time Cut']];
@@ -142,9 +154,9 @@ export const SWORD_WHOLE = 0.95;
 export const SLIDERS = [
   [{ what: 'depth', lo: 2, hi: 40, def: 12 }, { what: 'radius', lo: 2, hi: 30, def: 8 }, { what: 'depth', lo: 2, hi: 40, def: 6 },
    { what: 'dash', lo: 6, hi: 40, def: 20 }, { what: 'radius', lo: 3, hi: 12, def: 6 }],
-  [{ what: 'length', lo: 4, hi: 1500, whole: true, def: 600 }, { what: 'radius', lo: 10, hi: 400, def: 60 },
+  [{ what: 'length', lo: 4, hi: 1500, whole: true, def: 600 }, { what: 'radius', lo: 10, hi: 1500, whole: true, def: 60 },
    { what: 'depth', lo: 4, hi: 60, def: 12 }, { what: 'length', lo: 40, hi: 600, def: 120 },
-   { what: 'reach', lo: 50, hi: 1500, whole: true, def: 300 }]];
+   { what: 'reach', lo: 50, hi: 1500, whole: true, def: Infinity }]];
 const metres = r => (r < 20 ? r.toFixed(0) : r < 200 ? String(Math.round(r / 5) * 5) : String(Math.round(r / 50) * 50)) + ' m';
 const _slider = { value: 0, label: '', short: '' };
 // The slider's meaning for an ability (realm 1..2, ability 0..4) at a place 0..1: { value (m; Infinity for the whole
@@ -164,11 +176,14 @@ export function swordAreaFor(realm, ability, value) {
   return s.whole ? Math.min(t, 0.999) * SWORD_WHOLE : t;
 }
 
-// Horizontal distance from (x, z) to event k's segment (infinite: to the whole line through it).
-function segDist(ev, o, x, z, infinite) {
+// How a line's ends are read from its flags: 0 the segment A-B, 1 the whole line through A and B (F_INFINITE),
+// 2 the ray from A through B and on (F_RAY).
+export const endsOf = f => ((f | 0) & F_INFINITE) ? 1 : ((f | 0) & F_RAY) ? 2 : 0;
+// Horizontal distance from (x, z) to event k's segment, its ends read as endsOf says.
+function segDist(ev, o, x, z, ends) {
   const ax = ev[o + V_X0], az = ev[o + V_Z0], dx = ev[o + V_X1] - ax, dz = ev[o + V_Z1] - az, L2 = dx * dx + dz * dz;
   let t = L2 > 0 ? ((x - ax) * dx + (z - az) * dz) / L2 : 0;
-  if (!infinite) t = clamp(t, 0, 1);
+  if (ends === 0) t = clamp(t, 0, 1); else if (ends === 2) t = Math.max(t, 0);
   const px = ax + dx * t - x, pz = az + dz * t - z;
   return Math.sqrt(px * px + pz * pz);
 }
@@ -176,7 +191,7 @@ function segDist(ev, o, x, z, infinite) {
 export function eventHits(ev, k, x, y0, y1, z, r) {
   const o = k * EV, type = ev[o + V_TYPE], kind = ev[o + V_KIND];
   if (type === E_THING) {
-    if (segDist(ev, o, x, z, false) > ev[o + V_REACH] + r) return false;
+    if (segDist(ev, o, x, z, 0) > ev[o + V_REACH] + r) return false;
     const ny = ev[o + V_NY];
     if (Math.abs(ny) < 1e-4) return true;                       // an upright plane crosses everything in reach
     const y = ev[o + V_PY] - (ev[o + V_NX] * (x - ev[o + V_PX]) + ev[o + V_NZ] * (z - ev[o + V_PZ])) / ny;
@@ -185,7 +200,7 @@ export function eventHits(ev, k, x, y0, y1, z, r) {
   if (type !== E_CUT) return false;
   if (kind === K_LEVEL) {
     const ox = x - ev[o + V_X0], oz = z - ev[o + V_Z0], d = Math.sqrt(ox * ox + oz * oz), y = ev[o + V_Y];
-    if (d > ev[o + V_HALF] + r || !(y > y0 && y < y1)) return false;
+    if (d > ev[o + V_HALF] + r || y1 <= y) return false;         // crossing the plane, or wholly above it (on ground cut away)
     const sweep = ev[o + V_A1];
     if (Math.abs(sweep) >= 6.2831 || d < 1e-3) return true;
     let a = Math.atan2(oz, ox) - ev[o + V_A0];
@@ -196,10 +211,11 @@ export function eventHits(ev, k, x, y0, y1, z, r) {
   }
   if (y0 >= ev[o + V_Y]) return false;
   if (kind === K_SHAFT) { const ox = x - ev[o + V_X0], oz = z - ev[o + V_Z0], R = ev[o + V_HALF] + r; return ox * ox + oz * oz <= R * R; }
-  return segDist(ev, o, x, z, ((ev[o + V_FLAGS] | 0) & F_INFINITE) !== 0) <= ev[o + V_HALF] + r;     // LINE, VOID
+  return segDist(ev, o, x, z, endsOf(ev[o + V_FLAGS])) <= ev[o + V_HALF] + r;     // LINE, VOID
 }
 // The plane event k cuts a thing at (x, y, z) by: out[0..3] = nx, ny, nz, d (n·p + d = 0, n unit, window m). seed: a
 // number of the thing's own 0..1 (it turns the plane of a thing inside a wide kerf). Returns out. No allocation.
+// (A level plane under a thing standing wholly above it leaves the whole thing on the upper side: DESIGN.md 9.1.)
 export function eventPlane(ev, k, x, y, z, seed, out) {
   const o = k * EV, kind = ev[o + V_KIND];
   let nx = ev[o + V_NX], ny = ev[o + V_NY], nz = ev[o + V_NZ], px = ev[o + V_PX], py = ev[o + V_PY], pz = ev[o + V_PZ];
@@ -211,7 +227,7 @@ export function eventPlane(ev, k, x, y, z, seed, out) {
       const L = Math.sqrt(dx * dx + dz * dz) || 1; dx /= L; dz /= L;
       nx = -dz; nz = dx; px = ev[o + V_X0]; py = y; pz = ev[o + V_Z0];
       const half = ev[o + V_HALF];
-      if (half >= 1.2 && segDist(ev, o, x, z, ((ev[o + V_FLAGS] | 0) & F_INFINITE) !== 0) <= half) {
+      if (half >= 1.2 && segDist(ev, o, x, z, endsOf(ev[o + V_FLAGS])) <= half) {
         const a = (seed - 0.5) * 2.0943951, c = Math.cos(a), s = Math.sin(a), tx = nx * c - nz * s;
         nz = nx * s + nz * c; nx = tx; px = x; pz = z;          // inside a wide kerf: through its middle, turned
       }
@@ -230,19 +246,24 @@ export class Sword {
   constructor(powers) {
     this.powers = powers; this.clock = 0; this.realm = 1; this.ability = 0; this.active = false; this.warm = 0;
     this.records = new Float32Array(MAX_RECORDS * REC); this.count = 0; this.gen = 0;
+    this.mitre = new Float32Array(MAX_RECORDS * 2);
     this.events = new Float32Array(MAX_EVENTS * EV); this.nEvents = 0;
-    this.stamps = new Float32Array(MAX_STAMPS * 4); this.nStamps = 0;
+    this.stamps = new Float32Array(MAX_STAMPS * 4); this.nStamps = 0; this.cloudBase = Infinity;
     this.fx = new Float32Array(MAX_FX * FX); this.nFx = 0;
     this.pose = new Float32Array([0, 0, 0, 1]); this.post = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]);
     this.cam = new Float32Array([1, 0, 0, 0]); this.ward = new Float32Array(4); this.push = new Float32Array(2);
+    this._t = { scale: 1, rewind: 0 };
   }
-  update() { return ''; }
+  tick() { if (this.warm > 0) this.warm--; this.nEvents = 0; this.nFx = 0; }
+  cast() { return ''; }
   mark() {}
   shift() {}
   reset() {}
   floorAt(x, z, ground) { return ground; }
   pushOut() { return 0; }
   aimAt(cam) { return cam.aim; }
+  timeAt() { return this._t; }
+  cuts() { return false; }
 }
 
 -------------------------------------------------------------------------------------------------- end
@@ -252,37 +273,49 @@ export class Sword {
    - The engine reads `scene.world.sword`. The folk read `ctx.powers.sword`. Plants get it as an argument.
    - Everything may be undefined before sword-core lands, so guard every read: `const sw = scene.world.sword; if (sw)`.
    - Its public fields, all made once and never replaced:
-     - clock: seconds of game time, advanced each update by dt; `R_BORN` is on this clock
+     - clock: seconds of game time, advanced each frame by `tick`; `R_BORN` is on this clock
      - realm (1, 2), ability (0..4), active (true while anything of the Sword lives: a held stroke, a flying sword,
        the ward, the swarm, a rift, a stop)
-     - warm: frames left to warm. main.js sets 3 before the warm-up frames (main.js:222-237). It counts down in
-       update, and in warm-up frames each package draws one discarded instance and runs its pass once on an empty
-       rect.
+     - warm: frames left to warm. main.js sets 3 after `powers.reset()` (main.js:224), before the warm-up frames, and
+       counts it down after each warm-up frame (main.js:236: only engine.frame runs there); in play, `tick` counts it
+       down; `reset` never touches it. While it is above 0 each package draws one discarded instance, and the carve
+       runs once on an unchanged rect without waking the simulation.
      - records: Float32Array(MAX_RECORDS × REC); count; gen (DESIGN.md 3.1). Packed: the live records are 0..count-1.
-     - events: Float32Array(MAX_EVENTS × EV); nEvents (3.2). Refilled from zero at the start of every
-       Powers.update: read them in the same frame.
+     - mitre: Float32Array(MAX_RECORDS × 2): for each record, the mitre at end A and at end B (the tangent of half
+       the turn to the joined record; 0 where not joined), kept with the records and counted in gen (3.1)
+     - events: Float32Array(MAX_EVENTS × EV); nEvents (3.2). Emptied and refilled by `tick` at the start of every
+       Powers.update, whether or not the Sword is chosen: read them in the same frame, and each event is seen once.
      - stamps: Float32Array(MAX_STAMPS × 4), each x, z, R (m), burn per second; nStamps. Each lives 2 s.
-     - fx: Float32Array(MAX_FX × FX) sword-light instances (layout in the head), kinds FX_SLASH..FX_SPARKS but not
+     - cloudBase: the clouds' base height (window y), copied each frame by main.js from `engine.cloudBase`
+       (Infinity until sword-show sets it); the core lists a Leveller's cloud stamps only above `cloudBase` − 280 m
+     - fx: Float32Array(MAX_FX × FX) sword-light instances (layout in the head), kinds FX_SLASH..FX_ARC but not
        FX_TRAIL; nFx. sword-show adds the tip trail itself.
      - pose: Float32Array(4): drawn 0..1, swing phase 0..1, swing kind (SWING_*), realm
      - post: Float32Array(8):
        - [0] exposure multiplier (1 = none)
        - [1] grey 0..1
-       - [2..5] the seam line x0, z0, x1, z1 in window m (all 0: no line, so grey covers the whole screen)
+       - [2..5] the seam line x0, z0, x1, z1 in window m (all 0: no line, so grey covers the whole screen). For a
+         rift (shift above 0) these are the rift's two ends, and the shear is a band between them (DESIGN.md 8.3).
        - [6] the seam's shift as a fraction of the picture's width (0.02 = 24 px at 1204)
        - [7] the seam line's height (window y)
      - cam: Float32Array(4): fov scale, pull (m), shake 0..1, 0
      - ward: Float32Array(4): x, z, radius, mode (0 off, 1 held, 2 a parry this frame)
      - push: Float32Array(2), written by pushOut
    - Its methods:
-     - update(dt, input, player, aim, cam, mapSize) -> hint
+     - tick(dt, player, cam): every frame, from Powers.update (powers.js:383-384), whether or not the Sword is chosen
+       (DESIGN.md 4)
+     - cast(dt, input, player, aim, cam, mapSize) -> hint: only while the Sword is chosen or its stroke is held
      - mark(m)
      - shift(dx, dz)
      - reset()
      - floorAt(x, z, ground, all = false) -> y (DESIGN.md 3.7: all = true for the aim and halves, false for bodies on
-       a GPU probe)
+       a GPU probe; anywhere inside a slot it gives the record's floor)
      - pushOut(x, z, y, r) -> 0 or 1 (push in `push`)
      - aimAt(cam, map, folk, plants) -> aim { x, y, z, hit, dist, what }
+     - timeAt(x, z) -> { scale, rewind }: the time where (x, z) is, half-planes included; one object, used again by
+       the next call, no garbage (for the halves; `powers.timeAt` makes a new object each call)
+     - cuts(x, y0, y1, z, r) -> boolean: does any of this frame's E_CUT or E_THING events cut a thing standing there
+       (the dust devils' line in main.js)
 
 3. ENGINE HOOK LINES. sword-ground writes all of these, in src/gpu/engine.js. Other packages provide the functions;
    the optional calls cost nothing before they land.
@@ -302,29 +335,36 @@ export class Sword {
      8. hole, devils, smoke, marks
    - engine.shift (574): `this.cuts?.shift(di, dj);`
    - `_times` (431): kind-16 brushes with dx or dz not zero are skipped.
+   - and, in src/gpu/sim.js `Sim._restore` (667-679), one line: `this.lastKept.push(r.i0, r.j0, got.at);`
 
    sword-show writes these:
    - figUBO size 12 (286) and `fu.set(sw.pose, 8)` (457-459)
-   - postUBO size 12 (327) and p[4] × post[0], p[7] = post[1], p[8..11] = the seam projected to the screen (451-455)
+   - postUBO size 16 (327): p[4] × post[0], p[7] = post[1], p[8..11] = the seam projected to the screen, p[12..14] =
+     the rift's ends along the line and the band's half-width (451-455; DESIGN.md 8.3)
    - `this.swordfx = new SwordFx(this); await this.swordfx.load(this.hdrFormat, depthState);` after the streaks'
      load (313-317)
    - `this.swordfx?.prepare(scene.world.sword, cam, scene.player);` before the main pass
-   - in `_cloudEdits`, after its brushes loop: up to 4 of `sw.stamps` per frame, round robin, through
-     `this._editStampAt(x, z, R, burn, 0, 0)`
+   - in `_cloudEdits`, after its brushes loop: up to 4 of `sw.stamps` on each frame that paints, round robin advanced
+     only on painting frames, through `this._editStampAt(x, z, R, burn, 0, 0)`; and at 726 the kind-16 branch
+     becomes `else if (kind === 16 && still)`
+   - in `_skyUniforms` (610): `this.cloudBase = base;`
 
    The knob: `engine.swordDetail` (0, 1, 2), set by the knob 'sword' (sword-ground, src/core/knobs.js), read by the
    cuts and swordfx.
 
 4. THE THINGS' FUNCTIONS (sword-things):
    - game/folk.js: `_sever(ctx)`, called inside `update` right after `this._sense(...)` (folk.js:239); `_bodies(dt)`
-     right after it; the halves pools cleared in `reset`; cut houses carry `h.cut = true` and `_fillVillages` skips
-     them; the folk's ground is `sword.floorAt(x, z, map.solidAt(x, z) + c.fix, false)`
-   - gpu/folk.js: `drawCut(pass, c)`, drawing the cut twins (people with the plane at location 15; animals and small
-     at 9; houses at 6; shots at 5), fed by `fill`
+     right after it; `if (c.gone) { this._remove(c, i); continue; }` at the top of the creature loop (242); the
+     halves pools cleared in `reset`; cut houses carry `h.cut = true` and `_fillVillages` skips them; the folk's
+     ground is `sword.floorAt(x, z, map.solidAt(x, z) + c.fix, false)`
+   - gpu/folk.js: `drawCut(pass, c)`, drawing the cut twins (people with the plane at location 15, one plane only;
+     animals and small at 9 and 10; houses at 6 and 7; shots at 5 and 6), fed by `fill`
    - gpu/plants.js: `cutTrees(sword, map)` (once a frame, before drawing), `drawCut(pass)`, `reapplyCuts()` (called
      at the end of `reload`), `clearCuts()` (main.js calls it at Reset)
    - The door, after the cut, as folk-blame wrote it (salvage/folk-blame/NOTES.md:157-184):
-     `this.happened?.({ kind: 'sword', fromPlayer: true, harm, hurt, x, z, r, x0, z0 })` (DESIGN.md 9.1)
+     `this.happened?.({ kind: 'sword', fromPlayer: true, harm, hurt, x, z, r, x0, z0 })`, once per event and once
+     per frame in which the ward severed anything, with the shapes of DESIGN.md 9.1 (whole-map lines clipped to the
+     window; a sector under 180° as a stroke along its bisector)
 
 5. sword-core's main.js lines:
    - `world.sword = powers.sword`
@@ -336,22 +376,34 @@ export class Sword {
    - the rift's crossing (moveTo with leap 'portal')
    - the sounds
    - the toast and hints
-   - `powers.sword.warm = 3` before the warm-up
+   - `powers.sword.warm = 3` after `powers.reset()` (224), and `powers.sword.warm = Math.max(0, powers.sword.warm -
+     1);` after `engine.frame(scene)` in the warm-up loop (236)
+   - the dust devils (updateWhirls, 257-283): a devil cut this frame ends, `life = 0` and a new wait, through
+     `powers.sword.cuts(v.x, ground, ground + 200, v.z, 4)`
+   - `powers.sword.cloudBase = engine.cloudBase ?? Infinity` each frame
    - at the menu's Reset (625): `engine.cuts?.reset(); engine.plants?.clearCuts?.();`
    - `camera.shake = Math.max(powers.shake, hurt, sw.cam[2])`
    - `camera.fovScale = sw.cam[0]`, `camera.pull = sw.cam[1]`
 
 6. THE HALF-PLANE TIME BRUSH. A kind-16 brush whose dx, dz is not zero acts only where dot(q − centre, (dx, dz)) ≥ 0.
-   - GPU line: sword-ground. CPU line: sword-core (DESIGN.md 3.4).
+   - GPU line: sword-ground. CPU line: sword-core, through `export const timeSide = (b, o, x, z) => ...` next to
+     areaOf in powers.js (DESIGN.md 3.4).
    - Every other time brush keeps dx = dz = 0.
-   - Coordinator: tell wide-mist-time to skip such brushes in its wide-time sky tint (F.mist[6]).
+   - Everything else that reads time brushes follows the side: the picture's `_times` skips them (sword-ground),
+     `_cloudEdits` skips them (sword-show), the Sword's own reads use `timeSide`.
+   - Coordinator: tell wide-mist-time that its `Powers._clock` must multiply its f by `timeSide(b, o, x, z)`, so a
+     Time Cut beyond a line never freezes the world's clock, the weather, the sway or the clouds' drift where the eye
+     is. sword-core adds that factor itself when it merges after wide-mist-time.
 
 7. NUMBERS NOBODY CHANGES ALONE:
-   - the carve threshold: half ≥ 6.5 m; core cells ≥ 4.25 m inside
-   - the scar band: max(half, 1.6 m); the marker: E.y ≥ 0.016
+   - the carve threshold: half ≥ 6.5 m; core cells ≥ 4.25 m inside (a box, not a capsule)
+   - the scar band: max(half, 1.6 m); the marker: E.y ≥ 0.016; taken grass (E.w = 1) in kerfs from half 0.6 m;
+     crowns cleared (X.y = 0) in kerfs from half 1.2 m
+   - the trough of a drawn-only cut in dry sand or snow: half × depth / max(half, 1.6 m), at most 2 m
    - the heal test: max E.y over 4 cells < 0.012
    - the hold: 3 s (realm I) and 20 s (realm II)
    - water parted: 1.5 s (I) and 4 s (II)
+   - Heaven Splitter's floor: min(rim − 60 m, the lowest ground on the line − 20 m), in R_A0
    - the 512 records, 16 events and 64 fx; the slider table in the head
    - the colours: steel #e8f0ff, gold #ffd56a
    - kind 5 (realm I) and kind 6 (realm II) for the mark
