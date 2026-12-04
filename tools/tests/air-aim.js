@@ -1,0 +1,41 @@
+// The aim in the air (game/airaim.js): a cloud near the start found from the seeds, then pictures with the aim on it:
+// from the ground looking up at it, and flying beside it; and open sky. Reports the air point each time.
+// node tools/phys.cjs tools/tests/air-aim.js --url "?place=prairie&nogov&nofolk" --out shots/aa.png --w 1204 --h 540
+// (?views=up,fly,sky picks some)
+const prm = new URLSearchParams(location.search), E = g.engine, out = {}, views = (prm.get('views') || 'up,fly,sky').split(',');
+g.pause(true); await h.run(20);
+const sd = E.cloudSeeds, d = sd.data, dr = E.cloudDrift, wp = E.worldPos || [0, 0], P = 21504;
+const [sx, sz] = g.map.meta.start;
+// the nearest well-standing cloud (in window metres) within 2 km of the start
+let best = null, standing = 0;
+for (let q = 0; q < d.length / 8; q++) {
+  const o = q * 8; if (d[o + 4] < 0.15 || d[o + 2] < 80) continue; standing++;
+  let x = d[o] + dr[0] - wp[0], z = d[o + 1] + dr[1] - wp[1];
+  x -= P * Math.round((x - sx) / P); z -= P * Math.round((z - sz) / P);
+  const dist = Math.hypot(x - sx, z - sz);
+  if (dist > 300 && dist < 4000 && (!best || dist < best.dist)) best = { x, z, r: d[o + 2], h: d[o + 3], base: E.cloudBase + d[o + 5], dist };
+}
+out.cloud = best && { x: +best.x.toFixed(0), z: +best.z.toFixed(0), r: +best.r.toFixed(0), h: +best.h.toFixed(0), base: +best.base.toFixed(0), dist: +best.dist.toFixed(0) };
+out.standing = standing; out.band = E.cloudBand.map(v => +v.toFixed(0)); out.cloudBase = +E.cloudBase.toFixed(0);
+const ap = () => { const a = g.airPoint; return { on: a.on, cloud: a.cloud, x: +a.x.toFixed(0), y: +a.y.toFixed(0), z: +a.z.toFixed(0), dist: +a.dist.toFixed(0) }; };
+const look = (fx, fy, fz, tx, ty, tz) => { const dx = tx - fx, dz = tz - fz, yaw = Math.atan2(dx, -dz), pitch = -Math.atan2(ty - fy, Math.hypot(dx, dz)); return [yaw, pitch]; };
+const still = async name => { await h.show(6); await h.shot(name); };
+if (best && views.includes('up')) {
+  // standing 300 m short of the cloud's middle, looking up at its underside
+  const k = 300 / best.dist, px = best.x + (sx - best.x) * k, pz = best.z + (sz - best.z) * k;
+  const [yaw, pitch] = look(px, g.map.solidAt(px, pz) + 3, pz, best.x, best.base + 20, best.z);
+  await h.stand(px, pz, yaw, Math.max(-1.0, pitch), 7); await still('up'); out.up = ap();
+}
+if (best && views.includes('fly')) {
+  // flying at the cloud's middle height, 250 m beyond its rim, looking at it
+  const y = best.base + best.h * 0.4, k = (best.r + 250) / best.dist, px = best.x + (sx - best.x) * k, pz = best.z + (sz - best.z) * k;
+  const [yaw] = look(px, y, pz, best.x, y, best.z);
+  await h.stand(px, pz, yaw, 0.0, 7); g.player.flying = true; g.player.y = y; g.player.vy = 0; await h.run(3); g.player.y = y; g.camera.pitch = 0.0;
+  await still('fly'); out.fly = ap(); g.player.flying = false;
+}
+if (views.includes('sky')) {
+  // open sky: at the start looking up steeply away from the cloud
+  const yaw = best ? look(sx, 0, sz, best.x, 0, best.z)[0] + Math.PI : 0;
+  await h.stand(sx, sz, yaw, -0.9, 7); await still('sky'); out.sky = ap();
+}
+return out;
