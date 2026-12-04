@@ -395,7 +395,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
-  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeK));
+  // (CLOUD_NEAR, R.slab.y, raises that cap: 0 the old ghost, 0.5 twice as dense, 1 none)
+  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.004 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
