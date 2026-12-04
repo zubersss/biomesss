@@ -3,7 +3,8 @@
 // stand-in Sword (the fields of sword-common.txt section 2) on __game.powers.sword and __game.world.sword and writes
 // its events by hand; it clears nEvents itself each frame (the real tick does).
 // node tools/phys.cjs tools/tests/sword-things.js --url "?place=prairie&nogov" --out shots/st.png --w 1204 --h 540
-// (&only=a,b runs some parts: line, crescent, trees, level, ward, iaido, bore, again, door)
+// (&only=a,b runs some parts: line, crescent, trees, level, ward, iaido, bore, again, door, cost, move, pool, knock2,
+// wake, cleft, strokes, reset)
 const F = g.folk; if (!F) return 'no folk';
 const E = g.engine, map = g.map, sim = E.sim, out = {};
 const only = (new URLSearchParams(location.search).get('only') || '').split(',').filter(Boolean), want = p => !only.length || only.includes(p);
@@ -379,6 +380,81 @@ if (want('wake')) {
     out.wake.asleep = { housesBroken: F._cut.stats.asleep - a0, damage: st ? st.damage.filter(d => d >= 1).length : 0 };
   } else out.wake.asleep = 'no village asleep in the window';
   recs.length = 0;
+}
+
+// ---- 16. A person walking along a cleft's floor toward its closed end stays down on the floor (the Sword's pushOut
+// holds it short of the end; folk.js asks it before setting the body on the ground at its new place). Walking at
+// 2.5 m/s in 1/30 s frames, running at 6 m/s in slow 0.1 s frames, and shoved at 40 m/s (the grip takes the speed
+// down to walking within a frame or two, so only the shove steps past the 0.4 m margin in one frame: ~1 m)
+if (want('cleft') && real && typeof sw._add === 'function') {
+  calm();
+  const p = people()[0];
+  const x0 = p.x + 6, z0 = p.z + 6, half = 4, depth = 20;
+  // a drawn One Line kerf, 40 m along x, closed at both ends (K_LINE 0, flags 0)
+  sw._add(0, x0, z0, x0 + 40, z0, half, depth, 1e4, 0, 3, 1e4, 0, 0, 0, 0);
+  const fl = (x, z) => sw.floorAt(x, z, map.solidAt(x, z) + p.fix, false);
+  out.cleft = {};
+  for (const [speed, dt] of [[2.5, 1 / 30], [6, 0.1], [40, 1 / 30]]) {
+    p.x = x0 + (speed > 10 ? 0.6 : 5); p.z = z0 + 1; p.y = fl(p.x, p.z); p.vx = p.vz = 0; p.air = false;
+    let worstUp = -Infinity, minX = Infinity, rimAt = -1, air = 0;
+    for (let k = 0; k < 90; k++) {
+      // on toward the closed end at x0 (and past it, if let)
+      p.state = 'calm'; p.gx = x0 - 20; p.gz = z0 + 1; p.t = 9; p.vx = speed > 10 && k ? p.vx : -speed; p.vz = 0;
+      F.update({ dt, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world, leap: { how: '' } }); sw.nEvents = 0;
+      const f = fl(p.x, p.z), up = p.y - f; worstUp = Math.max(worstUp, up); minX = Math.min(minX, p.x); if (p.air) air++;
+      if (rimAt < 0 && p.y > map.solidAt(p.x, p.z) - 1) rimAt = k;
+    }
+    out.cleft[speed + 'm/s'] = { ok: rimAt < 0 && worstUp < 0.3 && minX > x0, rimAtFrame: rimAt, worstAboveFloor: +worstUp.toFixed(2), closestToEnd: +(minX - x0).toFixed(2), yBelowRim: +(map.solidAt(p.x, p.z) - p.y).toFixed(1), airFrames: air };
+  }
+  sw._remove(sw.count - 1);
+}
+
+// ---- 17. (coordinator 13:15) What one stroke's frame costs: 20 strokes near the village, each a One Line 40 m through
+// a group of 3 people or a Crescent of 12 m round them (alternately, every 5th through a house). Per stroke: the folk's
+// update and the trees' cutTrees on the frame the stroke lands, against the frame just before it (no stroke), and the
+// worst of the 20 frames after it; a plain-math control around each shows the page's own pauses.
+if (want('strokes')) {
+  const P = E.plants, ctx = { dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world, leap: { how: '' } };
+  let sev = 0, door = 0; const oSev = F._cut.sever.bind(F._cut), oDoor = F.happened.bind(F);
+  F._cut.sever = (...a) => { const t0 = performance.now(); const r = oSev(...a); sev += performance.now() - t0; return r; };
+  F.happened = (...a) => { const t0 = performance.now(); const r = oDoor(...a); door += performance.now() - t0; return r; };
+  let acc = 0; const control = () => { const t0 = performance.now(); for (let i = 0; i < 20000; i++) acc += Math.sqrt(i); return performance.now() - t0; };
+  // (each sub-step's time on this frame, to tell a slow step from a pause of the page)
+  const parts = {}; const wrapT = (o, names, pre) => { for (const n of names) { const f = o[n].bind(o); o['__' + n] = f; o[n] = (...a) => { const t0 = performance.now(); const r = f(...a); parts[pre + n] = (parts[pre + n] || 0) + performance.now() - t0; return r; }; } };
+  wrapT(P, ['_scan', '_takeQueue', '_fall', '_stageCuts', '_comeBack'], 'tree');
+  wrapT(F._cut, ['_cutEvent', '_cutAsleep', '_tell', '_knockPieces', '_giveBodies', 'bodies'], 'cut');
+  wrapT(F, ['_villages', '_watch', '_sense', '_bodies'], 'folk');
+  const slow = [];
+  const frame = () => { sev = 0; door = 0; for (const k in parts) parts[k] = 0; const t0 = performance.now(); F.update(ctx); const t1 = performance.now(); P.cutTrees(sw, map, 1 / 30); const t2 = performance.now(); sw.nEvents = 0; sw.ward[3] = 0; if (t2 - t0 > 4) { const o = { all: +(t2 - t0).toFixed(1) }; for (const k in parts) if (parts[k] > 0.5) o[k] = +parts[k].toFixed(1); slow.push(o); } return { folk: t1 - t0, trees: t2 - t1, all: t2 - t0, sever: sev, door }; };
+  const rows = [];
+  const N = +(new URLSearchParams(location.search).get('strokes') || 20);
+  // (&settle=ms: idle first, so that what loading left to do (its compiling and collecting) is over before the first stroke)
+  { const ms = +(new URLSearchParams(location.search).get('settle') || 0); if (ms) await new Promise(r => setTimeout(r, ms)); }
+  for (let s = 0; s < N; s++) {
+    calm();
+    const hs = houses[s % houses.length], a = s * 2.4, cx = hs.x + Math.cos(a) * (hs.rad + 8), cz = hs.z + Math.sin(a) * (hs.rad + 8);
+    for (let i = 0; i < 3; i++) F.spawn(i === 2 ? 2 : 0, cx + i * 1.2, cz + (i & 1) * 0.8, { village: v });
+    await step(10);
+    const c0 = control(), ctl = frame(), c1 = control();
+    const gy = map.solidAt(cx, cz);
+    if (s % 5 === 4) ev({ kind: 0, x0: hs.x - 20, z0: hs.z - 3, x1: hs.x + 20, z1: hs.z + 3, half: 0.15, y: gy + 40 });
+    else if (s & 1) ev({ kind: 1, x0: cx, z0: cz, half: 12, y: gy + 1.1, a0: 0, a1: 6.2832 });
+    else ev({ kind: 0, x0: cx - 20 * Math.cos(a + 1.3), z0: cz - 20 * Math.sin(a + 1.3), x1: cx + 20 * Math.cos(a + 1.3), z1: cz + 20 * Math.sin(a + 1.3), half: 0.15, y: gy + 40 });
+    const c2 = control(), hit = frame(), c3 = control();
+    let after = 0, afterCtl = 0; for (let k = 0; k < 20; k++) { const f = frame(); after = Math.max(after, f.all); afterCtl = Math.max(afterCtl, control()); }
+    rows.push({ ctl: ctl.all, hit: hit.all, folk: hit.folk, trees: hit.trees, sever: hit.sever, door: hit.door, after, ctlLoop: Math.max(c0, c1, c2, c3), afterCtl });
+    await new Promise(r => setTimeout(r, 0));
+  }
+  F._cut.sever = oSev; F.happened = oDoor;
+  for (const [o, names] of [[P, ['_scan', '_takeQueue', '_fall', '_stageCuts', '_comeBack']], [F._cut, ['_cutEvent', '_cutAsleep', '_tell', '_knockPieces', '_giveBodies', 'bodies']], [F, ['_villages', '_watch', '_sense', '_bodies']]]) for (const n of names) { o[n] = o['__' + n]; delete o['__' + n]; }
+  out.slowFrames = slow;
+  const all = rows.slice();
+  const statOf = (R, k) => { const a = R.map(r => r[k]).sort((x, y) => x - y); return { median: +a[a.length >> 1].toFixed(2), worst: +a[a.length - 1].toFixed(2) }; };
+  let stat = k => statOf(rows, k);
+  if (rows.length > 20) { out.strokesCold = { first20: ['hit', 'folk', 'trees', 'sever', 'ctlLoop'].map(k => k + ' ' + JSON.stringify(statOf(rows.slice(0, 20), k))) }; rows.splice(0, rows.length - 20); }
+  out.strokes = { n: rows.length, strokeFrame: stat('hit'), noStrokeFrame: stat('ctl'), strokeFolk: stat('folk'), strokeTrees: stat('trees'), sever: stat('sever'), door: stat('door'),
+    worstOf20After: stat('after'), plainControl: stat('ctlLoop'), first: { hit: +rows[0].hit.toFixed(2), ctl: +rows[0].ctl.toFixed(2), sever: +rows[0].sever.toFixed(2) },
+    each: all.map(r => [+r.hit.toFixed(1), +r.ctl.toFixed(1), +r.sever.toFixed(1), +r.trees.toFixed(1), +r.ctlLoop.toFixed(1)]) };
 }
 
 // ---- 15. (review integration-01) A cut tree, then a window move with it still inside: Reset and rewind give back

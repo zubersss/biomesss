@@ -222,3 +222,59 @@ parts); no-compile with cuts (`&nocompile`: every creating call of the device co
 prairie: none; the window-move parts create the stream's own kept pieces, as any move does); bench-dry costs ok;
 check, &benchplace=snow, &benchplace=desert, &benchsword: errors none; unit tests pass. Costs on the stroke's frame:
 0.6 ms prairie, 0.7-8 ms desert and snow typical warm (outliers with the control loop's pauses); first stroke 4-5 ms.
+
+## After review 1: folk in a cleft, and what one stroke's frame costs (coordinator 13:02 and 13:15)
+
+**Folk in a cleft.** sword-fix-core (9776bf8, merged here to test against) holds a body short of a cleft's closed end
+with `sword.pushOut`. In folk.js `_creature` the body was set on the ground at its new place first: one step past the
+closed end stood on the rim (20 m up), and pushOut, asked at the rim's height, did nothing. Now pushOut is asked right
+after the move, at the old height (still down on the floor), and then the body is set on the ground at its pushed
+place. The call after `_keepOut` stays, for one in the air and after the houses' push; for one already inside it's a
+cheap no-op. Test part `cleft`: walking at 2.5 m/s, running at 6 m/s in 0.1 s frames, and shoved at 40 m/s (about
+1 m in one frame) along a 4 m wide drawn cleft into its closed end. All three stay on the floor, 0.39-0.45 m short of
+the end. Without the change the shove fails: on the rim on frame 0, ending 3.1 m past the end. (Walking and running
+pass either way: the grip takes the speed back to walking, and one step stays inside the 0.4 m margin.)
+
+**The "0.7-8 ms" in the line above, exactly.** It was the CPU time of `F.update` + `plants.cutTrees` on the stroke's
+frame, timed by the `cost` part straight after the page loaded. That was too soon: what loading leaves to do (V8's
+compiling and collecting) was still running, and a plain-math control loop timed at the same moments read 3-37 ms.
+
+Test part `strokes` (`&strokes=40&settle=5000`). It idles 5 s, then makes 40 strokes near the village, each a One
+Line 40 m long through 3 freshly spawned folk, or a 12 m Crescent round them (every 5th through a house). Each
+stroke's frame is timed in the browser: `F.update` + `cutTrees`, against the frame just before it (no stroke), with
+the folk's sever and door and the trees' steps timed separately. The first 20 strokes are the cold ones, the last 20
+warm. Times in ms, median / worst over 20:
+
+| | stroke frame | no-stroke frame | folk on the stroke | trees on the stroke | sever | door |
+|---|---|---|---|---|---|---|
+| desert, warm | 0.4 / 2.2 | 0.1 / 0.7 | 0.3 / 0.8 | 0.1 / 1.9 | 0.1 / 0.6 | 0 / 0.5 |
+| snow, warm | 0.7 / 1.2 | 0.2 / 0.3 | 0.4 / 0.8 | 0.3 / 0.6 | 0.2 / 0.4 | 0.1 / 0.1 |
+| desert, cold (first 20) | 0.7 / 5.2 | | 0.5 / 4.3 | 0.1 / 2.1 | 0.2 / 3.0 | |
+| snow, cold (first 20) | 0.9 / 12.5 | | 0.5 / 11.8 | 0.3 / 4.0 | 0.3 / 8.7 | |
+
+So the Sword's own part of a warm stroke's frame is 0.3-0.5 ms, and at worst about 1-2 ms. That is under the ~2 ms
+line, so nothing is spread further: the trees' search and take already have their time box. The cost was in the first
+two strokes of a session, which run the cut's code for the first time (snow: the first stroke's sever 8.7 ms, the
+second's trees 4.0 ms).
+
+**Warm-up.** `FolkCut.warm` is called from `Folk.warm` behind the loading screen, as the trees' search already was.
+- It finds a clear spot 60-200 m from the player and spawns a person and an animal there.
+- They are cut by a One Line of its own. This is not one of the Sword's events, so the door is not told and no village
+  counts them.
+- A real house's halves are made too.
+- Everything falls for 1.5 s and is knocked once, is drawn in the warm-up's two frames, and is then cleared. The house
+  is put back as it was, and so are the counters.
+
+After it, settled, the first strokes cost 2.4 / 6.5 ms in the snow (was 12.5 / 7.9) and 4.4 / 4.4 ms in the desert
+(was 5.2 / 2.5). By the sub-step times, the rest is mostly page pauses: in the same runs, frames with no stroke reached
+4-9.6 ms, and the slow frames' time sits in no Sword step or spreads over unrelated ones (`_villages` 12 ms, `_watch`
+18 ms, a 32 ms step of V8's mark-compact in `--trace-gc`). In the 40-stroke runs after loading without the settle,
+stroke frames of 20-55 ms show up with the plain control at 15-37 ms around them: the page itself is busy there,
+mostly with no Sword step running.
+
+## Where I stopped (paused, 14:08)
+- The pushOut order in folk.js: done and tested (beea768; test part `cleft`).
+- The desert and snow stroke frame (the "up to 8 ms"): done. It was measured right after loading; settled, a warm stroke
+  costs the Sword 0.3-0.5 ms (table above). The cold first strokes are warmed behind the loading screen (88a943b).
+- Nothing half done; nothing open from review 1. The next step is only the merge onto -sword-all (6386222), then
+  `npm run build` before any phys.cjs test (it runs dist/).
