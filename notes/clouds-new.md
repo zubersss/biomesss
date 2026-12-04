@@ -282,3 +282,16 @@ Timings after (prairie, software GPU, ms a run; this run's air box 15 against 19
 compare ratios): pass clouds ground 35.4, 300 m 41.2, 600 m 49.6; history 16.5/16.1/18.4; cloud body 46.8/43.9/49.7;
 seed map 3.4. Against the air box of the same run, as before (body ~3x the air box, the march ~2.4-3.3x).
 no-compile-marks: 0 creations. Unit tests: all nine pass.
+
+## What changed since cec64a7, in plain words
+- A lift held under a tall cloud now heaps it up fully (its top is no longer cut flat).
+- A storm's rain curtains show from far off and reach down to the ground; a storm's cloud is dark grey, near and far.
+- After loading or changing place the near sky is full of cloud at once (no empty quarter growing back for a minute),
+  built from the world's own weather; the menu's Reset no longer blinks the clouds out.
+- Ground shadows toward the sun come from the right clouds; pushed clouds move the way the wind power sends them;
+  cloud rims sparkle less; cloud undersides are a darker flat grey; inside a cloud one sees a few hundred metres.
+Checks on the final head: rehearsals prairie, snow, desert: errors none, 30.00 fps, late frames 0, hitches over 50 ms
+0; no-compile-marks 0 creations (on the build before the last, which changed only a CPU figure: the storm's base
+drop); the load test (cloud-reset.js) ok in the prairie and the test place; all nine node tests pass.
+Not fully fixed: L3 (from above the heaps still read somewhat as domes; darker undersides only) and L2 (prefiltered,
+not the first-contact refinement; the grain at the phone's 10-step level is not measured). The other eight are fixed.
