@@ -124,7 +124,11 @@ ok &= run({ name: 'no stopwatch', frames: 4000, stopwatch: false, expect: (r, st
 {
   const PV = [2.4, 1.1, 0];
   const pv = seen => (g, e) => { e.portal.seen = seen; return baseWork(g, e, 2.5) + (seen && e.portal.scale > 0 ? PV[lv(g, 'portals')] : 0); };
-  ok &= run({ name: 'a doorway in view', frames: 4000, portal: true, ctx: () => {}, model: pv(true), expect: (r, st) => st.portals >= 1 && r.lateWarm <= 5 && r.changesInLastMinute <= 2 });
+  // (and shed first: the first step the governor keeps is the view's)
+  let first = null;
+  ok &= run({ name: 'a doorway in view', frames: 4000, portal: true, ctx: () => {}, model: pv(true),
+    watch: { change(g, k, from, to, why) { if (!first && why === 'kept') first = k.name; }, result: () => ({ firstKept: first }) },
+    expect: (r, st) => st.portals >= 1 && r.firstKept === 'portals' && r.lateWarm <= 5 && r.changesInLastMinute <= 2 });
   ok &= run({ name: 'no doorway in view', frames: 4000, portal: true, ctx: () => {}, model: pv(false), expect: (r, st) => st.portals === 0 && r.lateWarm <= 5 });
 }
 

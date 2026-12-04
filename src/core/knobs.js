@@ -26,7 +26,8 @@ const FAR_GROUND = [3, 6, 9], FAR_HIGH = [0.8, 2, 3], FAR_RANK_GROUND = 0.32, FA
 const HIGH = 150;     // m over the land
 // The view through a doorway: smaller, then a swirl. Ranked only while a view is seen (a doorway of a pair facing the
 // eye, big enough on the picture): otherwise its steps would save nothing, so they are ranked as losing everything.
-const PORTAL_SCALE = [0.75, 0.5, 0], PORTAL_COARSE = [2, 3, 3], PORTAL_LOSS = [2, 7], PORTAL_UNSEEN = [99, 99];
+// Seen, its steps are ranked the cheapest losses of all, so that the view through is shed before anything else visible.
+const PORTAL_SCALE = [0.75, 0.5, 0], PORTAL_COARSE = [2, 3, 3], PORTAL_LOSS = [0.3, 0.8], PORTAL_UNSEEN = [99, 99];
 
 // Whether the levels settled on are remembered per place: not for tests and fixed settings (?nogov, ?res, ?sched),
 // benchmarks (?bench) or the software test GPU, unless asked for with ?govmem=1.
