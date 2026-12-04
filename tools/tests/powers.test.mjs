@@ -410,15 +410,22 @@ check('... where it is not, it is gone in a third of a second', P.bolts[3] === 0
 P.setMap({ cell: 3, n: 1024, size: 3072, solidAt: () => 0, soil: new Float32Array(1024 * 1024 * 4) });
 P.reset(); at(500, 470);
 press(SPACE, 0.5); keep(3000);
-{ const p = Array.from(P.portals); check('space held still: a portal opens at the aim, 12 m across held long, on its own (not linked)', P.form === 'Portal' && p[0] === 500 && p[1] === 470 && p[2] > 11.5 && p[2] <= 12 && p[3] > 0.99 && p[7] === 0 && p[6] === 45 && P.throughPortal(500, 470) === null && near(P.reticle.r, p[2], 1e-4) && P.reticle.kind === SPACE + 1 && B(0).kind === 0, { p, reticle: P.reticle }); }
+{ const p = Array.from(P.portals); check('space held still: a doorway opens at the aim, 12 m across held long, facing the eye, on its own (not linked)', P.form === 'Portal' && p[0] === 500 && p[1] === 470 && p[2] > 11.5 && p[2] <= 12 && p[3] > 0.99 && p[7] === 0 && p[6] === 45 && P.portalPoint(500, 470) === null && !P.portalOpen(0) && near(p[8], Math.PI, 1e-6) && near(P.reticle.r, p[2], 1e-4) && P.reticle.kind === SPACE + 1 && B(0).kind === 0, { p, reticle: P.reticle }); }
 letGo();
 at(531.7, 455.2); press(SPACE, 0.5); keep(400);
 { const p = Array.from(P.portals), cells = [...P.portalCells];
   check('a second held: its exit, linked, a whole number of map cells from the entrance', p[7] === 1 && p[0] === 500 && p[1] === 470 && near(p[4], 531.7, 1.5) && near(p[5], 455.2, 1.5) && cells[0] === 11 && cells[1] === -5 && near(p[4] - p[0], cells[0] * 3, 1e-3) && near(p[5] - p[1], cells[1] * 3, 1e-3), { p, cells });
-  check('... sized by the newest (small, held briefly), nothing through until it is half open', p[2] < 6 && p[3] < 0.5 && P.throughPortal(500, 470) === null, p); }
+  check('... sized by the newest (small, held briefly), facing the eye too, nothing through until it is half open and let go', p[2] < 6 && p[3] < 0.5 && near(p[9], Math.PI, 1e-6) && !P.portalOpen(0), p); }
 letGo(); idle(20);
-{ const p = Array.from(P.portals), w = P.throughPortal(503, 471);
-  check('throughPortal: in the entrance, out of the exit at the same offset; elsewhere, nowhere', p[3] > 0.99 && w && w[0] === 536 && w[1] === 456 && P.throughPortal(500, 470 + p[2] + 0.5) === null && P.throughPortal(533, 455) === null, { p, w }); }
+{ const p = Array.from(P.portals), r = p[2], g0 = P.portalGen;
+  // (the way in at 500, 470 faces +z, toward the eye; the way out at 533, 455 faces +z too: the turn is half a circle)
+  const s0 = P.portalSide(0, 503, 471.5), s1 = P.portalSide(0, 503, 469.5), x = P.portalCross(0, s0, s1, 503, 1, 469.5);
+  const c = P.portalCarry(0, 503, 1, 469.5, 0, -2), out = { ...c };
+  check('a walker crossing the way in from its front, inside the oval, goes through: out of the front of the way out, turned by the pair, its speed kept', p[3] > 0.99 && x && near(s0, 1.5, 1e-5) && near(out.x, 530, 1e-4) && near(out.z, 455.5, 1e-4) && near(out.vx, 0, 1e-5) && near(out.vz, 2, 1e-5) && near(out.turn, Math.PI, 1e-6) && P.portalSide(1, out.x, out.z) > 0, { p, s0, s1, x, out });
+  check('... not beside the oval, nor over its top, nor from behind', !P.portalCross(0, s0, s1, 500 + r + 0.5, 1, 469.5) && !P.portalCross(0, s0, s1, 503, 2.0 * r + 0.5, 469.5) && !P.portalCross(0, -s0, -s1, 503, 1, 470.5), r);
+  const back = P.portalCarry(1, out.x, out.y, out.z, out.vx, out.vz);
+  check('... and the way back out of the way out returns it where it went in (the pair is one turn and its undoing)', near(back.x, 503, 1e-4) && near(back.z, 469.5, 1e-4) && near(back.vz, -2, 1e-5) && back === c, back);
+  check('... no new doorway, no new count (readers keep their sides)', P.portalGen === g0, g0); }
 at(480, 420); press(SPACE, 0.5); keep(1000);
 { const p = Array.from(P.portals), cells = [...P.portalCells];
   check('a third held: the older is gone, the other is now the entrance and the new one its exit', p[7] === 1 && p[0] === 533 && p[1] === 455 && near(p[4], 480, 1.5) && near(p[5], 420, 1.5) && cells[0] === -18 && cells[1] === -12 && near(p[4] - p[0], -54, 1e-3), { p, cells }); }
@@ -430,14 +437,21 @@ idle(45);
 check('... then gone', P.portals.every(v => v === 0) && P.portalCells[0] === 0 && P.portalCells[1] === 0, Array.from(P.portals));
 P.reset(); at(500, 470); press(SPACE, 0.5, [0, 1], 0.6); keep(1000);
 { const p = Array.from(P.portals), d = Math.hypot(p[4] - p[0], p[5] - p[1]);
-  check('space sent away: a pair, the exit 96 m off (15 m + 135 m x 0.6) the way it was sent, on whole cells', P.form === 'Portal pair' && p[7] === 1 && p[0] === 500 && p[1] === 470 && near(d, 96, 2.5) && p[5] < 470 && near(p[4], 500, 1e-3) && P.portalCells[1] === Math.round((p[5] - p[1]) / 3) && p[6] === 45 && near(p[2], 12, 0.01) && p[3] > 0.99, { p, d, form: P.form }); }
+  check('space sent away: a pair, the exit 96 m off (15 m + 135 m x 0.6) the way it was sent, on whole cells', P.form === 'Portal pair' && p[7] === 1 && p[0] === 500 && p[1] === 470 && near(d, 96, 2.5) && p[5] < 470 && near(p[4], 500, 1e-3) && P.portalCells[1] === Math.round((p[5] - p[1]) / 3) && p[6] === 45 && near(p[2], 12, 0.01) && p[3] > 0.99, { p, d, form: P.form });
+  check('... the way in faces the eye, the way out faces on the way it was sent: straight in, straight on out (no turn)', near(p[8], Math.PI, 1e-6) && near(p[9], 0, 1e-6) && near(P.portalCarry(0, 500, 0, 469, 0, -3).vz, -3, 1e-5) && near(P._carry.vx, 0, 1e-5), p); }
 letGo(); idle(2);
-{ tap(LIGHTNING); const t = lastBolt(), out = P.throughPortal(500, 470);
-  check('a bolt that falls in the entrance strikes out of the exit', t && out && t.x === out[0] && t.z === out[1] && t.z < 400, { t, out }); }
-{ tap(MIST); const f = puffs(); check('a puff of mist in the entrance comes out of the exit', f.length === 1 && f[0].x === 500 && f[0].z === +P.portals[5].toFixed(2), { f, p: Array.from(P.portals) }); }
+{ const o = P.portalPoint(500, 470), want = o && { x: o.x, z: o.z }; tap(LIGHTNING); const t = lastBolt();
+  check('a bolt that falls at the foot of the way in strikes out of the way out, a little in front of it', t && want && t.x === want.x && t.z === want.z && t.z < P.portals[5], { t, want }); }
+{ P._puff(500, 472, 4, 0.9, 30, 0, -3); idle(30); const f = puffs();
+  check('a puff of mist drifting through the way in drifts on out of the way out', f.length === 1 && near(f[0].x, 500, 0.5) && f[0].z < P.portals[5], { f, p: Array.from(P.portals) }); }
+P.reset(); at(500, 470); press(SPACE, 0.5, [1, 0], 0.6); keep(1000);
+{ const p = Array.from(P.portals), c = P.portalCarry(0, 500, 0, 469, 0, -3);
+  check('sent to the right: the way out faces right (east), so a walker going in northward comes out eastward', near(p[9], Math.PI / 2, 1e-6) && near(c.vx, 3, 1e-6) && near(c.vz, 0, 1e-6) && near(c.turn, Math.PI / 2, 1e-6), { p, c: { ...c } }); }
+letGo();
 P.reset(); player.z = 100; at(500, 70); press(SPACE, 0.5, [0, 1], 1); keep(1000);
 { const p = Array.from(P.portals), n = (p[5] - p[1]) / 3;
-  check('... sent toward the map\'s edge: the exit kept 10 m inside it, still on whole cells', p[7] === 1 && p[5] >= 10 && p[5] < 13 && near(n, Math.round(n), 1e-4), p); }
+  check('... sent toward the map\'s edge: the exit kept 10 m inside it, still on whole cells', p[7] === 1 && p[5] >= 10 && p[5] < 13 && near(n, Math.round(n), 1e-4), p);
+  check('... while held, nothing goes through it (a doorway dragged about sweeps nothing along)', !P.portalOpen(0), p); }
 letGo(); player.z = 500; at(500, 470);
 P.reset();
 { const h = tap(SPACE), ring = pulses().find(b => b.kind === 15);
