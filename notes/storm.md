@@ -54,7 +54,7 @@ sinks (0.5/s) and rises at the new place. The new clouds may ignore it and read 
 
 ### The cloud marks (`engine._cloudEdits`, see notes/cloud-marks.md)
 
-Every non-empty slot with strength > 0.05 stamps **gathered** cloud each frame: rate 0.08 x strength per second at
+Every non-empty slot with strength > 0.05 stamps **gathered** cloud each frame: rate 0.25 x strength per second at
 its middle, radius min(3000, 600 + radius) m; the whole map's: 3000 m round the eye. The sky's old single rain call
 (world.sky.rainCall, if anything still sets it) stamps the same at its own spot. A storm's gusts are wind brushes with
 mode `GUST = 0.25`: they do **not** push the clouds (keep that rule: the gusts blow for minutes under the storm).
