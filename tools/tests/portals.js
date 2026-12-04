@@ -103,7 +103,9 @@ if (many) {
   await put(x0, z0, yw, 0.05); await still('before');
   const seen = [];
   for (let i = 0; i < 90; i++) {
-    g.player.x -= nA[0] * 0.12; g.player.z -= nA[1] * 0.12; g.player.vx = -nA[0] * 3.6; g.player.vz = -nA[1] * 3.6;
+    // (along the player's own way: the doorway turns it, as it turns the player)
+    const pl = g.player, vl = Math.hypot(pl.vx, pl.vz), dx = i && vl > 0.1 ? pl.vx / vl : -nA[0], dz = i && vl > 0.1 ? pl.vz / vl : -nA[1];
+    pl.x += dx * 0.12; pl.z += dz * 0.12; pl.vx = dx * 3.6; pl.vz = dz * 3.6;
     await h.show(1);
     seen.push([+g.player.x.toFixed(1), +g.player.z.toFixed(1)]);
     if (i === 46) await still('doorway');

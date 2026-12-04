@@ -27,7 +27,7 @@ const views = [
   { name: 'none', set: async () => { await place(10, 0.05); pt[3] = 0; } },
   { name: '10 m', set: async () => { pt[3] = 1; await place(10, 0.05); } },
   { name: '40 m', set: async () => { pt[3] = 1; await place(40, 0.05); } },
-  { name: 'filling', set: async () => { pt[3] = 1; await place(-3.0, -0.15); } },      // (the camera 6 m behind the player: about 3 m in front of the oval)
+  { name: 'filling', set: async () => { pt[3] = 1; await place(1.5, -0.1); } },      // (the camera about 6 m behind the player: some 8 m in front of the oval, which fills the picture)
 ];
 const keep = P.update; P.update = () => P.hint;       // (the powers held still while measuring: the pair stays as made)
 const rows = {};
