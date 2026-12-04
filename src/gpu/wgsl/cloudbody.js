@@ -25,8 +25,17 @@ import { SIM_COMMON } from './sim.js';
 //      width (m), how hard it burns now (per second; 0: none), -, -
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
-// The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m).
-export const CLOUD_BASE = 190;
+// The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m). (190 until build 810:
+// the owner asked for the clouds closer to the ground, "just lower on the map")
+export const CLOUD_BASE = 110;
+// How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
+// see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside. The body's
+// light toward the sun and the march both use it.
+export const CLOUD_EXT = 0.07;
+// How solid a cloud stays round the eye when one flies into it (0..1): 0 thins the near few hundred metres to a see-through
+// ghost (as until build 810), 0.5 lets twice as much through the cap, 1 leaves the cloud its full density (a grey
+// screen). The owner found the clouds see-through.
+export const CLOUD_NEAR = 0.5;
 
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
