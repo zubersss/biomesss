@@ -105,3 +105,33 @@ Work in progress: this file is written as the work goes.
 - **The crossing compare**: two One Lines crossing, in one frame and in two frames (the simulation held so only the
   carve runs): E, G, H, L, S, X, V, F all bit-equal (0 cells differ).
 - Stage times before the half-plane line (software GPU, sched 0, ms; noisy, see below for the after-run).
+
+- **The carve pass** (sword-cost.js `&swc=carve`, software GPU, the pass's own timestamps, ms, three runs each, after
+  the reach early-out; before it they were about 9 x more):
+
+  | stroke | tiles | rects | ms (software) | phone, est. |
+  |---|---|---|---|---|
+  | 60 m (kerf 6 m, drawn only) | 16 | 1 | 1.4 / 1.5 / 2.1 | ~0.01 |
+  | 300 m Heaven Splitter (carved) | 80 | 2 | 11.9 / 8.1 / 11.5 | ~0.04 |
+  | 1500 m line | 444 | 8 | 43.9 / 44.9 / 62.3 | ~0.2 |
+  | whole-map line | 1228 | 23 | 109.5 / 71.4 / 107.7 (one frame) | ~0.4 |
+  | whole-window Leveller | 4096 a frame | 8 a frame | 1428 / 1414 / 1238 over 4 frames | ~1.3 a frame |
+
+  Phone estimate: scaled by the ground-state stage, which costs 614 ms here on the same run and 2.4 ms on the phone
+  (256 x). By that scale every case is inside DESIGN.md 10's 2 ms on the cut's frame. It is an estimate, not a phone
+  measurement: watch "pass: sword cuts" in the benchmark. If the Leveller's frames run over, take fewer tiles a frame
+  (MAX_TILES in cuts.js).
+- **The main pass**: the software GPU does not stamp render passes ('pass: picture' reads 0 there), so its time can
+  only be judged by counts, and by whole frames (8.6 s / 7.6 / 7.5 / 7.8 s for 0 / 1 / 10 / 100 records: noise is
+  larger than any difference). Counts:
+
+  | records in view | passes | draws | triangles added | pieces |
+  |---|---|---|---|---|
+  | 0 | 4 | 70 | 0 | 0 |
+  | 1 | 4 | 72 | +288 | 8 |
+  | 10 | 4 | 72 | +2.2 k | 61 |
+  | 100 | 4 | 72 | +11.2 k | 310 |
+  | inside a 600 m cleft | 4 | 38 | (the land mostly fails under the faces) | 131 |
+
+  Idle: no pass, no draw, no upload, no CPU work. Alive: 2 draws and the pixels of slots and caps; the land skips the
+  pixels under the lids. A carve frame adds 1 compute pass (2 dispatches) and 8 copies per rect.
