@@ -89,6 +89,15 @@
   .tc-fly.flying { background: #9fd8ff; color: #10131a; border-color: #fff; box-shadow: 0 0 12px #9fd8ffaa; }
   .tc-wind { --pc: #8fe3d2; } .tc-fire { --pc: #ff9a4a; } .tc-water { --pc: #6db6ff; } .tc-gravity { --pc: #b998ff; } .tc-ice { --pc: #d6f4ff; }
   .tc-lightning { --pc: #fff27a; } .tc-mist { --pc: #c4ccd8; } .tc-growth { --pc: #7fe06a; } .tc-time { --pc: #f4d27a; } .tc-space { --pc: #9fa8ff; }
+  /* the Sword: its button (lit while chosen, red while a release would cancel), the realms' colours, the super halo */
+  .tc-sword { --pc: #f2f6ff; padding: 6px; color: var(--pc); border-color: #f2f6ff88; }
+  .tc-sword.on-sword { background: var(--pc); color: #10131a; border-color: #fff; box-shadow: 0 0 12px #f2f6ffaa; }
+  .tc-sword.on-sword.tc-r2 { --pc: #ffd56a; box-shadow: 0 0 12px #ffd56aaa; }
+  .tc-r1 { --pc: #e8f0ff; } .tc-r2 { --pc: #ffd56a; }
+  .tc-sword.cancel, .tc-sword.on-sword.cancel { background: #ff5a4a; border-color: #fff; box-shadow: 0 0 14px #ff5a4aaa; }
+  .tc-ab.tc-r2.tc-super::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 1.5px dashed #ffd56a; box-sizing: border-box; pointer-events: none; }
+  .tc-realm { font: 700 13px system-ui; color: var(--pc); } .tc-realmbtn { border-color: color-mix(in srgb, var(--pc) 60%, transparent); }
+  .tc-size.tc-r1 .tc-sizeknob { background: #e8f0ff; } .tc-size.tc-r2 .tc-sizeknob { background: #ffd56a; } .tc-size.tc-r2.whole { border-color: #ffd56a; }
   .tc-page { color: #fff; border-color: #ffffff66; display: flex; align-items: center; justify-content: center; }
   .tc-dots { display: flex; gap: 3px; } .tc-dots i { width: 5px; height: 5px; border-radius: 50%; background: #ffffff55; } .tc-dots i.on { background: #fff; }
   /* choosing a power: four small buttons; the chosen one is filled with its colour */
