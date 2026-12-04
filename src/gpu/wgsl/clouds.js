@@ -1,4 +1,4 @@
-import { FRAME, SKY } from './common.js';
+import { FRAME, SKY, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './common.js';
 // The clouds: a layer of them over the whole world, from a map of the weather and small noise pictures (the way
 // Horizon and Nubis do it), and the simulation's air box worked into it (vapour the land and the powers send up,
 // smoke, the cloud a lift or a storm makes). Marched along each line of sight at a quarter of the picture's size,
@@ -134,7 +134,7 @@ fn stormAt(p : vec2f) -> Storm {
   let d = length(rel) / R;
   o.cov = S * (1.0 - smoothstep(0.25, 0.7, d));
   o.near = S * (1.0 - smoothstep(0.6, 1.6, d));
-  o.base = F.sky[3].x - 450.0 * S * (1.0 - smoothstep(0.0, 0.8, d));
+  o.base = F.sky[3].x - ${CLOUD_STORM_DIP}.0 * S * (1.0 - smoothstep(0.0, 0.8, d));
   o.top = F.sky[3].x + 600.0 + 3800.0 * S;
   let ad = length(rel - F.wind.xy * R * 0.6) / (R * 1.5);
   o.anvil = smoothstep(0.45, 0.85, S) * (1.0 - smoothstep(0.45, 1.0, ad));
@@ -201,7 +201,7 @@ ${marks ? `  // (the powers' marks: gathered cloud fills in the clear sky, and w
   let thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
   let thickD = 230.0 + 220.0 * smoothstep(0.3, 0.9, w.field);
   let thick = mix(thickC, thickD, deck);
-  let base = F.sky[3].x - (w.reg - 0.5) * 260.0 + (wm.a - 0.5) * 50.0 - 120.0 * deck - 260.0 * hk;
+  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deck - ${CLOUD_HOLE_DIP}.0 * hk;      // (at most CLOUD_DIP under it, but at a hole)
   let top = base + thick;
   // (the base's ramp, spread over at least the sample's reach up and down, about its own middle: what it takes from
   // above the base it gives below it, so a cloud keeps its mass and its flat look; see soft)

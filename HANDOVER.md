@@ -14,7 +14,7 @@ The full record is NOTES.md, "Sand and snow back to 5 ms, the powers mark the cl
 - **Cloud marks as published** (reworked at f36d6f3 after the review workflow's findings): two shader forms, marks
   last minutes (EDIT_TAU 300, EDIT_LIN 1200), fading on a 2 s tick, 12 stamps (heat, crush, slam, lift, gather,
   gale, great whirl, wide rain, wide freeze, black hole, called storm, time back and fast). cloud-edits.js's
-  pictures show a hole burnt in a grey deck 600 m ahead. Cloud height untouched (afar-1).
+  pictures show a hole burnt in a grey deck 600 m ahead.
 - **Not yet done from the reviews** (none blocks play): sim.js nits (`REST_STAGES` unused; 'sand and snow' still
   listed in `restOk` and `seen`; the comment near line 51 on water depth's cost); the 1 MB copy after a painting is
   untimed; a heal does not lower the bound (the marked shaders stay on until the bound fades); paint and copy only
@@ -114,7 +114,9 @@ The owner asked to compile everything finished into a playable link and stop eve
   6. After the last merge: an integration-review session (how the merged packages interact) and a look-panel
      session (pictures of the published build against the new one, every place). Fix what they confirm.
   7. Regression, fold `notes/*.md` into NOTES.md (as round 1's were), update this file, publish.
-- The cloud height (afar-1) is a taste question for the owner: do not change it.
+- The cloud height (afar-1): answered by the owner on 2026-12-04 ("way too high, bring them down relative to the
+  ground"): the base came down to 370-490 m over the ground (`CLOUD_LIFT`, `CLOUD_BASE_K` in wgsl/common.js). Higher
+  or lower from here is one figure; ask the owner how it looks.
 
 ## Coordinator changed (2026-12-03 10:40 UTC)
 A new coordinating session, `session_01R5Bri2bX21ZErPTnAC9z8G`, took over from `session_01XG1DZ5MJv2pKy4j7GKba5H`

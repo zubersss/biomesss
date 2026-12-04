@@ -3447,7 +3447,7 @@ field where they are, and what they did stays in a map of its own that the cloud
   never under it and is 0 only when the map is. The two must stay apart: the version that faded on every painting
   and rounded down lost a step a painting, so any power held anywhere healed every other mark four times too fast.
 - **Who reads:** the cloud field (how much cloud stands and how deep, and the storm's tower and anvil with it; never
-  where the cloud base is: the cloud height is untouched, afar-1 is still the owner's question), the rain curtains
+  where the cloud base is), the rain curtains
   under a storm, and the cloud shadow on the ground, since it marches the same field. The map is read where the
   world is, not where cloudMove has moved the clouds from: a whirl turns cloud round a mark that stays over the
   power, and the black hole winds cloud into the ring it has cleared.
@@ -3470,6 +3470,20 @@ field where they are, and what they did stays in a map of its own that the cloud
   after Reset). Passed on the published code (f36d6f3, software GPU, 860 s): the hole 0.696 after 2 s of
   heat with the bound at 0.696 exactly, still 0.696 after a lift was held 1 s beside it (gather 0.318), 0.246 after
   1.7 s of time turned back, everything 0 and the plain shaders back after Reset, 0.10 after half a second of gale.
+
+**The clouds brought down** (the owner, an hour after build 434, with a picture of the desert,
+tools/workflows/owner-434-desert-clouds.jpg: "The clouds are way too high bring them down relative to the ground".
+That answers afar-1, the taste question kept open since round 1.) The base was the clouds' ground + 300 + 0.45 x the
+place's figure: 1090 m over the desert, 820 the prairie, 770 the snow, 730 a plain map. It is now + 230 + 0.15 x
+(`CLOUD_LIFT`, `CLOUD_BASE_K` in wgsl/common.js): 490, 400, 390, 370. What hangs under the base came down in
+proportion, or a deck, a storm's middle or a black hole's would have lain on the ground: the regions' own rise and
+fall 260 -> 160 m, a deck's 120 -> 80, a storm's middle 450 -> 260 (`CLOUD_STORM_DIP`), a black hole's 260 -> 160
+(`CLOUD_HOLE_DIP`); the layer's floor is the base less `CLOUD_DIP` (190) and those two, one set of figures for the
+engine, the march and the ground's cloud shadow (common.js). How deep the clouds grow is unchanged. These are
+numbers in the shaders' text, nothing else: the plain cloud shaders are no longer build 426's to the letter, but
+their shape is. What follows from it: a cloud overhead is about twice as wide in the picture; a flyer meets the
+clouds at 300 to 500 m; in the snow world more of the ranges stand in and over them; a mark burnt 600 m ahead stands
+35 degrees up, not 54.
 
 **Full screen by itself.** The page goes full screen and landscape at the first touch (a browser lets a page ask
 only from a touch), and again at the next touch after anything drops it out. The menu's button turns it off and on

@@ -4,7 +4,7 @@ import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } f
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { Sim } from './sim.js';
-import { FRAME_FLOATS } from './wgsl/common.js';
+import { FRAME_FLOATS, CLOUD_LIFT, CLOUD_BASE_K, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { TERRAIN_PAINTED } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
@@ -594,7 +594,7 @@ export class Engine {
     // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
     // (the heaped clouds' base: lower than each place names, so that a flyer, held under 1400 m over the sea, can fly
     // into them and over the decks; the place's own figure still sets which places have them higher)
-    const base = this.groundMean + 300 + 0.45 * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - 280 - cam.y, 0) / Math.max(sd[1], 0.12);
+    const base = this.groundMean + CLOUD_LIFT + CLOUD_BASE_K * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
     u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
@@ -629,7 +629,7 @@ export class Engine {
     // the cloud layer's floor and top (as cloudFloor/cloudTopMax had them), whether any power moves the clouds over
     // it, whether any bolt is in flight
     const storm = u[403], hole = u[171];
-    r[36] = base - 280 - Math.max(450 * storm, 260 * hole);
+    r[36] = base - CLOUD_DIP - Math.max(CLOUD_STORM_DIP * storm, CLOUD_HOLE_DIP * hole);
     r[37] = base + 140 + Math.max(Math.max(u[397], 2600 * ss(0.15, 0.6, u[395])), 600 + 3800 * storm) + 60;
     let moves = hole > 0;
     for (let i = 0; i < 4; i++) {
