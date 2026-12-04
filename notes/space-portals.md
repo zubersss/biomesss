@@ -53,3 +53,44 @@ going in".
 Passes +1 (portal picture) when in view; draws +2 (terrain, sky) +1 (oval); terrain pieces in the cropped frustum;
 pixels: the texture's (0.13 MP / 0.06 MP) against the picture's; the second frame UBO upload (1.8 KB) on frames
 that draw it; CPU: a second LOD select. Knob `portals` in src/core/knobs.js: full, low, swirl.
+
+## Design chosen (after the panel, two agents: the view through; passage and physics)
+
+Changed from the draft, by the panel:
+- Facing from the eye's way, not from portal-to-player: yawA = camYaw + pi (faces the eye); a slid exit faces the
+  slide's way (from camYaw too), so a straight-away flick gives dYaw = 0 exactly; a sideways one +-90 deg. A held
+  portal follows the aim and its facing each frame; fixed when let go.
+- Oval: half-width r, height 2.2 r (taller than wide), foot at the ground under its middle (gA, gB kept in the data).
+- Back side: nothing passes (the ring and a dim swirl from behind). Water and sand ignore sides (a disk at the foot).
+- Passage by signed distance to each portal's plane (unchanged by window moves), crossing front-to-back inside the
+  oval; carried exactly (x, z by T, velocity and yaw turned by dYaw, y by gB - gA, kept above ground), no push and no
+  leap; no passage while the portal is held. The camera carried by the same T (its yaw, soft-follow point, height),
+  then rebuilt at once (no one-frame pop); the camera crossing on its own is carried when it crosses (the figure is
+  drawn in the portal view meanwhile).
+- No garbage: throughPortal's per-hit arrays replaced by a cross/carry API writing into one scratch object.
+- Folk keep one signed distance each; GPU particles cross the plane in the particle stage; bolts strike out of the
+  other if aimed into a band at the doorway's foot; mist puffs by the crossing test.
+- The simulation's carrying stays a cell-for-cell translation of a disk (0.6 r) centred on the foot (exact, rest
+  gating and window moves unchanged); its uniform's second vec4 becomes (yawA, yawB, di, dj).
+- The old hole painted on the ground (painted.js) and the ground ring glints go (shared file painted.js: listed).
+
+The view through: (a) a second render from the carried eye, with these must-haves:
+- the portal picture sized each frame to the oval's box on screen x 0.75, capped at half the picture (so the
+  resolution knob sheds it too), via the viewport, into colour (hdr) and depth targets made at load;
+- an off-axis projection cropped to that box, with the near plane slanted onto the exit's plane in reversed depth
+  (row2' = row3 - a C, a chosen so the far land stays in front of the slanted far plane);
+- a second TerrainLOD (heights, window and detail kept in step with the main one), range0 x 2, selected with the
+  cropped matrix (few pieces for a small oval);
+- a second frame-uniform buffer: a copy with the camera, viewport, lod.x/z, misc.w, camRight/camUp xyz replaced,
+  and the forest let-go raised so forests are painted as crowns (trees nearly free), written only on frames that draw;
+- draws: terrain (water, far land), a portal sky pipeline (made at load), the player's figure;
+- clouds: from the main cloud picture through three rows of the main camera's projection stored in reserved frame
+  slots (420..431), zero outside it; elsewhere the flat cloud layer from the world-space shadow map, blended;
+- the oval drawn FIRST in the main pass (a fan, no discard, depth written) so what lies behind it is not shaded;
+- a swirl when unlinked, from behind, under ~32 px or past ~300 m, and at the knob's last step;
+- knob `portals`: full (x0.75) -> low (x0.5, range0 x 3) -> swirl; ranked only while a portal is in view.
+Rejected: a height-field march in the oval (about 200 loads a pixel, cannot reuse the ground's look, pops on
+stepping through), a blend (no gain), a cube or panorama (no parallax, dearer), half-rate reprojection (uneven frames).
+Estimate (to measure): +1 pass, +3 draws and the oval; 60-150 pieces at 40 m; pixels at most 0.56 of the oval's,
+capped at 0.16 MP; about 0.3-0.8 ms on the phone at 40 m, near break-even at 10 m (the main pass skips what the
+oval hides).
