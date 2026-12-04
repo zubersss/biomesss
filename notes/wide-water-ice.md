@@ -82,3 +82,17 @@ the weather's rain. No shader was restructured: SKY2D lost a loop.
   nobody. Before, ice stopped at 50 m.
 - Left: wet-weather particles weigh the sky map's rain by 1300, so wide rain hits the particle budget (it is capped
   by the budget); the cold snap's snow stays full until its 2.5 s are up instead of fading with the pulse (cosmetic).
+- rest A/B (tools/tests/rest-ab.js, prairie: rain over 300 m and the whole map through slot 3, a 300 m flood, a
+  400 m freeze with its snow): every field bit for bit the same with tiles resting and not ("allSame": true).
+  no-compile.js on this branch: PASS, 0 creations at every level.
+
+## What the owner's Quick check should show
+
+No change from the Water and the Ice: the benchmark's casts keep their old sizes (benchArea maps the old slider
+places, all 50 m or under, so they pour and freeze as before). The storm's changes are in notes/storm.md.
+
+## Not finished
+
+- Pictures of the snow place (water and ice), 1500 m, slid ice wall and tapped ice beyond 50 m, and the desert's ice
+  were not taken; a minute-long whole-map cloudburst (the flooding of low ground) was not run (12 s runs only).
+- Plants frosting under a wide freeze not checked in a picture.
