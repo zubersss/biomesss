@@ -41,7 +41,22 @@ branch's (checked by importing both modules and comparing the strings).
 - `place-change.js ?place=prairie&govmem=1&marks`: ok, 0 leaked at every change, marks live in every place when it
   was left.
 - Earlier, on 43c405f: place-change ok (leaked 0); cloud-edits ok after the rewind fix.
-- Unit tests, `move-harness --check`, the three rehearsals: see the report.
+- `cloud-forms.test.mjs` (the development branch's guard on the two forms): its allowance of swapped lines raised
+  from 4/3 to 6/5 for the three gathered-heap lines (thickC's let/var, the base line reading deckB, the thickness
+  line); the plain forms still must not mention the marks.
+- Unit tests (flight, powers, governor, lod, makerect, bench-costs: 27 bytes a frame), `move-harness --check`: pass.
+  Rehearsals `bench-dry check` (prairie, desert, snow): errors none, 0 hitches; `bench-dry costs`: costs check ok.
+- Cost on the software GPU (`cloud-marks-cost.js`, prairie start looking up a little, GPU timestamps, 3 alternating
+  rounds of 12 frames): the marked march / the plain one = **1.089** (each round +8 to +10 %); the history pass
+  (which draws the shadow band) 1.23 (about +6 ms of 280 ms in software: its 8 samples a texel each read the map);
+  painting one heat mark's box: 1.6 ms a painting in software (5 paintings in 12 frames). The march is under the
+  1.1 asked about; the box painting is in anyway, since it is the larger saving on the phone (fragments and bytes).
+- Pictures with the powers (post-merge): a storm with heat in its middle gets a clear gap right through it
+  (`storm-heat-hole-dev.jpg`); the black hole swallows the deck overhead (`black-hole-up-dev.jpg`); a hole burnt over
+  the player, looking down wind, against the same moment with the marks hidden (`hole-1-3-5min-vs-plain-dev.jpg`):
+  at 1 min (0.7 km down wind) a blue gap at the top of the frame, at 3 min (2.1 km) an obvious gap in the middle,
+  at 5 min (3.3 km, bound 0.16) nearly healed. With the base now 370-490 m, a camera 400 m up is inside the layer
+  (all mist): the lift was looked at from 150 m (the gap ahead fills with heaped cloud).
 
 ## Costs (true on any device)
 | | 43c405f | development branch | this branch |
@@ -56,8 +71,8 @@ where they are in the world (as the weather they sit in does).
 
 ## Pictures (`notes/cloud-marks/`, top before, bottom after unless said)
 Pre-merge (43c405f, the old cloud height): `prairie-heat-hole-from-ground.jpg`, `prairie-heat-hole-300m.jpg`,
-`prairie-lift-heap-300m.jpg`, `desert-heat.jpg`, `snow-heat.jpg`. Post-merge ones are named with `-dev` (see the
-report for which exist).
+`prairie-lift-heap-300m.jpg`, `desert-heat.jpg`, `snow-heat.jpg`. Post-merge (the clouds brought down):
+`storm-heat-hole-dev.jpg`, `black-hole-up-dev.jpg`, `hole-1-3-5min-vs-plain-dev.jpg` (left marked, right hidden).
 
 ## Not done
 - Optional: steam or smoke reaching the cloud base leaving a lasting puff. The air box lives on the GPU and the CPU
