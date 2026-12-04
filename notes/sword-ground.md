@@ -208,7 +208,8 @@ of a 600 m Heaven Splitter: exact walls, the sky through the opening, the player
 prairie-leveller (the shelf's cap with planing lines), prairie-whole-map-after-move (a whole-map line running on into
 new ground after a window move), prairie-pending (a pending cut's pale hairline), desert-range-split (the range cut to
 its foot, strata in the walls), desert-water-parted, desert-water-closed, desert-sand-12s, snow-oneline-2m,
-snow-splitter-rim, snow-inside-cleft-3m, snow-leveller.
+snow-splitter-rim, snow-inside-cleft-3m, snow-leveller, prairie-rewind-0s and prairie-rewind-2s (a rewind bubble over the
+far half of a slit: that half closes pixel by pixel, the near half stays).
 
 ## What the owner's Quick check should show
 
@@ -232,5 +233,4 @@ cut nothing of this package runs (no pass, no draw, no upload).
 - LOD over cuts (above): the land's coarse mesh sags round carved cuts seen from the air, and shows bits of its own
   trench from deep inside a cleft. A later package, queued by the coordinator.
 - 30 s of sand in a test (12 s measured; `&sandlong` runs to 30 s, too slow here).
-- The rewind picture and the slope-from-downhill picture were not taken (the scenes exist in sword-cuts.js: `rewind`;
-  the slope check was judged from the range split and the hill pictures only).
+- The slope-from-downhill picture was not taken as its own scene (judged from the range split and the hill pictures).
