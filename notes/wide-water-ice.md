@@ -71,3 +71,14 @@ Counted:
 Risks for the phone: a whole-map rain or freeze makes the water, ground and particle stages work everywhere for as
 long as it is held and the water runs on afterwards; the governor's simulation and particle knobs shed this as for
 the weather's rain. No shader was restructured: SKY2D lost a loop.
+
+## Review of the diff (one adversarial reviewer, code only)
+
+- Fixed: wide rain beyond 50 m (kind 7) did not feed a storm let go (the storm still looked for kind 3): it does now
+  (tested). Footprints could flip sign under a cloudburst (`tread *= 1 - dt (... + rain 300)` below zero past
+  ~0.1 m/s): clamped at 0.
+- For folk-blame (not changed here): src/game/folk.js skips only brushes wider than 400 m, and a kind-5 brush is harm,
+  so a freeze or cold snap of 50..400 m freezes every house and person in it, while one wider than 400 m freezes
+  nobody. Before, ice stopped at 50 m.
+- Left: wet-weather particles weigh the sky map's rain by 1300, so wide rain hits the particle budget (it is capped
+  by the budget); the cold snap's snow stays full until its 2.5 s are up instead of fading with the pulse (cosmetic).

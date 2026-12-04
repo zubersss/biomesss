@@ -367,7 +367,7 @@ export class Powers {
           else if (md > 1.5) feed += Math.min(1.6, 0.05 * s) * over;                                                                      // a gather
           else if (md > 0.5) wear += Math.min(10, 1.6 * s) * over;                                                                        // a slam
         }
-        else if (kind === 3 && k === 0 && md < 0.5 && still && r >= 12) feed += 2 * Math.min(1, last) * over;                            // wide rain
+        else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) feed += 2 * Math.min(1, last) * over;            // wide rain (beyond 50 m the Water's rain is kind 7)
         else if (kind === 5 && still && r >= 12) wear += 3 * Math.min(1, md) * over;                                                      // a wide freeze
       }
       // the black hole swallows a storm within the reach it clears the sky in

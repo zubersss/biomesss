@@ -239,6 +239,9 @@ const lifeLost = (act, secs = 2) => { P.reset(); at(500, 470); press(LIGHTNING, 
   check('a storm let go loses a second of its life a second', near(calm, 2, 0.05), calm);
   check('... a gale over it tears at it (45 m/s: nine times as fast); strong heat under it burns it off faster still; a crush wears it down', near(gale, 18, 0.5) && near(heat, 26, 0.6) && near(crush, 2 + 2 * 2.4 * 5.5, 0.6), { gale, heat, crush });
   check('... a lift under it feeds it (its life runs back up, two seconds a second); heat a kilometre off does nothing to it', lift === 0 && near(fed, 4, 0.3) && near(farHeat, 2, 0.05), { lift, fed, farHeat }); }
+{ P.reset(); at(500, 470); press(LIGHTNING, 0.4); keep(5200); letGo(); idle(300); const st = P._storms[0], l0 = st.left;
+  press(WATER, areaFor(300, WATER)); keep(2000); const rained = +(st.left - l0).toFixed(2), form = P.form; letGo();
+  check('... rain held over it beyond 50 m (the Water\'s rain from the sky) feeds it: it loses its life slower than the two seconds it would (and gains once the rain is full)', form === 'Rain' && rained > -1.2, { form, rained }); }
 { P.reset(); at(500, 470); press(LIGHTNING, 0.4); keep(5200); letGo(); const st = P._storms[0];
   tap(TIME); const l0 = st.left; idle(60); const stopped = +(l0 - st.left).toFixed(3);
   check('where time is stopped a storm\'s life stands still (and it strikes no more)', stopped < 0.06, stopped);
