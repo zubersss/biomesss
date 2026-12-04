@@ -94,7 +94,7 @@ if (want.includes('carve')) {
   };
   out.carve = {};
   for (const [name, mk] of Object.entries(cases)) {
-    const ms = [], picMs = [], fr = [];
+    const ms = [], picMs = [], fr = [], ref = {};
     for (let rep = 0; rep < 3; rep++) {
       E.sim.reset(); clearSword(); await one(); await new Promise(r => setTimeout(r, 150));
       acc.fill(0); cnt.fill(0);
@@ -102,9 +102,11 @@ if (want.includes('carve')) {
       await one(); await new Promise(r => setTimeout(r, 200));
       const i = T.index(slot), j = T.index('pass: picture');
       ms.push(+acc[i].toFixed(3)); fr.push(cnt[i]);
+      // (known stages in the same frames, for a ratio to the phone: ground state 2.4 ms, light 0.2 ms, wind 0.2 ms there)
+      for (const st of ['ground state', 'light', 'wind']) { const q = T.index('sim: ' + st); if (cnt[q]) (ref[st] ||= []).push(+(acc[q] / cnt[q]).toFixed(2)); }
       picMs.push(+(acc[j] / Math.max(1, cnt[j])).toFixed(2));
     }
-    out.carve[name] = { msTotal: ms, frames: fr, tiles: E.cuts.stats.tiles, rects: E.cuts.stats.rects, pictureMs: picMs };
+    out.carve[name] = { msTotal: ms, frames: fr, ref, tiles: E.cuts.stats.tiles, rects: E.cuts.stats.rects, pictureMs: picMs };
   }
 }
 if (want.includes('fields')) {

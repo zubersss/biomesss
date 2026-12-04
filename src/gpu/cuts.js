@@ -50,6 +50,9 @@ export class Cuts {
     this.planes = new Float32Array(20);
     this.facesGen = -1; this.facesDetail = -1; this.count = 0;
     this.capMax = null;                       // the highest built ground in each 64 m tile of the window
+    // the tiles one frame's carve may take (at most MAX_TILES): a rule bigger than that, such as a whole-window
+    // Leveller, is spread over more frames
+    this.frameTiles = MAX_TILES;
     this.stats = { carveFrames: 0, rules: 0, tiles: 0, rects: 0, pieces: 0, rebuilt: 0 };
   }
 
@@ -281,7 +284,7 @@ export class Cuts {
     while (this.qCount && nR < MAX_RULES) {
       const slot = this.qHead, rs = this.qRs[slot], re = this.qRe[slot];
       let need = 0; for (let i = rs; i < re; i++) need += this._tilesOf(i);
-      const whole = budget + need <= MAX_TILES && nRects + (re - rs) <= FRAME_RECTS;
+      const whole = budget + need <= this.frameTiles && nRects + (re - rs) <= FRAME_RECTS;
       if (!whole && nR > 0) break;
       // the rule's data, at index nR
       const q = this.qRule, b = slot * 16, rd = this.ruleData, o = nR * 16;
@@ -290,7 +293,7 @@ export class Cuts {
       let i = rs;
       for (; i < re; i++) {
         const t = this._tilesOf(i);
-        if (budget + t > MAX_TILES || nRects >= FRAME_RECTS) break;
+        if (budget + t > this.frameTiles || nRects >= FRAME_RECTS) break;
         budget += t;
         const r = this.qRect, rb = (i % Q_RECTS) * 4;
         const ti0 = Math.floor(r[rb] / tc), tj0 = Math.floor(r[rb + 1] / tc), ti1 = Math.min(T - 1, Math.ceil(r[rb + 2] / tc) - 1), tj1 = Math.min(T - 1, Math.ceil(r[rb + 3] / tc) - 1);
