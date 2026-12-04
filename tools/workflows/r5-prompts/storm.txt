@@ -1,0 +1,34 @@
+You are the implementing session for the work package `storm` of biomesss, round 5. Read
+tools/workflows/r5-prompts/common.txt first (the owner's words, who owns what, the rules), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-storm.
+
+The owner asked for "a storm power option that you can make storms with". Today the Lightning power, held still,
+already makes a thunderstorm (rain over the area, bolts, a gusty wind; powers.js `i === LIGHTNING`), but it is
+named for its bolts, reaches 50 m, and is gone the moment the thumb lifts. Goal: it becomes the Storm power.
+
+- The name the player sees is "Storm" (NAMES, the button's icon: a cloud with a bolt, the hints, the toast).
+  Internal names and the bench script's power numbers may stay.
+- Held still: a storm builds over the area, at any size from a few metres to the whole map: cloud gathers and
+  darkens over it, rain falls, bolts strike in it, gusts blow; the longer it is held the stronger it gets.
+- It lasts. Let go, the storm stays where it was made and lives by itself for a good while (decide: about a minute
+  or two, weakening toward its end), drifting with the wind, raining and striking, so that the player can make a
+  storm, walk away, and make another. Several at once, as many as the phone affords (the sky's storm uniform holds
+  one today: engine.skyFx.storm, frame uniforms 400..403): decide the number by cost, and what happens when one more
+  is made. The menu's Reset clears them (engine.resetSky).
+- The whole map: one storm over everything: a dark sky, rain everywhere, bolts round the player.
+- Slid: chain lightning, as today (bolts one after another that way). Tapped: one bolt, as today.
+- Rain, light and sound under the storm must hold up at every size: the streaks, the dimmed light, wet ground,
+  thunder (src/audio/sound.js).
+- The clouds are being replaced by another package, so the storm must not depend on the present cloud shaders:
+  drive the sky through data only (the storm call and the marks' stamps: a called storm gathers cloud in
+  engine._cloudEdits), and write the exact interface you leave (how many storms, their place, size, strength, age)
+  in notes/storm.md under "Interface for the clouds". With the present clouds it must already look like a storm.
+- Wide rain is also made by the Water power (package wide-water-ice): if both need the sky's rain call, keep
+  world.sky's fields as they are and combine callers where they are copied in src/main.js, in the smallest way.
+
+You own: the LIGHTNING branch of src/game/powers.js (held, slid, tapped), `WIDE[LIGHTNING]`, NAMES[5] and the
+power's icon and texts, the storms' life on the CPU side, the sky's storm call (src/main.js, engine.skyFx.storm and
+its uniforms), its lines in tools/tests/powers.test.mjs, tools/tests for it.
+Do not touch: the other powers' branches; the clouds' march and shadow shaders (src/gpu/wgsl/clouds.js) beyond a
+figure the storm needs, and then say so.

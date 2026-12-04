@@ -56,15 +56,25 @@ const TAP_MS = 240;          // released sooner than this: a tap
 const GROW_S = 2.2;          // seconds for a held power to reach full strength
 const REACH = 150;           // how far the aim may be from the player, m
 const R_MIN = 4, R_MAX = 1500;
-export const LIMIT = 50;     // every power but the wind reaches 50 m at most: the whole slider runs from 4 m to that
-export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wind only)
+export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: its whole slider runs from 4 m to that
+export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
+// Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
+// the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
+export const WIDE = [true, false, false, false, false, false, false, false, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep)
 
 // Radius in metres for a place on the size slider (0..1) and a power: each step along it multiplies the size.
-// The wind goes from 4 m to the whole map; every other power from 4 m to 50 m.
-export function radiusOf(area, power = 0) { return power === 0 ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
-export function sizeLabel(area, power = 0) { if (power === 0 && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
+// A wide power goes from 4 m to the whole map; every other power from 4 m to 50 m.
+export function radiusOf(area, power = 0) { return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
+export function sizeLabel(area, power = 0) { if (WIDE[power] && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
+
+// The place on the size slider that gives a radius: the inverse of radiusOf, for the power as it is now.
+export function areaFor(r, power = 0) { const t = Math.log(Math.max(r, R_MIN) / R_MIN); return WIDE[power] ? Math.min(t / Math.log(R_MAX / R_MIN), 0.999) * WHOLE : clamp(t / Math.log(LIMIT / R_MIN), 0, 1); }
+// The benchmark's scripts give sizes as places on the slider of the time they were written, when only the wind was
+// wide (4 m .. 50 m for the rest): the place on today's slider that gives the same size in metres, so that a Quick
+// check goes on measuring the same casts as the builds before it.
+export function benchArea(area, power = 0) { return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power); }
 
 const PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];      // brush slots for taps, strikes, rings and winds let go (slot 0 is the held power)
 const STRIKE_S = 0.2;                            // how long a lightning strike heats the ground, s
@@ -353,7 +363,7 @@ export class Powers {
   update(dt, input, player, aim, camYaw, mapSize) {
     const c = input.cast, sel = input.sel, area = input.area;
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;           // the power the size is for
-    const whole = pw === WIND && area >= WHOLE;
+    const whole = WIDE[pw] && area >= WHOLE;
     // the middle of the area: the aim, kept within reach; the whole map has its middle in the middle
     // (the reach is measured along the ground, so a flyer a few hundred metres up can cast at the ground below)
     let ax = aim.x, az = aim.z;

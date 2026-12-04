@@ -1,0 +1,37 @@
+You are the implementing session for the work package `bloom` of biomesss, round 5. Read
+tools/workflows/r5-prompts/common.txt first (the owner's words, who owns what, the rules), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-bloom.
+
+The owner's words on this: "the growth should be more powerful full bloom even where plants shouldn't grow and it
+looks weird when its full sized make it better".
+
+Start by seeing it as the owner does: cast Bloom (power 7; kind 9 in the simulation) held at full for a good
+while at its largest size, in the prairie (meadow, burnt ground, bare soil, a village street, a lake shore), the
+desert (dunes, rock, the dry lake) and the snow (snowfield, rock, ice), and take pictures from the ground and from
+100 m up. Write down what is weak and what looks weird before you change anything. Two readings of "it looks weird
+when its full sized" are possible: the area at its largest size (a hard round edge, an even carpet, no variety,
+plants popping in), or the plants when fully grown (their size, shape or colour once grown). Check both and fix
+what you find.
+
+Goals:
+- More powerful: held, it brings everything to full growth quickly: grass to its full height, flowers thick and in
+  full flower, the giant blooms where the place has them, burnt and felled trees back, and (decide what the engine
+  can afford and what looks best) new growth where there was none.
+- "Even where plants shouldn't grow": on sand, rock, snow, ice, dry lake beds, burnt ground, streets: full bloom
+  everywhere the power is held. Find what limits growth today (the as-built maps `orig` and `kind`, the flowers map
+  `B`, the grass `Gr`, the ground kinds, damp, snow cover: src/gpu/sim.js and src/gpu/wgsl/sim.js; the places'
+  bloom and bloomKind maps: src/world/places/*.js) and lift those limits for the power. Under water nothing needs
+  to grow.
+- It looks right at full size: grown areas have variety (kinds, heights, colours, patches and gaps as a real
+  meadow has), a soft ragged edge and no round stamp, growth that spreads outward instead of popping in, and they
+  fit the place (desert flowers in the desert, alpine ones in the snow).
+- The whole map: with `WIDE[BLOOM]` on, the slider reaches the whole map: everything in the window blooms. Check
+  what the flowers, the grass and the trees cost when all of the window is in full bloom (draws, triangles, the
+  plants' passes), and keep it playable: thin with distance or with the governor rather than refuse to grow.
+- Slid (Wild growth) and tapped (Burst of bloom) follow: their reach is cut at LIMIT today.
+
+You own: the BLOOM branch of src/game/powers.js (held, slid, tapped), `WIDE[BLOOM]`, its lines in
+tools/tests/powers.test.mjs, the growth stages of the simulation, how grown flowers and grass are drawn (terrain
+and plant shaders: only what growth needs), the places' bloom maps where needed.
+Do not touch: the other powers' branches; the clouds.

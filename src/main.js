@@ -10,7 +10,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, sizeLabel } from './game/powers.js';
+import { Powers, NAMES, sizeLabel, benchArea } from './game/powers.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
@@ -606,6 +606,7 @@ async function startBenchmark(kind) {
       partNames: PART_NAMES,
     }),
   });
+  bench.driver.areaOf = benchArea;      // (the scripts' sizes stay what they were in metres when a power becomes wide)
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
   bench.start();
 }
