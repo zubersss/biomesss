@@ -837,10 +837,11 @@ export class Plants {
 
   // Once a frame, before drawing (sword-ground's hook): the Sword's events this frame find the trees and small plants
   // they cut; queued hits are taken (256 a frame); pieces fall; changed chunks are uploaded.
-  cutTrees(sword, map) {
+  cutTrees(sword, map, step) {
     if (!this.pCut || !this._data) return;
     this._sw = sword || null;
-    const now = performance.now() / 1000, dt = this._last ? Math.min(0.1, Math.max(0, now - this._last)) : 1 / 30; this._last = now;
+    // (the game's time, as the engine counts it frame by frame; a test may give the step itself)
+    const now = this.engine.time || 0, dt = step !== undefined ? step : Math.min(0.1, Math.max(0, now - this._last)); this._last = now;
     if (sword) {
       const ev = sword.events, n = Math.min(sword.nEvents | 0, ev ? (ev.length / EV) | 0 : 0);
       for (let k = 0; k < n; k++) {

@@ -41,7 +41,7 @@ const line = (x, z, dx, dz, o = {}) => { const l = Math.hypot(dx, dz); ev({ kind
 async function step(n, simulate = false) {
   for (let i = 0; i < n; i++) {
     F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world, leap: { how: '' } });
-    E.plants.cutTrees(sw, map);
+    E.plants.cutTrees(sw, map, 1 / 30);
     sw.nEvents = 0; sw.ward[3] = sw.ward[3] === 2 ? 0 : sw.ward[3];
     if (simulate) await E.simulate(1, g.world);
     if ((i & 7) === 7) await new Promise(r => setTimeout(r, 0));
@@ -88,6 +88,9 @@ if (want('line')) {
 if (want('crescent')) {
   calm();
   const hs = houses[1] || houses[0], cx = hs.x + hs.rad + 9, cz = hs.z + 2, gy = map.solidAt(cx, cz);
+  // (room in the creatures' slots: herds far off go)
+  for (const c of F.creatures) if (!c.village && Math.hypot(c.x - g.player.x, c.z - g.player.z) > 120) c.gone = true;
+  await step(1);
   const group = [];
   for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283, r = 2 + (i % 3) * 1.6, c = F.spawn(i % 4 === 2 ? 2 : 0, cx + Math.cos(a) * r, cz + Math.sin(a) * r, { village: v }); if (c) { c.yaw = a; group.push(c); } }
   look(cx + 1, cz + 7, cx, cz, 0.35, 3);
@@ -96,7 +99,7 @@ if (want('crescent')) {
   ev({ kind: 1, x0: cx, z0: cz, half: 8, y: gy + 1.1, a0: 0, a1: 6.2832 });
   ev({ kind: 1, x0: hs.x, z0: hs.z, half: 6, y: hs.y + hs.hh * 0.7, a0: 0, a1: 6.2832 });
   await step(1);
-  out.crescent = { cut: F._cut.stats.cut - cut0, bodies: (halves() - h0) / 2, liveHalves: halves(), houseCut: !!hs.cut, houseHalves: F._cut.houseHalves.filter(q => q.on).length };
+  out.crescent = { group: group.length, cut: F._cut.stats.cut - cut0, bodies: (halves() - h0) / 2, liveHalves: halves(), houseCut: !!hs.cut, houseHalves: F._cut.houseHalves.filter(q => q.on).length };
   await step(20);
   await shot('crescent-07');
   { const a = hs.yaw + 0.5, d = Math.max(hs.w, hs.d) + 5; look(hs.x + Math.sin(a) * d, hs.z - Math.cos(a) * d, hs.x, hs.z, 0.25, 4); }
@@ -135,7 +138,8 @@ if (want('trees')) {
       await step(50);
       await shot('tree-upright');
     }
-    out.trees = { cutByCrescent: cutN, uploads: P.cutStats.uploads, pieces: P._nPieces, stumps: P.nStumps };
+    out.trees = { cutByCrescent: cutN, uploads: P.cutStats.uploads, pieces: P._nPieces, stumps: P.nStumps, cutDraws: P.cutDraws, counts: Array.from(P._countK).slice(0, P.kinds.length),
+      sizes: P.cutTreesList.filter(T => T.on).map(T => [T.i, D[T.i * 4 + 2], +(T.ax - E.worldPos[0] - tx).toFixed(1), +(T.az - E.worldPos[1] - tz).toFixed(1), T.pl[1], +T.pl[3].toFixed(2), T.falls[1], +T.t.toFixed(2)]) };
   }
 }
 
@@ -158,14 +162,14 @@ if (want('level')) {
 // ---- 5. The ward held over a spearman's spear: the spear is cut in two and falls
 if (want('ward')) {
   calm();
-  const sp = F.creatures.find(c => c.kind === 2 && !c.gone && !c.hidden) || F.spawn(2, g.player.x + 20, g.player.z, { village: v });
+  const sp = F.spawn(2, g.player.x + 20, g.player.z + 30, { village: v }); sp.y = map.solidAt(sp.x, sp.z);
   const px = sp.x + 16, pz = sp.z;
   look(px + 1, pz + 3, px - 4, pz, 0.2, 3);
   F._launch(1, sp.x, sp.y + 1.5, sp.z, px, g.player.y + 1.1, pz, 21, sp);
   const s0 = F._cut.stats.shots;
   sw.ward[0] = px; sw.ward[1] = pz; sw.ward[2] = 6; sw.ward[3] = 1;
   const trace = [];
-  for (let i = 0; i < 40 && F._cut.stats.shots === s0; i++) { await step(1); const s = F.shots[F.shots.length - 1]; if (s && i % 5 === 0) trace.push([+(s.x - px).toFixed(1), +(s.z - pz).toFixed(1), +s.y.toFixed(1), s.stuck]); }
+  for (let i = 0; i < 40 && F._cut.stats.shots === s0; i++) { await step(1); const s = F.shots.find(q => q.by === sp); if (s && i % 5 === 0) trace.push([+(s.x - px).toFixed(1), +(s.z - pz).toFixed(1), +s.y.toFixed(1), s.stuck]); }
   out.wardTrace = trace;
   sw.ward[3] = 0;
   out.ward = { shotsCut: F._cut.stats.shots - s0, pieces: F._cut.shotHalves.filter(q => q.on).length, wardDoors: F._cut.stats.wardDoors, hits: F.hits.length };
