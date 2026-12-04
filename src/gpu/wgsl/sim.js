@@ -1750,13 +1750,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         else if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); }
         else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1; }
       }
-      // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
+      // a ring of force raises dust as it runs; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
-      if (U.portal[0].w > 0.0) {
-        // (at the doorways' feet, where what they carry goes in and comes out)
-        let ra = abs(distance(q, U.portal[0].xy) / max(U.portal[0].z, 0.5) - 0.92); let rb = abs(distance(q, U.portal[0].xy + U.portal[1].zw * U.a.z) / max(U.portal[0].z, 0.5) - 0.92);
-        glints += U.portal[0].w * (1.0 - smoothstep(0.0, 0.06, min(ra, rb))) * 0.35;
-      }
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
       let blades = grassHere * max(length(wnd.xy) - 15.0, 0.0) * 0.06;
       var w : array<f32, 16>;

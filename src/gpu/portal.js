@@ -24,7 +24,7 @@ export class PortalView {
     this.e = engine;
     this.scale = 0.75;       // the view's pixels to the doorway's on the picture (the governor's knob: 0.75, 0.5, 0 = a swirl)
     this.coarse = 2;         // the land drawn this much coarser than in the main picture
-    this.drawn = false; this.which = -1; this.w = 0; this.h = 0; this.pieces = 0;
+    this.drawn = false; this.seen = false; this.which = -1; this.w = 0; this.h = 0; this.pieces = 0;
     this.box = new Float32Array(4);
     this._M = new Float32Array(16); this._V = new Float32Array(16); this._PV = new Float32Array(16);
     this._C = new Float32Array(16); this._VP = new Float32Array(16); this._inv = new Float32Array(16); this._tmp = new Float32Array(16);
@@ -59,10 +59,10 @@ export class PortalView {
   // frame's uniforms (already written), cam: the main camera, w, h: the picture's size.
   prepare(pt, u, cam, w, h) {
     const e = this.e, ov = this.ovalUBO.data;
-    this.drawn = false; this.which = -1;
+    this.drawn = false; this.seen = false; this.which = -1;
     ov[6] = -1; ov[7] = 0;
     if (!pt || pt[3] <= 0) { e.device.queue.writeBuffer(this.ovalUBO, 0, ov); return false; }
-    if (pt[7] >= 1 && pt[3] > 0.5 && this.scale > 0 && e.parts.terrain !== false) {
+    if (pt[7] >= 1 && pt[3] > 0.5 && e.parts.terrain !== false) {
       // the doorway to look through: the one whose front faces the eye and fills more of the picture
       let best = -1, bestA = 0;
       for (let k = 0; k < 2; k++) {
@@ -75,7 +75,9 @@ export class PortalView {
       if (best >= 0) { this._boxOf(pt, best, cam); }
       const bh = (this.box[3] - this.box[1]) * 0.5 * h;
       const far = best >= 0 && Math.hypot(cam.x - pt[best * 4], cam.z - pt[best * 4 + 1]) > 300;
-      if (best >= 0 && bh > 32 && !far) {
+      // (seen: a view would be drawn but for the governor; it ranks its knob by this)
+      this.seen = best >= 0 && bh > 32 && !far;
+      if (this.seen && this.scale > 0) {
         this.which = best;
         const b = this.box, bw = (b[2] - b[0]) * 0.5 * w;
         this.w = Math.max(8, Math.min(this.texW, Math.ceil(bw * this.scale)));

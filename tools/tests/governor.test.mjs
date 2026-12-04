@@ -55,13 +55,14 @@ function baseWork(g, e, extra) {
 }
 
 function run({ name, frames, cap, extra = 0, js = 1.5, heat = -1, bursts = 0, hiccups = 0, stopwatch = true, res0 = 1, lag = 1,
-  model = null, refMul = null, refBusy = 'grow', ctx = null, watch = null, stage = 0.52, q = 0, expect }) {
+  model = null, refMul = null, refBusy = 'grow', ctx = null, watch = null, stage = 0.52, q = 0, portal = false, expect }) {
   const log = [];
   const g = new Governor({ cap, onChange: (k, from, to, why, info) => {
     log.push(`${g.frame}: ${k.name} ${from}->${to} ${why}${info ? ' ' + JSON.stringify(info) : ''}  [work ${g.work.toFixed(1)} cap ${g.cap.toFixed(1)} clock ${(+g.clock).toFixed(2)} busy ${Math.round(g.util * 100)}%]`);
     if (watch && watch.change) watch.change(g, k, from, to, why, info);
   } });
   const e = stubEngine(res0);
+  if (portal) e.portal = { scale: 0.75, coarse: 2, seen: false };
   addKnobs(g, e, { resSteps: RES_STEPS });
   if (ctx && g.setContextSource) g.setContextSource(c => ctx(g.frame, c));
   if (stopwatch) g.setReference(stage);
@@ -84,7 +85,7 @@ function run({ name, frames, cap, extra = 0, js = 1.5, heat = -1, bursts = 0, hi
     works.push(W); utils.push(r.busy / 33.333); if (g.cap < minCap) minCap = g.cap;
   }
   const tail = a => a.slice(-300).reduce((x, y) => x + y, 0) / 300;
-  const st = { res: e.resLevel, particles: lv(g, 'particles'), sim: lv(g, 'simulation'), clouds: lv(g, 'clouds'), plants: lv(g, 'plants'), far: lv(g, 'far') };
+  const st = { res: e.resLevel, particles: lv(g, 'particles'), sim: lv(g, 'simulation'), clouds: lv(g, 'clouds'), plants: lv(g, 'plants'), far: lv(g, 'far'), portals: lv(g, 'portals') };
   const res = { name, late, lateWarm, changes: g.changes, changesInLastMinute: changesLate, final: g.describe(), work: +tail(works).toFixed(1), busy: +tail(utils).toFixed(2), cap: +g.cap.toFixed(1), minCap: +minCap.toFixed(1), clock: +(+g.clock).toFixed(2) };
   if (watch && watch.result) Object.assign(res, watch.result());
   const ok = expect(res, st, g);
@@ -116,6 +117,16 @@ ok &= run({ name: 'hiccups nothing cures', frames: 9000, hiccups: 0.08, expect: 
 ok &= run({ name: 'rare hiccups', frames: 6000, hiccups: 0.0033, expect: (r, st) => st.res === 0 && r.changes <= 4 });
 // 7. No stopwatch: the plateau must be recognised from savings that save nothing, not chased to the floor.
 ok &= run({ name: 'no stopwatch', frames: 4000, stopwatch: false, expect: (r, st) => st.res < 6 && r.lateWarm <= 2 });
+
+// 12. A doorway of space in view, its view through costing 2.4 ms at full size (1.1 at the smaller, 0 as a swirl), on a
+// scene already near the ceiling: the view is shed (smaller, or a swirl) and nothing is late for long. With no doorway
+// in view the same scene leaves the knob alone (its steps would save nothing).
+{
+  const PV = [2.4, 1.1, 0];
+  const pv = seen => (g, e) => { e.portal.seen = seen; return baseWork(g, e, 2.5) + (seen && e.portal.scale > 0 ? PV[lv(g, 'portals')] : 0); };
+  ok &= run({ name: 'a doorway in view', frames: 4000, portal: true, ctx: () => {}, model: pv(true), expect: (r, st) => st.portals >= 1 && r.lateWarm <= 5 && r.changesInLastMinute <= 2 });
+  ok &= run({ name: 'no doorway in view', frames: 4000, portal: true, ctx: () => {}, model: pv(false), expect: (r, st) => st.portals === 0 && r.lateWarm <= 5 });
+}
 
 // ---- what the phone showed in build 222 (findings gov-1, gov-3, gov-5, gov-6, gov-8, cpu-4)
 // 11. The time power slows the reference stage 2.3 times for 6 s while the rest of the GPU's work is unchanged (as the
@@ -458,5 +469,12 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
     JSON.stringify(cl) === '[0,1,2,3]' && CLOUD_STEPS[3] === 10 && CLOUD_STEPS.length === 4;
   console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'knob table', far, clouds: cl.map(l => CLOUD_STEPS[l]) }));
   ok &= pass;
+  // the doorways' knob (only with a portal view on the engine): smaller and coarser, then a swirl
+  const g2 = new Governor(), e2 = stubEngine(2); e2.portal = { scale: 0.75, coarse: 2, seen: false };
+  addKnobs(g2, e2, { resSteps: RES_STEPS });
+  const pt = []; for (let l = 0; l < 3; l++) { g2.force('portals', l); pt.push([e2.portal.scale, e2.portal.coarse]); }
+  const pass2 = !g.knob('portals') && g2.knob('portals').levels === 3 && JSON.stringify(pt) === JSON.stringify([[0.75, 2], [0.5, 3], [0, 3]]);
+  console.log((pass2 ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'knob table: portals', portals: pt }));
+  ok &= pass2;
 }
 process.exit(ok ? 0 : 1);

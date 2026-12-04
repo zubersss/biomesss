@@ -12,9 +12,11 @@
 //   frames frames drawn before each picture (default 6)
 const prm = new URLSearchParams(location.search), P = g.powers, E = g.engine, out = {};
 const form = prm.get('form') || 'pair', str = +(prm.get('str') || 0.3), area = +(prm.get('area') || 0.85);
+const lookPitch = +(prm.get('pitch') || 0.05);
 const dist = +(prm.get('dist') || 20), view = prm.get('view') || 'front', walk = prm.get('walk') === '1', frames = +(prm.get('frames') || 6);
 const [sx, sz] = g.map.meta.start, yaw0 = g.map.meta.startYaw || 0;
 g.pause(true); await h.run(6);
+if (prm.get('noplants')) { E.parts.plants = false; }      // (to compare the view through with the carried eye's land alone)
 await h.stand(sx, sz, yaw0, 0.05, 7);
 const fwd = [Math.sin(yaw0), -Math.cos(yaw0)];
 const aimAt = [sx + fwd[0] * dist, sz + fwd[1] * dist];
@@ -33,7 +35,7 @@ const still = async name => { const u = P.update; P.update = () => P.hint; try {
 const put = async (x, z, yaw, pitch) => { await h.stand(x, z, yaw, pitch, 7); };
 const yawTo = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
 if (!walk) {
-  let x, z, yw, pitch = 0.05;
+  let x, z, yw, pitch = lookPitch;
   if (view === 'front') { x = pt[0] + nA[0] * dist; z = pt[1] + nA[1] * dist; yw = yawTo(x, z, pt[0], pt[1]); }
   else if (view === 'side') { x = pt[0] + Math.cos(ya) * dist; z = pt[1] + Math.sin(ya) * dist; yw = yawTo(x, z, pt[0], pt[1]); }
   else if (view === 'behind') { x = pt[0] - nA[0] * dist; z = pt[1] - nA[1] * dist; yw = yawTo(x, z, pt[0], pt[1]); }
@@ -42,12 +44,24 @@ if (!walk) {
     // the carried eye: the front view's eye carried through the pair (the camera's own place, carried)
     x = pt[0] + nA[0] * dist; z = pt[1] + nA[1] * dist; yw = yawTo(x, z, pt[0], pt[1]);
     await put(x, z, yw, pitch); await h.show(2);
-    const cam = g.camera, c = P.portalCarry(0, cam._fx, cam._fy, cam._fz, 0, 0);
-    const turn = c.turn, cx = c.x, cz = c.z;
-    // stand the player where the camera's followed point lands, turned
-    await put(cx, cz, yw + turn, pitch);
-    out.carried = [cx, cz, yw + turn];
-    await still('exit');
+    // carried as the game carries the player and the camera through the doorway (main.js portalPassage)
+    const pl = g.player, cam = g.camera, c = P.portalCarry(0, pl.x, pl.y, pl.z, 0, 0);
+    pl.x = c.x; pl.z = c.z; pl.y = Math.max(c.y, g.map.solidAt(c.x, c.z)); pl.yaw += c.turn;
+    const f = P.portalCarry(0, cam._fx, cam._fy, cam._fz, 0, 0); cam.carry(f.turn, f.x, f.y, f.z);
+    out.carried = [pl.x, pl.z, pl.yaw];
+    // (the doorways hidden for this picture: the carried eye stands behind the way out, which would hide the view)
+    // (and the eye pinned on the carried eye the view through was drawn from: the game's camera pulls its eye in
+    // when a dune stands behind it, which is the camera's way and not the doorway's; pin=0 to see the game's own)
+    const want = Array.from(E.portal._eye), M = await import('/src/core/math.js'), up0 = cam.update;
+    if (prm.get('pin') !== '0') cam.update = function (...a) {
+      up0.apply(this, a);
+      this.x = want[0]; this.y = want[1]; this.z = want[2];
+      M.lookAt(this.view, this.x, this.y, this.z, this.x + this.dx, this.y + this.dy, this.z + this.dz, Math.sin(this.yaw) * Math.sin(this.pitch), Math.cos(this.pitch), -Math.cos(this.yaw) * Math.sin(this.pitch));
+      M.mul(this.viewProj, this.proj, this.view); M.invert(this.invViewProj, this.viewProj);
+    };
+    const open = P.portals[3]; P.portals[3] = 0;
+    try { await still('exit'); } finally { P.portals[3] = open; cam.update = up0; }
+    out.pinned = want.map(v => +v.toFixed(2)); out.camEye = [cam.x, cam.y, cam.z].map(v => +v.toFixed(2));
   } else {
     if (view === 'up') { await put(x, z, yw, 0.05); g.player.flying = true; g.player.y = g.map.solidAt(x, z) + 100; g.camera.pitch = pitch; await h.run(2); }
     else await put(x, z, yw, pitch);
