@@ -91,3 +91,47 @@ Software GPU in this container (no phone timings), 1204 x 540, bloom-views.js at
   the carpet is thick); not tuned further.
 - Pictures of the slid and tapped forms and of 300 m / 1500 m were not taken (the held form at 50 m and the whole
   map were; the sizes in between are the same code).
+
+## Where I stopped (paused at the owner's cut to two sessions, 2026-12-04 ~13:20 UTC)
+
+The review: tools/workflows/reviews/bloom-9854026.json (12 confirmed). Branch merged with dev df8c047 (742bc4c: WIDE is
+now wind, water, ice, storm and bloom; the test-file conflict resolved to dev's WIDE lines). All fixes below are in
+024a0a7 and later; they build (build 570) and powers.test passes. NOT yet done for any of them: pictures, rehearsals,
+no-compile, the flowers-stage timings, and an updated description in the sections above (which still describe
+9854026 in places: e.g. the ice and rock claims).
+
+- code-F4 / behaviour-F2 (noises in window coordinates): DONE, untested on the GPU. src/gpu/wgsl/sim.js flowers
+  stage: `wq = q + U.world.xy`; rim flNoise(wq/19, 33u), patches flNoise(wq/9, 30u) and flNoise(wq/35, 31u), grass
+  flNoise(wq/5, 32u). Next: a held whole-map bloom across a window move (the review's bloom-shift.js part=c) should
+  keep sd about 0.27 and the share above 1.3 about 17 %.
+- behaviour-F1 (grown marks lost when kept pieces come back): DONE, untested on the GPU. src/gpu/sim.js _restore
+  pushes (i0, j0, C) to `sim.grownBack` for a restored piece whose B or Gr holds anything; src/gpu/engine.js shift
+  calls the new `Flowers.markRect` for each after flowers.shift. Next: the review's desert walk (2 moves out and 4
+  back): near tiles should stay about 64 / 84.
+- code-F6 / bloom-look-1 (rock mask dropped): DONE, untested on the GPU. src/gpu/wgsl/painted.js: `grown =
+  smoothstep(0.02, 0.1, Gr - tKind.g)` (one more textureLoad in the grass part, inside the window only); grass mix
+  and flowers' cover multiplied by `1 - rockAmt * (1 - grown)`. Next: the knoll picture (1150,1650, no power) must
+  match dev f0df5ae.
+- code-F1 (thick ice shows no bloom): DONE, untested. sim.js: under-ice frost clamp times (1 - smoothstep(0, 0.05,
+  bloom)); painted.js and the near flowers (sim.js scale line) hide under ice by Vw.z * smoothstep(0.5, 0.9, frost).
+- code-F5 (frost never takes bloom's flowers on snow): DONE, untested. sim.js flowers stage, before rewind: no bloom,
+  T < 0, grow > orig.z + 0.02: frost rises (about 20 s to full) and grow and grass die back toward the map's own
+  (about 100 s).
+- code-F3 / behaviour-F3 (markGrown 65k blocks a frame at 300-1500 m): DONE and TESTED in node: row spans by
+  halving, g.fill; identical to the old block test in 300 random discs and strips; 1500 m held 0.046 ms, slid
+  0.054 ms (was 0.4-0.6). (The scratch script is not committed: compare `markGrown` against a brute-force loop.)
+- bloom-look-2 (camouflage from 300 m): DONE, untested. painted.js: carpet fades with pixel size (x 1 - 0.45 *
+  smoothstep(0.6, 4, px)) and mixes 45 % toward the mean of the three colours; saturation boost 0.2 (was 0.3).
+  Next: the 300 m whole-map picture.
+- bloom-look-3 (motes linger): DONE, untested. sim.js particles: motes x (1 - smoothstep(0.3, 0.5, B.x)) x (1 - open
+  water).
+- code-F2 (flowers stage works every cell for good after a whole-map bloom in desert/snow): HALF. Not changed in the
+  shader. A governor period of 8 was ruled out: Field.curAt and CYCLE = 8 assume periods 1, 2, 4. Written:
+  tools/tests/bloom-cost.js (GPU stopwatch per stage: none / whole-map held / after letting go). Next: run it on this
+  build (port 8080) and on 9854026 (a worktree build on 8081) in the prairie and the desert:
+  `node tools/phys.cjs tools/tests/bloom-cost.js --url "?place=desert&nogov&nofolk&size=whole" --w 1204 --h 540`;
+  add a steady-state skip at the top of the flowers stage (no bloom, no time, petals 1, scorch and frost 0, grow
+  and grass at or above the map's own, no fire, water or strong wind read from the fields) only if 'after' shows a
+  cost over 'none'.
+- Then: pictures from 300 m of a whole-map bloom and from the ground at full size (before/after), no-compile, three
+  rehearsals, unit tests, update the sections above, report the head to the coordinator.
