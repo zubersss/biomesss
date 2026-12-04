@@ -2,7 +2,18 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~19:50 UTC): build 810 in the main link (3d98545; deployment 8295321124 success); clouds being swept
+## NOW (2026-12-04 ~20:45 UTC): build 819 in the main link (a515dad; deployment 8296790371 success): clouds lower and denser
+- Merged -sword-checks 2a3d389 (the 'sword light' buffer freed per place change; lid liners without bool select or sign;
+  facesCode throws on an edit that finds nothing) and -clouds-thin 941e3e0: CLOUD_BASE 110 (was 190), CLOUD_EXT 0.07
+  (was 0.03), CLOUD_NEAR 0.5 (the in-cloud sigma cap divided by 1 - near; nearThin's eye share times 1 - near).
+  Sweeps: thin/sw-*.png (ext), thin/s2/ (near, base 105), thin/s3/ (flying into a cloud: at 0.5 a translucent body,
+  the figure still seen; not a grey screen), thin/snow/ (base 110 in the snow: low grey-bellied heaps between the
+  mountains, no clipping seen). Unit tests pass; load checks prairie and snow: every pipeline, no notes, 16/16.
+- Not checked: the cost under the new base on the phone (denser clouds end the march sooner, so likely cheaper), storms,
+  cloud-react. Up close the clouds read beige-grey rather than white (the light, not this change).
+- Waiting on the owner: the phone's note on the lines' forms (since 810) and whether the clouds are dense/low enough.
+
+## EARLIER (2026-12-04 ~19:50 UTC): build 810 in the main link (3d98545; deployment 8295321124 success); clouds being swept
 - The phone (build 801) refused the Sword's cut faces and lids, vertex stage only. Build 808 (e9c487e, split by kind)
   showed only the LINES group refused ("faces vs: F- L- S+ C+ A+ b- v- f+ | lids vs: F- L- S+ C+ b- v- f+"): shafts,
   caps, arcs and edges build. Build 810 merges -sword-checks a7d6627: the lines' faces and lids each try L0 (as 808) ->
