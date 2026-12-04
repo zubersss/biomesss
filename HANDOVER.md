@@ -2,7 +2,30 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~13:25 UTC): the owner cut cloud sessions to TWO COUNTING THE COORDINATOR: one child at work
+## NOW (2026-12-04 ~14:30 UTC): build 583 published (ground-grass); owner's round 6 asks; one child at work
+- **Published:** build 583 (23ab1aa): ground-grass (grass gusts, footprint/trail fade, parted trails, smooth shores,
+  water cuts rock).
+- **The owner's words (~14:05 UTC, with two phone pictures, build 583):** "Are the new clouds implemented make sure
+  thats done thats an important one for me but first fix this grass glitch whenever I use bloom a tuff of grass
+  follows my screen around the circle of power and also bloom still doesnt bloom anything and make its range the
+  whole map same for all abilities besides fire and gravity and space and change spaces portals up make them vertical
+  and let me see through what's on the otherside before going in"
+- **The grass glitch, found:** the tall clumps are drawn one by one only in a square near the eye (flowers.js GRASS,
+  on the phone ~30 m, since the governor sheds plantReach, and kept 22 m ahead, so it began in front of the feet);
+  beyond it the painted grass is multiplied by (1 - sandCover) (and the snow is laid over it), so on sand or snow the
+  grass bloom grew showed only inside that square, which moved with the view. Fix on branch
+  ccr-b27f577a-uc4k9k-bloom-fix (worktree wt-bloomfix, port 8100): bloom 47bf938 + dev 23ab1aa merged + grown grass
+  painted over sand and through snow (`grown`), round rims for the three near squares (sim.js both near stages,
+  painted.js rim3 and the flowers' rim, flowers.js tile cull), and the square drawn smaller comes back toward the eye
+  (q.back). tools/tests/grass-square.js shows it (reach 1 and 0.4, two headings).
+- **Range:** WIDE after wide-mist-time and bloom merge = all but fire, gravity, space (exactly the owner's ask).
+  Trial merge dev + wide-mist-time + bloom-fix: two one-line conflicts (WIDE: all true but 1, 3, 9; the test line).
+- **Portals:** brief tools/workflows/r6-prompts/space-portals.txt; it starts as the one child once clouds-new hands
+  over. Then the Sword (sword-ground first), bloom follow-ups, ground-grass minors, water-look.
+- **clouds-new:** all 10 findings fixed (33c68f3), storm darkening (3006588), head a278dd7; told at ~14:10 to wrap up
+  (no-compile, rehearsals, notes) and report; review it here with review-branch.js on base 23ab1aa (wt-dev583, 8101).
+
+## EARLIER (2026-12-04 ~13:25 UTC): the owner cut cloud sessions to TWO COUNTING THE COORDINATOR: one child at work
 - **The owner's words (13:20 UTC):** "Down to 2 total cloud sessions". Two child sessions at work at once (the
   coordinator not counted). Every other session was told to commit (WIP marked "WIP, paused"), write "Where I
   stopped" in its notes, push and wait. Nothing is lost; pick each up from its branch and notes.
