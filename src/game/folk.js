@@ -998,6 +998,9 @@ export class Folk {
       c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt; c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
       if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (fx - c.vx) * cr * dt; c.vz += (fz - c.vz) * cr * dt; }
       c.x += c.vx * dt; c.z += c.vz * dt;
+      // inside a cleft's walls and short of its closed ends, BEFORE it is set on the ground at its new place: at its
+      // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim
+      if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }
       // standing in deep water it swims, its head above it
       const deep = depth > c.K.h * 0.55 * c.scale;
       const under = this._ground(c, c.x, c.z);
@@ -1006,6 +1009,7 @@ export class Folk {
       c.swim = deep;
     }
     this._keepOut(c);
+    // (again after the house push, and for one in the air; on the floor it is already inside, a cheap no-op)
     if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }   // (inside a trench's walls)
     // ---- the body's look
     const sp = hyp(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
