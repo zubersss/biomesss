@@ -54,13 +54,18 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     let copy = seg / 8u;
     if (copy > 0u && detail > 0.5) { return off(); }
     t = (f32(seg % 8u) + select(0.0, 1.0, cn == 1u || cn == 4u || cn == 5u)) / 8.0;
-    let L = distance(P0.xyz, P1.xyz); let H = clamp(L * 0.04, 3.0, 40.0);
+    let L = distance(P0.xyz, P1.xyz); let H = clamp(L * 0.05, 4.0, 48.0);
     let lag = f32(copy) * 0.133;                    // (0.06 s of the core's 0.45 s)
     let land = smoothstep(0.0, 0.5, age - lag);
     let drop = H * 6.0 * (1.0 - land);
     let prof = sqrt(clamp((1.0 - t) / 0.2, 0.0, 1.0)) * (0.75 + 0.25 * smoothstep(0.0, 0.1, t));
     let y = select(0.0, H * prof, side > 0.0);
     w = mix(P0.xyz, P1.xyz, t) + vec3f(0.0, drop + y, 0.0);
+    // never thinner than about 9 px, however edge-on it is seen (from behind the player it lies along the view: review
+    // look-4): the edge and the spine pushed 4.5 px apart, square to the blade and the eye, the spine the upper side
+    let bt = normalize(P1.xyz - P0.xyz + vec3f(1e-4, 0.0, 0.0)); let be = F.cam.xyz - w; let bd = length(be);
+    let bx = cross(bt, be / max(bd, 1e-3));
+    w += normalize(bx * select(1.0, -1.0, bx.y < 0.0) + vec3f(0.0, 1e-6, 0.0)) * side * bd * F.misc.w * 4.5;
     light = (1.0 - smoothstep(0.5, 1.0, age)) * select(select(select(0.12, 0.25, copy == 2u), 0.45, copy == 1u), 1.0, copy == 0u) * step(lag, age);
     o.q.w = f32(copy);
   } else if (kind == 2u) {
@@ -161,8 +166,12 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
       let up = v.uv.y * 0.5 + 0.5;                   // 0 at the edge, 1 at the spine
       let first = v.q.w < 0.5;
       if (up < 0.07 && first) { return vec4f(0.0, 0.0, 0.0, L); }
-      let body = mix(vec3f(2.4, 2.1, 1.5), vec3f(1.6, 0.95, 0.25), up);
-      return vec4f(body * L * (0.5 + 0.5 * (1.0 - up)) * (1.0 - 0.6 * up), L * select(0.06, 0.18, first) * (1.0 - up));
+      // (brighter than before, with a core: review look-4. A deeper, dimmer gold was tried and read paler on a bright sky)
+      let body = mix(vec3f(2.4, 2.1, 1.5), vec3f(1.6, 0.95, 0.25), up) * 1.35;
+      // a white-gold core just above the black edge (under a slash's core of about 7: the bloom stays in hand)
+      let cu = (up - 0.15) / 0.07;
+      let core = exp(-cu * cu) * select(0.5, 1.0, first);
+      return vec4f((body * (0.5 + 0.5 * (1.0 - up)) * (1.0 - 0.6 * up) + wc * core * 2.6) * L, L * select(0.06, 0.18, first) * (1.0 - up));
     }
     case 2u: { let a = 1.0 - x; return vec4f(col * a * a * 2.5 * L, 0.0); }
     case 3u: {
