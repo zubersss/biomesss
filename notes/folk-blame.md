@@ -122,7 +122,7 @@ CPU only: no pass, draw, shader, texture or upload is added or changed.
   scripted powers: before 8 hostile, after 0 hostile (15 fleeing): nobody blames the player for a storm and mist.
 - bench-dry costs (build 485): page work mean 0.26 ms, p95 0.50 ms; folk 0.15 / 0.20 ms, folk fill 0.07 / 0.10 ms;
   frames 6748, none over 50 ms; drawing passes 4, draw calls 68, triangles 705k; errors: none; "costs check: ok".
-- Rehearsals: build 488 (7785881) prairie, snow, desert: each "errors: none"; final build: see the report.
+- Rehearsals: build 488 (7785881) prairie, snow, desert: each "errors: none"; final build 499 (7e3449d, the development branch merged) prairie, snow, desert: each "errors: none".
 - no-compile.js (prairie, build 488): "PASS: 0 creations at every level".
 - No garbage per frame: happenings are pooled (32), the door's result object is reused, no closures in update
   (the review caught one; fixed).
