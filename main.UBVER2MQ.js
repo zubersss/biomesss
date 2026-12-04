@@ -8128,6 +8128,11 @@ var Sim = class _Sim {
 
 // src/gpu/wgsl/common.js
 var FRAME_FLOATS = 432;
+var CLOUD_LIFT = 230;
+var CLOUD_BASE_K = 0.15;
+var CLOUD_DIP = 190;
+var CLOUD_STORM_DIP = 260;
+var CLOUD_HOLE_DIP = 160;
 var FRAME = (
   /* wgsl */
   `
@@ -8408,7 +8413,7 @@ fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
 // Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
 fn cloudShadow(world : vec3f) -> f32 {
   let sd = F.sunDir.xyz;
-  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
   let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
   let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
   return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
@@ -8567,7 +8572,7 @@ fn stormAt(p : vec2f) -> Storm {
   let d = length(rel) / R;
   o.cov = S * (1.0 - smoothstep(0.25, 0.7, d));
   o.near = S * (1.0 - smoothstep(0.6, 1.6, d));
-  o.base = F.sky[3].x - 450.0 * S * (1.0 - smoothstep(0.0, 0.8, d));
+  o.base = F.sky[3].x - ${CLOUD_STORM_DIP}.0 * S * (1.0 - smoothstep(0.0, 0.8, d));
   o.top = F.sky[3].x + 600.0 + 3800.0 * S;
   let ad = length(rel - F.wind.xy * R * 0.6) / (R * 1.5);
   o.anvil = smoothstep(0.45, 0.85, S) * (1.0 - smoothstep(0.45, 1.0, ad));
@@ -8634,7 +8639,7 @@ ${marks ? `  // (the powers' marks: gathered cloud fills in the clear sky, and w
   let thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
   let thickD = 230.0 + 220.0 * smoothstep(0.3, 0.9, w.field);
   let thick = mix(thickC, thickD, deck);
-  let base = F.sky[3].x - (w.reg - 0.5) * 260.0 + (wm.a - 0.5) * 50.0 - 120.0 * deck - 260.0 * hk;
+  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deck - ${CLOUD_HOLE_DIP}.0 * hk;      // (at most CLOUD_DIP under it, but at a hole)
   let top = base + thick;
   // (the base's ramp, spread over at least the sample's reach up and down, about its own middle: what it takes from
   // above the base it gives below it, so a cloud keeps its mass and its flat look; see soft)
@@ -18329,7 +18334,7 @@ var Engine = class {
     u[385] = hhv / H;
     u[386] = (hwv - 0.5) / W;
     u[387] = (hhv - 0.5) / H;
-    const base = this.groundMean + 300 + 0.45 * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - 280 - cam.y, 0) / Math.max(sd[1], 0.12);
+    const base = this.groundMean + CLOUD_LIFT + CLOUD_BASE_K * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
     u[388] = ox;
@@ -18378,7 +18383,7 @@ var Engine = class {
     r[34] = hwv;
     r[35] = hhv;
     const storm = u[403], hole = u[171];
-    r[36] = base - 280 - Math.max(450 * storm, 260 * hole);
+    r[36] = base - CLOUD_DIP - Math.max(CLOUD_STORM_DIP * storm, CLOUD_HOLE_DIP * hole);
     r[37] = base + 140 + Math.max(Math.max(u[397], 2600 * ss(0.15, 0.6, u[395])), 600 + 3800 * storm) + 60;
     let moves = hole > 0;
     for (let i = 0; i < 4; i++) {
