@@ -3,7 +3,7 @@
 // level-ish down wind from the ground (does the hole drift into the frame?) and from flight 400 m up. Time is run
 // forward between pictures: each fast frame stands for 8 s of the marks' fading (a fading tick of 8 s, as the engine
 // takes them after a long frame) and of the clouds' drift down wind (the drift's own step, times 8 s / dt). The clouds'
-// slow change of shape (F.cam.w) does not run forward. ?at=0,1,3,5 sets the minutes; ?pitch the ground view's.
+// slow change of shape (F.cam.w) does not run forward. Each picture has a twin with the marks hidden (-plain). ?at=0,1,3,5 sets the minutes; ?pitch the ground view's.
 // node tools/phys.cjs tools/tests/cloud-marks-time.js --url "?place=prairie&nogov&nofolk" --out shots/cmt.png --w 1204 --h 540
 const prm = new URLSearchParams(location.search);
 const E = g.engine, ed = E.cloudEdit, out = { shots: [] };
@@ -31,7 +31,11 @@ const cam = async v => {
     await h.show(2);
   }
 };
-for (const v of ['ground', 'fly']) { await cam(v); await h.show(8); await h.shot(`before-${v}`); }
+// (a picture with the marks hidden, the same moment: the plain shaders drawn, nothing painted)
+const plain = async name => {
+  const ce = E._cloudEdits, live = ed.live; E._cloudEdits = () => { ed.live = false; return false; };
+  try { await h.show(8); await h.shot(name); } finally { E._cloudEdits = ce; ed.live = live; }
+};
 // the heat: its brush held off the map (the simulation does not see it), its stamp moved over the player
 const st0 = E._editStamp;
 E._editStamp = (x, z, R, b, ga, he) => st0(x < -4000 ? sx : x, x < -4000 ? sz : z, R, b * 6, ga * 6, he * 6);
@@ -45,7 +49,7 @@ for (const m of at) {
   mins = m;
   const dr = E.cloudDrift;
   out.shots.push({ min: m, live: ed.live, boundB: +ed.bx.toFixed(3), drift: [Math.round(dr[0]), Math.round(dr[1])] });
-  for (const v of (m === at[0] || m === at[at.length - 1] || prm.has('allfly')) ? ['ground', 'fly'] : ['ground']) { await cam(v); await h.show(8); await h.shot(`${m}min-${v}`); }
+  for (const v of (m === at[0] || m === at[at.length - 1] || prm.has('allfly')) ? ['ground', 'fly'] : ['ground']) { await cam(v); await h.show(8); await h.shot(`${m}min-${v}`); await plain(`${m}min-${v}-plain`); }
 }
 E._skyPowers = sky0;
 return out;

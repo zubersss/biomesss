@@ -1,78 +1,72 @@
 # cloud-marks: the powers leave lasting marks on the clouds
 
-Branch `ccr-b27f577a-uc4k9k-cloud-marks`, from 43c405f (the first version, on the development branch).
+Branch `ccr-b27f577a-uc4k9k-cloud-marks`. Started from 43c405f (the first version); the development branch reworked
+the marks meanwhile (f36d6f3: two shader forms, five-minute marks, more stamps, light-step reuse; efeda4b: the
+clouds brought down) and was merged in at f95809d, taking its side wherever the work overlapped. What this branch
+adds on top of it is listed below. Measured on b6db8f0 and later (= f95809d + this branch).
 
 The idea comes from **[Bonkahe/SunshineClouds2](https://github.com/Bonkahe/SunshineClouds2)** (MIT,
 (c) 2025 David House): its signed effectors and its painted mask, made lasting. **Only the ideas were used.** Nothing
 from that repository was downloaded, run or copied; the code is our own WGSL (see `tools/workflows/cloud-repos.md`).
 
-## What the player sees
-- **Heat** held at full burns a hole in the clouds over it: an obvious gap of 1-1.5 km, lumpy and billowy at the
-  rim (the shape noise carves the edge as the cover thins). It forms in 1-3 s of full heat (0.8 a second at the
-  middle). A crush or a slam clears the cloud the same way; the black hole swallows 1.6 km round it.
-- **A lift** (and a gather, wide rain, a called storm) heaps cloud up: in clear sky a white cumulus grows, taller
-  than the fair-weather heaps (up to about 1.5 km); over a deck the deck's flat top breaks into heaps. The cloud's
-  **base does not move** (the deck's own base is kept: `deckB`), so the cloud-height question (afar-1) is untouched.
-- **Time turned back** heals marks fast (1.5 a second at the middle: a full hole is gone in about 2 s).
-- Marks drift with the clouds (they are laid in world metres after the clouds' drift), stay where they are in the
-  world when the window moves, heal by themselves over about two minutes (a full mark: 131 s to nothing; a half one
-  98 s), and the clouds' shadow on the land follows them (the shadow pass reads the same map). The menu's Reset
-  clears them.
-- Nothing shows of a mark's copy (the map repeats every 32768 m, as the weather map does): marks fade out between
-  13 and 15.5 km from the eye.
+## What this branch adds (over the development branch)
+1. **The painting pass paints and copies only the box of everything stamped since the map was last empty**
+   (`cloudEdit.box`, map metres, unwrapped about its middle, widened by each stamp's radius x 1.25; split where the
+   map wraps into at most 2 x 2 scissored rectangles, one draw and one copy each; the copy descriptors are made at
+   load, the spans kept in Int32Arrays: no garbage per frame). Outside the box the map is empty and stays so; the
+   painting that leaves the map empty drops the box. `tools/tests/cloud-edits.js` checks that nothing is marked
+   outside it.
+2. **Gathered cloud heaps up** (marked form of `cloudAtW` only): its thickness rises toward
+   1500 m x (0.4 + 0.6 cover) with the gather, the deck share is cut by 0.85 x gather, and it is kept under the
+   layer's top (`cloudTopMax() - 40`) so it keeps a round top; only where gathered (`ed.y > 0`). The **base is
+   unchanged**: it uses the deck share before the cut (`deckB`). Before this, a lift in a clear patch inside a deck
+   region made a flat grey extension of the deck; now a white cumulus rises (`prairie-lift-heap-300m.jpg`).
+3. **Lumpy rims**: the painting pass stretches each stamp's reach by 0.75-1.25 from value noise fixed to the map
+   (integer hash, cells of 420 and 170 m, repeating with the map), so a hole is not an oval and no two are alike.
+4. Tests: `cloud-marks-view.js` (before/after of a burn, gather or slam ahead, from the ground and at 300 m),
+   `cloud-marks-time.js` (a hole's life at 0/1/3/5 min, time run forward, each picture with a marks-hidden twin),
+   `cloud-marks-powers.js` (the black hole, a storm with a hole burnt in it, a lift from 400 m),
+   `cloud-marks-cost.js` (the marked march against the plain one), `no-compile.js` (heat then a lift mark the
+   clouds before the knob walk), `place-change.js ?marks` (heat marks each place before it is left),
+   `cloud-edits.js` (box checks).
 
-Pictures (top: before, bottom: after; 1204 x 540, shrunk), `notes/cloud-marks/`:
-`prairie-heat-hole-from-ground.jpg`, `prairie-heat-hole-300m.jpg`, `prairie-lift-heap-300m.jpg` (a lift 3.5 km
-ahead, seen from 300 m: a new white heap), `desert-heat.jpg` (the small heaps over the heat are gone),
-`snow-heat.jpg` (the gap in the valley's cloud widens).
+The unmarked shaders (CLOUD_MARCH, CLOUD_SHADOW, CLOUD_RESOLVE, CLOUD_FIELD) are byte-identical to the development
+branch's (checked by importing both modules and comparing the strings).
 
-## What changed (on top of 43c405f)
-- **The painting pass paints only the box marked since the map was last empty** (`cloudEdit.box`, map metres,
-  unwrapped about its middle; split where the map wraps into at most 2 x 2 scissored rectangles), and copies only
-  those back. Outside the box the map is empty and stays so; when a painting leaves the map empty the box is
-  dropped. `tools/tests/cloud-edits.js` checks that nothing is marked outside it.
-- **The march's two nearer light steps reuse the sample's own mark read** (`cloudEdHold`, `cloudEdReuse`): they
-  are within about 130 m of the sample, and a mark's rim ramps over hundreds of metres. The third (about 500 m out)
-  reads its own.
-- **Gathered cloud heaps up** (`cloudAtW`): its thickness rises toward 1500 m x (0.4 + 0.6 cover), the deck share is
-  cut by 0.85 x gather, kept within the layer's top (only where gathered: elsewhere every number is as before).
-  The base uses the deck share before the cut.
-- **Lumpy rims**: the paint pass stretches each stamp's radius by 0.75-1.25 from value noise fixed to the map
-  (cells of 420 and 170 m, which repeat with it), so a hole is not a round disc and two holes are not alike.
-- Heat burns at 0.8 a second (was 0.5: a hole took about 5 s), rewind heals at 1.5 x strength (was 0.6: it could
-  not undo a hole in reasonable time; the test's rewind check failed).
-- Tests: `tools/tests/cloud-edits.js` (box checks added), `tools/tests/cloud-marks-view.js` (new: before/after
-  pictures of a burn, gather or slam, from the ground and at 300 m; the stamp is moved where wanted and painted
-  faster so the test is short), `tools/tests/no-compile.js` (heat and a lift mark the clouds before the knob walk,
-  so the painting pass and the marked march run at every level).
+## Checks (on the merged code)
+- `cloud-edits.js` (prairie, 1204 x 540): ok. Heat's box 29 x 29 texels, 45 x 45 with the lift 1.4 km off; nothing
+  marked outside the box at any step; rewind, Reset, gale as the development branch's checks.
+- `no-compile.js` with heat then a lift stamping: PASS, 0 creations at every level of every knob (30 steps); the
+  marks were live from the start of the walk to its end.
+- `place-change.js ?place=prairie&govmem=1&marks`: ok, 0 leaked at every change, marks live in every place when it
+  was left.
+- Earlier, on 43c405f: place-change ok (leaked 0); cloud-edits ok after the rewind fix.
+- Unit tests, `move-harness --check`, the three rehearsals: see the report.
 
 ## Costs (true on any device)
-| | before (43c405f) | now |
-|---|---|---|
-| idle (no marks) | 0 reads, no pass, no copy | the same: the march and the shadow test a uniform flag before any read; the CPU loops over 8 brushes and returns |
-| extra reads per march sample, marks live | 1 + one per light step (up to 3) = up to 4 | 1 + 1 (the third light step) = 2; 1 at the phone's 2 light steps |
-| shadow pass, marks live | +1 read per sample (8 per re-marched texel) | the same |
-| painting pass fragments | 262 144 per painting | the box: a 40 m heat ~ 24 x 24 = 576; a lift beside it ~ 28 x 28; the black hole ~ 56 x 56 |
-| copy | 1 MiB per painting | the box: 2.3 KB for one heat mark |
-| how often | every frame while a power acts on the clouds, every other frame while marks only heal, never while empty | the same |
-Draw calls: 1 per painted rectangle (1, at most 4 at the map's wrap). Garbage: none per frame (spans in preallocated
-Int32Arrays, the four copy descriptors made at load).
+| | 43c405f | development branch | this branch |
+|---|---|---|---|
+| idle (no marks) | a uniform flag tested per sample | the plain shaders, build 426's text: nothing | the same |
+| reads per march sample, marks live | 1 + up to 3 (light steps) | 1 + 1 (third light step) | the same |
+| painting fragments | 262 144 | 262 144 | the box: one 40 m heat 29 x 29 = 841; a lift beside it ~45 x 45 |
+| copy | 1 MiB | 1 MiB | the box: 3.4 KB for one heat mark |
+| paintings | every frame / every other | every other frame while stamping, a fading tick every 2 s | the same |
+Window moves: marks are laid at window metres + the window's corner - the drift, and read at the same, so they stay
+where they are in the world (as the weather they sit in does).
 
-## Checks run
-- `tools/tests/cloud-edits.js` (prairie, 1204 x 540): see the report.
-- `tools/tests/cloud-marks-view.js`: prairie burn (two directions) and gather (near and 3.5 km), desert burn, snow
-  burn; looked at.
-- Unit tests, `move-harness --check`, place-change, no-compile with powers, the three rehearsals: see the report.
+## Pictures (`notes/cloud-marks/`, top before, bottom after unless said)
+Pre-merge (43c405f, the old cloud height): `prairie-heat-hole-from-ground.jpg`, `prairie-heat-hole-300m.jpg`,
+`prairie-lift-heap-300m.jpg`, `desert-heat.jpg`, `snow-heat.jpg`. Post-merge ones are named with `-dev` (see the
+report for which exist).
 
 ## Not done
-- Optional task 5 (steam or smoke reaching the cloud base leaving a lasting puff): the simulation's air box lives on
-  the GPU and the CPU does not know when vapour reaches the base, so a stamp from it would need either a read-back
-  (the folk probe could carry it) or the painting pass running every frame (a cost at idle). Left for later.
+- Optional: steam or smoke reaching the cloud base leaving a lasting puff. The air box lives on the GPU and the CPU
+  does not know when vapour reaches the base: a stamp from it needs a read-back (the folk probe could carry one
+  number) or a painting every frame (a cost at idle). Left for later.
 
 ## Risks and what to check when merging
-- `src/gpu/wgsl/clouds.js` `cloudAtW`: `deck` now means the deck share after gathering; `deckB` is the one for the
-  base. Anyone touching the base line must keep `deckB` there (the cloud-height rule).
-- `src/gpu/engine.js`: `_cloudEdits`, `_editStampAt`, `_editSpans`, the painting in the frame's encoder, `resetSky`.
-  Conflict-prone with any package touching the clouds' encode block or `_skyUniforms` (r[51]).
-- The software GPU shows the pictures; the phone's cost of the march while marks are live is only estimated (one 2D
-  read of an rg16float texture per sample, two for lit samples at 3 light steps).
+- `src/gpu/wgsl/clouds.js` `cloudAtW`, marked form: `deck` is the deck share after gathering, `deckB` the one for the
+  base; whoever touches the base line in the marked form must keep `deckB` there. The unmarked form is unchanged.
+- `src/gpu/engine.js`: the painting block in the frame's encoder (scissored draws, up to 4 copies), `_cloudEdits`'
+  tail (spans, box dropped when empty), `_editStampAt` (box widening), `_editSpans`, `resetSky` (`has = false`).
+- `tools/tests/no-compile.js` and `place-change.js` gained the stamping (place-change only with `?marks`).
