@@ -6,9 +6,12 @@ pictures and two picture scripts, tools/tests/bloom-spots.js and bloom-views.js)
 ## What was weak and weird (first look, build 445)
 
 - From above, a bloomed area was one round pale-lime disc, the same over grass, sand and snow, unlike the place's
-  own flower fields: mostly the glowing motes bloom raises, a fixed number per square metre (a 50 m area held
-  thousands), with a hard round edge.
-- From the ground: tall grass of one even height everywhere, only a few small flowers in it.
+  own flower fields: the pale seed heads of grass grown head high (below), with a hard round edge, and a cloud
+  of glowing motes (a fixed number per square metre: a 50 m area held thousands).
+- From the ground: tall grass of one even height everywhere, only a few small flowers in it. That grass was the
+  weirdness at full size: bloom grew every blade to the top of its range (1.65 m, with the pale seed heads of the
+  prairie's tallest grass), so from above the area was a pale disc of seed heads and from the ground a head-high
+  wall.
 - It would not grow in the cold (nothing below about -8 C: the snow place), on ice, and was painted away on rock.
 - At most 50 m; the slid form cut at 50 m.
 
@@ -23,7 +26,7 @@ PENDING
   as it is.
 - src/gpu/wgsl/sim.js, flowers stage: under the power growth ignores the cold, the heat and dry ground (only a fire
   burning there and open water stop it), and runs about three times faster (full in a few seconds at full strength);
-  it grows toward a patchy target (two value noises, ~9 m and ~35 m: flowers 0.45..1, grass 0.55..1, so thicker and
+  it grows toward a patchy target (two value noises, ~9 m and ~35 m: flowers 0.45..1, grass 0.28..0.62 (knee to waist: bloom used to grow every blade to 1.0, 1.65 m with pale seed heads, which from above was the pale disc and from the ground a wall the flowers were lost in), so thicker and
   thinner patches, taller and shorter grass, a few thin gaps) instead of one even level; the area's rim is ragged
   (a ~19 m noise moves it in and out). Ground-state stage: the soil is made rich anywhere but under water, crowns of
   burnt trees come back about twice as fast. Motes: per square metre fewer the wider the area (12 m / r, at least a

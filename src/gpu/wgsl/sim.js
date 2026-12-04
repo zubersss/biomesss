@@ -1997,7 +1997,10 @@ ${FLORA}
     let k = min(1.0, dt * bloom * 3.5 * thrive) * open;
     let pn = vnoise(q / 9.0) * 0.55 + vnoise(q / 35.0 + 7.3) * 0.45;
     grow = mix(grow, max(grow, max(orig.z, 0.45 + 0.55 * smoothstep(0.2, 0.75, pn))), k);
-    grass = mix(grass, max(grass, 0.55 + 0.45 * smoothstep(0.15, 0.8, 1.0 - pn * 0.7 - vnoise(q / 5.0 + 3.1) * 0.3)), k * 0.8);
+    // (knee to waist high, as a meadow's: at the top of its range (over 0.55) grass stands head high with pale seed
+    // heads, the prairie's tallest; grown so over a whole area it read from above as a pale disc, and from the
+    // ground as a wall the flowers were lost in)
+    grass = mix(grass, max(grass, 0.28 + 0.34 * smoothstep(0.15, 0.8, 1.0 - pn * 0.7 - vnoise(q / 5.0 + 3.1) * 0.3)), k * 0.8);
     petals = mix(petals, 1.0, k); scorch = scorch * (1.0 - k); frost = frost * (1.0 - k);
   }
   // ---- rewind: flowers and grass go back to how they were when the map was made
