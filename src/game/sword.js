@@ -179,7 +179,7 @@ export class Sword {
     this.pose = new Float32Array([0, 0, 0, 1]); this.post = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]);
     this.cam = new Float32Array([1, 0, 0, 0]); this.ward = new Float32Array(4); this.push = new Float32Array(2);
     this._t = { scale: 1, rewind: 0 };
-    this._sliderV = 0;
+    this._sliderV = 0; this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5;
     // ---- what main.js reads besides the interface: the stroke's meter, sounds this frame, the dash, the rift
     this.meter = '';                                   // the meter above the pad while drawing ('38 m', 'beyond the line')
     this.sounds = Array.from({ length: 8 }, () => ({ what: '', power: 0 })); this.nSounds = 0;
@@ -444,7 +444,7 @@ export class Sword {
     // queued events move in
     if (this._qn) {
       let n = 0;
-      while (n < this._qn && this.nEvents < MAX_EVENTS) { this.events.set(this._q.subarray(n * EV, n * EV + EV), this.nEvents * EV); this._cpuCut(this.events, this.nEvents); this.nEvents++; n++; }
+      while (n < this._qn && this.nEvents < MAX_EVENTS) { const o = n * EV, q = this.nEvents * EV; for (let k = 0; k < EV; k++) this.events[q + k] = this._q[o + k]; this._cpuCut(this.events, this.nEvents); this.nEvents++; n++; }
       this._q.copyWithin(0, n * EV, this._qn * EV); this._qn -= n;
     }
     const r = this.records;
@@ -477,7 +477,9 @@ export class Sword {
       if (this._flA[i] >= this._flT[i]) { const n = --this._nfl; if (i !== n) { this._fl.copyWithin(i * FX, n * FX, n * FX + FX); this._flT[i] = this._flT[n]; this._flA[i] = this._flA[n]; this._flStill[i] = this._flStill[n]; } }
     }
     for (let i = 0; i < this._nfl && this.nFx < MAX_FX; i++) {
-      const o = i * FX; this.fx.set(this._fl.subarray(o, o + FX), this.nFx * FX); this.fx[this.nFx * FX + 1] = this._flA[i] / this._flT[i]; this.nFx++;
+      const o = i * FX, q = this.nFx * FX, f = this.fx, l = this._fl;
+      for (let k = 0; k < FX; k++) f[q + k] = l[o + k];
+      f[q + 1] = this._flA[i] / this._flT[i]; this.nFx++;
     }
     if (this._rift.on) { const R = this._rift; this._fxNow(FX_RIFT, R.t / VOID_LIFE, 2, 5, R.ax, R.y, R.az, R.bx, R.y, R.bz, 0, 40, 0, 0.37); }
     if (this._stop.on) { const S = this._stop; this._fxNow(FX_TIME, S.t / STOP_LIFE, 2, 30, S.ax, S.y, S.az, S.bx, S.y, S.bz, 0, 30, 0, 0.61); }
@@ -516,12 +518,12 @@ export class Sword {
     this._castFrame = this._frame;
     if (mapSize) this._bSize = mapSize;
     const c = input.cast, s = this._s;
-    if (!this.held && !c.down) { this.realm = input.realm === 2 ? 2 : 1; this.ability = Math.max(0, Math.min(4, input.ability | 0)); }
+    if (!this.held) { this.realm = input.realm === 2 ? 2 : 1; this.ability = Math.max(0, Math.min(4, input.ability | 0)); }
     const realm = this.held ? s.realm : this.realm, ab = this.held ? s.ab : this.ability;
     const sl = swordSlider(realm, ab, input.area === undefined ? 0.5 : input.area), value = sl.value;
     this._sliderV = value;
     let hint = '';
-    this.meter = '';
+    if (!this.held) this.meter = '';
     // the aim, kept within reach in realm I
     let ax = aim.x, az = aim.z, ay = aim.y;
     if (realm === 1) { const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz); if (d > REACH1) { ax = player.x + dx / d * REACH1; az = player.z + dz / d * REACH1; ay = this.floorAt(ax, az, this._ground(ax, az), true); } }
@@ -555,12 +557,23 @@ export class Sword {
   busy() { return this.held || this._fly.on || this._wardS.on; }
 
   // While held: the preview, the meter, and the held abilities' own work
+  // The meter's words, made only when what they say changes (no garbage while a stroke is held)
+  _meter(kind, v) {
+    const q = kind * 1e6 + Math.round(v * 10);
+    if (q !== this._meterQ) {
+      this._meterQ = q;
+      this._meterS = kind === 0 ? v.toFixed(0) + ' m' : kind === 1 ? 'at ' + v.toFixed(1) + ' m' : kind === 2 ? 'depth ' + swordSlider(this._s.realm, this._s.ab, this._areaNow).short
+        : kind === 3 ? 'radius ' + swordSlider(this._s.realm, this._s.ab, this._areaNow).short : 'beyond the line';
+    }
+    this.meter = this._meterS;
+  }
   _holding(dt, input, player, aim, cam, value, sl, L) {
+    this._areaNow = input.area === undefined ? 0.5 : input.area;
     const s = this._s;
     if (s.ab === 2) {                                  // I-3 Flying Sword, II-3 Ten-Thousand Swords
       if (!s.started) { s.started = true; this._flyStart(player, cam, s.realm === 2, value); }
       this._flyMove(dt, player, cam, s.bx, s.by, s.bz);
-      this.meter = 'depth ' + sl.short;
+      this._meter(2, value);
       return '';
     }
     if (s.ab === 4 && s.realm === 1) {                 // I-5 Sword Ward
@@ -569,17 +582,14 @@ export class Sword {
       if (W.t > 20) { W.on = false; this._say('ward', 0); return ''; }
       this._ward(player, 1);
       this._swing.kind = SWING_GUARD; this._swing.hold = true; this._swing.t = W.t % 1; this._swing.T = 1;
-      this.meter = 'radius ' + sl.short;
+      this._meter(3, value);
       return '';
     }
     // a stroke being drawn: the meter
-    if (s.ab === 1) this.meter = 'at ' + (s.ay - this._ground(player.x, player.z)).toFixed(1) + ' m';
-    else if (s.ab === 3 && s.realm === 1) this.meter = Math.min(L, value).toFixed(0) + ' m';
-    else if (s.ab === 4 && s.realm === 2 && this._stop.on) {
-      const S = this._stop, mx = (s.ax + s.bx) / 2, mz = (s.az + s.bz) / 2;
-      this.meter = (mx - S.mx) * S.nx + (mz - S.mz) * S.nz < 0 ? 'beyond the line' : L.toFixed(0) + ' m';
-    } else this.meter = L.toFixed(0) + ' m';
-    if (this.meter === 'beyond the line') return 'beyond the line';
+    if (s.ab === 1) this._meter(1, s.ay - this._ground(player.x, player.z));
+    else if (s.ab === 3 && s.realm === 1) this._meter(0, Math.min(L, value));
+    else if (s.ab === 4 && s.realm === 2 && this._stop.on && this._beyond((s.ax + s.bx) / 2, (s.az + s.bz) / 2) < 0) { this._meter(4, 0); return 'beyond the line'; }
+    else this._meter(0, L);
     return '';
   }
 
@@ -1179,7 +1189,7 @@ export class Sword {
     const a = this._aim, ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
     const high = cam._flying ? cam.altitude || 0 : 0;
     const reach = high > 0 ? Math.min(4000, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
-    const H = (x, z) => this.floorAt(x, z, map.solidAt(x, z), true);
+    this._hmap = map; const H = this._H || (this._H = (x, z) => this.floorAt(x, z, this._hmap.solidAt(x, z), true));
     let t = (cam._d || 0) + 0.5, prev = t, step = 0.75, hit = false;
     for (let i = 0; i < tries && t < reach; i++) {
       if (oy + dy * t < H(ox + dx * t, oz + dz * t)) {
