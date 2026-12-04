@@ -40,7 +40,8 @@ if (views.includes('sky')) {
 }
 // stage 2: a power held through the touch pad with the aim on the cloud's underside (from the 'up' place): the seeds'
 // burn and gather marks summed before and after, the black hole's place, and a picture
-const marks = () => { let b = 0, gg = 0; for (let q = 0; q < sd.burn.length; q++) { b += sd.burn[q]; gg += sd.gather[q]; } return { burn: +b.toFixed(3), gather: +gg.toFixed(3) }; };
+// (the powers' marks on the clouds live in the clouds' edit map: how much burn and gather it holds, engine.cloudEdit)
+const marks = () => { const ed = E.cloudEdit; return { burn: +(ed.bx || 0).toFixed(3), gather: +(ed.by || 0).toFixed(3), live: !!ed.live }; };
 const t = g.touch, pad = () => t.buttons.find(b => b.kind === 'pad');
 const hold = async (sel, area, frames) => {
   t.setSel(sel); t.setArea(area); await h.show(1);
@@ -67,18 +68,21 @@ if (best && (views.includes('split') || views.includes('iaido'))) {
   const [yaw, pitch] = look(px, g.map.solidAt(px, pz) + 3, pz, best.x, best.base + 20, best.z);
   await h.stand(px, pz, yaw, Math.max(-1.0, pitch), 7); await h.show(2);
   t.setSword(true);
+  // (the Sword's own frames, not presents: a present can come without a game frame)
+  const ticks = async n => { const f0 = sw._frame; let guard = 0; while (sw._frame < f0 + n && guard++ < n * 6 + 6) await h.show(1); };
+  const waitHeld = async () => { let k = 0; while (!sw.held && k++ < 8) await h.show(1); };
   if (views.includes('split')) {
     t.setAbility(1); t.setArea(0.4); await h.show(2);
-    const r0 = sw.count, m0 = marks(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); t.cast.moved = true;
-    for (let i = 0; i < 6; i++) { g.camera.yaw += 0.08; await h.show(1); }
-    t._castEnd(Math.max(performance.now(), t.cast.since + 400)); for (let i = 0; i < 20; i++) await h.show(1);
+    const r0 = sw.count, m0 = marks(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); t.cast.moved = true; await waitHeld();
+    for (let i = 0; i < 6; i++) { g.camera.yaw += 0.08; await ticks(1); }
+    t._castEnd(Math.max(performance.now(), t.cast.since + 400)); await ticks(16); out.splitStampsSoon = sw.nStamps;
     out.split = { air: ap(), recordsBefore: r0, recordsAfter: sw.count, stamps: sw.nStamps, before: m0, after: marks() };
     await still('split');
   }
   if (views.includes('iaido')) {
     g.camera.yaw -= 0.48; t.setAbility(0); t.setArea(1.0); await h.show(3);
-    const y0 = g.player.y, a0 = ap(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); await h.show(1); t._castEnd(t.cast.since + 100);
-    for (let i = 0; i < 12; i++) await h.show(1);
+    const y0 = g.player.y, x0 = g.player.x, a0 = ap(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); await waitHeld(); t._castEnd(t.cast.since + 100);
+    await ticks(10); out.iaidoMoved = +Math.hypot(g.player.x - x0, g.player.z - pz).toFixed(1);
     out.iaido = { air: a0, y0: +y0.toFixed(1), y1: +g.player.y.toFixed(1), flying: g.player.flying, ground: +g.map.solidAt(g.player.x, g.player.z).toFixed(1) };
     await still('iaido');
   }
