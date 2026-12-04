@@ -95,6 +95,14 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     if (lit < 0.5) { o.color = vec4f(o.color.rgb * hazeThrough(airTau(pt.pos.y, de)), o.color.a); }
     else { o.color = vec4f(hazeOver(o.color.rgb, pt.pos, toEye / de, de), o.color.a); }
   }
+  // and the mist's fog between (puffs and banks): a lit one goes the fog's colour as the land behind it does, a glow
+  // only dims (one call: what the fog adds over black is its colour times how much it hides)
+  if (F.fx.z > 0.0) {
+    let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
+    let over = fogBanks(vec3f(0.0), toEye / de, de);
+    let left = clamp(1.0 - dot(over, vec3f(1.0)) / max(dot(fogC, vec3f(1.0)), 1e-3), 0.0, 1.0);
+    o.color = vec4f(select(o.color.rgb * left, o.color.rgb * left + over, lit >= 0.5), o.color.a);
+  }
   // and the clouds between: seen from over a deck or from inside a cloud, smoke and sparks below are hidden as much
   // as the land behind them (the picture there already carries the cloud's own light). A lit particle has its
   // see-through scaled (the pixel stage multiplies its colour by it); a glow its light. (One that is wholly hidden

@@ -109,7 +109,7 @@ const pulses = () => ALL.map(B).filter(b => b.kind > 0);
 const step = () => P.update(1 / 30, input, player, aim, yaw, 3072);
 const idle = n => { for (let i = 0; i < n; i++) step(); };
 // (the checks of mist and time below were written when they reached 50 m at most: they are cast at the same metres
-// still, the 14 m of the middle of that slider; their wide forms have their own checks at the end)
+// still, the 14 m of the middle of that slider; their wide forms have their own checks further down)
 const M14 = WHOLE * Math.log(Math.sqrt(LIMIT / 4)) / Math.log(1500 / 4);
 const tap = (sel, area = WIDE[sel] && sel !== WIND ? M14 : 0.5) => { input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.mag = c.peak = 1; step();
   c.pressed = false; c.down = false; c.released = true; c.heldMs = 120; const h = step(); c.released = false; return h; };
@@ -417,6 +417,42 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   check('... still water slows walking no more than wading did; walking across a current is walking on ground that moves (the same at 30 and 60 frames a second)', near(still.vz, -2.92, 0.05) && near(across.vz, still.vz, 0.01) && near(across.vx, 1.33, 0.05) && near(fast.x, across.x, 0.05) && near(fast.z, across.z, 0.05), { still, across, fast });
   const hit = walk(0, 0, 0, 30, 2, 0.15, 0.7), hit60 = walk(0, 0, 0, 60, 2, 0.15, 0.7), soft = walk(0, 0, 0, 30, 2, 0.15, 0.2);
   check('a strong ring of force running past shoves the player along it and off their feet a little; a weak one only nudges', hit.x > 0.5 && hit.top > 0.1 && near(hit60.x, hit.x, 0.15) && soft.x > 0.05 && soft.x < 0.3 && soft.top === 0, { hit, hit60, soft }); }
+
+// ---- mist and time over a wide area (the wide forms)
+{ const bank = k => ({ x: +P.banks[k * 4].toFixed(1), z: +P.banks[k * 4 + 1].toFixed(1), r: +P.banks[k * 4 + 2].toFixed(1), t: +P.banks[k * 4 + 3].toFixed(3) });
+  const A300 = WHOLE * Math.log(300 / 4) / Math.log(1500 / 4);
+  P.reset(); at(500, 470); press(MIST, 1.0); keep(1000);
+  { const b = bank(0); check('mist over the whole map, held a second: one bank over the map\'s middle, a thin mist already (0.25 .. 0.4), no puffs', near(b.x, 1536, 1) && near(b.z, 1536, 1) && b.r >= 1e5 && b.t > 0.25 && b.t < 0.4 && puffs().length === 0, { b, puffs: puffs() }); }
+  keep(7000);
+  { const b = bank(0), h = P.hint || ''; check('... held eight seconds: thick (over 0.95), and the hint says the whole map', b.t > 0.95 && /whole map/.test(h), { b, h }); }
+  letGo(); idle(300);
+  { const b = bank(0); check('... let go: ten seconds on it is still there, as thick', b.t > 0.9, b); }
+  idle(630);
+  check('... thirty-one seconds on it has lifted', !(P.banks[3] > 0) && !(P.banks[7] > 0), [bank(0), bank(1)]);
+  P.reset(); press(MIST, A300); keep(4000);
+  { const b = bank(0); check('mist held at 300 m: a bank of 300 m at the aim, half grown in four seconds', near(b.x, 500, 1) && near(b.z, 470, 1) && near(b.r, 300, 3) && b.t > 0.4 && b.t < 0.9 && puffs().length === 0, b); }
+  letGo();
+  P.reset(); tap(MIST, A300); idle(45);
+  { const b = bank(0); check('mist tapped at 300 m: a fog that comes (thick but not blinding: 0.5 .. 0.75 a second and a half on)', near(b.r, 300, 3) && b.t > 0.5 && b.t <= 0.75, b); }
+  idle(330);
+  check('... and goes (gone eleven seconds on)', !(P.banks[3] > 0), bank(0));
+  P.reset(); press(MIST, 1.0, [0, 1]); keep(600);
+  { const b0 = bank(0); keep(2000); const b1 = bank(0); check('mist slid over the whole map: a fog front that rolls the way it is sent (north)', P.form === 'Fog bank' && b0.r > 3000 && b1.z < b0.z - 10 && b1.t > 0, { b0, b1 }); }
+  letGo();
+  P.reset(); idle(2);
+  // time
+  press(TIME, 1.0); keep(1500);
+  { const b = B(0), far = P.timeAt(3000, 3000); check('time held over the whole map: slow time everywhere, the world\'s clock slowed with it, the hint says so', P.form === 'Slow time' && b.kind === 16 && b.r >= 1e5 && near(far.scale, 1 - b.s, 0.01) && near(P.clock.pace, 1 - b.s, 0.02) && /whole map/.test(P.hint || ''), { b, far, clock: P.clock, hint: P.hint }); }
+  letGo(); idle(60);
+  press(TIME, 1.0, [0, -1]); keep(1500);
+  { const b = B(0); check('time turned back over the whole map: the clock runs backward', P.form === 'Rewind' && b.mode === 2 && P.clock.pace < 0 && P.timeAt(10, 10).rewind > 0.5, { b, clock: P.clock }); }
+  letGo(); idle(60);
+  check('... let go, the world clock is back at the usual pace', near(P.clock.pace, 1, 0.01), P.clock);
+  const h = tap(TIME, 1.0); idle(150);
+  { const s = pulses().find(b => b.kind === 16); check('time tapped over the whole map: stopped, still five seconds on (up to eight seconds wide)', s && s.mode === 3 && P.clock.pace < 0.1, { h, s, clock: P.clock }); }
+  idle(120);
+  check('... and running again nine seconds on', !pulses().some(b => b.kind === 16) && near(P.clock.pace, 1, 0.01), { p: pulses(), clock: P.clock });
+  P.reset(); idle(2); }
 
 // every power in every form writes only the brushes the simulation knows
 { const seen = new Set(), up = P.update.bind(P);
