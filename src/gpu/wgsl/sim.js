@@ -1999,7 +1999,8 @@ ${FLORA}
     let thrive = (1.0 + 0.6 * s.x) * (1.0 - smoothstep(0.02, 0.1, s.w));
     let k = min(1.0, dt * bloom * 3.5 * thrive) * open;
     let pn = vnoise(q / 9.0) * 0.55 + vnoise(q / 35.0 + 7.3) * 0.45;
-    grow = mix(grow, max(grow, max(orig.z, 0.45 + 0.55 * smoothstep(0.2, 0.75, pn))), k);
+    // (in its fullest patches past what any meadow of the map holds (1): a carpet of flowers, painted as one from afar)
+    grow = mix(grow, max(grow, max(orig.z, 0.5 + 0.9 * smoothstep(0.2, 0.75, pn))), k);
     // (knee to waist high, as a meadow's: at the top of its range (over 0.55) grass stands head high with pale seed
     // heads, the prairie's tallest; grown so over a whole area it read from above as a pale disc, and from the
     // ground as a wall the flowers were lost in)

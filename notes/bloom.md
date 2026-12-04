@@ -26,7 +26,7 @@ PENDING
   as it is.
 - src/gpu/wgsl/sim.js, flowers stage: under the power growth ignores the cold, the heat and dry ground (only a fire
   burning there and open water stop it), and runs about three times faster (full in a few seconds at full strength);
-  it grows toward a patchy target (two value noises, ~9 m and ~35 m: flowers 0.45..1, grass 0.28..0.62 (knee to waist: bloom used to grow every blade to 1.0, 1.65 m with pale seed heads, which from above was the pale disc and from the ground a wall the flowers were lost in), so thicker and
+  it grows toward a patchy target (two value noises, ~9 m and ~35 m: flowers 0.5..1.4 (past 1, more than any meadow of the map holds, they are painted from afar as a carpet in their own colours), grass 0.28..0.62 (knee to waist: bloom used to grow every blade to 1.0, 1.65 m with pale seed heads, which from above was the pale disc and from the ground a wall the flowers were lost in), so thicker and
   thinner patches, taller and shorter grass, a few thin gaps) instead of one even level; the area's rim is ragged
   (a ~19 m noise moves it in and out). Ground-state stage: the soil is made rich anywhere but under water, crowns of
   burnt trees come back about twice as fast. Motes: per square metre fewer the wider the area (12 m / r, at least a
