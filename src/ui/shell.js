@@ -16,7 +16,13 @@ export class Shell {
     this.onChoose = null;      // (placeId) => void
     this.onBenchmark = null;   // (kind: 'full' | 'check' | 'costs') => void
     this.onMenu = null;        // (action) => void   'resume' | 'reset' | 'meter' | 'quit'
-    this.fullscreen = false;
+    // Full screen: on unless the owner turned it off here (remembered), the address says ?fs=0, or a test rig drives
+    // the page. A page may only go full screen from a tap, so it is asked for at the first tap anywhere, and again at
+    // the next tap whenever the page has dropped out of it; opened from the home screen it starts that way (see
+    // site/manifest.webmanifest).
+    const fsAsk = new URLSearchParams(location.search).get('fs');
+    let fsKept = null; try { fsKept = localStorage.getItem('biomes.fs'); } catch (e) {}
+    this.fullscreen = fsAsk !== null ? fsAsk !== '0' : fsKept !== null ? fsKept !== '0' : !navigator.webdriver;
     this.meterOn = false;
     this._toastTimer = 0;
     this._meterText = '';
@@ -24,7 +30,13 @@ export class Shell {
     $('benchBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('full'));
     $('checkBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('check'));
     $('costsBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('costs'));
-    $('fsBtn').addEventListener('click', () => { this.fullscreen = !this.fullscreen; $('fsBtn').textContent = 'Full screen: ' + (this.fullscreen ? 'on' : 'off'); });
+    $('fsBtn').textContent = 'Full screen: ' + (this.fullscreen ? 'on' : 'off');
+    $('fsBtn').addEventListener('click', () => {
+      this.fullscreen = !this.fullscreen; $('fsBtn').textContent = 'Full screen: ' + (this.fullscreen ? 'on' : 'off');
+      try { localStorage.setItem('biomes.fs', this.fullscreen ? '1' : '0'); } catch (e) {}
+      if (this.fullscreen) this._goFull(); else if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
+    });
+    document.addEventListener('pointerup', () => { if (this.fullscreen && !document.fullscreenElement) this._goFull(); }, true);
     $('menuBtn').addEventListener('click', () => this.openMenu(true));
     $('ver').addEventListener('click', () => this.setMeter(!this.meterOn));
     $('menu').addEventListener('click', e => {
@@ -100,16 +112,22 @@ export class Shell {
     }
   }
 
+  // Asks for the whole screen, on its side (only a tap may ask: a refusal is not an error).
+  async _goFull() {
+    const el = document.documentElement;
+    if (this._fsBusy || !el.requestFullscreen || document.fullscreenElement) return;
+    this._fsBusy = true;
+    try { await el.requestFullscreen({ navigationUI: 'hide' }); try { await screen.orientation.lock('landscape'); } catch (e) {} } catch (e) {}
+    this._fsBusy = false;
+  }
   async enterPlay() {
-    if (this.fullscreen && document.documentElement.requestFullscreen && !document.fullscreenElement) {
-      try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
-      try { await screen.orientation.lock('landscape'); } catch (e) {}
-    }
+    if (this.fullscreen) await this._goFull();
     try { this._wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
   }
   leavePlay() {
     try { this._wake?.release(); } catch (e) {} this._wake = null;
-    if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
+    // (with full screen on, the start screen keeps the whole screen too)
+    if (!this.fullscreen && document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
   }
   // The screen lock is dropped by the browser when the page is hidden; take it again on return.
   async rewake() { if (this._wake !== undefined && this._wake !== null && document.visibilityState === 'visible') { try { this._wake = await navigator.wakeLock?.request('screen'); } catch (e) {} } }
