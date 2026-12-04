@@ -306,6 +306,8 @@ export class Sim {
     return sign | (exp << 10) | ((man + 0x1000) >> 13);
   }
   // toHalf(b / 255) for every byte b
+  // (per byte value b of the map's flowers or grass: the bits of the half b / 255 + 0.05, what bloom grew past it)
+  static _grownBits() { if (!Sim._gb) { const t = new Uint16Array(256); for (let b = 0; b < 256; b++) t[b] = toHalf(b / 255 + 0.05); Sim._gb = t; } return Sim._gb; }
   static _byteHalves() { if (!Sim._b255) { const t = new Uint16Array(256); for (let b = 0; b < 256; b++) t[b] = toHalf(b / 255); Sim._b255 = t; } return Sim._b255; }
 
   // The same, from any map of the window's size (the window as it will be after a move: see shiftAhead). One plain
@@ -674,11 +676,24 @@ export class Sim {
       if (!got || !got.data) continue;
       const r = { i0: a * C, j0: b * C, w: C, h: C };
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
-      // (a piece that holds flowers or grass comes back: the flowers' near squares must know they grow there again)
-      const hb = got.data.B, hg = got.data.Gr; let grows = false;
-      if (hb) for (let q = 0; q < hb.length && !grows; q += 4) if (hb[q] & 0x7fff) grows = true;
-      if (hg) for (let q = 0; q < hg.length && !grows; q += 4) if (hg[q] & 0x7fff) grows = true;
-      if (grows) (this.grownBack || (this.grownBack = [])).push(r.i0, r.j0, C);
+      // (a piece comes back where bloom had grown flowers or grass past the map's own: the flowers' near squares must
+      // know they grow there again. Only those 12 m squares: the map's own flowers and grass are on nearly every
+      // piece of the prairie, and marking a whole piece for them drew some 90 empty tiles of flowers where bloom
+      // was never cast. The texels are rgba16float, x in their first two bytes; a positive half's bits grow with
+      // its value, so they are compared as bits with the map's own value plus 0.05)
+      const hb = got.data.B, hg = got.data.Gr;
+      if (hb || hg) {
+        const thr = Sim._grownBits(), bl = this.map.bloom, tl = this.map.tall, n = this.n, G = 4;
+        for (let gj = 0; gj < C; gj += G) for (let gi = 0; gi < C; gi += G) {
+          let hit = false;
+          for (let j = gj; j < gj + G && !hit; j++) for (let i = gi; i < gi + G && !hit; i++) {
+            const q = (j * C + i) * 8, k = (r.j0 + j) * n + r.i0 + i;
+            if (hb) { const v = hb[q] | (hb[q + 1] << 8); if (v < 0x8000 && v > thr[bl ? bl[k] : 0]) hit = true; }
+            if (!hit && hg) { const v = hg[q] | (hg[q + 1] << 8); if (v < 0x8000 && v > thr[tl ? tl[k] : 0]) hit = true; }
+          }
+          if (hit) (this.grownBack || (this.grownBack = [])).push(r.i0 + gi, r.j0 + gj, G);
+        }
+      }
       this.restored = (this.restored || 0) + 1;
     }
     this.wake?.();

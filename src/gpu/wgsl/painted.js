@@ -752,8 +752,12 @@ fn grassPatch(p : vec2f) -> vec3f {
     var gr = 0.0;
     if (winRead) {
       gr = textureSampleLevel(tGr, sLin, uv, 0.0).x;
-      let mapGr = textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).g;
-      grown = smoothstep(0.02, 0.1, gr - mapGr) * (1.0 - wkM);
+      // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
+      // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
+      if (gr > 0.02) {
+        let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+        grown = smoothstep(0.02, 0.1, gr - mapGr) * (1.0 - wkM);
+      }
     }
     let gk = mix(gr, farTall, wkM);
     if (gk > 0.02) {
