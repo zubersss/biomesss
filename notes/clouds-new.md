@@ -129,3 +129,11 @@ Bundle 1180 -> 1148 kB.
 Physics note: K.y (sunlight reaching the ground, read by the ground state's drying in shade) is now the smoke's shade
 alone; it used to hold the air box's own cloud too (the weather's clouds were never in it). Drying under a power-made
 cloud is a little faster than before.
+
+## Checks after step 5 (head f862e51 and later)
+- Rehearsals: `bench-dry check` prairie, snow, desert: each `errors: none`. `bench-dry costs`: "costs check: ok (legs 2,
+  parts per leg 12/12, sweep yes)" (the dry run measures no GPU ms; the phone's Costs run reads 'clouds (march and
+  history)' at the ground and hovering 300 m up).
+- no-compile-marks.js: 0 creations (no power, heat held with marks live, after Reset). Unit tests: flight, powers,
+  governor (knob table clouds 18/14/12/10), lod, cloud-box, bench-costs (27 bytes a frame), move-harness --check.
+- Step 3 look (deck tops lumpy with thinning rims and gaps; more erosion at the tops): notes/clouds-new/step3-*.jpg.
