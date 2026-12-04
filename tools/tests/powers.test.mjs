@@ -230,6 +230,10 @@ P.reset();
   P.reset(); step();
   check('reset clears the storms and their gusts', storms().length === 0 && gusts().length === 0 && P.storms.every(v => v === 0), { st: storms(), g: gusts() }); }
 P.reset(); at(500, 470);
+{ press(LIGHTNING, 0.6); keep(1500); input.area = 1; keep(1000); const st = storms();
+  check('the slider moved to the whole map while a storm is held: that one is let go where it stands, the whole map\'s is held', st.length === 2 && st.some(q => q.whole === 0 && q.held === 0 && q.x === 500) && st.some(q => q.whole === 1 && q.held === 1), st);
+  letGo(); }
+P.reset(); at(500, 470);
 { press(LIGHTNING, 0.4); keep(1000); letGo(); press(LIGHTNING, 0.2); input.cast.heldMs = 0; at(900, 470); keep(800); letGo(); idle(2); const two = storms().length;
   P.endStorms(); step();
   check('the benchmark\'s move to its next place ends every storm and its gusts', two === 2 && storms().length === 0 && gusts().length === 0 && P.storms.every(v => v === 0), { two, st: storms(), g: gusts() }); }

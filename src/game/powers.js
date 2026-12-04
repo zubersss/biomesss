@@ -602,8 +602,10 @@ export class Powers {
           // and gusts (see _stormsStep). The longer it is held the stronger it gets, and the longer it will live
           // once let go. While held it stays at the aim. The meter round the pad shows the storm's own strength.
           this.form = 'Storm'; storming = true;
-          const st = this._held || (this._held = this._storm(mx, mz, R, whole)), k = Math.min(1, dt * 3);
-          st.whole = whole; st.x += (mx - st.x) * k; st.z += (mz - st.z) * k; st.r += (R - st.r) * k;
+          // (the slider moved to or from the whole map while held: the storm held so far is let go, and the whole
+          // map's (or a sized one) taken hold of: there is never more than one over the whole map)
+          if (this._held && this._held.whole !== whole) this._letGo(this._held);
+          const st = this._held || (this._held = this._storm(mx, mz, R, whole)), k = Math.min(1, dt * 3); st.x += (mx - st.x) * k; st.z += (mz - st.z) * k; st.r += (R - st.r) * k;
           st.s = Math.min(1, st.s + dt * (1 - STORM.low) / STORM.build);
           this.charge = st.s;
         }

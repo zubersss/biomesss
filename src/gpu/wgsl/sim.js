@@ -2379,9 +2379,11 @@ ${CLOUD_COMMON}
   let cap = holds(pos.y);
   if (vap > cap) { let k = (vap - cap) * min(dt * 0.6, 1.0); vap -= k; cloud += k; }
   else { let k = min(cloud, (cap - vap) * min(dt * 0.05, 1.0)); cloud -= k; vap += k; }
-  // heavy cloud rains out (the rain reaching the ground is added up by the next stage)
+  // heavy cloud rains out (the rain reaching the ground is added up by the next stage); where rain is called down
+  // it rains out faster, so that what is called stays a heavy rain, not a flood (a whole-map storm settles at about
+  // 0.65 mm a second, a small one at about half that)
   let heavy = max(cloud - 0.55 * (1.0 - 0.6 * call), 0.0);
-  cloud -= heavy * min(dt * 0.25, 1.0);
+  cloud -= heavy * min(dt * (0.25 + 1.5 * call), 1.0);
   // sunlight: how much gets here through the cloud and smoke toward the sun
   var through = 0.0;
   let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);
