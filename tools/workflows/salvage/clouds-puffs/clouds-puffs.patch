@@ -1,0 +1,645 @@
+diff --git a/src/gpu/puffs.js b/src/gpu/puffs.js
+new file mode 100644
+index 0000000..16e8eb1
+--- /dev/null
++++ b/src/gpu/puffs.js
+@@ -0,0 +1,364 @@
++// Clouds as lit puffs: the second choice for the new clouds, built to stand alone and to be cut down to the far sky
++// of the first (a simulated volume near the player). Switched on by the URL: ?puffs draws them in place of the
++// present clouds, ?puffs=far only beyond a distance (?puffs=far:3000, metres), under the present clouds.
++//
++// Where clouds stand (the seeds): the sky is a grid of cells (CELL m), laid in the world less the clouds' drift, so
++// it travels with the wind. A cell holds one cloud at most; whether it does, how wide and how deep, comes from the
++// place's cloudiness and kind (the same two figures the present clouds get from src/main.js CLOUDS and the day's
++// weather) and from weather systems some kilometres across (a slow noise over the grid: fair, broken, overcast).
++// A seed is a row of numbers (SEED_FLOATS: place, base, size, depth, strength, kind), kept in `seeds` for the cells
++// round the eye: the same row another source of seeds would fill.
++// A cloud is its seed's cluster of up to K puffs: a big one in the middle, shoulders round it, crowns on top, a
++// skirt of small ones at the rim, all standing on one flat base. Far off a cloud is drawn with fewer of them (the
++// most important first, the middle one swollen to stand for the rest), so the count falls with distance.
++// What the powers and the world do to them is done here on the CPU, puff by puff (step): see "Reactions" below.
++//
++// PuffField is the part without the GPU (seeds, clusters, reactions, the lists of instances); PuffSky owns the
++// textures, buffers and pipelines and draws.
++import { uniformBuffer, L, layout, bindGroup, renderPipeline } from './util.js';
++import { PUFF_DRAW, PUFF_DRAW_CUTS, PUFF_SHADOW, PUFF_FLOATS, PUFF_UNIFORM_FLOATS, PUFF_SHADOW_FLOATS } from './wgsl/puffs.js';
++
++// How high the clouds' flat bases stand over the ground they stand over (engine.groundMean, see cloudground.js), m.
++// The one figure that raises or lowers the whole layer.
++export const PUFF_BASE = 180;
++export const PUFF_MAX = 2048;            // puffs drawn at most
++export const PUFF_SHADOW_MAX = 2048;     // and in the shadow map
++export const CELL = 1100;                // a cell of the sky's grid, m
++export const K = 14;                     // puffs in a cloud at most
++export const RANGE = 20000;              // how far from the eye clouds stand, m
++export const SEED_FLOATS = 8;            // x, z (m, in the grid: the world less the drift), base over the clouds' ground (m), radius (m), depth (m), strength 0..1, kind (0 heap .. 1 deck), tower 0..1
++const GRID = 40;                         // cells a side kept round the eye (>= 2 RANGE / CELL + 2)
++const CAND = 4096;                       // puffs gathered a frame before the nearest PUFF_MAX are kept
++const LOD_D = [2600, 2100, 1650, 1300];  // within this a cloud has all its puffs; by the governor's clouds knob
++const SHADOW_NEAR = 3500;                // within this every puff casts its own shadow; beyond, the cloud as one
++const PST = 4;                           // a puff's state: dx, dy, dz (m from where it rests), scale (1 at rest)
++const PRS = 7;                           // a puff at rest: x, y, z, r, h (in its cloud's units), light from above 0..1, a number of its own
++
++const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
++const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
++const mod = (a, m) => a - Math.floor(a / m) * m;
++// (whole numbers in, 0..1 out)
++export function hash3(i, j, k) {
++  let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(k | 0, 1274126177);
++  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; h = Math.imul(h, 2246822519); h ^= h >>> 13;
++  return (h >>> 0) / 4294967296;
++}
++// A slow noise over the grid, 0..1 (weather systems): smooth between the corners of squares `size` m wide.
++function slow(x, z, size, salt) {
++  const fx = x / size, fz = z / size, i = Math.floor(fx), j = Math.floor(fz);
++  let u = fx - i, v = fz - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
++  const a = hash3(i, j, salt), b = hash3(i + 1, j, salt), c = hash3(i, j + 1, salt), d = hash3(i + 1, j + 1, salt);
++  return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
++}
++
++// The noise of lumps the puffs' rims and light are made of: a 3D picture n texels a side that tiles. rgb: from each
++// texel to the middle of the lump it lies in (a point per cell, four cells a side; as a share of 1.1 cells, 0.5 = 0);
++// a: a finer noise, high between its points. With its smaller copies. Made on the CPU while loading.
++export function makeLumps(n = 48) {
++  const cells = (f, salt) => { const p = new Float32Array(f * f * f * 3); for (let k = 0; k < f * f * f; k++) { const x = k % f, y = ((k / f) | 0) % f, z = (k / (f * f)) | 0; for (let c = 0; c < 3; c++) p[k * 3 + c] = 0.15 + 0.7 * hash3(x + 31 * c, y + 17 * salt, z + 7 * c * salt + salt); } return p; };
++  const near = (pts, f, px, py, pz, out) => {
++    const cx = Math.floor(px), cy = Math.floor(py), cz = Math.floor(pz); let best = 1e9;
++    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
++      const x = cx + dx, y = cy + dy, z = cz + dz, k = (mod(x, f) + f * (mod(y, f) + f * mod(z, f))) * 3;
++      const ox = px - (x + pts[k]), oy = py - (y + pts[k + 1]), oz = pz - (z + pts[k + 2]), d = ox * ox + oy * oy + oz * oz;
++      if (d < best) { best = d; if (out) { out[0] = ox; out[1] = oy; out[2] = oz; } }
++    }
++    return Math.sqrt(best);
++  };
++  const p4 = cells(4, 1), p8 = cells(8, 2), p16 = cells(16, 3), off = [0, 0, 0];
++  const base = new Uint8Array(n * n * n * 4);
++  for (let z = 0, k = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++, k += 4) {
++    const u = (x + 0.5) / n, v = (y + 0.5) / n, w = (z + 0.5) / n;
++    near(p4, 4, u * 4, v * 4, w * 4, off);
++    for (let c = 0; c < 3; c++) base[k + c] = Math.round(clamp(off[c] / 1.1 * 0.5 + 0.5, 0, 1) * 255);
++    const fine = 0.65 * clamp(near(p8, 8, u * 8, v * 8, w * 8) * 1.15, 0, 1) + 0.35 * clamp(near(p16, 16, u * 16, v * 16, w * 16) * 1.15, 0, 1);
++    base[k + 3] = Math.round(clamp(fine, 0, 1) * 255);
++  }
++  const mips = [{ n, data: base }];
++  while (mips[mips.length - 1].n > 1) {
++    const s = mips[mips.length - 1], m = Math.max(1, s.n >> 1), d = new Uint8Array(m * m * m * 4), sn = s.n;
++    for (let z = 0; z < m; z++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) for (let c = 0; c < 4; c++) {
++      let sum = 0;
++      for (let q = 0; q < 8; q++) { const xx = Math.min(sn - 1, x * 2 + (q & 1)), yy = Math.min(sn - 1, y * 2 + ((q >> 1) & 1)), zz = Math.min(sn - 1, z * 2 + (q >> 2)); sum += s.data[((zz * sn + yy) * sn + xx) * 4 + c]; }
++      d[((z * m + y) * m + x) * 4 + c] = Math.round(sum / 8);
++    }
++    mips.push({ n: m, data: d });
++  }
++  return mips;
++}
++
++// A cloud's puffs at rest, in its own units (x, z in its radius, y in its depth over the base; r in its radius, h in
++// its depth), the most important first: the middle, then shoulders, crowns and the skirt in turn.
++function restCluster(i, j, out, o) {
++  const h = s => hash3(i, j, 100 + s);
++  let n = 0;
++  const put = (x, y, z, r, hh) => { const k = o + n * PRS; out[k] = x; out[k + 1] = y; out[k + 2] = z; out[k + 3] = r; out[k + 4] = hh; out[k + 5] = 1; out[k + 6] = h(90 + n); n++; };
++  const a0 = h(1) * 6.2832;
++  const shoulder = q => { const a = a0 + q * 1.5708 + (h(10 + q) - 0.5) * 0.7, d = 0.40 + 0.20 * h(14 + q); put(Math.cos(a) * d, 0.10 + 0.16 * h(18 + q), Math.sin(a) * d, 0.40 + 0.12 * h(22 + q), 0.44 + 0.16 * h(26 + q)); };
++  const crown = q => { const a = a0 + 0.8 + q * 1.9 + (h(30 + q) - 0.5), d = 0.08 + 0.30 * h(34 + q); put(Math.cos(a) * d, 0.48 + 0.30 * h(38 + q), Math.sin(a) * d, 0.27 + 0.13 * h(42 + q), 0.26 + 0.10 * h(46 + q)); };
++  const skirt = q => { const a = a0 + 0.4 + q * 1.2566 + (h(50 + q) - 0.5) * 0.6, d = 0.70 + 0.24 * h(55 + q); put(Math.cos(a) * d, 0.04 + 0.10 * h(60 + q), Math.sin(a) * d, 0.20 + 0.10 * h(65 + q), 0.16 + 0.10 * h(70 + q)); };
++  put((h(2) - 0.5) * 0.16, 0.28 + 0.06 * h(3), (h(4) - 0.5) * 0.16, 0.60 + 0.06 * h(5), 0.68 + 0.06 * h(6));
++  shoulder(0); crown(0); shoulder(1); crown(1); shoulder(2); skirt(0); shoulder(3); crown(2); skirt(1); crown(3); skirt(2); skirt(3); skirt(4);
++}
++
++// How much of the sun's light reaches the top of each puff of a cluster at rest through the others (0..1), for a
++// cloud about as deep as it is wide: the inner and lower puffs come out darker.
++function clusterLight(rest, o, sun) {
++  const ASPECT = 0.85;
++  for (let a = 0; a < K; a++) {
++    const ka = o + a * PRS;
++    const px = rest[ka], py = (rest[ka + 1] + 0.6 * rest[ka + 4]) * ASPECT, pz = rest[ka + 2];
++    let tau = 0;
++    for (let b = 0; b < K; b++) {
++      if (b === a) continue;
++      const kb = o + b * PRS, r = rest[kb + 3], hh = Math.min(rest[kb + 4] * ASPECT, r * 1.3);
++      // (the chord of the sun's line from the puff's top through the other, in the space where that one is a ball)
++      const ox = (px - rest[kb]) / r, oy = (py - rest[kb + 1] * ASPECT) / hh, oz = (pz - rest[kb + 2]) / r;
++      const dx = sun[0] / r, dy = sun[1] / hh, dz = sun[2] / r;
++      const A = dx * dx + dy * dy + dz * dz, B = ox * dx + oy * dy + oz * dz, C = ox * ox + oy * oy + oz * oz - 1, disc = B * B - A * C;
++      if (disc <= 0) continue;
++      const root = Math.sqrt(disc), t1 = (-B + root) / A, t0 = Math.max((-B - root) / A, 0);
++      if (t1 > t0) tau += t1 - t0;
++    }
++    rest[ka + 5] = Math.exp(-1.1 * tau);
++  }
++}
++
++export class PuffField {
++  constructor() {
++    const S = GRID * GRID;
++    this.slotI = new Int32Array(S).fill(0x7fffffff); this.slotJ = new Int32Array(S).fill(0x7fffffff);
++    this.cellRank = new Float32Array(S * 6);         // per cell: where in it (x, z 0..1), presence rank, size rank, depth rank, a number of its own
++    this.cellReg = new Float32Array(S * 2);          // the weather system over it: cloudier 0..1, more towering 0..1
++    this.rest = new Float32Array(S * K * PRS);
++    this.state = new Float32Array(S * K * PST);
++    this.grow = new Float32Array(S);                 // what the powers have added to (+) or taken from (-) the cloud
++    this.lit = new Float32Array(S);                  // (which sun the cluster's light was worked out for: its height)
++    this.seeds = new Float32Array(S * SEED_FLOATS);  // the seeds of the cells round the eye (strength 0: none)
++    this.cand = new Float32Array(CAND * PUFF_FLOATS); this.key = new Uint16Array(CAND); this.order = new Uint16Array(CAND); this._tmp = new Uint16Array(CAND);
++    this._count = new Uint32Array(256);
++    this.inst = new Float32Array(PUFF_MAX * PUFF_FLOATS); this.n = 0;
++    this.shadow = new Float32Array(PUFF_SHADOW_MAX * PUFF_SHADOW_FLOATS); this.nShadow = 0;
++    this.planes = new Float32Array(16);
++    this.stats = { clouds: 0, cand: 0, drawn: 0, shadow: 0, cover: 0, inside: 0, lodBias: 1 };
++    this.lodBias = 1;
++    this.sun = [0.5, 0.6, 0.5]; this.sunKey = -1;
++    this.farFrom = 0;                                // > 0: only beyond this distance (m), faded in over a quarter more
++  }
++  reset() { this.state.fill(0); for (let k = 3; k < this.state.length; k += PST) this.state[k] = 1; this.grow.fill(0); }
++
++  _initCell(s, i, j) {
++    this.slotI[s] = i; this.slotJ[s] = j;
++    const r = this.cellRank, o = s * 6;
++    r[o] = 0.2 + 0.6 * hash3(i, j, 1); r[o + 1] = 0.2 + 0.6 * hash3(i, j, 2); r[o + 2] = hash3(i, j, 3); r[o + 3] = hash3(i, j, 4); r[o + 4] = hash3(i, j, 5); r[o + 5] = hash3(i, j, 6);
++    const x = (i + r[o]) * CELL, z = (j + r[o + 1]) * CELL;
++    this.cellReg[s * 2] = 0.65 * slow(x, z, 9000, 11) + 0.35 * slow(x, z, 3700, 12);
++    this.cellReg[s * 2 + 1] = slow(x, z, 14000, 13);
++    restCluster(i, j, this.rest, s * K * PRS);
++    this.lit[s] = -1;
++    const st = this.state, so = s * K * PST;
++    for (let k = 0; k < K; k++) { st[so + k * PST] = 0; st[so + k * PST + 1] = 0; st[so + k * PST + 2] = 0; st[so + k * PST + 3] = 1; }
++    this.grow[s] = 0;
++  }
++
++  // The seed of a cell this frame: from its own ranks, the weather system over it, the sky's cover and kind.
++  _seed(s, cover, kind) {
++    const r = this.cellRank, o = s * 6, sd = this.seeds, q = s * SEED_FLOATS;
++    const reg = this.cellReg[s * 2], C = clamp(cover + (reg - 0.5) * 1.15, 0, 1);
++    const kd = clamp(kind + (this.cellReg[s * 2 + 1] - 0.5) * 0.8, 0, 1);
++    const deck = ss(0.58, 0.88, C) * (1 - ss(0.55, 0.85, kd)), tower = ss(0.55, 1.0, kd);
++    // (how many of the cells hold a cloud: nearly all when it is overcast; and a cloud that is only just there is small)
++    const strength = clamp((0.12 + 1.0 * C - r[o + 2]) / 0.22 + this.grow[s], 0, 1.4);
++    const radius = (230 + 330 * r[o + 3] * r[o + 3] + 150 * C + 330 * deck) * (0.5 + 0.5 * Math.min(strength, 1)) * (1 + 0.25 * Math.max(strength - 1, 0));
++    const heap = radius * (0.62 + 0.45 * r[o + 4]) * (0.75 + 0.5 * ss(0.3, 0.7, kd));
++    const depth = (heap * (1 + 1.6 * tower * r[o + 4]) * (1 - deck) + (110 + 80 * r[o + 4]) * deck) * (1 + 0.5 * Math.max(strength - 1, 0));
++    sd[q] = (this.slotI[s] + r[o]) * CELL; sd[q + 1] = (this.slotJ[s] + r[o + 1]) * CELL;
++    sd[q + 2] = PUFF_BASE + (reg - 0.5) * -70 + (r[o + 5] - 0.5) * 24 - 40 * deck;
++    sd[q + 3] = radius; sd[q + 4] = depth; sd[q + 5] = strength; sd[q + 6] = deck; sd[q + 7] = tower;
++    return strength;
++  }
++
++  // One frame: which clouds stand round the eye, which of their puffs are drawn, front to back; and the puffs that
++  // cast shadows. env: camX, camY, camZ (window m), worldX, worldZ (the window's corner in the world), driftX, driftZ
++  // (how far the clouds have drifted), cover, kind (the sky's two figures), ground (what the clouds stand over, m),
++  // viewProj, sun (toward it), quality 0..3.
++  update(env) {
++    const { camX, camY, camZ, cover, kind, ground } = env;
++    // (the grid less the drift: where a cell is in the window is its place in the grid + off)
++    const offX = env.driftX - env.worldX, offZ = env.driftZ - env.worldZ;
++    const ex = camX - offX, ez = camZ - offZ, ci = Math.floor(ex / CELL), cj = Math.floor(ez / CELL), M = Math.ceil(RANGE / CELL);
++    this._planes(env.viewProj);
++    const sun = env.sun, sunKey = Math.round(sun[0] * 40) + 100 * Math.round(sun[1] * 40) + 10000 * Math.round(sun[2] * 40);
++    let relit = 0;
++    const P = this.planes, cand = this.cand, key = this.key, sh = this.shadow, rest = this.rest, st = this.state, sd = this.seeds;
++    const lodD = (LOD_D[env.quality | 0] || LOD_D[0]) * this.lodBias, far = this.farFrom;
++    let nc = 0, ns = 0, clouds = 0, fog = 0, fogStorm = 0, area = 0;
++    for (let dj = -M; dj <= M; dj++) for (let di = -M; di <= M; di++) {
++      const i = ci + di, j = cj + dj, s = mod(i, GRID) + GRID * mod(j, GRID);
++      if (this.slotI[s] !== i || this.slotJ[s] !== j) this._initCell(s, i, j);
++      const q = s * SEED_FLOATS;
++      const strength = this._seed(s, cover, kind);
++      if (strength <= 0.02) continue;
++      const cx = sd[q] + offX, cz = sd[q + 1] + offZ, hx = cx - camX, hz = cz - camZ, dh = Math.sqrt(hx * hx + hz * hz);
++      if (dh > RANGE) continue;
++      const W = sd[q + 3], D = sd[q + 4], baseY = ground + sd[q + 2], cy = baseY + 0.5 * D;
++      const dy = cy - camY, d = Math.sqrt(dh * dh + dy * dy);
++      let show = ss(0.02, 0.4, strength) * (1 - ss(0.82 * RANGE, RANGE, dh));
++      if (far > 0) show *= ss(far, far * 1.25, d);
++      if (show <= 0.004) continue;
++      clouds++;
++      if (this.lit[s] !== sunKey && relit < 24) { clusterLight(rest, s * K * PRS, sun); this.lit[s] = sunKey; relit++; }
++      // how many of its puffs are drawn from here (a share of one fades in or out), and how swollen the middle one is
++      const lodN = clamp(K * Math.pow(lodD / Math.max(d, 1), 1.25), 1, K), tl = (lodN - 1) / (K - 1);
++      const bound = 1.3 * Math.max(W, D) + 0.3 * W;
++      let seen = true;
++      for (let p = 0; p < 16; p += 4) if (P[p] * cx + P[p + 1] * cy + P[p + 2] * cz + P[p + 3] < -bound) { seen = false; break; }
++      const nearShadow = d < SHADOW_NEAR, nk = nearShadow ? K : Math.ceil(lodN);
++      const ro = s * K * PRS, so = s * K * PST, deck = sd[q + 6], invD = 1 / Math.max(D, 1);
++      for (let k = 0; k < nk; k++) {
++        const kr = ro + k * PRS, ks = so + k * PST;
++        const w = clamp(lodN - k, 0, 1), grown = st[ks + 3];
++        // (a puff's own size: its share of the cloud's radius; no taller than it is wide, but in a tower's middle)
++        let R = rest[kr + 3] * W * grown, H = rest[kr + 4] * D * grown;
++        if (k > 0) H = Math.min(H, R * 1.15); else H = Math.min(H, R * 2.6);
++        H = Math.max(H, R * (0.30 - 0.12 * deck));
++        const px = cx + rest[kr] * W + st[ks], py = baseY + rest[kr + 1] * D + st[ks + 1], pz = cz + rest[kr + 2] * W + st[ks + 2];
++        if (ns < PUFF_SHADOW_MAX && (nearShadow || k === 0)) {
++          const o = ns * PUFF_SHADOW_FLOATS, sw = nearShadow ? 1 : 1.42;
++          sh[o] = px; sh[o + 1] = py; sh[o + 2] = pz; sh[o + 3] = R * sw; sh[o + 4] = H * (nearShadow ? 1 : 1.25); sh[o + 5] = baseY + st[ks + 1]; sh[o + 6] = show * Math.min(1, grown); sh[o + 7] = 0;
++          ns++;
++        }
++        if (!seen || w <= 0 || nc >= CAND) continue;
++        // (far off the middle puff stands for the whole cloud; the last puff drawn shrinks away as it goes)
++        const swell = k === 0 ? 1 + 0.42 * (1 - tl) : 1, wk = w * w * (3 - 2 * w);
++        R *= swell * (0.55 + 0.45 * wk); H *= (k === 0 ? 1 + 0.25 * (1 - tl) : 1) * (0.55 + 0.45 * wk);
++        const ox = camX - px, oy = camY - py, oz = camZ - pz, pd = Math.sqrt(ox * ox + oy * oy + oz * oz);
++        // the eye inside a puff, or close up against it: it turns into fog round the eye (not a wall filling the picture)
++        const by = baseY + st[ks + 1];
++        let e = Math.sqrt((ox * ox + oz * oz) / (R * R) + oy * oy / (H * H));
++        if (camY < by) e = Math.max(e, 1 + (by - camY) / H);
++        const a = show * wk * Math.min(1, grown);
++        if (e < 1.45) { const f = 1 - ss(0.8, 1.45, e); fog += a * f * 0.55; fogStorm += 0; if (e < 1) this._inside++; }
++        const alpha = a * ss(1.0, 1.5, e);
++        if (alpha <= 0.004) continue;
++        const o = nc * PUFF_FLOATS;
++        cand[o] = px; cand[o + 1] = py; cand[o + 2] = pz; cand[o + 3] = R;
++        cand[o + 4] = H; cand[o + 5] = by; cand[o + 6] = alpha; cand[o + 7] = rest[kr + 6];
++        cand[o + 8] = cx; cand[o + 9] = baseY + 0.35 * D; cand[o + 10] = cz; cand[o + 11] = 0;
++        cand[o + 12] = 1 - (1 - rest[kr + 5]) * tl; cand[o + 13] = 0; cand[o + 14] = 0; cand[o + 15] = invD;
++        key[nc] = Math.min(65535, pd * 1.6) | 0;
++        // (how much of the picture its card covers, for the count of pixels shaded: its disc at this distance)
++        area += Math.min(R * Math.max(H, R * Math.abs(oy) / Math.max(pd, 1)) / (pd * pd), 4);
++        nc++;
++      }
++    }
++    // the nearest first (drawn front to back): by distance, in two passes of counting
++    const n = Math.min(nc, PUFF_MAX), order = this._sort(nc), inst = this.inst;
++    let m = 0;
++    if (fog > 0.01) {
++      // the fog of the puffs the eye is inside, in front of everything
++      inst.fill(0, 0, PUFF_FLOATS); inst[3] = 1; inst[4] = 1; inst[6] = Math.min(0.97, fog); inst[11] = 2; inst[12] = 1; inst[13] = fogStorm; m = 1;
++    }
++    for (let k = 0; k < n && m < PUFF_MAX; k++, m++) { const o = order[k] * PUFF_FLOATS; inst.set(cand.subarray(o, o + PUFF_FLOATS), m * PUFF_FLOATS); }
++    this.n = m; this.nShadow = ns;
++    // (too many gathered: fewer puffs a cloud from the next frame on; back toward full when there is room)
++    if (nc > PUFF_MAX * 0.95) this.lodBias = Math.max(0.35, this.lodBias * 0.97); else if (nc < PUFF_MAX * 0.8 && this.lodBias < 1) this.lodBias = Math.min(1, this.lodBias * 1.01);
++    const stt = this.stats; stt.clouds = clouds; stt.cand = nc; stt.drawn = m; stt.shadow = ns; stt.cover = area; stt.lodBias = this.lodBias; stt.fog = fog;
++  }
++
++  _sort(n) {
++    const key = this.key, a = this.order, b = this._tmp, cnt = this._count;
++    for (let i = 0; i < n; i++) a[i] = i;
++    for (let pass = 0; pass < 2; pass++) {
++      const sh = pass * 8, src = pass ? b : a, dst = pass ? a : b;
++      cnt.fill(0);
++      for (let i = 0; i < n; i++) cnt[(key[src[i]] >> sh) & 255]++;
++      let sum = 0; for (let v = 0; v < 256; v++) { const c = cnt[v]; cnt[v] = sum; sum += c; }
++      for (let i = 0; i < n; i++) { const id = src[i]; dst[cnt[(key[id] >> sh) & 255]++] = id; }
++    }
++    return a;
++  }
++
++  // The four side planes of the view, each with a normal of length 1 (a point is inside when a x + b y + c z + d >= 0).
++  _planes(m) {
++    const p = this.planes;
++    for (let q = 0; q < 4; q++) {
++      const i = q >> 1, sg = q & 1 ? -1 : 1, o = q * 4;
++      const a = m[3] + sg * m[i], b = m[7] + sg * m[4 + i], c = m[11] + sg * m[8 + i], d = m[15] + sg * m[12 + i], l = Math.sqrt(a * a + b * b + c * c) || 1;
++      p[o] = a / l; p[o + 1] = b / l; p[o + 2] = c / l; p[o + 3] = d / l;
++    }
++  }
++}
++
++export class PuffSky {
++  constructor(engine) { this.engine = engine; this.on = false; this.mode = ''; this.field = null; }
++
++  // mode: '' (off: nothing is made), 'all' (in place of the present clouds), 'far' or 'far:<metres>'
++  async load(mode) {
++    const m = String(mode || '');
++    this.mode = !m || m === '0' || m === 'off' ? '' : m.startsWith('far') ? 'far' : 'all';
++    this.on = !!this.mode;
++    if (!this.on) return;
++    const e = this.engine, device = e.device;
++    this.field = new PuffField(); this.field.reset();
++    if (this.mode === 'far') this.field.farFrom = +(m.split(':')[1] || 0) || 3000;
++    const lumps = makeLumps(48);
++    this.lumps = device.createTexture({ label: 'puff lumps', size: [48, 48, 48], dimension: '3d', format: 'rgba8unorm', mipLevelCount: lumps.length, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
++    lumps.forEach((l, i) => device.queue.writeTexture({ texture: this.lumps, mipLevel: i }, l.data, { bytesPerRow: l.n * 4, rowsPerImage: l.n }, [l.n, l.n, l.n]));
++    this.lumps.view = this.lumps.createView();
++    this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
++    this.ubo = uniformBuffer(device, 'puffs', PUFF_UNIFORM_FLOATS);
++    this.instBuf = device.createBuffer({ label: 'puffs', size: PUFF_MAX * PUFF_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
++    this.shadowBuf = device.createBuffer({ label: 'puff shadows', size: PUFF_SHADOW_MAX * PUFF_SHADOW_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
++    this.layout = layout(device, 'puffs', [L.ubo(0, 'vf'), L.ubo(1, 'vf'), L.tex(2, 'f', 'float', '3d'), L.samp(3, 'f')]);
++    this.bg = bindGroup(device, 'puffs', this.layout, [e.cloudUBO, this.ubo, this.lumps.view, this.sampler]);
++    // (drawn front to back, each puff under what is already in the picture: its light times what still shows there
++    // is added, and what still shows is cut by what it hides. Both layers keep that in their own alpha.)
++    const under = { color: { srcFactor: 'dst-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' } };
++    const f16u = { format: 'rgba16float', blend: under }, none = { format: 'rgba16float', writeMask: 0 };
++    const mult = { format: 'rgba16float', blend: { color: { srcFactor: 'dst', dstFactor: 'zero' }, alpha: { srcFactor: 'dst-alpha', dstFactor: 'zero' } } };
++    const v4 = (n, stride) => ({ arrayStride: stride, stepMode: 'instance', attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: i, offset: i * 16, format: 'float32x4' })) });
++    [this.pDraw, this.pDrawCuts, this.pShadow] = await Promise.all([
++      renderPipeline(device, 'puffs', [e.lFrame, this.layout], PUFF_DRAW, { topology: 'triangle-strip', buffers: [v4(4, PUFF_FLOATS * 4)], targets: [f16u, f16u] }),
++      renderPipeline(device, 'puffs, cut', [e.lFrame, this.layout], PUFF_DRAW_CUTS, { topology: 'triangle-strip', buffers: [v4(4, PUFF_FLOATS * 4)], targets: [f16u, f16u] }),
++      renderPipeline(device, 'puff shadows', [e.lFrame, this.layout], PUFF_SHADOW, { topology: 'triangle-strip', buffers: [v4(2, PUFF_SHADOW_FLOATS * 4)], targets: [none, none, mult] }),
++    ]);
++    this.env = { camX: 0, camY: 0, camZ: 0, worldX: 0, worldZ: 0, driftX: 0, driftZ: 0, cover: 0.5, kind: 0.5, ground: 0, viewProj: null, sun: null, quality: 0 };
++    this.cuts = false;
++  }
++
++  // Once a frame, after the engine's own sky uniforms (u: the frame's): the lists of puffs and the pass's uniforms.
++  prepare(scene, u) {
++    const e = this.engine, f = this.field, env = this.env, cam = scene.camera, sky = scene.sky;
++    env.camX = cam.x; env.camY = cam.y; env.camZ = cam.z; env.worldX = u[380]; env.worldZ = u[381];
++    env.driftX = e.cloudDrift[0]; env.driftZ = e.cloudDrift[1]; env.cover = u[394]; env.kind = u[395];
++    env.ground = e.groundMean; env.viewProj = cam.viewProj; env.sun = sky.sunDir; env.quality = e.cloudQuality | 0;
++    f.update(env);
++    const device = e.device, p = this.ubo.data;
++    // the sky's light on the tops and under the bases (as the march has it), the sun's
++    for (let c = 0; c < 3; c++) {
++      p[c] = u[44 + c] * 0.75 + u[96 + c] * 0.5;
++    }
++    const lum = p[0] * 0.30 + p[1] * 0.59 + p[2] * 0.11;
++    for (let c = 0; c < 3; c++) { p[4 + c] = (p[c] * 0.3 + lum * 0.7) * 0.42 + u[52 + c] * 0.05; p[8 + c] = u[40 + c] * u[43]; }
++    p[12] = 0; p[13] = 0.016; p[14] = 0.55; p[15] = e.time;
++    device.queue.writeBuffer(this.ubo, 0, p);
++    if (f.n) device.queue.writeBuffer(this.instBuf, 0, f.inst, 0, f.n * PUFF_FLOATS);
++    if (f.nShadow) device.queue.writeBuffer(this.shadowBuf, 0, f.shadow, 0, f.nShadow * PUFF_SHADOW_FLOATS);
++  }
++
++  // Into the clouds' pass (group 0, the frame's, is already set).
++  draw(pass, counts) {
++    const n = this.field.n; if (!n) return;
++    pass.setPipeline(this.cuts ? this.pDrawCuts : this.pDraw); pass.setBindGroup(1, this.bg); pass.setVertexBuffer(0, this.instBuf);
++    pass.draw(4, n); counts.draws++; counts.tris += 2 * n;
++  }
++  // Into the history's pass, with its viewport on the shadow map (cleared to 1).
++  drawShadow(pass, counts) {
++    const n = this.field.nShadow; if (!n) return;
++    pass.setPipeline(this.pShadow); pass.setBindGroup(1, this.bg); pass.setVertexBuffer(0, this.shadowBuf);
++    pass.draw(4, n); counts.draws++; counts.tris += 2 * n;
++  }
++  reset() { if (this.field) this.field.reset(); }
++  destroy() { this.lumps?.destroy(); this.ubo?.destroy(); this.instBuf?.destroy(); this.shadowBuf?.destroy(); this.field = null; }
++}
+diff --git a/src/gpu/wgsl/puffs.js b/src/gpu/wgsl/puffs.js
+new file mode 100644
+index 0000000..0e631fa
+--- /dev/null
++++ b/src/gpu/wgsl/puffs.js
+@@ -0,0 +1,269 @@
++import { FRAME, SKY } from './common.js';
++import { CLOUD_RU, SHADOW_N } from './clouds.js';
++// Clouds as lit puffs (the second choice for the new clouds, and the far sky of the first: see puffs.js).
++// A cloud is a cluster of puffs; a puff is an ellipsoid (round seen from above, R wide and H high) drawn as one card
++// that faces the eye. The card's pixel shader meets the ellipsoid along the line of sight, cuts it flat at the
++// cloud's base, and shades what it meets as a solid body: the sun's light by how much of the puff (and of the puffs
++// over it) lies between that spot and the sun, the sky's light by how high in the cloud it is, a dark flat
++// underside, a bright rim toward the sun. Only the rim is see-through: how much of the puff the line of sight
++// crosses, less what a noise of lumps takes away there, so the outline is scalloped and soft and the inside is
++// never grainy.
++//
++// The idea of one card per cloud whose pixel shader meets an ellipsoid, shades it as a solid and lets noise make
++// only its rim see-through is CesiumJS's CloudCollection (packages/engine/Source/Shaders/CloudCollectionFS.glsl,
++// after Gardner 1985, "Visual Simulation of Clouds"), read on GitHub and written anew here in WGSL: the meeting of
++// the ray with the ellipsoid in the space where it is a unit sphere, the see-through rim from how squarely the
++// surface faces the eye less the noise, and the darkening where the noise eats most follow it.
++//   Copyright 2011-2026 CesiumJS Contributors. Licensed under the Apache License, Version 2.0
++//   (http://www.apache.org/licenses/LICENSE-2.0). This file is a changed, hand-written port of those ideas, not a
++//   copy of that file; see NOTES.md, "Credits".
++// What is ours: the flat base, light worked out through the puff toward the sun (so the terminator is soft and the
++// base dark by itself), puffs shading each other, the lumps' own normals, drawing front to back "under" what is
++// already there, the distances for the history, the shadow map, the fog a puff turns into round the eye.
++//
++// An instance is four vec4:
++//   a0  the puff's middle x, y, z (window m); R, its radius seen from above (m)
++//   a1  H, its radius upward (m); the height of its cloud's flat base (m); how much of it shows 0..1; a number of
++//       its own 0..1 (where it reads the noise)
++//   a2  the middle of its cloud x, y, z (window m: the cloud is lit as one body, see `whole`); what it is: 0 a puff,
++//       1 a shaft of rain, 2 the fog of the puffs the eye is inside (a card over the whole picture)
++//   a3  how much of the sun's light the puffs over it let through to its top 0..1; how much of a storm it is 0..1;
++//       how brightly lightning lights it; 1 / the depth of its cloud (m)
++// The pass's own uniforms (PU): the sky's light on the tops and under the bases, the sun's light; k: how dense a
++// puff is to the eye (per m of the line of sight through it, in units of its own size), how dense to the sun's
++// light (per m), how strongly the lumps turn the light, time (s); cut: up to two cuts of the sword (a plane n.xyz, d
++// | its middle x, z, how far it reaches (m), half its width (m); 0 width: none).
++export const PUFF_FLOATS = 16, PUFF_UNIFORM_FLOATS = 32, PUFF_SHADOW_FLOATS = 8;
++
++const PUFF_COMMON = /* wgsl */`
++${CLOUD_RU}
++struct PU { ambTop : vec4f, ambLow : vec4f, sunL : vec4f, k : vec4f, cut : array<vec4f, 4> }
++@group(1) @binding(0) var<uniform> R : RU;
++@group(1) @binding(1) var<uniform> P : PU;
++`;
++
++const puffDraw = cuts => /* wgsl */`
++${FRAME}
++${SKY}
++${PUFF_COMMON}
++@group(1) @binding(2) var tLumps : texture_3d<f32>;
++@group(1) @binding(3) var sLumps : sampler;
++struct VIn { @builtin(vertex_index) vi : u32, @location(0) a0 : vec4f, @location(1) a1 : vec4f, @location(2) a2 : vec4f, @location(3) a3 : vec4f }
++struct VOut {
++  @builtin(position) pos : vec4f,
++  @location(0) @interpolate(flat) a0 : vec4f,
++  @location(1) @interpolate(flat) a1 : vec4f,
++  @location(2) @interpolate(flat) a2 : vec4f,
++  @location(3) @interpolate(flat) a3 : vec4f,
++  @location(4) air : vec3f,                      // the colour of the air along this corner's line of sight
++  @location(5) ph : vec3f,                       // the sun's phase there, for the three orders of scattering
++  @location(6) @interpolate(flat) fl : vec4f,    // how much of the air is in front of it 0..1; the noise's mip; -; -
++}
++fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }
++fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80 * k), 0.55); }
++fn lum3(c : vec3f) -> f32 { return dot(c, vec3f(0.30, 0.59, 0.11)); }
++
++@vertex fn vs(v : VIn) -> VOut {
++  var o : VOut;
++  o.a0 = v.a0; o.a1 = v.a1; o.a2 = v.a2; o.a3 = v.a3;
++  let q = vec2f(f32(v.vi & 1u), f32((v.vi >> 1u) & 1u)) * 2.0 - 1.0;
++  let c = v.a0.xyz; let Rr = v.a0.w; let H = v.a1.x;
++  var wp : vec3f; var d = 1.0;
++  if (v.a2.w > 1.5) {
++    // the fog round the eye: a card over the whole picture, just in front of the eye
++    let f = normalize(cross(F.camRight.xyz, F.camUp.xyz));
++    wp = F.cam.xyz - f * 4.0 + (F.camRight.xyz * q.x + F.camUp.xyz * q.y) * 40.0;
++    o.pos = F.viewProj * vec4f(wp, 1.0);
++    if (o.pos.w < 0.0) { wp = F.cam.xyz + f * 4.0 + (F.camRight.xyz * q.x + F.camUp.xyz * q.y) * 40.0; o.pos = F.viewProj * vec4f(wp, 1.0); }
++  } else {
++    // a card facing the eye that just holds the ellipsoid's outline: R wide, and as high as it looks from this
++    // side (H seen level, R seen from above or below), widened as the outline of a near ball is, and by a pixel
++    let toC = c - F.cam.xyz; d = max(length(toC), 1.0); let w = toC / d;
++    let right = normalize(vec3f(w.z, 0.0, -w.x) + vec3f(1e-6, 0.0, 0.0));
++    let up = cross(right, w);
++    let sinE = abs(w.y); let cosE = sqrt(max(1.0 - sinE * sinE, 0.0));
++    let hv = sqrt(H * H * cosE * cosE + Rr * Rr * sinE * sinE);
++    let rm = max(Rr, H) / d;
++    let pad = 1.0 / sqrt(max(1.0 - rm * rm, 0.08));
++    let px = d * F.misc.w * 4.0 * R.drC.z * 1.5;
++    wp = c + right * q.x * (Rr * pad + px) + up * q.y * (hv * pad + px);
++    o.pos = F.viewProj * vec4f(wp, 1.0);
++  }
++  // (the march's pixels stand for half-size pixels 2 x + sub: where the half-size picture is an odd number of pixels
++  // wide, the card is laid by that count, not by the target's)
++  let sc = R.sub.zw / (2.0 * R.size.zw);
++  o.pos = vec4f(o.pos.x * sc.x + o.pos.w * (sc.x - 1.0), o.pos.y * sc.y + o.pos.w * (1.0 - sc.y), o.pos.z, o.pos.w);
++  let rd = normalize(wp - F.cam.xyz);
++  o.air = airColor(-rd);
++  let cosT = dot(rd, F.sunDir.xyz);
++  o.ph = vec3f(sunPhase(cosT, 1.0), sunPhase(cosT, 0.6), sunPhase(cosT, 0.36));
++  // the air between the eye and the puff (and far off the whole depth of the air, as the march has it)
++  let amt = max(airAmt(c.y, d), 1.0 - exp(-pow(d / 50000.0, 1.5)));
++  // (the noise's texels are a fifteenth of the puff's radius: read at the mip of a march pixel's width there)
++  let lod = log2(max(d * F.misc.w * 4.0 * R.drC.z / max(Rr * ${(3.2 / 48).toFixed(5)}, 0.01), 1.0));
++  o.fl = vec4f(select(amt, 0.0, v.a2.w > 1.5), lod, 0.0, 0.0);
++  return o;
++}
++
++struct FOut { @location(0) light : vec4f, @location(1) depth : vec4f }
++@fragment fn fs(v : VOut) -> FOut {
++  var o : FOut;
++  let kind = v.a2.w;
++  let show = v.a1.z;
++  let amb0 = mix(P.ambLow.rgb, P.ambTop.rgb * 0.62, 0.5);
++  if (kind > 1.5) {
++    // the fog of the puffs the eye is inside: all round, the cloud's own grey; what is near still shows through it
++    let L = (P.sunL.rgb * 0.30 * mix(1.0, 0.45, v.a3.y) + amb0 * (1.0 - 0.6 * v.a3.y)) * 0.95;
++    o.light = vec4f(L * show, show);
++    o.depth = vec4f(0.0, 0.035 * show, 0.0, show);
++    return o;
++  }
++  // the line of sight through the half-size pixel this one stands for this frame (as the march takes it)
++  let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
++  let ndc = vec2f(hp.x / R.sub.z * 2.0 - 1.0, 1.0 - hp.y / R.sub.w * 2.0);
++  let pa = F.invViewProj * vec4f(ndc, 1.0, 1.0);
++  let pb = F.invViewProj * vec4f(ndc, 0.25, 1.0);
++  let rd = normalize(pb.xyz / pb.w - pa.xyz / pa.w);
++  let ro = F.cam.xyz;
++  // where it meets the ellipsoid: in the space where the puff is a ball of radius 1
++  let c = v.a0.xyz; let S = vec3f(v.a0.w, v.a1.x, v.a0.w);
++  let oc = (ro - c) / S; let dc = rd / S;
++  let A = dot(dc, dc); let B = dot(oc, dc); let C = dot(oc, oc) - 1.0;
++  let disc = B * B - A * C;
++  if (disc <= 0.0) { discard; }
++  let root = sqrt(disc);
++  var t0 = (-B - root) / A; var t1 = (-B + root) / A;
++  // the cloud's flat base: nothing of the puff under it
++  let baseY = v.a1.y;
++  var under = false;
++  if (abs(rd.y) > 1e-5) {
++    let tb = (baseY - ro.y) / rd.y;
++    if (rd.y > 0.0) { if (tb > t0) { t0 = tb; under = true; } } else { t1 = min(t1, tb); }
++  } else if (ro.y < baseY) { discard; }
++  t0 = max(t0, 0.0);
++${cuts ? `  // the sword's cuts: a slab of nothing through the cloud; what is left of the line of sight is its part in front
++  // of the slab, or behind it
++  var cutN = vec3f(0.0);
++  for (var i = 0; i < 2; i++) {
++    let pl = P.cut[i * 2]; let cw = P.cut[i * 2 + 1];
++    if (cw.w <= 0.0) { continue; }
++    let pm = ro + rd * (0.5 * (t0 + t1));
++    let reach = 1.0 - smoothstep(0.7, 1.0, distance(pm.xz, cw.xy) / max(cw.z, 1.0));
++    let hw = cw.w * reach; if (hw <= 0.0) { continue; }
++    let dn = dot(rd, pl.xyz); let s0 = dot(ro, pl.xyz) - pl.w;
++    // (inside the slab: |s0 + dn t| < hw)
++    if (abs(dn) < 1e-5) { if (abs(s0) < hw) { discard; } continue; }
++    let ta = (-hw - s0) / dn; let tb2 = (hw - s0) / dn;
++    let e0 = min(ta, tb2); let e1 = max(ta, tb2);
++    if (e0 <= t0 && e1 >= t1) { discard; }
++    if (e0 <= t0 && e1 > t0) { t0 = e1; cutN = pl.xyz * sign(dn); under = false; }
++    else if (e0 < t1 && e0 > t0) { t1 = e0; }
++  }
++` : ''}  if (t1 <= t0) { discard; }
++  let len = t1 - t0;
++  let p = ro + rd * t0;
++  // how much of the puff the line of sight crosses, as a share of the most it could (through the middle): 0 at
++  // the outline, 1 through the middle; squared it falls evenly toward the outline (1 - r2 for a ball)
++  let m = min(len * sqrt(A) * 0.5, 1.0); let q = m * m;
++  let pl = (p - c) / S;                     // (on the ball)
++  var n = normalize(pl / S);
++  if (under) { n = vec3f(0.0, -1.0, 0.0); }
++${cuts ? `  if (dot(cutN, cutN) > 0.0) { n = -cutN; }
++` : ''}  var a = 0.0; var lumpy = 0.0; var nb = n;
++  if (kind < 0.5) {
++    // the lumps: each cell of the noise a bulge with its own middle; the outline is eaten most between them
++    let nz = textureSampleLevel(tLumps, sLumps, pl * ${(1 / 3.2).toFixed(5)} + vec3f(v.a1.w * 7.31, v.a1.w * 3.17, v.a1.w * 5.71) + vec3f(0.0, P.k.w * 0.004, 0.0), v.fl.y);
++    let off = nz.rgb * 2.0 - 1.0; let dl = length(off);
++    lumpy = clamp(dl * 1.3, 0.0, 1.0);
++    let fine = nz.a;
++    // see-through only at the rim: the share crossed, less what the lumps' gaps and the fine noise take
++    let eat = 0.34 * lumpy * lumpy + 0.16 * fine;
++    a = smoothstep(eat, eat + 0.13 + 0.10 * fine, q);
++    // the lumps' own roundness in the light (not on the flat base)
++    if (!under) { nb = normalize(n + off / max(dl, 0.05) * lumpy * P.k.z); }
++  } else {
++    // a shaft of rain: thin, streaked down its length, thinning to nothing at its rim and toward the ground
++    let nz = textureSampleLevel(tLumps, sLumps, vec3f(p.x * 0.004, p.y * 0.0003 + P.k.w * 0.02, p.z * 0.004) + vec3f(v.a1.w * 3.0), 0.0);
++    a = q * (0.35 + 0.65 * nz.a) * 0.55 * smoothstep(0.0, 0.25, (p.y - (c.y - S.y)) / max(2.0 * S.y, 1.0));
++  }
++  a *= show;
++  if (a < 0.004) { discard; }
++  // the sun's light at that spot: what is left of it after the part of this puff between the spot and the sun,
++  // and after the puffs of its cloud that stand over it
++  let sd = F.sunDir.xyz; let ds = sd / S;
++  let As = dot(ds, ds); let Bs = dot(pl, ds); let Cs = dot(pl, pl) - 1.0;
++  let through = max((-Bs + sqrt(max(Bs * Bs - As * Cs, 0.0))) / As, 0.0);
++  let hgt = clamp((p.y - baseY) * v.a3.w, 0.0, 1.0);
++  let storm = v.a3.y;
++  var od = through * P.k.y * mix(1.0, 2.2, storm) - log(max(v.a3.x, 0.02)) * (1.0 - 0.5 * hgt);
++  // the cloud lit as one body too: its sides away from the sun are shaded as a whole, each puff a bulge on it
++  let whole = normalize((p - v.a2.xyz) * vec3f(1.0, 1.6, 1.0) + vec3f(0.0, 1e-3, 0.0));
++  let nl = normalize(mix(nb, whole, 0.35));
++  let facing = dot(nl, sd);
++  od += (1.0 - smoothstep(-0.55, 0.35, facing)) * 1.6;
++  // (the same orders of scattering as the march: each weaker and less sharply forward, each reaching deeper)
++  var sunS = exp(-od) * v.ph.x + 0.4 * exp(-od * 0.45) * v.ph.y + 0.16 * exp(-od * 0.2025) * v.ph.z;
++  sunS += 0.26 * exp(-od * 0.025) * (0.55 + 0.45 * hgt);
++  // darker in the gaps between the lumps, where the light gets lost
++  sunS *= 1.0 - 0.22 * lumpy * lumpy;
++  // the sky's light: blue from above on the tops, grey under the base; much darker in a storm
++  let skyUp = 0.62 + 0.38 * clamp(nl.y * 0.5 + 0.5, 0.0, 1.0);
++  let amb = mix(P.ambLow.rgb, P.ambTop.rgb * 0.62, sqrt(hgt)) * skyUp * (1.0 - 0.6 * storm) * (1.0 - 0.15 * lumpy);
++  var Lc = (P.sunL.rgb * sunS * mix(1.0, 0.45, storm) + amb) * 0.95;
++  // lightning inside it
++  let Lb = vec3f(0.75, 0.80, 1.0) * v.a3.z;
++  Lc += Lb;
++  if (kind > 0.5) { Lc = amb * 0.75 + P.sunL.rgb * 0.04; }
++  let col = mix(Lc, v.air, v.fl.x);
++  // (drawn front to back, each under what is already there: the target's own alpha is how much still shows)
++  o.light = vec4f(col * a, a);
++  let tm = t0 + min(0.5 * len, 60.0);
++  o.depth = vec4f(t0 * 0.001 * a, tm * 0.001 * a, clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * a, a);
++  return o;
++}
++`;
++export const PUFF_DRAW = puffDraw(false), PUFF_DRAW_CUTS = puffDraw(true);
++
++// The puffs' shadow on the land, into the clouds' shadow map (layer 2 of the history: a map on the plane of the
++// cloud layer's floor, read by cloudShadow in common.js along the sun's line). Each puff multiplies what is there
++// by the light its own depth along the sun's line lets through, so its shadow is dark in its middle and soft at
++// its rim by itself. Drawn after the map is cleared to 1, in any order.
++// An instance is two vec4: the puff's middle x, y, z (window m), R | H, the height of its cloud's base, how much of
++// it there is 0..1, -.
++export const PUFF_SHADOW = /* wgsl */`
++${FRAME}
++${PUFF_COMMON}
++struct VIn { @builtin(vertex_index) vi : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f }
++struct VOut { @builtin(position) pos : vec4f, @location(0) @interpolate(flat) s0 : vec4f, @location(1) @interpolate(flat) s1 : vec4f }
++// (the sun's line as cloudShadow follows it: never flatter than 0.12 up)
++fn sunLine() -> vec3f { let sd = F.sunDir.xyz; return vec3f(sd.x / max(sd.y, 0.12), 1.0, sd.z / max(sd.y, 0.12)); }
++@vertex fn vs(v : VIn) -> VOut {
++  var o : VOut; o.s0 = v.s0; o.s1 = v.s1;
++  let q = vec2f(f32(v.vi & 1u), f32((v.vi >> 1u) & 1u)) * 2.0 - 1.0;
++  let ln = sunLine(); let slant = length(ln.xz);
++  let along = select(vec2f(1.0, 0.0), ln.xz / max(slant, 1e-5), slant > 1e-4);
++  let c = v.s0.xyz; let Rr = v.s0.w; let H = v.s1.x;
++  let mid = c.xz + ln.xz * (R.slab.x - c.y);
++  let ext = vec2f(sqrt(Rr * Rr + slant * slant * H * H), Rr) + R.shadow.z;
++  let xz = mid + along * q.x * ext.x + vec2f(-along.y, along.x) * q.y * ext.y;
++  let tx = (xz + F.world.xy - R.shadow.xy) / (R.shadow.z * ${SHADOW_N}.0);
++  o.pos = vec4f(tx.x * 2.0 - 1.0, 1.0 - tx.y * 2.0, 0.0, 1.0);
++  return o;
++}
++struct ShOut { @location(2) shade : vec4f }
++@fragment fn fs(v : VOut) -> ShOut {
++  var o : ShOut;
++  let xz = R.shadow.xy + v.pos.xy * R.shadow.z - F.world.xy;
++  let ln = normalize(sunLine());
++  let S = vec3f(v.s0.w, v.s1.x, v.s0.w);
++  let oc = (vec3f(xz.x, R.slab.x, xz.y) - v.s0.xyz) / S; let dc = ln / S;
++  let A = dot(dc, dc); let B = dot(oc, dc); let C = dot(oc, oc) - 1.0;
++  let disc = B * B - A * C;
++  if (disc <= 0.0) { discard; }
++  let root = sqrt(disc);
++  let t0 = max((-B - root) / A, (v.s1.y - R.slab.x) / ln.y); let t1 = (-B + root) / A;
++  let T = exp(-max(t1 - t0, 0.0) * P.k.y * 0.75 * v.s1.z);
++  o.shade = vec4f(T, T, T, 1.0);
++  return o;
++}
++`;
