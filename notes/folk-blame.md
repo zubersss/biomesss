@@ -84,15 +84,30 @@ the player's body, it calls the door with `fromPlayer: true`.
 - Figures: flight proof 1 s (was 0.4: a mis-tap take-off), a sent form 0.5 s, cast witnesses within 35 m (was 50),
   an animal's "close" 6 m (was 10: wider than the default aim) (critic A, smaller points).
 - main.js: a blink that lands in a portal keeps the first leap (critic B, 7).
+- After the review (the reviewer found no path to blame without knowledge; four defects, all fixed): fighters start
+  from their own place and, never having perceived the player, go to their village's last sighting; the door rejects
+  a happening without finite x, z; a creature in stopped time is not struck by a bolt (as before); no closure per
+  frame; a pack turns with the struck one only if it saw the blow, and an animal's foe counts while it perceives the
+  player (and in the first second after the blow).
+- Found in the village pictures: a house (or a person, or livestock) set alight before anyone knew, burning on after
+  the player is seen flying, made the village fight at once. Now a fire is blamed as it was judged when it caught,
+  not again each moment it burns.
+- Also from the pictures: a village hiding from a fire could never see the player again, so once it knew a second
+  fire before its eyes was still not blamed. People hiding in a house now look out of it, all round, about 30 m
+  (critic B, 9); and one villager who knows watching a house of theirs catch fire is enough (the village need not
+  know as a whole yet; it learns at once when its people turn on the player).
 - Not taken: counting floating in one's own Lift as flight (left out on purpose: `player.flying` only).
 
 ## Tests
 
-- tools/tests/folk-blame.test.mjs (node, made-up creatures): 88 checks, all pass. Awareness (street, back turned,
+- tools/tests/folk-blame.test.mjs (node, made-up creatures): 92 checks, all pass. Awareness (street, back turned,
   hill, house, mist, knocked out, frozen, dark), flight seen and unseen, word spreading and lasting while away, Reset,
   blink, portal, 13 cast forms with the real powers, lightning without and after proof, house fire, animals, the door,
   losing the player, greeting, whole-map weather.
-- tools/tests/folk-blame.js (pictures in a village, 1204 x 540): see Pictures.
+- tools/tests/folk-blame.js (pictures in a village, 1204 x 540): see Pictures. Its states: before proof, after a
+  house fire: 15 fleeing or hiding, 3 calm, angry 0, no shots, no news; after the flight: 2 know, 0 hostile; after a
+  second fire before them: 8 hostile, angry 43, 2 spears thrown, "They saw you fly. This village knows what you
+  are." (then "The villagers are fighting back!", queued 3.5 s later).
 - tools/tests/folk-cost.mjs (node, CPU of folk.update): see Costs.
 - folk-scene.js: the village now sees the player fly before its fire/fight views. folk-act.js asserts nothing; its
   armed no longer come at the player for a fire with no proof (as intended).
@@ -107,7 +122,8 @@ CPU only: no pass, draw, shader, texture or upload is added or changed.
   scripted powers: before 8 hostile, after 0 hostile (15 fleeing): nobody blames the player for a storm and mist.
 - bench-dry costs (build 485): page work mean 0.26 ms, p95 0.50 ms; folk 0.15 / 0.20 ms, folk fill 0.07 / 0.10 ms;
   frames 6748, none over 50 ms; drawing passes 4, draw calls 68, triangles 705k; errors: none; "costs check: ok".
-- Rehearsals (build 488, head 7785881): prairie, snow, desert: each "errors: none".
+- Rehearsals: build 488 (7785881) prairie, snow, desert: each "errors: none"; final build: see the report.
+- no-compile.js (prairie, build 488): "PASS: 0 creations at every level".
 - No garbage per frame: happenings are pooled (32), the door's result object is reused, no closures in update
   (the review caught one; fixed).
 
@@ -116,8 +132,10 @@ CPU only: no pass, draw, shader, texture or upload is added or changed.
 tools/tests/folk-blame.js, prairie, 1204 x 540 (small copies in notes/folk-blame/):
 - unknown.jpg: the player stands 40 m off a village in plain view; the nearest house is set alight. People run and
   hide (the white "!" of fright); nobody turns on the player, no news line.
-- flew.jpg: the player flies up 7 m before them; they stop and stare; the village knows (news line).
-- known.jpg: down again, another house set alight: the red marks of the angry, a spear thrown at the player.
+- flew.jpg: the player flies up 7 m before them (the first fire still burning: the white marks of fright, no red);
+  those who see it know.
+- known.jpg: down again, another house set alight before one who knows: the red marks of the angry, spears in the
+  air.
 
 ## Risks
 
@@ -130,3 +148,20 @@ tools/tests/folk-blame.js, prairie, 1204 x 540 (small copies in notes/folk-blame
 - Pictures only in the prairie and only of the village scene (the package changes no drawing; the desert and snow
   villages run the same code).
 - The Sword's own cut function (the Sword packages): the door is ready for it.
+
+## What the owner's Quick check should show
+
+1. Near a village, on foot, call a storm or mist or lightning on it: people run and hide; nobody comes at you; no
+   "fighting back".
+2. Fly up in front of them (a second or so in their view): they stop and stare; soon "They saw you fly. This village
+   knows what you are."
+3. Now set a house alight with them watching: "The villagers are fighting back!", the armed come at you.
+4. Fly off behind a hill or into thick mist: after some seconds they stop looking and give up.
+5. Another village that never saw you: lightning on it again brings no fight.
+
+## For the coordinator when merging
+
+- Conflict-prone: src/main.js (`leap`, `moveTo(x, z, how)`, the folk's ctx, toast length) near the blink/portal code
+  the Sword's DESIGN.md also touches (it sets `leap.how = 'portal'` through moveTo: keep the third argument).
+- folk.js reads the Storm package's `powers.storms` (12-float slots) if present; nothing breaks without it.
+- tools/tests/folk-scene.js changed (the village sees the player fly before its fire/fight views).
