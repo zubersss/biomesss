@@ -118,6 +118,40 @@ ${VOL_COMMON}
 @group(1) @binding(10) var<storage, read_write> CP : CloudP;
 const SP = 21504.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
+// The clouds feel a power's wind, whirl and bent time far wider than the ground does: seen from below a push or a
+// turn the size of a field does not show on a cloud a few hundred metres across. So the reaches are the old clouds'
+// (build 583's warp): a driven wind over 1.5 times its area and at least 600 m (all of it within 0.4 of that), a
+// whirl strong enough to reach the clouds over 2.5 times its area and at least 900 m, bent time over 6 times its
+// area and at least 320 m.
+fn cloudPush(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.4, 1.0, d / max(r * 1.5, 600.0)); }
+fn cloudTimeAt(q : vec2f) -> vec2f {
+  var o = vec2f(1.0, 0.0);
+  if (U.more.x <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 16.0 || b.d.z <= 0.0) { continue; }
+    let f = 1.0 - smoothstep(0.35, 1.0, distance(q, b.p.xy) / max(b.p.z * 6.0, 320.0));
+    if (f <= 0.0) { continue; }
+    if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
+    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + b.d.z * f); }                 // hurried
+    else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
+  }
+  return o;
+}
+// (the whirl's turning beyond its own area, where whirlAt gives nothing: only a whirl big and fast enough)
+fn cloudWhirl(q : vec2f) -> vec2f {
+  var v = vec2f(0.0);
+  if (U.extra[3].y <= 0.0) { return v; }
+  for (var i = 0; i < 4; i++) {
+    let w = U.whirls[i];
+    if (w.w <= 0.0) { continue; }
+    let k = clamp((w.w * w.z - 400.0) / 2500.0, 0.0, 1.0);
+    if (k < 0.01) { continue; }
+    let d = distance(q, w.xy);
+    v += oneWhirl(q, w.xy, max(w.z * 2.5, 900.0), w.w * k, 1.0).xy * (1.0 - areaOf(d, w.z));
+  }
+  return v;
+}
 fn hashC(p : vec3i, n : u32) -> f32 {
   var h = (u32(p.x) * 73856093u) ^ (u32(p.y) * 19349663u) ^ (u32(p.z) * 83492791u) ^ (n * 2654435761u);
   h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
@@ -141,7 +175,7 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   // (outside the map the ground is not known: taken as the sea, so no cloud is cut away there by the map's edge)
   let ground = select(U.b.x, max(textureLoad(tH, mc, 0).r, U.b.x), inMap > 0.5);
   let hag = y - ground;
-  let tm = timeAt(p); TS = tm.x;
+  let tm = cloudTimeAt(p); TS = tm.x;
   let dt = stepDt();
   // what the weather wants here
   let m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
@@ -169,13 +203,13 @@ fn hashC(p : vec3i, n : u32) -> f32 {
     for (var i = 0; i < 4; i++) {
       let a = U.streams[i * 2]; let dw = U.streams[i * 2 + 1];
       if (a.w <= 0.0 || dw.z > 0.5) { continue; }
-      let fa = areaOf(distance(p, a.xy), a.z);
+      let fa = cloudPush(distance(p, a.xy), a.z);
       S += dw.xy * a.w * fa; F += fa;
     }
     if (F > 0.0) { horiz = mix(horiz, (S / F) * (1.0 + 2.0 * aloft), min(F, 1.0) * low); }
   }
   let wh = whirlAt(p, 1.0);
-  horiz += wh.xy * mix(0.5, 1.0, low) * (1.0 + 1.5 * aloft);
+  horiz += (wh.xy + cloudWhirl(p)) * mix(0.5, 1.0, low) * (1.0 + 1.5 * aloft);
   // the black hole winds the clouds in, round and round, tighter near it
   let bh = U.extra[0];
   var holeK = 0.0;
