@@ -634,7 +634,7 @@ export class Sword {
       // the rewind tap: beyond a line through the aim, square to the view, for 3 s
       const R = value === Infinity ? 1e5 : value;
       const P = this.powers; if (P && P._pulse) P._pulse(REWIND_LIFE, ax, az, R, 16, vx, vz, 1, 2, ay, 1, undefined, undefined, 0, true);
-      this._say('resume', 0.6); this._swingTo(SWING_STILL, 0.8);
+      this._say('resume', 0.6); this._blow(SWING_STILL, 0.8);
       return 'drawn back toward how it was';
     }
     this._intentFor(d, player);
@@ -680,7 +680,7 @@ export class Sword {
       d.t = INTENT;
     }
     d.on = true; this._v[1] = d.t; this._v[6] = d.t;
-    this._swingTo(swing, d.t + 0.45);
+    this._swingTo(swing, 2 * d.t);                     // (phase 0.5, the blow, at the strike)
   }
 
   // ======== the strikes ========
@@ -698,7 +698,7 @@ export class Sword {
       const top = this._highest(d.ax, d.az, d.bx, d.bz) + 40;
       const i = this._line(d.ax, d.az, d.bx, d.bz, 0.15, d.value, top, 0, hold, 1e4, STEEL, ox, oz);
       this._fxAdd(FX_SLASH, 0.25, 1, 0.6, d.ax, this._ground(d.ax, d.az) + 1.2, d.az, d.bx, this._ground(d.bx, d.bz) + 1.2, d.bz, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
-      this._swingTo(SWING_CHOP, 0.4); this._say('cut', 0.6);
+      this._blow(SWING_CHOP, 0.4); this._say('cut', 0.6);
     } else if (ab === 1) {                             // ---- I-2 Crescent, II-2 Mountain Leveller
       const R = d.value === Infinity ? 1e5 : d.value, y = d.ay;
       let a0 = d.bear0, sw = d.sweep;
@@ -716,7 +716,7 @@ export class Sword {
         // a Leveller at cloud height burns its disc (8.6)
         if (y >= this.cloudBase - 280) this._stampDisc(d.px, d.pz, R, a0, sw, player);
       } else this._say('cut', 0.8);
-      this._swingTo(SWING_SWEEP, realm === 2 ? 0.45 : 0.45);
+      this._blow(SWING_SWEEP, 0.45);
     } else if (ab === 2) {                             // ---- the taps: Piercing Bore, Sky Piercer
       const rad = realm === 2 ? 15 : 1.2, depth = realm === 2 ? 150 : d.value, g = this._ground(d.ax, d.az);
       const i = this._add(K_SHAFT, d.ax, d.az, 0, 0, rad, depth, realm === 2 ? 1e4 : g + 3, f2 | (rad >= 6.5 ? F_CARVED : 0), hold, 1e4, 0, gold, ox, oz);
@@ -730,7 +730,7 @@ export class Sword {
         for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; this._fxAdd(FX_FLYING, 0.3, 2, 1, d.ax + Math.cos(a) * 12, g + 300, d.az + Math.sin(a) * 12, d.ax, g, d.az); }
         this._phantom(d.ax, g + 60, d.az, d.ax, g, d.az);
       } else this._say('thrust', 1);
-      this._swingTo(SWING_THRUST, 0.35);
+      this._blow(SWING_THRUST, 0.35);
     } else if (realm === 1 && ab === 3) {              // ---- I-4 Iaido Dash
       const gx = (d.ax + d.bx) / 2, gz = (d.az + d.bz) / 2, py = this._ground(gx, gz) + 1.1;
       let tx = d.bx - d.ax, tz = d.bz - d.az; const L = hyp(tx, tz) || 1; tx /= L; tz /= L;
@@ -747,13 +747,13 @@ export class Sword {
       else if (this._nPendThing < 4) { this._pendThing.set(e, this._nPendThing * EV); this._nPendThing++; }     // (it lands when time resumes)
       const D = this.dash; D.on = true; D.t = 0; D.T = 0.15; D.x0 = d.ax; D.z0 = d.az; D.x1 = d.bx; D.z1 = d.bz;
       this._fxAdd(FX_SLASH, 0.6, 1, 0.08, d.ax, this._ground(d.ax, d.az) + 1.1, d.az, d.bx, this._ground(d.bx, d.bz) + 1.1, d.bz);
-      this._sheath = 0.6; this._say('whoosh', 1); this._swingTo(SWING_DASH, 0.15);
+      this._sheath = 0.6; this._say('whoosh', 1); this._blow(SWING_DASH, 0.15);
       this._v[3] = 0; this.flash = 0;
     } else if (realm === 1 && ab === 4) {              // ---- I-5 the parry (a tap)
       this._ward(player, 2);
       if (P && P._pulse) P._pulse(d.value / RING_SPEED + 0.25, player.x, player.z, d.value, 15, 0, 0, 0.3, 0, this._ground(player.x, player.z), 0, undefined, undefined, RING_SPEED);
       this._fxAdd(FX_RING, 0.4, 1, 1, player.x, this._ground(player.x, player.z) + 1, player.z, d.value, 0, 0);
-      this._say('parry', 1); this._swingTo(SWING_GUARD, 0.4);
+      this._say('parry', 1); this._blow(SWING_GUARD, 0.4);
     } else if (realm === 2 && ab === 0) {              // ---- II-1 Heaven Splitter
       this._splitter(d, ox, oz);
     } else if (realm === 2 && ab === 3) {              // ---- II-4 Space Cut
@@ -835,7 +835,7 @@ export class Sword {
     this._phantom(x0, gy, z0, x1, gy, z1);
     this._fxAdd(FX_SLASH, 0.35, 2, 3, x0, gy + 1.5, z0, x1, gy + 1.5, z1, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
     this._stampLine(ax, az, bx, bz, ends);
-    this._swingTo(SWING_CHOP, 0.45);
+    this._blow(SWING_CHOP, 0.45);
   }
 
   // II-4 Space Cut (6.1)
@@ -859,7 +859,7 @@ export class Sword {
     }
     this._phantom(d.ax, R.y, d.az, d.bx, R.y, d.bz);
     this._stampLine(d.ax, d.az, d.bx, d.bz, 0);
-    this._say('rift', 1); this._swingTo(SWING_TEAR, 0.9);
+    this._say('rift', 1); this._blow(SWING_TEAR, 0.9);
   }
   _riftTick(dt) {
     const R = this._rift; if (!R.on) return;
@@ -909,7 +909,7 @@ export class Sword {
     if (-(dz) * nx + dx * nz >= 0) { S.ax = d.ax; S.az = d.az; S.bx = d.bx; S.bz = d.bz; } else { S.ax = d.bx; S.az = d.bz; S.bx = d.ax; S.bz = d.az; }
     S.y = this._ground(mx, mz);
     S.p = P && P._pulse ? P._pulse(STOP_LIFE, mx, mz, R, 16, nx, nz, 0.98, 3, d.ay, 1, undefined, undefined, 0, true) : null;
-    this._say('stop', 1); this._swingTo(SWING_STILL, 1.2);
+    this._say('stop', 1); this._blow(SWING_STILL, 1.2);
   }
   // A severing stroke into the frozen world: a pending LINE exactly A -> B, or refused on the running side
   _sever(d, player) {
@@ -922,7 +922,7 @@ export class Sword {
     if (i >= 0) S.pending++;
     const gy = this._ground(mx, mz);
     this._fxAdd(FX_SLASH, 0.6, 2, 1.5, d.ax, gy + 1.5, d.az, d.bx, gy + 1.5, d.bz, 0, 0, 0, Math.random(), true);
-    this.used = 9; this._say('cut', 0.7); this._swingTo(SWING_STILL, 0.6);
+    this.used = 9; this._say('cut', 0.7); this._blow(SWING_STILL, 0.6);
     return 'the cut waits in stopped time';
   }
   _stopTick(dt) {
@@ -1009,6 +1009,13 @@ export class Sword {
 
   // ======== the show's numbers: pose, post, camera (8.1, 8.3-8.5) ========
   _swingTo(kind, T, hold = false) { const w = this._swing; w.kind = kind; w.t = 0; w.T = T; w.hold = hold; }
+  // A swing whose blow lands now: the figure lands its blow at phase 0.5 (DESIGN.md 8.1), so the swing is played from
+  // there. A realm-II intent's own swing of the same kind, wound up to land here, runs on through the strike.
+  _blow(kind, T) {
+    const w = this._swing;
+    if (w.kind === kind && !w.hold && w.t < w.T && Math.abs(w.t - 0.5 * w.T) < 0.08) return;
+    w.kind = kind; w.T = T; w.t = 0.5 * T; w.hold = false;
+  }
   _showTick(dt, chosen, player) {
     const w = this._swing, pose = this.pose, realm = this.held ? this._s.realm : this.realm;
     if (w.kind) { w.t += dt; if (w.t >= w.T && !w.hold) { w.kind = 0; w.t = 0; } }

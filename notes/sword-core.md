@@ -143,6 +143,10 @@ desert picture; the cuts themselves are drawn by sword-ground.
    landed). Both fixed. Also: an Iaido dash whose middle lies in stopped time now waits and lands when time resumes
    (it was dropped).
 
+- **Swing timing (sword-show's request):** a swing whose blow lands at a strike is played from phase 0.5 (the figure's blow,
+  DESIGN.md 8.1); a realm-II intent's swing is 2 x the intent long, so it reaches 0.5 at the strike, and runs on through it
+  (no second wind-up). Tested.
+
 ## Left to do / not finished
 
 - The pictures of a cut being drawn only show the mark; faces, light and the figure's sword come with the other

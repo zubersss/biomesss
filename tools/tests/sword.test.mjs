@@ -200,6 +200,13 @@ fresh();
   S._recEvent(E_CUT, b); S._send(); const at = S.nEvents - 1; S._remove(a);
   check('an event keeps pointing at its record when another is removed', S.events[at * EV + 1] === 0 && S.records[0 * REC + R_X0] === 200, S.events[at * EV + 1]); }
 
+// ---- the swing's blow (phase 0.5) lands on the cut
+fresh();
+{ tap(1, 0, 0.5); const w1 = S._swing, p1 = w1.t / w1.T;
+  fresh(); tap(2, 0, swordAreaFor(2, 0, 600)); let k0 = S._swing.kind, at = -1, same = true;
+  for (let f = 0; f < 20 && at < 0; f++) { const n = S.count; frame(); if (S._swing.kind !== k0) same = false; if (S.count > n) at = S._swing.t / S._swing.T; }
+  check('the swing\'s blow lands with the cut: realm I at phase 0.5; realm II\'s intent swing reaches 0.5 at the strike, never restarted', near(p1, 0.5, 0.01) && near(at, 0.5, 0.15) && same, { p1, at, same }); }
+
 // ---- the rift seals
 fresh();
 { stroke(2, 3, 0.5, [1000, 980], [1030, 950]); sawEvents.length = 0; input.sel = FIRE; for (let f = 0; f < 220; f++) { frame(); collect(); }
