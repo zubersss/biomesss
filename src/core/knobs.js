@@ -9,7 +9,7 @@
 //   groveReach  how far the far groves are drawn, as a share                          1 | 0.6 | 0.35 | 0.35
 //   farFolk     far houses, smoke and far animals: 0 all, 1 fewer and nearer, 2 fewest   0 | 1 | 2 | 2
 //   farShape    the far land's light on ridges and gullies beyond the window (worldShape): 1 on, 0 off   1 | 1 | 1 | 0
-//   cloudQuality  the clouds' steps along each ray, as an index into CLOUD_STEPS (engine.js)   0 | 1 | 2 | 3 (30, 22, 15, 10)
+//   cloudQuality  the clouds' steps through their band, as an index into VOL_STEPS (engine.js)   0 | 1 | 2 | 3 (18, 14, 12, 10)
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
 export const KNOBS_VERSION = 2;     // 2: clouds and far got a 4th level; the clock's yardstick is calibrated by a mean, not a median
