@@ -122,7 +122,7 @@ const OX = 1300, OZ = 1500;
   const lone = w.put(SPEAR, RIDGE + 40, 1500, yawTo(1, 0)), d = w.put(VILLAGER, OX + 28, OZ + 2, yawTo(1, 0));
   w.run(2);
   check('a stranger on foot proves nothing', !a.knows && !F.count().know && w.news.length === 0, w.news);
-  w.stand(OX, OZ, 6); w.run(0.6);
+  w.stand(OX, OZ, 6); w.run(1.2);
   check('a villager who sees the player fly knows what they are', a.knows === true && a.state === 'confused', { knows: a.knows, state: a.state });
   check('... those with their backs turned do not, yet', !b.knows && !c.knows && !lone.knows, [b.knows, c.knows, lone.knows]);
   check('... and one witness is not yet the village', !w.v.knows && w.news.length === 0, w.news);
@@ -145,7 +145,7 @@ const OX = 1300, OZ = 1500;
   const hill = w.put(VILLAGER, RIDGE - 30, 1500, yawTo(1, 0)), back = w.put(VILLAGER, RIDGE + 90, 1500, yawTo(1, 0));
   w.stand(RIDGE + 30, 1500, 3); w.run(3);
   check('flying behind a hill, and behind their backs, proves nothing', !hill.knows && !back.knows && w.news.length === 0, [hill.knows, back.knows]);
-  w.stand(RIDGE + 30, 1500, 30); w.run(1);
+  w.stand(RIDGE + 30, 1500, 30); w.run(1.5);
   check('... flying up over the hill does: the one behind it sees', hill.knows && !back.knows, [hill.knows, back.knows]);
   w.stand(RIDGE + 30, 1500); w.run(4);
   check('a lone witness with no one near is not yet the village', !w.v.knows && w.news.length === 0, w.news);
@@ -308,7 +308,7 @@ const OX = 1300, OZ = 1500;
   const res = { ...F.happened({ x: victim.x, z: victim.z, r: 1.5, kind: 'sword', harm: 1, fromPlayer: true, hurt: [victim], x0: OX, z0: OZ }) };
   check('a stroke that cuts a villager down in front of a spearman: seen, learned and blamed at once, no earlier proof', res.seen >= 2 && res.learned >= 2 && res.blamed >= 1 && witness.knows && w.v.angry > 0, { res, angry: w.v.angry });
   check('... the one 65 m off with their back turned saw nothing of whose it was', !away.knows, away.knows);
-  w.run(2);
+  w.run(4);      // (one line at a time, some seconds apart)
   check('... the spearman comes at the player; the game says what they saw, then that they fight', witness.state === 'hostile' && w.news[0] === 'They saw your blade cut. This village knows what you are.' && w.news.includes('The villagers are fighting back!') || (console.log(w.news), false), { st: witness.state, news: w.news });
 }
 {
@@ -335,7 +335,7 @@ const OX = 1300, OZ = 1500;
 {
   const w = world(), { F } = w;
   const spear = w.put(SPEAR, RIDGE - 40, 1500, yawTo(1, 0), { free: true });
-  w.stand(RIDGE - 20, 1500, 5); w.run(1); w.stand(RIDGE - 20, 1500); w.run(0.2);
+  w.stand(RIDGE - 20, 1500, 5); w.run(1.5); w.stand(RIDGE - 20, 1500); w.run(0.2);
   w.bolt(spear.x + 1, spear.z); w.run(0.3); spear.out = 0; if (spear.state === 'down') { spear.state = 'calm'; spear.t = 0; }
   w.run(1);
   check('(a spearman who knows, struck with the player in view, fights)', spear.state === 'hostile', spear.state);
@@ -349,7 +349,9 @@ const OX = 1300, OZ = 1500;
   a.seed = 0.9; a.greeted = false; w.run(1.5);
   check('a stranger walking up is turned to (and may be waved at)', Math.abs(Math.atan2(Math.sin(a.yaw - yawTo(-1, 0)), Math.cos(a.yaw - yawTo(-1, 0)))) < 0.3, a.yaw);
   a.knows = true; a.chore = 10; a.choreT = 3; w.run(0.5);
-  check('one who knows what the stranger is does not wave', a.chore !== 10 && a.action === 0, [a.chore, a.action]);
+  check('one who only knows what the stranger is (nothing done to them) still greets them', a.action === 6 || a.chore === 10, [a.chore, a.action]);
+  w.v.wronged = true; a.chore = 10; a.choreT = 3; w.run(0.5);
+  check('one of a village the player has wronged does not wave', a.chore !== 10 && a.action === 0, [a.chore, a.action]);
 }
 {
   const w = world(), { F } = w;
@@ -358,8 +360,9 @@ const OX = 1300, OZ = 1500;
   w.run(0.5);
   w.brush(0, { kind: 1, x: size / 2, z: size / 2, r: 1e5, s: 40, dx: 1, dz: 0 }); w.run(1);
   check('a storm wind over the whole map: people take shelter; the deer does not bolt from it; nobody is blamed', a.state === 'flee' && deer.state === 'calm' && w.v.angry === 0, { a: a.state, deer: deer.state, angry: w.v.angry });
-  w.brush(0, { kind: 0, x: 0, z: 0, s: 0 });
-  w.brush(1, { kind: 3, x: size / 2, z: size / 2, r: 1e5, s: 0.01 }); a.state = 'calm'; a.t = 5; w.run(1);
+  w.brush(0, { kind: 0, x: 0, z: 0, s: 0 }); w.run(11);    // (they stay in shelter for a while after the gale)
+  check('... and come out again some seconds after it ends', w.v.fear === 0, w.v.fear);
+  w.brush(1, { kind: 3, x: size / 2, z: size / 2, r: 1e5, s: 0.01 }); a.state = 'calm'; a.hidden = false; a.inside = null; a.t = 5; w.run(1);
   check('rain over the whole map: weather, nobody stares at it', a.state === 'calm', a.state);
   w.brush(1, { kind: 16, x: OX + 20, z: OZ + 10, r: 12, s: 0.5 }); w.run(0.5);
   check('time bent beside them: the strange is stared at', a.state === 'confused', a.state);

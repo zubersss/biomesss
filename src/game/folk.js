@@ -101,19 +101,20 @@ const KINDS = {
 //   under dense crowns (cover over `canopy`) is in the wood, and `wood` such samples of it hide what is beyond
 // PROOF: a flyer more than `off` m off the ground, seen for `notice` s; a thrown power seen from within `far` m
 //   that starts within `near` m of the player (or whose rim is within `rim` m of them and whose start within `most`
-//   m), no wider than `widest` m, held past `charge`
+//   m), no wider than `widest` m: a tap at once, a form sent one way once it has been seen held past `charge` for
+//   `held` s
 // WORD: every `every` s those who know tell those of their village within `reach` m; `takes` s of it and they know;
 //   a village that came to know while the player was away is told of within `said` m
 // BLAME: the player counts as perceived for `memory` s after; a harmful power within `on` m of a creature's own
-//   spot is on top of it; an animal the player plainly struck holds them its foe for `foe` s; one hurt with the
+//   spot is on top of it (only for an aimed one, no wider than WEATHER.wide); an animal the player plainly struck holds them its foe for `foe` s; one hurt with the
 //   player within `close` m turns on them; a fighter that has not perceived the player for `lost` s gives up
 // WEATHER: a harmless happening wider than `wide` m is weather (nobody stares at it); from a harmful one wider than
 //   `whole` m people take shelter and animals do not bolt (there is nowhere it is not); the folk's own tests of the
 //   ice power's area (frozen in place, a glazed house) hold up to `whole` m too
 const SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, crowns: 9, canopy: 0.6, wood: 3 };
-const PROOF = { off: 1.5, notice: 0.4, far: 50, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
+const PROOF = { off: 1.5, notice: 1, held: 0.5, far: 35, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
 const WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
-const BLAME = { memory: 3, on: 6, foe: 20, close: 10, lost: 8 };
+const BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
 const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
 const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a hole in the air.',
@@ -178,7 +179,7 @@ export class Folk {
     // awareness, proof and blame: the player as the folk last had them, the air between (light, mist, rain), this
     // frame's happenings (a fixed pool), the door's own happening and its answer, the clock of the villages' talk
     this._pl = { x: 0, y: 0, z: 0, alt: 0, flying: false };
-    this._air = { light: 1, fogs: null, rise: null, rain: 0, rx: 0, rz: 0, rr: 0 };
+    this._air = { light: 1, fogs: null, rise: null, nRain: 0, rains: new Float32Array(20) };      // (rains: x, z, r, how thick; up to 5)
     this._evs = []; for (let i = 0; i < 32; i++) this._evs.push(newEvent()); this._nEv = 0; this._evId = 0;
     this._door = newEvent(); this._res = { seen: 0, learned: 0, blamed: 0 };
     this._wordT = 0; this._hole = null;
@@ -330,9 +331,15 @@ export class Folk {
     const A = this._air, w = ctx.world, pw = ctx.powers, pl = ctx.player, P = this._pl;
     A.light = w && w.sunDir ? 0.3 + 0.7 * smoothstep(-0.05, 0.15, w.sunDir[1]) : 1;
     A.fogs = pw.fogs || null; A.rise = pw.fogRise || null;
-    const sky = w && w.sky && w.sky.rainCall !== undefined ? w.sky : null, ps = pw.sky;
-    A.rain = sky ? sky.rainCall : ps ? ps.rain : 0;
-    if (A.rain > 0) { A.rx = sky ? sky.rainX : ps.rainX; A.rz = sky ? sky.rainZ : ps.rainZ; A.rr = (sky ? sky.rainRadius : ps.radius) || 90; }
+    // (rain: the sky's call, a thunderstorm being held, and the storms that live on (powers.storms: x, z, r, s, ...,
+    // whole at 7; 8 numbers each), wherever there is one)
+    const sky = w && w.sky && w.sky.rainCall !== undefined ? w.sky : null, ps = pw.sky, R = A.rains;
+    A.nRain = 0;
+    const rain = (x, z, r, k) => { if (k > 0.05 && A.nRain < 5) { const j = A.nRain++ * 4; R[j] = x; R[j + 1] = z; R[j + 2] = r; R[j + 3] = Math.min(1, k); } };
+    if (sky) rain(sky.rainX, sky.rainZ, sky.rainRadius || 90, sky.rainCall);
+    if (ps && ps.rain > 0) rain(ps.rainX, ps.rainZ, ps.radius || 90, ps.rain);
+    const st = pw.storms;
+    if (st && st.length) for (let j = 0; j + 7 < st.length; j += 8) rain(st[j], st[j + 1], st[j + 7] > 0 ? 1e6 : st[j + 2], st[j + 3]);
     P.x = pl.x; P.y = pl.y; P.z = pl.z; P.alt = pl.y - this.map.solidAt(pl.x, pl.z); P.flying = !!pl.flying;
   }
   // How much of a creature's sight is left along a line over the ground: less through mist the line passes through
@@ -349,10 +356,12 @@ export class Folk {
       }
       k = 1 - SENSE.mist * Math.min(1, m);
     }
-    if (A.rain > 0) {
-      const r2 = A.rr * A.rr, ax = x0 - A.rx, az = z0 - A.rz, bx = x1 - A.rx, bz = z1 - A.rz;
-      if (ax * ax + az * az < r2 || bx * bx + bz * bz < r2) k *= 1 - SENSE.rain * Math.min(1, A.rain);
+    let wet = 0;
+    for (let j = 0; j < A.nRain * 4; j += 4) {
+      const R = A.rains, r2 = R[j + 2] * R[j + 2], ax = x0 - R[j], az = z0 - R[j + 1], bx = x1 - R[j], bz = z1 - R[j + 1];
+      if ((ax * ax + az * az < r2 || bx * bx + bz * bz < r2) && R[j + 3] > wet) wet = R[j + 3];
     }
+    if (wet > 0) k *= 1 - SENSE.rain * wet;
     return k;
   }
   // Whether the line from one point to another is clear: not through the land between (a few spots along it, more
@@ -383,12 +392,15 @@ export class Folk {
     if (c.gone || c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) return 0;
     const dx = x - c.x, dz = z - c.z, ey = c.y + K.h * c.scale * 0.9, dy = y - ey, d2 = dx * dx + dz * dz, d3 = Math.sqrt(d2 + dy * dy);
     const dull = c.hidden || c.state === 'down' || (!K.person && c.action === 5);
-    const heard = d3 < K.hear * (dull ? SENSE.muffled : 1) ? 1 : 0;
+    // (thick mist muffles too: down to half as far)
+    let heard = d3 < K.hear * (dull ? SENSE.muffled : 1) ? 1 : 0;
+    if (heard && this._air.fogs && d3 > K.hear * 0.5 * (dull ? SENSE.muffled : 1) && this._thin(c.x, c.z, x, z) < 0.5) heard = 0;
     if (dull) return heard;
     let far = K.see * big * this._air.light * (c.heat > 0.3 ? SENSE.burning : 1);
     if (d3 > far) return heard;
-    // (ahead of it; right beside it, or overhead, it does not take a turn of the head)
-    if (d2 > 4 && dx * Math.sin(c.yaw) - dz * Math.cos(c.yaw) < Math.sqrt(d2) * K.arc) return heard;
+    // (ahead of it; right beside it, or overhead, it does not take a turn of the head; a person running from danger
+    // or fighting looks back all round)
+    if (d2 > 4 && !(K.person && (c.state === 'flee' || c.state === 'hostile')) && dx * Math.sin(c.yaw) - dz * Math.cos(c.yaw) < Math.sqrt(d2) * K.arc) return heard;
     far *= this._thin(c.x, c.z, x, z);
     if (d3 > far) return heard;
     return this._clear(c.x, ey, c.z, x, y, z) ? 2 : heard;
@@ -407,13 +419,13 @@ export class Folk {
       if (c.foeT > 0) c.foeT -= dt;
       const was = c.eye, dx = P.x - c.x, dz = P.z - c.z, d2 = dx * dx + dz * dz;
       const e = c.eye = d2 < near2 ? this._aware(c, P.x, py, P.z, big) : 0;
-      if (e) { c.sawT = 0; if (c.village && c.K.person) c.village.seesT = 0; }
+      if (e) { c.sawT = 0; c.lastX = P.x; c.lastZ = P.z; if (c.village && c.K.person) c.village.seesT = 0; }
       if (!c.K.person || c.knows) continue;
       // (gone from before its eyes, or there where no one was)
       if (leap && (was === 2 || e === 2)) { this._learn(c, leap.how); continue; }
       let why = '';
       if (e === 2 && flying) { c.notice += dt; why = 'fly'; }
-      else if (e === 2 && own && d2 < far2) { c.notice += own === 2 ? 1 : dt; why = 'cast'; }
+      else if (e === 2 && own && d2 < far2) { c.notice += own === 2 ? PROOF.notice : dt * PROOF.notice / PROOF.held; why = 'cast'; }
       else if (c.notice > 0) c.notice = Math.max(0, c.notice - dt * 0.5);
       if (why && c.notice >= PROOF.notice) this._learn(c, why);
     }
@@ -547,16 +559,24 @@ export class Folk {
         res.seen++;
         // plainly the player's doing before its eyes: a person knows from now on; an animal it struck (or one of
         // a pack it struck) has its foe
-        const saw = e.fromPlayer && c.eye > 0;
+        // (an animal struck by it knows where the blow came from, whether it had the player in view or not)
+        const saw = e.fromPlayer && (c.eye > 0 || (mine && !K.person));
         if (saw) { if (K.person) { if (this._learn(c, e.why)) res.learned++; } else if (mine || (c.herd && c.herd.hitBy === id)) c.foeT = BLAME.foe; }
         // done to it or to its own: on top of it, or one of its village hurt
-        const blame = (mine || dd < e.r + BLAME.on || (!!v && v.hitBy === id)) && this._blames(c);
+        // (on top of it counts only for an aimed thing: weather over the whole land is on top of everyone)
+        const blame = (mine || (!wide && dd < e.r + BLAME.on) || (!!v && v.hitBy === id)) && this._blames(c);
         if (blame) res.blamed++;
-        if (v) { v.fear = 30; v.fx = qx; v.fz = qz; if (blame && K.person) v.angry = Math.max(v.angry, 40); }
+        if (v) {
+          // (over all the land: they take shelter in the house nearest them, for a while after it ends)
+          if (whole) { v.fear = Math.max(v.fear, 10); v.shelter = true; } else { v.fear = 30; v.fx = qx; v.fz = qz; v.shelter = false; }
+          if (blame && K.person) v.angry = Math.max(v.angry, 40);
+        }
         if (c.herd) c.herd.scared = 12;
-        // it runs: from the player it saw do it; inside wide weather sent one way, along with it; else from the thing
+        // it runs: from the player it saw do it; inside wide weather sent one way, along with it; over all the land,
+        // to shelter near it; else from the thing
         let tx = qx, tz = qz;
         if (saw) { tx = P.x; tz = P.z; }
+        else if (whole && !(e.dx !== 0 || e.dz !== 0)) { tx = c.x; tz = c.z; }
         else if (wide && dd < e.r && (e.dx !== 0 || e.dz !== 0)) { tx = c.x - e.dx * 40; tz = c.z - e.dz * 40; }
         this._alarm(c, tx, tz, 1);
         // (an animal that fights turns on the player it holds to blame; one that charges, when it was struck itself)
@@ -638,11 +658,11 @@ export class Folk {
     }
   }
   _wake(v, x, z) {
-    const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0, knows: false, why: '', said: false };
+    const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0, knows: false, why: '', said: false, wronged: false };
     this.state.set(v.id, st);
     const r = rngOf(v.seed), P = this.place, map = this.map, lay = layout(v, map.meta.id);
     v.on = true; v.lx = x; v.lz = z; v.houses = []; v.people = []; v.angry = st.angry || 0; v.fear = 0;
-    v.knows = !!st.knows; v.why = st.why || ''; v.seesT = 99; v.hitBy = 0;      // (what it knows of the player; how long since its people last perceived them)
+    v.knows = !!st.knows; v.why = st.why || ''; v.wronged = !!st.wronged; v.seesT = 99; v.hitBy = 0;      // (what it knows of the player; how long since its people last perceived them)
     for (let i = 0; i < lay.houses.length && this.houseSlots.length; i++) {
       const L = lay.houses[i], hx = x + L.x, hz = z + L.z;
       const g = this._fits(L, hx, hz); if (!g) continue;
@@ -783,7 +803,7 @@ export class Folk {
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
-      eye: 0, sawT: 999, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
+      eye: 0, sawT: 999, lastX: 0, lastZ: 0, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
     if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; c.t += c.chore ? 3 + rnd() * 6 : 0; }      // (busy from the start)
     this.creatures.push(c);
@@ -983,6 +1003,10 @@ export class Folk {
   }
   _anger(c, secs) {
     if (c.state === 'down' || c.state === 'frozen') return;
+    // (a village that fights the player knows what they are: the fighters cry it out; it says so first, then that they
+    // fight; and it holds what was done against them from now on: no more waving)
+    const v = c.village;
+    if (c.K.person && v && v.on) { const st = this.state.get(v.id); if (!v.knows) this._villageKnows(v, st); v.wronged = true; if (st) st.wronged = true; }
     if (c.state !== 'hostile') { c.markT = 3; c.cool = Math.min(c.cool, 0.8 + rnd()); c.action = 0; if (!this.seen.fight && c.K.person) { this.seen.fight = true; this._say('The villagers are fighting back!'); } }
     c.state = 'hostile'; c.t = Math.max(c.t, secs);
   }
@@ -1169,8 +1193,9 @@ export class Folk {
     if (K.person) {
       const pdx = player.x - c.x, pdz = player.z - c.z, pd2 = pdx * pdx + pdz * pdz;
       if (pd2 < 110 && !player.flying && c.eye > 0) {
-        // (one who knows what the stranger is does not wave: it turns and watches, and the timid keep out of reach)
-        if (c.knows) {
+        // (one who knows what the stranger is, of a village the player has wronged, does not wave: it turns and
+        // watches, and the timid keep out of reach. Knowing alone, with nothing done to them, they greet as before)
+        if (c.knows && c.village && c.village.wronged) {
           if (c.chore === WAVE || c.chore === HOE || c.chore === CHOP || c.chore === GATHER || c.chore === HOP) c.chore = 0;
           c.action = 0;
           if (!K.armed && (c.kind === CHILD || c.seed < 0.5)) {
@@ -1188,7 +1213,7 @@ export class Folk {
       }
       if (pd2 > 900) c.greeted = false;
     }
-    if (c.village && c.village.fear > 0 && K.person) { this._alarm(c, c.village.fx || c.threatX, c.village.fz || c.threatZ, 0.5); return [0, 0]; }
+    if (c.village && c.village.fear > 0 && K.person) { const v = c.village; this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5); return [0, 0]; }
     if (c.t <= 0) {
       c.t = 3 + rnd() * 8;
       const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
@@ -1371,6 +1396,14 @@ export class Folk {
     // lost: neither it nor its people have seen or heard the player for a while (behind a hill, in the mist, far
     // up): it looks about, and lets it be
     if (c.sawT > BLAME.lost && !(c.village && c.village.seesT < BLAME.memory)) { c.state = 'confused'; c.t = 3 + rnd() * 2; c.action = 4; c.actionT = 0; if (c.village) c.village.angry = Math.min(c.village.angry, 5); return [0, 0]; }
+    // (out of its senses just now: it makes for where it last saw or heard the player, and looks about there; it
+    // does not strike at what it cannot perceive)
+    if (c.eye === 0 && c.action !== 2) {
+      const lx = c.lastX - c.x, lz = c.lastZ - c.z, ld = hyp(lx, lz);
+      if (ld < 2.5) { c.yaw += dt * 1.5; return [0, 0]; }
+      c.yaw = lerpA(c.yaw, yawTo(lx, lz), Math.min(1, dt * 8));
+      return [lx / ld * K.run * 0.8, lz / ld * K.run * 0.8];
+    }
     c.t = Math.max(c.t, d < 70 ? 4 : c.t);
     c.yaw = lerpA(c.yaw, yawTo(dx, dz), Math.min(1, dt * 8));
     // an attack under way runs its course
@@ -1482,7 +1515,7 @@ export class Folk {
 
   // The window moved by (dx, dz) metres: everything here moves with it
   shift(dx, dz) {
-    for (const c of this.creatures) { c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq; }
+    for (const c of this.creatures) { c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.lastX -= dx; c.lastZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq; }
     for (const h of this.houses) { h.x -= dx; h.z -= dz; h.since = this._seq; }
     for (const s of this.shots) { s.x -= dx; s.z -= dz; s.since = this._seq; }
     for (const g of this.herds) { g.x -= dx; g.z -= dz; g.gx -= dx; g.gz -= dz; }
