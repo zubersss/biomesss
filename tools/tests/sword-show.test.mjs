@@ -1,7 +1,8 @@
 // node --expose-gc tools/tests/sword-show.test.mjs: the Sword post seam (engine._swordSeam) puts every ground point in view on its
 // true side; the sword light's prepare, the seam and the tip make no garbage per frame.
-// The seam's side, against many random eyes and lines: every ground point in view beyond the line (away from the
-// player) must come out at s >= 0, every one before it at s < 0, except within a hair of the line on screen.
+// The seam's side, against many random eyes and lines: every ground point in view on the stopped side of the line must
+// come out at s >= 0, every one on the running side at s < 0, except within a hair of the line on screen; the player
+// may stand on either side.
 import { mat4, perspectiveZO, lookAt, mul } from '../../src/core/math.js';
 globalThis.GPUBufferUsage = {}; globalThis.GPUTextureUsage = {};
 const src = await import('../../src/gpu/engine.js').catch(e => { console.log('import', e.message); process.exit(1); });
@@ -15,9 +16,14 @@ for (let trial = 0; trial < 3000; trial++) {
   // a line somewhere around, not through the player
   const a = R(0, Math.PI), d = R(5, 200) * (Math.random() < 0.5 ? 1 : -1), L = R(10, 300);
   const nx = Math.cos(a), nz = Math.sin(a), mx = pl.x + nx * d, mz = pl.z + nz * d;
-  const post = new Float32Array([1, 0.6, mx - nz * L / 2, mz + nx * L / 2, mx + nz * L / 2, mz - nx * L / 2, 0, 0]);
+  // (the core orders a stop's ends so the stopped side is n = (-(z1-z0), x1-x0) of them: here +n as written, -n swapped.
+  // The first 2000 trials stop the side away from the player; the last 1000 keep +n stopped wherever the player is, so
+  // half of them stand on the stopped side, as after walking over the line: review show-1)
+  const cross = trial >= 2000, swap = !cross && d < 0;
+  const ex0 = mx - nz * L / 2, ez0 = mz + nx * L / 2, ex1 = mx + nz * L / 2, ez1 = mz - nx * L / 2;
+  const post = new Float32Array(swap ? [1, 0.6, ex1, ez1, ex0, ez0, 0, 0] : [1, 0.6, ex0, ez0, ex1, ez1, 0, 0]);
   const p = new Float32Array(16); p[4] = 1; seam.call({}, { post }, cam, pl, p);
-  const farN = Math.sign(d);              // the far side: away from the player along n
+  const farN = cross ? 1 : Math.sign(d);  // the stopped side along n
   let tb = 0, tn = 0;
   for (let k = 0; k < 200; k++) {
     const x = pl.x + R(-400, 400), z = pl.z + R(-400, 400), y = 0;

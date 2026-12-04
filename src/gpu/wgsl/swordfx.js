@@ -75,7 +75,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     // a flying sword: a small blade at p0 pointing along p1 - p0 (4 segments), and its trail through its 8 past
     // places (28 segments; off at the knob's level 2)
     let dir = normalize(P1.xyz - P0.xyz + vec3f(0.0, 1e-4, 0.0));
-    let big = select(1.4, 3.0, realm > 1.5);
+    let big = select(1.4, 3.0, realm > 1.5) * max(1.0, width);         // (width over 1: the Sky Piercer's great swords)
     if (seg < 4u) {
       let u = t * 8.0;                                         // 0..1 over the blade
       let p = P0.xyz + dir * big * (u - 0.3);

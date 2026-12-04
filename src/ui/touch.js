@@ -133,7 +133,7 @@ export class TouchControls {
     this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
     this._icons = POWERS.map(p => svg(p));
     this._abIcons = ABILITY_ICONS.map(row => row.map(n => svg(n)));
-    this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'fly' | 'page' | 'pad' | index of a power }
+    this._swordBtn = null; this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'fly' | 'page' | 'pad' | index of a power }
   }
 
   // Places the buttons for the current page size (CSS pixels).
@@ -305,7 +305,7 @@ export class TouchControls {
       if (d > R * 0.32) c.moved = true;
       c.hasDir = false; c.mag = 0;
       // over the lit Sword button: since when (a pass over it does nothing; a rest of 0.3 s arms the cancel)
-      const b = this.buttons.find(q => q.kind === 'sword'), over = b && (x - b.cx) ** 2 + (y - b.cy) ** 2 < b.r * b.r * 1.3;
+      const b = this._swordBtn || (this._swordBtn = this.buttons.find(q => q.kind === 'sword')), over = b && (x - b.cx) ** 2 + (y - b.cy) ** 2 < b.r * b.r * 1.3;
       if (over && !this._overSword) this._overSword = now; else if (!over) { this._overSword = 0; if (this._cancelArmed) { this._cancelArmed = false; this.elSword.classList.remove('cancel'); } }
       this._showPad(0, 0);
       return;

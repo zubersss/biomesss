@@ -1,7 +1,14 @@
 // The Sword's core, without the game (DESIGN.md 12): records, events, the shared geometry, floors, the gesture, the
 // ten abilities' records, the stop and its pending cuts, the full list, shift and reset, and no garbage per frame.
-// Run: node tools/tests/sword.test.mjs   (with --expose-gc for the garbage checks)
+// Run: node tools/tests/sword.test.mjs   (it runs itself with --expose-gc for the garbage checks)
 import { Powers, SWORD, FIRE } from '../../src/game/powers.js';
+import { Player } from '../../src/game/player.js';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+// (the garbage checks need --expose-gc: without it the file runs itself again with it, so they are never skipped:
+// review core-01)
+if (!global.gc) { const r = spawnSync(process.execPath, ['--expose-gc', fileURLToPath(import.meta.url)], { stdio: 'inherit' }); process.exit(r.status === null ? 1 : r.status); }
 import {
   REC, EV, MAX_RECORDS, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_CARVED, F_RELEASED, F_REALM2, F_INFINITE, F_PENDING, F_JOIN_A, F_JOIN_B,
   F_SEAM, F_RAY, F_FOLDED, E_CUT, E_RELEASE, E_SEAL, E_THING, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN,
@@ -239,6 +246,75 @@ fresh();
   const recs = Array.from({ length: S.count }, (_, i) => rec(i)), longest = Math.max(...recs.map(r => Math.hypot(r.x1 - r.x0, r.z1 - r.z0)));
   check('a straight joined path past 512 records: straight runs merge, nothing is folded', S.count < MAX_RECORDS && !recs.some(r => r.flags & F_FOLDED) && longest > 100, { count: S.count, longest }); }
 
+// ---- review 1 (tools/workflows/sword/review-1/core.json)
+// core-13: with the list nearly full, a held Flying Sword (and the Swarm) keeps every joint of its groove
+for (const realm of [1, 2]) {
+  fresh(); for (let n = 0; n < 490; n++) S._add(K_LEVEL, 100 + (n % 40) * 60, 2600 + Math.floor(n / 40) * 30, 0, 0, 5, 0, 50, 0, 0, 0, 6.28, 0, 0, 0);
+  input.sel = SWORD; input.realm = realm; input.ability = 2; input.area = 0.5; const c = input.cast;
+  setAim(900, 980); c.down = true; c.pressed = true; c.heldMs = 0; c.cancelled = false; frame(); c.pressed = false;
+  let lo = 1e9, hi = 0;
+  for (let k = 0; k < 170; k++) { c.heldMs += 33.3; setAim(900 + k, 980 + 15 * Math.sin(k / 20)); frame(); lo = Math.min(lo, S.count); hi = Math.max(hi, S.count); }
+  c.down = false; c.released = true; frame(); c.released = false;
+  const half = realm === 2 ? 12 : 0.3, gr = []; for (let i = 0; i < S.count; i++) { const r = rec(i); if (r.kind === K_LINE && near(r.half, half)) gr.push(r); }
+  let joints = 0, lost = 0;
+  for (const a of gr) for (const b of gr) if (a !== b && Math.abs(a.x1 - b.x0) < 1e-3 && Math.abs(a.z1 - b.z0) < 1e-3) { joints++; if (!(a.flags & F_JOIN_B) || !(b.flags & F_JOIN_A)) lost++; }
+  check('core-13: a held ' + (realm === 2 ? 'Swarm' : 'Flying Sword') + ' with the list nearly full keeps every joint of its groove', joints > 3 && lost === 0, { realm, joints, lost, grooves: gr.length, list: [lo, hi] });
+}
+// core-10: a released record and a fresh one in line do not merge (the fresh span keeps its own release)
+fresh();
+{ const a = S._add(K_LINE, 100, 100, 104, 100, 0.3, 6, 50, F_RELEASED, 3, 1e4, 0, 0, 0, 0); idle(1);
+  const b = S._add(K_LINE, 104, 100, 108, 100, 0.3, 6, 60, 0, 3, 1e4, 0, 0, 0, 0); S._join(a, b);
+  const c2 = S._add(K_LINE, 108, 100, 112, 100, 0.3, 6, 70, 0, 3, 1e4, 0, 0, 0, 0); S._join(b, c2);
+  for (let n = 0; n < 520 && S.count < 497; n++) S._add(K_LEVEL, 100 + (n % 40) * 60, 2600 + Math.floor(n / 40) * 30, 0, 0, 5, 0, 50, 0, 0, 0, 6.28, 0, 0, 0);
+  const lines = Array.from({ length: S.count }, (_, i) => rec(i)).filter(r => r.kind === K_LINE && near(r.half, 0.3));
+  const rel = lines.filter(r => r.flags & F_RELEASED), freshL = lines.filter(r => !(r.flags & F_RELEASED));
+  check('core-10: a released record does not swallow a fresh one in line; fresh ones merge, at the higher top', rel.length === 1 && near(rel[0].x1, 104) && freshL.length === 1 && near(freshL[0].x0, 104) && near(freshL[0].x1, 112) && near(freshL[0].y, 70), lines.map(r => [r.x0, r.x1, r.flags, r.y])); }
+// core-05: a body walking along a drawn cleft's floor toward its closed end stays inside, at any speed
+for (const [half, flags, speed] of [[4, 0, 5], [4, 0, 20], [4, 0, 60], [8, F_CARVED, 5], [8, F_CARVED, 25]]) {
+  fresh(); S._add(K_LINE, 1000, 1500, 1080, 1500, half, 60, 1e4, flags, 3, 1e4, 0, 0, 0, 0);
+  let x = 1000 + Math.min(40, speed), z = 1500 + half * 0.3, y = S.floorAt(x, z, map.solidAt(x, z), true), worst = Infinity, out = 0;
+  for (let k = 0; k < 120; k++) {
+    y = Math.min(y, S.floorAt(x, z, map.solidAt(x, z), true));         // (the player's floor where it stands)
+    const fl = S.floorAt(x, z, map.solidAt(x, z), true); if (y < fl) y = fl;
+    x += (k < 60 ? -speed : speed) / 30;                                    // toward A (reached in 1 s), then toward B
+    if (S.pushOut(x, z, y, 0.35)) { x += S.push[0]; z += S.push[1]; }
+    const f2 = S.floorAt(x, z, map.solidAt(x, z), true); worst = Math.min(worst, map.solidAt(x, z) - f2); if (x < 1000 || x > 1080) out++;
+  }
+  check('core-05: walking at ' + speed + ' m/s along a ' + (flags ? 'carved' : 'drawn') + ' cleft into its closed ends never leaves it nor pops up to the rim', out === 0 && worst > 50, { half, speed, out, worst: +worst.toFixed(1), x: +x.toFixed(2) });
+}
+// core-05: a body in a hollow beside a cleft (not at its depth) is left alone
+fresh(); S._add(K_LINE, 1000, 1500, 1080, 1500, 4, 60, 1e4, 0, 3, 1e4, 0, 0, 0, 0);
+check('core-05: a body 1 m down in a hollow 3 m beyond a cleft\'s end is not pulled into it', !S.pushOut(997, 1500, map.solidAt(997, 1500) - 1, 0.35), Array.from(S.push));
+// show-2: the Sky Piercer's twelve swords dive from 300 m onto the aim in 0.3 s
+fresh(); setAim(1000, 980);
+{ tap(2, 2, 0.5); const ys = [];
+  for (let k = 0; k < 20; k++) { frame(); const f = []; for (let i = 0; i < S.nFx; i++) if (S.fx[i * 16] === 3) f.push(S.fx[i * 16 + 5]); if (f.length) ys.push([f.length, Math.max(...f), Math.min(...f)]); }
+  const g = map.solidAt(1000, 980);
+  check('show-2: twelve Sky Piercer swords written every frame, falling from about 300 m to the ground', ys.length >= 6 && ys.every(v => v[0] === 12) && ys[0][1] > g + 200 && ys[ys.length - 1][1] < g + 40 && ys.every((v, i) => !i || v[1] <= ys[i - 1][1] + 1e-3), ys.map(v => v.map(n => +n.toFixed(0)))); }
+
+// spec-1: the Crescent's ring is round the player; a drawn Crescent reaches what was pressed on (a trunk 20 m ahead)
+fresh();
+{ const m = P.reticle; input.sel = SWORD; input.realm = 1; input.ability = 1; input.area = swordAreaFor(1, 1, 8); setAim(1000, 980); frame();
+  const before = { x: m.x, z: m.z, r: m.r };
+  stroke(1, 1, swordAreaFor(1, 1, 8), [1000, 980], [1012, 985]); const r0 = rec(0), ev = S.events, hitTrunk = [];
+  check('spec-1: before the press the Crescent\'s ring is round the player, the slider\'s 8 m', near(before.x, 1000) && near(before.z, 1000) && near(before.r, 8, 0.05), before);
+  check('spec-1: a drawn Crescent reaches out past what was pressed on, round the player', r0.kind === K_LEVEL && near(r0.x0, 1000) && near(r0.z0, 1000) && r0.half >= 21.9, r0);
+  fresh(); input.realm = 1; input.ability = 1; input.area = swordAreaFor(1, 1, 8); const c = input.cast; setAim(1000, 980); c.down = true; c.pressed = true; c.heldMs = 0; frame(); c.pressed = false;
+  for (let k = 1; k <= 12; k++) { c.heldMs = k * 33; setAim(1000 + k, 980 + k * 0.4); frame(); }
+  check('spec-1: while held the ring is round the player out past A, the arrow along B\'s bearing', near(m.x, 1000) && near(m.z, 1000) && m.r > 21.9 && m.arrow > 21.9 && m.dz < 0, { x: m.x, z: m.z, r: m.r, arrow: m.arrow, dx: m.dx, dz: m.dz });
+  c.down = false; c.released = true; frame(); c.released = false; collect();
+  const e = sawEvents.length - 1, se = sawEvents[e], ex = new Float32Array(24); ex.set(se);
+  check('spec-1: ... and its cut takes the trunk it was pressed on', eventHits(ex, 0, 1000, map.solidAt(1000, 980), map.solidAt(1000, 980) + 8, 980, 0.3), Array.from(se.slice(0, 12))); }
+// spec-7: realm II's mark before a press is at the Sword's own aim, 300 m out, not the 150 m reticle
+fresh();
+{ input.sel = SWORD; input.realm = 2; input.ability = 0; input.area = 0.5; setAim(1000, 700); frame();
+  check('spec-7: realm II\'s mark before a press sits at the aim (300 m), not 150 m', near(P.reticle.z, 700, 0.5) && near(P.reticle.x, 1000, 0.5), { x: P.reticle.x, z: P.reticle.z }); }
+// core-11: floorAt beyond the grid uses the edge bucket and still counts a whole line
+fresh();
+{ S._add(K_LINE, -500, 1500, 3500, 1500, 7.5, 60, 1e4, F_INFINITE | F_CARVED, 20, 1e4, 0, 0, 0, 0);
+  const g = map.solidAt(3300, 1500), f = S.floorAt(3300, 1500, g, true), f2 = S.floorAt(3300, 1600, map.solidAt(3300, 1600), true);
+  check('core-11: floorAt beyond the window still counts a whole line there, and nothing beside it', f < g - 50 && near(f2, map.solidAt(3300, 1600)), { f, g, f2 }); }
+
 // ---- shift, reset
 fresh();
 { stroke(1, 0, 0.5, [1000, 990], [1020, 970]); const a = rec(0); S.shift(100, -50); const b = rec(0);
@@ -246,32 +322,57 @@ fresh();
   S.warm = 2; S.realm = 2; S.ability = 3; S.reset();
   check('reset empties, and keeps warm, the realm and the ability', S.count === 0 && S.nEvents === 0 && S.warm === 2 && S.realm === 2 && S.ability === 3, { c: S.count, w: S.warm }); }
 
-// ---- no garbage per frame
-if (global.gc) {
+// ---- no garbage per frame (each the least of several windows: the heap's own noise on a busy machine is as large as
+// the bounds; garbage made every frame shows in every window: review core-01)
+{
   const heap = () => { global.gc(); global.gc(); return process.memoryUsage().heapUsed; };
-  fresh(); input.realm = 1; input.ability = 2; input.area = 0.5; const c = input.cast;
-  setAim(1000, 980); c.down = true; c.pressed = true; c.heldMs = 0; frame(); c.pressed = false;
-  for (let k = 0; k < 60; k++) { c.heldMs += 33; setAim(1000 + 20 * Math.sin(k / 9), 980 - k * 0.2); frame(); }
-  const h0 = heap();
-  for (let k = 0; k < 600; k++) { c.heldMs += 33; setAim(1000 + 30 * Math.sin(k / 15), 970 + 20 * Math.cos(k / 21)); frame(); }
-  const h1 = heap(); c.down = false; c.released = true; frame(); c.released = false;
-  check('no garbage: 600 frames of a held Flying Sword (records made along the way)', h1 - h0 < 64 * 1024, { kb: ((h1 - h0) / 1024).toFixed(1), records: S.count });
-  fresh(); for (let n = 0; n < 100; n++) S._add(K_LINE, 500 + n * 5, 500, 520 + n * 5, 540, 1.5, 10, 50, 0, 3, 1e4, 0, 0, 0, 0);
-  input.sel = FIRE; P._pulse(60, 750, 520, 400, 16, 0, 0, 0.01, 2, 0, 1, undefined, undefined, 0, true);
-  idle(30); const g0 = heap(); idle(600); const g1 = heap();
-  check('no garbage: 600 frames with 100 records under a rewind brush (the heal)', g1 - g0 < 64 * 1024, { kb: ((g1 - g0) / 1024).toFixed(1), healed: rec(0).heal });
+  const least = (n, setup, run) => { let b = Infinity; for (let k = 0; k < n; k++) { setup(); const a = heap(); run(); b = Math.min(b, heap() - a); } return b; };
+  const c = input.cast;
+  const fly = least(3, () => {
+    fresh(); input.sel = SWORD; input.realm = 1; input.ability = 2; input.area = 0.5;
+    setAim(1000, 980); c.down = true; c.pressed = true; c.heldMs = 0; frame(); c.pressed = false;
+    for (let k = 0; k < 60; k++) { c.heldMs += 33; setAim(1000 + 20 * Math.sin(k / 9), 980 - k * 0.2); frame(); }
+  }, () => { for (let k = 0; k < 600; k++) { c.heldMs += 33; setAim(1000 + 30 * Math.sin(k / 15), 970 + 20 * Math.cos(k / 21)); frame(); } });
+  c.down = false; c.released = true; frame(); c.released = false;
+  check('no garbage: 600 frames of a held Flying Sword (records made along the way; the least of 3)', fly < 64 * 1024, { kb: (fly / 1024).toFixed(1), records: S.count });
+  const heal = least(3, () => {
+    fresh(); for (let n = 0; n < 100; n++) S._add(K_LINE, 500 + n * 5, 500, 520 + n * 5, 540, 1.5, 10, 50, 0, 3, 1e4, 0, 0, 0, 0);
+    input.sel = FIRE; P._pulse(60, 750, 520, 400, 16, 0, 0, 0.01, 2, 0, 1, undefined, undefined, 0, true); idle(30);
+  }, () => idle(600));
+  check('no garbage: 600 frames with 100 records under a rewind brush (the heal; the least of 3)', heal < 64 * 1024, { kb: (heal / 1024).toFixed(1), healed: rec(0).heal });
   input.sel = SWORD;
-  // nothing made at all by the Sword's own per-frame calls (no GC between: heapUsed counts what is allocated)
+  // nothing made at all by the Sword's own per-frame calls (no GC inside a window: heapUsed counts what is allocated)
   fresh(); input.sel = SWORD; input.realm = 1; input.ability = 0; input.area = 0.5;
-  const folkMock = { creatures: Array.from({ length: 40 }, (_, k) => ({ x: 1000 + k, y: 3, z: 950, kind: 0, scale: 1 })), houses: Array.from({ length: 40 }, (_, k) => ({ x: 900 + k * 9, y: 3, z: 940, yaw: 0.3, w: 6, d: 5, hh: 3 })) };
+  const folkMock = { creatures: Array.from({ length: 40 }, (_, k) => ({ x: 1000 + k, y: 3, z: 950, kind: k % 2 ? 0 : 15, scale: 1, yaw: 0.4, K: { h: k % 2 ? 1.74 : 1.7 } })), houses: Array.from({ length: 40 }, (_, k) => ({ x: 900 + k * 9, y: 3, z: 940, yaw: 0.3, w: 6, d: 5, hh: 3, damage: k % 3 ? 0 : 0.6 })) };
   const camA = { x: 1000, y: 6, z: 1006, dx: 0, dy: -0.15, dz: -0.99, _d: 6 }, c0 = input.cast; c0.down = false; c0.pressed = false; c0.released = false;
+  const step = n => { for (let k = 0; k < n; k++) { S.tick(1 / 30, player, cam); S.cast(1 / 30, input, player, aim, cam, 3072); S.aimAt(camA, map, folkMock, null); } };
   // (long enough for the engine to optimise them: unoptimised code boxes every number it works out, which the game's frames soon leave behind)
-  for (let k = 0; k < 30000; k++) { S.tick(1 / 30, player, cam); S.cast(1 / 30, input, player, aim, cam, 3072); S.aimAt(camA, map, folkMock, null); }
-  global.gc(); const m0 = process.memoryUsage().heapUsed;
-  for (let k = 0; k < 2000; k++) { S.tick(1 / 30, player, cam); S.cast(1 / 30, input, player, aim, cam, 3072); S.aimAt(camA, map, folkMock, null); }
-  const m1 = process.memoryUsage().heapUsed;
-  check('no allocation at all: 2000 frames of tick, cast (the Sword chosen, idle) and aimAt over 40 folk and 40 houses', m1 - m0 < 16 * 1024, { bytes: m1 - m0 });
-} else console.log('(run with --expose-gc for the garbage checks)');
+  step(30000);
+  let m = Infinity; for (let k = 0; k < 5; k++) { global.gc(); const m0 = process.memoryUsage().heapUsed; step(2000); m = Math.min(m, process.memoryUsage().heapUsed - m0); }
+  check('no allocation at all: 2000 frames of tick, cast (the Sword chosen, idle) and aimAt over 40 folk and 40 houses (the least of 5)', m < 16 * 1024, { bytes: m });
+}
+
+// (these two use maps of their own: after the garbage checks, whose code they would make see more than one map)
+// spec-2: the aim meets a far mountain on foot (616 m), not a point in the air 160 m out
+{ const far = { size: 3072, cell: 3, solidAt: (x, z) => z < 400 ? 2 + Math.min(300, (400 - z) * 2) : 2 };     // a wall rising from z 400, 300 m high
+  const P2 = new Powers(new Float32Array(96)); P2.setMap(far); const S2 = P2.sword;
+  const c2 = { x: 1000, y: 5, z: 1016, dx: 0, dy: 0.004, dz: -1, _d: 0 }, l = Math.hypot(c2.dx, c2.dy, c2.dz); c2.dx /= l; c2.dy /= l; c2.dz /= l;
+  const a = S2.aimAt(c2, far, null, null);
+  check('spec-2: on foot the aim meets the mountain 616 m away', a.hit && a.z < 400 && a.z > 380 && a.dist > 600, { hit: a.hit, z: a.z, y: a.y, dist: a.dist });
+  c2.dy = 0.6; const b = S2.aimAt(c2, far, null, null);
+  check('spec-2: an aim at the sky meets nothing (and the cast puts it on the ground)', !b.hit, { hit: b.hit }); }
+// core-06: flight's floor is the cut floor: main.js hands the player the Sword's floorAt, and a flyer skims a levelled
+// hill's new plain rather than the hill that was there
+{ const src = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+  const wired = /const heightAt = \(x, z\) => sword\.floorAt\(x, z, map\.solidAt\(x, z\), true\);/.test(src) && /around\.heightAt = heightAt;/.test(src);
+  const hill = { size: 3072, cell: 3, solidAt: (x, z) => 2 + Math.max(0, 100 - Math.hypot(x - 1500, z - 1500)) };
+  const P3 = new Powers(new Float32Array(96)); P3.setMap(hill); const S3 = P3.sword;
+  S3._add(K_LEVEL, 1500, 1500, 0, 0, 120, 0, 10, F_CARVED, 0, 0, 6.283185307179586, 0, 0, 0);
+  const heightAt = (x, z) => S3.floorAt(x, z, hill.solidAt(x, z), true), pl = new Player();
+  pl.x = 1500; pl.z = 1500; pl.y = 110; pl.flying = true; pl.onGround = false;
+  const around = () => ({ solid: heightAt(pl.x, pl.z), water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0, heightAt, top: 1400 });
+  let lowest = 1e9; for (let k = 0; k < 300; k++) { pl.update(1 / 30, { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: true }, 0, around(), -0.6); lowest = Math.min(lowest, pl.y); }
+  check('core-06: main.js gives flight the cut floor, and a flyer comes down onto a levelled hill\'s plain (10 m), well below its old top (102 m: a flyer over the old floor never comes under 102.6)', wired && lowest < 60, { wired, lowest: +lowest.toFixed(1), flying: pl.flying }); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

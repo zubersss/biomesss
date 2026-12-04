@@ -45,7 +45,9 @@ export class SwordFx {
       const j = fly++, h = j * SFX_FLY_HIST * 4, x = d[o + 4], y = d[o + 5], z = d[o + 6];
       d[o + 7] = j;
       const jump = (this.hist[h] - x) ** 2 + (this.hist[h + 1] - y) ** 2 + (this.hist[h + 2] - z) ** 2;
-      if (!this.seen[j] || jump > 900) { for (let m = 0; m < SFX_FLY_HIST; m++) { this.hist[h + m * 4] = x; this.hist[h + m * 4 + 1] = y; this.hist[h + m * 4 + 2] = z; } }
+      // (a jump of over 30 m is the window moving or a new sword: the trail starts afresh; a diving sword, p2.x = 1,
+      // steps up to 100 m a frame and keeps its trail)
+      if (!this.seen[j] || jump > (d[o + 12] > 0.5 ? 1e4 : 900)) { for (let m = 0; m < SFX_FLY_HIST; m++) { this.hist[h + m * 4] = x; this.hist[h + m * 4 + 1] = y; this.hist[h + m * 4 + 2] = z; } }
       else {
         if ((this.frameNo & 1) === 0) for (let m = SFX_FLY_HIST - 1; m > 0; m--) { const a = h + m * 4; this.hist[a] = this.hist[a - 4]; this.hist[a + 1] = this.hist[a - 3]; this.hist[a + 2] = this.hist[a - 2]; }
         this.hist[h] = x; this.hist[h + 1] = y; this.hist[h + 2] = z;
