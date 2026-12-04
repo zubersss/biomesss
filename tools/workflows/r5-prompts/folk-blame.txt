@@ -1,0 +1,59 @@
+You are the implementing session for the work package `folk-blame` of biomesss, round 5. Read
+tools/workflows/r5-prompts/common.txt first (the round, the rules, how to report), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-folk-blame.
+
+The owner's words (2026-12-04; the coordinator had said the folk would not be cut by the new Sword power and would
+react to it as to the other powers): "No cut them and they are highly aggressive to alot of powers make the only
+react to powers that can forsure be blamed to me from there field of awareness things like mist and other stuff are
+not mine same for lighting and stuff unless I start flying which proves I have powers".
+
+What is wrong today (src/game/folk.js; its header says how the folk answer the powers): any harmful power used
+near people angers their village and sends its armed and its brave, and the hunting animals, at the player
+(`_see` and what follows it, about lines 255-270 and 533-663: e.g. `c.village.angry = 40` for any harmful event
+within its radius + 70 m), whether or not anything shows that the player did it. Lightning out of the sky, a storm,
+mist, rain: they blame the player for all of it.
+
+Goal: the folk turn on the player only for what they can be sure is the player's doing, judged from what each of
+them can perceive.
+
+- Awareness. Give every creature a field of awareness and use it for everything it "sees": how far it sees and in
+  what arc ahead of it, what it hears close by all round, what blocks its sight (the land between, houses; a cheap
+  test), and what dulls it (mist, night if the game has it, being inside a house, knocked out, frozen, asleep).
+  Decide the figures so that it plays well: a villager facing the player across a street sees them; one behind a
+  hill, or with their back turned 60 m off, does not.
+- Proof. A creature knows the player has powers once it perceives the player do what no ordinary person can. The
+  owner's own example: the player flying. Add what is as plain: a blink or a step through a portal in plain view;
+  a power that visibly starts at the player's body while the player is near and in view (a stroke of the Sword,
+  which another package is adding: the player swings a blade; decide which forms of the existing powers count,
+  for example a flame or an ice wall sent from where the player stands). The things the owner names are NOT proof,
+  and no blame, by themselves: mist, lightning "and stuff": what happens in nature too: mist, lightning and storms,
+  rain and floods, wind, cold and ice, growth. Unnatural things with no visible author (a crush out of nowhere,
+  bent time, a portal standing open, the black hole) frighten and puzzle; decide whether they prove anything: only
+  if the player is plainly their source.
+- Knowing spreads and lasts. Those who saw tell their village (by nearness, over some seconds); a village that
+  knows keeps knowing for as long as the game runs, as it remembers what was done to it (`this.state`). Animals do
+  not reason: an animal answers what hurts it and the threat it perceives, and forgets.
+- Blame. Before a creature or its village knows: harm that looks natural gets a natural answer: they run from the
+  fire, take shelter from the storm, flee the flood, stare at the strange, help themselves; nobody turns on the
+  player, the village's anger at the player is not raised, nothing is remembered against the player. Once they know:
+  harm from a power while the player is within their awareness is the player's, as today. A plain act is blamed at
+  once by whoever perceives it, with no earlier proof needed (someone struck or cut down in front of them by the
+  player).
+- Everything the folk FEEL from the simulation stays as it is (fire burns them, wind throws them, ice freezes
+  them): this package changes whom they blame, not what hurts.
+- Let the owner see it: the news line (`this.news`) should say, once, when a village comes to know ("They saw you
+  fly. This village knows what you are.") and keep "The villagers are fighting back" for when they do.
+- The Sword package will cut people and animals (the owner's word: "cut them"). It will add its own function to
+  folk.js for the cut itself; you own awareness, proof and blame. Leave one clear door for it and for the other
+  powers: a single function that takes what happened (where, how big, what kind, whether it plainly comes from the
+  player, who was hurt) and decides who perceives it, who learns, who blames. Write its exact signature in your
+  notes under "Interface for the Sword and the powers", and send it to the coordinator as soon as it is fixed
+  (before you finish), so that the Sword's sessions can call it.
+
+You own: the awareness, proof and blame logic in src/game/folk.js, how src/main.js tells the folk what the player
+does (flying, blinks, casts), the header comment of folk.js, tests for it (a node test of the logic with made-up
+creatures: a villager who sees the player fly, one behind a hill, lightning with no proof, lightning after proof,
+knowledge spreading, an animal; and a picture test in a village).
+Do not touch: how the folk are drawn (src/gpu/folk.js, src/gpu/wgsl/folk.js), the powers themselves
+(src/game/powers.js), the simulation.

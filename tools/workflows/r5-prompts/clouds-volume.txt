@@ -1,0 +1,78 @@
+You are the implementing session for the work package `clouds-volume` of biomesss, round 5: you build the new
+clouds. Read tools/workflows/r5-prompts/common.txt first (the owner's words, the round, the rules, how to report),
+then tools/workflows/cloud-shortlist-3.md (the design this brief starts from and its sources), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-clouds-volume.
+
+The owner's words on the clouds: "get rid of these clouds as a whole keep looking through github till you find a
+better match closer to the ground with actual density and reactions I also do want it to react to the powers as
+well". Their picture of what they dislike: tools/workflows/owner-434-desert-clouds.jpg (flat lens shapes, grainy
+rims, evenly white, high up; they have since been lowered to 370-490 m over the ground and the owner still wants
+them gone).
+
+What you build: "the air box becomes the clouds". The simulation already has a cloud body (src/gpu/wgsl/sim.js
+CLOUDS and CLOUD_COMMON; field C in src/gpu/sim.js: vapour, cloud water, smoke, sunlight in 96 x 96 x 24 cells of
+80 m layers) that the wind, heat and the powers already move; the picture hardly shows it, because the visible
+clouds are a march through weather-map noise (src/gpu/wgsl/clouds.js) with the box only added on top. Turn that
+round: the clouds the player sees ARE a simulated body.
+- A cloud volume in the low sky, finer than today's box and anchored to the world (the shortlist's figures are a
+  starting point: about 128 x 128 x 32 cells of 48 x 48 x 20 m, rgba8: cloud water, depth into the body, light from
+  the sun, light from above; stepped in parts a frame as the air box is). Decide how it relates to the air box
+  (replace it, refine part of it, or sit beside it and exchange with it): smoke, vapour off water and fire, and
+  the rain must go on working.
+- Its rules: what the air box does today (carried by the wind, lifted by heat, condensing, raining out, lifted by
+  mountains) plus seeds for the weather's own clouds (the Dobashi way: cloud keeps forming inside a seed and
+  evaporating outside it; the places' weather and cloudiness, src/main.js CLOUDS and the weather systems, move and
+  size the seeds) plus a proper rain kernel. The light (to the sun, from above) is swept through the volume by the
+  compute pass, so the march needs no light steps.
+- The picture: the quarter-size cloud pass marches the volume: one read a step for density, body and light, detail
+  noise only near the rim (the body's inside is solid: no grain), dark flat bases, lit tops, soft full shapes.
+  Fewer steps and reads than today (today: about 30 steps x 3-4 reads + 3 light steps, 2.34 ms on the phone at build
+  426): the new clouds must not cost more than the old, and should cost less. The shadow the clouds cast on the
+  ground, the light under them, rain shafts and the history resolve go on working.
+- Closer to the ground: the bases stand low (decide by pictures; think 120-250 m over the ground, with cloud
+  touching high hills and fog possible in valleys), the tops within the volume. One figure must raise or lower the
+  whole layer (today: CLOUD_LIFT and CLOUD_BASE_K in src/gpu/wgsl/common.js).
+- Beyond the volume (the far sky, the horizon): decide by cost and look: a coarse second copy, or lit ellipsoid
+  puffs from the same seeds. A sister package, `clouds-puffs` (branch ccr-b27f577a-uc4k9k-clouds-puffs), is
+  building lit puffs as a second choice for the whole sky; whichever looks and runs better wins, and its puffs may
+  become your far sky. Publish early, in notes/clouds-volume.md under "Seeds", how your seeds are stored (a small
+  array: place, size, strength, kind) so that it can draw from the same ones; send the coordinator a note when that
+  is fixed.
+- Reactions, to the world and to every power, as physics in the volume and not as painted marks: the wind carries
+  and tears it, heat evaporates and lifts it, water and rain feed it, gravity drags it down as fog or lifts it into
+  towers, ice makes it fall out as snow, the storm gathers seeds and stacks them into a dark tower that rains
+  (the Storm package's interface: read its notes/storm.md on branch ccr-b27f577a-uc4k9k-storm when it is there;
+  today: world.sky.rainCall, rainX, rainZ, rainRadius -> engine.skyFx.storm), mist rises into it, time slows,
+  speeds, stops and rewinds it, the black hole winds it in, a bolt lights it from inside, the player flying
+  through it parts it, and the Sword (a new power being designed: tools/workflows/sword/DESIGN.md when written) cuts
+  it along a line. The powers' marks map (engine._cloudEdits; the cloud-marks session is finishing box painting
+  and an "Interface for the new clouds" in notes/cloud-marks.md on branch ccr-b27f577a-uc4k9k-cloud-marks, which the
+  coordinator will merge into dev) is the cheap way in for powers that only say "less cloud here" or "more cloud
+  here": use it as a source and sink in the volume's rules, or replace it with direct brushes if that is simpler
+  and as cheap. The menu's Reset must restore the sky.
+- Then the old clouds go, whole: the weather-noise march and what only it used (shaders, textures, uniforms,
+  tests), so that nothing dead is left.
+
+How to work: design first with a panel (two or three designs of the volume, its rules and the march, judged for
+look, cost on the phone and risk), then build in steps that each show something: (1) the march of a stand-in
+volume with baked light, with pictures and counted cost; (2) the volume's rules and seeds; (3) the powers;
+(4) the far sky; (5) the old clouds removed. Push after each step and send the coordinator a line with pictures'
+names, so that a step can be published for the owner to see.
+
+Sources and credit: port ideas by hand in our WGSL; code only from repositories whose licence the searches
+confirmed (MIT, Apache-2.0, BSD and the like), with the licence notice and a credit in NOTES.md; never download,
+clone, install or run anything from them; read through GitHub's pages and API only. When the two searches' final
+reports land (tools/workflows/cloud-repos-2.md, cloud-repos-3.md on their branches) read them and take what makes
+the clouds better.
+
+The phone: time the cloud pass and the volume's stage here per run before and after (the software GPU's timestamps
+do show a shader that got heavier); count steps, reads and cells; keep the shaders flat and simple (no shape
+changes in the terrain's or the simulation's hot shaders); give the governor knobs (steps, the volume's update
+share, the far sky). Nothing is compiled or created in play; at most 16 sampled textures a stage.
+
+You own: src/gpu/wgsl/clouds.js, the clouds' passes, textures and uniforms in src/gpu/engine.js, the air box and
+the new volume in src/gpu/sim.js and src/gpu/wgsl/sim.js (CLOUDS, CLOUD_COMMON), src/gpu/cloudground.js, the cloud
+figures in src/gpu/wgsl/common.js and src/main.js (CLOUDS), the clouds' tests.
+Do not touch: the powers' branches in src/game/powers.js (other packages own them: tell the coordinator what you
+need from a power), the terrain's and the sand's shaders beyond the cloud shadow's lines.

@@ -65,7 +65,7 @@ export class BenchDriver {
     this.moveX = 0; this.moveY = 0; this.sprint = false; this.jumpPressed = false; this.jumpHeld = false;
     this.lookDX = 0; this.lookDY = 0;
     // the powers, as the touch controls offer them: which, how big an area, and the cast pad
-    this.sel = 0; this.area = 0.2;
+    this.sel = 0; this.area = 0.2; this.areaOf = null;
     this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1 };
     this.wantPitch = 0.2; this.wp = 0; this.t = 0;
   }
@@ -102,7 +102,9 @@ export class BenchDriver {
       if (p.down) { p.down = false; p.released = true; p.heldMs = nowMs - p.since; }
       else if (holding) {
         // choose the power and the size first, then press
-        this.sel = holding.power; this.area = holding.area === undefined ? 0.2 : holding.area;
+        // (areaOf, if set: the script's place on the slider turned into today's for that power: benchArea in powers.js)
+        const a = holding.area === undefined ? 0.2 : holding.area;
+        this.sel = holding.power; this.area = this.areaOf ? this.areaOf(a, holding.power) : a;
         p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0;
         p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0; p.mag = p.peak = holding.str === undefined ? 1 : holding.str;
         this._casting = holding;

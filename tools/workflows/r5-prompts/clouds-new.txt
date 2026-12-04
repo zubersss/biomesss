@@ -1,0 +1,43 @@
+You are the implementing session for the work package `clouds-new` of biomesss, round 5 (restarted): you build the
+new clouds. Read, in this order: tools/workflows/r5-prompts/common.txt, restart.txt, then clouds-volume.txt (the
+brief of the stopped session whose work you carry on: everything in it holds, except where this file says
+otherwise), then this file.
+
+Your branch: ccr-b27f577a-uc4k9k-clouds-new. Your salvage folders: tools/workflows/salvage/clouds-volume/ (yours:
+start from its patch, base.txt, NOTES.md) and tools/workflows/salvage/clouds-puffs/ (the sister package's lit
+puffs; it is not restarted as a session of its own).
+
+What differs from clouds-volume.txt:
+- There is one cloud package now, yours. It owns the near sky and the far sky. clouds-puffs' recovered work
+  (src/gpu/wgsl/puffs.js and src/gpu/puffs.js: lit ellipsoid puffs on cards, from Cesium's CloudCollection ideas,
+  Apache-2.0, credit and notice in its header; never compiled, not wired in) is yours to use for the far sky or the
+  horizon if it looks and runs better there than a coarse copy of the volume; otherwise leave it out. Do not apply
+  its patch blindly: take the files you use, and finish the credit in NOTES.md if you keep any of it.
+- The design panel never finished (the judges did not run). Run it again, small (two or three designs, one or two
+  judges), from the recovered fact sheet (FACTS.md, in your NOTES.md under Replay; bring it up to date with dev),
+  the three designs' surviving openings, the recovered seeds (src/gpu/cloudseeds.js), and the sources:
+  tools/workflows/cloud-shortlist-3.md with its "Update 2" (pmndrs/clouds' light grid, StormLab's storm life cycle,
+  weather3d's cloud fraction, newb-x-mcbe's rounded clouds for phones, ...). Two more research reports are being
+  recovered from stopped searches into tools/workflows/salvage/cloud-search-2/REPORT.md and
+  tools/workflows/salvage/cloud-search-3/REPORT.md; the coordinator will tell you when they are on the development
+  branch: read them before you judge (merge the development branch to get them).
+- The marks map (engine._cloudEdits, notes/cloud-marks.md "Interface for the new clouds") is merged and published.
+  Use it as a source and sink in the volume, or replace it with direct brushes; either way the powers' reactions
+  must not get worse than build 479's (a heat hole that heals in about 5 minutes, a lift that heaps cloud, the black
+  hole that swallows it, time that heals). If the marks map stays, fix the test gaps the review of cloud-marks found
+  (none is a bug in today's output): cloud-forms.test.mjs should compare the
+  marked and plain base and thickness lines after normalising the known renames instead of only counting swapped
+  lines; cloud-edits.js should check that a box's one-texel margin holds no mark, and a node test should cover the
+  box's growth and spans at the map's wrap; no-compile.js and place-change.js ?marks should fail when no mark was
+  ever live. If the marks map goes, those tests go with it.
+- The storm: the `storm` package is restarted at the same time and owns the storms. Its recovered interface (read
+  tools/workflows/salvage/storm/NOTES.md): powers.storms, world.sky.storms, engine.skyFx.storms (up to 3, world
+  metres) beside the single tower skyFx.storm and its uniforms. Read the storm list from there; do not invent a
+  second format (the recovered cloudseeds.js has its own "up to 4 storms of 8 floats": make it take the storm
+  package's list). If you need more from a storm (its age, its strength, its rain), ask the coordinator.
+- The owner's latest picture of what is wrong is notes/regression-439.md: flying at 600 m over the prairie the eye
+  is inside a flat grey cloud and sees nothing; the snow's ceiling is flat grey; under the base the march costs 2x.
+  The new clouds must look right from inside and from above too (a body you fly through: soft, lit, not a grey
+  screen), and must not cost more under the base than elsewhere.
+- Push after each of your steps (and work in progress more often, restart.txt) and send the coordinator a line with
+  the pictures' names, so a step can be published for the owner.
