@@ -360,15 +360,23 @@ var R_MIN = 4;
 var R_MAX = 1500;
 var LIMIT = 50;
 var WHOLE = 0.95;
+var WIDE = [true, false, false, false, false, false, false, false, false, false];
 var CRUSH_REACH = 50;
 var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };
 function radiusOf(area, power = 0) {
-  return power === 0 ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1));
+  return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1));
 }
 function sizeLabel(area, power = 0) {
-  if (power === 0 && area >= WHOLE) return "whole map";
+  if (WIDE[power] && area >= WHOLE) return "whole map";
   const r = radiusOf(area, power);
   return r < 10 ? r.toFixed(0) + " m" : r < 100 ? Math.round(r / 5) * 5 + " m" : Math.round(r / 50) * 50 + " m";
+}
+function areaFor(r, power = 0) {
+  const t = Math.log(Math.max(r, R_MIN) / R_MIN);
+  return WIDE[power] ? Math.min(t / Math.log(R_MAX / R_MIN), 0.999) * WHOLE : clamp(t / Math.log(LIMIT / R_MIN), 0, 1);
+}
+function benchArea(area, power = 0) {
+  return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power);
 }
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
@@ -796,7 +804,7 @@ var Powers = class {
   update(dt, input, player2, aim, camYaw, mapSize) {
     const c = input.cast, sel = input.sel, area = input.area;
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;
-    const whole = pw === WIND && area >= WHOLE;
+    const whole = WIDE[pw] && area >= WHOLE;
     let ax = aim.x, az = aim.z;
     const ddx = ax - player2.x, ddz = az - player2.z, dist = hyp(ddx, ddz);
     if (dist > REACH) {
@@ -8630,16 +8638,24 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
 ${marks ? `  // (the powers' marks: gathered cloud fills in the clear sky, and what is burnt or cleared away goes, the storm's
   // too; they change how much cloud stands and how deep it grows, never where its base is)
   let ed = cloudEdit(p.xz);
-  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind; let deck = w.deck;
-  st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;` : `  let cov = w.cov; let kind = w.kind; let deck = w.deck;`}
+  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind;
+  st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;
+  // (gathered cloud is rising air: it heaps up, and a deck's flat top breaks into heaps; the base stays the deck's:
+  // deckB)
+  let deckB = w.deck; let deck = w.deck * (1.0 - 0.85 * ed.y);` : `  let cov = w.cov; let kind = w.kind; let deck = w.deck;`}
   // heights: one flat base over a region (lower where it is cloudier), heaped clouds domed (taller where denser),
   // towers where the air builds them; a deck a few hundred metres thick, its top lumpy
   let towers = smoothstep(0.55, 1.0, kind);
   // (fair-weather heaps a few hundred metres deep, a flyer can go over them; where the air builds, taller)
-  let thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
+  ${marks ? "var" : "let"} thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);${marks ? `
+  thickC = mix(thickC, max(thickC, 1500.0 * (0.4 + 0.6 * cov)), ed.y);` : ""}
   let thickD = 230.0 + 220.0 * smoothstep(0.3, 0.9, w.field);
-  let thick = mix(thickC, thickD, deck);
-  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deck - ${CLOUD_HOLE_DIP}.0 * hk;      // (at most CLOUD_DIP under it, but at a hole)
+${marks ? `  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deckB - ${CLOUD_HOLE_DIP}.0 * hk;
+  // (a heap gathered taller stays within the layer's top, so that it keeps its round top: cloudAt cuts flat at
+  // cloudTopMax; elsewhere as it always was)
+  let thick0 = mix(thickC, thickD, deck);
+  let thick = min(thick0, max(cloudTopMax() - 40.0 - base, mix(thick0, 60.0, ed.y)));   // (the cap grows with the gather: no seam at a mark's rim)` : `  let thick = mix(thickC, thickD, deck);
+  let base = F.sky[3].x - (w.reg - 0.5) * 160.0 + (wm.a - 0.5) * 50.0 - 80.0 * deck - ${CLOUD_HOLE_DIP}.0 * hk;      // (at most CLOUD_DIP under it, but at a hole)`}
   let top = base + thick;
   // (the base's ramp, spread over at least the sample's reach up and down, about its own middle: what it takes from
   // above the base it gives below it, so a cloud keeps its mass and its flat look; see soft)
@@ -9098,15 +9114,28 @@ struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return vec4f(p, 0.0, 1.0);
 }
+// (a lumpy rim, the same for a texel whatever stamps it: value noise in cells of 1/78 and 1/192 of the map, which
+// repeat with it; a stamp reaches 0.75 to 1.25 of its radius)
+fn eHash(c : vec2f, k : f32) -> f32 {
+  let m = vec2u(c - k * floor(c / k));
+  var h = (m.x * 73856093u) ^ (m.y * 19349663u) ^ (u32(k) * 83492791u);
+  h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
+  return f32(h & 0xffffu) / 65535.0;
+}
+fn eNoise(x : vec2f, k : f32) -> f32 {
+  let c = x * (k / ${EDIT_N * EDIT_TEXEL}.0); let i = floor(c); var f = c - i; f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(eHash(i, k), eHash(i + vec2f(1.0, 0.0), k), f.x), mix(eHash(i + vec2f(0.0, 1.0), k), eHash(i + vec2f(1.0, 1.0), k), f.x), f.y);
+}
 @fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
   let tx = vec2i(pos.xy);
   var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
   let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
   let n = i32(E.k.z);
+  let lump = 0.75 + 0.5 * (eNoise(x, 78.0) * 0.65 + eNoise(x, 192.0) * 0.35);
   for (var i = 0; i < n; i++) {
     let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
     var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
-    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z, 1.0));
+    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z * lump, 1.0));
     if (f <= 0.0) { continue; }
     let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
     // (each takes from the other before it adds to its own)
@@ -17779,9 +17808,29 @@ var Engine = class {
     this.pEdit = await renderPipeline(device, "cloud marks", [this.lEdit], CLOUD_EDIT, { targets: [{ format: "rg16float" }] });
     this._editPass = { label: "cloud marks", colorAttachments: [{ view: this.editNew.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] };
     this._editClearPass = { label: "cloud marks cleared", colorAttachments: [{ view: this.editTex.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] };
-    this.cloudEdit = { bx: 0, by: 0, acc: 0, fade: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0 };
+    this.cloudEdit = {
+      bx: 0,
+      by: 0,
+      acc: 0,
+      fade: 0,
+      n: 0,
+      run: false,
+      clear: true,
+      live: false,
+      sb: 0,
+      sg: 0,
+      ox: 0,
+      oz: 0,
+      has: false,
+      box: new Float64Array(4),
+      rx: new Int32Array(4),
+      ry: new Int32Array(4),
+      nx: 0,
+      ny: 0
+    };
     this._editStamp = this._editStampAt.bind(this);
-    this._editCopy = [{ texture: this.editNew }, { texture: this.editTex }, [EDIT_N, EDIT_N, 1]];
+    this._editCopy = [];
+    for (let i = 0; i < 4; i++) this._editCopy.push([{ texture: this.editNew, origin: { x: 0, y: 0, z: 0 } }, { texture: this.editTex, origin: { x: 0, y: 0, z: 0 } }, [EDIT_N, EDIT_N, 1]]);
     const lc = [L.tex(0, "f", "float", "3d"), L.tex(1, "f", "float", "3d"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "f"), L.tex(6, "f")];
     this.lCloud = layout(device, "cloud march", lc);
     this.lCloudM = layout(device, "cloud march, marks", [...lc, L.tex(7, "f")]);
@@ -18145,11 +18194,23 @@ var Engine = class {
       if (timer) timer.mark(this._tEdit);
       ep.setPipeline(this.pEdit);
       ep.setBindGroup(0, this.bgEdit);
-      ep.draw(3);
-      c.draws++;
+      let m = 0;
+      for (let i = 0; i < ed.nx; i++) for (let j = 0; j < ed.ny; j++, m++) {
+        const x = ed.rx[i * 2], w2 = ed.rx[i * 2 + 1], y = ed.ry[j * 2], hh = ed.ry[j * 2 + 1];
+        ep.setScissorRect(x, y, w2, hh);
+        ep.draw(3);
+        c.draws++;
+        const cp = this._editCopy[m];
+        cp[0].origin.x = cp[1].origin.x = x;
+        cp[0].origin.y = cp[1].origin.y = y;
+        cp[2][0] = w2;
+        cp[2][1] = hh;
+      }
       ep.end();
-      const cp = this._editCopy;
-      enc.copyTextureToTexture(cp[0], cp[1], cp[2]);
+      for (let i = 0; i < m; i++) {
+        const cp = this._editCopy[i];
+        enc.copyTextureToTexture(cp[0], cp[1], cp[2]);
+      }
     }
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass);
@@ -18454,6 +18515,7 @@ var Engine = class {
     ed.clear = true;
     ed.run = false;
     ed.live = false;
+    ed.has = false;
     if (this._shadowRef) this._shadowRef.ok = false;
   }
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
@@ -18508,6 +18570,7 @@ var Engine = class {
     if (!ed.live && ed.sb + ed.sg <= 0) {
       ed.acc = 0;
       ed.fade = 0;
+      ed.has = false;
       return false;
     }
     ed.acc = ed.n ? Math.min(ed.acc + dt, 0.2) : 0;
@@ -18531,6 +18594,15 @@ var Engine = class {
     if (tick) ed.fade = 0;
     ed.run = true;
     ed.live = ed.bx > 0 || ed.by > 0;
+    if (!ed.has) {
+      ed.run = false;
+      ed.live = false;
+      return false;
+    }
+    const bx = ed.box, x0 = Math.floor(bx[0] / EDIT_TEXEL) - 1, z0 = Math.floor(bx[1] / EDIT_TEXEL) - 1;
+    ed.nx = this._editSpans(ed.rx, x0, Math.ceil(bx[2] / EDIT_TEXEL) + 1 - x0);
+    ed.ny = this._editSpans(ed.ry, z0, Math.ceil(bx[3] / EDIT_TEXEL) + 1 - z0);
+    if (!ed.live) ed.has = false;
     this.device.queue.writeBuffer(this.editUBO, 0, d);
     return ed.live;
   }
@@ -18551,6 +18623,37 @@ var Engine = class {
     ed.sb += burn;
     ed.sg += gather;
     ed.n++;
+    if (burn + gather <= 0) return;
+    const bx = ed.box, Rm = R * 1.25;
+    if (!ed.has) {
+      bx[0] = d[k] - Rm;
+      bx[1] = d[k + 1] - Rm;
+      bx[2] = d[k] + Rm;
+      bx[3] = d[k + 1] + Rm;
+      ed.has = true;
+      return;
+    }
+    const mx = d[k] + T * Math.round((0.5 * (bx[0] + bx[2]) - d[k]) / T), mz = d[k + 1] + T * Math.round((0.5 * (bx[1] + bx[3]) - d[k + 1]) / T);
+    bx[0] = Math.min(bx[0], mx - Rm);
+    bx[1] = Math.min(bx[1], mz - Rm);
+    bx[2] = Math.max(bx[2], mx + Rm);
+    bx[3] = Math.max(bx[3], mz + Rm);
+  }
+  // A span of the marks' map in texels (start s, length n, unwrapped) as at most two inside it, where it wraps
+  // (start, length pairs into out); returns how many.
+  _editSpans(out, s, n) {
+    if (n >= EDIT_N) {
+      out[0] = 0;
+      out[1] = EDIT_N;
+      return 1;
+    }
+    const a = (s % EDIT_N + EDIT_N) % EDIT_N;
+    out[0] = a;
+    out[1] = Math.min(n, EDIT_N - a);
+    if (a + n <= EDIT_N) return 1;
+    out[2] = 0;
+    out[3] = n - (EDIT_N - a);
+    return 2;
   }
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
   _cloudGroundAt() {
@@ -18714,6 +18817,7 @@ var BenchDriver = class {
     this.lookDY = 0;
     this.sel = 0;
     this.area = 0.2;
+    this.areaOf = null;
     this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1 };
     this.wantPitch = 0.2;
     this.wp = 0;
@@ -18784,8 +18888,9 @@ var BenchDriver = class {
         p.released = true;
         p.heldMs = nowMs - p.since;
       } else if (holding) {
+        const a = holding.area === void 0 ? 0.2 : holding.area;
         this.sel = holding.power;
-        this.area = holding.area === void 0 ? 0.2 : holding.area;
+        this.area = this.areaOf ? this.areaOf(a, holding.power) : a;
         p.down = true;
         p.pressed = true;
         p.since = nowMs;
@@ -23708,6 +23813,7 @@ async function startBenchmark(kind) {
       partNames: PART_NAMES
     })
   });
+  bench.driver.areaOf = benchArea;
   if (quick) {
     for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, "run"]];
   }
