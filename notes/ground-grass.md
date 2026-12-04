@@ -38,3 +38,31 @@ window it does not. A sheet sloping 2 or 4 cm per cell along x still reads as le
 differs from the bilinear one by at most 0.63 / 1.25 cm, which nobody can see; from 8 cm per cell it is plain
 bilinear (y = 0). I kept the recipe and assert those figures instead. A dry cell below the level gives y = 0, and
 bone-dry corners (0, 0, 1), as designed.
+
+### Port 1 results (tools/tests/grass-gusts.js, prairie start, wind 5.6, 2.0; 28,663 clumps)
+| | calm (< 0.55 x mean) | gusting (> 1.45 x mean) | mean lean | p5 / p50 / p95 | max |
+|---|---|---|---|---|---|
+| old (509) | 2.6 % | 1.4 % | 0.221 | 0.134 / 0.221 / 0.302 | 0.36 |
+| new | 33.7 % | 29.1 % | 0.233 (+5.5 %) | 0.084 / 0.199 / 0.440 | 0.46 |
+
+- The shares land on the plan's 35-40 % and 25-30 % (calm a little under: local wind varies over the square).
+- The mean is +5.5 %, just past the plan's 5 %: the median falls (0.221 -> 0.199) and the gusts pull the mean up.
+  My numpy check of the bare formula gave -1.7 %, so the rest is how the noise falls on this square. Left as is (tuning
+  the 0.35 floor down to 0.33 would bring it in, but the plan's figures were set on views, and nothing looks too bent).
+- The plan's "maximum about 0.86" is the storm figure: at 5.9 m/s (1 - exp(-0.06 sp)) = 0.30, so the largest lean is
+  0.30 x 1.82 x 0.9 = 0.49; the cap (0.95) binds only above about 13 m/s. Measured 0.46. No NaN.
+- Pictures: notes/ground-grass/p1-prairie-start-old.jpg / -new.jpg: paler bowed swathes with more upright grass
+  between them; far grass unchanged.
+
+## Port 2. Footprints and trails that fade as designed
+Built as written (the merge kept wide-water-ice's `max(..., 0.0)` on the tread line; the store guard composes).
+tools/tests/fine-fade.js (prairie, calm and dry: local wind 4.1 m/s, every stage but wind and fine detail off):
+
+| | after 300 steps: tread / brushed | after 900: tread / brushed |
+|---|---|---|
+| old (509) | 1.000 / 0.854 | 1.000 / 0.659 |
+| new | 0.962 / 0.897 | 0.891 / 0.717 |
+| plan | 0.961 / 0.895 | 0.887 / 0.717 |
+
+The software GPU rounds stores to nearest: on it the old prints never fade and the grass trail sticks at 0.659 for
+good, exactly as the plan foresaw. The new build follows the design's curves.

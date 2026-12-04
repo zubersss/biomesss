@@ -2247,11 +2247,23 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
-  // where the player has walked, it stays bent for a minute and more: a trail through the grass
+  // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
+  // both sides: the slope of the brushed value points across the trail, so each clump leans away from the middle, as it
+  // was pushed when the player went by (the idea from Bonkahe/DetailEnviromentInteractions, MIT; no code taken).
+  // (slopes from both neighbours, so a clump on the middle is not pushed to one side; faded in by the slope's size, so the
+  // flat middle, the rim and the slow fade along the trail give no direction; within the feet's reach the push round the
+  // feet has it alone, so standing still changes nothing; not on the window's last texels, whose neighbours wrap round)
   let fc = vec2i(floor(q / ${FINE_CELL})); let fo = vec2i(U.fine.xy);
   if (all(fc >= fo) && all(fc < fo + vec2i(${FINE_N}))) {
-    let tr = textureLoad(tFi, ((fc % ${FINE_N}) + ${FINE_N}) % ${FINE_N}, 0).w;
+    let fw = ((fc % ${FINE_N}) + ${FINE_N}) % ${FINE_N};
+    let tr = textureLoad(tFi, fw, 0).w;
     flat = max(flat, 0.6 * tr); lean *= 1.0 - 0.5 * tr;
+    if (tr > 0.0 && da > 0.9 && all(fc > fo) && all(fc < fo + vec2i(${FINE_N - 1}))) {
+      let tL = textureLoad(tFi, (fw + vec2i(${FINE_N - 1}, 0)) % ${FINE_N}, 0).w; let tR = textureLoad(tFi, (fw + vec2i(1, 0)) % ${FINE_N}, 0).w;
+      let tD = textureLoad(tFi, (fw + vec2i(0, ${FINE_N - 1})) % ${FINE_N}, 0).w; let tU = textureLoad(tFi, (fw + vec2i(0, 1)) % ${FINE_N}, 0).w;
+      let sl = 0.5 * vec2f(tR - tL, tU - tD); let sll = length(sl);
+      lean -= sl / max(sll, 0.001) * (smoothstep(0.02, 0.15, sll) * tr * 0.8 * smoothstep(0.9, 1.25, da));
+    }
   }
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
