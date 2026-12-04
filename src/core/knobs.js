@@ -47,6 +47,9 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   governor.addKnob({ name: 'far', kind: 'work', levels: 4, level: 0, loss: FAR_GROUND, gain: 0.5, rankGain: FAR_RANK_GROUND,
     apply: l => { engine.landDetail = LAND_DETAIL[l]; engine.groveReach = GROVE_REACH[l]; engine.farFolk = FAR_FOLK[l]; engine.farShape = FAR_SHAPE[l]; },
     context: (ctx, k) => { const high = ctx.above > HIGH; k.loss = high ? FAR_HIGH : FAR_GROUND; k.rankGain = high ? FAR_RANK_HIGH : FAR_RANK_GROUND; } });
+  // the Sword's drawing: level 1 longer face pieces, no afterimages or sparks, the tip trail every other frame; level 2
+  // also far cuts (beyond 1200 m) as hairlines and no flying swords' trails. Cuts themselves never change with it.
+  governor.addKnob({ name: 'sword', kind: 'work', levels: 3, level: 0, loss: [0.6, 2], gain: 0.3, apply: l => { engine.swordDetail = l; } });
   if (params.has('sched')) governor.force('simulation', +params.get('sched'));
   return governor;
 }

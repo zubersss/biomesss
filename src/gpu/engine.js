@@ -14,6 +14,7 @@ import { DEVILS, HOLE } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
+import { Cuts } from './cuts.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { CLOUD_MARCH, CLOUD_MARCH_MARKS, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_SHADOW_MARKS, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
@@ -53,7 +54,7 @@ export class Engine {
     this.frameNo = 0;
     this.time = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true, sword: true };
     this._afterSubmit = null;
   }
 
@@ -293,6 +294,9 @@ export class Engine {
     // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
     this.folk = new FolkDraw(this);
     await this.folk.load(map, this.hdrFormat, depthState);
+    // ---- the Sword's cuts: the carve pass and the faces (gpu/cuts.js)
+    this.swordDetail = 0;
+    this.cuts = new Cuts(this); await this.cuts.load(this.hdrFormat, depthState);
 
     // ---- particles
     this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f')]);
@@ -428,7 +432,7 @@ export class Engine {
       for (let i = 0; i < 8; i++) {
         const k = i * 12;
         if (b[k + 3] === 15 && b[k + 6] > 0 && n < 4) { r[n * 4] = b[k]; r[n * 4 + 1] = b[k + 1]; r[n * 4 + 2] = b[k + 7]; r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1))); n++; }
-        else if (b[k + 3] === 16 && b[k + 6] > 0 && m < 4) {
+        else if (b[k + 3] === 16 && b[k + 6] > 0 && m < 4 && b[k + 4] === 0 && b[k + 5] === 0) {      // (a half-plane brush, the Time Cut's, is greyed by the post pass instead)
           // how much: slowed or stopped 0..1 as it is; sped up up to eight times as fast, shown as a part of that; turned back as it is
           const md = Math.round(b[k + 7]), s = b[k + 6], how = md === 1 ? s / 7 : s;
           t[m * 4] = b[k]; t[m * 4 + 1] = b[k + 1]; t[m * 4 + 2] = b[k + 2]; t[m * 4 + 3] = (md === 3 ? 4 : md + 1) + Math.min(0.999, Math.max(0.001, how)); m++;
@@ -468,6 +472,7 @@ export class Engine {
     if (timer) timer.begin();
     scene.world.viewW = w; scene.world.viewH = h; scene.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
+    if (this.cuts && this.parts.sim) this.cuts.encode(enc, scene.world.sword);
     if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
@@ -511,6 +516,9 @@ export class Engine {
     // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
+    // ---- the Sword's faces and the cut trees, for this frame's eye
+    if (this.cuts) this.cuts.prepare(cam, scene.world.sword, w, h);
+    this.plants.cutTrees?.(scene.world.sword, this.map);
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
@@ -524,14 +532,18 @@ export class Engine {
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
+    // (the Sword: cut bodies and tree pieces, then the figure, then the cuts' faces and their depth-only lids, all
+    // before the land, so whatever stands in a cut shows and the land fails across its opening; DESIGN.md 3.6)
+    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp); }
+    if (this.parts.figure) {
+      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
+      mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
+    }
+    if (this.cuts) this.cuts.draw(mp, c);
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
       mp.drawIndexed(this.gridIndexCount, nInst); c.draws++; c.tris += this.lod.tris;
-    }
-    if (this.parts.figure) {
-      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
-      mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
     if (this.parts.folk) this.folk.drawGround(mp, c);       // (fields, paths, roads round villages)
     if (this.parts.folk) this.folk.drawShadows(mp, c);
@@ -540,6 +552,7 @@ export class Engine {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
     if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), 12); c.draws++; c.tris += 12 * STREAK_SEG * 2; }
+    if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
@@ -594,6 +607,7 @@ export class Engine {
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
     this.folk.shift(dx, dz);
+    this.cuts?.shift(dx, dz);
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
