@@ -400,5 +400,15 @@ const OX = 1300, OZ = 1500;
   check('... one that catches once they know, with the player in view: blamed', w.v.angry > 0, w.v.angry);
 }
 
+{
+  // one who knows (the village not yet) watches the player as a house of theirs catches fire: that is enough
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const a = w.put(VILLAGER, OX + 20, OZ, yawTo(-1, 0)), b = w.put(VILLAGER, OX + 60, OZ + 40, yawTo(1, 0)), c = w.put(VILLAGER, OX + 70, OZ + 50, yawTo(1, 0));
+  w.run(0.3); a.knows = true; w.run(0.3);
+  const hs = w.v.houses[0]; hs.fire = 1; w.run(0.2);
+  check('a house catches fire before the eyes of one who knows: the village is angry', !w.v.knows && w.v.angry > 0, { knows: w.v.knows, angry: w.v.angry });
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);

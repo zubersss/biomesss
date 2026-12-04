@@ -429,7 +429,7 @@ export class Folk {
       if (c.foeT > 0) c.foeT -= dt;
       const was = c.eye, dx = P.x - c.x, dz = P.z - c.z, d2 = dx * dx + dz * dz;
       const e = c.eye = d2 < near2 ? this._aware(c, P.x, py, P.z, big) : 0;
-      if (e) { c.sawT = 0; c.lastX = P.x; c.lastZ = P.z; if (c.village && c.K.person) { c.village.seesT = 0; c.village.lastX = P.x; c.village.lastZ = P.z; } }
+      if (e) { c.sawT = 0; c.lastX = P.x; c.lastZ = P.z; if (c.village && c.K.person) { c.village.seesT = 0; if (c.knows) c.village.knowSeesT = 0; c.village.lastX = P.x; c.village.lastZ = P.z; } }
       if (!c.K.person || c.knows) continue;
       // (gone from before its eyes, or there where no one was)
       if (leap && (was === 2 || e === 2)) { this._learn(c, leap.how); continue; }
@@ -514,7 +514,8 @@ export class Folk {
   // (whether a fire it catches now is the player's: its own judgement, or for livestock its village's)
   _blamesFire(c) { return c.K.person || !c.village ? this._blames(c) : this._villageBlames(c.village); }
   // ... and whether a village does, for what befalls its houses and its livestock
-  _villageBlames(v) { return v.knows && v.seesT < BLAME.memory; }
+  // (it knows and its people perceive the player; or one of its people who knows perceives them)
+  _villageBlames(v) { return (v.knows && v.seesT < BLAME.memory) || v.knowSeesT < BLAME.memory; }
 
   // ---- THE ONE DOOR for the powers and the Sword: something happened that the folk may perceive.
   //   folk.happened(what) -> { seen, learned, blamed }
@@ -677,7 +678,7 @@ export class Folk {
     this.state.set(v.id, st);
     const r = rngOf(v.seed), P = this.place, map = this.map, lay = layout(v, map.meta.id);
     v.on = true; v.lx = x; v.lz = z; v.houses = []; v.people = []; v.angry = st.angry || 0; v.fear = 0;
-    v.knows = !!st.knows; v.why = st.why || ''; v.wronged = !!st.wronged; v.seesT = 99; v.hitBy = 0;      // (what it knows of the player; how long since its people last perceived them)
+    v.knows = !!st.knows; v.why = st.why || ''; v.wronged = !!st.wronged; v.seesT = 99; v.knowSeesT = 99; v.hitBy = 0;      // (what it knows of the player; how long since its people last perceived them)
     for (let i = 0; i < lay.houses.length && this.houseSlots.length; i++) {
       const L = lay.houses[i], hx = x + L.x, hz = z + L.z;
       const g = this._fits(L, hx, hz); if (!g) continue;
@@ -1547,7 +1548,7 @@ export class Folk {
     this._pl.x -= dx; this._pl.z -= dz;
   }
   // Ages the villages' moods (call once a frame)
-  tick(dt) { for (const v of this.villages) if (v.on) { v.angry = Math.max(0, v.angry - dt); v.fear = Math.max(0, v.fear - dt); if (v.seesT < 999) v.seesT += dt; } }
+  tick(dt) { for (const v of this.villages) if (v.on) { v.angry = Math.max(0, v.angry - dt); v.fear = Math.max(0, v.fear - dt); if (v.seesT < 999) v.seesT += dt; if (v.knowSeesT < 999) v.knowSeesT += dt; } }
 
   // ---- for the drawing: fills the arrays (nothing beyond what can be seen well)
   fill(draw, cam) {
