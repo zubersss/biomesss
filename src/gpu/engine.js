@@ -747,7 +747,7 @@ export class Engine {
     const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
     const fs = this.skyFx.storms;
     for (let i = 0; i < STORMS; i++) {
-      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05) continue;
+      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (the Water's rain and a freeze's snow mark the clouds by their brush, above)
       const all = fs[j + 9] > 0;
       stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3000 : Math.min(3000, 600 + fs[j + 2]), 0, 0.08 * s, 0);
     }

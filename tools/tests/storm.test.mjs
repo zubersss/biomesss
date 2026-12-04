@@ -3,13 +3,13 @@
 // own list. Run: node tools/tests/storm.test.mjs
 import { Engine, STORMS, STORM_FLOATS, STORM_GUST } from '../../src/gpu/engine.js';
 import { Powers, STORM, STORM_FLOATS as P_FLOATS, STORM_SLOTS, GUST, LIGHTNING, WIND } from '../../src/game/powers.js';
-import { SIM_FLOATS, SIM_STORMS } from '../../src/gpu/wgsl/sim.js';
+import { SIM_FLOATS, SIM_STORMS, SIM_FALLS } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
 const near = (a, b, e) => Math.abs(a - b) <= e;
 
 check('the engine and the powers agree on the storms: how many slots (the storms and the Water\'s rain), how many numbers each, the mark of a storm\'s gusts', STORMS === STORM_SLOTS && STORM.most === STORM_SLOTS - 1 && STORM_FLOATS === P_FLOATS && STORM_GUST === GUST, { STORMS, STORM_FLOATS, STORM_GUST });
-check('the simulation\'s uniforms end with the four rain slots', SIM_STORMS + 16 === SIM_FLOATS && SIM_FLOATS % 4 === 0, { SIM_STORMS, SIM_FLOATS });
+check('the simulation\'s uniforms end with the four rain slots and their falls', SIM_STORMS + 16 === SIM_FALLS && SIM_FALLS + 4 === SIM_FLOATS && SIM_FLOATS % 4 === 0, { SIM_STORMS, SIM_FALLS, SIM_FLOATS });
 
 // the powers, fed thumbs; the engine's sky part, fed the powers' storms (the window's corner at 9000, 7000 in the world)
 const brushes = new Float32Array(96), P = new Powers(brushes);

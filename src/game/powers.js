@@ -127,6 +127,10 @@ export const STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, 
 // call the simulation gets: strength x STORM_RAIN by size), kind (0 a storm, 1 rain only). See notes/storm.md,
 // "Interface for the clouds".
 export const STORM_FLOATS = 12, STORM_SLOTS = 4;
+// The snow that falls in a wide freeze (the ice power held still or tapped): none in a freeze of `from` m and under,
+// all of it from `full` m on; `fall`: m of water a second at full strength (it lies as three times as much snow:
+// about 10 cm in half a minute). It falls through slot 3 as the Water's rain does (see _skyFall).
+export const ICE_SNOW = { from: 50, full: 200, fall: 0.0011 };
 // a storm's rain by its size: a few metres a shower (the first figure), from 300 m up all of it (the second)
 export const STORM_RAIN = [0.35, 1];
 export const stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
@@ -169,6 +173,9 @@ export class Powers {
     // the storms (see STORM): as the sky and the simulation are told them; the storms themselves, oldest first; the
     // one being held
     this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS); this._storms = []; this._held = null;
+    // what falls straight from the sky in each slot besides the rain its call wrings out of the air, m of water a
+    // second (only slot 3, the Water's rain or a wide freeze's snow, has any; see _skyFall)
+    this.falls = new Float32Array(STORM_SLOTS); this._fallAge = 0;
     this.skyWind = null;                      // the weather's own wind, m/s: () => [x, z] (the game sets this): storms drift with it
     this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
@@ -194,7 +201,7 @@ export class Powers {
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
-    this._storms.length = 0; this._held = null; this.storms.fill(0);
+    this._storms.length = 0; this._held = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
   }
@@ -405,6 +412,33 @@ export class Powers {
       o[j + 6] = st.held ? 1 : clamp(st.left / st.T, 0, 1); o[j + 7] = st.held ? stormLife(st.s) : Math.max(0, st.left);
       o[j + 8] = st.held ? 1 : 0; o[j + 9] = st.whole ? 1 : 0; o[j + 10] = stormRain(st.r, st.s); o[j + 11] = 0;
     }
+  }
+
+  // The powers' own weather over a wide area, for the sky: slot 3 of this.storms and this.falls[3]. The Water's rain
+  // (a brush of kind 7, held, tapped or easing off: its strength is the fall, m of water a second; its last, how much
+  // of the power is used) or the snow of a wide freeze (a still brush of kind 5 wider than ICE_SNOW.from), whichever
+  // falls faster. It rains the one way the storms do: its call loads the air over it (cloud gathers, darkens and
+  // rains out: the Water's as much as the power is used, a freeze's snow cloud a third of that) and its fall comes
+  // down besides; both through the sky map, as water where the ground is warm and as snow where it is cold.
+  _skyFall(dt) {
+    const b = this.b, o = this.storms, j = 3 * STORM_FLOATS;
+    let k = -1, fall = 0, call = 0;
+    for (let i = 0; i < 8; i++) {
+      const q = i * 12, kind = b[q + 3], s = b[q + 6];
+      if (s <= 0 || (kind !== 7 && kind !== 5)) continue;
+      let f = 0, c = 0;
+      if (kind === 7) { f = s; c = clamp(b[q + 11], 0, 1); }
+      else if (b[q + 4] === 0 && b[q + 5] === 0) { const w = clamp(b[q + 7], 0, 1) * smoothstep(ICE_SNOW.from, ICE_SNOW.full, b[q + 2]); f = ICE_SNOW.fall * w * Math.sqrt(w); c = 0.3 * w; }
+      if (f > fall) { k = i; fall = f; call = c; }
+    }
+    for (let n = 0; n < STORM_FLOATS; n++) o[j + n] = 0;
+    this.falls[3] = 0;
+    if (k < 0) { this._fallAge = 0; return; }
+    const q = k * 12, r = b[q + 2], whole = r >= 1e5 - 1;
+    this._fallAge += dt;
+    o[j] = b[q]; o[j + 1] = b[q + 1]; o[j + 2] = r; o[j + 3] = Math.max(call, 0.01); o[j + 4] = o[j + 3]; o[j + 5] = this._fallAge;
+    o[j + 6] = 1; o[j + 7] = 0; o[j + 8] = k === 0 && this.active >= 0 ? 1 : 0; o[j + 9] = whole ? 1 : 0; o[j + 10] = call; o[j + 11] = 1;
+    this.falls[3] = fall;
   }
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
@@ -789,6 +823,7 @@ export class Powers {
       b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
       const p = this.pulses.find(q => q.slot === k); if (p && p.t > 0) { p.args[0] += wx * dt * 0.6; p.args[1] += wz * dt * 0.6; }
     }
+    this._skyFall(dt);
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
     // (at the pace time runs where it is: slowed, it lasts longer)
     if (hole.on) {

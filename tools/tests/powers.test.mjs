@@ -12,9 +12,9 @@ function hold(sel, area, ms, dir, str) {
   c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = !!dir; c.dx = dir ? dir[0] : 0; c.dy = dir ? dir[1] : 0; c.mag = c.peak = str === undefined ? 1 : str;
   let hint = '', b = null;
   for (let t = 0; t <= ms; t += 33.3) { c.heldMs = t; hint = P.update(1 / 30, input, player, aim, yaw, 3072) || hint; c.pressed = false; b = B(0); }
-  const reticle = { ...P.reticle };
+  const reticle = { ...P.reticle }, sky = Array.from(P.storms.slice(36, 48)).map(v => +v.toFixed(4)), fall = P.falls[3];
   c.down = false; c.released = true; P.update(1 / 30, input, player, aim, yaw, 3072); c.released = false;
-  return { form: hint, b, reticle };
+  return { form: hint, b, reticle, sky, fall };
 }
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -31,6 +31,9 @@ r = hold(2, areaFor(LIMIT, 2), 2600); check('water at 50 m: still a pour, at the
 r = hold(0, 1.0, 2600, [0, 1]); check('the wind covers the whole map', r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.reticle.r === 0, r);
 // water beyond 50 m: rain from the sky (a brush of kind 7), a flood when sent one way, a cloudburst when tapped
 r = hold(2, areaFor(300, 2), 2600); check('water at 300 m, thumb still: rain over the area, about 25 mm a second at full', r.form === 'Rain' && r.b.kind === 7 && r.b.x === 500 && r.b.z === 470 && Math.abs(r.b.r - 300) < 1 && r.b.s > 0.02 && r.b.s < 0.03 && r.b.dx === 0 && r.b.dz === 0 && r.reticle.r > 299, r);
+check('... it rains the one way the storms do: slot 3 of the sky\'s list (over the area, the power\'s use as its call, held, kind 1) and its fall straight down', r.sky[0] === 500 && r.sky[1] === 470 && near(r.sky[2], 300, 1) && r.sky[10] > 0.95 && r.sky[8] === 1 && r.sky[11] === 1 && near(r.fall, r.b.exact, 1e-7), r);
+{ let k = 0; for (let i = 0; i < 30 * 4; i++) { P.update(1 / 30, input, player, aim, yaw, 3072); if (P.falls[3] > 0) k++; }
+  check('... let go, it eases off over three seconds and the slot empties', k > 80 && k < 95 && P.falls[3] === 0 && P.storms[36 + 3] === 0, { k }); }
 r = hold(2, 1.0, 2600); check('water over the whole map: a cloudburst of about 6 mm a second, about the middle of the map, no ring', r.form === 'Rain' && r.b.kind === 7 && r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.b.s > 0.005 && r.b.s < 0.007 && r.b.last > 0.95 && r.reticle.r === 0, r);
 r = hold(2, areaFor(1500, 2) - 0.001, 2600); check('... and as much at 1500 m as over the whole map', r.b.kind === 7 && r.b.r < 1500 && r.b.r > 1450 && r.b.s > 0.005 && r.b.s < 0.007, r);
 r = hold(2, 1.0, 330); check('... held only a moment: a drizzle (under a fifth of a millimetre a second: it only wets)', r.b.kind === 7 && r.b.exact > 0 && r.b.exact < 0.0002, r);

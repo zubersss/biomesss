@@ -77,7 +77,7 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
 const powers = new Powers(brushes);
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
-world.sky.storms = powers.storms; powers.skyWind = () => world.wind;
+world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
