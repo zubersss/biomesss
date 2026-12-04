@@ -19,17 +19,38 @@ var Shell = class {
     this.onChoose = null;
     this.onBenchmark = null;
     this.onMenu = null;
-    this.fullscreen = false;
+    const fsAsk = new URLSearchParams(location.search).get("fs");
+    let fsKept = null;
+    try {
+      fsKept = localStorage.getItem("biomes.fs");
+    } catch (e) {
+    }
+    this.fullscreen = fsAsk !== null ? fsAsk !== "0" : fsKept !== null ? fsKept !== "0" : !navigator.webdriver;
     this.meterOn = false;
     this._toastTimer = 0;
     this._meterText = "";
     $("benchBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("full"));
     $("checkBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("check"));
     $("costsBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("costs"));
+    $("fsBtn").textContent = "Full screen: " + (this.fullscreen ? "on" : "off");
     $("fsBtn").addEventListener("click", () => {
       this.fullscreen = !this.fullscreen;
       $("fsBtn").textContent = "Full screen: " + (this.fullscreen ? "on" : "off");
+      try {
+        localStorage.setItem("biomes.fs", this.fullscreen ? "1" : "0");
+      } catch (e) {
+      }
+      if (this.fullscreen) this._goFull();
+      else if (document.fullscreenElement) {
+        try {
+          document.exitFullscreen();
+        } catch (e) {
+        }
+      }
     });
+    document.addEventListener("pointerup", () => {
+      if (this.fullscreen && !document.fullscreenElement) this._goFull();
+    }, true);
     $("menuBtn").addEventListener("click", () => this.openMenu(true));
     $("ver").addEventListener("click", () => this.setMeter(!this.meterOn));
     $("menu").addEventListener("click", (e) => {
@@ -159,17 +180,23 @@ var Shell = class {
       }
     }
   }
-  async enterPlay() {
-    if (this.fullscreen && document.documentElement.requestFullscreen && !document.fullscreenElement) {
-      try {
-        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
-      } catch (e) {
-      }
+  // Asks for the whole screen, on its side (only a tap may ask: a refusal is not an error).
+  async _goFull() {
+    const el = document.documentElement;
+    if (this._fsBusy || !el.requestFullscreen || document.fullscreenElement) return;
+    this._fsBusy = true;
+    try {
+      await el.requestFullscreen({ navigationUI: "hide" });
       try {
         await screen.orientation.lock("landscape");
       } catch (e) {
       }
+    } catch (e) {
     }
+    this._fsBusy = false;
+  }
+  async enterPlay() {
+    if (this.fullscreen) await this._goFull();
     try {
       this._wake = await navigator.wakeLock?.request("screen");
     } catch (e) {
@@ -181,7 +208,7 @@ var Shell = class {
     } catch (e) {
     }
     this._wake = null;
-    if (document.fullscreenElement) {
+    if (!this.fullscreen && document.fullscreenElement) {
       try {
         document.exitFullscreen();
       } catch (e) {
@@ -4715,19 +4742,22 @@ ${SIM_COMMON}
 @group(1) @binding(12) var oV : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(13) var<storage, read> wOld : array<u32>;       // this stage's tile words from its last run
 @group(1) @binding(14) var<storage, read_write> wNew : array<u32>;
-@group(1) @binding(15) var<storage, read> wGran : array<u32>;      // sand and snow's: snow lying, lifted water
-@group(1) @binding(16) var<storage, read> wGround : array<u32>;    // ground state's: warm ground
+@group(1) @binding(15) var<storage, read> wGround : array<u32>;    // ground state's: warm ground
 ${REST}
 
-// Whether nothing can bring water to tile t this run (all but the rain, which main looks at): it and the four tiles
-// beside it hold no water (so nothing flows in), no snow melts in it, no lifted water comes down on it, no spring or
-// water or ice power reaches it, and it is not on the rim (which the sea or the world beyond fills). The time power,
-// the portals, bolts and rings and the lift are looked for once, by Sim.writeUniforms (U.rest.x is 0 while any acts).
-fn tileQuiet(t : vec2i, ti : i32, nt : i32) -> bool {
+// Whether the tile and the four beside it held no water at the last run (so nothing flows in), and it is not on the
+// rim (which the sea or the world beyond fills). The same in every cell of the tile.
+fn tileDryRound(t : vec2i, ti : i32, nt : i32) -> bool {
   if (t.x == 0 || t.y == 0 || t.x >= nt - 1 || t.y >= nt - 1) { return false; }
-  if ((wOld[ti] & wOld[ti - 1] & wOld[ti + 1] & wOld[ti - nt] & wOld[ti + nt] & 1u) == 0u) { return false; }
-  let gr = wGran[ti];
-  if ((gr & 2u) != 0u || ((gr & 1u) != 0u && (wGround[ti] & 1u) != 0u)) { return false; }
+  return (wOld[ti] & wOld[ti - 1] & wOld[ti + 1] & wOld[ti - nt] & wOld[ti + nt] & 1u) != 0u;
+}
+
+// Whether nothing can bring water to tile t this run (all but the rain, the melting snow and the lifted water, which
+// main looks at cell by cell): it is dry all round (tileDryRound), and no spring or water or ice power reaches it. The
+// time power, the portals, bolts and rings and the lift are looked for once, by Sim.writeUniforms (U.rest.x is 0 while
+// any acts).
+fn tileQuiet(t : vec2i, ti : i32, nt : i32) -> bool {
+  if (!tileDryRound(t, ti, nt)) { return false; }
   let lo = tileLo(t); let hi = tileHi(t);
   for (var i = 0; i < 4; i++) { let src = U.sources[i]; if (src.w > 0.0 && restNear(src.xy, src.w, lo, hi)) { return false; } }
   if (U.rest.w > 0.0) {
@@ -4747,6 +4777,15 @@ fn tileQuiet(t : vec2i, ti : i32, nt : i32) -> bool {
   // ---- is the tile DRY: nothing in it, and nothing can come to it this run? (then every cell would store +0)
   if (rest) {
     if (li == 0u) { wgKeep = select(0u, 1u, tileQuiet(t, ti, nt)); }
+    // snow that can melt (on warm ground) and lifted water that can come down: each cell looks at its own, the very
+    // numbers depthCell would read (the sand and snow stage is not asked: a word written there made that stage several
+    // times slower on the phone's GPU, build 426)
+    if (tileDryRound(t, ti, nt)) {
+      let p = vec2i(id.xy); let n = i32(U.a.w);
+      if (p.x < n && p.y < n) {
+        if (textureLoad(tM, p, 0).w > 0.0 || ((wGround[ti] & 1u) != 0u && textureLoad(tL, p, 0).y > 0.0)) { atomicOr(&wgRain, 2u); }
+      }
+    }
     // rain falls on warm ground as water: look at every texel of the rain map the tile's cells sample between
     if (li < 16u) {
       let nk = vec2i(textureDimensions(tK)); let fk = vec2f(nk);
@@ -4757,7 +4796,10 @@ fn tileQuiet(t : vec2i, ti : i32, nt : i32) -> bool {
     }
   }
   workgroupBarrier();
-  if (li == 0u && wgKeep == 1u && (wGround[ti] & 1u) != 0u && (atomicLoad(&wgRain) != 0u || U.wind.w != 0.0)) { wgKeep = 0u; }
+  if (li == 0u && wgKeep == 1u) {
+    let wr = atomicLoad(&wgRain);
+    if ((wr & 2u) != 0u || ((wGround[ti] & 1u) != 0u && ((wr & 1u) != 0u || U.wind.w != 0.0))) { wgKeep = 0u; }
+  }
   let dry = workgroupUniformLoad(&wgKeep) == 1u;
   let streak = (wOld[ti] >> 1u) & 3u;
   // ---- the tile's cells: DRY ones store +0 (not even that once both copies hold it), the others are worked in full
@@ -4912,8 +4954,6 @@ ${SIM_COMMON}
 @group(1) @binding(14) var oA : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(15) var oM : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(16) var oH : texture_storage_2d<r32float, write>;
-@group(1) @binding(17) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)
-${REST}
 
 // Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
@@ -4927,26 +4967,8 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   return min(rate * max(hc - hn - cell * tanp, 0.0), depth * 0.24);
 }
 
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_index) li : u32) {
-  let w = granCell(id);
-  if (w != 0u) { atomicOr(&wgFlag, w); }
-  workgroupBarrier();
-  if (li == 0u) { wOut[i32(wid.y) * restTiles() + i32(wid.x)] = atomicLoad(&wgFlag); }
-}
-
-// A value stored as a 16-bit float, rounded at random (dither16); the random number is made only when it is needed
-// (a value that has not changed needs none: it is kept exactly whatever the number).
-fn dither16c(x : f32, p : vec2i, k : u32) -> f32 {
-  if (x < 0.000062) { return max(x, 0.0); }
-  let u = exp2(floor(log2(x)) - 10.0);
-  let y = x / u;
-  if (y == floor(y)) { return floor(y) * u; }
-  return floor(y + cellRand(p, k) * 0.999) * u;
-}
-
-// One cell of sand and snow. Returns its bits of the tile word: 1 snow lies here, 2 lifted water hangs here.
-fn granCell(id : vec3u) -> u32 {
-  ${NEIGH_T.replace("{ return; }", "{ return 0u; }")}
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  ${NEIGH_T}
   let P = array<vec2i, 5>(p, pL, pR, pD, pU);
   let E = array<vec2f, 5>(vec2f(0.0), vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0));
   // (every read is written out: reads inside a loop cost far more on the phone)
@@ -5157,10 +5179,8 @@ fn granCell(id : vec3u) -> u32 {
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
-  if (s0.y <= 0.5) {
-    let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
-    snow += rainHere * dt * 3.0 * step(s0.y, 0.5);             // snowfall when it is cold enough
-  }
+  let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
+  snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough
   leaves -= burnLeavesOf(lay[0].z, s0.w);
   ash += s0.w * 0.0012 * dt;
   ash += a.w * 0.00006 * dt;                                    // soot falls out of the smoke down wind
@@ -5220,16 +5240,15 @@ fn granCell(id : vec3u) -> u32 {
   if (powder > 0.0) { snow -= powder; air.y += powder * 1000.0; loft = max(loft, 3.0); }
   let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
-  let stored = vec4f(dither16c(sand, p, 1u), dither16c(snow, p, 2u), dither16c(leaves, p, 3u), max(ash, 0.0));
+  let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
   textureStore(oL, p, stored);
   // (what is in the air is stored as 16-bit floats too, rounded at random: a dune's worth hanging over one cell
   // would otherwise lose every small amount added to it)
   let airS = max(air, vec4f(0.0));
-  textureStore(oA, p, vec4f(dither16c(airS.x, p, 4u), dither16c(airS.y, p, 5u), dither16c(airS.z, p, 6u), airS.w));
+  textureStore(oA, p, vec4f(dither16(airS.x, cellRand(p, 4u)), dither16(airS.y, cellRand(p, 5u)), dither16(airS.z, cellRand(p, 6u)), airS.w));
   textureStore(oM, p, vec4f(slideS, slideN, loft, max(wair, 0.0)));
   // the solid surface everything else stands on, flows over and is drawn from
   textureStore(oH, p, vec4f(gnd[0] + stored.x + stored.y + v0.z, 0.0, 0.0, 0.0));
-  return select(0u, 1u, stored.y > 0.0) | select(0u, 2u, wair > 0.0);
 }
 `
 );
@@ -7012,14 +7031,13 @@ var Sim = class _Sim {
     this.tiles = tiles;
     const wW = this.words.water = new Words(device, "tiles: water", tiles, "water depth");
     const wF = this.words.flux = new Words(device, "tiles: flux", tiles, "water flux");
-    const wG = this.words.gran = new Words(device, "tiles: sand and snow", tiles, "sand and snow");
     const wS = this.words.ground = new Words(device, "tiles: ground", tiles, "ground state");
     this.censusRead = { buf: device.createBuffer({ label: "tiles read", size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     this.declare("gravity", GRAVITY2, [{ f: Grav, type: UNF }], [Grav]);
     this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
-    this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wG }, { w: wS }] });
-    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: [{ w: wG, out: true }] });
+    this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
     this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G3, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
     this.declare("clouds", CLOUDS, [{ f: C2 }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C2], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C2 }], [K], { samplers: 1 });
@@ -8445,6 +8463,10 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
 // src/gpu/wgsl/clouds.js
 var SHADOW_N = 256;
 var SHADOW_TEXEL = 90;
+var EDIT_N = 512;
+var EDIT_TEXEL = 64;
+var EDIT_STAMPS = 12;
+var EDIT_FLOATS = 4 + EDIT_STAMPS * 8;
 var CLOUD_RU = (
   /* wgsl */
   `
@@ -8459,7 +8481,7 @@ const BOX_TOP = 1920.0;
 fn boxUVW(p : vec3f) -> vec3f { let bs = 2.0 * F.map.x; return vec3f((p.x + 0.5 * F.map.x) / bs, (p.z + 0.5 * F.map.x) / bs, p.y / BOX_TOP); }
 `
 );
-var CLOUD_FIELD = (
+var cloudField = (marks) => (
   /* wgsl */
   `
 ${CLOUD_SAMPLE}
@@ -8473,7 +8495,24 @@ fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a,
 // base - 280 - max(450 x storm, 260 x hole); cloudShadow in common.js has its own copy of the floor).
 fn cloudTopMax() -> f32 { return R.slab.y; }
 fn cloudFloor() -> f32 { return R.slab.x; }
-
+${marks ? `
+// The marks the powers have left on the clouds over a spot (p: window metres): x how much of the cloud is burnt or
+// cleared away 0..1, y how much cloud has been gathered 0..1 (see CLOUD_EDIT). Read where the spot is in the world
+// less the clouds' drift, so a mark drifts with the clouds (and stands over the power that made it: not moved as
+// cloudMove moves the clouds). The map is one tile of the weather map across (it repeats with it), so a mark fades
+// out beyond 15 km of the eye, where its copy would otherwise show.
+// (The march's first two steps toward the sun, 22 and 126 m from its sample, take the marks the sample read: a mark
+// is hundreds of metres across. cloudEdUse is set only round those steps, see marchStep.)
+var<private> cloudEdKept : vec2f;
+var<private> cloudEdUse : bool = false;
+fn cloudEdit(p : vec2f) -> vec2f {
+  if (cloudEdUse) { return cloudEdKept; }
+  let e = textureSampleLevel(tEdit, sRep, (p + F.world.xy - F.sky[2].xy) / WTILE, 0.0).xy;
+  let far = 1.0 - smoothstep(13000.0, 15500.0, distance(p, F.cam.xz));
+  cloudEdKept = clamp(e * far, vec2f(0.0), vec2f(1.0));
+  return cloudEdKept;
+}
+` : ""}
 // Where the clouds seen at a spot have come from: the powers turn, draw in, push and hold back the clouds over them.
 fn cloudMove(q0 : vec2f) -> vec2f {
   var q = q0;
@@ -8574,7 +8613,7 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32, soft : f32) -> vec4f {
 // The same with the weather already read (wm, at wp: world metres after the drift; q: after the powers' moves).
 fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f32, soft : f32) -> vec4f {
   var o = vec4f(0.0);
-  let st = stormAt(p.xz);
+  ${marks ? "var" : "let"} st = stormAt(p.xz);
   // (the black hole gathers cloud round itself and drags it down toward it as it winds it in)
   var hk = 0.0;
   if (F.hole.w > 0.0) {
@@ -8583,7 +8622,11 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
   }
   let C0 = mix(mix(F.sky[2].z, 0.92, st.near), 0.85, hk * 0.7);
   let w = weatherAt(wm, C0);
-  let cov = w.cov; let kind = w.kind; let deck = w.deck;
+${marks ? `  // (the powers' marks: gathered cloud fills in the clear sky, and what is burnt or cleared away goes, the storm's
+  // too; they change how much cloud stands and how deep it grows, never where its base is)
+  let ed = cloudEdit(p.xz);
+  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind; let deck = w.deck;
+  st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;` : `  let cov = w.cov; let kind = w.kind; let deck = w.deck;`}
   // heights: one flat base over a region (lower where it is cloudier), heaped clouds domed (taller where denser),
   // towers where the air builds them; a deck a few hundred metres thick, its top lumpy
   let towers = smoothstep(0.55, 1.0, kind);
@@ -8644,7 +8687,8 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
 }
 `
 );
-var CLOUD_MARCH = (
+var CLOUD_FIELD = cloudField(false);
+var cloudMarch = (marks) => (
   /* wgsl */
   `
 ${FRAME}
@@ -8655,10 +8699,11 @@ ${SKY}
 @group(1) @binding(3) var tWeather : texture_2d<f32>;
 @group(1) @binding(4) var sLin : sampler;
 @group(1) @binding(5) var sRep : sampler;
-@group(1) @binding(6) var tBlue : texture_2d<f32>;
+@group(1) @binding(6) var tBlue : texture_2d<f32>;${marks ? `
+@group(1) @binding(7) var tEdit : texture_2d<f32>;` : ""}
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
-${CLOUD_FIELD}
+${cloudField(marks)}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -8712,7 +8757,8 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     }
   }
   // rain falling from the storm: grey curtains in streaks, under its base
-  let st = stormAt(p.xz);
+  ${marks ? "var" : "let"} st = stormAt(p.xz);${marks ? `
+  if (st.cov > 0.05 && p.y < st.base + 50.0) { st.cov *= 1.0 - cloudEdit(p.xz).x; }      // (no rain under a hole burnt in the storm)` : ""}
   if (st.cov > 0.05 && p.y < st.base + 50.0) {
     let rp = vec3f(p.x + F.world.x, p.y * 0.04 + F.cam.w * 3.0, p.z + F.world.y) / vec3f(90.0, 3.0, 90.0);
     // (read at the mip of the step's footprint across the picture: the noise's texels are about 2.8 m; read finer
@@ -8730,7 +8776,8 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let sd = F.sunDir.xyz;
     let steps = select(2, 3, F.sky[3].w > 16.0);
     var dl = 45.0; var tl = 0.0;
-    for (var k = 0; k < steps; k++) {
+    for (var k = 0; k < steps; k++) {${marks ? `
+      cloudEdUse = k < 2 && cl.x > 0.0;` : ""}
       tl += dl;
       let lp = p + sd * (tl - dl * 0.5);
       let ll = lod + 1.0 + f32(k) * 0.7;
@@ -8743,7 +8790,8 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
         od += cloudAt(lp, ll, 0.0, 0.0).x * dl;
       }
       dl *= 3.6;
-    }
+    }${marks ? `
+    cloudEdUse = false;` : ""}
     od *= sig0;
   }
   let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
@@ -8920,6 +8968,8 @@ const MAXD = 46000.0;
 }
 `
 );
+var CLOUD_MARCH = cloudMarch(false);
+var CLOUD_MARCH_MARKS = cloudMarch(true);
 var CLOUD_RESOLVE = (
   /* wgsl */
   `
@@ -8985,7 +9035,7 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
 }
 `
 );
-var CLOUD_SHADOW = (
+var cloudShadow = (marks) => (
   /* wgsl */
   `
 ${FRAME}
@@ -8994,11 +9044,12 @@ ${FRAME}
 @group(1) @binding(2) var tDetail : texture_3d<f32>;
 @group(1) @binding(3) var tWeather : texture_2d<f32>;
 @group(1) @binding(4) var sLin : sampler;
-@group(1) @binding(5) var sRep : sampler;
+@group(1) @binding(5) var sRep : sampler;${marks ? `
+@group(1) @binding(7) var tEdit : texture_2d<f32>;` : ""}
 @group(2) @binding(0) var tMarch : texture_2d_array<f32>;
 ${CLOUD_RU}
 @group(2) @binding(1) var<uniform> R : RU;
-${CLOUD_FIELD}
+${cloudField(marks)}
 struct SOut { @builtin(position) pos : vec4f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -9027,6 +9078,39 @@ struct ShOut { @location(2) shade : vec4f }
   let T = exp(-od * len / f32(n) * F.sky[3].z * 1.1);
   o.shade = vec4f(T, T, T, 1.0);
   return o;
+}
+`
+);
+var CLOUD_SHADOW = cloudShadow(false);
+var CLOUD_SHADOW_MARKS = cloudShadow(true);
+var CLOUD_EDIT = (
+  /* wgsl */
+  `
+struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
+@group(0) @binding(0) var tOld : texture_2d<f32>;
+@group(0) @binding(1) var<uniform> E : EU;
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return vec4f(p, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
+  let tx = vec2i(pos.xy);
+  var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
+  let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
+  let n = i32(E.k.z);
+  for (var i = 0; i < n; i++) {
+    let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
+    var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
+    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z, 1.0));
+    if (f <= 0.0) { continue; }
+    let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
+    // (each takes from the other before it adds to its own)
+    let eat = min(burn, e.y); let fill = min(gather, e.x);
+    e = vec2f(e.x - fill + (burn - eat) * (1.0 - e.x), e.y - eat + (gather - fill) * (1.0 - e.y));
+    e *= 1.0 - min(b.z * f, 1.0);
+  }
+  e = floor(clamp(e, vec2f(0.0), vec2f(1.0)) * 2048.0) / 2048.0;
+  return vec4f(e, 0.0, 1.0);
 }
 `
 );
@@ -17392,6 +17476,14 @@ var ss = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+var EDIT_TAU = 300;
+var EDIT_LIN = 1200;
+var EDIT_TICK = 2;
+var editBound = (b, keep, lose, add3) => {
+  let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
+  if (add3 > 0) v += Math.min(1, add3) * (1 - v);
+  return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
+};
 var MAX_CANVAS_PIXELS = 3e6;
 var Engine = class {
   constructor(gpu2) {
@@ -17669,24 +17761,46 @@ var Engine = class {
     this.groundMean = this._cloudGroundAt();
     this._groundAt = null;
     this.sRepTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
-    this.lCloud = layout(device, "cloud march", [L.tex(0, "f", "float", "3d"), L.tex(1, "f", "float", "3d"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "f"), L.tex(6, "f")]);
+    const editTex = (label) => {
+      const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: "rg16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+      t.view = t.createView();
+      return t;
+    };
+    this.editTex = editTex("cloud marks");
+    this.editNew = editTex("cloud marks new");
+    this.editUBO = uniformBuffer(device, "cloud marks", EDIT_FLOATS);
+    this.lEdit = layout(device, "cloud marks", [L.tex(0, "f", "unfilterable-float"), L.ubo(1, "f")]);
+    this.bgEdit = bindGroup(device, "cloud marks", this.lEdit, [this.editTex.view, this.editUBO]);
+    this.pEdit = await renderPipeline(device, "cloud marks", [this.lEdit], CLOUD_EDIT, { targets: [{ format: "rg16float" }] });
+    this._editPass = { label: "cloud marks", colorAttachments: [{ view: this.editNew.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] };
+    this._editClearPass = { label: "cloud marks cleared", colorAttachments: [{ view: this.editTex.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] };
+    this.cloudEdit = { bx: 0, by: 0, acc: 0, fade: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0 };
+    this._editStamp = this._editStampAt.bind(this);
+    this._editCopy = [{ texture: this.editNew }, { texture: this.editTex }, [EDIT_N, EDIT_N, 1]];
+    const lc = [L.tex(0, "f", "float", "3d"), L.tex(1, "f", "float", "3d"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "f"), L.tex(6, "f")];
+    this.lCloud = layout(device, "cloud march", lc);
+    this.lCloudM = layout(device, "cloud march, marks", [...lc, L.tex(7, "f")]);
     this.bgCloud = [];
+    this.bgCloudM = [];
     const cn = this.cloudNoise;
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(
-      device,
-      `cloud march ${k}.${c}`,
-      this.lCloud,
-      [this.sim.viewAt("C", c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view]
-    ));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) {
+      const e = [this.sim.viewAt("C", c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view];
+      this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, e));
+      this.bgCloudM.push(bindGroup(device, `cloud march, marks ${k}.${c}`, this.lCloudM, [...e, this.editTex.view]));
+    }
     const f16 = { format: "rgba16float" }, none = { format: "rgba16float", writeMask: 0 };
     this.cloudUBO = uniformBuffer(device, "cloud history", CLOUD_RU_FLOATS);
     this.lResolve = layout(device, "cloud history", [L.tex(0, "f", "float", "2d-array"), L.ubo(1, "f")]);
     this.bgResolve = bindGroup(device, "cloud history", this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
     this.lMarchSub = layout(device, "cloud march sub", [L.ubo(0, "f")]);
     this.bgMarchSub = bindGroup(device, "cloud march sub", this.lMarchSub, [this.cloudUBO]);
-    this.pCloud = await renderPipeline(device, "cloud march", [this.lFrame, this.lCloud, this.lMarchSub], CLOUD_MARCH, { targets: [f16, f16] });
-    this.pResolve = await renderPipeline(device, "cloud history", [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] });
-    this.pShadow = await renderPipeline(device, "cloud shadow", [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] });
+    [this.pCloud, this.pCloudM, this.pResolve, this.pShadow, this.pShadowM] = await Promise.all([
+      renderPipeline(device, "cloud march", [this.lFrame, this.lCloud, this.lMarchSub], CLOUD_MARCH, { targets: [f16, f16] }),
+      renderPipeline(device, "cloud march, marks", [this.lFrame, this.lCloudM, this.lMarchSub], CLOUD_MARCH_MARKS, { targets: [f16, f16] }),
+      renderPipeline(device, "cloud history", [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
+      renderPipeline(device, "cloud shadow", [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] }),
+      renderPipeline(device, "cloud shadow, marks", [this.lFrame, this.lCloudM, this.lResolve], CLOUD_SHADOW_MARKS, { targets: [none, none, f16] })
+    ]);
     this._cloudPass = { label: "clouds", colorAttachments: this.cloudMarch.layers.map((v) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map((t) => ({ label: "cloud history", colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
@@ -17754,7 +17868,7 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
@@ -17768,6 +17882,8 @@ var Engine = class {
       this._tResolve = nS + 4;
       this._tFarLight = nS + 5;
       this._tAir = nS + 6;
+      this._tEdit = nS + 7;
+      this.timer.attach(this._editPass, nS + 7);
       this.clockSlot = names.indexOf("sim: light");
     }
     progress(1, "Ready");
@@ -18013,15 +18129,32 @@ var Engine = class {
     if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : void 0);
     const cur = this.cloudCur, prev = 1 - cur;
+    const ed = this.cloudEdit;
+    if (ed.clear) {
+      enc.beginRenderPass(this._editClearPass).end();
+      ed.clear = false;
+    }
+    if (this.parts.clouds && ed.run) {
+      const ep = enc.beginRenderPass(this._editPass);
+      c.passes++;
+      if (timer) timer.mark(this._tEdit);
+      ep.setPipeline(this.pEdit);
+      ep.setBindGroup(0, this.bgEdit);
+      ep.draw(3);
+      c.draws++;
+      ep.end();
+      const cp = this._editCopy;
+      enc.copyTextureToTexture(cp[0], cp[1], cp[2]);
+    }
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass);
       c.passes++;
       if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1);
       cp.setScissorRect(0, 0, cwv, chv);
-      cp.setPipeline(this.pCloud);
+      cp.setPipeline(ed.live ? this.pCloudM : this.pCloud);
       cp.setBindGroup(0, this.bgFrames[prev]);
-      cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
+      cp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       cp.setBindGroup(2, this.bgMarchSub);
       cp.draw(3);
       c.draws++;
@@ -18042,8 +18175,8 @@ var Engine = class {
         c.draws++;
         rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1);
         rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
-        rp.setPipeline(this.pShadow);
-        rp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
+        rp.setPipeline(ed.live ? this.pShadowM : this.pShadow);
+        rp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
         rp.setBindGroup(2, this.bgResolve);
         rp.draw(3);
         c.draws++;
@@ -18273,7 +18406,7 @@ var Engine = class {
     r[48] = mod(d24x * wdx + d24z * wdz, 16e3);
     r[49] = mod(-d24x * wdz + d24z * wdx, 1500);
     r[50] = this._cloudPix || 1;
-    r[51] = 0;
+    r[51] = this._cloudEdits(scene2, u, wx, wz) ? 1 : 0;
     const sh = this._shadowRef || (this._shadowRef = { ok: false, ox: 0, oz: 0, base: 0, cover: 0, kind: 0 });
     const jump = Math.abs(base - sh.base) > 15 || Math.abs(u[394] - sh.cover) > 0.01 || Math.abs(u[395] - sh.kind) > 0.01;
     const full = !sh.ok || moves || storm > 2e-3 || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
@@ -18311,7 +18444,108 @@ var Engine = class {
     fx2.whirl.fill(0);
     fx2.push.fill(0);
     fx2.lag.fill(0);
+    const ed = this.cloudEdit;
+    ed.bx = ed.by = ed.acc = ed.fade = 0;
+    ed.clear = true;
+    ed.run = false;
+    ed.live = false;
     if (this._shadowRef) this._shadowRef.ok = false;
+  }
+  // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
+  // over it this frame, and whether the map is painted this frame: every other frame while a power is at it (what the
+  // stamps add), every EDIT_TICK seconds while it holds anything (what fades), never while it is empty. Returns
+  // whether the clouds read it this frame. Rates are per second at a stamp's middle, made per painting by the
+  // seconds since the last one.
+  _cloudEdits(scene2, u, wx, wz) {
+    const ed = this.cloudEdit, d = this.editUBO.data, b = scene2.world.brushes;
+    ed.n = 0;
+    ed.sb = 0;
+    ed.sg = 0;
+    ed.run = false;
+    if (!this.parts.clouds) return ed.live;
+    ed.ox = wx - u[392];
+    ed.oz = wz - u[393];
+    const stamp = this._editStamp;
+    for (let i = 0; i < 8; i++) {
+      const k = i * 12, kind = b[k + 3], r = b[k + 2], s = b[k + 6], md = b[k + 7], last = b[k + 11], x = b[k], z = b[k + 1];
+      if (s <= 0) continue;
+      const still = b[k + 4] === 0 && b[k + 5] === 0;
+      if (kind === 1) {
+        if (md < 0.5) {
+          if (s > 25) {
+            const all = r > 1600;
+            stamp(all ? u[32] : x, all ? u[34] : z, Math.min(1600, Math.max(400, 1.5 * r)), 0.01 * (s - 25), 0, 0);
+          }
+        } else {
+          const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500));
+          if (wk > 0.2) stamp(x, z, Math.min(1200, Math.max(400, 1.2 * r)), 0, 0.15 * wk, 0);
+        }
+      } else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
+      else if (kind === 4) {
+        if (md > 2.5) {
+          if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0);
+          else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0);
+        } else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 6e-3 * s), 0);
+        else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);
+      } else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
+      else if (kind === 5 && still && r >= 12) stamp(x, z, 300 + 8 * r, 0.15 * Math.min(1, md), 0, 0);
+      else if (kind === 16) {
+        const m = Math.round(md);
+        if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s);
+        else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90);
+      }
+    }
+    const hole = scene2.hole;
+    if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
+    const st = this.skyFx.storm;
+    if ((scene2.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
+    const dt = scene2.world.dt || 1 / 30;
+    if (!ed.live && ed.sb + ed.sg <= 0) {
+      ed.acc = 0;
+      ed.fade = 0;
+      return false;
+    }
+    ed.acc = ed.n ? Math.min(ed.acc + dt, 0.2) : 0;
+    ed.fade = Math.min(ed.fade + dt, 4 * EDIT_TICK);
+    const tick = ed.fade >= EDIT_TICK;
+    if (!tick && ed.acc < 0.06) return ed.live;
+    const a = ed.acc, keep = tick ? Math.exp(-ed.fade / EDIT_TAU) : 1, lose = tick ? ed.fade / EDIT_LIN : 0;
+    d[0] = keep;
+    d[1] = lose;
+    d[2] = ed.n;
+    d[3] = 0;
+    for (let i = 0; i < ed.n; i++) {
+      const k = 4 + i * 8;
+      d[k + 4] *= a;
+      d[k + 5] *= a;
+      d[k + 6] *= a;
+    }
+    ed.bx = editBound(ed.bx, keep, lose, ed.sb * a);
+    ed.by = editBound(ed.by, keep, lose, ed.sg * a);
+    ed.acc = 0;
+    if (tick) ed.fade = 0;
+    ed.run = true;
+    ed.live = ed.bx > 0 || ed.by > 0;
+    this.device.queue.writeBuffer(this.editUBO, 0, d);
+    return ed.live;
+  }
+  // One stamp of the powers' marks (see _cloudEdits): x, z window metres, R radius (m), burn, gather and heal per
+  // second at its middle. (A method bound once, not a closure made each frame: no garbage per frame.)
+  _editStampAt(x, z, R, burn, gather, heal) {
+    const ed = this.cloudEdit, d = this.editUBO.data, T = EDIT_N * EDIT_TEXEL;
+    if (ed.n >= EDIT_STAMPS || burn + gather + heal <= 0) return;
+    const k = 4 + ed.n * 8;
+    d[k] = mod(x + ed.ox, T);
+    d[k + 1] = mod(z + ed.oz, T);
+    d[k + 2] = R;
+    d[k + 3] = 0;
+    d[k + 4] = burn;
+    d[k + 5] = gather;
+    d[k + 6] = heal;
+    d[k + 7] = 0;
+    ed.sb += burn;
+    ed.sg += gather;
+    ed.n++;
   }
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
   _cloudGroundAt() {
@@ -18434,7 +18668,7 @@ var PARTS_MAX = 16;
 var LEVELS_MAX = 8;
 var GROUPS = ["all", "sim", "picture", "clouds", "to screen", "other"];
 var NG = GROUPS.length;
-var groupOf = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" ? 2 : name === "pass: clouds" || name === "pass: cloud history" ? 3 : name === "pass: to screen" ? 4 : 5;
+var groupOf = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" ? 2 : name === "pass: clouds" || name === "pass: cloud history" || name === "pass: cloud edits" ? 3 : name === "pass: to screen" ? 4 : 5;
 var PAGE_PARTS = ["window", "folk", "folk fill", "engine prepare", "engine encode", "engine to screen", "submit", "rest", "governor"];
 var NP = PAGE_PARTS.length;
 var IN_JS = 7;
