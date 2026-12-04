@@ -2,7 +2,16 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~14:45 UTC): build 583 published (ground-grass); owner's round 6 asks; one child at work (portals)
+## NOW (2026-12-04 ~16:40 UTC): build 674 PUBLISHED: new clouds + bloom grass fix + whole-map range (all but fire, gravity, space)
+- The owner ("I dont have 2 hours of usage left implement it faster", 16:32 UTC): the two reviews (clouds r3, bloom r3)
+  were STOPPED part way and build 674 (dev 51ae95b = -merge-r6 7a1ddef) published after unit tests, a GPU smoke run
+  (no errors) and one rehearsal (prairie: errors none). Deployment 8291380072 success (gh-pages f914cf3).
+- Not done before publishing: the clouds look lens (pictures so far in scratchpad/review-clouds-new-r3/look: at
+  600 m the old build is a grey screen, the new one soft heaps; from high up heaps can still read as domes), the
+  bloom look/bloomchecks lenses (snow, bloom-cost, window move, knoll), no-compile on the merged head (the clouds
+  behaviour lens ran no-compile-marks on the clouds branch: 0), snow/desert rehearsals. Run these next and fix.
+
+## EARLIER (2026-12-04 ~14:45 UTC): build 583 published (ground-grass); owner's round 6 asks; one child at work (portals)
 - **Published:** build 583 (23ab1aa): ground-grass (grass gusts, footprint/trail fade, parted trails, smooth shores,
   water cuts rock).
 - **The owner's words (~14:05 UTC, with two phone pictures, build 583):** "Are the new clouds implemented make sure
