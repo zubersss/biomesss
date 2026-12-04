@@ -35,7 +35,9 @@ const pick = async () => {
 };
 const out = {};
 for (const pw of only) {
-  E.resetSky(); h.clearBrushes(); await h.show(16);
+  // (drawn past the body's fresh window, which resetSky opens for 20 steps: inside it every update sets the body to
+  // its target, and the flag stays set through undrawn steps, so a reaction read then is the target's, not the body's)
+  E.resetSky(); h.clearBrushes(); await h.show(Math.max(16, E._volFresh - E.sim.steps + 2));
   const [x, z] = await pick();
   const series = [];
   const R = pw === 'hole' ? 600 : pw === 'cut' ? 60 : 300;

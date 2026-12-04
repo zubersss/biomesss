@@ -615,8 +615,10 @@ export class Engine {
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
     this.folk.shift(dx, dz);
-    // (moves within 4 frames of each other add up: the strips of both are set afresh)
-    if (this._volShift) { const ms = this._volShift; if (ms[2] > 0) { ms[0] += dx; ms[1] += dz; } else { ms[0] = dx; ms[1] = dz; } ms[2] = 4; }
+    // (moves within 8 steps of each other add up: the strips of both are set afresh)
+    // (the strips stay forced for 8 simulation steps: the body does a quarter a step, so 4 steps write every cell once
+    // and 8 write both its copies; for fewer the wrapped clouds of the box's far side still showed at its near rim)
+    if (this._volShift) { const ms = this._volShift, now = this.sim.steps; if (now < ms[2] && ms[2] - now <= 8) { ms[0] += dx; ms[1] += dz; } else { ms[0] = dx; ms[1] = dz; } ms[2] = now + 8; }
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
@@ -676,8 +678,9 @@ export class Engine {
     // (how many picture pixels a half-size pixel spans: 1, or more where the clouds' picture is capped)
     r[50] = this._cloudPix || 1;
     r[51] = this._cloudEdits(scene, u, wx, wz) ? 1 : 0;
-    // (52..55: the shadow map is drawn whole each frame, one read a texel)
-    r[52] = r[53] = r[54] = 0; r[55] = 1;   // (52..54 overwritten below by the Sword's cuts: their half widths and how open)
+    // (52..55, shd: the Sword's two cuts, each its half width and how open, set below; the shadow map is drawn whole
+    // each frame, so no flag of its own is kept here any more)
+    r[52] = r[53] = r[54] = r[55] = 0;
     // the cloud body: its drifting frame and floor, extinction | the seed map's offset, the layer's base, the box's
     // middle | the band the clouds stand in, the sun's height factor, whether any rain falls | the rain shafts
     const cp = this._cpData; r[56] = cp[0]; r[57] = cp[1]; r[58] = cp[4]; r[59] = cp[8]; r[60] = cp[2]; r[61] = cp[3]; r[62] = cp[5]; r[63] = cp[6];
@@ -730,7 +733,7 @@ export class Engine {
     cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this.sim.steps < this._volFresh ? 1 : 0;
     cp[8] = 0.03; cp[9] = this._driftV[0]; cp[10] = this._driftV[1]; cp[11] = scene.player && scene.player.flying ? 1 : 0;
     cp[12] = mod(wx - dr[0], 32768); cp[13] = mod(wz - dr[1], 32768);
-    const ms = this._volShift; cp[14] = ms[2] > 0 ? ms[0] : 0; cp[15] = ms[2] > 0 ? ms[1] : 0;
+    const ms = this._volShift, shifting = this.sim.steps < ms[2] && ms[2] - this.sim.steps <= 8; cp[14] = shifting ? ms[0] : 0; cp[15] = shifting ? ms[1] : 0;   // (not stale: the steps start again from 0 at a reset)
     // the Sword's cuts: each burns its lane in the body while it is new (its first 3 s), then the lane fills in as the
     // body heals; the march's slit closes over the cut's life (cloudCut)
     const cuts = this.cloudCuts, cdt = scene.dt || 1 / 30;
@@ -739,7 +742,6 @@ export class Engine {
       cp[32 + k * 4] = cuts[o + 4]; cp[33 + k * 4] = cuts[o + 6] > 0 && cuts[o + 6] > cuts[o + 7] - 3 ? cuts[o + 5] : 0; }
     this.cloudBase = base;          // (the clouds' base, window y; main.js gives it to the Sword)
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
-    if (ms[2] > 0) ms[2]--;
     // (the band's top: the seeds' highest, or the most a gathering mark heaps up (see the body), or the whole volume
     // while a storm or called rain loads the air with cloud up high)
     let stormy = (wsky.rainCall || 0) > 0 || fx.storm[3] > 0.01;
