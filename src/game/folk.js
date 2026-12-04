@@ -120,7 +120,7 @@ const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
 const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a hole in the air.',
   cast: 'They saw it come from your hands.', sword: 'They saw your blade cut.', act: 'They saw what you did.' };
-const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
+const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
 // the animals' ways: accel (how quickly it gets up to speed, 1/s), rest (how often it lies down to rest, standing
 // about), startle (what it does when frightened: rear up, spring away, or toss its head and go), alert (how far off,
 // in times its shyness, it stops to stare at someone coming)
@@ -182,7 +182,7 @@ export class Folk {
     this._pl = { x: 0, y: 0, z: 0, alt: 0, flying: false };
     this._air = { light: 1, fogs: null, rise: null, nRain: 0, rains: new Float32Array(20) };      // (rains: x, z, r, how thick; up to 5)
     this._evs = []; for (let i = 0; i < 32; i++) this._evs.push(newEvent()); this._nEv = 0; this._evId = 0;
-    this._door = newEvent(); this._res = { seen: 0, learned: 0, blamed: 0 };
+    this._door = newEvent(); this._res = { seen: 0, learned: 0, blamed: 0 }; this._res2 = { seen: 0, learned: 0, blamed: 0 };
     this._wordT = 0; this._hole = null;
     this.enabled = !!this.place;
     if (this.enabled) this._plan();
@@ -512,10 +512,19 @@ export class Folk {
     return (c.foeT > BLAME.foe - 1) || (c.eye > 0 && (c.foeT > 0 || hyp(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close));
   }
   // (whether a fire it catches now is the player's: its own judgement, or for livestock its village's)
-  _blamesFire(c) { return c.K.person || !c.village ? this._blames(c) : this._villageBlames(c.village); }
+  _blamesFire(c) { return c.K.person || !c.village ? this._blames(c) : this._villageBlames(c.village, c.x, c.z); }
+  // (a burning house beside it whose fire nobody blamed the player for: what catches from it is not theirs either)
+  _unblamedFireNear(c) { const v = c.village; if (v) for (const h of v.houses) if (h.lit && !h.blamed && hyp(h.x - c.x, h.z - c.z) < h.rad + 10) return true; return false; }
   // ... and whether a village does, for what befalls its houses and its livestock
   // (it knows and its people perceive the player; or one of its people who knows perceives them)
-  _villageBlames(v) { return (v.knows && v.seesT < BLAME.memory) || v.knowSeesT < BLAME.memory; }
+  // (at a place (x, z), when given: one who knows must perceive that place too, not just the player)
+  _villageBlames(v, x, z) {
+    if (v.knows && v.seesT < BLAME.memory) return true;
+    if (!(v.knowSeesT < BLAME.memory)) return false;
+    if (x === undefined) return true;
+    for (const c of v.people) if (c.knows && c.eye > 0 && this._aware(c, x, this.map.solidAt(x, z) + 2, z, 2)) return true;
+    return false;
+  }
 
   // ---- THE ONE DOOR for the powers and the Sword: something happened that the folk may perceive.
   //   folk.happened(what) -> { seen, learned, blamed }
@@ -545,12 +554,12 @@ export class Folk {
     e.harm = what.harm > 0 ? what.harm : 0; e.fromPlayer = !!what.fromPlayer; e.hurt = what.hurt && what.hurt.length ? what.hurt : null;
     e.x0 = Number.isFinite(what.x0) ? what.x0 : what.x; e.z0 = Number.isFinite(what.z0) ? what.z0 : what.z;
     if (!(e.r < 1e7)) e.r = 0;
-    e.dx = 0; e.dz = 0; e.strike = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
+    e.dx = 0; e.dz = 0; e.strike = false; e.bolt = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
     return this._react(e);
   }
   // What every creature makes of a happening (the door's, and each of this frame's from the powers)
-  _react(e) {
-    const res = this._res; res.seen = 0; res.learned = 0; res.blamed = 0;
+  _react(e, res = this._res) {
+    res.seen = 0; res.learned = 0; res.blamed = 0;
     if (!this.enabled) return res;
     const P = this._pl, id = ++this._evId, hurt = e.hurt, map = this.map;
     // (those it hurt, their villages and their herds: it was done to them)
@@ -580,7 +589,8 @@ export class Folk {
         if (saw) { if (K.person) { if (this._learn(c, e.why)) res.learned++; } else if (mine || (c.herd && c.herd.hitBy === id && c.eye > 0)) c.foeT = BLAME.foe; }
         // done to it or to its own: on top of it, or one of its village hurt
         // (on top of it counts only for an aimed thing: weather over the whole land is on top of everyone)
-        const blame = (mine || (!wide && dd < e.r + BLAME.on) || (!!v && v.hitBy === id)) && this._blames(c);
+        // (nor a bolt out of the sky: lightning is blamed only through what it hurts)
+        const blame = (mine || (!wide && !e.bolt && dd < e.r + BLAME.on) || (!!v && v.hitBy === id)) && this._blames(c);
         if (blame) res.blamed++;
         if (v) {
           // (over all the land: they take shelter in the house nearest them, for a while after it ends)
@@ -612,7 +622,7 @@ export class Folk {
     }
     // a house it hurt: its village is afraid, and angry if someone of it holds the player to blame (see above), or
     // if the village as a whole does
-    if (hurt) for (const h of hurt) if (h.v && h.v.on) { h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; if (this._villageBlames(h.v)) { h.v.angry = Math.max(h.v.angry, 45); res.blamed++; } }
+    if (hurt) for (const h of hurt) if (h.v && h.v.on) { h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; h.v.shelter = false; if (this._villageBlames(h.v, h.x, h.z)) { h.v.angry = Math.max(h.v.angry, 45); res.blamed++; } }
     return res;
   }
 
@@ -626,9 +636,10 @@ export class Folk {
     if (this._nEv >= this._evs.length) return null;
     const e = this._evs[this._nEv++];
     e.x = e.x0 = x; e.z = e.z0 = z; e.r = r; e.kind = kind; e.s = s; e.harm = harm;
-    e.fromPlayer = false; e.strike = false; e.inside = false; e.hurt = null; e.dx = 0; e.dz = 0; e.why = 'cast';
+    e.fromPlayer = false; e.strike = false; e.bolt = false; e.inside = false; e.hurt = null; e.dx = 0; e.dz = 0; e.why = 'cast';
     return e;
   }
+  _boltAt(b, x, z) { for (let j = 0; j < 8; j++) { const o = j * 12; if (b[o + 3] === 6 && b[o + 6] > 0 && Math.abs(b[o] - x) < 0.5 && Math.abs(b[o + 1] - z) < 0.5) return true; } return false; }
   _sense(ctx) {
     const { powers } = ctx, b = powers.b;
     this._nEv = 0;
@@ -637,15 +648,17 @@ export class Folk {
       const dir = b[o + 4] !== 0 || b[o + 5] !== 0;
       const bad = kind === 2 || kind === 5 || kind === 6 || (kind === 15 && s > 0.2) || (kind === 4 && (b[o + 11] >= -0.05 || s > 2.2)) || (kind === 1 && s > 22) || (kind === 3 && ((dir && s > 0.25) || s > 1.5));
       const e = this._ev(b[o], b[o + 1], b[o + 2], kind, s, bad ? 1 : 0);
+      // (a bolt's heat, and the ring of force where it strikes (r 7 at a bolt's spot): a bolt's, not an aimed power)
+      if (e && (kind === 6 || (kind === 15 && b[o + 2] <= 7.01 && this._boltAt(b, b[o], b[o + 1])))) e.bolt = true;
       if (e && dir) { const l = hyp(b[o + 4], b[o + 5]); e.dx = b[o + 4] / l; e.dz = b[o + 5] / l; }
     }
-    const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, 6, 6, 1, 1); if (e) e.strike = true; }
+    const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, 6, 6, 1, 1); if (e) { e.strike = true; e.bolt = true; } }
     const fg = powers.fogs; for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) { const e = this._ev(fg[i * 4], fg[i * 4 + 1], fg[i * 4 + 2], 'mist', fg[i * 4 + 3], 0); if (e) e.inside = true; }
     const pt = powers.portals; if (pt[3] > 0) { this._ev(pt[0], pt[1], pt[2] + 5, 'portal', 1, 0); if (pt[7] > 0) this._ev(pt[4], pt[5], pt[2] + 5, 'portal', 1, 0); }
     const hole = powers.hole;
     if (hole.on) this._ev(hole.x, hole.z, hole.reach, 'hole', 1, 1);
     this._hole = hole.on ? hole : null;
-    for (let k = 0; k < this._nEv; k++) this._react(this._evs[k]);
+    for (let k = 0; k < this._nEv; k++) this._react(this._evs[k], this._res2);
   }
 
   // ---- villages come to life near the player and are put away far from it
@@ -678,13 +691,13 @@ export class Folk {
     this.state.set(v.id, st);
     const r = rngOf(v.seed), P = this.place, map = this.map, lay = layout(v, map.meta.id);
     v.on = true; v.lx = x; v.lz = z; v.houses = []; v.people = []; v.angry = st.angry || 0; v.fear = 0;
-    v.knows = !!st.knows; v.why = st.why || ''; v.wronged = !!st.wronged; v.seesT = 99; v.knowSeesT = 99; v.hitBy = 0;      // (what it knows of the player; how long since its people last perceived them)
+    v.knows = !!st.knows; v.why = st.why || ''; v.wronged = !!st.wronged; v.seesT = 99; v.knowSeesT = 99; v.hitBy = 0; v.shelter = false;      // (what it knows of the player; how long since its people last perceived them)
     for (let i = 0; i < lay.houses.length && this.houseSlots.length; i++) {
       const L = lay.houses[i], hx = x + L.x, hz = z + L.z;
       const g = this._fits(L, hx, hz); if (!g) continue;
       const H = HOUSE[L.style];
       const h = { v, i, style: L.style, x: hx, z: hz, y: g.hi - 0.15, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
-        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
+        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, outT: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
       h.since = this._seq;
       this.houses.push(h); v.houses.push(h);
       // fuel where it stands (none left in one that has burnt)
@@ -735,7 +748,7 @@ export class Folk {
     for (let i = this.creatures.length - 1; i >= 0; i--) this._remove(this.creatures[i], i);
     for (const s of this.shots) this.shotSlots.push(s.slot);
     this.shots.length = 0; this.herds.length = 0; this.fuelDue.length = 0; this._told.length = 0;
-    if (forget) this.state.clear();
+    if (forget) { this.state.clear(); this.seen.fight = false; this.seen.village = false; }
   }
   reset() { this._clearAll(true); }
 
@@ -819,7 +832,7 @@ export class Folk {
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
-      eye: 0, sawT: 999, lastX: x, lastZ: z, burnBlamed: false, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
+      eye: 0, sawT: 999, lastX: x, lastZ: z, burnBlamed: false, downBlamed: false, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
     if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; c.t += c.chore ? 3 + rnd() * 6 : 0; }      // (busy from the start)
     this.creatures.push(c);
@@ -880,10 +893,21 @@ export class Folk {
     // what befalls a house frightens its village, and angers it when it holds the player to blame
     // (a fire is the player's only if the village already held them to blame when it caught: one that started
     // before anyone knew does not become theirs as it goes on burning)
-    const caught = h.fire > 0.3 && !h.lit, burning = h.fire > 0.3 && !caught;
-    h.lit = h.fire > 0.3;
-    if (caught) h.blamed = this._villageBlames(h.v); else if (!burning) h.blamed = false;
-    if (h.damage > wasDamage + 0.02 || caught) { h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; if (burning ? h.blamed : this._villageBlames(h.v)) h.v.angry = 45; }
+    // (out only once it has been below a tenth for a second and a half: a fire that flickers is the same fire; and a
+    // fire that spread from a neighbour's unblamed one is unblamed too)
+    if (h.fire > 0.3) h.outT = 0; else if (h.fire < 0.1) h.outT = (h.outT || 0) + dt;
+    const caught = h.fire > 0.3 && !h.lit, burning = h.lit && !caught;
+    if (caught) {
+      h.lit = true; h.blamed = this._villageBlames(h.v, h.x, h.z);
+      if (h.blamed) for (const o of h.v.houses) if (o !== h && o.lit && !o.blamed && hyp(o.x - h.x, o.z - h.z) < o.rad + h.rad + 12) { h.blamed = false; break; }
+    } else if (h.lit && h.outT > 1.5) { h.lit = false; h.blamed = false; }
+    if (h.damage > wasDamage + 0.02 || caught) {
+      h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; h.v.shelter = false;
+      // (burning on: as the fire was judged; a fresh blow to it from an aimed power this frame is judged now)
+      let blow = false;
+      if (burning) for (let k = 0; k < this._nEv; k++) { const e = this._evs[k]; if (e.harm > 0 && !e.bolt && e.kind !== 2 && hyp(e.x - h.x, e.z - h.z) < e.r + h.rad) { blow = true; break; } }
+      if (burning && !blow ? h.blamed : this._villageBlames(h.v, h.x, h.z)) h.v.angry = 45;
+    }
   }
 
   // ---- a creature
@@ -908,7 +932,7 @@ export class Folk {
     const wind = hyp(wx, wz), shock = hyp(sx, sz);
     // ---- fire, water and ice on the body
     // (set alight: whether the player is to blame for it is judged now, not again while it burns on)
-    if (fire > 0.22 || temp > 75) { if (c.heat < 0.5) { c.burnBlamed = this._blamesFire(c); this._hurt(c, 0.05, true); } c.heat = Math.max(c.heat, 1); }
+    if (fire > 0.22 || temp > 75) { if (c.heat < 0.5) { c.burnBlamed = this._blamesFire(c) && !this._unblamedFireNear(c); this._hurt(c, 0.05, true); } c.heat = Math.max(c.heat, 1); }
     if (depth > 0.3 || c.wet > 0.6) { c.heat = Math.max(0, c.heat - dt * 3); }
     if (c.heat > 0) { c.heat = Math.max(0, c.heat - dt * 0.07); c.char = Math.min(1, c.char + dt * 0.12); this._hurt(c, dt * 0.07, false, true); }
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
@@ -983,7 +1007,7 @@ export class Folk {
       c.hidden = false; c.inside = null;
       if (h) { const a = rnd() * 6.283; c.x = h.x + Math.cos(a) * (h.rad + 1); c.z = h.z + Math.sin(a) * (h.rad + 1); c.y = this.map.solidAt(c.x, c.z); }
       c.since = this._seq;
-      if (bad) { if (h && h.fire > 0.3) c.heat = 1; this._alarm(c, h ? h.x : c.x, h ? h.z : c.z, 1); } else { c.state = 'calm'; c.t = 2; }
+      if (bad) { if (h && h.fire > 0.3) { if (c.heat < 0.5) c.burnBlamed = !!h.blamed; c.heat = 1; } this._alarm(c, h ? h.x : c.x, h ? h.z : c.z, 1); } else { c.state = 'calm'; c.t = 2; }
     }
   }
 
@@ -1036,6 +1060,7 @@ export class Folk {
     this._hurt(c, hurt, true);
     if (c.state === 'down') { if (c.action === 5) { c.action = 0; c.actionT = 0; c.t = 1.5 + rnd() * 2; } return; }
     c.state = 'down'; c.t = 1.5 + rnd() * 2; c.action = 0;
+    c.downBlamed = c.downBlamed || (hurt > 0 && this._blames(c));
   }
   // burning: the hurt of a fire it is burning in (blamed as it was when it caught: c.burnBlamed)
   _hurt(c, amount, flash, burning = false) {
@@ -1044,10 +1069,12 @@ export class Folk {
     // its village is afraid; it is angry at the player, and a fighter turns on them, only when the player is held
     // to blame (_blames): else even a fighter runs from what hurt it
     const v = c.village, blame = burning ? c.burnBlamed && this._blames(c) : this._blames(c);
-    if (v) { v.fear = 30; if (c.K.person ? blame : burning ? c.burnBlamed && this._villageBlames(v) : this._villageBlames(v)) v.angry = Math.max(v.angry, 40); }
+    if (v) { v.fear = 30; v.shelter = false; if (c.K.person ? blame : burning ? c.burnBlamed && this._villageBlames(v, c.x, c.z) : this._villageBlames(v, c.x, c.z)) v.angry = Math.max(v.angry, 40); }
     if (blame && (c.K.react === 'fight' || c.K.react === 'charge' || c.brave)) { if (c.state !== 'down') this._anger(c, c.K.react === 'charge' ? 6 : 30); }
     else if (c.state !== 'down') this._alarm(c, c.threatX, c.threatZ, 1);
     if (c.hp <= 0 && c.out <= 0) { c.out = 25 + rnd() * 15; c.state = 'down'; c.t = c.out; c.action = 0; }
+    // (down or out: whether it holds the player to blame when it gets up is judged now, at the harm)
+    if (c.state === 'down' || c.out > 0) c.downBlamed = c.downBlamed || blame;
   }
   _swallowed(c) {
     c.gone = true;
@@ -1174,18 +1201,22 @@ export class Folk {
         c.action = K.person ? (c.markT > 0 ? 1 : 0) : 0; c.actionT = (c.actionT + dt * 3) % 1;
         if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.cowered = false; c.chore = 0; return [0, 0]; }
         // people make for a house of theirs that stands away from the danger, and hide in it
+        // (the danger all about them, a storm over the whole land: the nearest house, whichever way it lies)
+        const onMe = c.village && (c.village.shelter || hyp(c.x - c.threatX, c.z - c.threatZ) < 2);
         if (K.person && c.village && !c.hid) {
           let best = null, bd = 60;
           for (const h of c.village.houses) {
             if (h.style === 4 || h.damage > 0.4 || h.fire > 0.2) continue;
             const dh = hyp(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
-            if (dh < bd && (away > -0.2 * dh * hyp(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) { best = h; bd = dh; }
+            if (dh < bd && (onMe || away > -0.2 * dh * hyp(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) { best = h; bd = dh; }
           }
           if (best) {
             if (bd < best.rad + 1.2) { c.hidden = true; c.inside = best; c.t = 14 + rnd() * 14; c.vx = c.vz = 0; return [0, 0]; }
             return toward(best.x, best.z, run);
           }
           c.hid = true;           // (none to hide in: run)
+          // (nowhere to run from what is all about them: they crouch where they are)
+          if (onMe && !c.cowered) { c.cowered = true; c.choreT = 4 + rnd() * 3; }
         }
         // the timid (and children), caught close with nowhere to hide, crouch where they are and cover their heads
         if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && hyp(c.x - c.threatX, c.z - c.threatZ) < 16) { c.cowered = true; c.choreT = 2.5 + rnd() * 2.5; }
@@ -1402,7 +1433,8 @@ export class Folk {
       if (c.action === 5) { c.actionT += dt / (1.6 + c.seed * 0.6); if (c.actionT < 1) return [0, 0]; c.action = 0; c.actionT = 0; }
       c.state = 'calm'; c.t = 0;
       if (!K.person && !K.bird && c.kind !== RABBIT) c.rise = 1;      // (an animal gets up fore legs first: see _think)
-      if ((K.react === 'fight' || c.brave) && c.hp > K.hp * 0.3 && this._blames(c)) this._anger(c, 20); else this._alarm(c, c.threatX, c.threatZ, 1);
+      const was = c.downBlamed; c.downBlamed = false;
+      if ((K.react === 'fight' || c.brave) && c.hp > K.hp * 0.3 && was && this._blames(c)) this._anger(c, 20); else this._alarm(c, c.threatX, c.threatZ, 1);
     }
     return [0, 0];
   }
@@ -1548,7 +1580,7 @@ export class Folk {
     this._pl.x -= dx; this._pl.z -= dz;
   }
   // Ages the villages' moods (call once a frame)
-  tick(dt) { for (const v of this.villages) if (v.on) { v.angry = Math.max(0, v.angry - dt); v.fear = Math.max(0, v.fear - dt); if (v.seesT < 999) v.seesT += dt; if (v.knowSeesT < 999) v.knowSeesT += dt; } }
+  tick(dt) { for (const v of this.villages) if (v.on) { v.angry = Math.max(0, v.angry - dt); v.fear = Math.max(0, v.fear - dt); if (v.seesT < 999) v.seesT += dt; if (v.knowSeesT < 999) v.knowSeesT += dt; if (v.fear <= 0) v.shelter = false; } }
 
   // ---- for the drawing: fills the arrays (nothing beyond what can be seen well)
   fill(draw, cam) {

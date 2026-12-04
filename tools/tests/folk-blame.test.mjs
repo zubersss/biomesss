@@ -396,7 +396,7 @@ const OX = 1300, OZ = 1500;
   a.heat = 1; a.burnBlamed = false; a.state = 'calm'; w.run(1);     // (caught alight before they knew: burning on)
   check('... nor does someone burning on from it', w.v.angry === 0, w.v.angry);
   a.heat = 0;
-  hs.fire = 0; w.run(0.2); hs.fire = 1; w.run(0.2);
+  hs.fire = 0; w.run(2); hs.fire = 1; w.run(0.2);      // (out for good, then alight again)
   check('... one that catches once they know, with the player in view: blamed', w.v.angry > 0, w.v.angry);
 }
 
@@ -404,10 +404,72 @@ const OX = 1300, OZ = 1500;
   // one who knows (the village not yet) watches the player as a house of theirs catches fire: that is enough
   const w = world(), { F } = w;
   w.stand(OX, OZ);
-  const a = w.put(VILLAGER, OX + 20, OZ, yawTo(-1, 0)), b = w.put(VILLAGER, OX + 60, OZ + 40, yawTo(1, 0)), c = w.put(VILLAGER, OX + 70, OZ + 50, yawTo(1, 0));
+  const hs = w.v.houses[0];
+  w.stand(hs.x + 15, hs.z + 15);
+  const a = w.put(VILLAGER, hs.x + 20, hs.z, yawTo(-1, 0.2)), b = w.put(VILLAGER, hs.x + 60, hs.z + 40, yawTo(1, 0)), c = w.put(VILLAGER, hs.x + 70, hs.z + 50, yawTo(1, 0));
   w.run(0.3); a.knows = true; w.run(0.3);
-  const hs = w.v.houses[0]; hs.fire = 1; w.run(0.2);
+  hs.fire = 1; w.run(0.2);
   check('a house catches fire before the eyes of one who knows: the village is angry', !w.v.knows && w.v.angry > 0, { knows: w.v.knows, angry: w.v.angry });
+}
+
+// ---------------------------------------------------------------- the coordinator's review (each reproduced first)
+{
+  // 1. knocked out by bolts while the player was out of sight: getting up later with the player in view is no blame
+  const w = world(), { F } = w;
+  const spear = w.put(SPEAR, RIDGE - 40, 1500, yawTo(1, 0), { free: true });
+  w.v.knows = true; F.state.get(w.v.id).knows = true; spear.knows = true;
+  w.stand(RIDGE + 60, 1500); w.run(4);                        // (behind the ridge: unseen)
+  for (let i = 0; i < 4; i++) { w.bolt(spear.x + 0.5, spear.z); w.run(0.2); }
+  check('(the spearman is out)', spear.out > 0 || spear.state === 'down', [spear.state, spear.out]);
+  w.stand(RIDGE - 20, 1500);                                  // (now in plain view of a villager by it, as it lies there)
+  w.put(VILLAGER, RIDGE - 35, 1504, yawTo(1, 0));
+  spear.out = Math.min(spear.out, 1); spear.heat = 0; w.run(8);
+  check('1. knocked out unseen, it gets up with the player in view: no blame, no fight', spear.state !== 'hostile' && w.v.angry === 0 && !w.news.some(t => /fighting/.test(t)), { st: spear.state, angry: w.v.angry, news: w.news });
+}
+{
+  // 2. a bolt beside a villager of a village that knows, hurting nobody, the player in view: no blame
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const a = w.put(SPEAR, OX + 20, OZ, yawTo(-1, 0));
+  w.v.knows = true; F.state.get(w.v.id).knows = true; a.knows = true; w.run(0.5);
+  const hp0 = a.hp;
+  w.bolt(a.x + 8, a.z); w.brush(1, { kind: 6, x: a.x + 8, z: a.z, r: 4, s: 1, last: 1 }); w.brush(2, { kind: 15, x: a.x + 8, z: a.z, r: 7, s: 0.35, last: 0 }); w.run(0.1);
+  w.brush(1, { kind: 0, x: 0, z: 0, s: 0 }); w.brush(2, { kind: 0, x: 0, z: 0, s: 0 }); w.run(1);
+  check('2. a bolt 8 m off, hurting nobody, the player in view, the village knowing: nobody blames them', a.hp === hp0 && w.v.angry === 0 && a.state !== 'hostile', { hp: a.hp, angry: w.v.angry, st: a.state });
+}
+{
+  // 3. a storm over the whole land: people out in the open make for the nearest house and hide in it
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const hs = w.v.houses.filter(h => h.style !== 4 && h.damage < 0.4)[0];
+  // (two spots 20 m or more from the wall of every house, within 60 m of one)
+  const spots = [];
+  for (let rr = 26; rr < 56 && spots.length < 2; rr += 3) for (let k = 0; k < 24 && spots.length < 2; k++) {
+    const x = hs.x + Math.cos(k / 24 * 6.283) * rr, z = hs.z + Math.sin(k / 24 * 6.283) * rr;
+    if (w.v.houses.every(h => Math.hypot(h.x - x, h.z - z) - h.rad > 20) && !spots.some(p => Math.hypot(p[0] - x, p[1] - z) < 15)) spots.push([x, z]);
+  }
+  const a = w.put(VILLAGER, spots[0][0], spots[0][1], yawTo(1, 0), { free: true }), b = w.put(VILLAGER, spots[1][0], spots[1][1], yawTo(0, 1), { free: true });
+  w.run(0.3);
+  w.brush(0, { kind: 1, x: size / 2, z: size / 2, r: 1e5, s: 40, dx: 0, dz: 0 }); w.run(12);
+  check('3. a whole-land storm: people 20+ m from a house end up in one', a.hidden && b.hidden, { a: [a.state, a.hidden, Math.round(Math.hypot(a.x - hs.x, a.z - hs.z))], b: [b.state, b.hidden] });
+  // 4. ... it ends; the fright passes; a house then catches fire: they run from the house, not from where they stand
+  w.brush(0, { kind: 0, x: 0, z: 0, s: 0 }); w.run(12);
+  check('4. after it the shelter is over', !w.v.shelter && w.v.fear === 0, { shelter: w.v.shelter, fear: w.v.fear });
+  for (const c of [a, b]) { c.hidden = false; c.inside = null; c.state = 'calm'; c.x = hs.x + 15; c.z = hs.z + 3; c.t = 5; }
+  const h2 = w.v.houses.filter(h => h !== hs && h.style !== 4)[0]; h2.fire = 1; w.run(0.5);
+  check('... a house fire then: they flee from the house', a.state === 'flee' && Math.hypot(a.threatX - h2.x, a.threatZ - h2.z) < 1, { st: a.state, threat: [a.threatX - h2.x, a.threatZ - h2.z] });
+}
+{
+  // the door's answer is not overwritten by the frame's own happenings; Reset forgets the lines said once
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const a = w.put(VILLAGER, OX + 10, OZ, yawTo(-1, 0)); w.run(0.3);
+  const res = F.happened({ x: OX + 3, z: OZ, r: 1, kind: 'sword', harm: 0, fromPlayer: true });
+  const seen = res.seen;
+  w.bolt(OX + 40, OZ); w.run(0.1);
+  check('the door\'s result stands through the next frame', res.seen === seen && seen >= 1, { seen, now: res.seen });
+  F.seen.fight = true; F.reset();
+  check('Reset forgets the lines said once', F.seen.fight === false, F.seen);
 }
 
 console.log(ok ? '\nall passed' : '\nFAILED');

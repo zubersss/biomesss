@@ -96,11 +96,23 @@ the player's body, it calls the door with `fromPlayer: true`.
   fire before its eyes was still not blamed. People hiding in a house now look out of it, all round, about 30 m
   (critic B, 9); and one villager who knows watching a house of theirs catch fire is enough (the village need not
   know as a whole yet; it learns at once when its people turn on the player).
+- The coordinator's review (four bugs, each reproduced; each now a scenario in the node test that fails on fdf51ae
+  and passes now): (1) getting up no longer re-judges blame: it is judged at the harm (`downBlamed`), so one knocked
+  out unseen does not fight on getting up with the player in view; (2) a bolt is never "on top of" anyone (the strike,
+  its heat brush and its ring of force at the bolt's spot): lightning is blamed only through what it hurts; (3) under
+  a whole-land storm people make for the nearest house whichever way it lies (or crouch where there is none), they no
+  longer stand frozen in the open; (4) the shelter is over when the fright is (and wherever a local danger sets the
+  fright), so a later house fire is fled from where it is. Also: a fire is out only after 1.5 s below a tenth, and one
+  that spreads from an unblamed neighbour (to a house or a person) is unblamed too; a fresh blow from an aimed power
+  to a house still burning from an unblamed fire is judged now; a person running out of a burning house carries the
+  house's blame; for a house or livestock, the village must know, or one who knows must perceive that place as well
+  as the player; the frame's own happenings no longer overwrite the door's result object; Reset forgets the lines said
+  once.
 - Not taken: counting floating in one's own Lift as flight (left out on purpose: `player.flying` only).
 
 ## Tests
 
-- tools/tests/folk-blame.test.mjs (node, made-up creatures): 92 checks, all pass. Awareness (street, back turned,
+- tools/tests/folk-blame.test.mjs (node, made-up creatures): 101 checks, all pass. Awareness (street, back turned,
   hill, house, mist, knocked out, frozen, dark), flight seen and unseen, word spreading and lasting while away, Reset,
   blink, portal, 13 cast forms with the real powers, lightning without and after proof, house fire, animals, the door,
   losing the player, greeting, whole-map weather.
