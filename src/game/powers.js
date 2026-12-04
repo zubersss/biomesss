@@ -292,6 +292,9 @@ export class Powers {
     return st;
   }
   _endGust(st) { if (st.p) { st.p.t = 0; st.p = null; } }
+  // Every storm ends at once, its gusts with it (the benchmark, as it moves to its next place: a storm let go there
+  // would otherwise strike and gust on into the next minutes of the run, which the old lightning never did)
+  endStorms() { for (const st of this._storms) this._endGust(st); this._storms.length = 0; this._held = null; this.storms.fill(0); }
   // Let go, a storm lives on by itself, the longer the stronger it was built.
   _letGo(st) {
     st.held = false; st.top = st.s;

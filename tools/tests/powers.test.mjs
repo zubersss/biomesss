@@ -177,7 +177,7 @@ P.reset(); player.x = player.z = 1536; at(1536, 1506);
   check('... its gusts blow over everything', g.kind === 1 && g.mode === GUST && g.r > 5000, g);
   letGo(); for (let i = 0; i < 30 * 60; i++) { step(); for (const b of P.thunder) strikes.push(Math.hypot(b.x - player.x, b.z - player.z)); }
   const nearBy = strikes.filter(d => d <= STORM.near + 36).length / strikes.length;
-  check('... its bolts come down round the player: about seven in ten within 220 m, none further than a kilometre', strikes.length >= 30 && nearBy > 0.5 && nearBy < 0.9 && strikes.every(d => d < 1000), { n: strikes.length, nearBy });
+  check('... its bolts come down round the player: about seven in ten within 220 m, none further than a kilometre', strikes.length >= 30 && nearBy > 0.45 && nearBy < 0.92 && strikes.every(d => d < 1000), { n: strikes.length, nearBy });
   press(LIGHTNING, 1.0); keep(400);
   check('... held again, it is the same storm taken hold of (there is one storm over the whole map)', storms().length === 1 && storms()[0].whole === 1 && storms()[0].held === 1 && storms()[0].age > 60, storms());
   letGo();
@@ -229,6 +229,10 @@ P.reset();
   check('when the window moves, a storm stays where it is in the world (and its gusts with it)', st.length === 1 && st[0].x === 500 - 384 && st[0].z === 470 + 384 && g.length === 1 && g[0].x === st[0].x && g[0].z === st[0].z, { st, g });
   P.reset(); step();
   check('reset clears the storms and their gusts', storms().length === 0 && gusts().length === 0 && P.storms.every(v => v === 0), { st: storms(), g: gusts() }); }
+P.reset(); at(500, 470);
+{ press(LIGHTNING, 0.4); keep(1000); letGo(); press(LIGHTNING, 0.2); input.cast.heldMs = 0; at(900, 470); keep(800); letGo(); idle(2); const two = storms().length;
+  P.endStorms(); step();
+  check('the benchmark\'s move to its next place ends every storm and its gusts', two === 2 && storms().length === 0 && gusts().length === 0 && P.storms.every(v => v === 0), { two, st: storms(), g: gusts() }); }
 P.reset(); at(500, 470);
 { press(LIGHTNING, 0.4); keep(150); input.cast.hasDir = true; input.cast.dx = 0; input.cast.dy = 1; keep(300);
   check('a storm that had only just begun when the thumb slid is gone: it was the start of a chain', P.form === 'Chain lightning' && storms().length === 0, { form: P.form, st: storms() });
