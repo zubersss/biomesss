@@ -1,0 +1,844 @@
+{
+ "log": [
+  "start {\"x\":1536.0010527747736,\"z\":1560.000275593042,\"aim\":{\"x\":1539.0754112349225,\"y\":45.17534185966891,\"z\":1557.7009897393616,\"hit\":true,\"dist\":10.509873174951469},\"frameMs\":0}"
+ ],
+ "frameMs": 6617,
+ "R": {
+  "I1 One Line (hold, turn)": {
+   "before": {
+    "count": 0,
+    "gen": 2,
+    "pieces": 0,
+    "carveFrames": 0,
+    "rules": 0,
+    "qCount": 0
+   },
+   "after": {
+    "count": 0,
+    "gen": 2,
+    "pieces": 0,
+    "carveFrames": 0,
+    "rules": 0,
+    "qCount": 0
+   },
+   "newRecs": [],
+   "events": [],
+   "nFxNow": 0,
+   "active": false,
+   "ms": 65258,
+   "err": ""
+  },
+  "I2 Crescent (tap)": {
+   "before": {
+    "count": 0,
+    "gen": 2,
+    "pieces": 0,
+    "carveFrames": 0,
+    "rules": 0,
+    "qCount": 0
+   },
+   "after": {
+    "count": 1,
+    "gen": 3,
+    "pieces": 31,
+    "carveFrames": 1,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    }
+   ],
+   "events": [
+    {
+     "c": 0.65,
+     "type": 1,
+     "kind": 1,
+     "realm": 1,
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9
+    },
+    {
+     "used": 1
+    }
+   ],
+   "nFxNow": 1,
+   "active": false,
+   "ms": 54551,
+   "err": ""
+  },
+  "I3 Flying Sword (hold)": {
+   "before": {
+    "count": 1,
+    "gen": 3,
+    "pieces": 31,
+    "carveFrames": 1,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 1,
+    "gen": 3,
+    "pieces": 34,
+    "carveFrames": 1,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    }
+   ],
+   "events": [
+    {
+     "used": 2
+    }
+   ],
+   "nFxNow": 0,
+   "active": false,
+   "ms": 101463,
+   "err": ""
+  },
+  "I3 Piercing Bore (tap)": {
+   "before": {
+    "count": 1,
+    "gen": 3,
+    "pieces": 34,
+    "carveFrames": 1,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 38,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    }
+   ],
+   "events": [
+    {
+     "c": 1.28,
+     "type": 1,
+     "kind": 2,
+     "realm": 1,
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1
+    },
+    {
+     "used": 2
+    }
+   ],
+   "nFxNow": 1,
+   "active": false,
+   "ms": 26010,
+   "err": ""
+  },
+  "_dash": {
+   "moved": 10.6
+  },
+  "I4 Iaido Dash (tap)": {
+   "before": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 38,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 16,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    }
+   ],
+   "events": [
+    {
+     "c": 1.45,
+     "type": 4,
+     "kind": 0,
+     "realm": 1,
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 1546.5,
+     "z1": 1558.5,
+     "half": 0,
+     "depth": 0,
+     "y": 0
+    },
+    {
+     "used": 3
+    }
+   ],
+   "nFxNow": 1,
+   "active": true,
+   "ms": 43451,
+   "err": ""
+  },
+  "_ward": [
+   [
+    1546.5,
+    1558.5,
+    6,
+    2
+   ],
+   [
+    1546.5,
+    1558.5,
+    6,
+    2
+   ],
+   [
+    1546.5,
+    1558.5,
+    6,
+    0
+   ]
+  ],
+  "I5 Ward parry (tap)": {
+   "before": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 16,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 16,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    }
+   ],
+   "events": [
+    {
+     "used": 4
+    }
+   ],
+   "nFxNow": 2,
+   "active": true,
+   "ms": 19954,
+   "err": ""
+  },
+  "_wardHold": [
+   {
+    "ward": [
+     1546.5,
+     1558.5,
+     6,
+     1
+    ],
+    "on": true
+   },
+   {
+    "ward": [
+     1546.5,
+     1558.5,
+     6,
+     1
+    ],
+    "on": true
+   },
+   {
+    "ward": [
+     1546.5,
+     1558.5,
+     6,
+     1
+    ],
+    "on": true
+   }
+  ],
+  "I5 Ward (hold)": {
+   "before": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 16,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 16,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    }
+   ],
+   "events": [
+    {
+     "used": 4
+    }
+   ],
+   "nFxNow": 1,
+   "active": false,
+   "ms": 51908,
+   "err": ""
+  },
+  "_split": {
+   "mx": 1566.25,
+   "mz": 1726.5,
+   "H": -19.28,
+   "solid": 40.9
+  },
+  "II1 Heaven Splitter (tap, 300 m)": {
+   "before": {
+    "count": 2,
+    "gen": 4,
+    "pieces": 25,
+    "carveFrames": 2,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 3,
+    "gen": 5,
+    "pieces": 113,
+    "carveFrames": 3,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    },
+    {
+     "x0": 1547.9,
+     "z0": 1569.9,
+     "x1": 1584.6,
+     "z1": 1883.1,
+     "half": 7.5,
+     "depth": 60,
+     "y": 10000,
+     "kind": 0,
+     "flags": 5,
+     "born": 2.75,
+     "a0": 19.66,
+     "a1": 0,
+     "heal": 0,
+     "id": 3
+    }
+   ],
+   "events": [],
+   "nFxNow": 4,
+   "active": false,
+   "ms": 125375,
+   "err": ""
+  },
+  "_lev": {
+   "r": {
+    "x0": 1546.6,
+    "z0": 1558.5,
+    "x1": 0,
+    "z1": 0,
+    "half": 48.66,
+    "depth": 0,
+    "y": 45.3,
+    "kind": 1,
+    "flags": 5,
+    "born": 3.15,
+    "a0": 0,
+    "a1": 6.28,
+    "heal": 0,
+    "id": 4
+   },
+   "Hc": 45.29,
+   "solid": 45.3
+  },
+  "II2 Leveller (tap)": {
+   "before": {
+    "count": 3,
+    "gen": 5,
+    "pieces": 113,
+    "carveFrames": 3,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 4,
+    "gen": 6,
+    "pieces": 180,
+    "carveFrames": 4,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    },
+    {
+     "x0": 1547.9,
+     "z0": 1569.9,
+     "x1": 1584.6,
+     "z1": 1883.1,
+     "half": 7.5,
+     "depth": 60,
+     "y": 10000,
+     "kind": 0,
+     "flags": 5,
+     "born": 2.75,
+     "a0": 19.66,
+     "a1": 0,
+     "heal": 0,
+     "id": 3
+    },
+    {
+     "x0": 1546.6,
+     "z0": 1558.5,
+     "x1": 0,
+     "z1": 0,
+     "half": 48.66,
+     "depth": 0,
+     "y": 45.3,
+     "kind": 1,
+     "flags": 5,
+     "born": 3.15,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 4
+    }
+   ],
+   "events": [
+    {
+     "c": 2.75,
+     "type": 1,
+     "kind": 0,
+     "realm": 2,
+     "x0": 1547.9,
+     "z0": 1569.9,
+     "x1": 1584.6,
+     "z1": 1883.1,
+     "half": 7.5,
+     "depth": 60,
+     "y": 10000
+    },
+    {
+     "used": 5
+    },
+    {
+     "c": 3.15,
+     "type": 1,
+     "kind": 1,
+     "realm": 2,
+     "x0": 1546.6,
+     "z0": 1558.5,
+     "x1": 0,
+     "z1": 0,
+     "half": 48.66,
+     "depth": 0,
+     "y": 45.3
+    },
+    {
+     "used": 6
+    }
+   ],
+   "nFxNow": 4,
+   "active": false,
+   "ms": 135328,
+   "err": ""
+  },
+  "II3 Ten-Thousand Swords (hold)": {
+   "before": {
+    "count": 4,
+    "gen": 6,
+    "pieces": 143,
+    "carveFrames": 4,
+    "rules": 1,
+    "qCount": 0
+   },
+   "after": {
+    "count": 4,
+    "gen": 6,
+    "pieces": 136,
+    "carveFrames": 4,
+    "rules": 1,
+    "qCount": 0
+   },
+   "newRecs": [
+    {
+     "x0": 1536,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 7.75,
+     "depth": 0,
+     "y": 45.9,
+     "kind": 1,
+     "flags": 1,
+     "born": 0.65,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 1
+    },
+    {
+     "x0": 1540,
+     "z0": 1560,
+     "x1": 0,
+     "z1": 0,
+     "half": 1.2,
+     "depth": 8.9,
+     "y": 48.1,
+     "kind": 2,
+     "flags": 0,
+     "born": 1.28,
+     "a0": 10000,
+     "a1": 0,
+     "heal": 0,
+     "id": 2
+    },
+    {
+     "x0": 1547.9,
+     "z0": 1569.9,
+     "x1": 1584.6,
+     "z1": 1883.1,
+     "half": 7.5,
+     "depth": 60,
+     "y": 10000,
+     "kind": 0,
+     "flags": 5,
+     "born": 2.75,
+     "a0": 19.66,
+     "a1": 0,
+     "heal": 0,
+     "id": 3
+    },
+    {
+     "x0": 1546.6,
+     "z0": 1558.5,
+     "x1": 0,
+     "z1": 0,
+     "half": 48.66,
+     "depth": 0,
+     "y": 45.3,
+     "kind": 1,
+     "flags": 5,
+     "born": 3.15,
+     "a0": 0,
+     "a1": 6.28,
+     "heal": 0,
+     "id": 4
+    }
+   ],
+   "events": [
+    {
+     "used": 7
+    }
+   ],
+   "nFxNow": 2,
+   "active": false,
+   "ms": 102075,
+   "err": ""
+  },
+  "II3 Sky Piercer (tap)": "skipped: out of time",
+  "II4 Space Cut (hold, turn)": "skipped: out of time",
+  "II5 Time Cut (stroke, stroke, tap)": "skipped: out of time"
+ },
+ "finalCount": 4,
+ "recs": [
+  {
+   "x0": 1536,
+   "z0": 1560,
+   "x1": 0,
+   "z1": 0,
+   "half": 7.75,
+   "depth": 0,
+   "y": 45.9,
+   "kind": 1,
+   "flags": 1,
+   "born": 0.65,
+   "a0": 0,
+   "a1": 6.28,
+   "heal": 0,
+   "id": 1
+  },
+  {
+   "x0": 1540,
+   "z0": 1560,
+   "x1": 0,
+   "z1": 0,
+   "half": 1.2,
+   "depth": 8.9,
+   "y": 48.1,
+   "kind": 2,
+   "flags": 0,
+   "born": 1.28,
+   "a0": 10000,
+   "a1": 0,
+   "heal": 0,
+   "id": 2
+  },
+  {
+   "x0": 1547.9,
+   "z0": 1569.9,
+   "x1": 1584.6,
+   "z1": 1883.1,
+   "half": 7.5,
+   "depth": 60,
+   "y": 10000,
+   "kind": 0,
+   "flags": 5,
+   "born": 2.75,
+   "a0": 19.66,
+   "a1": 0,
+   "heal": 0,
+   "id": 3
+  },
+  {
+   "x0": 1546.6,
+   "z0": 1558.5,
+   "x1": 0,
+   "z1": 0,
+   "half": 48.66,
+   "depth": 0,
+   "y": 45.3,
+   "kind": 1,
+   "flags": 5,
+   "born": 3.15,
+   "a0": 0,
+   "a1": 6.28,
+   "heal": 0,
+   "id": 4
+  }
+ ],
+ "err": ""
+}
+took 834.6 s; shots: /tmp/claude-0/s/047273749018/scratchpad/review-sword/behaviour/abilities-end.png
+[log] sampled textures per shader: adapter 16, device 16, used 16

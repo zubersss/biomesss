@@ -1,0 +1,185 @@
+{
+ "log": [],
+ "reset": {
+  "rec": null,
+  "intentOn": true,
+  "afterResetInIntent": {
+   "count": 0,
+   "gen": 4,
+   "pieces": 0,
+   "carveFrames": 0,
+   "rules": 0,
+   "qCount": 0,
+   "due": false,
+   "err": ""
+  }
+ },
+ "level": {
+  "high": {
+   "hx": 1143.6937359042615,
+   "hz": 1638.070486726158,
+   "hy": 59.31493070237152
+  },
+  "levelRec": null,
+  "trace": [
+   {
+    "k": 0,
+    "count": 0,
+    "q": 0,
+    "carve": 0,
+    "tiles": 1
+   },
+   {
+    "k": 1,
+    "count": 0,
+    "q": 0,
+    "carve": 0,
+    "tiles": 1
+   },
+   {
+    "k": 2,
+    "count": 0,
+    "q": 0,
+    "carve": 0,
+    "tiles": 1
+   },
+   {
+    "k": 3,
+    "count": 0,
+    "q": 0,
+    "carve": 0,
+    "tiles": 1
+   },
+   {
+    "k": 4,
+    "count": 0,
+    "q": 0,
+    "carve": 0,
+    "tiles": 1
+   },
+   {
+    "k": 5,
+    "count": 0,
+    "q": 0,
+    "carve": 0,
+    "tiles": 1
+   },
+   {
+    "k": "b0",
+    "count": 1,
+    "q": 1,
+    "carve": 1,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b1",
+    "count": 1,
+    "q": 1,
+    "carve": 2,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b2",
+    "count": 1,
+    "q": 1,
+    "carve": 3,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b3",
+    "count": 1,
+    "q": 1,
+    "carve": 4,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b4",
+    "count": 1,
+    "q": 1,
+    "carve": 5,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b5",
+    "count": 1,
+    "q": 1,
+    "carve": 6,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b6",
+    "count": 1,
+    "q": 1,
+    "carve": 7,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b7",
+    "count": 1,
+    "q": 0,
+    "carve": 8,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b8",
+    "count": 1,
+    "q": 0,
+    "carve": 8,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b9",
+    "count": 1,
+    "q": 0,
+    "carve": 8,
+    "tiles": 2048,
+    "rules": 1
+   },
+   {
+    "k": "b10",
+    "count": 2,
+    "q": 0,
+    "carve": 9,
+    "tiles": 84,
+    "rules": 1
+   },
+   {
+    "k": "b11",
+    "count": 2,
+    "q": 0,
+    "carve": 9,
+    "tiles": 84,
+    "rules": 1
+   }
+  ],
+  "split": {
+   "x0": 1546.5,
+   "z0": 1564.6,
+   "x1": 1835.2,
+   "z1": 1691.5,
+   "half": 7.5,
+   "depth": 60,
+   "y": 10000,
+   "kind": 0,
+   "flags": 5,
+   "born": 1.8,
+   "a0": 22.15,
+   "a1": 0,
+   "heal": 0,
+   "id": 2
+  },
+  "err": ""
+ }
+}
+took 446.9 s; shots: /tmp/claude-0/s/047273749018/scratchpad/review-sword/behaviour/life1-reset-cut.png /tmp/claude-0/s/047273749018/scratchpad/review-sword/behaviour/life1-reset-after.png /tmp/claude-0/s/047273749018/scratchpad/review-sword/behaviour/life1-level-after.png
+[log] sampled textures per shader: adapter 16, device 16, used 16
+exit 0
