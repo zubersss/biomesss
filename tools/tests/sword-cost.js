@@ -13,7 +13,9 @@ g.pause(true); await new Promise(r => setTimeout(r, 300));
 const acc = new Float64Array(T.n), cnt = new Int32Array(T.n);
 T.onResult = (no, ms, busy, ran) => { for (let i = 0; i < T.n; i++) if (ran[i]) { acc[i] += ms[i]; cnt[i]++; } };
 const frames = async k => { for (let i = 0; i < k; i++) { E.frame(g.scene); await E.device.queue.onSubmittedWorkDone(); } await new Promise(r => setTimeout(r, 120)); };
-const measure = async (k = N) => { await frames(3); acc.fill(0); cnt.fill(0); await frames(k); const o = {}; for (let i = 0; i < T.n; i++) if (cnt[i]) o[T.names[i]] = +(acc[i] / cnt[i]).toFixed(3); return o; };
+// (the software GPU does not stamp render passes: the frame's whole time, submit to done, is kept as 'frame')
+let fAcc = 0, fCnt = 0; E.onGpuDone = (no, ms) => { fAcc += ms; fCnt++; };
+const measure = async (k = N) => { await frames(3); acc.fill(0); cnt.fill(0); fAcc = 0; fCnt = 0; await frames(k); const o = {}; for (let i = 0; i < T.n; i++) if (cnt[i]) o[T.names[i]] = +(acc[i] / cnt[i]).toFixed(3); o.frame = +(fAcc / Math.max(1, fCnt)).toFixed(1); return o; };
 const st = g.map.meta.start, sy = g.map.meta.startYaw || 0;
 const view = (x, z, yaw, pitch, dist, H = 0) => {
   h.look(x, z, yaw, pitch, dist);
@@ -55,7 +57,7 @@ if (want.includes('main')) {
   setSword(true); clearSword(); E.sim.reset();
   const [fx, fz] = fwd(sy), px = st[0], pz = st[1], nx = -fz, nz = fx;
   view(px, pz, sy, 0.3, 8);
-  const pic = o => ({ picture: o['pass: picture'], cuts: o['pass: sword cuts'] || 0 });
+  const pic = o => ({ picture: o['pass: picture'] || 0, frame: o.frame, cuts: o['pass: sword cuts'] || 0 });
   out.main = { r0: pic(await measure()) };
   out.counts0 = { ...E.counts };
   // records: One Lines 12 m long fanned out ahead (in view), and a few wider cuts
@@ -131,5 +133,5 @@ if (want.includes('fields')) {
     await h.run(6); await SC[k](); out.fields[k] = await hash();
   }
 }
-T.onResult = null;
+T.onResult = null; E.onGpuDone = null;
 return out;

@@ -43,10 +43,32 @@ Work in progress: this file is written as the work goes.
     face there would hide the sky over the rim instead. The honest limit of a 3 m field with a 4.25 m inset; the
     walls themselves are exact.
 
+- **The knob 'sword'** is added only where `engine.cuts` exists (the governor test's mock engine has none, so its
+  table is as before), and while no cut is drawn its `context` marks it useless for that frame, so the governor never
+  spends a trial on it then (a trial that saves nothing costs the other knobs their turn: with it always present,
+  governor.test.mjs "a short overload, then back" failed; it passes now).
+- **The carve reads less than the design's table suggests**: each rule returns at once for a cell beyond its scar
+  band (most of a rect's box), the rims are read only for a carved core or a fold, and only the mask's set bits are
+  visited (firstTrailingBit), not all 64. Same results (the crossing compare is bit-equal).
+- **The land's own coarseness.** The terrain's level of detail is 2 to 16 m between vertices away from the eye. Round a
+  carved cut seen from the air its coarse triangles sag into the hole well past the drawn rim (a square "bevel" round
+  a Sky Piercer seen from 30 m up, teeth along a Heaven Splitter from 300 m). The fields are exact (read back: carved
+  only 4.25 m inside the walls); the faces are exact; the sag is the land's mesh. A fix belongs to terrainlod.js (not
+  this package): refine the nodes that overlap a carved record. Asked of the coordinator.
+
 ## Interface changes
 
 - Mitre sign at end A, as above (no change needed if sword-core uses the same reading).
 
 ## Measurements
 
-(to come)
+- **With no cut, nothing changes** (software GPU, prairie):
+  - still-ab.js, 7 views, this branch against the development branch (build 507 served on another port): every
+    picture identical except the build number in the corner; draws and triangles the same in every view.
+  - The fields, both copies of every flat field, hashed after five scenarios (dry, a slowing time brush, a whole-map
+    stop, a rewind after pouring water, and six drawn frames): identical to the development branch in all five
+    (`sword-cost.js &swc=fields`, run on both builds). So the half-plane line changes nothing for a round brush.
+  - Passes and draws with no record: 4 passes, the same draws as before (counts0 in sword-cost).
+- **The crossing compare**: two One Lines crossing, in one frame and in two frames (the simulation held so only the
+  carve runs): E, G, H, L, S, X, V, F all bit-equal (0 cells differ).
+- Stage times before the half-plane line (software GPU, sched 0, ms; noisy, see below for the after-run).

@@ -40,31 +40,36 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
   let r0 = rules[k * 4]; let r1 = rules[k * 4 + 1]; let r2 = rules[k * 4 + 2]; let r3 = rules[k * 4 + 3];
   let half = r1.x; let depth = r1.y; let kind = i32(r1.w + 0.5); let flags = u32(r2.z + 0.5); let mode = i32(r2.w + 0.5);
   let A = r0.xy;
-  var d = 0.0; var out = vec2f(0.0); var core = false; var rim = 0.0; var nearest = A;
+  var d = 0.0; var out = vec2f(0.0); var core = false; var nearest = A; var nrm = vec2f(0.0);
+  let band = max(half, BAND);
   if (kind == 2) {                                   // SHAFT: round about A
     let o = q - A; d = length(o); out = select(vec2f(0.0), o / max(d, 1e-4), d > 1e-3);
+    if (d > band) { return; }                        // (most of a rect lies out of reach: nothing more is read)
     core = d <= half - CORE_IN;
-    let rr = half + 1.5;
-    rim = min(min(hAt(A + vec2f(rr, 0.0)), hAt(A - vec2f(rr, 0.0))), min(hAt(A + vec2f(0.0, rr)), hAt(A - vec2f(0.0, rr))));
   } else {
-    let ab = r0.zw - A; let L = max(length(ab), 1e-4); let t = ab / L; let nrm = vec2f(-t.y, t.x);
+    let ab = r0.zw - A; let L = max(length(ab), 1e-4); let t = ab / L; nrm = vec2f(-t.y, t.x);
     let u = dot(q - A, t); let v = dot(q - A, nrm);
     let inf = (flags & F_INFINITE) != 0u; let ray = (flags & F_RAY) != 0u;
     var uc = u;
     if (!inf) { uc = max(uc, 0.0); if (!ray) { uc = min(uc, L); } }
     nearest = A + t * uc;
     let o = q - nearest; d = length(o); out = select(vec2f(0.0), o / max(d, 1e-4), d > 1e-3);
+    if (d > band) { return; }
     // the core: a box |v| <= half - 4.25, 4.25 in from each end that has a cap; round past a joined end
     let ci = half - CORE_IN;
     let capA = !inf && (flags & F_JOIN_A) == 0u; let capB = !inf && !ray && (flags & F_JOIN_B) == 0u;
     if (u < 0.0 && !inf) { core = (flags & F_JOIN_A) != 0u && d <= ci; }
     else if (u > L && !inf && !ray) { core = (flags & F_JOIN_B) != 0u && d <= ci; }
     else { core = abs(v) <= ci && (!capA || u >= CORE_IN) && (!capB || u <= L - CORE_IN); }
-    let rr = half + 1.5;
-    rim = min(hAt(nearest + nrm * rr), hAt(nearest - nrm * rr));
   }
-  let band = max(half, BAND);
-  let floorY = min(rim - depth, r2.x);
+  // the rim and the floor, read only where a carve or a fold needs them
+  var floorY = 0.0; var rim = 0.0;
+  if ((half >= CARVE_HALF && core) || (mode == 3 && d <= 1.5)) {
+    let rr = half + 1.5;
+    if (kind == 2) { rim = min(min(hAt(A + vec2f(rr, 0.0)), hAt(A - vec2f(rr, 0.0))), min(hAt(A + vec2f(0.0, rr)), hAt(A - vec2f(0.0, rr)))); }
+    else { rim = min(hAt(nearest + nrm * rr), hAt(nearest - nrm * rr)); }
+    floorY = min(rim - depth, r2.x);
+  }
   if (mode == 3) {                                   // a fold: a groove up to 6 m deep, then the scar
     if (d <= 1.5) {
       let ey = max((*c).e.y, tg - max(floorY, rim - 6.0));
@@ -139,9 +144,11 @@ fn cut(wg : u32, lid : vec2u) -> Cell {
   c.x = textureLoad(tX, p, 0); c.f = textureLoad(tF, p, 0);
   let tg = textureLoad(tGround, p, 0).r; let d0 = textureLoad(tD, p, 0).r;
   let q = (vec2f(p) + 0.5) * rules[256].x;
-  for (var k = 0; k < 64; k++) {
-    let on = (select(t.w, t.z, k < 32) >> u32(k & 31)) & 1u;
-    if (on == 0u) { continue; }
+  // the rules in the tile's mask, lowest first (only the bits set are visited)
+  var lo = t.z; var hi = t.w;
+  for (var guard = 0; guard < 64 && (lo | hi) != 0u; guard++) {
+    var k = 0;
+    if (lo != 0u) { k = i32(firstTrailingBit(lo)); lo &= lo - 1u; } else { k = 32 + i32(firstTrailingBit(hi)); hi &= hi - 1u; }
     if (i32(rules[k * 4 + 1].w + 0.5) == 1) { levelRule(&c, q, k, tg); } else { lineRule(&c, q, k, tg, d0); }
   }
   return c;
