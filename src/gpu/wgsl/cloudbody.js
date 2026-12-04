@@ -161,10 +161,19 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   // (aloft: the drifting frame's own motion, so the clouds up there are carried by the frame alone, not resampled)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);
-  let pw = powerWind(p, horiz);
-  // (a power's wind carries the clouds harder than it blows at the ground: at a kilometre a wind of 15 m/s barely
-  // seems to move them; three times over, a push shows within a second or two)
-  horiz += (pw.v - horiz) * low * (1.0 + 2.0 * aloft);
+  // the powers' driven winds (not a storm's gusts, which blow for minutes under it: their spare slot is 1, see
+  // Sim.writeUniforms); a power's wind carries the clouds harder than it blows at the ground: at a kilometre a wind of
+  // 15 m/s barely seems to move them; three times over, a push shows within a second or two
+  if (U.extra[3].z > 0.0) {
+    var S = vec2f(0.0); var F = 0.0;
+    for (var i = 0; i < 4; i++) {
+      let a = U.streams[i * 2]; let dw = U.streams[i * 2 + 1];
+      if (a.w <= 0.0 || dw.z > 0.5) { continue; }
+      let fa = areaOf(distance(p, a.xy), a.z);
+      S += dw.xy * a.w * fa; F += fa;
+    }
+    if (F > 0.0) { horiz += (S / F - horiz) * min(F, 1.0) * low * (1.0 + 2.0 * aloft); }
+  }
   let wh = whirlAt(p, 1.0);
   horiz += wh.xy * mix(0.5, 1.0, low) * (1.0 + 1.5 * aloft);
   // the black hole winds the clouds in, round and round, tighter near it
@@ -183,7 +192,7 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let old = textureLoad(tV, cell, 0);
   let lifted = lightAt(p).x;
   var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
-    - (gr.x - 1.0) * 3.0 * inMap + wh.z + pw.up * low + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
+    - (gr.x - 1.0) * 3.0 * inMap + wh.z + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   let hl = length(horiz);
   if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
     let upc = clamp(vec2i((p - horiz / hl * 64.0) / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));

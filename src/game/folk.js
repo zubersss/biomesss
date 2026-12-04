@@ -110,8 +110,9 @@ const KINDS = {
 //   spot is on top of it (only for an aimed one, no wider than WEATHER.wide); an animal the player plainly struck holds them its foe for `foe` s; one hurt with the
 //   player within `close` m turns on them; a fighter that has not perceived the player for `lost` s gives up
 // WEATHER: a harmless happening wider than `wide` m is weather (nobody stares at it); from a harmful one wider than
-//   `whole` m people take shelter and animals do not bolt (there is nowhere it is not); the folk's own tests of the
-//   ice power's area (frozen in place, a glazed house) hold up to `whole` m too
+//   `whole` m people take shelter and animals do not bolt (there is nowhere it is not). Frozen in place and a glazed
+//   house go by the simulation's ice growing at that spot, at any size; a storm's gusts and the Water's rain are
+//   weather whatever their size
 const SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, peek: 30, crowns: 9, canopy: 0.6, wood: 3 };
 const PROOF = { off: 1.5, notice: 1, held: 0.5, far: 35, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
 const WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
@@ -120,7 +121,7 @@ const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
 const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a hole in the air.',
   cast: 'They saw it come from your hands.', sword: 'They saw your blade cut.', act: 'They saw what you did.' };
-const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
+const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
 // the animals' ways: accel (how quickly it gets up to speed, 1/s), rest (how often it lies down to rest, standing
 // about), startle (what it does when frightened: rear up, spring away, or toss its head and go), alert (how far off,
 // in times its shyness, it stops to stare at someone coming)
@@ -554,7 +555,7 @@ export class Folk {
     e.harm = what.harm > 0 ? what.harm : 0; e.fromPlayer = !!what.fromPlayer; e.hurt = what.hurt && what.hurt.length ? what.hurt : null;
     e.x0 = Number.isFinite(what.x0) ? what.x0 : what.x; e.z0 = Number.isFinite(what.z0) ? what.z0 : what.z;
     if (!(e.r < 1e7)) e.r = 0;
-    e.dx = 0; e.dz = 0; e.strike = false; e.bolt = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
+    e.dx = 0; e.dz = 0; e.strike = false; e.bolt = false; e.weather = false; e.rain = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
     return this._react(e);
   }
   // What every creature makes of a happening (the door's, and each of this frame's from the powers)
@@ -590,7 +591,7 @@ export class Folk {
         // done to it or to its own: on top of it, or one of its village hurt
         // (on top of it counts only for an aimed thing: weather over the whole land is on top of everyone)
         // (nor a bolt out of the sky: lightning is blamed only through what it hurts)
-        const blame = (mine || (!wide && !e.bolt && dd < e.r + BLAME.on) || (!!v && v.hitBy === id)) && this._blames(c);
+        const blame = (mine || (!wide && !e.bolt && !e.weather && dd < e.r + BLAME.on) || (!!v && v.hitBy === id)) && this._blames(c);
         if (blame) res.blamed++;
         if (v) {
           // (over all the land: they take shelter in the house nearest them, for a while after it ends)
@@ -607,6 +608,12 @@ export class Folk {
         this._alarm(c, tx, tz, 1);
         // (an animal that fights turns on the player it holds to blame; one that charges, when it was struck itself)
         if (blame && !K.person && (K.react === 'fight' || (mine && K.react === 'charge'))) this._anger(c, K.react === 'charge' ? 6 : 25);
+      } else if (e.rain) {
+        // rain: people under it (not animals) make for the nearest house of theirs while it falls
+        if (!K.person || dd > e.r || e.s < 0.002) continue;
+        res.seen++;
+        if (v) { v.fear = Math.max(v.fear, 4); v.shelter = true; }
+        if (c.state === 'calm' || c.state === 'confused') this._alarm(c, c.x, c.z, 0.3);
       } else {
         // only strange. Wide, it is weather. Else it must be seen, or be all about (mist), to be stared at
         if (wide) continue;
@@ -636,7 +643,7 @@ export class Folk {
     if (this._nEv >= this._evs.length) return null;
     const e = this._evs[this._nEv++];
     e.x = e.x0 = x; e.z = e.z0 = z; e.r = r; e.kind = kind; e.s = s; e.harm = harm;
-    e.fromPlayer = false; e.strike = false; e.bolt = false; e.inside = false; e.hurt = null; e.dx = 0; e.dz = 0; e.why = 'cast';
+    e.fromPlayer = false; e.strike = false; e.bolt = false; e.weather = false; e.rain = false; e.inside = false; e.hurt = null; e.dx = 0; e.dz = 0; e.why = 'cast';
     return e;
   }
   _boltAt(b, x, z) { for (let j = 0; j < 8; j++) { const o = j * 12; if (b[o + 3] === 6 && b[o + 6] > 0 && Math.abs(b[o] - x) < 0.5 && Math.abs(b[o + 1] - z) < 0.5) return true; } return false; }
@@ -650,6 +657,10 @@ export class Folk {
       const e = this._ev(b[o], b[o + 1], b[o + 2], kind, s, bad ? 1 : 0);
       // (a bolt's heat, and the ring of force where it strikes (r 7 at a bolt's spot): a bolt's, not an aimed power)
       if (e && (kind === 6 || (kind === 15 && b[o + 2] <= 7.01 && this._boltAt(b, b[o], b[o + 1])))) e.bolt = true;
+      // (the gusts of a storm (a wind brush of mode GUST, 0.25) and the Water's rain from the sky (kind 7): weather.
+      // They blow and wet as they do, people take shelter from them, and nobody blames the player for them)
+      if (e && kind === 1 && Math.abs(b[o + 7] - 0.25) < 0.01) e.weather = true;
+      if (e && kind === 7) { e.weather = true; e.rain = true; }
       if (e && dir) { const l = hyp(b[o + 4], b[o + 5]); e.dx = b[o + 4] / l; e.dz = b[o + 5] / l; }
     }
     const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, 6, 6, 1, 1); if (e) { e.strike = true; e.bolt = true; } }
@@ -832,7 +843,7 @@ export class Folk {
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
-      eye: 0, sawT: 999, lastX: x, lastZ: z, burnBlamed: false, downBlamed: false, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
+      eye: 0, sawT: 999, lastX: x, lastZ: z, burnBlamed: false, downBlamed: false, iceWas: 0, iceGrowT: 0, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
     if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; c.t += c.chore ? 3 + rnd() * 6 : 0; }      // (busy from the start)
     this.creatures.push(c);
@@ -885,8 +896,9 @@ export class Folk {
     for (let k = 0; k < this._nEv; k++) {
       const e = this._evs[k], dd = hyp(e.x - h.x, e.z - h.z);
       if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
-      if (e.kind === 5 && e.r <= WEATHER.whole && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
     }
+    // (glazed where the simulation's ice grows at the house: the ice power over it, at whatever size)
+    if (a >= 0) { const iceH = d[a + 2]; if (iceH > 0.03 && iceH > (h.iceWas || 0) + 0.0004) h.ice = Math.min(1, h.ice + dt * 1.5); h.iceWas = iceH; }
     // time turned back over it: it stands again
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) { h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4); h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4); h.char = Math.min(h.char, h.burnt); }
@@ -936,9 +948,11 @@ export class Folk {
     if (depth > 0.3 || c.wet > 0.6) { c.heat = Math.max(0, c.heat - dt * 3); }
     if (c.heat > 0) { c.heat = Math.max(0, c.heat - dt * 0.07); c.char = Math.min(1, c.char + dt * 0.12); this._hurt(c, dt * 0.07, false, true); }
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
-    // (frozen by the ice power over it, or deep cold; not by walking on a frozen lake or a glacier)
-    let iced = temp < -28;
-    for (let k = 0; k < this._nEv; k++) { const e = this._evs[k]; if (e.kind === 5 && e.r <= WEATHER.whole && hyp(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true; }
+    // (frozen where ice grows round it (the simulation's ice at its spot rising: the ice power over it, at whatever
+    // size; a frost too light to make ice does not hold it), or in deep cold; not by walking on a frozen lake or a
+    // glacier, whose ice does not grow)
+    if (a >= 0) { if (ice > c.iceWas + 0.0004) c.iceGrowT = 1.2; else c.iceGrowT = Math.max(0, c.iceGrowT - dt0); c.iceWas = ice; }
+    const iced = temp < -28 || (ice > 0.03 && c.iceGrowT > 0);
     if (iced) { if (c.frozen < 0.5) { c.action = 0; c.state = 'frozen'; } c.frozen = Math.min(1, c.frozen + dt * 2); }
     else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
     // ---- the black hole: drawn in, and gone

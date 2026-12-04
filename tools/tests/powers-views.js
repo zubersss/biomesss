@@ -1,4 +1,4 @@
-// Pictures of the newer powers (lightning, mist, bloom, time, space) at their best moment, on whatever place is open.
+// Pictures of the newer powers (the storm, view `lightning`; mist, bloom, time, space) at their best moment, on whatever place is open.
 // node tools/phys.cjs tools/tests/powers-views.js --url "?place=desert&nogov" --out shots/powers.png --w 1204 --h 540
 // (?views=mist,time picks some of them)
 const P = g.powers, out = {};
@@ -24,7 +24,7 @@ g.pause(true); await h.run(45);
 const WIND = 0, FIRE = 1, WATER = 2, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9;
 const views = {
   async lightning() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 40); await at(sx, sz, y, 0.02);
-    const after = await cast(LIGHTNING, tx, tz, 0.8, 60); await after(1, 'lightning'); },
+    const after = await cast(LIGHTNING, tx, tz, 0.324, 60); await after(1, 'lightning'); },   // (a 30 m storm: the slider runs to the whole map)
   // a bank of mist laid on the ground, then a wind sent through it tears it away
   async mist() { const y = 0.785, [tx, tz] = ahead(sx, sz, y, 45); await at(sx, sz, y, 0.1, 9);
     const after = await cast(MIST, tx, tz, 0.9, 2500); await after(10, 'mist');

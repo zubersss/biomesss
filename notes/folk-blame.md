@@ -177,3 +177,24 @@ tools/tests/folk-blame.js, prairie, 1204 x 540 (small copies in notes/folk-blame
   the Sword's DESIGN.md also touches (it sets `leap.how = 'portal'` through moveTo: keep the third argument).
 - folk.js reads the Storm package's `powers.storms` (12-float slots) if present; nothing breaks without it.
 - tools/tests/folk-scene.js changed (the village sees the player fly before its fire/fight views).
+
+## Weather from the storm and the wide powers (follow-up, branch ccr-b27f577a-uc4k9k-folk-weather)
+
+Built on the development branch with the storm (9cf9561) and wide-water-ice (0a7d450) branches merged in.
+- A storm's gusts (its wind brush of mode GUST, 0.25: 1.5 x max(r, 12) wide, up to 25 m/s) are weather: they
+  still blow the folk about and frighten them as any harmful wind does, but are never "on top of" anyone for blame.
+  Before, a 30 m storm's gusts (under 60 m, over 22 m/s at their peaks) made a knowing village with the player in
+  view attack at every gust.
+- Freezing at every size goes by what happens where each one stands: a person is frozen in place where the
+  simulation's ice at its spot is growing (over 3 cm and rising within the last 1.2 s), or in deep cold (under
+  -28 C), as before; a house is glazed where the ice at the house grows. No longer by distance to an ice brush
+  (which froze everyone within 0.9 r of a 50-400 m freeze even where it only made frost, and nobody at all under one
+  over 400 m). Walking onto a frozen lake or a glacier still freezes nobody (its ice does not grow). Wet and
+  sheltering follow from the water and the fright as before. Blame: a freeze over 60 m is weather (never "on top
+  of"); it is blamed only through the perception rules (a village that knows, the player perceived, someone hurt).
+- The Water's rain from the sky (kind 7: held Rain, tapped Cloudburst): people under it make for the nearest house
+  of theirs while it falls (the village's shelter, as under a whole-land storm); animals pay it no mind; it is never
+  proof and never blamed.
+- Tests (each fails on the folk.js before this and passes now): a storm's gust over a knowing village; a whole-map
+  freeze freezing the one whose spot grows ice and not the one whose spot does not; a 100 m frost making no ice;
+  wide rain sending a villager into a house with nobody learning anything. folk-blame.test.mjs: all pass.
