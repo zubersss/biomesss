@@ -81,6 +81,7 @@ const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0
 powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
+let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
 const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 let portalWait = 0;           // a moment after passing through a hole of space before it can take the player again
 // What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
@@ -467,7 +468,7 @@ function frame(t, interval) {
   for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
   // (mist over a wide area: banks of fog, drawn as a blanket over the ground; and time bent wide, for the sky's look)
   world.fogWide = powers.wide;
-  if (powers.wideFog(fx.mist, camera.x, camera.y, camera.z, heightAt)) fx.anyFog = 1;
+  if (powers.wideFog(fx.mist, camera.x, camera.y, camera.z, heightAt, dt)) fx.anyFog = 1;
   { const pt = powers.portals, o = fx.portals; o.fill(0);
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
@@ -504,6 +505,9 @@ function frame(t, interval) {
   // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back
   if (folk) {
     const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap }); pageW[1] = performance.now() - tFolk;
+    // (a new fog bank up to 400 m across: those near it stop and puzzle at it, once; wider is weather. Strange only,
+    // never the player's doing: harm 0 and not from the player's body, so nobody blames the player for it)
+    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = p.x; bankWhat.z = p.z; bankWhat.r = p.r; folk.happened(bankWhat); } }
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }

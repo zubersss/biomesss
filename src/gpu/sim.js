@@ -766,13 +766,12 @@ export class Sim {
       const rise = fr && fr.length > i ? fr[i] : 0, t = Math.min(1, Math.max(0, (rise - 4) / 6)), d = have ? fg[i * 4 + 3] * (1 - t * t * (3 - 2 * t)) : 0;
       u[o] = have ? fg[i * 4] : 0; u[o + 1] = have ? fg[i * 4 + 1] : 0; u[o + 2] = have ? fg[i * 4 + 2] : 0; u[o + 3] = d > 0 ? d : 0; if (d > 0) anyFog = 1;
     }
-    // mist over a wide area: its banks, and the clearings in them (entries below nought), take slots no puff has
+    // mist over a wide area: its banks, and the clearings in them (entries below nought), take the last slots before
+    // any puff (a bank over the whole map matters more to the land than a puff; a puff put out here is still drawn)
     const fw = world.fogWide;
     if (fw) for (let j = 0, i = 7; j < fw.length / 4 && i >= 0; j++) {
       if (fw[j * 4 + 3] === 0) continue;
-      while (i >= 0 && u[SIM_FOGS + i * 4 + 3] !== 0) i--;
-      if (i < 0) break;
-      const o = SIM_FOGS + i * 4; u[o] = fw[j * 4]; u[o + 1] = fw[j * 4 + 1]; u[o + 2] = fw[j * 4 + 2]; u[o + 3] = fw[j * 4 + 3]; anyFog = 1;
+      const o = SIM_FOGS + i * 4; u[o] = fw[j * 4]; u[o + 1] = fw[j * 4 + 1]; u[o + 2] = fw[j * 4 + 2]; u[o + 3] = fw[j * 4 + 3]; anyFog = 1; i--;
     }
     // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
     let mTime = 0, mStrike = 0, mBloom = 0;

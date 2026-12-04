@@ -152,6 +152,8 @@ export class Powers {
     this._chain = null;                       // bolts striking one after another along a line
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
     this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
+    this._over = new Float32Array(BANK.most).fill(-1);   // the eye's height over each bank's ground, eased (see wideFog)
+    this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
   }
   setMap(map) { this.map = map; }
   // The window the simulation holds has moved through the world by (dx, dz) m: everything held in its coordinates
@@ -175,7 +177,7 @@ export class Powers {
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
-    this._banks.length = 0; this._bank = null; this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
+    this._banks.length = 0; this._bank = null; this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0); this._over.fill(-1);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
@@ -322,6 +324,8 @@ export class Powers {
         this._banks.splice(k, 1);
       }
       this._banks.push(p);
+      // (a new bank by a cast: the folk near it may stop and puzzle at it, once; see main.js. Weather, never proof)
+      this.bankNo++; this.bankNew = p;
     }
     return p;
   }
@@ -427,18 +431,22 @@ export class Powers {
   // (The fog is a blanket on the ground. Seen from inside a bank, it is as deep over the eye as the eye stands under
   // its top; seen from outside, a bank lies on its own ground: the eye's height is taken over the ground at the
   // bank's nearest point, so a bank down in a valley, seen from the cliff over it, is not a column up to the eye.)
-  wideFog(m, ex, ey, ez, heightAt) {
-    const B = this.banks, I = this.bankIn, O = this.clears; let any = false;
+  wideFog(m, ex, ey, ez, heightAt, dt = 1 / 30) {
+    const B = this.banks, I = this.bankIn, O = this.clears, E = this._over; let any = false;
     for (let k = 0; k < BANK.most; k++) {
       const o = k * 4, t = B[o + 3], r = B[o + 2], q = r > 0 ? I[k] / r : 0;
       m[o] = B[o]; m[o + 1] = B[o + 1]; m[o + 2] = r;
       m[o + 3] = t > 0 ? (BANK.dense + BANK.denser * (1 - smoothstep(50, 250, r))) * t * t : 0;
       m[8 + k * 2] = 1 / Math.max(1 - q * q, 1e-3); m[9 + k * 2] = I[k];
       m[20 + k] = 0; m[22 + k] = 0;
-      if (!(t > 0)) continue;
+      if (!(t > 0)) { E[k] = -1; continue; }
       any = true;
       const deep = clamp(0.2 * r, BANK.deep[0], BANK.deep[1]), dx = ex - B[o], dz = ez - B[o + 1], d = hyp(dx, dz), f = d > r ? r / d : 1;
-      const over = Math.max(ey - heightAt(B[o] + dx * f, B[o + 1] + dz * f), 0);
+      // (the eye's height over the bank's ground, eased over about a second: the eye swinging over a drop or a flyer
+      // crossing a ridge would otherwise turn the fog on and off over the whole screen in one frame)
+      const now = Math.max(ey - heightAt(B[o] + dx * f, B[o + 1] + dz * f), 0);
+      E[k] = E[k] < 0 ? now : E[k] + (now - E[k]) * Math.min(1, dt * 2.5);
+      const over = E[k];
       m[20 + k] = Math.max(0, 1 - deep / Math.max(over, 0.01)); m[22 + k] = Math.max(deep - over, 0);
     }
     for (let k = 0; k < BANK.clears; k++) {
