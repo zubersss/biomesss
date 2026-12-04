@@ -1,0 +1,6 @@
+tread from 1.0: after 300 s 1.0000 (exact 0.3012) | brushed: after 90 s 0.6592, after 600 s 0.6592 (exact at 90 s 0.3679)
+tread from 0.8: after 300 s 0.7998 (exact 0.2410) | brushed: after 90 s 0.6592, after 600 s 0.6592 (exact at 90 s 0.2943)
+tread from 0.6: after 300 s 0.6001 (exact 0.1807) | brushed: after 90 s 0.6001, after 600 s 0.6001 (exact at 90 s 0.2207)
+tread from 0.5: after 300 s 0.5000 (exact 0.1506) | brushed: after 90 s 0.3296, after 600 s 0.3296 (exact at 90 s 0.1839)
+tread from 0.3: after 300 s 0.3000 (exact 0.0904) | brushed: after 90 s 0.3000, after 600 s 0.3000 (exact at 90 s 0.1104)
+tread from 0.1: after 300 s 0.1000 (exact 0.0301) | brushed: after 90 s 0.0824, after 600 s 0.0824 (exact at 90 s 0.0368)

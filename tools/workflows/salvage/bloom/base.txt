@@ -1,0 +1,7 @@
+e0f4655022201ac75a7cef20ea5645036a5bfa40
+
+How this is known: the session's first git command (03:05:44 UTC, `git status && git branch -a && git log --oneline | head -20`)
+printed "On branch ccr-b27f577a-uc4k9k-bloom / nothing to commit, working tree clean" with e0f4655 ("Round 5 on the
+owner's word: briefs for the wide powers, ...") at the top of the log, and its build at 03:06 printed
+"build 445 (e0f4655)". It made no commit and no git checkout, merge or reset after that, so every change it made sits on
+e0f4655. The branch ccr-b27f577a-uc4k9k-bloom was never pushed (a fetch of it from origin fails: it is not there).

@@ -238,7 +238,8 @@ r = hold(TIME, M14, 1500, [0, 1], 0.5); check('time sent away, half way: fast fo
 idle(40);
 press(TIME, M14, [0, -1], 0.5); keep(1500);
 { const b = B(0), t = P.timeAt(500, 470); check('time slid toward the eye: rewind, drawn back with 0.2 + 0.8 x how far it slid', P.form === 'Rewind' && b.kind === 16 && b.mode === 2 && near(b.s, 0.6, 0.01) && near(t.rewind, b.s, 0.001) && t.scale === 1, { b, t }); }
-letGo(); check('... let go, nothing lingers', !pulses().some(b => b.kind === 16), pulses());
+letGo(); check('... let go, it eases off over half a second (no pop over a wide area), and nothing lingers after', pulses().some(b => b.kind === 16 && b.mode === 2), pulses());
+idle(24); check('... (gone)', !pulses().some(b => b.kind === 16), pulses());
 r = hold(TIME, M14, 1500, [1, -0.5]); check('slid down but more sideways: fast forward, not rewind', r.form === 'Fast forward', r);
 idle(40);
 { const h = tap(TIME), s = pulses().find(b => b.kind === 16), R = radiusOf(M14, TIME);

@@ -17,7 +17,9 @@ const sameBut = (plain, marked) => {
   for (const line of a) { let k = j; while (k < b.length && b[k] !== line) k++; if (k < b.length) j = k + 1; else missing++; }
   return missing;
 };
-ok(sameBut(C.CLOUD_MARCH, C.CLOUD_MARCH_MARKS) <= 4, 'the marked march differs from the plain one in more than the marks: ' + sameBut(C.CLOUD_MARCH, C.CLOUD_MARCH_MARKS) + ' lines');
-ok(sameBut(C.CLOUD_SHADOW, C.CLOUD_SHADOW_MARKS) <= 3, 'the marked shadow differs from the plain one in more than the marks: ' + sameBut(C.CLOUD_SHADOW, C.CLOUD_SHADOW_MARKS) + ' lines');
+// (swapped: the storm's let/var twice and the cover line; and for the gathered heaps, thickC's let/var, the base
+// line (it reads deckB) and the thickness line (kept under the layer's top))
+ok(sameBut(C.CLOUD_MARCH, C.CLOUD_MARCH_MARKS) <= 6, 'the marked march differs from the plain one in more than the marks: ' + sameBut(C.CLOUD_MARCH, C.CLOUD_MARCH_MARKS) + ' lines');
+ok(sameBut(C.CLOUD_SHADOW, C.CLOUD_SHADOW_MARKS) <= 5, 'the marked shadow differs from the plain one in more than the marks: ' + sameBut(C.CLOUD_SHADOW, C.CLOUD_SHADOW_MARKS) + ' lines');
 console.log(bad ? bad + ' failed' : 'all passed', JSON.stringify({ march: [C.CLOUD_MARCH.length, C.CLOUD_MARCH_MARKS.length, sameBut(C.CLOUD_MARCH, C.CLOUD_MARCH_MARKS)], shadow: [C.CLOUD_SHADOW.length, C.CLOUD_SHADOW_MARKS.length, sameBut(C.CLOUD_SHADOW, C.CLOUD_SHADOW_MARKS)] }));
 process.exit(bad ? 1 : 0);

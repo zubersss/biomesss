@@ -31,6 +31,12 @@ The packages of this round, and what each owns:
   it will keep reading: the sky's storm call (world.sky.rainCall, rainX, rainZ, rainRadius -> engine.skyFx.storm)
   and the powers' marks (engine._cloudEdits: which power stamps what into the marks map). If your package changes
   what the sky is told, write the exact interface in your notes under "Interface for the clouds".
+- folk-blame: the folk turn on the player only for what they can perceive to be the player's doing (the owner:
+  "make the only react to powers that can forsure be blamed to me from there field of awareness things like mist
+  and other stuff are not mine same for lighting and stuff unless I start flying which proves I have powers"). It
+  owns the awareness, proof and blame logic in src/game/folk.js.
+- sword-* (starting after its design is written: tools/workflows/sword/DESIGN.md): an eleventh power, the Sword
+  (the Dao of the Sword): exact, perfect cuts of anything, people and animals too; two realms of five abilities.
 - Gravity, Fire and Space keep their sizes (4 to 50 m). The Wind is already wide.
 
 How a power gets wide: src/game/powers.js has `WIDE` (by power, in the order of NAMES). Set your powers' entries to
@@ -50,7 +56,8 @@ Rules that matter most here (the rest are in BRIEF.md and session-brief.md):
   draws, particles), run `node tools/bench-dry.cjs costs` and the three rehearsals, and where a wide form costs more,
   give the governor a way to shed it (src/core/knobs.js) or make it cheaper.
 - A change of shape in a shader can cost several times more on the phone's compiler than the software GPU shows (the
-  sand shader went 6x slower from a restructuring that measured nothing here). Prefer changing figures and adding
+  sand shader went 6x slower on the phone from a restructuring; the software GPU's own timestamps showed +38 %, which
+  nobody looked at: so time your stage here before and after, per run, and treat any rise as a warning). Prefer changing figures and adding
   small flat pieces over restructuring a hot shader; never add a loop, a branchy helper or a barrier to a hot stage
   without saying so in your notes as a risk for the phone.
 - Nothing is compiled, created or uploaded during play (tools/tests/no-compile.js, no-compile-marks.js); no garbage

@@ -2,7 +2,88 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~03:05 UTC): round 5 started on the owner's word: new clouds, a Storm power, wide powers, stronger growth
+## NOW (2026-12-04 ~07:06 UTC): the owner allows 8 sessions ("8 sessions allow"); eight at work; build 507 published
+- **Build 507 (66d9448) published**: folk-blame (village test passed: unknown village burns a house and only flees,
+  a village that saw the player fly turns hostile and shoots).
+- **Sessions (at most 8 at work, the owner's word at ~07:03 UTC):**
+
+| place | session | package(s) | branch(es) |
+|---|---|---|---|
+| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new | -clouds-new |
+| 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm (report done 8052724), wide-water-ice | -storm, -wide-water-ice |
+| 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | bloom, then stops (its place goes to the physics ports) | -bloom |
+| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, then integration on -sword-all | -sword-core, -sword-all |
+| 5 | session_01R5BrhzmkcfwXqo9wL726aq | sword-ground (stand-ins until core lands) | -sword-ground |
+| 6 | session_01R5Bri2syUoTkqumH6x997c | sword-show | -sword-show |
+| 7 | session_01R5Bri1uuHQ5uUpPVHs9NZY | sword-things (folk door is live) | -sword-things |
+| 8 | session_01R5Bri21GEyirKUymvQJPBE | wide-mist-time (from salvage) | -wide-mist-time |
+
+- **Physics ports:** workflow wf_d031f5aa-5f2 checks the 12 recovered ideas against today's code, refutes the
+  survivors and writes up to two briefs; start them as sessions when places free (place 3 first).
+- Tell sessions when something lands on dev so they merge; the Sword sessions' stand-ins are dropped on -sword-all.
+
+## EARLIER (2026-12-04 ~06:56 UTC): four sessions at work; folk-blame merged (build 505), waiting on its village test to publish
+- **folk-blame merged** on dev (b64f733; branch head d75540f, review fixes with tests). Built as 505. The browser
+  village test (tools/tests/folk-blame.js on prairie) runs before publishing; then publish.sh and verify the deployment.
+- **Sword design finished** (wf_3d108d24-650; final revision ae457a8): tools/workflows/sword/DESIGN.md and
+  r5-prompts/sword-*.txt. The Sword build runs in place 4: session_01R5Bri3CXBqwoFmYJKAnL6N builds sword-core,
+  sword-ground, sword-show, sword-things in that order, each branch from the previous head (no stand-ins), and
+  sends a line when each is pushed; review and merge them in that order, after the round-5 packages that edit
+  powers.js/main.js/touch.js/sound.js. Tell it when something lands on dev so it merges.
+- Session 3 (folk-blame) moved on to bloom.
+
+## EARLIER (2026-12-04 ~04:50 UTC): build 479 published; three restarted sessions at work; Sword design and salvage running
+- **Build 479 (28004c4) published** on the owner's "Give me playable link with everything done now" (deployment
+  8276937976 success): build 439 + cloud-marks (box painting, heaped gathered cloud, lumpy rims) with two review
+  fixes (review workflow wf_bb914016-d14: the gathered heap's cap made continuous in ed.y, a seam at a lift's rim;
+  ed.has dropped when the map is known empty). Smoke-checked on snow with heat and a lift: marks live, no errors.
+  Regression (8fa2f88) and cloud-marks merged; both sessions archived.
+- **Restarted sessions (Opus, at most 4 at work; 3 now, the 4th place kept for the Sword build):**
+
+| place | session | packages, in order | branches |
+|---|---|---|---|
+| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new (carries clouds-volume on; owns the far sky; may use clouds-puffs' recovered puffs) | ccr-b27f577a-uc4k9k-clouds-new |
+| 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm, then wide-water-ice | -storm, -wide-water-ice |
+| 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | folk-blame, then bloom, then wide-mist-time | -folk-blame, -bloom, -wide-mist-time |
+| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, sword-ground, sword-show, sword-things | -sword-core, -sword-ground, -sword-show, -sword-things |
+
+- **Briefs for restarts:** tools/workflows/r5-prompts/restart.txt (apply the recovered patch first, push within half
+  an hour, push work in progress every 20-30 min, no new sessions) and clouds-new.txt.
+- **Still running here:** salvage workflow wf_480ede32-f7c (recovered so far: clouds-volume, storm, folk-blame,
+  wide-water-ice, wide-mist-time, bloom, clouds-puffs; the searches' REPORT.md and every patch's independent check
+  still to come; when cloud-search-2/3 REPORT.md land, tell the clouds-new session); Sword design workflow
+  wf_3d108d24-650 resumed (writes tools/workflows/sword/DESIGN.md and the sword-*.txt briefs).
+- Archive the stopped Fable sessions only after the salvage checks have read their transcripts.
+- Review notes for the clouds-new session (test gaps found in cloud-marks, none a bug today) are in clouds-new.txt.
+
+## EARLIER (2026-12-04 ~04:05 UTC): the Fable limit stopped every round-5 session; recovering their work; max 4 sessions from here
+- **What happened:** at about 03:39-03:53 UTC the account hit its Fable weekly limit (resets 2026-12-11 01:00 UTC).
+  Every child made on Fable stopped mid-turn with unpushed work (get_session: unpushed_work true): clouds-volume,
+  clouds-puffs, storm, folk-blame, wide-water-ice (its branch has a partial push, 6b1662a), wide-mist-time, bloom,
+  cloud search 2 and 3, physics search 1 and 2. They cannot be woken (their model is refused) and children cannot
+  read transcripts, so the coordinator recovers them from their transcripts (list_events). The Sword design
+  workflow wf_3d108d24-650 also died after its four map agents (their results are cached in its journal).
+- **The owner then (04:00 UTC), after switching this session to Opus 5.5:** "Resume work but max 4 total cloud
+  sessions though now make sure you dont lose the work the others were working on". Read as: at most 4 child
+  sessions at work at once (this coordinator not counted); every stopped session's work is recovered before its
+  package goes on. New children: model claude-opus-5-5, effort not set (the owner's "extra high" was asked with
+  Fable). The account's Opus 7-day limit shows "allowed_warning": spend carefully.
+- **Recovery** (workflow `salvage-r5`): for each stopped session, its file changes replayed from the transcript onto
+  its start commit, written as tools/workflows/salvage/<package>/<package>.patch + base.txt + NOTES.md (what it did,
+  decided, measured, had left); for the searches tools/workflows/salvage/<name>/REPORT.md. Nothing of theirs is
+  merged into the game until a new session has built on it and it is reviewed.
+- **Still on Opus and alive:** cloud-marks (session_01R5BrhzACD31DCFTKirbZAS) and regression
+  (session_01R5Bri2hZujvNvXw5MqNKeA): told to finish what they have running, push and report, and stop, so that
+  the 4 places go to the round's work.
+- **Plan for the 4 places** once recovered: (1) clouds (continue clouds-volume from its patch; puffs only as far sky
+  if needed); (2) storm, then wide-water-ice; (3) folk-blame, then bloom, then wide-mist-time; (4) the Sword build
+  (its design finished here first by resuming the design workflow). Searches are not restarted: their reports are
+  recovered from transcripts.
+- Regression's finding on build 439 (03:38): flying at about 600 m over the prairie the eye is inside the cloud deck
+  and the screen is flat grey; at 300 m the cloud pass costs 2x on the software GPU (camera just under the base).
+  The new clouds replace these, but the first new-clouds build must be checked for both.
+
+## EARLIER (2026-12-04 ~03:05 UTC): round 5 started on the owner's word: new clouds, a Storm power, wide powers, stronger growth
 The owner, after build 439 (whole): "Yea get rid of these clouds as a whole keep looking through github till you
 find a better match closer to the ground with actual density and reactions I also do want it to react to the powers
 as well make a storm power option that you can make storms with and besides gravity and fire make all the other
@@ -21,14 +102,38 @@ weird when its full sized make it better".
 
 | package | session | branch | job |
 |---|---|---|---|
-| wide-water-ice | (see below) | ccr-b27f577a-uc4k9k-wide-water-ice | Water and Ice to the whole map |
-| wide-mist-time | (see below) | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
-| storm | (see below) | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
-| bloom | (see below) | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
-| cloud search 3 | (see below) | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
+| wide-water-ice | session_01R5Bri2m9hbbW1MKhdJhCqw | ccr-b27f577a-uc4k9k-wide-water-ice | Water and Ice to the whole map |
+| wide-mist-time | session_01R5BrhzGS17bVu2nF3vSP6G | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
+| storm | session_01R5Bri3KcaC2gQ9FY66FErk | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
+| bloom | session_01R5Bri1pBz57nn2YgCEmmG1 | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
+| folk-blame | session_01R5BrhzKL8m1t8f3HaJC4v3 | ccr-b27f577a-uc4k9k-folk-blame | the folk blame the player only for what they can perceive to be the player's doing (flying is proof); brief r5-prompts/folk-blame.txt |
+| cloud search 3 | session_01R5BrhzA5WfGLyiiLpCGCRG | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
 | cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
-| clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
+| clouds-volume | session_01R5Bri3mGS1UtNiZjhMPXCF | ccr-b27f577a-uc4k9k-clouds-volume | THE NEW CLOUDS, first choice (decided 03:20 on search 3's shortlist, tools/workflows/cloud-shortlist-3.md): the simulation's air box becomes the clouds: a finer simulated cloud volume low over the ground with the light baked in, marched in the quarter-size pass; reacts to every power as physics; then the old noise clouds are removed. Brief r5-prompts/clouds-volume.txt |
+| clouds-puffs | session_01R5Bri1W5KRiiHdJQJYCaUF | ccr-b27f577a-uc4k9k-clouds-puffs | second choice built at the same time, and the likely far sky: lit ellipsoid puffs (Cesium's idea, Apache-2.0). Whichever looks and runs better wins. Brief r5-prompts/clouds-puffs.txt |
 
+- **The Sword (asked 2026-12-04 ~03:10 UTC, in the owner's words, whole):** "Also add a day of sword power make sure
+  the places that are cut are perfect and this one should be the most powerful one let me get precise cuts where I
+  want it and of anything from portals to sand to the ground for the strong strongest move give the dao of sword 2
+  places one where your just a powerful sword cultviator and one where your abilities can cut everything from time
+  and space change the ui when im on those special powers to allow me to access more abilities cause these ones
+  should each have 5 different abilities each one not like the other at least when it comes to the latter 2 the
+  first 3 should just be super versions for the more powerful one the animation and the effects should show it
+  though continue working on everything else as well use as many sessions as you need I have alot of usage so you
+  can start cloud sessions ultracode allowed as well".
+  Read as: an eleventh power, the Sword (Dao of the Sword), the strongest; exact cuts placed where wanted with
+  perfect faces, of anything (ground, sand, trees, water, portals ...); two realms (a sword cultivator; the Dao of
+  the Sword, which cuts time and space too); five unlike abilities in each; in realm II, 1-3 are super versions of
+  realm I's 1-3 (animation and effects must show it), 4-5 are new; the interface changes while the Sword is chosen.
+  Asked whether the folk should be spared, the owner answered (03:15 UTC): "No cut them and they are highly
+  aggressive to alot of powers make the only react to powers that can forsure be blamed to me from there field of
+  awareness things like mist and other stuff are not mine same for lighting and stuff unless I start flying which
+  proves I have powers". So the Sword cuts people and animals too (cleanly, no gore), and a new package folk-blame
+  reworks whom the folk blame. The first design run (wf_1f498b10-778) was stopped five minutes in and restarted
+  with this.
+  **Design workflow wf_3d108d24-650** (map the code, three designs, judges, spec, sceptics, revision) writes
+  tools/workflows/sword/DESIGN.md and the briefs tools/workflows/r5-prompts/sword-common.txt, sword-<package>.txt.
+  When it ends: read them, commit, start one session per package (branches ccr-b27f577a-uc4k9k-sword-<package>).
 - **Then:** review each branch (tools/workflows/review-branch.js), merge (storm and the wide packages touch
   powers.js in different branches of one if-chain), regression, publish, tell the owner in plain words.
 
@@ -63,7 +168,7 @@ The full record is NOTES.md, "Sand and snow back to 5 ms, the powers mark the cl
 
 | package | session | branch | job |
 |---|---|---|---|
-| sand-verify | session_01R5Brhzhvw5vkJBjHV8VupT | ccr-b27f577a-uc4k9k-sand-verify | prove the sand fix: GRANULAR == 222, rest-ab on every place/level, rehearsals |
+| sand-verify | session_01R5Brhzhvw5vkJBjHV8VupT | ccr-b27f577a-uc4k9k-sand-verify | DONE, merged (notes/sand-verify.md): the fix is right, no source change. GRANULAR is byte-identical to 222's; rest-ab bit-identical everywhere; rehearsals clean. Two things to remember: the software GPU's timestamps DID show sand +38 % at 426 (so time stages here before and after); 'ground state' is about 60 % slower than 222 on the software GPU at 426 and now, though the phone showed 2.4 -> 2.51 ms: watch it in the next phone report. If the phone still shows sand slow: try ?tex16 |
 | cloud-marks | session_01R5BrhzACD31DCFTKirbZAS | ccr-b27f577a-uc4k9k-cloud-marks | told to merge f36d6f3, then: no-compile and place-change with a power stamping, pictures at 1/3/5 min and from flight, marked-vs-plain cost ratio, rectangle painting if the ratio is over 1.1 |
 | regression | session_01R5Bri2hZujvNvXw5MqNKeA | ccr-b27f577a-uc4k9k-regression | still-ab vs 426, no-compile, place-change, rehearsals, costs (on 43c405f: rerun the cloud parts on f36d6f3) |
 | cloud-light | session_01R5Bri1nfxds7WtanPg7eJA | ccr-b27f577a-uc4k9k-cloud-light | DONE, nothing shipped: no cheaper sunlight met the bar (>= 0.1 ms, no visible change). Its counts and pictures are in notes/cloud-light.md (merged). Where the reads go: the weather read at every step in the slab, 10-30 a ray; skipping empty sky would be its own package |
