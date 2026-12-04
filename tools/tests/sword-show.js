@@ -67,7 +67,7 @@ const V = {
   async phantom() {
     clear(); view(yaw0, 0.05, 7, 0.4);
     const a = ahead(40, -150), b = ahead(250, 450); a[1] += 1; b[1] += 1;
-    fx(FX_PHANTOM, 0.3, 2, 0, a, b); fx(FX_SLASH, 0.3, 2, 1.5, a, b);
+    fx(FX_PHANTOM, 0.42, 2, 0, a, b); fx(FX_SLASH, 0.3, 2, 1.5, a, b);
     await swing(2, 1, 0.45); await shot('phantom');
   },
   async arcs() {
@@ -75,22 +75,22 @@ const V = {
     const c = [pl.x, pl.y + 1.1, pl.z], b0 = Math.atan2(fwd()[1], fwd()[0]);
     fx(FX_ARC, 0.32, 1, 0.5, c, [8, b0 - 1.4, 2.8], [0.5, 0, 0]);
     await swing(1, 2, 0.55); await shot('crescent');
-    clear(); view(yaw0, 0.35, 26, 0.2);
-    const c2 = [pl.x, pl.y + 25, pl.z];
-    fx(FX_ARC, 0.5, 2, 3, c2, [60, b0 - 2.2, 4.4], [3, 0, 0]);
-    fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 25, pl.z], [60, 0, 0]);
+    clear(); view(yaw0, 0.75, 40, 0.2);
+    const c2 = [pl.x, pl.y + 4, pl.z];
+    fx(FX_ARC, 0.5, 2, 3, c2, [40, b0 - 2.2, 4.4], [3, 0, 0]);
+    fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 4, pl.z], [40, 0, 0]);
     const f = fwd(), r = right();
-    fx(FX_SPARKS, 0.3, 2, 3, [pl.x + f[0] * 60 - r[0] * 30, pl.y + 25, pl.z + f[1] * 60 - r[1] * 30], [pl.x + f[0] * 60 + r[0] * 30, pl.y + 25, pl.z + f[1] * 60 + r[1] * 30], [0, 0, 0], 0.7);
+    fx(FX_SPARKS, 0.3, 2, 3, [pl.x + f[0] * 40 - r[0] * 20, pl.y + 4, pl.z + f[1] * 40 - r[1] * 20], [pl.x + f[0] * 40 + r[0] * 20, pl.y + 4, pl.z + f[1] * 40 + r[1] * 20], [0, 0, 0], 0.7);
     await swing(2, 2, 0.55); await shot('leveller');
   },
   // twelve gold swords in a turning ring 12 m round a point that runs across 40 m ahead
   async swords() {
-    clear(); view(yaw0, 0.25, 8, 0.2);
+    clear(); view(yaw0, 0.1, 8, 0.2);
     for (let k = 0; k <= 12; k++) {
       sw.nFx = 0;
-      const c = ahead(40, -20 + k * 2.5), t = k / 30 * 1.5 * Math.PI * 2;
+      const c = ahead(28, -20 + k * 2.5), t = k / 30 * 1.5 * Math.PI * 2;
       for (let i = 0; i < 12; i++) {
-        const a = t + i / 12 * Math.PI * 2, x = c[0] + Math.cos(a) * 12, z = c[2] + Math.sin(a) * 12, y = g.map.solidAt(x, z) + 3;
+        const a = t + i / 12 * Math.PI * 2, x = c[0] + Math.cos(a) * 12, z = c[2] + Math.sin(a) * 12, y = g.map.solidAt(x, z) + 7;
         fx(FX_FLYING, 0.5, 2, 0, [x, y, z], [x, y - 2, z + 0.01]);
       }
       sw.pose.set([1, 0.5, 7, 2]); await frame(1);
@@ -125,6 +125,36 @@ const V = {
     fx(FX_HALFRIM, 0.35, 2, 0, c, [c[0] - f[0] * 3, c[1], c[2] - f[1] * 3], [5, 0, 0], 0.2);
     const a = ahead(6), b = ahead(24); a[1] += 1; b[1] += 1; fx(FX_SLASH, 0.3, 1, 0.3, a, b);
     await swing(1, 1, 0.6); await shot('portal');
+  },
+  // the costs: the GPU's own stopwatch on the picture and the post pass ('to screen'), alternating rounds of ?n frames
+  // (default 16): no Sword at all; the Sword idle (sword in the hand, no light); a rift's seam with the grey; and
+  // twenty instances of light with the seam. And the counts of each (passes, draws: idle must add none).
+  async cost() {
+    const T = E.timer, names = T ? T.names || [] : [], iP = names.indexOf('pass: picture'), iF = names.indexOf('pass: to screen');
+    const n = +(prm.get('n') || 16), rounds = +(prm.get('rounds') || 3), acc = {};
+    view(yaw0, 0.15, 6, 0.3);
+    const a = ahead(50, -60), b = ahead(50, 60), y = (a[1] + b[1]) / 2;
+    const setups = {
+      none() { g.world.sword = undefined; },
+      idle() { g.world.sword = sw; clear(); },
+      seam() { g.world.sword = sw; clear(); sw.post.set([0.8, 0.65, a[0], a[2], b[0], b[2], 0.02, y]); },
+      light() {
+        g.world.sword = sw; clear(); sw.post.set([1, 0, a[0], a[2], b[0], b[2], 0.02, y]);
+        for (let k = 0; k < 20; k++) fx(k % 10 === 7 ? 0 : k % 10, 0.3, 2, 1, ahead(20 + k, -10), ahead(40 + k, 10), [5, 30, 0], k / 20);
+      },
+    };
+    const onR = T ? T.onResult : null;
+    for (let r = 0; r < rounds; r++) for (const [name, set] of Object.entries(setups)) {
+      set(); await frame(3);
+      const c = acc[name] ??= { pic: 0, post: 0, k: 0, passes: 0, draws: 0 };
+      if (T) T.onResult = (f, ms) => { c.pic += ms[iP] || 0; c.post += ms[iF] || 0; c.k++; };
+      await frame(n); await new Promise(r2 => setTimeout(r2, 300));
+      if (T) T.onResult = onR;
+      c.passes = E.counts.passes; c.draws = E.counts.draws;
+    }
+    g.world.sword = sw;
+    out.cost = Object.fromEntries(Object.entries(acc).map(([k, c]) => [k, { picture: +(c.pic / Math.max(c.k, 1)).toFixed(3), post: +(c.post / Math.max(c.k, 1)).toFixed(4), frames: c.k, passes: c.passes, draws: c.draws }]));
+    out.cost.timer = !!T;
   },
   // with no Sword object at all: the counts (the picture is still-ab's to compare)
   async none() { clear(); g.world.sword = undefined; view(yaw0, 0.15, 4.5, 1.2); await frame(3); await shot('none'); g.world.sword = sw; },

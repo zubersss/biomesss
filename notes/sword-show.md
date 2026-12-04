@@ -49,7 +49,32 @@ sword-core and sword-ground. Written as the work goes.
 
 ## Interface for the clouds
 
-(see below, filled in as built)
+For clouds-new, which keeps reading this (and for anyone who replaces `engine._cloudEdits`):
+
+- **What the Sword stamps.** sword-core lists burn stamps in `sword.stamps` (Float32Array(64 x 4): x, z in window
+  metres, R in metres, burn per second at the middle) and `sword.nStamps`; each lives 2 s (the core ages them out).
+  - Lines up to the sky (Heaven Splitter, the Ten-Thousand Swords' path, the Space Cut's rift): a stamp every 120 m
+    along the line inside the window, R 160 m, burn 1.5 /s.
+  - A Mountain Leveller whose plane is at least `cloudBase` - 280 m: stamps round its rim every 120 m and over its disc
+    on a 240 m grid, nearest the player first, at most 64.
+  - Realm I never reaches the clouds.
+- **How it reaches the clouds today.** In `engine._cloudEdits`, after every other power's stamps (and the black hole's
+  and the storm's), at most 4 of the Sword's stamps a frame go through `this._editStampAt(x, z, R, burn, 0, 0)`, so at
+  least 8 of the 12 places (`EDIT_STAMPS`) stay the other powers'. They take turns: the turn (`engine._swordTurn`)
+  moves on by the number placed only on frames that paint (`ed.run`), so no stamp is skipped; each is placed with its
+  burn x (stamps listed / stamps placed), so its burn per second over its turns is the core's. Frames that paint come
+  every 0.06 s while anything adds to the map.
+- **Half-plane time.** The kind-16 branch is `else if (kind === 16 && still)`: a Time Cut's stop (a time brush with
+  dx, dz set: it acts only beyond its line) neither heals the marks nor ages them as a disc. The Sword greys its own
+  side through the post seam instead.
+- **The cloud base.** `engine.cloudBase` is set in `_skyUniforms` to the base the clouds are drawn at (window y);
+  main.js copies it each frame into `sword.cloudBase` (sword-core). clouds-new: please keep setting
+  `engine.cloudBase` (or tell the coordinator the new name).
+- **A request to clouds-new: a narrow line stamp.** The marks map's texels are 64 m (`EDIT_TEXEL`), so a lane burnt by
+  a chain of round stamps can be no cleaner than about two texels (some 130 m), with scalloped rims. A cut through the
+  clouds wants a straight, narrow lane: a stamp kind that takes a segment (x0, z0, x1, z1, half-width, burn) and burns
+  a capsule, at a finer texel near the line or as an analytic lane read by the march, would make Heaven Splitter's
+  cloud lane as exact as its cleft. Until then the Sword uses the round stamps above.
 
 ## Interface changes
 

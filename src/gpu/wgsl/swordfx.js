@@ -54,7 +54,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     let copy = seg / 8u;
     if (copy > 0u && detail > 0.5) { return off(); }
     t = (f32(seg % 8u) + select(0.0, 1.0, cn == 1u || cn == 4u || cn == 5u)) / 8.0;
-    let L = distance(P0.xyz, P1.xyz); let H = clamp(L * 0.06, 4.0, 60.0);
+    let L = distance(P0.xyz, P1.xyz); let H = clamp(L * 0.04, 3.0, 40.0);
     let lag = f32(copy) * 0.1;
     let land = smoothstep(0.0, 0.5, age - lag);
     let drop = H * 6.0 * (1.0 - land);
@@ -159,13 +159,13 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
       let up = v.uv.y * 0.5 + 0.5;                   // 0 at the edge, 1 at the spine
       let first = v.q.w < 0.5;
       if (up < 0.07 && first) { return vec4f(0.0, 0.0, 0.0, L); }
-      let body = mix(vec3f(3.2, 3.0, 2.6), vec3f(2.6, 1.7, 0.5), up);
-      return vec4f(body * L * (0.6 + 0.4 * (1.0 - up)), L * select(0.15, 0.4, first));
+      let body = mix(vec3f(2.4, 2.1, 1.5), vec3f(1.6, 0.95, 0.25), up);
+      return vec4f(body * L * (0.5 + 0.5 * (1.0 - up)) * (1.0 - 0.6 * up), L * select(0.06, 0.18, first) * (1.0 - up));
     }
     case 2u: { let a = 1.0 - x; return vec4f(col * a * a * 2.5 * L, 0.0); }
     case 3u: {
-      if (v.q.w < 0.5) { let a = 1.0 - smoothstep(0.2, 1.0, x); return vec4f((vec3f(1.2) * a + col * 3.0 * a) * L, L * a * 0.3); }
-      let a = 1.0 - x; return vec4f(col * a * a * 2.4 * L, 0.0);
+      if (v.q.w < 0.5) { let a = 1.0 - smoothstep(0.2, 1.0, x); return vec4f((vec3f(0.35) * a + col * 1.7 * a) * L, L * a * 0.3); }
+      let a = 1.0 - x; return vec4f(col * a * a * 1.4 * L, 0.0);
     }
     case 4u: {                                       // the rift: a torn lens, black at its core, violet-gold rims, ragged
       let up = (v.uv.y * 0.5 + 0.5) * v.q.w - 3.0;   // metres over the line
