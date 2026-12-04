@@ -226,5 +226,8 @@ stamps through the marks map (sword-show's _cloudEdits lines) still work: the bo
   cloud drawn in front of it, first contact taken from it): the stretches now go in the order the ray meets them.
 - F4: K.y put back with the box's cloud in it (the ground's warming, melt and drying read it; see step 5's note).
 - F5: under a rewind the clouds aloft moved downwind faster: now mv = (horiz TS back - frame) dt.
+- Sword cut counted (cloud-react.js powers=cut, a 60 m column across the cut): 24 -> 23.9 -> 14.5 at 0, 1, 5 s (the drift
+  alone 199 -> 195 -> 183 in its 300 m column): the lane opens.
 - F6: the rim lumps' tile (760 m) did not divide the frame's wrap (6144 m): now 768 m.
 - The other four (Reset refill, band top and gather, closures, ?oldclouds) were already fixed by my own review.
+- Picture after these fixes: notes/clouds-new/final-prairie-a600.jpg (600 m over the prairie: the land and the heaps round it, no grey screen; regression-439's case).
