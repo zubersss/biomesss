@@ -2474,7 +2474,12 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   // grass and loose things brushed aside where the player passes
   // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
   let brushed = max(f0.w * exp(-dt / 90.0), falloff(distance(q, U.foot.xy), 0.7) * U.c1.x);
-  textureStore(oFi, p, vec4f(tread, hgt, vel, brushed));
+  // (both fades take off less each step than a 16-bit float can hold near 1: plain rounding either keeps a print and a
+  // trail for ever or takes a whole step off each time, as the GPU happens to round. So they are rounded at random, as
+  // the ground's own fields are (dither16); what is left below 0.002 is let go to nothing)
+  var treadS = 0.0; if (tread > 0.002) { treadS = dither16(tread, cellRand(p, 71u)); }
+  var brushedS = 0.0; if (brushed > 0.002) { brushedS = dither16(brushed, cellRand(p, 72u)); }
+  textureStore(oFi, p, vec4f(treadS, hgt, vel, brushedS));
 }
 `;
 
