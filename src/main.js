@@ -81,6 +81,7 @@ const sword = powers.sword;
 // the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
 const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
 let dashWas = false;
+camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
@@ -91,8 +92,14 @@ powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
 let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
-const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
-let portalWait = 0;           // a moment after passing through a hole of space before it can take the player again
+const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
+let portalWait = 0;           // a moment after passing through a doorway of space before it can take the player again
+// The player's side of each doorway (m in front of it; NaN: not known yet), and of the camera's eye; the doorways'
+// count when they were taken. camVia: the doorway the player has gone through while the camera, behind them, has not
+// yet (-1: none): it then follows where the player would be on its side (the player carried back), until its own eye
+// crosses (or, failing that, a few seconds), and is carried then. viaT: how long it has waited.
+const portalSide = [NaN, NaN], camSide = [NaN, NaN]; let portalGen = -1, camVia = -1, viaT = 0;
+const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: undefined, speed: 0, altitude: 0 };   // (the player as the camera follows them meanwhile)
 // What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
 // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
 const leap = { how: '', x: 0, y: 0, z: 0 };
@@ -122,6 +129,62 @@ function setPlace(meta) {
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
   // the place's own weather, about which the day's weather turns
   world.windBase = [meta.wind[0], meta.wind[1]]; weather.gust = w.gust; weather.cloud = w.cloudiness; weather.clock = 0; world.drift.fill(0);
+}
+// The player as the camera follows them while it is still on the near side of a doorway they have gone through:
+// carried back through it (one object, rewritten).
+function viaPlayer() {
+  const c = powers.portalCarry(1 - camVia, player.x, player.y, player.z, player.vx, player.vz), o = camPlayer;
+  o.x = c.x; o.y = c.y; o.z = c.z; o.yaw = player.yaw + c.turn; o.flying = player.flying; o.flyBlend = player.flyBlend;
+  o.airSpeed = player.airSpeed; o.speed = player.speed; o.altitude = player.altitude;
+  return o;
+}
+// The doorways of space: whoever crosses one from its front, inside the oval, comes out of the front of the other,
+// turned as the pair turns, going on as they were going (their speed kept, their height over the ground carried), and
+// the camera after them: carried at once if it is near, or when its own eye crosses (the picture through the doorway
+// showing the player meanwhile), so that the view goes on without a jump.
+function portalPassage(dt) {
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  // (doorways made anew, or gone, while the camera is still behind: it is put behind the player at once, facing as
+  // they face, since the pair it would be carried by is no more)
+  const gone = powers.portals[7] < 1 || powers.portals[3] <= 0;
+  if (powers.portalGen !== portalGen || camVia >= 0 && gone) {
+    portalGen = powers.portalGen; portalSide[0] = portalSide[1] = camSide[0] = camSide[1] = NaN;
+    if (camVia >= 0) { camVia = -1; camera.snap(player); camera.update(0, 0, 0, player, aspect, heightAt); }
+    camera.wallK = -1;
+  }
+  // (the eye kept in front of the doorway just come out of until the player is well away from it, or behind it)
+  if (camera.wallK >= 0) { const sp = powers.portalSide(camera.wallK, player.x, player.z); if (sp > 12 || sp < -1) camera.wallK = -1; }
+  // the camera still behind: carried when its eye crosses the doorway's plane (in the oval or over it: it is chasing
+  // the player through), or when the doorway is shut, or after 4 s
+  if (camVia >= 0) {
+    viaT += dt;
+    const k = camVia, s1 = powers.portalSide(k, camera.x, camera.z);
+    if (camSide[k] > 0 && s1 <= 0 || !powers.portalOpen(k) && !powers._hold || viaT > 4 || s1 < -2) {
+      const c = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0);
+      camera.carry(c.turn, c.x, c.y, c.z); camVia = -1; camera.wallK = 1 - k;
+      camera.update(0, 0, 0, player, aspect, heightAt);
+    }
+    camSide[k] = s1;
+  }
+  for (let k = 0; k < 2; k++) {
+    const s1 = powers.portalSide(k, player.x, player.z), s0 = portalSide[k];
+    portalSide[k] = s1;
+    if (portalWait > 0 || camVia >= 0 || !powers.portalCross(k, s0, s1, player.x, player.y + 0.9, player.z)) continue;
+    if (!leap.how) { leap.how = 'portal'; leap.x = player.x; leap.y = player.y; leap.z = player.z; }
+    const c = powers.portalCarry(k, player.x, player.y, player.z, player.vx, player.vz);
+    const x = Math.max(8, Math.min(map.size - 8, c.x)), z = Math.max(8, Math.min(map.size - 8, c.z)), g = map.solidAt(x, z);
+    player.x = x; player.z = z; player.vx = c.vx; player.vz = c.vz; player.yaw += c.turn;
+    player.y = Math.max(c.y, g); if (!player.flying && player.y < g + 0.5) { player.y = g; }
+    engine.sim.jumpTo(x, z); sound.whoosh(1); events.mark('through a portal'); portalWait = 0.3;
+    portalSide[0] = powers.portalSide(0, x, z); portalSide[1] = powers.portalSide(1, x, z);
+    // the camera: already past the doorway's plane (the player turned to look back): carried with the player; still
+    // in front of it, however near, it follows the player carried back until its own eye crosses (carried now, a
+    // point in front of the way in would land behind the way out, looking at its back)
+    const sc = powers.portalSide(k, camera.x, camera.z);
+    if (sc <= 0) { const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0); camera.carry(f.turn, f.x, f.y, f.z); camera.wallK = 1 - k; camera.update(0, 0, 0, player, aspect, heightAt); }
+    else { camVia = k; viaT = 0; camSide[k] = sc; }
+    break;
+  }
 }
 function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
 // The sun put at another height (el, radians; on the same bearing as the place's own): the light comes through more
@@ -409,7 +472,9 @@ function frame(t, interval) {
     // (a flyer's own flight steadies them there; this is for those carried up)
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
   const wasFlying = player.flying;
-  player.update(dt, input, camera.yaw, around, camera.pitch);
+  // (while the camera is still on the far side of a doorway the player has gone through, the stick works the way
+  // the camera looks carried through the doorway)
+  player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
   if (player.flying !== wasFlying) {
     events.mark(player.flying ? 'take off' : 'stop flying');
     if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing to land', 6000); }
@@ -431,7 +496,7 @@ function frame(t, interval) {
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
   camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
   camera.fovScale = sword.cam[0]; camera.pull = sword.cam[1];
-  camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   // (the Sword aims at folk, houses, trunks and carved ground too)
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBase ?? Infinity;
@@ -472,6 +537,7 @@ function frame(t, interval) {
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
   const moveTo = (x, z, how) => {
+    camVia = -1; camera.wallK = -1;        // (a blink ends the camera's following through a doorway: it is snapped to the player below)
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
     if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
@@ -483,20 +549,7 @@ function frame(t, interval) {
   // a fall of 8 m into the Sword's open rift: out at its far end, 10 m above the ground there
   { const out = sword.riftFall(player.x, player.y, player.z); if (out) { moveTo(out[0], out[1], 'portal'); player.y = map.solidAt(player.x, player.z) + 10; player.onGround = false; events.mark('through the rift'); } }
   portalWait = Math.max(0, portalWait - dt);
-  // (only near the ground: flying high over a portal does not take the player through it)
-  if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
-    const to = powers.throughPortal(player.x, player.z);
-    if (to) {
-      // out a little beyond the middle of the way out, the way the player was going (or facing), so as not to land
-      // on its rim; thrown up out of it as fast as they fell in, and a little more: a fall into one is a leap out of
-      // the other
-      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
-      const vy = player.vy;
-      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5, 'portal');
-      player.vy = Math.max(0, -vy) + 4; player.y += 0.3; player.onGround = false;
-      portalWait = 1.2; events.mark('through a portal');
-    }
-  }
+  portalPassage(dt);
   // what the newer powers show: bolts, mist (and the height of its floors: the ground, or as high as the lift has
   // carried it), a bolt's flash, the holes of space; and what is heard of them
   fx.bolts = powers.bolts; fx.fogs = powers.fogs; fx.flash = powers.flash;
@@ -509,8 +562,9 @@ function frame(t, interval) {
   { const pt = powers.portals, o = fx.portals; o.fill(0);
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
-      o[0] = pt[0]; o[1] = map.solidAt(pt[0], pt[1]); o[2] = pt[1]; o[3] = r;
-      if (pt[7] > 0) { o[4] = pt[4]; o[5] = map.solidAt(pt[4], pt[5]); o[6] = pt[5]; o[7] = r; }
+      o[0] = pt[0]; o[1] = pt[10]; o[2] = pt[1]; o[3] = r;
+      if (pt[7] > 0) { o[4] = pt[4]; o[5] = pt[11]; o[6] = pt[5]; o[7] = r; }
+      fx.portalYaw[0] = pt[8]; fx.portalYaw[1] = pt[9];
     }
     fx.linked = pt && pt[7] > 0 ? 1 : 0; }
   fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] > 0;
@@ -647,7 +701,7 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => { camVia = -1; camera.wallK = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
       title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,

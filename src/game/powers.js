@@ -20,8 +20,10 @@
 //   Bloom    everything grows back, even burnt trees growth runs out that way                         a burst of bloom
 //   Time     time runs slow over the area            away or sideways: fast forward                   time stops there
 //                                                    toward you: rewind (drawn back to how it was)    for three seconds
-//   Space    a portal opens (the next one held is    a pair of portals, the exit that far away        a blink: you are
-//            its exit: in at one, out at the other)                                                   at the aim at once
+//   Space    a doorway stands up at the aim, facing  a pair of doorways: the way in faces you, the    a blink: you are
+//            you (the next one held is its exit:     way out stands that far off and faces on that    at the aim at once
+//            in at the front of one, out of the      way (walk straight in, walk straight on out)
+//            front of the other)
 //
 // How much of the power is used: slid, it is how far the thumb has slid (just past the still zone: so little that
 // things barely stir, fire only smokes, water trickles; at the rim: all of it). Not slid, it builds up while held,
@@ -127,6 +129,12 @@ const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mi
 export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, tap: 0.75, rim: 0.35, rimMost: 250, rimSent: 100, front: 1.5, lead: 150,
   clears: 2, open: 2, shut: 0.15, dense: 0.066, denser: 0.154, deep: [15, 30], felt: 0.3 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
+// A portal is an upright doorway: an oval TALL x its half-width high, standing on the ground under its middle with
+// SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
+// facing its yaw (its front looks along (sin yaw, -cos yaw), as the player's heading does). What the simulation
+// carries (water, sand, air) goes through a disk of DISK x the half-width round each foot.
+export const PORTAL_STEP = 6;       // m: the most a crossing may cover in one frame (180 m/s at 30 frames a second)
+export const PORTAL_TALL = 2.2, PORTAL_SINK = 0.1, PORTAL_DISK = 0.6;
 // Storms. most: how many at once (each holds one of the eight brushes for its gusts, and the simulation drives four
 // winds at most: one is left for the power being held). low: the strength one starts at; build: seconds held from
 // that to full. life: seconds it lives once let go, for one let go at once and for a full one; it weakens over the
@@ -202,9 +210,12 @@ export class Powers {
     this._mid = 0;                            // the middle of the map (the whole map's fog lies about it)
     this.windAt = (x, z, out = [0, 0]) => { out[0] = 0; out[1] = 0; return out; };   // the weather's wind at a spot, m/s (the game sets this; out: written into)
     this._w = [0, 0];                         // (one array the per-frame callers of windAt write into: no garbage)
-    // the portals: entrance x, z, radius (both), how far open 0..1 | exit x, z, seconds left, 1 when there are two.
-    // The exit is a whole number of map cells from the entrance: portalCells is that offset (di, dj)
-    this.portals = new Float32Array(8); this.portalCells = [0, 0];
+    // the portals: entrance x, z, half-width (both), how far open 0..1 | exit x, z, seconds left, 1 when there are two
+    // | the entrance's facing, the exit's facing (yaw, radians), the ground under the entrance's foot, under the exit's.
+    // The exit is a whole number of map cells from the entrance: portalCells is that offset (di, dj). portalGen
+    // counts the portals made (a reader that keeps a side of each knows to start again when it changes).
+    this.portals = new Float32Array(12); this.portalCells = [0, 0]; this.portalGen = 0;
+    this._carry = { x: 0, y: 0, z: 0, vx: 0, vz: 0, turn: 0, dy: 0 };     // (portalCarry's answer: one object, rewritten)
     this._ends = []; this._pr = 0; this._plife = 0; this._hold = null;      // (the ends, oldest first: [0] the entrance)
     this.blink = null;                        // where the player blinks to, on the frame of the tap: { x, z }
     this._next = 0;                           // seconds until the next puff of mist
@@ -234,6 +245,7 @@ export class Powers {
     for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; }
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
+    for (const o of this._fogs) { o.px -= dx; o.pz -= dz; }
     for (const o of [...this._bolts, ...this._fogs, ...this._banks, ...this._clears, ...this._ends, ...this.thunder, ...this._storms]) { o.x -= dx; o.z -= dz; }
     for (let i = 0; i < BANK.most; i++) { this.banks[i * 4] -= dx; this.banks[i * 4 + 1] -= dz; }
     for (let i = 0; i < BANK.clears; i++) { this.clears[i * 4] -= dx; this.clears[i * 4 + 1] -= dz; }
@@ -303,6 +315,52 @@ export class Powers {
     const t = this._time || (this._time = { scale: 1, rewind: 0 }); t.scale = scale; t.rewind = Math.min(1, rewind);
     return t;
   }
+  // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
+  // How far (m) a spot lies in front of portal k (behind: below 0). Unchanged by a window move.
+  portalSide(k, x, z) {
+    const p = this.portals, o = k * 4, y = p[8 + k];
+    return (x - p[o]) * Math.sin(y) - (z - p[o + 1]) * Math.cos(y);
+  }
+  // Whether the doorway k can take anything through now: both are there, more than half open, and it is not being
+  // held (a doorway dragged about does not sweep things through).
+  portalOpen(k) { const p = this.portals; return p[7] >= 1 && p[3] > 0.5 && !this._hold && k >= 0 && k <= 1; }
+  // Whether something that was s0 in front of doorway k and is now at (x, y, z), s1 in front of it, has gone through:
+  // from its front to its back, inside the oval (y: the height of its middle; undefined: anything low on the ground).
+  portalCross(k, s0, s1, x, y, z) {
+    // (a step across the plane of more than PORTAL_STEP is a jump past it, a blink or a throw, not a passage)
+    if (!(s0 > 0 && s1 <= 0) || s0 - s1 > PORTAL_STEP || !this.portalOpen(k)) return false;
+    // (the oval as drawn: smaller while it opens or closes)
+    const p = this.portals, o = k * 4, r = p[2] * (0.25 + 0.75 * Math.min(1, p[3])), yw = p[8 + k];
+    const t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
+    if (y === undefined) return Math.abs(t) < r;
+    const H = PORTAL_TALL * r, h = y - p[10 + k] - (0.5 - PORTAL_SINK) * H;
+    return (t / r) ** 2 + (h / (0.5 * H)) ** 2 < 1;
+  }
+  // Something gone into doorway k at (x, y, z), moving (vx, vz), comes out of the other's front: its place carried
+  // by the pair (turned by turn = the other's facing - this one's + pi, the height by the grounds' difference), its
+  // way turned as much, its speed kept. Writes this._carry and returns it (no garbage).
+  portalCarry(k, x, y, z, vx, vz) {
+    const p = this.portals, a = k * 4, b = (1 - k) * 4, turn = p[9 - k] - p[8 + k] + Math.PI;
+    const c = Math.cos(turn), s = Math.sin(turn), ox = x - p[a], oz = z - p[a + 1], o = this._carry;
+    o.x = p[b] + ox * c - oz * s; o.z = p[b + 1] + ox * s + oz * c;
+    o.dy = p[11 - k] - p[10 + k]; o.y = y + o.dy;
+    o.vx = vx * c - vz * s; o.vz = vx * s + vz * c; o.turn = turn;
+    return o;
+  }
+  // A point aimed at the foot of either doorway (a bolt striking, a puff drifting in): where it comes out (a little
+  // in front of the other's foot, turned as the pair turns), in this._carry; null if it is not in either doorway.
+  portalPoint(x, z) {
+    const p = this.portals; if (!this.portalOpen(0)) return null;
+    for (let k = 0; k < 2; k++) {
+      const yw = p[8 + k], o = k * 4, s = this.portalSide(k, x, z), t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
+      if (s > -0.3 && s < Math.max(1.5, 0.15 * p[2]) && Math.abs(t) < p[2]) {      // (in front: nothing through the back)
+        const c = this.portalCarry(k, x, 0, z, 0, 0), yo = p[9 - k];
+        c.x += Math.sin(yo) * 1.5; c.z -= Math.cos(yo) * 1.5;
+        return c;
+      }
+    }
+    return null;
+  }
   // How time runs for what has one clock for the whole world (the sway of the trees, the ripples on the water, the
   // waves over the grass, the weather, the clouds' drift): time as it is at the eye, each area of bent time counted
   // by how wide it is (one of 60 m or less not at all: only what is in it changes; from 400 m up in full: the eye
@@ -327,14 +385,6 @@ export class Powers {
     }
     // (a stop and a rewind over the same spot: the rewind wins, never faster backward than its own -1.5)
     this.clock.pace = clamp(scale * (1 - rewind) - 1.5 * rewind, -1.5, 8); this.clock.look = look;
-  }
-  // Where something at (x, z) comes out if it has gone into the entrance (null: it has not). Only once both
-  // portals are there and more than half open.
-  throughPortal(x, z) {
-    const p = this.portals;
-    if (p[7] < 1 || p[3] <= 0.5 || hyp(x - p[0], z - p[1]) >= p[2]) return null;
-    const cell = this._cell();
-    return [x + this.portalCells[0] * cell, z + this.portalCells[1] * cell];
   }
 
   // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
@@ -367,7 +417,7 @@ export class Powers {
     const hole = this.hole;
     if (hole.on && hyp(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
     // one that falls in a portal strikes out of the other
-    const out = this.throughPortal(bx, bz); if (out) { bx = out[0]; bz = out[1]; }
+    const out = this.portalPoint(bx, bz); if (out) { bx = out.x; bz = out.z; }
     const y = this._height(bx, bz);
     this._pulse(STRIKE_S, bx, bz, 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
     // and a small ring of force runs out from where it struck
@@ -794,8 +844,14 @@ export class Powers {
       if (lift > 0) p.rise += lift * sdt; else p.rise = Math.max(0, p.rise - sdt);      // (it sinks back at 1 m/s)
       if (press > 0) p.rise = Math.max(0, p.rise - press * sdt);
       p.life -= dt * pace;
-      // into a portal and out of the other
-      const out = this.throughPortal(p.x, p.z); if (out) { p.x = out[0]; p.z = out[1]; }
+      // into a doorway's front and out of the other's (its foot: a puff drifts low)
+      for (let k = 0; k < 2; k++) {
+        if (p.px === undefined || !this.portalOpen(k)) break;
+        if (this.portalCross(k, this.portalSide(k, p.px, p.pz), this.portalSide(k, p.x, p.z), p.x, undefined, p.z)) {
+          const c = this.portalCarry(k, p.x, 0, p.z, p.vx, p.vz); p.x = c.x; p.z = c.z; p.vx = c.vx; p.vz = c.vz; break;
+        }
+      }
+      p.px = p.x; p.pz = p.z;
     }
     this._fogs = this._fogs.filter(p => p.d > 0.005 && p.life > 0);
     this.fogs.fill(0); this.fogRise.fill(0);
@@ -832,6 +888,7 @@ export class Powers {
     const r = linked ? Math.min(this._pr, 0.45 * hyp(b.x - a.x, b.z - a.z)) : this._pr;
     P[0] = a.x; P[1] = a.z; P[2] = r; P[3] = Math.min(a.open, b.open) * clamp(this._plife / PORTAL.close, 0, 1);
     P[4] = b.x; P[5] = b.z; P[6] = this._plife; P[7] = linked ? 1 : 0;
+    P[8] = a.yaw; P[9] = b.yaw; P[10] = this._height(a.x, a.z); P[11] = this._height(b.x, b.z);
     this.portalCells[0] = linked ? b.di : 0; this.portalCells[1] = linked ? b.dj : 0;
   }
 
@@ -1005,18 +1062,21 @@ export class Powers {
       } else if (i === SPACE) {
         this._clear(0);
         if (hasDir) {
-          // a pair: the entrance at the aim, the exit that far off the way it is sent (15 m to 150 m)
+          // a pair: the entrance at the aim, facing the eye; the exit that far off the way it is sent (15 m to 150 m),
+          // facing on that way (so that walking straight in at the front of one walks straight on out of the other)
           this.form = 'Portal pair';
-          if (this._hold !== 'pair') { this._ends = [{ x: mx, z: mz, open: 0 }, { x: mx, z: mz, open: 0 }]; this._hold = 'pair'; }
+          if (this._hold !== 'pair') { this._ends = [{ x: mx, z: mz, open: 0, yaw: 0 }, { x: mx, z: mz, open: 0, yaw: 0 }]; this._hold = 'pair'; this.portalGen++; }
           const a = this._ends[0], far = 15 + 135 * ch;
-          a.x = mx; a.z = mz; this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
+          a.x = mx; a.z = mz; a.yaw = camYaw + Math.PI; this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
+          this._ends[1].yaw = Math.atan2(dx, -dz);
           this._pr = Math.min(R, PORTAL.most);
         } else {
           // one portal opens at the aim, wider the longer it is held. The next one held is its exit; after that
           // each new one takes the place of the older of the two
           this.form = 'Portal';
-          if (this._hold !== 'one') { if (this._ends.length >= 2) this._ends.shift(); this._ends.push({ x: mx, z: mz, open: 0 }); this._hold = 'one'; }
-          const e = this._ends[this._ends.length - 1];
+          // (each faces the eye as it stands while it is made: its front toward the player)
+          if (this._hold !== 'one') { if (this._ends.length >= 2) this._ends.shift(); this._ends.push({ x: mx, z: mz, open: 0, yaw: 0 }); this._hold = 'one'; this.portalGen++; }
+          const e = this._ends[this._ends.length - 1]; e.yaw = camYaw + Math.PI;
           if (this._ends.length === 2) this._exit(e, this._ends[0], mx, mz, mapSize); else { e.x = mx; e.z = mz; }
           this._pr = Math.min(R, PORTAL.most) * (0.4 + 0.6 * ch);
           ringR = this._pr;

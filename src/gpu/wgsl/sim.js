@@ -1,3 +1,4 @@
+import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -67,7 +68,8 @@ struct Sim {
   fogs : array<vec4f, 8>,        // puffs of fog the mist power has laid: x, z, radius, how thick 0..1 where it touches the ground (0: none;
                                  // below nought: a clearing in a bank of fog)
   more : vec4f,                  // 1 while there is anywhere: x the time power, y a bolt or a ring of force, z bloom, w fog
-  portal : array<vec4f, 2>,      // the space power's portals: entrance x, z, radius, how far open 0..1 | exit x, z; the exit's
+  portal : array<vec4f, 2>,      // the space power's doorways: entrance x, z, the radius of the disk at its foot that is carried (PORTAL_DISK x
+                                 // the doorway's half-width), how far open 0..1 | the entrance's facing, the exit's (yaw); the exit's
                                  // offset from the entrance in whole cells x, z (what falls into the one comes out of the other)
   drift : vec4f,                 // how far the waves over grass and water have travelled (x, z, m) | how far the prevailing wind
                                  // has blown (x, z, m): summed a frame at a time, so a pattern carried by them moves smoothly
@@ -1654,6 +1656,27 @@ fn surface(q : vec2f) -> vec4f {
   let depth = bil(tD, q).r;
   return vec4f(bil(tH, q).r + depth, depth, textureSampleLevel(tV, sLin, q / (U.a.z * U.a.w), 0.0).xy);
 }
+// A particle going from p0 to p1 (moving v) through doorway k (0 the way in, 1 the way out): where it comes out of
+// the other (xyz) and 1 in w if it crossed from the doorway's front inside its oval this step, else w 0.
+fn portalPass(p0 : vec3f, p1 : vec3f, v : vec3f, k : f32) -> vec4f {
+  let off = U.portal[1].zw * U.a.z; let a = U.portal[0].xy + off * k; let b = U.portal[0].xy + off * (1.0 - k);
+  let ya = select(U.portal[1].x, U.portal[1].y, k > 0.5); let yb = select(U.portal[1].y, U.portal[1].x, k > 0.5);
+  let n = vec2f(sin(ya), -cos(ya)); let t = vec2f(cos(ya), sin(ya));
+  let s0 = dot(p0.xz - a, n); let s1 = dot(p1.xz - a, n);
+  if (!(s0 > 0.0 && s1 <= 0.0)) { return vec4f(0.0); }
+  let r = U.portal[0].z / ${PORTAL_DISK}; let H = ${PORTAL_TALL} * r; let ga = surface(a).x;
+  let along = dot(p1.xz - a, t) / r; let up = (p1.y - ga - ${(0.5 - PORTAL_SINK).toFixed(3)} * H) / (0.5 * H);
+  if (along * along + up * up >= 1.0) { return vec4f(0.0); }
+  let turn = yb - ya + 3.14159265; let c = cos(turn); let s = sin(turn); let o = p1.xz - a;
+  let q = b + vec2f(o.x * c - o.y * s, o.x * s + o.y * c);
+  return vec4f(q.x, p1.y - ga + surface(b).x, q.y, 1.0);
+}
+// A way (v) turned as doorway k turns it.
+fn portalTurn(v : vec3f, k : f32) -> vec3f {
+  let ya = select(U.portal[1].x, U.portal[1].y, k > 0.5); let yb = select(U.portal[1].y, U.portal[1].x, k > 0.5);
+  let turn = yb - ya + 3.14159265; let c = cos(turn); let s = sin(turn);
+  return vec3f(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+}
 
 // A whirl as a particle feels it: drawn to the wall of a funnel (narrow at the ground, widening with height),
 // carried round it, and up. q: where it is on the map; hag: how high above the ground.
@@ -1735,12 +1758,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       // (motes of growth only where it is still growing: they glitter at the spreading front and die away as the flowers
       // fill in; left on over a field in full bloom they read as a pale disc laid on the land)
       if (motes > 0.0) { motes *= (1.0 - smoothstep(0.3, 0.5, textureSampleLevel(tB, sLin, uv, 0.0).x)) * (1.0 - step(0.05, sf.y)); }
-      // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
+      // a ring of force raises dust as it runs; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
-      if (U.portal[0].w > 0.0) {
-        let ra = abs(distance(q, U.portal[0].xy) / max(U.portal[0].z, 0.5) - 0.92); let rb = abs(distance(q, U.portal[1].xy) / max(U.portal[0].z, 0.5) - 0.92);
-        glints += U.portal[0].w * (1.0 - smoothstep(0.0, 0.06, min(ra, select(9.0, rb, U.portal[1].z != 0.0 || U.portal[1].w != 0.0)))) * 0.35;
-      }
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
       let blades = grassHere * max(length(wnd.xy) - 15.0, 0.0) * 0.06;
       var w : array<f32, 16>;
@@ -1915,10 +1934,11 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
   if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
-  // through a portal: what comes near the ground at the entrance comes out at the exit, thrown up
-  if (U.portal[0].w > 0.5 && (U.portal[1].z != 0.0 || U.portal[1].w != 0.0) && distance(pos.xz, U.portal[0].xy) < U.portal[0].z && pos.y < sf.x + 4.0) {
-    pos = vec3f(pos.x + U.portal[1].z * U.a.z, 0.0, pos.z + U.portal[1].w * U.a.z);
-    pos.y = surface(pos.xz).x + 0.6; v = vec3f(v.x * 0.5, abs(v.y) + 5.0, v.z * 0.5);
+  // through a doorway: what crosses one from its front, inside the oval, comes out of the other's front, turned as
+  // the pair turns, its speed kept
+  if (U.portal[0].w > 0.5 && (U.portal[1].z != 0.0 || U.portal[1].w != 0.0)) {
+    let pa = portalPass(pt.pos, pos, v, 0.0); let pb = portalPass(pt.pos, pos, v, 1.0);
+    if (pa.w > 0.5) { pos = pa.xyz; v = portalTurn(v, 0.0); } else if (pb.w > 0.5) { pos = pb.xyz; v = portalTurn(v, 1.0); }
   }
   if (gone) { life = 0.0; }
   if (burntUp) { life = min(life, 0.25); }

@@ -1,7 +1,8 @@
 import { FRAME, SKY } from './common.js';
+import { PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
 // Bolts of lightning and the rims of the holes of space: bright streaks drawn as ribbons that face the eye, added to
 // the picture. Instances 0..3: the bolts' cores (white, thin); 4..7: their glow (blue, wide); 8, 9: the rims of the
-// way in (violet) and the way out (teal), a ring standing just off the ground; 10, 11: their wide soft glow.
+// way in (violet) and the way out (teal), an upright oval standing on the ground, facing its way; 10, 11: their wide soft glow.
 // Every instance is one triangle strip of 2 x (SEG + 1) corners (a ring's last corner meets its first).
 export const STREAK_SEG = 28;
 export const STREAKS = /* wgsl */`
@@ -34,13 +35,17 @@ fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
     if (ii < 4u) { width = 0.35; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick; }
     else { width = 3.2; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick; }
   } else {
-    // a hole of space: a ring of light round its rim, turning slowly, brighter where it is linked to the other
+    // a doorway of space: a ring of light round its upright oval (its foot sunk a little into the ground), turning
+    // slowly, brighter where it is linked to the other
     let w = ii - 8u; let h = F.portals[w % 2u];
     if (h.w <= 0.0) { return o; }
+    let yaw = select(F.worldx[1].x, F.worldx[1].y, (w % 2u) == 1u);
+    let across0 = vec3f(cos(yaw), 0.0, sin(yaw)); let H = ${PORTAL_TALL} * h.w;
+    let mid = vec3f(h.x, h.y + ${(0.5 - PORTAL_SINK).toFixed(3)} * H, h.z);
     let a = k * 6.2831853 + F.cam.w * select(0.7, -0.7, (w % 2u) == 1u);
-    let wob = 1.0 + 0.04 * sin(a * 5.0 + F.cam.w * 3.0);
-    p = vec3f(h.x + cos(a) * h.w * wob, h.y + 0.5 + 0.25 * sin(a * 3.0 + F.cam.w * 2.0), h.z + sin(a) * h.w * wob);
-    tang = normalize(vec3f(-sin(a), 0.0, cos(a)));
+    let wob = 1.0 + 0.03 * sin(a * 5.0 + F.cam.w * 3.0);
+    p = mid + across0 * (cos(a) * h.w * wob) + vec3f(0.0, sin(a) * 0.5 * H * wob, 0.0);
+    tang = normalize(across0 * (-sin(a) * h.w) + vec3f(0.0, cos(a) * 0.5 * H, 0.0));
     let linked = 0.55 + 0.45 * F.fx.y;
     let hue = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), (w % 2u) == 1u);
     if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }

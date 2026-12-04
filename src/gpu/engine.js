@@ -3,6 +3,7 @@
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } from './util.js';
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
+import { PortalView } from './portal.js';
 import { Sim } from './sim.js';
 import { timeShown } from '../game/powers.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
@@ -187,7 +188,7 @@ export class Engine {
       this.lod.yMin = lo - 30; this.lod.yMax = hi + 60;
       // (each piece's own height range and the eye's height over the land, for culling and 3D distance; ?lod3d=0: as before)
       this.lod.use3d = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('lod3d') === '0');
-      this.lod.setHeights(map, W, gLo, gHi); }
+      this.lod.setHeights(map, W, gLo, gHi); this._lodHeights = [gLo, gHi]; }
     // the whole world, coarsely, for the land beyond the window (a single cell where the place is one map)
     { const cn = W ? W.coarse.n : 1;
       this.worldTex = texture2D(device, 'the world, coarsely', cn, cn, 'rgba32uint', USE.sampled);
@@ -364,6 +365,9 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
+    // ---- the view through a doorway of space (see portal.js)
+    this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
+
     // ---- final pass
     this.postUBO = uniformBuffer(device, 'post', 16);           // (7: grey, 8..15: the Sword's seam, see _swordSeam)
     this.lPost = layout(device, 'post', [L.ubo(0, 'f'), L.tex(1, 'f'), L.samp(2, 'f')]);
@@ -380,7 +384,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -390,6 +394,7 @@ export class Engine {
       this._tAir = nS + 6;               // (the flowers' and grass's air, once per instance: only on frames with any drawn)
       this._tEdit = nS + 7; this.timer.attach(this._editPass, nS + 7);   // (the powers' marks on the clouds: only while there are any)
       this._tCuts = nS + 8;              // (the Sword's carve pass: only on frames with cut work)
+      this._tPortal = nS + 9; this.timer.attach(this.portal._pass, nS + 9);   // (the view through a doorway: only while one is drawn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -468,7 +473,7 @@ export class Engine {
     // the newer powers: bolts, mist and the height of its floors, a bolt's flash, rings of force and time bent (from
     // the brushes), the holes of space
     const fx = scene.fx;
-    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); if (fx.mist) u.set(fx.mist, 432); }
+    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); u[420] = fx.portalYaw ? fx.portalYaw[0] : 0; u[421] = fx.portalYaw ? fx.portalYaw[1] : 0; if (fx.mist) u.set(fx.mist, 432); }
     { const r = this._rings, t = this._times, b = scene.world.brushes; r.fill(0); t.fill(0); let n = 0, m = 0;
       for (let i = 0; i < 8; i++) {
         const k = i * 12;
@@ -480,18 +485,21 @@ export class Engine {
         }
       }
       u.set(r, 324); u.set(t, 348);
-      u[323] = m > 0 || (fx && fx.portals && (fx.portals[3] > 0 || fx.portals[7] > 0)) ? 1 : 0; }
+      u[323] = m > 0 ? 1 : 0; }
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
+    // the view through a doorway of space, if one is in view (its own uniforms and choice of land)
+    const portals = scene.world && scene.world.portals; this.portal.prepare(portals, u, cam, w, h);
 
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
@@ -562,11 +570,15 @@ export class Engine {
     // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
+    // ---- the view through a doorway of space (from the eye carried through it), before the picture that shows it
+    this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
     // ---- the picture
     if (this.cuts) this.cuts.prepare(cam, scene.world.sword, w, h); this.plants.cutTrees?.(scene.world.sword, this.map);
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
+    // (the doorways first, writing depth: what stands behind one is then not painted at all)
+    if (portals && portals[3] > 0) this.portal.drawOvals(mp, c);
     // (what stands on the land first, nearest first, and the land after it: the land's painting is the dearest
     // per pixel, and every pixel already covered by grass or a flower is then skipped)
     if (this.parts.plants && this.plants.count && nInst) {
@@ -648,6 +660,7 @@ export class Engine {
     }
     this.worldPos[0] += dx; this.worldPos[1] += dz;
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    if (this.portal) this.portal.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
     // (pieces of the land kept while the window was away come back with their flowers and grass: mark them grown again)
@@ -1065,7 +1078,7 @@ export class Engine {
   destroy() {
     this.cuts?.destroy(); this.swordfx?.destroy?.(); this.cuts = this.swordfx = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
-    this.farLight?.destroy();
+    this.farLight?.destroy(); this.portal?.destroy();
     // (the clouds' histories are an array, their noise an object: not caught by the sweep below)
     for (const t of this.cloudHist || []) t.destroy();
     for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();

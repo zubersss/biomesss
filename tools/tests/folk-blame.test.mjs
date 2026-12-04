@@ -177,7 +177,7 @@ const OX = 1300, OZ = 1500;
   const a = w.put(VILLAGER, OX + 20, OZ, yawTo(-1, 0)), a2 = w.put(VILLAGER, OX + 24, OZ + 4, yawTo(-1, 0));
   w.run(0.5);
   w.ctx.leap.how = 'portal'; w.ctx.leap.x = OX; w.ctx.leap.y = 20; w.ctx.leap.z = OZ; w.stand(OX + 500, OZ); w.run(1.5);
-  check('a step through a portal in plain view is proof', a.knows && a2.knows && w.news[0] === 'They saw you step through a hole in the air. This village knows what you are.', w.news);
+  check('a step through a portal in plain view is proof', a.knows && a2.knows && w.news[0] === 'They saw you step through a doorway in the air. This village knows what you are.', w.news);
 }
 {
   // with the real powers: what counts as let loose from where the player stands

@@ -1225,21 +1225,8 @@ fn grassPatch(p : vec2f) -> vec3f {
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
 
-  // ---- the holes of space and time bent: shown on the ground they lie on
+  // ---- time bent: shown on the ground it lies on (the doorways of space stand upright: drawn by their own pass)
   if (F.fx.w > 0.0) {
-    for (var i = 0; i < 2; i++) {
-      let h = F.portals[i]; if (h.w <= 0.0) { continue; }
-      let o = xz - h.xz; let d = length(o) / h.w;
-      if (d < 1.2) {
-        // a hole: dark arms turning into it (the way in one way, the way out the other), a bright rim
-        let spin = select(1.0, -1.0, i == 1);
-        let arms = 0.5 + 0.5 * sin(atan2(o.y, o.x) * 3.0 + spin * F.cam.w * 2.5 + d * 9.0 * spin);
-        let hue = select(vec3f(0.55, 0.30, 1.0), vec3f(0.20, 0.85, 0.80), i == 1);
-        let inside = (1.0 - smoothstep(0.90, 1.0, d)) * (0.55 + 0.4 * F.fx.y);
-        col = mix(col, mix(vec3f(0.012, 0.006, 0.024), hue * 0.45, arms * smoothstep(0.05, 0.95, d)), inside);
-        col += hue * 1.6 * (1.0 - smoothstep(0.0, 0.05 + px / h.w, abs(d - 0.97)));
-      }
-    }
     for (var i = 0; i < 4; i++) {
       let t = F.times[i]; if (t.w <= 0.0) { continue; }
       let d = distance(xz, t.xy) / max(t.z, 0.5);

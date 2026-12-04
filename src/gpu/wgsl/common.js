@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 460;
+export const FRAME_FLOATS = 476;
 // How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
 // readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
 // it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
@@ -68,7 +68,8 @@ struct Frame {
   world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
-  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
+  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
   // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
   // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
   // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
@@ -79,6 +80,8 @@ struct Frame {
   // after the point, as in times; 0: none); y, z for each bank the height of its fog's top near the eye (m; far
   // below when none). (A bank is always in slot 0 before one is in slot 1.)
   mist : array<vec4f, 7>,
+  picVP : mat4x4f,           // the main eye's viewProj, through which the clouds' picture is read (slots 460..475): the
+                             // same as viewProj, but in the picture seen through a doorway, drawn from another eye
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
@@ -276,9 +279,10 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
-  let clip = F.viewProj * vec4f(world, 1.0);
+  let clip = F.picVP * vec4f(world, 1.0);
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
+  if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
   let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
   let A = 1.0 - c.a;

@@ -120,7 +120,7 @@ const WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
 const BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
 const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
-const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a hole in the air.',
+const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a doorway in the air.',
   cast: 'They saw it come from your hands.', sword: 'They saw your blade cut.', act: 'They saw what you did.' };
 const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
 // the animals' ways: accel (how quickly it gets up to speed, 1/s), rest (how often it lies down to rest, standing
@@ -988,7 +988,23 @@ export class Folk {
     // ---- the black hole: drawn in, and gone
     if (this._hole) { const h = this._hole, dd = hyp(h.x - c.x, h.z - c.z); if (dd < 3 + 2 * h.pull) { this._swallowed(c); return; } }
     // ---- a portal takes it through
-    if (!c.air && powers.throughPortal) { const to = powers.throughPortal(c.x, c.z); if (to && c.port !== true) { c.x = to[0] + (rnd() - 0.5) * 2; c.z = to[1] + (rnd() - 0.5) * 2; c.y = map.solidAt(c.x, c.z) + 0.5; c.vy = 4; c.air = true; c.port = true; this._puzzle(c, 8); } else if (!to) c.port = false; }
+    // (one that crosses a doorway from its front, inside the oval, walking, thrown or flying, comes out of the other's
+    // front, turned as the pair turns, going on as it went; it keeps its side of each doorway, started afresh when new
+    // doorways are made: two numbers on it, no garbage)
+    if (powers.portalSide && powers.portals[7] > 0) {
+      if (c.pgen !== powers.portalGen) { c.pgen = powers.portalGen; c.ps0 = NaN; c.ps1 = NaN; }
+      for (let k = 0; k < 2; k++) {
+        const s1 = powers.portalSide(k, c.x, c.z), s0 = k ? c.ps1 : c.ps0;
+        if (k) c.ps1 = s1; else c.ps0 = s1;
+        if (!powers.portalCross(k, s0, s1, c.x, c.y + 0.8, c.z)) continue;
+        const t = powers.portalCarry(k, c.x, c.y, c.z, c.vx || 0, c.vz || 0);
+        c.x = t.x; c.z = t.z; c.y = Math.max(t.y, map.solidAt(c.x, c.z)); if (c.vx !== undefined) { c.vx = t.vx; c.vz = t.vz; }
+        if (c.yaw !== undefined) c.yaw += t.turn;
+        c.ps0 = powers.portalSide(0, c.x, c.z); c.ps1 = powers.portalSide(1, c.x, c.z);
+        this._puzzle(c, 8);
+        break;
+      }
+    }
     // ---- the player near it (what it makes of the powers: _react, before this)
     this._nearPlayer(c, player);
     // ---- thrown, knocked down, flattened
