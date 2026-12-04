@@ -135,3 +135,7 @@ Work in progress: this file is written as the work goes.
 
   Idle: no pass, no draw, no upload, no CPU work. Alive: 2 draws and the pixels of slots and caps; the land skips the
   pixels under the lids. A carve frame adds 1 compute pass (2 dispatches) and 8 copies per rect.
+- **No compiles in play**: no-compile.js with a step added first (the stand-in Sword warming for 3 frames, then a cut
+  of each kind: a One Line, a carved 120 m line, a whole-map line, a full Crescent, a Sky Piercer, a rift and a
+  pending line, so the carve and both faces draw), then the walk of every knob, the new 'sword' one included:
+  "PASS: 0 creations at every level" (35 steps, prairie).
