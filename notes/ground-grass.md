@@ -160,3 +160,42 @@ Noted, not changed: a standing player's brushed stamp is re-dithered each frame 
 values (invisible, and port 3 ignores clumps within 0.9 m of the foot); water sloping up to 4 cm per cell counts as
 level (see port 4 above: the cap keeps it within about 1 cm); shoreLevel loads the 4 depth texels fieldBilinear just
 read and outsideBy twice (cache-hot; sharing them would mean restructuring fieldBilinear, not worth the risk now).
+
+## Checks on the whole package (build 563 unless said)
+- Unit: flight, powers, governor, lod, makerect, storm, shore: all pass; bench-costs ALL PASS (27 bytes of garbage a
+  frame); move-harness --check byte-identical, no pipelines made in moves.
+- no-compile (prairie, build 558: all five ports; the review fixes since change no pipeline): PASS, 0 creations at
+  every level of every knob.
+- Rehearsals: bench-dry check in prairie, snow and desert: errors: none.
+- rest-ab, prairie, sched 2 (build 558): all 21 scenarios "same", among them water, pond, rim, rewind, sched, shift and
+  wide-water-ice's flood, skyRain, skyRainAll and wideIce. Desert sched 0 and snow sched 1: see below.
+- fine-fade on 563 (after the review's clamp): same figures as before, PASS.
+- Not run (time): rest-ab on lab and on every place at every level (12 runs of about 45 min); still-ab old vs new;
+  lab-storm, flowers-live, views-snow/desert; rock-cut in the desert and with sim.shift; the rain-onset frames for
+  port 4; erode/water/powers-phys/level/interact/world-keep re-baselines; 'sim: ground state' timing while pouring.
+
+## What the owner's Quick check should show
+- 'grass near', 'flowers near': as before (ports 1 and 3 within noise on the software GPU).
+- 'fine detail': as before or a hair more (+6 % of 0.09 ms, about +0.005 ms).
+- 'pass: terrain': at most about +0.05 ms (not measurable here).
+- 'sim: ground state': idle unchanged; while the Water power is held the marks stop resting, so about +0.6 ms a ground
+  run (about +0.15 ms a frame at schedule level 2, +0.3 at level 1); bench scenes that pour read about 0.15 ms higher
+  in 'ground state': that is this, not a regression.
+
+## Risks for the phone
+- Port 5 adds a branch to GROUND's fire-and-ice loop (one compare per brush, a smoothstep only for kind 3) and a
+  guarded block after the growth line: GROUND is a hot stage; time it on the phone idle and while pouring.
+- Port 4 runs in the binning pass too (it feeds the position): 8 cache-hot loads per vertex on near pieces.
+- Port 2's dither relies on log2; the clamp keeps a fade from ever rising, so the worst is a fade step half or twice
+  as big at a power of two.
+
+## For the coordinator at the merge
+- FINE's store block (ports 2) sits right under water-look's rain lines; painted.js's fragment `depth` (port 4) sits 6
+  lines above water-look's fine-window reads; both are separate hunks. Re-time FINE and the picture after both land.
+- GROUND (port 5) is about 70 lines below bloom's edit; the Sword shares E.y (its floors are above 1.5 m: never cut;
+  its scar marker can only deepen). Re-run rest-ab after the Sword and this branch have both landed.
+- Port 4 deviates from the plan's recipe on purpose (the min against the cells' depth; `under` removed; the shore
+  weight fades with the world blend): see "Port 4 in the game".
+- The creek from 300 m reads narrower and a little broken: worth the owner's eye.
+- KR = 0.006 (port 5): the cut reaches 1.5 m in about 30 s of a strong pour on a 0.27 slope; tune 0.003-0.01 by the
+  phone's pictures if the owner finds it too fast.
