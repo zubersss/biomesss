@@ -52,6 +52,6 @@ if (s.count > n0 && left() > 300000 && !new URLSearchParams(location.search).has
   p.flying = true; h.look(mx - tx * 120, mz - tz * 120, yawAlong, 0.6, 30); p.y = map.solidAt(mx, mz) + 150; p.flying = true; p.onGround = false;
   await h.shot('air');
 }
-out.gpuNotes = g.engine.gpuNotes || null; out.pipes = { color: !!(g.engine.cuts && g.engine.cuts.pColor), lid: !!(g.engine.cuts && g.engine.cuts.pLid) };
+out.gpuNotes = g.engine.gpuNotes || null; out.pipes = { color: !!(g.engine.cuts && g.engine.cuts.pColor.every(Boolean)), lid: !!(g.engine.cuts && g.engine.cuts.pLid.every(Boolean)) };
 out.took = (Date.now() - T0) / 1000;
 return out;

@@ -285,6 +285,7 @@ const FACES_VS = lid => /* wgsl */`
   if (kind == P_WARM) { if (q == 0) { vo.id.y = f32(W_HAIR); vo.pos = vec4f(vec2f(f32(c & 1u), f32(c >> 1u)) * 0.001, 0.5, 1.0); } return vo; }
   let r1 = rec(ri, 1); let r2 = rec(ri, 2);
   let px1 = F.misc.w;                                 // metres a pixel spans at one metre away
+  /*<L*/
   if (kind == P_LINE) {
     let o = lineOf(ri);
     let u0 = pc.a.y; let u1 = pc.a.z;
@@ -369,6 +370,8 @@ const FACES_VS = lid => /* wgsl */`
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*L>*/
+  /*<S*/
   if (kind == P_SHAFT) {
     let r0 = rec(ri, 0); let C = r0.xy; let R = r1.x; let qd = pc.a.y;
     let carved = R >= 6.5;
@@ -432,6 +435,8 @@ const FACES_VS = lid => /* wgsl */`
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*S>*/
+  /*<C*/
   if (kind == P_CAP) {
     if (q != 0) { return vo; }
     let y = r1.z; let x0 = pc.a.y; let z0 = pc.a.z;
@@ -442,7 +447,9 @@ const FACES_VS = lid => /* wgsl */`
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*C>*/
   ${lid ? '' : `
+  /*<A*/
   if (kind == P_ARC || kind == P_EDGE) {
     if (q != 0) { return vo; }
     let r0 = rec(ri, 0); let C = r0.xy; let R = r1.x; let y = r1.z; let a0 = r2.w; let sw = rec(ri, 3).x;
@@ -467,6 +474,7 @@ const FACES_VS = lid => /* wgsl */`
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
+  /*A>*/
   `}
   return vo;
 }
@@ -531,6 +539,27 @@ fn standing(v : VOut) -> f32 {
   return a;
 }
 `;
+
+// The faces' shaders made from options (the pipelines by piece kind, and the variants a refused pipeline is tried in
+// while loading: see Cuts._diagnose). kinds: the piece kinds whose branch the vertex stage keeps, any of 'L' (lines),
+// 'S' (shafts), 'C' (level caps), 'A' (a level cut's arcs and edges; the colour faces only); u32: struct Line's two
+// flags as u32, not bool; local: the vertex stage's output a local variable, not a private one written by helpers.
+export function facesCode(lid, { kinds = 'LSCA', u32 = false, local = false } = {}) {
+  let s = lid ? FACES_LID : FACES_COLOR;
+  for (const k of 'LSCA') if (!kinds.includes(k)) s = s.replace(new RegExp('/\\*<' + k + '\\*/[\\s\\S]*?/\\*' + k + '>\\*/'), '');
+  if (u32) {
+    s = s.replace('carved : bool, void_ : bool }', 'carved : u32, void_ : u32 }')
+      .replace('o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;',
+        'o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);')
+      .replace(/o\.(carved|void_)(?!\s*=[^=])/g, '(o.$1 != 0u)');
+  }
+  if (local) {
+    s = s.replace('var<private> vo : VOut;\n', '').replace('var<private> quadN : vec3f;\n', '')
+      .replace('fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }', 'fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }')
+      .replace('-> VOut {\n  let pc = pieces[ii];', '-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];');
+  }
+  return s;
+}
 
 export const FACES_LID = /* wgsl */`
 ${FACES_COMMON}

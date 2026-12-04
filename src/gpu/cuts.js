@@ -7,7 +7,7 @@
 // creates nothing, compiles nothing and makes no garbage. With no records and no events nothing runs.
 import { uniformBuffer, L, layout, bindGroup, computePipeline, renderPipeline } from './util.js';
 import { Sim } from './sim.js';
-import { CUT_GROUND, CUT_STATE, FACES_COLOR, FACES_LID, FACE_VERTS, LID_VERTS } from './wgsl/cuts.js';
+import { CUT_GROUND, CUT_STATE, facesCode, FACE_VERTS, LID_VERTS } from './wgsl/cuts.js';
 import { REC, MAX_RECORDS, EV, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_INFINITE, F_RAY, F_PENDING, F_FOLDED, F_RELEASED, F_SEAM, F_JOIN_A, F_JOIN_B,
   E_CUT, E_RELEASE, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN, R_HOLD, R_A0, R_A1, R_ID,
   V_TYPE, V_REC, V_KIND, V_REALM, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_A0, V_A1, V_FLAGS } from '../game/sword.js';
@@ -20,6 +20,10 @@ const Q_RULES = 1024, Q_RECTS = 16384, FRAME_RECTS = 256;
 const CAP_TILE = 64;                // a level cap's tile, m
 // piece kinds (pieceBuf [0].w, the low byte; bit 8: drawn as a hairline)
 export const P_LINE = 0, P_SHAFT = 1, P_CAP = 2, P_ARC = 3, P_EDGE = 4, P_WARM = 7, P_HAIR = 256;
+// The faces are drawn by groups of piece kinds, each group its own pair of pipelines (colour, lid), so that a
+// pipeline a phone's driver refuses loses only its own kind: lines, shafts, a level cut's cap, arcs and edges.
+const GROUPS = ['L', 'S', 'CA'];
+const groupOf = kind => kind === P_LINE ? 0 : kind === P_SHAFT ? 1 : kind === P_WARM ? -1 : 2;
 const FIELDS_G = ['E', 'G', 'H', 'L'], FIELDS_S = ['S', 'X', 'V', 'F'];
 const READS = ['H', 'G', 'E', 'L', 'V', 'S', 'X', 'D', 'F'], FIELDS_ALL = [...FIELDS_G, ...FIELDS_S];
 
@@ -96,32 +100,57 @@ export class Cuts {
     // (a phone's driver can refuse a pipeline every other GPU builds: build 763 on the owner's Adreno 740 failed on 'cut
     // lids' with VK_ERROR_UNKNOWN. A refused face pipeline is left out, not fatal: the cuts still carve the ground. Which
     // one, and whether its vertex or its fragment stage alone is refused, goes to engine.gpuNotes, shown to the player)
-    const want = [['cut faces', FACES_COLOR, [{ format: hdrFormat }]], ['cut lids', FACES_LID, [{ format: hdrFormat, writeMask: 0 }]]];
-    const made = await Promise.allSettled(want.map(([n, code, targets]) => renderPipeline(device, n, [e.lFrame, lF], code, { targets, depth: depthState, cullMode: 'back' })));
-    for (let i = 0; i < 2; i++) if (made[i].status === 'rejected') await this._diagnose(device, want[i], [e.lFrame, lF], depthState, made[i].reason);
-    this.pColor = made[0].status === 'fulfilled' ? made[0].value : null;
-    this.pLid = made[1].status === 'fulfilled' ? made[1].value : null;
+    // (each group's shaders keep only their kinds' branch; struct Line's flags as u32 and the vertex stage's output a
+    // local: plainer for a phone's compiler, the same picture)
+    const want = [];
+    for (let g = 0; g < GROUPS.length; g++) for (const lid of [false, true]) {
+      if (lid && GROUPS[g] === 'A') continue;
+      want.push({ g, lid, name: (lid ? 'cut lids ' : 'cut faces ') + GROUPS[g], code: facesCode(lid, { kinds: GROUPS[g], u32: true, local: true }),
+        targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }] });
+    }
+    // (?cutsrefuse=L, S or CA: that group's pipelines are made to fail, to test the refusal path and its note)
+    const refuse = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('cutsrefuse') : null;
+    if (refuse) for (const w of want) if (GROUPS[w.g] === refuse) w.code += '\nfn broken( {';
+    const made = await Promise.allSettled(want.map(w => renderPipeline(device, w.name, [e.lFrame, lF], w.code, { targets: w.targets, depth: depthState, cullMode: 'back' })));
+    this.pColor = GROUPS.map(() => null); this.pLid = GROUPS.map(() => null);
+    const refused = [];
+    for (let i = 0; i < want.length; i++) {
+      if (made[i].status === 'fulfilled') (want[i].lid ? this.pLid : this.pColor)[want[i].g] = made[i].value;
+      else refused.push(want[i].name + ' (' + String(made[i].reason && made[i].reason.message || made[i].reason).split('\n')[0].slice(0, 70) + ')');
+    }
+    if (refused.length) await this._diagnose(device, refused, [e.lFrame, lF], depthState, hdrFormat);
+    this.groupFirst = new Uint32Array(GROUPS.length); this.groupCount = new Uint32Array(GROUPS.length);
+    this.sorted = new Float32Array(MAX_PIECES * 8);
     this.sim.lastKept = [];
     this.capDirty = true;                     // (the cap tiles' heights are worked out only when a level cut needs them)
   }
 
-  // A face pipeline the driver refused: is it the vertex stage or the fragment stage? Each is tried with a plain other
-  // stage (loading only, never in play); the answer goes to engine.gpuNotes.
-  async _diagnose(device, [name, code, targets], layouts, depth, err) {
-    const plain = code + `
+  // Face pipelines the driver refused (loading only, never in play): the vertex stage tried in variants, each with a
+  // plain fragment stage, and which build goes to engine.gpuNotes, one letter each (+ builds, - refused): F the whole
+  // vertex stage as it was (bool flags, a private output), L S C A only the lines', shafts', caps', arcs' and edges'
+  // branch, b all with the flags as u32, v all with a local output; and the fragment stage alone (f).
+  async _diagnose(device, refused, layouts, depth, hdrFormat) {
+    const tryVs = async (lid, opts, fsOwn) => {
+      const code = facesCode(lid, opts) + `
 @vertex fn vsPlain(@builtin(vertex_index) vi : u32) -> VOut { var o : VOut; o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
 @fragment fn fsPlain(v : VOut) -> @location(0) vec4f { return vec4f(0.0); }`;
-    const try2 = async (vs, fs) => {
       try {
-        const module = device.createShaderModule({ label: name + ' test', code: plain });
-        await device.createRenderPipelineAsync({ label: name + ' test', layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
-          vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets }, primitive: { topology: 'triangle-list', cullMode: 'back' }, depthStencil: depth });
-        return 'builds';
-      } catch (e) { return 'refused'; }
+        const module = device.createShaderModule({ label: 'cut faces test', code });
+        await device.createRenderPipelineAsync({ label: 'cut faces test', layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+          vertex: { module, entryPoint: fsOwn ? 'vsPlain' : 'vs' }, fragment: { module, entryPoint: fsOwn ? 'fs' : 'fsPlain', targets: [{ format: hdrFormat }] },
+          primitive: { topology: 'triangle-list', cullMode: 'back' }, depthStencil: depth });
+        return '+';
+      } catch (e) { return '-'; }
     };
-    const vs = await try2('vs', 'fsPlain'), fs = await try2('vsPlain', 'fs');
-    const msg = String(err && err.message || err).split('\n')[0].slice(0, 90);
-    (this.engine.gpuNotes ||= []).push(`${name} left out (${msg}); its vertex stage alone ${vs}, its fragment stage alone ${fs}`);
+    const parts = [];
+    for (const lid of [false, true]) {
+      const r = [['F', {}], ['L', { kinds: 'L' }], ['S', { kinds: 'S' }], ['C', { kinds: 'C' }], ['A', { kinds: 'A' }], ['b', { u32: true }], ['v', { local: true }]];
+      let line = (lid ? 'lids' : 'faces') + ' vs:';
+      for (const [k, o] of r) { if (lid && k === 'A') continue; line += ' ' + k + await tryVs(lid, o, false); }
+      line += ' f' + await tryVs(lid, {}, true);
+      parts.push(line);
+    }
+    (this.engine.gpuNotes ||= []).push(refused.join(', ') + ' left out; ' + parts.join(' | '));
   }
 
   // ---- the carve pass: right after sim.step, into the same encoder (engine.frame)
@@ -458,8 +487,10 @@ export class Cuts {
     const fu = this.facesU.data, det = this.engine.swordDetail || 0;
     if (sw.warm > 0) {
       // one piece far away that discards every pixel (the faces' pipelines are used once while loading)
-      const p = this.pieces; p.fill(0, 0, 8); p[3] = P_WARM;
-      this.device.queue.writeBuffer(this.pieceBuf, 0, p, 0, 8); this.count = 1; this.eye[0] = 1e30;
+      // (one for each group's pipelines)
+      const p = this.pieces; p.fill(0, 0, 8 * GROUPS.length);
+      for (let g = 0; g < GROUPS.length; g++) { p[g * 8 + 3] = P_WARM; this.groupFirst[g] = g; this.groupCount[g] = 1; }
+      this.device.queue.writeBuffer(this.pieceBuf, 0, p, 0, 8 * GROUPS.length); this.count = GROUPS.length; this.eye[0] = 1e30;
     } else {
       if (!sw.count) { this.nPieces = 0; return; }
       if (sw.gen !== this.facesGen) {
@@ -471,7 +502,7 @@ export class Cuts {
         e[0] = cam.x; e[1] = cam.y; e[2] = cam.z; e[3] = fx; e[4] = fy; e[5] = fz;
         this.facesGen = sw.gen; this.facesDetail = det;
         this._pieces(cam, sw, h, det);
-        if (this.nPieces) this.device.queue.writeBuffer(this.pieceBuf, 0, this.pieces, 0, this.nPieces * 8);
+        if (this.nPieces) this.device.queue.writeBuffer(this.pieceBuf, 0, this._byGroup(), 0, this.nPieces * 8);
         this.stats.rebuilt++;
       }
       this.count = this.nPieces;
@@ -481,12 +512,28 @@ export class Cuts {
     this.device.queue.writeBuffer(this.facesU, 0, fu);
   }
 
+  // The pieces in order of their group (counted, then placed: no garbage), each group's range noted.
+  _byGroup() {
+    const src = this.pieces, dst = this.sorted, n = this.nPieces, first = this.groupFirst, cnt = this.groupCount;
+    cnt.fill(0);
+    for (let i = 0; i < n; i++) { const g = groupOf((src[i * 8 + 3] | 0) & 255); cnt[g < 0 ? 0 : g]++; }
+    let at = 0; for (let g = 0; g < GROUPS.length; g++) { first[g] = at; at += cnt[g]; }
+    const put = this._put || (this._put = new Uint32Array(GROUPS.length)); put.set(first);
+    for (let i = 0; i < n; i++) { const g0 = groupOf((src[i * 8 + 3] | 0) & 255), g = g0 < 0 ? 0 : g0, d = put[g]++ * 8, o = i * 8;
+      for (let k = 0; k < 8; k++) dst[d + k] = src[o + k]; }
+    return dst;
+  }
+
   draw(mp, c) {
     if (!this.count) return;
     const sim = this.sim, bg = this.bgF[sim.schedule * Sim.CYCLE + sim.phase];
-    if (this.pColor) { mp.setPipeline(this.pColor); mp.setBindGroup(1, bg); mp.draw(FACE_VERTS, this.count); }
-    if (this.pLid) { mp.setPipeline(this.pLid); mp.setBindGroup(1, bg); mp.draw(LID_VERTS, this.count); }
-    c.draws += 2; c.tris += this.count * (FACE_VERTS + LID_VERTS) / 3;
+    for (let g = 0; g < GROUPS.length; g++) {
+      const n = this.groupCount[g]; if (!n) continue;
+      const pc = this.pColor[g], pl = this.pLid[g];
+      if (pc) { mp.setPipeline(pc); mp.setBindGroup(1, bg); mp.draw(FACE_VERTS, n, 0, this.groupFirst[g]); c.draws++; }
+      if (pl) { mp.setPipeline(pl); mp.setBindGroup(1, bg); mp.draw(LID_VERTS, n, 0, this.groupFirst[g]); c.draws++; }
+    }
+    c.tris += this.count * (FACE_VERTS + LID_VERTS) / 3;
   }
 
   // The piece list: each record not folded whose box is in view, cut into pieces by distance (LINE and VOID), its
