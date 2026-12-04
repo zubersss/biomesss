@@ -2454,8 +2454,11 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
     vel *= exp(-dt * 1.1);
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
-    let drop = step(1.0 - min(rain * 900.0, 0.2) * dt * 30.0, hashf(q + U.a.y * 7.13));
-    vel -= drop * 0.9;
+    let pDrop = min(rain * 900.0, 0.05) * dt * 30.0;
+    let drop = step(1.0 - pDrop, hashf(q + U.a.y * 7.13));
+    // (a drop pushes its cell down and the rest of the water is lifted by as much on average: pushed one way only,
+    // rain pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings)
+    vel -= (drop - pDrop) * 0.5;
     // (the wind raises short crests that lie across it and run down wind, bigger over open water, not a random fizz)
     let crest = sin(dot(q - U.fine.xy * ${FINE_CELL}, wnd2 / max(wind, 0.1)) * 5.2 - U.a.y * 10.1 + 4.0 * vnoise(q * 0.45));
     vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;
