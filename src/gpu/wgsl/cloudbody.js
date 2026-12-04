@@ -142,12 +142,11 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let dt = stepDt();
   // what the weather wants here
   let m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
-  let base = CP.b.y + m.y; let top = base + m.z;
-  var t = m.x * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y));
-  // the powers' marks: cloud burnt or cleared away, and cloud gathered (heaped from the base up, taller the more)
+  // the powers' marks: cloud burnt or cleared away, and cloud gathered (rising air: what stands heaps up taller, and
+  // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
-  let gTop = CP.b.y + 220.0 + 520.0 * ed.y;
-  t = (t + ed.y * (1.0 - t) * smoothstep(CP.b.y - 12.0, CP.b.y + 22.0, y) * (1.0 - smoothstep(gTop - 80.0, gTop, y))) * (1.0 - ed.x);
+  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) + 620.0 * ed.y;
+  var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y)) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
