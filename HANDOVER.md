@@ -3,6 +3,9 @@
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
 ## NOW (2026-12-04 ~18:50 UTC): THE SWORD IS IN THE MAIN LINK (build 774, dc14e80; deployment 8294520429 success)
+- **19:06 UTC: portals published too: build 801 (717d999; deployment 8294878786 success).** space-portals 8a05940
+  merged (conflicts: knobs both, stopwatch slots sword nS+8 / portal nS+9, main.js both). Load check: faces, lids,
+  light, portal built, no notes. The portals session now runs the Sword's skipped checks on -sword-checks (from 717d999).
 - The owner: "Forget the long checks once its done put it in the main link". The sword-finish workflow was stopped after
   the house fix (look-1, ee82b5c) and the minors agent's look-5 (831f8eb) and look-4 (ff05443) and notes (66a3980).
   Merged -sword-house into dev (dc14e80); all unit tests pass; a load check on 8107 builds the faces, lids and light
