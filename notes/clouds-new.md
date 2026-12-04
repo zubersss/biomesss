@@ -116,3 +116,16 @@ channel, dithered before storing.
   ever live; cloud-edits.js checks the box's one-texel margin holds no mark; cloud-box.test.mjs covers the box's growth
   and spans at the map's wrap. The gap in cloud-forms.test.mjs (marked and plain forms of the OLD march) goes with the
   old march in step 5.
+
+## Step 5: the old clouds removed, whole
+Gone: the weather-noise march and its shadow (CLOUD_MARCH/CLOUD_SHADOW and their marked forms, cloudField, weatherAt,
+stormAt, cloudMove), their pipelines and bind groups, the skyFx whirl/push/lag warps and the shadow map's band logic,
+F.sky slots 5-7, ?oldclouds, CLOUD_LIFT/CLOUD_BASE_K, CLOUD_STEPS (now VOL_STEPS 18/14/12/10 and FAR_STEPS 8/6/5/4
+on the same 'clouds' knob), and the tests that only they used: cloud-forms.test.mjs (the marked/plain forms: its
+review gap goes with them), cloud-map.js (a copy of weatherAt), cloud-marks-cost.js (marked vs plain shaders). Kept:
+the noise textures (the high layers and the rim noise read them), the air box C (it feeds the body; rain and K), the
+marks map (read by the body), CLOUD_RESOLVE (now a 9-sample box, count to 16), CLOUD_EDIT.
+Bundle 1180 -> 1148 kB.
+Physics note: K.y (sunlight reaching the ground, read by the ground state's drying in shade) is now the smoke's shade
+alone; it used to hold the air box's own cloud too (the weather's clouds were never in it). Drying under a power-made
+cloud is a little faster than before.

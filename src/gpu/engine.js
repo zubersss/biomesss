@@ -30,8 +30,8 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
 // (texels a side, metres a texel).
 // The clouds: steps through the band they stand in at each quality level (the governor's 'clouds' knob); the murk and
-// the far sky take 4 and 8 more, and the inside of a body takes no noise read. (VOL_MARCH in wgsl/clouds.js)
-export const VOL_STEPS = [18, 14, 12, 10];
+// the far sky take 4 and FAR_STEPS more, and the inside of a body takes no noise read. (VOL_MARCH in wgsl/clouds.js)
+export const VOL_STEPS = [18, 14, 12, 10], FAR_STEPS = [8, 6, 5, 4];
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -644,8 +644,8 @@ export class Engine {
     // half-size picture's own size
     const sub = SUB_ORDER[this.frameNo & 3];
     r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
-    // (36..38 unused) whether any bolt is in flight
-    r[36] = r[37] = r[38] = 0;
+    // steps through the far sky (by the same knob), (37, 38 unused), whether any bolt is in flight
+    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = r[38] = 0;
     let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
     r[39] = bolt;
     // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and

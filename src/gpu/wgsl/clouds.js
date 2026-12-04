@@ -20,7 +20,8 @@ import { VOL_COMMON } from './cloudbody.js';
 // prevViewProj, prevCU: last frame's camera and the part of its history in use; shift: the window's move since the
 // last frame (x, z, m), how much of the new march to take at least, 1 if there is a history; size: the history's size
 // (w, h), the march's (w, h); shadow: the shadow map's corner (world x, z), metres per texel; sub: which of the four
-// half-size pixels the march took this frame (x, y), the half-size picture's size (w, h); slab: -, -, -, 1 if any bolt
+// half-size pixels the march took this frame (x, y), the half-size picture's size (w, h); slab: steps through the far
+// sky, -, -, 1 if any bolt
 // is in flight; drA, drB, drC: how far the clouds have drifted, reduced in turn by the tile of each noise that reads
 // it (so that none jumps when the drift is wrapped): the fine noise (x, z); the altocumulus' weather (x, z) | its
 // shape (x, z); the cirrus' weather (x, z) | the cirrus along and across the wind; picture pixels per half-size pixel
@@ -247,7 +248,7 @@ fn eNoise(x : vec2f, k : f32) -> f32 {
 // Three stretches along each ray, each a fixed number of steps whatever the eye's height (so it costs the same from
 // under the base, inside the cloud and above it): the band the clouds stand in, inside the volume (N steps); under the
 // band, the volume's murk (smoke, fog; 4 steps); beyond the volume, the far sky worked out from the seed map alone
-// (6 steps: a column from each spot's base to its top, lit by its depth).
+// (4-8 steps by the governor's knob: a column from each spot's base to its top, lit by its depth).
 // Group 1: 0 tV the volume, 1 tM the seed map, 2 tDetail, 3 tWeather, 4 sLin, 5 sRep, 6 tBlue, 7 tShape.
 const VOL_FIELD = /* wgsl */`
 ${VOL_COMMON}
@@ -476,15 +477,16 @@ const MAXD = 46000.0;
       }
     }
   }
-  // beyond the volume: the far sky from the seed map, 6 steps
+  // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
   {
     let t0 = max(band.x, farStart); let t1 = band.y;
     let len = t1 - t0;
     if (len > 1.0 && r.T > 0.01) {
       let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
       var prev = t0;
-      for (var i = 0; i < 8; i++) {
-        let xf = (f32(i) + 1.0) / 8.0;
+      let nf = i32(R.slab.x);
+      for (var i = 0; i < nf; i++) {
+        let xf = (f32(i) + 1.0) / f32(nf);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
         farStep(&r, prev + ds * jit, ds);
