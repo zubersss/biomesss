@@ -1,0 +1,236 @@
+# sword-ground (round 5): the Sword's cuts in the ground and on screen
+
+Branch `ccr-b27f577a-uc4k9k-sword-ground`, from the development branch at 66d9448 (build 507). Built to
+tools/workflows/sword/DESIGN.md 3.5, 3.6, 3.8, 3.11, 10, 12 and sword-common.txt (the interfaces).
+
+
+## What is built
+
+- `src/game/sword.js`: the shared head and the stand-in class, character for character from sword-common.txt
+  (its own commit, "stand-in, drop at merge": take sword-core's file at the merge).
+- `src/gpu/wgsl/cuts.js`: `CUT_GROUND` (writes E, G, H, L), `CUT_STATE` (writes S, X, V, F), `FACES_COLOR` and
+  `FACES_LID`.
+- `src/gpu/cuts.js`: the carve queue (rules and rects in window metres), the frame's unique tiles (a 64-bit mask per
+  window tile), the copies back, the window-move re-bake, folds; the piece list and the two instanced draws.
+- `src/gpu/engine.js`: `sword: true` in parts; `this.cuts` made and loaded after the folk; the carve right after
+  `sim.step`; `cuts.prepare` and `plants.cutTrees?.()` before the main pass; the new main-pass order (cut bodies and
+  tree pieces, the figure, the faces, then the land; `swordfx.draw` after the streaks); `cuts.shift` in `shift`; the
+  `_times` exclusion of half-plane time brushes; a timer slot 'pass: sword cuts' (appended last, so every other slot
+  keeps its index).
+- `src/gpu/wgsl/sim.js`: the half-plane line in `timeAt` (DESIGN.md 3.4, exactly as written there).
+- `src/gpu/sim.js`: one line in `_restore`: `this.lastKept?.push(r.i0, r.j0, got.at)` (the `?.` so a Sim without
+  cuts never throws; cuts.js sets `sim.lastKept = []` at load).
+- `src/core/knobs.js`: the knob 'sword' (work, 3 levels, loss [0.6, 2], gain 0.3, `engine.swordDetail = l`).
+
+## What each ability now does, for this part (in plain words)
+
+- **One Line** (realm I): a razor-thin slit with flat walls and a bright steel rim line, 12 m deep by default, exactly
+  from A to B. The grass along it is laid down and fire cannot cross it. Seen from far off it is a dark hairline. In
+  dry sand or snow its walls stand 3 s, then pour in and leave a trough that stays. Across water it parts the water,
+  which closes over it after 1.5 s.
+- **Crescent** (realm I): a level cut. Hillocks and drifts above the plane are planed exactly flat: a flat face with
+  fine planing lines, a sharp wall where the sector's edge meets the ground left standing.
+- **Flying Sword** (realm I): its groove is drawn as one path, the walls meeting cleanly at each turn. The Piercing
+  Bore is a round shaft with walls and a floor.
+- **Heaven Splitter** (realm II): a cleft 15 m wide (from 130 m strokes), carved for real at least 60 m deep and down
+  below the lowest ground its line crosses: mountains split to their foot, water pours in, the player and the folk
+  fall in and show inside. Whole map: it runs across the window and on into new ground as the window moves. From
+  inside: exact walls, the sky through the opening. Its rim is gold, fading to steel in 10 s.
+- **Mountain Leveller** (realm II): hills planed flat at the aimed height, up to the whole window (spread over four
+  frames), with the exact flat cap and walls; sand, snow and ice above the plane trimmed, fire put out.
+- **Ten-Thousand Swords** (realm II): a carved swath 24 m wide along the swords' path; the Sky Piercer a carved shaft
+  15 m round and 150 m deep that drains lakes.
+- **Space Cut** (realm II): the rift is a bottomless black slit while it lives; sealed, a gold hairline seam.
+- **Time Cut** (realm II): the stop beyond the line freezes the simulation only on that side (the half-plane line in
+  the simulation's time); the picture's own time tint skips it (the post seam greys that side). Severing strokes into
+  the frozen world are pale hairlines until they land, then cut like a One Line.
+- **Iaido Dash, Sword Ward**: no cut in the ground (nothing of this package).
+
+## Decisions (and where this differs from the design)
+
+- **`cuts.shift(dx, dz)` takes metres**, not `(di, dj)`: both sides are this package's, and the queue is in metres.
+- **Mitres.** I read `sword.mitre[2i]` (end A) and `[2i+1]` (end B) both as tan(half of the path's left turn at that
+  joint, walking A to B, "left" as seen from above with y up: the direction (dz, -dx)). A wall at across offset w
+  then starts at u = mA * w and ends at u = L - mB * w. If sword-core signs end A the other way, flip `pc.b.x` in
+  the faces' vertex stage (one sign). Listed under "Interface changes".
+- **Liners inside a carved cleft (the design's "from the floor up to the rim") hid the sky.** A depth-only liner
+  nearer the eye than the wall, standing up to rim height, writes depth over the sky beyond the wall's rim (the sky
+  is drawn after, depth 'equal' 0): the first picture from inside showed black wedges above both rims. Changed:
+  - a liner's top is the rim, but never above the line from the eye to the wall's rim (`linerTop`); from above the
+    rim nothing changes;
+  - with the eye inside a carved cleft or shaft (below its rim, between its walls), the floor's liner is raised to
+    0.3 m under the eye and spans the whole kerf (the CPU writes it into the piece, `pieceBuf` [1].w): the land's
+    coarse far pieces that bridge the cleft below the eye then fail (those above the eye face away and are culled).
+  - What is left: with the eye deep inside a carved cleft, bits of the land's own trench (the 4.25 m band the field
+    never carves, and the coarse ground pieces far along the cleft) can show just above the rim lines. Any depth-only
+    face there would hide the sky over the rim instead. The honest limit of a 3 m field with a 4.25 m inset; the
+    walls themselves are exact.
+
+- **The knob 'sword'** is added only where `engine.cuts` exists (the governor test's mock engine has none, so its
+  table is as before), and while no cut is drawn its `context` marks it useless for that frame, so the governor never
+  spends a trial on it then (a trial that saves nothing costs the other knobs their turn: with it always present,
+  governor.test.mjs "a short overload, then back" failed; it passes now).
+- **The carve reads less than the design's table suggests**: each rule returns at once for a cell beyond its scar
+  band (most of a rect's box), the rims are read only for a carved core or a fold, and only the mask's set bits are
+  visited (firstTrailingBit), not all 64. Same results (the crossing compare is bit-equal).
+- **The land's own coarseness.** The terrain's level of detail is 2 to 16 m between vertices away from the eye. Round a
+  carved cut seen from the air its coarse triangles sag into the hole well past the drawn rim (a square "bevel" round
+  a Sky Piercer seen from 30 m up, teeth along a Heaven Splitter from 300 m). The fields are exact (read back: carved
+  only 4.25 m inside the walls); the faces are exact; the sag is the land's mesh. A fix belongs to terrainlod.js (not
+  this package): refine the nodes that overlap a carved record. Asked of the coordinator.
+
+- **Review fixes** (one adversarial review of this diff, its findings checked and fixed): pending records now show
+  their pale hairline (the heal test skipped them: no scar under them yet); the raised floor liner applies only within
+  80 m of the eye and never above a piece's own ground (on a cleft running downhill it floated over land and sky);
+  past 4096 pieces the farthest (beyond 400 m) become hairlines instead of later records vanishing; a rule taken
+  over several frames does its water push and trough only in the first; a window move re-applies a release (loose
+  cells, trough) to restored pieces kept before it; the piece list makes no closures per record (no garbage).
+  Left as is: the level bake clears crowns (X.y) wherever y < G + 12 m inside the sector, also where the ground
+  already lies below the plane (trees there are cut by the plane too).
+
+## Interface changes
+
+- None. sword-core's `_join` sets both mitres at a joint to tan(half the left turn), as read here.
+
+## Measurements
+
+- **With no cut, nothing changes** (software GPU, prairie):
+  - still-ab.js, 7 views, this branch against the development branch (build 507 served on another port): every
+    picture identical except the build number in the corner; draws and triangles the same in every view.
+  - The fields, both copies of every flat field, hashed after five scenarios (dry, a slowing time brush, a whole-map
+    stop, a rewind after pouring water, and six drawn frames): identical to the development branch in all five
+    (`sword-cost.js &swc=fields`, run on both builds). So the half-plane line changes nothing for a round brush.
+  - Passes and draws with no record: 4 passes, the same draws as before (counts0 in sword-cost).
+- **The crossing compare**: two One Lines crossing, in one frame and in two frames (the simulation held so only the
+  carve runs): E, G, H, L, S, X, V, F all bit-equal (0 cells differ).
+- Stage times before the half-plane line (software GPU, sched 0, ms; noisy, see below for the after-run).
+
+- **The carve pass** (sword-cost.js `&swc=carve`, software GPU, the pass's own timestamps, ms, three runs each, after
+  the reach early-out; before it they were about 9 x more):
+
+  | stroke | tiles | rects | ms (software) | phone, est. |
+  |---|---|---|---|---|
+  | 60 m (kerf 6 m, drawn only) | 16 | 1 | 1.4 / 1.5 / 2.1 | ~0.01 |
+  | 300 m Heaven Splitter (carved) | 80 | 2 | 11.9 / 8.1 / 11.5 | ~0.04 |
+  | 1500 m line | 444 | 8 | 43.9 / 44.9 / 62.3 | ~0.2 |
+  | whole-map line | 1228 | 23 | 109.5 / 71.4 / 107.7 (one frame) | ~0.4 |
+  | whole-window Leveller | 4096 a frame | 8 a frame | 1428 / 1414 / 1238 over 4 frames | ~1.3 a frame |
+
+  Phone estimate: scaled by the ground-state stage, which costs 614 ms here on the same run and 2.4 ms on the phone
+  (256 x). By that scale every case is inside DESIGN.md 10's 2 ms on the cut's frame. It is an estimate, not a phone
+  measurement: watch "pass: sword cuts" in the benchmark. If the Leveller's frames run over, take fewer tiles a frame
+  (MAX_TILES in cuts.js).
+- **The main pass**: the software GPU does not stamp render passes ('pass: picture' reads 0 there), so its time can
+  only be judged by counts, and by whole frames (8.6 s / 7.6 / 7.5 / 7.8 s for 0 / 1 / 10 / 100 records: noise is
+  larger than any difference). Counts:
+
+  | records in view | passes | draws | triangles added | pieces |
+  |---|---|---|---|---|
+  | 0 | 4 | 70 | 0 | 0 |
+  | 1 | 4 | 72 | +288 | 8 |
+  | 10 | 4 | 72 | +2.2 k | 61 |
+  | 100 | 4 | 72 | +11.2 k | 310 |
+  | inside a 600 m cleft | 4 | 38 | (the land mostly fails under the faces) | 131 |
+
+  Idle: no pass, no draw, no upload, no CPU work. Alive: 2 draws and the pixels of slots and caps; the land skips the
+  pixels under the lids. A carve frame adds 1 compute pass (2 dispatches) and 8 copies per rect.
+- **No compiles in play**: no-compile.js with a step added first (the stand-in Sword warming for 3 frames, then a cut
+  of each kind: a One Line, a carved 120 m line, a whole-map line, a full Crescent, a Sky Piercer, a rift and a
+  pending line, so the carve and both faces draw), then the walk of every knob, the new 'sword' one included:
+  "PASS: 0 creations at every level" (35 steps, prairie).
+- **A One Line in dry sand** (desert, sword-cuts.js `scn=sand`): the walls stand 3 s, then fade pixel by pixel where
+  the rim is loose; at the release the trough lowers the line's centre cell 1.14 m (26.48 m to 25.34 m; DESIGN.md
+  expects 1.1 m for a default One Line), 0.55 m on average along the band, and it is still there at 12 s (the
+  software GPU is too slow for 30 s in a test's time: `&sandlong` runs to 30 s). Pieces of the slit whose rim is not
+  loose (firm or damp ground) keep their walls, as the design says.
+
+## Later: LOD over cuts (a separate small package, agreed with the coordinator)
+
+The land's mesh is chosen by distance (terrainlod.js) and its vertex shader (LOD_WGSL, part of the terrain's hot
+vertex stage) slides each piece's odd vertices onto the coarser grid by the same distance. Seen from the air, the
+coarse pieces round a carved cut (2 to 16 m between vertices) sample the carved floor and sag into the hole past the
+drawn rim: a square bevel round a Sky Piercer from 30 m up, teeth along a Heaven Splitter from 300 m. Inside a carved
+cleft the same coarse pieces show above the rim lines. The fields and the faces are exact; this is the land's mesh.
+The fix, kept small:
+- a "held fine" bit in each piece's inst.w (next to the edges) that sets the morph to 0 in lodMorph: one select, no
+  loop, no new read;
+- on the CPU, select() forces the nodes that overlap a live carved record's box (LINE or SHAFT with half >= 6.5 m,
+  and LEVEL caps) one or two levels finer than distance gives, capped (say 256 extra pieces), the records' boxes from
+  engine.cuts (counted once a frame from sword.records when gen changes);
+- borders stepped one level at a time (a forced node's neighbours at most one level coarser, with their facing edges
+  held as today), so no crack;
+- measured: the terrain's vertex and fragment time (still-ab and the stage timer) before and after with no cut (must be
+  identical: no bit set), triangles and draws from 300 m with no cut and with a whole-map line.
+- **The half-plane line in timeAt, timed** (sword-cost.js `&swc=stages`, sched 0, rest off, 20 frames, prairie; the
+  development branch and this branch run one after the other on the same machine; ms on the software GPU's stage
+  timestamps). With a round time brush over the whole map (the line runs, giving 1.0):
+
+  | stage | before | after |
+  |---|---|---|
+  | wind | 30.9 | 34.3 |
+  | water flux | 293.1 | 317.7 |
+  | clouds | 28.7 | 27.8 |
+  | fine detail | 34.6 | 34.0 |
+  | light | 30.2 | 29.7 |
+  | flowers | 581.1 | 622.8 |
+  | particles | 82.9 | 90.0 |
+
+  With no time brush at all (timeAt returns before the line) the same run gave wind 34.0 / 29.2, water flux 307 / 305,
+  flowers 535 / 498: the noise between two runs is about +-10 %, larger than any change the one select could make.
+  The sand-and-snow, water-depth and ground-state stages read 0 here in both builds (the software GPU's stamps for
+  them, with rest off), so they could not be timed. Treat water flux +8 % and particles +9 % as a warning to check
+  on the phone's own stage timer with a Time Cut alive; the line costs nothing while no time brush exists (timeAt's
+  early return on U.more.x). The fields are bit-identical (above).
+- **Merged the development branch at 8f2a079** (storm, wide-water-ice, folk-weather). Conflicts only in sword-core's
+  lines (NAMES with Storm and the Sword, WIDE with the Sword false, sword.tick beside the storm's flag, both setup
+  blocks in main.js), taken as the union; and one test line of sword-core's in powers.test.mjs: `Powers.timeAt` now
+  hands back one reused object, so the half-plane check copies each result at once. Unit tests all pass after it.
+- **Rehearsals** (after the merge, software GPU): `bench-dry check` default, `&benchplace=snow`, `&benchplace=desert`:
+  each "errors: none", no hitch over 50 ms; `bench-dry costs`: "errors: none", costs check ok (legs 2, parts per leg
+  12/12, sweep yes).
+- **The carve's ratio to the phone, measured** (coordinator's ask): sword-cost.js `&swc=carve`, sched 0, the carve's
+  own timestamps beside the light and wind stages in the same frames. Light read 15-39 ms and wind 16-32 ms here
+  (phone: 0.2 ms each): about 115 x. Ground state read 0 in most frames here and 170-950 ms in others (its stamps are
+  unreliable on this GPU), so it was not used. Carve, ms here (three runs) and on the phone at 115 x:
+  60 m 1.1-1.3 (0.01); 300 m 3.2-5.1 (0.04); 1500 m 23-38 (0.3); whole-map line 75-100 in one frame (0.8); a
+  whole-window Leveller 840-1270 over 4 frames, about 275 a frame (2.4 ms a frame: over 2 ms). So the frame's tile
+  budget (cuts.frameTiles) is now 2048: the Leveller is spread over 8 frames at about 1.2 ms each on the phone; a
+  whole-map line still carves in one frame.
+- **Snow** (sword-cuts.js `scn=oneline,level,splitter` on snow): a carved Heaven Splitter through deep dry snow leaves
+  its core uncarved during the 20 s hold (loose cells wait for the release, as designed), so the field's floor was the
+  surface and the cleft drew shallow for 20 s. Fixed: before the release a carved record's floor is never above the
+  floor it is cut to (min(H at the middle, min(lower rim - depth, R_A0))); after it, the field's own.
+
+## Pictures (notes/sword-ground/, 1204 x 540)
+
+prairie-oneline-2m, prairie-splitter-rim, prairie-splitter-300m, prairie-inside-cleft-3m (the eye 3 m below the rim
+of a 600 m Heaven Splitter: exact walls, the sky through the opening, the player inside), prairie-skypiercer,
+prairie-leveller (the shelf's cap with planing lines), prairie-whole-map-after-move (a whole-map line running on into
+new ground after a window move), prairie-pending (a pending cut's pale hairline), desert-range-split (the range cut to
+its foot, strata in the walls), desert-water-parted, desert-water-closed, desert-sand-12s, snow-oneline-2m,
+snow-splitter-rim, snow-inside-cleft-3m, snow-leveller, prairie-rewind-0s and prairie-rewind-2s (a rewind bubble over the
+far half of a slit: that half closes pixel by pixel, the near half stays).
+
+## What the owner's Quick check should show
+
+The Quick check has no Sword segment (sword-core's `&benchsword` adds one); its numbers should be as before: with no
+cut nothing of this package runs (no pass, no draw, no upload).
+
+## Risks for the phone
+
+- The carve's cost is estimated from the software GPU (115 x, from the light and wind stages in the same frames), not
+  measured on the phone: watch "pass: sword cuts" in the benchmark; lower `cuts.frameTiles` if a frame runs over.
+- The faces' fragment work is unmeasured here (the software GPU does not stamp render passes): 2 draws, pixels of slots
+  and caps only, discard only for the dithered fades and the cap's test, no frag_depth. Watch 'pass: picture' with
+  many cuts in view, and from inside a cleft.
+- The half-plane line runs in every stage's timeAt while a time brush exists: within noise here, water flux +8 % and
+  particles +9 % in one run; check on the phone's stage timer with a Time Cut alive.
+- A whole-window Leveller's level caps: up to about 2300 tiles of 64 m, culled by view and by the built ground above
+  the plane; each a discard test where nothing was cut.
+
+## Not finished
+
+- LOD over cuts (above): the land's coarse mesh sags round carved cuts seen from the air, and shows bits of its own
+  trench from deep inside a cleft. A later package, queued by the coordinator.
+- 30 s of sand in a test (12 s measured; `&sandlong` runs to 30 s, too slow here).
+- The slope-from-downhill picture was not taken as its own scene (judged from the range split and the hill pictures).

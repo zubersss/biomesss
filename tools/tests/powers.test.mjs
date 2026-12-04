@@ -601,7 +601,7 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   check('... and choosing fire shows fire\'s mark', P.reticle.kind === FIRE + 1, P.reticle);
   const hb = new Float32Array(12); hb[0] = 100; hb[1] = 100; hb[2] = 1e5; hb[3] = 16; hb[4] = 1; hb[5] = 0; hb[6] = 0.98; hb[7] = 3;
   check('a time brush with a direction acts only on its side (timeSide)', timeSide(hb, 0, 150, 100) === 1 && timeSide(hb, 0, 50, 100) === 0 && timeSide(new Float32Array(12), 0, 5, 5) === 1, [timeSide(hb, 0, 150, 100), timeSide(hb, 0, 50, 100)]);
-  P.reset(); brushes.fill(0); brushes.set(hb, 0); const tA = { ...P.timeAt(400, 100) }, tB = { ...P.timeAt(-200, 100) };      // (timeAt reuses one object: read it at once)
+  P.reset(); brushes.fill(0); brushes.set(hb, 0); const tA = { ...P.timeAt(400, 100) }, tB = { ...P.timeAt(-200, 100) };     // (timeAt hands back one reused object: copied at once)
   check('... and Powers.timeAt follows the side: stopped beyond, running behind', tA.scale < 0.05 && tB.scale === 1, [tA, tB]); brushes.fill(0); P.reset(); }
 
 console.log('sizes along the slider:', [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1].map(a => a + ': ' + sizeLabel(a)).join('  '));
