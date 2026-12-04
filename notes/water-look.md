@@ -16,3 +16,26 @@ wide-mist-time) and world.time as constant getters, and every simulation stage i
 taken, so two pictures differ only by the water's clock. The water's pixels are found as those that change when only
 the clock moves. Part (c) compares t = 6 and t = 600 (both at phase 0 of the 3 s turn, so the ripples' state is
 alike) instead of the plan's 5 and 600.
+
+### water-time.js results (software GPU, prairie, old build 509 against new)
+The first two versions of the test measured nothing useful and were redone (whole-area SD is the sky's broad
+reflection; the sun's far sparkle flips cell by cell with the clock; the wind's travel and the clouds' drift go on by
+the frame, not by engine.time, so they are put back before each picture; the first slope found was a 20 m/s torrent).
+Final form: the eye 4 m over the pond's deepest cell (and 8 m over the fast water) looking down, the plants, grass,
+figure and particles left out, the fine detail measured as the mean |4-neighbour Laplacian| of luminance.
+
+| part | old (509) | new | pass |
+|---|---|---|---|
+| (a) pulse, mid / ends | 0.971 | 0.996 | both pass (>= 0.92) |
+| (b) loop, 3 s diff / half-turn diff | 2.02 / 8.44 (fails) | 5.49 / 7.83 | new passes |
+| (c) foam, fine detail at 600 s / at 6 s | 40.5 / 38.5 | 8.2 / 9.6 | new passes |
+| (c) foam, change per frame 600 s / 6 s | 22.4 / 21.2 | 19.5 / 21.3 | |
+
+- (a) The breathing the plan predicts (0.71 of the strength at mid-blend) is in the ripples' normals; in the picture
+  it hardly shows (old 0.971), because the luminance is a nonlinear mix of the sky's reflection, the bed and the
+  Fresnel term, and from 4 m up most of the detail is the bed and the sky. The part stays as a check that nothing
+  pulses; it does not tell old from new here. The normalisation's effect on the normals is exact arithmetic: two
+  unrelated copies of unit SD mixed half and half have SD 0.707, and nrmW = 1/sqrt(wA^2 + (1-wA)^2) = 1.414 there.
+- (c) In water at 2.5-11 m/s the old build's foam is static already at t = 6 (the squeeze grows as flow
+  gradient x t, and the poured stream is strongly sheared): its fine detail is 4-5x the new build's at both times.
+  Picture: notes/water-look/p1-foam-600s-old-left-new-right.jpg (old: fine dust; new: flecks).

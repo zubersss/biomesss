@@ -35,14 +35,25 @@ const grab = () => {
   for (let k = 0; k < L.length; k++) L[k] = 0.2126 * d[k * 4] + 0.7152 * d[k * 4 + 1] + 0.0722 * d[k * 4 + 2];
   return L;
 };
-const at = async t => { T = t; await h.show(3); return grab(); };
+// (the wind's travel and the clouds' drift go on by the frame, not by the clock: put back before each picture, so
+// each is drawn from the same state and only T differs)
+let drift0 = null, cloud0 = null;
+const hold = () => { drift0 = Float32Array.from(g.world.drift); cloud0 = E.cloudDrift ? Array.from(E.cloudDrift) : null; };
+const at = async t => { T = t; if (drift0) { g.world.drift.set(drift0); if (cloud0) for (let i = 0; i < cloud0.length; i++) E.cloudDrift[i] = cloud0[i]; } await h.show(2); return grab(); };
+// fly the eye a few metres over a spot, looking down at it
+const over = async (x, z, H, pitch = 0.9, dist = 6) => {
+  h.look(x, z, g.camera.yaw, pitch, dist);
+  g.player.y = g.map.solidAt(x, z) + H; g.player.vy = 0; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true;
+  g.camera._fx = undefined; g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
+  await h.run(2);
+};
 // the water: the pixels that change when only the clock moves by 1.5 s or 0.75 s (water is the only thing drawn by the clock here)
 const waterMask = async (t0, minD = 6) => {
   const a = await at(t0), b = await at(t0 + 1.5), c = await at(t0 + 0.75);
   const m = new Uint8Array(a.length); let n = 0;
-  for (let y = Math.floor(Hh * 0.5) + 1; y < Hh - 1; y++) for (let x = 1; x < W - 1; x++) {
+  for (let y = 1; y < Hh - 1; y++) for (let x = 1; x < W - 1; x++) {
     const k = y * W + x;
-    if (x > W * 0.72 && y > Hh * 0.55) continue;                         // (the buttons)
+    if ((x > W * 0.72 && y > Hh * 0.55) || x > W * 0.94 || (x < 60 && y < 60) || (x < 140 && y > Hh - 30)) continue;   // (the buttons)
     if (Math.abs(a[k] - b[k]) > minD || Math.abs(a[k] - c[k]) > minD) { m[k] = 1; n++; }
   }
   return { m, n };
@@ -55,8 +66,14 @@ const out = { build: document.title };
 g.pause(true); await h.run(10);
 
 if (parts.includes('pulse') || parts.includes('loop')) {
-  await h.stand(1480 + wx0, 1838 + wz0, 3.14, 0.14, 6.2); await h.run(2);
-  allOff();
+  // the pond's deepest cell within 120 m of its bank view, and the eye 4 m over it looking down
+  const n = g.map.n, cell = g.map.cell, D = await h.read('D');
+  const bi = Math.floor((1480 + wx0) / cell), bj = Math.floor((1838 + wz0) / cell), r = Math.floor(120 / cell);
+  let deep = { d: 0, i: bi, j: bj };
+  for (let j = bj - r; j <= bj + r; j++) for (let i = bi - r; i <= bi + r; i++) { const d = D[j * n + i]; if (d > deep.d && d < 3) deep = { d, i, j }; }
+  out.pondAt = [Math.round((deep.i + 0.5) * cell), Math.round((deep.j + 0.5) * cell), +deep.d.toFixed(2)];
+  await over((deep.i + 0.5) * cell, (deep.j + 0.5) * cell, 4 + deep.d);
+  allOff(); await h.show(3); hold();
   if (parts.includes('pulse')) {
     const { m, n } = await waterMask(60);
     const ends = [], mids = [];
@@ -104,13 +121,8 @@ if (parts.includes('foam')) {
   h.clearBrushes();
   // look at the fast water from the side, from 25 m away, a little above it
   const fxw = fast ? (fx / fast + 0.5) * cell : x, fzw = fast ? (fz / fast + 0.5) * cell : z;
-  const side = [-down[1], down[0]];
-  const yaw = Math.atan2(-side[0], -side[1]);
-  h.look(fxw + side[0] * 22, fzw + side[1] * 22, yaw, 0.35, 10);
-  g.player.y = g.map.solidAt(g.player.x, g.player.z) + 6; g.player.vy = 0; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true;
-  g.camera._fx = undefined; g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
-  allOff();
-  await h.show(4);
+  await over(fxw, fzw, 8, 0.9, 8);
+  allOff(); await h.show(3); hold();
   const { m, n: wn } = await waterMask(6, 4);
   // the white water: water pixels that are bright in any of the frames below
   const fr = { e0: await at(6), e1: await at(6 + 1 / 30), l0: await at(600), l1: await at(600 + 1 / 30) };
