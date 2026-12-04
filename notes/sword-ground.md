@@ -80,9 +80,18 @@ Work in progress: this file is written as the work goes.
   only 4.25 m inside the walls); the faces are exact; the sag is the land's mesh. A fix belongs to terrainlod.js (not
   this package): refine the nodes that overlap a carved record. Asked of the coordinator.
 
+- **Review fixes** (one adversarial review of this diff, its findings checked and fixed): pending records now show
+  their pale hairline (the heal test skipped them: no scar under them yet); the raised floor liner applies only within
+  80 m of the eye and never above a piece's own ground (on a cleft running downhill it floated over land and sky);
+  past 4096 pieces the farthest (beyond 400 m) become hairlines instead of later records vanishing; a rule taken
+  over several frames does its water push and trough only in the first; a window move re-applies a release (loose
+  cells, trough) to restored pieces kept before it; the piece list makes no closures per record (no garbage).
+  Left as is: the level bake clears crowns (X.y) wherever y < G + 12 m inside the sector, also where the ground
+  already lies below the plane (trees there are cut by the plane too).
+
 ## Interface changes
 
-- Mitre sign at end A, as above (no change needed if sword-core uses the same reading).
+- None. sword-core's `_join` sets both mitres at a joint to tan(half the left turn), as read here.
 
 ## Measurements
 

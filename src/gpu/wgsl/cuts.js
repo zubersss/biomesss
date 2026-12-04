@@ -494,6 +494,7 @@ fn standing(v : VOut) -> f32 {
     return select(0.0, 1.0, textureLoad(tH, cellOf(v.axis), 0).r <= y + 0.3);
   }
   if (kind == P_LINE && i32(r1.w + 0.5) == 3) { return 1.0; }       // a rift: no fade in its life
+  if ((flags & F_PENDING) != 0u) { return 1.0; }                    // pending: its hairline, with no scar under it yet
   // heal: the marker under the middle line, the largest of the four cells round it
   let f = v.axis / F.map.y - 0.5; let c0 = vec2i(floor(f)); let m = vec2i(i32(F.map.z) - 1);
   let e = max(max(textureLoad(tE, clamp(c0, vec2i(0), m), 0).y, textureLoad(tE, clamp(c0 + vec2i(1, 0), vec2i(0), m), 0).y),

@@ -8,8 +8,8 @@
 import { uniformBuffer, L, layout, bindGroup, computePipeline, renderPipeline } from './util.js';
 import { Sim } from './sim.js';
 import { CUT_GROUND, CUT_STATE, FACES_COLOR, FACES_LID, FACE_VERTS, LID_VERTS } from './wgsl/cuts.js';
-import { REC, MAX_RECORDS, EV, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_INFINITE, F_RAY, F_PENDING, F_FOLDED, F_JOIN_A, F_JOIN_B,
-  E_CUT, E_RELEASE, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN, R_A0, R_A1, R_ID,
+import { REC, MAX_RECORDS, EV, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_INFINITE, F_RAY, F_PENDING, F_FOLDED, F_RELEASED, F_JOIN_A, F_JOIN_B,
+  E_CUT, E_RELEASE, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN, R_HOLD, R_A0, R_A1, R_ID,
   V_TYPE, V_KIND, V_REALM, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_A0, V_A1, V_FLAGS } from '../game/sword.js';
 
 export const MAX_RULES = 64, MAX_TILES = 4096, MAX_PIECES = 4096;
@@ -173,7 +173,11 @@ export class Cuts {
       const o = i * REC, f = r[o + R_FLAGS] | 0;
       if (f & (F_PENDING | F_FOLDED)) continue;
       const box = this._recBox(r, o, this._box || (this._box = new Float32Array(4)));
-      let nc = 0;
+      // (a block needs the re-bake (mode 2) when the record is newer than what was kept there; and its release
+      // (mode 1: loose cells carved, the trough) when that came after the keep, or was never seen there)
+      const kind = r[o + R_KIND] | 0, released = (f & F_RELEASED) !== 0 && (kind === K_LINE || kind === K_SHAFT), relAt = r[o + R_BORN] + r[o + R_HOLD];
+      const clip2 = this._clip2 || (this._clip2 = new Float32Array(4 * 64));
+      let nc = 0, nc2 = 0;
       for (let s = 0; s < this.nStrips; s++) {
         const sx0 = Math.max(this.strips[s * 4], box[0]), sz0 = Math.max(this.strips[s * 4 + 1], box[1]);
         const sx1 = Math.min(this.strips[s * 4 + 2], box[2]), sz1 = Math.min(this.strips[s * 4 + 3], box[3]);
@@ -182,11 +186,15 @@ export class Cuts {
         for (let bz = Math.floor(sz0 / B) * B; bz < sz1; bz += B) for (let bx = Math.floor(sx0 / B) * B; bx < sx1; bx += B) {
           let keptAt = -Infinity;
           for (let k = 0; k < this.nKept; k++) if (this.kept[k * 3] * this.cell === bx && this.kept[k * 3 + 1] * this.cell === bz) keptAt = sw.clock - (now - this.kept[k * 3 + 2]) / 1000;
-          if (r[o + R_BORN] <= keptAt) continue;
-          if (nc < 64) { clip[nc * 4] = Math.max(bx, sx0); clip[nc * 4 + 1] = Math.max(bz, sz0); clip[nc * 4 + 2] = Math.min(bx + B, sx1); clip[nc * 4 + 3] = Math.min(bz + B, sz1); nc++; }
+          const fresh = r[o + R_BORN] > keptAt, rel = released && relAt > keptAt;
+          if (!fresh && !rel) continue;
+          const tgt = rel ? clip2 : clip, n = rel ? nc2 : nc;
+          if (n < 64) { tgt[n * 4] = Math.max(bx, sx0); tgt[n * 4 + 1] = Math.max(bz, sz0); tgt[n * 4 + 2] = Math.min(bx + B, sx1); tgt[n * 4 + 3] = Math.min(bz + B, sz1); if (rel) nc2++; else nc++; }
         }
       }
-      if (nc) this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], r[o + R_HALF], r[o + R_DEPTH], r[o + R_Y], r[o + R_KIND] | 0, r[o + R_A0], r[o + R_A1], f, 2, 0, 0, clip, nc);
+      if (nc) this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], r[o + R_HALF], r[o + R_DEPTH], r[o + R_Y], kind, r[o + R_A0], r[o + R_A1], f, 2, 0, 0, clip, nc);
+      if (nc2) { const hf = r[o + R_HALF], tr = hf < CARVE_HALF ? Math.min(2, hf * r[o + R_DEPTH] / Math.max(hf, BAND)) : 0;
+        this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], hf, r[o + R_DEPTH], r[o + R_Y], kind, r[o + R_A0], r[o + R_A1], f, 1, 0, tr, clip2, nc2); }
     }
     this.nStrips = 0; this.nKept = 0;
   }
@@ -199,33 +207,34 @@ export class Cuts {
     q[b] = x0; q[b + 1] = z0; q[b + 2] = x1; q[b + 3] = z1; q[b + 4] = half; q[b + 5] = depth; q[b + 6] = y; q[b + 7] = kind;
     q[b + 8] = a0; q[b + 9] = a1; q[b + 10] = flags; q[b + 11] = mode; q[b + 12] = push; q[b + 13] = trough; q[b + 14] = 0; q[b + 15] = 0;
     const start = this.rTail;
-    const add = (rx0, rz0, rx1, rz1) => {
-      if (clip) {
-        for (let c = 0; c < nClip; c++) {
-          const cx0 = Math.max(rx0, clip[c * 4]), cz0 = Math.max(rz0, clip[c * 4 + 1]), cx1 = Math.min(rx1, clip[c * 4 + 2]), cz1 = Math.min(rz1, clip[c * 4 + 3]);
-          if (cx1 > cx0 && cz1 > cz0) this._rect(cx0, cz0, cx1, cz1);
-        }
-      } else this._rect(rx0, rz0, rx1, rz1);
-    };
+    this._clipTo = clip; this._nClip = nClip;
     const S = this.size;
     if (kind === K_LINE || kind === K_VOID) {
       const seg = this._segClip(x0, z0, x1, z1, flags, this._seg || (this._seg = new Float64Array(4)));
       if (seg) {
-        const [ax, az, bx, bz] = seg, L = Math.hypot(bx - ax, bz - az), np = Math.max(1, Math.ceil(L / PIECE_MAX_M)), w = Math.max(half, BAND) + 6;
+        const ax = seg[0], az = seg[1], bx = seg[2], bz = seg[3], L = Math.hypot(bx - ax, bz - az), np = Math.max(1, Math.ceil(L / PIECE_MAX_M)), w = Math.max(half, BAND) + 6;
         for (let p = 0; p < np; p++) {
           const t0 = p / np, t1 = (p + 1) / np, px0 = ax + (bx - ax) * t0, pz0 = az + (bz - az) * t0, px1 = ax + (bx - ax) * t1, pz1 = az + (bz - az) * t1;
-          add(Math.max(0, Math.min(px0, px1) - w), Math.max(0, Math.min(pz0, pz1) - w), Math.min(S, Math.max(px0, px1) + w), Math.min(S, Math.max(pz0, pz1) + w));
+          this._add(Math.max(0, Math.min(px0, px1) - w), Math.max(0, Math.min(pz0, pz1) - w), Math.min(S, Math.max(px0, px1) + w), Math.min(S, Math.max(pz0, pz1) + w));
         }
       }
     } else {
       const w = kind === K_LEVEL ? half + LEVEL_PAD + 3 : half + 6;
       const bx0 = Math.max(0, x0 - w), bz0 = Math.max(0, z0 - w), bx1 = Math.min(S, x0 + w), bz1 = Math.min(S, z0 + w);
       const dz = ROW_CELLS * this.cell, dx = ROW_WIDE * this.cell;
-      for (let zz = bz0; zz < bz1; zz += dz) for (let xx = bx0; xx < bx1; xx += dx) add(xx, zz, Math.min(bx1, xx + dx), Math.min(bz1, zz + dz));
+      for (let zz = bz0; zz < bz1; zz += dz) for (let xx = bx0; xx < bx1; xx += dx) this._add(xx, zz, Math.min(bx1, xx + dx), Math.min(bz1, zz + dz));
     }
     if (this.rTail === start) return false;          // nothing of it in the window
     this.qRs[slot] = start; this.qRe[slot] = this.rTail; this.qCount++;
     return true;
+  }
+  _add(rx0, rz0, rx1, rz1) {
+    const clip = this._clipTo;
+    if (!clip) { this._rect(rx0, rz0, rx1, rz1); return; }
+    for (let c = 0; c < this._nClip; c++) {
+      const cx0 = Math.max(rx0, clip[c * 4]), cz0 = Math.max(rz0, clip[c * 4 + 1]), cx1 = Math.min(rx1, clip[c * 4 + 2]), cz1 = Math.min(rz1, clip[c * 4 + 3]);
+      if (cx1 > cx0 && cz1 > cz0) this._rect(cx0, cz0, cx1, cz1);
+    }
   }
   _rect(x0, z0, x1, z1) {
     if (x1 <= x0 || z1 <= z0) return;
@@ -269,12 +278,9 @@ export class Cuts {
   _take() {
     const T = this.tilesN, tc = 8 * this.cell, mLo = this.maskLo, mHi = this.maskHi, touched = this.touched, td = this.tileData;
     let nT = 0, nR = 0, nRects = 0, budget = 0;
-    const tilesOf = i => { const r = this.qRect, b = (i % Q_RECTS) * 4;
-      const ti0 = Math.floor(r[b] / tc), tj0 = Math.floor(r[b + 1] / tc), ti1 = Math.min(T - 1, Math.ceil(r[b + 2] / tc) - 1), tj1 = Math.min(T - 1, Math.ceil(r[b + 3] / tc) - 1);
-      return (ti1 - ti0 + 1) * (tj1 - tj0 + 1); };
     while (this.qCount && nR < MAX_RULES) {
       const slot = this.qHead, rs = this.qRs[slot], re = this.qRe[slot];
-      let need = 0; for (let i = rs; i < re; i++) need += tilesOf(i);
+      let need = 0; for (let i = rs; i < re; i++) need += this._tilesOf(i);
       const whole = budget + need <= MAX_TILES && nRects + (re - rs) <= FRAME_RECTS;
       if (!whole && nR > 0) break;
       // the rule's data, at index nR
@@ -283,7 +289,7 @@ export class Cuts {
       // its rects (all, or as many as fit: a rule too big for one frame)
       let i = rs;
       for (; i < re; i++) {
-        const t = tilesOf(i);
+        const t = this._tilesOf(i);
         if (budget + t > MAX_TILES || nRects >= FRAME_RECTS) break;
         budget += t;
         const r = this.qRect, rb = (i % Q_RECTS) * 4;
@@ -296,7 +302,9 @@ export class Cuts {
         }
       }
       nR++;
-      if (i < re) { this.qRs[slot] = i; break; }      // the rest of this rule waits for the next frame
+      // (the rest of this rule waits for the next frame; its rects overlap, so what is not idempotent, the water's
+      // push and the trough, is not done again there)
+      if (i < re) { this.qRs[slot] = i; q[b + 12] = 0; q[b + 13] = 0; break; }
       this.qHead = (this.qHead + 1) % Q_RULES; this.qCount--;
     }
     // drop the rects taken from the ring's head (rules are taken in order, so their rects are the oldest)
@@ -309,6 +317,11 @@ export class Cuts {
     this._nT = nT; this._nR = nR; this._nRects = nRects;
   }
 
+  _tilesOf(i) {
+    const T = this.tilesN, tc = 8 * this.cell, r = this.qRect, b = (i % Q_RECTS) * 4;
+    const ti0 = Math.floor(r[b] / tc), tj0 = Math.floor(r[b + 1] / tc), ti1 = Math.min(T - 1, Math.ceil(r[b + 2] / tc) - 1), tj1 = Math.min(T - 1, Math.ceil(r[b + 3] / tc) - 1);
+    return Math.max(0, ti1 - ti0 + 1) * Math.max(0, tj1 - tj0 + 1);
+  }
   // The window moved through the world by (dx, dz) m: the queue's rects and rules move by (-dx, -dz), what left the
   // window is dropped, and the incoming strips (and the pieces of them restored from kept data, sim.lastKept) are
   // noted for the next frame's re-bake.
@@ -398,8 +411,10 @@ export class Cuts {
     this._setPlanes(cam.viewProj);
     const pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     let k = det >= 1 ? 0.06 : 0.03;
-    for (let tries = 0; tries < 3; tries++) {
+    this._hairBeyond = Infinity;
+    for (let tries = 0; tries < 4; tries++) {
       this.nPieces = 0; this._full = false;
+      if (tries === 3) this._hairBeyond = 400;          // (still too many: pieces beyond 400 m drawn as hairlines, 4 x longer)
       for (let i = 0; i < sw.count; i++) this._recordPieces(sw, i, cam, k, pxAt1m, det);
       if (!this._full) break;
       k *= 2;
@@ -426,10 +441,9 @@ export class Cuts {
     return true;
   }
   _recordPieces(sw, i, cam, k, pxAt1m, det) {
-    const r = sw.records, o = i * REC, f = r[o + R_FLAGS] | 0, kind = r[o + R_KIND] | 0, map = this.map;
+    const r = sw.records, o = i * REC, f = r[o + R_FLAGS] | 0, kind = r[o + R_KIND] | 0;
     if (f & F_FOLDED) return;
     const half = r[o + R_HALF], depth = r[o + R_DEPTH];
-    const ground = (x, z) => map.solidAt(Math.min(this.size - 1, Math.max(0, x)), Math.min(this.size - 1, Math.max(0, z)));
     if (kind === K_LINE || kind === K_VOID) {
       const seg = this._segClip(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], f, this._seg || (this._seg = new Float64Array(4)));
       if (!seg) return;
@@ -446,26 +460,29 @@ export class Cuts {
       // the eye, so that the land's coarse pieces that bridge the cleft below the eye fail there (from below, those
       // above the eye face away and are culled)
       const ue = (cam.x - ax) * tx + (cam.z - az) * tz;
-      const raise = carved && Math.abs(lx) < half && ue >= lo - 1 && ue <= hi + 1 && cam.y < ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
+      const raise = carved && Math.abs(lx) < half && ue >= lo - 1 && ue <= hi + 1 && cam.y < this._ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
       let u = lo;
       while (u < hi - 1e-3) {
-        const px = ax + tx * u, pz = az + tz * u, gy = ground(px, pz);
+        const px = ax + tx * u, pz = az + tz * u, gy = this._ground(px, pz);
         const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
         let len = Math.min(24, Math.max(1.5, dist * k));
         const far = det >= 2 && dist > 1200;
-        const hair = pend || far || 2 * half < 2 * pxAt1m * dist;
+        const hair = pend || far || dist > this._hairBeyond || 2 * half < 2 * pxAt1m * dist;
         if (hair) len *= 4;
         const u2 = Math.min(hi, u + len), qx = ax + tx * u2, qz = az + tz * u2;
         const pad = Math.max(half, 1) + 2;
-        if (this._seen(Math.min(px, qx) - pad, Math.min(gy, ground(qx, qz)) - deep, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, ground(qx, qz)) + 40, Math.max(pz, qz) + pad)) {
+        if (this._seen(Math.min(px, qx) - pad, Math.min(gy, this._ground(qx, qz)) - deep, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, this._ground(qx, qz)) + 40, Math.max(pz, qz) + pad)) {
           let liner = 0;
           if (carved && cam.y < gy && Math.abs(lx) > half - CORE_IN && Math.abs(lx) < half) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, half - 0.05);
-          this._push(i, u, u2, (hair ? P_HAIR : 0) | P_LINE, u <= 1e-4 && (f & F_JOIN_A) ? mA : 0, u2 >= Lr - 1e-3 && (f & F_JOIN_B) ? mB : 0, liner, raise);
+          // (the raised floor liner only near the eye, and never above this piece's own ground: a cleft running on
+          // downhill would otherwise float a depth-only plane over the land and the sky)
+          const rz = raise && u2 > ue - 80 && u < ue + 80 ? Math.min(raise, Math.min(gy, this._ground(qx, qz)) - 0.3) : 0;
+          this._push(i, u, u2, (hair ? P_HAIR : 0) | P_LINE, u <= 1e-4 && (f & F_JOIN_A) ? mA : 0, u2 >= Lr - 1e-3 && (f & F_JOIN_B) ? mB : 0, liner, rz);
         }
         u = u2;
       }
     } else if (kind === K_SHAFT) {
-      const x = r[o + R_X0], z = r[o + R_Z0], gy = ground(x, z), R = half;
+      const x = r[o + R_X0], z = r[o + R_Z0], gy = this._ground(x, z), R = half;
       if (!this._seen(x - R - 2, gy - depth - 60, z - R - 2, x + R + 2, gy + 40, z + R + 2)) return;
       const dist = Math.max(1, Math.hypot(cam.x - x, cam.y - gy, cam.z - z)), hair = (f & F_PENDING) !== 0 || 2 * R < 2 * pxAt1m * dist;
       const raise = R >= CARVE_HALF && Math.hypot(cam.x - x, cam.z - z) < R && cam.y < gy - 0.3 ? cam.y - 0.3 : 0;
@@ -493,7 +510,7 @@ export class Cuts {
         const sweep = full ? Math.PI * 2 : Math.abs(sw2), dir = sw2 < 0 ? -1 : 1;
         let a = 0;
         while (a < sweep - 1e-5) {
-          const ang = a0 + dir * a, px = cx + Math.cos(ang) * R, pz = cz + Math.sin(ang) * R, gy = ground(px, pz);
+          const ang = a0 + dir * a, px = cx + Math.cos(ang) * R, pz = cz + Math.sin(ang) * R, gy = this._ground(px, pz);
           const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
           const len = Math.min(24, Math.max(1.5, dist * k)), da = Math.min(sweep - a, len / R);
           if (px > -R && pz > -R && px < this.size + R && pz < this.size + R && gy > y - 50 &&
@@ -504,7 +521,7 @@ export class Cuts {
           const ang = e === 0 ? a0 : a0 + sw2, ex = Math.cos(ang), ez = Math.sin(ang);
           let t = 0;
           while (t < R - 1e-3) {
-            const px = cx + ex * t, pz = cz + ez * t, gy = ground(px, pz);
+            const px = cx + ex * t, pz = cz + ez * t, gy = this._ground(px, pz);
             const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz)), len = Math.min(24, Math.max(1.5, dist * k)), t2 = Math.min(R, t + len);
             if (this._seen(Math.min(px, cx + ex * t2) - 1, y - 1, Math.min(pz, cz + ez * t2) - 1, Math.max(px, cx + ex * t2) + 1, gy + 50, Math.max(pz, cz + ez * t2) + 1)) this._push(i, t, t2, P_EDGE | (e << 4), 0, 0, 0);
             t = t2;
@@ -513,12 +530,14 @@ export class Cuts {
       }
     }
   }
+  _ground(x, z) { return this.map.solidAt(Math.min(this.size - 1, Math.max(0, x)), Math.min(this.size - 1, Math.max(0, z))); }
+  _inSweep(x, z, cx, cz, a0, sw) { let a = Math.atan2(z - cz, x - cx) - a0; if (sw < 0) a = -a; a = ((a % 6.283185) + 6.283185) % 6.283185; return a <= Math.abs(sw); }
   // does any part of the square (x0, z0, side T) lie within the sweep of the sector about (cx, cz)? (its corners and
   // middle, or a radial edge crossing it)
   _tileInSweep(cx, cz, R, a0, sw, x0, z0, T) {
-    const inS = (x, z) => { let a = Math.atan2(z - cz, x - cx) - a0; if (sw < 0) a = -a; a = ((a % 6.283185) + 6.283185) % 6.283185; return a <= Math.abs(sw); };
-    for (let j = 0; j <= 2; j++) for (let i = 0; i <= 2; i++) if (inS(x0 + T * i / 2, z0 + T * j / 2)) return true;
-    for (const ang of [a0, a0 + sw]) for (let s = 0; s <= 16; s++) {
+    for (let j = 0; j <= 2; j++) for (let i = 0; i <= 2; i++) if (this._inSweep(x0 + T * i / 2, z0 + T * j / 2, cx, cz, a0, sw)) return true;
+    for (let e = 0; e < 2; e++) for (let s = 0; s <= 16; s++) {
+      const ang = e === 0 ? a0 : a0 + sw;
       const t = R * s / 16, x = cx + Math.cos(ang) * t, z = cz + Math.sin(ang) * t;
       if (x >= x0 && x <= x0 + T && z >= z0 && z <= z0 + T) return true;
     }
