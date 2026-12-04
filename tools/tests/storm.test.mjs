@@ -53,9 +53,9 @@ P.reset(); fx.storm.fill(0); sky();
 // the whole map's storm
 world.cam.x = player.x = 1500; aim.x = 1500; press(1.0); keep(9000);
 { const t = tower(), s = Array.from(fx.storms.slice(0, 12));
-  check('the whole map\'s storm: the tower is as wide as the world and full height', s[9] === 1 && s[10] === 1 && s[2] === 1e5 && near(s[0], 1536 + 9000, 0.01) && t[2] === 1e5 && near(t[3], 1, 0.03), { s, t });
+  check('the whole map\'s storm: the tower is a bounded one round the eye (2600 m, 0.6 grown: the clouds\' base is not lowered over the whole sky)', s[9] === 1 && s[10] === 1 && s[2] === 1e5 && near(t[0], world.cam.x + 9000, 0.01) && near(t[1], world.cam.z + 7000, 0.01) && t[2] === 2600 && near(t[3], 0.6, 0.03), { s, t });
   letGo(); aim.x = 1560; press(A(50)); keep(3000);
-  check('... a small storm held in it does not take the tower from it', tower()[2] === 1e5 && fx.storms[12 + 3] > 0, { t: tower(), storms: Array.from(fx.storms) });
+  check('... a small storm held in it does not take the tower from it', tower()[2] === 2600 && fx.storms[12 + 3] > 0, { t: tower(), storms: Array.from(fx.storms) });
   letGo(); }
 P.reset(); fx.storm.fill(0); sky(); aim.x = 1500;
 

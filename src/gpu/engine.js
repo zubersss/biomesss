@@ -841,7 +841,7 @@ export class Engine {
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
     dr[0] += wb[0] / wbl * sp * dt; dr[1] += wb[1] / wbl * sp * dt;
     const sts = sk.storms, fs = fx.storms, cam = world.cam;
-    let tx = 0, tz = 0, tr = 0, ts = 0, score = 0;
+    let tx = 0, tz = 0, tr = 0, ts = 0, score = 0, wholeT = false;
     for (let i = 0; i < STORMS; i++) {
       const j = i * STORM_FLOATS, s = sts && sts.length >= j + STORM_FLOATS ? sts[j + 3] : 0;
       if (!(s > 0)) { for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = 0; continue; }
@@ -849,12 +849,16 @@ export class Engine {
       fs[j] += wx; fs[j + 1] += wz;
       const r = sts[j + 2], all = sts[j + 9] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
       const sc = all ? 10 * s : sts[j + 8] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
-      if (sc > score) { score = sc; tx = fs[j]; tz = fs[j + 1]; tr = all ? 1e5 : 1000 + 1.6 * r; ts = s * (0.5 + 0.5 * ss(4, 300, r)); }
+      // (the whole map's: a tower of 2600 m round the eye at most 0.6 grown, as the old rain call made, not one over
+      // the whole sky: the present clouds lower their base under a grown tower, and a sky-wide one buried a flyer in
+      // cloud; the sky-wide dark is the dimmed light, the rain and the marks')
+      if (sc > score) { score = sc; tx = all && cam ? cam.x + wx : fs[j]; tz = all && cam ? cam.z + wz : fs[j + 1]; tr = all ? 2600 : 1000 + 1.6 * r; ts = all ? 0.6 * s : s * (0.5 + 0.5 * ss(4, 300, r)); wholeT = all; }
     }
     const rc = sk.rainCall || 0;
     if (rc > 0 && 2 * rc > score) { tx = (sk.rainX || 0) + wx; tz = (sk.rainZ || 0) + wz; tr = 2600; ts = rc; }
     // (far: the storm to show is not where the tower stands, or of quite another width)
-    const far = ts > 0 && st[3] >= 0.01 && (Math.sqrt((tx - st[0]) ** 2 + (tz - st[1]) ** 2) > 0.3 * Math.min(st[2], tr) || tr > 3 * st[2] || st[2] > 3 * tr);
+    const far = ts > 0 && st[3] >= 0.01 && ((!wholeT && Math.sqrt((tx - st[0]) ** 2 + (tz - st[1]) ** 2) > 0.3 * Math.min(st[2], tr)) || tr > 3 * st[2] || st[2] > 3 * tr);
+    if (wholeT && !far && st[3] >= 0.01) { st[0] = tx; st[1] = tz; }      // (the whole map's tower stays round the eye)
     if (ts > 0 && st[3] < 0.01) { st[0] = tx; st[1] = tz; st[2] = tr; }
     else if (ts > 0 && !far) { const k = Math.min(1, dt * 0.4); st[0] += (tx - st[0]) * k; st[1] += (tz - st[1]) * k; st[2] += (tr - st[2]) * k; }
     const want = far ? 0 : ts;
