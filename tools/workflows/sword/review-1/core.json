@@ -1,0 +1,266 @@
+{
+ "review": "combined Sword, code lenses (wf_be4b2d39-5c0) on sword-all fd9fc66",
+ "package": "core",
+ "findings": [
+  {
+   "id": "core-13",
+   "title": "Once the record list is full, Flying Sword and Swarm grooves lose their joints: the stale `prev` index, and `_fly.last` left pointing at a record that was merged away",
+   "severity": "major",
+   "where": "src/game/sword.js:976-979 (_flyMove) with :263-280 (_full) and :243-256 (_remove)",
+   "failing_case": "Measured with /tmp/claude-0/s/755881504675/scratchpad/review-sword/core/joins.mjs: 490 unrelated records already in the list, then a held Flying Sword (realm I, ability 2) follows an aim moving east at 30 m/s for 170 frames. 14 of the 21 groove joints have neither F_JOIN_A nor the previous record's F_JOIN_B, while the list moves between 481 and 497 records. The same run with an empty list (joins0.mjs) has 0 lost joints out of 36. Cause: `const prev = F.last` is read before `_line()`. `_line()` calls `_add()`, and `_add()` calls `_full()` once count >= FOLD_AT (496). `_full()` merges the in-line joined segments and removes records, so indices change and `prev` no longer names the last segment. On top of that, when the latest segment j is the one merged into i, `_remove(j)` only updates `_fly.last` when it equals n, so `F.last` keeps j, which now holds some other record. The X1 check then fails and `_join` is skipped. Effect on a Swarm groove (half 12, step 8): every 8 m segment gets caps at both ends. cuts.wgsl:58-62 then gives it no core (4.25 m in from each cap leaves nothing at L=8) and draws an end-liner wall every 8 m (wgsl/cuts.js:317-319). The trench becomes a row of walls that is never carved. `_inSlot` also returns 1 instead of 2, so the floor does not match. Thin Flying Sword grooves lose their mitres at bends. Two or three long flights are enough to fill 496 records in ordinary play.",
+   "fix": "As proposed, and verified in a patched copy. In _flyMove, move `const prev = F.last;` after the `_line(...)` call. In _full, put `if (j === this._fly.last) this._fly.last = i;` right before `this._remove(j)`; no other remap is needed, because _remove already maps F.last from n to j when i was the last record. Add a unit test: a held sword with 490 records already in the list, and every joint must carry F_JOIN_A/F_JOIN_B (realm 1 and 2).",
+   "lens": "core",
+   "sceptic": "Reproduced. I ran a copy of the reviewer's script (/tmp/claude-0/s/755881504675/scratchpad/review-sword/verify-core/joins.mjs): 22 groove records, 14 joints lost, list 481..497. joins0.mjs (empty list): 0 of 36 lost. With realm 2 (the Swarm, joinsP2.mjs) 5 of 15 joints are lost. The code has two causes. First, `prev` is read before `_line()`; `_full()` -> `_remove(j)` moves the last record into slot j and updates F.last but not the local `prev`, so `_add` then hands out index n == prev and the X1 test fails. Second, when the latest segment j is merged into i, F.last keeps pointing at j, which now holds another record. I tested the fix in a patched copy of src (verify-core/srcp/): read prev after `_line`, and add `if (j === this._fly.last) this._fly.last = i;` before `_remove(j)`; the existing `_remove` remap covers the i===last case. Result: 0 lost joints in both realms. The shader claims hold: with caps at both ends and L=8, no core is possible (needs u>=4.25 and u<=3.75), and end liners and W_END walls are drawn at every lost joint. All of this is new in this branch. One correction: 'two or three long flights' is too few. One flight makes at most about 67 records (Flying Sword) or about 112 (Swarm), so filling the list takes about 4-5 swarm flights or 7 sword flights in one place. But records leave only by folding or Reset, so once full the list stays near full and every later flight is affected. Major is fair because of the Swarm trench. Note: the fix makes merging far more frequent (22 groove records become 6), which makes core-10 matter more."
+  },
+  {
+   "id": "core-05",
+   "title": "pushOut ignores LINE end walls: a body walks out through the closed end of a drawn-only cleft and is snapped up to the rim",
+   "severity": "major",
+   "where": "src/game/sword.js:1190-1194 (pushOut LINE branch) with :1143-1147 (_inSlot)",
+   "failing_case": "A realm-I Heaven Splitter shorter than 130 m (half >= 1.2, depth 60 m, drawn-only kerf). The player walks along the floor of the cleft toward its closed A end. pushOut pushes only along v (sideways). Once u < 0, `_inSlot` returns 0, so nothing holds the body back. The next frame floorAt returns the rim ground, and player.js:130-132 (`if (this.y <= floor) this.y = floor`) lifts the player 60 m through the end wall in one frame. Folk inside the cleft do the same.",
+   "fix": "In the LINE branch of pushOut, test the closed, unjoined ends with an end test of its own instead of relying on _inSlot's gate. When |v| <= half and -m <= u < r (m at least one frame's travel, e.g. 1 m), push along -t by (r - u). Do the same at B for L - r < u <= L + m. Keep the y-below-rim test.",
+   "lens": "core",
+   "sceptic": "Confirmed with /tmp/claude-0/s/755881504675/scratchpad/review-sword/verify-core/endwall.mjs. A body on the floor of an 80 m, half-4, depth-60 LINE walks toward A at 5 m/s. pushOut never pushes (push 0 at every frame), and at u=-0.17 floorAt jumps from -40 to +20, so y snaps up 60 m in one frame. This contradicts DESIGN 3.7 ('kept r inside the walls'; 'never past an end cap'). New in this branch. Corrections: Heaven Splitter is realm II, not realm I. The bug is not limited to drawn-only clefts under 130 m: a carved cleft's 4.25 m band before a cap also uses the record's floor, the field is not carved there, so walking past the cap pops the same way. The proposed fix is incomplete: pushOut drops any record for which _inSlot returns 0, and _inSlot returns 0 as soon as u<0 at a closed end. 'Push back near u<0' can therefore only catch a body that stops inside [0, r). A body that moves more than r=0.35 m in one frame (about 10.5 m/s at 30 fps, or a slow frame) still escapes. Side note: once fixed, the only way out of a 60 m drawn cleft is flight, which with core-06 unfixed snaps the flyer to the rim."
+  },
+  {
+   "id": "core-06",
+   "title": "Flight floor ignores cuts: around.heightAt is still map.solidAt",
+   "severity": "major",
+   "where": "src/main.js:47 (`heightAt: (x, z) => map.solidAt(x, z)`), used by src/game/player.js _fly (lines ~151, 186, 190)",
+   "failing_case": "Use the Leveller (LEVEL) to flatten a 100 m hill, then fly low over the levelled plain. The flight floor (`around.heightAt + FLY.low`) is still the old hill, so the flyer climbs over an invisible mountain. A flyer also cannot dive into a Heaven Splitter cleft or a Void shaft, because the floor stays at the rim. Walking uses floorAt and the camera uses floorAt (main.js:153), so only flight disagrees.",
+   "fix": "Set `heightAt` in the around object (main.js:47) to `(x, z) => sword.floorAt(x, z, map.solidAt(x, z), true)`, or assign around.heightAt = heightAt after the const at main.js:153. It costs at most 6 calls a frame while flying.",
+   "lens": "core",
+   "sceptic": "Confirmed. around.heightAt is `(x, z) => map.solidAt(x, z)` (main.js:47). map.solidAt is the static map.ground plus the read-back sand/snow/ice cover (world/map.js:44-47), and nothing writes Leveller or carve results into map.ground. So player._fly's floor (player.js:151, 186, 190) is the uncut ground: the flyer is held over a levelled hill, cannot dive into a cleft or shaft, and is snapped to the rim when it takes off from a cleft floor. Walking (around.solid = floorAt) and the camera (heightAt at main.js:153) both include cuts. This branch updated those two but not the flight floor. Major is fair: the flyer floats over an invisible mountain after the Leveller."
+  },
+  {
+   "id": "show-1",
+   "title": "Time Cut: the grey goes to whichever half the player is not on now, not to the half where time is stopped",
+   "severity": "major",
+   "where": "src/gpu/engine.js:654 (_swordSeam: `if ((pl.x - x0) * nx + (pl.z - z0) * nz > 0) { nx = -nx; nz = -nz; }`), also 660 (eyeFar)",
+   "failing_case": "Player at z 1000 looking toward -z. Draw a II-5 stroke across the view from (970,990) to (1030,990); the stop goes on with normal (0,-1). Walk 25 m forward over the line to z 975. probe.mjs, running the real Powers/Sword and Engine.prototype._swordSeam, reports: with the player on the running side, a ground point at z 960 (stopped) is GREY and one at z 995 is colour, which is correct. With the player at z 975, the z 960 point (still stopped) is colour, and looking back, the z 1010 point (running) is GREY. Standing on the line makes the grey flip back and forth each frame. This breaks DESIGN 6.2 ('everything greyed is truly stopped'). It also breaks sword-core's interface (notes/sword-core.md:77): the stopped side is the normal (-(z1-z0), x1-x0) of post[2..5], and the core orders the ends to match (sword.js _stopStart, _tear). sword-show's notes (Decisions) say it uses the player's side instead, and its unit test only checks a player who stays on the running side.",
+   "fix": "In engine.js _swordSeam, take the side from the core's order of the ends. Drop `if ((pl.x - x0) * nx + (pl.z - z0) * nz > 0) { nx = -nx; nz = -nz; }` when shift == 0 (a stop); the flip may stay for the rift only. The eyeFar line then works unchanged. sword-show.test.mjs needs more than a new crossing case. Its random lines with d < 0 put the player on the +n side, against the core's convention, so after the fix those trials would fail. Generate each post line with its ends ordered so the normal points away from the player at the stroke (swap the ends when d < 0). Then add a case where the player moves across the line and the grey stays on the stopped side.",
+   "lens": "show",
+   "sceptic": "Real, and new in this branch: 8f2a079's engine.js has no _swordSeam. sword.js _stopStart orders S.ax..S.bz so the stopped side is the normal (-(z1-z0), x1-x0), as notes/sword-core.md:77 says. engine.js:654 then flips that normal to whichever side the player is on now. timeAt does not freeze the player and STOP_LIFE is 8 s, so walking or flying over the line is easy. I re-ran /tmp/claude-0/s/755881504675/scratchpad/review-sword/show/probe.mjs and got the reported results: player at z1000, z960 GREY and z995 colour; player at z975, z960 colour; looking back, z980 colour and z1010 GREY. My own probe /tmp/claude-0/s/755881504675/scratchpad/review-sword/verify-show/seamfix.mjs stands in a player kept on the -n side, which is the same as dropping the flip. With it the grey stays on the stopped half in all three views, including the 'line behind the eye' branch. eyeFar comes out right once the flip is gone. Half the screen greying the running world, and flipping when the player stands on the line, is plain to see. That breaks DESIGN 6.2 and 8.3. Unit tests still pass as they are: node --expose-gc tools/tests/sword-show.test.mjs gives 'all passed' (0 wrong points), and node tools/tests/sword.test.mjs gives 'all passed'. The test never crosses the line."
+  },
+  {
+   "id": "show-2",
+   "title": "Sky Piercer: the twelve swords hang still 300 m up and never dive",
+   "severity": "major",
+   "where": "src/gpu/wgsl/swordfx.js:79-84 (kind 3 is drawn at p0 only); src/game/sword.js:730 (12 x _fxAdd(FX_FLYING, 0.3, ..., p0 = aim + 300 m, p1 = aim))",
+   "failing_case": "II-3 tap (Sky Piercer). The core adds 12 FX_FLYING instances once through _fxAdd, so p0 never changes (only age does). The shader puts the blade at p0 and points it along p1-p0, and never moves it by age. probe.mjs: over their whole life every flying sword has p0.y = 304 with the ground at about 4. From the follow camera about 20 m from the aim, 300 m up is about 86 degrees above the view, off the top of the screen. The trail never fills because p0 does not move. DESIGN II-3 Look ('the twelve dive out of the sky together in 0.3 s, then a gold flash and a ring') does not happen; only the vertical slash beam and the ring show. sword-show.js pictures the swarm with made-up data, never the Sky Piercer.",
+   "fix": "Use the core route, which matches the FX_FLYING interface. Keep the twelve Sky Piercer swords in a small list in sword-core. Each frame, write them with _fxNow at p0 = mix(start, aim, smoothstep(age)), p1 = p0 + the unit direction down to the aim. Do not use _fxAdd for them. For the trail to show, also raise the reset distance in swordfx.js prepare for these (for example a flag in p2 or seed telling it to skip the 30 m reset), or accept the dive without a trail. If the shader-flag route is chosen, prepare must apply the same mix to the place it records.",
+   "lens": "show",
+   "sceptic": "Real, and new in this branch. sword.js:730 adds the twelve FX_FLYING once through _fxAdd with p0 = (aim \u00b1 12 m, g + 300) and p1 = aim, life 0.3 s. Only age changes after that. wgsl/swordfx.js kind 3 puts the blade at P0 and never moves it by age. swordfx.js prepare builds the trail from that same unchanged p0. This also goes against the core's own FX_FLYING rule (notes/sword-core.md: written every frame, p0 is where the sword is). Re-running the probe gave 'flying swords p0.y seen over their life: 304' with the ground at about 4. So the twelve hang 300 m up for 0.3 s: tiny, and usually off the top of the screen. The dive in DESIGN II-3 ('the twelve dive out of the sky together in 0.3 s') never happens; only the vertical slash beam and the ring show. The owner asked for the super versions' effects to show it, so major is fair, if borderline. The stated fix is half right: the claim that 'the trail then follows by itself' is wrong. With the shader flag, the CPU trail (swordfx.js prepare) is still built from the unmoved p0, so it stays in the sky with zero length. With the core writing the swords each frame, the dive covers about 33 m a frame (300 m in 9 frames, up to about 50 m with a smoothstep). That passes the 30 m jump reset (`jump > 900`, swordfx.js:48), so the trail starts afresh every frame and never shows."
+  },
+  {
+   "id": "spec-1",
+   "title": "Crescent, Mountain Leveller and Sword Ward show their ring around the crosshair, but cut around the player; the thing you press on is not cut",
+   "severity": "major",
+   "where": "src/game/sword.js:598-607 (mark: ring at A or at the aim), src/game/sword.js:702-706 (the level cut is centred on d.px/d.pz, the player), src/game/powers.js:881; hint text src/game/sword.js:161",
+   "failing_case": "Realm I, Crescent at its default 8 m, crosshair on a trunk 20 m ahead (scratch probe.mjs). The ground shows an 8 m ring centred on the trunk (reticle x 1000, z 980, r 8) before the press and while held. You press, turn and let go: the record is a LEVEL centred on the player (1000, 1000), R 8. eventHits for the trunk at the press point gives false, so the trunk stands. The first-use hint says 'hold on what to cut and turn', so the owner aims at a thing, sees the ring on it, and the cut lands somewhere else. The Leveller (60 m ring at the aim) and the Ward (6 m ring at the aim, while the blades circle the player) do the same. This breaks 'precise cuts where I want it' on the first try of ability 2.",
+   "fix": "In cast(), save the player's x/z. In mark(), for Crescent, Leveller and the held Ward, put m.x/m.z at the player and m.r at the slider's radius. The arrow can no longer start at A: draw it from the player along B's bearing with length R, or turn it off. The MARK shader only draws a ring and an arrow, so showing the actual sector would need a shader change. Then either make a drag reach what was pressed on (R = max(slider, |A - player| + about 2 m)) or change the I-2/II-2 hint to say the slider sets the reach around you.",
+   "lens": "spec",
+   "sceptic": "Confirmed. When the stroke is not held, mark() leaves m.x/m.z at the powers.js reticle (the aim, clamped to 150 m). While held it sets them to A. The MARK shader (common.js groundMark) then draws the m.r ring around that point. The cut itself is made around the player: _strike calls _level(d.px, d.pz, R, ...) for both Crescent and Leveller, and _ward sets ward[0..1] to the player. I re-ran the reviewer's probe.mjs and got its numbers: Crescent ring at (1000, 980) r 8, record LEVEL at (1000, 1000) R 8, trunk not cut. My own probe (verify-spec/probe-v.mjs) shows the same for the other two: Leveller ring at (1000, 900) r 60 against a LEVEL at (1000, 1000) R 60, and a held Ward ring at (1000, 970) against a ward centre of (1000, 1000). All of this code is new on this branch. The design causes it: DESIGN.md section 4 'The preview' says (m.x, m.z) = A with m.r = the slider's radius, while 5 I-2 / II-2 say the cut is 'over that sector about the player'. The hint says 'hold on what to cut', so on the first try the owner will see the ring on his target and the target will not be cut. Major is fair."
+  },
+  {
+   "id": "spec-2",
+   "title": "Beyond 420 m on foot, the Sword's aim drops to a point 160 m away in mid-air, so a realm-II cut aimed at a far mountain lands 160 m ahead",
+   "severity": "major",
+   "where": "src/game/sword.js:1201-1215 (_march: reach 420 m on foot, min(4000, altitude*3+420) flying; on a miss it returns min(t, 160) in the air), used by cast at src/game/sword.js:529-531",
+   "failing_case": "On foot, the screen's middle meets a mountain face 616 m ahead (scratch probe2.mjs). sword.aimAt returns hit false, dist 160, z 846, y 7.2, over flat ground at height 2. So a Heaven Splitter drawn 'on the mountain' is cut on the plain 160 m in front of the player. A Leveller tap 'at the aim's height' takes 7 to 14 m in mid-air instead of the height of the mountain the crosshair is on. The same happens flying for any target beyond altitude*3+420 m, and there the fallback point is dropped to the ground 160 m out. Mountains in view are usually more than 420 m away, so splitting one, the headline realm-II move, does not land where the crosshair is.",
+   "fix": "On foot, raise _march's reach to the window's edge. About 90 tries with the same 0.75 m step growing 1.07 times reaches about 4.7 km; it is cheap CPU, one floorAt + solidAt a try. In realm II, when the march still misses, refuse the press or release with a meter word ('too far') instead of using the point in the air. Mid-stroke, at least keep the last ground hit. If a reach limit stays, tell the owner.",
+   "lens": "spec",
+   "sceptic": "Confirmed. Sword._march reaches 420 m on foot (min(4000, altitude*3+420) flying). On a miss it sets _tm[0] = min(t, 160) and _hit = false, so aimAt returns a point in the air 160 m out. cast() does not clamp realm II, and it only drops ay to the ground when the player is flying, so on foot both A and its height are taken from that mid-air point. I re-ran probe2.mjs: the land is met at 616 m, but sword.aimAt gives hit false, dist 160, z 846, y 7.2 over ground at height 2. The 420 m / 160 m logic is copied from the existing camera._findAim, and DESIGN.md 5 names the 420 m on-foot reach. Before this branch every power clamped the aim to REACH 150, which hid the fallback; realm II is the first thing to use the aim unclamped, so the effect is new. While the stroke is held the ground mark shows A at 160 m, so the owner can see it, but the cut is not where the crosshair is, and splitting a far mountain from the ground is a headline move. Major is fair."
+  },
+  {
+   "id": "core-02",
+   "title": "Loop sounds (fly / swarm / ward) keep playing after Reset or a place change mid-hold",
+   "severity": "minor",
+   "where": "src/game/sword.js:1072 reset() (clears _fly.on and _wardS.on without _say(...,0)); src/audio/sound.js sword() loops",
+   "failing_case": "Hold a Flying Sword (or Swarm or Ward), then press Reset, or quit and pick a new place, before letting go. reset() sets `_fly.on = false` and `_wardS.on = false` and zeroes nSounds, but never sends the stop sound. The ring2 loop gain stays at 0.045 (0.07 for the swarm), and the 1760 Hz drone goes on until the next Sword press sends sound 0.",
+   "fix": "Add a Sound method that silences the Sword voices whatever the context state: cancelScheduledValues(0) then gain.value = 0 on ring2 and the three bell partials, and clear swordLoop. Call it from main.js's reset handler and from play(). Optionally add sound.pause(false) to the reset handler; that fixes the separate silent-after-Reset bug.",
+   "lens": "core",
+   "sceptic": "The mechanism is real. reset() clears _fly.on, _wardS.on and held without stopping the loop. ring2 is used only by the Sword (it is new in this branch), so the 1760/990 Hz drone, plus the bell partials for the Swarm, goes on until the next Sword press. On the quit-and-choose path, sound.start() and play() resume the audio context, so the drone sounds through loading and play. Both proposed fixes fail, though. (1) A `_say(...,0)` in reset() is lost: the next frame's tick() sets nSounds=0 (sword.js:438) inside powers.update, before main.js:442 plays the sounds. (2) main.js calling sound.sword(...,0) on Reset does nothing: the menu's 'pause' suspended the AudioContext, and sound.sword returns unless ctx.state === 'running'. Severity lowered to minor: it needs the menu opened with a second finger during a hold that lasts at most 6 s (fly), 10 s (swarm) or 20 s (ward). Separate bug, already present at 8f2a079: the Reset handler (8f2a079 main.js:637) never calls sound.pause(false), so after any Reset the whole game is silent until a visibility change."
+  },
+  {
+   "id": "core-07",
+   "title": "Cloud lag slots desync from the time bubbles while a Time Cut half-plane is alive",
+   "severity": "minor",
+   "where": "src/gpu/engine.js:974-977 vs :460; wgsl/clouds.js:116",
+   "failing_case": "A Time Cut stop (a kind-16 half-plane brush) is alive while an ordinary slow-time bubble (kind 16) is also placed. Line 460 skips half-plane brushes when it fills F.times and the bubbles. Line 974 (`else if (kind === 16 && m < 4)`) does not skip them when it advances fx.lag[m]. The half-plane's lag ends up on the bubble's slot, so the clouds over the bubble move by the wrong lag (up to about 150 m) and jump when the Time Cut ends.",
+   "fix": "Add `&& b[k + 4] === 0 && b[k + 5] === 0` to the kind-16 branch at engine.js:974 (or share one predicate with line 460).",
+   "lens": "core",
+   "sceptic": "Confirmed. This branch added the half-plane skip (`b[k+4] === 0 && b[k+5] === 0`) to the F.times fill (engine.js:460) but not to the fx.lag advance (engine.js:974). At 8f2a079 neither line skipped, and no half-plane time brushes existed. When the half-plane holds an earlier brush slot than a bubble (for example a realm-II intent pulse of 0.5 s during a stop), the bubble's clouds use the half-plane's accumulated lag, and the `moves` test at the old line 662 is misaligned too. Detail: when the Time Cut ends, the bubble's slot keeps the inherited lag rather than jumping. Only cloud drift is affected, so minor is fair."
+  },
+  {
+   "id": "core-01",
+   "title": "sword.test.mjs fails its own garbage check under --expose-gc; the integration run skipped it",
+   "severity": "minor",
+   "where": "tools/tests/sword.test.mjs:258 (64 KB bound, 60-frame warm-up); notes/sword-core.md claims it is 'measured well under'",
+   "failing_case": "`node --expose-gc tools/tests/sword.test.mjs` gives FAIL 'no garbage: 600 frames of a held Flying Sword' at 68.1 KB > 64 KB and exits 1. Without --expose-gc the check is skipped and all tests pass, which is how the integration ran. It is not a leak: leak.mjs shows retained heap levelling off at about 425-434 KB over 18000 frames, and --trace-gc scavenges are at baseline. It is first-use warm-up counted as garbage.",
+   "fix": "A longer warm-up will not remove noise of this size. Repeat each measurement 3-5 times and assert on the minimum (or the median), or widen the bounds. Run the file with --expose-gc in the standard test list so the checks cannot be skipped.",
+   "lens": "core",
+   "sceptic": "Real, but not exactly as reported. I ran `node --expose-gc tools/tests/sword.test.mjs` 9 times from the worktree, plus 10 runs of an instrumented copy (verify-core/swordgc.test.mjs). The Flying Sword check passed every time, with deltas from -61.4 KB to +35.5 KB, so 68.1 KB is plausible in the noise tail but I did not see it. The idle 'no allocation at all' check failed in 4 of 19 runs (131,400-195,400 bytes against a 16 KB bound), and the file prints SOME FAILED and exits 1. Without --expose-gc all tests pass, and the integration ran it that way. The negative deltas point to heap-measurement noise (this box is at load average about 15 on 4 cores), not first-use warm-up. Minor is fair."
+  },
+  {
+   "id": "core-03",
+   "title": "aimAt treats all animals as one capsule, 1.1 x scale tall and 0.45 x scale wide",
+   "severity": "minor",
+   "where": "src/game/sword.js:1227",
+   "failing_case": "Aim at a camel's head (KINDS h 2.2, folkBody about 2.2 m): the ray passes over the capsule top at 1.1 m and A lands on the ground behind it. Aim just above a rabbit (0.35 m) or a bird on the ground: the 1.1 m capsule catches it and A lands in the air above. A horse's rump about 1 m from its centre is outside the 0.45 m radius.",
+   "fix": "Use per-kind height and half-length from a table built once at load (from folkBody or KINDS.h). Do not call folkBody per creature per frame: it allocates an object and walks the neck, which the no-allocation test forbids. For quadrupeds, test a capsule laid along the yaw.",
+   "lens": "core",
+   "sceptic": "Confirmed. sword.js:1227 uses 1.1 x scale height and 0.45 x scale radius for every non-person. KINDS heights (game/folk.js:87-96) are camel 2.2, bison 1.8, horse 1.7, deer 1.5, rabbit 0.35, bird 0.4, and creature scale is 0.9-1.12. DESIGN 3.7 says height x size from folkBody. Aiming at a camel's head goes past it; aiming just above a rabbit hits air. For the Crescent and Leveller the aim's y sets the cut height, so this is noticeable but narrow."
+  },
+  {
+   "id": "core-04",
+   "title": "aimAt hits the full-height box of a collapsed house",
+   "severity": "minor",
+   "where": "src/game/sword.js:1283-1287 (_rayBox; skips only h.cut)",
+   "failing_case": "A house with damage > 0.7 is drawn collapsed by wgsl/folk.js:1107-1141 (smoothstep(0.5,1,dmg)). Its aim box is still (h.hh||3)*1.6 tall, so the crosshair over the rubble puts A or B up to about 5 m in the air above the rubble.",
+   "fix": "Skip houses with damage > 0.7, as folk.js:387 does for sight. Or lower y1 by smoothstep(0.5,1,damage) toward about 1.6 m.",
+   "lens": "core",
+   "sceptic": "Confirmed. _rayBox skips only h.cut, and its top is y + (hh||3) x 1.6. The shader (wgsl/folk.js) brings walls down to about (0.12+0.6 rnd) x min(Hw, 2.2) and hides the roof as smoothstep(0.5,1,damage) rises. So over rubble, A lands several metres up in the air, and for a Crescent the level is set several metres above the rubble."
+  },
+  {
+   "id": "core-08",
+   "title": "Tapping during a Time Cut stop after a window shift does not unfreeze the keep pulse",
+   "severity": "minor",
+   "where": "src/game/sword.js:934 (_stopEnd identity test)",
+   "failing_case": "Start a Time Cut stop. The window then shifts (followWindow). Powers.shift subtracts dx from args[0] in float32, while sword.shift subtracts it from S.mx in double, so `p.args[0] === Math.fround(S.mx)` can be off by 1 ulp. A tap says 'time resumes', but the keep pulse is not ended (p.t stays) and stays frozen for up to 8 s.",
+   "fix": "Match the pulse by a serial stamped on it at _pulse time (store it in S), or compare args[0] and args[1] against S.mx/S.mz with a tolerance (|d| < 0.01 m), not exact float equality.",
+   "lens": "core",
+   "sceptic": "Confirmed. pulse.args is a Float32Array (powers.js:152), and Powers.shift subtracts dx from it in float32 (powers.js:194), while sword.shift subtracts from S.mx in double. On random positions in [0,3072] with shift steps of 128-512 m, fround(fround(mx)-dx) !== fround(mx-dx) about 15% of the time (I checked in node). When that happens, a resume tap leaves the keep pulse running for the rest of its 8 s. It needs a streamed world, a window shift during a stop, and an early tap, so it is rare. Minor is fair."
+  },
+  {
+   "id": "core-09",
+   "title": "Pending Iaido things (_pendThing) are not shifted with the window",
+   "severity": "minor",
+   "where": "src/game/sword.js:1048 shift(); :747 and :947",
+   "failing_case": "Strike during a Time Cut stop (the event goes to _pendThing), then cross the window edge before time resumes. shift() moves the records, the queue and the events but not _pendThing. When time resumes, the slash lands offset by the shift (hundreds of metres).",
+   "fix": "In shift(), loop over the _nPendThing events in _pendThing and subtract dx/dz from V_X0, V_Z0, V_X1, V_Z1, V_OX, V_OZ. Also shift V_PX/V_PZ: an E_THING carries a normal, as handled for _q.",
+   "lens": "core",
+   "sceptic": "Confirmed: shift() (sword.js:1048-1071) moves records, _q, events, light, stamps, _s, _due, _fly, _rift, _stop, dash, ward and post, but never _pendThing. To hit it the player must switch to realm I during an 8 s stop, Iaido-dash past the line, and cross a window shift before time resumes. Very rare. When it happens, the slash lands offset by the shift."
+  },
+  {
+   "id": "core-10",
+   "title": "_full merge keeps record i's born, release, hold and top fields for j's span",
+   "severity": "minor",
+   "where": "src/game/sword.js:275-277",
+   "failing_case": "With a nearly full list, a newer segment j (unreleased, top over higher ground) is merged into an older segment i that is already F_RELEASED. The merged record takes i's flags, R_BORN, R_HOLD and R_Y. j's part releases and fades early. Its faces are clipped at i's lower top. Any queued E_RELEASE for j is set to -1 by _remove.",
+   "fix": "Merge only when both records have the same F_RELEASED state (and the same F_CARVED/F_REALM2), and set R_Y to the max of the two. Optionally require |born_i - born_j| under 0.5 s.",
+   "lens": "core",
+   "sceptic": "Confirmed: lines 275-277 change only X1/Z1, JOIN_B and the B mitre. The merged record keeps i's R_BORN, R_HOLD, R_Y and F_RELEASED. Merges join consecutive segments of one flight, and the older one survives. So in a realm-I flight longer than 3 s, i is already released and absorbs fresh segments: in dry sand or snow their faces fade at once, and their span never gets an E_RELEASE (no trough, no loose-cell carve). Flying Sword tops come from _highest, so j's faces can be clipped at i's lower top. The Swarm uses top 1e4, so that part does not apply to it. The effect grows once core-13 is fixed, because merging becomes much more frequent."
+  },
+  {
+   "id": "core-12",
+   "title": "One Line length is not clamped to 150 m",
+   "severity": "minor",
+   "where": "src/game/sword.js:530 (each end clamped separately to REACH1)",
+   "failing_case": "DESIGN gives One Line as 1.5-150 m. The cast clamps A and B each to 150 m from the player, but not the A-to-B length. Drag from 150 m behind the player to 150 m ahead and you get a 300 m line. A is also not re-clamped while the player walks during the drag. This departure is not in notes/sword-core.md.",
+   "fix": "Prefer recording the departure in notes/sword-core.md and the DESIGN (reach is per end). If the 150 m length must hold, clamp at strike time by moving B toward A, and say so in the hint or meter.",
+   "lens": "core",
+   "sceptic": "Confirmed: sword.js:530 clamps each end to 150 m from the player's current position, so |AB| can reach about 300 m. A is clamped only at press, so walking during the drag can leave it beyond 150 m. DESIGN 5 gives One Line's length as 1.5-150 m, and notes/sword-core.md does not record the departure. The same section also says 'a drag's cut runs exactly from A to B', so clamping B would break precision. Little owner impact."
+  },
+  {
+   "id": "core-11",
+   "title": "floorAt outside the bucket grid loops over every record",
+   "severity": "minor",
+   "where": "src/game/sword.js:~1125 (floorAt out-of-grid branch)",
+   "failing_case": "Estimated, not measured on the phone. Near the edge of a fixed map, the camera march and the aim march sample past the 96x96 bucket grid (about 35+ samples each). Each such sample runs _floorOf on all 512 records, about 36k _floorOf calls per frame (estimated 1-2 ms on the phone). No knob governs it.",
+   "fix": "Clamp bi and bj into [0, B_N-1] and use that edge bucket's list. That is one line, keeps lines and discs that reach past the window, and bounds the cost. Alternatively return `ground` beyond the window, if cuts are not wanted there.",
+   "lens": "core",
+   "sceptic": "Confirmed: sword.js:1125 loops over every record for any point outside the 96x96 grid. I measured it with node (/tmp/claude-0/s/755881504675/scratchpad/review-sword/verify-core/outgrid.mjs, on this loaded box): about 19.8 us a call beyond the grid with 495 records, against about 0.6 us inside. Flying at 400 m or more in a world, the camera march (reach up to 4000 m, window 3072 m) puts about 10-25 samples beyond the window, which is about 0.3-0.5 ms a frame, and aimAt adds as much while the Sword is chosen. Near a fixed map's rim facing out, there are more samples. Borderline major when the list is full; minor as rated otherwise. Correction to the fix's premise: records do reach past the window (F_INFINITE and F_RAY lines, LEVEL discs up to R 1e5), and today they are counted there. Returning the ground drops them beyond the window, which is probably acceptable because the far terrain draws no cuts; clamping keeps them."
+  },
+  {
+   "id": "core-14",
+   "title": "A new closure on every cast pointermove",
+   "severity": "minor",
+   "where": "src/ui/touch.js:308",
+   "failing_case": "While dragging a cast, each pointermove (about 120 Hz on the S23) runs `this.buttons.find(q => q.kind === 'sword')`, which allocates a closure unless V8 escape-analyses it. That is small per-move garbage on a path the notes say makes none.",
+   "fix": "Cache the Sword button when the buttons are built (this._swordBtn), or use a plain for loop.",
+   "lens": "core",
+   "sceptic": "Confirmed: touch.js:308 evaluates `this.buttons.find(q => q.kind === 'sword')` on every Sword pointermove, which creates a function object unless TurboFan inlines find. It is negligible next to the PointerEvent object the browser already allocates for each move. A nit."
+  },
+  {
+   "id": "show-3",
+   "title": "The phantom blade has zero area when p0->p1 is vertical or zero length: no phantom on the Sky Piercer or the Leveller's tap",
+   "severity": "minor",
+   "where": "src/gpu/wgsl/swordfx.js:57-63 (kind 1: the blade's width is only a +y offset); callers src/game/sword.js:731 (Sky Piercer, vertical) and 715 (Leveller, chord from a0 to a0+sweep)",
+   "failing_case": "The kind 1 corners are mix(P0,P1,t) + (0, drop + H*prof, 0). The Sky Piercer passes P0 = (ax, g+62, az) and P1 = (ax, g+2, az), so every corner has the same x,z and lies on one vertical line. The Leveller's tap (and any sweep of 2*pi) passes a0 = 0 and sw = 2*pi, so P0 == P1 (probe: |p1-p0| = 0.0000) and again every corner is on one vertical line. probe.mjs works out the ribbon area: 12898 m2 for a level 600 m cut, 0.0000 m2 for the Sky Piercer, 0.0000 m2 for a zero-length phantom. So those two realm-II strikes draw no phantom blade, though DESIGN 8.5 puts one in every realm-II strike. The Leveller's sparks (sword.js:711, FX_SPARKS from p0 = rim at a0 to p1 = rim at a0+sweep) have zero length on the tap too, so no sparks either. On a drawn sector they run along the straight chord inside the disc (through the player on a half circle), not 'along its rim' as DESIGN II-2 says.",
+   "fix": "The proposed fix is reasonable. In kind 1, when |P1.xz - P0.xz| is small, take the width across from the camera's right, and give a zero-length phantom a minimum length. Or have the core send a capped chord for the Leveller (for example the first 90 degrees of the sweep). For the sparks, the simplest fix is in the core: write a few short chord pieces along the rim (4 to 8 FX_SPARKS) in place of one chord across the disc. An arc mode for kind 8 also works but means more shader work.",
+   "lens": "show",
+   "sceptic": "Real, and new in this branch. Kind 1 corners are mix(P0,P1,t) + (0, drop + y, 0), so both sides differ only in y. The Sky Piercer phantom (sword.js:731, P0 = (ax, g+62, az), P1 = (ax, g+2, az)) lies on one vertical line, and so does the Leveller's tap. There a0 = 0 and sw = TAU, so the two ends at radius min(fr,40) are the same point; the re-run probe gives '|p1 - p0| = 0.0000'. Every triangle is degenerate, so nothing is drawn. On the tap, the Leveller's FX_SPARKS (sword.js:711) also has P0 == P1. In kind 8, corners 0/1 and 3/5 then coincide, so it has zero area too. On a drawn sector the sparks run along the chord, which is the diameter through the player on a half circle, not the rim as II-2 asks. Severity is too high, though. Both strikes still show their main light: the full gold arc, ring of force, flash, shake and FOV punch on the Leveller, and the 18 m-wide gold beam plus ring on the Sky Piercer. The missing Leveller phantom would be about 3 m tall at 40 m (H = clamp(L*0.04, 3, 40)). The missing Sky Piercer phantom is 3 m wide inside the much wider beam. The owner is unlikely to notice that something he never saw is absent. The Sky Piercer's real loss is show-2."
+  },
+  {
+   "id": "show-4",
+   "title": "After the Sword is put away, the figure keeps the sword's arm pose for about 11 s (realm I)",
+   "severity": "minor",
+   "where": "src/gpu/figure.js:202 (`if (O.sword.x > 0.0 || O.sword.z > 0.5)`); src/game/sword.js:1022 (_v[0] eases toward 0 and never reaches it)",
+   "failing_case": "Choose the Sword in realm I, then choose Fire. probe.mjs (the real Powers at 30 fps): the blade hides once drawn < 0.001 after 24 frames, but Fig.sword.x only becomes exactly 0 in the f32 uniform after 337 frames (11.2 s), when the exponential ease underflows. Until then the vertex shader stays on the sword path with row 0 (REST, a = 14 deg, half the walking swing), not the old path. Standing, the right arm is held 14 deg forward. Walking, it swings at half amplitude. Flying fast, it reaches 0.5*armA + 14 deg (about 93 deg) while the left arm reaches about 158 deg. Realm II is unaffected (row 8 gives the old arm).",
+   "fix": "Either fix is right and minimal: test `O.sword.x > 0.001 || O.sword.z > 0.5` in figure.js vs (the blade's own cut-off), or snap _v[0] to 0 below 1e-3 in sword.js _showTick. The jump from the sword pose to the old pose then happens about 0.8 s after the Sword is put away. To remove it fully, blend the arm by drawn, but that is not needed.",
+   "lens": "show",
+   "sceptic": "Real, and new in this branch. sword.js _showTick eases _v[0] by (1 - 8 dt) per frame and never snaps it to 0. figure.js:202 takes the sword path while O.sword.x > 0.0. In realm I that is row 0 (REST, a = 14 deg), with the right arm at 14 deg + 0.5 x rArm instead of the full rArm. The blade itself hides below 0.001. The re-run probe gives 'blade hidden after 24 frames; Fig.sword.x == 0 only after 337 frames = 11.2 s'. On a GPU that flushes denormals, it would be about 9.4 s. Realm II takes row 8 with walkR = 1, which gives the old arm, so it is unaffected. The right arm held a little forward, half the walking swing, and an uneven pose in fast flight for about 10 s is a small look problem, so minor is fair."
+  },
+  {
+   "id": "show-5",
+   "title": "A realm-II strike's light is drawn twice on the strike frame",
+   "severity": "minor",
+   "where": "src/game/sword.js:385 (_fxAdd copies into sword.fx at once) together with 438/478-481 (tick clears nFx, _strike runs at 460, then tick copies every _fl entry into fx again)",
+   "failing_case": "Realm-II strikes come out of tick (after their intent): nFx = 0 at line 438, then _strike calls _fxAdd, which appends to fx, then the copy loop at 478 appends the same new entries again. probe.mjs, II-3 tap: the strike frame has nFx 30, 2 phantoms and 24 flying swords; the next frame has 15, 1 and 12. With additive blending the slash, ring and sparks are twice as bright for that frame, the phantom's black edge is twice as dark, and with many lights alive the duplicates can push other instances past the 64 cap for a frame (flicker). Realm-I strikes come from cast, after tick, so they are not duplicated.",
+   "fix": "Right and minimal: set a flag across tick, from the nFx = 0 reset to the copy loop, and have _fxAdd skip its immediate copy into fx while the flag is set. The copy loop then writes each new instance once.",
+   "lens": "show",
+   "sceptic": "Real, and new in this branch. tick sets nFx = 0 (sword.js:438) and runs the due strike (460). _strike's _fxAdd copies each new instance into fx at once (385). The copy loop at 478-481 then copies every _fl entry, the new ones included, a second time. The re-run probe gives 'strike frame: nFx 30 phantoms 2 flying swords 24 / next frame: nFx 15 phantoms 1 flying swords 12'. The same happens to half rims made by queued events through _cpuCut inside tick (445 to 355). Realm-I strikes come from cast, after tick, so they are not doubled. It lasts one frame (1/30 s), at the same moment as a 0.8 flash, and the 64-cap overflow needs many lights alive. Minor is fair."
+  },
+  {
+   "id": "show-6",
+   "title": "Tree pieces' draws and triangles are never counted, so still-ab's draw counts and the Costs block cannot see them",
+   "severity": "minor",
+   "where": "src/gpu/engine.js:563 (`this.plants.drawCut?.(mp)`: no counter passed; plants.js:1178 counts only `if (c)`)",
+   "failing_case": "Cut any tree (a Crescent through a grove): plants.drawCut issues up to 2 x kinds drawIndexed calls, but c.draws and c.tris do not change. The integration's 'draws equal, triangles +36' check would not notice tree-piece draws, and the bench cannot measure their cost. folk.drawCut on the line before is passed c.",
+   "fix": "`this.plants.drawCut?.(mp, c);` at engine.js:563.",
+   "lens": "show",
+   "sceptic": "Real, and new in this branch: drawCut does not exist at 8f2a079. engine.js:563 calls `this.plants.drawCut?.(mp)` with no counter. plants.js drawCut adds to c.draws and c.tris only `if (c)`, and counts only its own cutDraws, which just the sword-things picture test reads. folk.drawCut on the same line is passed c. Tree-piece draws, and the one warm-up draw, are therefore invisible to the engine's counters and the Costs block. The integration's still-ab result is not wrong because of this: no tree is cut in still-ab. But the counters cannot measure cut trees. Only a measuring blind spot, so minor."
+  },
+  {
+   "id": "integration-02",
+   "title": "The rewind heal bumps sword.gen for every healing record on every frame. That rebuilds floorAt's buckets, re-uploads recBuf and rebuilds the face pieces every frame, although nothing on the GPU reads R_HEAL.",
+   "severity": "minor",
+   "where": "src/game/sword.js:508-509 (_heal: r[o+R_HEAL] = h; this.gen++); consumers at src/game/sword.js:1096 (_buckets), src/gpu/cuts.js:385-393 (recBuf writeBuffer and _pieces), src/gpu/cuts.js:108 (_folds)",
+   "failing_case": "DESIGN 3.9 bumps gen only when a record passes 0.97 and is removed, and DESIGN 10 says the bucket grid and the piece list are rebuilt only when records change. I ran scratch heal-gen.mjs with 436 records and one slow rewind brush (kind 16, mode 2, strength 0.05, 60 s) covering 5 of them. gen changed on 119 of 120 frames and the buckets were rebuilt on 119. The first floorAt of each frame took 0.323 ms on this desktop, against 0.002 ms with no brush. In the engine, every one of those frames also uploads count x 64 B (about 28 KB) to recBuf and rebuilds and uploads the piece list for all records. This lasts as long as any record is healing, which can be the brush's whole 60 s. The faces' heal test reads E.y in the fields, not r3.z, and the buckets index records without reading R_HEAL, so none of this work is needed.",
+   "fix": "Remove gen++ from the heal step in _heal (sword.js:509) and keep it in _remove, which already bumps gen when heal passes 0.97. Also change DESIGN 3.1 and the recBuf row (DESIGN 450) to say R_HEAL is CPU-only and is not re-uploaded when it changes: no GPU code reads it, so the stale copy in recBuf does no harm. If something later needs heal changes, give it its own counter. sword.test.mjs:150-152 sets R_HEAL and bumps gen by hand; floorAt reads R_HEAL directly, so that test still holds.",
+   "lens": "integration",
+   "sceptic": "The waste is real, but the finding quotes the design wrongly. sword.js:509 does gen++ for every healing record on every frame while a rewind brush (kind 16, mode 2) is live and over records. That makes _buckets (sword.js:1096) rebuild, cuts.prepare (cuts.js:385-393) re-upload recBuf and rebuild and upload the piece list, and _folds re-scan. Nothing that runs because of gen reads R_HEAL. The buckets index only boxes and flags. floorAt and _floorOf read R_HEAL straight from the record (sword.js:1159, 1169). R_HEAL appears nowhere in cuts.js. The faces shader (wgsl/cuts.js) never reads r3.z: its heal test uses the tE field. Command: node review-sword/integration/heal-gen.mjs <wt>, run 3 times. gen changed on 119/120 frames and the buckets rebuilt 119 times with the brush over 5 of 436 records, against 1/120 and 2 rebuilds with no brush. The first floorAt of a frame took 0.18-0.21 ms on average in two runs (2.9 ms in one run with the box at load 15), against 0.05-0.09 ms with no brush. Timings are rough because the box is shared. The quote is wrong: DESIGN 3.1 (lines 118-119) says gen goes up 'whenever any float of any record changes', so the code follows the design to the letter. 3.9 only notes that a removal bumps gen; it does not say gen moves only then. The cost is bounded: the piece list is rebuilt anyway on any frame where the eye moves 1 m or turns 0.5 degrees, a 28 KB writeBuffer is cheap, and it lasts only while a rewind brush covers records. That leaves roughly a fraction of a millisecond to about 1 ms a frame on the phone for the bucket rebuild during rewind. Minor is fair. Both files are new on this branch."
+  },
+  {
+   "id": "spec-5",
+   "title": "Ten-Thousand Swords (held) has no realm-II signature at its start: no phantom blade, no bell and thunder, no flash or punch",
+   "severity": "minor",
+   "where": "src/game/sword.js:953-960 (_flyStart, swarm branch: only the slow-time pulse, the dim and the 'swarm' loop)",
+   "failing_case": "Scratch probe.mjs: holding II-3 for 40 frames gives 0 FX_PHANTOM instances, 0 'heavy' sounds and flash 0 (only the intent dim, 0.45). A Heaven Splitter tap gives 9 phantom frames, 1 'heavy' and flash 0.8. DESIGN.md 5 (II-3 Look: 'The signature at the start') and 8.5 say every realm-II strike carries it. The owner asked that 'the animation and the effects should show it', so the super Flying Sword's start is weaker than the other super abilities.",
+   "fix": "Add a one-shot flag to _fly. On the first _flyMove frame with F.t >= F.startAt for a swarm: _phantom along the first heading, _say('heavy', 1), flash = max(flash, 0.8), _v[3] = 1, _v[4] = 0.85, cam[2] = max(cam[2], 0.6). The same lines as _strike's realm-II branch.",
+   "lens": "spec",
+   "sceptic": "Confirmed. For a swarm, _flyStart only sends the slow-time pulse, sets the intent dim (_v[1] = _v[6] = INTENT) and starts the 'swarm' sound. _flyMove has no hook for when F.t reaches F.startAt, and _phantom is only called from _strike, _splitter, _tear and the sever. I re-ran probe.mjs: 40 held frames give 0 FX_PHANTOM, 0 'heavy' sounds and flash 0, while a Heaven Splitter tap gives 9 phantom frames, 1 'heavy' and flash 0.8. DESIGN.md 5 II-3 Look ('The signature at the start') and 8.5 ask for it. It is a polish gap, not a break, so minor is fair."
+  },
+  {
+   "id": "spec-6",
+   "title": "A Crescent or Leveller stroke pulled straight toward or away from the player silently becomes a full 360-degree cut",
+   "severity": "minor",
+   "where": "src/game/sword.js:705 (|sweep| < 0.05 means a full circle) with the cancel test at src/game/sword.js:551",
+   "failing_case": "Scratch probe.mjs: Crescent, press at (1000, 980) 20 m ahead, pull B back along the same bearing to (1000, 994), let go. The record's sweep is 6.283, a full circle at that height round the player. The player drew a short radial line (|AB| 14 m, so it is not a cancel) and got the widest cut the ability has.",
+   "fix": "In _strike, use the full circle only for taps (d.tap). Treat a drag with |sweep| < 0.05 as a cancel ('cancelled'), or as a narrow sector of about \u00b15\u00b0 around A's bearing.",
+   "lens": "spec",
+   "sceptic": "Confirmed. In _strike, a drag with |sweep| < 0.05 is turned into a full circle (a0 = 0, sw = TAU). cast() only cancels when |AB| < 1.5 m. I re-ran probe.mjs: a radial pull of 14 m gives sweep 6.283. B moves only when the view turns, so tilting the view up or down without turning sideways does exactly this. That happens only now and then, and the result is a full circle at A's height round the player, not a break. Minor is fair."
+  },
+  {
+   "id": "spec-7",
+   "title": "Realm II's ground mark sits at 150 m before the press, not where the Sword aims",
+   "severity": "minor",
+   "where": "src/game/powers.js:594-596 and 881 (the reticle is clamped to REACH 150 m); src/game/sword.js:598-607 (mark leaves m.x/m.z alone when not held)",
+   "failing_case": "Scratch probe.mjs: realm II, Heaven Splitter chosen, crosshair on ground 300 m ahead, not pressing. The reticle is at distance 150 m (z 850, while the aim is at z 700). On press, A jumps to the real aim at 300 m. With the Leveller chosen, its ring is drawn round that 150 m point. Before pressing, the ground mark and the screen dot disagree about where the cut will go.",
+   "fix": "In cast(), save the Sword's own aim (ax, az after its realm-I clamp, unclamped in realm II). In mark(), when nothing is held, set m.x/m.z to it. Do this together with spec-1, so the ring abilities centre on the player instead.",
+   "lens": "spec",
+   "sceptic": "Confirmed. Powers.update clamps the reticle to REACH 150 m, and Sword.mark() leaves m.x/m.z alone when nothing is held. In realm I this matches the Sword's own REACH1 of 150 m. In realm II the aim is not clamped, so the ground mark and the crosshair disagree: probe.mjs gives the reticle at z 850 (150 m) with the aim at z 700. On press, A jumps to the real aim. The Leveller's ring is also drawn round the 150 m point (see spec-1). Minor is fair."
+  }
+ ]
+}
