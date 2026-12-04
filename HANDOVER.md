@@ -2,7 +2,33 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-03, late): the owner stopped the rounds; build 426 published
+## NOW (2026-12-04 ~01:00 UTC): sand-and-snow fix + cloud marks, four cloud sessions at work
+The owner's phone Quick check of build 426 (tools/workflows/phone-426.txt) showed **sand and snow at 30 ms a run
+(5.1 at build 222)**. The only change to that stage was sim-tiles (045acd2): the sand shader's main became a wrapper
+(granCell + workgroup atomicOr + workgroupBarrier + a tile word), dither16c, the rain sample in a branch. The
+software GPU here does not show the cliff (an investigation workflow measured 1.28x at most; it was stopped).
+**43c405f** puts GRANULAR back to build 222's text, drops the sand tile words, and lets water depth look at each
+cell's own snow (tL.y) and lifted water (tM.w) instead. The owner then asked for public-repo ideas for the clouds
+(tools/workflows/cloud-repos.md: SunshineClouds2, MIT, ideas only); 43c405f also adds **cloud marks**: a
+world-anchored rg16float map (512 x 64 m, drifting with the clouds) that the powers paint (heat, crush, slam, black
+hole burn/clear; lift, gather, wide rain, called storm gather; rewind heals), read by the clouds only while it holds
+anything; Reset clears it. Cloud height untouched (afar-1). The owner then said to use many cloud sessions /
+ultracode. In flight:
+
+| package | session | branch | job |
+|---|---|---|---|
+| sand-verify | session_01R5Brhzhvw5vkJBjHV8VupT | ccr-b27f577a-uc4k9k-sand-verify | prove the sand fix: GRANULAR == 222, rest-ab on every place/level, rehearsals |
+| cloud-marks | session_01R5BrhzACD31DCFTKirbZAS | ccr-b27f577a-uc4k9k-cloud-marks | own and tune the marks: run cloud-edits.js, pictures, cost, no-compile, place change |
+| regression | session_01R5Bri2hZujvNvXw5MqNKeA | ccr-b27f577a-uc4k9k-regression | still-ab vs 426, no-compile, place-change, rehearsals, costs |
+| cloud-light | session_01R5Bri1nfxds7WtanPg7eJA | ccr-b27f577a-uc4k9k-cloud-light | cheaper cloud sunlight (takram ideas: fewer light steps far off), no visible change |
+
+Also here: an adversarial review workflow of 43c405f (run wf_d67a94cc-997), and rest-ab on snow (sched 2) and lab
+(sched 0) in this container. Next: fold the reviews and session results, merge cloud-marks (and cloud-light if it
+saves >= 0.1 ms with no visible change), regression on the merged head, publish, report to the owner, ask for a new
+Quick check (sand and snow should be back near 5 ms a run). **sand-rest (d9b6afb) must not be merged as it is**: it
+builds on the same granCell + barrier form; a redesign would decide rest in a separate small pass.
+
+## EARLIER (2026-12-03, late): the owner stopped the rounds; build 426 published
 The owner asked to compile everything finished into a playable link and stop everything else. Done:
 - **Stopped**: the round-3 plan workflow (it had not finished), the branch monitor, and the sessions still at work
   (sand-rest, its two reviewers, the look-far sceptic) were interrupted. Rounds 3 and 4 did not run.
