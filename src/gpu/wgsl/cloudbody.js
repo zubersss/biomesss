@@ -172,7 +172,7 @@ fn hashC(p : vec3i, n : u32) -> f32 {
       let fa = areaOf(distance(p, a.xy), a.z);
       S += dw.xy * a.w * fa; F += fa;
     }
-    if (F > 0.0) { horiz += (S / F - horiz) * min(F, 1.0) * low * (1.0 + 2.0 * aloft); }
+    if (F > 0.0) { horiz = mix(horiz, (S / F) * (1.0 + 2.0 * aloft), min(F, 1.0) * low); }
   }
   let wh = whirlAt(p, 1.0);
   horiz += wh.xy * mix(0.5, 1.0, low) * (1.0 + 1.5 * aloft);
@@ -266,8 +266,19 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let L = 72.0;
   let sd = U.sun.xyz;
   let sp = vec3f((ax + sd.xz * L) / VOL_SPAN, clamp(volW(y + sd.y * L, y0), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
-  let s = select(textureSampleLevel(tV, sRep, sp, 0.0), vec4f(0.0), y + sd.y * L > y0 + VOL_H);
-  let odS = min(OD_MAX * s.b + 0.5 * (fS + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
+  let yS = y + sd.y * L;
+  var odS = 0.0;
+  let relS = rel + sd.xz * L;
+  if (max(abs(relS.x), abs(relS.y)) < VOL_SPAN * 0.5 - VOL_CELL) {
+    let s = select(textureSampleLevel(tV, sRep, sp, 0.0), vec4f(0.0), yS > y0 + VOL_H);
+    odS = min(OD_MAX * s.b + 0.5 * (fS + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
+  } else {
+    // (the hop would leave the box, where the volume wraps round to its far side: the seed map's column there instead,
+    // as the far sky lights it)
+    let mS = textureSampleLevel(tM, sRep, (p + sd.xz * L + CP.a.zw) / SP, 0.0);
+    let topS = CP.b.y + mS.y + mS.z;
+    odS = min(sig * min(mS.x, 2.0) * max(topS - yS, 0.0) * 0.6 / max(sd.y, 0.2) + 0.5 * fS * sig * L, OD_MAX);
+  }
   // (under the ground a cell carries the light of the cell over it: the shadow map, read at the band's floor, then gives
   // a slope higher than that floor the light at its own surface, not the light under the cloud lying below it)
   var oS = odS; var oK = odK;

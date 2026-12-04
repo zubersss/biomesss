@@ -405,10 +405,15 @@ export class Sim {
     this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
     this.lapse = map.meta.airTemp / map.meta.snowLine;
+    // (the cloud body and its seed map are not cleared once they exist: the engine sets every cell afresh from the
+    // weather's seeds over the next frames (Engine.resetSky), so the sky does not blink empty; their first clearing is
+    // the one made while loading)
     for (const f of Object.values(this.fields)) {
+      if (f.wraps && this._resetOnce) continue;
       const r = { i0: 0, j0: 0, w: f.n, h: f.n }, data = this.makeRect(f.name, f.n, f.depth, r);
       for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
     }
+    this._resetOnce = true;
     if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
     // (the tile words say nothing is at rest until the stages have worked every tile again)
     for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));

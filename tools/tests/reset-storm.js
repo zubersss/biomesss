@@ -1,7 +1,8 @@
-// The menu's Reset under a storm: a storm's tower is put over the land ahead of the eye (engine.skyFx.storm, as the
-// storm power's storms build it) and drawn until it stands, then Reset is pressed (the menu's own button). On the next
-// frame the storm must read 0 and the cloud shadow must be marched afresh in full (the cloud uniforms' r[55] = 1,
-// then 0 again once the storm is gone); pictures before and after, frame by frame.
+// The menu's Reset under a storm: a storm is put over the land ahead of the eye (engine.skyFx.storm, the one tower
+// the storm power's storms build) and drawn until it stands, then Reset is pressed (the menu's own button). On the next
+// frame the storm (tower and list) and the cloud seeds' storms must read 0, and the cloud body must be being set
+// afresh from the seeds (the clouds' shadow is drawn whole every frame now: no flag to watch); pictures before and
+// after, frame by frame.
 // ?freshhist: the cloud history is started afresh on Reset (as build 324 did) instead of kept, to compare the two
 // (see notes/lifecycle.md)
 // node tools/phys.cjs tools/tests/reset-storm.js --url "?place=prairie&nogov&nofolk&clouds=2" --out shots/rs.png --w 1204 --h 540
@@ -28,7 +29,9 @@ out.stormAtReset = st[3];
 const after = [];
 for (const k of [1, 1, 2, 4]) { await h.show(k); after.push({ storm: st[3], fullFlags: fullAt.slice() }); await h.shot('after' + after.length); }
 out.after = after;
-// next frame: no storm, and the first frame after Reset marched the shadow in full; later frames did not need to
-out.ok = out.stormBefore > 0.9 && after[0].storm === 0 && fullAt[0] === 1 && fullAt.slice(1).some(v => v === 0);
+// next frame: no storm anywhere; the shadow drawn whole every frame
+const seedStorms = E.cloudSeeds ? Array.from(E.cloudSeeds.storms).some(v => v !== 0) : false;
+out.fresh = E.sim.steps < E._volFresh; out.seedStorms = seedStorms;
+out.ok = out.stormBefore > 0.9 && after[0].storm === 0 && E.skyFx.storms.every(v => v === 0) && !seedStorms && fullAt.every(v => v === 1);
 out.fullFlags = fullAt;
 return out;

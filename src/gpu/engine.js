@@ -33,7 +33,7 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps through the band they stand in at each quality level (the governor's 'clouds' knob); the murk and
 // the far sky take 4 and FAR_STEPS more, and the inside of a body takes no noise read. (VOL_MARCH in wgsl/clouds.js)
 export const VOL_STEPS = [18, 14, 12, 10], FAR_STEPS = [8, 6, 5, 4];
-const VOL_FRESH = 14;
+const VOL_FRESH = 20;      // (steps of the simulation the body is set afresh for, see _cloudBody)
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -287,7 +287,7 @@ export class Engine {
     // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
     // moves, frames left)
-    this._volFresh = VOL_FRESH; this._volShift = [0, 0, 0];
+    this._volFresh = -1; this._volShift = [0, 0, 0];
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
@@ -703,9 +703,17 @@ export class Engine {
   // to the GPU, the volume's place (its drifting frame, its floor), the band the clouds stand in.
   _cloudBody(scene, cl, wsky, wx, wz) {
     let sd = this.cloudSeeds;
-    if (!sd || sd.place !== cl) { sd = this.cloudSeeds = new CloudSeeds(cl); }
+    const cloudy = wsky.cloudiness === undefined ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
+    // (new seeds, or the weather jumped: every seed worked out at the world's own weather, and the body set afresh
+    // from them, counted in steps of the simulation: the seeds sent, 2 rounds of the seed map, a round of the body, and
+    // some slack; Reset does the same)
+    if (!sd || sd.place !== cl || Math.abs(cloudy - sd.env.cloudiness) > 0.05 || Math.abs(squall - sd.env.squall) > 0.1) {
+      if (!sd || sd.place !== cl) sd = this.cloudSeeds = new CloudSeeds(cl);
+      sd.env.cloudiness = cloudy; sd.env.squall = squall; sd.all();
+      this._volFresh = this.sim.steps + VOL_FRESH;
+    }
     const dr = this.cloudDrift, fx = this.skyFx;
-    sd.env.cloudiness = wsky.cloudiness === undefined ? 0.5 : wsky.cloudiness; sd.env.squall = wsky.squall || 0;
+    sd.env.cloudiness = cloudy; sd.env.squall = squall;
     sd.setStorms(fx.storms, fx.storm);
     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
@@ -719,7 +727,7 @@ export class Engine {
     const gm = this.groundMean, base = gm + CLOUD_BASE + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
-    cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this._volFresh > 0 ? 1 : 0;
+    cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this.sim.steps < this._volFresh ? 1 : 0;
     cp[8] = 0.03; cp[9] = this._driftV[0]; cp[10] = this._driftV[1]; cp[11] = scene.player && scene.player.flying ? 1 : 0;
     cp[12] = mod(wx - dr[0], 32768); cp[13] = mod(wz - dr[1], 32768);
     const ms = this._volShift; cp[14] = ms[2] > 0 ? ms[0] : 0; cp[15] = ms[2] > 0 ? ms[1] : 0;
@@ -731,14 +739,13 @@ export class Engine {
       cp[32 + k * 4] = cuts[o + 4]; cp[33 + k * 4] = cuts[o + 6] > 0 && cuts[o + 6] > cuts[o + 7] - 3 ? cuts[o + 5] : 0; }
     this.cloudBase = base;          // (the clouds' base, window y; main.js gives it to the Sword)
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
-    if (this._volFresh > 0) this._volFresh--;
     if (ms[2] > 0) ms[2]--;
     // (the band's top: the seeds' highest, or the most a gathering mark heaps up (see the body), or the whole volume
     // while a storm or called rain loads the air with cloud up high)
     let stormy = (wsky.rainCall || 0) > 0 || fx.storm[3] > 0.01;
     if (fx.storms) for (let i = 3; i < fx.storms.length; i += 12) if (fx.storms[i] > 0) stormy = true;
     this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40);
-    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 + 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 : 0) + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
   }
 
   // A cut through the clouds (the Sword, notes/sword-show.md "Interface for the clouds"): a straight lane along the
@@ -761,7 +768,7 @@ export class Engine {
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
     // (the cloud body: the weather's seeds worked out afresh, every cell set to what they want over the next 4 frames)
     if (this.cloudSeeds) this.cloudSeeds.reset();
-    this._volFresh = VOL_FRESH;
+    this._volFresh = this.sim.steps + VOL_FRESH;
     this.cloudCuts.fill(0);
   }
 
