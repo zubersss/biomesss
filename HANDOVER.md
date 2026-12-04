@@ -2,7 +2,16 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~21:20 UTC): build 821 in the main link (246fee7; deployment 8298409290 success): Sword cut to two
+## NOW (2026-12-04 ~21:45 UTC): build 847 in the main link (b908778; deployment 8299626423 success): air aim stage 1
+- The owner: "Give me better control of where i am my abilities even in the air ... use it on the clouds as well or just
+  in the air", then "Merge what you have now and give me a link skip everything tests and all". Merged air-aim 48907f6
+  (stage 1: game/airaim.js, the centre ray against the clouds' seeds, else the cloud base plane; the flyer keeps an air
+  aim) and water-look d6c7e18 (WIP: ports 1, 3, 4; port 2 puddles' ship gate NOT run; port 5 not started) untested.
+  Only a load check after publishing: every pipeline, no notes, 16/16.
+- The child is on -air-aim stages 2 (each power on a cloud / in the air) and 3 (Heaven Splitter lane without the ground
+  cut, Iaido 3D dash); brief in this session's send to session_01R5BrhzAt8gpaN9QZSziWuL (21:25 UTC).
+
+## EARLIER (2026-12-04 ~21:20 UTC): build 821 in the main link (246fee7; deployment 8298409290 success): Sword cut to two
 - The owner: "for the sword powers get rid of everything besides laido and the heaven splitter". touch.js SWORD_KEPT
   [[1,3],[2,0]]: two ability buttons (Iaido Dash, realm I colour; Heaven Splitter, gold with the halo), the other three
   and the realm (page) button hidden and untouchable (_hide, _hit skips el._off); setAbility(i) takes a button slot and
