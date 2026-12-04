@@ -54,7 +54,7 @@ sinks (0.5/s) and rises at the new place. The new clouds may ignore it and read 
 
 ### The cloud marks (`engine._cloudEdits`, see notes/cloud-marks.md)
 
-Every non-empty slot with strength > 0.05 stamps **gathered** cloud each frame: rate 0.08 x strength per second at
+Every non-empty slot with strength > 0.05 stamps **gathered** cloud each frame: rate 0.25 x strength per second at
 its middle, radius min(3000, 600 + radius) m; the whole map's: 3000 m round the eye. The sky's old single rain call
 (world.sky.rainCall, if anything still sets it) stamps the same at its own spot. A storm's gusts are wind brushes with
 mode `GUST = 0.25`: they do **not** push the clouds (keep that rule: the gusts blow for minutes under the storm).
@@ -103,3 +103,49 @@ marks map.
   map. Changed (one figure in the CLOUDS stage): rain called down rains out faster, `0.25 + 1.5 x call` a second
   instead of 0.25, so the excess settles at `0.5 call / (0.25 + 1.5 call)` per layer: about 0.65 mm/s under a full
   wide storm, 0.5 mm/s under a 50 m one (a few columns), with the onset as fast as before.
+- Whole-map rain after the change (same run): 0.19, 0.37, 0.48, 0.49, 0.52, 0.53, 0.55, 0.56 mm/s from 3 s on (settled),
+  light 0.08 under it; 13,700 m3 on the window in 10 s (was 98,500). A 55 m storm: 0.09 .. 0.30 mm/s over 4 columns
+  from 5 s on, light 0.79. Then the air is loaded twice as fast and rains out at 0.25 + 3 call (rain under a small
+  storm sooner), and the dimming is `1 - 0.5 min(2 call, 1)` (a small storm's ground at half light too).
+- 300 m held 4 s and 40 steps by itself: 0.46 .. 0.50 mm/s over 48-54 columns, light 0.5, 2-3 bolts, gusts 8-15 m/s
+  over 450 m, the ground under it wet (0.51). Picture: streaks everywhere round the eye, the old tower's grey to the
+  left, the rest of the sky still blue: the present clouds draw one tower and the marks gather slowly. The marks'
+  gather rate per storm went from 0.08 to 0.25 x strength a second (full in about 4 s held).
+- Rehearsals on this branch: `bench-dry check` prairie, desert, snow: errors none (prairie's forms include Storm);
+  `bench-dry costs`: costs check ok (legs 2, parts 12/12, sweep yes).
+
+## Costs
+
+Counted (true on any device):
+| | before (dev, build 479) | the storm |
+|---|---|---|
+| CLOUDS stage, per voxel (96 x 96 x 24, a quarter a frame) | `rainCalled`: 1 falloff | 1 falloff + 4 areaOf (distance, divide, smoothstep each), flat, no loop or branch |
+| SKY2D, per column (96 x 96, every 4th frame) | 1 falloff | the same as CLOUDS + one multiply for the dimming |
+| Sim uniforms | SIM_FLOATS | + 16 floats (the four rain slots) |
+| CPU per frame | the old thunderstorm | 3 storms at most: a loop over the 8 brushes each (wear and feed), a bolt now and then, the storm list (48 floats) rewritten; no allocation in the loop (the list and the storms' objects are made once per storm) |
+| brushes | the held one | one pulse slot per storm let go for its gusts (3 at most), a driven wind to the simulation (counts in its four winds) |
+| cloud marks | none from the lightning | one gather stamp per storm (of 12 a frame): the map is painted every other frame while a storm lives, a box of (600 + r) m round it (whole map: 3 km round the eye, ~94 x 94 texels); the marked cloud forms are used while the map holds anything (+9 % march, +23 % history pass in software, see notes/cloud-marks.md) |
+| shadow map full march | every frame while a storm stood | only while a storm's strength, place or size changes (held and growing; its last weakening) |
+| bolts | 1 per 0.5-2.4 s held | the same held; 1 per 1-3 s per storm let go (3 storms: about 1-3 a second) |
+
+Timed (software GPU, prairie, 20 drawn frames, GPU timestamps; the software GPU's numbers wander by +-40 % between
+runs in this container with another browser at work, so only gross changes show): with no storm, the CLOUDS stage
+15.5 ms on this branch and 25.2 ms on the development build, SKY2D 1.29 and 1.73 ms: no rise to see from the four
+areaOf. With a 50 m storm let go: CLOUDS 36.0 ms (dev with its old storm just ended: 32.5), cloud history 75 ms (46:
+the marked form and the shadow refreshing while the storm moves), the marks' painting 2.5 ms.
+
+The whole-map storm costs what the whole-map wind and a whole-map rain cost: its gusts are a wind over all of the
+window (the wind is already wide), and its rain wets every tile, so the water stages run everywhere while it rains
+(the Water's whole-map rain does the same). Risk for the phone: a storm lives up to two minutes, so these costs last
+as long; the governor's simulation and particle knobs shed them as for the wind and the rain (no new knob).
+
+## Review of the diff (one adversarial reviewer, code only)
+
+- Fixed: starting a slide (chain lightning) within half a second of pressing ended a living storm when three stood
+  (the new storm evicted one, then was dropped as the start of a chain): the one it ends is now kept aside and comes
+  back with its gusts (tested). The "start of a slide" test now counts real seconds held (`heldT`), not the storm's
+  own clock, which crawls in slowed or stopped time. `shift()` no longer moves empty slots (an empty slot is all 0).
+- Known, left: three storms let go hold three of the seven pulse slots for their gusts, so many bolts at once (each
+  takes two pulses) cut each other's flashes and rings short sooner; their gusts count against the simulation's
+  four driven winds and the sky's four pushes (a fifth wind let go is not felt). `timeAt()` returns a small object,
+  now once per storm per frame too (as the pulses already do).
