@@ -38,4 +38,25 @@ if (views.includes('sky')) {
   const yaw = best ? look(sx, 0, sz, best.x, 0, best.z)[0] + Math.PI : 0;
   await h.stand(sx, sz, yaw, -0.9, 7); await still('sky'); out.sky = ap();
 }
+// stage 2: a power held through the touch pad with the aim on the cloud's underside (from the 'up' place): the seeds'
+// burn and gather marks summed before and after, the black hole's place, and a picture
+const marks = () => { let b = 0, gg = 0; for (let q = 0; q < sd.burn.length; q++) { b += sd.burn[q]; gg += sd.gather[q]; } return { burn: +b.toFixed(3), gather: +gg.toFixed(3) }; };
+const t = g.touch, pad = () => t.buttons.find(b => b.kind === 'pad');
+const hold = async (sel, area, frames) => {
+  t.setSel(sel); t.setArea(area); await h.show(1);
+  const p = pad(); t._castBegin(performance.now(), p.cx, p.cy);
+  for (let k = 0; k < frames; k++) await h.show(1);
+  t._castEnd(performance.now()); await h.show(2);
+};
+for (const [name, sel, area, frames] of [['fire', 1, 0.35, 60], ['mist', 6, 0.35, 60], ['hole', 3, 0.0, 80]]) {
+  if (!best || !views.includes(name)) continue;
+  const k = 300 / best.dist, px = best.x + (sx - best.x) * k, pz = best.z + (sz - best.z) * k;
+  const [yaw, pitch] = look(px, g.map.solidAt(px, pz) + 3, pz, best.x, best.base + 20, best.z);
+  await h.stand(px, pz, yaw, Math.max(-1.0, pitch), 7); await h.show(2);
+  const m0 = marks(), a0 = ap();
+  await hold(sel, area, frames);
+  const P2 = g.powers, hl = P2.hole;
+  out[name] = { air: a0, before: m0, after: marks(), form: P2.form, hole: hl.on ? { x: +hl.x.toFixed(0), y: +hl.y.toFixed(0), z: +hl.z.toFixed(0) } : null };
+  await still(name);
+}
 return out;
