@@ -77,3 +77,21 @@ good, exactly as the plan foresaw. The new build follows the design's curves.
 Stages nobody touched moved by -14 % .. +9 % between the same runs (gravity, light, flowers), so port 1 is within
 noise. Port 2's fine detail is at the edge of it on the median and past it on the minimum: a warning, re-timed below.
 (An early run made with two browsers at once read every stage about 2x and was thrown away: time alone.)
+
+## Port 3. Grass parted along the trail
+Built as written (central differences, k = 0.8, fade-in 0.9-1.25 m from the foot, gated on tr > 0).
+tools/tests/grass-trail.js in the lab's belt of tall grass, calm air, three 20 m walks (east, 45 deg, west), read 30
+steps after the feet left; banks = clumps 0.15-0.5 m off the line within 6 m of its middle:
+
+| walk | clumps (+ / -) | old: lean out | new: lean out, mean (+ / -) | new medians (+ / -) | longest |
+|---|---|---|---|---|---|
+| east | 22 / 22 | 0.000 | 0.381 (0.389 / 0.373) | 0.476 / 0.497 | 0.78 |
+| 45 deg | 19 / 22 | 0.000 | 0.456 (0.477 / 0.437) | 0.527 / 0.515 | 0.77 |
+| west | 25 / 13 | 0.000 | 0.423 (0.438 / 0.395) | 0.450 / 0.523 | 0.78 |
+
+No NaN. The push is larger than the plan's "a fifth to a third of the height" because the test's air is calm: in wind
+the clump's own lean adds to it (and the trail halves the wind's part). Both sides agree within 11 % on the mean.
+Pictures: notes/ground-grass/p3-lab-trail-old.jpg / -new.jpg, looking back along the east walk: the walked strip
+reads as a lane parted to both sides instead of a lowered strip strewn at random.
+(The test's first form read nothing on two walks: the grass square follows the eye only on drawn frames, and only
+switches on then; it now draws two frames at the trail's end before it reads.)
