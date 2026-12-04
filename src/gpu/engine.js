@@ -434,7 +434,7 @@ export class Engine {
     // the newer powers: bolts, mist and the height of its floors, a bolt's flash, rings of force and time bent (from
     // the brushes), the holes of space
     const fx = scene.fx;
-    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); }
+    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); u[420] = fx.portalYaw ? fx.portalYaw[0] : 0; u[421] = fx.portalYaw ? fx.portalYaw[1] : 0; }
     { const r = this._rings, t = this._times, b = scene.world.brushes; r.fill(0); t.fill(0); let n = 0, m = 0;
       for (let i = 0; i < 8; i++) {
         const k = i * 12;
@@ -446,7 +446,7 @@ export class Engine {
         }
       }
       u.set(r, 324); u.set(t, 348);
-      u[323] = m > 0 || (fx && fx.portals && (fx.portals[3] > 0 || fx.portals[7] > 0)) ? 1 : 0; }
+      u[323] = m > 0 ? 1 : 0; }
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);

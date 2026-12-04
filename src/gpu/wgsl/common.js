@@ -71,7 +71,8 @@ struct Frame {
   world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
-  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
+  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light

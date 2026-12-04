@@ -84,7 +84,7 @@ const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0
 powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
-const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false };
+const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false };
 let portalWait = 0;           // a moment after passing through a doorway of space before it can take the player again
 // The player's side of each doorway (m in front of it; NaN: not known yet), and of the camera's eye; the doorways'
 // count when they were taken. camVia: the doorway the player has gone through while the camera, behind them, has not
@@ -504,8 +504,9 @@ function frame(t, interval) {
   { const pt = powers.portals, o = fx.portals; o.fill(0);
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
-      o[0] = pt[0]; o[1] = map.solidAt(pt[0], pt[1]); o[2] = pt[1]; o[3] = r;
-      if (pt[7] > 0) { o[4] = pt[4]; o[5] = map.solidAt(pt[4], pt[5]); o[6] = pt[5]; o[7] = r; }
+      o[0] = pt[0]; o[1] = pt[10]; o[2] = pt[1]; o[3] = r;
+      if (pt[7] > 0) { o[4] = pt[4]; o[5] = pt[11]; o[6] = pt[5]; o[7] = r; }
+      fx.portalYaw[0] = pt[8]; fx.portalYaw[1] = pt[9];
     }
     fx.linked = pt && pt[7] > 0 ? 1 : 0; }
   fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] > 0;
