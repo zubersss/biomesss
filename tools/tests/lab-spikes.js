@@ -40,7 +40,8 @@ const S = [
   ['3 gravity pull', 3, SAND, 0.8, 3000, [1, 0], 90], ['3 gravity slam', 3, SAND, 0.8, 60, null, 90], ['3 black hole', 3, SAND, 0.0, 4000, null, 300],
   ['3 gravity lift snow', 3, SNOW, 0.8, 3000, [0, 1], 90], ['3 gravity crush snow', 3, SNOW, 0.8, 3000, [0, -1], 90],
   ['4 ice grow', 4, POND, 0.8, 3000, null, 90], ['4 ice wall', 4, SAND, 0.8, 3000, [1, 0], 90], ['4 ice burst', 4, POND, 0.8, 60, null, 90],
-  ['5 thunderstorm', 5, SAND, 0.8, 4000, null, 90], ['5 chain lightning', 5, SAND, 0.8, 3000, [1, 0], 90], ['5 bolt', 5, SAND, 0.8, 60, null, 60],
+  // (the storm's slider runs on to the whole map: 0.324 is the 30 m that 0.8 is for the others)
+  ['5 storm', 5, SAND, 0.324, 4000, null, 90], ['5 chain lightning', 5, SAND, 0.324, 3000, [1, 0], 90], ['5 bolt', 5, SAND, 0.324, 60, null, 60],
   ['6 mist', 6, SNOW, 0.8, 3000, null, 120], ['7 bloom', 7, SAND, 0.8, 3000, null, 90], ['7 wild growth', 7, SAND, 0.8, 3000, [1, 0], 90],
   ['8 slow time', 8, SAND, 0.8, 3000, null, 90], ['8 fast forward', 8, SAND, 0.8, 3000, [0, 1], 90], ['8 rewind', 8, SAND, 0.8, 3000, [0, -1], 90], ['8 stop time', 8, SAND, 0.8, 60, null, 120],
   ['9 portal pair on the dunes', 9, SAND, 0.8, 1500, [1, 0], 400], ['9 portal pair from the pond', 9, POND, 0.8, 1500, [0, 1], 300], ['9 blink', 9, SAND, 0.8, 60, null, 30],

@@ -29,7 +29,7 @@ function crackleBuffer(ctx, seconds) {
 }
 
 export class Sound {
-  constructor() { this.ctx = null; this.enabled = true; this.v = {}; }
+  constructor() { this.ctx = null; this.enabled = true; this.v = {}; this._boomEnd = 0; this._boomK = 0; }      // (_boom: when the thunder now rolling ends, and how loud it began)
 
   // Must be called from a tap (browsers only let sound start from a touch).
   start() {
@@ -123,15 +123,22 @@ export class Sound {
     else this._hit(name, 340, 1.4, 0.26 * k, 0.07);
   }
   // Thunder (and a meteor striking, a ring of force): a sharp crack when near, then a long low roll. It comes as late
-  // as sound takes to cover the distance, and the further, the softer and the lower.
+  // as sound takes to cover the distance, and the further, the softer and the lower: beyond a kilometre it goes on
+  // fading, to a far mutter at three (storms last minutes now and may stand anywhere on the map).
+  // There is one voice for it: a clap much fainter than one still rolling is left out (it would cut the louder one
+  // short and not be heard under it).
   thunder(dist, power = 1, roll = 2.4) {
     if (!this.ctx || this.ctx.state !== 'running' || !this.v.boom) return;
-    const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900));
+    const far = Math.max(0, Math.min(1, (dist - 900) / 2100));
+    const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900)) * (1 - 0.8 * far);
+    const end = t + roll * (0.6 + 0.6 * (1 - near));
+    if (t < this._boomEnd && k < 0.5 * this._boomK) return;
+    this._boomEnd = end; this._boomK = k;
     const b = this.v.boom; b.f.frequency.setValueAtTime(90 + 260 * near, t); b.g.gain.cancelScheduledValues(t); b.g.gain.setValueAtTime(0.0001, t);
-    b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near)); b.g.gain.exponentialRampToValueAtTime(0.0001, t + roll * (0.6 + 0.6 * (1 - near)));
+    b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near)); b.g.gain.exponentialRampToValueAtTime(0.0001, end);
     if (near > 0.2) { const c = this.v.crack; c.g.gain.cancelScheduledValues(t); c.g.gain.setValueAtTime(0.0001, t); c.g.gain.linearRampToValueAtTime(0.8 * near * k, t + 0.004); c.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18); }
   }
-  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space,
+  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 storm (a bolt), 6 mist, 7 bloom, 8 time, 9 space,
   // 10 the Sword
   tap(i) {
     if (!this.ctx || this.ctx.state !== 'running') return;
@@ -140,7 +147,7 @@ export class Sound {
     else if (i === 1) this._hit('tap', 2400, 0.7, 0.5, 0.3);
     else if (i === 2) this._hit('tap', 700, 0.9, 0.6, 0.5);
     else if (i === 4) this._hit('tap', 4200, 3.0, 0.5, 0.22);
-    else if (i === 5) return;                                 // (a bolt makes its own sound when it strikes)
+    else if (i === 5) return;                                 // (the storm power: a bolt makes its own sound when it strikes)
     else if (i === 6) this._hit('tap', 1800, 0.6, 0.4, 0.6);  // a soft breath of mist
     else if (i === 7) this._hit('tap', 3000, 2.0, 0.35, 0.5); // bloom: a bright rustle
     else if (i === 8) { this._hit('tap', 5200, 9.0, 0.55, 0.09); const t = this.ctx.currentTime, v = this.v.stepA;   // time stops: a tick, and a tock

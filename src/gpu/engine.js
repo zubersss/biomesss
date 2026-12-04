@@ -4,6 +4,7 @@ import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } f
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { Sim } from './sim.js';
+import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_LIFT, CLOUD_BASE_K, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { TERRAIN_PAINTED } from './wgsl/painted.js';
@@ -38,6 +39,10 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 // sum of their rates times the seconds painted: 1 - (1 - b)(1 - add) is never under what any texel gets), rounded
 // down to the 2048ths the map is stored in (a hair over, for the GPU's own rounding). It is 0 only when the map is.
 const EDIT_TAU = 300, EDIT_LIN = 1200, EDIT_TICK = 2;
+// The storms the storm power makes and the Water's wide rain, as the game hands them over (world.sky.storms:
+// game/powers.js STORM_SLOTS slots of STORM_FLOATS numbers), and the mode of a storm's own wind brush (GUST there).
+export const STORMS = STORM_SLOTS, STORM_GUST = 0.25;
+export { STORM_FLOATS };
 const editBound = (b, keep, lose, add) => {
   let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
   if (add > 0) v += Math.min(1, add) * (1 - v);
@@ -54,6 +59,10 @@ function seamUV(M, s, o) {
   const x = s[12], y = s[13], z = s[14], w = M[3] * x + M[7] * y + M[11] * z + M[15]; if (w < SEAM_EPS) return false;
   s[o] = (M[0] * x + M[4] * y + M[8] * z + M[12]) / w * 0.5 + 0.5; s[o + 1] = 0.5 - (M[1] * x + M[5] * y + M[9] * z + M[13]) / w * 0.5; return true;
 }
+// How far a wide power's mark on the clouds reaches (m): `k0 + k1 r` up to 50 m, as it always was; beyond, a little
+// past the power's own area and not ten times it (a mark is full over the inner third of its reach: 1.7 r + 300 puts
+// that over the power's inner half); the whole map's (r = 100 km) covers the window and the sky seen from it.
+const markReach = (k0, k1, r) => Math.min(k0 + k1 * r, Math.max(k0 + k1 * 50, Math.min(1.7 * r + 300, 7500)));
 
 export class Engine {
   constructor(gpu) {
@@ -283,7 +292,8 @@ export class Engine {
     ]);
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
-    this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
+    // (storms: every storm there is, see _skyPowers; storm: the one of them the clouds draw as a tower)
+    this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
     this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0];
     this.cloudDrift = [0, 0];
 
@@ -736,10 +746,15 @@ export class Engine {
     r[50] = this._cloudPix || 1;
     r[51] = this._cloudEdits(scene, u, wx, wz) ? 1 : 0;
     // the shadow map: its move since last frame (whole texels), this frame's band of 64 rows, and whether all of it
-    // is marched afresh (a power moving the clouds, a storm, the weather's jump, no map last frame)
+    // is marched afresh (a power moving the clouds, a storm changing, the weather's jump, no map last frame)
     const sh = this._shadowRef || (this._shadowRef = { ok: false, ox: 0, oz: 0, base: 0, cover: 0, kind: 0 });
     const jump = Math.abs(base - sh.base) > 15 || Math.abs(u[394] - sh.cover) > 0.01 || Math.abs(u[395] - sh.kind) > 0.01;
-    const full = !sh.ok || moves || storm > 0.002 || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
+    // (a storm: while it builds, moves or goes fast; one that stands, drifting and weakening over minutes, changes
+    // less in the four frames a band takes to come round than the clouds' own drift does)
+    const sr = this._stormRef || (this._stormRef = new Float32Array(4)), sf = fx.storm;
+    const stormy = Math.max(storm, sr[3]) > 0.002 && (Math.abs(storm - sr[3]) > 0.002 || Math.abs(sf[0] - sr[0]) + Math.abs(sf[1] - sr[1]) > 20 || Math.abs(sf[2] - sr[2]) > 0.01 * sr[2]);
+    sr.set(sf);
+    const full = !sh.ok || moves || stormy || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
     r[52] = Math.round((ox - sh.ox) / SHADOW_TEXEL); r[53] = Math.round((oz - sh.oz) / SHADOW_TEXEL);
     r[54] = (this.frameNo & 3) * (SHADOW_N / 4); r[55] = full ? 1 : 0;
     sh.ok = !!this.parts.clouds; sh.ox = ox; sh.oz = oz;
@@ -753,8 +768,11 @@ export class Engine {
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
   // lag); the shadow map is marched afresh next frame. (The history is kept: started afresh it shows the start-up
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
+  // The storms gone at once from the sky (the benchmark ends the powers' storms): their tower and list, not the
+  // marks they left (those fade as they would).
+  endStorms() { this.skyFx.storm.fill(0); this.skyFx.storms.fill(0); if (this._stormRef) this._stormRef.fill(0); if (this._shadowRef) this._shadowRef.ok = false; }
   resetSky() {
-    const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
+    const fx = this.skyFx; fx.storm.fill(0); fx.storms.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
     if (this._shadowRef) this._shadowRef.ok = false;
   }
@@ -789,17 +807,25 @@ export class Engine {
         else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0);                   // a gather lifts the air too
         else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);                   // a slam
       }
-      // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain)
-      else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
+      // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
+      // beyond 50 m it is rain from the sky (kind 7), and the cloud gathers the same way
+      else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(400, 10, r), 0, 0.25 * Math.min(1, last), 0);
       // a wide freeze seeds the cloud over it with ice, which falls out of it: a hole, slowly (the brush's mode is
       // how much of the power is used)
-      else if (kind === 5 && still && r >= 12) stamp(x, z, 300 + 8 * r, 0.15 * Math.min(1, md), 0, 0);
+      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
       // time turned back heals the marks; where it runs fast they age faster
       else if (kind === 16 && still) { const m = Math.round(md); if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s); else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90); }
     }
-    // the black hole swallows the clouds it winds in; the storm the lightning power calls leaves its sky cloudier
+    // the black hole swallows the clouds it winds in; every storm leaves its sky cloudier (cloud gathers over it,
+    // as wide as its tower: the whole map's over the eye), and so does the sky's one rain call
     const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
-    const st = this.skyFx.storm; if ((scene.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
+    const fs = this.skyFx.storms;
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (the Water's rain and a freeze's snow mark the clouds by their brush, above)
+      const all = fs[j + 9] > 0;
+      stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3000 : Math.min(3000, 600 + fs[j + 2]), 0, 0.25 * s, 0);
+    }
+    const sk = scene.world.sky, rc = (sk && sk.rainCall) || 0; if (rc > 0.05) stamp(sk.rainX || 0, sk.rainZ || 0, Math.min(3000, 600 + (sk.rainRadius || 90)), 0, 0.08 * rc, 0);
     // the Sword's cuts up to the sky burn lanes (DESIGN.md 8.6): at most 4 of its stamps a frame, after every other
     // power's (so at least 8 of the 12 places stay theirs), taking turns; the turn moves on only on frames that paint,
     // and each is made as strong as its share of the turns, so the burn per second is the core's
@@ -879,11 +905,22 @@ export class Engine {
     return Math.max(sum / Math.max(n, 1), this.map.meta.seaLevel || 0);
   }
 
-  // What the powers have done to the clouds over them, summed a frame at a time: the storm the lightning power
-  // builds (it grows while held and dies away slowly after; kept in world metres, so the window may move under it),
-  // how far each whirl has turned the clouds, each driven wind pushed them, and each bubble of bent time held them
-  // back (each kept with its slot: a power let go keeps the slot it had, or takes the first one, as the held one did).
+  // What the powers have done to the clouds over them, summed a frame at a time: the storms the storm power has
+  // made (kept in world metres, so the window may move under them), how far each whirl has turned the clouds, each
+  // driven wind pushed them, and each bubble of bent time held them back (each kept with its slot: a power let go
+  // keeps the slot it had, or takes the first one, as the held one did).
   // (Once a step of the simulation, drawn or not; with the clouds' drift along the prevailing wind, faster aloft.)
+  // The storms, for whatever draws the sky: fx.storms holds every storm there is, as the game hands them over
+  // (world.sky.storms, see game/powers.js Powers.storms and notes/storm.md "Interface for the clouds") but with x, z
+  // in world metres: STORMS slots of STORM_FLOATS numbers (x, z, radius, strength, grown, age, life left 0..1, life
+  // left s, held, whole map, rain, kind).
+  // The cloud shaders there are now draw one tower (fx.storm: x, z in world metres, the radius of its cloud,
+  // how far it has grown 0..1; frame uniforms 400..403): the storm that counts most for the eye (the whole map's;
+  // else the one being held; else the strongest and nearest), or the sky's one rain call (world.sky.rainCall) when
+  // another power makes it. The tower is wider than the storm's ring (1000 m + 1.6 x), and lower and thinner over a
+  // small storm; it grows as before (an eighth a second), follows its storm as that weakens, and when another storm
+  // takes its place far off it sinks first and rises again there. The other storms show as gathered cloud (the
+  // marks, _cloudEdits).
   _skyPowers(world) {
     const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm, dt = world.dt || 1 / 30;
     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
@@ -892,20 +929,37 @@ export class Engine {
     // (kept whole, in doubles: each noise that reads it gets it reduced by its own tile, see _skyUniforms; wrapped at
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
     dr[0] += wb[0] / wbl * sp * dt; dr[1] += wb[1] / wbl * sp * dt;
+    const sts = sk.storms, fs = fx.storms, cam = world.cam;
+    let tx = 0, tz = 0, tr = 0, ts = 0, score = 0, wholeT = false;
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS, s = sts && sts.length >= j + STORM_FLOATS ? sts[j + 3] : 0;
+      if (!(s > 0)) { for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = 0; continue; }
+      for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = sts[j + k];
+      fs[j] += wx; fs[j + 1] += wz;
+      const r = sts[j + 2], all = sts[j + 9] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
+      const sc = all ? 10 * s : sts[j + 8] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
+      // (the whole map's: a tower of 2600 m round the eye at most 0.6 grown, as the old rain call made, not one over
+      // the whole sky: the present clouds lower their base under a grown tower, and a sky-wide one buried a flyer in
+      // cloud; the sky-wide dark is the dimmed light, the rain and the marks')
+      if (sc > score) { score = sc; tx = all && cam ? cam.x + wx : fs[j]; tz = all && cam ? cam.z + wz : fs[j + 1]; tr = all ? 2600 : 1000 + 1.6 * r; ts = all ? 0.6 * s : s * (0.5 + 0.5 * ss(4, 300, r)); wholeT = all; }
+    }
     const rc = sk.rainCall || 0;
-    if (rc > 0) {
-      const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
-      if (st[3] < 0.01) { st[0] = x; st[1] = z; } else { const k = Math.min(1, dt * 0.4); st[0] += (x - st[0]) * k; st[1] += (z - st[1]) * k; }
-      st[2] = 2600;
-      st[3] = st[3] < rc ? Math.min(rc, st[3] + dt * 0.12) : Math.max(rc, st[3] - dt / 40);
-    } else st[3] = Math.max(0, st[3] - dt / 40);
+    if (rc > 0 && 2 * rc > score) { tx = (sk.rainX || 0) + wx; tz = (sk.rainZ || 0) + wz; tr = 2600; ts = rc; }
+    // (far: the storm to show is not where the tower stands, or of quite another width)
+    const far = ts > 0 && st[3] >= 0.01 && ((!wholeT && Math.sqrt((tx - st[0]) ** 2 + (tz - st[1]) ** 2) > 0.3 * Math.min(st[2], tr)) || tr > 3 * st[2] || st[2] > 3 * tr);
+    if (wholeT && !far && st[3] >= 0.01) { st[0] = tx; st[1] = tz; }      // (the whole map's tower stays round the eye)
+    if (ts > 0 && st[3] < 0.01) { st[0] = tx; st[1] = tz; st[2] = tr; }
+    else if (ts > 0 && !far) { const k = Math.min(1, dt * 0.4); st[0] += (tx - st[0]) * k; st[1] += (tz - st[1]) * k; st[2] += (tr - st[2]) * k; }
+    const want = far ? 0 : ts;
+    st[3] = st[3] < want ? Math.min(want, st[3] + dt * 0.12) : Math.max(want, st[3] - dt * (far ? 0.5 : 1 / 40));
     const wl = world.whirls;
     for (let i = 0; i < 4; i++) { const v = wl ? wl[i * 4 + 3] : 0; fx.whirl[i] = v > 0 ? (fx.whirl[i] + dt * 0.22 * Math.min(v / 25, 1.6)) % (Math.PI * 128) : 0; }
     let ns = 0, m = 0;
     for (let i = 0; i < 8; i++) {
       const k = i * 12, kind = b[k + 3], s = b[k + 6];
       if (s <= 0) continue;
-      if (kind === 1 && b[k + 7] < 0.5 && ns < 4) { fx.push[ns] = Math.min(fx.push[ns] + s * 0.7 * dt, 2500); ns++; }
+      // (a storm's own gusts do not push the clouds: they blow for minutes under a tower that stays with its storm)
+      if (kind === 1 && b[k + 7] < 0.5 && ns < 4) { fx.push[ns] = b[k + 7] === STORM_GUST ? 0 : Math.min(fx.push[ns] + s * 0.7 * dt, 2500); ns++; }
       else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && ns < 4) { fx.push[ns] = 0; ns++; }
       else if (kind === 16 && m < 4) {
         const md = Math.round(b[k + 7]), rate = md === 0 ? s : md === 1 ? -s : md === 2 ? 1 + 1.5 * s : 0.98;

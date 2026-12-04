@@ -113,6 +113,7 @@ export class BenchDriver {
         p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0;
         p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0; p.mag = p.peak = holding.str === undefined ? 1 : holding.str;
         this._casting = holding;
+        if (this.onCast) this.onCast(holding.power);
       } else this._casting = null;
     }
     if (p.down) p.heldMs = nowMs - p.since;
