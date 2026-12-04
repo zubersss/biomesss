@@ -916,7 +916,7 @@ export class Engine {
 
   destroy() {
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
-    this.farLight?.destroy();
+    this.farLight?.destroy(); this.portal?.destroy();
     // (the clouds' histories are an array, their noise an object: not caught by the sweep below)
     for (const t of this.cloudHist || []) t.destroy();
     for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();

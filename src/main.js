@@ -126,7 +126,7 @@ function setPlace(meta) {
 // carried back through it (one object, rewritten).
 function viaPlayer() {
   const c = powers.portalCarry(1 - camVia, player.x, player.y, player.z, player.vx, player.vz), o = camPlayer;
-  o.x = c.x; o.y = c.y; o.z = c.z; o.yaw = player.yaw - c.turn; o.flying = player.flying; o.flyBlend = player.flyBlend;
+  o.x = c.x; o.y = c.y; o.z = c.z; o.yaw = player.yaw + c.turn; o.flying = player.flying; o.flyBlend = player.flyBlend;
   o.airSpeed = player.airSpeed; o.speed = player.speed; o.altitude = player.altitude;
   return o;
 }
@@ -135,13 +135,20 @@ function viaPlayer() {
 // the camera after them: carried at once if it is near, or when its own eye crosses (the picture through the doorway
 // showing the player meanwhile), so that the view goes on without a jump.
 function portalPassage(dt) {
-  if (powers.portalGen !== portalGen) { portalGen = powers.portalGen; portalSide[0] = portalSide[1] = camSide[0] = camSide[1] = NaN; camVia = -1; }
   const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
-  // the camera still behind: carried when its eye crosses the doorway, or when the doorway is gone, or after 4 s
+  // (doorways made anew, or gone, while the camera is still behind: it is put behind the player at once, facing as
+  // they face, since the pair it would be carried by is no more)
+  const gone = powers.portals[7] < 1 || powers.portals[3] <= 0;
+  if (powers.portalGen !== portalGen || camVia >= 0 && gone) {
+    portalGen = powers.portalGen; portalSide[0] = portalSide[1] = camSide[0] = camSide[1] = NaN;
+    if (camVia >= 0) { camVia = -1; camera.snap(player); camera.update(0, 0, 0, player, aspect, heightAt); }
+  }
+  // the camera still behind: carried when its eye crosses the doorway's plane (in the oval or over it: it is chasing
+  // the player through), or when the doorway is shut, or after 4 s
   if (camVia >= 0) {
     viaT += dt;
     const k = camVia, s1 = powers.portalSide(k, camera.x, camera.z);
-    if (powers.portalCross(k, camSide[k], s1, camera.x, camera.y, camera.z) || !powers.portalOpen(k) && !powers._hold || viaT > 4 || s1 < -2) {
+    if (camSide[k] > 0 && s1 <= 0 || !powers.portalOpen(k) && !powers._hold || viaT > 4 || s1 < -2) {
       const c = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0);
       camera.carry(c.turn, c.x, c.y, c.z); camVia = -1;
       camera.update(0, 0, 0, player, aspect, heightAt);
@@ -485,6 +492,7 @@ function frame(t, interval) {
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
   const moveTo = (x, z, how) => {
+    camVia = -1;        // (a blink ends the camera's following through a doorway: it is snapped to the player below)
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
     if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
@@ -638,7 +646,7 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => { camVia = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
       title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,

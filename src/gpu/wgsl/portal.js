@@ -15,10 +15,11 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
 }
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
-  // (its near plane is slanted onto the way out and its far plane lies past every point, so a depth near the near
-  // one is taken for the way: from the eye through that point)
-  let a = F.invViewProj * vec4f(v.ndc, 0.9, 1.0);
-  let dir = normalize(a.xyz / a.w - F.cam.xyz);
+  // (its near plane is slanted onto the way out and its far plane lies past every point: two depths near the near
+  // one, on this pixel's ray, give the way along it; the eye's place is not used, so the way does not turn over at
+  // grazing angles nor vanish with the eye in the doorway's plane)
+  let a = F.invViewProj * vec4f(v.ndc, 0.95, 1.0); let b = F.invViewProj * vec4f(v.ndc, 0.9, 1.0);
+  let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   var cl = vec4f(0.0, 0.0, 0.0, 1.0);
   let pc = F.picVP * vec4f(dir, 0.0);
   if (pc.w > 1e-4) {

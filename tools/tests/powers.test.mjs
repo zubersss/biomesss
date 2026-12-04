@@ -423,6 +423,7 @@ letGo(); idle(20);
   const c = P.portalCarry(0, 503, 1, 469.5, 0, -2), out = { ...c };
   check('a walker crossing the way in from its front, inside the oval, goes through: out of the front of the way out, turned by the pair, its speed kept', p[3] > 0.99 && x && near(s0, 1.5, 1e-5) && near(out.x, 530, 1e-4) && near(out.z, 455.5, 1e-4) && near(out.vx, 0, 1e-5) && near(out.vz, 2, 1e-5) && near(out.turn, Math.PI, 1e-6) && P.portalSide(1, out.x, out.z) > 0, { p, s0, s1, x, out });
   check('... not beside the oval, nor over its top, nor from behind', !P.portalCross(0, s0, s1, 500 + r + 0.5, 1, 469.5) && !P.portalCross(0, s0, s1, 503, 2.0 * r + 0.5, 469.5) && !P.portalCross(0, -s0, -s1, 503, 1, 470.5), r);
+  check('... nor by a jump across its plane (a blink 20 m past it), nor through the back at its foot (a bolt 1 m behind)', !P.portalCross(0, 40, -20, 503, 1, 450) && P.portalPoint(503, 471) !== null && P.portalPoint(503, 469) === null);
   const back = P.portalCarry(1, out.x, out.y, out.z, out.vx, out.vz);
   check('... and the way back out of the way out returns it where it went in (the pair is one turn and its undoing)', near(back.x, 503, 1e-4) && near(back.z, 469.5, 1e-4) && near(back.vz, -2, 1e-5) && back === c, back);
   check('... no new doorway, no new count (readers keep their sides)', P.portalGen === g0, g0); }

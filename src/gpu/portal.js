@@ -54,6 +54,7 @@ export class PortalView {
       depthStencilAttachment: { view: this.depth.view, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } };
   }
   setWindow(size, x0, z0) { this.lod.setWindow(size, x0, z0); }
+  destroy() { for (const b of [this.color, this.depth, this.ubo, this.ovalUBO, this.instVB]) b?.destroy(); }
 
   // Decides what this frame draws, and prepares it. pt: the powers' portals (12 floats; see game/powers.js), u: this
   // frame's uniforms (already written), cam: the main camera, w, h: the picture's size.

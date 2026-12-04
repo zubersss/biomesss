@@ -118,6 +118,7 @@ const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // spa
 // SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
 // facing its yaw (its front looks along (sin yaw, -cos yaw), as the player's heading does). What the simulation
 // carries (water, sand, air) goes through a disk of DISK x the half-width round each foot.
+export const PORTAL_STEP = 6;       // m: the most a crossing may cover in one frame (180 m/s at 30 frames a second)
 export const PORTAL_TALL = 2.2, PORTAL_SINK = 0.1, PORTAL_DISK = 0.6;
 // Storms. most: how many at once (each holds one of the eight brushes for its gusts, and the simulation drives four
 // winds at most: one is left for the power being held). low: the strength one starts at; build: seconds held from
@@ -277,8 +278,10 @@ export class Powers {
   // Whether something that was s0 in front of doorway k and is now at (x, y, z), s1 in front of it, has gone through:
   // from its front to its back, inside the oval (y: the height of its middle; undefined: anything low on the ground).
   portalCross(k, s0, s1, x, y, z) {
-    if (!(s0 > 0 && s1 <= 0) || !this.portalOpen(k)) return false;
-    const p = this.portals, o = k * 4, r = p[2], yw = p[8 + k];
+    // (a step across the plane of more than PORTAL_STEP is a jump past it, a blink or a throw, not a passage)
+    if (!(s0 > 0 && s1 <= 0) || s0 - s1 > PORTAL_STEP || !this.portalOpen(k)) return false;
+    // (the oval as drawn: smaller while it opens or closes)
+    const p = this.portals, o = k * 4, r = p[2] * (0.25 + 0.75 * Math.min(1, p[3])), yw = p[8 + k];
     const t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
     if (y === undefined) return Math.abs(t) < r;
     const H = PORTAL_TALL * r, h = y - p[10 + k] - (0.5 - PORTAL_SINK) * H;
@@ -301,7 +304,7 @@ export class Powers {
     const p = this.portals; if (!this.portalOpen(0)) return null;
     for (let k = 0; k < 2; k++) {
       const yw = p[8 + k], o = k * 4, s = this.portalSide(k, x, z), t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
-      if (Math.abs(s) < Math.max(1.5, 0.15 * p[2]) && Math.abs(t) < p[2]) {
+      if (s > -0.3 && s < Math.max(1.5, 0.15 * p[2]) && Math.abs(t) < p[2]) {      // (in front: nothing through the back)
         const c = this.portalCarry(k, x, 0, z, 0, 0), yo = p[9 - k];
         c.x += Math.sin(yo) * 1.5; c.z -= Math.cos(yo) * 1.5;
         return c;
