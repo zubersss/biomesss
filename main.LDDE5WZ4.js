@@ -24505,6 +24505,19 @@ fn linerTop(rim : f32, e : f32, l : f32, h : f32) -> f32 {
   if (ey >= rim) { return rim; }
   return min(rim, ey + (rim - ey) * clamp((l - e) / select(h - e, 1e-4, abs(h - e) < 1e-4), 0.0, 1.0));
 }
+// (the lines' vertex stage without struct Line, for the phones that refuse it: see facesCode's line forms)
+fn Pl(A : vec2f, t : vec2f, l : vec2f, u : f32, w : f32) -> vec2f { return A + t * u + l * w; }
+fn floorAtL(at : vec2f, isVoid : u32, carved : u32, flags : u32, depth : f32, a0 : f32, rm : f32, rp : f32) -> f32 {
+  if (isVoid != 0u) { return min(rm, rp) - 400.0; }
+  if (carved != 0u) { let h = fieldBilinear(tH, at).r; return select(min(h, min(min(rm, rp) - depth, a0)), h, (flags & F_RELEASED) != 0u); }
+  return min(min(rm, rp) - depth, a0);
+}
+fn surfN(xz : vec2f) -> f32 { let c = cellOf(xz); return textureLoad(tH, c, 0).r + textureLoad(tD, c, 0).r; }
+fn floorAtN(at : vec2f, isVoid : u32, carved : u32, flags : u32, depth : f32, a0 : f32, rm : f32, rp : f32) -> f32 {
+  if (isVoid != 0u) { return min(rm, rp) - 400.0; }
+  if (carved != 0u) { let h = textureLoad(tH, cellOf(at), 0).r; return select(min(h, min(min(rm, rp) - depth, a0)), h, (flags & F_RELEASED) != 0u); }
+  return min(min(rm, rp) - depth, a0);
+}
 // the lid's height at (u, w): the slanted line between the two rims, raised by any bulge of the field over the slot
 fn lidAt(rm : f32, rp : f32, hc : f32, w : f32, half : f32) -> f32 {
   return mix(rm, rp, clamp((w + half) / (2.0 * half), 0.0, 1.0)) + max(0.0, hc - 0.5 * (rm + rp));
@@ -24542,6 +24555,7 @@ var FACES_VS = (lid) => (
     ${lid ? `
     if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; } }
     else if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; }
+    /*<N*/
     else if (o.carved && q <= 4) {
       // the long liners, back to back, at |w| = half - 4.25 (or just past the eye where it stands in the band)
       let s = select(-1.0, 1.0, q <= 2);
@@ -24558,6 +24572,7 @@ var FACES_VS = (lid) => (
       let has = select((o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u, (o.flags & (F_JOIN_A | F_INFINITE)) == 0u, atA) && ue >= u0 && ue < u1;
       if (has) { face = W_LINER; ua = ue; ub = ue; w0 = li; w1 = -li; n = vec3f(o.t.x, 0.0, o.t.y) * select(-1.0, 1.0, (q & 1) == 0); }
     } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; if (pc.b.w != 0.0) { w0 = -hd + 0.05; w1 = hd - 0.05; } }
+    /*N>*/
     ` : `
     if (hair) { if (q == 0) { face = W_HAIR; vertical = false; w0 = -hd; w1 = hd; } }
     else if (q == 0) { face = W_WALL; w0 = hd; w1 = hd; n = -vec3f(o.l.x, 0.0, o.l.y); side = 1.0; }
@@ -24573,11 +24588,13 @@ var FACES_VS = (lid) => (
     else { flip = flipFlat(P(o, ub, w0) - P(o, ua, w0), P(o, ua, w1) - P(o, ua, w0), n); }
     let k = cornerOf(c, flip);
     var u = mix(ua, ub, k.x); var w = select(mix(w0, w1, k.x), mix(w0, w1, k.y), !vertical);
+    /*<M*/
     // mitres: a joined end lies on the bisector
     if (face == W_WALL || face == W_FLOOR || face == W_LID || face == W_HAIR || (face == W_LINER && vertical && ua != ub) || (face == W_LINER && !vertical)) {
       if (k.x < 0.5 && pc.b.x != 0.0) { u += pc.b.x * w; }
       if (k.x > 0.5 && pc.b.y != 0.0) { u -= pc.b.y * w; }
     }
+    /*M>*/
     let xz = P(o, u, w);
     let rm = surf(P(o, u, -hd)); let rp = surf(P(o, u, hd));
     let fl = floorAt(o, u, rm, rp);
@@ -24778,9 +24795,26 @@ fn standing(v : VOut) -> f32 {
 }
 `
 );
-function facesCode(lid, { kinds = "LSCA", u32 = false, local = false } = {}) {
+function facesCode(lid, { kinds = "LSCA", u32 = false, local = false, line = 0 } = {}) {
   let s = lid ? FACES_LID : FACES_COLOR;
   for (const k of "LSCA") if (!kinds.includes(k)) s = s.replace(new RegExp("/\\*<" + k + "\\*/[\\s\\S]*?/\\*" + k + ">\\*/"), "");
+  if (line > 0) {
+    s = s.replace(/\/\*<L\*\/[\s\S]*?\/\*L>\*\//, (br) => {
+      let b = br.replace("let o = lineOf(ri);", `let r0l = rec(ri, 0); let r1l = rec(ri, 1); let r2l = rec(ri, 2);
+    let oA = r0l.xy; let od = r0l.zw - r0l.xy; let oL = max(length(od), 1e-4); let ot = od / oL; let ol = vec2f(ot.y, -ot.x);
+    let ohalf = r1l.x; let odepth = r1l.y; let oa0 = r2l.w; let oflags = u32(r2l.x + 0.5);
+    let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`);
+      b = b.replace(/floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m, u, a, c) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a}, ${c})`);
+      b = b.replace(/\bP\(o, /g, "Pl(oA, ot, ol, ");
+      b = b.replace(/\bo\.carved\b/g, "(ocarved != 0u)").replace(/\bo\.void_\b/g, "(ovoid != 0u)");
+      b = b.replace(/\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, "o$1");
+      if (line >= 2) {
+        b = b.replace(/\bsurf\(/g, "surfN(").replace(/floorAtL\(/g, "floorAtN(").replace(/fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`);
+      }
+      if (line >= 3) b = b.replace(/\/\*<M\*\/[\s\S]*?\/\*M>\*\//, "").replace(/\/\*<N\*\/[\s\S]*?\/\*N>\*\//, "");
+      return b;
+    });
+  }
   if (u32) {
     s = s.replace("carved : bool, void_ : bool }", "carved : u32, void_ : u32 }").replace(
       "o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;",
@@ -25053,27 +25087,51 @@ var Cuts = class {
     const e = this.engine;
     const want = [];
     for (let g = 0; g < GROUPS.length; g++) for (const lid of [false, true]) {
-      if (lid && GROUPS[g] === "A") continue;
-      want.push({
-        g,
-        lid,
-        name: (lid ? "cut lids " : "cut faces ") + GROUPS[g],
-        code: facesCode(lid, { kinds: GROUPS[g], u32: true, local: true }),
-        targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }]
-      });
+      want.push({ g, lid, name: (lid ? "cut lids " : "cut faces ") + GROUPS[g], targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }] });
     }
-    const refuse = typeof location !== "undefined" ? new URLSearchParams(location.search).get("cutsrefuse") : null;
-    if (refuse) {
-      for (const w of want) if (GROUPS[w.g] === refuse) w.code += "\nfn broken( {";
-    }
-    const made = await Promise.allSettled(want.map((w) => renderPipeline(device, w.name, [e.lFrame, lF], w.code, { targets: w.targets, depth: depthState, cullMode: "back" })));
+    const prm = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+    const refuse = prm.get("cutsrefuse"), line0 = Math.max(0, Math.min(3, +(prm.get("cutsline") || 0)));
+    const build = (w, opts) => renderPipeline(
+      device,
+      w.name,
+      [e.lFrame, lF],
+      facesCode(w.lid, opts) + (refuse === GROUPS[w.g] || opts.line !== void 0 && refuse === "L" + opts.line ? "\nfn broken( {" : ""),
+      { targets: w.targets, depth: depthState, cullMode: "back" }
+    );
     this.pColor = GROUPS.map(() => null);
     this.pLid = GROUPS.map(() => null);
-    const refused = [];
-    for (let i = 0; i < want.length; i++) {
-      if (made[i].status === "fulfilled") (want[i].lid ? this.pLid : this.pColor)[want[i].g] = made[i].value;
-      else refused.push(want[i].name + " (" + String(made[i].reason && made[i].reason.message || made[i].reason).split("\n")[0].slice(0, 70) + ")");
-    }
+    this.lineForm = [-1, -1];
+    const refused = [], lineNotes = [];
+    await Promise.all(want.map(async (w) => {
+      const put = (p) => {
+        (w.lid ? this.pLid : this.pColor)[w.g] = p;
+      };
+      if (GROUPS[w.g] !== "L") {
+        try {
+          put(await build(w, { kinds: GROUPS[w.g], u32: true, local: true }));
+        } catch (err) {
+          refused.push(w.name + " (" + String(err && err.message || err).split("\n")[0].slice(0, 70) + ")");
+        }
+        return;
+      }
+      let tried = "";
+      for (let f = line0; f <= 3; f++) {
+        try {
+          put(await build(w, { kinds: "L", u32: true, local: true, line: f }));
+          tried += ` L${f}+`;
+          this.lineForm[w.lid ? 1 : 0] = f;
+          break;
+        } catch (err) {
+          tried += ` L${f}-`;
+        }
+      }
+      if (tried !== " L0+") lineNotes[w.lid ? 1 : 0] = (w.lid ? "lids:" : "lines faces:") + tried;
+      if (this.lineForm[w.lid ? 1 : 0] < 0) refused.push(w.name + " (no form built)");
+    }));
+    if (lineNotes.length && !(line0 > 0 && !refuse)) (this.engine.gpuNotes ||= []).push(lineNotes.filter(Boolean).join(" | "));
+    this.groupFirst = new Uint32Array(GROUPS.length);
+    this.groupCount = new Uint32Array(GROUPS.length);
+    this.sorted = new Float32Array(MAX_PIECES * 8);
     if (refused.length) await this._diagnose(device, refused, [e.lFrame, lF], depthState, hdrFormat);
     this.groupFirst = new Uint32Array(GROUPS.length);
     this.groupCount = new Uint32Array(GROUPS.length);
