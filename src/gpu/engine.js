@@ -560,7 +560,7 @@ export class Engine {
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
     // (the Sword: cut bodies and tree pieces, the figure, then the cuts' faces, all before the land, so that what
     // stands in a cut shows and the land fails over the opening: DESIGN.md 3.6)
-    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp); }
+    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp, c); }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;

@@ -1231,15 +1231,15 @@ export class FolkDraw {
   drawCut(pass, c) {
     const N = this._cutN; if (!this.pPeopleCut || !(N[0] + N[1] + N[2] + N[3] + N[4]) || !this._on('folkNear')) return;
     pass.setBindGroup(1, this._group());
-    const one = (pipe, m, buf, n, first, shown) => {
-      pass.setPipeline(pipe); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, buf); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, n, 0, 0, first); c.draws++; c.tris += shown * n;
-    };
-    if (N[0]) one(this.pPeopleCut, this.mPeople, this.bCutPeople, N[0], 0, this.shown[0]);
-    if (N[1]) one(this.pBeastsCut, this.mBeasts, this.bCutBeasts, N[1], 0, this.shown[1]);
-    if (N[2]) one(this.pSmallCut, this.mSmall, this.bCutBeasts, N[2], N[1], this.shown[2]);
-    if (N[3]) one(this.pHousesCut, this.mHouses, this.bCutHouses, N[3], 0, this.shown[3]);
-    if (N[4]) one(this.pShotsCut, this.mShots, this.bCutShots, N[4], 0, this.shown[4]);
+    if (N[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N[0], 0, this.shown[0]);
+    if (N[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N[1], 0, this.shown[1]);
+    if (N[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N[2], N[1], this.shown[2]);
+    if (N[3]) this._drawCutOne(pass, c, this.pHousesCut, this.mHouses, this.bCutHouses, N[3], 0, this.shown[3]);
+    if (N[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N[4], 0, this.shown[4]);
+  }
+  _drawCutOne(pass, c, pipe, m, buf, n, first, shown) {
+    pass.setPipeline(pipe); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, buf); pass.setIndexBuffer(m.ib, m.format);
+    pass.drawIndexed(m.count, n, 0, 0, first); c.draws++; c.tris += shown * n;
   }
   // The soft shadows on the ground (after the land): under each creature and house, and cast away from the sun.
   drawShadows(pass, c) {

@@ -717,8 +717,11 @@ export class Folk {
     for (let i = 0; i < lay.houses.length && this.houseSlots.length; i++) {
       const L = lay.houses[i], hx = x + L.x, hz = z + L.z;
       const g = this._fits(L, hx, hz); if (!g) continue;
+      // (on the ground as the Sword left it: on a shelf it planed, as rubble; gone where a cleft runs under it)
+      const at = this._cut.wakeAt(L, hx, hz, g, this._sw); if (!at) continue;
+      if (at.rubble) st.damage[i] = 1;
       const H = HOUSE[L.style];
-      const h = { v, i, style: L.style, x: hx, z: hz, y: g.hi - 0.15, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
+      const h = { v, i, style: L.style, x: hx, z: hz, y: at.y, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
         smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, outT: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
       h.since = this._seq;
       this.houses.push(h); v.houses.push(h);

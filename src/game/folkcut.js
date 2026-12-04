@@ -20,6 +20,7 @@
 // No garbage per frame: every pool is made once. Coordinates are the window's (as the player's).
 import { EV, E_CUT, E_THING, K_LEVEL, K_SHAFT, F_PENDING, endsOf,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_DELAY, V_A0, V_A1, V_FLAGS, eventHits, eventPlane } from './sword.js';
+import { layout } from './villages.js';
 import { folkBody, MAX_HALVES, CUT_FLOATS, MAX_HOUSE_HALVES, HOUSE_CUT_FLOATS, MAX_SHOT_HALVES, SHOT_CUT_FLOATS } from '../gpu/folk.js';
 
 export const MAX_BODIES = 24;
@@ -82,10 +83,10 @@ export class FolkCut {
     this.hurt = [];                                     // (the door's: one array, used again by every call)
     this._door = { kind: 'sword', fromPlayer: true, harm: 0, hurt: null, x: 0, z: 0, r: 0, x0: 0, z0: 0 };
     this._doorS = { kind: 'sword', fromPlayer: true, harm: 0, hurt: null, x: 0, z: 0, r: 0 };   // (one without a start: a disc)
-    this._pl = new Float64Array(4); this._M = new Float64Array(9); this._M2 = new Float64Array(9); this._v = new Float64Array(3);
+    this._pl = new Float64Array(4); this._pl2 = new Float64Array(4); this._M = new Float64Array(9); this._M2 = new Float64Array(9); this._v = new Float64Array(3);
     // each kind's size at 1 (folkBody), worked out once
     this._body = []; for (let k = 0; k < 20; k++) this._body.push(folkBody(k));
-    this.stats = { cut: 0, houses: 0, shots: 0, knocked: 0, doors: 0, wardDoors: 0 };
+    this.stats = { cut: 0, houses: 0, shots: 0, knocked: 0, doors: 0, wardDoors: 0, asleep: 0 };
     this.calls = [];                                    // (for tests: what the door was told, when folk.cutLog is set)
   }
   clear() {
@@ -115,6 +116,7 @@ export class FolkCut {
       if (type === E_CUT && ((ev[o + V_FLAGS] | 0) & F_PENDING)) continue;     // (hung in stopped time: nothing cut yet)
       this.hurt.length = 0;
       const touched = this._cutEvent(ctx, sw, ev, k);
+      this._cutAsleep(ev, k);
       this._tell(ctx, sw, ev, k, touched);
     }
     if (wm) this._ward(ctx, sw, ward);
@@ -125,9 +127,11 @@ export class FolkCut {
   _cutEvent(ctx, sw, ev, k) {
     const F = this.folk, o = k * EV, kind = ev[o + V_KIND], level = ev[o + V_TYPE] === E_CUT && kind === K_LEVEL, pl = this._pl;
     let touched = false;
+    this._made = this.serial;                         // (pieces made from here on are this stroke's own: not knocked by it)
     for (const c of F.creatures) {
       if (c.gone || c.hidden) continue;
-      const B = this._body[c.kind] || this._body[0], s = c.scale, H = B.height * s;
+      // (lying down, knocked over or at rest, it is as high as it is broad, not as it stands)
+      const B = this._body[c.kind] || this._body[0], s = c.scale, H = (this._lying(c) ? Math.max(B.width, 0.4) : B.height) * s;
       const r = (c.K.person ? 0.3 : 0.5 * Math.max(B.width, B.length * 0.7)) * s;
       if (!eventHits(ev, k, c.x, c.y, c.y + H, c.z, r)) continue;
       // (standing wholly above a level cut: not cut; the ground under it is taken away, and it falls onto the shelf)
@@ -145,7 +149,24 @@ export class FolkCut {
         h.y = ev[o + V_Y]; h.damage = 1; this.hurt.push(h); touched = true; continue;
       }
       eventPlane(ev, k, h.x, h.y + h.hh * 0.5, h.z, h.seed, pl);
+      // (the plane must pass through the house's box: a thin stroke that runs beside it leaves it whole; a shaft's
+      // plane, which runs through the shaft's middle, is moved through the house's)
+      {
+        const c = Math.cos(h.yaw), sn = Math.sin(h.yaw), lx = c * pl[0] + sn * pl[2], lz = -sn * pl[0] + c * pl[2], hy = (h.hh + 2.5) * 0.5;
+        const dc = pl[0] * h.x + pl[1] * (h.y + hy) + pl[2] * h.z + pl[3], ext = Math.abs(lx) * h.w * 0.5 + Math.abs(lz) * h.d * 0.5 + Math.abs(pl[1]) * hy;
+        const thin = ev[o + V_TYPE] === E_THING || (kind !== K_SHAFT && kind !== K_LEVEL && ev[o + V_HALF] < 1.2);
+        if (Math.abs(dc) > ext) { if (thin) continue; pl[3] -= dc; }
+        else if (kind === K_SHAFT && Math.abs(dc) > ext * 0.8) pl[3] -= dc;
+      }
       if (this._cutHouse(h, pl, ev, k)) touched = true;
+      // (those hiding in it are cut with it)
+      for (const c of F.creatures) {
+        if (c.gone || !c.hidden || c.inside !== h) continue;
+        c.hidden = false; c.inside = null; c.x = h.x + (Math.random() - 0.5) * h.w * 0.4; c.z = h.z + (Math.random() - 0.5) * h.d * 0.4; c.y = h.y;
+        const B = this._body[c.kind] || this._body[0], dc = pl[0] * c.x + pl[1] * (c.y + B.middle * c.scale) + pl[2] * c.z + pl[3];
+        this._pl2.set(pl); if (Math.abs(this._pl2[1]) < 0.7) this._pl2[3] -= dc;      // (through it, wherever it stood inside)
+        this._cutCreature(c, this._pl2, ev, k, ev[o + V_DELAY]);
+      }
     }
     for (const s of F.shots) {
       if (s.gone || s.stuck) continue;
@@ -166,7 +187,7 @@ export class FolkCut {
     const cx = c.x, cy = c.y + B.middle * s, cz = c.z;
     const dc = pl[0] * cx + pl[1] * cy + pl[2] * cz + pl[3], side = c.K.person ? 0.25 : 0.5 * Math.max(B.width, B.length);
     const reach = (hyp(pl[0], pl[2]) * side + Math.abs(pl[1]) * B.height * 0.5) * s;
-    if (Math.abs(dc) > reach * 0.95) pl[3] -= dc;
+    if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > reach * 0.95) pl[3] -= dc;      // (a level plane is never moved: low is low)
     F._swallowed(c);
     this.hurt.push(c);
     this.stats.cut++;
@@ -205,6 +226,8 @@ export class FolkCut {
     this._nCand = 0;
   }
 
+  // lying down (knocked over, or an animal at rest on the ground)?
+  _lying(c) { return c.state === 'down' || c.tilt > 0.5; }
   // A free half, or the oldest one
   _take(except) {
     let best = null;
@@ -216,13 +239,20 @@ export class FolkCut {
   _body2(c, P, o, dx, dz, delay) {
     const a = this._take(null); a.on = true; a.born = ++this.serial;
     const b = this._take(a); b.on = true; b.born = ++this.serial;
-    const B = this._body[c.kind] || this._body[0];
+    const B = this._body[c.kind] || this._body[0], lying = this._lying(c);
     for (let side = 0; side < 2; side++) {
       const q = side ? b : a, sg = side ? -1 : 1;
       q.sid = q.born; q.person = !!c.K.person; q.kind = c.kind; q.fam = c.K.person ? 0 : (c.kind === 16 || c.kind === 18) ? 2 : 1;
       q.s = c.scale; q.H = B.height; q.R = (c.K.person ? 0.25 : 0.5 * Math.max(B.width, B.length)) ;
       this._rowOf(c, q.row);
       q.P0[0] = c.x; q.P0[1] = c.y; q.P0[2] = c.z; setYaw(q.M0, c.yaw);
+      if (lying && !c.K.person) {
+        // (an animal lying on its side: its frame rolled a quarter turn about its middle, which comes down to half its
+        // breadth; a person lying keeps its own knocked-over pose, frozen with it, and needs nothing here)
+        const m = this._M, Z = this._M2; setAxis(Z, 0, 0, 1, 1.5708); mul(m, q.M0, Z); q.M0.set(m);
+        const mid = B.middle * c.scale, low = mid - B.width * 0.5 * c.scale;
+        q.P0[0] += -mid * q.M0[1]; q.P0[1] += mid * (1 - q.M0[4]) - low; q.P0[2] += -mid * q.M0[7];
+      }
       q.P.set(q.P0); q.M.set(q.M0);
       // the plane in its frame: n_f = M0^T n, d_f = (n.P0 + d) / s; the second half keeps the other side
       const nx = P[o] * sg, ny = P[o + 1] * sg, nz = P[o + 2] * sg, d = P[o + 3] * sg, M = q.M0;
@@ -230,6 +260,7 @@ export class FolkCut {
       q.pl[3] = (nx * c.x + ny * c.y + nz * c.z + d) / q.s;
       q.pl2.fill(0);
       this._settle(q, -nx, -ny, -nz, dx, dz, delay, c.y);
+      if (lying) { q.mode = 5; q.kt = 0; q.kx = -nx * 0.35; q.kz = -nz * 0.35; q.spin = 0; }   // (already down: the halves only part)
     }
   }
 
@@ -287,7 +318,7 @@ export class FolkCut {
     const K = c.K;
     C[0] = c.x; C[1] = c.y; C[2] = c.z; C[3] = c.yaw;
     C[4] = c.kind; C[5] = c.phase; C[6] = c.speed; C[7] = c.seed;
-    C[8] = 0; C[9] = 0; C[10] = c.action; C[11] = c.actionT;
+    C[8] = K.person && this._lying(c) ? c.tilt : 0; C[9] = 0; C[10] = c.action; C[11] = c.actionT;
     C[12] = c.look; C[13] = clamp(c.heat, 0, 1); C[14] = c.char; C[15] = 0;
     C[16] = c.frozen; C[17] = c.wet; C[18] = 0; C[19] = 0;
     C[20] = c.scale; C[21] = c.kind === 2 ? 1 : c.kind === 3 ? 2 : 0;
@@ -371,15 +402,16 @@ export class FolkCut {
 
   // Pieces already cut, on a stroke's way: knocked 2 m along its normal; split once more where they can be
   _knockPieces(ev, k, plane) {
-    const pl = this._pl, made = this.serial; let any = false;
+    const pl = this._pl, made = this._made; let any = false;
     for (const q of this.halves) {
       if (!q.on || q.born > made) continue;           // (not a piece this very stroke made)
       const ax = this._anchorX(q), ay = this._anchorY(q), az = this._anchorZ(q), R = q.H * q.s * 0.55;
       if (!eventHits(ev, k, ax, ay - R, ay + R, az, R) || ay - R >= plane) continue;
       eventPlane(ev, k, ax, ay, az, 0.5, pl);
       const side = pl[0] * ax + pl[1] * ay + pl[2] * az + pl[3] >= 0 ? 1 : -1;
-      // an animal's half with its second plane free: cut once more (people's halves have no room for it)
-      this._bake(q);
+      // an animal's half with its second plane free: cut once more (people's halves have no room for it). One still
+      // in its stillness or falling keeps its own fall, the push added on top; one lying still lies as it is from here.
+      if (this._settled(q)) this._bake(q); else this._foldKnock(q);
       if (!q.person && q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
         // (q keeps the side behind the stroke's plane, its new twin o the side in front; each thrown its own way)
         const o = this._take(q);
@@ -390,15 +422,25 @@ export class FolkCut {
       this.stats.knocked++; any = true;
     }
     for (const q of this.houseHalves) {
-      if (!q.on) continue;
+      if (!q.on || q.born > made) continue;
       const H = q.row[6] + 2;
       if (!eventHits(ev, k, q.x, q.y, q.y + H, q.z, 0.35 * hyp(q.row[4], q.row[5])) || q.y >= plane) continue;
       eventPlane(ev, k, q.x, q.y + H * 0.5, q.z, 0.5, pl);
       const side = pl[0] * q.x + pl[2] * q.z + pl[1] * (q.y + 1) + pl[3] >= 0 ? 1 : -1;
       if (q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
-        // (it keeps the side its middle is on)
-        const c = Math.cos(q.row[3]), s = Math.sin(q.row[3]), g = -side;
-        q.pl2[0] = (c * pl[0] + s * pl[2]) * g; q.pl2[1] = pl[1] * g; q.pl2[2] = (-s * pl[0] + c * pl[2]) * g; q.pl2[3] = (pl[0] * q.x + pl[1] * q.y + pl[2] * q.z + pl[3]) * g;
+        // (it keeps the side its middle is on; the other side, where there is room, becomes a piece of its own, pushed
+        // the other way; with no room, it is trimmed away)
+        const c = Math.cos(q.row[3]), s = Math.sin(q.row[3]);
+        const nx = c * pl[0] + s * pl[2], nz = -s * pl[0] + c * pl[2], d = pl[0] * q.x + pl[1] * q.y + pl[2] * q.z + pl[3];
+        let o = null; for (const f of this.houseHalves) if (!f.on) { o = f; break; }
+        if (o) {
+          o.on = true; o.born = ++this.serial; o.h = q.h; o.row.set(q.row); o.pl.set(q.pl);
+          o.x0 = q.x0; o.y0 = q.y0; o.z0 = q.z0; o.x = q.x; o.y = q.y; o.z = q.z; o.mode = q.mode; o.dx = q.dx; o.dz = q.dz; o.t = q.t; o.delay = q.delay; o.yc = q.yc; o.drop = q.drop; o.dropV = q.dropV;
+          o.pl2[0] = nx * side; o.pl2[1] = pl[1] * side; o.pl2[2] = nz * side; o.pl2[3] = d * side;
+          o.x0 -= pl[0] * side * 2; o.z0 -= pl[2] * side * 2;
+        }
+        const g = -side;
+        q.pl2[0] = nx * g; q.pl2[1] = pl[1] * g; q.pl2[2] = nz * g; q.pl2[3] = d * g;
       }
       q.x0 += pl[0] * side * 2; q.z0 += pl[2] * side * 2;
       this.stats.knocked++; any = true;
@@ -433,6 +475,28 @@ export class FolkCut {
     apply(q.M0, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, q.A0, 0);
     q.A0[0] += q.P0[0]; q.A0[1] += q.P0[1]; q.A0[2] += q.P0[2];
     q.mode = 5; q.t = 0; q.delay = 0; q.sink = 0; q.sinkV = 0; q.kt = -1; q.kx = 0; q.kz = 0; q.spin = 0; q.rest = false;
+  }
+  // has it finished its own coming apart (lying, or at rest)?
+  _settled(q) {
+    if (q.mode === 5 || q.rest) return true;
+    const tau = q.t - q.delay;
+    if (q.mode === 2 || q.mode === 3) return tau > (q.mode === 2 ? q.wait : 0) + TOPPLE + 0.3 && q.sinkV === 0;
+    return tau > 2.5 && q.sinkV === 0;
+  }
+  // an earlier push, done or under way, made part of where it starts from (so a new one does not snap it back)
+  _foldKnock(q) {
+    if (q.kt < 0) return;
+    const e = ease(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
+    const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
+    const turn = (x, z, out) => { out[0] = c * x + sn * z; out[1] = -sn * x + c * z; };
+    const t = this._t2 || (this._t2 = new Float64Array(2));
+    turn(q.px + mx - ax, q.pz + mz - az, t); q.px = ax + t[0]; q.pz = az + t[1];
+    turn(q.ax, q.az, t); q.ax = t[0]; q.az = t[1];
+    turn(q.dx, q.dz, t); q.dx = t[0]; q.dz = t[1];
+    turn(q.sx, q.sz, t); q.sx = t[0]; q.sz = t[1];
+    setAxis(this._M2, 0, 1, 0, th); mul(this._M, this._M2, q.M0); q.M0.set(this._M);
+    q.A0[0] = ax; q.A0[2] = az;
+    q.kt = -1; q.kx = 0; q.kz = 0; q.spin = 0;
   }
   _knock(q, nx, nz) {
     const l = hyp(nx, nz) || 1;
@@ -471,6 +535,48 @@ export class FolkCut {
       if (F.cutLog) F.cutLog.push({ ward: true, x: wx, z: wz, r: R, harm: 1, hurt: this.hurt.length });
     }
     this.hurt.length = 0;
+  }
+
+  // Where a house of a village waking stands (its layout L at window hx, hz; g: its corners as built): on the Sword's
+  // floor. Returns null where a cut runs under it (its corners more than 3.5 m apart in height: it fell in), else
+  // { y, rubble } (rubble where the ground under it has gone down more than a metre). One object, used again.
+  wakeAt(L, hx, hz, g, sw) {
+    const at = this._at || (this._at = { y: 0, rubble: false }), map = this.folk.map;
+    at.y = g.hi - 0.15; at.rubble = false;
+    if (!sw) return at;
+    const c = Math.cos(L.yaw), s = Math.sin(L.yaw), hw = L.w * 0.5, hd = L.d * 0.5;
+    let lo = Infinity, hi = -Infinity, down = 0;
+    for (let k = 0; k < 5; k++) {
+      const u = k === 0 ? 0 : (k & 1 ? hw : -hw), w = k === 0 ? 0 : (k & 2 ? hd : -hd);
+      const x = hx + c * u - s * w, z = hz + s * u + c * w, b = map.solidAt(x, z), f = sw.floorAt(x, z, b, true);
+      lo = Math.min(lo, f); hi = Math.max(hi, f); down = Math.max(down, b - f);
+    }
+    if (down < 1) return at;
+    if (hi - lo > 3.5) return null;
+    at.y = hi - 0.15; at.rubble = true;
+    return at;
+  }
+  // The villages asleep in the window, whose houses are drawn from their layouts: a cut through one of their houses
+  // is written into what befell the village (its damage), so the far drawing and its waking both show it broken
+  _cutAsleep(ev, k) {
+    const F = this.folk, map = F.map, W = map.world; if (!W) return;
+    const o = k * EV, level = ev[o + V_TYPE] === E_CUT && ev[o + V_KIND] === K_LEVEL, ox = W.x0, oz = W.z0, id = map.meta.id;
+    for (const v of F.villages) {
+      if (v.on || v.none) continue;
+      const x = v.x - ox, z = v.z - oz;
+      if (!map.inside(x, z, 0) || !eventHits(ev, k, x, -1e5, 1e5, z, v.lay && v.lay.R !== undefined ? v.lay.R + 10 : 260)) continue;
+      const lay = layout(v, id);
+      let st = F.state.get(v.id);
+      for (let i = 0; i < lay.houses.length; i++) {
+        const L = lay.houses[i]; if (L.ok === false) continue;
+        const hx = x + L.x, hz = z + L.z; if (!map.inside(hx, hz, 0)) continue;
+        const g = map.solidAt(hx, hz);
+        if (!eventHits(ev, k, hx, g - 0.3, g + L.hh + 2.5, hz, 0.42 * hyp(L.w, L.d))) continue;
+        if (!level && ev[o + V_Y] <= g) continue;
+        if (!st) { st = { pop: null, damage: [], burnt: [], angry: 0, knows: false, why: '', said: false, wronged: false }; F.state.set(v.id, st); }
+        st.damage[i] = 1; this.stats.asleep++;
+      }
+    }
   }
 
   // The door, once for an event that touched anything or passed within 120 m of a creature, in folk-blame's shape
@@ -539,7 +645,7 @@ export class FolkCut {
     for (const q of this.halves) {
       if (!q.on) continue;
       // (one lying at rest is looked at every 8th frame: for the ground going from under it, a stroke, rewind)
-      if (q.rest && ((this._frame ^ q.born) & 7) !== 0) { q.age += dt; q.restDt += dt; continue; }
+      if (q.rest && ((this._frame ^ q.born) & 7) !== 0) { q.restDt += dt; continue; }
       if (q.rest) { const d = q.restDt + dt; q.restDt = 0; this._half(q, d, sw, map); } else this._half(q, dt, sw, map);
     }
     for (const q of this.houseHalves) if (q.on) this._houseHalf(q, dt, sw, map);
