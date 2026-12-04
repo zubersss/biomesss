@@ -897,10 +897,14 @@ export class Engine {
     // (a stamp's place in the map: window metres + the window's corner - the drift, as the clouds read it)
     ed.ox = wx - u[392]; ed.oz = wz - u[393];
     const stamp = this._editStamp;
-    for (let i = 0; i < 8; i++) {
-      const k = i * 12, kind = b[k + 3], r = b[k + 2], s = b[k + 6], md = b[k + 7], last = b[k + 11], x = b[k], z = b[k + 1];
+    // (the eight brushes on the ground, then the sky brush: the held power aimed at the clouds, which only they read;
+    // powers.skyB, main.js world.skyB)
+    const skyB = scene.world.skyB;
+    for (let i = 0; i < 9; i++) {
+      const B = i === 8 ? skyB : b; if (!B) continue;
+      const k = i === 8 ? 0 : i * 12, kind = B[k + 3], r = B[k + 2], s = B[k + 6], md = B[k + 7], last = B[k + 11], x = B[k], z = B[k + 1];
       if (s <= 0) continue;
-      const still = b[k + 4] === 0 && b[k + 5] === 0;
+      const still = B[k + 4] === 0 && B[k + 5] === 0;
       if (kind === 1) {
         // a gale tears the cloud over it thin (the whole map's: over the eye); a great whirl's rising air gathers it
         // at its middle (not a dust devil: as for the turn it gives the clouds, see cloudMove)

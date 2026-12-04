@@ -192,6 +192,8 @@ export class Powers {
     // the mark on the ground: where, how wide, which power, which way, how brightly
     this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
     // the black hole: its place, how long it has lived; `pull` 0..1 is how hard it draws, `flash` its last moment
+    this.air = null;                          // the aim in the air (main.js: game/airaim.js's point), or none
+    this.skyB = new Float32Array(12); this._sky = false;     // the sky brush: the held power aimed at the clouds (as a brush; read by engine _cloudEdits only)
     this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
     this.shake = 0;                           // how hard the ground is being shaken near the player, 0..1
     // bolts as drawn (x, y, z, age 0..1; age 0: none), and the flash of the last bolt 0..1
@@ -268,6 +270,8 @@ export class Powers {
   }
 
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
+    // (the held power aimed at the clouds: into the sky brush, not onto the ground)
+    if (slot === 0 && this._sky) { this.b[3] = 0; this.b[6] = 0; const q = this.skyB; q[0] = x; q[1] = z; q[2] = r; q[3] = kind; q[4] = dx; q[5] = dz; q[6] = s; q[7] = mode; q[8] = x0; q[9] = z0; q[10] = y; q[11] = last; return; }
     const b = this.b, k = slot * 12;
     b[k] = x; b[k + 1] = z; b[k + 2] = r; b[k + 3] = kind; b[k + 4] = dx; b[k + 5] = dz; b[k + 6] = s; b[k + 7] = mode; b[k + 8] = x0; b[k + 9] = z0; b[k + 10] = y; b[k + 11] = last;
   }
@@ -902,9 +906,18 @@ export class Powers {
     // (the reach is measured along the ground, so a flyer a few hundred metres up can cast at the ground below)
     let ax = aim.x, az = aim.z;
     const ddx = ax - player.x, ddz = az - player.z, dist = hyp(ddx, ddz);
-    if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
-    // (flying, an aim at the open sky acts on the ground under it, not up in the air where the flyer is)
-    const ay = player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
+    // aimed in the air (main.js gives this.air: a cloud the middle of the picture meets, or the clouds' base under open
+    // sky; game/airaim.js), the point itself, as far as it is (up to 2500 m along the view): wind, fire, gravity, time
+    // and mist act on the clouds there (their held brush is the sky brush, which only the clouds read: engine
+    // _cloudEdits), the black hole forms there and a blink goes there; water and ice fall from there onto the ground
+    // under it, and lightning and growth act on that ground
+    const air = this.air, sky = !!(air && air.on && pw !== SWORD && !whole);
+    this._sky = sky && (pw === WIND || pw === FIRE || pw === GRAVITY || pw === TIME || pw === MIST);
+    this.skyB[6] = 0;
+    if (sky) { ax = air.x; az = air.z; }
+    else if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
+    // (flying, an aim at the open sky that meets nothing acts on the ground under it)
+    const ay = sky ? (this._sky || pw === SPACE ? air.y : this._height(ax, az)) : player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     // which way: the pad's slide turned to the way the camera looks
@@ -1004,6 +1017,10 @@ export class Powers {
           st.s = Math.min(1, st.s + dt * (1 - STORM.low) / STORM.build); st.heldT += dt;      // (heldT: real seconds held)
           this.charge = st.s;
         }
+      } else if (i === MIST && this._sky) {
+        // aimed in the air: cloud gathers there (as a gather's rising air gathers it: the sky brush, kind 4 mode 2)
+        this.form = 'Gather cloud';
+        this._set(0, mx, mz, R, 4, 0, 0, 34 * (0.25 + 0.75 * ch), 2, mx, mz, ay, show);
       } else if (i === MIST) {
         // puffs of fog settle at random over the area, one every third of a second or so, thicker the longer it is
         // held (held long, thicker than shows: it spreads and thins as it lies, so it stays thick fog for a good
@@ -1139,7 +1156,7 @@ export class Powers {
         else if (i === TIME) { this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
         else if (i === SPACE) {
           // a blink: the player is at the aim at once, and a small ring of force runs out from where they arrive
-          this.blink = { x: ax, z: az };
+          this.blink = { x: ax, z: az, y: sky ? ay : undefined };      // (aimed in the air: there, in the air)
           this._pulse(6 / RING_SPEED + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, undefined, undefined, RING_SPEED); hint = 'Blink';
         }
         this.tapped = i;
