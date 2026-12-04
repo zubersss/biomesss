@@ -16,8 +16,10 @@ import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
-import { CLOUD_MARCH, CLOUD_MARCH_MARKS, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_SHADOW_MARKS, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
+import { VOL_MARCH, VOL_SHADOW, CLOUD_MARCH, CLOUD_MARCH_MARKS, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_SHADOW_MARKS, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
+import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -270,6 +272,18 @@ export class Engine {
       renderPipeline(device, 'cloud shadow', [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] }),
       renderPipeline(device, 'cloud shadow, marks', [this.lFrame, this.lCloudM, this.lResolve], CLOUD_SHADOW_MARKS, { targets: [none, none, f16] }),
     ]);
+    // the new clouds (clouds-new): the march through the cloud body and its shadow; the old march stays behind
+    // ?oldclouds until the new ones are finished (then it goes, whole)
+    this.cloudMode = typeof location !== 'undefined' && /[?&]oldclouds(&|=|$)/.test(location.search || '') ? 'old' : 'new';
+    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d')]);
+    this.bgVol = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view]));
+    [this.pVol, this.pVolShadow] = await Promise.all([
+      renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
+      renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
+    ]);
+    this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0];
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
@@ -492,7 +506,9 @@ export class Engine {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
       // (with the powers' marks only while there are any: otherwise the shaders the phone has always run)
-      cp.setPipeline(ed.live ? this.pCloudM : this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.setBindGroup(2, this.bgMarchSub); cp.draw(3); c.draws++; c.tris++;
+      if (this.cloudMode === 'new') { cp.setPipeline(this.pVol); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgVol[this.sim.schedule * Sim.CYCLE + this.sim.phase]); }
+      else { cp.setPipeline(ed.live ? this.pCloudM : this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]); }
+      cp.setBindGroup(2, this.bgMarchSub); cp.draw(3); c.draws++; c.tris++;
       cp.end();
     }
     {
@@ -503,7 +519,9 @@ export class Engine {
         rp.setViewport(0, 0, hwv, hhv, 0, 1); rp.setScissorRect(0, 0, hwv, hhv);
         rp.setPipeline(this.pResolve); rp.setBindGroup(1, this.bgResolve); rp.draw(3); c.draws++;
         rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1); rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
-        rp.setPipeline(ed.live ? this.pShadowM : this.pShadow); rp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]); rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
+        if (this.cloudMode === 'new') { rp.setPipeline(this.pVolShadow); rp.setBindGroup(1, this.bgVol[this.sim.schedule * Sim.CYCLE + this.sim.phase]); }
+        else { rp.setPipeline(ed.live ? this.pShadowM : this.pShadow); rp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]); }
+        rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
       }
       rp.end();
     }
@@ -607,7 +625,9 @@ export class Engine {
     // 1: the shadow map, round the point where the sun's ray from the eye meets the cloud base (on whole texels: still)
     // (the heaped clouds' base: lower than each place names, so that a flyer, held under 1400 m over the sea, can fly
     // into them and over the decks; the place's own figure still sets which places have them higher)
-    const base = this.groundMean + CLOUD_LIFT + CLOUD_BASE_K * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
+    const vol = this.cloudMode === 'new';
+    if (vol) this._cloudBody(scene, cl, wsky, wx, wz);
+    const base = vol ? this.cloudBand[0] + CLOUD_DIP : this.groundMean + CLOUD_LIFT + CLOUD_BASE_K * (cl.base || 900), sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
     u[388] = ox; u[389] = oz; u[390] = 1 / (W * SHADOW_TEXEL); u[391] = 1 / (H * SHADOW_TEXEL);
@@ -669,13 +689,42 @@ export class Engine {
     const jump = Math.abs(base - sh.base) > 15 || Math.abs(u[394] - sh.cover) > 0.01 || Math.abs(u[395] - sh.kind) > 0.01;
     const full = !sh.ok || moves || storm > 0.002 || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
     r[52] = Math.round((ox - sh.ox) / SHADOW_TEXEL); r[53] = Math.round((oz - sh.oz) / SHADOW_TEXEL);
-    r[54] = (this.frameNo & 3) * (SHADOW_N / 4); r[55] = full ? 1 : 0;
+    r[54] = (this.frameNo & 3) * (SHADOW_N / 4); r[55] = full || vol ? 1 : 0;
+    if (vol) { const cp = this._cpData; r[56] = cp[0]; r[57] = cp[1]; r[58] = cp[4]; r[59] = cp[8]; r[60] = cp[2]; r[61] = cp[3]; r[62] = cp[5]; r[63] = cp[6];
+      r[64] = this.cloudBand[0]; r[65] = this.cloudBand[1]; r[66] = 1 / Math.max(sd[1], 0.2); r[67] = 0; }
     sh.ok = !!this.parts.clouds; sh.ox = ox; sh.oz = oz;
     if (full) { sh.base = base; sh.cover = u[394]; sh.kind = u[395]; }
     this.device.queue.writeBuffer(this.cloudUBO, 0, r);
     this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
     this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
     this.cloudPrev = true;
+  }
+
+  // The cloud body's numbers for this frame (see wgsl/cloudbody.js): the weather's seeds stepped and their changes sent
+  // to the GPU, the volume's place (its drifting frame, its floor), the band the clouds stand in.
+  _cloudBody(scene, cl, wsky, wx, wz) {
+    let sd = this.cloudSeeds;
+    if (!sd || sd.place !== cl) { sd = this.cloudSeeds = new CloudSeeds(cl); }
+    const dr = this.cloudDrift, fx = this.skyFx;
+    sd.env.cloudiness = wsky.cloudiness === undefined ? 0.5 : wsky.cloudiness; sd.env.squall = wsky.squall || 0;
+    sd.setStorms(fx.storms, fx.storm);
+    sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
+    const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
+    if (b > a) {
+      const e = Math.min(b, SEED_COUNT);
+      q.writeBuffer(buf, a * SEED_FLOATS * 4, D.buffer, D.byteOffset + a * SEED_FLOATS * 4, (e - a) * SEED_FLOATS * 4);
+      if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
+      sd.dirty0 = sd.dirty1 = 0;
+    }
+    const mod = (x, m) => x - Math.floor(x / m) * m;
+    const gm = this.groundMean, base = gm + CLOUD_BASE + (cl.baseK || 0), y0 = gm - VOL_UNDER;
+    const cp = this._cpData;
+    cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
+    cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this._volFresh ? 0 : 1;
+    cp[8] = 0.02;
+    q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
+    this._volFresh = true;
+    this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40); this.cloudBand[1] = Math.min(y0 + VOL_H, base + sd.highest + 60);
   }
 
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's

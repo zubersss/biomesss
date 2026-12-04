@@ -19,13 +19,16 @@
 //   5 base     its base against the layer's own (m; negative: lower)
 //   6 flat     its shape: 0 a heap (a dome over a flat base) .. 1 a deck (flat-topped, the same thickness to its rim)
 //   7 lump     a number 0..1 of its own, for whatever draws it to make it unlike its neighbours
-// Storms (`storms`, STORM_FLOATS numbers each, up to STORM_MAX): 0 x, 1 z (WORLD metres, not drifting), 2 radius (m),
-// 3 how far grown 0..1 (0: none), 4..7 spare. A storm gathers the seeds under it, stacks them and makes them heavy
-// (in the list above), and whatever draws the sky may add its own tower from these four numbers.
+// Storms (`storms`, STORM_FLOATS numbers each, up to STORM_MAX): 0 x, 1 z (WORLD metres, not drifting), 2 the radius of
+// its cloud (m), 3 how strong 0..1 (0: none), 4..7 spare: made by setStorms from the storm power's list
+// (engine.skyFx.storms, notes/storm.md "Interface for the clouds"). A storm gathers the seeds under it, stacks them and
+// makes them heavy (in the list above).
 // Everything follows the weather's clock and the powers alone: the same play gives the same sky.
 export const SEED_GRID = 32, SEED_CELL = 672, SEED_PERIOD = SEED_GRID * SEED_CELL;     // 21504 m: the world's width
 export const SEED_FLOATS = 8, SEED_COUNT = SEED_GRID * SEED_GRID;
 export const STORM_MAX = 4, STORM_FLOATS = 8;
+// (the storm power's list: slots of LIST_FLOATS numbers: x, z (world m), radius (1e5: the whole map), strength, grown, ...)
+const LIST_FLOATS = 12;
 // How long a mark of the powers on a seed lasts (s: down to a third after this long), and how fast the sky's own
 // weather systems change (s per step of the slow noise).
 const MARK_TAU = 240, REGION_T = 900, REGION_L = 4;
@@ -56,6 +59,7 @@ export class CloudSeeds {
     this._next = 0;
     this.dirty0 = 0; this.dirty1 = 0;            // the seeds changed by the last step: [dirty0, dirty1) (may pass SEED_COUNT: wraps)
     this.env = { cloudiness: 0.5, squall: 0 };
+    this.lowest = 0; this.highest = 0;
     this.all();
   }
 
@@ -99,7 +103,8 @@ export class CloudSeeds {
     // (a deck's seeds stand nearer the middles of their cells and reach into each other: one sheet with a few holes)
     jx += (0.5 - jx) * 0.6 * deck; jz += (0.5 - jz) * 0.6 * deck;
     const thick = (P.thick || 500);
-    const rHeap = C * (0.30 + 0.34 * size), hHeap = thick * (0.30 + 0.70 * size * size) * (0.55 + 0.45 * ss(0.3, 0.7, kind));
+    // (fair heaps about as tall as they are wide, or less; taller where the air builds)
+    const rHeap = C * (0.34 + 0.38 * size), hHeap = Math.min(thick * (0.30 + 0.70 * size * size) * (0.55 + 0.45 * ss(0.3, 0.7, kind)), rHeap * (0.7 + 0.8 * ss(0.4, 0.9, kind)));
     const hTower = 420 + 380 * size;
     let r = rHeap + (C * 0.80 - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers;
     h = h + (150 + 110 * size - h) * deck;
@@ -124,17 +129,36 @@ export class CloudSeeds {
   }
 
   // All of them at once (at the start, after Reset, and when the place's figures change).
-  all() { for (let q = 0; q < SEED_COUNT; q++) this.one(q); this.dirty0 = 0; this.dirty1 = SEED_COUNT; }
+  all() { for (let q = 0; q < SEED_COUNT; q++) this.one(q); this.dirty0 = 0; this.dirty1 = SEED_COUNT; this.band(); }
 
-  // One step of the simulation: the frame drifts with the wind aloft (vx, vz m/s), the clock runs (rate: how fast
-  // time runs for the sky, 1 normally), a share of the seeds is worked out afresh.
-  step(dt, vx, vz, rate = 1) {
+  // One step: the frame has drifted to (dx, dz) (world m, the clouds' drift: engine.cloudDrift), the clock runs (rate:
+  // how fast time runs for the sky, 1 normally), a share of the seeds is worked out afresh; and the band the seeds'
+  // clouds stand in, against the layer's base: `lowest` base and `highest` top (m).
+  step(dt, dx, dz, rate = 1) {
     this.clock += dt * rate;
-    this.drift[0] = mod(this.drift[0] + vx * dt * rate, SEED_PERIOD); this.drift[1] = mod(this.drift[1] + vz * dt * rate, SEED_PERIOD);
+    this.drift[0] = mod(dx, SEED_PERIOD); this.drift[1] = mod(dz, SEED_PERIOD);
     const a = this._next;
     for (let k = 0; k < ROUND; k++) this.one((a + k) % SEED_COUNT);
     this._next = (a + ROUND) % SEED_COUNT;
-    this.dirty0 = a; this.dirty1 = a + ROUND;
+    if (this.dirty1 > this.dirty0) { this.dirty0 = 0; this.dirty1 = SEED_COUNT; } else { this.dirty0 = a; this.dirty1 = a + ROUND; }
+    this.band();
+  }
+  band() {
+    const d = this.data; let lo = 0, hi = 0;
+    for (let q = 0, o = 0; q < SEED_COUNT; q++, o += SEED_FLOATS) if (d[o + 4] > 0.004) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
+    this.lowest = lo; this.highest = hi;
+  }
+  // The storms from the storm power's list (engine.skyFx.storms: STORM_MAX slots of LIST_FLOATS, world metres), or,
+  // without one, from the one tower the sky draws (engine.skyFx.storm: x, z, radius, grown).
+  setStorms(list, tower) {
+    const st = this.storms; st.fill(0);
+    if (list) {
+      for (let k = 0; k < STORM_MAX && (k + 1) * LIST_FLOATS <= list.length; k++) {
+        const o = k * LIST_FLOATS, s = list[o + 3], r = list[o + 2]; if (!(s > 0)) continue;
+        st[k * STORM_FLOATS] = list[o]; st[k * STORM_FLOATS + 1] = list[o + 1];
+        st[k * STORM_FLOATS + 2] = r >= 5e4 ? 1e5 : 1000 + 1.6 * r; st[k * STORM_FLOATS + 3] = s * (0.5 + 0.5 * ss(4, 300, r));
+      }
+    } else if (tower && tower[3] > 0) { st[0] = tower[0]; st[1] = tower[1]; st[2] = tower[2]; st[3] = tower[3]; }
   }
 
   // A power reaching the clouds over a spot (WORLD metres), over a radius R, for dt seconds: burn (heat, a crush, a
