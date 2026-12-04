@@ -108,7 +108,13 @@ if (many) {
     pl.x += dx * 0.12; pl.z += dz * 0.12; pl.vx = dx * 3.6; pl.vz = dz * 3.6;
     await h.show(1);
     seen.push([+g.player.x.toFixed(1), +g.player.z.toFixed(1)]);
-    if (i === 46) await still('doorway');
+    if (i === 46) {
+      await still('doorway');
+      const cam = g.camera, pv = E.portal, ey = pv._eye, sx = (k, x, z) => +P.portalSide(k, x, z).toFixed(2);
+      out.doorway = { player: [pl.x, pl.y, pl.z].map(v => +v.toFixed(1)), cam: [cam.x, cam.y, cam.z].map(v => +v.toFixed(1)), camSides: [sx(0, cam.x, cam.z), sx(1, cam.x, cam.z)],
+        playerSides: [sx(0, pl.x, pl.z), sx(1, pl.x, pl.z)], drawn: pv.drawn, which: pv.which, box: Array.from(pv.box).map(v => +v.toFixed(2)),
+        eye: Array.from(ey).map(v => +v.toFixed(1)), eyeGround: +g.map.solidAt(ey[0], ey[2]).toFixed(1), camGround: +g.map.solidAt(cam.x, cam.z).toFixed(1) };
+    }
   }
   await still('after');
   out.path = seen.filter((v, i) => i % 10 === 0);
