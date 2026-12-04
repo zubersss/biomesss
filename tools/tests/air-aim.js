@@ -82,6 +82,7 @@ if (best && (views.includes('split') || views.includes('iaido'))) {
   if (views.includes('iaido')) {
     g.camera.yaw -= 0.48; t.setAbility(0); t.setArea(1.0); await h.show(3);
     const y0 = g.player.y, x0 = g.player.x, a0 = ap(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); await waitHeld(); t._castEnd(t.cast.since + 100);
+    out.iaidoDebug = { airAimFlag: sw._airAim, due: { air: sw._due.air, tap: sw._due.tap, ay: sw._due.ay, by: sw._due.by, realm: sw._due.realm, ab: sw._due.ab }, dash: { on: sw.dash.on, air: sw.dash.air, y0: sw.dash.y0, y1: sw.dash.y1 }, sel: t.sel, sword: t.sword, airOn: g.airPoint.on };
     await ticks(10); out.iaidoMoved = +Math.hypot(g.player.x - x0, g.player.z - pz).toFixed(1);
     out.iaido = { air: a0, y0: +y0.toFixed(1), y1: +g.player.y.toFixed(1), flying: g.player.flying, ground: +g.map.solidAt(g.player.x, g.player.z).toFixed(1) };
     await still('iaido');
