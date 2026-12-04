@@ -204,3 +204,19 @@ as long; the governor's simulation and particle knobs shed them as for the wind 
   takes two pulses) cut each other's flashes and rings short sooner; their gusts count against the simulation's
   four driven winds and the sky's four pushes (a fifth wind let go is not felt). `timeAt()` returns a small object,
   now once per storm per frame too (as the pulses already do).
+
+## The coordinator's review (code lens), fixed
+
+- F1: a storm let go lights the sky by its bolts' distance from the player: full within 300 m, nothing from 2.5 km
+  (`lit` in _strike); the storm held, the tap and the chain flash in full (tested).
+- F2: the benchmark ends the storms and their sky (`engine.endStorms`: tower, list, shadow refresh; the marks stay)
+  at its teleports and when the next power is cast (`bench.driver.onCast`), so the pond stage's mist and the flight
+  read as before (tested).
+- F3: a storm's gusts take the last free pulse slot (`_pulse(..., high)`), so winds let go keep their order and the
+  sky's push on the clouds does not jump back (tested).
+- F4: taking hold of a standing storm and sliding at once (chain lightning cast over it) leaves it as it was (tested).
+- F5: called rain is stepped exactly in the CLOUDS stage (excess and load as e' = e(1 - f) + call/k f, f = 1 - exp(-k dt));
+  measured over the whole map: 0.745 mm/s at normal time, 0.748 mm/s under time hurried x3 (before: about a quarter
+  at x2, nothing from x3). With no call the stage is as before.
+- F7: timeAt() hands back one reused object (no garbage per storm per frame).
+- F8: cloud-marks-powers.js 'storm' casts a 50 m storm and no longer sets world.sky.rainCall.
