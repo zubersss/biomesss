@@ -1,0 +1,34 @@
+You are the implementing session for the work package `wide-water-ice` of biomesss, round 5. Read
+tools/workflows/r5-prompts/common.txt first (the owner's words, who owns what, the rules), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-wide-water-ice.
+
+Goal: the Water and the Ice power reach the whole map, and are worth using there.
+
+Water (src/game/powers.js, `i === WATER`; kind 3 in the simulation):
+- Held still. Small it pours, as today. Wide it is rain over the area, up to the whole map: a drizzle that only wets
+  at the low end, a cloudburst at full that fills hollows, makes streams run and lakes rise, and floods low ground
+  within about a minute. Today the rate per square metre falls with (10 / Rs)^1.5, which at 1500 m leaves almost
+  nothing: choose rates that are felt at every size and do not drown the map in seconds.
+- The rain is seen and heard: it falls from the sky over the area (the rain the sky already draws for a called
+  storm: world.sky.rainCall and the streaks), the light dims under it, the ground wets. The wide water already
+  gathers cloud in the marks (engine._cloudEdits, kind 3 at r >= 12): keep that working at every size.
+- Slid (Surge): wide, a flood sent that way across the area.
+- Tapped: wide, a short cloudburst over the area.
+Ice (`i === ICE`; kind 5):
+- Held still. Small it freezes, as today. Wide the cold spreads over the area, up to the whole map: frost first,
+  then a white frozen land: water ices over (lakes, rivers, the rain's puddles), the ground frosts and takes a snow
+  cover, plants frost. Decide what the ice's height (today clamp(R * 0.45, 1.2, 9) x charge) should be when the area
+  is hundreds of metres wide so that the land is not buried under a slab: thin on land, thick on water reads best.
+- Slid (Ice wall): its length is cut at LIMIT today; wide, a long wall or a front of ice that way: decide what
+  plays best and stays affordable.
+- Tapped: a burst of ice, wide over the area.
+- If the picture has falling snow to draw (see how the snow place draws it), a wide freeze may make it snow.
+- The wide freeze already burns cloud in the marks (kind 5 at r >= 12): keep that.
+
+You own: the WATER and ICE branches of src/game/powers.js (held, slid, tapped), `WIDE[WATER]`, `WIDE[ICE]`, their
+lines in tools/tests/powers.test.mjs, and what the simulation, the engine and the shaders need for the wide forms
+(src/gpu/sim.js, src/gpu/wgsl/sim.js, streaks, terrain: only what these two powers need).
+Do not touch: the other powers' branches; the clouds' shaders (src/gpu/wgsl/clouds.js); the Storm's rain is the
+`storm` package's: if you both need the sky's rain call to carry more than one caller, keep world.sky's fields as
+they are and combine callers in src/main.js where they are copied, in the smallest way, and say so in your notes.

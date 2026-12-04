@@ -2,7 +2,37 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~02:40 UTC): build 439 published (the clouds brought down); checks and three repo searches run on
+## NOW (2026-12-04 ~03:05 UTC): round 5 started on the owner's word: new clouds, a Storm power, wide powers, stronger growth
+The owner, after build 439 (whole): "Yea get rid of these clouds as a whole keep looking through github till you
+find a better match closer to the ground with actual density and reactions I also do want it to react to the powers
+as well make a storm power option that you can make storms with and besides gravity and fire make all the other
+powers full map and the growth should be more powerful full bloom even where plants shouldn't grow and it looks
+weird when its full sized make it better".
+- **Read as:** (1) the present clouds are replaced entirely (they stay in the link until the new ones are ready; a
+  bare sky is worse); the replacement comes from GitHub ideas, sits low, has a body (density) and reacts to the
+  world and to every power; (2) the Lightning power becomes a Storm power that makes lasting storms; (3) Water, Ice,
+  Storm, Mist, Bloom and Time reach the whole map as the Wind does (Gravity and Fire stay, the owner's word; Space
+  stays too: a whole-map portal means nothing; said to the owner); (4) Bloom grows everything fully, anywhere, and
+  must look right at full size.
+- **Done here first:** `WIDE` in src/game/powers.js (which powers' slider runs on to the whole map; only the wind
+  yet). Each package turns its own on: expect one-line clashes there and in powers.test.mjs's "4 m to 50 m" line.
+- **Briefs:** tools/workflows/r5-prompts/ (common.txt has the owner's words, who owns what and the rules).
+- **Round-5 sessions** (children of this session; newest model, extra-high effort, workflows allowed):
+
+| package | session | branch | job |
+|---|---|---|---|
+| wide-water-ice | (see below) | ccr-b27f577a-uc4k9k-wide-water-ice | Water and Ice to the whole map |
+| wide-mist-time | (see below) | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
+| storm | (see below) | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
+| bloom | (see below) | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
+| cloud search 3 | (see below) | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
+| cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
+| clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
+
+- **Then:** review each branch (tools/workflows/review-branch.js), merge (storm and the wide packages touch
+  powers.js in different branches of one if-chain), regression, publish, tell the owner in plain words.
+
+## EARLIER (2026-12-04 ~02:40 UTC): build 439 published (the clouds brought down); checks and three repo searches run on
 The full record is NOTES.md, "Sand and snow back to 5 ms, the powers mark the clouds, full screen by itself".
 - **Published: build 439 (efeda4b).** The owner, on build 434 in the desert (picture:
   tools/workflows/owner-434-desert-clouds.jpg): "The clouds are way too high bring them down relative to the ground
