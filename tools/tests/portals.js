@@ -52,12 +52,16 @@ if (!walk) {
     // (the doorways hidden for this picture: the carried eye stands behind the way out, which would hide the view)
     // (and the eye pinned on the carried eye the view through was drawn from: the game's camera pulls its eye in
     // when a dune stands behind it, which is the camera's way and not the doorway's; pin=0 to see the game's own)
-    const want = Array.from(E.portal._eye), M = await import('/src/core/math.js'), up0 = cam.update;
+    const want = Array.from(E.portal._eye), up0 = cam.update;
+    // (only the eye moves, yaw and pitch kept: the matrices shifted by the move d. view and viewProj: M T(-d);
+    // invViewProj: T(d) M)
+    const shift = (m, d) => { for (let i = 0; i < 4; i++) m[12 + i] -= m[i] * d[0] + m[4 + i] * d[1] + m[8 + i] * d[2]; };
+    const shiftInv = (m, d) => { for (let c = 0; c < 4; c++) for (let i = 0; i < 3; i++) m[c * 4 + i] += d[i] * m[c * 4 + 3]; };
     if (prm.get('pin') !== '0') cam.update = function (...a) {
       up0.apply(this, a);
+      const d = [want[0] - this.x, want[1] - this.y, want[2] - this.z];
       this.x = want[0]; this.y = want[1]; this.z = want[2];
-      M.lookAt(this.view, this.x, this.y, this.z, this.x + this.dx, this.y + this.dy, this.z + this.dz, Math.sin(this.yaw) * Math.sin(this.pitch), Math.cos(this.pitch), -Math.cos(this.yaw) * Math.sin(this.pitch));
-      M.mul(this.viewProj, this.proj, this.view); M.invert(this.invViewProj, this.viewProj);
+      shift(this.view, d); shift(this.viewProj, d); shiftInv(this.invViewProj, d);
     };
     const open = P.portals[3]; P.portals[3] = 0;
     try { await still('exit'); } finally { P.portals[3] = open; cam.update = up0; }
