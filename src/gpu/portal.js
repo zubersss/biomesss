@@ -23,7 +23,7 @@ export class PortalView {
   constructor(engine) {
     this.e = engine;
     this.scale = 0.75;       // the view's pixels to the doorway's on the picture (the governor's knob: 0.75, 0.5, 0 = a swirl)
-    this.coarse = 2;         // the land drawn this much coarser than in the main picture
+    this.coarse = 2;         // the land drawn this much coarser than in the main picture (its first range divided by it)
     this.drawn = false; this.seen = false; this.which = -1; this.w = 0; this.h = 0; this.pieces = 0;
     this.box = new Float32Array(4);
     this._M = new Float32Array(16); this._V = new Float32Array(16); this._PV = new Float32Array(16);
@@ -81,8 +81,11 @@ export class PortalView {
       if (this.seen && this.scale > 0) {
         this.which = best;
         const b = this.box, bw = (b[2] - b[0]) * 0.5 * w;
-        this.w = Math.max(8, Math.min(this.texW, Math.ceil(bw * this.scale)));
-        this.h = Math.max(8, Math.min(this.texH, Math.ceil(bh * this.scale)));
+        // (at most the texture's share for this scale: the texture is the picture's half, 0.75's ceiling; a doorway
+        // filling the picture is drawn at texW x texH full, at 2/3 of it for 0.5)
+        const cap = this.scale / 0.75;
+        this.w = Math.max(8, Math.min(Math.floor(this.texW * cap), Math.ceil(bw * this.scale)));
+        this.h = Math.max(8, Math.min(Math.floor(this.texH * cap), Math.ceil(bh * this.scale)));
         this._frame(pt, best, u, cam);
         this.drawn = this.pieces > 0;
         ov[0] = b[0]; ov[1] = b[1]; ov[2] = b[2]; ov[3] = b[3];
@@ -136,7 +139,7 @@ export class PortalView {
     }
     invert(this._inv, VP);
     // the land's pieces for this eye, coarser, within the cropped view
-    const L2 = this.lod; L2.setDetail(e.lod.range0 * this.coarse);
+    const L2 = this.lod; L2.setDetail(e.lod.range0 / this.coarse);
     const n = e.parts.terrain ? L2.select(VP, eye[0], eye[2], eye[1], e.parts.farLand === false) : 0;
     if (n) e.device.queue.writeBuffer(this.instVB, 0, L2.inst, 0, n * 4);
     this.pieces = n;
