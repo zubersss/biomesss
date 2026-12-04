@@ -30,6 +30,10 @@ export class FollowCamera {
     if (this._fx !== undefined) { this._fx -= dx; this._fz -= dz; }
   }
   snap(player) { this.yaw = player.yaw; this._fx = player.x; this._fy = player.y; this._fz = player.z; }
+  // Carried through a doorway of space: turned by turn, the point it follows put where the doorway carries it (fx, fy,
+  // fz); how far back it hangs, its pitch and its flight are kept, so the picture goes on as it was (the game calls
+  // update(0, ...) right after, to rebuild the eye and the matrices for this frame).
+  carry(turn, fx, fy, fz) { this.yaw += turn; this._fx = fx; this._fy = fy; this._fz = fz; }
 
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player, aspect, heightAt) {

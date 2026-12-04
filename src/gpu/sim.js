@@ -8,6 +8,7 @@
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { PORTAL_DISK } from '../game/powers.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -781,12 +782,14 @@ export class Sim {
     let mTime = 0, mStrike = 0, mBloom = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) { const kind = b[i * 12 + 3]; if (b[i * 12 + 6] <= 0) continue; if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1; }
     u[SIM_MORE] = mTime; u[SIM_MORE + 1] = mStrike; u[SIM_MORE + 2] = mBloom; u[SIM_MORE + 3] = anyFog;
-    // the two holes of space: what falls in at the first comes out at the second, a whole number of cells away
+    // the two doorways of space: what lies or flows at the foot of the first (a disk of PORTAL_DISK x its half-width)
+    // comes out at the foot of the second, a whole number of cells away; and the doorways' facings (for the
+    // particles that fly through the oval)
     const pt = world.portals, cell = this.map.cell;
     if (pt && pt[3] > 0 && pt[7] > 0) {
       const di = Math.round((pt[4] - pt[0]) / cell), dj = Math.round((pt[5] - pt[1]) / cell);
-      u[SIM_PORTAL] = pt[0]; u[SIM_PORTAL + 1] = pt[1]; u[SIM_PORTAL + 2] = pt[2]; u[SIM_PORTAL + 3] = di || dj ? Math.min(1, pt[3]) : 0;
-      u[SIM_PORTAL + 4] = pt[4]; u[SIM_PORTAL + 5] = pt[5]; u[SIM_PORTAL + 6] = di; u[SIM_PORTAL + 7] = dj;
+      u[SIM_PORTAL] = pt[0]; u[SIM_PORTAL + 1] = pt[1]; u[SIM_PORTAL + 2] = pt[2] * PORTAL_DISK; u[SIM_PORTAL + 3] = di || dj ? Math.min(1, pt[3]) : 0;
+      u[SIM_PORTAL + 4] = pt.length > 9 ? pt[8] : 0; u[SIM_PORTAL + 5] = pt.length > 9 ? pt[9] : 0; u[SIM_PORTAL + 6] = di; u[SIM_PORTAL + 7] = dj;
     } else { for (let i = 0; i < 8; i++) u[SIM_PORTAL + i] = 0; }
     // how far the waves and the wind have travelled (summed by the game a frame at a time)
     if (this.worldPos) { u[SIM_WORLD] = this.worldPos[0]; u[SIM_WORLD + 1] = this.worldPos[1]; u[SIM_WORLD + 2] = this.worldPos[2]; }
