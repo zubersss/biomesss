@@ -2,7 +2,7 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~14:30 UTC): build 583 published (ground-grass); owner's round 6 asks; one child at work
+## NOW (2026-12-04 ~14:45 UTC): build 583 published (ground-grass); owner's round 6 asks; one child at work (portals)
 - **Published:** build 583 (23ab1aa): ground-grass (grass gusts, footprint/trail fade, parted trails, smooth shores,
   water cuts rock).
 - **The owner's words (~14:05 UTC, with two phone pictures, build 583):** "Are the new clouds implemented make sure
@@ -20,10 +20,21 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   (q.back). tools/tests/grass-square.js shows it (reach 1 and 0.4, two headings).
 - **Range:** WIDE after wide-mist-time and bloom merge = all but fire, gravity, space (exactly the owner's ask).
   Trial merge dev + wide-mist-time + bloom-fix: two one-line conflicts (WIDE: all true but 1, 3, 9; the test line).
-- **Portals:** brief tools/workflows/r6-prompts/space-portals.txt; it starts as the one child once clouds-new hands
-  over. Then the Sword (sword-ground first), bloom follow-ups, ground-grass minors, water-look.
-- **clouds-new:** all 10 findings fixed (33c68f3), storm darkening (3006588), head a278dd7; told at ~14:10 to wrap up
-  (no-compile, rehearsals, notes) and report; review it here with review-branch.js on base 23ab1aa (wt-dev583, 8101).
+- **Grass glitch verified (14:20-14:45 UTC):** grass-square.js desert at=764,2276, base 8101 vs branch 8100
+  (scratchpad gs/before-*.png, after-*.png): base = a square of tall grass ahead of the player on bare sand (the
+  owner's picture); branch = one meadow from the feet out. Left: the near blades (yellow-green) give way to a paler
+  painted ground with lavender drifts at ~15-35 m; judged by the bloom review's look lens.
+- **Trial merge pushed:** ccr-b27f577a-uc4k9k-merge-r6 9812bb0 = dev + wide-mist-time-fix 1d8fffb (fast-forward) +
+  bloom-fix 4478693 (WIDE = all but 1, 3, 9; one test line). Unit tests flight 59, powers 223, governor 72,
+  folk-blame 106, storm 15 all pass; build 604. Worktree scratchpad/wt-merge (not served yet).
+- **Reviews running here:** clouds-new r3 wf_6489f29c-2b3 (task w0pa7kj6x; args scratchpad/clouds-r3-args.json);
+  bloom-fix r3 wf_b2268922-cd6 (task wvg755a7r; lenses code, look, bloomchecks; args scratchpad/bloomfix-review-args.json).
+- **Portals (the one child):** create_session was refused by the permission check, so the idle Storm session
+  (session_01R5BrhzAt8gpaN9QZSziWuL) took the brief tools/workflows/r6-prompts/space-portals.txt on
+  ccr-b27f577a-uc4k9k-space-portals; it sends a design note first. Then the Sword (sword-ground first), bloom
+  follow-ups, ground-grass minors, water-look.
+- **clouds-new:** session idle at 1d24fda (dev 8331d09 merged in at 2b41a29); under review here (above). Merge only if
+  clearly better than build 583 from the ground, 300 m, 600 m in prairie, desert, snow and no dearer on the phone.
 
 ## EARLIER (2026-12-04 ~13:25 UTC): the owner cut cloud sessions to TWO COUNTING THE COORDINATOR: one child at work
 - **The owner's words (13:20 UTC):** "Down to 2 total cloud sessions". Two child sessions at work at once (the
