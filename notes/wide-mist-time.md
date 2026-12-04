@@ -47,7 +47,23 @@ what was decided after the restart. Its decisions stand except where said below.
 
 ## Timings
 
-(see "Measured" below; filled in as they come)
+tools/tests/mist-cost.js, prairie start, eye on the ground looking at the horizon (pitch 0.1), 602 x 270 (the software
+GPU stamps no render pass and its picture pass at 1204 x 540 runs over the timer's 1 s cap, so the drawing is timed by
+the wall clock per frame with the simulation and the clouds switched off; 8 frames a case, a round = every case once).
+"Before" = the development branch f0df5ae (build 508), "after" = this branch at 5657456 + the mist-cost change.
+
+| drawing, ms a frame | no mist | whole-map bank at full | 300 m bank |
+|---|---|---|---|
+| before, round 1 / 2 | 1100 / 1106 | (no banks: 1131 / 1156) | (1175 / 1169) |
+| after, round 1 / 2 | 1219 / 1200 | 1263 / 1238 | 1231 / 1219 |
+
+- The banks themselves cost little over no mist on the same build: whole map +3.3 %, 300 m +1.3 % (within the noise:
+  the before build's three identical cases spread 6 %).
+- **Warning: with no mist at all, after is about 9.5 % over before**, in both rounds: the shader's shape changed even
+  where the fog block does not run. Bisected below.
+- The simulation's stages (summed, each the mean of the frames it ran) are too noisy here to say anything of a
+  whole-map rewind (before: off 2278 / 2255, rewind 1596 / 967; after: off 2189 / 2183, rewind 1395 / 1432):
+  rewind never costs more than off in these runs.
 
 ## Not done / left open
 
