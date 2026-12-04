@@ -501,3 +501,34 @@ In the worktree at fdfcb2b with the patch applied (node_modules linked from the 
 - Extra: `import('./src/gpu/cloudseeds.js')`, new CloudSeeds({cover:0.3, coverK:0.8, type:0.5, thick:1250}),
   step(1/30, 5, 2), stamp(1000, 1000, 500, 1, 0, 0, 1): no error, SEED_COUNT 1024, 2 seeds marked.
 - `git apply --check` of clouds-volume.patch on fdfcb2b: clean.
+
+## Check
+
+A second, sceptical check, done on 2026-12-04 by a separate agent.
+
+- Applies: yes. In a fresh detached worktree at fdfcb2bc2f0b, `git apply --index clouds-volume.patch` ran with no
+  error or warning. It staged exactly two new files: `src/gpu/cloudseeds.js` and `tools/tests/cloud-time.js`.
+- Builds: yes. With node_modules linked, `DIST=.../clouds-volume-check-dist node tools/build.mjs` printed "build 458
+  (fdfcb2b+)  main.3SH6A2YQ.js 1132 kB  mapgen.worker.GB7HF6SI.js 215 kB". That is the same bundle hash as above,
+  which is expected because nothing imports the new files.
+- Tests: all six passed. flight, powers, governor, lod, makerect and cloud-forms each exited 0, and no output line
+  had FAIL. Last lines: "all passed"; "all passed"; "PASS {"name":"knob table",... "clouds":[30,22,15,10]}"; "all
+  passed"; "makeRect: 756 cases, 238.9 MB compared; byte-identical for every field"; "all passed
+  {"march":[44312,46018,3],"shadow":[18058,19566,2]}".
+- What I confirmed against the transcript (list_events, kinds ["assistant"]). I read all four pages, 03:20:58 to the
+  usage-limit errors at 03:53:06, so this covers the whole session, not only the last 100 events:
+  1. `src/gpu/cloudseeds.js` is the 03:38:42 Write content character for character (12626 characters, compared by
+     program).
+  2. `tools/tests/cloud-time.js` matches the body of the 03:26:52 heredoc byte for byte (cmp).
+  3. The start commit is right. The 03:23:02 merge of origin/ccr-b27f577a-uc4k9k came before both files were
+     written, and the transcript has no other merge, checkout, apply or commit.
+  4. Every other Write or Edit went outside the repository: FACTS.md at 03:25:35 went to the session's scratchpad.
+     Every other Bash command was read-only or ran tests (servers, browser runs, greps, reads, waits). The
+     03:21:23 `npm ci` and build touched only node_modules and dist, which git does not track.
+  5. The last repository-related command, the 03:40:15 grep for readers of `F.sky[` and the cloud functions, was
+     read-only and changed nothing.
+- What I corrected: nothing. The patch is complete and exact for the repository changes the transcript shows.
+- What is still missing: the same losses listed above. These are the panel's full design texts, the judges' verdicts
+  that never ran, the session's own design (its thinking blocks are empty in the transcript), three of the five
+  prairie pictures, the desert pictures and all timing output. No file of the session's is missing from the patch.
+- My worktree at the scratch path has been removed.

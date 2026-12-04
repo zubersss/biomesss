@@ -520,3 +520,38 @@ In the worktree (node_modules linked from the repository; the link was removed b
   transcript; with the precedence fixed on a scratch copy: 74 PASS, 8 FAIL, listed under Left to do).
   tools/tests/folk-cost.mjs: exit 0; "15 people, 36 animals, 9 houses; calm 0.0714 ms a frame; under the powers
   0.1478 ms a frame; at the end {"flee":15,"calm":36}" (times on this machine; the states match the session's run).
+
+## Check
+
+A second, independent check (2026-12-04).
+
+- Applies: yes. In a fresh worktree detached at 25e0df7, `git apply --index folk-blame.patch` applied with no
+  errors or warnings. It changes src/game/folk.js and src/main.js and adds tools/tests/folk-blame.test.mjs and
+  tools/tests/folk-cost.mjs.
+- Builds: yes. The build printed "build 455 (25e0df7+)  main.MMG7CRSC.js 1151 kB  mapgen.worker.GB7HF6SI.js 215 kB".
+- Tests: flight (59 PASS), powers (141 PASS), governor (72 PASS), lod, makerect and cloud-forms all exit 0 with no
+  FAIL. The session's own tools/tests/folk-blame.test.mjs still fails to load with the SyntaxError at line 13
+  (`-((x - RIDGE) / 14) ** 2`), as it did in the transcript. That is the session's state when it stopped, not a
+  fault of the recovery.
+- Confirmed against the transcript: I read the newest page of assistant events (44 events, 03:31 to 03:40) and the
+  two pages before it (03:18 to 03:31). The session changed repository files in seven steps: the Write of
+  tools/tests/folk-cost.mjs (03:30:56), a python edit to it (03:31:09), python edits to folk.js at 03:34:24,
+  03:35:46 and 03:36:36, the python edit to main.js at 03:36:54, and the last command at 03:39:28 (a small folk.js
+  edit followed by the heredoc that wrote folk-blame.test.mjs and then ran it). I extracted those commands from the
+  transcript and replayed them, in order, on a clean export of 25e0df7. Every assert held, and all four resulting
+  files are byte-identical to the patched worktree. The five changes I checked in particular:
+  1. the last folk.js edit: `this._told.length = 0; this._sayT = 0;` in warm() and `this._told.length = 0;` in the
+     reset path. Present.
+  2. tools/tests/folk-blame.test.mjs: identical to the heredoc in the 03:39:28 command (369 lines).
+  3. main.js: the `leap` object, `moveTo(x, z, how)` setting it, 'blink' and 'portal' passed in, `leap` passed to
+     folk.update and folk.warm, and `leap.how = ''` cleared each frame. Present.
+  4. main.js: toasts of news lines longer than 40 characters last 4200 ms. Present.
+  5. the 03:34-03:36 folk.js rewrite (header, senses, awareness, proof, word, blame, happened(), _say changes and
+     the rewired anger paths). Present: the replayed file is byte-identical.
+- Files the patch lacks: none in the repository. The session's other Writes went to its own scratch folder
+  (try.mjs, design.md); design.md is in NOTES.md whole (checked its start and end). The two critics were
+  read-only.
+- Corrected: nothing. The patch was not changed.
+- Still missing: nothing recoverable. The work left to do is as listed above under "Left to do". It starts with
+  fixing line 13 of the test.
+- The worktree used for this check has been removed.
