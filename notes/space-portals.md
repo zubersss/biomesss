@@ -1,0 +1,55 @@
+# Space portals (round 6): upright doorways you can see through
+
+Branch `ccr-b27f577a-uc4k9k-space-portals`, from the development branch at build 583 (082e237).
+
+The owner's words: "change spaces portals up make them vertical and let me see through what's on the otherside before
+going in".
+
+## Design (draft, before the panel)
+
+### The portals
+- Each end gets a facing (yaw, radians: the way its front looks) besides x, z, radius, open. One held: it faces the
+  player as it opens (the yaw from the portal to the player, fixed when it starts). A pair (slid): the entrance faces
+  the player, the exit faces the way it was sent (so the exit's front looks along the slide), the exit 15-150 m off.
+  One by one: each faces the player as they stood when it was made.
+- The doorway: an upright oval, half-width r (as today's radius, up to 12 m), height 2 r * 0.9 (a little taller
+  than wide), its foot on the ground at its middle. A ring of light round it (the streak pass, rings turned upright).
+- The pair's transform T: entrance A, exit B. Going in at A's front (moving along -nA) comes out of B's front (moving
+  along +nB): a rotation about y by dYaw = yawB - yawA + pi, the place carried as p' = B + R(dYaw)(p - A), the height
+  as y' = y - groundA + groundB. Through the back of A: out of the back of B (the same T; symmetric, and what the
+  water does too). A second end the other way: T inverse (B -> A).
+- Passage: whatever crosses the doorway's plane between two frames, inside the oval (|along| < r, 0 < height over the
+  foot < oval height): the player (main.js; position, velocity and yaw turned by dYaw; the camera's place and yaw
+  carried by the same T so the view does not jerk), the folk (folk.js, portal part), thrown things where they are
+  stepped on the CPU, bolts (a strike aimed into the doorway's foot strikes out of the other: throughPortal kept for
+  points), particles (sim's particle stage, if they use portalIn today).
+- The simulation's carrying (water, sand, air): kept as it is, cell for cell from a disk round the entrance's foot
+  to the exit's (the exit a whole number of cells off), the disk made a little smaller (0.7 r) and centred on the
+  foot. A turn cannot be carried cell for cell exactly; water and sand come out round the exit's foot (they spread
+  anyway). For a slid pair the facings agree and the carrying is exact.
+
+### The view through (candidate (a), with the clouds borrowed)
+- When a linked pair is open and the entrance's oval is in view (front side, on screen, not too small), a second
+  picture is drawn before the main pass: from the carried eye T(eye) with the carried view direction, through an
+  off-axis projection that crops to the oval's screen bounding box (so the picture's pixels all land in the oval),
+  near plane at the exit's plane (oblique near plane, so nothing behind the exit shows), into a fixed texture made at
+  load (knob: 480 x 270, 320 x 180, 0 = swirl only) with its own depth.
+- What it draws: the terrain (with its water, the far land) through a second TerrainLOD (its own instance buffer,
+  made at load) selected with the cropped matrix (few pieces when the oval is small) and a coarser detail (range0 x 2),
+  and the sky pass. Plants, folk, particles: not at first (later if it affords).
+- A second frame-uniform buffer (made at load): a copy of this frame's uniforms with the camera (viewProj, invViewProj,
+  cam, camRight/Up, viewport, lod) replaced, written only on frames that draw it.
+- Clouds: the cloud picture is the main eye's (screen-space). The portal picture reads it through a new frame field
+  `picVP` (the main camera's viewProj; in the main frame it equals viewProj): cloudsBetween and the sky pass project
+  with picVP instead of viewProj. For a slid pair (same facing) the portal eye looks the same way as the main eye, so
+  the clouds match; where the portal eye looks outside the main view, the sky shows without its clouds (faded at the
+  picture's edge).
+- The oval in the main pass: a new pipeline drawing the upright oval (a fan or a quad with an oval mask) at the
+  entrance, sampling the portal texture at (fragment position - box corner) / box size; when the second picture is
+  not drawn (unlinked, back side, knob 0), a swirl. The exit's oval from its front shows the entrance's side (the same
+  machinery with T inverse) only if cheap; else a swirl. The rim ring drawn over it.
+
+### Costs to count
+Passes +1 (portal picture) when in view; draws +2 (terrain, sky) +1 (oval); terrain pieces in the cropped frustum;
+pixels: the texture's (0.13 MP / 0.06 MP) against the picture's; the second frame UBO upload (1.8 KB) on frames
+that draw it; CPU: a second LOD select. Knob `portals` in src/core/knobs.js: full, low, swirl.
