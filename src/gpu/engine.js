@@ -458,6 +458,7 @@ export class Engine {
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     device.queue.writeBuffer(this.figUBO, 0, fu);
     if (this.parts.folk) this.folk.prepare(cam, h);
+    this.plants.cutTrees?.(scene.world.sword, this.map);      // (stand-in for sword-ground's hook line: drop at merge)
     pm[1] = performance.now();
 
     const c = this.counts; c.passes = 0; c.draws = 0; c.tris = 0; c.instances = nInst; c.stages = 0;
@@ -524,6 +525,7 @@ export class Engine {
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
+    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp); }   // (stand-in for sword-ground's main-pass block: drop at merge)
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
