@@ -3,6 +3,7 @@
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } from './util.js';
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
+import { PortalView } from './portal.js';
 import { Sim } from './sim.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_LIFT, CLOUD_BASE_K, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './wgsl/common.js';
@@ -165,7 +166,7 @@ export class Engine {
       this.lod.yMin = lo - 30; this.lod.yMax = hi + 60;
       // (each piece's own height range and the eye's height over the land, for culling and 3D distance; ?lod3d=0: as before)
       this.lod.use3d = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('lod3d') === '0');
-      this.lod.setHeights(map, W, gLo, gHi); }
+      this.lod.setHeights(map, W, gLo, gHi); this._lodHeights = [gLo, gHi]; }
     // the whole world, coarsely, for the land beyond the window (a single cell where the place is one map)
     { const cn = W ? W.coarse.n : 1;
       this.worldTex = texture2D(device, 'the world, coarsely', cn, cn, 'rgba32uint', USE.sampled);
@@ -334,6 +335,9 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
+    // ---- the view through a doorway of space (see portal.js)
+    this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
+
     // ---- final pass
     this.postUBO = uniformBuffer(device, 'post', 8);
     this.lPost = layout(device, 'post', [L.ubo(0, 'f'), L.tex(1, 'f'), L.samp(2, 'f')]);
@@ -453,11 +457,14 @@ export class Engine {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    u.set(cam.viewProj, 432);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
+    // the view through a doorway of space, if one is in view (its own uniforms and choice of land)
+    const portals = scene.world && scene.world.portals; this.portal.prepare(portals, u, cam, w, h);
 
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
@@ -522,10 +529,14 @@ export class Engine {
     // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
+    // ---- the view through a doorway of space (from the eye carried through it), before the picture that shows it
+    this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
     // ---- the picture
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
+    // (the doorways first, writing depth: what stands behind one is then not painted at all)
+    if (portals && portals[3] > 0) this.portal.drawOvals(mp, c);
     // (what stands on the land first, nearest first, and the land after it: the land's painting is the dearest
     // per pixel, and every pixel already covered by grass or a flower is then skipped)
     if (this.parts.plants && this.plants.count && nInst) {
@@ -602,6 +613,7 @@ export class Engine {
     }
     this.worldPos[0] += dx; this.worldPos[1] += dz;
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    if (this.portal) this.portal.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
     this.folk.shift(dx, dz);

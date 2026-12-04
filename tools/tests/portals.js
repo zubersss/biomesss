@@ -53,6 +53,7 @@ if (!walk) {
     else await put(x, z, yw, pitch);
     await still(view);
   }
+  const pv = E.portal; out.view = { drawn: pv.drawn, which: pv.which, w: pv.w, h: pv.h, pieces: pv.pieces, box: Array.from(pv.box).map(v => +v.toFixed(3)), eye: Array.from(pv._eye).map(v => +v.toFixed(1)) };
 } else {
   // walk in from 6 m in front of the way in, straight at it
   const x0 = pt[0] + nA[0] * 6, z0 = pt[1] + nA[1] * 6, yw = yawTo(x0, z0, pt[0], pt[1]);

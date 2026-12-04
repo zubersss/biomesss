@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 432;
+export const FRAME_FLOATS = 448;
 // How high the clouds stand (the owner, on build 434: "way too high, bring them down relative to the ground"; they
 // stood at 300 + 0.45 x the place's figure: 730 to 1090 m): their base is the ground they stand over (see
 // cloudground.js) + CLOUD_LIFT + CLOUD_BASE_K x the place's own figure (main.js CLOUDS): 370 to 490 m. And how far
@@ -73,6 +73,8 @@ struct Frame {
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
                              // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
+  picVP : mat4x4f,           // the main eye's viewProj, through which the clouds' picture is read (slots 432..447): the
+                             // same as viewProj, but in the picture seen through a doorway, drawn from another eye
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
@@ -265,9 +267,10 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
-  let clip = F.viewProj * vec4f(world, 1.0);
+  let clip = F.picVP * vec4f(world, 1.0);
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
+  if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
   let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
   let A = 1.0 - c.a;
