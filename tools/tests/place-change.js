@@ -9,8 +9,9 @@
 // (performance.memory is reported too, but the test browser rounds it to nothing useful); the GPU memory alive.
 // ?selftest: the check checks itself: the old way of Engine.destroy is put back (the clouds' histories and noise
 // left alive), one change to the test place is made, and the test passes only if the leak is caught.
+// ?marks: heat marks the clouds in each place before it is left (the marks' map and marked shaders in use).
 // node tools/phys.cjs tools/tests/place-change.js --url "?place=prairie&govmem=1" --out shots/pc.png --w 1204 --h 540
-const out = { places: [], changes: [] }, SELF = new URLSearchParams(location.search).has('selftest');
+const out = { places: [], changes: [] }, SELF = new URLSearchParams(location.search).has('selftest'), MARKS = new URLSearchParams(location.search).has('marks');
 const problem = () => document.getElementById('message').style.display === 'flex' ? document.getElementById('msgDetail').textContent.slice(0, 400) : '';
 const frames = async n => { g.pause(false); const f0 = g.gpu.framesShown || 0, t0 = performance.now(); while ((g.gpu.framesShown || 0) < f0 + n && performance.now() - t0 < 120000) await new Promise(r => setTimeout(r, 50)); };
 const KEY = /^biomesss\.levels\./;
@@ -65,9 +66,12 @@ const visit = async id => {
       leaked: old.length, leakedMB: +(old.reduce((s, t) => s + t.bytes, 0) / 1e6).toFixed(2), leaks: sum(old) });
   }
   await frames(4);
+  // (?marks: heat marks the clouds before each change, so each place is left with its marks' map in use and the marked
+  // shaders drawn with)
+  if (MARKS) { const [mx, mz] = g.map.meta.start; h.brush(0, { x: mx, z: mz, r: 30, kind: 2, s: 3500, mode: 1, last: 1 }); await frames(4); h.clearBrushes(); await frames(1); }
   const gov = g.governor;
   const defaults = gov.knobs.every(k => k.level === k.def);
-  out.places.push({ place: g.map.meta.id, govPlace: gov.place, memory: gov.memory, levels: gov.describe(), defaults, problem: problem() });
+  out.places.push({ place: g.map.meta.id, marksLive: g.engine.cloudEdit.live, govPlace: gov.place, memory: gov.memory, levels: gov.describe(), defaults, problem: problem() });
   await h.shot(g.map.meta.id + (out.places.length > 4 ? '2' : ''));
 };
 await visit(null);
