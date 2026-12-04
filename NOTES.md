@@ -3510,6 +3510,24 @@ joshbrew/webgpu_hydraulic_thermal_erosion_Jako2011 (MIT, (c) 2026 Joshua Brewste
 to the lowest neighbour and to the water's depth. Smooth shores are our own logic. The licences were read (not the
 code run) from raw.githubusercontent.com/<owner>/<repo>/HEAD/LICENSE by the planners.
 
+## Water look ports (round 5, water-look; see notes/water-look.md)
+
+Ideas from other projects (water-look). Nothing was copied, so no licence notice is required; the credits in the code
+comments are a courtesy, except that Frans van Hoesel asks for his. Arnklit/Waterways (MIT, (c) 2021 Kasper Arnklit
+Frandsen): two-phase flow with centred offsets, a fresh start each cycle, foam from a spare channel (the idea).
+Scrawk/Tiled-Directional-Flow (MIT, (c) 2017 Justin), with Frans van Hoesel's "Creditware" block ((c) 2010), which asks
+for credit: the blend scaled back to full strength ("van Hoesel's normalisation" in the comment). wave-harmonic/crest
+(MIT, (c) 2019 Wave Harmonic and contributors): centred offsets; foam carried with the flow, faded and fed each step.
+Other foam sources read: Noniv/web-ocean (MIT, (c) 2026 Maksymilian Dendura), plynett/plynett.github.io (MIT, (c) 2023
+plynett), kanaworksai-hue/beach-sandbox (MIT, (c) 2026 kanaworksai-hue), fstrugar/riversim (MIT, (c) 2010 Filip
+Strugar). Lagarde's published wet-surface method (blog, 2012-13): standing water where a flood level passes a height;
+the gist the research read it through (eviltak) has no licence and nothing from it is used: the port uses our own depth
+against our own noise. Caustics: the shadowgraph law (textbook); evanw/webgl-water's area-ratio light mesh (no LICENSE
+file; its sources' headers say "Released under the MIT license", (c) 2011 Evan Wallace; the idea only, nothing copied);
+willeastcott/webgpu-water-playcanvas (MIT): the cap at 3; martinRenou/threejs-caustics (BSD-3, (c) 2020 Martin Renou):
+1/|1+x| rather than 1-x. The licences were read from raw.githubusercontent.com/<owner>/<repo>/HEAD/LICENSE (the
+default branch, no commit pinned); no third-party code was cloned, installed, built or run.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as
