@@ -69,6 +69,13 @@ const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the
 export function radiusOf(area, power = 0) { return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
 export function sizeLabel(area, power = 0) { if (WIDE[power] && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
 
+// The place on the size slider that gives a radius: the inverse of radiusOf, for the power as it is now.
+export function areaFor(r, power = 0) { const t = Math.log(Math.max(r, R_MIN) / R_MIN); return WIDE[power] ? Math.min(t / Math.log(R_MAX / R_MIN), 0.999) * WHOLE : clamp(t / Math.log(LIMIT / R_MIN), 0, 1); }
+// The benchmark's scripts give sizes as places on the slider of the time they were written, when only the wind was
+// wide (4 m .. 50 m for the rest): the place on today's slider that gives the same size in metres, so that a Quick
+// check goes on measuring the same casts as the builds before it.
+export function benchArea(area, power = 0) { return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power); }
+
 const PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];      // brush slots for taps, strikes, rings and winds let go (slot 0 is the held power)
 const STRIKE_S = 0.2;                            // how long a lightning strike heats the ground, s
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s

@@ -234,9 +234,15 @@ export class Engine {
     this._editPass = { label: 'cloud marks', colorAttachments: [{ view: this.editNew.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
     this._editClearPass = { label: 'cloud marks cleared', colorAttachments: [{ view: this.editTex.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
     // (bx, by: bounds on the largest burn and gather anywhere in the map; acc: seconds since it was last painted)
-    this.cloudEdit = { bx: 0, by: 0, acc: 0, fade: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0 };
+    this.cloudEdit = { bx: 0, by: 0, acc: 0, fade: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0,
+      has: false, box: new Float64Array(4), rx: new Int32Array(4), ry: new Int32Array(4), nx: 0, ny: 0 };
+    // (box: the part of the map anything has been painted in since it was last empty, map metres x0, z0, x1, z1,
+    // unwrapped about its middle; only that is painted and copied: rx, ry its texel spans, split where the map wraps,
+    // as start, length pairs, nx, ny how many)
     this._editStamp = this._editStampAt.bind(this);
-    this._editCopy = [{ texture: this.editNew }, { texture: this.editTex }, [EDIT_N, EDIT_N, 1]];
+    // (one copy for each painted rectangle, at most four where the box straddles the map's wrap both ways)
+    this._editCopy = [];
+    for (let i = 0; i < 4; i++) this._editCopy.push([{ texture: this.editNew, origin: { x: 0, y: 0, z: 0 } }, { texture: this.editTex, origin: { x: 0, y: 0, z: 0 } }, [EDIT_N, EDIT_N, 1]]);
     // (6: the march's blue noise; this group is the march's and the shadow's own, not the frame's. Twice over: as it
     // has always been, and with the powers' marks at 7, drawn with only while the marks hold anything: see `marks` in
     // wgsl/clouds.js. Both are built here, while loading; nothing is compiled when a power first touches the sky.)
@@ -471,9 +477,16 @@ export class Engine {
     if (ed.clear) { enc.beginRenderPass(this._editClearPass).end(); ed.clear = false; }
     if (this.parts.clouds && ed.run) {
       const ep = enc.beginRenderPass(this._editPass); c.passes++; if (timer) timer.mark(this._tEdit);
-      ep.setPipeline(this.pEdit); ep.setBindGroup(0, this.bgEdit); ep.draw(3); c.draws++;
+      ep.setPipeline(this.pEdit); ep.setBindGroup(0, this.bgEdit);
+      // (only the box anything was painted in: outside it the map is empty, and stays so)
+      let m = 0;
+      for (let i = 0; i < ed.nx; i++) for (let j = 0; j < ed.ny; j++, m++) {
+        const x = ed.rx[i * 2], w = ed.rx[i * 2 + 1], y = ed.ry[j * 2], hh = ed.ry[j * 2 + 1];
+        ep.setScissorRect(x, y, w, hh); ep.draw(3); c.draws++;
+        const cp = this._editCopy[m]; cp[0].origin.x = cp[1].origin.x = x; cp[0].origin.y = cp[1].origin.y = y; cp[2][0] = w; cp[2][1] = hh;
+      }
       ep.end();
-      const cp = this._editCopy; enc.copyTextureToTexture(cp[0], cp[1], cp[2]);
+      for (let i = 0; i < m; i++) { const cp = this._editCopy[i]; enc.copyTextureToTexture(cp[0], cp[1], cp[2]); }
     }
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
@@ -670,7 +683,7 @@ export class Engine {
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   resetSky() {
     const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
-    const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false;
+    const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
     if (this._shadowRef) this._shadowRef.ok = false;
   }
 
@@ -716,7 +729,7 @@ export class Engine {
     const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
     const st = this.skyFx.storm; if ((scene.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
     const dt = scene.world.dt || 1 / 30;
-    if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; ed.fade = 0; return false; }      // (empty, and nothing adds to it)
+    if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; ed.fade = 0; ed.has = false; return false; }      // (empty, and nothing adds to it)
     // (the stamps' clock runs only while there are any: a power's first painting is not given the idle time before it)
     ed.acc = ed.n ? Math.min(ed.acc + dt, 0.2) : 0; ed.fade = Math.min(ed.fade + dt, 4 * EDIT_TICK);
     const tick = ed.fade >= EDIT_TICK;
@@ -730,6 +743,13 @@ export class Engine {
     ed.acc = 0; if (tick) ed.fade = 0;
     ed.run = true;
     ed.live = ed.bx > 0 || ed.by > 0;
+    if (!ed.has) { ed.run = false; ed.live = false; return false; }      // (only heals, over an empty map)
+    // the box's texel spans (a texel's margin round it), split where the map wraps
+    const bx = ed.box, x0 = Math.floor(bx[0] / EDIT_TEXEL) - 1, z0 = Math.floor(bx[1] / EDIT_TEXEL) - 1;
+    ed.nx = this._editSpans(ed.rx, x0, Math.ceil(bx[2] / EDIT_TEXEL) + 1 - x0);
+    ed.ny = this._editSpans(ed.ry, z0, Math.ceil(bx[3] / EDIT_TEXEL) + 1 - z0);
+    // (the painting that leaves the map empty drops the box too: it is painted over the whole box all the same)
+    if (!ed.live) ed.has = false;
     this.device.queue.writeBuffer(this.editUBO, 0, d);
     return ed.live;
   }
@@ -743,6 +763,23 @@ export class Engine {
     d[k] = mod(x + ed.ox, T); d[k + 1] = mod(z + ed.oz, T); d[k + 2] = R; d[k + 3] = 0;
     d[k + 4] = burn; d[k + 5] = gather; d[k + 6] = heal; d[k + 7] = 0;
     ed.sb += burn; ed.sg += gather; ed.n++;
+    // (what it may add widens the box painted, by the most a stamp's rim reaches (see CLOUD_EDIT's lump); healing only
+    // takes away, inside it)
+    if (burn + gather <= 0) return;
+    const bx = ed.box, Rm = R * 1.25;
+    if (!ed.has) { bx[0] = d[k] - Rm; bx[1] = d[k + 1] - Rm; bx[2] = d[k] + Rm; bx[3] = d[k + 1] + Rm; ed.has = true; return; }
+    const mx = d[k] + T * Math.round((0.5 * (bx[0] + bx[2]) - d[k]) / T), mz = d[k + 1] + T * Math.round((0.5 * (bx[1] + bx[3]) - d[k + 1]) / T);
+    bx[0] = Math.min(bx[0], mx - Rm); bx[1] = Math.min(bx[1], mz - Rm); bx[2] = Math.max(bx[2], mx + Rm); bx[3] = Math.max(bx[3], mz + Rm);
+  }
+
+  // A span of the marks' map in texels (start s, length n, unwrapped) as at most two inside it, where it wraps
+  // (start, length pairs into out); returns how many.
+  _editSpans(out, s, n) {
+    if (n >= EDIT_N) { out[0] = 0; out[1] = EDIT_N; return 1; }
+    const a = ((s % EDIT_N) + EDIT_N) % EDIT_N;
+    out[0] = a; out[1] = Math.min(n, EDIT_N - a);
+    if (a + n <= EDIT_N) return 1;
+    out[2] = 0; out[3] = n - (EDIT_N - a); return 2;
   }
 
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
