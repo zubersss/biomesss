@@ -626,7 +626,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   // near the player: footprints and ripples on water from the fine window
   let fuv = xz / F.fine.x;
   let nearWin = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
-  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0);
+  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0); var waveLap = 0.0;
   if (nearWin > 0.0) {
     let e = 0.25 / F.fine.x;
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
@@ -635,6 +635,12 @@ fn grassPatch(p : vec2f) -> vec3f {
     tread = f0.x * nearWin;
     fineTilt = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 * nearWin;
     waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
+    // (and how the ripples curve, for the light they gather on the bed under them: two more reads, over water only)
+    if (depth > 0.002) {
+      let fxm = textureSampleLevel(tFi, sRep, fuv - vec2f(e, 0.0), 0.0);
+      let fzm = textureSampleLevel(tFi, sRep, fuv - vec2f(0.0, e), 0.0);
+      waveLap = (fx.y + fxm.y + fz.y + fzm.y - 4.0 * f0.y) * 16.0 * nearWin;   // per m (cells of 0.25 m: 1 / 0.0625)
+    }
   }
 
   // ---- what the bare ground is
@@ -1131,17 +1137,36 @@ fn grassPatch(p : vec2f) -> vec3f {
   let pxAcross = min(length(dpdx(xz)), length(dpdy(xz)));             // a pixel's width on the ground, across the line of sight
   if (depth > 0.002) {
     let flow = Vw.xy; let speed = length(flow);
+    // (thin water lies in the ground's small hollows first: as much water as the veil shows on average, gathered into
+    // puddles near by; where it runs, on slopes, under grass and far off it is the veil over the cell as before.
+    // After Lagarde's flood level against a height: our depth against our own noise)
+    let microH = nMid.a * 0.6 + mix(nNear.b, 0.5, smoothstep(0.015, 0.06, px)) * 0.4;
+    let thr = 0.18 + depth * 23.0;
+    let pe = 0.015 + px * 0.6;
+    let pud = 1.0 - smoothstep(thr - pe, thr + pe, microH);
+    let still = (1.0 - smoothstep(0.10, 0.30, slope)) * (1.0 - smoothstep(0.4, 1.2, speed)) * (1.0 - smoothstep(0.25, 1.0, px)) * (1.0 - smoothstep(0.08, 0.35, S.z));
+    let wAmt = mix(smoothstep(0.002, 0.025, depth), pud, still);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 + flow * 0.6;
     let lodW = log2(max(px * 256.0 / 3.1, 1.0));
-    // (two copies of each layer take turns, each sliding for three seconds and fading out before it jumps back: the
-    // current differs from place to place, and slid for the whole game the ripples of neighbours would drift apart)
-    let ph = fract(t / 3.0); let ph2 = fract(t / 3.0 + 0.5); let wA = 1.0 - abs(2.0 * ph - 1.0);
-    let w1 = mix(textureSampleLevel(tNoise, sTri, (xz - drift * ph2 * 3.0) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.31, 0.17), lodW).rg,
-                 textureSampleLevel(tNoise, sTri, (xz - drift * ph * 3.0) / 3.1 + fract(F.world.xy / 3.1), lodW).rg, wA) - 0.5;
-    let w2 = mix(textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph2 * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.71, 0.23), lodW + 1.25).ga,
-                 textureSampleLevel(tNoise, sTri, (xz + drift.yx * vec2f(-0.6, 0.6) * ph * 3.0) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.4, 0.7), lodW + 1.25).ga, wA) - 0.5;
+    // (two copies of each layer take turns, each sliding for three seconds, centred on its turn, and fading out before
+    // it jumps back: the current differs from place to place, and slid for the whole game the ripples of neighbours
+    // would drift apart. Each turn starts somewhere new in the noise, so there is no 3 s loop; copy B reads the
+    // channels the other way round, so the two copies never match; the mix is scaled back to full strength where they
+    // are half and half, without which all water went calm and rough together every 1.5 s (van Hoesel's normalisation))
+    let u1 = t / 3.0; let u2 = u1 + 0.5;
+    let ph = fract(u1); let ph2 = fract(u2); let wA = 1.0 - abs(2.0 * ph - 1.0);
+    let jA = fract(vec2f(0.618034, 0.381966) * floor(u1));
+    let jB = fract(vec2f(0.754878, 0.569840) * floor(u2));
+    let nrmW = inverseSqrt(wA * wA + (1.0 - wA) * (1.0 - wA));
+    let offA = (ph - 0.5) * 3.0; let offB = (ph2 - 0.5) * 3.0;
+    let side2 = drift.yx * vec2f(-0.6, 0.6);
+    let tB1 = textureSampleLevel(tNoise, sTri, (xz - drift * offB) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.31, 0.17) + jB, lodW);
+    let tA1 = textureSampleLevel(tNoise, sTri, (xz - drift * offA) / 3.1 + fract(F.world.xy / 3.1) + jA, lodW);
+    let w1 = (mix(tB1.gr, tA1.rg, wA) - 0.5) * nrmW;
+    let w2 = (mix(textureSampleLevel(tNoise, sTri, (xz + side2 * offB) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.71, 0.23) + jB.yx, lodW + 1.25).ra,
+                  textureSampleLevel(tNoise, sTri, (xz + side2 * offA) / 1.3 + fract(F.world.xy / 1.3) + vec2f(0.4, 0.7) + jA.yx, lodW + 1.25).ga, wA) - 0.5) * nrmW;
     // the wind on open water seen from afar: rougher patches (cat's paws) running with the wind and calm slicks
     // between, in streaks along it. Two reads of the noise, carried by how far the wind has blown (so they stay put
     // in the world and move as the wind does), read at the size of a pixel (no shimmer).
@@ -1168,7 +1193,34 @@ fn grassPatch(p : vec2f) -> vec3f {
     let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
     // the shallows: the bed shows pale and warm through a hand's depth of clear water in the sun
     let shoal = smoothstep(0.01, 0.10, dLook) * (1.0 - smoothstep(0.25, 1.4, dLook)) * (1.0 - snow);
-    var wc = col * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
+    // caustics: the ripples gather the sun into bright lines on the bed and spread it thin between them. Light through
+    // a crest lands on less bed than the crest's area: to first order the bed is 1 / (1 + g d curvature) as bright (the
+    // shadowgraph law; the idea after evanw/webgl-water's light mesh, no code taken), g from the sun's refraction, d the
+    // depth. Near the player the fine window's ripples (rings, wind bands), not in rain (drops churn it cell by cell);
+    // near the eye the ripples too small for any grid, two layers of noise. Only in sunlight (none under a cloud's
+    // shadow or the player's), only the sun's own share of the bed's light, capped at 3x, the noise's part divided by
+    // its mean so the shallows are not brighter overall.
+    var bed = col;
+    let cK = (1.0 - unres) * smoothstep(0.02, 0.08, depth) * exp(-depth / 3.0) * (1.0 - snow) * smoothstep(0.3, 0.9, lit);
+    if (cK * direct > 0.001) {
+      let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
+      let gd = (1.0 - sunDir.y / (1.333 * ct)) / ct * depth;
+      let rk = clamp(rough * 8.0, 0.5, 1.5);
+      var lapN = 0.0; var sx = 0.0;
+      let pxK = 1.0 - smoothstep(0.015, 0.06, px);
+      if (pxK > 0.0) {
+        let lc = log2(max(px * 256.0 / 1.7, 1.0));
+        let cdr = F.drift.zw * 0.05;                                         // (drifting at a twentieth of the wind)
+        let na = textureSampleLevel(tNoise, sTri, xz / 1.7 + fract((F.world.xy - cdr) / 1.7) + vec2f(0.13, 0.57), lc).a;
+        let nb = textureSampleLevel(tNoise, sTri, xz / 1.1 + fract((F.world.xy + cdr * 0.7) / 1.1) + vec2f(0.71, 0.29), lc + 0.63).a;
+        lapN = (na + nb - 1.0) * 8.0 * rk * pxK;                             // (curvature, per m)
+        sx = gd * 1.9 * rk * pxK;                                            // (its spread: 0.237 x 8)
+      }
+      let focus = gd * (waveLap * 1.5 * (1.0 - smoothstep(5e-6, 5e-5, skyMap.x)) + lapN);
+      let bright = clamp(1.0 / max(abs(1.0 + focus), 0.33), 0.3, 3.0) / (1.0 + min(1.1 * sx * sx, 0.33));
+      bed += c * sunC * direct * farS.y * (bright - 1.0) * cK;
+    }
+    var wc = bed * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
     // the sky in it, and the clouds: where the reflected ray meets the clouds' floor, how much cloud the clouds'
     // shadow map has there (its texels are 90 m: blurred, as a ruffled surface blurs a reflection anyway)
     let rdir = reflect(-view, wn);
@@ -1211,12 +1263,18 @@ fn grassPatch(p : vec2f) -> vec3f {
     broad *= mix(1.0, step(hs, 0.2) / 0.2, sparkle * 0.6);
     wc += sunC * lit * (near + broad);
     // white where it runs fast, and a thin line of foam at the edge
-    let foamN = textureSampleLevel(tNoise, sTri, (xz - flow * t * 0.8) / 2.3 + fract(F.world.xy / 2.3), lodW).b;
+    // (the foam's flecks slide with the current alone, not the wind: two copies taking turns as the ripples' do (ph,
+    // ph2, wA, jA, jB, nrmW above), each centred on its turn, their mix kept as contrasty as one copy. Slid by the
+    // seconds played, they were squeezed into streaks and then static within a minute or two)
+    let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
+    let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;
+    let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
     // boiling: the surface seethes white
-    let seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b);
+    var seethe = 0.0;
+    if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
-    col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
+    col = mix(col, wc, wAmt * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too
   // (the glow of the fire on the ground flickers)
