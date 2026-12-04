@@ -7,7 +7,7 @@ export const meta = {
   ],
 }
 
-// args: { name, branch, worktree, base_sha, base_port, branch_port, scratch, spec, notes, round }
+// args: { name, branch, worktree, base_sha, base_port, branch_port, scratch, spec, notes, round, extra_lenses, only }
 const A = args || {}
 const SCR = `${A.scratch}/review-${A.name}`
 
@@ -74,6 +74,11 @@ views-forest.js, views-water.js, villages-view.js, folk-scene.js, world-keep.js;
 compare them: seams, bands, stripes, missing things, wrong colours, shimmer-prone patterns, things floating or sunk, pop-in. Report
 every visible difference with both picture paths; say plainly if they look the same.` },
 ]
+
+// args.extra_lenses: [{ key, browser, prompt }] more lenses for this package (e.g. its own leftover checks)
+for (const L of (A.extra_lenses || [])) LENSES.push(L)
+// args.only: run only these lenses (keys)
+if (A.only) { const keep = LENSES.filter(L => A.only.includes(L.key)); LENSES.length = 0; LENSES.push(...keep) }
 
 phase('Review')
 const reviews = await parallel(LENSES.map(L => () => agent(`${CTX}\nYOUR SCRATCH DIRECTORY: ${SCR}/${L.key} (create it).\n\n${L.prompt}\n\nReturn findings (only real defects, each with a concrete failing case), the checks you ran, and a short summary.`,
