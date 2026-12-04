@@ -198,3 +198,13 @@ body is the way in); the body's update share as a governor knob; from above the 
 too: keep its storm list and tower, drop the warps); the storm list is read from engine.skyFx.storms when present
 (the fallback is skyFx.storm); src/gpu/sim.js SKY2D's K.y is the smoke's shade alone; Sim.declare gained `reps`
 (repeating samplers) and fields can be `wraps` (skipped by shift).
+
+## Interface for the Sword (sword-show's request: a narrow line stamp)
+Decided: cheap, done. `engine.cloudCut(x0, z0, x1, z1, hw = 6, burn = 2, life = 20)`: a straight cut through the
+clouds along the segment (window metres at the call), half width hw m. The body burns a lane along it at `burn` a
+second over its first 3 s (as narrow as its 48 m cells let it be: about a cell wide); the march carves the exact slit
+(hw + a 6 m soft edge) while the cut lives, closing over the last 30 % of `life`; then the body's lane heals as any hole
+does (cloud re-forms in its seeds, tau ~18 s). Two cuts at once; a new one replaces the older; Reset clears them. Cost:
+none while no cut lives (a uniform branch in the march, a skipped loop in the body); with one, a few ALU a step.
+`engine.cloudBase` (window y of the clouds' base) is set every drawn frame, as sword-show asks. The Sword's round burn
+stamps through the marks map (sword-show's _cloudEdits lines) still work: the body reads the marks map.
