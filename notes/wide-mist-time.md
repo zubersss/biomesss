@@ -34,6 +34,17 @@ what was decided after the restart. Its decisions stand except where said below.
 8. Benchmark sizes (salvage Left to do 6): already settled on the development branch (benchArea keeps the old
    metres for powers that became wide). Nothing to do.
 
+9. Adversarial review of the diff (one read-only agent): no index or NaN faults found (the 28 floats line up with the
+   WGSL readers; bankPath stays finite at r = 1e5; time pace stays in [-1.5, 8]; folk.happened with harm 0 never
+   blames). Acted on: a line coming down from above the fog now enters it no sooner than at the fog's top (F.mist[6].y,
+   .z, written by wideFog: flyers, birds, smoke over a fogged valley are no longer fogged as if on the ground); each
+   start is kept at most its end (WGSL clamp with low > high differs between GPUs: SPIR-V's FClamp is undefined);
+   clearings use the widest stretch of both banks; the eye's eased height is kept on the bank, not its slot; a
+   clearing opens once a frame however many banks the power stands in; the ' · whole map' hints made once; the folk
+   are told where a bank was cast (a sent bank starts far up wind). Not acted on: the per-frame `windAt` arrays and the
+   `timeAt` object for the dust devils (the puffs already did the same; small), the full fogBanks per particle vertex
+   (see risks).
+
 ## Timings
 
 (see "Measured" below; filled in as they come)
