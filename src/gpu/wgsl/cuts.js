@@ -478,8 +478,8 @@ fn standing(v : VOut) -> f32 {
     if (length(o) > r1.x) { return 0.0; }
     let sw = rec(ri, 3).x;
     if (abs(sw) < 6.2831) { var a = atan2(o.y, o.x) - r2.w; if (sw < 0.0) { a = -a; } a = a - floor(a / 6.2831853) * 6.2831853; if (a > abs(sw)) { return 0.0; } }
-    let c = cellOf(v.world.xz);
-    return select(0.0, 1.0, textureLoad(tGround, c, 0).r > y + 0.1 && textureLoad(tH, c, 0).r <= y + 0.1);
+    // (read smoothly, so the shelf's edge where the slope meets the plane is a clean line, not the cells' steps)
+    return select(0.0, 1.0, fieldBilinear(tGround, v.world.xz).r > y + 0.1 && fieldBilinear(tH, v.world.xz).r <= y + 0.1);
   }
   if (kind == P_ARC || kind == P_EDGE) {
     let y = r1.z;
