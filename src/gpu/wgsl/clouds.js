@@ -63,11 +63,17 @@ fn cloudFloor() -> f32 { return R.slab.x; }
 // with the clouds; p: window metres): x how much of the cloud is burnt or cleared away 0..1, y how much cloud has been
 // gathered 0..1 (see CLOUD_EDIT). The map is one tile of the weather map across (it repeats with it), so a mark
 // fades out beyond 15 km of the eye, where its copy would otherwise show.
+// (the march's two nearer light steps, within some 130 m of the sample, take the sample's own read: cloudEdHold,
+// while cloudEdReuse is set; the marks' edges ramp over hundreds of metres)
+var<private> cloudEdHold : vec2f;
+var<private> cloudEdReuse : bool;
 fn cloudEdit(wp : vec2f, p : vec2f) -> vec2f {
   if (R.drC.w < 0.5) { return vec2f(0.0); }
+  if (cloudEdReuse) { return cloudEdHold; }
   let e = textureSampleLevel(tEdit, sRep, wp / WTILE, 0.0).xy;
   let far = 1.0 - smoothstep(13000.0, 15500.0, distance(p, F.cam.xz));
-  return clamp(e * far, vec2f(0.0), vec2f(1.0));
+  cloudEdHold = clamp(e * far, vec2f(0.0), vec2f(1.0));
+  return cloudEdHold;
 }
 
 // Where the clouds seen at a spot have come from: the powers turn, draw in, push and hold back the clouds over them.
@@ -159,7 +165,7 @@ fn weatherAt(wm : vec4f, C0 : f32) -> Wx {
 // base is a gradient over a row or two, not an edge that each row is wholly in or out of (streaks at the horizon).
 var<private> cloudWm : vec4f;     // (the weather the last cloudAt read: the nearest light sample reuses it)
 fn cloudAt(p : vec3f, lod : f32, detail : f32, soft : f32) -> vec4f {
-  if (p.y < cloudFloor() || p.y > cloudTopMax()) { cloudWm = vec4f(-1.0); return vec4f(0.0); }
+  if (p.y < cloudFloor() || p.y > cloudTopMax()) { cloudWm = vec4f(-1.0); cloudEdHold = vec2f(0.0); return vec4f(0.0); }
   let q = cloudMove(p.xz);
   let wp = q + F.world.xy - F.sky[2].xy;
   // the weather: where clouds stand, and what kind
@@ -182,16 +188,22 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
   // (the powers' marks: gathered cloud fills in the clear sky, and what is burnt or cleared away goes, the storm's
   // too; they change how much cloud stands and how deep it grows, never where its base is)
   let ed = cloudEdit(wp, p.xz);
-  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind; let deck = w.deck;
+  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind;
   st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;
+  // (gathered cloud is rising air: it heaps up, a deck's flat top breaks into heaps; the base stays the deck's: deckB)
+  let deckB = w.deck; let deck = w.deck * (1.0 - 0.85 * ed.y);
   // heights: one flat base over a region (lower where it is cloudier), heaped clouds domed (taller where denser),
   // towers where the air builds them; a deck a few hundred metres thick, its top lumpy
   let towers = smoothstep(0.55, 1.0, kind);
   // (fair-weather heaps a few hundred metres deep, a flyer can go over them; where the air builds, taller)
-  let thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
+  var thickC = mix(F.sky[3].y * (0.25 + 0.75 * cov * cov) * mix(0.4, 1.0, smoothstep(0.3, 0.7, kind)), 2600.0 * (0.35 + 0.65 * cov), towers);
+  thickC = mix(thickC, max(thickC, 1500.0 * (0.4 + 0.6 * cov)), ed.y);
   let thickD = 230.0 + 220.0 * smoothstep(0.3, 0.9, w.field);
-  let thick = mix(thickC, thickD, deck);
-  let base = F.sky[3].x - (w.reg - 0.5) * 260.0 + (wm.a - 0.5) * 50.0 - 120.0 * deck - 260.0 * hk;
+  let base = F.sky[3].x - (w.reg - 0.5) * 260.0 + (wm.a - 0.5) * 50.0 - 120.0 * deckB - 260.0 * hk;
+  // (a heap gathered taller stays within the layer's top, so that it keeps its round top: cloudAt cuts flat at
+  // cloudTopMax; elsewhere as it always was)
+  let thick0 = mix(thickC, thickD, deck);
+  let thick = select(thick0, min(thick0, max(cloudTopMax() - 40.0 - base, 60.0)), ed.y > 0.0);
   let top = base + thick;
   // (the base's ramp, spread over at least the sample's reach up and down, about its own middle: what it takes from
   // above the base it gives below it, so a cloud keeps its mass and its flat look; see soft)
@@ -333,6 +345,7 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
       tl += dl;
       let lp = p + sd * (tl - dl * 0.5);
       let ll = lod + 1.0 + f32(k) * 0.7;
+      cloudEdReuse = k < 2 && wm0.x >= 0.0;
       if (k == 0 && wm0.x >= 0.0) {
         if (lp.y >= cloudFloor() && lp.y <= cloudTopMax()) {
           let lq = cloudMove(lp.xz);
@@ -343,6 +356,7 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
       }
       dl *= 3.6;
     }
+    cloudEdReuse = false;
     od *= sig0;
   }
   let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
@@ -660,15 +674,23 @@ struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return vec4f(p, 0.0, 1.0);
 }
+// (a lumpy rim, the same for a texel whatever stamps it: value noise in cells of 1/78 and 1/192 of the map, which
+// repeat with it)
+fn eHash(c : vec2f, k : f32) -> f32 { let m = c - k * floor(c / k); return fract(sin(dot(m, vec2f(127.1, 311.7)) + k) * 43758.5453); }
+fn eNoise(x : vec2f, k : f32) -> f32 {
+  let c = x * (k / ${EDIT_N * EDIT_TEXEL}.0); let i = floor(c); var f = c - i; f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(eHash(i, k), eHash(i + vec2f(1.0, 0.0), k), f.x), mix(eHash(i + vec2f(0.0, 1.0), k), eHash(i + vec2f(1.0, 1.0), k), f.x), f.y);
+}
 @fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
   let tx = vec2i(pos.xy);
   var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
   let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
   let n = i32(E.k.z);
+  let lump = 0.75 + 0.5 * (eNoise(x, 78.0) * 0.65 + eNoise(x, 192.0) * 0.35);
   for (var i = 0; i < n; i++) {
     let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
     var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
-    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z, 1.0));
+    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z * lump, 1.0));
     if (f <= 0.0) { continue; }
     let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
     // (each takes from the other before it adds to its own)

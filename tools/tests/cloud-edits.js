@@ -14,7 +14,11 @@ const readEdit = async () => {
   const u = new Uint16Array(buf.getMappedRange().slice(0)); buf.unmap(); buf.destroy();
   let bx = 0, by = 0, nb = 0, ng = 0;
   for (let i = 0; i < N * N; i++) { const x = half[u[i * 2]], y = half[u[i * 2 + 1]]; if (x > bx) bx = x; if (y > by) by = y; if (x > 0) nb++; if (y > 0) ng++; }
-  return { burnMax: +bx.toFixed(3), gatherMax: +by.toFixed(3), burnt: nb, gathered: ng, live: ed.live, boundB: +ed.bx.toFixed(3), boundG: +ed.by.toFixed(3) };
+  // (and outside the box the engine paints in, nothing at all: span is the box's texels, out the texels marked outside it)
+  let outside = 0; const inSpan = (v, r, n) => { for (let i = 0; i < n; i++) if (((v - r[i * 2]) % N + N) % N < r[i * 2 + 1]) return true; return false; };
+  if (ed.has) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; if ((half[u[i * 2]] > 0 || half[u[i * 2 + 1]] > 0) && !(inSpan(x, ed.rx, ed.nx) && inSpan(y, ed.ry, ed.ny))) outside++; }
+  return { burnMax: +bx.toFixed(3), gatherMax: +by.toFixed(3), burnt: nb, gathered: ng, live: ed.live, boundB: +ed.bx.toFixed(3), boundG: +ed.by.toFixed(3),
+    span: ed.has ? [ed.nx, ed.ny, ed.rx[1], ed.ry[1]] : null, outside };
 };
 // the clouds' flag each frame (r[51]: whether the march reads the map)
 const flags = []; const q = E.device.queue, wb = q.writeBuffer.bind(q);
@@ -51,7 +55,7 @@ out.afterReset = await readEdit();
 out.flagAfterReset = flags.slice(-2);
 await h.shot('reset');
 out.ok = out.empty.burnMax === 0 && !out.empty.live && out.flagEmpty.every(v => v === 0)
-  && out.burnt.burnMax > 0.5 && out.burnt.live && out.flagBurnt.every(v => v === 1) && out.burnt.boundB >= out.burnt.burnMax
+  && out.burnt.burnMax > 0.5 && out.burnt.outside === 0 && out.lifted.outside === 0 && out.burnt.span && out.burnt.span[2] < 64 && out.burnt.live && out.flagBurnt.every(v => v === 1) && out.burnt.boundB >= out.burnt.burnMax
   && out.lifted.gatherMax > 0.1 && out.rewound.burnMax < out.lifted.burnMax * 0.5 && out.rewound.gatherMax < out.lifted.gatherMax * 0.5
   && out.burntAgain.burnMax > 0.2 && out.afterReset.burnMax === 0 && out.afterReset.gatherMax === 0 && !out.afterReset.live && out.flagAfterReset.every(v => v === 0);
 return out;

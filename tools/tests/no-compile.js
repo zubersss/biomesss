@@ -18,10 +18,20 @@ for (const n of NAMES) {
     return orig[n].call(this, desc);
   };
 }
-const perLevel = [];
+const perLevel = []; let marks = false;
 const step = async (label, frames) => { at = label; const c0 = calls.length; await h.show(frames); perLevel.push(`${label}: ${calls.length - c0}`); };
 try {
   await step('start (default levels)', 8);
+  // a burst of powers: heat, a lift, a gather and wide rain mark the clouds (the marks' painting pass and the clouds'
+  // reading of them start here, and last through the walk below: they heal over minutes)
+  const [px, pz] = g.map.meta.start;
+  h.brush(0, { x: px, z: pz, r: 30, kind: 2, s: 3500, mode: 1, last: 1 });
+  h.brush(1, { x: px + 120, z: pz, r: 30, kind: 4, s: 3, mode: 3, last: -1 });
+  h.brush(2, { x: px - 120, z: pz, r: 30, kind: 4, s: 20, mode: 2 });
+  h.brush(3, { x: px, z: pz + 120, r: 20, kind: 3, s: 1, mode: 0 });
+  await step('powers marking the clouds', 6);
+  h.clearBrushes();
+  marks = g.engine.cloudEdit.live;
   for (const k of gov.knobs) {
     for (let l = 0; l < k.levels; l++) { gov.force(k.name, l); await step(`${k.name} ${l}`, 4); }
     gov.force(k.name, k.def);
@@ -42,4 +52,4 @@ try {
 const levels = gov.knobs.map(k => `${k.name}: ${k.levels}`).join(', ');
 return { result: calls.length === 0 && seen ? 'PASS: 0 creations at every level' : (seen ? `FAIL: ${calls.length} creations` : 'FAIL: the wrapper saw nothing'),
   knobs: levels, steps: perLevel.length, perLevel, calls: calls.slice(0, 20), wrapperSeesACall: seen,
-  farShape: g.engine.farShape, cloudQuality: g.engine.cloudQuality };
+  farShape: g.engine.farShape, cloudQuality: g.engine.cloudQuality, cloudMarksLive: marks, cloudMarksLiveAtEnd: g.engine.cloudEdit.live };
