@@ -170,10 +170,21 @@ land. Beyond 3 km the same clouds are drawn from the weather's seeds, so the hor
   Wide and whole-map powers act wherever their area reaches (the marks map and the brushes carry their radius).
 - Reset restores the sky at once.
 
-**Counts and costs** (software GPU, prairie, ms a run, medians: compare ratios only): the cloud pass 312 -> 60 on the
-ground, 454 -> 86 at 300 m (just under the base: no dearer than elsewhere), 235 -> 82 inside; history + shadow 45 -> 21;
-the body stage 16.5 a frame and the seed map 4 (spread) against the air box's 19 (kept: it feeds the body, the rain
-and K). Reads per pixel: one volume read a step (+1 noise read only at rims), 18/14/12/10 band steps by the 'clouds'
+**Counts and costs** (software GPU, prairie, ms a run, medians of 24 frames: compare ratios only; final build, 18
+band steps):
+
+| view | pass: clouds old -> new | history + shadow old -> new | sim: cloud body (new) | sim: cloud seeds (new) |
+|---|---|---|---|---|
+| ground | 311.6 -> 52.3 | 44.5 -> 25.8 | 56.9 | 4.6 |
+| up | 418.9 -> 77.8 | 44.3 -> 30.1 | 61.1 | 4.8 |
+| 300 m (just under the base) | 454.2 -> 62.9 | 47.7 -> 28.1 | 58.1 | 5.3 |
+| inside | 234.9 -> 61.9 | 49.3 -> 26.0 | 53.6 | 4.3 |
+| down from 1000 m | 310.1 -> 58.4 | 45.2 -> 26.5 | 56.6 | 5.0 |
+
+The air box (sim: clouds, ~19) is kept. All the clouds' work together: about 376 -> 140 on the ground. The body stage
+grew from 16.5 (step 1) to ~57 with its rules (the powers' loops, wind, marks, the air box, advection, light): by the
+air box's ratio (19 here, 0.06 ms on the phone) about 0.18 ms on the phone; the march by the old pass's ratio (312 =
+2.34 ms) about 0.4 ms. Estimates: the phone's Costs run is the judge. Reads per pixel: one volume read a step (+1 noise read only at rims), 18/14/12/10 band steps by the 'clouds'
 knob, 4 murk steps, 8/6/5/4 far steps; no light steps. Memory +4.5 MB (the body twice, the seed map twice). Passes:
 none added; compute stages +2. Nothing compiled or created in play (no-compile-marks: 0).
 
@@ -182,7 +193,7 @@ none added; compute stages +2. Nothing compiled or created in play (no-compile-m
 hole within a second); hold a lift (a heap rises); make a black hole (the cloud winds in); look at the snow from a
 ridge (decks in the valleys); Reset (the sky comes back at once).
 
-**Risks for the phone**: the body writes an rgba8unorm 3D storage texture, never measured on the Adreno (fallback:
+**Risks for the phone**: the body stage is the heaviest new piece (about three times the air box here); the body writes an rgba8unorm 3D storage texture, never measured on the Adreno (fallback:
 rgba16float, twice the memory); the new march is one loop with a texture read and a conditional noise read (flat, no
 nested loops) - its phone cost is estimated, not measured: read 'clouds (march and history)' in the Costs run at the
 ground and 300 m; the seed map's 9-seed loop (compute, spread over 4 frames). Knobs: band and far steps on 'clouds';
