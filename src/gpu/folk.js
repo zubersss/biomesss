@@ -6,7 +6,7 @@
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
 import { Sim } from './sim.js';
-import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS, FAR_HOUSES, FIELDS, FIELDS_NEAR, FENCES, SMOKE } from './wgsl/folk.js';
+import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS, FAR_HOUSES, FIELDS, FIELDS_NEAR, FENCES, SMOKE, PEOPLE_CUT, BEASTS_CUT, SMALL_CUT, HOUSES_CUT, SHOTS_CUT } from './wgsl/folk.js';
 import { PeoplePoser, PERSON_FLOATS } from './folkpose.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
@@ -14,6 +14,9 @@ const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a 
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24;
 export const MAX_HOUSES = 96, HOUSE_FLOATS = 16;
 export const MAX_SHOTS = 64, SHOT_FLOATS = 8;
+// The halves of what the Sword cut (written by src/game/folkcut.js each frame; its header has the rows): creature
+// halves, house halves, shot pieces; drawn by the cut twins (drawCut)
+export const MAX_HALVES = 48, CUT_FLOATS = 48, MAX_HOUSE_HALVES = 32, HOUSE_CUT_FLOATS = 24, MAX_SHOT_HALVES = 64, SHOT_CUT_FLOATS = 16;
 // What lies round the villages and villages seen from afar (written by the game each frame, see _fillVillages in
 // src/game/folk.js): houses of villages not awake (FAR_HOUSES in wgsl/folk.js has the row), what lies on the land
 // (FIELDS), fences (FENCES) and chimney smoke (SMOKE)
@@ -719,6 +722,14 @@ function boxSeen(p, x0, y0, z0, x1, y1, z1) {
   return true;
 }
 
+// A turn M (3 x 3, rows) as yaw . rotX(a) . rotZ(b), the order the folk shaders turn a body in (toWorld, rotX, rotZ):
+// writes the yaw at out[iy], a at out[ia], b at out[ib]
+function eulerYXZ(M, out, iy, ia, ib) {
+  const sa = Math.max(-1, Math.min(1, -M[5]));
+  if (Math.abs(sa) > 0.99999) { out[ia] = Math.asin(sa); out[ib] = 0; out[iy] = Math.atan2(M[6], M[0]); return; }
+  out[ia] = Math.asin(sa); out[iy] = Math.atan2(-M[2], M[8]); out[ib] = Math.atan2(M[3], M[4]);
+}
+
 export class FolkDraw {
   constructor(engine) {
     this.engine = engine; this.device = engine.device;
@@ -756,6 +767,14 @@ export class FolkDraw {
     // the reaches now (m), eased toward the far knob's step
     this.reachPeople = PEOPLE_FAR[0]; this.reachAnimals = ANIMAL_FAR[0];
     this.reachHouses = HOUSES_FAR[0]; this.reachGround = GROUND_FAR[0]; this.reachVillages = VILLAGES_FAR[0];
+    // what the Sword cut (the game writes these; see folkcut.js), the Sword (for its warm-up), and what drawCut draws
+    this.cuts = new Float32Array(MAX_HALVES * CUT_FLOATS); this.nCuts = 0;
+    this.cutHouses = new Float32Array(MAX_HOUSE_HALVES * HOUSE_CUT_FLOATS); this.nCutHouses = 0;
+    this.cutShots = new Float32Array(MAX_SHOT_HALVES * SHOT_CUT_FLOATS); this.nCutShots = 0;
+    this.sword = null;
+    this._cutP = new Float32Array(MAX_HALVES * (PERSON_FLOATS + 4)); this._cutA = new Float32Array(MAX_HALVES * 32);
+    this._cutPose = new Float32Array(MAX_HALVES * PERSON_FLOATS); this._cutSid = new Float64Array(MAX_HALVES).fill(-1);
+    this._cutRow = new Float32Array(CREATURE_FLOATS); this._cutN = new Int32Array(5); this._cutM = new Float64Array(9);
   }
   // The reaches ease toward the far knob's step (engine.farFolk 0, 1 or 2) by a tenth a frame: about a second.
   _glide() {
@@ -827,7 +846,25 @@ export class FolkDraw {
       renderPipeline(device, 'folk marks', lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
     ]);
     this._pipes = [this.pPeople, this.pBeasts, this.pSmall, this.pBeasts];
+    await this._loadCut(device, lay, meshBuf, inst, target, depthState);
     await this._loadVillages(device, engine, hdrFormat, depthState, blend, over, target);
+  }
+  // The cut twins (the Sword: see CUT in wgsl/folk.js) and their rows, made here once: people with one plane, the
+  // rest with two, nothing culled
+  async _loadCut(device, lay, meshBuf, inst, target, depthState) {
+    const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
+    this.bCutPeople = device.createBuffer({ label: 'folk people cut', size: MAX_HALVES * (PERSON_FLOATS + 4) * 4, usage: VB });
+    this.bCutBeasts = device.createBuffer({ label: 'folk animals cut', size: MAX_HALVES * 128, usage: VB });
+    this.bCutHouses = device.createBuffer({ label: 'folk houses cut', size: MAX_HOUSE_HALVES * HOUSE_CUT_FLOATS * 4, usage: VB });
+    this.bCutShots = device.createBuffer({ label: 'folk thrown things cut', size: MAX_SHOT_HALVES * SHOT_CUT_FLOATS * 4, usage: VB });
+    const houseMesh = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] };
+    [this.pPeopleCut, this.pBeastsCut, this.pSmallCut, this.pHousesCut, this.pShotsCut] = await Promise.all([
+      renderPipeline(device, 'folk people cut', lay, PEOPLE_CUT, { buffers: [meshBuf, inst(3, 13, PERSON_FLOATS * 4 + 16)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'folk animals cut', lay, BEASTS_CUT, { buffers: [meshBuf, inst(3, 8, 128)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'folk birds and rabbits cut', lay, SMALL_CUT, { buffers: [meshBuf, inst(3, 8, 128)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'folk houses cut', lay, HOUSES_CUT, { buffers: [houseMesh, inst(2, 6, HOUSE_CUT_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'folk thrown things cut', lay, SHOTS_CUT, { buffers: [meshBuf, inst(3, 4, SHOT_CUT_FLOATS * 4)], targets: target, depth: depthState, cullMode: 'none' }),
+    ]);
   }
   // What lies round the villages, and villages from afar: these shaders also read the coarse world (binding 4)
   async _loadVillages(device, engine, hdrFormat, depthState, blend, over, target) {
@@ -1027,6 +1064,85 @@ export class FolkDraw {
       if (vn[2]) q.writeBuffer(this.bFences, 0, this.fences, 0, vn[2] * FENCE_FLOATS);
       if (vn[3]) q.writeBuffer(this.bSmoke, 0, this.smoke, 0, vn[3] * SMOKE_FLOATS);
     }
+    this._prepareCut(cam);
+  }
+
+  // The halves of what the Sword cut, as the cut twins draw them (nothing while there are none). People: their pose is
+  // worked out once (frozen as they were cut), then the half's turn is laid into the pose's own whole-body turn and its
+  // plane carried into the frame before it; animals: the half's turn into the row's 8 and 9 (see the twins). While the
+  // Sword warms up, each twin draws one instance in front of the eye whose plane discards every pixel.
+  _prepareCut(cam) {
+    const N = this._cutN; N[0] = N[1] = N[2] = N[3] = N[4] = 0;
+    const sw = this.sword, warm = !!(sw && sw.warm > 0) && !!this.pPeopleCut;
+    const n = Math.min(this.nCuts | 0, MAX_HALVES), nh = Math.min(this.nCutHouses | 0, MAX_HOUSE_HALVES), ns = Math.min(this.nCutShots | 0, MAX_SHOT_HALVES);
+    if (!this.pPeopleCut || (!n && !nh && !ns && !warm)) return;
+    const C = this.cuts, P = this._cutP, A = this._cutA, M = this._cutM, PF = PERSON_FLOATS, now = this.engine.time || 0;
+    let np = 0, na = 0;
+    // people
+    for (let i = 0; i < n; i++) {
+      const o = i * CUT_FLOATS; if (C[o + 47] !== 0) continue;
+      const slot = C[o + 44] | 0, sid = C[o + 45], pose = this._cutPose, po = slot * PF;
+      if (this._cutSid[slot] !== sid) {
+        const R = this._cutRow; for (let k = 0; k < CREATURE_FLOATS; k++) R[k] = C[o + k];
+        R[23] = 0;                                       // (no memory: posed afresh, once)
+        this.poser.pose(R, 0, pose, po, now); this._cutSid[slot] = sid;
+      }
+      const r = np++ * (PF + 4);
+      for (let k = 0; k < PF; k++) P[r + k] = pose[po + k];
+      // the pose's turn R0 = rotX(p0) rotZ(r0) and lunge off0, under the half's frame Mf: M = Mf R0
+      const p0 = pose[po + 12], r0 = pose[po + 13], cp = Math.cos(p0), sp = Math.sin(p0), cr = Math.cos(r0), sr = Math.sin(r0);
+      // (R0 rows: [cr, -sr, 0], [cp sr, cp cr, -sp], [sp sr, sp cr, cp])
+      const R00 = cr, R01 = -sr, R02 = 0, R10 = cp * sr, R11 = cp * cr, R12 = -sp, R20 = sp * sr, R21 = sp * cr, R22 = cp;
+      const f = o + 27;
+      for (let a = 0; a < 3; a++) {
+        const m0 = C[f + a * 3], m1 = C[f + a * 3 + 1], m2 = C[f + a * 3 + 2];
+        M[a * 3] = m0 * R00 + m1 * R10 + m2 * R20; M[a * 3 + 1] = m0 * R01 + m1 * R11 + m2 * R21; M[a * 3 + 2] = m0 * R02 + m1 * R12 + m2 * R22;
+      }
+      const s = C[o + 20] > 0 ? C[o + 20] : 1, ox = pose[po + 14], oy = pose[po + 15], oz = pose[po + 46];
+      P[r] = C[o + 24] + s * (C[f] * ox + C[f + 1] * oy + C[f + 2] * oz);
+      P[r + 1] = C[o + 25] + s * (C[f + 3] * ox + C[f + 4] * oy + C[f + 5] * oz);
+      P[r + 2] = C[o + 26] + s * (C[f + 6] * ox + C[f + 7] * oy + C[f + 8] * oz);
+      eulerYXZ(M, P, r + 3, r + 12, r + 13);
+      P[r + 14] = 0; P[r + 15] = 0; P[r + 46] = 0;
+      P[r + 4] *= C[o + 46];
+      // the plane: n_l = R0^T n_f, d_l = d_f + n_f . off0
+      const nx = C[o + 36], ny = C[o + 37], nz = C[o + 38];
+      P[r + PF] = R00 * nx + R10 * ny + R20 * nz; P[r + PF + 1] = R01 * nx + R11 * ny + R21 * nz; P[r + PF + 2] = R02 * nx + R12 * ny + R22 * nz;
+      P[r + PF + 3] = C[o + 39] + nx * ox + ny * oy + nz * oz;
+    }
+    // animals, then birds and rabbits
+    for (let fam = 1; fam <= 2; fam++) {
+      for (let i = 0; i < n; i++) {
+        const o = i * CUT_FLOATS; if (C[o + 47] !== fam) continue;
+        const r = na++ * 32, kind = Math.round(C[o + 4]);
+        for (let k = 0; k < CREATURE_FLOATS; k++) A[r + k] = C[o + k];
+        for (let k = 0; k < 9; k++) M[k] = C[o + 27 + k];
+        const s = C[o + 20] > 0 ? C[o + 20] : 1, mid = (kind === 18 ? 0.16 : kind === 16 ? 0.17 : ANIMALS[kind] ? ANIMALS[kind].body[3] : 0.5) * s;
+        eulerYXZ(M, A, r + 3, r + 9, r + 8);
+        // (turned about its middle: the origin moved so the frame's own origin is where the half's is)
+        A[r] = C[o + 24] + mid * M[1]; A[r + 1] = C[o + 25] + mid * (M[4] - 1); A[r + 2] = C[o + 26] + mid * M[7];
+        A[r + 20] = s * C[o + 46];
+        for (let k = 0; k < 8; k++) A[r + 24 + k] = C[o + 36 + k];
+      }
+      N[fam] = fam === 1 ? na : na - N[1];
+    }
+    N[0] = np;
+    const q = this.device.queue;
+    // (the warm-up: one instance each, 4 m before the eye, discarding every pixel)
+    if (warm) {
+      const wx = cam.x + (cam.dx || 0) * 4, wy = cam.y + (cam.dy || 0) * 4 - 1, wz = cam.z + (cam.dz || 1) * 4;
+      if (!N[0]) { P.fill(0, 0, PF + 4); P[0] = wx; P[1] = wy; P[2] = wz; P[4] = 1; P[PF + 3] = 1; N[0] = 1; np = 1; }
+      if (!N[1]) { A.fill(0, na * 32, na * 32 + 32); const r = na * 32; A[r] = wx; A[r + 1] = wy; A[r + 2] = wz; A[r + 4] = 11; A[r + 20] = 1; A[r + 27] = 1; N[1] = 1; na++; }
+      if (!N[2]) { const r = na * 32; A.fill(0, r, r + 32); A[r] = wx; A[r + 1] = wy; A[r + 2] = wz; A[r + 4] = 16; A[r + 20] = 1; A[r + 27] = 1; N[2] = 1; na++; }
+    }
+    if (np) q.writeBuffer(this.bCutPeople, 0, P, 0, np * (PF + 4));
+    if (na) q.writeBuffer(this.bCutBeasts, 0, A, 0, na * 32);
+    let H = this.cutHouses, S = this.cutShots, nH = nh, nS = ns;
+    if (warm && !nH) { H = this._warmH || (this._warmH = new Float32Array(HOUSE_CUT_FLOATS)); H.fill(0); H[0] = cam.x + (cam.dx || 0) * 6; H[1] = cam.y - 1; H[2] = cam.z + (cam.dz || 1) * 6; H[4] = 6; H[5] = 5; H[6] = 2.6; H[7] = 1; H[19] = 1; nH = 1; }
+    if (warm && !nS) { S = this._warmS || (this._warmS = new Float32Array(SHOT_CUT_FLOATS)); S.fill(0); S[0] = cam.x + (cam.dx || 0) * 3; S[1] = cam.y; S[2] = cam.z + (cam.dz || 1) * 3; S[6] = 1; S[7] = 1; S[11] = 1; nS = 1; }
+    if (nH) q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+    if (nS) q.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
+    N[3] = nH; N[4] = nS;
   }
 
   // What lies on the land, as drawn (see DRAW_FLOATS): the game's rows (left as they are: the grass reads them too)
@@ -1110,6 +1226,21 @@ export class FolkDraw {
       pass.drawIndexed(m.count, this._nShots); c.draws++; c.tris += this.shown[4] * this._nShots; this.stats.idxVerts += m.count * this._nShots;
     }
   }
+  // The halves of what the Sword cut (in the main pass after the folk; sword-ground's hook calls it): one draw per twin
+  // that has any
+  drawCut(pass, c) {
+    const N = this._cutN; if (!this.pPeopleCut || !(N[0] + N[1] + N[2] + N[3] + N[4]) || !this._on('folkNear')) return;
+    pass.setBindGroup(1, this._group());
+    const one = (pipe, m, buf, n, first, shown) => {
+      pass.setPipeline(pipe); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, buf); pass.setIndexBuffer(m.ib, m.format);
+      pass.drawIndexed(m.count, n, 0, 0, first); c.draws++; c.tris += shown * n;
+    };
+    if (N[0]) one(this.pPeopleCut, this.mPeople, this.bCutPeople, N[0], 0, this.shown[0]);
+    if (N[1]) one(this.pBeastsCut, this.mBeasts, this.bCutBeasts, N[1], 0, this.shown[1]);
+    if (N[2]) one(this.pSmallCut, this.mSmall, this.bCutBeasts, N[2], N[1], this.shown[2]);
+    if (N[3]) one(this.pHousesCut, this.mHouses, this.bCutHouses, N[3], 0, this.shown[3]);
+    if (N[4]) one(this.pShotsCut, this.mShots, this.bCutShots, N[4], 0, this.shown[4]);
+  }
   // The soft shadows on the ground (after the land): under each creature and house, and cast away from the sun.
   drawShadows(pass, c) {
     if (!this._nShadows || !this._on('folkNear')) return;
@@ -1156,6 +1287,6 @@ export class FolkDraw {
   destroy() {
     for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
     for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
-    for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople]) b?.destroy();
+    for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople, this.bCutPeople, this.bCutBeasts, this.bCutHouses, this.bCutShots]) b?.destroy();
   }
 }

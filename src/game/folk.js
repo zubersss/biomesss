@@ -64,6 +64,7 @@ import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN } from './villages.js';
 import { FIRE, WATER, GRAVITY, ICE } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
+import { FolkCut } from './folkcut.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 
@@ -184,6 +185,7 @@ export class Folk {
     this._evs = []; for (let i = 0; i < 32; i++) this._evs.push(newEvent()); this._nEv = 0; this._evId = 0;
     this._door = newEvent(); this._res = { seen: 0, learned: 0, blamed: 0 }; this._res2 = { seen: 0, learned: 0, blamed: 0 };
     this._wordT = 0; this._hole = null;
+    this._cut = new FolkCut(this); this._sw = null;      // the Sword's cuts through them (folkcut.js), and the Sword
     this.enabled = !!this.place;
     if (this.enabled) this._plan();
   }
@@ -316,9 +318,11 @@ export class Folk {
     this._airNow(ctx);
     this._watch(ctx, dt);
     this._sense(ctx);
+    this._sever(ctx);
+    this._bodies(dt);
     for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player);
-    for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
+    for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
     for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
     this._word(dt);
     // (what there is to say, one line at a time)
@@ -661,6 +665,13 @@ export class Folk {
     for (let k = 0; k < this._nEv; k++) this._react(this._evs[k], this._res2);
   }
 
+  // ---- the Sword (sword-things: src/game/folkcut.js): what its strokes cut this frame comes apart, then the door is told
+  _sever(ctx) { this._sw = (ctx.powers && ctx.powers.sword) || null; this._cut.sever(ctx, this._sw); }
+  // the halves of what it cut, falling apart and lying
+  _bodies(dt) { this._cut.bodies(dt, this._sw); }
+  // the ground under a creature: the land as the simulation has it, and the Sword's cuts in it
+  _ground(c, x, z) { const g = this.map.solidAt(x, z) + c.fix, sw = this._sw; return sw ? sw.floorAt(x, z, g, false) : g; }
+
   // ---- villages come to life near the player and are put away far from it
   _villages(player, sim) {
     const [ox, oz] = this.origin, map = this.map;
@@ -748,6 +759,7 @@ export class Folk {
     for (let i = this.creatures.length - 1; i >= 0; i--) this._remove(this.creatures[i], i);
     for (const s of this.shots) this.shotSlots.push(s.slot);
     this.shots.length = 0; this.herds.length = 0; this.fuelDue.length = 0; this._told.length = 0;
+    this._cut.clear();
     if (forget) { this.state.clear(); this.seen.fight = false; this.seen.village = false; }
   }
   reset() { this._clearAll(true); }
@@ -928,7 +940,7 @@ export class Folk {
       // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
       c.fix += ((d[a] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
     }
-    const ground = map.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
+    const ground = this._ground(c, c.x, c.z), surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp(wx, wz), shock = hyp(sx, sz);
     // ---- fire, water and ice on the body
     // (set alight: whether the player is to blame for it is judged now, not again while it burns on)
@@ -971,10 +983,13 @@ export class Folk {
       c.x += c.vx * dt; c.z += c.vz * dt;
       // standing in deep water it swims, its head above it
       const deep = depth > c.K.h * 0.55 * c.scale;
-      c.y = deep ? surface - c.K.h * 0.55 * c.scale : map.solidAt(c.x, c.z) + c.fix;
+      const under = this._ground(c, c.x, c.z);
+      if (!deep && under < c.y - 1 && under < map.solidAt(c.x, c.z) + c.fix - 0.5) { c.air = true; c.vy = Math.min(c.vy, 0); }      // (walked off the rim of a cut: it falls in)
+      else c.y = deep ? surface - c.K.h * 0.55 * c.scale : under;
       c.swim = deep;
     }
     this._keepOut(c);
+    if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }   // (inside a trench's walls)
     // ---- the body's look
     const sp = hyp(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
     if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
@@ -1094,7 +1109,7 @@ export class Folk {
     c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
     c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
-    const floor = this.map.solidAt(c.x, c.z) + c.fix, water = f.depth > 0.5 ? floor + f.depth : floor;
+    const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
       const hit = -c.vy;
       c.y = floor; c.air = false; c.vy = 0;
@@ -1575,6 +1590,7 @@ export class Folk {
     for (const c of this.creatures) { c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.lastX -= dx; c.lastZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq; }
     for (const h of this.houses) { h.x -= dx; h.z -= dz; h.since = this._seq; }
     for (const s of this.shots) { s.x -= dx; s.z -= dz; s.since = this._seq; }
+    this._cut.shift(dx, dz);
     for (const g of this.herds) { g.x -= dx; g.z -= dz; g.gx -= dx; g.gz -= dz; }
     for (const v of this.villages) if (v.on) { v.lx -= dx; v.lz -= dz; if (v.fx !== undefined) { v.fx -= dx; v.fz -= dz; } if (v.lastX !== undefined) { v.lastX -= dx; v.lastZ -= dz; } }
     this._pl.x -= dx; this._pl.z -= dz;
@@ -1608,6 +1624,7 @@ export class Folk {
     let m = 0; const H = draw.houses;
     if (this.enabled) for (const h of this.houses) {
       if (m >= MAX_HOUSES) break;
+      if (h.cut) continue;                                // (cut by the Sword: its halves are drawn instead)
       const o = m * HOUSE_FLOATS; m++;
       H[o] = h.x; H[o + 1] = h.y; H[o + 2] = h.z; H[o + 3] = h.yaw;
       H[o + 4] = h.w; H[o + 5] = h.d; H[o + 6] = h.hh; H[o + 7] = h.style;
@@ -1625,6 +1642,7 @@ export class Folk {
       S[o + 4] = s.dx || 0; S[o + 5] = s.dy || 0; S[o + 6] = s.dz || 1; S[o + 7] = s.stuck ? Math.max(0.06, s.fade) : 1;
     }
     draw.nShots = k;
+    if (this.enabled) this._cut.fill(draw, this._sw);
     if (this.enabled) this._fillVillages(draw, cam);
   }
   // Every planned village in sight, from its layout: the houses of those not awake (afar), and for all of them what
@@ -1684,7 +1702,7 @@ export class Folk {
       const size = (1 + Math.min(1.5, d / 4000)) * edge(d - R, reachV), fh = edge(d, reachH);
       if (v.on) {
         for (const h of v.houses) {
-          if (!h.smoke || h.seed > 0.62 || h.damage > 0.3 || h.fire > 0.2 || h.burnt > 0.3) continue;
+          if (!h.smoke || h.cut || h.seed > 0.62 || h.damage > 0.3 || h.fire > 0.2 || h.burnt > 0.3) continue;
           const c = Math.cos(h.yaw), s = Math.sin(h.yaw), sx = h.x + c * h.smoke[0] - s * h.smoke[2], sz = h.z + s * h.smoke[0] + c * h.smoke[2];
           smoke(sx, sz, h.y + h.smoke[1] - map.solidAt(sx, sz), 1, h.seed, size);
         }

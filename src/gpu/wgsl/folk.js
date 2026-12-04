@@ -1846,3 +1846,121 @@ fn sNoise(p : vec2f) -> f32 {
   return vec4f(col * a, a);
 }
 `;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The cut twins (the Sword, sword-things; DESIGN.md 9.2): the same shaders, made at load, for the halves of what the
+// Sword cut. Each takes one plane (people) or two (the rest) at the end of its row, in the body's own frame before its
+// whole-body turn (people: before the pose's pitch, roll and lunge; animals: after rearing; houses: their frame
+// before the yaw; thrown things: their frame along the shaft). The far side of each plane is discarded, exactly, per
+// pixel; with nothing culled, the inside of what is left shows through the opening, and those faces are painted flat
+// and pale (the cloth, the coat, the wood: no blood) and lit by the plane's normal, so the cut reads as a flat face.
+// Beyond the test, one change is made to the animals' text: their whole-body turn takes the row's 8 and 9 as a roll
+// and a pitch (radians) about the middle, so a half can lie any way; its legs keep the standing pose it was cut in.
+// A plane of (0, 0, 0, 1) discards everything (the warm-up's instance).
+function must(text, from, to, label) {
+  const n = text.split(from).length - 1;
+  if (n !== 1) throw new Error(`folk cut twin (${label}): expected one "${from.slice(0, 60)}", found ${n}`);
+  return text.replace(from, () => to);
+}
+// (where on the body, its own frame before the turn; the plane, keeping n.p + w < 0; the second plane, 0: none; the
+// planes' normals, world. People have one plane only.)
+const cutOut = (at, two) => `
+  @location(${at}) cutp : vec3f,
+  @location(${at + 1}) @interpolate(flat) cut : vec4f,
+  @location(${at + 2}) @interpolate(flat) cutN : vec3f,${two ? `
+  @location(${at + 3}) @interpolate(flat) cut2 : vec4f,
+  @location(${at + 4}) @interpolate(flat) cutN2 : vec3f,` : ''}
+}`;
+// the test, and the cut face: albedo of the face where this pixel shows the inside (back), else nothing
+const CUT_FS = /* wgsl */`
+  let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
+  let two = dot(v.cut2, v.cut2) > 0.0;
+  let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, two);
+  if (cd1 > 0.0 || cd2 > 0.0) { discard; }
+  let faceN = normalize(select(v.cutN, v.cutN2, two && abs(cd2) < abs(cd1)));`;
+const CUT_FS1 = /* wgsl */`
+  if (dot(v.cut.xyz, v.cutp) + v.cut.w > 0.0) { discard; }
+  let faceN = normalize(v.cutN);`;
+function cutCreatures(text, label, people) {
+  let t = text;
+  // the output: the body point and the planes
+  if (people) t = must(t, `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows\n}`,
+    `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows${cutOut(11, false)}`, label);
+  else t = must(t, `  @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)\n}`,
+    `  @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)${cutOut(9, true)}`, label);
+  if (people) {
+    t = must(t, `@location(14) i11 : vec4f) -> PVOut {`, `@location(14) i11 : vec4f, @location(15) cutA : vec4f) -> PVOut {`, label);
+    t = must(t, `  // the whole body: knocked over, tumbling, lunging, getting up\n  lp = rotX(rotZ(lp, i3.y), i3.x)`,
+      `  o.cutp = lp; o.cut = cutA; o.cutN = toWorld(rotX(rotZ(cutA.xyz, i3.y), i3.x), i0.w);
+  // the whole body: knocked over, tumbling, lunging, getting up\n  lp = rotX(rotZ(lp, i3.y), i3.x)`, label);
+    t = must(t, `@fragment fn fs(v : PVOut) -> @location(0) vec4f {`, `@fragment fn fs(v : PVOut, @builtin(front_facing) ff : bool) -> @location(0) vec4f {${CUT_FS1}
+  if (!ff) { return vec4f(shadeLit(mix(v.colA, vec3f(0.86, 0.82, 0.75), 0.55), faceN, v.world, v.lu.x, 0.02, vec3f(0.0)), 1.0); }`, label);
+  } else {
+    t = must(t, `@location(8) c5 : vec4f) -> CVOut {`, `@location(8) c5 : vec4f, @location(9) cutA : vec4f, @location(10) cutB : vec4f) -> CVOut {`, label);
+    t = must(t, `  let tilt = clamp(c2.x, 0.0, 1.0);`, `  let tilt = 0.0;`, label);
+    const turn = label === 'animals'
+      ? `  // knocked over: onto its side (the spine stays over its place); tumbling: about its middle
+  let mid = vec3f(0.0, B.w, 0.0);
+  let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
+  lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
+  lp.y -= (B.w - B.z * 0.5) * (1.0 - cos(fall));
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);`
+      : `  // knocked over: onto its side; tumbling about its middle
+  let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
+  lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
+  lp.y -= (mid.y - 0.07) * (1.0 - cos(fall));
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);`;
+    t = must(t, turn, `  o.cutp = lp; o.cut = cutA; o.cut2 = cutB;
+  o.cutN = toWorld(rotX(rotZ(cutA.xyz, c2.x), c2.y), c0.w); o.cutN2 = toWorld(rotX(rotZ(cutB.xyz, c2.x), c2.y), c0.w);
+  // (a half: rolled by the row's 8 and pitched by its 9, radians, about its middle)
+  ${label === 'animals' ? 'let mid = vec3f(0.0, B.w, 0.0);\n  ' : ''}lp = mid + rotX(rotZ(lp - mid, c2.x), c2.y); ln = rotX(rotZ(ln, c2.x), c2.y);`, label);
+    t = must(t, `@fragment fn fs(v : CVOut) -> @location(0) vec4f {`, `@fragment fn fs(v : CVOut, @builtin(front_facing) ff : bool) -> @location(0) vec4f {${CUT_FS}
+  if (!ff) { return vec4f(shadeLit(mix(v.colA, vec3f(0.84, 0.78, 0.70), 0.6), faceN, v.world, v.lu.x, 0.02, vec3f(0.0)), 1.0); }`, label);
+  }
+  return t;
+}
+export const PEOPLE_CUT = cutCreatures(PEOPLE, 'people', true);
+export const BEASTS_CUT = cutCreatures(BEASTS, 'animals', false);
+export const SMALL_CUT = cutCreatures(SMALL, 'small', false);
+function cutHouses(text) {
+  let t = text;
+  const label = 'houses';
+  t = must(t, `  @location(5) lit : f32,\n}`, `  @location(5) lit : f32,
+  @location(6) cutp : vec3f,
+  @location(7) @interpolate(flat) cut : vec4f,
+  @location(8) @interpolate(flat) cut2 : vec4f,
+  @location(9) @interpolate(flat) cutN : vec3f,
+  @location(10) @interpolate(flat) cutN2 : vec3f,
+}`, label);
+  t = must(t, `@location(5) h3 : vec4f) -> HOut {`, `@location(5) h3 : vec4f, @location(6) cutA : vec4f, @location(7) cutB : vec4f) -> HOut {`, label);
+  t = must(t, `  let wpos = h0.xyz + toWorld(q, h0.w);`, `  o.cutp = q; o.cut = cutA; o.cut2 = cutB; o.cutN = toWorld(cutA.xyz, h0.w); o.cutN2 = toWorld(cutB.xyz, h0.w);
+  let wpos = h0.xyz + toWorld(q, h0.w);`, label);
+  // (a house's faces are not wound one way: the inside is where the eye looks at a wall from within the house)
+  t = must(t, `  if (dot(n, toEye) < 0.0) { n = -n; }\n  let style = i32(v.info.x + 0.5);`, `  if (dot(n, toEye) < 0.0) { n = -n; }${CUT_FS}
+  {
+    let out = toWorld(vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5)), v.dims.w);
+    if (dot(out, F.cam.xyz - v.world) < 0.0) { return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), faceN, v.world, v.lit, 0.02, vec3f(0.0)), 1.0); }
+  }
+  let style = i32(v.info.x + 0.5);`, label);
+  return t;
+}
+export const HOUSES_CUT = cutHouses(HOUSES);
+function cutShots(text) {
+  let t = text;
+  const label = 'shots';
+  t = must(t, `  @location(3) @interpolate(flat) vis : f32,\n}`, `  @location(3) @interpolate(flat) vis : f32,
+  @location(4) cutp : vec3f,
+  @location(5) @interpolate(flat) cut : vec4f,
+  @location(6) @interpolate(flat) cut2 : vec4f,
+  @location(7) @interpolate(flat) cutN : vec3f,
+  @location(8) @interpolate(flat) cutN2 : vec3f,
+}`, label);
+  t = must(t, `@location(4) s1 : vec4f) -> SOut {`, `@location(4) s1 : vec4f, @location(5) cutA : vec4f, @location(6) cutB : vec4f) -> SOut {`, label);
+  t = must(t, `  let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;`, `  o.cutp = q; o.cut = cutA; o.cut2 = cutB;
+  o.cutN = X * cutA.x + Y * cutA.y + Z * cutA.z; o.cutN2 = X * cutB.x + Y * cutB.y + Z * cutB.z;
+  let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;`, label);
+  t = must(t, `@fragment fn fs(v : SOut) -> @location(0) vec4f {`, `@fragment fn fs(v : SOut) -> @location(0) vec4f {${CUT_FS}
+  if (dot(v.nrm, F.cam.xyz - v.world) < 0.0 && v.col.w < 0.5) { return vec4f(shadeLit(mix(v.col.rgb, vec3f(0.8, 0.72, 0.58), 0.5), faceN, v.world, 1.0, 0.02, vec3f(0.0)), 1.0); }`, label);
+  return t;
+}
+export const SHOTS_CUT = cutShots(SHOTS);
