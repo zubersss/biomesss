@@ -102,8 +102,34 @@ None needed so far.
 
 ## Measurements
 
-(filled in below as they are taken)
+- **Shaders:** sword-core changes no shader (the GPU half-plane line is sword-ground's). No pipeline, texture, buffer
+  or bind group is made; nothing is uploaded: 0 bytes a frame to the GPU, 0 passes, 0 draws. Hot stages: unchanged
+  (nothing to time; the half-plane select is timed by sword-ground).
+- **CPU, no garbage:** `node --expose-gc tools/tests/sword.test.mjs`: 600 frames of a held Flying Sword (records made
+  along the way) and 600 frames of 100 records under a rewind brush (the heal) each leave under 64 kB of heap growth
+  after GC (the test's bound; measured well under it). The meter's words are made only when they change; aimAt's
+  height function is made once.
+- **floorAt:** the 32 m buckets give the plain loop's answers on 10000 random points over 120 random records (both
+  `all` true and false). With no records it returns `ground` at once (the game's ~600 calls a frame cost nothing).
+- **Rehearsals** (software GPU): `bench-dry check` default, `&benchplace=snow`, `&benchplace=desert`: errors none.
+  `bench-dry costs`: errors none, costs check ok (2 legs, 12/12 parts, sweep). `&benchsword`: see below.
+- **Unit tests:** sword.test.mjs (all), powers.test.mjs (with the Sword lines), flight, governor, lod, makerect,
+  bench-costs (--expose-gc), move-harness --check: all pass. touch-test.cjs: ALL PASS, its new Sword run included
+  (realm switch and halo, the stroke turning the view with no direction, the edge turn > 0.3 rad, the resting cancel
+  turning the button red and striking nothing, a pass over the button striking, leaving bringing the power back).
+
+Pictures (notes/sword-core/, 1204 x 540): prairie-realm1.jpg (realm I's abilities, the slider "depth 12 m", the
+toast with the first-use hint), desert-realm2.jpg (realm II: the halo on 1 to 3, the realm button II, gold),
+desert-drawing-fov.jpg (a Heaven Splitter being drawn, the view narrowed to 0.6 x, the meter "59 m"),
+prairie-toast-struck.jpg (after the strike). The mark A -> B is the existing reticle line (kind 6, gold): thin in the
+desert picture; the cuts themselves are drawn by sword-ground.
 
 ## Left to do / not finished
 
-(filled in at the end)
+- The pictures of a cut being drawn only show the mark; faces, light and the figure's sword come with the other
+  three packages.
+- `P.clock` (wide-mist-time's `_clock`) has not landed: when it does, its `f` gains `* timeSide(b, o, x, z)` (one hook
+  line, sword-core's, at the merge) and the test line of DESIGN.md 12 is added.
+- The hints are shown with the toast when an ability is chosen (first three uses), not through `shell.hint`.
+- A sketch of the ground package (carve pass and faces, compiling, not finished) was made here before the handover
+  gave sword-ground to its own session: branch `ccr-b27f577a-uc4k9k-sword-core-groundsketch`, for reference only.
