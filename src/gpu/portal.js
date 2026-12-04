@@ -152,7 +152,7 @@ export class PortalView {
     q[75] = 2 * Math.tan(cam.fov / 2) / (sy * this.h);
     const V = this._V; q[76] = V[0]; q[77] = V[4]; q[78] = V[8]; q[80] = V[1]; q[81] = V[5]; q[82] = V[9];
     q[87] = 1000;            // (no trees drawn one by one here: the forests painted as their crowns, near ones too)
-    q.set(cam.viewProj, 432);
+    q.set(cam.viewProj, 460);
     e.device.queue.writeBuffer(this.ubo, 0, q);
   }
   // The pass that draws the view (before the main picture; cur: the cloud history this frame reads).

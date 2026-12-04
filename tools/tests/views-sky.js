@@ -1,6 +1,6 @@
 // The clouds from the ground and from the air: a tour of pictures for judging how dense and how deep they look.
 // node tools/phys.cjs tools/tests/views-sky.js --url "?place=prairie&nogov" --out shots/sky.png --w 1204 --h 540
-// ?views= any of: ground (looking out), groundup (looking up past the sun's side), sun (toward the sun), a60, a300,
+// ?views= any of: ground (looking out), groundup (looking up past the sun's side), sun (toward the sun), a60, a300, a600,
 // a1000 (flying, looking out), down1000 (looking down from 1000 m), base (just under the clouds' base), inside
 // (in the middle of the layer), above (over the tops, looking out and down), settle (a fresh history at frames 4,
 // 12, 28). ?frames= frames drawn before each
@@ -32,6 +32,7 @@ const views = {
   async sun() { await h.stand(sx, sz, sunYaw + 0.3, -0.12, 7); await still('sun'); },
   async a60() { await fly(60, yaw0, 0.15); await still('a60'); },
   async a300() { await fly(300, yaw0, 0.12); await still('a300'); },
+  async a600() { await fly(600, yaw0, 0.25); await still('a600'); },     // (regression-439: was inside a flat grey cloud)
   async a1000() { await fly(1000, yaw0, 0.08); await still('a1000'); },
   async down1000() { await fly(1000, yaw0, 0.9); await still('down1000'); },
   async base() { await fly(0, yaw0, -0.05, base - 120); await still('base'); },

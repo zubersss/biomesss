@@ -81,10 +81,11 @@ world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
-powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
+powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out); out[0] = world.wind[0]; out[1] = world.wind[1]; return out; };
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
-const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false };
+let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
+const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 let portalWait = 0;           // a moment after passing through a doorway of space before it can take the player again
 // The player's side of each doorway (m in front of it; NaN: not known yet), and of the camera's eye; the doorways'
 // count when they were taken. camVia: the doorway the player has gone through while the camera, behind them, has not
@@ -106,10 +107,10 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // weather at all and how much more the weather's cloudiness adds; what kind (0 flat layers, 0.5 heaped fair-weather
 // cumulus, 1 towers); the base over the land's mean height and how thick heaped ones grow (m); how dense.
 const CLOUDS = {
-  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650, sigma: 0.028 },
-  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, sigma: 0.032 },
-  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750, sigma: 0.030 },
-  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900, sigma: 0.03 },
+  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650 },
+  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250 },
+  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750 },
+  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900 },
 };
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
@@ -335,8 +336,10 @@ function updateWhirls(dt) {
         }
       }
     } else {
-      v.life -= dt;
-      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * dt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * dt;
+      // (a dust devil lives and wanders at the pace time runs where it is)
+      const vdt = dt * powers.timeAt(v.x, v.z).scale;
+      v.life -= vdt;
+      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * vdt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * vdt;
       v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
       if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
     }
@@ -478,7 +481,12 @@ function frame(t, interval) {
   camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
-  turnWeather(dt);
+  // (time bent over a wide area turns the world's one clock too: the weather, the waves over grass and water, what
+  // the picture sways and ripples by, the clouds' drift; see Powers._clock)
+  // (what the picture and the simulation animate by the clock goes no faster than three times, or a flicker of 13
+  // turns a second would be drawn at 30 frames a second as something else; the weather and the drifts go the whole way)
+  const pace = powers.clock.pace, shownPace = Math.max(-1.5, Math.min(3, pace)); world.pace = pace; scene.pace = shownPace;
+  turnWeather(dt * pace);
   updateWhirls(dt);
   if (powers.hole.born) { shell.toast('Black hole', 1800); events.mark('black hole'); }
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
@@ -509,6 +517,9 @@ function frame(t, interval) {
   world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals;
   const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
   for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
+  // (mist over a wide area: banks of fog, drawn as a blanket over the ground; and time bent wide, for the sky's look)
+  world.fogWide = powers.wide;
+  if (powers.wideFog(fx.mist, camera.x, camera.y, camera.z, heightAt, dt)) fx.anyFog = 1;
   { const pt = powers.portals, o = fx.portals; o.fill(0);
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
@@ -546,6 +557,10 @@ function frame(t, interval) {
   // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back
   if (folk) {
     const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap }); pageW[1] = performance.now() - tFolk;
+    // (a new fog bank up to 400 m across: those near where it was cast (a sent one rolls in there) stop and puzzle at
+    // it, once; wider is weather. Strange only,
+    // never the player's doing: harm 0 and not from the player's body, so nobody blames the player for it)
+    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = powers.reticle.x; bankWhat.z = powers.reticle.z; bankWhat.r = Math.min(p.r, 60); folk.happened(bankWhat); } }   // (the folk take anything wider than 60 m as weather and skip it: they puzzle at the part near the cast)
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }
@@ -557,7 +572,7 @@ function frame(t, interval) {
   }
   leap.how = '';
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
-  scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
+  scene.dt = 1 / 30; world.dt = 1 / 30; world.time = Math.max(0, world.time + world.dt * shownPace); world.sunDir = scene.sky.sunDir;
   hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
   const tEng = performance.now(); engine.frame(scene); { const m = engine.pageMarks; if (m && m[0] >= tEng) { pageW[3] = m[1] - m[0]; pageW[4] = m[2] - m[1]; pageW[5] = m[3] - m[2]; pageW[6] = performance.now() - m[3]; } }
 

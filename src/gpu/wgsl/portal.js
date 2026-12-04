@@ -1,5 +1,8 @@
 import { FRAME, SKY } from './common.js';
 import { PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
+import { SKY_PASS } from './terrain.js';
+// (the main sky's look under bent time, taken from its own shader so that the two skies always agree)
+const TIME_SKY = SKY_PASS.slice(SKY_PASS.indexOf('fn timeSky'), SKY_PASS.indexOf('// The sky where nothing stands'));
 // The doorways of space: the view through them and the doorways themselves.
 
 // The sky seen through a doorway (drawn into the doorway's own picture, from the eye carried through the pair): the
@@ -14,6 +17,7 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
 }
+${TIME_SKY}
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   // (its near plane is slanted onto the way out and its far plane lies past every point: two depths near the near
   // one, on this pixel's ray, give the way along it; the eye's place is not used, so the way does not turn over at
@@ -30,7 +34,7 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
       cl = mix(vec4f(0.0, 0.0, 0.0, 1.0), skyPicSmooth(uv, 0), edge);
     }
   }
-  return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
+  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
 }
 `;
 
