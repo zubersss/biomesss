@@ -2,9 +2,9 @@
 // field compares (two crossing cuts in one frame against two frames; a window move keeps a whole-map line).
 // node tools/phys.cjs tools/tests/sword-cuts.js --url "?place=prairie&nogov&nofolk&scn=oneline,splitter" --out shots/sc.png --w 1204 --h 540
 // &scn= any of: oneline splitter whole ray range path level bore void pending cross sand water rewind move
-// Before sword-core lands, the Sword is a plain stand-in object (sword-common.txt section 2) set on world.sword and
-// powers.sword, with records and events written by hand; frames are drawn by hand (the game held), so the stand-in's
-// events are seen in exactly one frame, as tick would leave them.
+// The Sword drawn here is a plain object with the fields of sword-common.txt section 2, set on world.sword (the engine
+// reads it from there; powers.sword stays the game's own), with records and events written by hand; frames are drawn
+// by hand (the game held), so each event is seen in exactly one frame, as tick leaves them.
 const prm = new URLSearchParams(location.search), E = g.engine, map = g.map, want = (prm.get('scn') || 'oneline').split(',');
 const out = { place: map.meta.id, build: document.title };
 g.pause(true); await new Promise(r => setTimeout(r, 300));
@@ -14,7 +14,7 @@ const sw = { clock: 0, realm: 1, ability: 0, active: false, warm: 0, records: ne
   fx: new Float32Array(64 * 16), nFx: 0, pose: new Float32Array([0, 0, 0, 1]), post: new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]),
   cam: new Float32Array([1, 0, 0, 0]), ward: new Float32Array(4), push: new Float32Array(2),
   floorAt: (x, z, gr) => gr, pushOut: () => 0, timeAt: () => ({ scale: 1, rewind: 0 }), cuts: () => false };
-g.world.sword = sw; if (g.powers) g.powers.sword = sw;
+g.world.sword = sw;      // (the engine reads world.sword; the game's own Sword, powers.sword, is left as it is)
 const F_REALM2 = 4, F_INFINITE = 8, F_PENDING = 16, F_JOIN_A = 32, F_JOIN_B = 64, F_RAY = 256;
 const ground = (x, z) => map.solidAt(Math.max(1, Math.min(S - 1, x)), Math.max(1, Math.min(S - 1, z)));
 // a record (DESIGN.md 3.1) at index k; returns k

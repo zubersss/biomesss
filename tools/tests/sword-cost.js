@@ -5,7 +5,7 @@
 //   main    the whole main pass ('pass: picture') with 0, 1, 10 and 100 records in view, and from inside a cleft
 //   carve   the carve pass for strokes of 60, 300 and 1500 m, a whole-map line and a whole-window Leveller
 // &swn=N frames a measure (default 30). Results are means in ms over the frames each slot ran.
-// (Before sword-core lands the Sword is a plain stand-in object set on world.sword, records written by hand.)
+// (The Sword measured is a plain object set on world.sword, which the engine reads, records written by hand.)
 const prm = new URLSearchParams(location.search), E = g.engine, T = E.timer, want = (prm.get('swc') || 'stages,main,carve').split(',');
 const N = +(prm.get('swn') || 30), out = { place: g.map.meta.id, n: N };
 if (!T) return { error: 'no timestamp-query on this device' };
@@ -34,7 +34,7 @@ const put = (k, o) => { const r = sw.records, b = k * 16; r.fill(0, b, b + 16); 
   r[b + 11] = o.a0 === undefined ? 1e4 : o.a0; r[b + 12] = o.a1 || 0; r[b + 13] = o.gold || 0; r[b + 15] = k + 1; };
 const ev = (k, type, rec) => { const e = sw.events, b = k * 24, r = sw.records, o = rec * 16; e.fill(0, b, b + 24); e[b] = type; e[b + 1] = rec; e[b + 2] = r[o + 7]; e[b + 3] = r[o + 13] ? 2 : 1;
   e[b + 4] = r[o]; e[b + 5] = r[o + 1]; e[b + 6] = r[o + 2]; e[b + 7] = r[o + 3]; e[b + 8] = r[o + 4]; e[b + 9] = r[o + 5]; e[b + 10] = r[o + 6]; e[b + 19] = r[o + 11]; e[b + 20] = r[o + 12]; e[b + 23] = r[o + 8]; };
-const setSword = on => { g.world.sword = on ? sw : undefined; if (g.powers) g.powers.sword = on ? sw : undefined; };
+const real = g.world.sword, setSword = on => { g.world.sword = on ? sw : real; };
 
 if (want.includes('stages')) {
   view(st[0], st[1], sy, 0.3, 24);
