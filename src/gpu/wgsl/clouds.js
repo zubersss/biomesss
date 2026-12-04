@@ -359,6 +359,10 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { return; }
   var odS = v.b * OD_MAX; var odK = v.a * OD_MAX;
+  // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
+  // dark grey through, its base near black)
+  let heavy = smoothstep(1.05, 1.8, f);
+  odS += 4.0 * heavy; odK += 6.0 * heavy;
   var d = 0.0;
   if (f >= 0.01) {
     // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
@@ -402,7 +406,8 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y, c.z);
+  let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y + 4.0 * heavy, c.z + 6.0 * heavy);
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
