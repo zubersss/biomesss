@@ -2,7 +2,24 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~11:25 UTC): build 551 published; reviews of clouds-new, bloom and the combined Sword running
+## NOW (2026-12-04 ~13:25 UTC): the owner cut cloud sessions to TWO; the rest paused with their work pushed
+- **The owner's words (13:20 UTC):** "Down to 2 total cloud sessions". Two child sessions at work at once (the
+  coordinator not counted). Every other session was told to commit (WIP marked "WIP, paused"), write "Where I
+  stopped" in its notes, push and wait. Nothing is lost; pick each up from its branch and notes.
+- **At work (the two):** sword-ground (session_01R5BrhzmkcfwXqo9wL726aq): its ground fixes (incl. LOD over cuts),
+  then it integrates onto -sword-all 6386222 (core 9776bf8 + things f5aa9fb already merged), takes the two open
+  things items (folk.js snaps y before pushOut; a stroke frame up to 8 ms in desert/snow) and runs the full checks.
+  clouds-new (session_01R5Bri291aY9bhnojAzJoJp): the 10 review findings (reviews/clouds-new-cec64a7.json).
+- **Paused:** bloom (fixing reviews/bloom-9854026.json), ground-grass (creek flow-gate major + house rock-cut
+  minor), water-look (ports 1-4 built, port 2's storm gate, port 5 waits for bloom), sword-things, sword-all
+  (integrator), storm (idle), wide-mist-time session (was running the Sword's behaviour/look review: partial
+  results to -review-sword-run), sword-show session (was reviewing wide-mist-time: partial results to
+  -review-wide-mist-time).
+- **In this box:** wide-mist-time review wf_18df03a8-6a6 (task wjn9jl3ox). Next here: the Sword's behaviour/look
+  lenses on the integrated head; water-look ports 1-4 review; small fixes for paused packages myself.
+- **Restart order when a place frees:** bloom (its fixes), then ground-grass (creek), then water-look.
+
+## EARLIER (2026-12-04 ~11:25 UTC): build 551 published; reviews of clouds-new, bloom and the combined Sword running
 - **Published:** build 551 (9f24196): storm, wide-water-ice, folk-weather (build 547) + storm-snow ca7c9ba.
 - **Reviews running** (one browser per agent; the 4-core box is the limit, so at most two browser-heavy reviews):
   bloom wf_88c063ba-761 (wt-bloom 8095, base f0df5ae on 8093); clouds-new wf_5484828e-cbf (wt-clouds cec64a7 on 8096,
