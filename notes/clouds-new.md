@@ -101,3 +101,18 @@ target at once; C's steam and cloud taken in full under the base and only beyond
 cloud (f > 1.4) rains out; direct sinks: heat and flame burn the column over them (strong heat all of it), a wide
 freeze makes it fall out, the black hole's core swallows it, the flyer parts it (70 m round the eye). 8 bits a
 channel, dithered before storing.
+
+### Step 2 measured
+- Reactions counted (tools/tests/cloud-react.js: the cloud in a column of 300 m (the hole's 600 m) round the power,
+  read back from the volume; prairie; the steps run mostly undrawn, so the marks map is painted on only a few frames
+  and its share is understated): no power (the drift alone) 200 -> 197 -> 186 at 0, 1, 5 s; heat 205 -> 180 -> 160;
+  black hole 243 -> 233 -> 172; a lift 195 -> 195 -> 192 (gathered cloud then only filled empty cells: changed so that
+  gathered cloud heaps what stands taller, up to 620 m more).
+- Pictures (prairie, ground, 300 m, above): varied heaps, merged masses, small ragged bits; ground shadows under the
+  clouds (the shadow map from the body); no speckle after the rim-light fix.
+- Unit tests pass (flight, powers, governor, lod, cloud-forms, bench-costs, move-harness --check: every move's arrays
+  byte-identical); new node test tools/tests/cloud-box.test.mjs (the marks' box at the wrap) passes.
+- Marks map test gaps (the cloud-marks review) fixed: no-compile.js and place-change.js ?marks fail when no mark was
+  ever live; cloud-edits.js checks the box's one-texel margin holds no mark; cloud-box.test.mjs covers the box's growth
+  and spans at the map's wrap. The gap in cloud-forms.test.mjs (marked and plain forms of the OLD march) goes with the
+  old march in step 5.
