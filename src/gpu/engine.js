@@ -212,7 +212,7 @@ export class Engine {
     this.sTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
-      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'f'),
+      L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
       L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true)]);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)

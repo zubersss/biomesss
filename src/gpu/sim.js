@@ -820,12 +820,13 @@ export class Sim {
     // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state
     // leave the marks alone? Not while a stage of theirs is switched off, nor for two runs after a wake; the water
     // not while time is bent, a portal is open, a bolt or a ring of force or a lift acts anywhere (those are rare and
-    // short: every tile is then worked in full); the marks not while any power that makes them acts.
+    // short: every tile is then worked in full); the marks not while any power that makes them acts (the water power now
+    // cuts bare ground where its flood runs fast: the marks wake while a water brush is held).
     const off = this.off, restOk = this._rest && !(off.size && (off.has('water flux') || off.has('water depth') || off.has('sand and snow') || off.has('ground state')));
     let anyWater = 0, anyIce = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) { if (b[i * 12 + 3] === 3) anyWater = 1; else if (b[i * 12 + 3] === 5) anyIce = 2; }
     const calm = !mTime && !mStrike && !light && !(u[SIM_PORTAL + 3] > 0);
-    const marks = heavy || light || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0;
+    const marks = heavy || light || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1;
     this._marksNow = marks;
     u[SIM_REST] = restOk && calm && this.wakeRuns['water depth'] === 0 ? 1 : 0;
     u[SIM_REST + 1] = restOk && this.wakeRuns['water flux'] === 0 ? 1 : 0;
