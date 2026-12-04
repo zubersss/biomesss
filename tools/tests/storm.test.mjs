@@ -75,5 +75,11 @@ press(A(50)); keep(3000);
   check('... a wind sent over the land beside it does (the first driven wind is the held one)', brushes[3] === 1 && brushes[7] === 0 && fx.push[0] > 20 && fx.push[1] === 0, Array.from(fx.push));
   input.cast.hasDir = false; letGo(); }
 
+// the benchmark ends the storms: the sky's tower and list go at once (the marks stay to fade)
+press(A(50)); keep(3000); letGo(); idle(30);
+{ const before = tower()[3]; const E2 = { skyFx: fx, _stormRef: new Float32Array(4).fill(1), _shadowRef: { ok: true } }; Engine.prototype.endStorms.call(E2);
+  check('the benchmark\'s end of the storms clears the tower and the list at once', before > 0.1 && fx.storm.every(v => v === 0) && fx.storms.every(v => v === 0) && E2._shadowRef.ok === false, { before }); }
+P.reset();
+
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

@@ -2375,9 +2375,8 @@ ${CLOUD_COMMON}
     vap += dt * take / 16.0;
     smoke += dt * fume / 16.0;
   }
-  // rain being called down: the air over that spot is loaded with water
+  // rain being called down over this spot (it loads the air with water: below)
   let call = rainCalled(pos.xz) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  cloud += call * dt;
   // vapour the air cannot hold turns to cloud; cloud in dry air turns back
   let cap = holds(pos.y);
   if (vap > cap) { let k = (vap - cap) * min(dt * 0.6, 1.0); vap -= k; cloud += k; }
@@ -2385,8 +2384,14 @@ ${CLOUD_COMMON}
   // heavy cloud rains out (the rain reaching the ground is added up by the next stage); where rain is called down
   // it rains out faster, so that what is called stays a heavy rain, not a flood (a whole-map storm settles at about
   // 0.7 mm a second, a small one at about half that over its few columns)
+  // (where rain is called, the excess and the load are stepped exactly, as e' = e x(1 - f) + call / k x f with
+  // f = 1 - exp(-k dt): the excess then settles at call / k whatever the step, so the rain is the same under fast
+  // or slow time and with the simulation in turns; with no call, as it always was)
+  let kc = 0.25 + 3.0 * call;
+  let fk = select(min(dt * 0.25, 1.0), 1.0 - exp(-dt * kc), call > 0.0);
   let heavy = max(cloud - 0.55 * (1.0 - 0.6 * call), 0.0);
-  cloud -= heavy * min(dt * (0.25 + 3.0 * call), 1.0);
+  cloud -= heavy * fk;
+  cloud += call / kc * fk;
   // sunlight: how much gets here through the cloud and smoke toward the sun
   var through = 0.0;
   let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);

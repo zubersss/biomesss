@@ -159,6 +159,8 @@ const R6 = radiusOf(0.6, LIGHTNING);
   letGo();
   const free = storms(), gp = gusts();
   check('... the sky is told what it has grown to, the life it would have if let go now, and its rain (a 169 m storm: 0.71 of a wide one\'s)', st[0].grown === 1 && st[0].secs === 120 && near(st[0].rain, 0.35 + 0.65 * (R6 - 4) / 296, 0.005) && st[0].kind === 0, st);
+  { const k = [1, 2, 3, 4, 5, 6, 7].find(i => B(i).kind === 1 && B(i).mode === GUST), above = [1, 2, 3, 4, 5, 6, 7].filter(i => i > k && B(i).kind === 0);
+    check('... its gusts take the last free brush, so that winds let go before them keep their order (the sky\'s push follows it)', k > 0 && above.length === 0, { k, above }); }
   check('let go, it stays: a storm by itself, with two minutes to live and its gusts in a brush of their own', free.length === 1 && free[0].held === 0 && free[0].s === 1 && free[0].left > 0.99 && near(free[0].secs, 120, 0.1) && B(0).kind === 0 && gp.length === 1 && near(gp[0].r, 1.5 * R6, 0.5) && P.active === -1, { free, gp, b0: B(0) });
   let later = 0; for (let i = 0; i < 30 * 60; i++) { step(); later += P.thunder.length; }
   const mid = storms();
@@ -256,6 +258,11 @@ P.reset();
   P.reset(); step();
   check('reset clears the storms and their gusts', storms().length === 0 && gusts().length === 0 && P.storms.every(v => v === 0), { st: storms(), g: gusts() }); }
 P.reset(); at(500, 470);
+{ press(LIGHTNING, 0.4); keep(5200); letGo(); let nearF = 0, n1 = 0; for (let i = 0; i < 30 * 15; i++) { step(); nearF = Math.max(nearF, P.flash); n1 += P.thunder.length; }
+  player.x = 500 + 2600; let farF = 0, n2 = 0; for (let i = 0; i < 30 * 15; i++) { step(); if (i > 10) farF = Math.max(farF, P.flash); n2 += P.thunder.length; }
+  player.x = 500;
+  check('a storm let go flashes the sky as much as before near it, and not at all from 2.5 km off (its bolts go on)', nearF > 0.8 && n1 > 3 && n2 > 3 && farF < 0.01, { nearF, farF, n1, n2 }); }
+P.reset(); at(500, 470);
 { press(LIGHTNING, 0.6); keep(1500); input.area = 1; keep(1000); const st = storms();
   check('the slider moved to the whole map while a storm is held: that one is let go where it stands, the whole map\'s is held', st.length === 2 && st.some(q => q.whole === 0 && q.held === 0 && q.x === 500) && st.some(q => q.whole === 1 && q.held === 1), st);
   letGo(); }
@@ -267,6 +274,10 @@ P.reset(); at(500, 470);
 { press(LIGHTNING, 0.4); keep(150); input.cast.hasDir = true; input.cast.dx = 0; input.cast.dy = 1; keep(300);
   check('a storm that had only just begun when the thumb slid is gone: it was the start of a chain', P.form === 'Chain lightning' && storms().length === 0, { form: P.form, st: storms() });
   letGo(); }
+P.reset(); at(500, 470);
+{ press(LIGHTNING, 0.4); keep(2000); letGo(); idle(30 * 30); const st = P._storms[0], l0 = st.left, T0 = st.T;
+  press(LIGHTNING, 0.4); keep(150); input.cast.hasDir = true; input.cast.dx = 0; input.cast.dy = 1; keep(300); input.cast.hasDir = false; letGo();
+  check('... chain lightning cast over a standing storm leaves it as it was (no new life)', P._storms.length === 1 && st.T === T0 && st.left <= l0 && st.left > l0 - 1 && st.held === false && st.x === 500, { l0, left: st.left, T0, T: st.T, x: st.x }); }
 P.reset();
 { for (const x of [300, 600, 900]) { at(x, 470); press(LIGHTNING, 0.4); keep(1000); letGo(); }
   const before = storms().map(q => Math.round(q.x)).join(); at(1200, 470); press(LIGHTNING, 0.4); keep(300); input.cast.hasDir = true; input.cast.dx = 0; input.cast.dy = 1; keep(300);
@@ -366,7 +377,7 @@ P.reset();
 press(TIME, 0.5); keep(300);
 { const b = B(0); check('time held still: slow time; barely held, a little under half the pace (0.45 .. 0.5 of it taken out)', P.form === 'Slow time' && b.kind === 16 && b.mode === 0 && b.s >= 0.45 && b.s < 0.5 && b.x === 500 && b.z === 470 && near(b.r, radiusOf(0.5, TIME), 0.1) && b.dx === 0 && b.dz === 0, b); }
 keep(3000);
-{ const b = B(0), t = P.timeAt(500, 470), far = P.timeAt(800, 470);
+{ const b = B(0), t = { ...P.timeAt(500, 470) }, far = { ...P.timeAt(800, 470) };
   check('... held long: a twentieth of the pace (0.95 taken out)', b.s > 0.94 && b.s <= 0.951 && b.last > 0.99, b);
   check('timeAt: in the middle of slow time its pace; far off as usual', near(t.scale, 1 - b.s, 0.002) && t.rewind === 0 && far.scale === 1 && far.rewind === 0, { t, far }); }
 letGo();
@@ -384,8 +395,9 @@ letGo(); check('... let go, nothing lingers', !pulses().some(b => b.kind === 16)
 r = hold(TIME, 0.5, 1500, [1, -0.5]); check('slid down but more sideways: fast forward, not rewind', r.form === 'Fast forward', r);
 idle(40);
 { const h = tap(TIME), s = pulses().find(b => b.kind === 16), R = radiusOf(0.5, TIME);
+// (timeAt hands back one object it rewrites on every call: copy what is kept)
   check('time tapped: it stops over the area', h === 'Stop time' && P.tapped === TIME && s && s.mode === 3 && near(s.s, 0.98, 0.001) && near(s.r, R, 0.1), s);
-  const mid = P.timeAt(500, 470), half = P.timeAt(500 + 0.75 * R, 470), out = P.timeAt(500 + R + 0.5, 470);
+  const mid = { ...P.timeAt(500, 470) }, half = { ...P.timeAt(500 + 0.75 * R, 470) }, out = { ...P.timeAt(500 + R + 0.5, 470) };
   check('timeAt: stopped in the middle (0.02), half of it three quarters of the way out, as usual beyond', near(mid.scale, 0.02, 0.001) && near(half.scale, 0.51, 0.01) && out.scale === 1, { mid, half, out });
   idle(73); const s2 = pulses().find(b => b.kind === 16); check('... still stopped after two and a half seconds (it does not fade)', s2 && near(s2.s, 0.98, 0.001), s2);
   idle(19); check('... and running again after three', !pulses().some(b => b.kind === 16), pulses()); }
