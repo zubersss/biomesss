@@ -67,16 +67,27 @@ Design: tools/workflows/sword/DESIGN.md 5.11, 9.1, 9.2, 9.5, 11, 12. Brief: tool
   The crown's life at the cut is the built canopy (`map.soil` channel 3 × 3.5), not X.y (the CPU never sees X).
 - **The tree twin's instance** is 80 bytes (x, z, size, own | plane | fall | plane 2 | crown life, push), not 64:
   the push of a knocked piece needed a place.
-- **Engine hook lines** (sword-ground's) and **src/game/sword.js** (sword-core's) are carried as stand-ins, each in its
-  own commit marked "stand-in, drop at merge".
+- **sword-core merged** (a3a7a64): src/game/sword.js is sword-core's own; the test drives the real Sword (events
+  written into it by hand; its floor widened by the test's shafts and shelves, since the ground is not carved yet).
+  The engine hook lines (sword-ground's) are still carried as a stand-in, in their own commit marked "stand-in, drop
+  at merge".
 
-- **Spread work.** The search for what a stroke cut among the plants is spread over frames (a copy of each event,
-  4000 plants and chunks a frame); hits are taken 256 a frame; a resting half is looked at every 8th frame.
+- **Spread work (after the coordinator's review).** The search for what a stroke cut among the plants is time-boxed:
+  a copy of each event is searched at most 0.5 ms a frame (the clock read per chunk, and every 256 plants inside a big
+  chunk of small plants, where it stops and goes on next frame); queued hits are taken at most 256 and 0.4 ms a frame;
+  the cut trees are given out in turn (no search of the pool); stumps have their own rows, written only when they
+  change, so a falling top rewrites at most 1024 rows. Trees may fall a few frames late; no frame stalls.
+- **Queued hits keep their world place.** Each queued hit carries its place in the world; when taken after the window
+  moved it is found again in the new places. A search under way when the window moves shifts its event with the
+  window and starts over on the new places. Tested on a real window move in the desert: 600 trees waiting in the
+  queue, all cut after the move, none standing.
+- **Cut trees are zeroed in map.plants.data itself** (the sizes as built kept aside in `_size0`), so sword-core's
+  `aimAt`, which reads map.plants.data, passes through cut trunks as the design says.
+- A resting half is looked at every 8th frame.
 - **Review.** One adversarial review of the diff (a separate agent) found: a cut shot could still hit the player that
   frame; the warm-up could write past the animals' rows; a split half was knocked twice by one stroke; a house half's
   second plane could keep the wrong side; planes were moved to the middle too eagerly; a cut bird was drawn perched.
-  All fixed. Its smaller points left as they are: queued tree hits are dropped when the window moves mid-queue (a
-  whole-map line across a forest while the window shifts leaves the rest standing); a shot piece's slanted cut face
+  All fixed. Its smaller points: queued tree hits dropped on a window move (fixed since, above); a shot piece's slanted cut face
   can turn a half-turn about the shaft as it tumbles through the vertical; birds' extra size in the bird shader is not
   in the halves' middle offset (up to ~0.2 m off).
 
@@ -111,9 +122,10 @@ Design: tools/workflows/sword/DESIGN.md 5.11, 9.1, 9.2, 9.5, 11, 12. Brief: tool
   per changed chunk on the frames hits are taken.
 - **CPU** (this container, noisy: numbers vary 3x run to run): the folk's frame 0.3-1.5 ms with or without 48 halves
   (the halves themselves 0.05-0.5 ms); preparing the halves' rows 0.3-0.9 ms; the frame of a crescent through 24
-  folk 1-5 ms (with the door). A whole-map line across a forest: 293 trees in the snow, 1486 in the desert (taken
-  over 5 frames); its frame 8-30 ms here, the frames after 0.1-10 ms. **Risk for the phone**: the line's frame is the
-  dearest; the search budget (4000) and the hits a frame (256) are the knobs to lower if the phone hitches.
+  folk 1-5 ms (with the door). A whole-map line across a forest (after the time-boxing, against sword-core's real
+  Sword): 518 trees in the snow, 3453 in the desert (taken over 10-12 frames); the dearest frame of the plants' work
+  0.8-1.5 ms here (SEARCH_MS 0.5 + TAKE_MS 0.4 + the uploads and rows), against 8-30 ms before. If the phone still
+  shows it, SEARCH_MS and TAKE_MS in src/gpu/plants.js are the two numbers to lower.
 - no-compile.js (prairie): PASS, 0 creations at every level. The twins compile at load and draw once while warming.
 - Unit tests (flight, powers, governor, lod, makerect, bench-costs, move-harness, folk-blame): all pass.
 - bench-dry costs: ok; check, &benchplace=snow, &benchplace=desert: errors none each.
@@ -139,7 +151,7 @@ under drifted sand (as arrows that stick are today).
 
 ## For the coordinator at the merge
 
-- Drop the two stand-in commits (src/game/sword.js: take sword-core's; src/gpu/engine.js: take sword-ground's block,
+- Drop the engine stand-in commit (src/gpu/engine.js: take sword-ground's block,
   which already calls `folk.drawCut?.(mp, c)`, `plants.drawCut?.(mp)` and `plants.cutTrees?.(scene.world.sword,
   this.map)`).
 - src/game/folk.js: my lines are few (see above); folk-blame's code untouched. One more line than the list: the shots
@@ -149,5 +161,5 @@ under drifted sand (as arrows that stick are today).
 
 ## Left open
 
-- Queued tree hits dropped on a window move (above). Halves of a creature cut while lying are drawn standing.
+- Halves of a creature cut while lying are drawn standing.
 - Shot pieces never take a second plane (they are knocked only).

@@ -604,7 +604,9 @@ function plantsCut(t) {
   return t;
 }
 export const PLANTS_CUT = plantsCut(PLANTS);
-const MAX_CUT_TREES = 512, MAX_STUMPS = 4096, MAX_HIDDEN = 8192, NEW_A_FRAME = 256, QUEUE = 16384, Q = 12, PIECE = 20;
+const MAX_CUT_TREES = 512, MAX_STUMPS = 4096, MAX_HIDDEN = 8192, NEW_A_FRAME = 256, QUEUE = 16384, Q = 14, PIECE = 20;
+// (the plants' search and the hits taken get at most these milliseconds a frame between them; the rest waits)
+const SEARCH_MS = 0.5, TAKE_MS = 0.4;
 const FALL = 1.48, FALL_T = 1.6;
 const newCutTree = () => ({ on: false, born: 0, ki: 0, i: -1, ax: 0, az: 0, y: 0, size: 1, own: 0, alive: 1, mask: 3,
   pl: new Float64Array(4), pl2: [new Float64Array(4), new Float64Array(4)], fa: new Float64Array(2), yp: new Float64Array(2),
@@ -799,8 +801,9 @@ export class Plants {
     this._hidAbs = new Float64Array(MAX_HIDDEN * 2); this._hidKi = new Int16Array(MAX_HIDDEN); this._hidI = new Int32Array(MAX_HIDDEN); this._hidT = new Float32Array(MAX_HIDDEN * 2);
     this.nHidden = 0; this._hidHead = 0;
     this._queue = new Float32Array(QUEUE * Q); this._qHead = 0; this._qN = 0;
-    this._scans = []; for (let i = 0; i < 16; i++) this._scans.push({ ev: new Float32Array(EV), ki: 0, c: 0, on: false }); this._scanHead = 0;
+    this._scans = []; for (let i = 0; i < 16; i++) this._scans.push({ ev: new Float32Array(EV), ki: 0, c: 0, on: false, wx: 0, wz: 0, i: -1 }); this._scanHead = 0;
     this._first = new Int32Array(16); this._countK = new Int32Array(16); this._nPieces = 0;
+    this._firstS = new Int32Array(16); this._countS = new Int32Array(16); this._nStumpRows = 0; this._stumpsDirty = false; this._treeHead = 0;
     this._pl3 = new Float64Array(4); this._serial = 0; this._clock = 0; this._last = 0; this._stageDirty = true; this._wp0 = NaN; this._wp1 = NaN;
     this.cutStats = { hits: 0, hidden: 0, uploads: 0, queued: 0, restored: 0 };
     this._pl = pl;
@@ -808,7 +811,11 @@ export class Plants {
   }
   // the places as drawn (sizes zeroed where cut), each kind's chunks by where they are, and which ranges to upload
   _shadow(pl) {
-    this._data = new Float32Array(pl.data);
+    // (the places themselves carry the zeroes, so that the Sword's aim (sword.aimAt) passes through cut trunks; the
+    // sizes as the map has them are kept aside, for standing them up again)
+    this._data = pl.data; const n4 = pl.data.length >> 2;
+    if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
+    for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
     let n = 0; for (const k of this.kinds) { k.chunkBase = n; n += k.chunks.length / 4; }
     this._dirtyLo = new Int32Array(n).fill(-1); this._dirtyHi = new Int32Array(n); this._dirtyList = new Int32Array(n); this._nDirty = 0;
     this._chunkStep = pl.chunk || 64;
@@ -838,7 +845,7 @@ export class Plants {
 
   // Once a frame, before drawing (sword-ground's hook): the Sword's events this frame find the trees and small plants
   // they cut; queued hits are taken (256 a frame); pieces fall; changed chunks are uploaded.
-  cutTrees(sword, map, step) {
+  cutTrees(sword, map, step, searchOnly) {
     if (!this.pCut || !this._data) return;
     this._sw = sword || null;
     // (the game's time, as the engine counts it frame by frame; a test may give the step itself)
@@ -853,10 +860,11 @@ export class Plants {
         // (the search for what it cut is spread over frames: a copy of the event, scanned a few thousand plants a frame)
         const S = this._scans[this._scanHead]; this._scanHead = (this._scanHead + 1) % this._scans.length;
         for (let j = 0; j < EV; j++) S.ev[j] = ev[o + j];
-        S.ki = 0; S.c = 0; S.on = true;
+        S.ki = 0; S.c = 0; S.i = -1; S.on = true; S.wx = (this.engine.worldPos || [0, 0])[0]; S.wz = (this.engine.worldPos || [0, 0])[1];
       }
     }
     this._scan(map);
+    if (searchOnly) return;                 // (tests: only the search, so that hits wait in the queue)
     this._takeQueue(map);
     if (sword) this._comeBack(sword, dt);
     this._fall(sword, dt);
@@ -880,10 +888,18 @@ export class Plants {
   }
   // the events' searches, oldest first, SCAN_A_FRAME plants (and chunks passed over) a frame
   _scan(map) {
-    let budget = 4000;
-    for (let n = 0; n < this._scans.length && budget > 0; n++) {
+    const wp = this.engine.worldPos || [0, 0];
+    this._deadline = performance.now() + SEARCH_MS;
+    for (let n = 0; n < this._scans.length; n++) {
       const S = this._scans[(this._scanHead + n) % this._scans.length]; if (!S.on) continue;
-      budget = this._findHits(S, map, budget);
+      // (the window moved since it began: its event moves with it, and it starts over on the new places; what it
+      // already found is in the queue, which keeps world places)
+      if (S.wx !== wp[0] || S.wz !== wp[1]) {
+        const dx = wp[0] - S.wx, dz = wp[1] - S.wz, e = S.ev;
+        e[V_X0] -= dx; e[V_Z0] -= dz; e[V_X1] -= dx; e[V_Z1] -= dz; e[12] -= dx; e[14] -= dz;
+        S.wx = wp[0]; S.wz = wp[1]; S.ki = 0; S.c = 0; S.i = -1;
+      }
+      if (this._findHits(S, map, 1e9) <= 0) return;
     }
   }
   // goes on with the search S from where it stopped; returns the budget left (S.on false once done)
@@ -895,12 +911,13 @@ export class Plants {
       const K = this.kinds[ki], tree = K.reach > 1000; if (!tree && !bushes) continue;
       const ch = K.chunks;
       for (let c = S.c; c < ch.length / 4; c++) {
-        if (budget <= 0) { S.c = c; return 0; }
-        budget--;
+        if (performance.now() > this._deadline) { S.c = c; return 0; }
         if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach) continue;
         const a = ch[c * 4], e = a + ch[c * 4 + 1];
-        budget -= e - a;
-        for (let i = a; i < e; i++) {
+        // (a big chunk of small plants is searched in parts: S.i is where it stopped)
+        if (S.i < a || S.i > e) S.i = a;
+        for (let i = S.i; i < e; i++) {
+          if (((i - a) & 255) === 255 && performance.now() > this._deadline) { S.c = c; S.i = i; return 0; }
           const size = D[i * 4 + 2]; if (size <= 0) continue;
           const x = D[i * 4], z = D[i * 4 + 1];
           if (tree) {
@@ -913,7 +930,7 @@ export class Plants {
           }
           if (this._qN >= QUEUE) { S.on = false; return budget; }
           const j = ((this._qHead + this._qN++) % QUEUE) * Q;
-          Qu[j] = ki; Qu[j + 1] = i; Qu[j + 2] = tree ? 0 : 1; Qu[j + 3] = c;
+          Qu[j] = ki; Qu[j + 1] = i; Qu[j + 2] = tree ? 0 : 1; Qu[j + 3] = c; Qu[j + 12] = x + S.wx; Qu[j + 13] = z + S.wz;
           if (tree) {
             const g = map.solidAt(x, z), pl = this._pl3;
             eventPlane(ev, k, x, g + 1.2, z, D[i * 4 + 3], pl);
@@ -927,6 +944,7 @@ export class Plants {
           }
           this.cutStats.queued++;
         }
+        S.i = -1;
       }
     }
     S.on = false;
@@ -935,11 +953,14 @@ export class Plants {
   // queued hits, at most NEW_A_FRAME a frame
   _takeQueue(map) {
     const Qu = this._queue, D = this._data, wp = this.engine.worldPos || [0, 0];
-    let taken = 0;
-    while (this._qN > 0 && taken < NEW_A_FRAME) {
+    let taken = 0; const until = performance.now() + TAKE_MS;
+    while (this._qN > 0 && taken < NEW_A_FRAME && ((taken & 3) !== 3 || performance.now() < until)) {
       const j = this._qHead * Q; this._qHead = (this._qHead + 1) % QUEUE; this._qN--;
-      const ki = Qu[j], i = Qu[j + 1], c = Qu[j + 3];
-      if (i * 4 + 2 >= D.length || D[i * 4 + 2] <= 0) continue;
+      const ki = Qu[j]; let i = Qu[j + 1], c = Qu[j + 3];
+      // (found before the window moved: found again by its place in the world)
+      const qx = Qu[j + 12] - wp[0], qz = Qu[j + 13] - wp[1];
+      if (i * 4 + 2 >= D.length || Math.abs(D[i * 4] - qx) > 0.05 || Math.abs(D[i * 4 + 1] - qz) > 0.05) { i = this._find(ki, qx, qz); if (i < 0) continue; c = this._foundC; }
+      if (D[i * 4 + 2] <= 0) continue;
       taken++;
       const x = D[i * 4], z = D[i * 4 + 1], size = D[i * 4 + 2];
       if (Qu[j + 2] === 1) {
@@ -975,8 +996,10 @@ export class Plants {
     if (taken) this._stageDirty = true;
   }
   _takeTree() {
-    let best = null;
-    for (const T of this.cutTreesList) { if (!T.on) return T; if (!best || T.born < best.born) best = T; }
+    // (given out in turn: the next free one after the last, or, all taken, the one given out longest ago)
+    const L = this.cutTreesList;
+    for (let k = 0; k < L.length; k++) { const j = (this._treeHead + k) % L.length; if (!L[j].on) { this._treeHead = (j + 1) % L.length; return L[j]; } }
+    const best = L[this._treeHead]; this._treeHead = (this._treeHead + 1) % L.length;
     // (the pool is full: the oldest top goes, and its stump joins the stumps)
     if (best.mask & 1) this._addStump(best);
     best.on = false;
@@ -987,6 +1010,7 @@ export class Plants {
     if (this.nStumps < MAX_STUMPS) this.nStumps++; else this._restoreStump(s);
     this._stumpAbs[s * 2] = T.ax; this._stumpAbs[s * 2 + 1] = T.az; this._stumpKi[s] = T.ki; this._stumpI[s] = T.i; this._stumpT[s * 2] = 0; this._stumpT[s * 2 + 1] = 0;
     this._rowOf(T, 0, this._stumpRow, s * PIECE, 0, 0);
+    this._stumpsDirty = true;
   }
   // a piece's row (window x, z as given)
   _rowOf(T, p, R, o, x, z) {
@@ -1078,33 +1102,46 @@ export class Plants {
   _bloomAt(b, x, z) { for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && b[o + 6] > 0 && hypP(x - b[o], z - b[o + 1]) < b[o + 2]) return true; } return false; }
   // its size back, as the map has it (by its place in the world: the window may have moved since)
   _restore(ki, i, ax, az) {
-    const wp = this.engine.worldPos || [0, 0], x = ax - wp[0], z = az - wp[1], D = this._pl.data;
+    const wp = this.engine.worldPos || [0, 0], x = ax - wp[0], z = az - wp[1], D = this._data;
     if (i >= 0 && i * 4 + 2 < D.length && Math.abs(D[i * 4] - x) < 0.5 && Math.abs(D[i * 4 + 1] - z) < 0.5) {
-      const c = this._chunkAt(ki, x, z); if (c >= 0) this._setSize(ki, c, i, D[i * 4 + 2]);
+      const c = this._chunkAt(ki, x, z); if (c >= 0) this._setSize(ki, c, i, this._size0[i]);
     }
   }
-  _restoreStump(s) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1]); this._stumpKi[s] = -1; }
+  _restoreStump(s) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1]); this._stumpKi[s] = -1; this._stumpsDirty = true; }
   _restoreHidden(h) { if (this._hidKi[h] >= 0) this._restore(this._hidKi[h], this._hidI[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1]); this._hidKi[h] = -1; }
 
   // the pieces' rows, by kind (one draw per kind), when anything about them changed; one discarded while warming up
   _stageCuts(sw) {
     const wp = this.engine.worldPos || [0, 0];
-    if (wp[0] !== this._wp0 || wp[1] !== this._wp1) { this._wp0 = wp[0]; this._wp1 = wp[1]; this._stageDirty = true; }
-    const warm = !!(sw && sw.warm > 0);
+    if (wp[0] !== this._wp0 || wp[1] !== this._wp1) { this._wp0 = wp[0]; this._wp1 = wp[1]; this._stageDirty = true; this._stumpsDirty = true; }
+    const warm = !!(sw && sw.warm > 0), R = this._stage, q = this.engine.device.queue;
+    // the stumps (they move only with the window): their own part of the rows, written only when they change
+    if (this._stumpsDirty) {
+      const FS = this._firstS, NS = this._countS, base = MAX_CUT_TREES * 2;
+      let n = 0;
+      for (let ki = 0; ki < this.kinds.length; ki++) {
+        FS[ki] = base + n; NS[ki] = 0;
+        if (this.kinds[ki].reach <= 1000) continue;
+        for (let s = 0; s < this.nStumps; s++) {
+          if (this._stumpKi[s] !== ki) continue;
+          const o = (base + n) * PIECE; for (let k = 0; k < PIECE; k++) R[o + k] = this._stumpRow[s * PIECE + k];
+          R[o] = this._stumpAbs[s * 2] - wp[0]; R[o + 1] = this._stumpAbs[s * 2 + 1] - wp[1]; n++;
+        }
+        NS[ki] = n - (FS[ki] - base);
+      }
+      if (n) q.writeBuffer(this.cutBuf, base * PIECE * 4, R, base * PIECE, n * PIECE);
+      this._nStumpRows = n; this._stumpsDirty = false;
+    }
     if (!this._stageDirty && !warm && !this._warmed) return;
-    const R = this._stage, F = this._first, N = this._countK;
+    const F = this._first, N = this._countK;
     let n = 0;
+    for (let ki = 0; ki < this.kinds.length; ki++) { F[ki] = 0; N[ki] = 0; }
     for (let ki = 0; ki < this.kinds.length; ki++) {
-      F[ki] = n; N[ki] = 0;
+      F[ki] = n;
       if (this.kinds[ki].reach <= 1000) continue;
       for (const T of this.cutTreesList) {
         if (!T.on || T.ki !== ki) continue;
         for (let p = 0; p < 2; p++) if (T.mask & (1 << p)) { this._rowOf(T, p, R, n * PIECE, T.ax - wp[0], T.az - wp[1]); n++; }
-      }
-      for (let s = 0; s < this.nStumps; s++) {
-        if (this._stumpKi[s] !== ki) continue;
-        const o = n * PIECE; for (let k = 0; k < PIECE; k++) R[o + k] = this._stumpRow[s * PIECE + k];
-        R[o] = this._stumpAbs[s * 2] - wp[0]; R[o + 1] = this._stumpAbs[s * 2 + 1] - wp[1]; n++;
       }
       N[ki] = n - F[ki];
     }
@@ -1114,9 +1151,10 @@ export class Plants {
       const ki = this.kinds.findIndex(k => k.reach > 1000);
       if (ki >= 0) { const u = this.engine.frameUBO.data; R.fill(0, 0, PIECE); R[0] = u[32] + 3; R[1] = u[34] + 3; R[2] = 1; R[7] = 1; R[16] = 1; F[ki] = 0; N[ki] = 1; n = 1; this._warmed = true; }
     }
-    if (n) this.engine.device.queue.writeBuffer(this.cutBuf, 0, R, 0, n * PIECE);
-    this._nPieces = n; this._stageDirty = false;
+    if (n) q.writeBuffer(this.cutBuf, 0, R, 0, n * PIECE);
+    this._nPieces = n + (this._nStumpRows || 0); this._stageDirty = false;
   }
+
   // In the main pass after the folk (sword-ground's hook): one draw per kind with cut pieces
   drawCut(pass, c) {
     this.cutDraws = 0;
@@ -1125,10 +1163,12 @@ export class Plants {
     pass.setPipeline(this.pCut); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.cutBuf); pass.setIndexBuffer(this.ib, 'uint16');
     for (let ki = 0; ki < this.kinds.length; ki++) {
-      const n = this._countK[ki]; if (!n) continue;
       const K = this.kinds[ki];
-      pass.drawIndexed(K.indexCount, n, K.firstIndex, K.baseVertex, this._first[ki]); this.cutDraws++;
-      if (c) { c.draws++; c.tris += K.indexCount / 3 * n; }
+      for (let part = 0; part < 2; part++) {
+        const n = part ? this._countS[ki] : this._countK[ki]; if (!n) continue;
+        pass.drawIndexed(K.indexCount, n, K.firstIndex, K.baseVertex, part ? this._firstS[ki] : this._first[ki]); this.cutDraws++;
+        if (c) { c.draws++; c.tris += K.indexCount / 3 * n; }
+      }
     }
   }
   // After the window moved (reload): the cut ones are found again in the new places (within 0.5 m) and zeroed
@@ -1140,8 +1180,7 @@ export class Plants {
     for (const T of this.cutTreesList) if (T.on) T.i = again(T.ki, T.ax, T.az);
     for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1]);
     for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1]);
-    // (queued hits and searches wait no longer: their places have moved)
-    this._qN = 0; for (const S of this._scans) S.on = false;
+    // (queued hits keep their places in the world and are found again when taken; searches move with the window)
     const D = this._data, q = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) { const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id]; q.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4); this._dirtyLo[id] = -1; }
     this._nDirty = 0; this._stageDirty = true;
@@ -1151,9 +1190,9 @@ export class Plants {
     if (!this.pCut || !this._pl) return;
     for (const T of this.cutTreesList) T.on = false;
     this.nStumps = 0; this._stumpHead = 0; this._stumpKi.fill(-1); this.nHidden = 0; this._hidHead = 0; this._hidKi.fill(-1); this._qN = 0; this._qHead = 0; for (const S of this._scans) S.on = false;
-    this._data.set(this._pl.data);
+    for (let i = 0, n = this._data.length >> 2; i < n; i++) this._data[i * 4 + 2] = this._size0[i];
     if (this._pl.data.byteLength) this.engine.device.queue.writeBuffer(this.inst, 0, this._pl.data);
     for (let j = 0; j < this._nDirty; j++) this._dirtyLo[this._dirtyList[j]] = -1;
-    this._nDirty = 0; this._stageDirty = true;
+    this._nDirty = 0; this._stageDirty = true; this._stumpsDirty = true;
   }
 }

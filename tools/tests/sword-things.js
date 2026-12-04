@@ -12,7 +12,7 @@ E.parts.figure = false; if (location.search.includes('nograss')) E.parts.grass =
 const EVN = 24, REC = 16;
 // ---- the stand-in Sword: records the folk stand on (shafts and level shelves), events written by hand
 const recs = [];            // { kind: 'shaft' | 'level', x, z, r, y }
-const sw = {
+const standIn = {
   clock: 0, realm: 1, ability: 0, active: false, warm: 0, records: new Float32Array(512 * REC), count: 0, gen: 0, mitre: new Float32Array(1024),
   events: new Float32Array(16 * EVN), nEvents: 0, stamps: new Float32Array(256), nStamps: 0, cloudBase: Infinity, fx: new Float32Array(64 * 16), nFx: 0,
   pose: new Float32Array([0, 0, 0, 1]), post: new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]), cam: new Float32Array([1, 0, 0, 0]), ward: new Float32Array(4), push: new Float32Array(2),
@@ -25,7 +25,13 @@ const sw = {
   },
   pushOut() { return 0; }, aimAt(c) { return c.aim; }, timeAt() { return this._t; }, cuts() { return false; },
 };
+// (with sword-core in, its own Sword is used: events are written into it by hand, and its floor is widened by the
+// test's shafts and shelves (the ground is not carved here); without it, the stand-in)
+const real = !!(g.powers.sword && g.powers.sword.events && typeof g.powers.sword.floorAt === 'function');
+const sw = real ? g.powers.sword : standIn;
+if (real) { const own = sw.floorAt.bind(sw); sw.floorAt = (x, z, ground, all) => standIn.floorAt(x, z, own(x, z, ground, all)); sw.nEvents = 0; }
 g.powers.sword = sw; g.world.sword = sw;
+out.realSword = real;
 F.cutLog = [];
 function ev(o) {
   const e = sw.events, b = sw.nEvents++ * EVN; e.fill(0, b, b + EVN);
@@ -276,12 +282,36 @@ if (want('cost')) {
   const tFind = time(() => P.cutTrees(sw, map, 1 / 30), 1); sw.nEvents = 0;
   const tNext = time(() => P.cutTrees(sw, map, 1 / 30), 1);
   let frames = 0;
-  while (P._qN > 0 && frames < 200) { P.cutTrees(sw, map, 1 / 30); frames++; }
+  let worst = Math.max(tFind, tNext); const per = [];
+  while ((P._qN > 0 || P._scans.some(S => S.on)) && frames < 400) { const t0 = performance.now(); P.cutTrees(sw, map, 1 / 30); const d = performance.now() - t0; worst = Math.max(worst, d); if (per.length < 12) per.push(+d.toFixed(2)); frames++; }
+  out.worstFrameMs = +worst.toFixed(2); out.perFrameMs = per;
   const tIdleTrees = time(() => P.cutTrees(sw, map, 1 / 30), 60);
   await h.show(2);
   out.cost = { folkUpdateMs: { noHalves: idle, cutFrame: tCut, with48Halves: full }, fillMs: fillT, prepareCutMs: prepT, halves: halves(), twinsDrawn: Array.from(E.folk._cutN),
     wholeMapLine: { findMs: tFind, nextFrameMs: tNext, trees: P.cutStats.queued - q0, framesToTake: frames + 1, uploads: P.cutStats.uploads, idleMs: tIdleTrees, pieces: P._nPieces, treeDraws: P.cutDraws },
     bytesPerFrame: { people: E.folk._cutN[0] * 208, animals: (E.folk._cutN[1] + E.folk._cutN[2]) * 128, houses: E.folk._cutN[3] * 96, shots: E.folk._cutN[4] * 64 } };
+}
+// ---- 11. A whole-map line's queued trees survive a window move: none stands whole again
+if (want('move')) {
+  const P = E.plants, wp = E.worldPos;
+  ev({ kind: 0, x0: g.player.x + 60, z0: g.player.z - 10, x1: g.player.x + 61, z1: g.player.z + 10, half: 7.5, y: 1e4, flags: 8 });
+  P.cutTrees(sw, map, 1 / 30); sw.nEvents = 0;
+  for (let i = 0; i < 40 && P._qN < 600; i++) P.cutTrees(sw, map, 1 / 30, true);
+  // what waits in the queue now (world places), and what is still being searched
+  const waiting = []; for (let n = 0; n < P._qN; n++) { const j = ((P._qHead + n) % 16384) * 14; waiting.push([P._queue[j], P._queue[j + 12], P._queue[j + 13]]); }
+  const w0 = [wp[0], wp[1]];
+  g.player.x += 380; g.player.z += 60;
+  out.hasStream = !!g.stream;
+  for (let i = 0; i < 600 && wp[0] === w0[0] && wp[1] === w0[1]; i++) { g.follow(); await new Promise(r => setTimeout(r, 50)); }
+  const moved = wp[0] !== w0[0] || wp[1] !== w0[1];
+  let frames = 0; while ((P._qN > 0 || P._scans.some(S => S.on)) && frames < 600) { P.cutTrees(sw, map, 1 / 30); frames++; }
+  let standing = 0, gone = 0, checked = 0;
+  for (const [ki, ax, az] of waiting) {
+    const x = ax - wp[0], z = az - wp[1]; if (!map.inside(x, z, 2)) { gone++; continue; }
+    const i = P._find(ki, x, z); if (i < 0) { gone++; continue; } checked++;
+    if (P._data[i * 4 + 2] > 0) standing++;
+  }
+  out.move = { moved, by: [wp[0] - w0[0], wp[1] - w0[1]], waiting: waiting.length, checked, outOfWindow: gone, standing, frames };
 }
 out.stats = F._cut.stats;
 out.garbage = 'see the node test for allocation';
