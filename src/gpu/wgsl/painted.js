@@ -1,4 +1,4 @@
-import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
+import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
@@ -1175,7 +1175,7 @@ fn grassPatch(p : vec2f) -> vec3f {
     let ry = length(vec2f(max(rdir.y, 0.0), 1.0 * sig));
     let rd = normalize(vec3f(rdir.x, max(ry, 0.004), rdir.z));
     var refl = skyBase(rd);
-    let base = F.sky[3].x - 120.0;
+    let base = F.sky[3].x - ${CLOUD_DIP}.0 + 90.0;      // (the band's floor + 90 m: about the clouds' bases)
     let reach = min(max(base - v.world.y, 50.0) / rd.y, 9000.0);
     // (the ripples break up the clouds' rims in it, as they break the sky's in a real lake)
     let hit = xz + rd.xz * reach + (w1 + w2 * 0.6) * reach * 0.10;

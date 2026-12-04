@@ -2,7 +2,7 @@
 // in the clouds over it (the map's burn rises at the stamp, the clouds read the map), a lift gathers cloud (and the
 // hole does not fade the faster for it), time turned back heals what is there, the menu's Reset clears it all (the
 // clouds stop reading it), and a gale tears cloud thin. Nothing is marked outside the box the engine paints in (and the
-// box of one heat mark is small). Pictures looking up at the clouds over the heat: before,
+// box of one heat mark is small, and its one-texel margin holds no mark). Pictures looking up at the clouds over the heat: before,
 // burnt, after Reset.
 // node tools/phys.cjs tools/tests/cloud-edits.js --url "?place=prairie&nogov&nofolk" --out shots/ce.png --w 1204 --h 540
 const E = g.engine, out = {}, N = 512, ed = E.cloudEdit;
@@ -20,7 +20,13 @@ const readEdit = async () => {
   // outside the texels marked outside it)
   let outside = 0; const inSpan = (v, r, n) => { for (let i = 0; i < n; i++) if (((v - r[i * 2]) % N + N) % N < r[i * 2 + 1]) return true; return false; };
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; if ((half[u[i * 2]] > 0 || half[u[i * 2 + 1]] > 0) && !(ed.has && inSpan(x, ed.rx, ed.nx) && inSpan(y, ed.ry, ed.ny))) outside++; }
-  return { burnMax: +bx.toFixed(3), gatherMax: +by.toFixed(3), burnt: nb, gathered: ng, live: ed.live, boundB: +ed.bx.toFixed(3), boundG: +ed.by.toFixed(3),
+  // (and the box's one-texel margin holds no mark: a stamp's whole reach lies inside the box, so its rim texels stay 0)
+  let edge = 0;
+  if (ed.has) {
+    const onRim = (v, r, n) => { for (let i = 0; i < n; i++) { const o = ((v - r[i * 2]) % N + N) % N; if (o >= r[i * 2 + 1]) continue; const first = i === 0 && o === 0, last = i === n - 1 && o === r[i * 2 + 1] - 1; if (first || last) return true; } return false; };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; if ((half[u[i * 2]] > 0 || half[u[i * 2 + 1]] > 0) && (onRim(x, ed.rx, ed.nx) || onRim(y, ed.ry, ed.ny))) edge++; }
+  }
+  return { edge, burnMax: +bx.toFixed(3), gatherMax: +by.toFixed(3), burnt: nb, gathered: ng, live: ed.live, boundB: +ed.bx.toFixed(3), boundG: +ed.by.toFixed(3),
     span: ed.has ? [ed.nx, ed.ny, ed.rx[1], ed.ry[1]] : null, outside };
 };
 // the clouds' flag each frame (r[51]: whether the march reads the map)
@@ -65,7 +71,7 @@ await h.shot('reset');
 h.brush(0, { x: hx, z: hz, r: 50, kind: 1, dx: 1, dz: 0, s: 45, mode: 0 }); await h.show(16); h.clearBrushes();
 out.gale = await readEdit();
 out.ok = out.empty.burnMax === 0 && !out.empty.live && out.flagEmpty.every(v => v === 0)
-  && out.burnt.burnMax > 0.5 && out.burnt.outside === 0 && out.lifted.outside === 0 && out.burnt.span && out.burnt.span[2] < 64 && out.burnt.live && out.flagBurnt.every(v => v === 1) && out.burnt.boundB >= out.burnt.burnMax
+  && out.burnt.burnMax > 0.5 && out.burnt.outside === 0 && out.lifted.outside === 0 && out.burnt.edge === 0 && out.lifted.edge === 0 && out.burnt.span && out.burnt.span[2] < 64 && out.burnt.live && out.flagBurnt.every(v => v === 1) && out.burnt.boundB >= out.burnt.burnMax
   && out.lifted.gatherMax > 0.1 && out.burnt.burnMax - out.lifted.burnMax < 0.015 && out.lifted.boundG >= out.lifted.gatherMax
   && out.rewound.burnMax < out.lifted.burnMax * 0.6
   && out.burntAgain.burnMax > 0.2 && out.afterReset.burnMax === 0 && out.afterReset.gatherMax === 0 && !out.afterReset.live && out.flagAfterReset.every(v => v === 0)
