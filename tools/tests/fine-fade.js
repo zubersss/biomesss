@@ -13,7 +13,8 @@ const cx = Math.floor(g.player.x / FC) + 3, cz = Math.floor(g.player.z / FC);
 const fx = (cx + 0.5) * FC, fz = (cz + 0.5) * FC;
 const texel = (((cz % FN) + FN) % FN) * FN + (((cx % FN) + FN) % FN);
 const readAt = async () => { const d = await h.read('Fi'); return { tread: +d[texel * 4].toFixed(4), brushed: +d[texel * 4 + 3].toFixed(4) }; };
-const wind = await h.read('Wind'); const wc = h.cell(g.player.x, g.player.z); out.localWind = +Math.hypot(wind[wc * 4], wind[wc * 4 + 1]).toFixed(2);
+const wind = await h.read('wind'); const nw = Math.round(Math.sqrt(wind.length / 4)), wcs = g.map.n * g.map.cell / nw;
+const wc = Math.floor(g.player.z / wcs) * nw + Math.floor(g.player.x / wcs); out.localWind = +Math.hypot(wind[wc * 4], wind[wc * 4 + 1]).toFixed(2);
 // one step with the foot down at the texel's centre (h.run steps the game paused: main.js does not move the foot)
 g.player.onGround = true; g.world.footX = fx; g.world.footZ = fz; g.world.footDown = 1;
 await h.run(1);
