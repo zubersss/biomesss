@@ -174,3 +174,51 @@ under drifted sand (as arrows that stick are today).
 
 - Halves of a creature cut while lying are drawn standing.
 - Shot pieces never take a second plane (they are knocked only).
+
+
+## Review 1 of the combined Sword (tools/workflows/sword/review-1/things.json): what was done
+
+Branch ccr-b27f577a-uc4k9k-sword-fix-things, cut from -sword-all fd9fc66. All 16 findings fixed; none judged wrong.
+
+- **things-1 (major)** The cut-tree pool is 1024 trees now, and a full pool takes a new tree only once the oldest has
+  come to rest; until then the hit waits in the queue (16384). The oldest's first piece joins the stumps at its final
+  angle (a stump, or a half lying where it fell). Test `pool` (snow, 24 whole-map lines, 1098-1520 trees): pool 1024,
+  the rest in the stumps all lying at their final angle, none frozen upright.
+- **things-2 (major)** A stroke reaching a half that has not finished coming apart keeps its own fall: the earlier
+  push is folded into where it starts, and the new push and turn are added on top; only a half at rest is baked.
+  Test `knock2`: a second half-12 line 0.1 s after the first: both halves toppled (up axis 0.12, mode 3).
+- **things-4, spec-4 (major)** Waking houses stand on the Sword's floor: where the ground under a house has gone down
+  more than a metre it stands on it as rubble; where its corners differ by more than 3.5 m (a cleft under it) it is
+  gone. Cuts through villages asleep in the window are written into what befell them (their houses' damage), so the
+  far drawing leaves those houses out and waking shows them broken. Caveat (from the sceptic): floorAt forgets
+  records folded or healed, while the field keeps the carve. Test `wake`: a house planed to rubble comes back on the
+  shelf after its village sleeps and wakes; a Leveller over a village asleep breaks its 5 houses.
+- **integration-01 (major)** Every record keeps its plant's size as built (cut trees, stumps, hidden plants); Reset,
+  rewind and bloom give that back, and a window move gives it back to the sizes kept aside. Test `reset` (desert,
+  a real window move with the cut trees still inside): built 0.7 and 1.0; after the move 0 and 0 (still cut);
+  rewind 0.7; Reset 0.7 and 1.0.
+- **things-3** A thin stroke (a line under half 1.2 m, a dash) cuts a house only where its plane crosses the box; a
+  shaft's plane is moved through the house's middle.
+- **things-5** A resting half's age is counted once (lies the full 10 minutes).
+- **things-6** When the stumps (4096) or hidden plants (8192) wrap, the oldest is forgotten and stays cut.
+- **things-7** A second cut through a house half, a stump or a lying top makes a piece of its far side (where the pool
+  has room; else trimmed), each pushed its own way. The plane is carried into a fallen piece's own frame.
+- **things-8** Folk hiding in a house that is cut are cut with it.
+- **things-10** A level plane is never moved (a cut at the ankles stays at the ankles).
+- **things-11** Level stumps draw only their trunk and roots (the first indices of each tree mesh): the desert's palm
+  stump draws 261 indices, not its whole 1185 (a pine's 81 of 186, a thorn's 75 of 264). Pieces in flight (at most 2048) still draw the whole mesh; the cut twin
+  keeps the trees' let-go, so far ones collapse before raster. No CPU view cull of the rows (they are written only
+  when they change); left as is.
+- **integration-03** engine passes the counter: `this.plants.drawCut?.(mp, c)` (one line in engine.js).
+- **integration-04** gpu/folk.js drawCut makes no closure (a method).
+- **spec-9** Folk lying down are hit as high as they are broad, not as they stand; a person lying is drawn in its own
+  knocked-over pose (the pose is frozen with it, the plane carried through it exactly); an animal lying is turned on
+  its side about its middle (the side it was lying on cannot be read on the CPU, so it may lie on the other side
+  once cut); lying halves only part, they do not topple.
+- **spec-8** left alone, as asked (the clouds' cut waits for the new clouds).
+
+Checked after: all parts of sword-things.js pass against the real Sword (snow; and prairie, desert for the new
+parts); no-compile with cuts (`&nocompile`: every creating call of the device counted while every cut part is drawn;
+prairie: none; the window-move parts create the stream's own kept pieces, as any move does); bench-dry costs ok;
+check, &benchplace=snow, &benchplace=desert, &benchsword: errors none; unit tests pass. Costs on the stroke's frame:
+0.6 ms prairie, 0.7-8 ms desert and snow typical warm (outliers with the control loop's pauses); first stroke 4-5 ms.
