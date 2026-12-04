@@ -700,9 +700,14 @@ fn grassPatch(p : vec2f) -> vec3f {
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
   var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
+  var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   {
     var gr = 0.0;
-    if (winRead) { gr = textureSampleLevel(tGr, sLin, uv, 0.0).x; }
+    if (winRead) {
+      gr = textureSampleLevel(tGr, sLin, uv, 0.0).x;
+      let mapGr = textureLoad(tKind, clamp(vec2i(uv * F.map.z), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).g;
+      grown = smoothstep(0.02, 0.1, gr - mapGr) * (1.0 - wkM);
+    }
     let gk = mix(gr, farTall, wkM);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
@@ -743,7 +748,7 @@ fn grassPatch(p : vec2f) -> vec3f {
       }
       let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -829,8 +834,11 @@ fn grassPatch(p : vec2f) -> vec3f {
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
       // (but where bloom has grown them past any meadow of the map (over 1), they are a carpet in their own colours)
-      let carpet = smoothstep(1.0, 1.35, B.x);
-      if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65 + 0.3 * carpet); }
+      // (seen from afar the carpet's three colours run together and soften: their drifts with hard edges read as
+      // camouflage from a few hundred metres)
+      let carpet = smoothstep(1.0, 1.35, B.x) * (1.0 - 0.45 * smoothstep(0.6, 4.0, px));
+      if (kind == 0 && carpet > 0.0) { fcol = mix(fcol, (c0 + c1 + c2) / 3.0, 0.45 * carpet); }
+      if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65 + 0.2 * carpet); }
       var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(mix(0.24, 0.75, carpet), 1.0, kind > 0);
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
@@ -899,9 +907,10 @@ fn grassPatch(p : vec2f) -> vec3f {
       // none under water or ice, or where they were torn out
       cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
       // (on ice only those bloom keeps open: frost-bitten under it they are gone)
-      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z * B.w)) * (1.0 - clamp(E.w, 0.0, 1.0));
-      // (none on cliffs, fresh rock walls, chasms; on bare rock only where bloom grew them: the map grew none there)
-      cover *= (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
+      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z * smoothstep(0.5, 0.9, B.w))) * (1.0 - clamp(E.w, 0.0, 1.0));
+      // (none on cliffs, fresh rock walls, chasms; rock hides the map's own, not what bloom grew there: bloom raises the
+      // grass wherever it raises the flowers, so the grass says which)
+      cover *= (1.0 - rockAmt * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
   }

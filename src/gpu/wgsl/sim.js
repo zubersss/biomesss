@@ -1705,7 +1705,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       }
       // (motes of growth only where it is still growing: they glitter at the spreading front and die away as the flowers
       // fill in; left on over a field in full bloom they read as a pale disc laid on the land)
-      if (motes > 0.0) { motes *= 1.0 - smoothstep(0.3, 0.75, textureSampleLevel(tB, sLin, uv, 0.0).x); }
+      if (motes > 0.0) { motes *= (1.0 - smoothstep(0.3, 0.5, textureSampleLevel(tB, sLin, uv, 0.0).x)) * (1.0 - step(0.05, sf.y)); }
       // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
       if (U.portal[0].w > 0.0) {
@@ -1948,7 +1948,9 @@ ${FLORA}
   // bloom grows flowers and grass wherever it is cast, on any ground but open water (sand, rock, snow, ice, a dry lake,
   // burnt ground, a street); its rim wanders (a noise some 20 m across lets it in further here, less there)
   var bloom = 0.0;
-  if (U.more.z > 0.0) { bloom = growAt(q); if (bloom > 0.0) { bloom *= smoothstep(0.0, 0.3, bloom + (vnoise(q / 19.0) - 0.5) * 0.45); } }
+  // (its noises in world metres, on FLORA's integer hash: they stay put as the window moves, with no seam anywhere)
+  let wq = q + U.world.xy;
+  if (U.more.z > 0.0) { bloom = growAt(q); if (bloom > 0.0) { bloom *= smoothstep(0.0, 0.3, bloom + (flNoise(wq / 19.0, 33u) - 0.5) * 0.45); } }
   let tq = timeAt(q); TS = tq.x;
   // (most of the map grows neither flowers nor grass, and nothing is making them grow there: nothing to work out)
   if (b0.x <= 0.004 && g0 <= 0.004 && bloom <= 0.0 && orig.w <= 0.0 && orig.z <= 0.0 && tq.y <= 0.0) { textureStore(oB, p, vec4f(0.0)); textureStore(oGr, p, vec4f(0.0)); return; }
@@ -1981,7 +1983,7 @@ ${FLORA}
   let Tamb = max(U.b.y - U.b.z * max(textureLoad(tH, p, 0).r, 0.0), -40.0);
   let bite = min(0.5, Tamb - 8.0);
   frost = clamp(frost + (smoothstep(bite, bite - 14.0, s.y) * 0.9 - smoothstep(bite, bite + 4.0, s.y) * 0.07) * dt, 0.0, 1.0);
-  frost = max(frost, smoothstep(0.03, 0.25, v.z));                // under ice
+  frost = max(frost, smoothstep(0.03, 0.25, v.z) * (1.0 - smoothstep(0.0, 0.05, bloom)));   // under ice (not while bloom works there)
 
   // ---- left in peace they come back
   let calm = step(tear, 0.001) * (1.0 - smoothstep(0.25, 0.5, scorch)) * (1.0 - smoothstep(0.2, 0.5, frost));
@@ -2007,14 +2009,20 @@ ${FLORA}
     let open = 1.0 - smoothstep(0.05, 0.3, v.w);
     let thrive = (1.0 + 0.6 * s.x) * (1.0 - smoothstep(0.02, 0.1, s.w));
     let k = min(1.0, dt * bloom * 3.5 * thrive) * open;
-    let pn = vnoise(q / 9.0) * 0.55 + vnoise(q / 35.0 + 7.3) * 0.45;
+    let pn = flNoise(wq / 9.0, 30u) * 0.55 + flNoise(wq / 35.0, 31u) * 0.45;
     // (in its fullest patches past what any meadow of the map holds (1): a carpet of flowers, painted as one from afar)
     grow = mix(grow, max(grow, max(orig.z, 0.5 + 0.9 * smoothstep(0.2, 0.75, pn))), k);
     // (knee to waist high, as a meadow's: at the top of its range (over 0.55) grass stands head high with pale seed
     // heads, the prairie's tallest; grown so over a whole area it read from above as a pale disc, and from the
     // ground as a wall the flowers were lost in)
-    grass = mix(grass, max(grass, 0.28 + 0.34 * smoothstep(0.15, 0.8, 1.0 - pn * 0.7 - vnoise(q / 5.0 + 3.1) * 0.3)), k * 0.8);
+    grass = mix(grass, max(grass, 0.28 + 0.34 * smoothstep(0.15, 0.8, 1.0 - pn * 0.7 - flNoise(wq / 5.0, 32u) * 0.3)), k * 0.8);
     petals = mix(petals, 1.0, k); scorch = scorch * (1.0 - k); frost = frost * (1.0 - k);
+  }
+  // ---- what bloom grew past the map's own, in ground below freezing, once bloom has let go: the frost takes it
+  // (a snowfield's flowers are bitten within half a minute and die back over a few minutes to what the map had)
+  if (bloom <= 0.0 && s.y < 0.0 && grow > orig.z + 0.02) {
+    frost = min(frost + dt * 0.05, 1.0);
+    grow -= (grow - orig.z) * dt * 0.01 * frost; grass -= max(grass - orig.w, 0.0) * dt * 0.01 * frost;
   }
   // ---- rewind: flowers and grass go back to how they were when the map was made
   if (tq.y > 0.0) {
@@ -2150,7 +2158,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? '0.5, 14.0' : '0.3, 7.0'}, rim);
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
-  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z));    // torn out; under water or ice
+  scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
   ${giant ? '' : 'scale *= 1.0 - bare;'}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after

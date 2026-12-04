@@ -452,18 +452,39 @@ export class Flowers {
       if (r > nb * B * 1.5) { if (!this._all) { for (let i = 0; i < g.length; i++) g[i] |= mark; this._all = true; this.anyGrown = true; } continue; }
       // (a strip: the slid form works from where it started to where it is)
       const x0 = brushes[k + 8] || x, z0 = brushes[k + 9] || z;
-      const lo = [Math.min(x, x0) - r, Math.min(z, z0) - r], hi = [Math.max(x, x0) + r, Math.max(z, z0) + r];
-      for (let j = Math.max(0, Math.floor(lo[1] / B)); j <= Math.min(nb - 1, Math.floor(hi[1] / B)); j++)
-        for (let i = Math.max(0, Math.floor(lo[0] / B)); i <= Math.min(nb - 1, Math.floor(hi[0] / B)); i++) {
-          const cx = (i + 0.5) * B, cz = (j + 0.5) * B;
-          // distance from the block's middle to the segment from where it started to where it is
-          const sx = x - x0, sz = z - z0, l2 = sx * sx + sz * sz, t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * sx + (cz - z0) * sz) / l2)) : 0;
-          const ex = cx - (x0 + sx * t), ez = cz - (z0 + sz * t);
-          if (ex * ex + ez * ez <= r * r) { g[j * nb + i] |= mark; this.anyGrown = true; }
-        }
+      // the blocks whose middles lie within r of the segment: on each row of blocks they are one span (the shape is
+      // convex), found from the nearest block outward by halving; the span is filled at once (the array only ever
+      // holds `mark`). Some hundred steps a row at most, whatever the size, instead of testing every block of the box.
+      const sx = x - x0, sz = z - z0, l2 = sx * sx + sz * sz, r2 = r * r;
+      const inside = (i, cz) => {
+        const cx = (i + 0.5) * B, t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * sx + (cz - z0) * sz) / l2)) : 0;
+        const ex = cx - (x0 + sx * t), ez = cz - (z0 + sz * t); return ex * ex + ez * ez <= r2;
+      };
+      const j0 = Math.max(0, Math.floor((Math.min(z, z0) - r) / B)), j1 = Math.min(nb - 1, Math.floor((Math.max(z, z0) + r) / B));
+      for (let j = j0; j <= j1; j++) {
+        const cz = (j + 0.5) * B;
+        // (the nearest point of the segment to this row's line, and the block under it)
+        const t = l2 > 0 && sz !== 0 ? Math.max(0, Math.min(1, (cz - z0) / sz)) : (Math.abs(cz - z0) < Math.abs(cz - z) ? 0 : 1);
+        const im = Math.max(0, Math.min(nb - 1, Math.floor((x0 + sx * t) / B)));
+        if (!inside(im, cz)) continue;
+        let lo = Math.max(0, Math.floor((Math.min(x, x0) - r) / B)), hi = im;          // leftmost inside: in (lo-1, hi]
+        if (inside(lo, cz)) hi = lo; else while (hi - lo > 1) { const m = (lo + hi) >> 1; if (inside(m, cz)) hi = m; else lo = m; }
+        const a = hi;
+        lo = im; hi = Math.min(nb - 1, Math.floor((Math.max(x, x0) + r) / B));          // rightmost inside: in [lo, hi+1)
+        if (inside(hi, cz)) lo = hi; else while (hi - lo > 1) { const m = (lo + hi) >> 1; if (inside(m, cz)) lo = m; else hi = m; }
+        g.fill(mark, j * nb + a, j * nb + lo + 1); this.anyGrown = true;
+      }
     }
   }
 
+  // Marks the blocks of a square of land (window metres: corner x, z, side s) as grown: a piece of land kept while
+  // the window was away came back with flowers or grass on it.
+  markRect(x, z, s) {
+    if (!this.grown) return;
+    const B = this.block, nb = this.nb, mark = 1 | (1 << GRASS_KIND), i0 = Math.max(0, Math.floor(x / B)), i1 = Math.min(nb - 1, Math.floor((x + s - 0.01) / B));
+    for (let j = Math.max(0, Math.floor(z / B)); j <= Math.min(nb - 1, Math.floor((z + s - 0.01) / B)); j++) if (i1 >= i0) this.grown.fill(mark, j * nb + i0, j * nb + i1 + 1);
+    this.anyGrown = true;
+  }
   // The window has moved by (dx, dz) m: so does where bloom has grown things (what comes in has none).
   shift(dx, dz) {
     if (!this.grown) return;
