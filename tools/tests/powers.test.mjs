@@ -1,6 +1,6 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, sizeLabel, WHOLE, WIDE, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
+import { Powers, radiusOf, sizeLabel, WHOLE, WIDE, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
@@ -123,7 +123,7 @@ P.reset(); at(500, 470);
 
 // ---- the storm power (LIGHTNING inside the code)
 // the storms as the sky and the simulation are told them
-const storms = () => { const o = []; for (let k = 0; k < STORM.most; k++) { const j = k * STORM_FLOATS, a = P.storms; if (a[j + 3] > 0) o.push({ x: +a[j].toFixed(2), z: +a[j + 1].toFixed(2), r: +a[j + 2].toFixed(1), s: +a[j + 3].toFixed(3), age: +a[j + 4].toFixed(2), left: +a[j + 5].toFixed(3), held: a[j + 6], whole: a[j + 7] }); } return o; };
+const storms = () => { const o = []; for (let k = 0; k < STORM_SLOTS; k++) { const j = k * STORM_FLOATS, a = P.storms; if (a[j + 3] > 0) o.push({ x: +a[j].toFixed(2), z: +a[j + 1].toFixed(2), r: +a[j + 2].toFixed(1), s: +a[j + 3].toFixed(3), grown: +a[j + 4].toFixed(3), age: +a[j + 5].toFixed(2), left: +a[j + 6].toFixed(3), secs: +a[j + 7].toFixed(1), held: a[j + 8], whole: a[j + 9], rain: +a[j + 10].toFixed(3), kind: a[j + 11] }); } return o; };
 const gusts = () => [0, ...ALL].map(B).filter(b => b.kind === 1 && b.mode === GUST);
 const R6 = radiusOf(0.6, LIGHTNING);
 { let strikes = 0, s1 = 0, m1 = 0; press(LIGHTNING, 0.6);
@@ -135,12 +135,13 @@ const R6 = radiusOf(0.6, LIGHTNING);
   check('... its gusts are the held brush: a wind over half as wide again, marked as a storm\'s', g.kind === 1 && g.mode === GUST && near(g.r, 1.5 * R6, 0.5) && g.s >= 5 && g.s <= 25 && g.last === 0.3, g);
   letGo();
   const free = storms(), gp = gusts();
-  check('let go, it stays: a storm by itself, with two minutes to live and its gusts in a brush of their own', free.length === 1 && free[0].held === 0 && free[0].s === 1 && free[0].left > 0.99 && B(0).kind === 0 && gp.length === 1 && near(gp[0].r, 1.5 * R6, 0.5) && P.active === -1, { free, gp, b0: B(0) });
+  check('... the sky is told what it has grown to, the life it would have if let go now, and its rain (a 169 m storm: 0.71 of a wide one\'s)', st[0].grown === 1 && st[0].secs === 120 && near(st[0].rain, 0.35 + 0.65 * (R6 - 4) / 296, 0.005) && st[0].kind === 0, st);
+  check('let go, it stays: a storm by itself, with two minutes to live and its gusts in a brush of their own', free.length === 1 && free[0].held === 0 && free[0].s === 1 && free[0].left > 0.99 && near(free[0].secs, 120, 0.1) && B(0).kind === 0 && gp.length === 1 && near(gp[0].r, 1.5 * R6, 0.5) && P.active === -1, { free, gp, b0: B(0) });
   let later = 0; for (let i = 0; i < 30 * 60; i++) { step(); later += P.thunder.length; }
   const mid = storms();
   check('... a minute later it is still at full strength, where it was made (no wind), and has gone on striking (a bolt every second and a half or so)', mid.length === 1 && mid[0].s === 1 && near(mid[0].left, 0.5, 0.01) && mid[0].x === 500 && mid[0].z === 470 && later > 25 && later < 75 && near(mid[0].age, 66, 0.5), { mid, later });
   idle(30 * 36); const weak = storms();
-  check('... over the last two fifths of its life it weakens (24 s from its end: half strength)', weak.length === 1 && near(weak[0].s, 0.5, 0.02) && near(weak[0].left, 0.2, 0.01), weak);
+  check('... over the last two fifths of its life it weakens (24 s from its end: half strength; what it had grown to is kept, its rain falls with it)', weak.length === 1 && near(weak[0].s, 0.5, 0.02) && near(weak[0].left, 0.2, 0.01) && near(weak[0].secs, 24, 0.5) && weak[0].grown === 1 && near(weak[0].rain, 0.5 * st[0].rain, 0.01), weak);
   idle(30 * 23); const last = storms(), gl = gusts();
   check('... its gusts die away with it', last.length === 1 && last[0].s < 0.03 && gl.length === 1 && gl[0].s < 3, { last, gl });
   idle(40);

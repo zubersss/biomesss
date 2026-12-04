@@ -99,12 +99,22 @@ const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // spa
 // last `fade` of that. near: a wide storm's bolts mostly come down within this far of a player standing under it
 // (m). drift: the share of the wind's speed it moves at (a small one less: it stays near where it was made).
 export const STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, near: 220, drift: 0.3 };
-// A storm as the sky and the simulation are told it (Powers.storms): x, z (window m; the whole map's: its middle),
-// radius (m; the whole map's: 1e5), strength 0..1 (0: none) | age (s), the share of its life left 0..1 (1 while
-// held), 1 while held, 1 if it is the whole map's.
-export const STORM_FLOATS = 8;
+// The storms as the sky and the simulation are told them (Powers.storms): STORM_SLOTS slots of STORM_FLOATS numbers,
+// rewritten every frame. Slots 0..2 are the storms (oldest first); slot 3 is kept for the Water power's wide rain (a
+// rain without bolts or gusts: kind 1). A slot whose strength is 0 is empty. Each: x, z (window m; the whole map's:
+// its middle), radius (m; the whole map's: 1e5), strength now 0..1, grown 0..1 (the strength it was built to: held,
+// as strength; let go, what it was let go with), age (s), the share of its life left 0..1 (1 while held), its life
+// left (s; held: the life it would have if let go now), 1 while held, 1 if it is the whole map's, its rain 0..1 (the
+// call the simulation gets: strength x STORM_RAIN by size), kind (0 a storm, 1 rain only). See notes/storm.md,
+// "Interface for the clouds".
+export const STORM_FLOATS = 12, STORM_SLOTS = 4;
+// a storm's rain by its size: a few metres a shower (the first figure), from 300 m up all of it (the second)
+export const STORM_RAIN = [0.35, 1];
+export const stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
 export const GUST = 0.25;                        // the mode of a storm's wind brush (see the brushes above)
 const rnd = () => Math.random();
+// the seconds a storm of strength s lives once let go
+const stormLife = s => STORM.life[0] + (STORM.life[1] - STORM.life[0]) * clamp((s - STORM.low) / (1 - STORM.low), 0, 1);
 // a power's area: full strength over its inner half, nothing at its rim (as the simulation has it)
 const areaOf = (d, r) => 1 - smoothstep(0.5, 1, d / Math.max(r, 0.01));
 
@@ -139,7 +149,7 @@ export class Powers {
     this._next = 0;                           // seconds until the next puff of mist
     // the storms (see STORM): as the sky and the simulation are told them; the storms themselves, oldest first; the
     // one being held
-    this.storms = new Float32Array(STORM.most * STORM_FLOATS); this._storms = []; this._held = null;
+    this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS); this._storms = []; this._held = null;
     this.skyWind = null;                      // the weather's own wind, m/s: () => [x, z] (the game sets this): storms drift with it
     this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
@@ -158,7 +168,7 @@ export class Powers {
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
     for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder, ...this._storms]) { o.x -= dx; o.z -= dz; }
-    for (let i = 0; i < STORM.most; i++) { this.storms[i * STORM_FLOATS] -= dx; this.storms[i * STORM_FLOATS + 1] -= dz; }
+    for (let i = 0; i < STORM_SLOTS; i++) { this.storms[i * STORM_FLOATS] -= dx; this.storms[i * STORM_FLOATS + 1] -= dz; }
     if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
   }
@@ -285,7 +295,7 @@ export class Powers {
   // Let go, a storm lives on by itself, the longer the stronger it was built.
   _letGo(st) {
     st.held = false; st.top = st.s;
-    st.T = st.left = STORM.life[0] + (STORM.life[1] - STORM.life[0]) * clamp((st.s - STORM.low) / (1 - STORM.low), 0, 1);
+    st.T = st.left = stormLife(st.s);
     if (this._held === st) this._held = null;
   }
   // Each storm runs its course. One let go drifts with the wind (the weather's, and the winds the powers drive
@@ -369,7 +379,9 @@ export class Powers {
     const o = this.storms; o.fill(0);
     for (let k = 0; k < L.length; k++) {
       const st = L[k], j = k * STORM_FLOATS;
-      o[j] = st.x; o[j + 1] = st.z; o[j + 2] = st.r; o[j + 3] = st.s; o[j + 4] = st.age; o[j + 5] = st.held ? 1 : clamp(st.left / st.T, 0, 1); o[j + 6] = st.held ? 1 : 0; o[j + 7] = st.whole ? 1 : 0;
+      o[j] = st.x; o[j + 1] = st.z; o[j + 2] = st.r; o[j + 3] = st.s; o[j + 4] = st.held ? st.s : st.top; o[j + 5] = st.age;
+      o[j + 6] = st.held ? 1 : clamp(st.left / st.T, 0, 1); o[j + 7] = st.held ? stormLife(st.s) : Math.max(0, st.left);
+      o[j + 8] = st.held ? 1 : 0; o[j + 9] = st.whole ? 1 : 0; o[j + 10] = stormRain(st.r, st.s); o[j + 11] = 0;
     }
   }
 

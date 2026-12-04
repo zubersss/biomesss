@@ -47,7 +47,7 @@ const ground = async (x, z) => {
   let vol = 0; for (let i = 0; i < D.length; i++) vol += D[i];
   return { wetHere: +S4[k * 4].toFixed(2), wetShare: +(wet / n).toFixed(3), water_m3: Math.round(vol * g.map.cell * g.map.cell) };
 };
-const state = () => ({ storms: Array.from(P.storms).map(v => +v.toFixed(2)).filter((v, i) => P.storms[(i >> 3) * 8 + 3] > 0), tower: Array.from(E.skyFx.storm).map(v => +v.toFixed(2)),
+const state = () => ({ storms: Array.from(P.storms).map(v => +v.toFixed(2)).filter((v, i) => P.storms[Math.floor(i / 12) * 12 + 3] > 0), tower: Array.from(E.skyFx.storm).map(v => +v.toFixed(2)),
   brushes: [0, 1, 2, 3, 4, 5, 6, 7].map(i => g.brushes[i * 12 + 3] ? [g.brushes[i * 12 + 3], +g.brushes[i * 12 + 2].toFixed(0), +g.brushes[i * 12 + 6].toFixed(1), g.brushes[i * 12 + 7]] : 0).filter(Boolean),
   marks: E.cloudEdit ? { live: E.cloudEdit.live, gather: +E.cloudEdit.by.toFixed(3) } : null, probeRainMmS: +(E.sim.probe[52] * 1000).toFixed(3), seeThrough: +E.sim.seeThrough.toFixed(2) });
 const [tx, tz] = ahead(dist);

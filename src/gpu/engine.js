@@ -4,6 +4,7 @@ import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } f
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { Sim } from './sim.js';
+import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_LIFT, CLOUD_BASE_K, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { TERRAIN_PAINTED } from './wgsl/painted.js';
@@ -37,9 +38,10 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 // sum of their rates times the seconds painted: 1 - (1 - b)(1 - add) is never under what any texel gets), rounded
 // down to the 2048ths the map is stored in (a hair over, for the GPU's own rounding). It is 0 only when the map is.
 const EDIT_TAU = 300, EDIT_LIN = 1200, EDIT_TICK = 2;
-// The storms the storm power makes, as the game hands them over (world.sky.storms: game/powers.js STORM.most of
-// them, STORM_FLOATS numbers each), and the mode of a storm's own wind brush (GUST there).
-export const STORMS = 3, STORM_FLOATS = 8, STORM_GUST = 0.25;
+// The storms the storm power makes and the Water's wide rain, as the game hands them over (world.sky.storms:
+// game/powers.js STORM_SLOTS slots of STORM_FLOATS numbers), and the mode of a storm's own wind brush (GUST there).
+export const STORMS = STORM_SLOTS, STORM_GUST = 0.25;
+export { STORM_FLOATS };
 const editBound = (b, keep, lose, add) => {
   let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
   if (add > 0) v += Math.min(1, add) * (1 - v);
@@ -740,7 +742,7 @@ export class Engine {
     const fs = this.skyFx.storms;
     for (let i = 0; i < STORMS; i++) {
       const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05) continue;
-      const all = fs[j + 7] > 0;
+      const all = fs[j + 9] > 0;
       stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3000 : Math.min(3000, 600 + fs[j + 2]), 0, 0.08 * s, 0);
     }
     const sk = scene.world.sky, rc = (sk && sk.rainCall) || 0; if (rc > 0.05) stamp(sk.rainX || 0, sk.rainZ || 0, Math.min(3000, 600 + (sk.rainRadius || 90)), 0, 0.08 * rc, 0);
@@ -817,8 +819,9 @@ export class Engine {
   // keeps the slot it had, or takes the first one, as the held one did).
   // (Once a step of the simulation, drawn or not; with the clouds' drift along the prevailing wind, faster aloft.)
   // The storms, for whatever draws the sky: fx.storms holds every storm there is, as the game hands them over
-  // (world.sky.storms, see game/powers.js Powers.storms) but in world metres: x, z, radius (m; 1e5: the whole map),
-  // strength 0..1 (0: none) | age (s), the share of its life left 0..1, 1 while held, 1 if it is the whole map's.
+  // (world.sky.storms, see game/powers.js Powers.storms and notes/storm.md "Interface for the clouds") but with x, z
+  // in world metres: STORMS slots of STORM_FLOATS numbers (x, z, radius, strength, grown, age, life left 0..1, life
+  // left s, held, whole map, rain, kind).
   // The cloud shaders there are now draw one tower (fx.storm: x, z in world metres, the radius of its cloud,
   // how far it has grown 0..1; frame uniforms 400..403): the storm that counts most for the eye (the whole map's;
   // else the one being held; else the strongest and nearest), or the sky's one rain call (world.sky.rainCall) when
@@ -841,8 +844,8 @@ export class Engine {
       if (!(s > 0)) { for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = 0; continue; }
       for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = sts[j + k];
       fs[j] += wx; fs[j + 1] += wz;
-      const r = sts[j + 2], all = sts[j + 7] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
-      const sc = all ? 10 * s : sts[j + 6] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
+      const r = sts[j + 2], all = sts[j + 9] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
+      const sc = all ? 10 * s : sts[j + 8] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
       if (sc > score) { score = sc; tx = fs[j]; tz = fs[j + 1]; tr = all ? 1e5 : 1000 + 1.6 * r; ts = s * (0.5 + 0.5 * ss(4, 300, r)); }
     }
     const rc = sk.rainCall || 0;

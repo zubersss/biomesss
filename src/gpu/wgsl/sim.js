@@ -17,7 +17,7 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 12;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -25,6 +25,8 @@ export const SIM_DRIFT = SIM_PORTAL + 8;                                        
 export const SIM_WORLD = SIM_DRIFT + 4;                                                   // and `world`
 export const SIM_REST = SIM_WORLD + 4;                                                    // and `rest`
 export const SIM_STORMS = SIM_REST + 4;                                                   // and `storms`
+// the slots of world.sky.storms and the numbers in each (game/powers.js STORM_SLOTS, STORM_FLOATS: tested equal)
+export const STORM_SLOTS = 4, STORM_FLOATS = 12;
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
@@ -73,8 +75,9 @@ struct Sim {
   rest : vec4f,                  // tiles at rest (see REST below): x 1 when the water stages may let dry tiles rest (0: work every
                                  // tile in full this run), y the same for the water flux, z 1 when the ground state may leave the
                                  // marks (G, E) as they are, w 1 while there is a water brush anywhere + 2 while there is an ice brush
-  storms : array<vec4f, 3>,      // the storms the storm power has made: x, z, the radius of its rain (m; no narrower than the
-                                 // air's columns can hold), the rain it calls down 0..1 (0: none). Read by the air's two stages only
+  storms : array<vec4f, 4>,      // where rain is called down (game/powers.js Powers.storms: the three storms, and the Water's
+                                 // wide rain): x, z, the radius of its rain (m; no narrower than the air's columns can hold),
+                                 // the rain it calls down 0..1 (0: none). Read by the air's two stages only
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2266,11 +2269,11 @@ fn boxOrigin() -> f32 { return -0.5 * U.a.z * U.a.w; }
 fn boxSize() -> f32 { return 2.0 * U.a.z * U.a.w; }
 // How much vapour the air can hold at a height (arbitrary units: 1 at sea level).
 fn holds(y : f32) -> f32 { return exp(-y / 520.0); }
-// Rain being called down over a spot, 0..1: the sky's one call (round U.rainAt.xy), and the storms', each full over
+// Rain being called down over a spot, 0..1: the sky's one call (round U.rainAt.xy), and the four in U.storms, each full over
 // the inner half of its area and nothing at its rim; where they overlap, the strongest.
 fn rainCalled(q : vec2f) -> f32 {
-  let a = U.storms[0]; let b = U.storms[1]; let c = U.storms[2];
-  return max(max(U.sky.z * falloff(distance(q, U.rainAt.xy), U.sky.w), a.w * areaOf(distance(q, a.xy), a.z)),
+  let a = U.storms[0]; let b = U.storms[1]; let c = U.storms[2]; let e = U.storms[3];
+  return max(max(U.sky.z * falloff(distance(q, U.rainAt.xy), U.sky.w), max(a.w * areaOf(distance(q, a.xy), a.z), e.w * areaOf(distance(q, e.xy), e.z))),
              max(b.w * areaOf(distance(q, b.xy), b.z), c.w * areaOf(distance(q, c.xy), c.z)));
 }
 fn hash31(q : vec3f) -> f32 { return fract(sin(dot(q, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
