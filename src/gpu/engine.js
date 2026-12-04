@@ -21,7 +21,7 @@ import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
-import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE } from './wgsl/cloudbody.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -284,6 +284,10 @@ export class Engine {
       renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
     ]);
     this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0]; this.cloudBase = 0;
+    // (the layer's base over its ground and the clouds' extinction; ?cloudbase=m and ?cloudext=per-metre try others, read
+    // once here: the tests set these two fields live, then make the body afresh with _volFresh)
+    { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, b = q && +q.get('cloudbase'), x = q && +q.get('cloudext');
+      this.cloudBaseM = b > 0 ? b : CLOUD_BASE; this.cloudExt = x > 0 ? x : CLOUD_EXT; }
     this.cloudCuts = new Float32Array(2 * 8);     // (the Sword's cuts, see cloudCut: x0, z0, x1, z1 world m, half width, burn /s, life left s, life s)
     // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
@@ -733,11 +737,11 @@ export class Engine {
       sd.dirty0 = sd.dirty1 = 0;
     }
     // (the place's own figure moves its base a little: the desert's higher, the snow's lower)
-    const gm = this.groundMean, base = gm + CLOUD_BASE + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
+    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
     cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this.sim.steps < this._volFresh ? 1 : 0;
-    cp[8] = 0.03; cp[9] = this._driftV[0]; cp[10] = this._driftV[1]; cp[11] = scene.player && scene.player.flying ? 1 : 0;
+    cp[8] = this.cloudExt; cp[9] = this._driftV[0]; cp[10] = this._driftV[1]; cp[11] = scene.player && scene.player.flying ? 1 : 0;
     cp[12] = mod(wx - dr[0], 32768); cp[13] = mod(wz - dr[1], 32768);
     const ms = this._volShift, shifting = this.sim.steps < ms[2] && ms[2] - this.sim.steps <= 8; cp[14] = shifting ? ms[0] : 0; cp[15] = shifting ? ms[1] : 0;   // (not stale: the steps start again from 0 at a reset)
     // the Sword's cuts: each burns its lane in the body while it is new (its first 3 s), then the lane fills in as the
