@@ -352,7 +352,7 @@ var MIST = 6;
 var BLOOM = 7;
 var TIME = 8;
 var SPACE = 9;
-var NAMES = ["Wind", "Fire", "Water", "Gravity", "Ice", "Lightning", "Mist", "Bloom", "Time", "Space"];
+var NAMES = ["Wind", "Fire", "Water", "Gravity", "Ice", "Storm", "Mist", "Bloom", "Time", "Space"];
 var TAP_MS = 240;
 var GROW_S = 2.2;
 var REACH = 150;
@@ -360,9 +360,15 @@ var R_MIN = 4;
 var R_MAX = 1500;
 var LIMIT = 50;
 var WHOLE = 0.95;
-var WIDE = [true, false, false, false, false, false, false, false, false, false];
+var WIDE = [true, false, true, false, true, true, false, false, false, false];
 var CRUSH_REACH = 50;
 var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };
+var fallOf = (Rs) => !beyond(Rs) ? Math.min(1, Math.pow(10 / Rs, 1.5)) : Math.pow(10 / LIMIT, 1.5) * Math.pow(LIMIT / Rs, 0.88);
+var surgeOf = (R, ch) => 1 + (0.15 + 0.3 * ch - 1) * smoothstep(LIMIT, 200, R);
+var iceTall = (R) => !beyond(R) ? clamp(R * 0.45, 1.2, 9) : Math.max(0.04, 9 * Math.pow(LIMIT / R, 2.2));
+var beyond = (R) => R > LIMIT + 0.01;
+var WALL = { most: 1500, thick: 15 };
+var tapOf = (Rs, most) => 0.6 + (most - 0.6) * smoothstep(LIMIT, 400, Rs);
 function radiusOf(area, power = 0) {
   return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1));
 }
@@ -384,7 +390,15 @@ var RING_SPEED = 42;
 var DRAWN = 40;
 var FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };
 var PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };
+var STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, near: 220, drift: 0.3 };
+var STORM_FLOATS = 12;
+var STORM_SLOTS = 4;
+var ICE_SNOW = { from: 50, full: 200, fall: 11e-4 };
+var STORM_RAIN = [0.35, 1];
+var stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
+var GUST = 0.25;
 var rnd = () => Math.random();
+var stormLife = (s) => STORM.life[0] + (STORM.life[1] - STORM.life[0]) * clamp((s - STORM.low) / (1 - STORM.low), 0, 1);
 var areaOf = (d, r) => 1 - smoothstep(0.5, 1, d / Math.max(r, 0.01));
 var Powers = class {
   constructor(brushes2) {
@@ -416,7 +430,13 @@ var Powers = class {
     this._hold = null;
     this.blink = null;
     this._next = 0;
-    this._t = 0;
+    this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS);
+    this._storms = [];
+    this._held = null;
+    this._aside = null;
+    this.falls = new Float32Array(STORM_SLOTS);
+    this._fallAge = 0;
+    this.skyWind = null;
     this._rang = false;
     this._chain = null;
     this.map = null;
@@ -459,9 +479,13 @@ var Powers = class {
     this.portals[1] -= dz;
     this.portals[4] -= dx;
     this.portals[5] -= dz;
-    for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder]) {
+    for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder, ...this._storms]) {
       o.x -= dx;
       o.z -= dz;
+    }
+    if (this._aside) {
+      this._aside.st.x -= dx;
+      this._aside.st.z -= dz;
     }
     if (this._chain) {
       this._chain.x -= dx;
@@ -488,6 +512,12 @@ var Powers = class {
     this._fogs.length = 0;
     this._chain = null;
     this.flash = 0;
+    this._storms.length = 0;
+    this._held = null;
+    this._aside = null;
+    this.storms.fill(0);
+    this.falls.fill(0);
+    this._fallAge = 0;
     this._ends.length = 0;
     this._pr = 0;
     this._plife = 0;
@@ -521,9 +551,17 @@ var Powers = class {
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
   // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false) {
-    let p = this.pulses[0];
-    for (const q of this.pulses) if (q.t < p.t) p = q;
+  // (high: of the free slots, the last one: a storm's gusts, which hold theirs for minutes, so that the driven winds
+  // let go before them keep their order, which the sky's push on the clouds follows)
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false) {
+    const L3 = this.pulses;
+    let p = L3[high ? L3.length - 1 : 0];
+    if (high) {
+      let free = null;
+      for (let i = L3.length - 1; i >= 0 && !free; i--) if (L3[i].t <= 0) free = L3[i];
+      if (free) p = free;
+      else for (const q of L3) if (q.t < p.t) p = q;
+    } else for (const q of L3) if (q.t < p.t) p = q;
     p.t = seconds;
     p.T = seconds;
     p.grow = grow;
@@ -574,7 +612,10 @@ var Powers = class {
       else if (mode === 2) rewind = Math.max(rewind, s * f);
       else scale *= 1 - s * f;
     }
-    return { scale, rewind: Math.min(1, rewind) };
+    const t = this._time || (this._time = { scale: 1, rewind: 0 });
+    t.scale = scale;
+    t.rewind = Math.min(1, rewind);
+    return t;
   }
   // Where something at (x, z) comes out if it has gone into the entrance (null: it has not). Only once both
   // portals are there and more than half open.
@@ -588,7 +629,7 @@ var Powers = class {
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  _strike(x, z, power, look = 6) {
+  _strike(x, z, power, look = 6, lit = 1) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -636,9 +677,235 @@ var Powers = class {
     this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, void 0, void 0, RING_SPEED);
     this._bolts.push({ x: bx, y, z: bz, age: 0 });
     if (this._bolts.length > 4) this._bolts.shift();
-    this.flash = Math.max(this.flash, 0.4 + 0.6 * power);
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit);
     this.thunder.push({ x: bx, z: bz, power });
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
+  }
+  // ---- storms
+  // The storm the power takes hold of at (x, z): one of about that size already standing there (over the whole map:
+  // the one there is), or a new one. One more than there may be takes the place of the one nearest its end.
+  _storm(x, z, r, whole) {
+    const L3 = this._storms;
+    for (const st2 of L3) {
+      if (st2.whole !== whole) continue;
+      if (whole || hyp(st2.x - x, st2.z - z) < 0.5 * Math.max(st2.r, r) && r < 2 * st2.r && st2.r < 2 * r) {
+        st2.was = st2.was || {};
+        const w = st2.was;
+        w.left = st2.left;
+        w.T = st2.T;
+        w.top = st2.top;
+        w.s = st2.s;
+        w.x = st2.x;
+        w.z = st2.z;
+        w.r = st2.r;
+        st2.held = true;
+        st2.heldT = 0;
+        this._endGust(st2);
+        return st2;
+      }
+    }
+    this._aside = null;
+    if (L3.length >= STORM.most) {
+      let k = 0;
+      for (let j = 1; j < L3.length; j++) if (L3[j].left < L3[k].left) k = j;
+      this._endGust(L3[k]);
+      this._aside = { st: L3[k], at: k };
+      L3.splice(k, 1);
+    }
+    const st = { x, z, r, whole, s: STORM.low, top: STORM.low, age: 0, heldT: 0, left: 1, T: 0, held: true, next: 0.15, t: rnd() * 20, p: null };
+    L3.push(st);
+    return st;
+  }
+  _endGust(st) {
+    if (st.p) {
+      st.p.t = 0;
+      st.p = null;
+    }
+  }
+  // Every storm ends at once, its gusts with it (the benchmark, as it moves to its next place: a storm let go there
+  // would otherwise strike and gust on into the next minutes of the run, which the old lightning never did)
+  endStorms() {
+    for (const st of this._storms) this._endGust(st);
+    this._storms.length = 0;
+    this._held = null;
+    this._aside = null;
+    this.storms.fill(0);
+  }
+  // Let go, a storm lives on by itself, the longer the stronger it was built.
+  _letGo(st) {
+    if (st.heldT >= 0.5) this._aside = null;
+    st.held = false;
+    st.top = st.s;
+    st.T = st.left = stormLife(st.s);
+    if (this._held === st) this._held = null;
+  }
+  // Each storm runs its course. One let go drifts with the wind (the weather's, and the winds the powers drive
+  // over it), is worn down or fed by the powers that reach it (as they mark the clouds: engine._cloudEdits), and
+  // weakens toward its end, all at the pace time runs where it stands. Every one strikes, each bolt at the tallest
+  // thing within its reach (14 m for a weak bolt, 36 m for the strongest), and brings a gusty wind: the wind blowing
+  // there (if there is next to none, from the west), rising to gusts and easing off again every few seconds, harder
+  // the stronger the storm (even at its calmest a breeze of over 5 m/s). Then all are written out for the sky and
+  // the simulation.
+  _stormsStep(dt, player2, mapSize) {
+    const L3 = this._storms, b = this.b, hole = this.hole;
+    for (let n = L3.length - 1; n >= 0; n--) {
+      const st = L3[n];
+      if (st.whole) {
+        st.x = mapSize / 2;
+        st.z = mapSize / 2;
+        st.r = 1e5;
+      }
+      const px = st.whole ? player2.x : st.x, pz = st.whole ? player2.z : st.z, size = st.whole ? R_MAX : Math.max(st.r, 1);
+      const tm = this.timeAt(px, pz), pace = tm.scale;
+      let wear = 0, feed = 0, wx = 0, wz = 0;
+      for (let k = 0; k < 8; k++) {
+        const o2 = k * 12, kind = b[o2 + 3], s = b[o2 + 6];
+        if (!kind || s <= 0) continue;
+        const r = b[o2 + 2], md = b[o2 + 7], last = b[o2 + 11], d = hyp(b[o2] - px, b[o2 + 1] - pz);
+        const reach = 300 + 9 * Math.min(r, R_MAX), over = areaOf(d, size + reach) * Math.min(1, (reach / size) ** 2);
+        const still = b[o2 + 4] === 0 && b[o2 + 5] === 0;
+        if (kind === 1) {
+          if (md === GUST) continue;
+          if (md < 0.5) {
+            const f = areaOf(d, r);
+            wx += b[o2 + 4] * s * f;
+            wz += b[o2 + 5] * s * f;
+            if (s > 25) wear += 0.4 * (s - 25) * over;
+          } else {
+            const wk = clamp((s * r - 400) / 2500, 0, 1);
+            if (wk > 0.2) feed += 1.2 * wk * over;
+          }
+        } else if (kind === 2) wear += 12 * smoothstep(0.05, 0.5, last) * (0.4 + 0.6 * clamp((r - 4) / 30, 0, 1)) * over;
+        else if (kind === 4) {
+          if (md > 2.5) {
+            if (last > 0.05) wear += 2.4 * s * last * over;
+            else if (last < -0.05) feed += s * -last * over;
+          } else if (md > 1.5) feed += Math.min(1.6, 0.05 * s) * over;
+          else if (md > 0.5) wear += Math.min(10, 1.6 * s) * over;
+        } else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) feed += 2 * Math.min(1, last) * over;
+        else if (kind === 5 && still && r >= 12) wear += 3 * Math.min(1, md) * over;
+      }
+      if (hole.on && hyp(hole.x - px, hole.z - pz) < 1600 + size) wear += 15 * hole.pull * Math.min(1, (1600 / size) ** 2);
+      const sky = this.skyWind ? this.skyWind() : this.windAt(px, pz), ax = (sky && sky[0] || 0) + wx, az = (sky && sky[1] || 0) + wz;
+      if (!st.held) {
+        st.left -= dt * (pace * (1 + wear) + 40 * tm.rewind);
+        if (feed > 0) st.left = Math.min(st.T, st.left + dt * pace * feed);
+        if (st.left <= 0 || !st.whole && (st.x < -0.5 * mapSize || st.z < -0.5 * mapSize || st.x > 1.5 * mapSize || st.z > 1.5 * mapSize)) {
+          this._endGust(st);
+          L3.splice(n, 1);
+          continue;
+        }
+        st.s = st.top * clamp(st.left / (st.T * STORM.fade), 0, 1);
+        if (!st.whole) {
+          const k = STORM.drift * clamp(st.r / 60, 0.15, 1) * dt * Math.min(1, pace);
+          st.x += ax * k;
+          st.z += az * k;
+        }
+      }
+      st.age += dt * pace;
+      st.next -= dt * pace;
+      if (st.next <= 0) {
+        const pw = 0.4 + 0.6 * st.s, a = rnd() * 6.2832, q = Math.sqrt(rnd());
+        const under = st.whole || st.r > STORM.near && hyp(player2.x - st.x, player2.z - st.z) < st.r;
+        let bx, bz;
+        if (under && (st.whole || rnd() < 0.7)) {
+          const d = st.whole && rnd() > 0.7 ? STORM.near + q * 700 : 15 + q * (STORM.near - 15);
+          bx = player2.x + Math.cos(a) * d;
+          bz = player2.z + Math.sin(a) * d;
+        } else {
+          const d = q * st.r * 0.9;
+          bx = st.x + Math.cos(a) * d;
+          bz = st.z + Math.sin(a) * d;
+        }
+        const lit = st.held ? 1 : 1 - smoothstep(300, 2500, hyp(bx - player2.x, bz - player2.z));
+        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit);
+        st.next = st.held ? 2.4 - 2 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
+      }
+      st.t += dt * pace;
+      const wl = hyp(ax, az), ux = wl > 0.3 ? ax / wl : 1, uz = wl > 0.3 ? az / wl : 0;
+      const gust = 0.55 + 0.45 * Math.sin(st.t * 0.9) * Math.sin(st.t * 0.37 + 1);
+      const gr = st.whole ? st.r : Math.max(st.r, 12) * 1.5, gs = (5 + (4 + 16 * st.s) * gust) * (st.held ? 1 : Math.min(1, st.left / 4));
+      const gy = this._height(px, pz);
+      if (st.held) this._set(0, st.x, st.z, gr, 1, ux, uz, gs, GUST, st.x, st.z, gy, 0.3);
+      else {
+        if (!st.p || st.p.t < 1e5) st.p = this._pulse(1e6, st.x, st.z, gr, 1, ux, uz, gs, GUST, gy, 0.3, void 0, void 0, 0, true, true);
+        const a = st.p.args;
+        a[0] = a[10] = st.x;
+        a[1] = a[11] = st.z;
+        a[2] = gr;
+        a[4] = ux;
+        a[5] = uz;
+        a[6] = gs;
+        a[8] = gy;
+        st.p.t = 1e6;
+      }
+    }
+    const o = this.storms;
+    o.fill(0);
+    for (let k = 0; k < L3.length; k++) {
+      const st = L3[k], j = k * STORM_FLOATS;
+      o[j] = st.x;
+      o[j + 1] = st.z;
+      o[j + 2] = st.r;
+      o[j + 3] = st.s;
+      o[j + 4] = st.held ? st.s : st.top;
+      o[j + 5] = st.age;
+      o[j + 6] = st.held ? 1 : clamp(st.left / st.T, 0, 1);
+      o[j + 7] = st.held ? stormLife(st.s) : Math.max(0, st.left);
+      o[j + 8] = st.held ? 1 : 0;
+      o[j + 9] = st.whole ? 1 : 0;
+      o[j + 10] = stormRain(st.r, st.s);
+      o[j + 11] = 0;
+    }
+  }
+  // The powers' own weather over a wide area, for the sky: slot 3 of this.storms and this.falls[3]. The Water's rain
+  // (a brush of kind 7, held, tapped or easing off: its strength is the fall, m of water a second; its last, how much
+  // of the power is used) or the snow of a wide freeze (a still brush of kind 5 wider than ICE_SNOW.from), whichever
+  // falls faster. It rains the one way the storms do: its call loads the air over it (cloud gathers, darkens and
+  // rains out: the Water's as much as the power is used, a freeze's snow cloud a third of that) and its fall comes
+  // down besides; both through the sky map, as water where the ground is warm and as snow where it is cold.
+  _skyFall(dt) {
+    const b = this.b, o = this.storms, j = 3 * STORM_FLOATS;
+    let k = -1, fall = 0, call = 0;
+    for (let i = 0; i < 8; i++) {
+      const q2 = i * 12, kind = b[q2 + 3], s = b[q2 + 6];
+      if (s <= 0 || kind !== 7 && kind !== 5) continue;
+      let f = 0, c = 0;
+      if (kind === 7) {
+        f = s;
+        c = clamp(b[q2 + 11], 0, 1);
+      } else if (b[q2 + 4] === 0 && b[q2 + 5] === 0) {
+        const w = clamp(b[q2 + 7], 0, 1) * smoothstep(ICE_SNOW.from, ICE_SNOW.full, b[q2 + 2]);
+        f = ICE_SNOW.fall * w * Math.sqrt(w);
+        c = 0.3 * w;
+      }
+      if (f > fall) {
+        k = i;
+        fall = f;
+        call = c;
+      }
+    }
+    for (let n = 0; n < STORM_FLOATS; n++) o[j + n] = 0;
+    this.falls[3] = 0;
+    if (k < 0) {
+      this._fallAge = 0;
+      return;
+    }
+    const q = k * 12, r = b[q + 2], whole = r >= 1e5 - 1;
+    this._fallAge += dt;
+    o[j] = b[q];
+    o[j + 1] = b[q + 1];
+    o[j + 2] = r;
+    o[j + 3] = Math.max(call, 0.01);
+    o[j + 4] = o[j + 3];
+    o[j + 5] = this._fallAge;
+    o[j + 6] = 1;
+    o[j + 7] = 0;
+    o[j + 8] = k === 0 && this.active >= 0 ? 1 : 0;
+    o[j + 9] = whole ? 1 : 0;
+    o[j + 10] = call;
+    o[j + 11] = 1;
+    this.falls[3] = fall;
   }
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
   _puff(x, z, r, thick, life, vx, vz) {
@@ -830,7 +1097,7 @@ var Powers = class {
     hole.born = false;
     this.blink = null;
     this.thunder.length = 0;
-    let gathering = false;
+    let gathering = false, storming = false;
     if (c.pressed) {
       this.active = sel;
       this.charge = 0;
@@ -858,9 +1125,18 @@ var Powers = class {
         this.form = hasDir ? "Driven fire" : "Heat";
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
       } else if (i === WATER) {
-        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * Math.min(1, Math.pow(10 / Rs, 1.5));
-        this.form = hasDir ? "Surge" : "Pour";
-        this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show2);
+        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * fallOf(Rs);
+        if (hasDir) {
+          const push = surgeOf(R, ch);
+          this.form = "Surge";
+          this._set(0, mx, mz, R, 3, dx * push, dz * push, rate, 0, mx, mz, ay, show2);
+        } else if (beyond(R)) {
+          this.form = "Rain";
+          this._set(0, mx, mz, R, 7, 0, 0, rate, 0, mx, mz, ay, show2);
+        } else {
+          this.form = "Pour";
+          this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show2);
+        }
       } else if (i === GRAVITY) {
         const s = ch;
         if (hasDir) {
@@ -898,47 +1174,43 @@ var Powers = class {
       } else if (i === ICE) {
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir) {
-          const len2 = Math.min(R * 3, LIMIT), wide = Math.max(4.5, R * 0.3);
+          const far = beyond(R), len2 = far ? Math.min(Rs, WALL.most) : Math.min(R * 3, LIMIT), wide = far ? WALL.thick : Math.max(4.5, R * 0.3);
+          const up = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Math.min(Rs, LIMIT))) * 1.6;
           this.form = "Ice wall";
-          this._set(0, mx + dx * len2, mz + dz * len2, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
+          this._set(0, ax + dx * len2, az + dz * len2, wide, 5, dx, dz, up, ch, ax, az, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
         } else {
           this.form = "Freeze";
-          this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, clamp(R * 0.45, 1.2, 9) * tall);
+          this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, iceTall(R) * tall);
         }
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {
           this.form = "Chain lightning";
-          if (!this._chain) this._chain = { x: mx, z: mz, d: 0, wait: 0 };
-          const ch2 = this._chain;
+          if (!this._chain) this._chain = { x: ax, z: az, d: 0, wait: 0 };
+          const ch2 = this._chain, run = Math.min(R * 2, 200);
           ch2.wait -= dt;
-          if (ch2.wait <= 0 && ch2.d <= R * 2) {
+          if (ch2.wait <= 0 && ch2.d <= run) {
             this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 4);
             ch2.d += 3 + 3 * ch;
             ch2.wait = 0.16 - 0.08 * ch;
           }
-          if (ch2.d > R * 2) {
+          if (ch2.d > run) {
             ch2.d = 0;
-            ch2.x = mx;
-            ch2.z = mz;
+            ch2.x = ax;
+            ch2.z = az;
             ch2.wait = 0.5;
           }
         } else {
-          this.form = "Thunderstorm";
-          this.sky.rain = 0.25 + 0.75 * ch;
-          this.sky.rainX = mx;
-          this.sky.rainZ = mz;
-          this.sky.radius = Math.max(R, 12);
-          this._next -= dt;
-          if (this._next <= 0) {
-            const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9, pw2 = 0.4 + 0.6 * ch;
-            this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pw2, 14 + 22 * pw2);
-            this._next = 2.4 - 2 * ch + rnd() * 0.5;
-          }
-          this._t += dt;
-          const w = this.windAt(mx, mz) || [0, 0], wl = hyp(w[0] || 0, w[1] || 0), ux = wl > 0.3 ? w[0] / wl : 1, uz = wl > 0.3 ? w[1] / wl : 0;
-          const gust = 0.55 + 0.45 * Math.sin(this._t * 0.9) * Math.sin(this._t * 0.37 + 1);
-          this._set(0, mx, mz, Math.max(R, 12) * 1.5, 1, ux, uz, 5 + (4 + 16 * ch) * gust, 0, mx, mz, ay, 0.3);
+          this.form = "Storm";
+          storming = true;
+          if (this._held && this._held.whole !== whole) this._letGo(this._held);
+          const st = this._held || (this._held = this._storm(mx, mz, R, whole)), k = Math.min(1, dt * 3);
+          st.x += (mx - st.x) * k;
+          st.z += (mz - st.z) * k;
+          st.r += (R - st.r) * k;
+          st.s = Math.min(1, st.s + dt * (1 - STORM.low) / STORM.build);
+          st.heldT += dt;
+          this.charge = st.s;
         }
       } else if (i === MIST) {
         this._clear(0);
@@ -1031,9 +1303,14 @@ var Powers = class {
           hint = "Flame";
           this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.3 * f, 0, ay, fan, void 0, void 0, RING_SPEED);
         } else if (i === WATER) {
-          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1);
-          hint = "Burst";
-          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, void 0, void 0, RING_SPEED);
+          if (beyond(R)) {
+            this._pulse(tapOf(Rs, 4), mx, mz, R, 7, 0, 0, 2.5 * f * fallOf(Rs), 0, ay, 1);
+            hint = "Cloudburst";
+          } else {
+            this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * fallOf(Rs), 0, ay, 1);
+            hint = "Burst";
+            this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, void 0, void 0, RING_SPEED);
+          }
         } else if (i === GRAVITY) {
           const rr = Math.min(R, CRUSH_REACH);
           this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0);
@@ -1041,10 +1318,10 @@ var Powers = class {
           this.shake = clamp(1 - hyp(ax - player2.x, az - player2.z) / (rr + 30), 0, 1) * f;
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, void 0, void 0, RING_SPEED);
         } else if (i === ICE) {
-          this._pulse(0.6, mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, clamp(R * 0.45, 1.2, 9));
-          hint = "Ice burst";
+          this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R));
+          hint = beyond(R) ? "Cold snap" : "Ice burst";
         } else if (i === LIGHTNING) {
-          this._strike(mx, mz, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25)));
+          this._strike(ax, az, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25)));
           hint = "Bolt";
         } else if (i === MIST) {
           this._puff(mx, mz, Math.max(4, R * 0.6), 0.9 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0);
@@ -1064,6 +1341,8 @@ var Powers = class {
       } else if (i === WIND && this.charge > 0.15) {
         if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
         else this._pulse(6, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
+      } else if (i === WATER && this.form === "Rain" && this.charge > 0.15) {
+        this._pulse(3, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
       } else if (i === TIME && (this.form === "Slow time" || this.form === "Fast forward")) {
         const slow = this.form === "Slow time", s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;
         if (s > 0.02) this._pulse(1, mx, mz, R, 16, 0, 0, s, slow ? 0 : 1, ay, 0.25 + 0.75 * this.charge);
@@ -1071,6 +1350,30 @@ var Powers = class {
       this.active = -1;
       this.charge = 0;
     }
+    if (this._held && !storming) {
+      const st = this._held;
+      if (c.down && st.T === 0 && st.heldT < 0.5) {
+        this._storms.splice(this._storms.indexOf(st), 1);
+        this._held = null;
+        const a = this._aside;
+        if (a) {
+          this._storms.splice(Math.min(a.at, this._storms.length), 0, a.st);
+          this._aside = null;
+        }
+      } else if (c.down && st.T > 0 && st.heldT < 0.5 && st.was) {
+        const w = st.was;
+        st.left = w.left;
+        st.T = w.T;
+        st.top = w.top;
+        st.s = w.s;
+        st.x = w.x;
+        st.z = w.z;
+        st.r = w.r;
+        st.held = false;
+        this._held = null;
+      } else this._letGo(st);
+    }
+    this._stormsStep(dt, player2, mapSize);
     for (const p of this.pulses) {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
@@ -1110,6 +1413,7 @@ var Powers = class {
         p.args[1] += wz * dt * 0.6;
       }
     }
+    this._skyFall(dt);
     if (hole.on) {
       hole.age += dt * this.timeAt(hole.x, hole.z).scale;
       const a = hole.age, L3 = HOLE.life;
@@ -1158,7 +1462,8 @@ var ICONS = {
   water: '<path d="M12 2.500c3 4.500 6 7.500 6 11.500a6 6 0 0 1-12 0c0-4 3-7 6-11.500z" fill="currentColor"/>',
   gravity: '<circle cx="12" cy="12" r="3.200" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.600 2.600M16.400 16.400L19 19M19 5l-2.600 2.600M7.600 16.400L5 19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   ice: '<path d="M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M12 5.500l-2.300-2M12 5.500l2.300-2M12 18.500l-2.300 2M12 18.500l2.300 2" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round"/>',
-  lightning: '<path d="M13.500 2L5 13.500h5.500L9 22l9-12.500h-5.500z" fill="currentColor"/>',
+  // (the storm: a cloud with a bolt under it)
+  lightning: '<path d="M6.500 12.500a4.250 4.250 0 0 1 .5-8.470A5.500 5.500 0 0 1 17.600 5.200 3.700 3.700 0 0 1 17.500 12.500z" fill="currentColor"/><path d="M13.400 13.400L8 20h3.300L9.900 24l5.900-7h-3.300l1.900-3.600z" fill="currentColor"/>',
   growth: '<path d="M12 21V11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12C12 7 8 4 3 4c0 5 3.500 8 9 8zM12 14c0-4 3-7 8-7 0 4-3 7-8 7z" fill="currentColor"/>',
   mist: '<path d="M3 7h13M6 11h15M3 15h14M7 19h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   time: '<path d="M6 3h12M6 21h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.500 3c0 4.500 4.500 6 4.500 9s-4.500 4.500-4.500 9M16.500 3c0 4.500-4.500 6-4.500 9s4.500 4.500 4.500 9" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/><path d="M9.400 6.500h5.200c-.6 1.600-2.600 2.400-2.600 3.800 0-1.400-2-2.200-2.600-3.800zM8.700 20.200c.8-2.600 3.300-3 3.300-5 0 2 2.500 2.400 3.300 5z" fill="currentColor"/>',
@@ -4164,13 +4469,17 @@ var TerrainLOD = class {
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
-var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4;
+var SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
 var SIM_PORTAL = SIM_MORE + 4;
 var SIM_DRIFT = SIM_PORTAL + 8;
 var SIM_WORLD = SIM_DRIFT + 4;
 var SIM_REST = SIM_WORLD + 4;
+var SIM_STORMS = SIM_REST + 4;
+var SIM_FALLS = SIM_STORMS + 16;
+var STORM_SLOTS2 = 4;
+var STORM_FLOATS2 = 12;
 var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
@@ -4222,6 +4531,11 @@ struct Sim {
   rest : vec4f,                  // tiles at rest (see REST below): x 1 when the water stages may let dry tiles rest (0: work every
                                  // tile in full this run), y the same for the water flux, z 1 when the ground state may leave the
                                  // marks (G, E) as they are, w 1 while there is a water brush anywhere + 2 while there is an ice brush
+  storms : array<vec4f, 4>,      // where rain is called down (game/powers.js Powers.storms: the three storms, and the Water's
+                                 // wide rain): x, z, the radius of its rain (m; no narrower than the air's columns can hold),
+                                 // the rain it calls down 0..1 (0: none). Read by the air's two stages only
+  falls : vec4f,                 // what falls straight down in each of those four besides (m of water a second, over the
+                                 // inner half of its rain radius: the Water's rain, a wide freeze's snow). SKY2D only
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -6368,6 +6682,13 @@ fn boxOrigin() -> f32 { return -0.5 * U.a.z * U.a.w; }
 fn boxSize() -> f32 { return 2.0 * U.a.z * U.a.w; }
 // How much vapour the air can hold at a height (arbitrary units: 1 at sea level).
 fn holds(y : f32) -> f32 { return exp(-y / 520.0); }
+// Rain being called down over a spot, 0..1: the sky's one call (round U.rainAt.xy), and the four in U.storms, each full over
+// the inner half of its area and nothing at its rim; where they overlap, the strongest.
+fn rainCalled(q : vec2f) -> f32 {
+  let a = U.storms[0]; let b = U.storms[1]; let c = U.storms[2]; let e = U.storms[3];
+  return max(max(U.sky.z * falloff(distance(q, U.rainAt.xy), U.sky.w), max(a.w * areaOf(distance(q, a.xy), a.z), e.w * areaOf(distance(q, e.xy), e.z))),
+             max(b.w * areaOf(distance(q, b.xy), b.z), c.w * areaOf(distance(q, c.xy), c.z)));
+}
 fn hash31(q : vec3f) -> f32 { return fract(sin(dot(q, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
 fn vnoise3(q : vec3f) -> f32 {
   let i = floor(q); let f = q - i; let u = f * f * (3.0 - 2.0 * f);
@@ -6467,16 +6788,23 @@ ${CLOUD_COMMON}
     vap += dt * take / 16.0;
     smoke += dt * fume / 16.0;
   }
-  // rain being called down: the air over that spot is loaded with water
-  let call = U.sky.z * falloff(distance(pos.xz, U.rainAt.xy), U.sky.w) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
-  cloud += call * dt * 0.5;
+  // rain being called down over this spot (it loads the air with water: below)
+  let call = rainCalled(pos.xz) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
   // vapour the air cannot hold turns to cloud; cloud in dry air turns back
   let cap = holds(pos.y);
   if (vap > cap) { let k = (vap - cap) * min(dt * 0.6, 1.0); vap -= k; cloud += k; }
   else { let k = min(cloud, (cap - vap) * min(dt * 0.05, 1.0)); cloud -= k; vap += k; }
-  // heavy cloud rains out (the rain reaching the ground is added up by the next stage)
+  // heavy cloud rains out (the rain reaching the ground is added up by the next stage); where rain is called down
+  // it rains out faster, so that what is called stays a heavy rain, not a flood (a whole-map storm settles at about
+  // 0.7 mm a second, a small one at about half that over its few columns)
+  // (where rain is called, the excess and the load are stepped exactly, as e' = e x(1 - f) + call / k x f with
+  // f = 1 - exp(-k dt): the excess then settles at call / k whatever the step, so the rain is the same under fast
+  // or slow time and with the simulation in turns; with no call, as it always was)
+  let kc = 0.25 + 3.0 * call;
+  let fk = select(min(dt * 0.25, 1.0), 1.0 - exp(-dt * kc), call > 0.0);
   let heavy = max(cloud - 0.55 * (1.0 - 0.6 * call), 0.0);
-  cloud -= heavy * min(dt * 0.25, 1.0);
+  cloud -= heavy * fk;
+  cloud += call / kc * fk;
   // sunlight: how much gets here through the cloud and smoke toward the sun
   var through = 0.0;
   let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);
@@ -6504,7 +6832,7 @@ ${CLOUD_COMMON}
   let bs = boxSize(); let bo = boxOrigin();
   let pos = vec2f(bo + (f32(p.x) + 0.5) * bs / f32(dim.x), bo + (f32(p.y) + 0.5) * bs / f32(dim.y));
   var rain = 0.0; var cloud = 0.0; var smoke = 0.0; var shade = 0.0;
-  let call = U.sky.z * falloff(distance(pos, U.rainAt.xy), U.sky.w);
+  let call = rainCalled(pos);
   for (var k = 0; k < dim.z; k++) {
     let c = textureLoad(tC, vec3i(p, k), 0);
     cloud += c.y; smoke += c.z;
@@ -6515,7 +6843,15 @@ ${CLOUD_COMMON}
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
     shade += s.y * 1.6 + s.z * 0.8;
   }
-  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55), cloud, smoke));
+  // what falls straight from the sky besides (the Water's rain, a wide freeze's snow: U.falls, see game/powers.js
+  // _skyFall), over the inner half of each slot's rain radius; it comes down as the rest does, as water where the
+  // ground is warm and as snow where it is cold. Under rain being called down the light is dimmed by up to a half
+  // besides: a storm's own dark, which its cloud, a few columns wide and its shadow cast along the sun, does not
+  // always give the ground right under it.
+  let s0 = U.storms[0]; let s1 = U.storms[1]; let s2 = U.storms[2]; let s3 = U.storms[3];
+  let fall = U.falls.x * areaOf(distance(pos, s0.xy), s0.z) + U.falls.y * areaOf(distance(pos, s1.xy), s1.z)
+           + U.falls.z * areaOf(distance(pos, s2.xy), s2.z) + U.falls.w * areaOf(distance(pos, s3.xy), s3.z);
+  textureStore(oK, p, vec4f(rain * 0.00016 + fall, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
 }
 `
 );
@@ -6551,7 +6887,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   let wnd2 = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wind = length(wnd2);
 
   // footprints: pressed in where a foot comes down; slowly filled by wind, rain and time
-  var tread = f0.x * (1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0));
+  var tread = f0.x * max(1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0), 0.0);      // (a cloudburst washes them out at once, never below nothing)
   if (U.foot.z > 0.0) { tread = max(tread, U.foot.z * falloff(distance(q, U.foot.xy), 0.24)); }
   // ripples: a small wave equation on the water, stirred by wading, by rain and by wind
   var hgt = f0.y; var vel = f0.z;
@@ -7705,6 +8041,15 @@ var Sim = class _Sim {
     u[31] = world2.sky.rainRadius;
     u[32] = world2.sky.rainX;
     u[33] = world2.sky.rainZ;
+    const sts = world2.sky.storms, fl = world2.sky.falls, rmin = 1.5 * this._fieldCell(this.fields.C);
+    for (let i = 0; i < STORM_SLOTS2; i++) {
+      const o = SIM_STORMS + i * 4, j = i * STORM_FLOATS2, on = sts && sts.length >= j + STORM_FLOATS2 && sts[j + 3] > 0, r = on ? sts[j + 2] : 0, rr = Math.max(r, rmin);
+      u[o] = on ? sts[j] : 0;
+      u[o + 1] = on ? sts[j + 1] : 0;
+      u[o + 2] = rr;
+      u[o + 3] = on ? sts[j + 10] : 0;
+      u[SIM_FALLS + i] = on && fl ? fl[i] * (r / rr) * (r / rr) : 0;
+    }
     const pl = world2.player;
     this.finePrev[0] = this.fineOrigin[0];
     this.finePrev[1] = this.fineOrigin[1];
@@ -17513,12 +17858,15 @@ var ss = (a, b, x) => {
 var EDIT_TAU = 300;
 var EDIT_LIN = 1200;
 var EDIT_TICK = 2;
+var STORMS = STORM_SLOTS2;
+var STORM_GUST = 0.25;
 var editBound = (b, keep, lose, add3) => {
   let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
   if (add3 > 0) v += Math.min(1, add3) * (1 - v);
   return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
 };
 var MAX_CANVAS_PIXELS = 3e6;
+var markReach = (k0, k1, r) => Math.min(k0 + k1 * r, Math.max(k0 + k1 * 50, Math.min(1.7 * r + 300, 7500)));
 var Engine = class {
   constructor(gpu2) {
     this.gpu = gpu2;
@@ -17857,7 +18205,7 @@ var Engine = class {
     ]);
     this._cloudPass = { label: "clouds", colorAttachments: this.cloudMarch.layers.map((v) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map((t) => ({ label: "cloud history", colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
-    this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
+    this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS2), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
     this._prevVP = new Float32Array(16);
     this._prevCU = new Float32Array(4);
     this._prevWorld = [0, 0];
@@ -18475,7 +18823,10 @@ var Engine = class {
     r[51] = this._cloudEdits(scene2, u, wx, wz) ? 1 : 0;
     const sh = this._shadowRef || (this._shadowRef = { ok: false, ox: 0, oz: 0, base: 0, cover: 0, kind: 0 });
     const jump = Math.abs(base - sh.base) > 15 || Math.abs(u[394] - sh.cover) > 0.01 || Math.abs(u[395] - sh.kind) > 0.01;
-    const full = !sh.ok || moves || storm > 2e-3 || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
+    const sr = this._stormRef || (this._stormRef = new Float32Array(4)), sf = fx2.storm;
+    const stormy = Math.max(storm, sr[3]) > 2e-3 && (Math.abs(storm - sr[3]) > 2e-3 || Math.abs(sf[0] - sr[0]) + Math.abs(sf[1] - sr[1]) > 20 || Math.abs(sf[2] - sr[2]) > 0.01 * sr[2]);
+    sr.set(sf);
+    const full = !sh.ok || moves || stormy || jump || Math.abs(ox - sh.ox) >= SHADOW_N * SHADOW_TEXEL || Math.abs(oz - sh.oz) >= SHADOW_N * SHADOW_TEXEL;
     r[52] = Math.round((ox - sh.ox) / SHADOW_TEXEL);
     r[53] = Math.round((oz - sh.oz) / SHADOW_TEXEL);
     r[54] = (this.frameNo & 3) * (SHADOW_N / 4);
@@ -18504,9 +18855,18 @@ var Engine = class {
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, whirls' turn, winds' push, bent time's
   // lag); the shadow map is marched afresh next frame. (The history is kept: started afresh it shows the start-up
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
+  // The storms gone at once from the sky (the benchmark ends the powers' storms): their tower and list, not the
+  // marks they left (those fade as they would).
+  endStorms() {
+    this.skyFx.storm.fill(0);
+    this.skyFx.storms.fill(0);
+    if (this._stormRef) this._stormRef.fill(0);
+    if (this._shadowRef) this._shadowRef.ok = false;
+  }
   resetSky() {
     const fx2 = this.skyFx;
     fx2.storm.fill(0);
+    fx2.storms.fill(0);
     fx2.whirl.fill(0);
     fx2.push.fill(0);
     fx2.lag.fill(0);
@@ -18554,8 +18914,8 @@ var Engine = class {
           else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0);
         } else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 6e-3 * s), 0);
         else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);
-      } else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
-      else if (kind === 5 && still && r >= 12) stamp(x, z, 300 + 8 * r, 0.15 * Math.min(1, md), 0, 0);
+      } else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(400, 10, r), 0, 0.25 * Math.min(1, last), 0);
+      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
       else if (kind === 16) {
         const m = Math.round(md);
         if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s);
@@ -18564,8 +18924,15 @@ var Engine = class {
     }
     const hole = scene2.hole;
     if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
-    const st = this.skyFx.storm;
-    if ((scene2.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
+    const fs = this.skyFx.storms;
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS2, s = fs[j + 3];
+      if (s <= 0.05 || fs[j + 11] > 0) continue;
+      const all = fs[j + 9] > 0;
+      stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3e3 : Math.min(3e3, 600 + fs[j + 2]), 0, 0.25 * s, 0);
+    }
+    const sk = scene2.world.sky, rc = sk && sk.rainCall || 0;
+    if (rc > 0.05) stamp(sk.rainX || 0, sk.rainZ || 0, Math.min(3e3, 600 + (sk.rainRadius || 90)), 0, 0.08 * rc, 0);
     const dt = scene2.world.dt || 1 / 30;
     if (!ed.live && ed.sb + ed.sg <= 0) {
       ed.acc = 0;
@@ -18670,11 +19037,22 @@ var Engine = class {
     }
     return Math.max(sum / Math.max(n, 1), this.map.meta.seaLevel || 0);
   }
-  // What the powers have done to the clouds over them, summed a frame at a time: the storm the lightning power
-  // builds (it grows while held and dies away slowly after; kept in world metres, so the window may move under it),
-  // how far each whirl has turned the clouds, each driven wind pushed them, and each bubble of bent time held them
-  // back (each kept with its slot: a power let go keeps the slot it had, or takes the first one, as the held one did).
+  // What the powers have done to the clouds over them, summed a frame at a time: the storms the storm power has
+  // made (kept in world metres, so the window may move under them), how far each whirl has turned the clouds, each
+  // driven wind pushed them, and each bubble of bent time held them back (each kept with its slot: a power let go
+  // keeps the slot it had, or takes the first one, as the held one did).
   // (Once a step of the simulation, drawn or not; with the clouds' drift along the prevailing wind, faster aloft.)
+  // The storms, for whatever draws the sky: fx.storms holds every storm there is, as the game hands them over
+  // (world.sky.storms, see game/powers.js Powers.storms and notes/storm.md "Interface for the clouds") but with x, z
+  // in world metres: STORMS slots of STORM_FLOATS numbers (x, z, radius, strength, grown, age, life left 0..1, life
+  // left s, held, whole map, rain, kind).
+  // The cloud shaders there are now draw one tower (fx.storm: x, z in world metres, the radius of its cloud,
+  // how far it has grown 0..1; frame uniforms 400..403): the storm that counts most for the eye (the whole map's;
+  // else the one being held; else the strongest and nearest), or the sky's one rain call (world.sky.rainCall) when
+  // another power makes it. The tower is wider than the storm's ring (1000 m + 1.6 x), and lower and thinner over a
+  // small storm; it grows as before (an eighth a second), follows its storm as that weakens, and when another storm
+  // takes its place far off it sinks first and rises again there. The other storms show as gathered cloud (the
+  // marks, _cloudEdits).
   _skyPowers(world2) {
     const fx2 = this.skyFx, b = world2.brushes, sk = world2.sky || {}, st = fx2.storm, dt = world2.dt || 1 / 30;
     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
@@ -18682,20 +19060,52 @@ var Engine = class {
     const dr = this.cloudDrift;
     dr[0] += wb[0] / wbl * sp * dt;
     dr[1] += wb[1] / wbl * sp * dt;
-    const rc = sk.rainCall || 0;
-    if (rc > 0) {
-      const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
-      if (st[3] < 0.01) {
-        st[0] = x;
-        st[1] = z;
-      } else {
-        const k = Math.min(1, dt * 0.4);
-        st[0] += (x - st[0]) * k;
-        st[1] += (z - st[1]) * k;
+    const sts = sk.storms, fs = fx2.storms, cam = world2.cam;
+    let tx = 0, tz = 0, tr = 0, ts = 0, score = 0, wholeT = false;
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS2, s = sts && sts.length >= j + STORM_FLOATS2 ? sts[j + 3] : 0;
+      if (!(s > 0)) {
+        for (let k = 0; k < STORM_FLOATS2; k++) fs[j + k] = 0;
+        continue;
       }
-      st[2] = 2600;
-      st[3] = st[3] < rc ? Math.min(rc, st[3] + dt * 0.12) : Math.max(rc, st[3] - dt / 40);
-    } else st[3] = Math.max(0, st[3] - dt / 40);
+      for (let k = 0; k < STORM_FLOATS2; k++) fs[j + k] = sts[j + k];
+      fs[j] += wx;
+      fs[j + 1] += wz;
+      const r = sts[j + 2], all = sts[j + 9] > 0, ex = cam ? sts[j] - cam.x : 0, ez = cam ? sts[j + 1] - cam.z : 0, d = Math.max(0, Math.sqrt(ex * ex + ez * ez) - r);
+      const sc = all ? 10 * s : sts[j + 8] > 0 ? 1 + 3 * s : s / (1 + d / 1500);
+      if (sc > score) {
+        score = sc;
+        tx = all && cam ? cam.x + wx : fs[j];
+        tz = all && cam ? cam.z + wz : fs[j + 1];
+        tr = all ? 2600 : 1e3 + 1.6 * r;
+        ts = all ? 0.6 * s : s * (0.5 + 0.5 * ss(4, 300, r));
+        wholeT = all;
+      }
+    }
+    const rc = sk.rainCall || 0;
+    if (rc > 0 && 2 * rc > score) {
+      tx = (sk.rainX || 0) + wx;
+      tz = (sk.rainZ || 0) + wz;
+      tr = 2600;
+      ts = rc;
+    }
+    const far = ts > 0 && st[3] >= 0.01 && (!wholeT && Math.sqrt((tx - st[0]) ** 2 + (tz - st[1]) ** 2) > 0.3 * Math.min(st[2], tr) || tr > 3 * st[2] || st[2] > 3 * tr);
+    if (wholeT && !far && st[3] >= 0.01) {
+      st[0] = tx;
+      st[1] = tz;
+    }
+    if (ts > 0 && st[3] < 0.01) {
+      st[0] = tx;
+      st[1] = tz;
+      st[2] = tr;
+    } else if (ts > 0 && !far) {
+      const k = Math.min(1, dt * 0.4);
+      st[0] += (tx - st[0]) * k;
+      st[1] += (tz - st[1]) * k;
+      st[2] += (tr - st[2]) * k;
+    }
+    const want = far ? 0 : ts;
+    st[3] = st[3] < want ? Math.min(want, st[3] + dt * 0.12) : Math.max(want, st[3] - dt * (far ? 0.5 : 1 / 40));
     const wl = world2.whirls;
     for (let i = 0; i < 4; i++) {
       const v = wl ? wl[i * 4 + 3] : 0;
@@ -18706,7 +19116,7 @@ var Engine = class {
       const k = i * 12, kind = b[k + 3], s = b[k + 6];
       if (s <= 0) continue;
       if (kind === 1 && b[k + 7] < 0.5 && ns < 4) {
-        fx2.push[ns] = Math.min(fx2.push[ns] + s * 0.7 * dt, 2500);
+        fx2.push[ns] = b[k + 7] === STORM_GUST ? 0 : Math.min(fx2.push[ns] + s * 0.7 * dt, 2500);
         ns++;
       } else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && ns < 4) {
         fx2.push[ns] = 0;
@@ -18900,6 +19310,7 @@ var BenchDriver = class {
         p.dy = holding.dir ? holding.dir[1] : 0;
         p.mag = p.peak = holding.str === void 0 ? 1 : holding.str;
         this._casting = holding;
+        if (this.onCast) this.onCast(holding.power);
       } else this._casting = null;
     }
     if (p.down) p.heldMs = nowMs - p.since;
@@ -19652,7 +20063,10 @@ var Sound = class {
     this.ctx = null;
     this.enabled = true;
     this.v = {};
+    this._boomEnd = 0;
+    this._boomK = 0;
   }
+  // (_boom: when the thunder now rolling ends, and how loud it began)
   // Must be called from a tap (browsers only let sound start from a touch).
   start() {
     if (this.ctx) {
@@ -19791,16 +20205,24 @@ var Sound = class {
     else this._hit(name, 340, 1.4, 0.26 * k, 0.07);
   }
   // Thunder (and a meteor striking, a ring of force): a sharp crack when near, then a long low roll. It comes as late
-  // as sound takes to cover the distance, and the further, the softer and the lower.
+  // as sound takes to cover the distance, and the further, the softer and the lower: beyond a kilometre it goes on
+  // fading, to a far mutter at three (storms last minutes now and may stand anywhere on the map).
+  // There is one voice for it: a clap much fainter than one still rolling is left out (it would cut the louder one
+  // short and not be heard under it).
   thunder(dist, power = 1, roll = 2.4) {
     if (!this.ctx || this.ctx.state !== "running" || !this.v.boom) return;
-    const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900));
+    const far = Math.max(0, Math.min(1, (dist - 900) / 2100));
+    const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900)) * (1 - 0.8 * far);
+    const end = t + roll * (0.6 + 0.6 * (1 - near));
+    if (t < this._boomEnd && k < 0.5 * this._boomK) return;
+    this._boomEnd = end;
+    this._boomK = k;
     const b = this.v.boom;
     b.f.frequency.setValueAtTime(90 + 260 * near, t);
     b.g.gain.cancelScheduledValues(t);
     b.g.gain.setValueAtTime(1e-4, t);
     b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near));
-    b.g.gain.exponentialRampToValueAtTime(1e-4, t + roll * (0.6 + 0.6 * (1 - near)));
+    b.g.gain.exponentialRampToValueAtTime(1e-4, end);
     if (near > 0.2) {
       const c = this.v.crack;
       c.g.gain.cancelScheduledValues(t);
@@ -19809,7 +20231,7 @@ var Sound = class {
       c.g.gain.exponentialRampToValueAtTime(1e-4, t + 0.18);
     }
   }
-  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space
+  // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 storm (a bolt), 6 mist, 7 bloom, 8 time, 9 space
   tap(i) {
     if (!this.ctx || this.ctx.state !== "running") return;
     if (i === 0) this._hit("tap", 900, 0.8, 0.7, 0.45);
@@ -20190,7 +20612,7 @@ function checkScript(place = "test") {
         { t: 34, power: ICE2 }
       ]
     },
-    // (a thunderstorm; mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
+    // (a storm (30 m: benchArea keeps the old slider place's size); mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
     // blink, and water poured into the entrance. The blink is held 0.15 s, still a tap, while the view tips down:
     // a hop of a few metres that stays out of the entrance, so the water at the same aim as the pair falls into it)
     {
@@ -20795,7 +21217,7 @@ var SAW = {
   sword: "They saw your blade cut.",
   act: "They saw what you did."
 };
-var newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: "act" });
+var newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: "act" });
 var BEAST = {
   [DEER]: { accel: 6, rest: 0.12, startle: "spring", alert: 2.5 },
   [WOLF]: { accel: 6, rest: 0.3, alert: 0 },
@@ -21403,6 +21825,8 @@ var Folk = class {
     e.dz = 0;
     e.strike = false;
     e.bolt = false;
+    e.weather = false;
+    e.rain = false;
     e.inside = false;
     e.why = e.kind === "sword" ? "sword" : "act";
     return this._react(e);
@@ -21453,7 +21877,7 @@ var Folk = class {
             if (this._learn(c, e.why)) res.learned++;
           } else if (mine || c.herd && c.herd.hitBy === id && c.eye > 0) c.foeT = BLAME.foe;
         }
-        const blame = (mine || !wide && !e.bolt && dd < e.r + BLAME.on || !!v && v.hitBy === id) && this._blames(c);
+        const blame = (mine || !wide && !e.bolt && !e.weather && dd < e.r + BLAME.on || !!v && v.hitBy === id) && this._blames(c);
         if (blame) res.blamed++;
         if (v) {
           if (whole) {
@@ -21481,6 +21905,14 @@ var Folk = class {
         }
         this._alarm(c, tx, tz, 1);
         if (blame && !K.person && (K.react === "fight" || mine && K.react === "charge")) this._anger(c, K.react === "charge" ? 6 : 25);
+      } else if (e.rain) {
+        if (!K.person || dd > e.r || e.s < 2e-3) continue;
+        res.seen++;
+        if (v) {
+          v.fear = Math.max(v.fear, 4);
+          v.shelter = true;
+        }
+        if (c.state === "calm" || c.state === "confused") this._alarm(c, c.x, c.z, 0.3);
       } else {
         if (wide) continue;
         if (dd >= e.r + (e.inside ? 4 : 30)) continue;
@@ -21532,6 +21964,8 @@ var Folk = class {
     e.fromPlayer = false;
     e.strike = false;
     e.bolt = false;
+    e.weather = false;
+    e.rain = false;
     e.inside = false;
     e.hurt = null;
     e.dx = 0;
@@ -21556,6 +21990,11 @@ var Folk = class {
       const bad = kind === 2 || kind === 5 || kind === 6 || kind === 15 && s > 0.2 || kind === 4 && (b[o + 11] >= -0.05 || s > 2.2) || kind === 1 && s > 22 || kind === 3 && (dir && s > 0.25 || s > 1.5);
       const e = this._ev(b[o], b[o + 1], b[o + 2], kind, s, bad ? 1 : 0);
       if (e && (kind === 6 || kind === 15 && b[o + 2] <= 7.01 && this._boltAt(b, b[o], b[o + 1]))) e.bolt = true;
+      if (e && kind === 1 && Math.abs(b[o + 7] - 0.25) < 0.01) e.weather = true;
+      if (e && kind === 7) {
+        e.weather = true;
+        e.rain = true;
+      }
       if (e && dir) {
         const l = hyp4(b[o + 4], b[o + 5]);
         e.dx = b[o + 4] / l;
@@ -21931,6 +22370,8 @@ var Folk = class {
       lastZ: z,
       burnBlamed: false,
       downBlamed: false,
+      iceWas: 0,
+      iceGrowT: 0,
       notice: 0,
       knows: false,
       told: 0,
@@ -22040,7 +22481,11 @@ var Folk = class {
     for (let k = 0; k < this._nEv; k++) {
       const e = this._evs[k], dd = hyp4(e.x - h.x, e.z - h.z);
       if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
-      if (e.kind === 5 && e.r <= WEATHER.whole && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
+    }
+    if (a >= 0) {
+      const iceH = d[a + 2];
+      if (iceH > 0.03 && iceH > (h.iceWas || 0) + 4e-4) h.ice = Math.min(1, h.ice + dt * 1.5);
+      h.iceWas = iceH;
     }
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) {
@@ -22134,11 +22579,12 @@ var Folk = class {
       this._hurt(c, dt * 0.07, false, true);
     }
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
-    let iced = temp < -28;
-    for (let k = 0; k < this._nEv; k++) {
-      const e = this._evs[k];
-      if (e.kind === 5 && e.r <= WEATHER.whole && hyp4(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
+    if (a >= 0) {
+      if (ice > c.iceWas + 4e-4) c.iceGrowT = 1.2;
+      else c.iceGrowT = Math.max(0, c.iceGrowT - dt0);
+      c.iceWas = ice;
     }
+    const iced = temp < -28 || ice > 0.03 && c.iceGrowT > 0;
     if (iced) {
       if (c.frozen < 0.5) {
         c.action = 0;
@@ -23609,6 +24055,9 @@ var world = {
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 }
 };
 var powers = new Powers(brushes);
+world.sky.storms = powers.storms;
+world.sky.falls = powers.falls;
+powers.skyWind = () => world.wind;
 var sound = new Sound();
 var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
 powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
@@ -24388,6 +24837,8 @@ async function startBenchmark(kind) {
       } else engine.parts[name.slice(6)] = on;
     },
     teleport: (x, z, yaw) => {
+      powers.endStorms();
+      engine.endStorms();
       player.place(x, map.solidAt(x, z), z, yaw);
       camera.yaw = yaw;
       camera.snap(player);
@@ -24417,6 +24868,12 @@ async function startBenchmark(kind) {
     })
   });
   bench.driver.areaOf = benchArea;
+  bench.driver.onCast = (power) => {
+    if (power !== 5) {
+      powers.endStorms();
+      engine.endStorms();
+    }
+  };
   if (quick) {
     for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, "run"]];
   }
