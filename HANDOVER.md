@@ -2,25 +2,36 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~07:06 UTC): the owner allows 8 sessions ("8 sessions allow"); eight at work; build 507 published
-- **Build 507 (66d9448) published**: folk-blame (village test passed: unknown village burns a house and only flees,
-  a village that saw the player fly turns hostile and shoots).
-- **Sessions (at most 8 at work, the owner's word at ~07:03 UTC):**
+## NOW (2026-12-04 ~09:35 UTC): eight sessions at work; storm and wide-water-ice fixed and waiting on the last review lens
+- **Published:** build 507 (folk-blame).
+- **Done, waiting to merge (merge order):** storm 568a9e2 (all 7 code-lens findings fixed; review wf_bf4786a1-59f's
+  behaviour/look lenses still running), wide-water-ice dc0e0f5 (storm merged), folk-weather 5bc39de (folk gusts,
+  freeze at every size, kind-7 rain; merges after both), bloom 9854026 (review next), clouds-new 51a9fcd (old
+  clouds removed whole; 4 code findings sent at 09:28; fresh review after storm lands; resolve engine._skyPowers:
+  keep storm's list and tower, drop whirl/push/lag).
+- **The Sword:** sword-core a3a7a64 (+ swing fix 29f1346), sword-things 6c177c5 (first-frame 7.2 ms tree search
+  sent back), sword-show a0faef0 (merging a3a7a64), sword-ground still building. Integration on -sword-all
+  (9a946d7) by the core session.
+- **Physics ports** (wf_d031f5aa-5f2, tools/workflows/physics-ports-plan.json): ten survivors in two briefs,
+  r5-prompts/water-look.txt and ground-grass.txt. Open taste question for the owner: keep footprints for good?
+  (default: they heal over minutes).
 
-| place | session | package(s) | branch(es) |
+| place | session | package | branch |
 |---|---|---|---|
-| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new | -clouds-new |
-| 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm (report done 8052724), wide-water-ice | -storm, -wide-water-ice |
-| 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | bloom, then stops (its place goes to the physics ports) | -bloom |
-| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, then integration on -sword-all | -sword-core, -sword-all |
-| 5 | session_01R5BrhzmkcfwXqo9wL726aq | sword-ground (stand-ins until core lands) | -sword-ground |
-| 6 | session_01R5Bri2syUoTkqumH6x997c | sword-show | -sword-show |
-| 7 | session_01R5Bri1uuHQ5uUpPVHs9NZY | sword-things (folk door is live) | -sword-things |
-| 8 | session_01R5Bri21GEyirKUymvQJPBE | wide-mist-time (from salvage) | -wide-mist-time |
+| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new (fixing 4 findings) | -clouds-new |
+| 2 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, integration | -sword-core, -sword-all |
+| 3 | session_01R5BrhzmkcfwXqo9wL726aq | sword-ground | -sword-ground |
+| 4 | session_01R5Bri2syUoTkqumH6x997c | sword-show | -sword-show |
+| 5 | session_01R5Bri1uuHQ5uUpPVHs9NZY | sword-things | -sword-things |
+| 6 | session_01R5Bri21GEyirKUymvQJPBE | wide-mist-time | -wide-mist-time |
+| 7 | session_01R5Bri1Zj5jeHzsUqiESnuk | water-look | -water-look |
+| 8 | session_01R5Bri2edoCXnPtJDZq2V7a | ground-grass | -ground-grass |
+| idle | session_01R5BrhzAt8gpaN9QZSziWuL | storm, wide-water-ice (fixes on request) | |
+| idle | session_01R5BrhzuzxaLRpfEcb5tH5Q | bloom, folk-weather (fixes on request) | |
 
-- **Physics ports:** workflow wf_d031f5aa-5f2 checks the 12 recovered ideas against today's code, refutes the
-  survivors and writes up to two briefs; start them as sessions when places free (place 3 first).
-- Tell sessions when something lands on dev so they merge; the Sword sessions' stand-ins are dropped on -sword-all.
+- With eight at work, small review fixes for idle packages: do them here (the coordinator isn't counted) or wait
+  for a place.
+- Worktrees in the scratchpad: wt-storm (8094), wt-bloom, wt-clouds (8096, stale); dev dist on 8093.
 
 ## EARLIER (2026-12-04 ~06:56 UTC): four sessions at work; folk-blame merged (build 505), waiting on its village test to publish
 - **folk-blame merged** on dev (b64f733; branch head d75540f, review fixes with tests). Built as 505. The browser
