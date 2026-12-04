@@ -22,10 +22,16 @@ const measure = async pic => {
   for (const k of ['sim', 'clouds']) E.parts[k] = !pic;
   await h.show(2);
   T.onResult = (f, ms, busy, ran) => { for (const i of sims) if (ran[i]) { sum[i] += ms[i]; cnt[i]++; } };
+  // (and the page's own work a frame: the whole frame, and the engine's part of it)
+  const pf = g.pacer.onFrame, ef = E.frame; let cpu = 0, eng = 0, nf = 0;
+  g.pacer.onFrame = function (...a) { const t = performance.now(); const r = pf.apply(this, a); cpu += performance.now() - t; nf++; return r; };
+  E.frame = function (...a) { const t = performance.now(); const r = ef.apply(this, a); eng += performance.now() - t; return r; };
   const t0 = performance.now(); await h.show(n); const wall = (performance.now() - t0) / n;
+  g.pacer.onFrame = pf; E.frame = ef;
   T.onResult = onR; E.parts.sim = true; E.parts.clouds = true;
   let sim = 0; const per = {}; for (const i of sims) if (cnt[i]) { sim += sum[i] / cnt[i]; per[names[i].slice(5)] = +(sum[i] / cnt[i]).toFixed(1); }
-  return pic ? { wall: +wall.toFixed(1) } : { sim: +sim.toFixed(1), per };
+  const page = { cpu: +(cpu / Math.max(nf, 1)).toFixed(1), engine: +(eng / Math.max(nf, 1)).toFixed(1), calls: nf };
+  return pic ? { wall: +wall.toFixed(1), ...page } : { sim: +sim.toFixed(1), per, ...page };
 };
 const u0 = P.update, hasBanks = !!P.banks;
 const step = input => u0.call(P, 1 / 30, input, g.player, { x: sx + 40, y: g.map.solidAt(sx + 40, sz), z: sz }, g.camera.yaw, g.map.size);
@@ -51,4 +57,5 @@ try {
 out.runs = runs;
 const mean = (k, f) => { const r = runs.filter(x => x.name === k && x[f] !== undefined); return r.length ? +(r.reduce((a, x) => a + x[f], 0) / r.length).toFixed(1) : null; };
 out.mean = Object.fromEntries(Object.keys(cases).map(k => [k, k.startsWith('sim') ? mean(k, 'sim') : mean(k, 'wall')]));
+out.cpu = Object.fromEntries(Object.keys(cases).map(k => [k, [mean(k, 'cpu'), mean(k, 'engine'), mean(k, 'calls')]]));
 return out;
