@@ -29,7 +29,7 @@ const LEGS = 2, PARTS_MAX = 16, LEVELS_MAX = 8;
 // where the GPU's work goes, by timer slot: everything, the simulation, the picture, the clouds (march and history),
 // the stretch to the screen, the rest (far light and anything newer). The probe's own load counts in none.
 const GROUPS = ['all', 'sim', 'picture', 'clouds', 'to screen', 'other'], NG = GROUPS.length;
-const groupOf = name => name === 'load units' ? -1 : name.startsWith('sim: ') ? 1 : name === 'pass: picture' ? 2 : name === 'pass: clouds' || name === 'pass: cloud history' ? 3 : name === 'pass: to screen' ? 4 : 5;
+const groupOf = name => name === 'load units' ? -1 : name.startsWith('sim: ') ? 1 : name === 'pass: picture' ? 2 : name === 'pass: clouds' || name === 'pass: cloud history' || name === 'pass: cloud edits' ? 3 : name === 'pass: to screen' ? 4 : 5;
 // The page's work in a frame, by part (main.js frame() takes the marks). 'rest' is what is left of the frame's page
 // work (the player, camera, powers, sound...); the governor runs after the page work is measured, so it is shown
 // beside the rest and is not part of the mean page work. 'submit' includes the bookkeeping just after it.

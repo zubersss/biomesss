@@ -28,9 +28,12 @@ import { FRAME, SKY } from './common.js';
 // drA, drB, drC: how far the clouds have drifted, reduced in turn by the tile of each noise that reads it (so that
 // none jumps when the drift is wrapped): the fine noise (x, z); the altocumulus' weather (x, z) | its shape (x, z);
 // the cirrus' weather (x, z) | the cirrus along and across the wind; picture pixels per half-size pixel (1, more
-// where the clouds' picture is capped: RES_STEPS[2]), -; shd: the shadow map's move since last frame (whole texels
+// where the clouds' picture is capped: RES_STEPS[2]), 1 while the powers' marks on the clouds hold anything (see
+// CLOUD_EDIT); shd: the shadow map's move since last frame (whole texels
 // x, z), the first row of this frame's band of it to march afresh, 1 if all of it must be marched afresh
 export const SHADOW_N = 256, SHADOW_TEXEL = 90;      // the clouds' shadow map: texels a side, metres a texel
+export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
+export const EDIT_STAMPS = 8, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
 struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f }
 `;
@@ -55,6 +58,17 @@ fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a,
 // base - 280 - max(450 x storm, 260 x hole); cloudShadow in common.js has its own copy of the floor).
 fn cloudTopMax() -> f32 { return R.slab.y; }
 fn cloudFloor() -> f32 { return R.slab.x; }
+
+// The marks the powers have left on the clouds over a spot (wp: world metres after the drift, so the marks drift
+// with the clouds; p: window metres): x how much of the cloud is burnt or cleared away 0..1, y how much cloud has been
+// gathered 0..1 (see CLOUD_EDIT). The map is one tile of the weather map across (it repeats with it), so a mark
+// fades out beyond 15 km of the eye, where its copy would otherwise show.
+fn cloudEdit(wp : vec2f, p : vec2f) -> vec2f {
+  if (R.drC.w < 0.5) { return vec2f(0.0); }
+  let e = textureSampleLevel(tEdit, sRep, wp / WTILE, 0.0).xy;
+  let far = 1.0 - smoothstep(13000.0, 15500.0, distance(p, F.cam.xz));
+  return clamp(e * far, vec2f(0.0), vec2f(1.0));
+}
 
 // Where the clouds seen at a spot have come from: the powers turn, draw in, push and hold back the clouds over them.
 fn cloudMove(q0 : vec2f) -> vec2f {
@@ -156,7 +170,7 @@ fn cloudAt(p : vec3f, lod : f32, detail : f32, soft : f32) -> vec4f {
 // The same with the weather already read (wm, at wp: world metres after the drift; q: after the powers' moves).
 fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f32, soft : f32) -> vec4f {
   var o = vec4f(0.0);
-  let st = stormAt(p.xz);
+  var st = stormAt(p.xz);
   // (the black hole gathers cloud round itself and drags it down toward it as it winds it in)
   var hk = 0.0;
   if (F.hole.w > 0.0) {
@@ -165,7 +179,11 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
   }
   let C0 = mix(mix(F.sky[2].z, 0.92, st.near), 0.85, hk * 0.7);
   let w = weatherAt(wm, C0);
-  let cov = w.cov; let kind = w.kind; let deck = w.deck;
+  // (the powers' marks: gathered cloud fills in the clear sky, and what is burnt or cleared away goes, the storm's
+  // too; they change how much cloud stands and how deep it grows, never where its base is)
+  let ed = cloudEdit(wp, p.xz);
+  let cov = (w.cov + ed.y * (1.0 - w.cov)) * (1.0 - ed.x); let kind = w.kind; let deck = w.deck;
+  st.cov *= 1.0 - ed.x; st.anvil *= 1.0 - ed.x;
   // heights: one flat base over a region (lower where it is cloudier), heaped clouds domed (taller where denser),
   // towers where the air builds them; a deck a few hundred metres thick, its top lumpy
   let towers = smoothstep(0.55, 1.0, kind);
@@ -236,6 +254,7 @@ ${SKY}
 @group(1) @binding(4) var sLin : sampler;
 @group(1) @binding(5) var sRep : sampler;
 @group(1) @binding(6) var tBlue : texture_2d<f32>;
+@group(1) @binding(7) var tEdit : texture_2d<f32>;
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 ${CLOUD_FIELD}
@@ -586,6 +605,7 @@ ${FRAME}
 @group(1) @binding(3) var tWeather : texture_2d<f32>;
 @group(1) @binding(4) var sLin : sampler;
 @group(1) @binding(5) var sRep : sampler;
+@group(1) @binding(7) var tEdit : texture_2d<f32>;
 @group(2) @binding(0) var tMarch : texture_2d_array<f32>;
 ${CLOUD_RU}
 @group(2) @binding(1) var<uniform> R : RU;
@@ -618,5 +638,46 @@ struct ShOut { @location(2) shade : vec4f }
   let T = exp(-od * len / f32(n) * F.sky[3].z * 1.1);
   o.shade = vec4f(T, T, T, 1.0);
   return o;
+}
+`;
+
+// The marks the powers leave on the clouds (after SunshineClouds2's effectors and painted mask, MIT, David House: the
+// idea only, written anew here): a map one tile of the weather map across (EDIT_N texels of EDIT_TEXEL m), laid in
+// world metres after the clouds' drift, so a mark drifts away with the clouds it was made in. x: how much of the cloud
+// has been burnt or cleared away, y: how much cloud has been gathered (both 0..1). The engine paints it while it holds
+// anything (every frame while a power is at it, every other frame while it only heals; see Engine._cloudEdits): each
+// texel fades (EU.k: x the share kept, y a further amount taken: a mark at its fullest is gone two minutes or so after
+// the power stops; z the number of stamps) and takes what the stamps add. A stamp (two vec4: x, z in the map's metres, radius m, - | burn, gather,
+// heal per pass at its middle, -) is a power reaching the clouds over it: heat and flame burn, a crush (sinking air)
+// clears, the black hole swallows; a lift and called rain gather cloud; time rewound heals. Gathering fills a burnt
+// hole first, and burning takes gathered cloud first. Values under 1/256 are let go (stored as 0), so the engine knows
+// when the map is empty again (its bound on the largest value falls under that) and stops reading it.
+export const CLOUD_EDIT = /* wgsl */`
+struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
+@group(0) @binding(0) var tOld : texture_2d<f32>;
+@group(0) @binding(1) var<uniform> E : EU;
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  return vec4f(p, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) pos : vec4f) -> @location(0) vec4f {
+  let tx = vec2i(pos.xy);
+  var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
+  let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
+  let n = i32(E.k.z);
+  for (var i = 0; i < n; i++) {
+    let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
+    var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
+    let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z, 1.0));
+    if (f <= 0.0) { continue; }
+    let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
+    // (each takes from the other before it adds to its own)
+    let eat = min(burn, e.y); let fill = min(gather, e.x);
+    e = vec2f(e.x - fill + (burn - eat) * (1.0 - e.x), e.y - eat + (gather - fill) * (1.0 - e.y));
+    e *= 1.0 - min(b.z * f, 1.0);
+  }
+  e = clamp(e, vec2f(0.0), vec2f(1.0));
+  e = select(e, vec2f(0.0), e < vec2f(1.0 / 256.0));
+  return vec4f(e, 0.0, 1.0);
 }
 `;

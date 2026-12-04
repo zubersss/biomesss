@@ -264,15 +264,14 @@ export class Sim {
     const tiles = Math.ceil(n / 8); this.tiles = tiles;
     const wW = this.words.water = new Words(device, 'tiles: water', tiles, 'water depth');
     const wF = this.words.flux = new Words(device, 'tiles: flux', tiles, 'water flux');
-    const wG = this.words.gran = new Words(device, 'tiles: sand and snow', tiles, 'sand and snow');
     const wS = this.words.ground = new Words(device, 'tiles: ground', tiles, 'ground state');
     this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     // Every stage reads the old copies of the fields, except inputs marked fresh.
     this.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
-    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wG }, { w: wS }] });
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: [{ w: wG, out: true }] });
+    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
     this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });

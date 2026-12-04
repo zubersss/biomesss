@@ -16,7 +16,7 @@ import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
-import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL } from './wgsl/clouds.js';
+import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
@@ -212,12 +212,26 @@ export class Engine {
     this.cloudGround = makeCloudGround(W, map.meta, this._windowGround());
     this.groundMean = this._cloudGroundAt(); this._groundAt = null;
     this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-    // (6: the march's blue noise; this group is the march's and the shadow's own, not the frame's)
-    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f')]);
+    // the powers' marks on the clouds (see CLOUD_EDIT): the map the clouds read, and the one each painting is made in
+    // (then copied over it)
+    const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
+    this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
+    this.editUBO = uniformBuffer(device, 'cloud marks', EDIT_FLOATS);
+    this.lEdit = layout(device, 'cloud marks', [L.tex(0, 'f', 'unfilterable-float'), L.ubo(1, 'f')]);
+    this.bgEdit = bindGroup(device, 'cloud marks', this.lEdit, [this.editTex.view, this.editUBO]);
+    this.pEdit = await renderPipeline(device, 'cloud marks', [this.lEdit], CLOUD_EDIT, { targets: [{ format: 'rg16float' }] });
+    this._editPass = { label: 'cloud marks', colorAttachments: [{ view: this.editNew.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
+    this._editClearPass = { label: 'cloud marks cleared', colorAttachments: [{ view: this.editTex.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
+    // (bx, by: bounds on the largest burn and gather anywhere in the map; acc: seconds since it was last painted)
+    this.cloudEdit = { bx: 0, by: 0, acc: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0 };
+    this._editStamp = this._editStampAt.bind(this);
+    this._editCopy = [{ texture: this.editNew }, { texture: this.editTex }, [EDIT_N, EDIT_N, 1]];
+    // (6: the march's blue noise, 7: the powers' marks; this group is the march's and the shadow's own, not the frame's)
+    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f')]);
     this.bgCloud = [];
     const cn = this.cloudNoise;
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud,
-      [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view]));
+      [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, this.editTex.view]));
     const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
     this.cloudUBO = uniformBuffer(device, 'cloud history', CLOUD_RU_FLOATS);
     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
@@ -297,7 +311,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -305,6 +319,7 @@ export class Engine {
       this._tCloud = nS; this._tMain = nS + 1; this._tFinal = nS + 2; this._tUnit = nS + 3; this._tResolve = nS + 4;
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       this._tAir = nS + 6;               // (the flowers' and grass's air, once per instance: only on frames with any drawn)
+      this._tEdit = nS + 7; this.timer.attach(this._editPass, nS + 7);   // (the powers' marks on the clouds: only while there are any)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -430,6 +445,14 @@ export class Engine {
 
     // ---- clouds: marched into their own small picture, then settled into this frame's history (with their shadow)
     const cur = this.cloudCur, prev = 1 - cur;
+    const ed = this.cloudEdit;
+    if (ed.clear) { enc.beginRenderPass(this._editClearPass).end(); ed.clear = false; }
+    if (this.parts.clouds && ed.run) {
+      const ep = enc.beginRenderPass(this._editPass); c.passes++; if (timer) timer.mark(this._tEdit);
+      ep.setPipeline(this.pEdit); ep.setBindGroup(0, this.bgEdit); ep.draw(3); c.draws++;
+      ep.end();
+      const cp = this._editCopy; enc.copyTextureToTexture(cp[0], cp[1], cp[2]);
+    }
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
@@ -602,7 +625,8 @@ export class Engine {
     r[44] = mod(d16x, 2600); r[45] = mod(d16z, 2600); r[46] = mod(d24x, WT); r[47] = mod(d24z, WT);
     r[48] = mod(d24x * wdx + d24z * wdz, 16000); r[49] = mod(-d24x * wdz + d24z * wdx, 1500);
     // (how many picture pixels a half-size pixel spans: 1, or more where the clouds' picture is capped)
-    r[50] = this._cloudPix || 1; r[51] = 0;
+    r[50] = this._cloudPix || 1;
+    r[51] = this._cloudEdits(scene, u, wx, wz) ? 1 : 0;
     // the shadow map: its move since last frame (whole texels), this frame's band of 64 rows, and whether all of it
     // is marched afresh (a power moving the clouds, a storm, the weather's jump, no map last frame)
     const sh = this._shadowRef || (this._shadowRef = { ok: false, ox: 0, oz: 0, base: 0, cover: 0, kind: 0 });
@@ -623,7 +647,63 @@ export class Engine {
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   resetSky() {
     const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
+    const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = 0; ed.clear = true; ed.run = false; ed.live = false;
     if (this._shadowRef) this._shadowRef.ok = false;
+  }
+
+  // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
+  // over it this frame, and whether the map is painted this frame (every frame while a power is at it, every other
+  // one while it only heals, never while it is empty). Returns whether the clouds read it this frame. Rates are per
+  // second at a stamp's middle, made per painting by the seconds since the last one.
+  _cloudEdits(scene, u, wx, wz) {
+    const ed = this.cloudEdit, d = this.editUBO.data, b = scene.world.brushes;
+    ed.n = 0; ed.sb = 0; ed.sg = 0; ed.run = false;
+    if (!this.parts.clouds) return ed.live;
+    // (a stamp's place in the map: window metres + the window's corner - the drift, as the clouds read it)
+    ed.ox = wx - u[392]; ed.oz = wz - u[393];
+    const stamp = this._editStamp;
+    for (let i = 0; i < 8; i++) {
+      const k = i * 12, kind = b[k + 3], r = b[k + 2], s = b[k + 6], md = b[k + 7], last = b[k + 11], x = b[k], z = b[k + 1];
+      if (s <= 0) continue;
+      // heat and flame burn the cloud over them away (a touch of heat hardly: as it burns off the mist)
+      if (kind === 2) stamp(x, z, 300 + 9 * r, 0.5 * ss(0.1, 0.8, last), 0, 0);
+      else if (kind === 4) {
+        if (md > 2.5) { if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0); else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0); }  // a crush's sinking air clears it, a lift gathers it
+        else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0);                   // a gather lifts the air too
+        else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);                   // a slam
+      }
+      // water poured still over a wide area is rain: a cloud gathers over it
+      else if (kind === 3 && md < 0.5 && b[k + 4] === 0 && b[k + 5] === 0 && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
+      // time turned back heals the marks
+      else if (kind === 16 && Math.round(md) === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s);
+    }
+    // the black hole swallows the clouds it winds in; the storm the lightning power calls leaves its sky cloudier
+    const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
+    const st = this.skyFx.storm; if ((scene.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
+    const dt = scene.world.dt || 1 / 30;
+    if (!ed.live && ed.n === 0) { ed.acc = 0; return false; }
+    ed.acc = Math.min(ed.acc + dt, 0.25);
+    if (ed.n === 0 && (this.frameNo & 1)) return ed.live;
+    // paint: what fades (as the shader does it, the same to the bounds), what the stamps add
+    const a = ed.acc, keep = Math.exp(-a / 90), lose = a / 300;
+    d[0] = keep; d[1] = lose; d[2] = ed.n; d[3] = 0;
+    for (let i = 0; i < ed.n; i++) { const k = 4 + i * 8; d[k + 4] *= a; d[k + 5] *= a; d[k + 6] *= a; }
+    ed.bx = Math.min(1, Math.max(0, ed.bx * keep - lose) + ed.sb * a); ed.by = Math.min(1, Math.max(0, ed.by * keep - lose) + ed.sg * a);
+    ed.acc = 0; ed.run = true;
+    ed.live = ed.bx >= 1 / 256 || ed.by >= 1 / 256;
+    this.device.queue.writeBuffer(this.editUBO, 0, d);
+    return ed.live;
+  }
+
+  // One stamp of the powers' marks (see _cloudEdits): x, z window metres, R radius (m), burn, gather and heal per
+  // second at its middle. (A method bound once, not a closure made each frame: no garbage per frame.)
+  _editStampAt(x, z, R, burn, gather, heal) {
+    const ed = this.cloudEdit, d = this.editUBO.data, T = EDIT_N * EDIT_TEXEL;
+    if (ed.n >= EDIT_STAMPS || burn + gather + heal <= 0) return;
+    const k = 4 + ed.n * 8;
+    d[k] = mod(x + ed.ox, T); d[k + 1] = mod(z + ed.oz, T); d[k + 2] = R; d[k + 3] = 0;
+    d[k + 4] = burn; d[k + 5] = gather; d[k + 6] = heal; d[k + 7] = 0;
+    ed.sb += burn; ed.sg += gather; ed.n++;
   }
 
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
