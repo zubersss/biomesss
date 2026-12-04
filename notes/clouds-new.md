@@ -245,3 +245,40 @@ stamps through the marks map (sword-show's _cloudEdits lines) still work: the bo
   shadow readers' floor dip now.
 - On the merge: every node test passes (bench-costs, cloud-box, flight, folk-blame, governor, lod, makerect, powers,
   storm); no-compile-marks 0 creations; prairie rehearsal errors: none.
+
+## The coordinator's fresh review of cec64a7 (tools/workflows/reviews/clouds-new-cec64a7.json): fixes
+Merged dev 7c4585a first (no src conflicts).
+- N1 (major) a lift over a tall heap had its gathered top cut flat: the band's top is now the tallest seed (at least
+  220 m) + 620 x the gathering bound + 60 m while a gather mark lives.
+- N3 (major) storm rain curtains past 2.5 km and down to the ground: the rain is now one analytic sample per live shaft
+  (rainShafts in VOL_MARCH): where the ray passes nearest the shaft's middle, the whole of its stretch inside the
+  column from the ground up to the base (the clouds' base - 20 m), out to maxd, with the streak noise there; the murk
+  stretch (smoke, steam) reaches the box's edge. Pictures from 1, 3 and 6 km at 150 m up
+  (notes/clouds-new/fix2-storm-*.jpg): the storm a tall darker mass at 3 km, its top in the far sky at 6 km.
+- Heavy (storm) cloud now shades dark (its stored light depths deepened by up to 4 and 6 where the cloud water is over
+  1), near and far; a storm lowers its base by 50 m (was 90).
+- Inside a cloud (a storm's above all) the near few hundred metres are capped thin (0.004/m to 250 m, rising to
+  0.064/m at 900 m): the ground below and ~300 m of cloud show; inside a storm's base it is still a dark fog (as it
+  should be).
+- B1 (major) and L1 (major) after a load or place change a quarter of the near body stayed empty and the seeds were
+  worked out at cloudiness 0.5: the body is now set afresh counted in steps of the simulation (VOL_FRESH = 20 steps:
+  the seeds sent, two rounds of the seed map, a round of the body, slack) whenever the seeds are made, or the weather's
+  cloudiness jumps by more than 0.05 (squall 0.1), with every seed worked out at the world's weather first; Reset the
+  same. cloud-reset.js now checks per quarter at load+24 against Reset+24: prairie [1, 1, 1, 1.02], test place
+  [1, 1, 1, 1], both ok.
+- N2 the sun's light hop wrapped across the box's edge: a hop that would leave the box takes the seed map's column
+  there (as the far sky lights it).
+- N4 the powers' wind blend went over 1 (clouds moved against the wind): now mix(horiz, power wind x (1 + 2 aloft),
+  min(F, 1) low).
+- N5 Reset blinked the clouds out: Sim.reset no longer clears the body and its seed map after the load (the fresh
+  steps retarget every cell; the old light stays until the new replaces it).
+- B2 reset-storm.js rewritten for the body (the storm's tower and list and the seeds' storms gone at once; the shadow is
+  drawn whole every frame).
+- L2 grain and sparkle: the rim erosion fades out where a step is longer than the lumps (90-420 m) and the inset remap
+  is widened by the step (prefiltered), in the band and the far sky.
+- L3 a darker flat underside (deep bodies' sky light 0.6 of the low sky's, the many-times-scattered sun weighted more to
+  the tops): notes/clouds-new/fix2-prairie-a300.jpg, -a600.jpg against final-prairie-a600.jpg (before).
+Timings after (prairie, software GPU, ms a run; this run's air box 15 against 19 before: the machine was less loaded,
+compare ratios): pass clouds ground 35.4, 300 m 41.2, 600 m 49.6; history 16.5/16.1/18.4; cloud body 46.8/43.9/49.7;
+seed map 3.4. Against the air box of the same run, as before (body ~3x the air box, the march ~2.4-3.3x).
+no-compile-marks: 0 creations. Unit tests: all nine pass.
