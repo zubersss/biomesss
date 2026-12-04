@@ -4,7 +4,7 @@
 // A segment: { name, dur (s), at: [x, z] (jump there first), yaw, face (direction to look when standing),
 //              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here), ladder: [units...], rung (s),
 //              casts: [{ t, power, hold (s; none = tap), area, dir, pitch, yaw, sweep, jump }] }
-// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space. area: place on the
+// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 storm (once lightning), 6 mist, 7 bloom, 8 time, 9 space. area: place on the
 // size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about 13 m) if none. dir: the way the thumb slides on the cast pad,
 // [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
@@ -160,7 +160,7 @@ export function checkScript(place = 'test') {
     { name: 'among the sunflowers: a crush, two winds against each other, a black hole', dur: 36, at: [1600, 1496], yaw: 0.785, face: 0.785,
       casts: [{ t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 }, { t: 8, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 13.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
               { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 }, { t: 32, power: WATER }, { t: 34, power: ICE }] },
-    // (a thunderstorm; mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
+    // (a storm (30 m: benchArea keeps the old slider place's size); mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
     // blink, and water poured into the entrance. The blink is held 0.15 s, still a tap, while the view tips down:
     // a hop of a few metres that stays out of the entrance, so the water at the same aim as the pair falls into it)
     { name: 'lightning, mist, bloom, time and space at the pond', dur: 40, at: [1480, 1838], yaw: 3.14, face: 3.14,

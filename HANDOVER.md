@@ -2,25 +2,62 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~07:06 UTC): the owner allows 8 sessions ("8 sessions allow"); eight at work; build 507 published
-- **Build 507 (66d9448) published**: folk-blame (village test passed: unknown village burns a house and only flees,
-  a village that saw the player fly turns hostile and shoots).
-- **Sessions (at most 8 at work, the owner's word at ~07:03 UTC):**
+## NOW (2026-12-04 ~11:25 UTC): build 551 published; reviews of clouds-new, bloom and the combined Sword running
+- **Published:** build 551 (9f24196): storm, wide-water-ice, folk-weather (build 547) + storm-snow ca7c9ba.
+- **Reviews running** (one browser per agent; the 4-core box is the limit, so at most two browser-heavy reviews):
+  bloom wf_88c063ba-761 (wt-bloom 8095, base f0df5ae on 8093); clouds-new wf_5484828e-cbf (wt-clouds cec64a7 on 8096,
+  base 8f2a079 on 8097); the combined Sword wf_be4b2d39-5c0 (tools/workflows/review-sword.js, code lenses only:
+  core, ground, show, things, integration, spec; wt-sword fd9fc66 on 8099). Next: the Sword's behaviour and look
+  lenses (same script, only: ["behaviour","look"]), then wide-mist-time (wt-mist f5dd173 on 8098, base 8097).
+- **Port 8097** now serves the scratchpad worktree wt-dev547 (8f2a079), so building or publishing in the main tree
+  no longer changes a running review's base. Don't rebuild a served worktree while a review uses it.
+- **Done, waiting on review:** sword-all fd9fc66 (all four packages, stand-ins dropped, all checks green),
+  wide-mist-time f5dd173 (dev merged; asks the phone to compare 'pass: picture' with no mist against 507's 8.99 ms:
+  +8 % on the software GPU with no shader cause found), ground-grass e620632 (all five ports built; its own checks
+  and adversarial review running), water-look c3aff0e (port 1; caustics next; told to merge dev for ports 2/3).
+- **Update ~12:45 UTC:** the Sword's code lenses are done: 57 confirmed (18 major), split by package in
+  tools/workflows/sword/review-1/{core,ground,things}.json. Fixing: sword-all session (core + show items, then
+  integrates) on -sword-fix-core, sword-ground on -sword-fix-ground (incl. LOD over cuts, now in scope), sword-things
+  on -sword-fix-things; all cut from fd9fc66. The Sword's behaviour/look lenses run in the wide-mist-time session's
+  container (notes to -review-sword-run). Reviews in sessions: storm session reviews ground-grass 4af7c0f; sword-show
+  session reviews wide-mist-time f5dd173. water-look e9fc7c3 (ports 1-4 built; told three times that storm landed).
+- **Update ~13:10 UTC:** clouds-new review done (tools/workflows/reviews/clouds-new-cec64a7.json: 10 confirmed,
+  4 major) and bloom review done (reviews/bloom-9854026.json: 12 confirmed, 5 major; ids rebuilt by hand because
+  two lenses reused F1..F3: review-branch.js now prefixes ids with the lens). Both sessions are fixing. sword-fix-core
+  is done at 9776bf8 (all 26); sword-all waits to integrate ground and things. Eight sessions at work; this box idle.
+- **For later (storm, notes/storm.md "For later"):** small storms reach about half a tower against the old
+  thunderstorm's full one; decide after clouds-new merges.
 
-| place | session | package(s) | branch(es) |
+## EARLIER (2026-12-04 ~09:35 UTC): eight sessions at work; storm and wide-water-ice fixed and waiting on the last review lens
+- **Published:** build 507 (folk-blame).
+- **Done, waiting to merge (merge order):** storm 568a9e2 (all 7 code-lens findings fixed; review wf_bf4786a1-59f's
+  behaviour/look lenses still running), wide-water-ice dc0e0f5 (storm merged), folk-weather 5bc39de (folk gusts,
+  freeze at every size, kind-7 rain; merges after both), bloom 9854026 (review next), clouds-new 51a9fcd (old
+  clouds removed whole; 4 code findings sent at 09:28; fresh review after storm lands; resolve engine._skyPowers:
+  keep storm's list and tower, drop whirl/push/lag).
+- **The Sword:** sword-core a3a7a64 (+ swing fix 29f1346), sword-things 6c177c5 (first-frame 7.2 ms tree search
+  sent back), sword-show a0faef0 (merging a3a7a64), sword-ground still building. Integration on -sword-all
+  (9a946d7) by the core session.
+- **Physics ports** (wf_d031f5aa-5f2, tools/workflows/physics-ports-plan.json): ten survivors in two briefs,
+  r5-prompts/water-look.txt and ground-grass.txt. Open taste question for the owner: keep footprints for good?
+  (default: they heal over minutes).
+
+| place | session | package | branch |
 |---|---|---|---|
-| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new | -clouds-new |
-| 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm (report done 8052724), wide-water-ice | -storm, -wide-water-ice |
-| 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | bloom, then stops (its place goes to the physics ports) | -bloom |
-| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, then integration on -sword-all | -sword-core, -sword-all |
-| 5 | session_01R5BrhzmkcfwXqo9wL726aq | sword-ground (stand-ins until core lands) | -sword-ground |
-| 6 | session_01R5Bri2syUoTkqumH6x997c | sword-show | -sword-show |
-| 7 | session_01R5Bri1uuHQ5uUpPVHs9NZY | sword-things (folk door is live) | -sword-things |
-| 8 | session_01R5Bri21GEyirKUymvQJPBE | wide-mist-time (from salvage) | -wide-mist-time |
+| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new (fixing 4 findings) | -clouds-new |
+| 2 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, integration | -sword-core, -sword-all |
+| 3 | session_01R5BrhzmkcfwXqo9wL726aq | sword-ground | -sword-ground |
+| 4 | session_01R5Bri2syUoTkqumH6x997c | sword-show | -sword-show |
+| 5 | session_01R5Bri1uuHQ5uUpPVHs9NZY | sword-things | -sword-things |
+| 6 | session_01R5Bri21GEyirKUymvQJPBE | wide-mist-time | -wide-mist-time |
+| 7 | session_01R5Bri1Zj5jeHzsUqiESnuk | water-look | -water-look |
+| 8 | session_01R5Bri2edoCXnPtJDZq2V7a | ground-grass | -ground-grass |
+| idle | session_01R5BrhzAt8gpaN9QZSziWuL | storm, wide-water-ice (fixes on request) | |
+| idle | session_01R5BrhzuzxaLRpfEcb5tH5Q | bloom, folk-weather (fixes on request) | |
 
-- **Physics ports:** workflow wf_d031f5aa-5f2 checks the 12 recovered ideas against today's code, refutes the
-  survivors and writes up to two briefs; start them as sessions when places free (place 3 first).
-- Tell sessions when something lands on dev so they merge; the Sword sessions' stand-ins are dropped on -sword-all.
+- With eight at work, small review fixes for idle packages: do them here (the coordinator isn't counted) or wait
+  for a place.
+- Worktrees in the scratchpad: wt-storm (8094), wt-bloom, wt-clouds (8096, stale); dev dist on 8093.
 
 ## EARLIER (2026-12-04 ~06:56 UTC): four sessions at work; folk-blame merged (build 505), waiting on its village test to publish
 - **folk-blame merged** on dev (b64f733; branch head d75540f, review fixes with tests). Built as 505. The browser

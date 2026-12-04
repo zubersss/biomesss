@@ -80,7 +80,8 @@ const reviews = await parallel(LENSES.map(L => () => agent(`${CTX}\nYOUR SCRATCH
   { label: `review:${A.name}:${L.key}`, phase: 'Review', schema: FINDINGS })))
 
 const all = []
-reviews.forEach((r, i) => { if (r) for (const f of r.findings) all.push({ ...f, lens: LENSES[i].key }) })
+// ids are made unique per lens (two lenses both said F1 once, and the sceptic's verdicts were matched to the wrong finding)
+reviews.forEach((r, i) => { if (r) for (const f of r.findings) all.push({ ...f, id: `${LENSES[i].key}-${f.id}`, lens: LENSES[i].key }) })
 log(`${A.name}: ${all.length} findings from review`)
 
 const VERD = {
