@@ -1,5 +1,5 @@
-// The menu's Reset under a lightning storm: a storm is put over the land ahead of the eye (engine.skyFx.storm, as the
-// lightning power builds it) and drawn until it stands, then Reset is pressed (the menu's own button). On the next
+// The menu's Reset under a storm: a storm's tower is put over the land ahead of the eye (engine.skyFx.storm, as the
+// storm power's storms build it) and drawn until it stands, then Reset is pressed (the menu's own button). On the next
 // frame the storm must read 0 and the cloud shadow must be marched afresh in full (the cloud uniforms' r[55] = 1,
 // then 0 again once the storm is gone); pictures before and after, frame by frame.
 // ?freshhist: the cloud history is started afresh on Reset (as build 324 did) instead of kept, to compare the two

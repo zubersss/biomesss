@@ -1,6 +1,6 @@
 // The powers' marks on the clouds with the powers themselves (CLOUD_EDIT in wgsl/clouds.js): ?views=
 //   hole: the black hole (a gather held on the smallest area), looked up at: the cloud it winds in and swallows
-//   storm: the storm the lightning power calls, 1.2 km ahead, seen from the ground; then heat burns a hole in its middle
+//   storm: a 50 m storm the storm power builds, 1.2 km ahead (the aim is cut at the power's reach), seen from the ground; then heat burns a hole in its middle
 //          (no rain under the hole), seen again
 //   gather: a lift held 1.2 km ahead, seen from ?H m up (default 150: under the cloud base, 370-490 m up)
 // Marks are painted only on drawn frames, and the casts run the simulation without drawing, so after each cast the
@@ -12,21 +12,20 @@ const P = g.powers, E = g.engine, ed = E.cloudEdit, out = {}, fast = +(prm.get('
 const [sx, sz] = g.map.meta.start, yaw0 = g.map.meta.startYaw || 0;
 const GRAVITY = 3, LIGHTNING = 5;
 const ahead = (x, z, yaw, d) => [x + Math.sin(yaw) * d, z - Math.cos(yaw) * d];
-const sky = () => { g.world.sky.rainCall = P.sky.rain; g.world.sky.rainX = P.sky.rainX; g.world.sky.rainZ = P.sky.rainZ; g.world.sky.rainRadius = P.sky.radius || 90; };
+const STORM50 = 0.95 * Math.log(50 / 4) / Math.log(1500 / 4);       // the storm's slider at 50 m (it runs on to the whole map)
 const cast = async (sel, x, z, area, ms) => {
   const input = { sel, area, cast: { down: true, pressed: true, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
   const aim = { x, y: g.map.solidAt(x, z), z };
-  for (let t = 0; t <= ms; t += 33.3) { input.cast.heldMs = t; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.pressed = false; sky(); await h.run(1); }
+  for (let t = 0; t <= ms; t += 33.3) { input.cast.heldMs = t; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.pressed = false; await h.run(1); }
   input.cast.down = false; input.cast.released = true; input.cast.heldMs = ms; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.released = false;
 };
 // drawn frames with the powers held as they are (their stamps painted faster)
 const hold = async (frames, map) => {
   const u = P.update; P.update = () => P.hint; const st0 = E._editStamp;
   E._editStamp = (x, z, R, b, ga, he) => { const m = map ? map(x, z) : null; st0(m ? m[0] : x, m ? m[1] : z, R, b * fast, ga * fast, he * fast); };
-  const rc = g.world.sky.rainCall;
-  try { for (let i = 0; i < frames; i++) { g.world.sky.rainCall = rc; await h.show(1); } } finally { P.update = u; E._editStamp = st0; }
+  try { for (let i = 0; i < frames; i++) await h.show(1); } finally { P.update = u; E._editStamp = st0; }
 };
-const still = async name => { const u = P.update; P.update = () => P.hint; const rc = g.world.sky.rainCall; try { await h.show(10); g.world.sky.rainCall = rc; await h.shot(name); } finally { P.update = u; } };
+const still = async name => { const u = P.update; P.update = () => P.hint; try { await h.show(10); await h.shot(name); } finally { P.update = u; } };
 const stand = async (x, z, yaw, pitch) => { await h.stand(x, z, yaw, pitch, 7); await h.run(2); };
 const fly = async (x, z, H, yaw, pitch) => {
   h.look(x, z, yaw, pitch, 24);
@@ -45,8 +44,7 @@ if (only.includes('hole')) {
 }
 if (only.includes('storm')) {
   const [tx, tz] = ahead(sx, sz, yaw0, 1200);
-  await cast(LIGHTNING, tx, tz, 1.0, 9000);
-  g.world.sky.rainCall = 1; g.world.sky.rainX = tx; g.world.sky.rainZ = tz;
+  await cast(LIGHTNING, tx, tz, STORM50, 9000);
   await stand(sx, sz, yaw0, -0.12); await still('storm');
   // heat in the storm's middle (its brush off the map, its stamp moved there)
   h.clearBrushes(); h.brush(0, { x: -9000, z: -9000, r: 50, kind: 2, s: 3500, mode: 1, last: 1 });

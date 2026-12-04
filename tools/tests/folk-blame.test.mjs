@@ -472,5 +472,46 @@ const OX = 1300, OZ = 1500;
   check('Reset forgets the lines said once', F.seen.fight === false, F.seen);
 }
 
+// ---------------------------------------------------------------- weather from the storm and the wide powers
+{
+  // 1. a small storm's gusts (a wind brush of mode GUST 0.25, under 60 m, over 22 m/s): weather, not an aimed harm
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const a = w.put(SPEAR, OX + 20, OZ, yawTo(-1, 0));
+  w.v.knows = true; F.state.get(w.v.id).knows = true; a.knows = true; w.run(0.5);
+  w.brush(1, { kind: 1, x: a.x, z: a.z, r: 45, s: 25, dx: 1, dz: 0, mode: 0.25, last: 0.3 }); w.run(1);
+  w.brush(1, { kind: 0, x: 0, z: 0, s: 0 }); w.run(0.5);
+  check('a storm\'s gust over a knowing village, the player in view: weather, nobody blames them', w.v.angry === 0 && a.state !== 'hostile', { angry: w.v.angry, st: a.state });
+}
+{
+  // 2. a freeze: frozen where the simulation's ice grows at their spot, at any size; not where it makes only frost
+  const w = world(), { F, sim } = w;
+  w.stand(OX, OZ);
+  const a = w.put(VILLAGER, OX + 20, OZ, yawTo(-1, 0)), b = w.put(VILLAGER, OX + 30, OZ + 8, yawTo(-1, 0));
+  w.v.knows = true; F.state.get(w.v.id).knows = true; a.knows = true; b.knows = true; w.run(0.5);
+  // (what the simulation answers for each spot: the ground, the ice there (growing at a's spot, none at b's), the air)
+  let iceA = 0;
+  const answer = () => { sim.folkGot = F._seq + 1e6; for (const [c, ice] of [[a, iceA], [b, 0]]) { const o = c.slot * 20; sim.folkData[o] = height(c.x, c.z); sim.folkData[o + 2] = ice; sim.folkData[o + 4] = -6; } };
+  w.brush(0, { kind: 5, x: size / 2, z: size / 2, r: 1e5, s: 1, mode: 1 });           // (over the whole map)
+  w.run(1, () => { iceA += 0.004; answer(); });
+  check('2. a whole-map freeze: one where ice grows round it is frozen in place', a.state === 'frozen' && a.frozen > 0.5, [a.state, a.frozen]);
+  check('... one where it only chills the air (no ice) is not', b.state !== 'frozen' && b.frozen === 0, [b.state, b.frozen]);
+  w.brush(0, { kind: 5, x: b.x, z: b.z, r: 100, s: 1, mode: 0.1 }); w.run(1, () => answer());
+  check('... nor under a 100 m frost that makes no ice there', b.state !== 'frozen' && b.frozen === 0, [b.state, b.frozen]);
+  check('... and a wide freeze is weather: nobody blames the player for it', w.v.angry === 0 && !F.creatures.some(c => c.state === 'hostile'), w.v.angry);
+  w.brush(0, { kind: 0, x: 0, z: 0, s: 0 });
+}
+{
+  // 3. the Water's rain from the sky (kind 7): people take shelter; it proves nothing
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const hs = w.v.houses.filter(h => h.style !== 4 && h.damage < 0.4)[0];
+  const a = w.put(VILLAGER, hs.x + hs.rad + 6, hs.z, yawTo(1, 0), { free: true });
+  w.run(0.3);
+  w.brush(0, { kind: 7, x: size / 2, z: size / 2, r: 1e5, s: 0.02, last: 1 }); w.run(6);
+  check('3. wide rain over the village: people take shelter in a house; nobody learns anything', a.hidden && !a.knows && F.count().know === 0, { st: a.state, hidden: a.hidden, know: F.count().know });
+  w.brush(0, { kind: 0, x: 0, z: 0, s: 0 });
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);
