@@ -49,7 +49,13 @@ for (const deg of walks) {
   g.world.footDown = 0; g.world.footX = g.world.footZ = -1e4;
   // look back along the trail from its end
   const ex = s[0] + ux * 20, ez = s[1] + uz * 20;
-  g.player.x = ex + ux * 1.5; g.player.z = ez + uz * 1.5;
+  // (the eye at the trail's end, looking back along it; a couple of drawn frames move the grass square there and
+  // switch it on: it follows the eye only on frames that are drawn)
+  const eyeTo = () => { g.player.x = ex + ux * 1.5; g.player.z = ez + uz * 1.5; g.player.y = g.map.solidAt(g.player.x, g.player.z); g.player.vx = g.player.vz = g.player.vy = 0; g.player.onGround = true;
+    g.camera._fx = undefined; g.camera.yaw = Math.atan2(-ux, uz); g.camera.pitch = 0.45; g.camera.dist = 5;
+    g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b)); };
+  eyeTo(); await h.show(2); eyeTo();
+  g.world.footDown = 0; g.world.footX = g.world.footZ = -1e4;
   await h.run(30);
   const mx = s[0] + ux * 10, mz = s[1] + uz * 10;
   const measure = async () => {
@@ -78,7 +84,7 @@ for (const deg of walks) {
   if (Math.abs(p - m) > 0.3 * Math.max(p, m) && Math.abs(pm - mm) > 0.3 * Math.max(pm, mm)) fails.push(deg + ': the two sides differ (means ' + p + ' / ' + m + ', medians ' + pm + ' / ' + mm + ')');
   for (const st of OFF) sim.off.delete(st);
   if (P.get('shots') !== '0') {
-    g.camera.yaw = Math.atan2(-ux, uz); g.camera.pitch = 0.45; g.camera.dist = 5; await h.shot('back-' + deg);
+    eyeTo(); await h.shot('back-' + deg);
   }
   if (P.get('fade') === '1') { for (const st of OFF) sim.off.add(st); await h.run(1800); const f = await measure(); r.after1800 = { mean: f.mean, plus: f.plus, minus: f.minus }; for (const st of OFF) sim.off.delete(st); }
   out['walk ' + deg] = r;
