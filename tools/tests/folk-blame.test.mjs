@@ -381,5 +381,19 @@ const OX = 1300, OZ = 1500;
   check('its slot emptied (strength 0): seen again', a.eye === 2, a.eye);
 }
 
+{
+  // a house set alight before anyone knew goes on burning after they learn: it does not become the player's
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const a = w.put(VILLAGER, OX + 20, OZ, yawTo(-1, 0)), b = w.put(VILLAGER, OX + 22, OZ + 4, yawTo(-1, 0));
+  const hs = w.v.houses[0]; w.run(0.3);
+  hs.fire = 1; w.run(0.2);                        // (it caught, nobody knows anything)
+  w.stand(OX, OZ, 6); w.run(1.5); w.stand(OX, OZ);  // (now they see the player fly)
+  for (let i = 0; i < 20; i++) { hs.fire = 1; hs.damage = Math.min(1, hs.damage + 0.05); w.run(0.1); }
+  check('a fire that caught before they knew, burning on after: not blamed', w.v.knows && w.v.angry === 0, { knows: w.v.knows, angry: w.v.angry });
+  hs.fire = 0; w.run(0.2); hs.fire = 1; w.run(0.2);
+  check('... one that catches once they know, with the player in view: blamed', w.v.angry > 0, w.v.angry);
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);

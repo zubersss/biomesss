@@ -672,7 +672,7 @@ export class Folk {
       const g = this._fits(L, hx, hz); if (!g) continue;
       const H = HOUSE[L.style];
       const h = { v, i, style: L.style, x: hx, z: hz, y: g.hi - 0.15, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
-        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
+        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
       h.since = this._seq;
       this.houses.push(h); v.houses.push(h);
       // fuel where it stands (none left in one that has burnt)
@@ -841,7 +841,7 @@ export class Folk {
   // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
   // turned back; while it stands its people can hide in it
   _house(h, dt, ctx) {
-    const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage, wasFire = h.fire;
+    const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
     if (a >= 0) {
       const fire = d[a + 3], temp = d[a + 4], wind = hyp(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
@@ -866,7 +866,12 @@ export class Folk {
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) { h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4); h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4); h.char = Math.min(h.char, h.burnt); }
     // what befalls a house frightens its village, and angers it when it holds the player to blame
-    if (h.damage > wasDamage + 0.02 || (h.fire > 0.3 && wasFire <= 0.3)) { h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; if (this._villageBlames(h.v)) h.v.angry = 45; }
+    // (a fire is the player's only if the village already held them to blame when it caught: one that started
+    // before anyone knew does not become theirs as it goes on burning)
+    const caught = h.fire > 0.3 && !h.lit, burning = h.fire > 0.3 && !caught;
+    h.lit = h.fire > 0.3;
+    if (caught) h.blamed = this._villageBlames(h.v); else if (!burning) h.blamed = false;
+    if (h.damage > wasDamage + 0.02 || caught) { h.v.fear = 30; h.v.fx = h.x; h.v.fz = h.z; if (burning ? h.blamed : this._villageBlames(h.v)) h.v.angry = 45; }
   }
 
   // ---- a creature
