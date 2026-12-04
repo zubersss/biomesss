@@ -129,7 +129,7 @@ export class CloudSeeds {
     s *= 1 + storm;                                        // (heavy: over 1)
     d[o] = (i + clamp(jx + px / C, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C, 0.02, 0.98)) * C;
     d[o + 2] = r; d[o + 3] = h; d[o + 4] = s;
-    d[o + 5] = -(reg - 0.5) * 70 - 35 * deck - 90 * storm; d[o + 6] = deck; d[o + 7] = lump;
+    d[o + 5] = -(reg - 0.5) * 70 - 35 * deck - 50 * storm; d[o + 6] = deck; d[o + 7] = lump;
   }
 
   // All of them at once (at the start, after Reset, and when the place's figures change).
