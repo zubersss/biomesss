@@ -66,7 +66,7 @@ function newHouseHalf() {
 }
 function newShotHalf() {
   return { on: false, born: 0, row: new Float32Array(8), pl: new Float64Array(4), pl2: new Float64Array(4),
-    vx: 0, vy: 0, vz: 0, wx: 0, wz: 0, life: 0, stuck: false, len: 1, delay: 0 };
+    vx: 0, vy: 0, vz: 0, wx: 0, wz: 0, life: 0, stuck: false, len: 1, delay: 0, hx: 0, hz: 1, ph: 0 };
 }
 
 export class FolkCut {
@@ -358,6 +358,7 @@ export class FolkCut {
       q.vx = s.vx * 0.25 - mx * 1.6; q.vy = Math.max(0, s.vy * 0.2) + 1.2 - my * 1.6; q.vz = s.vz * 0.25 - mz * 1.6;
       q.wx = (side ? -1 : 1) * (3 + Math.random() * 3); q.wz = (Math.random() - 0.5) * 4;
       q.life = 0; q.stuck = false; q.len = len; q.delay = 0;
+      const hl = hyp(Yx, Yz); q.hx = hl > 1e-4 ? Yx / hl : 0; q.hz = hl > 1e-4 ? Yz / hl : 1; q.ph = Math.atan2(Yy, hl);
     }
     s.gone = true; s.stuck = 0;
     this.stats.shots++;
@@ -640,16 +641,14 @@ export class FolkCut {
     if (q.stuck || dt <= 0) return;
     q.vy -= G * dt;
     R[0] += q.vx * dt; R[1] += q.vy * dt; R[2] += q.vz * dt;
-    // turning over as it falls: its way swung about an axis across it
-    const c = Math.cos(q.wx * dt), s = Math.sin(q.wx * dt);
-    const h0 = hyp(R[4], R[6]), dy = R[5] * c - h0 * s, dh = R[5] * s + h0 * c, hl = h0 || 1;
-    const hx = R[4] / hl, hz = R[6] / hl, yaw = q.wz * dt, cy = Math.cos(yaw), sy = Math.sin(yaw);
-    R[4] = (hx * cy - hz * sy) * dh; R[6] = (hx * sy + hz * cy) * dh; R[5] = dy;
+    // turning over as it falls: its pitch turns end over end, its heading slowly about the upright
+    q.ph += q.wx * dt;
+    const yaw = q.wz * dt, cy = Math.cos(yaw), sy = Math.sin(yaw), hx = q.hx * cy - q.hz * sy; q.hz = q.hx * sy + q.hz * cy; q.hx = hx;
+    const cp = Math.cos(q.ph); R[4] = q.hx * cp; R[5] = Math.sin(q.ph); R[6] = q.hz * cp;
     const fl = this._floor(sw, map, R[0], R[2]);
     if (R[1] <= fl + 0.04) {
       // it lies: flat on the ground, where it fell
-      R[1] = fl + (R[3] === 2 ? 0.06 : 0.03); const l = hyp(R[4], R[6]) || 1; R[4] /= l; R[6] /= l; R[5] = 0;
-      if (R[4] === 0 && R[6] === 0) R[6] = 1;
+      R[1] = fl + (R[3] === 2 ? 0.06 : 0.03); R[4] = q.hx; R[6] = q.hz; R[5] = 0; q.ph = 0;
       q.stuck = true; q.life = Math.max(q.life, 0);
     }
   }

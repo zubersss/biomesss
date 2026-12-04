@@ -173,9 +173,11 @@ if (want('ward')) {
   out.wardTrace = trace;
   sw.ward[3] = 0;
   out.ward = { shotsCut: F._cut.stats.shots - s0, pieces: F._cut.shotHalves.filter(q => q.on).length, wardDoors: F._cut.stats.wardDoors, hits: F.hits.length };
-  await step(20);
+  await step(60);
   { const q = F._cut.shotHalves.filter(q => q.on).pop(); if (q) look(q.row[0] + 1.2, q.row[2] + 1.6, q.row[0], q.row[2], 0.55, 1.4); }
   await shot('ward-spear');
+  out.wardPieces = F._cut.shotHalves.filter(q => q.on).map(q => [+(q.row[0] - g.player.x).toFixed(1), +(q.row[1] - map.solidAt(q.row[0], q.row[2])).toFixed(2), +(q.row[2] - g.player.z).toFixed(1), q.row[3], q.stuck, +q.row[7].toFixed(2), Array.from(q.pl).map(v => +v.toFixed(2))]);
+  out.wardDrawn = E.folk._cutN[4];
 }
 
 // ---- 6. Iaido: one slash plane through a line of creatures; nothing moves for 0.6 s, then all fall together

@@ -70,6 +70,84 @@ Design: tools/workflows/sword/DESIGN.md 5.11, 9.1, 9.2, 9.5, 11, 12. Brief: tool
 - **Engine hook lines** (sword-ground's) and **src/game/sword.js** (sword-core's) are carried as stand-ins, each in its
   own commit marked "stand-in, drop at merge".
 
-## Left to do / open
+- **Spread work.** The search for what a stroke cut among the plants is spread over frames (a copy of each event,
+  4000 plants and chunks a frame); hits are taken 256 a frame; a resting half is looked at every 8th frame.
+- **Review.** One adversarial review of the diff (a separate agent) found: a cut shot could still hit the player that
+  frame; the warm-up could write past the animals' rows; a split half was knocked twice by one stroke; a house half's
+  second plane could keep the wrong side; planes were moved to the middle too eagerly; a cut bird was drawn perched.
+  All fixed. Its smaller points left as they are: queued tree hits are dropped when the window moves mid-queue (a
+  whole-map line across a forest while the window shifts leaves the rest standing); a shot piece's slanted cut face
+  can turn a half-turn about the shaft as it tumbles through the vertical; birds' extra size in the bird shader is not
+  in the halves' middle offset (up to ~0.2 m off).
 
-(filled in as the work goes)
+## What each ability does to the things (in plain words)
+
+- One Line / Heaven Splitter / a Flying Sword groove / Ten-Thousand Swords (lines): people, animals, houses, arrows and
+  trees on the line are split along it. People and animals stand a quarter second, then the halves topple apart (an
+  animal's halves roll onto their sides); a house's halves part and sink, and after 8 s it is rubble; trees fall in two
+  halves; bushes in a wide slot are gone. Inside a wide swath each thing is split its own way.
+- Crescent / Mountain Leveller (level): everything crossing the plane is cut level: the tops of people slide off and
+  fall, the legs topple after; a house's roof and upper walls slide 3 m off; trees leave stumps with rings and their
+  tops fall. A house or folk standing wholly above the plane drop onto the shelf (the house as rubble).
+- Piercing Bore / Sky Piercer (shafts): what stands over it is cut through its middle; folk walking in fall in.
+- Iaido Dash: everything within 2 m of the path on the slanted plane is cut and hangs still 0.6 s, then all falls.
+- Sword Ward: arrows, spears and stones entering it are cut in two and fall; attackers inside it are severed.
+- A second stroke through lying pieces knocks them 2 m; an animal's half or a stump is cut once more.
+- Every stroke tells the folk through folk-blame's door once; who blames whom is folk-blame's.
+
+## Counts and costs
+
+- **Idle (nothing cut): nothing added.** No pass, no draw (drawCut and the tree twin return before binding anything;
+  cutTrees does no upload and no staging). Still pictures with no cut: pixel-identical to the development branch
+  (still-ab.js, prairie, all 7 views; only the build stamp differs). The simulation is untouched (no field, no brush,
+  no shader of the simulation is changed), so rest-ab has nothing to compare.
+- **Hot shaders:** none touched (GRANULAR, GROUND, painted.js, terrain.js, timeTint unchanged), so nothing to time.
+  The cut twins are copies of the folk and plants shaders, drawn only while there are halves.
+- **Draws while halves exist:** one per twin with halves (people, animals, birds/rabbits, houses, shots: at most 5)
+  and one per tree kind with cut pieces. Triangles: 720 per person half, 760 per animal half, 80 per small, 130 per
+  house half, 32 per shot piece (48 people halves: 34.6k); a cut tree draws its kind's mesh twice.
+- **Bytes per frame:** people halves 208 B each (48: 10 KB), animal halves 128 B, house halves 96 B, shot pieces 64 B,
+  only while any exist; tree pieces 80 B each, only on frames they move; the plants' instance ranges, one writeBuffer
+  per changed chunk on the frames hits are taken.
+- **CPU** (this container, noisy: numbers vary 3x run to run): the folk's frame 0.3-1.5 ms with or without 48 halves
+  (the halves themselves 0.05-0.5 ms); preparing the halves' rows 0.3-0.9 ms; the frame of a crescent through 24
+  folk 1-5 ms (with the door). A whole-map line across a forest: 293 trees in the snow, 1486 in the desert (taken
+  over 5 frames); its frame 8-30 ms here, the frames after 0.1-10 ms. **Risk for the phone**: the line's frame is the
+  dearest; the search budget (4000) and the hits a frame (256) are the knobs to lower if the phone hitches.
+- no-compile.js (prairie): PASS, 0 creations at every level. The twins compile at load and draw once while warming.
+- Unit tests (flight, powers, governor, lod, makerect, bench-costs, move-harness, folk-blame): all pass.
+- bench-dry costs: ok; check, &benchplace=snow, &benchplace=desert: errors none each.
+- folk-act.js: the folk act as before (fire, mist, storm).
+
+## Pictures (notes/sword-things/, 1204 x 540)
+
+person-wolf-05s-snow, person-wolf-3s-desert, crescent-group-desert, crescent-house-roof-off-desert,
+trees-stumps-tops-snow, tree-upright-desert, house-rubble-prairie, ward-spear-snow, iaido-falling-desert.
+Until sword-ground lands the ground is not cut, so folk falling into a bore or onto a Leveller's shelf sink into the
+uncut ground (the test checks their heights instead). In the desert, pieces lying on the map's built ground can be
+under drifted sand (as arrows that stick are today).
+
+## Interface as built, and interface changes
+
+- As fixed: `folk._sever(ctx)`, `folk._bodies(dt)`, `if (c.gone) …` at the top of the creature loop, `h.cut`,
+  `sword.floorAt(x, z, map.solidAt(x, z) + c.fix, false)`, `sword.pushOut` for creatures, `folk.drawCut(pass, c)`,
+  `plants.cutTrees(sword, map)`, `plants.drawCut(pass)`, `plants.reapplyCuts()`, `plants.clearCuts()`, the door.
+- Additions (compatible, no change needed by others): `plants.cutTrees(sword, map, step)` takes an optional step
+  (tests); otherwise it ages pieces by `engine.time`. `plants.drawCut(pass, c)` counts draws into c when given.
+  `FolkDraw.sword` is set by the game's fill (the Sword, for its warm-up).
+- The houses' flag is skipped in `fill` (where near houses are drawn) and in the smoke of `_fillVillages`.
+
+## For the coordinator at the merge
+
+- Drop the two stand-in commits (src/game/sword.js: take sword-core's; src/gpu/engine.js: take sword-ground's block,
+  which already calls `folk.drawCut?.(mp, c)`, `plants.drawCut?.(mp)` and `plants.cutTrees?.(scene.world.sword,
+  this.map)`).
+- src/game/folk.js: my lines are few (see above); folk-blame's code untouched. One more line than the list: the shots
+  loop skips a shot cut this frame (`if (!s.gone) this._shot(…)`) so a cut arrow deals no hit.
+- main.js (sword-core) must call `engine.plants?.clearCuts?.()` at Reset; folk.reset clears the halves itself.
+- The test sets a plain stand-in Sword; after the merge it still works (it replaces `powers.sword` for its run).
+
+## Left open
+
+- Queued tree hits dropped on a window move (above). Halves of a creature cut while lying are drawn standing.
+- Shot pieces never take a second plane (they are knocked only).
