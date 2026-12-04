@@ -804,7 +804,7 @@ fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS 
   let powder = 1.0 - exp(-sigC * 260.0);
   sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
   // the sky's light: blue-white at the tops, a dark grey under a deep body
-  let amb = mix((*r).ambLow * 0.72, (*r).ambTop * 0.62, sqrt(up)) * (0.62 + 0.38 * exp(-sigC * 40.0));
+  let amb = mix((*r).ambLow * 0.55, (*r).ambTop * 0.62, up) * (0.62 + 0.38 * exp(-sigC * 40.0));
   var Lc = (sunL * sunS + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
@@ -847,13 +847,13 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odK));
     // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
     // so that flying through one passes lumps and gaps
-    let er = max((1.0 - body) * 0.55, eyeIn * 0.4 * (1.0 - smoothstep(120.0, 600.0, t)));
+    let er = max((1.0 - body) * 0.5, eyeIn * 0.4 * (1.0 - smoothstep(120.0, 600.0, t)));
     var n = 0.5;
     if (er > 0.02 && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud)
       let foot = max(ds, t * (*r).pix);
-      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 420.0, log2(max(foot / 13.0, 1.0)));
-      n = dn.r * 0.62 + dn.g * 0.28 + dn.b * 0.10;
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 760.0, log2(max(foot / 24.0, 1.0)));
+      n = dn.r * 0.78 + dn.g * 0.22;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep)
     d = smoothstep(0.12, 0.42, f - er * (1.0 - n)) * min(0.55 + 0.45 * f, 1.4);
@@ -869,12 +869,9 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (k <= 0.0) { return; }
   let c = farAt(p);
   if (c.x <= 0.0) { return; }
-  // (the rim of a far heap a little lumpy: one read of the shape noise, coarse)
-  let wp = p.xz + F.world.xy - R.vol2.xy;
-  let s = textureSampleLevel(tShape, sRep, vec3f(wp.x, p.y, wp.y) / 4096.0, 1.0 + log2(max(t * (*r).pix / 64.0, 1.0)));
-  let fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
-  let d = smoothstep(0.12, 0.42, c.x - 0.45 * (1.0 - smoothstep(1.0, 3.0, c.z)) * (1.0 - fbm)) * min(0.55 + 0.45 * c.x, 1.4);
-  shade(r, p, t, ds, d * R.vol.w * 1.6 * k, 0.0, c.y, c.z);
+  let d = smoothstep(0.12, 0.42, c.x) * min(0.55 + 0.45 * c.x, 1.4);
+  // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
+  shade(r, p, t, ds, d * R.vol.w * 1.6 * k, 0.0, c.y * 0.4, c.z * 0.5);
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -961,8 +958,8 @@ const MAXD = 46000.0;
     if (len > 1.0 && r.T > 0.01) {
       let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
       var prev = t0;
-      for (var i = 0; i < 6; i++) {
-        let xf = (f32(i) + 1.0) / 6.0;
+      for (var i = 0; i < 8; i++) {
+        let xf = (f32(i) + 1.0) / 8.0;
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
         farStep(&r, prev + ds * jit, ds);

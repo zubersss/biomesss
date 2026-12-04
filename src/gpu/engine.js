@@ -30,6 +30,9 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
 // (texels a side, metres a texel).
 export const CLOUD_STEPS = [30, 22, 15, 10];
+// (the new clouds: steps through the band the clouds stand in, by the same knob; the murk and the far sky take 4 and 8
+// more, and the inside of a body takes no noise read)
+export const VOL_STEPS = [24, 18, 14, 10];
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -100,6 +103,11 @@ export class Engine {
 
     // ---- the simulation and its fields
     this.sim = new Sim(gpu);
+    // the powers' marks on the clouds (see CLOUD_EDIT): the map the clouds read, and the one each painting is made in
+    // (made before the simulation: its cloud body reads the map)
+    const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
+    this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
+    this.sim.cloudEditTex = this.editTex;
     await this.sim.load(map, (f, text) => progress(0.05 + f * 0.5, text));
     progress(0.6, 'Preparing the picture');
 
@@ -227,8 +235,6 @@ export class Engine {
     this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     // the powers' marks on the clouds (see CLOUD_EDIT): the map the clouds read, and the one each painting is made in
     // (then copied over it)
-    const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
-    this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
     this.editUBO = uniformBuffer(device, 'cloud marks', EDIT_FLOATS);
     this.lEdit = layout(device, 'cloud marks', [L.tex(0, 'f', 'unfilterable-float'), L.ubo(1, 'f')]);
     this.bgEdit = bindGroup(device, 'cloud marks', this.lEdit, [this.editTex.view, this.editUBO]);
@@ -288,7 +294,7 @@ export class Engine {
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
     this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0];
-    this.cloudDrift = [0, 0];
+    this.cloudDrift = [0, 0]; this._driftV = [0, 0];
 
     // ---- the player's figure
     const fig = buildFigure();
@@ -640,7 +646,7 @@ export class Engine {
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
     // 3: the base, how thick heaped cloud grows, how dense, steps along a ray
-    u[396] = base; u[397] = cl.thick || 900; u[398] = 1.5 * (cl.sigma || 0.03); u[399] = CLOUD_STEPS[this.cloudQuality] || CLOUD_STEPS[0];
+    u[396] = base; u[397] = cl.thick || 900; u[398] = 1.5 * (cl.sigma || 0.03); u[399] = (vol ? VOL_STEPS : CLOUD_STEPS)[this.cloudQuality] || (vol ? VOL_STEPS : CLOUD_STEPS)[0];
     // 4..7: the powers: the storm, the whirls' turn, the winds' push, bent time's lag
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     u.set(fx.whirl, 404); u.set(fx.push, 408); u.set(fx.lag, 412);
@@ -721,7 +727,8 @@ export class Engine {
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
     cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this._volFresh ? 0 : 1;
-    cp[8] = 0.02;
+    cp[8] = 0.02; cp[9] = this._driftV[0]; cp[10] = this._driftV[1];
+    cp[12] = mod(wx - dr[0], 32768); cp[13] = mod(wz - dr[1], 32768);
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     this._volFresh = true;
     this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40); this.cloudBand[1] = Math.min(y0 + VOL_H, base + sd.highest + 60);
@@ -857,6 +864,7 @@ export class Engine {
     // (kept whole, in doubles: each noise that reads it gets it reduced by its own tile, see _skyUniforms; wrapped at
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
     dr[0] += wb[0] / wbl * sp * dt; dr[1] += wb[1] / wbl * sp * dt;
+    this._driftV[0] = wb[0] / wbl * sp; this._driftV[1] = wb[1] / wbl * sp;
     const rc = sk.rainCall || 0;
     if (rc > 0) {
       const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;

@@ -286,7 +286,7 @@ export class Sim {
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
-    this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf] });
+    this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf] });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });

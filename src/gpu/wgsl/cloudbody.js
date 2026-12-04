@@ -17,8 +17,8 @@ import { SIM_COMMON } from './sim.js';
 // CP, the clouds' own numbers (a storage buffer the engine writes each frame), 4 vec4:
 //   a  offV x, z: (window's corner - drift) mod VOL_SPAN; offM x, z: the same mod the seeds' period
 //   b  Y0 (m), the layer's base (m), the middle of the box (window m: the window's middle), 1 to set every cell afresh
-//   c  extinction per metre of full cloud, -, -, -
-//   d  spare
+//   c  extinction per metre of full cloud; the drifting frame's velocity x, z (m/s); -
+//   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); -, -
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 16;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m).
@@ -84,10 +84,15 @@ const SG = 32; const SC = 672.0; const SP = 21504.0;
 }
 `;
 
-// The body, a quarter of it each frame (each cell every 4th frame). Step 1 of clouds-new: the cloud is what the seeds
-// want (and what the air box holds: steam, smoke), and its light is carried through the volume from the copy before:
-// the optical depth straight up from the three layers above, and toward the sun from one read 72 m that way, so the
-// light settles over some updates (about a second) and the march needs no steps toward the sun.
+// The body, a quarter of it each frame (each cell every 4th frame, four steps at once, as the air box). Its rules, in
+// order: the air carries it (only what moves unlike the drifting frame moves cells: the ground wind near the land, the
+// powers' winds, whirls; rising over heat, in growing cloud, up a lift, over a mountainside; sinking where gravity is
+// heavy); it keeps forming inside the weather's seeds and fades outside them (Dobashi's automaton as lukaciko/
+// CloudRenderer has it, MIT: the idea only; here a relaxation toward the seed map's cloud); the air box's steam and
+// smoke are taken in; the powers' lasting marks (the marks map: burnt, gathered) take cloud away and add it; heavy
+// cloud rains out. Its light is carried from the copy before: from above by the three layers over each cell, toward
+// the sun by one read 72 m that way, so it settles in about a second and the march takes no steps toward the sun.
+// (8 bits a channel: each value is dithered before it is stored, so a slow change still happens on the whole.)
 export const CLOUD_BODY = /* wgsl */`
 ${SIM_COMMON}
 ${CP_STRUCT}
@@ -96,12 +101,20 @@ ${VOL_COMMON}
 @group(1) @binding(1) var tM : texture_2d<f32>;
 @group(1) @binding(2) var tC : texture_3d<f32>;
 @group(1) @binding(3) var tH : texture_2d<f32>;
-@group(1) @binding(4) var sLin : sampler;
-@group(1) @binding(5) var sRep : sampler;
-@group(1) @binding(6) var oV : texture_storage_3d<rgba8unorm, write>;
-@group(1) @binding(7) var<storage, read_write> CP : CloudP;
+@group(1) @binding(4) var tWind : texture_2d<f32>;
+@group(1) @binding(5) var tGrav : texture_2d<f32>;
+@group(1) @binding(6) var tEdit : texture_2d<f32>;
+@group(1) @binding(7) var sLin : sampler;
+@group(1) @binding(8) var sRep : sampler;
+@group(1) @binding(9) var oV : texture_storage_3d<rgba8unorm, write>;
+@group(1) @binding(10) var<storage, read_write> CP : CloudP;
 const SP = 21504.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
+fn hashC(p : vec3i, n : u32) -> f32 {
+  var h = u32(p.x) * 73856093u ^ u32(p.y) * 19349663u ^ u32(p.z) * 83492791u ^ n * 2654435761u;
+  h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
+  return f32(h & 0xffffu) / 65536.0;
+}
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
   let cell = vec3i(id) + vec3i(0, quarter * (i32(VOL_N) / 4), 0);
@@ -109,23 +122,71 @@ fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } retur
   let y0 = CP.b.x; let ctr = CP.b.z;
   // where the cell is: the drifting frame's point it holds, put nearest the window's middle (window metres)
   let ax = (vec2f(cell.xy) + 0.5) * VOL_CELL;
-  let p = vec2f(ctr + wrapC(ax.x - CP.a.x - ctr, VOL_SPAN), ctr + wrapC(ax.y - CP.a.y - ctr, VOL_SPAN));
+  let rel = vec2f(wrapC(ax.x - CP.a.x - ctr, VOL_SPAN), wrapC(ax.y - CP.a.y - ctr, VOL_SPAN));
+  let p = ctr + rel;
   let w = (f32(cell.z) + 0.5) / VOL_L;
   let y = volY(w, y0); let dz = volDz(w);
   let size = U.a.z * U.a.w;
+  let uvm = p / size;
+  let inMap = step(0.0, uvm.x) * step(uvm.x, 1.0) * step(0.0, uvm.y) * step(uvm.y, 1.0);
   let mc = clamp(vec2i(p / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
   let ground = max(textureLoad(tH, mc, 0).r, U.b.x);
+  let hag = y - ground;
+  let tm = timeAt(p); TS = tm.x;
+  let dt = stepDt();
   // what the weather wants here
   let m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
   let base = CP.b.y + m.y; let top = base + m.z;
   var t = m.x * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y));
+  // the powers' marks: cloud burnt or cleared away, and cloud gathered (heaped from the base up, taller the more)
+  let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
+  let gTop = CP.b.y + 220.0 + 520.0 * ed.y;
+  t = (t + ed.y * (1.0 - t) * smoothstep(CP.b.y - 12.0, CP.b.y + 22.0, y) * (1.0 - smoothstep(gTop - 80.0, gTop, y))) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
-  t = max(t, min(1.6 * c.y, 1.5));
+  // the air: the ground wind near the land, the prevailing wind (stronger) higher up, the powers' winds and whirls;
+  // the cells move by what differs from the drifting frame's own motion (CP.c.yz)
+  let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
+  let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
+  let aloft = smoothstep(150.0, 900.0, hag);
+  var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
+  let low = 1.0 - smoothstep(300.0, 1400.0, hag);
+  let pw = powerWind(p, horiz);
+  horiz = mix(horiz, pw.v, low);
+  let wh = whirlAt(p, 1.0);
+  horiz += wh.xy * mix(0.5, 1.0, low);
+  let old = textureLoad(tV, cell, 0);
+  let lifted = lightAt(p).x;
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
+    - (gr.x - 1.0) * 3.0 * inMap + wh.z + pw.up * low + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
+  let hl = length(horiz);
+  if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
+    let upc = clamp(vec2i((p - horiz / hl * 64.0) / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
+    rise += hl * clamp((ground - max(textureLoad(tH, upc, 0).r, U.b.x)) / 64.0, -0.5, 0.5) * exp(-max(hag, 0.0) / 350.0);
+  }
+  // (time rewound runs the air back)
+  let back = select(1.0, -1.0, tm.y > 0.5);
+  let mv = (horiz * TS - CP.c.yz) * back * baseDt();
+  let bw = volW(y - rise * TS * back * baseDt(), y0);
+  let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
+  var f = a0.r * 2.0;
+  // a cell come in at the rim of the box (or after Reset, or at the start) takes what the weather wants at once;
+  // near the rim it is drawn to it fast (so the far sky, worked out from the seeds alone, meets it without a seam)
+  let rim = smoothstep(VOL_SPAN * 0.5 - 420.0, VOL_SPAN * 0.5 - 60.0, max(abs(rel.x), abs(rel.y)));
+  // grows inside a seed (fast), fades outside it (slower; faster where the air is dry); rewound time heals
+  let heal = 1.0 + 6.0 * tm.y;
+  let adt = abs(dt);
+  let rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  f += (t - f) * rate;
+  f = mix(f, t, max(max(rim, CP.b.w), step(U.b.w, 8.0)));
+  // the air box's steam and cloud
+  f = max(f, min(1.6 * c.y, 1.5));
+  // heavy cloud rains out
+  f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
-  if (y < ground) { t = 0.0; murk = 0.0; }
-  let f = clamp(t, 0.0, 2.0);
+  if (y < ground) { f = 0.0; murk = 0.0; }
+  f = clamp(f, 0.0, 2.0);
   // the light: from the copy before
   let sig = CP.c.x;
   let u1 = ldV(cell + vec3i(0, 0, 1)); let u2 = ldV(cell + vec3i(0, 0, 2)); let u3 = ldV(cell + vec3i(0, 0, 3));
@@ -136,6 +197,7 @@ fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } retur
   let sp = vec3f((ax + sd.xz * L) / VOL_SPAN, clamp(volW(y + sd.y * L, y0), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
   let s = select(textureSampleLevel(tV, sRep, sp, 0.0), vec4f(0.0), y + sd.y * L > y0 + VOL_H);
   let odS = min(OD_MAX * s.b + 0.5 * (f + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
-  textureStore(oV, cell, vec4f(f * 0.5, murk, odS / OD_MAX, odK / OD_MAX));
+  let dith = (hashC(cell, u32(U.b.w)) - 0.5) / 255.0;
+  textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, odS / OD_MAX, odK / OD_MAX));
 }
 `;
