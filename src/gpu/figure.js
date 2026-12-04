@@ -160,7 +160,7 @@ fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f
     let Ma = my(cR) * mz(bR) * mx(aR); let Mw = mx(wr) * my(rl);
     let gH = Ma * (H - S) + S; let rH = Ma * (Mw * d); let nH = Ma * (Mw * n);
     let Mf = mz(-0.15) * mx(3.14159265);
-    let gF = vec3f(0.70, 1.12 + 0.015 * sin(F.cam.w * 3.14159265), 0.10); let rF = Mf * d; let nF = Mf * n;
+    let gF = vec3f(0.68, 1.15 + 0.015 * sin(F.cam.w * 3.14159265), 0.20); let rF = Mf * d; let nF = Mf * n;
     let r = mix(rF, rH, hand); let lr = length(r);
     w = mix(gF, gH, hand) + select(r, r * (length(d) / lr), lr > 1e-5);
     n = normalize(mix(nF, nH, hand) + vec3f(1e-5));
@@ -303,7 +303,7 @@ export function figTip(fu, time, out, frac = 1) {
   const gHx = _g[0] + SHOULDER[0], gHy = _g[1] + SHOULDER[1], gHz = _g[2] + SHOULDER[2], rHx = _v[0], rHy = _v[1], rHz = _v[2];
   // floating: Mf = mz(-0.15) mx(pi)
   mul(rot(2, -0.15, _a), rot(0, 3.14159265, _b), _c); apply(_c, 0, dy, 0, _v);
-  const gFx = 0.70, gFy = 1.12 + 0.015 * Math.sin(time * 3.14159265), gFz = 0.10;
+  const gFx = 0.68, gFy = 1.15 + 0.015 * Math.sin(time * 3.14159265), gFz = 0.20;
   let rx = _v[0] + (rHx - _v[0]) * hand, ry = _v[1] + (rHy - _v[1]) * hand, rz = _v[2] + (rHz - _v[2]) * hand;
   const lr = Math.hypot(rx, ry, rz); if (lr > 1e-5) { const k = Math.abs(dy) / lr; rx *= k; ry *= k; rz *= k; }
   const w = _v; w[0] = gFx + (gHx - gFx) * hand + rx; w[1] = gFy + (gHy - gFy) * hand + ry; w[2] = gFz + (gHz - gFz) * hand + rz;

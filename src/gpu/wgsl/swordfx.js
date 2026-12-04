@@ -167,25 +167,25 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
       if (v.q.w < 0.5) { let a = 1.0 - smoothstep(0.2, 1.0, x); return vec4f((vec3f(2.5) * a + col * 2.0 * a) * L, L * a * 0.3); }
       let a = 1.0 - x; return vec4f(col * a * a * 1.6 * L, 0.0);
     }
-    case 4u: {                                       // the rift: black core, violet-gold rims, a ragged edge
+    case 4u: {                                       // the rift: a torn lens, black at its core, violet-gold rims, ragged
       let up = (v.uv.y * 0.5 + 0.5) * v.q.w - 3.0;   // metres over the line
       let H = (v.q.w - 3.0) / 1.15;
       let open = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.93, 1.0, age));
-      let rag = 0.06 * (h1(floor(t * 90.0) + floor(F.cam.w * 12.0)) - 0.5) + 0.03 * sin(t * 61.0 + F.cam.w * 5.0);
-      let top = H * (pow(max(sin(3.14159265 * t), 0.0), 0.4) + rag) * open;
-      let d = top - up;                              // metres inside its edge
-      if (d > 1.2 && open > 0.01) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-      let rim = 1.0 - smoothstep(0.0, 4.0, abs(d - 0.3));
-      let c = mix(vec3f(2.6, 1.7, 0.45), vec3f(1.1, 0.35, 2.6), smoothstep(-1.5, 1.2, d));
-      return vec4f(c * rim * 2.0, select(0.0, rim, d > 0.0));
+      let rag = 0.08 * (h1(floor(t * 90.0) + floor(F.cam.w * 12.0)) - 0.5) + 0.04 * sin(t * 61.0 + F.cam.w * 5.0);
+      let hh = 0.5 * H * (pow(max(sin(3.14159265 * t), 0.0), 0.7) + rag) * open;   // the lens's half-height
+      let d = hh - abs(up - 0.5 * H);                // metres inside its edge
+      if (d > 0.45 * hh && open > 0.01) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+      let rim = 1.0 - smoothstep(0.0, max(0.55 * hh, 1.0) + 3.0, abs(d - 0.45 * hh));
+      let c = mix(vec3f(2.6, 1.7, 0.45), vec3f(1.1, 0.35, 2.6), smoothstep(0.0, 0.45 * hh + 0.01, d));
+      return vec4f(c * rim * rim * 2.2 * open, select(0.0, rim * 0.6, d > 0.0));
     }
     case 5u: {                                       // the time sheet: pale glass, a ripple frozen in it
       let up = v.uv.y * 0.5 + 0.5;
       let fade = smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(0.96, 1.0, age)) * smoothstep(0.0, 0.03, t) * smoothstep(1.0, 0.97, t);
       let s = t * 400.0;
       let rip = 0.5 + 0.5 * sin(s + up * 9.0 + 2.0 * sin(s * 0.13 + up * 3.0) + F.cam.w * 0.15);
-      let k = fade * pow(1.0 - up, 1.3) * (0.35 + 0.65 * rip * (1.0 - smoothstep(0.5, 2.0, ft * 400.0)));
-      return vec4f(vec3f(0.55, 0.75, 1.0) * k * 0.8, k * 0.12);
+      let k = fade * pow(1.0 - up, 2.0) * (0.5 + 0.5 * rip * (1.0 - smoothstep(0.5, 2.0, ft * 400.0)));
+      return vec4f(vec3f(0.55, 0.75, 1.0) * k * 0.35, k * 0.06);
     }
     case 6u: {
       let c = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), v.q.z > 0.5);

@@ -627,8 +627,9 @@ export class Engine {
       const eyeFar = (cam.x - x0) * nx + (cam.z - z0) * nz > 0;
       p[8] = 1; p[9] = 0; p[10] = eyeFar && !rift ? -10 : 10; return;
     }
-    if (wa < eps) { const f = (eps - wa) / (wb - wa); ax += (bx - ax) * f; az += (bz - az) * f; wa = eps; }
-    else if (wb < eps) { const f = (eps - wb) / (wa - wb); bx += (ax - bx) * f; bz += (az - bz) * f; wb = eps; }
+    // (an end behind the eye is brought to just in front of it: w = 2 eps, safely over the test below)
+    if (wa < eps) { const f = (2 * eps - wa) / (wb - wa); ax += (bx - ax) * f; az += (bz - az) * f; }
+    else if (wb < eps) { const f = (2 * eps - wb) / (wa - wb); bx += (ax - bx) * f; bz += (az - bz) * f; }
     const uv = (x, yy, z, o) => {                                 // screen uv (0, 0 top left) into s[o], s[o + 1]; false behind the eye
       const w = W(x, yy, z); if (w < eps) return false;
       s[o] = (M[0] * x + M[4] * yy + M[8] * z + M[12]) / w * 0.5 + 0.5; s[o + 1] = 0.5 - (M[1] * x + M[5] * yy + M[9] * z + M[13]) / w * 0.5; return true;
@@ -638,7 +639,13 @@ export class Engine {
     if (el < 1e-6) { p[8] = 1; p[9] = 0; p[10] = 10; return; }
     let snx = -ey / el, sny = ex / el, c = snx * s[0] + sny * s[1];
     // which side is the far one: a point beyond the line, or failing that one before it
-    const cx = (ax + bx) / 2, cz = (az + bz) / 2, D = Math.max(5, 0.05 * Math.hypot(cam.x - cx, cam.z - cz));
+    // (tested at the line's point nearest a point 20 m ahead of the eye, within the part in front of it: never near the
+    // vanishing point, where the line and anything beside it meet on the screen)
+    const ex2 = bx - ax, ez2 = bz - az, l2 = ex2 * ex2 + ez2 * ez2 || 1;
+    const fwx = M[3], fwz = M[11], fl = Math.hypot(fwx, fwz) || 1;          // (w grows ahead of the eye: its slope is the way it looks)
+    const hx = cam.x + fwx / fl * 20, hz = cam.z + fwz / fl * 20;
+    const tt = Math.min(1, Math.max(0, ((hx - ax) * ex2 + (hz - az) * ez2) / l2));
+    const cx = ax + ex2 * tt, cz = az + ez2 * tt, D = 5 + 0.2 * Math.hypot(cam.x - cx, cam.z - cz);
     if (uv(cx + nx * D, y, cz + nz * D, 4)) { if (snx * s[4] + sny * s[5] - c < 0) { snx = -snx; sny = -sny; c = -c; } }
     else if (uv(cx - nx * D, y, cz - nz * D, 4)) { if (snx * s[4] + sny * s[5] - c > 0) { snx = -snx; sny = -sny; c = -c; } }
     p[8] = snx; p[9] = sny; p[10] = c;
