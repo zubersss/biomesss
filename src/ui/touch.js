@@ -9,8 +9,14 @@
 //   Jump       : its own button beside the pad.
 //   Fly        : the round button beside the jump button: tap to take off, tap again to stop flying (it is lit
 //                while flying). In flight the stick flies where the camera looks and the jump button held rises.
+//   Sword      : the eleventh power has its own button (beside the page button). While it is chosen the five buttons
+//                are the realm's five abilities, the page button switches the realm (I, II), the slider sets each
+//                ability's own size, and the pad's thumb turns the view while a cut is drawn (press: one end; turn:
+//                the other; let go: strike; rest the thumb on the lit Sword button and let go there: cancel).
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
 import { sizeLabel } from '../game/powers.js';
+import { swordSlider, swordAreaFor, SLIDERS } from '../game/sword.js';
+export const SWORD = 10;
 
 export const FULL = 1.35;          // the slide, in pad radii from where the thumb landed, that uses all of a power
 // (the names are the buttons' colours and pictures; 'growth' is Bloom)
@@ -32,7 +38,23 @@ const ICONS = {
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
   // a wing: three feathers fanning up and out from the shoulder
   fly: '<path d="M3.500 18.500Q7.500 7 20.500 3.500Q17.500 12.500 3.500 18.500zM5 20Q12 12.500 21.500 10.500Q16.500 17 5 20zM7 21.500Q13 17.500 20 17Q14.500 21 7 21.500z" fill="currentColor"/>',
+  // the Sword: a straight blade at 45 degrees with a guard
+  sword: '<path d="M20 4L9.500 14.500M20 4l-1 4.200M20 4l-4.200 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.500 12.500l5 5M8.300 15.700L4 20" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
+  // its abilities: one line (a blade over a single straight cut), crescent (a level arc with a blade), flying sword (a
+  // small blade with a trail), iaido (a blade half in its sheath), ward (three blades in a ring), space cut (a jagged
+  // tear, black inside, its lips apart), time cut (an hourglass cut through by a blade, its upper half offset)
+  oneline: '<path d="M3 20L21 4" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-dasharray="2 2.200"/><path d="M8 13l7-7 3-1-1 3-7 7M7 12l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  crescent: '<path d="M3 15c3 3.500 15 3.500 18 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 11L17 4.500l2.500-.5-.8 2.400L8 13M5.500 10l3.200 4" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/>',
+  flying: '<path d="M11 13l7-7 2.500-.7-.7 2.500-7 7M10 12l3.500 3.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 21l4-4M2.500 16.500l3-3M7.500 21.500l3-3" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>',
+  iaido: '<path d="M4 18.500L15 7.500l4-1.500-1.500 4L6.500 21z" fill="currentColor"/><path d="M15 7.500l5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M3 15.500l5.500 5.500" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
+  ward: '<circle cx="12" cy="12" r="8.500" fill="none" stroke="currentColor" stroke-width="1.200" stroke-dasharray="1.500 2"/><path d="M12 3.500v6M19.400 16.300l-5.200-3M4.600 16.300l5.200-3" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
+  spacecut: '<path d="M12 2l-2.500 4 3 3-3.500 3.500 3 3.500-2.500 3.500 2.500 2.500 2.500-3-2.500-3 3-3.500-3-3.500 2.500-3.500z" fill="#000" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/><path d="M6 6l-2 6 2 6M18 6l2 6-2 6" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/>',
+  timecut: '<path d="M8 3h9M6 21h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 3c0 4 3.500 5.500 3.500 7.500M16.500 3c0 3-2 4.500-3 5.500M7 21c0-4 3.500-5.500 3.500-8.500M14 21c0-4-2.500-5.500-3.500-8.500" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/><path d="M3 18L21 6" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
 };
+// the abilities' icons, realm I and realm II (II's first three are I's, in gold with a halo; its last two its own)
+const ABILITY_ICONS = [['oneline', 'crescent', 'flying', 'iaido', 'ward'], ['oneline', 'crescent', 'flying', 'spacecut', 'timecut']];
+const CANCEL_REST_MS = 300;        // the drawing thumb resting this long on the lit Sword button: letting go there cancels
+const EDGE_TURN = 0.698;           // the edge turn: 40 degrees a second at the edge (radians)
 
 const MAX_POINTERS = 6;
 const ROLE_NONE = 0, ROLE_STICK = 1, ROLE_LOOK = 2, ROLE_BUTTON = 3, ROLE_CAST = 4, ROLE_SIZE = 5;
@@ -55,7 +77,14 @@ export class TouchControls {
     this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
     // the cast pad: dx, dy is the way the thumb has slid from where it landed (dx right, dy up), if it has
     // mag: how far it has slid, 0 (just past the still zone in the middle) .. 1 (at the pad's rim): how much of the power is used
-    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0 };
+    this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0, cancelled: false, moved: false };
+    // the Sword: chosen or not, its realm (1, 2), its ability (0..4), each ability's own place on the slider; the
+    // power and page to come back to; the game says while a ward, flying sword or swarm lives (the realm stays)
+    this.sword = false; this.realm = 1; this.ability = 0;
+    this.swordAreas = new Float32Array(10);
+    for (let r = 0; r < 2; r++) for (let a = 0; a < 5; a++) this.swordAreas[r * 5 + a] = swordAreaFor(r + 1, a, SLIDERS[r][a].def);
+    this._lastSel = 0; this._lastPage = 0; this._lastArea = 0.2; this.swordBusy = false;
+    this._castSlot = -1; this._castPX = 0; this._castPY = 0; this._castT = 0; this._overSword = 0; this._cancelArmed = false; this._takeT = 0;
     this.sizeChangedAt = -1e9;           // when the size or the power was last changed (the ring on the ground lights up)
     this._castX = 0; this._castY = 0;
     this.anyTouch = false;
@@ -95,13 +124,16 @@ export class TouchControls {
     this.elFly = mk('tc-btn tc-fly', svg('fly'));
     this.elSel = [0, 1, 2, 3, 4].map(i => mk('tc-btn tc-sel tc-' + POWERS[i], svg(POWERS[i])));
     this.elPage = mk('tc-btn tc-page', '<div class="tc-dots">' + '<i></i>'.repeat(PAGES) + '</div>');
+    this._dotsHTML = this.elPage.innerHTML;
+    this.elSword = mk('tc-btn tc-sword', svg('sword')); this.elSword.id = 'tc-sword';
     this.elPad = mk('tc-pad tc-' + POWERS[this.sel], '<div class="tc-charge"></div><div class="tc-padarrow"></div><div class="tc-padknob"></div>');
     this.elPadArrow = this.elPad.children[1]; this.elPadKnob = this.elPad.children[2];
     this.elMeter = mk('tc-meter');
     this.elSize = mk('tc-size', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
     this._icons = POWERS.map(p => svg(p));
-    this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'fly' | 'page' | 'pad' | index of a power }
+    this._abIcons = ABILITY_ICONS.map(row => row.map(n => svg(n)));
+    this._swordBtn = null; this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'fly' | 'page' | 'pad' | index of a power }
   }
 
   // Places the buttons for the current page size (CSS pixels).
@@ -122,6 +154,9 @@ export class TouchControls {
     for (let i = 0; i < PER_PAGE; i++) { const a = angles[i] * Math.PI / 180; place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i); }
     // the page button, above the arc on its left (clear of the buttons and the slider)
     { const a = 236 * Math.PI / 180, rr = 138 * s; place(this.elPage, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, 'page'); }
+    // the Sword button, beside it (clear of the arc's buttons by over 10 px at the smallest scale)
+    { const a = 214 * Math.PI / 180, rr = 142 * s; place(this.elSword, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, 'sword'); }
+    this.s = s;
     const jx = px - rPad - 16 * s - rJ;
     place(this.elJump, jx, H - 16 * s - rJ, rJ, 'jump');
     // the fly button: on the same line, left of the jump button
@@ -140,10 +175,33 @@ export class TouchControls {
 
   // Turns the page of power buttons (the chosen power stays chosen).
   setPage(p) { this.page = ((p % PAGES) + PAGES) % PAGES; this._showSel(); }
-  // Chooses a power (0..9).
-  setSel(i) { if (i === this.sel) return; this.sel = i; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize(); }
-  setArea(a) { a = Math.max(0, Math.min(1, a)); if (a === this.area) return; this.area = a; this.sizeChangedAt = performance.now(); this._showSize(); }
+  // Chooses a power (0..9); choosing one leaves the Sword.
+  setSel(i) { if (this.sword) this.setSword(false); if (i === this.sel) return; this.sel = i; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize(); }
+  setArea(a) { a = Math.max(0, Math.min(1, a)); if (a === this.area) return; this.area = a; if (this.sword) this.swordAreas[(this.realm - 1) * 5 + this.ability] = a; this.sizeChangedAt = performance.now(); this._showSize(); }
+  // Enters or leaves the Sword (leaving brings the last power, its page and its size back)
+  setSword(on) {
+    on = !!on; if (on === this.sword || this.cast.down) return false;
+    if (on) { this._lastSel = this.sel; this._lastPage = this.page; this._lastArea = this.area; this.sword = true; this.sel = SWORD; this.area = this.swordAreas[(this.realm - 1) * 5 + this.ability]; }
+    else { this.sword = false; this.sel = this._lastSel; this.page = this._lastPage; this.area = this._lastArea; }
+    this.sizeChangedAt = performance.now(); for (const el of this.elSel) el._p = -1; this._showSel(); this.elSize._q = -1; this._showSize();
+    return true;
+  }
+  // Chooses an ability (0..4) of the realm; refused while a cast is held
+  setAbility(i) {
+    if (!this.sword || this.cast.down || i === this.ability) return false;
+    this.ability = i; this.area = this.swordAreas[(this.realm - 1) * 5 + i];
+    this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize(); return true;
+  }
+  // Switches the realm; refused while a cast is held or a ward, flying sword or swarm lives
+  setRealm(r) {
+    if (!this.sword || this.cast.down || this.swordBusy || r === this.realm) return false;
+    this.realm = r === 2 ? 2 : 1; this.area = this.swordAreas[(this.realm - 1) * 5 + this.ability];
+    this.sizeChangedAt = performance.now(); for (const el of this.elSel) el._p = -1; this._showSel(); this.elSize._q = -1; this._showSize(); return true;
+  }
   _showSel() {
+    if (this.sword) { this._showSword(); return; }
+    if (this.elPage._sw) { this.elPage._sw = false; this.elPage.className = 'tc-btn tc-page'; this.elPage.innerHTML = this._dotsHTML; this.elSize.classList.remove('tc-r1', 'tc-r2'); }
+    this.elSword.className = 'tc-btn tc-sword';
     for (let i = 0; i < PER_PAGE; i++) {
       const p = this.page * PER_PAGE + i, el = this.elSel[i];
       if (el._p !== p) { el._p = p; el.className = 'tc-btn tc-sel tc-' + POWERS[p]; el.innerHTML = this._icons[p]; }
@@ -153,12 +211,27 @@ export class TouchControls {
     this.elPad.className = 'tc-pad tc-' + POWERS[this.sel] + (this.cast.down ? ' on' : '');
     this.elPadKnob.innerHTML = this._icons[this.sel];
   }
+  // While the Sword is chosen: the five buttons are the abilities, the page button the realm switch
+  _showSword() {
+    const R = this.realm, rc = ' tc-r' + R;
+    for (let i = 0; i < PER_PAGE; i++) {
+      const el = this.elSel[i], key = 100 + R * 10 + i;
+      if (el._p !== key) { el._p = key; el.innerHTML = this._abIcons[R - 1][i]; if (el.dataset) el.dataset.ability = String(i); }
+      el.className = 'tc-btn tc-sel tc-ab' + rc + (R === 2 && i < 3 ? ' tc-super' : '') + (i === this.ability ? ' sel' : '');
+    }
+    if (!this.elPage._sw || this.elPage._r !== R) { this.elPage._sw = true; this.elPage._r = R; this.elPage.innerHTML = '<b class="tc-realm">' + (R === 2 ? 'II' : 'I') + '</b>'; }
+    this.elPage.className = 'tc-btn tc-page tc-realmbtn' + rc;
+    this.elSword.className = 'tc-btn tc-sword on-sword' + rc + (this._cancelArmed ? ' cancel' : '');
+    this.elPad.className = 'tc-pad tc-swordpad' + rc + (this.cast.down ? ' on' : '');
+    this.elPadKnob.innerHTML = this._abIcons[R - 1][this.ability];
+    this.elSize.classList.toggle('tc-r1', R === 1); this.elSize.classList.toggle('tc-r2', R === 2);
+  }
   _showSize() {
     const a = this.area, q = Math.round(a * 200);
     if (this.elSize._q === q) return; this.elSize._q = q;
     this.elSizeFill.style.height = (4 + a * 96) + '%';
     this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
-    const label = sizeLabel(a, this.sel);
+    const label = this.sword ? swordSlider(this.realm, this.ability, a).label : sizeLabel(a, this.sel);
     if (this.elSizeLabel.textContent !== label) this.elSizeLabel.textContent = label;
     this.elSize.classList.toggle('whole', label === 'whole map');
   }
@@ -168,6 +241,7 @@ export class TouchControls {
   setFlying(on) { on = !!on; if (on === this.flying) return; this.flying = on; this.elFly.classList.toggle('flying', on); if (this._keys.size) this._keyMoves(); }
 
   releaseAll() {
+    if (this.cast.down) this.cast.cancelled = true;          // (a menu, a blur: a stroke being drawn never strikes)
     for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] !== -1) this._release(i, performance.now());
     this._keys.clear(); this._keyMove = false; this.moveX = this.moveY = 0; this.sprint = false; this.jumpHeld = false; this.descend = false;
     if (this.cast.down) this._castEnd(performance.now());
@@ -176,7 +250,30 @@ export class TouchControls {
   // Call once per frame after reading: clears the per-frame parts.
   take(now) {
     this.lookDX = 0; this.lookDY = 0; this.jumpPressed = false; this.flyPressed = false;
-    const c = this.cast; c.pressed = false; if (c.released) { c.released = false; c.hasDir = false; } if (c.down) c.heldMs = now - c.since;
+    const c = this.cast; c.pressed = false; if (c.released) { c.released = false; c.hasDir = false; c.cancelled = false; } if (c.down) c.heldMs = now - c.since;
+    const dt = this._takeT ? Math.min(0.1, Math.max(0, (now - this._takeT) / 1000)) : 0; this._takeT = now;
+    if (this.sword && c.down) this._swordTurn(now, dt);
+  }
+  // While a Sword stroke is drawn (the frame's part): the edge turn, the arrows held with E, and the resting cancel
+  _swordTurn(now, dt) {
+    const c = this.cast, k = dt / 0.0052;                   // (radians a second into the camera's pixels this frame)
+    if (this._castSlot >= 0 && c.moved) {
+      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), W = this.W, H = this.H;
+      // each edge's zone: 32 s px deep, its inner side the press point when that is nearer the edge
+      const right = Math.max(W - z, this._castX), bottom = Math.max(H - z, this._castY), left = Math.min(z, this._castX), top = Math.min(z, this._castY);
+      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, W - right)) * EDGE_TURN * k;
+      if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left)) * EDGE_TURN * k;
+      if (y > bottom) this.lookDY += Math.min(1, (y - bottom) / Math.max(1, H - bottom)) * EDGE_TURN * k;
+      if (y < top) this.lookDY -= Math.min(1, (top - y) / Math.max(1, top)) * EDGE_TURN * k;
+    }
+    const K = this._keys;
+    if (K.size) {
+      const ax = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), ay = (K.has('arrowdown') ? 1 : 0) - (K.has('arrowup') ? 1 : 0);
+      if (ax || ay) { this.lookDX += ax * 1.5708 * k; this.lookDY += ay * 1.5708 * k; c.moved = true; }
+    }
+    // resting on the lit Sword button: red after 0.3 s, and letting go there cancels
+    const armed = this._overSword > 0 && now - this._overSword >= CANCEL_REST_MS;
+    if (armed !== this._cancelArmed) { this._cancelArmed = armed; this.elSword.classList.toggle('cancel', armed); }
   }
 
   _slot(id) { for (let i = 0; i < MAX_POINTERS; i++) if (this._id[i] === id) return i; return -1; }
@@ -190,7 +287,8 @@ export class TouchControls {
   _castBegin(now, x, y) {
     const c = this.cast; if (c.down) return;
     c.down = true; c.since = now; c.pressed = true; c.released = false; c.heldMs = 0; c.dx = 0; c.dy = 0; c.hasDir = false; c.mag = 0; c.peak = 0;
-    this._castX = x; this._castY = y;
+    c.cancelled = false; c.moved = false;
+    this._castX = x; this._castY = y; this._castPX = x; this._castPY = y; this._castT = now; this._overSword = 0; this._cancelArmed = false;
     this.elPad.classList.add('on'); this._showPad(0, 0);
   }
   _castMove(x, y) {
@@ -198,12 +296,28 @@ export class TouchControls {
     // and how far it has slid is how much of the power is used: all of it a little way outside the pad (FULL pad radii),
     // so there is a good length of slide to judge by. The knob shows it to scale: at the pad's rim it is all of it.
     const c = this.cast, R = this.padR, ox = x - this._castX, oy = y - this._castY, d = Math.hypot(ox, oy);
+    if (this.sword) {
+      // the Sword: the thumb turns the view (gain 0.3 to 1 by its speed); no direction is given
+      const now = performance.now(), mx = x - this._castPX, my = y - this._castPY, dtm = Math.max(1, now - this._castT);
+      const sp = Math.hypot(mx, my) / dtm * 1000, t = Math.max(0, Math.min(1, (sp - 150) / 750)), gain = 0.3 + 0.7 * t * t * (3 - 2 * t);
+      this.lookDX += mx * gain; this.lookDY += my * gain;
+      this._castPX = x; this._castPY = y; this._castT = now;
+      if (d > R * 0.32) c.moved = true;
+      c.hasDir = false; c.mag = 0;
+      // over the lit Sword button: since when (a pass over it does nothing; a rest of 0.3 s arms the cancel)
+      const b = this._swordBtn || (this._swordBtn = this.buttons.find(q => q.kind === 'sword')), over = b && (x - b.cx) ** 2 + (y - b.cy) ** 2 < b.r * b.r * 1.3;
+      if (over && !this._overSword) this._overSword = now; else if (!over) { this._overSword = 0; if (this._cancelArmed) { this._cancelArmed = false; this.elSword.classList.remove('cancel'); } }
+      this._showPad(0, 0);
+      return;
+    }
     if (d > R * (c.hasDir ? 0.16 : 0.32)) { c.hasDir = true; c.dx = ox / d; c.dy = -oy / d; c.mag = Math.max(0, Math.min(1, (d / R - 0.32) / (FULL - 0.32))); c.peak = Math.max(c.peak, c.mag); } else { c.hasDir = false; c.mag = 0; }
     const k = (d > R * FULL ? R * FULL / d : 1) / FULL; this._showPad(ox * k, oy * k);
   }
   _castEnd(now) {
     const c = this.cast; if (!c.down) return;
     c.down = false; c.released = true; c.heldMs = now - c.since;
+    if (this.sword && this._overSword && now - this._overSword >= CANCEL_REST_MS) c.cancelled = true;
+    this._overSword = 0; if (this._cancelArmed) { this._cancelArmed = false; this.elSword.classList.remove('cancel'); }
     this.elPad.classList.remove('on'); this._showPad(0, 0); this.setCharge(0);
   }
   _showPad(ox, oy) {
@@ -226,12 +340,14 @@ export class TouchControls {
     const now = performance.now();
     if (hit >= 0) {
       const b = this.buttons[hit];
-      if (b.kind === 'pad') { this._role[s] = this.cast.down ? ROLE_NONE : ROLE_CAST; this._castBegin(now, x, y); return; }
+      if (b.kind === 'pad') { this._role[s] = this.cast.down ? ROLE_NONE : ROLE_CAST; if (!this.cast.down) this._castSlot = s; this._castBegin(now, x, y); return; }
       this._role[s] = ROLE_BUTTON; this._btn[s] = hit;
       b.el.classList.add('on');
       if (b.kind === 'jump') { this.jumpPressed = true; this.jumpHeld = true; }
       else if (b.kind === 'fly') this.flyPressed = true;
-      else if (b.kind === 'page') this.setPage(this.page + 1);
+      else if (b.kind === 'page') { if (this.sword) this.setRealm(3 - this.realm); else this.setPage(this.page + 1); }
+      else if (b.kind === 'sword') this.setSword(!this.sword);
+      else if (this.sword) this.setAbility(b.kind);
       else this.setSel(this.page * PER_PAGE + b.kind);
     } else if (this._inSize(x, y)) {
       this._role[s] = ROLE_SIZE; this._sizeFrom(y);
@@ -281,7 +397,7 @@ export class TouchControls {
   _release(s, now) {
     const role = this._role[s];
     if (role === ROLE_STICK) { this.moveX = 0; this.moveY = 0; this.sprint = false; this.elStick.style.opacity = '0'; }
-    else if (role === ROLE_CAST) this._castEnd(now);
+    else if (role === ROLE_CAST) { this._castEnd(now); this._castSlot = -1; }
     else if (role === ROLE_BUTTON) {
       const b = this.buttons[this._btn[s]]; b.el.classList.remove('on');
       if (b.kind === 'jump') this.jumpHeld = false;
@@ -298,6 +414,12 @@ export class TouchControls {
   }
 
   // The meter: a ring round the cast pad and a number over it, showing how much of the power is in use (0..1).
+  // The Sword's meter: the stroke's length, depth or height while drawing ('38 m', 'beyond the line'), no ring
+  setSwordMeter(text) {
+    const el = this.elPad.firstChild;
+    if (el._q !== -1) { el._q = -1; el.style.opacity = '0'; }
+    if (this.elMeter.textContent !== text) this.elMeter.textContent = text;
+  }
   setCharge(v) {
     const el = this.elPad.firstChild;
     const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0;
@@ -315,13 +437,14 @@ export class TouchControls {
     const K = this._keys;
     if ('wasd'.includes(k) || k === 'shift' || k === 'c') this._keyMoves();
     else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
-    else if (k >= '1' && k <= '5') { if (down) this.setSel(this.page * PER_PAGE + (+k - 1)); }
-    else if (k === 'tab' || k === 'p') { if (down) this.setPage(this.page + 1); }
+    else if (k === 'g') { if (down) this.setSword(!this.sword); }
+    else if (k >= '1' && k <= '5') { if (down) { if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
+    else if (k === 'tab' || k === 'p') { if (down) { if (this.sword) this.setRealm(3 - this.realm); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
     else if (k === 'e') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
     else if (k === 'f') { if (down) this.flyPressed = true; }
     if (k >= '6' && k <= '9' && down) this._keyMag = (+k - 5) / 4;           // (keyboard: 6..9 set how far the thumb is slid)
-    if (k.startsWith('arrow') && this.cast.down) {
+    if (k.startsWith('arrow') && this.cast.down && !this.sword) {
       const x = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), y = (K.has('arrowup') ? 1 : 0) - (K.has('arrowdown') ? 1 : 0), l = Math.hypot(x, y);
       const c = this.cast; c.hasDir = l > 0; if (l > 0) { c.dx = x / l; c.dy = y / l; c.mag = this._keyMag === undefined ? 1 : this._keyMag; c.peak = Math.max(c.peak, c.mag); }
       this._showPad(c.hasDir ? c.dx * this.padR * 0.6 : 0, c.hasDir ? -c.dy * this.padR * 0.6 : 0);

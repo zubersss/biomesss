@@ -18,9 +18,28 @@ const MAX_INST = 3072;
 // two levels and crack; and the vertex shader slides vertices by the same reach: see LOD_WGSL.)
 const REACH = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.7, 0.6, 0.5];
 // (the same for the vertex shader: the reach of level l, with l a float holding a whole number)
+// The land over the Sword's carved cuts (gpu/cuts.js lodCuts): up to LOD_CUTS cuts, each a capsule (kind 0: the
+// distance to its segment less its half width) or a ring (kind 1: a level cut's rim). Near them the distance the
+// levels go by is min(d, d * LOD_NEAR + distance to the cut): up to two levels finer, so the coarse land does not sag
+// into a carved hole past its drawn rim. The metric's slope stays under 1.6, so neighbouring pieces still differ by at
+// most one level (no crack). With no cut (LC[0].x = 0) it is the distance exactly as before.
+export const LOD_CUTS = 8, LOD_NEAR = 0.25, LOD_CUT_K = 1.0;
 export const LOD_WGSL = /* wgsl */`
+@group(1) @binding(22) var<uniform> LC : array<vec4f, ${1 + 2 * 8}>;      // n, near factor, cut factor, - | per cut: x0 z0 x1 z1, r kind - -
 // (the distance the levels are chosen by: in the ground plane, with the frame's one height hc = F.lod.z added)
-fn lodDist(xz : vec2f) -> f32 { let v = xz - F.cam.xz; return sqrt(dot(v, v) + F.lod.z * F.lod.z); }
+fn lodDist(xz : vec2f) -> f32 {
+  let v = xz - F.cam.xz; let d = sqrt(dot(v, v) + F.lod.z * F.lod.z);
+  let n = i32(LC[0].x);
+  if (n <= 0) { return d; }
+  var dc = 1e9;
+  for (var i = 0; i < n; i++) {
+    let a = LC[1 + i * 2]; let b = LC[2 + i * 2];
+    let ab = a.zw - a.xy; let t = clamp(dot(xz - a.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    let e = length(xz - a.xy - ab * t);
+    dc = min(dc, select(max(e - b.x, 0.0), abs(e - b.x), b.y > 0.5));
+  }
+  return min(d, d * LC[0].y + LC[0].z * dc);
+}
 fn lodReach(l : f32) -> f32 {
   let r = array<f32, ${REACH.length}>(${REACH.map(x => x.toFixed(3)).join(', ')});
   return F.lod.x * exp2(l) * r[min(u32(l), ${REACH.length - 1}u)];
@@ -55,6 +74,7 @@ export class TerrainLOD {
     this._planes = new Float32Array(16);           // 4 side planes of the view (a, b, c, d)
     this.tris = 0;
     this.mapSize = map.size;
+    this.cut = new Float32Array(4 + 8 * LOD_CUTS); this.cut[1] = LOD_NEAR; this.cut[2] = LOD_CUT_K;   // (see LOD_WGSL; gpu/cuts.js fills it)
     this.hc = 0; this._hc2 = 0;        // this frame's height of the eye over the land near it (m), and its square
     this.use3d = true;                 // false: today's metric and one box for all (?lod3d=0, for A/B)
     this._skip = false;                // drop what lies beyond the window (measure's Costs run)
@@ -195,7 +215,20 @@ export class TerrainLOD {
   // Squared distance from the camera to a square: in the ground plane, plus this frame's hc squared.
   _dist2(x0, z0, s, cx, cz) {
     const dx = cx < x0 ? x0 - cx : cx > x0 + s ? cx - x0 - s : 0, dz = cz < z0 ? z0 - cz : cz > z0 + s ? cz - z0 - s : 0;
-    return dx * dx + dz * dz + this._hc2;
+    const d2 = dx * dx + dz * dz + this._hc2, c = this.cut, n = c[0];
+    if (!(n > 0)) return d2;
+    // (near the Sword's carved cuts: as LOD_WGSL, taken over the square: from its middle, less half its diagonal)
+    const mx = x0 + s / 2, mz = z0 + s / 2, hd = s * 0.7072;
+    let dc = 1e9;
+    for (let i = 0; i < n; i++) {
+      const o = 4 + i * 8, ax = c[o], az = c[o + 1], bx = c[o + 2] - ax, bz = c[o + 3] - az, L2 = bx * bx + bz * bz;
+      const t = L2 > 1e-6 ? Math.min(1, Math.max(0, ((mx - ax) * bx + (mz - az) * bz) / L2)) : 0;
+      const e = Math.hypot(mx - ax - bx * t, mz - az - bz * t), r = c[o + 4];
+      const q = c[o + 5] > 0.5 ? Math.abs(e - r) : Math.max(e - r, 0);
+      if (q < dc) dc = q;
+    }
+    const d = Math.sqrt(d2), de = Math.min(d, d * c[1] + c[2] * Math.max(dc - hd, 0));
+    return de * de;
   }
   // (a piece is the square of a node one level down, s across; that node's neighbour of the same size is drawn finer
   // exactly when it lies within the finer level's range: then this piece's edge facing it must not slide)

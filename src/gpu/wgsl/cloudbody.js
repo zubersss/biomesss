@@ -129,7 +129,8 @@ fn cloudTimeAt(q : vec2f) -> vec2f {
   if (U.more.x <= 0.0) { return o; }
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w != 16.0 || b.d.z <= 0.0) { continue; }
+    // (a half-plane time brush, the Sword's Time Cut, has its way in d.xy: not a bubble, the clouds keep their clock)
+    if (b.p.w != 16.0 || b.d.z <= 0.0 || b.d.x != 0.0 || b.d.y != 0.0) { continue; }
     let f = 1.0 - smoothstep(0.35, 1.0, distance(q, b.p.xy) / max(b.p.z * 6.0, 320.0));
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped

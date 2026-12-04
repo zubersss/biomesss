@@ -10,6 +10,7 @@
 //   farFolk     far houses, smoke and far animals: 0 all, 1 fewer and nearer, 2 fewest   0 | 1 | 2 | 2
 //   farShape    the far land's light on ridges and gullies beyond the window (worldShape): 1 on, 0 off   1 | 1 | 1 | 0
 //   cloudQuality  the clouds' steps through their band, as an index into VOL_STEPS (engine.js)   0 | 1 | 2 | 3 (18, 14, 12, 10)
+//   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
 export const KNOBS_VERSION = 2;     // 2: clouds and far got a 4th level; the clock's yardstick is calibrated by a mean, not a median
@@ -47,6 +48,11 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   governor.addKnob({ name: 'far', kind: 'work', levels: 4, level: 0, loss: FAR_GROUND, gain: 0.5, rankGain: FAR_RANK_GROUND,
     apply: l => { engine.landDetail = LAND_DETAIL[l]; engine.groveReach = GROVE_REACH[l]; engine.farFolk = FAR_FOLK[l]; engine.farShape = FAR_SHAPE[l]; },
     context: (ctx, k) => { const high = ctx.above > HIGH; k.loss = high ? FAR_HIGH : FAR_GROUND; k.rankGain = high ? FAR_RANK_HIGH : FAR_RANK_GROUND; } });
+  // the Sword's cuts drawn coarser: longer pieces; at level 2 records beyond 1200 m as hairlines (sword light sheds
+  // its afterimages, sparks and trails too). Cuts themselves, the carve and the things never change with it.
+  // (never tried while no cut is drawn: it would save nothing then, and the trial would cost the others their turn)
+  if (engine.cuts) governor.addKnob({ name: 'sword', kind: 'work', levels: 3, level: 0, loss: [0.6, 2], gain: 0.3, apply: l => { engine.swordDetail = l; },
+    context: (ctx, k) => { if (!(engine.cuts && engine.cuts.count > 0)) k.uselessUntil = Math.max(k.uselessUntil, governor.frame + 2); } });
   if (params.has('sched')) governor.force('simulation', +params.get('sched'));
   return governor;
 }

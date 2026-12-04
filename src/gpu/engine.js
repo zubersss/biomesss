@@ -15,7 +15,8 @@ import { Flowers } from './flowers.js';
 import { DEVILS, HOLE } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
-import { buildFigure, FIGURE } from './figure.js';
+import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4 } from './figure.js';
+import { SwordFx } from './swordfx.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
@@ -26,6 +27,7 @@ import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
 import { FarLight } from './farlight.js';
+import { Cuts } from './cuts.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
@@ -55,6 +57,15 @@ const editBound = (b, keep, lose, add) => {
 };
 const MAX_CANVAS_PIXELS = 3.0e6;
 
+// The Sword's seam (Engine._swordSeam): w of a point under viewProj M, and its screen uv (0, 0 top left) into
+// s[o], s[o + 1] (false behind the eye). Plain functions: nothing made per frame.
+const SEAM_EPS = 0.05;
+// (the point is s[12..14]: numbers handed to a call that is not inlined would be boxed, garbage each frame)
+const seamW = (M, s) => M[3] * s[12] + M[7] * s[13] + M[11] * s[14] + M[15];
+function seamUV(M, s, o) {
+  const x = s[12], y = s[13], z = s[14], w = M[3] * x + M[7] * y + M[11] * z + M[15]; if (w < SEAM_EPS) return false;
+  s[o] = (M[0] * x + M[4] * y + M[8] * z + M[12]) / w * 0.5 + 0.5; s[o + 1] = 0.5 - (M[1] * x + M[5] * y + M[9] * z + M[13]) / w * 0.5; return true;
+}
 // How far a wide power's mark on the clouds reaches (m): `k0 + k1 r` up to 50 m, as it always was; beyond, a little
 // past the power's own area and not ten times it (a mark is full over the inner third of its reach: 1.7 r + 300 puts
 // that over the power's inner half); the whole map's (r = 100 km) covers the window and the sky seen from it.
@@ -69,7 +80,7 @@ export class Engine {
     this.frameNo = 0;
     this.time = 0; this.shown = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
-    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true };
+    this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true, sword: true };
     this._afterSubmit = null;
   }
 
@@ -214,14 +225,16 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true)]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true), L.ubo(22, 'v')]);
+    // (22: the land's detail over the Sword's carved cuts, see LOD_WGSL in terrainlod.js; all zero while there are none)
+    this.lodCutBuf = uniformBuffer(device, 'land over cuts', 4 + 8 * 8);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -303,16 +316,20 @@ export class Engine {
     this.figIB = device.createBuffer({ label: 'figure index', size: Math.ceil(fig.indices.byteLength / 4) * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
-    this.figUBO = uniformBuffer(device, 'figure', 8);
-    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f')]);
+    this.figUBO = uniformBuffer(device, 'figure', 12);         // (8..11: the Sword's pose, sword.pose)
+    this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);   // (the Sword's swings, figure.js: written once)
+    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v')]);
     this.bgFig = [];
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin, this.figKeys]));
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
     // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
     this.folk = new FolkDraw(this);
     await this.folk.load(map, this.hdrFormat, depthState);
+    // ---- the Sword's cuts: the carve pass and the faces (see cuts.js)
+    this.swordDetail = 0;
+    this.cuts = new Cuts(this); await this.cuts.load(this.hdrFormat, depthState);
 
     // ---- particles
     this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f')]);
@@ -336,6 +353,10 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
     this._rings = new Float32Array(16); this._times = new Float32Array(16);
+    // ---- the Sword's light (swordfx.js): one pipeline, drawn only while there is any
+    this.swordfx = new SwordFx(this);
+    try { await this.swordfx.load(this.hdrFormat, depthState); }
+    catch (err) { (this.gpuNotes ||= []).push('sword light left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.swordfx = null; }
 
     // ---- the black hole: one card that faces the eye
     this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
@@ -344,7 +365,7 @@ export class Engine {
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 8);
+    this.postUBO = uniformBuffer(device, 'post', 16);           // (7: grey, 8..15: the Sword's seam, see _swordSeam)
     this.lPost = layout(device, 'post', [L.ubo(0, 'f'), L.tex(1, 'f'), L.samp(2, 'f')]);
     this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
@@ -359,7 +380,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -368,6 +389,7 @@ export class Engine {
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       this._tAir = nS + 6;               // (the flowers' and grass's air, once per instance: only on frames with any drawn)
       this._tEdit = nS + 7; this.timer.attach(this._editPass, nS + 7);   // (the powers' marks on the clouds: only while there are any)
+      this._tCuts = nS + 8;              // (the Sword's carve pass: only on frames with cut work)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -406,6 +428,7 @@ export class Engine {
 
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
     this.lod.setDetail(Math.max(20, 44 * Math.min(1, Math.max(0.6, h / 875)) * (this.landDetail ?? 1)));
+    if (this.cuts) this.cuts.lodCuts(scene.world.sword, this.lod, cam);      // (the land finer over carved cuts: before choosing its pieces)
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z, cam.y, this.parts.farLand === false) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene.world.brushes);
@@ -450,7 +473,7 @@ export class Engine {
       for (let i = 0; i < 8; i++) {
         const k = i * 12;
         if (b[k + 3] === 15 && b[k + 6] > 0 && n < 4) { r[n * 4] = b[k]; r[n * 4 + 1] = b[k + 1]; r[n * 4 + 2] = b[k + 7]; r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1))); n++; }
-        else if (b[k + 3] === 16 && b[k + 6] > 0 && m < 4) {
+        else if (b[k + 3] === 16 && b[k + 6] > 0 && m < 4 && b[k + 4] === 0 && b[k + 5] === 0) {   // (a half-plane time brush, the Sword's Time Cut, greys its side through the post seam instead)
           // how strongly it shows (see timeShown: by how much time is changed, less over a wide area, and as the power comes on)
           const md = Math.round(b[k + 7]);
           t[m * 4] = b[k]; t[m * 4 + 1] = b[k + 1]; t[m * 4 + 2] = b[k + 2]; t[m * 4 + 3] = (md === 3 ? 4 : md + 1) + Math.min(0.999, Math.max(0.001, timeShown(b[k + 6], md, b[k + 2], b[k + 11]))); m++;
@@ -474,11 +497,14 @@ export class Engine {
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
+    this._swordSeam(scene.world.sword, cam, scene.player, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
+    const sw = scene.world.sword; if (sw) fu.set(sw.pose, 8); else { fu[8] = 0; fu[9] = 0; fu[10] = 0; fu[11] = 0; }
     device.queue.writeBuffer(this.figUBO, 0, fu);
+    this.swordfx?.prepare(sw, cam, scene.player);
     if (this.parts.folk) this.folk.prepare(cam, h);
     pm[1] = performance.now();
 
@@ -490,6 +516,7 @@ export class Engine {
     if (timer) timer.begin();
     scene.world.viewW = w; scene.world.viewH = h; scene.world.pxAt1m = 2 * Math.tan(cam.fov / 2) / h;
     if (this.parts.sim) c.stages = this.sim.step(enc, scene.world, timer);
+    if (this.cuts) this.cuts.encode(enc, scene.world.sword);
     if (this.parts.terrain) this.farLight.encode(enc, sky.sunDir, false, this.timer, this._tFarLight);
     if (this.loadUnits > 0) this.unit.run(enc, this.loadUnits, timer ? timer.compute(this._tUnit) : undefined);
 
@@ -536,6 +563,7 @@ export class Engine {
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
     // ---- the picture
+    if (this.cuts) this.cuts.prepare(cam, scene.world.sword, w, h); this.plants.cutTrees?.(scene.world.sword, this.map);
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
@@ -548,14 +576,18 @@ export class Engine {
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
+    // (the Sword: cut bodies and tree pieces, the figure, then the cuts' faces, all before the land, so that what
+    // stands in a cut shows and the land fails over the opening: DESIGN.md 3.6)
+    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp, c); }
+    if (this.parts.figure) {
+      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
+      mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
+    }
+    if (this.cuts) this.cuts.draw(mp, c);
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
       mp.drawIndexed(this.gridIndexCount, nInst); c.draws++; c.tris += this.lod.tris;
-    }
-    if (this.parts.figure) {
-      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
-      mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
     if (this.parts.folk) this.folk.drawGround(mp, c);       // (fields, paths, roads round villages)
     if (this.parts.folk) this.folk.drawShadows(mp, c);
@@ -564,6 +596,7 @@ export class Engine {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
     if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), 12); c.draws++; c.tris += 12 * STREAK_SEG * 2; }
+    if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
@@ -625,6 +658,60 @@ export class Engine {
     // (the strips stay forced for 8 simulation steps: the body does a quarter a step, so 4 steps write every cell once
     // and 8 write both its copies; for fewer the wrapped clouds of the box's far side still showed at its near rim)
     if (this._volShift) { const ms = this._volShift, now = this.sim.steps; if (now < ms[2] && ms[2] - now <= 8) { ms[0] += dx; ms[1] += dz; } else { ms[0] = dx; ms[1] = dz; } ms[2] = now + 8; }
+    this.cuts?.shift(dx, dz);
+  }
+
+  // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam
+  // line (post[2..5] at height post[7], window m) as a line n.uv = c on the screen, its far side (away from the
+  // player) at n.uv >= c; for a rift (shift post[6] > 0) its two ends as t0, t1 along it and the half-width of its
+  // band (the 40 m sheet's height, projected). All 0 without the Sword: the picture as before.
+  _swordSeam(sw, cam, pl, p) {
+    p[7] = 0; p[8] = 0; p[9] = 0; p[10] = 0; p[11] = 0; p[12] = 0; p[13] = 0; p[14] = 0; p[15] = 0;
+    if (!sw) return;
+    const po = sw.post;
+    p[4] *= po[0]; p[7] = po[1];
+    const x0 = po[2], z0 = po[3], x1 = po[4], z1 = po[5], shift = po[6], y = po[7];
+    p[12] = -1e3; p[13] = 1e3; p[14] = 1;
+    const L = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
+    if (L < 1e-3) return;                                         // no line: the whole screen
+    const ux = (x1 - x0) / L, uz = (z1 - z0) / L, M = cam.viewProj, s = this._seamTmp ??= new Float64Array(16);
+    // (the far side: for a stop, the stopped side the core's order of the ends names, n = (-(z1-z0), x1-x0), wherever
+    // the player has walked since; for the rift, the side away from the player now: review show-1)
+    let nx = -uz, nz = ux;
+    if (shift > 0 && (pl.x - x0) * nx + (pl.z - z0) * nz > 0) { nx = -nx; nz = -nz; }
+    const rift = shift > 0, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, E = 2e4;
+    let ax = rift ? x0 : mx - ux * E, az = rift ? z0 : mz - uz * E, bx = rift ? x1 : mx + ux * E, bz = rift ? z1 : mz + uz * E;
+    const W = seamW, eps = SEAM_EPS;
+    s[12] = ax; s[13] = y; s[14] = az; let wa = W(M, s); s[12] = bx; s[14] = bz; let wb = W(M, s);
+    if (wa < eps && wb < eps) {                                   // the line is behind the eye: one side fills the screen
+      const eyeFar = (cam.x - x0) * nx + (cam.z - z0) * nz > 0;
+      p[8] = 1; p[9] = 0; p[10] = eyeFar && !rift ? -10 : 10; return;
+    }
+    // (an end behind the eye is brought to just in front of it: w = 2 eps, safely over the test below)
+    if (wa < eps) { const f = Math.min(0.999, (2 * eps - wa) / (wb - wa)); ax += (bx - ax) * f; az += (bz - az) * f; }
+    else if (wb < eps) { const f = Math.min(0.999, (2 * eps - wb) / (wa - wb)); bx += (ax - bx) * f; bz += (az - bz) * f; }
+    (s[12] = ax, s[13] = y, s[14] = az, seamUV(M, s, 0)); (s[12] = bx, s[13] = y, s[14] = bz, seamUV(M, s, 2));
+    let ex = s[2] - s[0], ey = s[3] - s[1]; const el = Math.sqrt(ex * ex + ey * ey);
+    if (el < 1e-6) { p[8] = 1; p[9] = 0; p[10] = 10; return; }
+    let snx = -ey / el, sny = ex / el, c = snx * s[0] + sny * s[1];
+    // which side is the far one: a point beyond the line, or failing that one before it
+    // (tested at the line's point nearest a point 20 m ahead of the eye, within the part in front of it: never near the
+    // vanishing point, where the line and anything beside it meet on the screen)
+    const ex2 = bx - ax, ez2 = bz - az, l2 = ex2 * ex2 + ez2 * ez2 || 1;
+    const fwx = M[3], fwz = M[11], fl = Math.sqrt(fwx * fwx + fwz * fwz) || 1;          // (w grows ahead of the eye: its slope is the way it looks)
+    const hx = cam.x + fwx / fl * 20, hz = cam.z + fwz / fl * 20;
+    const tt = Math.min(1, Math.max(0, ((hx - ax) * ex2 + (hz - az) * ez2) / l2));
+    const cx = ax + ex2 * tt, cz = az + ez2 * tt, D = 5 + 0.2 * Math.sqrt((cam.x - cx) * (cam.x - cx) + (cam.z - cz) * (cam.z - cz));
+    if ((s[12] = cx + nx * D, s[13] = y, s[14] = cz + nz * D, seamUV(M, s, 4))) { if (snx * s[4] + sny * s[5] - c < 0) { snx = -snx; sny = -sny; c = -c; } }
+    else if ((s[12] = cx - nx * D, s[13] = y, s[14] = cz - nz * D, seamUV(M, s, 4))) { if (snx * s[4] + sny * s[5] - c > 0) { snx = -snx; sny = -sny; c = -c; } }
+    p[8] = snx; p[9] = sny; p[10] = c;
+    if (!rift) return;
+    p[11] = shift;
+    const tx = -sny, ty = snx; let t0 = tx * s[0] + ty * s[1], t1 = tx * s[2] + ty * s[3];
+    if (t0 > t1) { const q = t0; t0 = t1; t1 = q; }
+    p[12] = t0; p[13] = t1;
+    if ((s[12] = cx, s[13] = y, s[14] = cz, seamUV(M, s, 6)) && (s[12] = cx, s[13] = y + 40, s[14] = cz, seamUV(M, s, 8))) p[14] = Math.max(0.01, Math.abs(snx * (s[8] - s[6]) + sny * (s[9] - s[7])));
+    else p[14] = 0.05;
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
@@ -817,7 +904,7 @@ export class Engine {
       // how much of the power is used)
       else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
       // time turned back heals the marks; where it runs fast they age faster
-      else if (kind === 16) { const m = Math.round(md); if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s); else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90); }
+      else if (kind === 16 && still) { const m = Math.round(md); if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s); else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90); }
     }
     // the black hole swallows the clouds it winds in; every storm leaves its sky cloudier (cloud gathers over it,
     // as wide as its tower: the whole map's over the eye), and so does the sky's one rain call
@@ -829,6 +916,17 @@ export class Engine {
       stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3000 : Math.min(3000, 600 + fs[j + 2]), 0, 0.25 * s, 0);
     }
     const sk = scene.world.sky, rc = (sk && sk.rainCall) || 0; if (rc > 0.05) stamp(sk.rainX || 0, sk.rainZ || 0, Math.min(3000, 600 + (sk.rainRadius || 90)), 0, 0.08 * rc, 0);
+    // the Sword's cuts up to the sky burn lanes (DESIGN.md 8.6): at most 4 of its stamps a frame, after every other
+    // power's (so at least 8 of the 12 places stay theirs), taking turns; the turn moves on only on frames that paint,
+    // and each is made as strong as its share of the turns, so the burn per second is the core's
+    const sw = scene.world.sword, nS = sw ? Math.min(sw.nStamps | 0, sw.stamps.length >> 2) : 0;
+    this._swordStamps = 0;
+    if (nS > 0) {
+      const m = Math.min(4, EDIT_STAMPS - ed.n, nS), sst = sw.stamps, k = nS / Math.max(m, 1);
+      if ((this._swordTurn | 0) >= nS) this._swordTurn = 0;
+      for (let j = 0; j < m; j++) { const o = (((this._swordTurn | 0) + j) % nS) * 4; stamp(sst[o], sst[o + 1], sst[o + 2], sst[o + 3] * k, 0, 0); }
+      this._swordStamps = m; this._swordN = nS;
+    }
     const dt = scene.world.dt || 1 / 30;
     if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; ed.fade = 0; ed.has = false; return false; }      // (empty, and nothing adds to it)
     // (the stamps' clock runs only while there are any: a power's first painting is not given the idle time before it)
@@ -846,6 +944,7 @@ export class Engine {
     ed.bx = editBound(ed.bx, keep * left, lose * left, ed.sb * a); ed.by = editBound(ed.by, keep * left, lose * left, ed.sg * a);
     ed.acc = 0; if (tick) ed.fade = 0;
     ed.run = true;
+    if (this._swordStamps) this._swordTurn = ((this._swordTurn | 0) + this._swordStamps) % this._swordN;
     ed.live = ed.bx > 0 || ed.by > 0;
     if (!ed.has) { ed.run = false; ed.live = false; return false; }      // (only heals, over an empty map)
     // the box's texel spans (a texel's margin round it), split where the map wraps
@@ -964,6 +1063,7 @@ export class Engine {
   }
 
   destroy() {
+    this.cuts?.destroy(); this.swordfx?.destroy?.(); this.cuts = this.swordfx = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy();
     // (the clouds' histories are an array, their noise an object: not caught by the sweep below)

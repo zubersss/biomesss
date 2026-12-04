@@ -61,11 +61,12 @@
 // faster, less one; rewind: how hard the area is drawn back to how it was; stopped: 0.98), the mode which:
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
+import { Sword } from './sword.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 
-export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9;
-export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space'];     // (5: LIGHTNING inside the code; the player sees Storm)
+export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9, SWORD = 10;
+export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space', 'Sword'];     // (5: LIGHTNING inside the code; the player sees Storm)
 const TAP_MS = 240;          // released sooner than this: a tap
 const GROW_S = 2.2;          // seconds for a held power to reach full strength
 const REACH = 150;           // how far the aim may be from the player, m
@@ -74,7 +75,7 @@ export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: i
 export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
 // Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
 // the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
-export const WIDE = [true, false, true, false, true, true, true, true, true, false];
+export const WIDE = [true, false, true, false, true, true, true, true, true, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep)
 // Water: how much falls on each square metre, as a share of what a pour of 10 m and under gives. Up to 50 m it
@@ -156,6 +157,8 @@ const rnd = () => Math.random();
 const stormLife = s => STORM.life[0] + (STORM.life[1] - STORM.life[0]) * clamp((s - STORM.low) / (1 - STORM.low), 0, 1);
 // a power's area: full strength over its inner half, nothing at its rim (as the simulation has it)
 const areaOf = (d, r) => 1 - smoothstep(0.5, 1, d / Math.max(r, 0.01));
+// A time brush whose direction is set acts only on the side it points to (the Time Cut, sword.js): 1 there, 0 behind.
+export const timeSide = (b, o, x, z) => (b[o + 4] !== 0 || b[o + 5] !== 0) && (x - b[o]) * b[o + 4] + (z - b[o + 1]) * b[o + 5] < 0 ? 0 : 1;
 
 // How strongly bent time shows 0..1 (the tint over what is in it, and over the sky when it is wide): by how much
 // time is changed (s, as the brush has it; mode 0 slow, 1 fast forward, 2 rewind, 3 stopped), down to nothing as a
@@ -215,6 +218,7 @@ export class Powers {
     this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
+    this.sword = new Sword(this);             // the Sword (game/sword.js): its records, events and abilities
     this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
     this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
   }
@@ -237,6 +241,7 @@ export class Powers {
     if (this._aside) { this._aside.st.x -= dx; this._aside.st.z -= dz; }
     if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
+    this.sword.shift(dx, dz);
   }
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
@@ -246,6 +251,7 @@ export class Powers {
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
+    this.sword.reset();
     this.clock.pace = 1; this.clock.look = 0;
   }
 
@@ -286,7 +292,7 @@ export class Powers {
     for (let k = 0; k < 8; k++) {
       const o = k * 12, s = b[o + 6];
       if (b[o + 3] !== 16 || s <= 0) continue;
-      const f = areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]);
+      const f = areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]) * timeSide(b, o, x, z);
       if (f <= 0) continue;
       const mode = Math.round(b[o + 7]);
       if (mode === 1) scale = Math.max(scale, 1 + s * f);
@@ -831,7 +837,7 @@ export class Powers {
 
   // input: { sel: 0..9, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
-  update(dt, input, player, aim, camYaw, mapSize) {
+  update(dt, input, player, aim, camYaw, mapSize, cam) {
     const c = input.cast, sel = input.sel, area = input.area;
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;           // the power the size is for
     const whole = WIDE[pw] && area >= WHOLE;
@@ -853,12 +859,13 @@ export class Powers {
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; this.blink = null;
     this.thunder.length = 0;
+    this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
 
     if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
     this._mid = mapSize / 2;
     const i = this.active;
-    if (i >= 0 && c.down && c.heldMs > TAP_MS) {
+    if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
       const want = hasDir ? clamp(c.mag === undefined ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
@@ -1019,7 +1026,9 @@ export class Powers {
       hint = whole && (i === TIME || i === MIST) ? (WHOLE_HINT[this.form] ??= this.form + ' · whole map') : this.form;   // (made once each)
     }
     if (!gathering) hole.charge = 0;
-    if (c.released && i >= 0) {
+    if (i === SWORD || (i < 0 && sel === SWORD)) hint = this.sword.cast(dt, input, player, aim, cam, mapSize) || hint;
+    if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
+    if (c.released && i >= 0 && i !== SWORD) {
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {
@@ -1068,7 +1077,7 @@ export class Powers {
         // (time stops for three seconds over a small area, for up to eight over a wide one: a world standing still
         // is there to be walked through)
         else if (i === TIME) { this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
-        else {
+        else if (i === SPACE) {
           // a blink: the player is at the aim at once, and a small ring of force runs out from where they arrive
           this.blink = { x: ax, z: az };
           this._pulse(6 / RING_SPEED + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, undefined, undefined, RING_SPEED); hint = 'Blink';
@@ -1173,6 +1182,7 @@ export class Powers {
     const showDir = hasDir && shown !== TIME && !(shown === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
     m.dx = dx; m.dz = dz; m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;
     m.glow = i >= 0 && c.down ? 0.55 + 0.45 * this.charge : 0.2;
+    if (shown === SWORD) this.sword.mark(m);
     this.hint = hint;
     return hint;
   }

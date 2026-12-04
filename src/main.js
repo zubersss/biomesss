@@ -10,13 +10,14 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, sizeLabel, benchArea } from './game/powers.js';
+import { Powers, NAMES, sizeLabel, benchArea, SWORD } from './game/powers.js';
+import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
-import { testScript, quickScript, checkScript, costsScript, FlightPilot } from './game/benchscript.js';
+import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSegment } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
 import { HazeFloor } from './game/air.js';
 import { clamp, smoothstep } from './core/math.js';
@@ -75,6 +76,11 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
+const sword = powers.sword;
+// the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
+const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
+let dashWas = false;
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
@@ -145,7 +151,8 @@ function problem(e) {
     String(e && e.stack || e) + '\nbuild ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'));
 }
 
-const heightAt = (x, z) => map.solidAt(x, z);
+const heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);     // (cuts included: the aim falls into them)
+around.heightAt = heightAt;           // (flight's floor too: over a levelled hill, down into a cleft: review core-06)
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
 async function play(placeId) {
@@ -229,7 +236,7 @@ async function play(placeId) {
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
-    world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset();
+    world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
     if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
@@ -241,7 +248,7 @@ async function play(placeId) {
     if (engine.timer) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
     engine.loadUnits = burst;
     if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world, leap });   // (the village life's first frame too)
-    for (let i = 0; i < calFrames; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
+    for (let i = 0; i < calFrames; i++) { engine.frame(scene); sword.warm = Math.max(0, sword.warm - 1); await gpu.device.queue.onSubmittedWorkDone(); }
     engine.loadUnits = 0;
     await new Promise(r => setTimeout(r, 80));
     // (the mean of the last 24 readings less slow ones past 1.5x their median: the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
@@ -253,7 +260,9 @@ async function play(placeId) {
     };
     shell.loaded(); shell.inGame(true); touch.layout();
     if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
-    playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.pause(false);
+    // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
+    if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 30000); }
+    playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }
 }
@@ -283,7 +292,8 @@ function updateWhirls(dt) {
       v.life -= vdt;
       v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * vdt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * vdt;
       v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
-      if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
+      // (a Sword cut through its core ends it, as when it dies)
+      if (v.life <= 0 || !map.inside(v.x, v.z, 120) || (sword.nEvents && sword.cuts(v.x, map.solidAt(v.x, v.z), map.solidAt(v.x, v.z) + 200, v.z, 4))) { v.life = 0; v.wait = 10 + Math.random() * 30; }
     }
     const s = v.life > 0 ? v.s : 0;
     // (slots 1 and 2 of the whirls; slots 0 and 3 are the wind power's own)
@@ -381,12 +391,12 @@ function frame(t, interval) {
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
   if (sim.probeReady) {
-    around.solid = pr[0]; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
+    around.solid = sword.floorAt(player.x, player.z, pr[0], false); around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
     around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
-  } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
+  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
   around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
   around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
@@ -407,6 +417,8 @@ function frame(t, interval) {
   touch.setFlying(player.flying);
   // standing houses are solid
   if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
+  // and inside a cut, its walls
+  if (sword.count && sword.pushOut(player.x, player.z, player.y, 0.35)) { player.x += sword.push[0]; player.z += sword.push[1]; }
   // A world: the window the simulation holds follows the player.
   pageW.fill(0); const tWin = performance.now(); if (stream) followWindow(); pageW[0] = performance.now() - tWin;
   // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes
@@ -417,10 +429,24 @@ function frame(t, interval) {
   // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
-  camera.shake = Math.max(powers.shake, hurtSeen * 0.6);
+  camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
+  camera.fovScale = sword.cam[0]; camera.pull = sword.cam[1];
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-  const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
-  touch.setCharge(powers.charge);
+  // (the Sword aims at folk, houses, trunks and carved ground too)
+  const swordOn = input.sel === SWORD || sword.held;
+  sword.cloudBase = engine.cloudBase ?? Infinity;
+  const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
+  touch.swordBusy = sword.busy();
+  // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
+  if (sword.dash.on || dashWas) {
+    const D = sword.dash, k = sword.dash.on ? Math.min(1, D.t / D.T) : 1, x = D.x0 + (D.x1 - D.x0) * k, z = D.z0 + (D.z1 - D.z0) * k;
+    player.x = x; player.z = z; player.y = Math.max(player.y, sword.floorAt(x, z, map.solidAt(x, z), true)); player.vx = player.vz = 0;
+    dashWas = sword.dash.on;
+  }
+  // the Sword's sounds this frame, its flash, and the hints of its first three uses
+  for (let k = 0; k < sword.nSounds; k++) sound.sword(sword.sounds[k].what, sword.sounds[k].power);
+  if (sword.used >= 0 && swordHints[sword.used] < 3) { swordHints[sword.used]++; try { localStorage.setItem('swordHints', JSON.stringify(swordHints)); } catch (e) { /* private window */ } }
   // (time bent over a wide area turns the world's one clock too: the weather, the waves over grass and water, what
   // the picture sways and ripples by, the clouds' drift; see Powers._clock)
   // (what the picture and the simulation animate by the clock goes no faster than three times, or a flicker of 13
@@ -434,7 +460,13 @@ function frame(t, interval) {
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
   rv[4] = rt.dx; rv[5] = rt.dz; rv[6] = rt.arrow; rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
   // a word on what was just chosen
-  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100); }
+  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
+    lastChange = input.sizeChangedAt;
+    if (input.sel === SWORD) {
+      const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
+      shell.toast('Sword ' + (R === 2 ? 'II' : 'I') + ' · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
+    } else shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100);
+  }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
@@ -448,6 +480,8 @@ function frame(t, interval) {
     camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1);
   };
   if (powers.blink) { moveTo(powers.blink.x, powers.blink.z, 'blink'); events.mark('blink'); }
+  // a fall of 8 m into the Sword's open rift: out at its far end, 10 m above the ground there
+  { const out = sword.riftFall(player.x, player.y, player.z); if (out) { moveTo(out[0], out[1], 'portal'); player.y = map.solidAt(player.x, player.z) + 10; player.onGround = false; events.mark('through the rift'); } }
   portalWait = Math.max(0, portalWait - dt);
   // (only near the ground: flying high over a portal does not take the player through it)
   if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
@@ -583,6 +617,7 @@ async function startBenchmark(kind) {
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
   const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle }) : testScript(+(params.get('benchsecs') || 600));
+  if (params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob('resolution');
   let resKept = -1;
   bench = new Benchmark(script, {
@@ -649,7 +684,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.resetSky(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {

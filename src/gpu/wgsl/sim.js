@@ -271,7 +271,7 @@ fn timeAt(q : vec2f) -> vec2f {
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 16.0 || b.d.z <= 0.0) { continue; }
-    let f = areaOf(distance(q, b.p.xy), b.p.z);
+    let f = areaOf(distance(q, b.p.xy), b.p.z) * select(1.0, step(0.0, dot(q - b.p.xy, b.d.xy)), dot(b.d.xy, b.d.xy) > 0.0);
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
     else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + b.d.z * f); }                 // hurried
