@@ -28,7 +28,8 @@ weird when its full sized make it better".
 | folk-blame | session_01R5BrhzKL8m1t8f3HaJC4v3 | ccr-b27f577a-uc4k9k-folk-blame | the folk blame the player only for what they can perceive to be the player's doing (flying is proof); brief r5-prompts/folk-blame.txt |
 | cloud search 3 | session_01R5BrhzA5WfGLyiiLpCGCRG | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
 | cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
-| clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
+| clouds-volume | session_01R5Bri3mGS1UtNiZjhMPXCF | ccr-b27f577a-uc4k9k-clouds-volume | THE NEW CLOUDS, first choice (decided 03:20 on search 3's shortlist, tools/workflows/cloud-shortlist-3.md): the simulation's air box becomes the clouds: a finer simulated cloud volume low over the ground with the light baked in, marched in the quarter-size pass; reacts to every power as physics; then the old noise clouds are removed. Brief r5-prompts/clouds-volume.txt |
+| clouds-puffs | session_01R5Bri1W5KRiiHdJQJYCaUF | ccr-b27f577a-uc4k9k-clouds-puffs | second choice built at the same time, and the likely far sky: lit ellipsoid puffs (Cesium's idea, Apache-2.0). Whichever looks and runs better wins. Brief r5-prompts/clouds-puffs.txt |
 
 - **The Sword (asked 2026-12-04 ~03:10 UTC, in the owner's words, whole):** "Also add a day of sword power make sure
   the places that are cut are perfect and this one should be the most powerful one let me get precise cuts where I
