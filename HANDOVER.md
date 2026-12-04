@@ -21,6 +21,10 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   on -sword-fix-things; all cut from fd9fc66. The Sword's behaviour/look lenses run in the wide-mist-time session's
   container (notes to -review-sword-run). Reviews in sessions: storm session reviews ground-grass 4af7c0f; sword-show
   session reviews wide-mist-time f5dd173. water-look e9fc7c3 (ports 1-4 built; told three times that storm landed).
+- **Update ~13:10 UTC:** clouds-new review done (tools/workflows/reviews/clouds-new-cec64a7.json: 10 confirmed,
+  4 major) and bloom review done (reviews/bloom-9854026.json: 12 confirmed, 5 major; ids rebuilt by hand because
+  two lenses reused F1..F3: review-branch.js now prefixes ids with the lens). Both sessions are fixing. sword-fix-core
+  is done at 9776bf8 (all 26); sword-all waits to integrate ground and things. Eight sessions at work; this box idle.
 - **For later (storm, notes/storm.md "For later"):** small storms reach about half a tower against the old
   thunderstorm's full one; decide after clouds-new merges.
 
