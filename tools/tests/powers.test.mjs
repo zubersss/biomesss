@@ -1,6 +1,6 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, sizeLabel, WHOLE, CRUSH_REACH, LIMIT, NAMES, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
+import { Powers, radiusOf, sizeLabel, WHOLE, CRUSH_REACH, LIMIT, NAMES, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
@@ -115,7 +115,7 @@ const at = (x, z) => { aim.x = x; aim.z = z; };
 const lastBolt = () => P.thunder[P.thunder.length - 1];
 const near = (a, b, e) => Math.abs(a - b) <= e;
 
-check('ten powers, named, in this order', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Lightning,Mist,Bloom,Time,Space' && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
+check('eleven powers, named, in this order (the Sword last)', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Lightning,Mist,Bloom,Time,Space,Sword' && SWORD === 10 && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
 P.reset(); at(500, 470);
 
 // lightning
@@ -413,10 +413,21 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
 // every power in every form writes only the brushes the simulation knows
 { const seen = new Set(), up = P.update.bind(P);
   P.update = (...a) => { const h = up(...a); for (let k = 0; k < 8; k++) if (brushes[k * 12 + 3]) seen.add(brushes[k * 12 + 3]); return h; };
-  for (let p = 0; p < 10; p++) { hold(p, 0.5, 1500); hold(p, 0.5, 1500, [1, 0]); hold(p, 0.5, 1500, [0, -1]); tap(p); idle(30); }
+  for (let p = 0; p < 11; p++) { hold(p, 0.5, 1500); hold(p, 0.5, 1500, [1, 0]); hold(p, 0.5, 1500, [0, -1]); tap(p); idle(30); }
   P.update = up;
   const known = [1, 2, 3, 4, 5, 6, 9, 15, 16];
   check('every power in every form: only brush kinds 1-6, 9, 15 and 16', [...seen].every(k => known.includes(k)) && [6, 9, 15, 16].every(k => seen.has(k)), [...seen].sort((a, b) => a - b)); }
+
+// the Sword (sword-core): a tapped Sword never blinks; the CPU half-plane time; `active` back to -1 after a stroke
+{ P.reset(); idle(2); tap(SWORD); check('a tapped Sword never blinks the player, and cuts', P.blink === null && P.sword.count === 1, { blink: P.blink, count: P.sword.count });
+  hold(SWORD, 0.5, 800); idle(1);
+  check('after a Sword stroke the power is let go', P.active === -1, P.active);
+  input.sel = FIRE; idle(1);
+  check('... and choosing fire shows fire\'s mark', P.reticle.kind === FIRE + 1, P.reticle);
+  const hb = new Float32Array(12); hb[0] = 100; hb[1] = 100; hb[2] = 1e5; hb[3] = 16; hb[4] = 1; hb[5] = 0; hb[6] = 0.98; hb[7] = 3;
+  check('a time brush with a direction acts only on its side (timeSide)', timeSide(hb, 0, 150, 100) === 1 && timeSide(hb, 0, 50, 100) === 0 && timeSide(new Float32Array(12), 0, 5, 5) === 1, [timeSide(hb, 0, 150, 100), timeSide(hb, 0, 50, 100)]);
+  P.reset(); brushes.fill(0); brushes.set(hb, 0); const tA = P.timeAt(400, 100), tB = P.timeAt(-200, 100);
+  check('... and Powers.timeAt follows the side: stopped beyond, running behind', tA.scale < 0.05 && tB.scale === 1, [tA, tB]); brushes.fill(0); P.reset(); }
 
 console.log('sizes along the slider:', [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1].map(a => a + ': ' + sizeLabel(a)).join('  '));
 console.log(ok ? 'all passed' : 'SOME FAILED');
