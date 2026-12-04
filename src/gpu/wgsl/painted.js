@@ -316,7 +316,11 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   let say = smoothstep(vec4f(0.0), vec4f(0.004), d);
   let L = dot(hc + d, say) / max(dot(say, vec4f(1.0)), 1e-6);
   let off = abs(hc + d - vec4f(L)) * say;
-  let y = 1.0 - smoothstep(0.02, 0.04, max(max(off.x, off.y), max(off.z, off.w)));
+  // (running water keeps the cells' depth: a creek one cell wide is level in its own block and would be drawn a
+  // thread; the speed of the deepest of the four cells, which is the stream's own where there is one)
+  let ib = select(select(i1, b, d.z > d.w), select(a, i0, d.x > d.y), max(d.x, d.y) > max(d.z, d.w));
+  let flow = 1.0 - smoothstep(0.05, 0.2, length(textureLoad(tV, ib, 0).xy));
+  let y = (1.0 - smoothstep(0.02, 0.04, max(max(off.x, off.y), max(off.z, off.w)))) * flow;
   return vec3f(L * y, y, y);
 }
 
@@ -609,9 +613,12 @@ fn grassPatch(p : vec2f) -> vec3f {
   var depth = Vw.w;
   // (near the eye a pond at rest is drawn to its own level where it meets the drawn ground: see shoreLevel. Only the
   // corners that know the level count: the ratio of the two interpolated values is their level, perspective-correct)
-  if (v.shore.z > 0.0) {
-    let lvl = select(0.0, min(max(v.shore.x / max(v.shore.y, 1e-4) - (v.world.y - v.water), 0.0), Vw.w), v.shore.y > 1e-4);
-    depth = mix(Vw.w, lvl, v.shore.z);
+  // (and faded out where the water runs, as the vertices are: see shoreLevel)
+  let shoreW = v.shore.z * (1.0 - smoothstep(0.05, 0.2, length(Vw.xy)));
+  if (shoreW > 0.0) {
+    // (where no corner knows a level, as round a running creek, the cells' depth stays)
+    let lvl = select(Vw.w, min(max(v.shore.x / max(v.shore.y, 1e-4) - (v.world.y - v.water), 0.0), Vw.w), v.shore.y > 1e-4);
+    depth = mix(Vw.w, lvl, shoreW);
   }
   let ground = v.world.y - v.water;                                    // height of the solid surface here
   let wet = clamp(S.x, 0.0, 1.0);

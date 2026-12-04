@@ -199,3 +199,28 @@ read and outsideBy twice (cache-hot; sharing them would mean restructuring field
 - The creek from 300 m reads narrower and a little broken: worth the owner's eye.
 - KR = 0.006 (port 5): the cut reaches 1.5 m in about 30 s of a strong pour on a 0.27 slope; tune 0.003-0.01 by the
   phone's pictures if the owner finds it too fast.
+
+## After the independent review (coordinator, 4af7c0f)
+MAJOR, port 4, fixed: one-cell running creeks lost their water near the eye (a bare bed with beads or a thread,
+then a width jump where the shore weight faded out). In a block with one wet cell the level is "sure" (off = 0), and
+the level meets the creek's banks within about 0.15 m of the cell's axis. Fix, a flow gate:
+- vertex (shoreLevel): one more load, the velocity of the deepest of the block's four cells, after the bone-dry
+  return; y *= 1 - smoothstep(0.05, 0.2, speed);
+- fragment: the shore weight fades by the same curve of the speed it already samples (Vw.xy);
+- and where no corner of a triangle knows a level (all its wet corners running), the pixel keeps the cells' depth
+  instead of the level-or-nothing (round a creek a bone-dry corner's z = 1 would otherwise still trim it from the
+  dry side).
+- **Outside my files, one character**: src/gpu/engine.js's terrain layout, binding 10 (the water velocity) 'f' ->
+  'vf', so the vertex stage may read it (its own commit). The vertex stage then reads 5 sampled textures (limit 16);
+  the fragment stays at 16.
+- shore.test.mjs gained the case: a running creek one cell wide (banks 0.3 m up, 0.15 m deep, 0.6 m/s) is drawn as
+  the cells draw it, 6.0 m of trace on 0.5/1/2/4 m pieces (exactly the bilinear depth); the same creek still is drawn
+  2.9 m wide (a still pool meets its banks). Ponds' edges unchanged; all cases pass.
+- Pictures: notes/ground-grass/p4-creek40-old-before-after.jpg (left 509, middle before this fix, right after: the
+  ribbon is back) and p4-pond60-outlet-old-before-after.jpg (the outlet's first stretch whole again, the rim still
+  smoother than 509's).
+- Cost: the near vertex gains one more load (13 dry blocks' 4+... see the reviewer: 12 dry / 17 wet loads with this).
+MINOR, port 5, a known effect (not gated): the cut has no gate for houses or village paths. GROUND has no village
+data bound (villageAt lives in the plants' stages, through a buffer), and no binding may be added; a pour held on a
+house cuts the ground under it (9 cells by up to 0.22 m in 150 steps in the reviewer's run; to 1.5 m if held long),
+and the house stays where it was, so it can stand over a ditch. Rewind or Reset fills it back.

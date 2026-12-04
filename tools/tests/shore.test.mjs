@@ -19,7 +19,7 @@ function makeField(hAt, L) {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const h = hAt((i + 0.5) * C, (j + 0.5) * C); H[j * N + i] = h; D[j * N + i] = h < L ? f16(L - h) : 0;
   }
-  return { H, D };
+  return { H, D, V: new Float32Array(N * N) };          // V: the water's speed in each cell (m/s)
 }
 const cl = i => Math.min(N - 1, Math.max(0, i));
 function bil(T, x, z) {
@@ -39,7 +39,10 @@ function shoreLevel(F, x, z) {
   const ssum = say.reduce((s, v) => s + v, 0);
   const L = hc.reduce((s, h, k) => s + (h + d[k]) * say[k], 0) / Math.max(ssum, 1e-6);
   const off = hc.map((h, k) => Math.abs(h + d[k] - L) * say[k]);
-  const y = 1 - sstep(0.02, 0.04, Math.max(...off));
+  // running water keeps the cells' depth: the speed of the deepest of the four cells
+  const ib = d.indexOf(Math.max(...d)), [bi, bj] = cells[ib];
+  const flow = 1 - sstep(0.05, 0.2, F.V[bj * N + bi]);
+  const y = (1 - sstep(0.02, 0.04, Math.max(...off))) * flow;
   return [L * y, y, y];
 }
 // what a vertex hands on: its ground, the depth it draws and the shore interpolant (lw = 1: a 0.5-2 m piece)
@@ -65,7 +68,8 @@ function pixel(F, x, z, s, on, cache) {
   if (!on) return { depth: Vw, ground };
   const sx = lerp(r => r.shore[0]), sy = lerp(r => r.shore[1]), sz = lerp(r => r.shore[2]);
   let depth = Vw;
-  if (sz > 0) { const lvl = sy > 1e-4 ? Math.min(Math.max(sx / Math.max(sy, 1e-4) - ground, 0), Vw) : 0; depth = Vw * (1 - sz) + lvl * sz; }
+  const wS = sz * (1 - sstep(0.05, 0.2, bil(F.V, x, z)));
+  if (wS > 0) { const lvl = sy > 1e-4 ? Math.min(Math.max(sx / Math.max(sy, 1e-4) - ground, 0), Vw) : Vw; depth = Vw * (1 - wS) + lvl * wS; }
   return { depth, ground };
 }
 // along a ray from (x0, z0) in direction (dx, dz), from deep water out: where the drawn depth falls under 1 cm, where
@@ -138,6 +142,23 @@ for (const deg of [20, 37]) for (const sl of [0.03, 0.1, 0.2]) {
   // bone dry all round: z = 1, no level
   const Fd = makeField(() => 5, 0); const s0 = shoreLevel(Fd, 50, 50);
   if (s0[0] !== 0 || s0[1] !== 0 || s0[2] !== 1) fails.push('bone-dry corners should give (0, 0, 1)');
+}
+// ---- a running creek one cell wide (banks 0.3 m above its bed, water 0.15 m deep, flowing 0.6 m/s): drawn as the
+// cells draw it (the bilinear depth), its full width, not a thread along the cell's axis
+{
+  const Lc = 30, F = makeField((x, z) => Math.abs(Math.floor(x / C) - 60) === 0 ? Lc - 0.15 : Lc + 0.15, Lc);
+  for (let j = 0; j < N; j++) { F.V[j * N + 60] = 0.6; }
+  for (const s of SIZES) {
+    const cache = new Map(); let worst = 0, wOld = 0, wNew = 0;
+    for (let k = 0; k < 2000; k++) { const x = 174 + (k % 100) * 0.12, z = 150 + Math.floor(k / 100) * 0.53;
+      const p = pixel(F, x, z, s, true, cache), b = bil(F.D, x, z); worst = Math.max(worst, Math.abs(p.depth - b)); if (b > 0.002) wOld++; if (p.depth > 0.002) wNew++; }
+    rows.push(`running creek one cell wide, ${s} m pieces: drawn width ${(wNew / 20 * 0.12).toFixed(2)} m (cells: ${(wOld / 20 * 0.12).toFixed(2)} m), depth off the cells' by at most ${(worst * 100).toFixed(2)} cm`);
+    if (worst > 1e-6) fails.push(`a running creek on ${s} m pieces is not drawn as the cells draw it`);
+  }
+  // the same creek still (no flow): level in its block, so drawn to where the level meets the banks (narrower)
+  F.V.fill(0); const cache = new Map(); let wNew = 0;
+  for (let k = 0; k < 100; k++) { const x = 174 + k * 0.12; if (pixel(F, x, 160.3, 1, true, cache).depth > 0.002) wNew++; }
+  rows.push(`the same creek still: drawn ${(wNew * 0.12).toFixed(2)} m wide (a still pool meets its banks)`);
 }
 console.log(rows.join('\n'));
 console.log(fails.length ? 'FAIL\n' + fails.join('\n') : 'ALL PASS');
