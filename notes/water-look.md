@@ -39,3 +39,15 @@ figure and particles left out, the fine detail measured as the mean |4-neighbour
 - (c) In water at 2.5-11 m/s the old build's foam is static already at t = 6 (the squeeze grows as flow
   gradient x t, and the poured stream is strongly sheared): its fine detail is 4-5x the new build's at both times.
   Picture: notes/water-look/p1-foam-600s-old-left-new-right.jpg (old: fine dust; new: flecks).
+
+### Other port 1 checks
+- no-compile.js (prairie): PASS, 0 creations at every level.
+- ground-gates.js against the old source (?ab=/src0, and the old source's own counts with gatesrc=/src0): texture
+  reads per ground pixel on the window path 19.96 before and after in all three views; the dry ground view is 100 %
+  identical inside the window and beyond; at 300 m and 1000 m only water pixels differ (window 99.7 %, beyond 98-99 %
+  identical: the far world's lakes run the same branch). The seethe guard takes the boiling read off non-boiling
+  water: the "all" averages drop by 0.07-0.08 reads (23.67 -> 23.60 at 300 m, 32.10 -> 32.02 at 1000 m).
+- views-water.js (prairie pond, pondwest, lakesun, creek300), old against new: the same look; pixels differing by
+  more than 8 of 255: 1.1 %, 8.1 % (pondwest: the glitter path toward the sun), 2.3 %, 2.1 %, all on water.
+- rest-ab.js and water.js were not run for this port: the change is in the picture's shader only (painted.js), which
+  the simulation never runs, so they cannot change.

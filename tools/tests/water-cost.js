@@ -3,7 +3,8 @@
 // so the ground is most of the pass, and the simulation's stages switched off so every frame draws the same fields.
 // Run it on the old build and the new (--port) and compare the medians; the software GPU's times say only which
 // way a change goes, not what the phone will show.
-// node tools/phys.cjs tools/tests/water-cost.js --url "?place=prairie&nogov&nofolk" --out shots/wc.png --w 1204 --h 540
+// node tools/phys.cjs tools/tests/water-cost.js --url "?place=prairie&nogov&nofolk" --out shots/wc.png --w 602 --h 270
+// (small: the software GPU takes about a second a pass at the phone's size, and the timer reads 0 past 1 s)
 // (?views=pond,dry,...; ?frames=40)
 const prm = new URLSearchParams(location.search);
 const E = g.engine, sim = E.sim, frames = +(prm.get('frames') || 40);
@@ -34,7 +35,7 @@ for (const name of only) {
   for (const s of sim.stages) sim.off.add(s.name);
   await h.show(6);
   const t = [];
-  E.timer.onResult = (f, ms) => { t.push(ms[E._tMain]); };
+  E.timer.onResult = (f, ms) => { if (ms[E._tMain] > 0) t.push(ms[E._tMain]); };          // (a time over 1 s reads 0: run it small)
   await h.show(frames);
   E.timer.onResult = null;
   t.sort((a, b) => a - b);
