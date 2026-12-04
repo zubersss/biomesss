@@ -86,8 +86,6 @@ const tapOf = (Rs, most) => 0.6 + (most - 0.6) * smoothstep(LIMIT, 400, Rs);
 // Radius in metres for a place on the size slider (0..1) and a power: each step along it multiplies the size.
 // A wide power goes from 4 m to the whole map; every other power from 4 m to 50 m.
 export function radiusOf(area, power = 0) { return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
-// The place on the size slider that gives a radius (the other way round; for scripts that think in metres).
-export function areaFor(r, power = 0) { return WIDE[power] ? clamp(Math.log(r / R_MIN) / Math.log(R_MAX / R_MIN), 0, 1) * WHOLE : clamp(Math.log(r / R_MIN) / Math.log(LIMIT / R_MIN), 0, 1); }
 export function sizeLabel(area, power = 0) { if (WIDE[power] && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
 
 // The place on the size slider that gives a radius: the inverse of radiusOf, for the power as it is now.
