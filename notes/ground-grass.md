@@ -219,7 +219,8 @@ the level meets the creek's banks within about 0.15 m of the cell's axis. Fix, a
 - Pictures: notes/ground-grass/p4-creek40-old-before-after.jpg (left 509, middle before this fix, right after: the
   ribbon is back) and p4-pond60-outlet-old-before-after.jpg (the outlet's first stretch whole again, the rim still
   smoother than 509's).
-- Cost: the near vertex gains one more load (13 dry blocks' 4+... see the reviewer: 12 dry / 17 wet loads with this).
+- Cost: one more load per near vertex in a wet block (the reviewer's count: near-vertex loads 8 -> 12 on dry blocks,
+  17 on wet ones with this). It also runs in the binning pass; the phone's 'pass: terrain' will judge it.
 MINOR, port 5, a known effect (not gated): the cut has no gate for houses or village paths. GROUND has no village
 data bound (villageAt lives in the plants' stages, through a buffer), and no binding may be added; a pour held on a
 house cuts the ground under it (9 cells by up to 0.22 m in 150 steps in the reviewer's run; to 1.5 m if held long),
