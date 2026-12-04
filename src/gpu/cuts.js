@@ -406,10 +406,10 @@ export class Cuts {
     }
     this.stats.pieces = this.nPieces;
   }
-  _push(rec, t0, t1, kind, m0, m1, liner) {
+  _push(rec, t0, t1, kind, m0, m1, liner, raise = 0) {
     if (this.nPieces >= MAX_PIECES) { this._full = true; return; }
     const p = this.pieces, o = this.nPieces++ * 8;
-    p[o] = rec; p[o + 1] = t0; p[o + 2] = t1; p[o + 3] = kind; p[o + 4] = m0; p[o + 5] = m1; p[o + 6] = liner; p[o + 7] = 0;
+    p[o] = rec; p[o + 1] = t0; p[o + 2] = t1; p[o + 3] = kind; p[o + 4] = m0; p[o + 5] = m1; p[o + 6] = liner; p[o + 7] = raise;
   }
   _setPlanes(m) {
     const p = this.planes;
@@ -442,6 +442,11 @@ export class Cuts {
       const deep = kind === K_VOID ? 400 : Math.max(depth, 0) + 60;
       // the eye's liner offset: when the eye stands in a carved record's band, the liner on its side moves in
       const lx = (cam.x - ax) * tz - (cam.z - az) * tx;            // across, + to the left of A->B seen from above
+      // the eye inside a carved cleft (below its rim, between its walls): the floor's liner is raised to just under
+      // the eye, so that the land's coarse pieces that bridge the cleft below the eye fail there (from below, those
+      // above the eye face away and are culled)
+      const ue = (cam.x - ax) * tx + (cam.z - az) * tz;
+      const raise = carved && Math.abs(lx) < half && ue >= lo - 1 && ue <= hi + 1 && cam.y < ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
       let u = lo;
       while (u < hi - 1e-3) {
         const px = ax + tx * u, pz = az + tz * u, gy = ground(px, pz);
@@ -455,7 +460,7 @@ export class Cuts {
         if (this._seen(Math.min(px, qx) - pad, Math.min(gy, ground(qx, qz)) - deep, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, ground(qx, qz)) + 40, Math.max(pz, qz) + pad)) {
           let liner = 0;
           if (carved && cam.y < gy && Math.abs(lx) > half - CORE_IN && Math.abs(lx) < half) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, half - 0.05);
-          this._push(i, u, u2, (hair ? P_HAIR : 0) | P_LINE, u <= 1e-4 && (f & F_JOIN_A) ? mA : 0, u2 >= Lr - 1e-3 && (f & F_JOIN_B) ? mB : 0, liner);
+          this._push(i, u, u2, (hair ? P_HAIR : 0) | P_LINE, u <= 1e-4 && (f & F_JOIN_A) ? mA : 0, u2 >= Lr - 1e-3 && (f & F_JOIN_B) ? mB : 0, liner, raise);
         }
         u = u2;
       }
@@ -463,7 +468,8 @@ export class Cuts {
       const x = r[o + R_X0], z = r[o + R_Z0], gy = ground(x, z), R = half;
       if (!this._seen(x - R - 2, gy - depth - 60, z - R - 2, x + R + 2, gy + 40, z + R + 2)) return;
       const dist = Math.max(1, Math.hypot(cam.x - x, cam.y - gy, cam.z - z)), hair = (f & F_PENDING) !== 0 || 2 * R < 2 * pxAt1m * dist;
-      for (let q = 0; q < 4; q++) this._push(i, q, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0);
+      const raise = R >= CARVE_HALF && Math.hypot(cam.x - x, cam.z - z) < R && cam.y < gy - 0.3 ? cam.y - 0.3 : 0;
+      for (let q = 0; q < 4; q++) this._push(i, q, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0, raise);
     } else if (kind === K_LEVEL) {
       if (f & F_PENDING) return;
       const cx = r[o + R_X0], cz = r[o + R_Z0], R = Math.min(half, 3 * this.size), y = r[o + R_Y], a0 = r[o + R_A0], sw2 = r[o + R_A1];

@@ -252,6 +252,13 @@ fn floorAt(o : Line, u : f32, rm : f32, rp : f32) -> f32 {
   if (o.carved) { return fieldBilinear(tH, P(o, u, 0.0)).r; }
   return min(min(rm, rp) - o.depth, o.a0);
 }
+// A liner's top: at its rim, but never above the line from the eye to the wall's rim (a liner nearer the eye than
+// the wall would hide the sky over the wall's rim): the eye's across position e, the liner's l and the wall's h.
+fn linerTop(rim : f32, e : f32, l : f32, h : f32) -> f32 {
+  let ey = F.cam.y;
+  if (ey >= rim) { return rim; }
+  return min(rim, ey + (rim - ey) * clamp((l - e) / select(h - e, 1e-4, abs(h - e) < 1e-4), 0.0, 1.0));
+}
 // the lid's height at (u, w): the slanted line between the two rims, raised by any bulge of the field over the slot
 fn lidAt(rm : f32, rp : f32, hc : f32, w : f32, half : f32) -> f32 {
   return mix(rm, rp, clamp((w + half) / (2.0 * half), 0.0, 1.0)) + max(0.0, hc - 0.5 * (rm + rp));
@@ -302,7 +309,7 @@ const FACES_VS = lid => /* wgsl */`
       let atA = q <= 6; let ue = select(o.L - 4.25, 4.25, atA);
       let has = select((o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u, (o.flags & (F_JOIN_A | F_INFINITE)) == 0u, atA) && ue >= u0 && ue < u1;
       if (has) { face = W_LINER; ua = ue; ub = ue; w0 = li; w1 = -li; n = vec3f(o.t.x, 0.0, o.t.y) * select(-1.0, 1.0, (q & 1) == 0); }
-    } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; }
+    } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; if (pc.b.w != 0.0) { w0 = -hd + 0.05; w1 = hd - 0.05; } }
     ` : `
     if (hair) { if (q == 0) { face = W_HAIR; vertical = false; w0 = -hd; w1 = hd; } }
     else if (q == 0) { face = W_WALL; w0 = hd; w1 = hd; n = -vec3f(o.l.x, 0.0, o.l.y); side = 1.0; }
@@ -332,7 +339,12 @@ const FACES_VS = lid => /* wgsl */`
     if (face == W_WALL) { y = select(fl, select(rm, rp, side > 0.0), k.y > 0.5); vo.top = select(rm, rp, side > 0.0); }
     else if (face == W_END) { y = select(fl, lidY, k.y > 0.5); vo.top = lidY; }
     else if (face == W_FLOOR) { y = select(fl, hc, o.carved); vo.top = lidY; }
-    else if (face == W_LINER) { y = select(select(fl - 1.0, select(rm, rp, side > 0.0), k.y > 0.5), fl + 0.05, !vertical); if (ua == ub) { y = select(fl - 1.0, lidY, k.y > 0.5); } }
+    else if (face == W_LINER) {
+      let eu = dot(F.cam.xz - o.A, o.t); let ew = dot(F.cam.xz - o.A, o.l);
+      if (!vertical) { y = max(fl + 0.05, pc.b.w); }
+      else if (ua == ub) { y = select(fl - 1.0, linerTop(lidY, eu, ua, select(o.L, 0.0, ua < 0.5 * o.L)), k.y > 0.5); }
+      else { y = select(fl - 1.0, linerTop(select(rm, rp, side > 0.0), ew, w, side * hd), k.y > 0.5); }
+    }
     else { y = lidY; }                                // the lid, a hairline
     var p = vec3f(xz.x, y, xz.y);
     if (face == W_LID || face == W_HAIR) { p = pullToEye(p); }
@@ -360,7 +372,7 @@ const FACES_VS = lid => /* wgsl */`
     ${lid ? `
     if (q < 2) { face = W_LID; vertical = false; s0 = f32(q) * 2.0; }
     else if (carved && q < 10) { face = W_LINER; rad = R - 4.25; s0 = f32((q - 2) / 2); s1 = s0 + 1.0; }
-    else if (carved && q < 12) { face = W_LINER; vertical = false; s0 = f32(q - 10) * 2.0; rad = R - 4.25; }
+    else if (carved && q < 12) { face = W_LINER; vertical = false; s0 = f32(q - 10) * 2.0; rad = select(R - 4.25, R - 0.05, pc.b.w != 0.0); }
     ` : `
     if (hair) { if (q < 2) { face = W_HAIR; vertical = false; s0 = f32(q) * 2.0; } }
     else if (q < 4) { face = W_WALL; s0 = f32(q); s1 = s0 + 1.0; }
@@ -379,7 +391,9 @@ const FACES_VS = lid => /* wgsl */`
       let d = select(d0, d1, k.x > 0.5);
       corner = C + d * rad;
       let top = surf(C + d * Rd);
-      y = select(select(fl, fl - 1.0, face == W_LINER), top, k.y > 0.5);
+      var yt = top;
+      if (face == W_LINER) { yt = linerTop(top, dot(F.cam.xz - C, d), rad, Rd); }
+      y = select(select(fl, fl - 1.0, face == W_LINER), yt, k.y > 0.5);
       vo.top = top; vo.lip = C + d * (Rd + 0.75);
     } else {
       // two segments of the fan: (middle, arc j, arc j+2, arc j+1)
@@ -394,7 +408,7 @@ const FACES_VS = lid => /* wgsl */`
       corner = select(C + d2 * rad, C, mid2);
       let rimHere = select(surf(C + d2 * Rd), max(hc, rimLo), mid2);
       if (face == W_FLOOR) { y = select(fl, hc, carved); }
-      else if (face == W_LINER) { y = fl + 0.05; }
+      else if (face == W_LINER) { y = max(fl + 0.05, pc.b.w); }
       else { y = rimHere; }
       vo.top = rimHere; vo.lip = C + d2 * (Rd + 0.75);
     }
