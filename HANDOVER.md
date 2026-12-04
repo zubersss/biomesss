@@ -3,10 +3,17 @@
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
 ## NOW (2026-12-04 ~17:05 UTC): the clouds are back with the coordinator (handover withdrawn)
+- **Sword test copy published (17:25 UTC):** https://zubersss.github.io/biomesss/sword/ = sword-all e4e5595 (build 763),
+  via tools/publish-preview.sh (publish.sh now keeps gh-pages folders the build has not). Deployment 8292386925 success.
+  The ground checks on e4e5595 (sword-cuts.js scn=checks, 8104): allOk (lakeCut 5.87 m, raised liner 0 near/30 far,
+  deep cleft 13 pieces, cap tiles 0.2 ms, LOD over cuts 121 -> 302 -> 121 pieces), 16/16 textures.
+- **Clouds, corrected by the owner:** "I didn't ask for thinner clouds ... they need to be more dense ... just lower on
+  the map". -clouds-thin 59e01b9: base 140, extinction 0.045 (provisional); sweep 190:0.03, 140:0.03, 140:0.045,
+  140:0.065, 110:0.045 running; then scratchpad/thin/verify-workflow.js.
 - The owner: "Forget the handover actually you continue working on the clouds they are still very opaque and they
   should sit a little closer to the ground". CLOUDS-HANDOVER.md is marked WITHDRAWN.
 - Branch -clouds-thin (scratchpad/wt-thin, served on 8105): CLOUD_BASE 190 -> 140 m; CLOUD_EXT (new, was a bare 0.03 in
-  engine) -> 0.014; ?cloudbase= / ?cloudext= and engine.cloudBaseM / cloudExt for tuning. Sweep running
+  engine) -> 0.014 (WRONG way: see below); ?cloudbase= / ?cloudext= and engine.cloudBaseM / cloudExt for tuning. Sweep running
   (scratchpad/thin/sweep.js: 190:0.03, 140:0.03, 140:0.02, 140:0.014, 140:0.009 x ground, up, 300 m, 600 m).
 
 ## EARLIER (2026-12-04 ~16:55 UTC): the CLOUDS are handed to another agent (Gemini in Antigravity, on the owner's computer)
