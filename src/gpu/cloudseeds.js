@@ -105,8 +105,11 @@ export class CloudSeeds {
     jx += (0.5 - jx) * 0.6 * deck; jz += (0.5 - jz) * 0.6 * deck;
     const thick = (P.thick || 500);
     // (fair heaps about as tall as they are wide, or less; taller where the air builds)
-    const rHeap = C * (0.34 + 0.38 * size), hHeap = Math.min(thick * (0.30 + 0.70 * size * size) * (0.55 + 0.45 * ss(0.3, 0.7, kind)), rHeap * (0.7 + 0.8 * ss(0.4, 0.9, kind)));
-    const hTower = 420 + 380 * size;
+    // (sizes far apart: many small heaps and ragged bits, some big ones that reach into their neighbours and merge
+    // with them into masses; heights of their own, from flat to as tall as wide, taller where the air builds)
+    const sz = size * size, tall = seedHash(i, j, gen, 10);
+    const rHeap = C * (0.18 + 0.72 * sz), hHeap = Math.min(thick * (0.30 + 0.70 * sz) * (0.55 + 0.45 * ss(0.3, 0.7, kind)), rHeap * (0.35 + 0.75 * tall + 0.6 * ss(0.4, 0.9, kind)));
+    const hTower = 420 + 380 * size * tall;
     let r = rHeap + (C * 0.80 - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers;
     h = h + (150 + 110 * size - h) * deck;
     // (stacked by the storm: wide, as tall as the cloud volume holds, and heavy)

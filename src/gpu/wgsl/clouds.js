@@ -594,8 +594,18 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let curD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
   var o : ROut; o.light = cur; o.depth = vec4f(curD.xyz, select(0.0, 1.0, own));
   if (R.shift.w < 0.5) { return o; }
-  let lo = min(min(a00, a10), min(a01, a11)); let hi = max(max(a00, a10), max(a01, a11));
-  let pad = (hi - lo) * 0.35 + 0.004;
+  // (the box the history is held in: the least and greatest of the nine march samples round the pixel (the four
+  // nearest and the ring beyond them on the far side), a plain box: a rim's history no longer collapses onto one
+  // frame's grain when its few nearest samples happen to agree)
+  let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
+  let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
+  let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
+  let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
+  let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
+  let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
+  let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
+  let pad = (hi - lo) * 0.2 + 0.004;
   // where this pixel's cloud was seen last frame
   let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
   let rd = normalize(v.b.xyz / v.b.w - v.a.xyz / v.a.w);
@@ -619,7 +629,7 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn);
   let k = clamp(select(mix(0.03, 0.35, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
   o.light = mix(h, cur, k);
-  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 8.0), own));
+  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 16.0), own));
   return o;
 }
 `;
@@ -801,11 +811,11 @@ fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS 
   // (the stored depths stop at OD_MAX: deep enough that the sun's own light is gone; the many-times-scattered part
   // fades over the whole of it, so a body is lit on its sun side and grey in its depths)
   var sunS = exp(-odS) * (*r).ph.x + 0.4 * exp(-odS * 0.5) * (*r).ph.y + 0.16 * exp(-odS * 0.25) * (*r).ph.z;
-  sunS += 0.2 * exp(-odS * 0.28) * (0.35 + 0.65 * up);
+  sunS += 0.3 * exp(-odS * 0.22) * (0.4 + 0.6 * up);
   let powder = 1.0 - exp(-sigC * 260.0);
   sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
   // the sky's light: blue-white at the tops, a dark grey under a deep body
-  let amb = mix((*r).ambLow * 0.55, (*r).ambTop * 0.62, up) * (0.62 + 0.38 * exp(-sigC * 40.0));
+  let amb = mix((*r).ambLow * 0.75, (*r).ambTop * 0.62, up) * (0.62 + 0.38 * exp(-sigC * 40.0));
   var Lc = (sunL * sunS + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
@@ -862,7 +872,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let carve = er * (1.0 - n);
     d = smoothstep(0.12, 0.42, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
-    odS *= 1.0 - 0.6 * carve; odK *= 1.0 - 0.4 * carve;
+    let cs = smoothstep(0.0, 0.5, er) * 0.5;
+    odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   }
   let sigC = d * R.vol.w * near * nearThin(t);
   let sigS = murk * murk * 0.03 * near;
