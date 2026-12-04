@@ -50,7 +50,9 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
     context: (ctx, k) => { const high = ctx.above > HIGH; k.loss = high ? FAR_HIGH : FAR_GROUND; k.rankGain = high ? FAR_RANK_HIGH : FAR_RANK_GROUND; } });
   // the Sword's cuts drawn coarser: longer pieces; at level 2 records beyond 1200 m as hairlines (sword light sheds
   // its afterimages, sparks and trails too). Cuts themselves, the carve and the things never change with it.
-  governor.addKnob({ name: 'sword', kind: 'work', levels: 3, level: 0, loss: [0.6, 2], gain: 0.3, apply: l => { engine.swordDetail = l; } });
+  // (never tried while no cut is drawn: it would save nothing then, and the trial would cost the others their turn)
+  if (engine.cuts) governor.addKnob({ name: 'sword', kind: 'work', levels: 3, level: 0, loss: [0.6, 2], gain: 0.3, apply: l => { engine.swordDetail = l; },
+    context: (ctx, k) => { if (!(engine.cuts && engine.cuts.count > 0)) k.uselessUntil = Math.max(k.uselessUntil, governor.frame + 2); } });
   if (params.has('sched')) governor.force('simulation', +params.get('sched'));
   return governor;
 }
