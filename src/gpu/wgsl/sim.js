@@ -60,7 +60,8 @@ struct Sim {
   flora : vec4f,                 // the flowers drawn one by one: first cell of their square x, z (in flower cells); size of a flower cell (m); half the width of the square they fade out within (m)
   flora2 : vec4f,                // the same for the giant flowers, which have a wider square of bigger cells
   flora3 : vec4f,                // and for the tall grass, which has the finest cells
-  fogs : array<vec4f, 8>,        // puffs of fog the mist power has laid: x, z, radius, how thick 0..1 where it touches the ground (0: none)
+  fogs : array<vec4f, 8>,        // puffs of fog the mist power has laid: x, z, radius, how thick 0..1 where it touches the ground (0: none;
+                                 // below nought: a clearing in a bank of fog)
   more : vec4f,                  // 1 while there is anywhere: x the time power, y a bolt or a ring of force, z bloom, w fog
   portal : array<vec4f, 2>,      // the space power's portals: entrance x, z, radius, how far open 0..1 | exit x, z; the exit's
                                  // offset from the entrance in whole cells x, z (what falls into the one comes out of the other)
@@ -345,12 +346,13 @@ fn growAt(q : vec2f) -> f32 {
   for (var i = 0; i < 8; i++) { let b = U.brushes[i]; if (b.p.w == 9.0) { o += b.d.z * areaOf(strokeDist(b, q), b.p.z); } }
   return min(o, 1.0);
 }
-// How thick the fog the mist power laid is here 0..1.
+// How thick the fog the mist power laid is here 0..1. (An entry below nought is a clearing another power has made
+// in a bank of fog: it takes out what the bank has there.)
 fn fogAt(q : vec2f) -> f32 {
   var o = 0.0;
   if (U.more.w <= 0.0) { return o; }
-  for (var i = 0; i < 8; i++) { let f = U.fogs[i]; if (f.w > 0.0) { o += f.w * areaOf(distance(q, f.xy), f.z); } }
-  return min(o, 1.0);
+  for (var i = 0; i < 8; i++) { let f = U.fogs[i]; if (f.w != 0.0) { o += f.w * areaOf(distance(q, f.xy), f.z); } }
+  return clamp(o, 0.0, 1.0);
 }
 
 // ---- amounts that more than one stage needs (always from the old values)

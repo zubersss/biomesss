@@ -1,5 +1,5 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 432;
+export const FRAME_FLOATS = 460;
 // How high the clouds stand (the owner, on build 434: "way too high, bring them down relative to the ground"; they
 // stood at 300 + 0.45 x the place's figure: 730 to 1090 m): their base is the ground they stand over (see
 // cloudground.js) + CLOUD_LIFT + CLOUD_BASE_K x the place's own figure (main.js CLOUDS): 370 to 490 m. And how far
@@ -54,7 +54,7 @@ struct Frame {
   // as far as the lift has carried it); fx: x the flash of a bolt 0..1, y 1 when the two holes of space are linked,
   // z 1 when there is any mist; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the holes
   // of space (x, y, z, radius; 0: none; the first is the way in); time bent (x, z, radius, what: 1 slowed, 2 sped up,
-  // 3 turned back, 4 stopped, and how much as the part after the point; 0: none)
+  // 3 turned back, 4 stopped, and how strongly it shows as the part after the point; 0: none)
   bolts : array<vec4f, 4>,
   fogs : array<vec4f, 8>,
   fogY : array<vec4f, 2>,
@@ -72,6 +72,15 @@ struct Frame {
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
+  // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
+  // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
+  // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
+  // levelled), and the radius inside which it is level (m). 3, 4: a clearing: x, z, radius, how much less the fog
+  // hides a metre at its middle. 5: x, y for each bank, the share of a line of sight to the ground that runs above
+  // its fog (0: the eye is in it, or level with it); z, w for each bank, how far its top stands over the eye (m; 0:
+  // the eye is above it). 6: x time bent over a wide area, for the sky's look (which, and how strongly as the part
+  // after the point, as in times; 0: none). (A bank is always in slot 0 before one is in slot 1.)
+  mist : array<vec4f, 7>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
@@ -190,7 +199,7 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
     let t = F.times[i]; if (t.w <= 0.0) { continue; }
     let d = distance(xz, t.xy) / max(t.z, 0.5);
     if (d >= 1.0) { continue; }
-    let what = i32(floor(t.w)); let shown = (0.35 + 0.65 * fract(t.w)) * (1.0 - smoothstep(0.6, 1.0, d));
+    let what = i32(floor(t.w)); let shown = fract(t.w) * (1.0 - smoothstep(0.6, 1.0, d));
     let grey = vec3f(dot(c, vec3f(0.30, 0.59, 0.11)));
     if (what == 1) { c = mix(c, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
     else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
@@ -306,6 +315,18 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
 }
+// The length of the stretch ta..tb of a line of sight that lies in a round bank of fog (seen from above), each metre
+// counted by how thick the bank is there: 1 in its middle, falling to nothing at its rim as 1 - (distance from the
+// middle / radius)^2. oc: where the line starts, from the bank's middle; d: its direction (both on the ground);
+// a: dot(d, d). A line that misses the bank gets 0. (No branches; the cubes' difference is taken as a product, which
+// keeps its digits where the line is nearly upright and the two are huge.)
+fn bankPath(oc : vec2f, d : vec2f, a : f32, r : f32, ta : f32, tb : f32) -> f32 {
+  let r2 = max(r * r, 1.0); let b = dot(oc, d); let c = dot(oc, oc);
+  let sq = sqrt(max(b * b - a * (c - r2), 0.0));
+  let t0 = clamp((-b - sq) / a, ta, tb); let t1 = clamp((-b + sq) / a, ta, tb);
+  let tc = -b / a; let e0 = t0 - tc; let e1 = t1 - tc;
+  return max((t1 - t0) * (1.0 - (max(c - b * b / a, 0.0) + a * (e1 * e1 + e1 * e0 + e0 * e0) / 3.0) / r2), 0.0);
+}
 // Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
 // to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
 // behind it to the fog's own colour, lit by the sun and the sky.
@@ -328,6 +349,21 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     let e0 = t0 - tc; let e1 = t1 - tc;
     let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
     tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+  }
+  // Mist over a wide area (F.mist): a blanket of fog some tens of metres deep that follows the ground. The line of
+  // sight is taken to come down evenly from the eye's height over the ground to the ground where it ends, so the fog
+  // fills its last part (all of it when the eye is in the fog). Each bank is round, level over its middle and thinning
+  // over its rim (a plain round bank made K times thicker, less K - 1 times the bank inside which that would pass
+  // level); a clearing is a round bank taken out again.
+  if (F.mist[0].w > 0.0) {
+    let a = max(dot(rd.xz, rd.xz), 1e-5); let ta = F.mist[5].x * dist; let tb = F.mist[5].y * dist; let k = F.mist[2];
+    let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
+    var wide = (k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, dist) - (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, dist)) * F.mist[0].w;
+    if (F.mist[1].w > 0.0) { wide += (k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, dist) - (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, dist)) * F.mist[1].w; }
+    if (F.mist[3].w + F.mist[4].w > 0.0) {
+      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, ta, dist) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, ta, dist) * F.mist[4].w;
+    }
+    tau += max(wide, 0.0);
   }
   let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
   return mix(fogC, col, exp(-tau));

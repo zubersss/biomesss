@@ -81,7 +81,7 @@ const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0
 powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
-const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false };
+const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 let portalWait = 0;           // a moment after passing through a hole of space before it can take the player again
 const scene = {
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
@@ -271,8 +271,10 @@ function updateWhirls(dt) {
         }
       }
     } else {
-      v.life -= dt;
-      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * dt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * dt;
+      // (a dust devil lives and wanders at the pace time runs where it is)
+      const vdt = dt * powers.timeAt(v.x, v.z).scale;
+      v.life -= vdt;
+      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * vdt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * vdt;
       v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
       if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
     }
@@ -412,7 +414,12 @@ function frame(t, interval) {
   camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
   touch.setCharge(powers.charge);
-  turnWeather(dt);
+  // (time bent over a wide area turns the world's one clock too: the weather, the waves over grass and water, what
+  // the picture sways and ripples by, the clouds' drift; see Powers._clock)
+  // (what the picture and the simulation animate by the clock goes no faster than three times, or a flicker of 13
+  // turns a second would be drawn at 30 frames a second as something else; the weather and the drifts go the whole way)
+  const pace = powers.clock.pace, shownPace = Math.max(-1.5, Math.min(3, pace)); world.pace = pace; scene.pace = shownPace;
+  turnWeather(dt * pace);
   updateWhirls(dt);
   if (powers.hole.born) { shell.toast('Black hole', 1800); events.mark('black hole'); }
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
@@ -454,6 +461,9 @@ function frame(t, interval) {
   world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals;
   const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
   for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
+  // (mist over a wide area: banks of fog, drawn as a blanket over the ground; and time bent wide, for the sky's look)
+  world.fogWide = powers.wide;
+  if (powers.wideFog(fx.mist, camera.x, camera.y, camera.z, heightAt)) fx.anyFog = 1;
   { const pt = powers.portals, o = fx.portals; o.fill(0);
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
@@ -499,7 +509,7 @@ function frame(t, interval) {
     const tFill = performance.now(); folk.fill(engine.folk, camera); pageW[2] = performance.now() - tFill;
   }
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
-  scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
+  scene.dt = 1 / 30; world.dt = 1 / 30; world.time = Math.max(0, world.time + world.dt * shownPace); world.sunDir = scene.sky.sunDir;
   hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
   const tEng = performance.now(); engine.frame(scene); { const m = engine.pageMarks; if (m && m[0] >= tEng) { pageW[3] = m[1] - m[0]; pageW[4] = m[2] - m[1]; pageW[5] = m[3] - m[2]; pageW[6] = performance.now() - m[3]; } }
 

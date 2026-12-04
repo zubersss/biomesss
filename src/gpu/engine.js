@@ -4,6 +4,7 @@ import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } f
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { Sim } from './sim.js';
+import { timeShown } from '../game/powers.js';
 import { FRAME_FLOATS, CLOUD_LIFT, CLOUD_BASE_K, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { TERRAIN_PAINTED } from './wgsl/painted.js';
@@ -51,7 +52,7 @@ export class Engine {
     this.plantReach = 1;              // how far grass and scrub are drawn, as a share of their full reach
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
-    this.time = 0;
+    this.time = 0; this.shown = 0;
     this.onGpuDone = null;            // (frameNo, msSinceSubmit) => void
     this.parts = { sim: true, terrain: true, figure: true, sky: true, particles: true, clouds: true, plants: true, flowers: true, grass: true, folk: true };
     this._afterSubmit = null;
@@ -374,7 +375,9 @@ export class Engine {
     if (gpu.lost) return;
     if (this._canvasDirty) { this._canvasDirty = false; this._fitCanvas(); }
     const cam = scene.camera, w = this.renderW, h = this.renderH;
-    this.frameNo++; this.time += scene.dt;
+    // (shown: the clock the picture sways, ripples and flickers by, F.cam.w: it runs at the pace of the world's one
+    // clock, which time bent over a wide area slows, stops, hurries or turns back; Powers._clock)
+    this.frameNo++; this.time += scene.dt; this.shown = Math.max(0, this.shown + scene.dt * (scene.pace ?? 1));
 
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
     this.lod.setDetail(Math.max(20, 44 * Math.min(1, Math.max(0.6, h / 875)) * (this.landDetail ?? 1)));
@@ -386,7 +389,7 @@ export class Engine {
     this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn) && (this.plantReach ?? 1) > 0.36);   // (village yards, paths and crops for the grass: look-5; off at the plants knob's lowest level)
     const u = this.frameUBO.data, sky = scene.sky;
     u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
-    u[32] = cam.x; u[33] = cam.y; u[34] = cam.z; u[35] = this.time;
+    u[32] = cam.x; u[33] = cam.y; u[34] = cam.z; u[35] = this.shown;
     u[36] = sky.sunDir[0]; u[37] = sky.sunDir[1]; u[38] = sky.sunDir[2];
     u[40] = sky.sunColor[0]; u[41] = sky.sunColor[1]; u[42] = sky.sunColor[2]; u[43] = sky.sunColor[3];
     u[44] = sky.skyTop[0]; u[45] = sky.skyTop[1]; u[46] = sky.skyTop[2];
@@ -417,15 +420,15 @@ export class Engine {
     // the newer powers: bolts, mist and the height of its floors, a bolt's flash, rings of force and time bent (from
     // the brushes), the holes of space
     const fx = scene.fx;
-    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); }
+    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); if (fx.mist) u.set(fx.mist, 432); }
     { const r = this._rings, t = this._times, b = scene.world.brushes; r.fill(0); t.fill(0); let n = 0, m = 0;
       for (let i = 0; i < 8; i++) {
         const k = i * 12;
         if (b[k + 3] === 15 && b[k + 6] > 0 && n < 4) { r[n * 4] = b[k]; r[n * 4 + 1] = b[k + 1]; r[n * 4 + 2] = b[k + 7]; r[n * 4 + 3] = Math.min(1, b[k + 6]) * (1 - Math.min(1, b[k + 7] / Math.max(b[k + 2], 1))); n++; }
         else if (b[k + 3] === 16 && b[k + 6] > 0 && m < 4) {
-          // how much: slowed or stopped 0..1 as it is; sped up up to eight times as fast, shown as a part of that; turned back as it is
-          const md = Math.round(b[k + 7]), s = b[k + 6], how = md === 1 ? s / 7 : s;
-          t[m * 4] = b[k]; t[m * 4 + 1] = b[k + 1]; t[m * 4 + 2] = b[k + 2]; t[m * 4 + 3] = (md === 3 ? 4 : md + 1) + Math.min(0.999, Math.max(0.001, how)); m++;
+          // how strongly it shows (see timeShown: by how much time is changed, less over a wide area, and as the power comes on)
+          const md = Math.round(b[k + 7]);
+          t[m * 4] = b[k]; t[m * 4 + 1] = b[k + 1]; t[m * 4 + 2] = b[k + 2]; t[m * 4 + 3] = (md === 3 ? 4 : md + 1) + Math.min(0.999, Math.max(0.001, timeShown(b[k + 6], md, b[k + 2], b[k + 11]))); m++;
         }
       }
       u.set(r, 324); u.set(t, 348);
@@ -681,7 +684,7 @@ export class Engine {
   // seconds since the last one.
   _cloudEdits(scene, u, wx, wz) {
     const ed = this.cloudEdit, d = this.editUBO.data, b = scene.world.brushes;
-    ed.n = 0; ed.sb = 0; ed.sg = 0; ed.run = false;
+    ed.n = 0; ed.sb = 0; ed.sg = 0; ed.sh = 0; ed.run = false;
     if (!this.parts.clouds) return ed.live;
     // (a stamp's place in the map: window metres + the window's corner - the drift, as the clouds read it)
     ed.ox = wx - u[392]; ed.oz = wz - u[393];
@@ -726,7 +729,10 @@ export class Engine {
     const a = ed.acc, keep = tick ? Math.exp(-ed.fade / EDIT_TAU) : 1, lose = tick ? ed.fade / EDIT_LIN : 0;
     d[0] = keep; d[1] = lose; d[2] = ed.n; d[3] = 0;
     for (let i = 0; i < ed.n; i++) { const k = 4 + i * 8; d[k + 4] *= a; d[k + 5] *= a; d[k + 6] *= a; }
-    ed.bx = editBound(ed.bx, keep, lose, ed.sb * a); ed.by = editBound(ed.by, keep, lose, ed.sg * a);
+    // (time turned back over the whole map heals every texel alike, so the bounds heal with them: the map empties
+    // and the clouds go back to the shaders that do not read it. A heal of part of the map lowers no bound.)
+    const left = 1 - Math.min(1, ed.sh * a);
+    ed.bx = editBound(ed.bx, keep * left, lose * left, ed.sb * a); ed.by = editBound(ed.by, keep * left, lose * left, ed.sg * a);
     ed.acc = 0; if (tick) ed.fade = 0;
     ed.run = true;
     ed.live = ed.bx > 0 || ed.by > 0;
@@ -743,6 +749,9 @@ export class Engine {
     d[k] = mod(x + ed.ox, T); d[k + 1] = mod(z + ed.oz, T); d[k + 2] = R; d[k + 3] = 0;
     d[k + 4] = burn; d[k + 5] = gather; d[k + 6] = heal; d[k + 7] = 0;
     ed.sb += burn; ed.sg += gather; ed.n++;
+    // (a heal that reaches every texel in full: the map is EDIT_N x EDIT_TEXEL m across and repeats, a stamp is full
+    // within 0.3 of its radius; one such a painting is counted)
+    if (heal > 0 && ed.sh === 0 && 0.3 * R >= EDIT_N * EDIT_TEXEL * 0.7072) ed.sh = heal;
   }
 
   // The ground the clouds stand over, for the window where it is now (see cloudground.js).
@@ -770,7 +779,10 @@ export class Engine {
     const dr = this.cloudDrift;
     // (kept whole, in doubles: each noise that reads it gets it reduced by its own tile, see _skyUniforms; wrapped at
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
-    dr[0] += wb[0] / wbl * sp * dt; dr[1] += wb[1] / wbl * sp * dt;
+    // (at the pace of the world's one clock: time bent over a wide area holds the clouds' drift back, hurries it or
+    // turns it round for the whole sky; a bubble's own lag below is then only what that has not done already)
+    const pace = world.pace ?? 1;
+    dr[0] += wb[0] / wbl * sp * dt * pace; dr[1] += wb[1] / wbl * sp * dt * pace;
     const rc = sk.rainCall || 0;
     if (rc > 0) {
       const x = (sk.rainX || 0) + wx, z = (sk.rainZ || 0) + wz;
@@ -787,8 +799,8 @@ export class Engine {
       if (kind === 1 && b[k + 7] < 0.5 && ns < 4) { fx.push[ns] = Math.min(fx.push[ns] + s * 0.7 * dt, 2500); ns++; }
       else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && ns < 4) { fx.push[ns] = 0; ns++; }
       else if (kind === 16 && m < 4) {
-        const md = Math.round(b[k + 7]), rate = md === 0 ? s : md === 1 ? -s : md === 2 ? 1 + 1.5 * s : 0.98;
-        fx.lag[m] = Math.max(-3000, Math.min(3000, fx.lag[m] + sp * rate * dt)); m++;
+        const md = Math.round(b[k + 7]), rate = md === 0 ? s : md === 1 ? -s : md === 2 ? 2.5 * Math.min(1, s) : 0.98;
+        fx.lag[m] = Math.max(-3000, Math.min(3000, fx.lag[m] + sp * (rate - (1 - pace)) * dt)); m++;
       }
     }
     for (let i = ns; i < 4; i++) fx.push[i] = 0;
