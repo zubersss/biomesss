@@ -147,3 +147,23 @@ tests pass; the three rehearsals (prairie, snow, desert) ended "errors: none" on
 - Port 5 (lasting foam): not started; waits for bloom.
 - Not done: the adversarial review of my own diff; the NOTES.md paragraph "Ideas from other projects (water-look)"
   (text is in the plan, water-look.txt, "Licence notices for NOTES.md"); the final merge, rehearsals and report.
+
+## Where I stopped, second time (2026-12-04 ~22:40 UTC: the owner's new priority, air-aim)
+
+Dev a515dad is merged (5ee0b7e). Since then:
+- Port 2's ship gate: still NOT decided. `puddle-gate.js ?after=60&shots=0` (desert, 300 m Storm) ran about 2.5 h on
+  the software GPU without reaching its first sample, and was stopped. The test steps the simulation 30 times a
+  simulated second with h.run(1); here that is far too slow for 2 simulated minutes. To decide port 2, either run it
+  on a faster machine, or make the gate cheaper (sample at 10 s and 30 s only, or rain the area with world.rain
+  directly instead of the Storm's clouds). Until then port 2 is unproven: if it must ship now, revert its two
+  painted.js hunks (the `microH ... wAmt` block and the veil line).
+- Port 3 pictures under the real Storm and the Water's wide rain (storm.js `at=1480,1838,3.14 ahead=25 up=0.14
+  after=300` and wide-water-ice.js `power=water views=held300 at=... after=300`), the head with port 3 reverted (served
+  on another port) against the head: notes/water-look/p3-pond-storm-water-before-after.jpg (top: the Storm, before |
+  after; bottom: the Water's rain, before | after). No boiling and no difference to see, but from the bank the grass
+  hides most of the pond: a lower or nearer view (the pond60 view, or standing in it) is still wanted to judge it.
+  storm.js has a new `at=x,z,yaw` option for this.
+- Port 4's rain-flicker check: not run.
+- Port 5 (lasting foam): not started (planned at about 5 h; the coordinator asked for it only if quick).
+- NOTES.md: the "Ideas from other projects (water-look)" paragraph is in (ea300b4).
+- Not run on this head: no-compile, the three rehearsals, rest-ab.
