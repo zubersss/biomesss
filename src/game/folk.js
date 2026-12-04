@@ -119,7 +119,7 @@ const WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
 const BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
 const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
-const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a hole in the air.',
+const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a doorway in the air.',
   cast: 'They saw it come from your hands.', sword: 'They saw your blade cut.', act: 'They saw what you did.' };
 const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
 // the animals' ways: accel (how quickly it gets up to speed, 1/s), rest (how often it lies down to rest, standing
