@@ -95,3 +95,10 @@ Pictures: notes/ground-grass/p3-lab-trail-old.jpg / -new.jpg, looking back along
 reads as a lane parted to both sides instead of a lowered strip strewn at random.
 (The test's first form read nothing on two walks: the grass square follows the eye only on drawn frames, and only
 switches on then; it now draws two frames at the trail's end before it reads.)
+
+### Port 2 re-timed (fine detail, two alternating pairs, each build alone; median / min ms)
+port 1 only: 20.55 / 17.22 and 20.03 / 15.45; with port 2: 21.93 / 17.44 and 21.64 / 17.21. A steady +6 % on the
+median (+1.2 ms on the software GPU's 21 ms), little on the minimum. Scaled to the phone's 0.09 ms that is about
++0.005 ms, inside the plan's expected +0.002..0.02. Accepted; the phone's Quick check should show 'fine detail'
+within noise of before. (Where the window is untouched both guards fail at two compares; the cost is likely the
+larger shader, the two pcg calls being compiled in.)
