@@ -62,7 +62,7 @@ Goal (DESIGN.md sections 3.1-3.4, 3.7, 3.9-3.10, 4, 5, 6, 7, 8.4-8.7, 11, 18):
     (`tc-super`), its buttons 4 and 5 with their own icons (space cut, time cut) and no halo
   - `sword`, `realm`, `ability`, `swordAreas` and `cast.cancelled`
   - the thumb turning the view while drawing (gain 0.3 to 1 by speed), and the edge turn in `take()` (40°/s at an
-    edge, 32 s px deep)
+    edge, 32 s px deep, measured from the press point when that is nearer the edge, DESIGN.md 4)
   - cancel by resting 0.3 s on the lit button; passing over it does nothing; `releaseAll` cancels
   - the slider's label from `swordSlider`, the meter, the keyboard (`g`, 1-5, tab), the icons and the CSS
   - POWERS stays at ten.

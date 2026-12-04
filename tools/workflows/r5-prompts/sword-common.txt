@@ -64,8 +64,8 @@ II-2 Mountain Leveller (super I-2): hills and mountains cut off flat at the aime
      to 1500 m round or the whole map.
 II-3 Ten-Thousand Swords (super I-3): twelve gold swords follow the aim and cut a 24 m swath; tap: the Sky Piercer,
      a shaft 150 m deep.
-II-4 Space Cut: a black-cored rift for 6 s; its two ends are one place; the picture shears along it; it seals with a
-     ring of force, leaving a hairline seam.
+II-4 Space Cut: a black-cored rift for 6 s; its two ends are one place; the picture shears in a band along it; it
+     seals with a ring of force, leaving a hairline seam.
 II-5 Time Cut: a stroke stops time beyond the line for 8 s (the whole map by default) and that half of the screen
      greys; more strokes cut the frozen world and hang there; a tap lets them all land at once and resumes; with no
      stop alive, a tap rewinds the far side toward how it was built for 3 s.

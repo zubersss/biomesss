@@ -132,7 +132,7 @@ Idle cost is zero. Each new GPU piece runs only while it has something to draw.
 | 8 | `R_FLAGS` | bits, below | bits | bits | bits |
 | 9 | `R_BORN` | `sword.clock` when it struck (s) | same | same | same |
 | 10 | `R_HOLD` | how long loose faces stand (s): 3 in realm I, 20 in realm II | 0 | same as LINE | 6 (its life) |
-| 11 | `R_A0` | the floor's cap (window y): the floor is min(lower rim − depth, R_A0); 1e4 when none (all but Heaven Splitter, 5) | start bearing (radians, `atan2(z, x)` about the centre) | the floor's cap, as LINE | 1e4 |
+| 11 | `R_A0` | the floor's cap (window y): the floor is min(lower rim − depth, R_A0); 1e4 when none (all but Heaven Splitter and the Time Cut's severing strokes, 5) | start bearing (radians, `atan2(z, x)` about the centre) | the floor's cap, as LINE | 1e4 |
 | 12 | `R_A1` | 0 | sweep (radians, signed; 2π is a full circle) | 0 | 0 |
 | 13 | `R_GOLD` | 0 steel, 1 gold (realm II) | same | same | same |
 | 14 | `R_HEAL` | 0..1, how far rewind has closed it (CPU, 3.9) | same | same | same |
@@ -165,7 +165,8 @@ walls of a path meet on the bisector (3.6).
 The kinds:
 - **LINE.** A vertical slot between two parallel vertical walls, `2 × half` apart, from A to B. Its floor is at the
   lower of the two rims less `depth`, and never above `R_A0`.
-- **LEVEL.** A horizontal plane at `y` over a disc sector about (x0, z0). It has no walls.
+- **LEVEL.** A horizontal plane at `y` over a disc sector about (x0, z0). It is drawn as a flat cap where the ground
+  was cut, and walls at the sector's edge where ground stands above the plane (3.6).
 - **SHAFT.** A vertical round hole of radius `half`, `depth` deep.
 - **VOID.** A space rift, drawn as a bottomless black slit (section 6.1). When it seals it becomes a LINE.
 
@@ -324,8 +325,8 @@ On other frames it costs nothing.
 **Where: rects.** Each rule's record becomes **rects** of cells, each snapped outward to whole 8 × 8-cell tiles:
 - A segment is split into pieces at most 192 m long (64 cells). Each piece becomes the axis-aligned box of the piece
   widened by max(half, 1.6 m) + 6 m. An `F_INFINITE` or `F_RAY` line is first clipped to the window.
-- A level sector's box (widened by 2.2 m + 3 m, see the level rule) or a shaft's box becomes rows at most 64 cells
-  deep and 512 cells wide.
+- A level sector's box (widened by 2.2 m + 3 m, see the level rule, and clipped to the window) or a shaft's box
+  becomes rows at most 64 cells deep and 512 cells wide.
 - Rects wait in a queue **in window metres** (they move with the window, 3.8). They become cells only when a frame
   takes them.
 - Each frame takes rects from the queue, in order, until it holds 64 rules or 4096 tiles. A rect is never split
@@ -394,7 +395,7 @@ Bind groups for every (schedule, cycle) pair of current and other copies are bui
 | **Loose cells of a carved core** | nothing at the cut; carved as above by the `E_RELEASE` event at `born + hold` (3 s in realm I, 20 s in realm II). A re-bake (mode 2) never carves loose cells, so sand that has poured in since stays | as above |
 | **The trough**: loose cells of a drawn-only LINE or SHAFT (half < 6.5 m) with d ≤ max(half, 1.6 m), at its `E_RELEASE` (mode 1) | the loose layers are lowered, snow (L.y) first, then sand (L.x), by min(L.x + L.y, the trough's depth), and H by the same. The trough's depth is half × depth / max(half, 1.6 m), at most 2 m: the slit's volume spread over the band (1.1 m for a default One Line). GRANULAR then pours the walls into a trough that stays until Reset or rewind | drawn-only LINE and SHAFT, in mode 1 only |
 | **Level**: within 2.2 m of the sector (the disc of radius + 2.2 m; when \|sweep\| < 2π also cells within 2.2 m of its two radial edges) and H > y | if G > y: E.y = max(E.y, tGround − y), G = y, L = 0, V.z = 0, H = y; else trim from the top, ice (V.z), then snow (L.y), then sand (L.x), until H = y; L.z = L.w = 0 where trimmed; S.w = 0 where trimmed; X.y = 0 where y < G + 12 m | LEVEL |
-| **Fold** (mode 3, 3.10) | E.y = max(E.y, tGround − (rim − min(depth, 6 m))) on cells with d ≤ 1.5 m, plus the scar band | a folded record |
+| **Fold** (mode 3, 3.10) | E.y = max(E.y, tGround − max(floor, rim − 6 m)) on cells with d ≤ 1.5 m, plus the scar band | a folded LINE or SHAFT |
 
 - **Why 1.6 m.** The band is 1.6 m and not the kerf. A point on the line always has at least one of the four
   surrounding cell centres within 1.5 m of the line: half a cell, the worst case being a line parallel to the grid
@@ -595,8 +596,10 @@ A record's floor at (x, z), as the CPU knows it: min(`map.solidAt(x, z)` − dep
 stands for the GPU's rim (the CPU never sees the fields). A VOID's floor is the ground − 1e4. A healed record's:
 `ground − (ground − floor) × (1 − heal)`.
 
-- **LINE, SHAFT and VOID records with half ≥ 1.2 m**, not pending, at a point with d ≤ half (anywhere in the slot,
-  the band of a carved record included):
+- **LINE, SHAFT and VOID records with half ≥ 1.2 m**, not pending, at a point inside the slot as the faces draw it
+  (the band of a carved record included): |v| ≤ half and 0 ≤ u ≤ L, unbounded past an open end (`F_INFINITE`, or
+  `F_RAY` past B), and d ≤ half round a joined end; for a SHAFT, d ≤ radius. Never past an end cap, where nothing is
+  drawn open:
   - In the **core** of a carved record (inside the core box of 3.5), when `all` is false and more than 2 s after the
     strike: `ground` itself. The GPU probe there carries the truth, sand that pours in included; the 2 s are the
     field's lag (sim.js:58-59).
@@ -678,6 +681,9 @@ brush in rewind (kind 16, mode 2) is live. Each such frame, for each record:
   (wgsl/sim.js:1359)
 - a record whose heal passes 0.97 is removed (`gen++`)
 
+`sword.timeAt(x, z)` gives others the same reading (scale and rewind, half-planes included) in the same kind of
+scratch object; the halves of cut bodies use it (9.1).
+
 A long record rewound only in part keeps its record. The faces close per pixel where it was rewound, and the rest
 stays. This is the known limit, and it is correct on screen.
 
@@ -688,7 +694,8 @@ When a 513th record is made:
    every 4 m, Ten-Thousand Swords every 8 m, and straight runs collapse into one record.
 2. If the list is still full, the oldest record that is not a live VOID is **folded**:
    - A LINE or SHAFT gets one last cut-pass rule (mode 3, 3.5) that writes it into the fields as a groove up to 6 m
-     deep: E.y = max(E.y, tGround − max(rim − min(depth, 6 m), `R_A0`)) on cells with d ≤ 1.5 m, plus its scar band.
+     deep: E.y = max(E.y, tGround − max(floor, rim − 6 m)) on cells with d ≤ 1.5 m, with floor = min(rim − depth,
+     `R_A0`) as in 3.5, plus its scar band.
    - A LEVEL record needs no rule: its plane is already in the field. Only its cap and walls stop being drawn.
 3. It is then marked `F_FOLDED` (no longer drawn, no longer counted by `floorAt`) and, at the next fold, removed from
    the list.
@@ -726,9 +733,11 @@ CPU arrays, made once: `sword.mitre` (512 × 2 f32), the floor buckets (96 × 96
   - The aim now is end **B**
 - **Edge turn.** The pad sits near the bottom right corner (touch.js:110-112: its centre about 66 s px from the
   right edge and 62 s px from the bottom), so a thumb on it has little room to move right or down. While a stroke is
-  held, a thumb within 32 × s px of any edge of the page keeps turning the view toward that edge, at 40°/s × its
-  depth into that zone (0 at the zone's inner side, 1 at the edge). It is added in `take()` (touch.js:176), on top of
-  the thumb's own moves: `lookDX += side × depth × 0.698 × dt / 0.0052` (0.698 rad/s is 40°/s; 0.0052 rad per px is
+  held and the thumb has moved more than 0.32 pad radii from where it pressed, a thumb within 32 × s px of any edge
+  of the page keeps turning the view toward that edge, at 40°/s × its depth into that zone (0 at the zone's inner
+  side, 1 at the edge). The pad's own right and bottom parts lie inside that zone, so the zone's inner side is the
+  press point itself when that is nearer the edge: pressing near the edge never turns the view by itself. It is added
+  in `take()` (touch.js:176), on top of the thumb's own moves: `lookDX += side × depth × 0.698 × dt / 0.0052` (0.698 rad/s is 40°/s; 0.0052 rad per px is
   the camera's turn, camera.js:18), and the same for `lookDY`. The FOV ease stays. So a cut can be drawn to the
   right of A, and B pulled back toward the player, as freely as left and away.
 - **Release** strikes along A→B.
@@ -798,7 +807,8 @@ read in exactly one frame.
 - 512: the release guard gains `&& i !== SWORD`. (Its block ends with `this.active = -1; this.charge = 0;` at 563,
   which the second line above does for the Sword. Without it, `active` would stay 10 after a Sword stroke, the
   reticle would keep the Sword's mark after the player leaves, and `cast` would keep reading a released stroke.)
-- 548: the bare `else` (the blink) becomes `else if (i === SPACE)`. Without this, a tapped Sword would blink.
+- 548: the bare `else` (the blink) becomes `else if (i === SPACE)`. The 512 guard already keeps the Sword out of
+  that block; this line makes sure that nothing but the Space power can ever fall into the blink.
 - 619: after the reticle is set: `if (shown === SWORD) this.sword.mark(m);`
 - wide-mist-time's `_clock` (when it has landed): its `f` gains `* timeSide(b, o, x, z)` (3.4).
 
@@ -813,7 +823,8 @@ read in exactly one frame.
   player's own ends, except a whole-map line, which the player chose on the slider.
 - **Never under the player by itself.** Every tap that cuts along the view starts ahead of the feet (half + 4 m for
   realm II, 1 m for One Line), so no tap carves the ground the player stands on.
-- **Realm-II signature** on every realm-II strike, abilities 1 to 5 (section 8.5):
+- **Realm-II signature** on every realm-II strike, abilities 1 to 5 (section 8.5; the Time Cut's severing strokes
+  and its taps strike at once, with no intent):
   - 0.3 s of intent before the strike: exposure dimmed, a slow-time pulse, the camera pulled back. Heaven Splitter
     uses 0.4 s of stopped time instead.
   - a gold-white phantom blade with a black edge and three afterimages
@@ -1037,7 +1048,7 @@ These are the same for every ability that makes a cut. "The plane" is `eventPlan
 1. **The tear.** After 0.3 s of intent, a VOID record stands on A-B: half 2.5 m, depth 1e4, top (`R_Y`) 1e4, life
    6 s.
    - It is drawn as a bottomless black slit: its walls run 400 m down to a black floor (3.6), dark all the way.
-   - Above it stands a black-cored rift sheet 40 m tall, with violet-gold rims (sword light, kind 4). Its core is
+   - Above it stands a black-cored rift sheet 40 m tall, with violet-gold rims (`FX_RIFT`). Its core is
      black under the premultiplied blend, as the black hole's is (devils.js:79-80).
 2. **What it crosses** at the moment it opens is cut, by the normal `E_CUT` rules: things split, and the ground gets
    its scar.
@@ -1806,7 +1817,7 @@ wide-water-ice, wide-mist-time, bloom, folk-blame).
 | faces fade where water stands, where loose rims pour in, by E.y under rewind | the phone's judge; design A (E.y fade) |
 | `floorAt` for the player, the folk and halves; `pushOut` | design A; the owner's judge (folk too) |
 | the refined aim at folk, houses, trees and carved ground | the owner's judge (must fix 1); the phone's judge (must fix 6) |
-| the gesture: press A, the pad thumb turns the view, release; tap along the view; drag gain by speed; FOV 0.6 ×; cancel back to A or on the button; `cancelled` | the input map; designs A, B, C; the owner's judge (must fix 5) |
+| the gesture: press A, the pad thumb turns the view, release; tap along the view; drag gain by speed; FOV 0.6 ×; cancel back to A or by resting on the button; `cancelled`; the edge turn | the input map; designs A, B, C; the owner's judge (must fix 5); the owner-words sceptic (o8) |
 | One Line, Crescent (with B's arc drag), Flying Sword with the Piercing Bore, Iaido Dash | design A; design B (arc drag); the owner's judge |
 | Sword Ward cutting shots and charging creatures | design B; the owner's judge (must fixes 5, 7) |
 | Heaven Splitter to the whole map, exactly A to B, down to the lowest ground, with a 0.4 s stopped-time hold | design A; design C (the hold); the owner's judge (must fix 4); the owner-words sceptic (o1, o7) |
