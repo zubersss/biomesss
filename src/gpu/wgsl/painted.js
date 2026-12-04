@@ -294,9 +294,35 @@ struct VOut {
   @location(0) world : vec3f,
   @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
   @location(2) water : f32,        // water depth at this vertex
+  @location(3) shore : vec3f,      // a pond at rest near the eye: x its level times y, y how sure 0..1, z how much of it to use
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
+// The level of a pond at rest about a spot of the window, from the four cells round it (those fieldBilinear reads):
+// x the level times y, y how sure 0..1 (every wet cell at one level within 2-4 cm), z how much of it to use (y where
+// there is water; 1 on bone-dry ground, which has no level of its own but takes its wet neighbours'). A cell's say
+// grows over its first 4 mm of water, so the first film of rain fades the edge out over a second or so and never
+// switches it in a frame. (Where it is used the depth drawn is never more than the cells' own: at rest that never
+// binds, as the cells' depth read across a rim is at least the level's; but a dry hollow below a pond's level, which
+// the map leaves beyond the pond's rim and the water has not reached, stays dry instead of taking the pond's level.)
+fn shoreLevel(xz : vec2f) -> vec3f {
+  let m = vec2i(i32(F.map.z) - 1);
+  let fl = floor(xz / F.map.y - 0.5);
+  let i0 = clamp(vec2i(fl), vec2i(0), m); let i1 = clamp(vec2i(fl) + 1, vec2i(0), m);
+  let a = vec2i(i1.x, i0.y); let b = vec2i(i0.x, i1.y);
+  let d = vec4f(textureLoad(tD, i0, 0).r, textureLoad(tD, a, 0).r, textureLoad(tD, b, 0).r, textureLoad(tD, i1, 0).r);
+  if (all(d == vec4f(0.0))) { return vec3f(0.0, 0.0, 1.0); }
+  let hc = vec4f(textureLoad(tH, i0, 0).r, textureLoad(tH, a, 0).r, textureLoad(tH, b, 0).r, textureLoad(tH, i1, 0).r);
+  let say = smoothstep(vec4f(0.0), vec4f(0.004), d);
+  let L = dot(hc + d, say) / max(dot(say, vec4f(1.0)), 1e-6);
+  let off = abs(hc + d - vec4f(L)) * say;
+  // (running water keeps the cells' depth: a creek one cell wide is level in its own block and would be drawn a
+  // thread; the speed of the deepest of the four cells, which is the stream's own where there is one)
+  let ib = select(select(i1, b, d.z > d.w), select(a, i0, d.x > d.y), max(d.x, d.y) > max(d.z, d.w));
+  let flow = 1.0 - smoothstep(0.05, 0.2, length(textureLoad(tV, ib, 0).xy));
+  let y = (1.0 - smoothstep(0.02, 0.04, max(max(off.x, off.y), max(off.z, off.w)))) * flow;
+  return vec3f(L * y, y, y);
+}
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
@@ -318,6 +344,17 @@ ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; re
     depth = d0;
     if (wb > 0.0) { depth = mix(select(d0, 0.0, out), hw.y, wb); }
   }
+  // (ponds at rest are level to their edge: near the eye the pond's own level is drawn where it meets the ground, not
+  // the depth read over 3 m cells, which drew stairs at every rim with the water a metre or two up the bank. Running
+  // water, a spreading flood and the first film of rain keep the cells' depth, faded in and out, never in one frame)
+  var shore = vec3f(0.0);
+  let lw = select(0.0, select(1.0 - k, 1.0, inst.z < 3.0), inst.z < 6.0);
+  if (lw > 0.0 && wb < 1.0 && outsideBy(xz) <= 0.0) {
+    let sl = shoreLevel(xz);
+    let own = select(0.0, min(max(sl.x / max(sl.y, 1e-4) - h, 0.0), depth), sl.y > 1e-4);
+    shore = vec3f(sl.x, sl.y, sl.z * lw * (1.0 - wb));      // (faded out over a world's 64 m blend to its coarse water)
+    depth = mix(depth, own, shore.z);
+  }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
   let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
@@ -326,6 +363,7 @@ ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; re
   o.world = vec3f(xz.x, h + depth, xz.y);
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
+  o.shore = shore;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
@@ -572,7 +610,16 @@ fn grassPatch(p : vec2f) -> vec3f {
     let dune = sin(dot(xz, F.wind.xy) / 55.0 + nFar.r * 8.0 + nFar.a * 5.0);
     n = normalize(n + vec3f(F.wind.x, 0.0, F.wind.y) * dune * 0.28 * smoothstep(0.25, 0.75, nFar.a) * bk * step(0.5, F.farMat.x));
   }
-  let depth = Vw.w;
+  var depth = Vw.w;
+  // (near the eye a pond at rest is drawn to its own level where it meets the drawn ground: see shoreLevel. Only the
+  // corners that know the level count: the ratio of the two interpolated values is their level, perspective-correct)
+  // (and faded out where the water runs, as the vertices are: see shoreLevel)
+  let shoreW = v.shore.z * (1.0 - smoothstep(0.05, 0.2, length(Vw.xy)));
+  if (shoreW > 0.0) {
+    // (where no corner knows a level, as round a running creek, the cells' depth stays)
+    let lvl = select(Vw.w, min(max(v.shore.x / max(v.shore.y, 1e-4) - (v.world.y - v.water), 0.0), Vw.w), v.shore.y > 1e-4);
+    depth = mix(Vw.w, lvl, shoreW);
+  }
   let ground = v.world.y - v.water;                                    // height of the solid surface here
   let wet = clamp(S.x, 0.0, 1.0);
 
