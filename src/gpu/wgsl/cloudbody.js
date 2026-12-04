@@ -242,8 +242,12 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let sp = vec3f((ax + sd.xz * L) / VOL_SPAN, clamp(volW(y + sd.y * L, y0), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
   let s = select(textureSampleLevel(tV, sRep, sp, 0.0), vec4f(0.0), y + sd.y * L > y0 + VOL_H);
   let odS = min(OD_MAX * s.b + 0.5 * (f + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
+  // (under the ground a cell carries the light of the cell over it: the shadow map, read at the band's floor, then gives
+  // a slope higher than that floor the light at its own surface, not the light under the cloud lying below it)
+  var oS = odS; var oK = odK;
+  if (y < ground) { oS = OD_MAX * u1.b; oK = OD_MAX * u1.a; }
   let dith = (hashC(cell, u32(U.b.w)) - 0.5) / 255.0;
   let dith2 = (hashC(cell, u32(U.b.w) + 7919u) - 0.5) / 255.0;
-  textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, odS / OD_MAX + dith2, odK / OD_MAX - dith2));
+  textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, oS / OD_MAX + dith2, oK / OD_MAX - dith2));
 }
 `;
