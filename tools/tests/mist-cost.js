@@ -1,5 +1,5 @@
 // What mist and time over a wide area cost the picture and the simulation, timed by the GPU's own stopwatch: the
-// picture pass ('pass: picture', which draws the ground, plants, folk and the sky with their air) with no mist, with
+// drawing (the frame's wall time with the simulation and the clouds off: the software GPU stamps no render pass) with no mist, with
 // a whole-map bank at full, and a 300 m bank; and the simulation's stages summed with no time brush and with time
 // turned back over the whole map. Alternating runs of ?n frames (default 10), ?rounds times (default 2), one view.
 // On an older build (no banks) only the 'off' and the time runs mean anything: the 'before' of the same view.
@@ -13,34 +13,42 @@ await h.stand(sx, sz, yaw, +(prm.get('pitch') || 0.1), 9);
 const T = E.timer, names = T ? T.names || [] : [];
 out.timer = !!T;
 if (!T) return { timer: false };
-const iP = names.indexOf('pass: picture'), sims = names.map((s, i) => s.startsWith('sim: ') ? i : -1).filter(i => i >= 0);
+const sims = names.map((s, i) => s.startsWith('sim: ') ? i : -1).filter(i => i >= 0);
 const onR = T.onResult;
-const measure = async () => {
-  const acc = { p: 0, s: 0, k: 0, ks: 0 };
-  T.onResult = (f, ms) => { acc.p += ms[iP] || 0; acc.k++; let s = 0, any = false; for (const i of sims) { if (ms[i] > 0) any = true; s += ms[i] || 0; } if (any) { acc.s += s; acc.ks++; } };
-  await h.show(n); T.onResult = onR;
-  return { picture: +(acc.p / Math.max(acc.k, 1)).toFixed(3), sim: +(acc.s / Math.max(acc.ks, 1)).toFixed(3), frames: acc.k };
+// (the software GPU stamps no render pass: the picture is timed by the wall clock, the simulation and the clouds off,
+// so that what is left is the drawing; the simulation by its own stages' stamps, each the mean of the frames it ran)
+const measure = async pic => {
+  const sum = new Float64Array(names.length), cnt = new Float64Array(names.length);
+  for (const k of ['sim', 'clouds']) E.parts[k] = !pic;
+  await h.show(2);
+  T.onResult = (f, ms, busy, ran) => { for (const i of sims) if (ran[i]) { sum[i] += ms[i]; cnt[i]++; } };
+  const t0 = performance.now(); await h.show(n); const wall = (performance.now() - t0) / n;
+  T.onResult = onR; E.parts.sim = true; E.parts.clouds = true;
+  let sim = 0; const per = {}; for (const i of sims) if (cnt[i]) { sim += sum[i] / cnt[i]; per[names[i].slice(5)] = +(sum[i] / cnt[i]).toFixed(1); }
+  return pic ? { wall: +wall.toFixed(1) } : { sim: +sim.toFixed(1), per };
 };
 const u0 = P.update, hasBanks = !!P.banks;
 const step = input => u0.call(P, 1 / 30, input, g.player, { x: sx + 40, y: g.map.solidAt(sx + 40, sz), z: sz }, g.camera.yaw, g.map.size);
 const idle = { sel: 0, area: 0, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false } };
 const lay = area => { P.reset(); const input = { sel: MIST, area, cast: { down: true, pressed: true, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
   step(input); input.cast.pressed = false; for (let t = 33.3; t <= 8000; t += 33.3) { input.cast.heldMs = t; step(input); } };
+const off = () => { P.reset(); step(idle); h.clearBrushes(); };
 const cases = {
-  off: () => { P.reset(); step(idle); h.clearBrushes(); },
+  off,
   whole: () => { if (hasBanks) lay(1); h.clearBrushes(); },
   bank300: () => { if (hasBanks) lay(0.95 * Math.log(300 / 4) / Math.log(375)); h.clearBrushes(); },
-  rewindWhole: () => { P.reset(); step(idle); h.clearBrushes(); h.brush(0, { x: sx, z: sz, r: 1e5, kind: 16, s: 1, mode: 2, last: 1 }); },
+  simOff: off,
+  simRewindWhole: () => { off(); h.brush(0, { x: sx, z: sz, r: 1e5, kind: 16, s: 1, mode: 2, last: 1 }); },
 };
 const runs = [];
 P.update = () => P.hint;
 try {
   for (let r = 0; r < rounds; r++) for (const [name, set] of Object.entries(cases)) {
     P.update = u0; set(); P.update = () => P.hint; await h.show(3);
-    runs.push({ name, ...(await measure()), banks: hasBanks ? Array.from(P.banks).slice(0, 4).map(v => +v.toFixed(2)) : null });
+    runs.push({ name, ...(await measure(!name.startsWith('sim'))), banks: hasBanks ? Array.from(P.banks).slice(0, 4).map(v => +v.toFixed(2)) : null });
   }
 } finally { P.update = u0; h.clearBrushes(); }
 out.runs = runs;
-const mean = (k, f) => { const r = runs.filter(x => x.name === k); return +(r.reduce((s, x) => s + x[f], 0) / r.length).toFixed(3); };
-out.mean = Object.fromEntries(Object.keys(cases).map(k => [k, { picture: mean(k, 'picture'), sim: mean(k, 'sim') }]));
+const mean = (k, f) => { const r = runs.filter(x => x.name === k && x[f] !== undefined); return r.length ? +(r.reduce((a, x) => a + x[f], 0) / r.length).toFixed(1) : null; };
+out.mean = Object.fromEntries(Object.keys(cases).map(k => [k, k.startsWith('sim') ? mean(k, 'sim') : mean(k, 'wall')]));
 return out;
