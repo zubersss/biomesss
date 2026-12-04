@@ -7,7 +7,7 @@
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -721,6 +721,14 @@ export class Sim {
     u[20] = cam.x; u[21] = cam.y; u[22] = cam.z; u[24] = cam.dx; u[25] = cam.dy; u[26] = cam.dz;
     u[28] = world.sky.cloudiness; u[29] = world.sky.humidity; u[30] = world.sky.rainCall; u[31] = world.sky.rainRadius;
     u[32] = world.sky.rainX; u[33] = world.sky.rainZ;
+    // the storms and the Water's wide rain (world.sky.storms, see Powers.storms): where each calls rain down, and how
+    // much (its rain, field 10). Its call is no narrower than the air's columns can hold (one and a half of them: the
+    // nearest column is then inside its full inner half, so the smallest storm rains too, over a hundred metres or so)
+    const sts = world.sky.storms, rmin = 1.5 * this._fieldCell(this.fields.C);
+    for (let i = 0; i < STORM_SLOTS; i++) {
+      const o = SIM_STORMS + i * 4, j = i * STORM_FLOATS, on = sts && sts.length >= j + STORM_FLOATS && sts[j + 3] > 0, r = on ? sts[j + 2] : 0;
+      u[o] = on ? sts[j] : 0; u[o + 1] = on ? sts[j + 1] : 0; u[o + 2] = Math.max(r, rmin); u[o + 3] = on ? sts[j + 10] : 0;
+    }
     // the fine window keeps the player in its middle
     const pl = world.player;
     this.finePrev[0] = this.fineOrigin[0]; this.finePrev[1] = this.fineOrigin[1];
