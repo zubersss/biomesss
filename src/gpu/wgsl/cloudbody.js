@@ -77,8 +77,10 @@ const SG = 32; const SC = 672.0; const SP = 21504.0;
         let dk = length(d2 / max(s0.z, 1.0) + ck) / (0.5 + 0.12 * hk);
         dome = max(dome, (0.5 + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
       }
-      let tp = mix(s0.w * dome, s0.w * (1.0 - 0.3 * d * d * d * d), s1.z);
-      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.85, s1.z), 1.0, d)) * select(1.0, smoothstep(0.0, 0.05, dome), s1.z < 0.5);
+      // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
+      // between them)
+      let tp = mix(s0.w * dome, s0.w * (0.55 + 0.45 * min(dome * 1.4, 1.0)) * (1.0 - 0.3 * d * d * d * d), s1.z);
+      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.55, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
       S = max(S, w); top = max(top, tp * smoothstep(0.0, 0.08, w));
       wsum += w; base += w * s1.y; flat += w * s1.z;
     }

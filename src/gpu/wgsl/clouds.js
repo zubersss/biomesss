@@ -356,14 +356,15 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odK));
     // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
     // so that flying through one passes lumps and gaps
-    let er = (1.0 - body) * 0.5;
+    // (more at the tops, where the light from above is least dimmed: cauliflower)
+    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odK));
     let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
     var n = 0.5;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud)
       let foot = max(ds, t * (*r).pix);
       let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 760.0, log2(max(foot / 24.0, 1.0)));
-      n = dn.r * 0.78 + dn.g * 0.22;
+      n = dn.r * 0.6 + dn.g * 0.4;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
