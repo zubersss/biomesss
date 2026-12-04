@@ -1,0 +1,57 @@
+# wide-mist-time (round 5, restarted)
+
+Branch ccr-b27f577a-uc4k9k-wide-mist-time. Carries on the stopped session's work (tools/workflows/salvage/wide-mist-time/
+NOTES.md holds its whole design, the two critics' reports and the replay); this file says what the tree holds now and
+what was decided after the restart. Its decisions stand except where said below.
+
+## Steps since the restart
+
+1. Branch from e0f4655, the recovered patch applied and committed (ec0ea85), the development branch (build 507) merged
+   (one conflict in engine.js `_editStampAt`: the development side's box of marks kept, the whole-map heal line kept
+   in front of its `burn + gather <= 0` return; `sh: 0` added to cloudEdit's first state).
+2. The one failing check ("rewind let go, nothing lingers"): **the pulse stays** (over the whole map a rewind ending
+   at a blow pops the whole screen's look; the look-and-play critic's point 8). The check now asks that it eases off
+   and is gone within 0.8 s.
+3. Phone-cost must-fix 1 (a bank whited out far ridges seen through it): in fogBanks' wide block a climbing line of
+   sight now ends where it has climbed past the fog's top over the eye (`ea`, `eb` = min(dist, top / max(rd.y, 0.02))
+   for rd.y > 0, per bank, from F.mist[5].z, .w). Two selects and one divide, flat; no new branch.
+4. Phone-cost must-fix 2 (the sky's shortened distance cut the puffs too): the sky pass passes 2500 m again, as before
+   this package; the wide block ends the sky's line itself by the rule of step 3. (terrain.js: the `fogD` line gone.)
+5. Phone-cost should-fix: banks take the simulation's fog slots first (slots 7, 6, ... down; a puff put out of the
+   simulation is still drawn); the eye's height over each bank's ground is eased (2.5/s, about a second;
+   powers.wideFog takes dt) so a camera over a drop or a flyer over a ridge no longer flips the fog in one frame;
+   rewind snaps the ice home once within 1e-4 (wgsl/sim.js water depth, inside the rewind branch that was already
+   there: one select; the tile can rest again after a whole-map freeze + rewind in the snow); the clouds' drift pace
+   capped at 3.
+6. Look-and-play: particles take the fog (wgsl/particles.js vertex stage, under `F.fx.z > 0`: one fogBanks call per
+   vertex: lit particles go the fog's colour, glows dim). Folk: a new bank up to 400 m across is told to the folk once
+   through `folk.happened({ kind: 'mist', harm: 0, fromPlayer: false })` (main.js, after folk.update): those near
+   stop and puzzle; never blame (harm 0, not from the player's body: folk-blame's rules, its code untouched). Wider
+   banks are weather: not told.
+7. Unit checks for the wide forms (powers.test.mjs, before "every power in every form"): mist whole held 1 s / 8 s /
+   let go 10 s / 31 s; 300 m held; 300 m tapped comes and goes; whole-map slid front rolls; time whole held (clock
+   slowed, hint), rewind (clock backward), let go (back to 1), stop (still at 5 s, running at 9 s). All pass.
+8. Benchmark sizes (salvage Left to do 6): already settled on the development branch (benchArea keeps the old
+   metres for powers that became wide). Nothing to do.
+
+## Timings
+
+(see "Measured" below; filled in as they come)
+
+## Not done / left open
+
+- Fog light (sun eased down inside thick fog), the "Fog" toast for a wide tap, a whole-map rewind healing houses and the
+  charred and frozen folk (folk.js is folk-blame's: not touched).
+- Phone-cost notes not acted on: pass 1/a and skip the level call when K = 1 (a restructuring of the block: left as it
+  is, the block runs only while a bank lives); the flowers stage's redundant early-out term and clearGrown after a
+  full rewind (the flowers stage is a hot shader not otherwise touched here).
+
+## Risks for the phone
+
+- fogBanks' wide block (common.js): about 2 sqrt and 8 divides a pixel per bank, behind `if (F.mist[0].w > 0.0)`;
+  nothing while no bank lives. Called from airBetween (ground, plants, folk, figure), flowers.js, the sky pass and now
+  the particles' vertex stage.
+- wgsl/sim.js fogAt: `f.w != 0.0` and a clamp (two tokens in the sand-and-snow stage's text: GRANULAR, whose
+  restructuring once cost 6x on the phone). The water depth stage: one select inside the rewind branch.
+- Frame uniform 432 -> 460 floats (`mist : array<vec4f, 7>`, slots 432..459). Any other package that appends to the
+  Frame collides here: the coordinator must lay them one after the other.

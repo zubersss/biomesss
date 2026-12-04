@@ -818,7 +818,8 @@ export class Engine {
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
     // (at the pace of the world's one clock: time bent over a wide area holds the clouds' drift back, hurries it or
     // turns it round for the whole sky; a bubble's own lag below is then only what that has not done already)
-    const pace = world.pace ?? 1;
+    // (capped at 3: faster, the clouds would smear through the history the picture keeps of them)
+    const pace = Math.min(world.pace ?? 1, 3);
     dr[0] += wb[0] / wbl * sp * dt * pace; dr[1] += wb[1] / wbl * sp * dt * pace;
     const rc = sk.rainCall || 0;
     if (rc > 0) {
