@@ -75,6 +75,9 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+// the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
+// array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
+world.sky.storms = powers.storms; powers.skyWind = () => world.wind;
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)

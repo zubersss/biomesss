@@ -1,9 +1,9 @@
 // Pictures of the sky and the clouds, from the ground and from the air, and with the powers that act on them.
 // node tools/phys.cjs tools/tests/views-clouds.js --url "?place=prairie&nogov&views=horizon,sunward" --out shots/clouds.png --w 1204 --h 540
 // views: horizon (the start, looking out), sunward (toward the sun), up (looking up), high500, high2000 (flying),
-// storm (the lightning power held), fire (a grass fire and its smoke), hole (the black hole), whirl (a whirl of
-// wind held), lift (gravity lifting a lake's air), sunset (the sun low; ?sun=elevation in degrees), stormflick (five
-// pictures a few frames apart under a storm, for its sparkle)
+// storm (the storm power held at 50 m, then let go: it lives on), fire (a grass fire and its smoke), hole (the black
+// hole), whirl (a whirl of wind held), lift (gravity lifting a lake's air), sunset (the sun low; ?sun=elevation in
+// degrees), stormflick (five pictures a few frames apart under a storm, for its sparkle)
 const prm = new URLSearchParams(location.search);
 const only = (prm.get('views') || 'horizon').split(',').filter(Boolean);
 const frames = +(prm.get('frames') || 10);          // frames drawn before each picture (the clouds settle over a few)
@@ -11,6 +11,7 @@ const P = g.powers, out = {};
 const [sx, sz] = g.map.meta.start, yaw0 = g.map.meta.startYaw || 0;
 const sd = g.scene.sky.sunDir, sunYaw = Math.atan2(sd[0], -sd[2]);
 const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, LIGHTNING = 5;
+const STORM50 = 0.95 * Math.log(50 / 4) / Math.log(1500 / 4);       // the storm's slider at 50 m (it runs on to the whole map)
 // cast a power for ms, from where the player stands; a picture at shotAt ms (if given)
 const cast = async (sel, x, z, area, ms, dir, str = 1, shotAt = -1, name = '', each = null) => {
   const input = { sel, area, cast: { down: true, pressed: true, released: false, heldMs: 0, dx: dir ? dir[0] : 0, dy: dir ? dir[1] : 0, hasDir: !!dir, mag: str, peak: str } };
@@ -45,21 +46,19 @@ const views = {
   async up() { await stand(sx, sz, yaw0 + 1.2, -0.75); await still('up'); },
   async high500() { await fly(sx, sz, 500, yaw0, 0.12); await still('high500'); await fly(sx, sz, 500, sunYaw + 0.4, 0.2); await still('high500-sun'); },
   async high2000() { await fly(sx, sz, 2000, yaw0, 0.25); await still('high2000'); await fly(sx, sz, 2000, yaw0, 0.9); await still('high2000-down'); },
-  // the thunderstorm held over a spot a little way off, seen from the ground
-  // (then seen from 1.5 km off, and from under it looking up)
+  // the storm held over a spot a little way off, seen from the ground
+  // (then, let go and living on by itself, seen from 1.5 km off, and from under it looking up)
   async storm() {
     const y = yaw0, [tx, tz] = ahead(sx, sz, y, 120); await stand(sx, sz, y, -0.22, 7);
-    await cast(LIGHTNING, tx, tz, 1.0, 9000, null, 1, 8900, 'storm');
-    g.world.sky.rainCall = 1; g.world.sky.rainX = tx; g.world.sky.rainZ = tz;
+    await cast(LIGHTNING, tx, tz, STORM50, 9000, null, 1, 8900, 'storm');
     const [fx, fz] = ahead(sx, sz, y, -1500); await stand(fx, fz, y, -0.12, 7); await still('storm-far');
     await stand(sx, sz, y + 0.6, -0.8, 7); await still('storm-up');
   },
-  // the storm's flicker: the lightning power held 6 s, then from under the storm looking up, five pictures a few
-  // frames apart (compare them: what changes from one to the next is the sparkle)
+  // the storm's flicker: the storm power held 6 s and let go, then from under the storm looking up, five pictures a
+  // few frames apart (compare them: what changes from one to the next is the sparkle)
   async stormflick() {
     const y = yaw0, [tx, tz] = ahead(sx, sz, y, 120); await stand(sx, sz, y, -0.22, 7);
-    await cast(LIGHTNING, tx, tz, 1.0, 6000, null, 1);
-    g.world.sky.rainCall = 1; g.world.sky.rainX = tx; g.world.sky.rainZ = tz;
+    await cast(LIGHTNING, tx, tz, STORM50, 6000, null, 1);
     await stand(sx, sz, y + 0.6, -0.8, 7); await still('flick-0');
     const u = P.update; P.update = () => P.hint;
     try { for (let i = 1; i < 5; i++) await h.shot('flick-' + i); } finally { P.update = u; }
