@@ -3403,6 +3403,98 @@ textures.
 - New files: `src/gpu/cloudground.js`, `tools/tests/cloud-base.js`. Tests changed: `views-sky.js` (+`settle` view), `views-clouds.js` (+`stormflick` view).
 - Interfaces: `?clouds=N`; `engine.cloudGround` / `_cloudGroundAt()`; the clouds knob is unchanged (levels and losses).
 
+## Sand and snow back to 5 ms, the powers mark the clouds, full screen by itself (2026-12-04, after the phone's Quick check of build 426)
+
+**What the phone said** (tools/workflows/phone-426.txt against phone-222.txt): 'sim: sand and snow' cost 30 ms a
+run at build 426 and 5.1 at build 222. Nothing else in the simulation moved like that.
+
+**Sand and snow.** The only change to that stage between the two builds was the sim-tiles package (round 1): the
+sand shader's `main` became a wrapper (the cell's work moved into a function, plus a workgroup `atomicOr`, a
+`workgroupBarrier` and a tile word written per tile), its dither took another form, and the rain sample moved into
+a branch. The software GPU here shows 1.28x at most for that change; the phone's compiler shows about 6x. So the
+record for later: **on the phone a change in the shape of a shader can cost several times more than the work it
+adds, and nothing in this container shows it.** The fix is not clever: GRANULAR is build 222's text again, to the
+letter, and the sand's tile words are gone (`words.gran`, its binding in water depth). Water depth used those words
+to know that no snow lies and no water is lifted on a tile; it now looks at each cell itself on dry tiles (the
+cover's snow where the ground is warm, the moved water's lifted part), which reads the same texels the full step
+would read, so a tile is skipped in exactly the cases it was before, or fewer. The ground state stage kept its
+wrapper: its cost did not move on the phone. The sand-rest package (d9b6afb) builds on the same wrapper form and
+must not be merged as it is.
+
+**The powers mark the clouds** (the owner asked for the best public repository for the clouds; the search is in
+tools/workflows/cloud-repos.md). The pick was Bonkahe/SunshineClouds2 (MIT, (c) 2025 David House). Two of its ideas
+are used, rewritten by hand in our WGSL; no code, binary or art was taken: things in the world act on the cloud
+field where they are, and what they did stays in a map of its own that the clouds read.
+- **The map** (`CLOUD_EDIT` in wgsl/clouds.js, `Engine._cloudEdits`): 512 x 512, rg16float, 64 m a texel, so one
+  tile of the weather map across; it repeats with it and fades out beyond 15 km of the eye, where its copy would
+  show. x is how much cloud is burnt or cleared away, y how much is gathered. It is kept where the world is less
+  the clouds' drift, so a mark drifts with the wind like the cloud it was made in.
+- **Who paints** (up to 12 stamps a painting, strengths per second at a stamp's middle, 300 m to 1.6 km across):
+  heat and flame burn, a wide fire faster than an ember; gravity's crush and slam clear, its lift and gather make
+  cloud; a gale (wind over 25 m/s) tears the cloud thin, over the eye when it is the whole map's; a great whirl
+  gathers cloud at its middle; wide rain (the held power, not a splash) and a called storm gather; a wide freeze
+  opens a hole slowly (ice seeded into cloud falls out of it); a black hole clears the sky within 1.6 km of it; time
+  turned back heals what is under it, and time run fast ages it. Burning eats gathered cloud first and gathering
+  fills burnt sky first. The menu's Reset clears the map.
+- **How long a mark lasts:** a full one is at 0.77 after a minute, 0.42 after three, 0.19 after five, gone in seven
+  and a half (`EDIT_TAU`, `EDIT_LIN` in engine.js). The first version healed in two minutes; the review showed that a
+  hole burnt from the ground stands 50 to 70 degrees up, over the top of the picture, and had healed before the wind
+  carried it out to where a walker sees it (10 m/s in the prairie: 3 km in five minutes). From flight it reads at
+  once.
+- **Painting, and the bound.** The stamps are painted every other frame while a power is at it; fading is taken on
+  a tick of its own, every 2 s (`EDIT_TICK`). Every texel is stored rounded down to a 2048th, which a 16-bit float
+  holds exactly, so the engine's bound on the largest value in the map (`editBound`, the painting's own steps) is
+  never under it and is 0 only when the map is. The two must stay apart: the version that faded on every painting
+  and rounded down lost a step a painting, so any power held anywhere healed every other mark four times too fast.
+- **Who reads:** the cloud field (how much cloud stands and how deep, and the storm's tower and anvil with it; never
+  where the cloud base is), the rain curtains
+  under a storm, and the cloud shadow on the ground, since it marches the same field. The map is read where the
+  world is, not where cloudMove has moved the clouds from: a whirl turns cloud round a mark that stays over the
+  power, and the black hole winds cloud into the ring it has cleared.
+- **Cost, and the phone's compiler.** The march and the shadow are built twice while loading: as they have always
+  been (their text is build 426's to the letter, compared when this was written; tools/tests/cloud-forms.test.mjs
+  holds that the plain pair never mentions the marks and differs from the marked pair in nothing else), and with the
+  marks (`CLOUD_MARCH_MARKS`, `CLOUD_SHADOW_MARKS`, one more texture in their own group). The engine draws with the
+  second pair only while the map holds anything (`cloudEdit.live`: nothing is read back). So a sky no power has
+  touched costs what it cost at build 426 and runs the same shaders; nothing is compiled when a power first touches
+  it. While marks live: one more texture read per cloud sample (the march's first two steps toward the sun reuse
+  their sample's), a painting of the 512 map and a copy of it every other frame a power is at it, every 2 s
+  otherwise. With marks lasting minutes, that is the usual state in play with the powers; the reviewer's estimate
+  is +0.1 to 0.35 ms a frame on the phone. Not yet done, if the phone says it matters: paint and copy only the
+  stamps' rectangle; skip the read outside the box of everything stamped.
+- **Not done, from the review's ideas:** a big fire building a tower of cloud inside the ring it clears
+  (pyrocumulus: a matter of taste, it would shade the player's own fire); the simulation's own steam and smoke
+  feeding the map; rising mist joining the layer.
+- **Test:** tools/tests/cloud-edits.js (heat burns, a lift gathers and the hole does not fade the faster for it,
+  rewinding heals, Reset clears, a gale tears; pictures looking up at the clouds over the heat: before, burnt,
+  after Reset). Passed on the published code (f36d6f3, software GPU, 860 s): the hole 0.696 after 2 s of
+  heat with the bound at 0.696 exactly, still 0.696 after a lift was held 1 s beside it (gather 0.318), 0.246 after
+  1.7 s of time turned back, everything 0 and the plain shaders back after Reset, 0.10 after half a second of gale.
+
+**The clouds brought down** (the owner, an hour after build 434, with a picture of the desert,
+tools/workflows/owner-434-desert-clouds.jpg: "The clouds are way too high bring them down relative to the ground".
+That answers afar-1, the taste question kept open since round 1.) The base was the clouds' ground + 300 + 0.45 x the
+place's figure: 1090 m over the desert, 820 the prairie, 770 the snow, 730 a plain map. It is now + 230 + 0.15 x
+(`CLOUD_LIFT`, `CLOUD_BASE_K` in wgsl/common.js): 490, 400, 390, 370. What hangs under the base came down in
+proportion, or a deck, a storm's middle or a black hole's would have lain on the ground: the regions' own rise and
+fall 260 -> 160 m, a deck's 120 -> 80, a storm's middle 450 -> 260 (`CLOUD_STORM_DIP`), a black hole's 260 -> 160
+(`CLOUD_HOLE_DIP`); the layer's floor is the base less `CLOUD_DIP` (190) and those two, one set of figures for the
+engine, the march and the ground's cloud shadow (common.js). How deep the clouds grow is unchanged. These are
+numbers in the shaders' text, nothing else: the plain cloud shaders are no longer build 426's to the letter, but
+their shape is. What follows from it: a cloud overhead is about twice as wide in the picture; a flyer meets the
+clouds at 300 to 500 m; in the snow world more of the ranges stand in and over them; a mark burnt 600 m ahead stands
+35 degrees up, not 54.
+
+**Full screen by itself.** The page goes full screen and landscape at the first touch (a browser lets a page ask
+only from a touch), and again at the next touch after anything drops it out. The menu's button turns it off and on
+and the choice is remembered (`biomes.fs`); `?fs=0` and `?fs=1` override. Test rigs start with it off. A web app
+manifest (site/manifest.webmanifest, `display: fullscreen`, our own icon from tools/make-icons.mjs) makes "Add to
+Home screen" open it full screen with no browser bars at all.
+
+**To confirm on the phone's next Quick check:** 'sim: sand and snow' near 5 ms a run again; 'sim: water depth' a run
+(1.06 at build 426; it now reads one or two more texels per cell on dry tiles); 'pass: clouds' not above 426's 2.34
+ms with no marks.
+
 ## Known gaps (step 2 as published)
 - Not yet done from the brief's physics: waves and surf at the shore (the sea is level; a swell forced at the
   map edge dies out before the beach because the water's damping is tuned to calm ponds), leaves and crowns as

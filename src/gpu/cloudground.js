@@ -1,4 +1,5 @@
-// The ground the clouds stand over (their base is this + 300 m + 0.45 x the place's own base figure).
+// The ground the clouds stand over (their base is this + CLOUD_LIFT + CLOUD_BASE_K x the place's own base figure,
+// see wgsl/common.js: about 370 to 490 m over it).
 // Clouds belong to the world, not to the window that follows the player: their base must not rise and sink as the
 // window moves (it used to ease to the window's mean ground, so in the snow world every cloud in the sky moved up and
 // down by hundreds of metres in a long flight). So, for a place that is a world:

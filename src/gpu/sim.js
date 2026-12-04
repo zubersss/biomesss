@@ -48,7 +48,8 @@ struct U { d : vec4f }
 // Tiles at rest (Sim.rest, see REST in wgsl/sim.js): the water stages skip a DRY tile (no water in it or beside it,
 // and nothing that can bring any: about 97 % of the tiles of the home windows in dry weather) and the ground state
 // leaves the marks it makes (G, E) alone while no power that makes them acts. Bit for bit the same physics;
-// ?rest=0 works every tile in full. The water depth then costs about 0.1 instead of 1.5 ms a run in dry weather.
+// ?rest=0 works every tile in full. (On the phone the water depth cost 1.06 ms a run with it at build 426, about
+// 1.5 without at build 222. The sand has no part in it since build 434: its shader is build 222's again, see NOTES.md.)
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
 const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3] };
@@ -92,8 +93,6 @@ class Words {
   target(s, k) { return this.buf[1 - this.curAt(s, k)]; }
   after(s, k) { return this.buf[this.curAt(s + 1, k)]; }
 }
-// The stages that rest, and those that leave them words: while any of these is switched off, nothing rests.
-const REST_STAGES = ['water flux', 'water depth', 'sand and snow', 'ground state'];
 
 export class Sim {
   constructor(gpu) {
