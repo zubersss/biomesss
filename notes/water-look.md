@@ -98,3 +98,24 @@ not needed, only their tests): the storm ship gate is still to run.
   1000 m: 100 % identical (window, edge and beyond); reads on the window path unchanged.
 - Timing (water-cost.js, port 4 build against port 2, alternating): pond 429 / 408 / 412 / 407 ms, dry 428 / 395 /
   422 / 382 ms. No rise in the dry view (if anything lower: the software GPU's compiler, not a real saving to count on).
+
+## Port 3. Rain rings on ponds: drops that do not press the pond down
+
+**Changed from the plan's recipe.** The recipe `vel -= (drop - pDrop) * 0.5` is zero-mean only if the hash passes
+the threshold exactly pDrop of the time. fine-rain.js showed it does not: with it the pond went to the *other* stop
+(+0.2499 m, 99.7 % of cells, against the old -0.2498 m, 99.6 %). A float32 emulation of hashf over the pond's cells
+gives P(h > 0.95) = 0.048-0.049 instead of 0.05 (a GPU's sin may be further off), and a pond's mean level has almost
+no restoring force (the slowest mode of a 50 m pond pinned at its rim: omega^2 about 0.015 /s^2), so a 3 % bias
+integrates onto a stop within seconds. Built instead: each drop pushes its cell down by 0.5 and lifts its four
+neighbours by 0.125 each, gathered per cell as `vel -= (drop - 0.25 * around) * 0.5` with four more hashes of the
+neighbours' positions (no loads). That sums to zero cell by cell whatever the hash's rate, and a drop makes a crater
+with a raised ring. Cap 0.05 and kick 0.5 as the plan's start values. With no rain (pDrop = 0) the branch is skipped:
+identical to before.
+- tools/tests/fine-rain.js (new): rain 1e-4 m/s, 600 steps, only the fine window running: mean ripple height 0.0000 m,
+  0 % on the stops, PASS (before: -0.2498 m, 99.6 %). At the storm's 7e-4: the same (both are over the cap).
+  Median ripple curvature 0.72 /m (the plan's churn warning: 1.3 /m and 3.4 /m with the old cap and kick).
+- Pictures (notes/water-look/p3-pond-rain-old7e-4-new2e-6-new7e-4.jpg, top to bottom): old build in 7e-4 rain, the
+  pond pressed flat; new in light rain 2e-6 and in 7e-4: the wind's crests stay and the drops add a fine texture, no
+  boiling. Still to judge under the Storm and the Water's wide rain once those packages land.
+- Cost: FINE gains four hashes (a sin each) per open-water cell in rain only; no new loads. FINE was 0.09 ms on the
+  phone.
