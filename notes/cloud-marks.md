@@ -85,3 +85,74 @@ Pre-merge (43c405f, the old cloud height): `prairie-heat-hole-from-ground.jpg`, 
 - `src/gpu/engine.js`: the painting block in the frame's encoder (scissored draws, up to 4 copies), `_cloudEdits`'
   tail (spans, box dropped when empty), `_editStampAt` (box widening), `_editSpans`, `resetSky` (`has = false`).
 - `tools/tests/no-compile.js` and `place-change.js` gained the stamping (place-change only with `?marks`).
+
+## Interface for the new clouds
+The present march and shadow shaders are to be replaced (the owner's decision, 2026-12-04); the marks map, its
+painting and who stamps what stay, and the new clouds should read the same map. Everything below is in
+`src/gpu/engine.js` (`_cloudEdits`, `_editStampAt`, `_editSpans`, `editBound`, EDIT_TAU/LIN/TICK) and
+`src/gpu/wgsl/clouds.js` (`EDIT_N`, `EDIT_TEXEL`, `EDIT_STAMPS`, `CLOUD_EDIT`, `cloudEdit()` in the marked field).
+
+**The map.** `engine.editTex`: one `rg16float` texture, 512 x 512 texels of 64 m = 32768 m a side (one tile of the
+weather map), usage TEXTURE_BINDING | RENDER_ATTACHMENT | COPY_SRC | COPY_DST, one mip, filterable. `engine.editNew`
+is the scratch it is painted into (then copied back, box only). Both made at load; destroyed by the engine's sweep.
+- **x = burnt / cleared away** 0..1 (how much of the cloud there is removed), **y = gathered** 0..1 (how much cloud
+  is added where there was none). Gathering fills a burnt texel first and burning eats gathered cloud first, so a
+  texel is rarely both. Every value is a whole number of 2048ths (floored: exact in a half float).
+- **Addressing.** A point at window metres `p` (x, z) reads `uv = (p + F.world.xy - F.sky[2].xy) / 32768` with a
+  **repeating** linear sampler (`sRep`), level 0. `F.world.xy` is the window's corner in world metres, `F.sky[2].xy`
+  the clouds' drift (world metres, wrapped at 32768; the engine's `cloudDrift`). So a mark is fixed in world space
+  less the drift: it drifts with the clouds' wind (about 11 m/s in the prairie: 0.7 km a minute) and stays put
+  through window moves. It is not moved by `cloudMove` (whirls, the black hole's spiral, winds' push): it stands over
+  the power that made it. If the new clouds drift differently, either feed the same drift or change `ed.ox/oz` in
+  `_cloudEdits` (a stamp's map position is `window x + worldPos - drift`, mod 32768) to match.
+- **The map repeats** every 32768 m, as the weather map does. A reader must fade marks out with distance from the
+  eye: the present one multiplies by `1 - smoothstep(13000, 15500, distance(p, eye))`, so a mark's copy 32.7 km off
+  never shows. Anything a reader samples beyond ~15 km should take no marks.
+- **How it is used in the present clouds** (for reference): `cov = (cov + y(1 - cov))(1 - x)`, the storm's cover and
+  anvil `*= 1 - x`, gathered cloud heaped taller (thickness toward 1500 m (0.4 + 0.6 cov), deck share x (1 - 0.85 y)),
+  no rain under a burnt storm; the base never moves. The new clouds may use x and y however suits them (a density
+  multiplier and an added density are the natural reading).
+
+**When to read it.** `engine.cloudEdit.live` is true while the map may hold anything. The engine keeps an exact upper
+bound on the largest x and y in the map (`ed.bx`, `ed.by`, `editBound`: put through each painting's own steps and the
+same 2048ths rounding); `live = bx > 0 || by > 0`, and it is 0 only when the map is. While `live` is false the map is
+all zero: draw with shaders that do not bind or read it (the present clouds keep two compiled forms, both made at
+load, and switch on `live`; nothing is compiled in play). Bind it in a group of the cloud passes' own (the present
+uses binding 7 of the march's group 1) and count it against the phone's 16 sampled textures per stage.
+
+**How long marks last.** Fading runs on its own tick every 2 s (EDIT_TICK): `v = max(0, v e^(-dt/300) - dt/1200)`.
+A full mark (1.0) is down to 0.2 about 5 minutes after the power stops and gone in about 8; 0.5 is gone in about 6.
+Time held fast forward over a mark ages it faster; time rewound heals it (below). The menu's Reset clears the map
+(`resetSky`: a clear pass, bounds 0, live false, box dropped). A place change makes a new engine, so a new map.
+
+**Who stamps what** (`_cloudEdits`, once a drawn frame; at most 12 stamps a frame; a stamp is x, z, radius R,
+burn, gather, heal per second at its middle, falling to nothing between 0.3 R and R (R stretched 0.75-1.25 by the
+lumpy-rim noise); painted every other frame, rates times the seconds since the last painting, capped at 0.2 s):
+| power (brush kind, mode) | stamp | R (m) | rate /s at the middle |
+|---|---|---|---|
+| wind, driven (1, mode < 0.5), strength s > 25 | burn (a gale tears it thin) | 1.5 r, 400-1600 (the whole map's: over the eye) | 0.01 (s - 25) |
+| wind, whirl (1, mode >= 0.5), s r > 900 | gather (rising air) | 1.2 r, 400-1200 | 0.15 x min(1, (s r - 400)/2500) |
+| heat / fire (2) | burn | 300 + 9 r | 0.6 x ss(0.05, 0.5, last) x (0.4 + 0.6 x min(1, (r - 4)/30)) |
+| gravity crush (4, mode > 2.5, last > 0) | burn (sinking air clears) | 400 + 10 r | 0.12 s last |
+| gravity lift (4, mode > 2.5, last < 0) | gather | 350 + 9 r | 0.12 s (-last) |
+| gravity gather (4, mode 2) | gather | 350 + 9 r | min(0.2, 0.006 s) |
+| gravity slam (4, mode 1) | burn | 400 + 10 r | min(0.5, 0.08 s) |
+| water held still, r >= 12 (3, slot 0, mode 0) | gather (rain) | 400 + 10 r | 0.25 min(1, last) |
+| ice, wide and still, r >= 12 (5) | burn (seeded, it falls out) | 300 + 8 r | 0.15 min(1, mode) |
+| time rewound (16, mode 2) | heal (x and y both shrink) | 300 + 10 r | 0.6 s |
+| time fast forward (16, mode 1) | heal (ages marks) | 300 + 10 r | s / 90 |
+| the black hole (scene.hole) | burn (swallows) | 1600 | 0.5 x hole strength |
+| the storm the lightning power calls (rainCall > 0, storm grown > 0.05) | gather | 0.6 x storm radius | 0.08 x growth |
+(r: the brush's radius in m; s: its strength; last: how strongly the power shows itself, see `src/game/powers.js`.)
+A new power that should mark the clouds needs only a line here; the map, the bound, the box and the readers follow.
+
+**Cost of the map itself** (independent of the clouds that read it): nothing while empty (no pass, no copy, the CPU
+loops over 8 brushes and returns). While stamping: one scissored pass over the box of everything stamped since the
+map was last empty (one 40 m heat: 29 x 29 texels) and a copy of the same box; a fading tick every 2 s the same.
+Readers: one 2D read per sample that wants the marks (the present march reuses the sample's read for its two nearer
+light steps).
+
+**Tests that guard it:** `tools/tests/cloud-edits.js` (stamps, bound >= the map, nothing outside the box, rewind,
+Reset, gale), `no-compile.js` (stamping through every knob level), `place-change.js ?marks`, `cloud-marks-time.js`
+(a hole's life, marks-hidden twins), `cloud-marks-cost.js`. `cloud-forms.test.mjs` and the view/powers tests are
+about the present clouds and will change with them.
