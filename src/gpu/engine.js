@@ -560,7 +560,7 @@ export class Engine {
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
     // (the Sword: cut bodies and tree pieces, the figure, then the cuts' faces, all before the land, so that what
     // stands in a cut shows and the land fails over the opening: DESIGN.md 3.6)
-    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp); }
+    if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp, c); }
     if (this.parts.figure) {
       mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
@@ -973,7 +973,7 @@ export class Engine {
       // (a storm's own gusts do not push the clouds: they blow for minutes under a tower that stays with its storm)
       if (kind === 1 && b[k + 7] < 0.5 && ns < 4) { fx.push[ns] = b[k + 7] === STORM_GUST ? 0 : Math.min(fx.push[ns] + s * 0.7 * dt, 2500); ns++; }
       else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && ns < 4) { fx.push[ns] = 0; ns++; }
-      else if (kind === 16 && m < 4) {
+      else if (kind === 16 && m < 4 && b[k + 4] === 0 && b[k + 5] === 0) {     // (the same bubbles as the times above: a half-plane has no slot: review core-07)
         const md = Math.round(b[k + 7]), rate = md === 0 ? s : md === 1 ? -s : md === 2 ? 1 + 1.5 * s : 0.98;
         fx.lag[m] = Math.max(-3000, Math.min(3000, fx.lag[m] + sp * rate * dt)); m++;
       }

@@ -78,6 +78,12 @@ export class Sound {
   }
   setEnabled(on) { this.enabled = on; if (!this.ctx) return; if (on) this.ctx.resume(); else this.ctx.suspend(); }
   pause(on) { if (!this.ctx || !this.enabled) return; if (on) this.ctx.suspend(); else this.ctx.resume(); }
+  // The Sword's voices silenced at once, whatever the context's state (a Reset or a new place mid-hold): review core-02
+  swordQuiet() {
+    if (!this.bell) return;
+    for (const v of [...this.bell, this.ring2, this.sub]) { v.g.gain.cancelScheduledValues(0); v.g.gain.value = 0; }
+    this.swordLoop = '';
+  }
 
   _g(name, value, tc = 0.12) { this.v[name].g.gain.setTargetAtTime(value, this.ctx.currentTime, tc); }
   _f(name, hz, tc = 0.15) { this.v[name].f.frequency.setTargetAtTime(hz, this.ctx.currentTime, tc); }

@@ -181,7 +181,7 @@ export class Sword {
     this.pose = new Float32Array([0, 0, 0, 1]); this.post = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]);
     this.cam = new Float32Array([1, 0, 0, 0]); this.ward = new Float32Array(4); this.push = new Float32Array(2);
     this._t = { scale: 1, rewind: 0 };
-    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(1); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5;
+    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(2); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5;
     // ---- what main.js reads besides the interface: the stroke's meter, sounds this frame, the dash, the rift
     this.meter = '';                                   // the meter above the pad while drawing ('38 m', 'beyond the line')
     this.sounds = Array.from({ length: 8 }, () => ({ what: '', power: 0 })); this.nSounds = 0;
@@ -204,7 +204,7 @@ export class Sword {
     this._due = { on: false, t: 0, ab: 0, realm: 1, tap: false, ax: 0, ay: 0, az: 0, bx: 0, by: 0, bz: 0, px: 0, pz: 0, py: 0,
       bear0: 0, sweep: 0, value: 0, whole: false, vx: 0, vz: 0, rx: 0, rz: 0 };
     // the flying sword and the swarm: where it is, where the last record ended, how long it has flown
-    this._fly = { on: false, swarm: false, t: 0, x: 0, y: 0, z: 0, lx: 0, lz: 0, last: -1, depth: 6, sinceStamp: 0, startAt: 0 };
+    this._fly = { on: false, swarm: false, t: 0, x: 0, y: 0, z: 0, lx: 0, lz: 0, last: -1, depth: 6, sinceStamp: 0, startAt: 0, sig: false };
     this._wardS = { on: false, t: 0, r: 6 };
     this._dive = { on: false, t: 0, ax: 0, az: 0, g: 0 };   // the Sky Piercer's twelve swords diving (written every frame: review show-2)
     this._rift = { on: false, t: 0, id: 0, ax: 0, az: 0, bx: 0, bz: 0, y: 0 };
@@ -221,7 +221,7 @@ export class Sword {
     this._clip = new Float32Array(4);
     this._aim = { x: 0.5, y: 0.5, z: 0.5, hit: false, dist: 0.5, what: 0 };      // (numbers with fractions from the start: their fields hold doubles)
     this._said = new Set();
-    this._ax = 0.5; this._az = 0.5; this._px = 0.5; this._pz = 0.5; this._far = false;     // (the aim and the feet at the last cast, for the mark)
+    this._ax = 0.5; this._az = 0.5; this._px = 0.5; this._pz = 0.5; this._far = false; this._inTick = false; this._what = 0; this._dt = 0.03;     // (the aim and the feet at the last cast, for the mark)
   }
 
   // ---- the map and its size (the window)
@@ -388,9 +388,9 @@ export class Sword {
     f[o] = kind; f[o + 1] = 0; f[o + 2] = realm; f[o + 3] = width;
     f[o + 4] = x0; f[o + 5] = y0; f[o + 6] = z0; f[o + 7] = 0; f[o + 8] = x1; f[o + 9] = y1; f[o + 10] = z1; f[o + 11] = 0;
     f[o + 12] = p2x; f[o + 13] = p2y; f[o + 14] = p2z; f[o + 15] = seed;
-    this._flT[n] = Math.max(T, 1e-3); this._flA[n] = 0; this._flStill[n] = still ? 1 : 0;
+    this._flT[n] = Math.max(T, 1e-3); this._flA[n] = this._inTick ? -this._dt : 0;     // (made inside tick: its first frame shows it at age 0) this._flStill[n] = still ? 1 : 0;
     // (it shows from this frame on)
-    if (this.nFx < MAX_FX) { this.fx.set(f.subarray(o, o + FX), this.nFx * FX); this.nFx++; }
+    if (!this._inTick && this.nFx < MAX_FX) { this.fx.set(f.subarray(o, o + FX), this.nFx * FX); this.nFx++; }     // (inside tick the copy below writes it: once, review show-5)
   }
   // An instance for this frame only (the flying swords, the ward's blades, the rift, the time sheet)
   _fxNow(kind, age, realm, width, x0, y0, z0, x1, y1, z1, p2x = 0, p2y = 0, p2z = 0, seed = 0) {
@@ -443,7 +443,7 @@ export class Sword {
     this._frame++;
     if (this.warm > 0) this.warm--;
     this.clock += dt;
-    this.nEvents = 0; this.nFx = 0; this.nSounds = 0; this.flash = 0; this.used = -1;
+    this.nEvents = 0; this.nFx = 0; this.nSounds = 0; this.flash = 0; this.used = -1; this._inTick = true; this._dt = dt;
     this.ward[3] = 0;
     const chosen = this._castFrame >= this._frame - 1;
     // folded records leave on the frame after they were folded
@@ -490,6 +490,7 @@ export class Sword {
       for (let k = 0; k < FX; k++) f[q + k] = l[o + k];
       f[q + 1] = this._flA[i] / this._flT[i]; this.nFx++;
     }
+    this._inTick = false;
     if (this._rift.on) { const R = this._rift; this._fxNow(FX_RIFT, R.t / VOID_LIFE, 2, 5, R.ax, R.y, R.az, R.bx, R.y, R.bz, 0, 40, 0, 0.37); }
     if (this._stop.on) { const S = this._stop; this._fxNow(FX_TIME, S.t / STOP_LIFE, 2, 30, S.ax, S.y, S.az, S.bx, S.y, S.bz, 0, 30, 0, 0.61); }
     // the pose, the post and the camera
@@ -516,7 +517,7 @@ export class Sword {
       } else rw = timeInto(b, r[o + R_X0], r[o + R_Z0], t).rewind;
       if (rw <= 0) continue;
       const h = 1 - (1 - r[o + R_HEAL]) * Math.exp(-1.2 * rw * dt);
-      r[o + R_HEAL] = h; this.gen++;
+      r[o + R_HEAL] = h;                              // (no gen: nothing that gen wakes reads R_HEAL; floorAt reads it itself: review integration-02)
       if (h > 0.97 && !(k === K_VOID && this._rift.on && r[o + R_ID] === this._rift.id)) this._remove(i);
     }
   }
@@ -732,17 +733,21 @@ export class Sword {
     } else if (ab === 1) {                             // ---- I-2 Crescent, II-2 Mountain Leveller
       const R = d.value === Infinity ? 1e5 : d.value, y = d.ay;
       let a0 = d.bear0, sw = d.sweep;
-      if (d.tap || Math.abs(sw) < 0.05) { a0 = 0; sw = TAU; }
+      if (d.tap) { a0 = 0; sw = TAU; }
+      else if (Math.abs(sw) < 0.05) { a0 = d.bear0 - 0.0873; sw = 0.1745; }      // (a drag straight in or out: a narrow 10-degree sector through A, not a full circle: review spec-6)
       this._level(d.px, d.pz, R, y, a0, sw, f2, gold, ox, oz);
       const fr = Math.min(R, 1500);
       this._fxAdd(FX_ARC, realm === 2 ? 0.35 / 0.4 : 0.2 / 0.4, realm, realm === 2 ? 3 : 1.2, d.px, y, d.pz, fr, a0, sw, realm === 2 ? 3 : 1.2, 0, 0);
       if (realm === 2) {
-        const ex = d.px + Math.cos(a0 + sw) * fr, ez = d.pz + Math.sin(a0 + sw) * fr;
-        this._fxAdd(FX_SPARKS, 0.6, 2, 2, d.px + Math.cos(a0) * fr, y, d.pz + Math.sin(a0) * fr, ex, y, ez);
+        // sparks along the rim: short chords of it, an eighth of a turn or less each (review show-3)
+        const ns = Math.max(1, Math.min(8, Math.ceil(Math.abs(sw) / (Math.PI / 4))));
+        for (let k = 0; k < ns; k++) { const b0 = a0 + sw * k / ns, b1 = a0 + sw * (k + 1) / ns; this._fxAdd(FX_SPARKS, 0.6, 2, 2, d.px + Math.cos(b0) * fr, y, d.pz + Math.sin(b0) * fr, d.px + Math.cos(b1) * fr, y, d.pz + Math.sin(b1) * fr); }
         this._fxAdd(FX_RING, fr / RING_SPEED + 0.25, 2, 2, d.px, y, d.pz, fr, 0, 0);
         if (P && P._pulse) P._pulse(fr * 1.0 / RING_SPEED + 0.25, d.px, d.pz, fr, 15, 0, 0, 0.5, 0, y, 0, undefined, undefined, RING_SPEED);
         this._say('heavy', 1); this._say('whoosh', 1);
-        this._phantom(d.px + Math.cos(a0) * Math.min(fr, 40), y, d.pz + Math.sin(a0) * Math.min(fr, 40), d.px + Math.cos(a0 + sw) * Math.min(fr, 40), y, d.pz + Math.sin(a0 + sw) * Math.min(fr, 40));
+        // (the phantom over at most a quarter of the sweep: a full circle's chord has no length: review show-3)
+        const pr = Math.min(fr, 40), ps = Math.sign(sw) * Math.min(Math.abs(sw), Math.PI / 2);
+        this._phantom(d.px + Math.cos(a0) * pr, y, d.pz + Math.sin(a0) * pr, d.px + Math.cos(a0 + ps) * pr, y, d.pz + Math.sin(a0 + ps) * pr);
         // a Leveller at cloud height burns its disc (8.6)
         if (y >= this.cloudBase - 280) this._stampDisc(d.px, d.pz, R, a0, sw, player);
       } else this._say('cut', 0.8);
@@ -758,7 +763,7 @@ export class Sword {
       if (realm === 2) {
         this._fxAdd(FX_RING, 0.8, 2, 2, d.ax, g, d.az, 40, 0, 0);
         const V = this._dive; V.on = true; V.t = 0; V.ax = d.ax; V.az = d.az; V.g = g; this._diveDraw();
-        this._phantom(d.ax, g + 60, d.az, d.ax, g, d.az);
+        this._phantom(d.ax - d.rx * 30, g, d.az - d.rz * 30, d.ax + d.rx * 30, g, d.az + d.rz * 30);     // (across the bore, square to the view: a vertical one has no area, review show-3)
       } else this._say('thrust', 1);
       this._blow(SWING_THRUST, 0.35);
     } else if (realm === 1 && ab === 3) {              // ---- I-4 Iaido Dash
@@ -974,7 +979,8 @@ export class Sword {
   _stopEnd() {
     const S = this._stop, p = S.p;
     S.on = false;
-    if (p && p.args[3] === 16 && Math.round(p.args[7]) === 3 && p.args[4] === Math.fround(S.nx) && p.args[5] === Math.fround(S.nz) && p.args[0] === Math.fround(S.mx)) p.t = 0;
+    // (the pulse's own floats moved with the window in float32, ours in doubles: matched within a centimetre, review core-08)
+    if (p && p.args[3] === 16 && Math.round(p.args[7]) === 3 && Math.abs(p.args[4] - S.nx) < 1e-4 && Math.abs(p.args[5] - S.nz) < 1e-4 && Math.abs(p.args[0] - S.mx) < 0.01 && Math.abs(p.args[1] - S.mz) < 0.01) p.t = 0;
     S.p = null;
     const r = this.records;
     for (let i = 0; i < this.count; i++) {
@@ -992,7 +998,7 @@ export class Sword {
   // ---- the flying sword and the swarm (I-3, II-3)
   _flyStart(player, cam, swarm, value) {
     const F = this._fly, s = this._s;
-    F.on = true; F.swarm = swarm; F.t = 0; F.x = s.ax; F.z = s.az; F.y = s.ay + 1; F.lx = s.ax; F.lz = s.az; F.last = -1; F.depth = value; F.sinceStamp = 1e9;
+    F.on = true; F.swarm = swarm; F.t = 0; F.x = s.ax; F.z = s.az; F.y = s.ay + 1; F.lx = s.ax; F.lz = s.az; F.last = -1; F.depth = value; F.sinceStamp = 1e9; F.sig = false;
     F.startAt = swarm ? INTENT : 0; this.used = swarm ? 7 : 2;
     if (swarm) { const P = this.powers; if (P && P._pulse) P._pulse(0.5, player.x, player.z, 120, 16, 0, 0, 0.6, 0, s.ay, 1); this._v[1] = INTENT; this._v[6] = INTENT; this._say('swarm', 1); }
     else this._say('fly', 1);
@@ -1004,6 +1010,15 @@ export class Sword {
     const swarm = F.swarm, life = swarm ? 10 : 6, speed = swarm ? 90 : 45, keep = swarm ? 1500 : REACH1, step = swarm ? 8 : 4;
     if (F.t > life + F.startAt) { this._flyEnd(); return; }
     if (F.t >= F.startAt) {
+      // the swarm's realm-II signature as it sets off: the phantom along its first way, bell and thunder, flash and punch
+      // (as every realm-II strike: review spec-5)
+      if (swarm && !F.sig) {
+        F.sig = true;
+        const hx = tx - F.x, hz = tz - F.z, hl = hyp(hx, hz) || 1, y = this._ground(F.x, F.z);
+        this._phantom(F.x, y, F.z, F.x + hx / hl * 40, y, F.z + hz / hl * 40);
+        this._say('heavy', 1); this.flash = Math.max(this.flash, 0.8); this._v[3] = 1; this._v[4] = 0.85; this.cam[2] = Math.max(this.cam[2], 0.6);
+        const P = this.powers; if (P) P.flash = Math.max(P.flash || 0, this.flash);
+      }
       // follow the aim at up to `speed`, staying within reach of the player
       let dx = tx - F.x, dz = tz - F.z; const d = hyp(dx, dz), m = Math.min(d, speed * dt);
       if (d > 1e-4) { F.x += dx / d * m; F.z += dz / d * m; }
@@ -1060,6 +1075,7 @@ export class Sword {
     const w = this._swing, pose = this.pose, realm = this.held ? this._s.realm : this.realm;
     if (w.kind) { w.t += dt; if (w.t >= w.T && !w.hold) { w.kind = 0; w.t = 0; } }
     this._v[0] += ((chosen || w.kind ? 1 : 0) - this._v[0]) * Math.min(1, dt * 8);
+    if (this._v[0] < 1e-3 && !chosen && !w.kind) this._v[0] = 0;      // (put away: the figure's old arm at once, not 11 s later: review show-4)
     pose[0] = this._v[0]; pose[1] = w.kind ? Math.min(1, w.t / w.T) : 0;
     pose[2] = w.kind ? w.kind : chosen && realm === 2 ? SWING_FLOAT : SWING_NONE; pose[3] = realm;
     // the intent: dim, grey the whole screen, pull the camera back
@@ -1096,6 +1112,9 @@ export class Sword {
     for (const [a, n] of [[this._q, this._qn], [this.events, this.nEvents]]) for (let i = 0; i < n; i++) {
       const o = i * EV; a[o + V_X0] -= dx; a[o + V_Z0] -= dz; a[o + V_X1] -= dx; a[o + V_Z1] -= dz; a[o + V_OX] -= dx; a[o + V_OZ] -= dz;
       if (a[o + V_NX] || a[o + V_NY] || a[o + V_NZ]) { a[o + V_PX] -= dx; a[o + V_PZ] -= dz; }
+    }
+    for (let i = 0; i < this._nPendThing; i++) {            // (Iaido slashes waiting in stopped time: review core-09)
+      const a = this._pendThing, o = i * EV; a[o + V_X0] -= dx; a[o + V_Z0] -= dz; a[o + V_X1] -= dx; a[o + V_Z1] -= dz; a[o + V_OX] -= dx; a[o + V_OZ] -= dz; a[o + V_PX] -= dx; a[o + V_PZ] -= dz;
     }
     for (let i = 0; i < this._nfl; i++) { const o = i * FX; this._fl[o + 4] -= dx; this._fl[o + 6] -= dz; if (this._fl[o] !== FX_ARC && this._fl[o] !== FX_RING) { this._fl[o + 8] -= dx; this._fl[o + 10] -= dz; } }
     for (let i = 0; i < this.nStamps; i++) { this.stamps[i * 4] -= dx; this.stamps[i * 4 + 1] -= dz; }
@@ -1278,77 +1297,92 @@ export class Sword {
     const ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
     // (out to 4 km on foot too: a realm-II cut aimed at a far mountain lands on it, review spec-2; about 90 tries)
     const reach = 4000, tries = 110, halve = 9;
-    let t = (cam._d || 0) + 0.5, prev = t, step = 0.75, hit = false;
-    for (let i = 0; i < tries && t < reach; i++) {
-      let x = ox + dx * t, z = oz + dz * t;
-      if (oy + dy * t < this.floorAt(x, z, map.solidAt(x, z), true)) {
-        let lo = prev, hi = t;
-        for (let k = 0; k < halve; k++) { const m = (lo + hi) * 0.5; x = ox + dx * m; z = oz + dz * m; if (oy + dy * m < this.floorAt(x, z, map.solidAt(x, z), true)) hi = m; else lo = m; }
-        t = hi; hit = true; break;
-      }
-      prev = t; t += step; step *= 1.07;
+    // (the march and the halving in one loop, so the ground is asked from one place in the code: two places, and the
+    // engine at times inlines one only, and the other boxes its numbers every frame: review core-01)
+    let t = (cam._d || 0) + 0.5, prev = t, step = 0.75, hit = false, lo = 0, hi = 0, k = -1;
+    for (let i = 0; ; ) {
+      if (k < 0 && (i >= tries || t >= reach)) break;
+      const m = k < 0 ? t : (lo + hi) * 0.5, x = ox + dx * m, z = oz + dz * m;
+      const under = oy + dy * m < this.floorAt(x, z, map.solidAt(x, z), true);
+      if (k < 0) { if (under) { lo = prev; hi = t; k = 0; hit = true; } else { prev = t; t += step; step *= 1.07; i++; } }
+      else { if (under) hi = m; else lo = m; if (++k >= halve) { t = hi; break; } }
     }
     this._hit = hit; this._tm[0] = hit ? t : Math.min(t, 160);      // (into a typed array: a number returned from a call that is not inlined is boxed)
   }
+  // (in parts, each small, so that the engine inlines the ray tests into them: a call that is not inlined boxes every
+  // number worked out for it. The nearest so far is this._tm[0], what it is this._what.)
   aimAt(cam, map, folk, plants) {
-    const a = this._aim, ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
-    this._march(cam, map); const t = this._tm[0], hit = this._hit;
-    let best = t, what = 0;
-    const t0 = (cam._d || 0) + 0.3;
-    // folk: upright capsules, feet to head
-    const FC = folk && folk.creatures;
-    if (FC) for (let ci = 0; ci < FC.length; ci++) {
-      const c = FC[ci];
-      if (c.gone) continue;
-      const sc = c.scale || 1, person = c.kind <= 3, hgt = (person ? 1.74 : 1.1) * sc, rad = (person ? 0.3 : 0.45) * sc;
-      const u = this._rayCyl(ox, oy, oz, dx, dy, dz, c.x, c.z, rad, c.y, c.y + hgt, t0, best);
-      if (u < best) { best = u; what = 1; }
-    }
-    // houses: boxes turned by their yaw, walls and roof
-    const FH = folk && folk.houses;
-    if (FH) for (let hi = 0; hi < FH.length; hi++) {
-      const h = FH[hi];
-      if (h.cut) continue;
-      const u = this._rayBox(ox, oy, oz, dx, dy, dz, h, t0, best);
-      if (u < best) { best = u; what = 2; }
-    }
-    // trees: trunk capsules, from the chunks near the ray
+    const a = this._aim;
+    this._march(cam, map); const hit = this._hit;
+    this._what = 0;
+    if (folk && folk.creatures) this._aimFolk(cam, folk.creatures);
+    if (folk && folk.houses) this._aimHouses(cam, folk.houses);
     const P = map && map.plants;
-    if (P && P.data && P.kinds) {
-      const ch = P.chunk || 64, data = P.data, ex = ox + dx * best, ez = oz + dz * best;
-      for (let ki = 0; ki < P.kinds.length; ki++) {
-        const k = P.kinds[ki];
-        if (k.name !== 'pine' && k.name !== 'palm' && k.name !== 'thorn') continue;
-        const C = k.chunks;
-        for (let n = 0; n < C.length; n += 4) {
-          // (the chunk's distance from the ray's ground track)
-          const cx = C[n + 2], cz = C[n + 3], sx = ex - ox, sz = ez - oz, l2 = sx * sx + sz * sz || 1;
-          const tt = Math.max(0, Math.min(1, ((cx - ox) * sx + (cz - oz) * sz) / l2)), qx = ox + sx * tt - cx, qz = oz + sz * tt - cz;
-          if (qx * qx + qz * qz > ch * ch * 0.6) continue;
-          for (let m = C[n], e = C[n] + C[n + 1]; m < e; m++) {
-            const sz2 = data[m * 4 + 2]; if (!(sz2 > 0)) continue;
-            const x = data[m * 4], z = data[m * 4 + 1], g = map.solidAt(x, z);
-            const u = this._rayCyl(ox, oy, oz, dx, dy, dz, x, z, Math.max(0.12 * sz2, 0.15), g, g + 6 * sz2, t0, best);
-            if (u < best) { best = u; what = 3; }
-          }
-        }
-      }
-    }
+    if (P && P.data && P.kinds) for (let ki = 0; ki < P.kinds.length; ki++) { const k = P.kinds[ki]; if (k.name === 'pine' || k.name === 'palm' || k.name === 'thorn') this._aimTrees(cam, map, P, k.chunks); }
+    const best = this._tm[0], what = this._what;
     a.hit = hit || what > 0; a.dist = best; a.what = what;
-    a.x = ox + dx * best; a.y = oy + dy * best; a.z = oz + dz * best;
+    a.x = cam.x + cam.dx * best; a.y = cam.y + cam.dy * best; a.z = cam.z + cam.dz * best;
     return a;
   }
-  // The first t in [t0, t1) where a ray meets an upright cylinder (axis at x, z, from y0 to y1), or Infinity
+  // folk: upright capsules, feet to head, each kind its own height; a four-legged body as two uprights along its yaw,
+  // nose and rump (review core-03)
+  _aimFolk(cam, FC) {
+    const T = this._tm, t0 = (cam._d || 0) + 0.3;
+    for (let ci = 0; ci < FC.length; ci++) {
+      const c = FC[ci];
+      if (c.gone) continue;
+      // (numbers only, never an object or undefined in the same expression: a mixed value boxes the number)
+      const sc = c.scale || 1, person = c.kind <= 3, K = c.K, yw = c.yaw === undefined ? 0 : c.yaw;
+      let kh = person ? 1.74 : 1.1; if (K !== undefined && K.h > 0) kh = K.h;
+      const two = !person && kh >= 0.6, n = two ? 2 : 1, hl = two ? 0.45 * kh * sc : 0, fx = Math.sin(yw) * hl, fz = -Math.cos(yw) * hl;
+      const rad = (two ? Math.max(0.2, 0.28 * kh) : person ? 0.3 : Math.max(0.15, 0.4 * kh)) * sc;
+      for (let q = 0; q < n; q++) {
+        const sgn = q === 0 ? 1 : -1, top = c.y + kh * sc * (q === 0 ? 1 : 0.8), best = T[0];
+        this._rayCyl(cam.x, cam.y, cam.z, cam.dx, cam.dy, cam.dz, c.x + fx * sgn, c.z + fz * sgn, rad, c.y, top, t0, best);
+        if (T[1] < best) { T[0] = T[1]; this._what = 1; }
+      }
+    }
+  }
+  // houses: boxes turned by their yaw, walls and roof; fallen ones are rubble, as the sight skips them (review core-04)
+  _aimHouses(cam, FH) {
+    const T = this._tm, t0 = (cam._d || 0) + 0.3;
+    for (let hi = 0; hi < FH.length; hi++) {
+      const h = FH[hi];
+      if (h.cut || h.damage > 0.7) continue;
+      const best = T[0];
+      this._rayBox(cam.x, cam.y, cam.z, cam.dx, cam.dy, cam.dz, h, t0, best);
+      if (T[1] < best) { T[0] = T[1]; this._what = 2; }
+    }
+  }
+  // trees: trunk capsules, from the chunks of one kind near the ray's ground track
+  _aimTrees(cam, map, P, C) {
+    const T = this._tm, t0 = (cam._d || 0) + 0.3, ox = cam.x, oz = cam.z, ch = P.chunk || 64, data = P.data;
+    const ex = ox + cam.dx * T[0], ez = oz + cam.dz * T[0], sx = ex - ox, sz = ez - oz, l2 = sx * sx + sz * sz || 1;
+    for (let n = 0; n < C.length; n += 4) {
+      const cx = C[n + 2], cz = C[n + 3];
+      const tt = Math.max(0, Math.min(1, ((cx - ox) * sx + (cz - oz) * sz) / l2)), qx = ox + sx * tt - cx, qz = oz + sz * tt - cz;
+      if (qx * qx + qz * qz > ch * ch * 0.6) continue;
+      for (let m = C[n], e = C[n] + C[n + 1]; m < e; m++) {
+        const sz2 = data[m * 4 + 2]; if (!(sz2 > 0)) continue;
+        const x = data[m * 4], z = data[m * 4 + 1], g = map.solidAt(x, z), best = T[0];
+        this._rayCyl(ox, cam.y, oz, cam.dx, cam.dy, cam.dz, x, z, Math.max(0.12 * sz2, 0.15), g, g + 6 * sz2, t0, best);
+        if (T[1] < best) { T[0] = T[1]; this._what = 3; }
+      }
+    }
+  }
+  // The first t in [t0, t1) where a ray meets an upright cylinder (axis at x, z, from y0 to y1), or Infinity, into this._tm[1]
+  // (a number returned from a call that is not inlined is boxed: the result goes into a typed array)
   _rayCyl(ox, oy, oz, dx, dy, dz, cx, cz, r, y0, y1, t0, t1) {
+    const T = this._tm; T[1] = Infinity;
     const px = ox - cx, pz = oz - cz, A = dx * dx + dz * dz, B = px * dx + pz * dz, C = px * px + pz * pz - r * r;
-    if (A < 1e-9) return Infinity;
-    const D = B * B - A * C; if (D < 0) return Infinity;
+    if (A < 1e-9) return;
+    const D = B * B - A * C; if (D < 0) return;
     const s = Math.sqrt(D), ta = (-B - s) / A, tb = (-B + s) / A;
     // the side, then the top cap
-    if (ta >= t0 && ta < t1) { const y = oy + dy * ta; if (y >= y0 && y <= y1) return ta; }
-    if (Math.abs(dy) > 1e-6) { const tc = (y1 - oy) / dy; if (tc >= t0 && tc < t1) { const x = px + dx * tc, z = pz + dz * tc; if (x * x + z * z <= r * r) return tc; } }
-    if (ta < t0 && tb >= t0) { const y = oy + dy * t0; if (y >= y0 && y <= y1) return t0; }
-    return Infinity;
+    if (ta >= t0 && ta < t1) { const y = oy + dy * ta; if (y >= y0 && y <= y1) { T[1] = ta; return; } }
+    if (Math.abs(dy) > 1e-6) { const tc = (y1 - oy) / dy; if (tc >= t0 && tc < t1) { const x = px + dx * tc, z = pz + dz * tc; if (x * x + z * z <= r * r) { T[1] = tc; return; } } }
+    if (ta < t0 && tb >= t0) { const y = oy + dy * t0; if (y >= y0 && y <= y1) { T[1] = t0; return; } }
+    return;
   }
   // one slab of a ray-box test, narrowing this._lo .. this._hi (no closure: no garbage)
   _slab(p, d, a, b) {
@@ -1357,13 +1391,17 @@ export class Sword {
     if (u0 > this._lo) this._lo = u0; if (u1 < this._hi) this._hi = u1; return this._lo <= this._hi;
   }
   _rayBox(ox, oy, oz, dx, dy, dz, h, t0, t1) {
+    this._tm[1] = Infinity;
     const c = Math.cos(h.yaw || 0), s = Math.sin(h.yaw || 0);
     // into the house's own frame (x along its width, z its depth)
     const px = ox - h.x, pz = oz - h.z, lx = px * c + pz * s, lz = -px * s + pz * c, ldx = dx * c + dz * s, ldz = -dx * s + dz * c;
-    const hw = (h.w || 4) / 2, hd = (h.d || 4) / 2, y0 = (h.y || 0) - 0.5, y1 = (h.y || 0) + (h.hh || 3) * 1.6;
+    // (a house coming down is lower: smoothstep(0.5, 1, damage) written out, a call would box its number)
+    let dm = 0; const hd0 = h.damage; if (hd0 > 0.5) dm = hd0 >= 1 ? 1 : (hd0 - 0.5) * 2;
+    const low = 1 - 0.7 * dm * dm * (3 - 2 * dm);
+    const hw = (h.w || 4) / 2, hd = (h.d || 4) / 2, y0 = (h.y || 0) - 0.5, y1 = (h.y || 0) + (h.hh || 3) * 1.6 * low;
     this._lo = t0; this._hi = t1;
-    if (!this._slab(lx, ldx, -hw, hw) || !this._slab(lz, ldz, -hd, hd) || !this._slab(oy, dy, y0, y1)) return Infinity;
-    return this._lo;
+    if (!this._slab(lx, ldx, -hw, hw) || !this._slab(lz, ldz, -hd, hd) || !this._slab(oy, dy, y0, y1)) return;
+    this._tm[1] = this._lo;
   }
 
   // The time where (x, z) is, half-planes included: one object, used again by the next call
