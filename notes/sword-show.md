@@ -122,7 +122,11 @@ Requests to sword-core (seen by reading its branch, not needed for the interface
   kind, a flying sword's trail, the tip trail), the tip's pose and the seam: under 1.2 B a frame over 30000 frames
   (noise; the same loop with nothing in it reads 0.2).
 - **Seam side** (same test): 2900 random eyes and lines, 140000 ground points in view: none on the wrong side.
-- **Rehearsals**: `node tools/bench-dry.cjs costs`: ok, errors: none.
+- **Rehearsals**: `node tools/bench-dry.cjs costs`: ok, errors: none; `check`, `check "&benchplace=snow"`, `check
+  "&benchplace=desert"`: errors: none each.
+- **no-compile.js** with a live Sword set on `world.sword` (the figure swinging in realm II, ten light instances of
+  every kind, the seam and grey, four cloud stamps): PASS, 0 creations at every level.
+- **Unit tests** (flight, powers, governor, lod, makerect, bench-costs, move-harness, sword-show.test): all pass.
 
 ## Pictures (notes/sword-show/, 602 x 270)
 
@@ -153,4 +157,3 @@ shoulder in realm II that flies to the hand for each strike; each ability's swin
   it now.
 - The Leveller's arc at large radii was only checked from close (crescent-arc, gold-arc); my wide test views framed it
   off the screen.
-- no-compile.js and the three check rehearsals: see the report.
