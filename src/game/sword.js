@@ -132,6 +132,8 @@ const STEEL = 0, GOLD = 1;
 const QUEUE = 256;                         // events waiting for the next frames
 const B_N = 96, B_M = 32, B_POOL = 65536;  // the floor buckets: 96 x 96 of 32 m, one pool of record numbers
 const FOLD_AT = MAX_RECORDS - 16;          // from here the oldest records are folded (removed on the next frame)
+const RESCUE = 12;                         // how far a body that got into solid ground beside a kerf is put back (m)
+const SAME = F_RELEASED | F_CARVED | F_REALM2 | F_SEAM;     // (flags two records must share to be merged)
 const TAU = 6.283185307179586;
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const wrap = a => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
@@ -270,10 +272,14 @@ export class Sword {
         if (j === i || r[q + R_KIND] !== K_LINE || !(g & F_JOIN_A) || (g & (F_FOLDED | F_PENDING))) continue;
         if (Math.abs(r[q + R_X0] - r[o + R_X1]) > 1e-3 || Math.abs(r[q + R_Z0] - r[o + R_Z1]) > 1e-3) continue;
         if (r[q + R_HALF] !== r[o + R_HALF] || r[q + R_DEPTH] !== r[o + R_DEPTH]) break;
+        // (only records that live alike: the same release, carve, realm and seam, born within 0.5 s unless both are
+        // released already; else j's span would take i's release, fade or hold: review core-10)
+        if ((f & SAME) !== (g & SAME) || (!(f & F_RELEASED) && Math.abs(r[q + R_BORN] - r[o + R_BORN]) > 0.5) || r[q + R_HOLD] !== r[o + R_HOLD]) break;
         const a1 = Math.atan2(r[o + R_Z1] - r[o + R_Z0], r[o + R_X1] - r[o + R_X0]), a2 = Math.atan2(r[q + R_Z1] - r[q + R_Z0], r[q + R_X1] - r[q + R_X0]);
         if (Math.abs(wrap(a2 - a1)) > 2 * Math.PI / 180) break;
-        r[o + R_X1] = r[q + R_X1]; r[o + R_Z1] = r[q + R_Z1];
+        r[o + R_X1] = r[q + R_X1]; r[o + R_Z1] = r[q + R_Z1]; r[o + R_Y] = Math.max(r[o + R_Y], r[q + R_Y]);
         r[o + R_FLAGS] = (f & ~F_JOIN_B) | (g & F_JOIN_B); this.mitre[i * 2 + 1] = this.mitre[j * 2 + 1];
+        if (j === this._fly.last) this._fly.last = i;     // (the flying sword's last segment is now i: review core-13)
         const last = this.count - 1; this._remove(j); if (i === last) i = j;
         i--; break;                                    // (look at the merged record again: it may merge on)
       }
@@ -973,8 +979,8 @@ export class Sword {
       const run = hyp(F.x - F.lx, F.z - F.lz);
       if (run >= step) {
         const half = swarm ? 12 : 0.3, top = swarm ? 1e4 : this._highest(F.lx, F.lz, F.x, F.z) + 3;
-        const prev = F.last;
         const i = this._line(F.lx, F.lz, F.x, F.z, half, F.depth, top, swarm ? F_REALM2 : 0, HOLD[swarm ? 1 : 0], 1e4, swarm ? GOLD : STEEL, player.x, player.z);
+        const prev = F.last;                           // (read after _line: a full list merges and moves records: review core-13)
         if (i >= 0 && prev >= 0 && prev < this.count && this.records[prev * REC + R_KIND] === K_LINE && Math.abs(this.records[prev * REC + R_X1] - F.lx) < 1e-3 && Math.abs(this.records[prev * REC + R_Z1] - F.lz) < 1e-3) this._join(prev, i);
         F.last = i; F.lx = F.x; F.lz = F.z;
         if (swarm) { F.sinceStamp += run; if (F.sinceStamp >= 120) { F.sinceStamp = 0; this._stamp(F.x, F.z, 160, 1.5); } }
@@ -1169,31 +1175,65 @@ export class Sword {
     const g = Math.min(ground, fl), v = ground - (ground - g) * (1 - r[o + R_HEAL]);
     return v < y ? v : y;
   }
-  // A body more than 0.5 m below the rim inside a LINE or SHAFT kerf (half >= 1.2 m) is kept r inside its walls
+  // A body more than 0.5 m below the rim inside a LINE or SHAFT kerf (half >= 1.2 m) is kept r inside its walls and
+  // short of its closed ends. A body that has got into solid ground beside a kerf, however fast it moved (a slow
+  // frame, a dash), is put back inside the nearest one within RESCUE m (review core-05: a swept test, not a point).
   pushOut(x, z, y, r) {
     this.push[0] = 0; this.push[1] = 0;
     if (!this.count) return 0;
+    const g = this._ground(x, z);
+    if (y > g - 0.5) return 0;
     this._buckets();
     const cell = this._bCell, bi = Math.floor(x / cell), bj = Math.floor(z / cell);
     if (bi < 0 || bj < 0 || bi >= B_N || bj >= B_N) return 0;
     const q = bj * B_N + bi, rec = this.records, every = this._bAll[q];
     const a = every ? 0 : this._bOff[q], b = every ? this.count : this._bOff[q + 1];
-    let pushed = 0;
+    let pushed = 0, inside = false;
     for (let n = a; n < b; n++) {
       const i = every ? n : this._bPool[n], o = i * REC, k = rec[o + R_KIND], f = rec[o + R_FLAGS] | 0, half = rec[o + R_HALF];
       if ((k !== K_LINE && k !== K_SHAFT) || half < 1.2 || half <= r || (f & (F_FOLDED | F_PENDING))) continue;
-      if (y > this._ground(x, z) - 0.5) continue;
       if (!this._inSlot(i, x, z)) continue;
+      inside = true;
       if (k === K_SHAFT) {
         const dx = x - rec[o + R_X0], dz = z - rec[o + R_Z0], d = hyp(dx, dz);
         if (d > half - r && d > 1e-4) { const m = d - (half - r); this.push[0] -= dx / d * m; this.push[1] -= dz / d * m; pushed = 1; }
       } else {
         const ax = rec[o + R_X0], az = rec[o + R_Z0], dx = rec[o + R_X1] - ax, dz = rec[o + R_Z1] - az, L = hyp(dx, dz) || 1;
-        const v = (-(x - ax) * dz + (z - az) * dx) / L, lim = half - r;
-        if (Math.abs(v) > lim) { const m = Math.abs(v) - lim, s = v > 0 ? -1 : 1, nx = -dz / L, nz = dx / L; this.push[0] += nx * s * m; this.push[1] += nz * s * m; pushed = 1; }
+        const tx = dx / L, tz = dz / L, u = (x - ax) * tx + (z - az) * tz, v = -(x - ax) * tz + (z - az) * tx, lim = half - r;
+        if (Math.abs(v) > lim) { const m = Math.abs(v) - lim, s = v > 0 ? -1 : 1; this.push[0] += -tz * s * m; this.push[1] += tx * s * m; pushed = 1; }
+        // the closed ends (not joined, not open): kept r short of them
+        if (!(f & (F_INFINITE | F_JOIN_A)) && u < r) { const m = Math.min(r, L / 2) - u; this.push[0] += tx * m; this.push[1] += tz * m; pushed = 1; }
+        if (!(f & (F_INFINITE | F_RAY | F_JOIN_B)) && u > L - r) { const m = u - Math.max(L - r, L / 2); this.push[0] -= tx * m; this.push[1] -= tz * m; pushed = 1; }
       }
     }
-    return pushed;
+    if (inside) return pushed;
+    // in no kerf: is it inside solid ground (below every floor here)? Then back into the nearest kerf (every record:
+    // this happens on the frame of an escape only)
+    if (y >= this.floorAt(x, z, g, true) - 0.5) return 0;
+    let best = RESCUE * RESCUE, px = 0, pz = 0;
+    for (let i = 0; i < this.count; i++) {
+      const o = i * REC, k = rec[o + R_KIND], f = rec[o + R_FLAGS] | 0, half = rec[o + R_HALF];
+      if ((k !== K_LINE && k !== K_SHAFT) || half < 1.2 || half <= r || (f & (F_FOLDED | F_PENDING))) continue;
+      let wx, wz;
+      if (k === K_SHAFT) {
+        const dx = x - rec[o + R_X0], dz = z - rec[o + R_Z0], d = hyp(dx, dz) || 1e-4, R = half - r;
+        if (d <= R) continue;
+        wx = rec[o + R_X0] + dx / d * R; wz = rec[o + R_Z0] + dz / d * R;
+      } else {
+        const ax = rec[o + R_X0], az = rec[o + R_Z0], dx = rec[o + R_X1] - ax, dz = rec[o + R_Z1] - az, L = hyp(dx, dz) || 1;
+        const tx = dx / L, tz = dz / L;
+        let u = (x - ax) * tx + (z - az) * tz, v = -(x - ax) * tz + (z - az) * tx;
+        const lo = f & F_INFINITE ? -Infinity : f & F_JOIN_A ? 0 : Math.min(r, L / 2), hi = f & (F_INFINITE | F_RAY) ? Infinity : f & F_JOIN_B ? L : Math.max(L - r, L / 2), lim = half - r;
+        u = u < lo ? lo : u > hi ? hi : u; v = v < -lim ? -lim : v > lim ? lim : v;
+        wx = ax + tx * u - tz * v; wz = az + tz * u + tx * v;
+      }
+      const m = (wx - x) * (wx - x) + (wz - z) * (wz - z);
+      // (only a body down at this kerf's depth came out of it: one in a hollow the other powers made is left alone)
+      if (m < best && y <= this._floorOf(i, wx, wz, this._ground(wx, wz), true, Infinity) + 1) { best = m; px = wx - x; pz = wz - z; }
+    }
+    if (best >= RESCUE * RESCUE) return 0;
+    this.push[0] = px; this.push[1] = pz;
+    return 1;
   }
 
   // The refined aim (3.7): the camera's ray over carved ground, folk, houses and trees. One object, made once.

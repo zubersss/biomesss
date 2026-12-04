@@ -650,8 +650,10 @@ export class Engine {
     const L = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
     if (L < 1e-3) return;                                         // no line: the whole screen
     const ux = (x1 - x0) / L, uz = (z1 - z0) / L, M = cam.viewProj, s = this._seamTmp ??= new Float64Array(16);
+    // (the far side: for a stop, the stopped side the core's order of the ends names, n = (-(z1-z0), x1-x0), wherever
+    // the player has walked since; for the rift, the side away from the player now: review show-1)
     let nx = -uz, nz = ux;
-    if ((pl.x - x0) * nx + (pl.z - z0) * nz > 0) { nx = -nx; nz = -nz; }
+    if (shift > 0 && (pl.x - x0) * nx + (pl.z - z0) * nz > 0) { nx = -nx; nz = -nz; }
     const rift = shift > 0, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, E = 2e4;
     let ax = rift ? x0 : mx - ux * E, az = rift ? z0 : mz - uz * E, bx = rift ? x1 : mx + ux * E, bz = rift ? z1 : mz + uz * E;
     const W = seamW, eps = SEAM_EPS;

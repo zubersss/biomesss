@@ -151,6 +151,7 @@ function problem(e) {
 }
 
 const heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);     // (cuts included: the aim falls into them)
+around.heightAt = heightAt;           // (flight's floor too: over a levelled hill, down into a cleft: review core-06)
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
 async function play(placeId) {
