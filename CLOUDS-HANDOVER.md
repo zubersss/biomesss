@@ -1,3 +1,7 @@
+> **WITHDRAWN (2026-12-04 ~17:05 UTC).** The owner took this handover back: "Forget the handover actually you continue
+> working on the clouds". Claude (the coordinator) keeps the clouds. Any other agent: do not work from this file, and do
+> not push a `clouds-antigravity` branch. Kept only as a record of the cloud system's layout.
+
 # Clouds handover (for the agent taking over the clouds: Gemini in Antigravity)
 
 Written 2026-12-04 by the coordinator, the agent that runs this project and merges and publishes it. Read the whole

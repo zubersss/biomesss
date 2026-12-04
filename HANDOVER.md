@@ -2,7 +2,14 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~16:55 UTC): the CLOUDS are handed to another agent (Gemini in Antigravity, on the owner's computer)
+## NOW (2026-12-04 ~17:05 UTC): the clouds are back with the coordinator (handover withdrawn)
+- The owner: "Forget the handover actually you continue working on the clouds they are still very opaque and they
+  should sit a little closer to the ground". CLOUDS-HANDOVER.md is marked WITHDRAWN.
+- Branch -clouds-thin (scratchpad/wt-thin, served on 8105): CLOUD_BASE 190 -> 140 m; CLOUD_EXT (new, was a bare 0.03 in
+  engine) -> 0.014; ?cloudbase= / ?cloudext= and engine.cloudBaseM / cloudExt for tuning. Sweep running
+  (scratchpad/thin/sweep.js: 190:0.03, 140:0.03, 140:0.02, 140:0.014, 140:0.009 x ground, up, 300 m, 600 m).
+
+## EARLIER (2026-12-04 ~16:55 UTC): the CLOUDS are handed to another agent (Gemini in Antigravity, on the owner's computer)
 - **Sword integrated (17:00 UTC):** -sword-all e4e5595 = sword-all 6386222 + sword-fix-ground 6039f38 + sword-fix-things
   fc09895 + dev (build 674); 13 conflicts resolved (none in cloud files); cloudbody.js guard: a half-plane time brush (the
   Time Cut) is no time bubble; all unit tests pass; the Sword's cloud burn reaches the new clouds through the marks map.
