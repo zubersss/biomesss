@@ -58,3 +58,20 @@ All three designs agree on the core, and that is what is built:
 Open (to decide in step 2, after the judges and the search reports): replace the air box C by the body or keep it
 beside (now: beside, C feeds the body); keep the marks map as source/sink or move the marks onto seeds (now: kept);
 far sky: the seed-map columns (now) or the puffs.
+
+## Step 1: the march of the volume (stand-in rule: the cloud is what the seeds want), measured
+Prairie, software GPU, ms a run (median of 24 frames), same views as Before; the band took 30 steps here (the new
+table VOL_STEPS = 24/18/14/10 came after):
+
+| view | pass: clouds old -> new | cloud history old -> new | sim: cloud body (new, every frame) | sim: cloud seeds (new, every 4th) |
+|---|---|---|---|---|
+| ground | 311.6 -> 59.8 | 44.5 -> 21.5 | 16.3 | 16.4 |
+| up | 418.9 -> 89.3 | 44.3 -> 22.1 | 16.5 | 15.7 |
+| 300 m | 454.2 -> 86.0 | 47.7 -> 22.6 | 16.6 | 16.9 |
+| inside | 234.9 -> 82.0 | 49.3 -> 20.9 | 16.5 | 16.3 |
+| down from 1000 m | 310.1 -> 72.4 | 45.2 -> 20.2 | 16.4 | 16.1 |
+
+The march costs a fifth to a quarter of the old one in every view, and no more under the base than elsewhere. The
+shadow (inside the history pass) is one read a texel now. The old air box stage still runs (it feeds the body).
+Pictures: notes/clouds-new/step1-prairie-ground.jpg, -a300.jpg, -above.jpg (heaps with flat grey bases and lit tops,
+the far sky from the seed map beyond 3 km).
