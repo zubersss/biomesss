@@ -1694,6 +1694,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // (per square metre fewer the wider it is: a whole field of them read as a pale disc laid on the land)
         else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1 * clamp(12.0 / max(b.p.z, 1.0), 0.02, 1.0); }
       }
+      // (motes of growth only where it is still growing: they glitter at the spreading front and die away as the flowers
+      // fill in; left on over a field in full bloom they read as a pale disc laid on the land)
+      if (motes > 0.0) { motes *= 1.0 - smoothstep(0.3, 0.75, textureSampleLevel(tB, sLin, uv, 0.0).x); }
       // a ring of force raises dust as it runs; a portal glitters at its rim; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
       if (U.portal[0].w > 0.0) {
