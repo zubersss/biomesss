@@ -505,9 +505,10 @@ function frame(t, interval) {
   // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back
   if (folk) {
     const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap }); pageW[1] = performance.now() - tFolk;
-    // (a new fog bank up to 400 m across: those near it stop and puzzle at it, once; wider is weather. Strange only,
+    // (a new fog bank up to 400 m across: those near where it was cast (a sent one rolls in there) stop and puzzle at
+    // it, once; wider is weather. Strange only,
     // never the player's doing: harm 0 and not from the player's body, so nobody blames the player for it)
-    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = p.x; bankWhat.z = p.z; bankWhat.r = p.r; folk.happened(bankWhat); } }
+    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = powers.reticle.x; bankWhat.z = powers.reticle.z; bankWhat.r = p.r; folk.happened(bankWhat); } }
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }

@@ -96,6 +96,7 @@ const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mi
 export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, tap: 0.75, rim: 0.35, rimMost: 250, rimSent: 100, front: 1.5, lead: 150,
   clears: 2, open: 2, shut: 0.15, dense: 0.066, denser: 0.154, deep: [15, 30], felt: 0.3 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
+const WHOLE_HINT = {};                           // a form's name with ' · whole map', made once each
 const WIDE_CLOCK = [40, 250];                    // bent time this wide (m) begins to turn the world's one clock too, and to show less strongly; this wide, in full
 const rnd = () => Math.random();
 // a power's area: full strength over its inner half, nothing at its rim (as the simulation has it)
@@ -152,7 +153,6 @@ export class Powers {
     this._chain = null;                       // bolts striking one after another along a line
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
     this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
-    this._over = new Float32Array(BANK.most).fill(-1);   // the eye's height over each bank's ground, eased (see wideFog)
     this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
   }
   setMap(map) { this.map = map; }
@@ -177,7 +177,7 @@ export class Powers {
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
-    this._banks.length = 0; this._bank = null; this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0); this._over.fill(-1);
+    this._banks.length = 0; this._bank = null; this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
@@ -318,7 +318,7 @@ export class Powers {
     // (one that was fading is taken up as thick as it shows now: nothing jumps)
     if (p) { p.d = this._shown(p); p.life = Math.max(p.life, life); p.T = p.life; }
     else {
-      p = { x, z, r, d: 0, want: 0, rate: BANK.grow, vx: 0, vz: 0, life, T: life, whole, sent, front: false, held: false, go: 0, lim: 0, next: 0 };
+      p = { x, z, r, over: -1, d: 0, want: 0, rate: BANK.grow, vx: 0, vz: 0, life, T: life, whole, sent, front: false, held: false, go: 0, lim: 0, next: 0 };
       if (this._banks.length >= BANK.most) {
         let k = 0; for (let i = 1; i < this._banks.length; i++) if (this._shown(this._banks[i]) < this._shown(this._banks[k])) k = i;
         this._banks.splice(k, 1);
@@ -432,22 +432,25 @@ export class Powers {
   // its top; seen from outside, a bank lies on its own ground: the eye's height is taken over the ground at the
   // bank's nearest point, so a bank down in a valley, seen from the cliff over it, is not a column up to the eye.)
   wideFog(m, ex, ey, ez, heightAt, dt = 1 / 30) {
-    const B = this.banks, I = this.bankIn, O = this.clears, E = this._over; let any = false;
+    const B = this.banks, I = this.bankIn, O = this.clears; let any = false;
     for (let k = 0; k < BANK.most; k++) {
       const o = k * 4, t = B[o + 3], r = B[o + 2], q = r > 0 ? I[k] / r : 0;
       m[o] = B[o]; m[o + 1] = B[o + 1]; m[o + 2] = r;
       m[o + 3] = t > 0 ? (BANK.dense + BANK.denser * (1 - smoothstep(50, 250, r))) * t * t : 0;
       m[8 + k * 2] = 1 / Math.max(1 - q * q, 1e-3); m[9 + k * 2] = I[k];
-      m[20 + k] = 0; m[22 + k] = 0;
-      if (!(t > 0)) { E[k] = -1; continue; }
+      m[20 + k] = 0; m[22 + k] = 0; m[25 + k] = -1e6;
+      const p = this._banks[k];
+      if (!(t > 0) || !p) continue;
       any = true;
       const deep = clamp(0.2 * r, BANK.deep[0], BANK.deep[1]), dx = ex - B[o], dz = ez - B[o + 1], d = hyp(dx, dz), f = d > r ? r / d : 1;
       // (the eye's height over the bank's ground, eased over about a second: the eye swinging over a drop or a flyer
       // crossing a ridge would otherwise turn the fog on and off over the whole screen in one frame)
       const now = Math.max(ey - heightAt(B[o] + dx * f, B[o + 1] + dz * f), 0);
-      E[k] = E[k] < 0 ? now : E[k] + (now - E[k]) * Math.min(1, dt * 2.5);
-      const over = E[k];
+      // (kept with the bank, not its slot: a bank moved to the other slot keeps its own)
+      p.over = p.over < 0 ? now : p.over + (now - p.over) * Math.min(1, dt * 2.5);
+      const over = p.over;
       m[20 + k] = Math.max(0, 1 - deep / Math.max(over, 0.01)); m[22 + k] = Math.max(deep - over, 0);
+      m[25 + k] = ey - over + deep;              // (the fog's top over the bank's ground near the eye, a height)
     }
     for (let k = 0; k < BANK.clears; k++) {
       const o = k * 4, q = 12 + o, kk = O[o + 3]; let take = 0;
@@ -465,7 +468,9 @@ export class Powers {
     for (const q of this._clears) if (q.by === by) c = q;
     if (!c) for (const q of this._clears) if (!c && q.by < 0) c = q;
     if (!c) return;
-    c.by = by; c.x = x; c.z = z; c.r = r; c.on = true; c.k = Math.min(much, c.k + BANK.open * dt);
+    // (opened once a frame, however many banks the power stands in)
+    if (!c.on) c.k = Math.min(much, c.k + BANK.open * dt);
+    c.by = by; c.x = x; c.z = z; c.r = r; c.on = true;
   }
   // Each puff is carried by the wind and worked on by every power near it, then written out for the picture.
   _mist(dt) {
@@ -762,7 +767,7 @@ export class Powers {
         }
         this._plife = PORTAL.life;
       }
-      hint = this.form + (whole && (i === TIME || i === MIST) ? ' · whole map' : '');
+      hint = whole && (i === TIME || i === MIST) ? (WHOLE_HINT[this.form] ??= this.form + ' · whole map') : this.form;   // (made once each)
     }
     if (!gathering) hole.charge = 0;
     if (c.released && i >= 0) {
@@ -848,7 +853,7 @@ export class Powers {
         a[7] += p.grow * sdt;
         // (time stopped shows less and less over its last moments: it is about to run again)
         this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]); p.t -= sdt;
-        if (!hint && a[3] === 16 && p.keep) hint = 'Time stopped' + (a[2] > 5e4 ? ' · whole map' : '');
+        if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? 'Time stopped · whole map' : 'Time stopped';
       } else this._clear(p.slot);
     }
     // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off

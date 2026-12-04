@@ -79,7 +79,8 @@ struct Frame {
   // hides a metre at its middle. 5: x, y for each bank, the share of a line of sight to the ground that runs above
   // its fog (0: the eye is in it, or level with it); z, w for each bank, how far its top stands over the eye (m; 0:
   // the eye is above it). 6: x time bent over a wide area, for the sky's look (which, and how strongly as the part
-  // after the point, as in times; 0: none). (A bank is always in slot 0 before one is in slot 1.)
+  // after the point, as in times; 0: none); y, z for each bank the height of its fog's top near the eye (m; far
+  // below when none). (A bank is always in slot 0 before one is in slot 1.)
   mist : array<vec4f, 7>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
@@ -358,14 +359,21 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.mist[0].w > 0.0) {
     // (a line of sight that climbs leaves the fog once it has risen past the fog's top over the eye, F.mist[5].z, .w:
     // so a far ridge seen through a bank is hazed as the sky above it is, not cut out white; the sky's own line ends so)
-    let a = max(dot(rd.xz, rd.xz), 1e-5); let ta = F.mist[5].x * dist; let tb = F.mist[5].y * dist; let k = F.mist[2];
-    let up = 1.0 / max(rd.y, 0.02);
+    // (and from above the fog, a line coming down enters it no sooner than it has sunk to the fog's top, F.mist[6].y,
+    // .z: a flyer, a bird or smoke over a fogged valley is not fogged as if it stood on the ground. Each start is kept
+    // at most its end: clamp with its low end over its high end is not the same on every GPU)
+    let a = max(dot(rd.xz, rd.xz), 1e-5); let k = F.mist[2];
+    let up = 1.0 / max(rd.y, 0.02); let down = 1.0 / max(-rd.y, 1e-3);
+    let ta0 = max(F.mist[5].x * dist, select(0.0, (ro.y - F.mist[6].y) * down, rd.y < 0.0));
+    let tb0 = max(F.mist[5].y * dist, select(0.0, (ro.y - F.mist[6].z) * down, rd.y < 0.0));
     let ea = select(dist, min(dist, max(F.mist[5].z, 0.0) * up), rd.y > 0.0); let eb = select(dist, min(dist, max(F.mist[5].w, 0.0) * up), rd.y > 0.0);
+    let ta = min(ta0, ea); let tb = min(tb0, eb);
     let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
     var wide = (k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea) - (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea)) * F.mist[0].w;
     if (F.mist[1].w > 0.0) { wide += (k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb) - (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb)) * F.mist[1].w; }
     if (F.mist[3].w + F.mist[4].w > 0.0) {
-      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, ta, ea) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, ta, ea) * F.mist[4].w;
+      let tc = min(ta, tb); let ec = max(ea, eb);   // (a clearing may lie in either bank: the widest stretch of the two)
+      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, tc, ec) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, tc, ec) * F.mist[4].w;
     }
     tau += max(wide, 0.0);
   }
