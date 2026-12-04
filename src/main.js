@@ -102,6 +102,7 @@ let portalWait = 0;           // a moment after passing through a doorway of spa
 // crosses (or, failing that, a few seconds), and is carried then. viaT: how long it has waited.
 const portalSide = [NaN, NaN], camSide = [NaN, NaN]; let portalGen = -1, camVia = -1, viaT = 0;
 const airPoint = { on: false, cloud: false, x: 0, y: 0, z: 0, dist: 0 };      // (the aim in the air: game/airaim.js)
+powers.air = airPoint; world.skyB = powers.skyB;     // (the aim in the air, and the sky brush the clouds read: air-aim)
 const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: undefined, speed: 0, altitude: 0 };   // (the player as the camera follows them meanwhile)
 // What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
 // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
@@ -547,16 +548,18 @@ function frame(t, interval) {
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
-  const moveTo = (x, z, how) => {
+  const moveTo = (x, z, how, y) => {
     camVia = -1; camera.wallK = -1;        // (a blink ends the camera's following through a doorway: it is snapped to the player below)
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
     if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw); player.vx = vx; player.vy = vy; player.vz = vz;
     if (flying) { player.flying = true; player.onGround = false; }       // (a flyer keeps flying)
+    // (a blink to a point in the air: there, flying)
+    if (y !== undefined && y > player.y + 3) { player.flying = true; player.onGround = false; player.y = y; player.vy = 0; }
     camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1);
   };
-  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z, 'blink'); events.mark('blink'); }
+  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z, 'blink', powers.blink.y); events.mark('blink'); }
   // a fall of 8 m into the Sword's open rift: out at its far end, 10 m above the ground there
   { const out = sword.riftFall(player.x, player.y, player.z); if (out) { moveTo(out[0], out[1], 'portal'); player.y = map.solidAt(player.x, player.z) + 10; player.onGround = false; events.mark('through the rift'); } }
   portalWait = Math.max(0, portalWait - dt);
