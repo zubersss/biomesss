@@ -66,3 +66,14 @@ tools/tests/fine-fade.js (prairie, calm and dry: local wind 4.1 m/s, every stage
 
 The software GPU rounds stores to nearest: on it the old prints never fade and the grass trail sticks at 0.659 for
 good, exactly as the plan foresaw. The new build follows the design's curves.
+
+### Timings, ports 1 and 2 (software GPU, prairie start, 40 drawn frames, each build alone; median / min ms a run)
+| stage | 509 | + port 1 | + port 2 |
+|---|---|---|---|
+| grass near | 9.24 / 7.55 | 9.51 / 7.85 (+2.9 %) | 9.09 / 7.35 |
+| flowers near | 7.37 / 5.67 | 7.38 / 5.82 (+0.2 %) | 7.04 / 5.70 |
+| giants near | 3.43 / 2.70 | 3.44 / 2.82 | 3.34 / 2.82 |
+| fine detail | 20.88 / 15.80 | 20.85 / 15.85 | 22.03 / 17.99 (+5.7 % / +13.5 %) |
+Stages nobody touched moved by -14 % .. +9 % between the same runs (gravity, light, flowers), so port 1 is within
+noise. Port 2's fine detail is at the edge of it on the median and past it on the minimum: a warning, re-timed below.
+(An early run made with two browsers at once read every stage about 2x and was thrown away: time alone.)
