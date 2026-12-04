@@ -47,6 +47,13 @@ const SC = {
   off: async () => { await run(6); sim.off.add('water depth'); sim.off.add('ground state'); await run(6); sim.off.delete('water depth'); sim.off.delete('ground state'); await run(14); },
   sched: async () => { const k0 = sim.wantSchedule; sim.setSchedule((k0 + 2) % 3); await run(12); B({ kind: 3, x: drySpot[0], z: drySpot[1], r: 12, s: 2 }); await run(6); B(); sim.setSchedule(k0); await run(14); },
   shift: async () => { await run(8); sim.shift(384, 0); await run(16); },
+  // the wide water and ice: rain from the sky over 300 m and over the whole map (a brush of kind 7: it reaches the
+  // ground through the sky's rain map, every 4th step), a flood driven across 300 m, a freeze of 400 m (thin ice on
+  // the land, snow falling in it)
+  skyRain: async () => { B({ kind: 7, x: drySpot[0], z: drySpot[1], r: 300, s: 0.02 }); await run(12); B(); await run(14); },
+  skyRainAll: async () => { B({ kind: 7, x: size / 2, z: size / 2, r: 1e5, s: 0.006 }); await run(12); B(); await run(14); },
+  flood: async () => { B({ kind: 3, x: wetSpot[0], z: wetSpot[1], r: 300, s: 0.02, dx: 0.45, dz: 0 }); await run(12); B(); await run(14); },
+  wideIce: async () => { B({ kind: 5, x: wetSpot[0], z: wetSpot[1], r: 400, s: 0.3, mode: 1, last: 0.06, y: 2 }); await run(12); B(); await run(14); },
 };
 const want = (q.get('ab') || Object.keys(SC).join(',')).split(',').filter(s => SC[s]);
 if (!g.stream) { const i = want.indexOf('shift'); if (i >= 0) want.splice(i, 1); }

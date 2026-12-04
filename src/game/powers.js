@@ -585,6 +585,9 @@ export class Powers {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
         if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
         else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
+      } else if (i === WATER && this.form === 'Rain' && this.charge > 0.15) {
+        // a rain let go does not stop dead: it eases off over three seconds
+        this._pulse(3.0, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
       } else if (i === TIME && (this.form === 'Slow time' || this.form === 'Fast forward')) {
         // slow or fast time let go comes back to the usual pace over a second
         const slow = this.form === 'Slow time', s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;
