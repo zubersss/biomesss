@@ -645,13 +645,15 @@ struct ShOut { @location(2) shade : vec4f }
 // idea only, written anew here): a map one tile of the weather map across (EDIT_N texels of EDIT_TEXEL m), laid in
 // world metres after the clouds' drift, so a mark drifts away with the clouds it was made in. x: how much of the cloud
 // has been burnt or cleared away, y: how much cloud has been gathered (both 0..1). The engine paints it while it holds
-// anything (every frame while a power is at it, every other frame while it only heals; see Engine._cloudEdits): each
-// texel fades (EU.k: x the share kept, y a further amount taken: a mark at its fullest is gone two minutes or so after
-// the power stops; z the number of stamps) and takes what the stamps add. A stamp (two vec4: x, z in the map's metres, radius m, - | burn, gather,
-// heal per pass at its middle, -) is a power reaching the clouds over it: heat and flame burn, a crush (sinking air)
-// clears, the black hole swallows; a lift and called rain gather cloud; time rewound heals. Gathering fills a burnt
-// hole first, and burning takes gathered cloud first. Values under 1/256 are let go (stored as 0), so the engine knows
-// when the map is empty again (its bound on the largest value falls under that) and stops reading it.
+// anything (every frame while a power is at it, four times a second while it only heals; see Engine._cloudEdits):
+// each texel fades (EU.k: x the share kept, y a further amount taken: a mark at its fullest is gone two minutes or so
+// after the power stops; z the number of stamps) and takes what the stamps add. A stamp (two vec4: x, z in the map's
+// metres, radius m, - | burn, gather, heal this painting at its middle, -) is a power reaching the clouds over it:
+// heat and flame burn, a crush (sinking air) clears, the black hole swallows; a lift and called rain gather cloud;
+// time rewound heals. Gathering fills a burnt hole first, and burning takes gathered cloud first.
+// A texel no stamp reaches is stored as a whole number of 1024ths, rounded down: exact in a 16-bit float, so the
+// engine's own bound on the largest value in the map holds, and when that bound reaches 0 the map is known to be
+// empty and the clouds stop reading it.
 export const CLOUD_EDIT = /* wgsl */`
 struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
 @group(0) @binding(0) var tOld : texture_2d<f32>;
@@ -665,11 +667,13 @@ struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
   var e = max(textureLoad(tOld, tx, 0).xy * E.k.x - E.k.y, vec2f(0.0));
   let x = (vec2f(tx) + 0.5) * ${EDIT_TEXEL}.0;
   let n = i32(E.k.z);
+  var touched = false;
   for (var i = 0; i < n; i++) {
     let a = E.s[i * 2]; let b = E.s[i * 2 + 1];
     var d = x - a.xy; d -= ${EDIT_N * EDIT_TEXEL}.0 * round(d / ${EDIT_N * EDIT_TEXEL}.0);    // (the map repeats)
     let f = 1.0 - smoothstep(0.3, 1.0, length(d) / max(a.z, 1.0));
     if (f <= 0.0) { continue; }
+    touched = true;
     let burn = min(b.x * f, 1.0); let gather = min(b.y * f, 1.0);
     // (each takes from the other before it adds to its own)
     let eat = min(burn, e.y); let fill = min(gather, e.x);
@@ -677,7 +681,7 @@ struct EU { k : vec4f, s : array<vec4f, ${EDIT_STAMPS * 2}> }
     e *= 1.0 - min(b.z * f, 1.0);
   }
   e = clamp(e, vec2f(0.0), vec2f(1.0));
-  e = select(e, vec2f(0.0), e < vec2f(1.0 / 256.0));
+  if (!touched) { e = floor(e * 1024.0) / 1024.0; }
   return vec4f(e, 0.0, 1.0);
 }
 `;

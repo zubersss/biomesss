@@ -652,9 +652,9 @@ export class Engine {
   }
 
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
-  // over it this frame, and whether the map is painted this frame (every frame while a power is at it, every other
-  // one while it only heals, never while it is empty). Returns whether the clouds read it this frame. Rates are per
-  // second at a stamp's middle, made per painting by the seconds since the last one.
+  // over it this frame, and whether the map is painted this frame (every frame while a power is at it, four times a
+  // second while it only heals, never while it is empty). Returns whether the clouds read it this frame. Rates are
+  // per second at a stamp's middle, made per painting by the seconds since the last one.
   _cloudEdits(scene, u, wx, wz) {
     const ed = this.cloudEdit, d = this.editUBO.data, b = scene.world.brushes;
     ed.n = 0; ed.sb = 0; ed.sg = 0; ed.run = false;
@@ -681,16 +681,21 @@ export class Engine {
     const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
     const st = this.skyFx.storm; if ((scene.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
     const dt = scene.world.dt || 1 / 30;
-    if (!ed.live && ed.n === 0) { ed.acc = 0; return false; }
-    ed.acc = Math.min(ed.acc + dt, 0.25);
-    if (ed.n === 0 && (this.frameNo & 1)) return ed.live;
-    // paint: what fades (as the shader does it, the same to the bounds), what the stamps add
-    const a = ed.acc, keep = Math.exp(-a / 90), lose = a / 300;
-    d[0] = keep; d[1] = lose; d[2] = ed.n; d[3] = 0;
+    if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; return false; }      // (empty, and nothing adds to it)
+    ed.acc = Math.min(ed.acc + dt, 0.5);
+    if (ed.n === 0 && ed.acc < 0.25) return ed.live;
+    // paint: what fades, what the stamps add; and the same to the bounds on the largest burn and gather in the map
+    // (from the numbers the shader gets, as 32-bit floats, and a little over: its own rounding; a texel under a
+    // stamp is stored rounded to the nearest 16-bit float, up to 1/2048 more)
+    const a = ed.acc;
+    d[0] = Math.exp(-a / 90); d[1] = a / 300; d[2] = ed.n; d[3] = 0;
     for (let i = 0; i < ed.n; i++) { const k = 4 + i * 8; d[k + 4] *= a; d[k + 5] *= a; d[k + 6] *= a; }
-    ed.bx = Math.min(1, Math.max(0, ed.bx * keep - lose) + ed.sb * a); ed.by = Math.min(1, Math.max(0, ed.by * keep - lose) + ed.sg * a);
+    const slack = ed.n ? 1 / 2048 : 0;
+    ed.bx = ed.bx > 0 ? Math.max(0, ed.bx * d[0] - d[1] + 1e-6) : 0; ed.by = ed.by > 0 ? Math.max(0, ed.by * d[0] - d[1] + 1e-6) : 0;
+    if (ed.bx > 0 || ed.sb > 0) ed.bx = Math.min(1, ed.bx + ed.sb * a + slack);
+    if (ed.by > 0 || ed.sg > 0) ed.by = Math.min(1, ed.by + ed.sg * a + slack);
     ed.acc = 0; ed.run = true;
-    ed.live = ed.bx >= 1 / 256 || ed.by >= 1 / 256;
+    ed.live = ed.bx > 0 || ed.by > 0;
     this.device.queue.writeBuffer(this.editUBO, 0, d);
     return ed.live;
   }
