@@ -88,3 +88,13 @@ afterwards. Standing knee-deep (0.6 m) in the prairie pond, sun behind the eye, 
 - Counts: +2 fine-window reads per water pixel inside the fine window, +2 noise reads where the caustics show within
   about 3-6 m of the eye (pxK > 0), all inside branches that dry ground and far water skip. No new binding.
 - Left: the rain flicker check and re-tuning after port 3 (the Water's rain needs wide-water-ice).
+
+## Port 2. Puddles in the ground's small dips
+
+Built as written in the plan (painted.js): the weight wAmt worked out once at the start of the water branch, and the
+veil line `col = mix(col, wc, wAmt * (1.0 - ice));`. Written before storm and wide-water-ice landed (their code is
+not needed, only their tests): the storm ship gate is still to run.
+- ground-gates.js in one page against port 4's source (?ab=/src4): prairie and desert, ground view, 300 m and
+  1000 m: 100 % identical (window, edge and beyond); reads on the window path unchanged.
+- Timing (water-cost.js, port 4 build against port 2, alternating): pond 429 / 408 / 412 / 407 ms, dry 428 / 395 /
+  422 / 382 ms. No rise in the dry view (if anything lower: the software GPU's compiler, not a real saving to count on).
