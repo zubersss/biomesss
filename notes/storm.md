@@ -4,6 +4,58 @@ Branch `ccr-b27f577a-uc4k9k-storm`. Carried on from the stopped session's recove
 (tools/workflows/salvage/storm/, applied on e0f4655, merged with build 479). Its decisions stand unless named
 below under "Changed from the recovered work".
 
+## What the Storm power does now (for the owner)
+
+- The fifth button is now **Storm** (a cloud with a bolt). Its size slider runs from 4 m to 1500 m, then the whole map.
+- **Held still**: a storm builds where you aim, as large as the slider says. The longer you hold it, the stronger it
+  gets (full after five seconds; the ring around the pad shows how strong). Cloud gathers and darkens above it, rain
+  falls under it, the ground under it gets darker and wet, bolts strike in it, and gusts blow (strong enough to tear
+  petals and seeds off the flowers).
+- **Let go**: the storm stays and lives on by itself. A storm built to full lives about two minutes, and one let go at
+  once lives 45 seconds. It weakens over the last part of its life and drifts slowly with the wind. It keeps raining,
+  striking and gusting, so you can make one, walk away, and make another. Up to three stand at once; a fourth replaces
+  the one nearest its end. Hold the power again where a storm stands and you take hold of that storm and build it up.
+  Other powers reach it: a wind carries it, while a gale, strong heat, a crush, a slam, a wide freeze and the black
+  hole wear it down. A lift, a gather, a great whirl and wide rain feed it. Slowed time makes it last longer, and
+  rewound time ends it in seconds. The menu's Reset clears them all.
+- **Whole map**: one storm over everything: a dark sky, rain everywhere (snow in the snow place), the light low,
+  bolts all round you, and gusts over the whole map.
+- **Slid**: chain lightning, as before (bolts one after another from the aim the way you slide, up to 200 m).
+- **Tapped**: one bolt at the aim, as before.
+- Sizes: at 50 m it is a local shower about 100-200 m across with a few bolts. At about 300 m it is a real storm over
+  the area you stand in. At 1500 m it covers a large part of the map, and the whole map covers everything. Rain is
+  about 0.5 mm a second at every size from about 300 m up (heavy rain: puddles in hollows over its life, not a flood).
+  Thunder fades with distance up to 3 km.
+
+Pictures (small, notes/storm/): p50-free (50 m, let go), p300-free (300 m), pwhole-free (whole map, prairie),
+swhole-free (whole map, snow: a snowstorm), d300-held (desert, 300 m), pslid-slid (chain lightning).
+
+## What the owner's Quick check should show
+
+In the stage "lightning, mist, bloom, time and space at the pond" the first cast is now a 30 m storm held 5 s. It
+rains over the pond and goes on striking for the rest of that stage. The benchmark ends it as it moves on, so the
+flight that follows is as before. Nothing else in the run changes.
+
+## Risks for the phone
+
+- The CLOUDS stage (per voxel) and SKY2D (per column) each gained four flat `areaOf` (no loop, no branch). Software
+  timings showed no rise, but a phone compiler can differ, so watch "sim: clouds" in the next Costs run.
+- A storm lives up to two minutes, and so do its costs: the marked cloud forms (+9 % march, +23 % history pass),
+  one marks painting every other frame, its gust wind (the whole map's over all of the window), and wet ground under
+  its rain (the whole map's wakes every water tile, as a whole-map Water rain does). No new governor knob: the
+  simulation and particle knobs already shed these.
+- Up to three gust pulses are held for minutes (see Review).
+
+## Not finished
+
+- Pictures of every form at every size in all three places: taken were 50 m, 300 m and whole map in the prairie,
+  300 m in the desert, whole map in the snow, chain lightning and a bolt in the prairie. Not taken: 1500 m, and the
+  desert and snow at the other sizes.
+- With the present clouds, a storm of a few hundred metres still shows a mostly blue sky beside its grey tower (the
+  desert most of all). A sky-wide dark comes only with the whole-map storm. The new clouds (clouds-new) can read
+  the storm list and do better.
+- A no-compile run with storms cast during it (the storm adds no pipeline: only uniforms and figures).
+
 ## Interface for the clouds
 
 Fixed 2026-12-04 (this is what clouds-new reads; changes after this date will be announced to the coordinator).
