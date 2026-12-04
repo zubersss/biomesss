@@ -157,3 +157,12 @@ shoulder in realm II that flies to the hand for each strike; each ability's swin
   it now.
 - The Leveller's arc at large radii was only checked from close (crescent-arc, gold-arc); my wide test views framed it
   off the screen.
+
+## With sword-core merged (a3a7a64)
+
+Its src/game/sword.js replaces the stand-in (the shared head checked identical to sword-common.txt). Unit tests
+(sword, flight, powers, governor, lod, makerect, bench-costs, move-harness, sword-show.test) pass. still-ab with the
+Sword not chosen: the 3D picture identical to the development branch (only the build label and sword-core's new
+Sword button differ). Driven through the real interface (touch.setSword, taps on the pad): with-real-core.jpg shows
+realm I chosen, a One Line tap (the slash), realm II chosen (the blade floating), the realm-II intent (grey), the
+strike and the Space Cut's rift. The draw-line stand-in after the streaks stays until sword-ground lands.
