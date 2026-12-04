@@ -206,7 +206,7 @@ Branch ccr-b27f577a-uc4k9k-sword-fix-things, cut from -sword-all fd9fc66. All 16
 - **things-8** Folk hiding in a house that is cut are cut with it.
 - **things-10** A level plane is never moved (a cut at the ankles stays at the ankles).
 - **things-11** Level stumps draw only their trunk and roots (the first indices of each tree mesh): the desert's palm
-  stump draws 216 indices, not its whole 1185. Pieces in flight (at most 2048) still draw the whole mesh; the cut twin
+  stump draws 261 indices, not its whole 1185 (a pine's 81 of 186, a thorn's 75 of 264). Pieces in flight (at most 2048) still draw the whole mesh; the cut twin
   keeps the trees' let-go, so far ones collapse before raster. No CPU view cull of the rows (they are written only
   when they change); left as is.
 - **integration-03** engine passes the counter: `this.plants.drawCut?.(mp, c)` (one line in engine.js).
