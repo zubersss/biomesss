@@ -20767,21 +20767,35 @@ var BEAR = 17;
 var BIRD = 18;
 var SHEEP = 19;
 var KINDS = {
-  [VILLAGER]: { person: true, h: 1.7, walk: 1.3, run: 5, knock: 20, hp: 1, react: "flee", shy: 0 },
-  [CHILD]: { person: true, h: 1.15, walk: 1.2, run: 4.2, knock: 14, hp: 0.7, react: "flee", shy: 0 },
-  [SPEAR]: { person: true, h: 1.75, walk: 1.4, run: 5.6, knock: 23, hp: 1.5, react: "fight", shy: 0, reach: 2.5, armed: true },
-  [ARCHER]: { person: true, h: 1.72, walk: 1.4, run: 5.4, knock: 21, hp: 1.1, react: "fight", shy: 0, range: [16, 40], armed: true },
-  [DEER]: { h: 1.5, walk: 1.3, run: 11, knock: 22, hp: 1, react: "flee", shy: 40 },
-  [WOLF]: { h: 0.85, walk: 1.6, run: 9.5, knock: 16, hp: 1, react: "fight", shy: 0, reach: 1.9, bite: 5, hunter: 9 },
-  [GOAT]: { h: 0.9, walk: 1, run: 7, knock: 14, hp: 0.8, react: "charge", shy: 18, reach: 1.5, bite: 5 },
-  [CAMEL]: { h: 2.2, walk: 1.2, run: 7, knock: 34, hp: 1.6, react: "flee", shy: 14 },
-  [BISON]: { h: 1.8, walk: 1.1, run: 9, knock: 40, hp: 2.2, react: "charge", shy: 12, reach: 2.2, bite: 10 },
-  [HORSE]: { h: 1.7, walk: 1.5, run: 13, knock: 30, hp: 1.5, react: "flee", shy: 25 },
-  [RABBIT]: { h: 0.35, walk: 1, run: 9, knock: 9, hp: 0.35, react: "flee", shy: 16 },
-  [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: "fight", shy: 0, reach: 2.3, bite: 9, hunter: 7 },
-  [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: "flee", shy: 25, bird: true },
-  [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: "flee", shy: 9 }
+  [VILLAGER]: { person: true, h: 1.7, walk: 1.3, run: 5, knock: 20, hp: 1, react: "flee", shy: 0, see: 80, arc: 0.17, hear: 12 },
+  [CHILD]: { person: true, h: 1.15, walk: 1.2, run: 4.2, knock: 14, hp: 0.7, react: "flee", shy: 0, see: 70, arc: 0.17, hear: 12 },
+  [SPEAR]: { person: true, h: 1.75, walk: 1.4, run: 5.6, knock: 23, hp: 1.5, react: "fight", shy: 0, reach: 2.5, armed: true, see: 90, arc: 0.17, hear: 12 },
+  [ARCHER]: { person: true, h: 1.72, walk: 1.4, run: 5.4, knock: 21, hp: 1.1, react: "fight", shy: 0, range: [16, 40], armed: true, see: 100, arc: 0.17, hear: 12 },
+  [DEER]: { h: 1.5, walk: 1.3, run: 11, knock: 22, hp: 1, react: "flee", shy: 40, see: 80, arc: -0.87, hear: 24 },
+  [WOLF]: { h: 0.85, walk: 1.6, run: 9.5, knock: 16, hp: 1, react: "fight", shy: 0, reach: 1.9, bite: 5, hunter: 9, see: 80, arc: -0.17, hear: 28 },
+  [GOAT]: { h: 0.9, walk: 1, run: 7, knock: 14, hp: 0.8, react: "charge", shy: 18, reach: 1.5, bite: 5, see: 60, arc: -0.87, hear: 16 },
+  [CAMEL]: { h: 2.2, walk: 1.2, run: 7, knock: 34, hp: 1.6, react: "flee", shy: 14, see: 70, arc: -0.87, hear: 16 },
+  [BISON]: { h: 1.8, walk: 1.1, run: 9, knock: 40, hp: 2.2, react: "charge", shy: 12, reach: 2.2, bite: 10, see: 60, arc: -0.87, hear: 16 },
+  [HORSE]: { h: 1.7, walk: 1.5, run: 13, knock: 30, hp: 1.5, react: "flee", shy: 25, see: 80, arc: -0.87, hear: 22 },
+  [RABBIT]: { h: 0.35, walk: 1, run: 9, knock: 9, hp: 0.35, react: "flee", shy: 16, see: 50, arc: -0.94, hear: 18 },
+  [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: "fight", shy: 0, reach: 2.3, bite: 9, hunter: 7, see: 60, arc: -0.17, hear: 26 },
+  [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: "flee", shy: 25, bird: true, see: 110, arc: -1.01, hear: 12 },
+  [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: "flee", shy: 9, see: 50, arc: -0.87, hear: 12 }
 };
+var SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, peek: 30, crowns: 9, canopy: 0.6, wood: 3 };
+var PROOF = { off: 1.5, notice: 1, held: 0.5, far: 35, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
+var WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
+var BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
+var WEATHER = { wide: 60, whole: 400 };
+var SAW = {
+  fly: "They saw you fly.",
+  blink: "They saw you vanish into thin air.",
+  portal: "They saw you step through a hole in the air.",
+  cast: "They saw it come from your hands.",
+  sword: "They saw your blade cut.",
+  act: "They saw what you did."
+};
+var newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: "act" });
 var BEAST = {
   [DEER]: { accel: 6, rest: 0.12, startle: "spring", alert: 2.5 },
   [WOLF]: { accel: 6, rest: 0.3, alert: 0 },
@@ -20891,6 +20905,19 @@ var Folk = class {
     this._seq = 0;
     this.seen = { village: false, fight: false };
     this.news = [];
+    this._told = [];
+    this._sayT = 0;
+    this._pl = { x: 0, y: 0, z: 0, alt: 0, flying: false };
+    this._air = { light: 1, fogs: null, rise: null, nRain: 0, rains: new Float32Array(20) };
+    this._evs = [];
+    for (let i = 0; i < 32; i++) this._evs.push(newEvent());
+    this._nEv = 0;
+    this._evId = 0;
+    this._door = newEvent();
+    this._res = { seen: 0, learned: 0, blamed: 0 };
+    this._res2 = { seen: 0, learned: 0, blamed: 0 };
+    this._wordT = 0;
+    this._hole = null;
     this.enabled = !!this.place;
     if (this.enabled) this._plan();
   }
@@ -21031,6 +21058,8 @@ var Folk = class {
     }
     this.hits.length = 0;
     this.news.length = 0;
+    this._told.length = 0;
+    this._sayT = 0;
   }
   // ---- the frame
   // ctx: { dt, player, cam: {x, y, z}, powers, sim, world }
@@ -21053,12 +21082,14 @@ var Folk = class {
     if (this.fuelDue.length) {
       sim.addFuel(this.fuelDue.splice(0, 64));
     }
-    const sense = this._sense(ctx);
-    for (const h of this.houses) this._house(h, dt, ctx, sense);
+    this._airNow(ctx);
+    this._watch(ctx, dt);
+    this._sense(ctx);
+    for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player2);
     for (let i = this.creatures.length - 1; i >= 0; i--) {
       const c = this.creatures[i];
-      this._creature(c, dt, ctx, sense);
+      this._creature(c, dt, ctx);
       if (c.gone) this._remove(c, i);
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
@@ -21069,35 +21100,490 @@ var Folk = class {
         this.shots.splice(i, 1);
       }
     }
+    this._word(dt);
+    this._sayT -= dt;
+    if (this._told.length && this._sayT <= 0) {
+      this.news.push(this._told.shift());
+      this._sayT = WORD.apart;
+    }
     this._ask(sim);
   }
-  // What the powers are doing this frame, worked out once for everyone: brushes that hurt and that only puzzle,
-  // strikes, the black hole, mist, the portals
+  // ---- awareness (see the header)
+  // The air this frame (how light it is, the mist, a called storm's rain) and where the player is
+  _airNow(ctx) {
+    const A = this._air, w = ctx.world, pw = ctx.powers, pl = ctx.player, P = this._pl;
+    A.light = w && w.sunDir ? 0.3 + 0.7 * smoothstep(-0.05, 0.15, w.sunDir[1]) : 1;
+    A.fogs = pw.fogs || null;
+    A.rise = pw.fogRise || null;
+    const sky = w && w.sky && w.sky.rainCall !== void 0 ? w.sky : null, ps = pw.sky;
+    A.nRain = 0;
+    if (sky) this._rain(sky.rainX, sky.rainZ, sky.rainRadius || 90, sky.rainCall);
+    if (ps && ps.rain > 0) this._rain(ps.rainX, ps.rainZ, ps.radius || 90, ps.rain);
+    const st = pw.storms;
+    if (st && st.length) {
+      for (let j = 0; j + 11 < st.length; j += 12) if (st[j + 3] > 0) this._rain(st[j], st[j + 1], st[j + 9] > 0 ? 1e6 : st[j + 2], st[j + 10]);
+    }
+    P.x = pl.x;
+    P.y = pl.y;
+    P.z = pl.z;
+    P.alt = pl.y - this.map.solidAt(pl.x, pl.z);
+    P.flying = !!pl.flying;
+  }
+  _rain(x, z, r, k) {
+    const A = this._air, R = A.rains;
+    if (k > 0.05 && A.nRain < 5) {
+      const j = A.nRain++ * 4;
+      R[j] = x;
+      R[j + 1] = z;
+      R[j + 2] = r;
+      R[j + 3] = Math.min(1, k);
+    }
+  }
+  // How much of a creature's sight is left along a line over the ground: less through mist the line passes through
+  // (by its thickness; not mist lifted over their heads) and in a called storm's rain (1: all of it)
+  _thin(x0, z0, x1, z1) {
+    const A = this._air, f = A.fogs;
+    let k = 1;
+    if (f) {
+      const dx = x1 - x0, dz = z1 - z0, L22 = dx * dx + dz * dz || 1e-6;
+      let m = 0;
+      for (let i = 0; i < f.length; i += 4) {
+        const th = f[i + 3];
+        if (th <= m || A.rise && A.rise[i >> 2] > 3) continue;
+        let t = ((f[i] - x0) * dx + (f[i + 1] - z0) * dz) / L22;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const qx = x0 + dx * t - f[i], qz = z0 + dz * t - f[i + 1], r = f[i + 2];
+        if (qx * qx + qz * qz < r * r) m = th;
+      }
+      k = 1 - SENSE.mist * Math.min(1, m);
+    }
+    let wet = 0;
+    for (let j = 0; j < A.nRain * 4; j += 4) {
+      const R = A.rains, r2 = R[j + 2] * R[j + 2], ax = x0 - R[j], az = z0 - R[j + 1], bx = x1 - R[j], bz = z1 - R[j + 1];
+      if ((ax * ax + az * az < r2 || bx * bx + bz * bz < r2) && R[j + 3] > wet) wet = R[j + 3];
+    }
+    if (wet > 0) k *= 1 - SENSE.rain * wet;
+    return k;
+  }
+  // Whether the line from one point to another is clear: not through the land between (a few spots along it, more
+  // the longer it is), not through some thirty metres of wood, not through a standing house
+  _clear(x0, y0, z0, x1, y1, z1) {
+    const m = this.map, dx = x1 - x0, dz = z1 - z0, dy = y1 - y0, d2 = dx * dx + dz * dz;
+    const n = d2 < 144 ? 2 : d2 < 3600 ? 5 : 8, soil = m.soil;
+    let wood = 0;
+    for (let k = 1; k <= n; k++) {
+      const t = k / (n + 1), px = x0 + dx * t, pz = z0 + dz * t, py = y0 + dy * t, g = m.solidAt(px, pz);
+      if (g > py + 0.2) return false;
+      if (soil && py - g < SENSE.crowns && m._bilinear(soil, px, pz, 4, 3) > SENSE.canopy && ++wood >= SENSE.wood) return false;
+    }
+    if (d2 < 1) return true;
+    for (const h of this.houses) {
+      if (h.damage > 0.7) continue;
+      const hx = h.x - x0, hz = h.z - z0, t = (hx * dx + hz * dz) / d2;
+      if (t <= 0.04 || t >= 0.96) continue;
+      const qx = hx - dx * t, qz = hz - dz * t, rr = h.rad * 0.7;
+      if (qx * qx + qz * qz < rr * rr && y0 + dy * t < h.y + h.hh) return false;
+    }
+    return true;
+  }
+  // How a creature perceives something at (x, y, z) just now: 0 not at all, 1 it hears it (close by, all round),
+  // 2 it sees it. big: how much further than a person on foot the thing shows (a flyer against the sky).
+  _aware(c, x, y, z, big = 1) {
+    const K = c.K;
+    if (c.gone || c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) return 0;
+    const dx = x - c.x, dz = z - c.z, ey = c.y + K.h * c.scale * 0.9, dy = y - ey, d2 = dx * dx + dz * dz, d3 = Math.sqrt(d2 + dy * dy);
+    if (c.hidden && c.inside) {
+      const h = c.inside, hx = x - h.x, hz = z - h.z, hd2 = hx * hx + hz * hz, pk = SENSE.peek * this._air.light;
+      if (hd2 < pk * pk && hd2 > h.rad * h.rad && this._thin(h.x, h.z, x, z) * pk > Math.sqrt(hd2)) {
+        const k = (h.rad + 0.5) / Math.sqrt(hd2), ox = h.x + hx * k, oz = h.z + hz * k;
+        if (this._clear(ox, h.y + 1.5, oz, x, y, z)) return 2;
+      }
+    }
+    const dull = c.hidden || c.state === "down" || !K.person && c.action === 5;
+    let heard2 = d3 < K.hear * (dull ? SENSE.muffled : 1) ? 1 : 0;
+    if (heard2 && this._air.fogs && d3 > K.hear * 0.5 * (dull ? SENSE.muffled : 1) && this._thin(c.x, c.z, x, z) < 0.5) heard2 = 0;
+    if (dull) return heard2;
+    let far = K.see * big * this._air.light * (c.heat > 0.3 ? SENSE.burning : 1);
+    if (d3 > far) return heard2;
+    if (d2 > 4 && !(K.person && (c.state === "flee" || c.state === "hostile")) && dx * Math.sin(c.yaw) - dz * Math.cos(c.yaw) < Math.sqrt(d2) * K.arc) return heard2;
+    far *= this._thin(c.x, c.z, x, z);
+    if (d3 > far) return heard2;
+    return this._clear(c.x, ey, c.z, x, y, z) ? 2 : heard2;
+  }
+  // ---- proof (see the header)
+  // Who perceives the player this frame, and what they see them do: fly, vanish or appear (ctx.leap, set by the game
+  // on the frame of a blink or a step through a portal: how, and where they left from), let a power loose from
+  // where they stand
+  _watch(ctx, dt) {
+    const P = this._pl, leap2 = ctx.leap && ctx.leap.how ? ctx.leap : null;
+    const flying = P.flying && P.alt > PROOF.off, py = P.y + 1.2, big = flying ? SENSE.flyer : 1;
+    const own = this._ownCast(ctx.powers), near2 = SENSE.near * SENSE.near, far2 = PROOF.far * PROOF.far;
+    for (const c of this.creatures) {
+      if (c.sawT < 999) c.sawT += dt;
+      if (c.foeT > 0) c.foeT -= dt;
+      const was = c.eye, dx = P.x - c.x, dz = P.z - c.z, d2 = dx * dx + dz * dz;
+      const e = c.eye = d2 < near2 ? this._aware(c, P.x, py, P.z, big) : 0;
+      if (e) {
+        c.sawT = 0;
+        c.lastX = P.x;
+        c.lastZ = P.z;
+        if (c.village && c.K.person) {
+          c.village.seesT = 0;
+          if (c.knows) c.village.knowSeesT = 0;
+          c.village.lastX = P.x;
+          c.village.lastZ = P.z;
+        }
+      }
+      if (!c.K.person || c.knows) continue;
+      if (leap2 && (was === 2 || e === 2)) {
+        this._learn(c, leap2.how);
+        continue;
+      }
+      let why = "";
+      if (e === 2 && flying) {
+        c.notice += dt;
+        why = "fly";
+      } else if (e === 2 && own && d2 < far2) {
+        c.notice += own === 2 ? PROOF.notice : dt * PROOF.notice / PROOF.held;
+        why = "cast";
+      } else if (c.notice > 0) c.notice = Math.max(0, c.notice - dt * 0.5);
+      if (why && c.notice >= PROOF.notice) this._learn(c, why);
+    }
+  }
+  // The player's own hand in a power: a thrown form (a tap; or a form sent one way) of fire, water, ice, or
+  // gravity's slam, crush and pull, let loose where they stand. 0: none; 1: one being held; 2: a tap, on its frame.
+  // (Read from what the powers write: the tap and the mark at the aim, the held brush and where its stroke starts.)
+  _ownCast(pw) {
+    const t = pw.tapped, m = pw.reticle, b = pw.b;
+    if ((t === FIRE || t === WATER || t === ICE || t === GRAVITY) && m && m.r > 0 && this._atHand(m.x, m.z, m.r)) return 2;
+    const kind = b[3];
+    if (b[6] > 0 && pw.charge > PROOF.charge) {
+      const sent = b[4] !== 0 || b[5] !== 0;
+      if ((kind === 2 || kind === 3 || kind === 5) && sent || kind === 4 && b[7] > 2.5 && b[11] >= -0.05) return this._atHand(b[8], b[9], kind === 5 ? 0 : b[2]) ? 1 : 0;
+    }
+    return 0;
+  }
+  _atHand(x, z, r) {
+    if (r > PROOF.widest) return false;
+    const d = hyp4(x - this._pl.x, z - this._pl.z);
+    return d <= PROOF.near || d - r <= PROOF.rim && d <= PROOF.most;
+  }
+  // A person has seen what the player is: it knows from now on, and for a moment it only stares
+  _learn(c, why) {
+    if (!c.K.person || c.knows) return false;
+    c.knows = true;
+    c.notice = 0;
+    const v = c.village;
+    if (v && !v.why) v.why = why;
+    if (c.state === "calm" || c.state === "confused") {
+      this._puzzle(c, 3 + rnd2() * 3);
+      c.threatX = this._pl.x;
+      c.threatZ = this._pl.z;
+    }
+    return true;
+  }
+  // Those who know tell the people of their village near them (or hiding in the same house); once enough of a village
+  // knows, all of it does, for good, and the game says so
+  _word(dt) {
+    this._wordT -= dt;
+    if (this._wordT > 0) return;
+    this._wordT = WORD.every;
+    const P = this._pl, reach2 = WORD.reach * WORD.reach;
+    for (const v of this.villages) {
+      if (!v.on) continue;
+      const st = this.state.get(v.id);
+      if (v.knows) {
+        if (!st.said && hyp4(v.lx - P.x, v.lz - P.z) < WORD.said) {
+          st.said = true;
+          this._say("Word has gone round this village: they know what you are.");
+        }
+        continue;
+      }
+      let know = 0, up = 0;
+      for (const c of v.people) {
+        if (c.gone || !c.K.person || c.out > 0 || c.frozen > 0.6) continue;
+        up++;
+        if (!c.knows) for (const o of v.people) {
+          if (!o.knows || o.gone || !o.K.person || o.out > 0 || o.frozen > 0.6) continue;
+          const dx = o.x - c.x, dz = o.z - c.z;
+          if (c.hidden || o.hidden ? c.hidden && o.inside === c.inside : dx * dx + dz * dz < reach2) {
+            c.told += WORD.every;
+            break;
+          }
+        }
+        if (!c.knows && c.told >= WORD.takes) c.knows = true;
+        if (c.knows) know++;
+      }
+      if (know > 0 && know >= Math.min(up, Math.max(2, Math.ceil(up / 3)))) this._villageKnows(v, st);
+    }
+  }
+  _villageKnows(v, st) {
+    v.knows = true;
+    st.knows = true;
+    st.why = v.why || "act";
+    st.said = true;
+    for (const c of v.people) if (c.K.person) c.knows = true;
+    this._say((SAW[st.why] || SAW.act) + " This village knows what you are.");
+  }
+  // (a line for the game to show: one at a time, in their order)
+  _say(text) {
+    this._told.push(text);
+  }
+  // ---- blame (see the header)
+  // Whether a creature holds the player to blame for what is hurting it now
+  _blames(c) {
+    const v = c.village;
+    if (c.K.person) return (c.knows || !!v && v.knows) && (c.sawT < BLAME.memory || !!v && v.seesT < BLAME.memory);
+    return c.foeT > BLAME.foe - 1 || c.eye > 0 && (c.foeT > 0 || hyp4(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close);
+  }
+  // (whether a fire it catches now is the player's: its own judgement, or for livestock its village's)
+  _blamesFire(c) {
+    return c.K.person || !c.village ? this._blames(c) : this._villageBlames(c.village, c.x, c.z);
+  }
+  // (a burning house beside it whose fire nobody blamed the player for: what catches from it is not theirs either)
+  _unblamedFireNear(c) {
+    const v = c.village;
+    if (v) {
+      for (const h of v.houses) if (h.lit && !h.blamed && hyp4(h.x - c.x, h.z - c.z) < h.rad + 10) return true;
+    }
+    return false;
+  }
+  // ... and whether a village does, for what befalls its houses and its livestock
+  // (it knows and its people perceive the player; or one of its people who knows perceives them)
+  // (at a place (x, z), when given: one who knows must perceive that place too, not just the player)
+  _villageBlames(v, x, z) {
+    if (v.knows && v.seesT < BLAME.memory) return true;
+    if (!(v.knowSeesT < BLAME.memory)) return false;
+    if (x === void 0) return true;
+    for (const c of v.people) if (c.knows && c.eye > 0 && this._aware(c, x, this.map.solidAt(x, z) + 2, z, 2)) return true;
+    return false;
+  }
+  // ---- THE ONE DOOR for the powers and the Sword: something happened that the folk may perceive.
+  //   folk.happened(what) -> { seen, learned, blamed }
+  // what: {
+  //   x, z          where: the middle of it, in the window's metres (as player.x, player.z)
+  //   r             how big: its radius on the ground, m (default 0). With x0, z0: the half-width of the stroke
+  //   kind          what kind, a word: 'sword', or any other ('fire', 'ice', 'storm', ...). It only chooses the
+  //                 words of the news line; who perceives, learns and blames does not go by it
+  //   harm          0 (default): only strange: those who see it stop and stare. Over 0 (up to 1): it frightens:
+  //                 whoever is near runs from it (people to their houses), herds bolt
+  //   fromPlayer    true when it plainly starts at the player's body (a stroke of the Sword); default false.
+  //                 People who perceive it and the player then know what the player is, at once
+  //   hurt          the creatures and houses it hurt (members of folk.creatures and folk.houses), or nothing.
+  //                 The door harms no one itself: do that first (the Sword's own function), then call the door
+  //   x0, z0        where a stroke starts when that is not (x, z): it then runs from (x0, z0) to (x, z)
+  // }
+  // Returns how many creatures perceived it, how many came to know the player by it, how many blame the player for it
+  // (one object, used again by the next call: read it at once).
+  // Who blames: see the header. In short: a person who knows (or learns here) and perceives the player, when it is
+  // on top of it or hurt one of its village; an animal the player plainly struck (its pack with it).
+  // Call it once for a thing that happens at once (a stroke, a burst), or every frame for as long as a thing lasts;
+  // at any time: during a frame or between two.
+  happened(what) {
+    const e = this._door;
+    if (!what || !Number.isFinite(what.x) || !Number.isFinite(what.z)) {
+      const res = this._res;
+      res.seen = 0;
+      res.learned = 0;
+      res.blamed = 0;
+      return res;
+    }
+    e.x = what.x;
+    e.z = what.z;
+    e.r = what.r > 0 ? what.r : 0;
+    e.kind = what.kind || "strange";
+    e.s = 1;
+    e.harm = what.harm > 0 ? what.harm : 0;
+    e.fromPlayer = !!what.fromPlayer;
+    e.hurt = what.hurt && what.hurt.length ? what.hurt : null;
+    e.x0 = Number.isFinite(what.x0) ? what.x0 : what.x;
+    e.z0 = Number.isFinite(what.z0) ? what.z0 : what.z;
+    if (!(e.r < 1e7)) e.r = 0;
+    e.dx = 0;
+    e.dz = 0;
+    e.strike = false;
+    e.bolt = false;
+    e.inside = false;
+    e.why = e.kind === "sword" ? "sword" : "act";
+    return this._react(e);
+  }
+  // What every creature makes of a happening (the door's, and each of this frame's from the powers)
+  _react(e, res = this._res) {
+    res.seen = 0;
+    res.learned = 0;
+    res.blamed = 0;
+    if (!this.enabled) return res;
+    const P = this._pl, id = ++this._evId, hurt = e.hurt, map2 = this.map;
+    if (hurt) for (const h of hurt) {
+      h.hitBy = id;
+      const v = h.village || h.v;
+      if (v) v.hitBy = id;
+      if (h.herd) h.herd.hitBy = id;
+    }
+    const whole = e.r > WEATHER.whole, wide = e.r > WEATHER.wide;
+    const sx = e.x - e.x0, sz = e.z - e.z0, s2 = sx * sx + sz * sz;
+    for (const c of this.creatures) {
+      if (c.gone || c.hidden) continue;
+      const K = c.K;
+      let qx = e.x, qz = e.z;
+      if (s2 > 0.01) {
+        let t = ((c.x - e.x0) * sx + (c.z - e.z0) * sz) / s2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        qx = e.x0 + sx * t;
+        qz = e.z0 + sz * t;
+      }
+      const dd = hyp4(qx - c.x, qz - c.z);
+      if (e.strike && dd < 4.5 && c.slow >= 0.05) {
+        this._hurt(c, 0.6, true);
+        if (rnd2() < 0.6) {
+          if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c);
+          c.heat = 1;
+        }
+        this._knock(c, 0);
+      }
+      if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
+      if (c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) continue;
+      const mine = c.hitBy === id, v = c.village;
+      if (e.harm > 0) {
+        if (whole && !K.person) continue;
+        res.seen++;
+        const saw = e.fromPlayer && (c.eye > 0 || mine && !K.person);
+        if (saw) {
+          if (K.person) {
+            if (this._learn(c, e.why)) res.learned++;
+          } else if (mine || c.herd && c.herd.hitBy === id && c.eye > 0) c.foeT = BLAME.foe;
+        }
+        const blame = (mine || !wide && !e.bolt && dd < e.r + BLAME.on || !!v && v.hitBy === id) && this._blames(c);
+        if (blame) res.blamed++;
+        if (v) {
+          if (whole) {
+            v.fear = Math.max(v.fear, 10);
+            v.shelter = true;
+          } else {
+            v.fear = 30;
+            v.fx = qx;
+            v.fz = qz;
+            v.shelter = false;
+          }
+          if (blame && K.person) v.angry = Math.max(v.angry, 40);
+        }
+        if (c.herd) c.herd.scared = 12;
+        let tx = qx, tz = qz;
+        if (saw) {
+          tx = P.x;
+          tz = P.z;
+        } else if (whole && !(e.dx !== 0 || e.dz !== 0)) {
+          tx = c.x;
+          tz = c.z;
+        } else if (wide && dd < e.r && (e.dx !== 0 || e.dz !== 0)) {
+          tx = c.x - e.dx * 40;
+          tz = c.z - e.dz * 40;
+        }
+        this._alarm(c, tx, tz, 1);
+        if (blame && !K.person && (K.react === "fight" || mine && K.react === "charge")) this._anger(c, K.react === "charge" ? 6 : 25);
+      } else {
+        if (wide) continue;
+        if (dd >= e.r + (e.inside ? 4 : 30)) continue;
+        if (!e.inside && dd > e.r + K.hear) {
+          const k = dd > e.r ? 1 - e.r / dd : 0, px = c.x + (qx - c.x) * k, pz = c.z + (qz - c.z) * k;
+          if (this._aware(c, px, map2.solidAt(px, pz) + 1.5, pz) < 2) continue;
+        }
+        res.seen++;
+        if (e.fromPlayer && c.eye > 0 && K.person && this._learn(c, e.why)) {
+          res.learned++;
+          continue;
+        }
+        if (c.state === "calm" || c.state === "confused" && c.t < 1) {
+          this._puzzle(c, 4 + rnd2() * 4);
+          c.threatX = qx;
+          c.threatZ = qz;
+        }
+      }
+    }
+    if (hurt) {
+      for (const h of hurt) if (h.v && h.v.on) {
+        h.v.fear = 30;
+        h.v.fx = h.x;
+        h.v.fz = h.z;
+        h.v.shelter = false;
+        if (this._villageBlames(h.v, h.x, h.z)) {
+          h.v.angry = Math.max(h.v.angry, 45);
+          res.blamed++;
+        }
+      }
+    }
+    return res;
+  }
+  // What the powers are doing this frame, each as a happening put through the door's own working (_react): the
+  // brushes (harmful: fire, ice, strikes, rings of force, a crush, a slam, a gather, a strong lift, a wind of storm
+  // force, a surge or a burst of water; the rest only strange: a breeze, pouring water, a gentle lift, bloom, bent
+  // time), bolts, mist, the portals, the black hole. (A blink and a flight are the player's own doing: _watch.)
+  // The frame's happenings stay in this._evs (this._nEv of them) for what the ice and the bolts do to bodies and
+  // houses.
+  _ev(x, z, r, kind, s, harm) {
+    if (this._nEv >= this._evs.length) return null;
+    const e = this._evs[this._nEv++];
+    e.x = e.x0 = x;
+    e.z = e.z0 = z;
+    e.r = r;
+    e.kind = kind;
+    e.s = s;
+    e.harm = harm;
+    e.fromPlayer = false;
+    e.strike = false;
+    e.bolt = false;
+    e.inside = false;
+    e.hurt = null;
+    e.dx = 0;
+    e.dz = 0;
+    e.why = "cast";
+    return e;
+  }
+  _boltAt(b, x, z) {
+    for (let j = 0; j < 8; j++) {
+      const o = j * 12;
+      if (b[o + 3] === 6 && b[o + 6] > 0 && Math.abs(b[o] - x) < 0.5 && Math.abs(b[o + 1] - z) < 0.5) return true;
+    }
+    return false;
+  }
   _sense(ctx) {
-    const { powers: powers2, player: player2 } = ctx, b = powers2.b, harm = [], odd = [];
+    const { powers: powers2 } = ctx, b = powers2.b;
+    this._nEv = 0;
     for (let i = 0; i < 8; i++) {
       const o = i * 12, kind = b[o + 3], s = b[o + 6];
       if (kind === 0 || s <= 0) continue;
-      const x = b[o], z = b[o + 1], r = b[o + 2];
-      if (r > 400) continue;
       const dir = b[o + 4] !== 0 || b[o + 5] !== 0;
       const bad = kind === 2 || kind === 5 || kind === 6 || kind === 15 && s > 0.2 || kind === 4 && (b[o + 11] >= -0.05 || s > 2.2) || kind === 1 && s > 22 || kind === 3 && (dir && s > 0.25 || s > 1.5);
-      (bad ? harm : odd).push({ x, z, r, kind, s });
+      const e = this._ev(b[o], b[o + 1], b[o + 2], kind, s, bad ? 1 : 0);
+      if (e && (kind === 6 || kind === 15 && b[o + 2] <= 7.01 && this._boltAt(b, b[o], b[o + 1]))) e.bolt = true;
+      if (e && dir) {
+        const l = hyp4(b[o + 4], b[o + 5]);
+        e.dx = b[o + 4] / l;
+        e.dz = b[o + 5] / l;
+      }
     }
-    for (const t of powers2.thunder) harm.push({ x: t.x, z: t.z, r: 6, kind: 6, s: 1, strike: true });
+    const th = powers2.thunder;
+    for (let i = 0; i < th.length; i++) {
+      const e = this._ev(th[i].x, th[i].z, 6, 6, 1, 1);
+      if (e) {
+        e.strike = true;
+        e.bolt = true;
+      }
+    }
     const fg = powers2.fogs;
-    for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) odd.push({ x: fg[i * 4], z: fg[i * 4 + 1], r: fg[i * 4 + 2], kind: "mist", s: fg[i * 4 + 3] });
+    for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) {
+      const e = this._ev(fg[i * 4], fg[i * 4 + 1], fg[i * 4 + 2], "mist", fg[i * 4 + 3], 0);
+      if (e) e.inside = true;
+    }
     const pt = powers2.portals;
     if (pt[3] > 0) {
-      odd.push({ x: pt[0], z: pt[1], r: pt[2] + 5, kind: "portal", s: 1 });
-      if (pt[7] > 0) odd.push({ x: pt[4], z: pt[5], r: pt[2] + 5, kind: "portal", s: 1 });
+      this._ev(pt[0], pt[1], pt[2] + 5, "portal", 1, 0);
+      if (pt[7] > 0) this._ev(pt[4], pt[5], pt[2] + 5, "portal", 1, 0);
     }
-    if (powers2.blink) odd.push({ x: powers2.blink.x, z: powers2.blink.z, r: 6, kind: "blink", s: 1 });
     const hole = powers2.hole;
-    if (hole.on) harm.push({ x: hole.x, z: hole.z, r: hole.reach, kind: "hole", s: 1 });
-    const alt = player2.y - this.map.solidAt(player2.x, player2.z);
-    if (player2.flying && alt > 2.5 && alt < 40) odd.push({ x: player2.x, z: player2.z, r: 10, kind: "flyer", s: 1 });
-    return { harm, odd, hole: hole.on ? hole : null };
+    if (hole.on) this._ev(hole.x, hole.z, hole.reach, "hole", 1, 1);
+    this._hole = hole.on ? hole : null;
+    for (let k = 0; k < this._nEv; k++) this._react(this._evs[k], this._res2);
   }
   // ---- villages come to life near the player and are put away far from it
   _villages(player2, sim) {
@@ -21127,7 +21613,7 @@ var Folk = class {
     }
   }
   _wake(v, x, z) {
-    const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0 };
+    const st = this.state.get(v.id) || { pop: null, damage: [], burnt: [], angry: 0, knows: false, why: "", said: false, wronged: false };
     this.state.set(v.id, st);
     const r = rngOf2(v.seed), P = this.place, map2 = this.map, lay = layout2(v, map2.meta.id);
     v.on = true;
@@ -21137,6 +21623,13 @@ var Folk = class {
     v.people = [];
     v.angry = st.angry || 0;
     v.fear = 0;
+    v.knows = !!st.knows;
+    v.why = st.why || "";
+    v.wronged = !!st.wronged;
+    v.seesT = 99;
+    v.knowSeesT = 99;
+    v.hitBy = 0;
+    v.shelter = false;
     for (let i = 0; i < lay.houses.length && this.houseSlots.length; i++) {
       const L3 = lay.houses[i], hx = x + L3.x, hz = z + L3.z;
       const g = this._fits(L3, hx, hz);
@@ -21161,6 +21654,9 @@ var Folk = class {
         burnt: st.burnt[i] || 0,
         char: st.burnt[i] || 0,
         fire: 0,
+        lit: false,
+        blamed: false,
+        outT: 0,
         ice: 0,
         snowRoof: P.snow,
         slot: this.houseSlots.pop(),
@@ -21185,7 +21681,10 @@ var Folk = class {
     for (const k of kinds) {
       const h = v.houses.length ? pick(v.houses, r) : null, a = r() * 6.3, rr = h ? h.rad + 2 + r() * 5 : r() * 20;
       const c = this._spawn(k, (h ? h.x : x) + Math.cos(a) * rr, (h ? h.z : z) + Math.sin(a) * rr, { village: v, brave: k === VILLAGER && r() < 0.3 });
-      if (c) v.people.push(c);
+      if (c) {
+        c.knows = v.knows;
+        v.people.push(c);
+      }
     }
     if (st.pop === null) st.pop = want;
     const nStock = st.stock !== void 0 ? st.stock : 3 + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
@@ -21206,6 +21705,11 @@ var Folk = class {
     st.pop = v.people.filter((c) => !c.gone && !c.stock).length;
     st.stock = v.people.filter((c) => !c.gone && c.stock).length;
     st.angry = 0;
+    if (!st.knows && v.people.some((c) => !c.gone && c.K.person && c.knows)) {
+      st.knows = true;
+      st.why = v.why || "act";
+      st.said = false;
+    }
     for (const c of v.people) c.gone = true;
     for (let i = this.creatures.length - 1; i >= 0; i--) if (this.creatures[i].gone) this._remove(this.creatures[i], i);
     for (const h of v.houses) {
@@ -21225,7 +21729,12 @@ var Folk = class {
     this.shots.length = 0;
     this.herds.length = 0;
     this.fuelDue.length = 0;
-    if (forget) this.state.clear();
+    this._told.length = 0;
+    if (forget) {
+      this.state.clear();
+      this.seen.fight = false;
+      this.seen.village = false;
+    }
   }
   reset() {
     this._clearAll(true);
@@ -21412,7 +21921,22 @@ var Folk = class {
       chore: 0,
       choreT: 0,
       greeted: false,
-      cowered: false
+      cowered: false,
+      // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
+      // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
+      // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
+      eye: 0,
+      sawT: 999,
+      lastX: x,
+      lastZ: z,
+      burnBlamed: false,
+      downBlamed: false,
+      notice: 0,
+      knows: false,
+      told: 0,
+      foeT: 0,
+      hitBy: 0,
+      wary: false
     };
     if (K.bird) {
       c.air = true;
@@ -21498,8 +22022,8 @@ var Folk = class {
   }
   // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
   // turned back; while it stands its people can hide in it
-  _house(h, dt, ctx, sense) {
-    const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage, wasFire = h.fire;
+  _house(h, dt, ctx) {
+    const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
     if (a >= 0) {
       const fire = d[a + 3], temp = d[a + 4], wind = hyp4(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp4(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
@@ -21513,10 +22037,10 @@ var Folk = class {
       if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
       h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
     }
-    for (const e of sense.harm) {
-      const dd = hyp4(e.x - h.x, e.z - h.z);
+    for (let k = 0; k < this._nEv; k++) {
+      const e = this._evs[k], dd = hyp4(e.x - h.x, e.z - h.z);
       if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
-      if (e.kind === 5 && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
+      if (e.kind === 5 && e.r <= WEATHER.whole && dd < e.r + h.rad * 0.5) h.ice = Math.min(1, h.ice + dt * 1.5);
     }
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) {
@@ -21524,15 +22048,40 @@ var Folk = class {
       h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4);
       h.char = Math.min(h.char, h.burnt);
     }
-    if (h.damage > wasDamage + 0.02 || h.fire > 0.3 && wasFire <= 0.3) {
-      h.v.angry = 45;
+    if (h.fire > 0.3) h.outT = 0;
+    else if (h.fire < 0.1) h.outT = (h.outT || 0) + dt;
+    const caught = h.fire > 0.3 && !h.lit, burning = h.lit && !caught;
+    if (caught) {
+      h.lit = true;
+      h.blamed = this._villageBlames(h.v, h.x, h.z);
+      if (h.blamed) {
+        for (const o of h.v.houses) if (o !== h && o.lit && !o.blamed && hyp4(o.x - h.x, o.z - h.z) < o.rad + h.rad + 12) {
+          h.blamed = false;
+          break;
+        }
+      }
+    } else if (h.lit && h.outT > 1.5) {
+      h.lit = false;
+      h.blamed = false;
+    }
+    if (h.damage > wasDamage + 0.02 || caught) {
       h.v.fear = 30;
       h.v.fx = h.x;
       h.v.fz = h.z;
+      h.v.shelter = false;
+      let blow = false;
+      if (burning) for (let k = 0; k < this._nEv; k++) {
+        const e = this._evs[k];
+        if (e.harm > 0 && !e.bolt && e.kind !== 2 && hyp4(e.x - h.x, e.z - h.z) < e.r + h.rad) {
+          blow = true;
+          break;
+        }
+      }
+      if (burning && !blow ? h.blamed : this._villageBlames(h.v, h.x, h.z)) h.v.angry = 45;
     }
   }
   // ---- a creature
-  _creature(c, dt0, ctx, sense) {
+  _creature(c, dt0, ctx) {
     const { player: player2, powers: powers2, sim } = ctx, K = c.K, map2 = this.map;
     const tm = powers2.timeAt(c.x, c.z);
     c.slow = clamp(tm.scale, 0, 8);
@@ -21570,7 +22119,10 @@ var Folk = class {
     const ground = map2.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp4(wx, wz), shock = hyp4(sx, sz);
     if (fire > 0.22 || temp > 75) {
-      if (c.heat < 0.5) this._hurt(c, 0.05, true);
+      if (c.heat < 0.5) {
+        c.burnBlamed = this._blamesFire(c) && !this._unblamedFireNear(c);
+        this._hurt(c, 0.05, true);
+      }
       c.heat = Math.max(c.heat, 1);
     }
     if (depth > 0.3 || c.wet > 0.6) {
@@ -21579,11 +22131,14 @@ var Folk = class {
     if (c.heat > 0) {
       c.heat = Math.max(0, c.heat - dt * 0.07);
       c.char = Math.min(1, c.char + dt * 0.12);
-      this._hurt(c, dt * 0.07, false);
+      this._hurt(c, dt * 0.07, false, true);
     }
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
     let iced = temp < -28;
-    for (const e of sense.harm) if (e.kind === 5 && hyp4(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
+    for (let k = 0; k < this._nEv; k++) {
+      const e = this._evs[k];
+      if (e.kind === 5 && e.r <= WEATHER.whole && hyp4(e.x - c.x, e.z - c.z) < e.r * 0.9) iced = true;
+    }
     if (iced) {
       if (c.frozen < 0.5) {
         c.action = 0;
@@ -21591,8 +22146,8 @@ var Folk = class {
       }
       c.frozen = Math.min(1, c.frozen + dt * 2);
     } else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
-    if (sense.hole) {
-      const h = sense.hole, dd = hyp4(h.x - c.x, h.z - c.z);
+    if (this._hole) {
+      const h = this._hole, dd = hyp4(h.x - c.x, h.z - c.z);
       if (dd < 3 + 2 * h.pull) {
         this._swallowed(c);
         return;
@@ -21610,7 +22165,7 @@ var Folk = class {
         this._puzzle(c, 8);
       } else if (!to) c.port = false;
     }
-    this._see(c, sense, player2);
+    this._nearPlayer(c, player2);
     const frozenHard = c.frozen > 0.6;
     if (!K.bird) {
       const lift = py - G2 * (g - 1);
@@ -21674,7 +22229,7 @@ var Folk = class {
     const h = c.inside;
     c.t -= dt;
     const bad = !h || h.damage > 0.5 || h.fire > 0.3;
-    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && hyp4(player2.x - c.x, player2.z - c.z) < 60;
+    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && c.village.seesT < BLAME.lost && hyp4(player2.x - c.x, player2.z - c.z) < 60;
     if (fight) {
       c.hidden = false;
       c.inside = null;
@@ -21700,7 +22255,10 @@ var Folk = class {
       }
       c.since = this._seq;
       if (bad) {
-        if (h && h.fire > 0.3) c.heat = 1;
+        if (h && h.fire > 0.3) {
+          if (c.heat < 0.5) c.burnBlamed = !!h.blamed;
+          c.heat = 1;
+        }
         this._alarm(c, h ? h.x : c.x, h ? h.z : c.z, 1);
       } else {
         c.state = "calm";
@@ -21708,40 +22266,12 @@ var Folk = class {
       }
     }
   }
-  // Powers it sees used near it: the harmful frighten (or anger), the harmless puzzle
-  _see(c, sense, player2) {
-    const K = c.K, far = c.K.person ? 55 : Math.max(35, K.shy + 20);
-    for (const e of sense.harm) {
-      const dd = hyp4(e.x - c.x, e.z - c.z);
-      if (dd > e.r + far) continue;
-      if (e.strike && dd < 4.5) {
-        this._hurt(c, 0.6, true);
-        if (rnd2() < 0.6) c.heat = 1;
-        this._knock(c, 0);
-      }
-      this._alarm(c, e.x, e.z, 1);
-      if (c.village && dd < e.r + 70) {
-        c.village.angry = Math.max(c.village.angry, 40);
-        c.village.fear = 30;
-        c.village.fx = e.x;
-        c.village.fz = e.z;
-      }
-      if (c.herd) c.herd.scared = 12;
-      if (K.react === "fight" && !K.person && dd < e.r + 30) this._anger(c, 25);
-    }
-    if (c.state === "calm" || c.state === "confused" && c.t < 1) {
-      for (const e of sense.odd) {
-        const dd = hyp4(e.x - c.x, e.z - c.z);
-        if (dd < e.r + (e.kind === "mist" ? 4 : 30)) {
-          this._puzzle(c, 4 + rnd2() * 4);
-          c.threatX = e.x;
-          c.threatZ = e.z;
-          break;
-        }
-      }
-    }
+  // The player near it, as far as it perceives them: the shy move off, a herd stares, hunters come at them; and
+  // the armed (and the brave) of a village that is angry at the player turn on them
+  _nearPlayer(c, player2) {
+    const K = c.K, aware = c.eye > 0, v = c.village;
     const pd = hyp4(player2.x - c.x, player2.z - c.z), onFoot = !player2.flying || player2.y - this.map.solidAt(player2.x, player2.z) < 3;
-    if (c.state === "calm" || c.state === "confused") {
+    if (aware && (c.state === "calm" || c.state === "confused")) {
       if (K.shy && pd < K.shy && onFoot) {
         this._alarm(c, player2.x, player2.z, 0.5);
         if (c.herd) c.herd.scared = 6;
@@ -21757,7 +22287,7 @@ var Folk = class {
       }
       if (K.hunter && pd < K.hunter && onFoot) this._anger(c, 20);
     }
-    if (c.village && c.village.angry > 0 && (K.armed || c.brave) && c.state !== "down" && c.state !== "frozen" && pd < 110) this._anger(c, 20);
+    if (v && v.angry > 0 && (K.armed || c.brave) && c.state !== "down" && c.state !== "frozen" && pd < 110 && (c.sawT < BLAME.lost || v.seesT < BLAME.memory)) this._anger(c, 20);
     if (c.herd && c.herd.scared > 0 && c.state === "calm") this._alarm(c, c.herd.tx ?? c.herd.x * 2 - c.herd.gx, c.herd.tz ?? c.herd.z * 2 - c.herd.gz, 0.5);
   }
   _alarm(c, x, z, how) {
@@ -21791,13 +22321,20 @@ var Folk = class {
   }
   _anger(c, secs) {
     if (c.state === "down" || c.state === "frozen") return;
+    const v = c.village;
+    if (c.K.person && v && v.on) {
+      const st = this.state.get(v.id);
+      if (!v.knows) this._villageKnows(v, st);
+      v.wronged = true;
+      if (st) st.wronged = true;
+    }
     if (c.state !== "hostile") {
       c.markT = 3;
       c.cool = Math.min(c.cool, 0.8 + rnd2());
       c.action = 0;
       if (!this.seen.fight && c.K.person) {
         this.seen.fight = true;
-        this.news.push("The villagers are fighting back!");
+        this._say("The villagers are fighting back!");
       }
     }
     c.state = "hostile";
@@ -21816,16 +22353,20 @@ var Folk = class {
     c.state = "down";
     c.t = 1.5 + rnd2() * 2;
     c.action = 0;
+    c.downBlamed = c.downBlamed || hurt > 0 && this._blames(c);
   }
-  _hurt(c, amount, flash) {
+  // burning: the hurt of a fire it is burning in (blamed as it was when it caught: c.burnBlamed)
+  _hurt(c, amount, flash, burning = false) {
     if (amount <= 0) return;
     c.hp -= amount;
     if (flash) c.hurt = 1;
-    if (c.village) {
-      c.village.angry = Math.max(c.village.angry, 40);
-      c.village.fear = 30;
+    const v = c.village, blame = burning ? c.burnBlamed && this._blames(c) : this._blames(c);
+    if (v) {
+      v.fear = 30;
+      v.shelter = false;
+      if (c.K.person ? blame : burning ? c.burnBlamed && this._villageBlames(v, c.x, c.z) : this._villageBlames(v, c.x, c.z)) v.angry = Math.max(v.angry, 40);
     }
-    if (c.K.react === "fight" || c.K.react === "charge" || c.brave) {
+    if (blame && (c.K.react === "fight" || c.K.react === "charge" || c.brave)) {
       if (c.state !== "down") this._anger(c, c.K.react === "charge" ? 6 : 30);
     } else if (c.state !== "down") this._alarm(c, c.threatX, c.threatZ, 1);
     if (c.hp <= 0 && c.out <= 0) {
@@ -21834,6 +22375,7 @@ var Folk = class {
       c.t = c.out;
       c.action = 0;
     }
+    if (c.state === "down" || c.out > 0) c.downBlamed = c.downBlamed || blame;
   }
   _swallowed(c) {
     c.gone = true;
@@ -22042,12 +22584,13 @@ var Folk = class {
           c.chore = 0;
           return [0, 0];
         }
+        const onMe = c.village && (c.village.shelter || hyp4(c.x - c.threatX, c.z - c.threatZ) < 2);
         if (K.person && c.village && !c.hid) {
           let best = null, bd = 60;
           for (const h of c.village.houses) {
             if (h.style === 4 || h.damage > 0.4 || h.fire > 0.2) continue;
             const dh = hyp4(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
-            if (dh < bd && (away > -0.2 * dh * hyp4(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) {
+            if (dh < bd && (onMe || away > -0.2 * dh * hyp4(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) {
               best = h;
               bd = dh;
             }
@@ -22063,6 +22606,10 @@ var Folk = class {
             return toward(best.x, best.z, run);
           }
           c.hid = true;
+          if (onMe && !c.cowered) {
+            c.cowered = true;
+            c.choreT = 4 + rnd2() * 3;
+          }
         }
         if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && hyp4(c.x - c.threatX, c.z - c.threatZ) < 16) {
           c.cowered = true;
@@ -22109,7 +22656,21 @@ var Folk = class {
     c.look *= Math.exp(-dt * 2);
     if (K.person) {
       const pdx = player2.x - c.x, pdz = player2.z - c.z, pd2 = pdx * pdx + pdz * pdz;
-      if (pd2 < 110 && !player2.flying) {
+      if (pd2 < 110 && !player2.flying && c.eye > 0) {
+        if (c.knows && c.village && c.village.wronged) {
+          if (c.chore === WAVE || c.chore === HOE || c.chore === CHOP || c.chore === GATHER || c.chore === HOP) c.chore = 0;
+          c.action = 0;
+          if (!K.armed && (c.kind === CHILD || c.seed < 0.5)) {
+            if (pd2 < 25) c.wary = true;
+            else if (pd2 > 64) c.wary = false;
+            if (c.wary) {
+              const pd = Math.sqrt(pd2) || 1;
+              return [-pdx / pd * walk, -pdz / pd * walk];
+            }
+          }
+          c.yaw = lerpA(c.yaw, yawTo2(pdx, pdz), Math.min(1, dt * 3));
+          return [0, 0];
+        }
         c.yaw = lerpA(c.yaw, yawTo2(pdx, pdz), Math.min(1, dt * 3));
         if (!c.greeted) {
           c.greeted = true;
@@ -22128,7 +22689,8 @@ var Folk = class {
       if (pd2 > 900) c.greeted = false;
     }
     if (c.village && c.village.fear > 0 && K.person) {
-      this._alarm(c, c.village.fx || c.threatX, c.village.fz || c.threatZ, 0.5);
+      const v = c.village;
+      this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5);
       return [0, 0];
     }
     if (c.t <= 0) {
@@ -22401,7 +22963,9 @@ var Folk = class {
       c.state = "calm";
       c.t = 0;
       if (!K.person && !K.bird && c.kind !== RABBIT) c.rise = 1;
-      if ((K.react === "fight" || c.brave) && c.hp > K.hp * 0.3) this._anger(c, 20);
+      const was = c.downBlamed;
+      c.downBlamed = false;
+      if ((K.react === "fight" || c.brave) && c.hp > K.hp * 0.3 && was && this._blames(c)) this._anger(c, 20);
       else this._alarm(c, c.threatX, c.threatZ, 1);
     }
     return [0, 0];
@@ -22425,6 +22989,24 @@ var Folk = class {
       c.state = "calm";
       this._alarm(c, player2.x, player2.z, 1);
       return [0, 0];
+    }
+    if (c.sawT > BLAME.lost && !(c.village && c.village.seesT < BLAME.memory)) {
+      c.state = "confused";
+      c.t = 3 + rnd2() * 2;
+      c.action = 4;
+      c.actionT = 0;
+      if (c.village) c.village.angry = Math.min(c.village.angry, 5);
+      return [0, 0];
+    }
+    if (c.eye === 0 && c.action !== 2) {
+      const v = c.village, own = !v || v.lastX === void 0 || c.sawT <= v.seesT;
+      const lx = (own ? c.lastX : v.lastX) - c.x, lz = (own ? c.lastZ : v.lastZ) - c.z, ld = hyp4(lx, lz);
+      if (ld < 2.5) {
+        c.yaw += dt * 1.5;
+        return [0, 0];
+      }
+      c.yaw = lerpA(c.yaw, yawTo2(lx, lz), Math.min(1, dt * 8));
+      return [lx / ld * K.run * 0.8, lz / ld * K.run * 0.8];
     }
     c.t = Math.max(c.t, d < 70 ? 4 : c.t);
     c.yaw = lerpA(c.yaw, yawTo2(dx, dz), Math.min(1, dt * 8));
@@ -22594,6 +23176,8 @@ var Folk = class {
       c.gz -= dz;
       c.threatX -= dx;
       c.threatZ -= dz;
+      c.lastX -= dx;
+      c.lastZ -= dz;
       c.qx -= dx;
       c.qz -= dz;
       c.since = this._seq;
@@ -22621,13 +23205,22 @@ var Folk = class {
         v.fx -= dx;
         v.fz -= dz;
       }
+      if (v.lastX !== void 0) {
+        v.lastX -= dx;
+        v.lastZ -= dz;
+      }
     }
+    this._pl.x -= dx;
+    this._pl.z -= dz;
   }
   // Ages the villages' moods (call once a frame)
   tick(dt) {
     for (const v of this.villages) if (v.on) {
       v.angry = Math.max(0, v.angry - dt);
       v.fear = Math.max(0, v.fear - dt);
+      if (v.seesT < 999) v.seesT += dt;
+      if (v.knowSeesT < 999) v.knowSeesT += dt;
+      if (v.fear <= 0) v.shelter = false;
     }
   }
   // ---- for the drawing: fills the arrays (nothing beyond what can be seen well)
@@ -22868,11 +23461,13 @@ var Folk = class {
   }
   // How many of each there are now (for tests and the meter)
   count() {
-    const o = { people: 0, animals: 0, houses: this.houses.length, villages: this.villages.filter((v) => v.on).length, shots: this.shots.length, states: {} };
+    const o = { people: 0, animals: 0, houses: this.houses.length, villages: this.villages.filter((v) => v.on).length, shots: this.shots.length, states: {}, know: 0, see: 0, villagesKnow: this.villages.filter((v) => v.on && v.knows).length };
     for (const c of this.creatures) {
       if (c.K.person) o.people++;
       else o.animals++;
       o.states[c.state] = (o.states[c.state] || 0) + 1;
+      if (c.knows) o.know++;
+      if (c.eye > 0) o.see++;
     }
     return o;
   }
@@ -23019,6 +23614,7 @@ var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, 
 powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
 var fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false };
 var portalWait = 0;
+var leap = { how: "", x: 0, y: 0, z: 0 };
 var scene = {
   camera,
   player,
@@ -23217,7 +23813,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst);
     };
     engine.loadUnits = burst;
-    if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world });
+    if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world, leap });
     for (let i = 0; i < calFrames; i++) {
       engine.frame(scene);
       await gpu.device.queue.onSubmittedWorkDone();
@@ -23502,9 +24098,15 @@ function frame(t, interval) {
   world.sky.rainX = powers.sky.rainX;
   world.sky.rainZ = powers.sky.rainZ;
   world.sky.rainRadius = powers.sky.radius || 90;
-  const moveTo = (x, z) => {
+  const moveTo = (x, z, how) => {
     x = Math.max(8, Math.min(map.size - 8, x));
     z = Math.max(8, Math.min(map.size - 8, z));
+    if (!leap.how) {
+      leap.how = how;
+      leap.x = player.x;
+      leap.y = player.y;
+      leap.z = player.z;
+    }
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw);
     player.vx = vx;
@@ -23519,7 +24121,7 @@ function frame(t, interval) {
     sound.whoosh(1);
   };
   if (powers.blink) {
-    moveTo(powers.blink.x, powers.blink.z);
+    moveTo(powers.blink.x, powers.blink.z, "blink");
     events.mark("blink");
   }
   portalWait = Math.max(0, portalWait - dt);
@@ -23528,7 +24130,7 @@ function frame(t, interval) {
     if (to) {
       const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
       const vy = player.vy;
-      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5);
+      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5, "portal");
       player.vy = Math.max(0, -vy) + 4;
       player.y += 0.3;
       player.onGround = false;
@@ -23610,7 +24212,7 @@ function frame(t, interval) {
   sim.probePoints[3] = camera.aim.z;
   if (folk) {
     const tFolk = performance.now();
-    folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world });
+    folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap });
     pageW[1] = performance.now() - tFolk;
     for (const h of folk.hits) {
       player.vx += h.x * h.push;
@@ -23623,11 +24225,12 @@ function frame(t, interval) {
       sound.thud();
       events.mark("hit by " + h.what);
     }
-    for (const t2 of folk.news) shell.toast(t2, 2600);
+    for (const t2 of folk.news) shell.toast(t2, t2.length > 40 ? 4200 : 2600);
     const tFill = performance.now();
     folk.fill(engine.folk, camera);
     pageW[2] = performance.now() - tFill;
   }
+  leap.how = "";
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4);
   scene.hurt = hurtSeen;
   scene.dt = 1 / 30;
