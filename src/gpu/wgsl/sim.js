@@ -75,7 +75,7 @@ struct Sim {
                                  // in the world (where flowers stand, their colours, the grass's) are worked out from x + world.xy
   rest : vec4f,                  // tiles at rest (see REST below): x 1 when the water stages may let dry tiles rest (0: work every
                                  // tile in full this run), y the same for the water flux, z 1 when the ground state may leave the
-                                 // marks (G, E) as they are, w 1 while there is a water brush anywhere + 2 while there is an ice brush
+                                 // marks (G, E) as they are (never while a water brush is held: its flood cuts), w 1 while there is a water brush anywhere + 2 while there is an ice brush
   storms : array<vec4f, 4>,      // where rain is called down (game/powers.js Powers.storms: the three storms, and the Water's
                                  // wide rain): x, z, the radius of its rain (m; no narrower than the air's columns can hold),
                                  // the rain it calls down 0..1 (0: none). Read by the air's two stages only
@@ -1244,8 +1244,11 @@ fn groundCell(id : vec3u) -> u32 {
   // embers that come down on dry fuel start new fires
   T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));
   // the fire power
+  var pourNear = 0.0;
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
+    // (the water power's pour or surge near by: for the water that wears bare ground away, below)
+    if (b.p.w == 3.0) { pourNear = max(pourNear, areaOf(strokeDist(b, q), min(b.p.z, 300.0) + 90.0)); }
     if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
     // the ice power: deep cold over its area, and no fire lives in it
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
@@ -1364,6 +1367,19 @@ fn groundCell(id : vec3u) -> u32 {
   }
   // growth stands flattened plants up again and brings back trees the black hole tore out; cracks close over
   if (grow > 0.0) { let k = min(1.0, dt * grow * 0.8); flat *= 1.0 - k; taken *= 1.0 - k * 0.6; crack *= 1.0 - k * 0.4; }
+  // ---- the water power's floods wear bare ground away: water running fast (over about 0.7 m/s, at least 5 cm deep)
+  // over rock or soil with no sand, snow or ice on it cuts a channel that stays. Never a pit (no more than half the
+  // drop to the lowest cell beside it), no more than the water is deep, no more than 1.5 m in all; only near a water
+  // brush (its reach, at most 300 m, plus 90 m) and only while one is held (the marks are awake then: see
+  // Sim.writeUniforms), so rest on and off agree. (Rock cut under running water, gated by its cover: Nilles et al.,
+  // VMV 2024; the half-drop and depth limits after joshbrew/webgpu_hydraulic_thermal_erosion_Jako2011. Ideas only.)
+  if (pourNear > 0.0 && v0.w > 0.05 && down < 1.5) {
+    let fast = min(max(length(v0.xy) - 0.7, 0.0), 3.0);
+    let bareRock = max(1.0 - l0.x / 0.3, 0.0) * step(l0.y, 0.02) * step(v0.z, 0.02);
+    let lowN = min(min(hN4.x, hN4.y), min(hN4.z, hN4.w));
+    let cut = min(min(0.006 * fast * fast * dt * bareRock * pourNear, 0.5 * max(h0 - lowN, 0.0)), min(v0.w, 1.5 - down));
+    if (cut > 0.0) { let dn = down + cut; down = sign(dn) * dither16(abs(dn), cellRand(p, 65u)); }
+  }
   // ---- the ground pressed down or heaved up changes only so fast against its neighbours: no shaft one cell wide,
   // no spike (only what changed this step is held back, so this cannot swing to and fro)
   if (down != e0.y) {
