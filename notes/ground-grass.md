@@ -130,3 +130,17 @@ pass cannot be timed here; the phone's Quick check ('pass: terrain') is the judg
 textureLoads (the four cells fieldBilinear already read, so cache-hot) and about 40 ALU, only on pieces of 4 m and
 less inside the window; the bone-dry test returns after the 4 depth loads for most of the land. The fragment stage
 gains no load, one vec3 interpolant, one min and a few ALU, and stays at 16 sampled textures (nothing new bound).
+
+## Port 5. Water cuts bare rock
+Built as written: the water brush test folded into GROUND's fire-and-ice loop (`pourNear`), the cut after the growth
+line, KR = 0.006, key 65u; src/gpu/sim.js's `marks` line gains `|| anyWater === 1` (and its comment and the struct's
+rest note say why).
+
+tools/tests/rock-cut.js (prairie, a bare slope of 0.27 by the player, pour kind 3 r 8 s 3 held 900 steps, the stages
+that do not matter off): PASS.
+- 60 steps with no brush first: G unchanged (0 cells).
+- The pour: 1,303 cells cut, the deepest to the 1.5 m cap within the 900 steps (30 s), the farthest 88 m down the flow;
+  no new pit, no neighbours more than 3.6 m apart, nothing cut beyond the pour's reach (r + 90 m).
+- A whole-map surge (r 1500) for 150 steps: nothing cut beyond 374 m from the aim (limit 390).
+- Rewind (kind 16, mode 2, r 60) for 60 steps: the sum of the cut over the map 733 -> 355 m (filling back).
+Not yet in that test (left to rest-ab and later runs): the desert's sand cover, sim.shift, a creek 1 km off.
