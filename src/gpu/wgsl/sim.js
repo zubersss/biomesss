@@ -2385,11 +2385,10 @@ ${CLOUD_COMMON}
 // What the sky does to the ground, per column of the box: the rain reaching the ground, the shadow of the clouds,
 // and how much cloud and smoke hang overhead.
 //   K  rgba16 (2D, one texel per column)  rain (m of water per second), sunlight reaching the ground 0..1, cloud, smoke
-// (SKY2D_CLOUD: 0 when the cloud body draws the air box's cloud into the clouds' own shadow map, so the ground is not
-// shadowed twice by it: then K.y is the smoke's shade alone; 1 with the old clouds, ?oldclouds)
+// (K.y is the shade of the smoke alone: the box's cloud is taken into the cloud body, whose own light draws the clouds'
+// shadow map, so it would shadow the ground twice)
 export const SKY2D = /* wgsl */`
 ${SIM_COMMON}
-const SKY2D_CLOUD = SKY2D_CLOUD_K;
 ${CLOUD_COMMON}
 @group(1) @binding(0) var tC : texture_3d<f32>;
 @group(1) @binding(1) var sLin : sampler;
@@ -2409,7 +2408,7 @@ ${CLOUD_COMMON}
     let y = (f32(k) + 0.5) * LAYER;
     let sp = vec3f(pos.x + U.sun.x / max(U.sun.y, 0.15) * y, y, pos.y + U.sun.z / max(U.sun.y, 0.15) * y);
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
-    shade += SKY2D_CLOUD * s.y * 1.6 + s.z * 0.8;
+    shade += s.z * 0.8;
   }
   textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55), cloud, smoke));
 }

@@ -22,8 +22,6 @@ import { SIM_COMMON } from './sim.js';
 //   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); the window's last
 //      move x, z (m) for the 4 frames after it (0 otherwise)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
-// The old clouds instead (?oldclouds: kept until the new ones are finished, for side by side pictures).
-export const oldClouds = () => typeof location !== 'undefined' && /[?&]oldclouds(&|=|$)/.test(location.search || '');
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 16;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m).
 export const CLOUD_BASE = 190;

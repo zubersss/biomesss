@@ -9,7 +9,7 @@
 // (performance.memory is reported too, but the test browser rounds it to nothing useful); the GPU memory alive.
 // ?selftest: the check checks itself: the old way of Engine.destroy is put back (the clouds' histories and noise
 // left alive), one change to the test place is made, and the test passes only if the leak is caught.
-// ?marks: heat marks the clouds in each place before it is left (the marks' map and marked shaders in use).
+// ?marks: heat marks the clouds in each place before it is left (the marks' map painted and read).
 // node tools/phys.cjs tools/tests/place-change.js --url "?place=prairie&govmem=1" --out shots/pc.png --w 1204 --h 540
 const out = { places: [], changes: [] }, SELF = new URLSearchParams(location.search).has('selftest'), MARKS = new URLSearchParams(location.search).has('marks');
 const problem = () => document.getElementById('message').style.display === 'flex' ? document.getElementById('msgDetail').textContent.slice(0, 400) : '';

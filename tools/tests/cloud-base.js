@@ -7,7 +7,7 @@
 const e = g.engine, W = g.map.world;
 if (!W) return { world: false, ground: e._cloudGroundAt() };
 const cg = e.cloudGround, cl = g.scene.sky.clouds || {}, size = W.size, half = g.map.size / 2, wp = e.worldPos;
-const base = gr => Math.round(gr + 230 + 0.15 * (cl.base || 900));      // (CLOUD_LIFT, CLOUD_BASE_K in wgsl/common.js)
+const base = gr => Math.round(gr + 190);      // (CLOUD_BASE in wgsl/cloudbody.js: the layer's base over the clouds' ground)
 const home = g.map.meta.home || [W.x0, W.z0], st = g.map.meta.start;
 const sx = home[0] + st[0], sz = home[1] + st[1];
 const keep = [wp[0], wp[1]], out = { fixed: cg.fixed, k: cg.k, spread: Math.round(cg.spread), startBase: base(e._cloudGroundAt()), flights: [] };

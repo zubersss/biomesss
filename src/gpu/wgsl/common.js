@@ -1,12 +1,9 @@
 // WGSL shared by the drawing shaders.
 export const FRAME_FLOATS = 432;
-// How high the clouds stand (the owner, on build 434: "way too high, bring them down relative to the ground"; they
-// stood at 300 + 0.45 x the place's figure: 730 to 1090 m): their base is the ground they stand over (see
-// cloudground.js) + CLOUD_LIFT + CLOUD_BASE_K x the place's own figure (main.js CLOUDS): 370 to 490 m. And how far
-// under that a base can come: by the region and under a deck (CLOUD_DIP, the sum of the shares in cloudAtW), under
-// the middle of a storm, round a black hole. One set of figures for the engine and every shader that needs the
-// layer's floor.
-export const CLOUD_LIFT = 230, CLOUD_BASE_K = 0.15, CLOUD_DIP = 190, CLOUD_STORM_DIP = 260, CLOUD_HOLE_DIP = 160;
+// How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
+// readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
+// it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
+export const CLOUD_DIP = 190, CLOUD_STORM_DIP = 260, CLOUD_HOLE_DIP = 160;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
