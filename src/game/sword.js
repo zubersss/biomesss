@@ -186,7 +186,8 @@ export class Sword {
     this.meter = '';                                   // the meter above the pad while drawing ('38 m', 'beyond the line')
     this.sounds = Array.from({ length: 8 }, () => ({ what: '', power: 0 })); this.nSounds = 0;
     this.flash = 0;                                    // a flash of light this frame (main.js raises powers.flash by it)
-    this.dash = { on: false, t: 0, T: 0.15, x0: 0, z0: 0, x1: 0, z1: 0 };
+    this.dash = { on: false, t: 0, T: 0.15, x0: 0, z0: 0, x1: 0, z1: 0, air: false, y0: 0, y1: 0 };
+    this._airAim = false;                              // (the aim this frame is a point in the air: main.js, game/airaim.js)
     this.used = -1;                                    // an ability (realm*5 + ability) that struck this frame (hints)
     this.held = false;                                 // a stroke is held
     // ---- internal state
@@ -538,7 +539,9 @@ export class Sword {
     if (!this.held) this.meter = '';
     // the aim, kept within reach in realm I
     let ax = aim.x, az = aim.z, ay = aim.y;
-    if (realm === 1) { const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz); if (d > REACH1) { ax = player.x + dx / d * REACH1; az = player.z + dz / d * REACH1; ay = this.floorAt(ax, az, this._ground(ax, az), true); } }
+    // (aimed in the air, main.js gives aim.air: a cloud or the open sky's cloud base; the point is kept as it is)
+    this._airAim = aim.air === true;
+    if (realm === 1 && !this._airAim) { const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz); if (d > REACH1) { ax = player.x + dx / d * REACH1; az = player.z + dz / d * REACH1; ay = this.floorAt(ax, az, this._ground(ax, az), true); } }
     // (an aim that meets nothing, the sky: on the ground under the point it gives, never in the air: review spec-2)
     const miss = aim.hit === false;
     if (miss) ay = this.floorAt(ax, az, this._ground(ax, az), true);
@@ -645,10 +648,15 @@ export class Sword {
     const gy = this._ground(player.x, player.z), py = player.y === undefined ? gy : player.y;
     const d = this._due;
     d.tap = true; d.ab = ab; d.realm = realm; d.px = player.x; d.pz = player.z; d.py = py; d.vx = vx; d.vz = vz; d.rx = -vz; d.rz = vx;
-    d.value = value; d.whole = value === Infinity; d.ax = ax; d.ay = ay; d.az = az; d.bear0 = 0; d.sweep = TAU;
+    d.value = value; d.whole = value === Infinity; d.air = !!this._airAim; d.ax = ax; d.ay = ay; d.az = az; d.bear0 = 0; d.sweep = TAU;
     if (realm === 1) {
       if (ab === 0) { d.ax = player.x + vx * 1; d.az = player.z + vz * 1; d.bx = d.ax + vx * 12; d.bz = d.az + vz * 12; }
       else if (ab === 1) { d.ay = py + 1.1; this._lastR = value; }
+      else if (ab === 3 && d.air) {
+        // toward the point in the air, as far as the slider's length along the way (in 3D)
+        const dx = ax - player.x, dz = az - player.z, dy = ay - py, L = Math.hypot(dx, dz, dy) || 1, k = Math.min(1, value / L);
+        d.ax = player.x; d.az = player.z; d.bx = player.x + dx * k; d.bz = player.z + dz * k; d.ay = py; d.by = py + dy * k;
+      }
       else if (ab === 3) { d.ax = player.x; d.az = player.z; d.bx = player.x + vx * value; d.bz = player.z + vz * value; }
       else if (ab === 4) { this._lastR = value; }
       this._strike(d, player, cam);
@@ -680,12 +688,14 @@ export class Sword {
     d.tap = false; d.ab = s.ab; d.realm = s.realm; d.px = player.x; d.pz = player.z; d.py = player.y === undefined ? this._ground(player.x, player.z) : player.y;
     d.vx = Math.sin(yaw); d.vz = -Math.cos(yaw); d.rx = -d.vz; d.rz = d.vx;
     d.ax = s.ax; d.ay = s.ay; d.az = s.az; d.bx = s.bx; d.by = s.by; d.bz = s.bz; d.bear0 = s.bear0; d.sweep = s.sweep;
-    d.value = value; d.whole = value === Infinity;
+    d.value = value; d.whole = value === Infinity; d.air = !!this._airAim;
     if (s.ab === 1) { d.value = this._reach(value, s.ax, s.az, player.x, player.z); this._lastR = d.value; }     // (it reaches what was pressed on: review spec-1)
     if (s.realm === 1) {
       if (s.ab === 3) {                                // Iaido: B is the aim, capped at the slider's length
-        const dx = s.bx - player.x, dz = s.bz - player.z, L = hyp(dx, dz) || 1, k = Math.min(1, value / L);
+        const py = player.y === undefined ? this._ground(player.x, player.z) : player.y;
+        const dx = s.bx - player.x, dz = s.bz - player.z, dy = d.air ? s.by - py : 0, L = Math.hypot(dx, dz, dy) || 1, k = Math.min(1, value / L);
         d.ax = player.x; d.az = player.z; d.bx = player.x + dx * k; d.bz = player.z + dz * k;
+        d.ay = py; d.by = py + dy * k;                 // (toward a point in the air: up there, the length along the way in 3D)
       }
       this._strike(d, player, cam);
       return '';
@@ -781,6 +791,7 @@ export class Sword {
       if (!this._pendingAt(gx, gz, 0)) this._send();
       else if (this._nPendThing < 4) { this._pendThing.set(e, this._nPendThing * EV); this._nPendThing++; }     // (it lands when time resumes)
       const D = this.dash; D.on = true; D.t = 0; D.T = 0.15; D.x0 = d.ax; D.z0 = d.az; D.x1 = d.bx; D.z1 = d.bz;
+      D.air = d.air && d.by > this._ground(d.bx, d.bz) + 3; D.y0 = d.ay; D.y1 = d.by;      // (into the air: main.js flies the player there)
       this._fxAdd(FX_SLASH, 0.6, 1, 0.08, d.ax, this._ground(d.ax, d.az) + 1.1, d.az, d.bx, this._ground(d.bx, d.bz) + 1.1, d.bz);
       this._sheath = 0.6; this._say('whoosh', 1); this._blow(SWING_DASH, 0.15);
       this._v[3] = 0; this.flash = 0;
@@ -871,6 +882,15 @@ export class Sword {
       }
     }
     const ends = endsOf(flags);
+    if (d.air) {
+      // aimed in the air (a cloud or the open sky): a cut through the air, no cut in the ground: the lane burnt
+      // through the clouds along the stroke (the stamps, as a cut's), the slash where it passes
+      const y = d.tap ? d.ay : 0.5 * (d.ay + d.by);
+      this._fxAdd(FX_SLASH, 0.35, 2, 3, ax, y, az, bx, y, bz, 0, 0, 0, Math.random(), false);
+      this._stampLine(ax, az, bx, bz, ends);
+      this._blow(SWING_CHOP, 0.45);
+      return;
+    }
     const top = 1e4, low = this._lowest(ax, az, bx, bz, ends);
     // the floor: min(rim - 60 m, the lowest ground on the line - 20 m): depth 60 below the rim, capped by R_A0
     const i = this._line(ax, az, bx, bz, half, 60, top, flags, HOLD[1], low - 20, GOLD, ox, oz);
