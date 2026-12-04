@@ -793,9 +793,9 @@ fn grassPatch(p : vec2f) -> vec3f {
         gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
         gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
       }
-      let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
+      let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -822,7 +822,9 @@ fn grassPatch(p : vec2f) -> vec3f {
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
-  let snow = snowCover;
+  // (grass bloom has grown stands up through the snow: hidden under it, it showed only where the clumps are drawn one by
+  // one near the eye, a patch that moved with the eye)
+  let snow = snowCover * (1.0 - 0.85 * grown);
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
@@ -933,7 +935,7 @@ fn grassPatch(p : vec2f) -> vec3f {
       // their state: petals gone (stems and leaves are left), dried, charred, frosted
       // (where they are drawn one by one a dab is the plant's leaves on the ground, not its flowers: those stand above
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
-      let rim = sq.z - max(abs(xz.x - sq.x), abs(xz.y - sq.y));
+      let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
       let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
       let atFeet = inSquare * select(1.0 - smoothstep(5.0, 15.0, dist), 1.0, kind > 0);
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;

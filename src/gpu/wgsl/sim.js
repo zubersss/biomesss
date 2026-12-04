@@ -2180,7 +2180,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let h = bil(tH, q).r;
   // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
   let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
-  let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  // (a round rim, not the square's: a square edge of tall clumps showed as a patch that moved with the eye)
+  let rim = sq.w - distance(q, mid);
   var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * smoothstep(${giant ? '0.5, 14.0' : '0.3, 7.0'}, rim);
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
@@ -2272,7 +2273,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
   let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
-  let rim = sq.w - max(abs(q.x - mid.x), abs(q.y - mid.y));
+  // (a round rim, not the square's: a square edge of tall clumps showed as a patch that moved with the eye)
+  let rim = sq.w - distance(q, mid);
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
   var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);

@@ -16,10 +16,11 @@ import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL,
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
-const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18 };
-const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
+// back: drawn smaller (the governor's reach), how far behind the eye the field still reaches.
+const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
+const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
-const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14 };
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
 for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 // (per sort of square, 0 small flowers, 1 giants, 2 tall grass: its first and last kind, and the bits of its kinds)
 const AIR_SETS = [SMALL, GIANT, GRASS];
@@ -508,14 +509,20 @@ export class Flowers {
   _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
     const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
     const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
-    const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
+    // (drawn smaller, the round field comes back toward the eye so that it still starts a little behind it: kept at its
+    // full distance ahead it began some metres in front of the feet, a patch of tall clumps out ahead that moved with
+    // the eye)
+    const ahead = Math.min(q.ahead, Math.max(0, fade - q.back));
+    const tx = Math.floor((cam.x + look.dx / hl * ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * ahead) / q.tileM) - q.tiles / 2;
     const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
     mid[0] = mx; mid[1] = mz;
     simArr[0] = tx * q.tile; simArr[1] = tz * q.tile; simArr[2] = q.cell; simArr[3] = fade;
     let k = 0;
     for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
       const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
-      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
+      // (round: the clumps and flowers fade out within a circle of radius `fade` round the middle, see wgsl/sim.js)
+      const ex = Math.max(Math.abs(cx - mx) - q.tileM / 2, 0), ez = Math.max(Math.abs(cz - mz) - q.tileM / 2, 0);
+      if (ex * ex + ez * ez > fade * fade) continue;
       const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
