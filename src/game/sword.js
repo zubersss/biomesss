@@ -126,7 +126,7 @@ const TAP_MS = 240;                        // as powers.js: released sooner, a t
 const REACH1 = 150;                        // realm I: both ends within this of the player, along the ground (m)
 const HOLD = [3, 20];                      // how long loose faces stand, realm I and II (s)
 const INTENT = 0.3, SPLIT_HOLD = 0.4;      // the realm-II intent before a strike; Heaven Splitter's stopped time (s)
-const VOID_LIFE = 6, STOP_LIFE = 8, REWIND_LIFE = 3, STAMP_LIFE = 2;
+const VOID_LIFE = 6, STOP_LIFE = 8, REWIND_LIFE = 3, STAMP_LIFE = 2, DIVE_T = 0.3;
 const RING_SPEED = 42;                     // as powers.js
 const STEEL = 0, GOLD = 1;
 const QUEUE = 256;                         // events waiting for the next frames
@@ -160,12 +160,12 @@ export function timeInto(b, x, z, out) {
 // What each ability is called by the hints (DESIGN.md 7), the first three uses of each
 export const SWORD_HINTS = [
   ['hold and turn to draw the cut, let go to strike · tap cuts straight ahead · realm I cuts stay below the clouds',
-   'hold on what to cut and turn: a level sweep at that height · tap: a full circle at the waist',
+   'hold on what to cut and turn: a level sweep round you at its height, out past it · tap: a full circle at the waist (the slider sets how far)',
    'hold: the sword follows your aim · tap: a bore straight down',
    'hold and turn to aim the dash, let go to cross · tap dashes straight ahead',
    'hold: blades circle you and cut what comes · tap: one parry all round'],
   ['hold and turn to draw the cleft, let go to split the land · tap splits straight ahead (the slider sets how far)',
-   'hold on the height to level and turn: everything above it is cut away · tap: a full circle at the aim',
+   'hold on the height to level and turn: everything above it round you is cut away, out past it · tap: a full circle at the aim\'s height',
    'hold: twelve swords follow your aim and cut a wide swath · tap: they pierce the ground at the aim',
    'hold and turn to draw the tear, let go to cut space · its two ends become one place',
    'stroke: stop time beyond the line · stroke again: cut the frozen world · tap: let it fall']];
@@ -206,6 +206,7 @@ export class Sword {
     // the flying sword and the swarm: where it is, where the last record ended, how long it has flown
     this._fly = { on: false, swarm: false, t: 0, x: 0, y: 0, z: 0, lx: 0, lz: 0, last: -1, depth: 6, sinceStamp: 0, startAt: 0 };
     this._wardS = { on: false, t: 0, r: 6 };
+    this._dive = { on: false, t: 0, ax: 0, az: 0, g: 0 };   // the Sky Piercer's twelve swords diving (written every frame: review show-2)
     this._rift = { on: false, t: 0, id: 0, ax: 0, az: 0, bx: 0, bz: 0, y: 0 };
     this._stop = { on: false, t: 0, mx: 0, mz: 0, nx: 0, nz: 0, R: 0, ax: 0, az: 0, bx: 0, bz: 0, y: 0, ox: 0, oz: 0, pending: 0, p: null };
     this._sheath = 0;                                  // seconds until the Iaido's sheath clicks (0: none)
@@ -220,6 +221,7 @@ export class Sword {
     this._clip = new Float32Array(4);
     this._aim = { x: 0.5, y: 0.5, z: 0.5, hit: false, dist: 0.5, what: 0 };      // (numbers with fractions from the start: their fields hold doubles)
     this._said = new Set();
+    this._ax = 0.5; this._az = 0.5; this._px = 0.5; this._pz = 0.5; this._far = false;     // (the aim and the feet at the last cast, for the mark)
   }
 
   // ---- the map and its size (the window)
@@ -461,6 +463,8 @@ export class Sword {
     }
     // the heal, only while a rewind brush is live (3.9)
     this._heal(dt);
+    // the Sky Piercer's swords dive (before the strikes: one struck this frame draws its own first frame)
+    if (this._dive.on) { this._dive.t += dt; if (this._dive.t >= DIVE_T) this._dive.on = false; else this._diveDraw(); }
     // a strike waiting out its intent, the Iaido's sheath
     const d = this._due;
     if (d.on) { d.t -= dt; if (d.t <= 0) { d.on = false; this._strike(d, player, cam); } }
@@ -534,14 +538,18 @@ export class Sword {
     // the aim, kept within reach in realm I
     let ax = aim.x, az = aim.z, ay = aim.y;
     if (realm === 1) { const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz); if (d > REACH1) { ax = player.x + dx / d * REACH1; az = player.z + dz / d * REACH1; ay = this.floorAt(ax, az, this._ground(ax, az), true); } }
-    if (player.flying && aim.hit === false) ay = this.floorAt(ax, az, this._ground(ax, az), true);
+    // (an aim that meets nothing, the sky: on the ground under the point it gives, never in the air: review spec-2)
+    const miss = aim.hit === false;
+    if (miss) ay = this.floorAt(ax, az, this._ground(ax, az), true);
+    this._far = miss && realm === 2;
+    this._ax = ax; this._az = az; this._px = player.x; this._pz = player.z;     // (for the mark: the Sword's own aim, and the feet)
     if (c.pressed && !this.held) {
       this.held = true; s.ab = this.ability; s.realm = this.realm; s.ax = ax; s.ay = ay; s.az = az; s.bx = ax; s.by = ay; s.bz = az;
       s.bear0 = s.lastBear = Math.atan2(az - player.z, ax - player.x); s.sweep = 0; s.moved = false; s.started = false;
       this._say('draw', 0.5);
     }
     if (this.held && c.down) {
-      s.bx = ax; s.by = ay; s.bz = az;
+      if (!(this._far && s.realm === 2)) { s.bx = ax; s.by = ay; s.bz = az; }      // (beyond reach in realm II: B stays at the last ground met)
       const bear = Math.atan2(az - player.z, ax - player.x); s.sweep = Math.max(-TAU, Math.min(TAU, s.sweep + wrap(bear - s.lastBear))); s.lastBear = bear;
       const L = hyp(s.bx - s.ax, s.bz - s.az);
       if (c.moved || L > 2) s.moved = true;
@@ -570,7 +578,7 @@ export class Sword {
     if (q !== this._meterQ) {
       this._meterQ = q;
       this._meterS = kind === 0 ? v.toFixed(0) + ' m' : kind === 1 ? 'at ' + v.toFixed(1) + ' m' : kind === 2 ? 'depth ' + swordSlider(this._s.realm, this._s.ab, this._areaNow).short
-        : kind === 3 ? 'radius ' + swordSlider(this._s.realm, this._s.ab, this._areaNow).short : 'beyond the line';
+        : kind === 3 ? 'radius ' + swordSlider(this._s.realm, this._s.ab, this._areaNow).short : kind === 5 ? 'too far' : 'beyond the line';
     }
     this.meter = this._meterS;
   }
@@ -593,6 +601,7 @@ export class Sword {
       return '';
     }
     // a stroke being drawn: the meter
+    if (this._far && s.realm === 2) { this._meter(5, 0); return ''; }
     if (s.ab === 1) this._meter(1, s.ay - this._ground(player.x, player.z));
     else if (s.ab === 3 && s.realm === 1) this._meter(0, Math.min(L, value));
     else if (s.ab === 4 && s.realm === 2 && this._stop.on && this._beyond((s.ax + s.bx) / 2, (s.az + s.bz) / 2) < 0) { this._meter(4, 0); return 'beyond the line'; }
@@ -600,17 +609,32 @@ export class Sword {
     return '';
   }
 
-  // The mark on the ground while the Sword is shown (4): kind 5 or 6, A, the way to B and its length
+  // The mark on the ground while the Sword is shown (4): kind 5 or 6. The ring abilities (Crescent, Leveller, the held
+  // Ward) cut round the player, so their ring is round the player, as far as the cut will reach, with the arrow along
+  // the stroke's bearing (review spec-1); the lines show A and the way to B, and before a press the Sword's own aim,
+  // unclamped in realm II (review spec-7).
   mark(m) {
     const s = this._s, realm = this.held ? s.realm : this.realm, ab = this.held ? s.ab : this.ability;
     m.kind = realm === 2 ? 6 : 5;
+    if (ab === 1 || (ab === 4 && realm === 1)) {
+      const px = this._px, pz = this._pz, R = ab === 1 && this.held ? this._reach(this._sliderV, s.ax, s.az, px, pz) : this._sliderV;
+      m.x = px; m.z = pz; m.r = R < 1e4 ? R : 0; m.arrow = 0;
+      if (this.held && ab === 1) {
+        const dx = s.bx - px, dz = s.bz - pz, L = hyp(dx, dz);
+        if (L > 1e-3 && R < 1e4) { m.dx = dx / L; m.dz = dz / L; m.arrow = R; }
+        m.glow = 1;
+      }
+      return;
+    }
     if (this.held) {
       const dx = s.bx - s.ax, dz = s.bz - s.az, L = hyp(dx, dz);
       m.x = s.ax; m.z = s.az; m.dx = L > 1e-3 ? dx / L : 0; m.dz = L > 1e-3 ? dz / L : 0; m.arrow = L;
       m.glow = 1;
-    } else { m.arrow = 0; }
-    m.r = (ab === 1 || (ab === 4 && realm === 1)) && this._sliderV < 1e4 ? this._sliderV : 0;
+    } else { m.x = this._ax; m.z = this._az; m.arrow = 0; }
+    m.r = 0;
   }
+  // How far a drawn Crescent or Leveller reaches round the player: the slider's radius, or out past what was pressed on
+  _reach(value, ax, az, px, pz) { return value === Infinity ? value : Math.max(value, hyp(ax - px, az - pz) + 2); }
 
   // ---- a tap: the ability's quick form, along the view
   _tap(player, cam, ax, ay, az, value, input) {
@@ -656,7 +680,7 @@ export class Sword {
     d.vx = Math.sin(yaw); d.vz = -Math.cos(yaw); d.rx = -d.vz; d.rz = d.vx;
     d.ax = s.ax; d.ay = s.ay; d.az = s.az; d.bx = s.bx; d.by = s.by; d.bz = s.bz; d.bear0 = s.bear0; d.sweep = s.sweep;
     d.value = value; d.whole = value === Infinity;
-    if (s.ab === 1) this._lastR = value;
+    if (s.ab === 1) { d.value = this._reach(value, s.ax, s.az, player.x, player.z); this._lastR = d.value; }     // (it reaches what was pressed on: review spec-1)
     if (s.realm === 1) {
       if (s.ab === 3) {                                // Iaido: B is the aim, capped at the slider's length
         const dx = s.bx - player.x, dz = s.bz - player.z, L = hyp(dx, dz) || 1, k = Math.min(1, value / L);
@@ -733,7 +757,7 @@ export class Sword {
       this._fxAdd(FX_SLASH, 0.3, realm, realm === 2 ? 3 : 0.5, d.ax, g + (realm === 2 ? 300 : 12), d.az, d.ax, g, d.az);
       if (realm === 2) {
         this._fxAdd(FX_RING, 0.8, 2, 2, d.ax, g, d.az, 40, 0, 0);
-        for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; this._fxAdd(FX_FLYING, 0.3, 2, 1, d.ax + Math.cos(a) * 12, g + 300, d.az + Math.sin(a) * 12, d.ax, g, d.az); }
+        const V = this._dive; V.on = true; V.t = 0; V.ax = d.ax; V.az = d.az; V.g = g; this._diveDraw();
         this._phantom(d.ax, g + 60, d.az, d.ax, g, d.az);
       } else this._say('thrust', 1);
       this._blow(SWING_THRUST, 0.35);
@@ -811,6 +835,16 @@ export class Sword {
   }
   // the realm-II phantom blade along a cut, with its afterimages (the show draws them from one instance)
   _phantom(x0, y0, z0, x1, y1, z1) { this._fxAdd(FX_PHANTOM, 0.45, 2, 2.5, x0, y0 + 2, z0, x1, y1 + 2, z1); }
+  // the Sky Piercer's twelve swords this frame: from a ring 300 m up down onto the aim in DIVE_T s (p2.x = 1: their
+  // trails keep their places across the long steps of the dive)
+  _diveDraw() {
+    const V = this._dive, e = smoothstep(0, 1, V.t / DIVE_T);
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * TAU, sx = V.ax + Math.cos(a) * 12, sy = V.g + 300, sz = V.az + Math.sin(a) * 12;
+      const x = sx + (V.ax - sx) * e, y = sy + (V.g - sy) * e, z = sz + (V.az - sz) * e, dx = V.ax - sx, dy = V.g - sy, dz = V.az - sz, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      this._fxNow(FX_FLYING, V.t / DIVE_T, 2, 3, x, y, z, x + dx / l, y + dy / l, z + dz / l, 1, 0, 0, k / 12);
+    }
+  }
 
   // II-1 Heaven Splitter (5)
   _splitter(d, ox, oz) {
@@ -1069,6 +1103,7 @@ export class Sword {
     const d = this._due; d.ax -= dx; d.az -= dz; d.bx -= dx; d.bz -= dz; d.px -= dx; d.pz -= dz;
     const F = this._fly; F.x -= dx; F.z -= dz; F.lx -= dx; F.lz -= dz;
     const R = this._rift; R.ax -= dx; R.az -= dz; R.bx -= dx; R.bz -= dz;
+    this._dive.ax -= dx; this._dive.az -= dz;
     const S = this._stop; S.mx -= dx; S.mz -= dz; S.ax -= dx; S.az -= dz; S.bx -= dx; S.bz -= dz; S.ox -= dx; S.oz -= dz;
     const D = this.dash; D.x0 -= dx; D.z0 -= dz; D.x1 -= dx; D.z1 -= dz;
     this.ward[0] -= dx; this.ward[1] -= dz;
@@ -1078,7 +1113,7 @@ export class Sword {
   reset() {
     this.count = 0; this.gen++; this.nEvents = 0; this._qn = 0; this.nStamps = 0; this.nFx = 0; this._nfl = 0;
     this.ward.fill(0); this.push.fill(0); this.post.set([1, 0, 0, 0, 0, 0, 0, 0]); this.cam.set([1, 0, 0, 0]);
-    this.held = false; this._due.on = false; this._fly.on = false; this._wardS.on = false; this._rift.on = false; this._rift.portals = false;
+    this.held = false; this._due.on = false; this._fly.on = false; this._dive.on = false; this._wardS.on = false; this._rift.on = false; this._rift.portals = false;
     this._stop.on = false; this._stop.p = null; this._stop.pending = 0; this._nPendThing = 0; this._sheath = 0; this.dash.on = false;
     this._swing.kind = 0; this._swing.hold = false; this._v[1] = 0; this._v[2] = 0; this._v[3] = 0; this._v[5] = 1;
     this.active = false; this.meter = ''; this._bDirty = true; this.nSounds = 0;
@@ -1126,9 +1161,10 @@ export class Sword {
   floorAt(x, z, ground, all = false) {
     if (!this.count) return ground;
     this._buckets();
-    const cell = this._bCell, bi = Math.floor(x / cell), bj = Math.floor(z / cell);
+    // (beyond the grid, the edge bucket: the records that reach past the window, whole lines and wide discs, are in it,
+    // and a sample there costs no more than one inside: review core-11)
+    const cell = this._bCell, bi = Math.min(B_N - 1, Math.max(0, Math.floor(x / cell))), bj = Math.min(B_N - 1, Math.max(0, Math.floor(z / cell)));
     let y = ground;
-    if (bi < 0 || bj < 0 || bi >= B_N || bj >= B_N) { for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all, y); return y; }
     const q = bj * B_N + bi;
     if (this._bAll[q]) { for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all, y); return y; }
     const a = this._bOff[q], b = this._bOff[q + 1];
@@ -1240,8 +1276,8 @@ export class Sword {
   // The ground along the camera's ray (cuts included): the distance to it, and whether it was met (this._hit)
   _march(cam, map) {
     const ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
-    const high = cam._flying ? cam.altitude || 0 : 0;
-    const reach = high > 0 ? Math.min(4000, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
+    // (out to 4 km on foot too: a realm-II cut aimed at a far mountain lands on it, review spec-2; about 90 tries)
+    const reach = 4000, tries = 110, halve = 9;
     let t = (cam._d || 0) + 0.5, prev = t, step = 0.75, hit = false;
     for (let i = 0; i < tries && t < reach; i++) {
       let x = ox + dx * t, z = oz + dz * t;
