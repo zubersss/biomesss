@@ -17,7 +17,7 @@ export class SwordFx {
     this.data = new Float32Array(SFX_VEC4 * 4);
     this.hist = this.data.subarray(SFX_TRAIL_BASE * 4, SFX_TIP_BASE * 4);     // (views made once)
     this.seen = new Uint8Array(64);                 // flying sword slots seen last frame
-    this.tipN = 0; this._tip = new Float64Array(3); this._mid = new Float64Array(3);
+    this.tipN = 0; this._clock = new Float64Array(1); this._tip = new Float64Array(3); this._mid = new Float64Array(3);
   }
   async load(hdrFormat, depthState) {
     const device = this.e.device;
@@ -55,8 +55,8 @@ export class SwordFx {
     for (let j = 0; j < 64; j++) this.seen[j] = this.seen[j] === 2 ? 1 : 0;
     slots = fly;
     // the blade tip's trail, from the figure's own pose (at the knob's level 1, every other frame)
-    const fu = this.e.figUBO.data, kind = Math.round(fu[10]);
-    const on = TRAILED[kind] === true && figTip(fu, this.e.time, this._tip, 1) && figTip(fu, this.e.time, this._mid, 0.45);
+    const fu = this.e.figUBO.data, kind = Math.round(fu[10]); this._clock[0] = this.e.time;
+    const on = TRAILED[kind] === true && figTip(fu, this._clock, this._tip, 1) && figTip(fu, this._clock, this._mid, 0.45);
     if (on) {
       if (det === 0 || (this.frameNo & 1) === 0) {
         const t = d, b = SFX_TIP_BASE * 4;

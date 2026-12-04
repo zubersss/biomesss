@@ -1,4 +1,5 @@
-// node tools/tests/sword-seam.test.mjs: the Sword post seam (engine._swordSeam) puts every ground point in view on its true side.
+// node --expose-gc tools/tests/sword-show.test.mjs: the Sword post seam (engine._swordSeam) puts every ground point in view on its
+// true side; the sword light's prepare, the seam and the tip make no garbage per frame.
 // The seam's side, against many random eyes and lines: every ground point in view beyond the line (away from the
 // player) must come out at s >= 0, every one before it at s < 0, except within a hair of the line on screen.
 import { mat4, perspectiveZO, lookAt, mul } from '../../src/core/math.js';
@@ -31,3 +32,29 @@ for (let trial = 0; trial < 3000; trial++) {
 }
 console.log('trials all right / some wrong / all wrong', hist);
 console.log('points', n, 'on the wrong side', bad); if (bad) { console.log('FAIL'); process.exit(1); } console.log('all passed');
+
+// ---- no garbage per frame: the sword light's prepare (every kind, flying swords' and the tip's trails), the seam
+const { SwordFx } = await import('../../src/gpu/swordfx.js');
+const fu = new Float32Array([0, 0, 0, 0.3, 1, 0, 0, 0, 1, 0.5, 1, 2]);
+const eng = { device: { queue: { writeBuffer() {} } }, figUBO: { data: fu }, time: 0, swordDetail: 0 };
+const fxo = new SwordFx(eng);
+const swo = { fx: new Float32Array(64 * 16), nFx: 20, warm: 0, post: new Float32Array([0.6, 0.65, -40, 30, 40, 30, 0.02, 0]) };
+for (let i = 0; i < 20; i++) { swo.fx[i * 16] = i % 10; swo.fx[i * 16 + 1] = 0.4; swo.fx[i * 16 + 2] = 2; }
+const camo = { x: 0, y: 3, z: -8, viewProj: (() => { const V = mat4(), P = mat4(), VP = mat4(); lookAt(V, 0, 3, -8, 0, 1.5, 10); perspectiveZO(P, 1, 2.2, 0.1, 1e5); mul(VP, P, V); return VP; })() };
+const plo = { x: 0, y: 0, z: 0 }, po = new Float32Array(16);
+// (one plain loop: closures in between would box numbers themselves, and that is the harness's garbage, not the Sword's)
+const frames = (from, n) => {
+  for (let i = from; i < from + n; i++) {
+    fu[9] = (i % 30) / 30; for (let k = 0; k < 20; k++) swo.fx[k * 16 + 4] = Math.sin(i * 0.1 + k) * 20;
+    fxo.prepare(swo, camo, plo); po[4] = 1; seam.call(eng, swo, camo, plo, po);
+  }
+};
+frames(0, 60000);
+if (global.gc) {
+  // (the least of three windows: a collection or a late optimisation can land in any one of them)
+  let b = Infinity;
+  for (let k = 0; k < 3; k++) { gc(); const h0 = process.memoryUsage().heapUsed; frames(60000 + k * 30000, 30000); b = Math.min(b, (process.memoryUsage().heapUsed - h0) / 30000); }
+  console.log('bytes per frame (the sword light\'s prepare, the tip, the seam):', b.toFixed(1), '; instances:', fxo.count);
+  if (b > 4) { console.log('FAIL: garbage per frame'); process.exit(1); }
+  console.log('no garbage: passed');
+} else console.log('(run with --expose-gc for the garbage check)');

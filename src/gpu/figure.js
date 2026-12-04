@@ -250,24 +250,32 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean : f32, go : f32, ph : f32)
 `;
 
 // ---- the same pose on the CPU: where the blade's tip is in the world (for the tip trail, swordfx.js). fu: the
-// figure's 12 floats as the engine writes them; time: the shader's F.cam.w (engine.time); frac: how far along the
+// figure's 12 floats as the engine writes them; clock[0]: the shader's F.cam.w (engine.time; in a typed array, so
+// that no number is boxed for the call); frac: how far along the
 // blade from the guard (1: the tip). Into out[0..2]; returns
 // whether the blade is seen. No allocation.
+// (no number is handed to or returned from a helper here: numbers crossing a call that is not inlined are boxed, and
+// that would be garbage every frame. Angles go through _ang, vectors are turned in place, the keys land in _p.)
 const _m = new Float64Array(9), _n = new Float64Array(9), _v = new Float64Array(3), _g = new Float64Array(3);
-const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const _a = new Float64Array(9), _b = new Float64Array(9), _c = new Float64Array(9), _ang = new Float64Array(1), _p = new Float64Array(NP);
 function mul(A, B, out) {          // out = A * B (3x3, column-major as WGSL's), out may be neither
   for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) out[c * 3 + r] = A[r] * B[c * 3] + A[3 + r] * B[c * 3 + 1] + A[6 + r] * B[c * 3 + 2];
 }
-function rot(axis, a, out) {
-  const c = Math.cos(a), s = Math.sin(a);
-  if (axis === 0) out.set([1, 0, 0, 0, c, s, 0, -s, c]); else if (axis === 1) out.set([c, 0, -s, 0, 1, 0, s, 0, c]); else out.set([c, s, 0, -s, c, 0, 0, 0, 1]);
+function rot(axis, out) {           // the turn by _ang[0] about x (0), y (1) or z (2)
+  const c = Math.cos(_ang[0]), s = Math.sin(_ang[0]);
+  out.fill(0);
+  if (axis === 0) { out[0] = 1; out[4] = c; out[5] = s; out[7] = -s; out[8] = c; }
+  else if (axis === 1) { out[0] = c; out[2] = -s; out[4] = 1; out[6] = s; out[8] = c; }
+  else { out[0] = c; out[1] = s; out[3] = -s; out[4] = c; out[8] = 1; }
   return out;
 }
-const _a = new Float64Array(9), _b = new Float64Array(9), _c = new Float64Array(9);
-function apply(M, x, y, z, out) { out[0] = M[0] * x + M[3] * y + M[6] * z; out[1] = M[1] * x + M[4] * y + M[7] * z; out[2] = M[2] * x + M[5] * y + M[8] * z; }
-const rotXv = (v, pivotY, a) => { const c = Math.cos(a), s = Math.sin(a), y = v[1] - pivotY, z = v[2]; v[1] = pivotY + y * c - z * s; v[2] = y * s + z * c; };
-const keyAt = (row, prm, i, t) => { const k = (row * NP + prm) * NK + i; return SWING_KEYS[k] + (SWING_KEYS[k + 1] - SWING_KEYS[k]) * t; };
-export function figTip(fu, time, out, frac = 1) {
+function apply(M, v) { const x = v[0], y = v[1], z = v[2]; v[0] = M[0] * x + M[3] * y + M[6] * z; v[1] = M[1] * x + M[4] * y + M[7] * z; v[2] = M[2] * x + M[5] * y + M[8] * z; }
+function keys(row, i) {            // the row's ten keys at segment i, eased by _ang[0], into _p
+  const t = _ang[0];
+  for (let prm = 0; prm < NP; prm++) { const k = (row * NP + prm) * NK + i; _p[prm] = SWING_KEYS[k] + (SWING_KEYS[k + 1] - SWING_KEYS[k]) * t; }
+}
+export function figTip(fu, clock, out, frac = 1) {
+  const time = clock[0];
   const drawn = fu[8], kind = Math.round(Math.min(10, Math.max(0, fu[10]))), two = fu[11] > 1.5;
   if (!(drawn > 0) && !(fu[10] > 0.5)) return false;
   let vis = drawn; if (!two && kind === 7) vis = 0;
@@ -284,31 +292,32 @@ export function figTip(fu, time, out, frac = 1) {
   if (two && kind === 7) row = 14;
   const q = Math.min(1, Math.max(0, fu[9]));
   const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), lo = KEY_PH[i], hi = KEY_PH[i + 1];
-  const t = sstep(0, 1, (q - lo) / (hi - lo));
+  let t = Math.min(1, Math.max(0, (q - lo) / (hi - lo))); t = t * t * (3 - 2 * t);
+  _ang[0] = t; keys(row, i);
   const walkR = row === 0 ? 0.5 : row === 8 ? 1 : 0;
-  const aR = keyAt(row, 0, i, t) + rArm * walkR, bR = keyAt(row, 1, i, t), cR = keyAt(row, 2, i, t);
-  const wr = keyAt(row, 3, i, t), rl = keyAt(row, 4, i, t), tw = keyAt(row, 5, i, t), lean = lean0 + keyAt(row, 9, i, t);
+  const aR = _p[0] + rArm * walkR, bR = _p[1], cR = _p[2], wr = _p[3], rl = _p[4], tw = _p[5], lean = lean0 + _p[9];
   const spin = kind === 6 ? q * 6.2831853 : 0;
   let hand = 1;
   if (two) {
-    const swingIn = sstep(0, 0.2, q) * (1 - sstep(row === 14 ? 0.9 : 0.75, 1, q));
-    hand = row >= 10 ? swingIn : (row === 8 || row === 9) ? 0 : 1;
+    let u0 = Math.min(1, Math.max(0, q / 0.2)); u0 = u0 * u0 * (3 - 2 * u0);
+    const e0 = row === 14 ? 0.9 : 0.75; let u1 = Math.min(1, Math.max(0, (q - e0) / (1 - e0))); u1 = u1 * u1 * (3 - 2 * u1);
+    hand = row >= 10 ? u0 * (1 - u1) : (row === 8 || row === 9) ? 0 : 1;
   }
   const dy = BLADE_TOP + (BLADE_TIP - BLADE_TOP) * Math.min(vis, 1) * frac;     // the tip (or a point frac along the blade), below the fist
   // in the hand: Ma = my(c) mz(b) mx(a), Mw = mx(w) my(r)
-  mul(rot(1, cR, _a), rot(2, bR, _b), _c); mul(_c, rot(0, aR, _a), _m);      // _m = Ma
-  mul(rot(0, wr, _a), rot(1, rl, _b), _n);                                    // _n = Mw
-  apply(_n, 0, dy, 0, _v); apply(_m, _v[0], _v[1], _v[2], _v);              // rH
-  apply(_m, HAND[0] - SHOULDER[0], HAND[1] - SHOULDER[1], HAND[2] - SHOULDER[2], _g);
+  _ang[0] = cR; rot(1, _a); _ang[0] = bR; rot(2, _b); mul(_a, _b, _c); _ang[0] = aR; rot(0, _a); mul(_c, _a, _m);   // _m = Ma
+  _ang[0] = wr; rot(0, _a); _ang[0] = rl; rot(1, _b); mul(_a, _b, _n);                                         // _n = Mw
+  _v[0] = 0; _v[1] = dy; _v[2] = 0; apply(_n, _v); apply(_m, _v);            // rH
+  _g[0] = HAND[0] - SHOULDER[0]; _g[1] = HAND[1] - SHOULDER[1]; _g[2] = HAND[2] - SHOULDER[2]; apply(_m, _g);
   const gHx = _g[0] + SHOULDER[0], gHy = _g[1] + SHOULDER[1], gHz = _g[2] + SHOULDER[2], rHx = _v[0], rHy = _v[1], rHz = _v[2];
   // floating: Mf = mz(-0.15) mx(pi)
-  mul(rot(2, -0.15, _a), rot(0, 3.14159265, _b), _c); apply(_c, 0, dy, 0, _v);
+  _ang[0] = -0.15; rot(2, _a); _ang[0] = 3.14159265; rot(0, _b); mul(_a, _b, _c); _v[0] = 0; _v[1] = dy; _v[2] = 0; apply(_c, _v);
   const gFx = 0.68, gFy = 1.15 + 0.015 * Math.sin(time * 3.14159265), gFz = 0.20;
   let rx = _v[0] + (rHx - _v[0]) * hand, ry = _v[1] + (rHy - _v[1]) * hand, rz = _v[2] + (rHz - _v[2]) * hand;
-  const lr = Math.hypot(rx, ry, rz); if (lr > 1e-5) { const k = Math.abs(dy) / lr; rx *= k; ry *= k; rz *= k; }
+  const lr = Math.sqrt(rx * rx + ry * ry + rz * rz); if (lr > 1e-5) { const k = Math.abs(dy) / lr; rx *= k; ry *= k; rz *= k; }
   const w = _v; w[0] = gFx + (gHx - gFx) * hand + rx; w[1] = gFy + (gHy - gFy) * hand + ry; w[2] = gFz + (gHz - gFz) * hand + rz;
-  apply(rot(1, tw, _a), w[0], w[1], w[2], w); apply(rot(1, spin, _a), w[0], w[1], w[2], w);
-  rotXv(w, 0.95 * fly, lean);
+  _ang[0] = tw; rot(1, _a); apply(_a, w); _ang[0] = spin; rot(1, _a); apply(_a, w);
+  { const pv = 0.95 * fly, c = Math.cos(lean), s = Math.sin(lean), y = w[1] - pv, z = w[2]; w[1] = pv + y * c - z * s; w[2] = y * s + z * c; }
   w[1] += Math.abs(Math.sin(ph)) * 0.05 * go;
   const c = Math.cos(fu[3]), s = Math.sin(fu[3]);
   out[0] = c * w[0] - s * w[2] + fu[0]; out[1] = w[1] + fu[1]; out[2] = s * w[0] + c * w[2] + fu[2];

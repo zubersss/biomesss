@@ -45,6 +45,16 @@ const editBound = (b, keep, lose, add) => {
 };
 const MAX_CANVAS_PIXELS = 3.0e6;
 
+// The Sword's seam (Engine._swordSeam): w of a point under viewProj M, and its screen uv (0, 0 top left) into
+// s[o], s[o + 1] (false behind the eye). Plain functions: nothing made per frame.
+const SEAM_EPS = 0.05;
+// (the point is s[12..14]: numbers handed to a call that is not inlined would be boxed, garbage each frame)
+const seamW = (M, s) => M[3] * s[12] + M[7] * s[13] + M[11] * s[14] + M[15];
+function seamUV(M, s, o) {
+  const x = s[12], y = s[13], z = s[14], w = M[3] * x + M[7] * y + M[11] * z + M[15]; if (w < SEAM_EPS) return false;
+  s[o] = (M[0] * x + M[4] * y + M[8] * z + M[12]) / w * 0.5 + 0.5; s[o + 1] = 0.5 - (M[1] * x + M[5] * y + M[9] * z + M[13]) / w * 0.5; return true;
+}
+
 export class Engine {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device;
@@ -614,15 +624,15 @@ export class Engine {
     p[4] *= po[0]; p[7] = po[1];
     const x0 = po[2], z0 = po[3], x1 = po[4], z1 = po[5], shift = po[6], y = po[7];
     p[12] = -1e3; p[13] = 1e3; p[14] = 1;
-    const L = Math.hypot(x1 - x0, z1 - z0);
+    const L = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
     if (L < 1e-3) return;                                         // no line: the whole screen
-    const ux = (x1 - x0) / L, uz = (z1 - z0) / L, M = cam.viewProj, s = this._seamTmp ??= new Float64Array(12);
+    const ux = (x1 - x0) / L, uz = (z1 - z0) / L, M = cam.viewProj, s = this._seamTmp ??= new Float64Array(16);
     let nx = -uz, nz = ux;
     if ((pl.x - x0) * nx + (pl.z - z0) * nz > 0) { nx = -nx; nz = -nz; }
     const rift = shift > 0, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, E = 2e4;
     let ax = rift ? x0 : mx - ux * E, az = rift ? z0 : mz - uz * E, bx = rift ? x1 : mx + ux * E, bz = rift ? z1 : mz + uz * E;
-    const W = (x, yy, z) => M[3] * x + M[7] * yy + M[11] * z + M[15], eps = 0.05;
-    let wa = W(ax, y, az), wb = W(bx, y, bz);
+    const W = seamW, eps = SEAM_EPS;
+    s[12] = ax; s[13] = y; s[14] = az; let wa = W(M, s); s[12] = bx; s[14] = bz; let wb = W(M, s);
     if (wa < eps && wb < eps) {                                   // the line is behind the eye: one side fills the screen
       const eyeFar = (cam.x - x0) * nx + (cam.z - z0) * nz > 0;
       p[8] = 1; p[9] = 0; p[10] = eyeFar && !rift ? -10 : 10; return;
@@ -630,31 +640,27 @@ export class Engine {
     // (an end behind the eye is brought to just in front of it: w = 2 eps, safely over the test below)
     if (wa < eps) { const f = (2 * eps - wa) / (wb - wa); ax += (bx - ax) * f; az += (bz - az) * f; }
     else if (wb < eps) { const f = (2 * eps - wb) / (wa - wb); bx += (ax - bx) * f; bz += (az - bz) * f; }
-    const uv = (x, yy, z, o) => {                                 // screen uv (0, 0 top left) into s[o], s[o + 1]; false behind the eye
-      const w = W(x, yy, z); if (w < eps) return false;
-      s[o] = (M[0] * x + M[4] * yy + M[8] * z + M[12]) / w * 0.5 + 0.5; s[o + 1] = 0.5 - (M[1] * x + M[5] * yy + M[9] * z + M[13]) / w * 0.5; return true;
-    };
-    uv(ax, y, az, 0); uv(bx, y, bz, 2);
-    let ex = s[2] - s[0], ey = s[3] - s[1]; const el = Math.hypot(ex, ey);
+    (s[12] = ax, s[13] = y, s[14] = az, seamUV(M, s, 0)); (s[12] = bx, s[13] = y, s[14] = bz, seamUV(M, s, 2));
+    let ex = s[2] - s[0], ey = s[3] - s[1]; const el = Math.sqrt(ex * ex + ey * ey);
     if (el < 1e-6) { p[8] = 1; p[9] = 0; p[10] = 10; return; }
     let snx = -ey / el, sny = ex / el, c = snx * s[0] + sny * s[1];
     // which side is the far one: a point beyond the line, or failing that one before it
     // (tested at the line's point nearest a point 20 m ahead of the eye, within the part in front of it: never near the
     // vanishing point, where the line and anything beside it meet on the screen)
     const ex2 = bx - ax, ez2 = bz - az, l2 = ex2 * ex2 + ez2 * ez2 || 1;
-    const fwx = M[3], fwz = M[11], fl = Math.hypot(fwx, fwz) || 1;          // (w grows ahead of the eye: its slope is the way it looks)
+    const fwx = M[3], fwz = M[11], fl = Math.sqrt(fwx * fwx + fwz * fwz) || 1;          // (w grows ahead of the eye: its slope is the way it looks)
     const hx = cam.x + fwx / fl * 20, hz = cam.z + fwz / fl * 20;
     const tt = Math.min(1, Math.max(0, ((hx - ax) * ex2 + (hz - az) * ez2) / l2));
-    const cx = ax + ex2 * tt, cz = az + ez2 * tt, D = 5 + 0.2 * Math.hypot(cam.x - cx, cam.z - cz);
-    if (uv(cx + nx * D, y, cz + nz * D, 4)) { if (snx * s[4] + sny * s[5] - c < 0) { snx = -snx; sny = -sny; c = -c; } }
-    else if (uv(cx - nx * D, y, cz - nz * D, 4)) { if (snx * s[4] + sny * s[5] - c > 0) { snx = -snx; sny = -sny; c = -c; } }
+    const cx = ax + ex2 * tt, cz = az + ez2 * tt, D = 5 + 0.2 * Math.sqrt((cam.x - cx) * (cam.x - cx) + (cam.z - cz) * (cam.z - cz));
+    if ((s[12] = cx + nx * D, s[13] = y, s[14] = cz + nz * D, seamUV(M, s, 4))) { if (snx * s[4] + sny * s[5] - c < 0) { snx = -snx; sny = -sny; c = -c; } }
+    else if ((s[12] = cx - nx * D, s[13] = y, s[14] = cz - nz * D, seamUV(M, s, 4))) { if (snx * s[4] + sny * s[5] - c > 0) { snx = -snx; sny = -sny; c = -c; } }
     p[8] = snx; p[9] = sny; p[10] = c;
     if (!rift) return;
     p[11] = shift;
     const tx = -sny, ty = snx; let t0 = tx * s[0] + ty * s[1], t1 = tx * s[2] + ty * s[3];
     if (t0 > t1) { const q = t0; t0 = t1; t1 = q; }
     p[12] = t0; p[13] = t1;
-    if (uv(cx, y, cz, 6) && uv(cx, y + 40, cz, 8)) p[14] = Math.max(0.01, Math.abs(snx * (s[8] - s[6]) + sny * (s[9] - s[7])));
+    if ((s[12] = cx, s[13] = y, s[14] = cz, seamUV(M, s, 6)) && (s[12] = cx, s[13] = y + 40, s[14] = cz, seamUV(M, s, 8))) p[14] = Math.max(0.01, Math.abs(snx * (s[8] - s[6]) + sny * (s[9] - s[7])));
     else p[14] = 0.05;
   }
 

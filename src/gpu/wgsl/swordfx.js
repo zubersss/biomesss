@@ -75,12 +75,12 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     // a flying sword: a small blade at p0 pointing along p1 - p0 (4 segments), and its trail through its 8 past
     // places (28 segments; off at the knob's level 2)
     let dir = normalize(P1.xyz - P0.xyz + vec3f(0.0, 1e-4, 0.0));
-    let big = select(1.4, 2.4, realm > 1.5);
+    let big = select(1.4, 3.0, realm > 1.5);
     if (seg < 4u) {
       let u = t * 8.0;                                         // 0..1 over the blade
       let p = P0.xyz + dir * big * (u - 0.3);
       let prof = select(mix(0.35, 1.0, u / 0.3), 1.0 - smoothstep(0.75, 1.0, u), u > 0.3);
-      w = facing(p, dir, side, 0.07 * big * prof, 1.2);
+      w = facing(p, dir, side, 0.09 * big * prof, 1.5);
       o.q.w = 0.0; light = 1.0;
     } else {
       if (detail > 1.5) { return off(); }
@@ -88,8 +88,8 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
       let base = TRAIL + u32(P0.w + 0.5) * 8u;
       let a = X[base + i0].xyz; let b = X[base + i0 + 1u].xyz;
       let p = mix(a, b, f - f32(i0));
-      w = facing(p, normalize(b - a + dir * 1e-3), side, 0.10 * big * (1.0 - u), 1.0);
-      o.q.w = 1.0; light = (1.0 - u) * (1.0 - u) * 0.8;
+      w = facing(p, normalize(b - a + dir * 1e-3), side, 0.16 * big * (1.0 - u), 1.5);
+      o.q.w = 1.0; light = (1.0 - u) * (1.0 - u);
     }
   } else if (kind == 4u || kind == 5u) {
     // the rift's sheet (p2.y tall) or the time sheet (30 m): an upright strip over p0 -> p1, shaped in the fragments
@@ -164,8 +164,8 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     }
     case 2u: { let a = 1.0 - x; return vec4f(col * a * a * 2.5 * L, 0.0); }
     case 3u: {
-      if (v.q.w < 0.5) { let a = 1.0 - smoothstep(0.2, 1.0, x); return vec4f((vec3f(2.5) * a + col * 2.0 * a) * L, L * a * 0.3); }
-      let a = 1.0 - x; return vec4f(col * a * a * 1.6 * L, 0.0);
+      if (v.q.w < 0.5) { let a = 1.0 - smoothstep(0.2, 1.0, x); return vec4f((vec3f(1.2) * a + col * 3.0 * a) * L, L * a * 0.3); }
+      let a = 1.0 - x; return vec4f(col * a * a * 2.4 * L, 0.0);
     }
     case 4u: {                                       // the rift: a torn lens, black at its core, violet-gold rims, ragged
       let up = (v.uv.y * 0.5 + 0.5) * v.q.w - 3.0;   // metres over the line

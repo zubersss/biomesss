@@ -50,14 +50,14 @@ const V = {
   },
   async oneline() {
     clear(); view(yaw0, 0.2, 5, 0.25);
-    const a = ahead(1), b = ahead(13); a[1] += 1.2; b[1] += 0.2;
+    const a = ahead(2, -4), b = ahead(12, 6); a[1] += 1.2; b[1] += 0.2;
     fx(FX_SLASH, 0.18, 1, 0.3, a, b);
     await swing(1, 1, 0.55); await shot('oneline');
   },
   // the realm-II signature on a Heaven Splitter (the super chop): intent, strike, return
   async signature() {
     clear(); view(yaw0, 0.12, 6, 0.4);
-    const a = ahead(8), b = ahead(300); a[1] += 1; b[1] += 1;
+    const a = ahead(30, -60), b = ahead(150, 200); a[1] += 1; b[1] += 1;
     sw.post.set([0.55, 0.25, 0, 0, 0, 0, 0, 0]); await swing(2, 1, 0.17, 0.0); await shot('sig-m0.2');
     sw.post.set([1, 0, 0, 0, 0, 0, 0, 0]); if (g.scene.fx) g.scene.fx.flash = 0.8;
     sw.nFx = 0; fx(FX_PHANTOM, 0.45, 2, 0, a, b); fx(FX_SLASH, 0.05, 2, 1.5, a, b); await swing(2, 1, 0.5, 0.4); await shot('sig-0');
@@ -66,7 +66,7 @@ const V = {
   },
   async phantom() {
     clear(); view(yaw0, 0.05, 7, 0.4);
-    const a = ahead(10), b = ahead(600); a[1] += 1; b[1] += 1;
+    const a = ahead(40, -150), b = ahead(250, 450); a[1] += 1; b[1] += 1;
     fx(FX_PHANTOM, 0.3, 2, 0, a, b); fx(FX_SLASH, 0.3, 2, 1.5, a, b);
     await swing(2, 1, 0.45); await shot('phantom');
   },
@@ -75,12 +75,12 @@ const V = {
     const c = [pl.x, pl.y + 1.1, pl.z], b0 = Math.atan2(fwd()[1], fwd()[0]);
     fx(FX_ARC, 0.32, 1, 0.5, c, [8, b0 - 1.4, 2.8], [0.5, 0, 0]);
     await swing(1, 2, 0.55); await shot('crescent');
-    clear(); view(yaw0, 0.45, 26, 0.2);
-    const c2 = [pl.x, pl.y + 6, pl.z];
+    clear(); view(yaw0, 0.35, 26, 0.2);
+    const c2 = [pl.x, pl.y + 25, pl.z];
     fx(FX_ARC, 0.5, 2, 3, c2, [60, b0 - 2.2, 4.4], [3, 0, 0]);
-    fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 6, pl.z], [60, 0, 0]);
+    fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 25, pl.z], [60, 0, 0]);
     const f = fwd(), r = right();
-    fx(FX_SPARKS, 0.3, 2, 3, [pl.x + f[0] * 60 - r[0] * 30, pl.y + 6, pl.z + f[1] * 60 - r[1] * 30], [pl.x + f[0] * 60 + r[0] * 30, pl.y + 6, pl.z + f[1] * 60 + r[1] * 30], [0, 0, 0], 0.7);
+    fx(FX_SPARKS, 0.3, 2, 3, [pl.x + f[0] * 60 - r[0] * 30, pl.y + 25, pl.z + f[1] * 60 - r[1] * 30], [pl.x + f[0] * 60 + r[0] * 30, pl.y + 25, pl.z + f[1] * 60 + r[1] * 30], [0, 0, 0], 0.7);
     await swing(2, 2, 0.55); await shot('leveller');
   },
   // twelve gold swords in a turning ring 12 m round a point that runs across 40 m ahead
