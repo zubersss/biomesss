@@ -244,7 +244,13 @@ fn cloudAtW(p : vec3f, q : vec2f, wp : vec2f, wm : vec4f, lod : f32, detail : f3
 }
 `;
 
+const XP = (k, d) => { try { const v = new URLSearchParams(globalThis.location.search).get(k); return v === null ? d : +v; } catch (e) { return d; } };
 export const CLOUD_MARCH = /* wgsl */`
+const XLF0 = ${XP('lf0', 8000).toFixed(1)};
+const XLF1 = ${XP('lf1', 12000).toFixed(1)};
+const XKN = ${XP('kn', 1) | 0};
+const XEXT = ${XP('ext', 0).toFixed(1)};
+const XBSM = ${XP('bsm', 0) | 0};
 ${FRAME}
 ${SKY}
 @group(1) @binding(0) var tC : texture_3d<f32>;
@@ -328,21 +334,39 @@ fn marchStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (sigC > 0.0) {
     let sd = F.sunDir.xyz;
     let steps = select(2, 3, F.sky[3].w > 16.0);
+    let far = smoothstep(XLF0, XLF1, t);
+    let kn = select(steps, XKN, far >= 1.0);
+    var od1 = 0.0; var dens = 0.0; var dK = 0.0;
     var dl = 45.0; var tl = 0.0;
-    for (var k = 0; k < steps; k++) {
+    for (var k = 0; k < kn; k++) {
       tl += dl;
       let lp = p + sd * (tl - dl * 0.5);
       let ll = lod + 1.0 + f32(k) * 0.7;
       if (k == 0 && wm0.x >= 0.0) {
         if (lp.y >= cloudFloor() && lp.y <= cloudTopMax()) {
           let lq = cloudMove(lp.xz);
-          od += cloudAtW(lp, lq, lq + F.world.xy - F.sky[2].xy, wm0, ll, 0.0, 0.0).x * dl;
-        }
+          dens = cloudAtW(lp, lq, lq + F.world.xy - F.sky[2].xy, wm0, ll, 0.0, 0.0).x;
+        } else { dens = 0.0; }
+      } else if (XBSM == 1) {
+        let lo1 = cloudFloor() + 1.0;
+        let tpp = max(p.y - lo1, 0.0) / max(sd.y, 1e-3);
+        let xz0 = p.xz - sd.xz * tpp;
+        let uv = (xz0 + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+        let len = min((cloudTopMax() - cloudFloor()) / max(sd.y, 0.12), 7000.0);
+        let sm = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0);
+        let sdep = len - tpp - 45.0;
+        od += clamp(sm.b * (sdep - sm.g), 0.0, sm.a);
+        break;
       } else {
-        od += cloudAt(lp, ll, 0.0, 0.0).x * dl;
+        dens = cloudAt(lp, ll, 0.0, 0.0).x;
       }
+      od += dens * dl;
+      if (k == XKN - 1) { od1 = od; dK = dens; }
       dl *= 3.6;
     }
+    // (far off: what the steps left out, estimated from the last one taken)
+    let est = od1 + dK * XEXT;
+    od = mix(od, est, far);
     od *= sig0;
   }
   let sunL = F.sunColor.rgb * F.sunColor.a * boxLight;
@@ -598,6 +622,7 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
 // frame's map (the history this pass reads, layer 2), moved by whole texels with the map. All of it is marched
 // afresh when a power moves the clouds, a storm is up, the weather jumps, or there was no map last frame.
 export const CLOUD_SHADOW = /* wgsl */`
+const XSN = ${XP('sn', 8) | 0};
 ${FRAME}
 @group(1) @binding(0) var tC : texture_3d<f32>;
 @group(1) @binding(1) var tShape : texture_3d<f32>;
@@ -629,14 +654,20 @@ struct ShOut { @location(2) shade : vec4f }
   let lo = cloudFloor(); let hi = cloudTopMax();
   let len = min((hi - lo) / max(sd.y, 0.12), 7000.0);
   var od = 0.0;
-  let n = 8;
-  for (var i = 0; i < n; i++) {
-    let t = (f32(i) + 0.5) / f32(n) * len;
-    od += cloudAt(vec3f(xz.x, lo + 1.0, xz.y) + sd * t, 1.0, 0.0, 0.0).x;
+  let n = XSN;
+  let dz = len / f32(n);
+  var front = -1.0; var last = 0.0;
+  for (var j = 0; j < n; j++) {
+    let i = n - 1 - j;
+    let t = (f32(i) + 0.5) * dz;
+    let d = cloudAt(vec3f(xz.x, lo + 1.0, xz.y) + sd * t, 1.0, 0.0, 0.0).x;
+    od += d;
+    if (d > 0.0) { if (front < 0.0) { front = f32(j) * dz; } last = f32(j + 1) * dz; }
   }
   // (strong: a heaped cloud's shadow is dark enough to read from high up; its edge soft, the map's texels 90 m)
-  let T = exp(-od * len / f32(n) * F.sky[3].z * 1.1);
-  o.shade = vec4f(T, T, T, 1.0);
+  let T = exp(-od * dz * F.sky[3].z * 1.1);
+  let mean = select(0.0, od * dz / max(last - front, 1.0), front >= 0.0);
+  o.shade = vec4f(T, select(9000.0, front, front >= 0.0), mean, od * dz);
   return o;
 }
 `;
