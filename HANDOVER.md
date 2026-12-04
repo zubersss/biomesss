@@ -21,11 +21,11 @@ weird when its full sized make it better".
 
 | package | session | branch | job |
 |---|---|---|---|
-| wide-water-ice | (see below) | ccr-b27f577a-uc4k9k-wide-water-ice | Water and Ice to the whole map |
-| wide-mist-time | (see below) | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
-| storm | (see below) | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
-| bloom | (see below) | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
-| cloud search 3 | (see below) | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
+| wide-water-ice | session_01R5Bri2m9hbbW1MKhdJhCqw | ccr-b27f577a-uc4k9k-wide-water-ice | Water and Ice to the whole map |
+| wide-mist-time | session_01R5BrhzGS17bVu2nF3vSP6G | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
+| storm | session_01R5Bri3KcaC2gQ9FY66FErk | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
+| bloom | session_01R5Bri1pBz57nn2YgCEmmG1 | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
+| cloud search 3 | session_01R5BrhzA5WfGLyiiLpCGCRG | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
 | cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
 | clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
 
