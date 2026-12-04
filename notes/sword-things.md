@@ -77,6 +77,17 @@ Design: tools/workflows/sword/DESIGN.md 5.11, 9.1, 9.2, 9.5, 11, 12. Brief: tool
   chunk of small plants, where it stops and goes on next frame); queued hits are taken at most 256 and 0.4 ms a frame;
   the cut trees are given out in turn (no search of the pool); stumps have their own rows, written only when they
   change, so a falling top rewrites at most 1024 rows. Trees may fall a few frames late; no frame stalls.
+  Second pass (the integration session saw findMs 7.2 ms in the prairie): the box is now also a work cap, because a
+  clock box alone does not hold while the code is cold: at most 1500 plants and chunks searched and 64 hits taken a
+  frame, the clock read every 32 plants; the search is run once behind the loading screen (while the Sword warms up)
+  on a stroke that can cut nothing, so the first real stroke finds it compiled; lying trees are no longer looked at
+  every frame, and time is asked tree by tree only while a time brush lives; a stroke far from a cut tree skips it at
+  once. Measured on the event's own frame, warm: 0.7-0.8 ms in the prairie, snow and desert; median frame of the
+  work after it 0.1 ms; the first stroke of a session 2-8 ms. The remaining outliers of this container (up to ~20 ms,
+  on any phase: the search, the falling, the rows) come with the same pauses in a control (a fixed 0.05 ms loop that
+  allocates nothing, timed at the same moments: up to 6-28 ms): the test page itself is paused (the software GPU
+  shares the 4 CPUs), not the trees' work. A desert-wide line's 3453 trees are now taken over ~36 frames (about a
+  second); trees fall that much later.
 - **Queued hits keep their world place.** Each queued hit carries its place in the world; when taken after the window
   moved it is found again in the new places. A search under way when the window moves shifts its event with the
   window and starts over on the new places. Tested on a real window move in the desert: 600 trees waiting in the
