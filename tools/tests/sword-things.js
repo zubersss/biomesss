@@ -8,7 +8,17 @@ const F = g.folk; if (!F) return 'no folk';
 const E = g.engine, map = g.map, sim = E.sim, out = {};
 const only = (new URLSearchParams(location.search).get('only') || '').split(',').filter(Boolean), want = p => !only.length || only.includes(p);
 g.pause(true);
-E.parts.figure = false; if (location.search.includes('nograss')) E.parts.grass = false;                  // (the pictures are of what is cut, not of the player)
+E.parts.figure = false;
+// (&nocompile: after load, nothing may be compiled or created while the cuts are drawn: every creating call of the
+// device is counted from here on, and listed at the end)
+const made = [];
+if (location.search.includes('nocompile')) {
+  const dev = g.gpu.device;
+  for (const fn of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync', 'createBindGroupLayout', 'createPipelineLayout', 'createBuffer', 'createTexture', 'createBindGroup', 'createSampler']) {
+    const orig = dev[fn].bind(dev);
+    dev[fn] = (...a) => { made.push(fn + ' ' + ((a[0] && a[0].label) || '')); return orig(...a); };
+  }
+} if (location.search.includes('nograss')) E.parts.grass = false;                  // (the pictures are of what is cut, not of the player)
 const EVN = 24, REC = 16;
 // ---- the stand-in Sword: records the folk stand on (shafts and level shelves), events written by hand
 const recs = [];            // { kind: 'shaft' | 'level', x, z, r, y }
@@ -396,6 +406,7 @@ if (want('reset')) {
   P.clearCuts();
   out.reset = { moved: wp[0] !== w0[0] || wp[1] !== w0[1], built: pick.map(t => +t.size.toFixed(2)), afterMove, afterRewind, afterReset: pick.map(sizeAt) };
 }
+if (location.search.includes('nocompile')) out.createdDuringCuts = made.length ? made.slice(0, 20) : 'none';
 out.stats = F._cut.stats;
 out.garbage = 'see the node test for allocation';
 return out;
