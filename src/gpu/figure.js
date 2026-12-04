@@ -98,9 +98,9 @@ export const SWING_KEYS = new Float32Array(ROWS.length * NP * NK);
 ROWS.forEach((row, ri) => PARAMS.forEach((p, pi) => row.forEach((k, ki) => {
   const v = k[p] || 0; SWING_KEYS[(ri * NP + pi) * NK + ki] = p === 'ln' ? v : v * Math.PI / 180;
 })));
-const KEYS_WGSL = Array.from(SWING_KEYS, x => (Math.round(x * 1e6) / 1e6).toFixed(6)).join(', ');
-// (the shader gets the table rounded as the text above has it; the CPU uses the very same numbers)
-for (let i = 0; i < SWING_KEYS.length; i++) SWING_KEYS[i] = Math.round(SWING_KEYS[i] * 1e6) / 1e6;
+// The shader reads the same table from a uniform buffer made once at load (engine.js: SWING_KEYS_VEC4 vec4s): a const
+// array read at a runtime index would be copied into every vertex's own memory on the phone's compiler.
+export const SWING_KEYS_VEC4 = Math.ceil(SWING_KEYS.length / 4);
 
 export const FIGURE = /* wgsl */`
 ${FRAME}
@@ -116,13 +116,14 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
   return vec3f(p.x, pivotY + y * c - p.z * s, y * s + p.z * c);
 }
 // ---- the Sword's swings (figure.js: the table and its sums are the same on the CPU, figTip)
-const KEYS = array<f32, ${SWING_KEYS.length}>(${KEYS_WGSL});
+@group(1) @binding(3) var<uniform> KEYS : array<vec4f, ${SWING_KEYS_VEC4}>;   // SWING_KEYS, 4 to a vec4
 fn mx(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 fn my(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 fn mz(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
 fn keyAt(row : u32, prm : u32, i : u32, t : f32) -> f32 {
   let k = (row * ${NP}u + prm) * ${NK}u + i;
-  return mix(KEYS[k], KEYS[k + 1u], t);
+  let k1 = k + 1u;
+  return mix(KEYS[k / 4u][k % 4u], KEYS[k1 / 4u][k1 % 4u], t);
 }
 fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f32, go : f32, ph : f32) -> VOut {
   let sw = O.sword;

@@ -45,11 +45,11 @@ const plo = { x: 0, y: 0, z: 0 }, po = new Float32Array(16);
 // (one plain loop: closures in between would box numbers themselves, and that is the harness's garbage, not the Sword's)
 const frames = (from, n) => {
   for (let i = from; i < from + n; i++) {
-    fu[9] = (i % 30) / 30; for (let k = 0; k < 20; k++) swo.fx[k * 16 + 4] = Math.sin(i * 0.1 + k) * 20;
+    fu[9] = (i % 30) / 30; for (let k = 0; k < 20; k++) swo.fx[k * 16 + 4] = ((i + k * 7) % 40) - 20;
     fxo.prepare(swo, camo, plo); po[4] = 1; seam.call(eng, swo, camo, plo, po);
   }
 };
-frames(0, 60000);
+seam.call(eng, swo, camo, plo, po); frames(0, 60000);
 if (global.gc) {
   // (the least of three windows: a collection or a late optimisation can land in any one of them)
   let b = Infinity;

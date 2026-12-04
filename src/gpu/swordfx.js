@@ -17,7 +17,7 @@ export class SwordFx {
     this.data = new Float32Array(SFX_VEC4 * 4);
     this.hist = this.data.subarray(SFX_TRAIL_BASE * 4, SFX_TIP_BASE * 4);     // (views made once)
     this.seen = new Uint8Array(64);                 // flying sword slots seen last frame
-    this.tipN = 0; this._clock = new Float64Array(1); this._tip = new Float64Array(3); this._mid = new Float64Array(3);
+    this.tipN = 0; this.tipOn = false; this._clock = new Float64Array(1); this._tip = new Float64Array(3); this._mid = new Float64Array(3);
   }
   async load(hdrFormat, depthState) {
     const device = this.e.device;
@@ -57,14 +57,18 @@ export class SwordFx {
     // the blade tip's trail, from the figure's own pose (at the knob's level 1, every other frame)
     const fu = this.e.figUBO.data, kind = Math.round(fu[10]); this._clock[0] = this.e.time;
     const on = TRAILED[kind] === true && figTip(fu, this._clock, this._tip, 1) && figTip(fu, this._clock, this._mid, 0.45);
+    let pushed = false;
     if (on) {
-      if (det === 0 || (this.frameNo & 1) === 0) {
-        const t = d, b = SFX_TIP_BASE * 4;
-        t.copyWithin(b + 8, b, b + (SFX_TIP_N - 1) * 8);
-        t[b] = this._mid[0]; t[b + 1] = this._mid[1]; t[b + 2] = this._mid[2]; t[b + 4] = this._tip[0]; t[b + 5] = this._tip[1]; t[b + 6] = this._tip[2];
-        this.tipN = Math.min(SFX_TIP_N, this.tipN + 1);
+      const b = SFX_TIP_BASE * 4;
+      // (a fresh swing, or the window moved under it: the trail starts afresh rather than joining old places)
+      if (!this.tipOn || (d[b + 4] - this._tip[0]) ** 2 + (d[b + 5] - this._tip[1]) ** 2 + (d[b + 6] - this._tip[2]) ** 2 > 100) this.tipN = 0;
+      if (this.tipN === 0 || det === 0 || (this.frameNo & 1) === 0) {
+        d.copyWithin(b + 8, b, b + (SFX_TIP_N - 1) * 8);
+        d[b] = this._mid[0]; d[b + 1] = this._mid[1]; d[b + 2] = this._mid[2]; d[b + 4] = this._tip[0]; d[b + 5] = this._tip[1]; d[b + 6] = this._tip[2];
+        this.tipN = Math.min(SFX_TIP_N, this.tipN + 1); pushed = true;
       }
     } else if (this.tipN > 0) this.tipN = Math.max(0, this.tipN - 2);
+    this.tipOn = on;
     if (this.tipN >= 2) {
       const o = n * FX; d[o] = K_TRAIL; d[o + 1] = 0; d[o + 2] = fu[11] > 1.5 ? 2 : 1; d[o + 3] = 0;
       d[o + 7] = this.tipN; d[o + 11] = det; n++;
@@ -80,7 +84,7 @@ export class SwordFx {
     const q = this.e.device.queue;
     q.writeBuffer(this.buf, 0, d.buffer, 0, n * FX * 4); this.bytes = n * FX * 4;
     if (slots) { q.writeBuffer(this.buf, SFX_TRAIL_BASE * 16, d.buffer, SFX_TRAIL_BASE * 16, slots * SFX_FLY_HIST * 16); this.bytes += slots * SFX_FLY_HIST * 16; }
-    if (this.tipN >= 2) { q.writeBuffer(this.buf, SFX_TIP_BASE * 16, d.buffer, SFX_TIP_BASE * 16, SFX_TIP_N * 32); this.bytes += SFX_TIP_N * 32; }
+    if (this.tipN >= 2 && pushed) { q.writeBuffer(this.buf, SFX_TIP_BASE * 16, d.buffer, SFX_TIP_BASE * 16, SFX_TIP_N * 32); this.bytes += SFX_TIP_N * 32; }
   }
 
   // In the main pass, after the streaks: one draw, only while there is something to draw.

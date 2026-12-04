@@ -13,7 +13,7 @@ import { Flowers } from './flowers.js';
 import { DEVILS, HOLE } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
-import { buildFigure, FIGURE } from './figure.js';
+import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4 } from './figure.js';
 import { SwordFx } from './swordfx.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
@@ -295,9 +295,10 @@ export class Engine {
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
     this.figUBO = uniformBuffer(device, 'figure', 12);         // (8..11: the Sword's pose, sword.pose)
-    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f')]);
+    this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);   // (the Sword's swings, figure.js: written once)
+    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v')]);
     this.bgFig = [];
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin, this.figKeys]));
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
@@ -638,8 +639,8 @@ export class Engine {
       p[8] = 1; p[9] = 0; p[10] = eyeFar && !rift ? -10 : 10; return;
     }
     // (an end behind the eye is brought to just in front of it: w = 2 eps, safely over the test below)
-    if (wa < eps) { const f = (2 * eps - wa) / (wb - wa); ax += (bx - ax) * f; az += (bz - az) * f; }
-    else if (wb < eps) { const f = (2 * eps - wb) / (wa - wb); bx += (ax - bx) * f; bz += (az - bz) * f; }
+    if (wa < eps) { const f = Math.min(0.999, (2 * eps - wa) / (wb - wa)); ax += (bx - ax) * f; az += (bz - az) * f; }
+    else if (wb < eps) { const f = Math.min(0.999, (2 * eps - wb) / (wa - wb)); bx += (ax - bx) * f; bz += (az - bz) * f; }
     (s[12] = ax, s[13] = y, s[14] = az, seamUV(M, s, 0)); (s[12] = bx, s[13] = y, s[14] = bz, seamUV(M, s, 2));
     let ex = s[2] - s[0], ey = s[3] - s[1]; const el = Math.sqrt(ex * ex + ey * ey);
     if (el < 1e-6) { p[8] = 1; p[9] = 0; p[10] = 10; return; }
