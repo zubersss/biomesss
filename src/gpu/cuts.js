@@ -93,12 +93,35 @@ export class Cuts {
       [this.recBuf, this.pieceBuf, this.facesU, sim.viewAt('H', c, k), sim.viewAt('D', c, k), sim.viewAt('L', c, k), sim.viewAt('V', c, k),
         sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('E', c, k), sim.tGround.view]));
     const e = this.engine;
-    [this.pColor, this.pLid] = await Promise.all([
-      renderPipeline(device, 'cut faces', [e.lFrame, lF], FACES_COLOR, { targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'back' }),
-      renderPipeline(device, 'cut lids', [e.lFrame, lF], FACES_LID, { targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'back' }),
-    ]);
+    // (a phone's driver can refuse a pipeline every other GPU builds: build 763 on the owner's Adreno 740 failed on 'cut
+    // lids' with VK_ERROR_UNKNOWN. A refused face pipeline is left out, not fatal: the cuts still carve the ground. Which
+    // one, and whether its vertex or its fragment stage alone is refused, goes to engine.gpuNotes, shown to the player)
+    const want = [['cut faces', FACES_COLOR, [{ format: hdrFormat }]], ['cut lids', FACES_LID, [{ format: hdrFormat, writeMask: 0 }]]];
+    const made = await Promise.allSettled(want.map(([n, code, targets]) => renderPipeline(device, n, [e.lFrame, lF], code, { targets, depth: depthState, cullMode: 'back' })));
+    for (let i = 0; i < 2; i++) if (made[i].status === 'rejected') await this._diagnose(device, want[i], [e.lFrame, lF], depthState, made[i].reason);
+    this.pColor = made[0].status === 'fulfilled' ? made[0].value : null;
+    this.pLid = made[1].status === 'fulfilled' ? made[1].value : null;
     this.sim.lastKept = [];
     this.capDirty = true;                     // (the cap tiles' heights are worked out only when a level cut needs them)
+  }
+
+  // A face pipeline the driver refused: is it the vertex stage or the fragment stage? Each is tried with a plain other
+  // stage (loading only, never in play); the answer goes to engine.gpuNotes.
+  async _diagnose(device, [name, code, targets], layouts, depth, err) {
+    const plain = code + `
+@vertex fn vsPlain(@builtin(vertex_index) vi : u32) -> VOut { var o : VOut; o.pos = vec4f(0.0, 0.0, 2.0, 1.0); return o; }
+@fragment fn fsPlain(v : VOut) -> @location(0) vec4f { return vec4f(0.0); }`;
+    const try2 = async (vs, fs) => {
+      try {
+        const module = device.createShaderModule({ label: name + ' test', code: plain });
+        await device.createRenderPipelineAsync({ label: name + ' test', layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+          vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets }, primitive: { topology: 'triangle-list', cullMode: 'back' }, depthStencil: depth });
+        return 'builds';
+      } catch (e) { return 'refused'; }
+    };
+    const vs = await try2('vs', 'fsPlain'), fs = await try2('vsPlain', 'fs');
+    const msg = String(err && err.message || err).split('\n')[0].slice(0, 90);
+    (this.engine.gpuNotes ||= []).push(`${name} left out (${msg}); its vertex stage alone ${vs}, its fragment stage alone ${fs}`);
   }
 
   // ---- the carve pass: right after sim.step, into the same encoder (engine.frame)
@@ -461,8 +484,8 @@ export class Cuts {
   draw(mp, c) {
     if (!this.count) return;
     const sim = this.sim, bg = this.bgF[sim.schedule * Sim.CYCLE + sim.phase];
-    mp.setPipeline(this.pColor); mp.setBindGroup(1, bg); mp.draw(FACE_VERTS, this.count);
-    mp.setPipeline(this.pLid); mp.setBindGroup(1, bg); mp.draw(LID_VERTS, this.count);
+    if (this.pColor) { mp.setPipeline(this.pColor); mp.setBindGroup(1, bg); mp.draw(FACE_VERTS, this.count); }
+    if (this.pLid) { mp.setPipeline(this.pLid); mp.setBindGroup(1, bg); mp.draw(LID_VERTS, this.count); }
     c.draws += 2; c.tris += this.count * (FACE_VERTS + LID_VERTS) / 3;
   }
 

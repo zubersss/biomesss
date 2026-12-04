@@ -260,6 +260,8 @@ async function play(placeId) {
     };
     shell.loaded(); shell.inGame(true); touch.layout();
     if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
+    // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
+    if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 30000); }
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }

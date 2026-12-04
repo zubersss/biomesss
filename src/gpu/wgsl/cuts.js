@@ -476,9 +476,10 @@ const FACES_VS = lid => /* wgsl */`
 // here 0..1 (the caller discards by a 4 x 4 ordered dither).
 const FACES_FADE = /* wgsl */`
 fn dither(p : vec2f) -> f32 {
-  let i = vec2u(p) & vec2u(3u);
-  var b = array<u32, 16>(0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
-  return (f32(b[i.y * 4u + i.x]) + 0.5) / 16.0;
+  // (the 4 x 4 Bayer matrix by bits, not a table indexed at run time: one fewer thing for a phone's compiler to choke on)
+  let i = vec2u(p) & vec2u(3u); let a = i.x ^ i.y;
+  let b = ((a & 1u) << 3u) | ((i.y & 1u) << 2u) | (a & 2u) | ((i.y & 2u) >> 1u);
+  return (f32(b) + 0.5) / 16.0;
 }
 fn looseAt(c : vec2i) -> bool { let l = textureLoad(tL, c, 0); return l.x + l.y > 0.3 && textureLoad(tS, c, 0).x < 0.25 && textureLoad(tX, c, 0).z < 0.5; }
 fn standing(v : VOut) -> f32 {

@@ -354,7 +354,9 @@ export class Engine {
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
     this._rings = new Float32Array(16); this._times = new Float32Array(16);
     // ---- the Sword's light (swordfx.js): one pipeline, drawn only while there is any
-    this.swordfx = new SwordFx(this); await this.swordfx.load(this.hdrFormat, depthState);
+    this.swordfx = new SwordFx(this);
+    try { await this.swordfx.load(this.hdrFormat, depthState); }
+    catch (err) { (this.gpuNotes ||= []).push('sword light left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.swordfx = null; }
 
     // ---- the black hole: one card that faces the eye
     this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
