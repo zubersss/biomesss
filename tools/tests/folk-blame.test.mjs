@@ -109,9 +109,11 @@ const OX = 1300, OZ = 1500;
   w.stand(h.x + h.rad + 14, h.z + 3 * h.rad + 8); w.run(0.1); behind.yaw = yawTo(w.player.x - behind.x, w.player.z - behind.z);
   w.free(behind); w.run(0.04);
   check('... round its corner they are seen', behind.eye === 2, behind.eye);
-  // hiding in a house: only what is close is heard
+  // hiding in a house: it looks out of it, close by; not far
   behind.hidden = true; behind.inside = h; w.run(0.1);
-  check('one hiding in a house does not see out', behind.eye === 0, behind.eye);
+  check('one hiding in a house sees out of it close by', behind.eye === 2, behind.eye);
+  w.stand(h.x + 45, h.z + 10); w.run(0.1);
+  check('... not 45 m off', behind.eye === 0, behind.eye);
 }
 
 // ---------------------------------------------------------------- proof: flying; knowing spreads

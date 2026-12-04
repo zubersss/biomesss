@@ -17,9 +17,9 @@
 //   clear line: the land between (a hill), a standing house, or some thirty metres of wood hide what is behind them;
 // - hearing: within KINDS.hear (people 12 m, animals 12-28 m), all round, through anything;
 // - dulled: mist on the line of sight takes up to nine tenths of the sight, a called storm's rain half, the dark
-//   (should the sun ever set) seven tenths, being on fire seven tenths; hiding in a house, lying knocked down, or an
-//   animal lying at rest, it sees nothing and hears half as far; knocked out, frozen hard, or held in stopped time,
-//   it perceives nothing at all.
+//   (should the sun ever set) seven tenths, being on fire seven tenths; hiding in a house it looks out of it, all
+//   round, some thirty metres; lying knocked down, or an animal lying at rest, it sees nothing; these hear half as
+//   far; knocked out, frozen hard, or held in stopped time, it perceives nothing at all.
 // Each frame every creature within 220 m of the player has `eye` (0 not perceived, 1 heard, 2 seen) and `sawT` (how
 // long since it last perceived them); a village has `seesT` (how long since any of its people did). Everything a
 // creature does about the player goes by these: the shy move off, a herd stares, hunters come at one who walks up
@@ -97,7 +97,8 @@ const KINDS = {
 // Awareness, proof and blame, in figures (the header says what they are for).
 // SENSE: creatures further from the player than `near` m are not asked; a flyer shows `flyer` times as far as a
 //   walker; thick mist takes `mist` of the sight, a called storm's rain `rain`, being on fire leaves `burning` of it;
-//   hiding, down or at rest a creature hears `muffled` as far; a line of sight lower than `crowns` m over the land
+//   hiding in a house a person looks out of it all round as far as `peek` m; down or at rest (or hiding) a creature
+//   hears `muffled` as far; a line of sight lower than `crowns` m over the land
 //   under dense crowns (cover over `canopy`) is in the wood, and `wood` such samples of it hide what is beyond
 // PROOF: a flyer more than `off` m off the ground, seen for `notice` s; a thrown power seen from within `far` m
 //   that starts within `near` m of the player (or whose rim is within `rim` m of them and whose start within `most`
@@ -111,7 +112,7 @@ const KINDS = {
 // WEATHER: a harmless happening wider than `wide` m is weather (nobody stares at it); from a harmful one wider than
 //   `whole` m people take shelter and animals do not bolt (there is nowhere it is not); the folk's own tests of the
 //   ice power's area (frozen in place, a glazed house) hold up to `whole` m too
-const SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, crowns: 9, canopy: 0.6, wood: 3 };
+const SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, peek: 30, crowns: 9, canopy: 0.6, wood: 3 };
 const PROOF = { off: 1.5, notice: 1, held: 0.5, far: 35, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
 const WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
 const BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
@@ -392,6 +393,14 @@ export class Folk {
     const K = c.K;
     if (c.gone || c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) return 0;
     const dx = x - c.x, dz = z - c.z, ey = c.y + K.h * c.scale * 0.9, dy = y - ey, d2 = dx * dx + dz * dz, d3 = Math.sqrt(d2 + dy * dy);
+    // (hiding in a house: it looks out of it, all round, as far as `peek` m, from the house)
+    if (c.hidden && c.inside) {
+      const h = c.inside, hx = x - h.x, hz = z - h.z, hd2 = hx * hx + hz * hz, pk = SENSE.peek * this._air.light;
+      if (hd2 < pk * pk && hd2 > h.rad * h.rad && this._thin(h.x, h.z, x, z) * pk > Math.sqrt(hd2)) {
+        const k = (h.rad + 0.5) / Math.sqrt(hd2), ox = h.x + hx * k, oz = h.z + hz * k;
+        if (this._clear(ox, h.y + 1.5, oz, x, y, z)) return 2;
+      }
+    }
     const dull = c.hidden || c.state === 'down' || (!K.person && c.action === 5);
     // (thick mist muffles too: down to half as far)
     let heard = d3 < K.hear * (dull ? SENSE.muffled : 1) ? 1 : 0;
