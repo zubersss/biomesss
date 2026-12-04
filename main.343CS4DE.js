@@ -2879,6 +2879,9 @@ var Powers = class {
     this.casts = 0;
     this.sky = { rainX: 0, rainZ: 0, rain: 0, radius: 90 };
     this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
+    this.air = null;
+    this.skyB = new Float32Array(12);
+    this._sky = false;
     this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
     this.shake = 0;
     this.bolts = new Float32Array(16);
@@ -3050,6 +3053,24 @@ var Powers = class {
     this.clock.look = 0;
   }
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
+    if (slot === 0 && this._sky) {
+      this.b[3] = 0;
+      this.b[6] = 0;
+      const q = this.skyB;
+      q[0] = x;
+      q[1] = z;
+      q[2] = r;
+      q[3] = kind;
+      q[4] = dx;
+      q[5] = dz;
+      q[6] = s;
+      q[7] = mode;
+      q[8] = x0;
+      q[9] = z0;
+      q[10] = y;
+      q[11] = last;
+      return;
+    }
     const b = this.b, k = slot * 12;
     b[k] = x;
     b[k + 1] = z;
@@ -3971,11 +3992,17 @@ var Powers = class {
     const whole = WIDE[pw] && area >= WHOLE;
     let ax = aim.x, az = aim.z;
     const ddx = ax - player2.x, ddz = az - player2.z, dist = hyp2(ddx, ddz);
-    if (dist > REACH) {
+    const air = this.air, sky = !!(air && air.on && pw !== SWORD && !whole);
+    this._sky = sky && (pw === WIND || pw === FIRE || pw === GRAVITY || pw === TIME || pw === MIST);
+    this.skyB[6] = 0;
+    if (sky) {
+      ax = air.x;
+      az = air.z;
+    } else if (dist > REACH) {
       ax = player2.x + ddx / dist * REACH;
       az = player2.z + ddz / dist * REACH;
     }
-    const ay = player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
+    const ay = sky ? this._sky || pw === SPACE ? air.y : this._height(ax, az) : player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -4112,6 +4139,9 @@ var Powers = class {
           st.heldT += dt;
           this.charge = st.s;
         }
+      } else if (i === MIST && this._sky) {
+        this.form = "Gather cloud";
+        this._set(0, mx, mz, R, 4, 0, 0, 34 * (0.25 + 0.75 * ch), 2, mx, mz, ay, show2);
       } else if (i === MIST) {
         this._clear(0);
         this.form = hasDir ? "Fog bank" : "Mist";
@@ -4282,7 +4312,7 @@ var Powers = class {
           this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, void 0, void 0, 0, true);
           hint = "Stop time";
         } else if (i === SPACE) {
-          this.blink = { x: ax, z: az };
+          this.blink = { x: ax, z: az, y: sky ? ay : void 0 };
           this._pulse(6 / RING_SPEED2 + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, void 0, void 0, RING_SPEED2);
           hint = "Blink";
         }
@@ -27380,10 +27410,13 @@ var Engine = class {
     ed.ox = wx - u[392];
     ed.oz = wz - u[393];
     const stamp = this._editStamp;
-    for (let i = 0; i < 8; i++) {
-      const k = i * 12, kind = b[k + 3], r = b[k + 2], s = b[k + 6], md = b[k + 7], last = b[k + 11], x = b[k], z = b[k + 1];
+    const skyB = scene2.world.skyB;
+    for (let i = 0; i < 9; i++) {
+      const B2 = i === 8 ? skyB : b;
+      if (!B2) continue;
+      const k = i === 8 ? 0 : i * 12, kind = B2[k + 3], r = B2[k + 2], s = B2[k + 6], md = B2[k + 7], last = B2[k + 11], x = B2[k], z = B2[k + 1];
       if (s <= 0) continue;
-      const still = b[k + 4] === 0 && b[k + 5] === 0;
+      const still = B2[k + 4] === 0 && B2[k + 5] === 0;
       if (kind === 1) {
         if (md < 0.5) {
           if (s > 25) {
@@ -34343,6 +34376,8 @@ var portalGen = -1;
 var camVia = -1;
 var viaT = 0;
 var airPoint = { on: false, cloud: false, x: 0, y: 0, z: 0, dist: 0 };
+powers.air = airPoint;
+world.skyB = powers.skyB;
 var camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: void 0, speed: 0, altitude: 0 };
 var leap = { how: "", x: 0, y: 0, z: 0 };
 var scene = {
@@ -34972,7 +35007,7 @@ function frame(t, interval) {
   world.sky.rainX = powers.sky.rainX;
   world.sky.rainZ = powers.sky.rainZ;
   world.sky.rainRadius = powers.sky.radius || 90;
-  const moveTo = (x, z, how) => {
+  const moveTo = (x, z, how, y) => {
     camVia = -1;
     camera.wallK = -1;
     x = Math.max(8, Math.min(map.size - 8, x));
@@ -34992,12 +35027,18 @@ function frame(t, interval) {
       player.flying = true;
       player.onGround = false;
     }
+    if (y !== void 0 && y > player.y + 3) {
+      player.flying = true;
+      player.onGround = false;
+      player.y = y;
+      player.vy = 0;
+    }
     camera.snap(player);
     engine.sim.jumpTo(x, z);
     sound.whoosh(1);
   };
   if (powers.blink) {
-    moveTo(powers.blink.x, powers.blink.z, "blink");
+    moveTo(powers.blink.x, powers.blink.z, "blink", powers.blink.y);
     events.mark("blink");
   }
   {
