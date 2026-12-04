@@ -58,8 +58,9 @@ folk's update.
 What folk.js reads from the powers each frame (other packages, keep these or tell folk-blame): `powers.b` slot
 layout (x, z, r, kind, dx, dz, s, mode, x0, z0, y, last; 8 slots), `powers.tapped`, `powers.reticle {x, z, r}`,
 `powers.charge`, `powers.thunder [{x, z}]`, `powers.fogs` (x, z, r, thickness by 4), `powers.fogRise`,
-`powers.sky {rain, rainX, rainZ, radius}`, `powers.storms` (Storm package: x, z, r, s, age, left, held, whole; 8
-floats each; read if present), `world.sky {rainCall, rainX, rainZ, rainRadius}`, `powers.portals`, `powers.hole`,
+`powers.sky {rain, rainX, rainZ, radius}`, `powers.storms` (the Storm package's list, notes/storm.md on its branch: 4 slots x 12
+floats; read if present: empty slots (strength [3] 0) skipped; x, z, radius [2] (whole [9]) and rain [10] dull sight;
+slot 3, rain only, is rain like the rest), `world.sky {rainCall, rainX, rainZ, rainRadius}`, `powers.portals`, `powers.hole`,
 `world.sunDir`; imports `FIRE, WATER, GRAVITY, ICE` from powers.js.
 
 The Storm: weather. Its bolts (thunder) and its wind brushes frighten; it is never proof by itself (the owner:
@@ -79,7 +80,7 @@ the player's body, it calls the door with `fromPlayer: true`.
   ends (critic B, 3).
 - Fighters out of their senses go to where they last perceived the player and look about; no strikes at the unseen;
   give up after 8 s as before (critic A, 4).
-- Thick mist muffles hearing to half; rain from the Storm power's storms dulls sight (powers.storms, if present).
+- Thick mist muffles hearing to half; rain from the Storm power's storms and the Water's wide rain dulls sight (powers.storms, 12-float slots, if present).
 - Figures: flight proof 1 s (was 0.4: a mis-tap take-off), a sent form 0.5 s, cast witnesses within 35 m (was 50),
   an animal's "close" 6 m (was 10: wider than the default aim) (critic A, smaller points).
 - main.js: a blink that lands in a portal keeps the first leap (critic B, 7).

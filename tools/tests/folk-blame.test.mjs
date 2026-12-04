@@ -368,5 +368,18 @@ const OX = 1300, OZ = 1500;
   check('time bent beside them: the strange is stared at', a.state === 'confused', a.state);
 }
 
+{
+  // the Storm package's list (12 numbers a slot): a storm's rain dulls sight; an empty slot is nothing
+  const w = world(), { F } = w;
+  w.stand(OX, OZ);
+  const a = w.put(VILLAGER, OX + 70, OZ, yawTo(-1, 0));
+  w.P.storms = new Float32Array(48); w.run(0.2);
+  check('an empty storm list: seen at 70 m', a.eye === 2, a.eye);
+  const st = w.P.storms; st[0] = OX + 30; st[1] = OZ; st[2] = 200; st[3] = 1; st[10] = 1; w.run(0.2);
+  check('inside a storm\'s rain: not seen at 70 m', a.eye === 0, a.eye);
+  st[3] = 0; w.run(0.2);
+  check('its slot emptied (strength 0): seen again', a.eye === 2, a.eye);
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);

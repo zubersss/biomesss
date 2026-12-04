@@ -331,15 +331,16 @@ export class Folk {
     const A = this._air, w = ctx.world, pw = ctx.powers, pl = ctx.player, P = this._pl;
     A.light = w && w.sunDir ? 0.3 + 0.7 * smoothstep(-0.05, 0.15, w.sunDir[1]) : 1;
     A.fogs = pw.fogs || null; A.rise = pw.fogRise || null;
-    // (rain: the sky's call, a thunderstorm being held, and the storms that live on (powers.storms: x, z, r, s, ...,
-    // whole at 7; 8 numbers each), wherever there is one)
+    // (rain: the sky's call, a thunderstorm being held, and the storms and rains that live on (powers.storms, the
+    // Storm package's list, notes/storm.md: 12 numbers a slot: x, z, radius (1e5 the whole map), strength (0: an empty
+    // slot), ..., whole at 9, rain 0..1 at 10, kind at 11 (0 a storm, 1 rain only)), wherever there is one)
     const sky = w && w.sky && w.sky.rainCall !== undefined ? w.sky : null, ps = pw.sky, R = A.rains;
     A.nRain = 0;
     const rain = (x, z, r, k) => { if (k > 0.05 && A.nRain < 5) { const j = A.nRain++ * 4; R[j] = x; R[j + 1] = z; R[j + 2] = r; R[j + 3] = Math.min(1, k); } };
     if (sky) rain(sky.rainX, sky.rainZ, sky.rainRadius || 90, sky.rainCall);
     if (ps && ps.rain > 0) rain(ps.rainX, ps.rainZ, ps.radius || 90, ps.rain);
     const st = pw.storms;
-    if (st && st.length) for (let j = 0; j + 7 < st.length; j += 8) rain(st[j], st[j + 1], st[j + 7] > 0 ? 1e6 : st[j + 2], st[j + 3]);
+    if (st && st.length) for (let j = 0; j + 11 < st.length; j += 12) if (st[j + 3] > 0) rain(st[j], st[j + 1], st[j + 9] > 0 ? 1e6 : st[j + 2], st[j + 10]);
     P.x = pl.x; P.y = pl.y; P.z = pl.z; P.alt = pl.y - this.map.solidAt(pl.x, pl.z); P.flying = !!pl.flying;
   }
   // How much of a creature's sight is left along a line over the ground: less through mist the line passes through
