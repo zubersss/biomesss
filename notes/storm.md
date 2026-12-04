@@ -102,7 +102,7 @@ the smallest) plus winds the powers drive over it; the whole map's does not move
 ### The tower the present clouds draw: `engine.skyFx.storm` (frame uniforms 400..403)
 
 One tower for the present cloud shaders only: x, z (world m), radius of its cloud (1000 + 1.6 x storm radius; the
-whole map's 1e5; the sky's own rain call 2600), how far grown 0..1 (grows 0.12/s, falls 1/40 s; target strength x
+whole map's: 2600 m round the eye at 0.6 grown at most, so the present clouds' base is not lowered over the whole sky; the sky's own rain call 2600), how far grown 0..1 (grows 0.12/s, falls 1/40 s; target strength x
 (0.5 + 0.5 smoothstep(4, 300, radius)), a 50 m storm 0.53 of a wide one). Chosen: the whole map's storm, else the one
 held, else the strongest-and-nearest (strength / (1 + distance beyond its radius / 1500)); changing storm far away it
 sinks (0.5/s) and rises at the new place. The new clouds may ignore it and read the list instead.
@@ -220,3 +220,7 @@ as long; the governor's simulation and particle knobs shed them as for the wind 
   at x2, nothing from x3). With no call the stage is as before.
 - F7: timeAt() hands back one reused object (no garbage per storm per frame).
 - F8: cloud-marks-powers.js 'storm' casts a 50 m storm and no longer sets world.sky.rainCall.
+- Behaviour lens F2: the whole-map storm's tower was 1e5 m wide and fully grown, so the present clouds lowered their
+  base by 260 m over the whole map (a flyer 250 m up sat in grey cloud for two minutes). Now the whole map's tower is
+  2600 m round the eye, at most 0.6 grown (as the old rain call's), following the eye; the sky-wide dark comes from
+  the dimmed light, the rain and the marks (tested in storm.test.mjs).
