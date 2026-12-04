@@ -448,6 +448,8 @@ export class Flowers {
     for (let k = 0; k < brushes.length; k += 12) {
       if (brushes[k + 3] !== 9 || brushes[k + 6] <= 0) continue;
       const x = brushes[k], z = brushes[k + 1], r = brushes[k + 2] + B;
+      // (over the whole map: every block, once, until the window moves or the world is put back)
+      if (r > nb * B * 1.5) { if (!this._all) { for (let i = 0; i < g.length; i++) g[i] |= mark; this._all = true; this.anyGrown = true; } continue; }
       // (a strip: the slid form works from where it started to where it is)
       const x0 = brushes[k + 8] || x, z0 = brushes[k + 9] || z;
       const lo = [Math.min(x, x0) - r, Math.min(z, z0) - r], hi = [Math.max(x, x0) + r, Math.max(z, z0) + r];
@@ -465,6 +467,7 @@ export class Flowers {
   // The window has moved by (dx, dz) m: so does where bloom has grown things (what comes in has none).
   shift(dx, dz) {
     if (!this.grown) return;
+    this._all = false;
     // (in place: rows moved along with copyWithin, in the order that never reads a row already written)
     const nb = this.nb, g = this.grown, di = Math.round(dx / this.block), dj = Math.round(dz / this.block);
     if (Math.abs(di) >= nb || Math.abs(dj) >= nb) { g.fill(0); return; }
@@ -478,7 +481,7 @@ export class Flowers {
     if (dj > 0 || (dj === 0 && di >= 0)) for (let j = 0; j < nb; j++) row(j); else for (let j = nb - 1; j >= 0; j--) row(j);
   }
   // Back to the map as built (a new place, or the world reset).
-  clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; }
+  clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; this._all = false; }
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
   _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
