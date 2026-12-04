@@ -60,7 +60,7 @@ const V = {
     const a = ahead(30, -60), b = ahead(150, 200); a[1] += 1; b[1] += 1;
     sw.post.set([0.55, 0.25, 0, 0, 0, 0, 0, 0]); await swing(2, 1, 0.17, 0.0); await shot('sig-m0.2');
     sw.post.set([1, 0, 0, 0, 0, 0, 0, 0]); if (g.scene.fx) g.scene.fx.flash = 0.8;
-    sw.nFx = 0; fx(FX_PHANTOM, 0.45, 2, 0, a, b); fx(FX_SLASH, 0.05, 2, 1.5, a, b); await swing(2, 1, 0.5, 0.4); await shot('sig-0');
+    sw.nFx = 0; fx(FX_PHANTOM, 0.45, 2, 2.5, a, b); fx(FX_SLASH, 0.05, 2, 1.5, a, b); await swing(2, 1, 0.5, 0.4); await shot('sig-0');
     if (g.scene.fx) g.scene.fx.flash = 0;
     sw.nFx = 0; fx(FX_PHANTOM, 0.9, 2, 0, a, b); fx(FX_SLASH, 0.55, 2, 1.5, a, b); await swing(2, 1, 0.75, 0.6); await shot('sig-0.3');
   },
@@ -75,7 +75,7 @@ const V = {
     const c = [pl.x, pl.y + 1.1, pl.z], b0 = Math.atan2(fwd()[1], fwd()[0]);
     fx(FX_ARC, 0.32, 1, 0.5, c, [8, b0 - 1.4, 2.8], [0.5, 0, 0]);
     await swing(1, 2, 0.55); await shot('crescent');
-    clear(); view(yaw0, 0.6, 30, 0.2);
+    clear(); view(yaw0, 1.0, 30, 0.2);
     const c2 = [pl.x, pl.y + 12, pl.z];
     fx(FX_ARC, 0.5, 2, 3, c2, [30, b0 - 2.2, 4.4], [3, 0, 0]);
     fx(FX_RING, 0.45, 2, 1.5, [pl.x, pl.y + 12, pl.z], [30, 0, 0]);
@@ -101,7 +101,7 @@ const V = {
   async rift() {
     for (const [name, dy] of [['rift', 0], ['rift-turned', 0.45]]) {
       clear(); view(yaw0, 0.1, 6, 0.3);
-      const a = ahead(50, -60), b = ahead(50, 60), y = (a[1] + b[1]) / 2;
+      const a = ahead(50, -60), b = ahead(50, 60), y = ahead(50)[1];
       fx(FX_RIFT, 0.2, 2, 5, [a[0], y, a[2]], [b[0], y, b[2]], [0, 40, 0]);
       sw.post.set([1, 0, a[0], a[2], b[0], b[2], 0.02, y]);
       if (dy) { g.camera.yaw += dy; g.camera._fx = undefined; g.camera.update(1 / 30, 0, 0, pl, innerWidth / innerHeight, (p, q) => g.map.solidAt(p, q)); }
@@ -110,7 +110,7 @@ const V = {
   },
   async time() {
     clear(); view(yaw0, 0.12, 6, 0.3);
-    const a = ahead(30, -80), b = ahead(30, 80), y = (a[1] + b[1]) / 2;
+    const a = ahead(30, -80), b = ahead(30, 80), y = ahead(30)[1];
     fx(FX_TIME, 0.25, 2, 0, [a[0], y, a[2]], [b[0], y, b[2]]);
     sw.post.set([1, 0.65, a[0], a[2], b[0], b[2], 0, y]);
     await swing(2, 10, 0.45); await shot('time');
@@ -120,9 +120,10 @@ const V = {
   // a portal cut in two along the view: its halves slide apart along the cut and fold shut
   async portal() {
     clear(); view(yaw0, 0.25, 6, 0.3);
-    const c = ahead(14), f = fwd();
-    fx(FX_HALFRIM, 0.35, 2, 0, c, [c[0] + f[0] * 3, c[1], c[2] + f[1] * 3], [5, 0, 0], 0.2);
-    fx(FX_HALFRIM, 0.35, 2, 0, c, [c[0] - f[0] * 3, c[1], c[2] - f[1] * 3], [5, 0, 0], 0.2);
+    // (as sword-core writes them: p1 - p0 the unit way off the cut, the cut's normal; p2 the radius and the cut's way)
+    const c = ahead(14), f = fwd(), r = right();
+    fx(FX_HALFRIM, 0.35, 1, 0.5, c, [c[0] + r[0], c[1], c[2] + r[1]], [5, f[0], f[1]], 1);
+    fx(FX_HALFRIM, 0.35, 1, 0.5, c, [c[0] - r[0], c[1], c[2] - r[1]], [5, f[0], f[1]], 0);
     const a = ahead(6), b = ahead(24); a[1] += 1; b[1] += 1; fx(FX_SLASH, 0.3, 1, 0.3, a, b);
     await swing(1, 1, 0.6); await shot('portal');
   },

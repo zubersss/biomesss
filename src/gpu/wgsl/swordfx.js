@@ -55,7 +55,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     if (copy > 0u && detail > 0.5) { return off(); }
     t = (f32(seg % 8u) + select(0.0, 1.0, cn == 1u || cn == 4u || cn == 5u)) / 8.0;
     let L = distance(P0.xyz, P1.xyz); let H = clamp(L * 0.04, 3.0, 40.0);
-    let lag = f32(copy) * 0.1;
+    let lag = f32(copy) * 0.133;                    // (0.06 s of the core's 0.45 s)
     let land = smoothstep(0.0, 0.5, age - lag);
     let drop = H * 6.0 * (1.0 - land);
     let prof = sqrt(clamp((1.0 - t) / 0.2, 0.0, 1.0)) * (0.75 + 0.25 * smoothstep(0.0, 0.1, t));
@@ -99,11 +99,12 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     o.q.w = H * 1.15 + 3.0;
     light = 1.0;
   } else if (kind == 6u) {
-    // a portal's half rim: the half circle (radius p2.x) left of p1 - p0, sliding along it and folding shut
+    // a portal's half rim (radius p2.x; p2.yz the cut's way): the half circle on the side p1 - p0 points to (the cut's
+    // normal, one way or the other), sliding that way off the cut and folding shut toward its middle
     let d = P1.xyz - P0.xyz; let u = normalize(vec3f(d.x, 0.0, d.z) + vec3f(1e-5, 0.0, 0.0)); let l = vec3f(u.z, 0.0, -u.x);
     let span = 3.14159265 * (1.0 - smoothstep(0.3, 1.0, age));
-    let a = 1.5707963 + (t - 0.5) * span;
-    let c = P0.xyz + d * smoothstep(0.0, 0.6, age) + (u * cos(a) + l * sin(a)) * P2.x + vec3f(0.0, 0.5, 0.0);
+    let a = (t - 0.5) * span;
+    let c = P0.xyz + u * (P2.x * 0.6 * smoothstep(0.0, 0.6, age)) + (u * cos(a) + l * sin(a)) * P2.x + vec3f(0.0, 0.5, 0.0);
     w = facing(c, normalize(-u * sin(a) + l * cos(a)), side, 0.8, 2.0);
     light = 1.0 - smoothstep(0.7, 1.0, age);
   } else if (kind == 7u) {
@@ -189,7 +190,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
       return vec4f(vec3f(0.55, 0.75, 1.0) * k * 0.35, k * 0.06);
     }
     case 6u: {
-      let c = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), v.q.z > 0.5);
+      let c = vec3f(0.9, 1.4, 2.3);                  // (between the way in's violet and the way out's teal)
       let a = 1.0 - x; return vec4f((c * 0.6 + vec3f(1.6)) * a * a * 1.6 * L, 0.0);
     }
     case 7u: {                                       // the tip's trail: brightest at the tip

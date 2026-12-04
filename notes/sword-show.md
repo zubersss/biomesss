@@ -34,13 +34,12 @@ sword-core and sword-ground. Written as the work goes.
 
 - The phases: the strike lands at phase 0.5 of every swing (keys at 0, 0.2, 0.4, 0.5, 0.6, 1). sword-core drives the
   phase; for a realm-II strike the 0.3 s intent should run phase 0 -> 0.5 and the 0.6 s return 0.5 -> 1.
-- The phantom blade: it lands over the first half of its age, and the afterimages trail it by 0.1 of its age each
-  (0.06 s if its life is 0.6 s). It stands in the vertical plane of the cut, 6 % of the line's length tall (4 m to
+- The phantom blade: it lands over the first half of its age, and the afterimages trail it by 0.133 of its age each
+  (0.06 s of sword-core's 0.45 s life). It stands in the vertical plane of the cut, 6 % of the line's length tall (4 m to
   60 m), pointed at p1.
-- The half rim (FX_HALFRIM): p0 the portal's centre, p1 - p0 how far and which way that half slides (along the cut),
-  p2.x the radius; the half drawn is the one on the left of p1 - p0 (left = (dz, 0, -dx)), so the core's two
-  instances for a cut portal, with opposite p1 - p0, draw the two halves. p2.w (seed) above 0.5 colours it as the way
-  out (teal), else the way in (violet).
+- The half rim (FX_HALFRIM), as sword-core writes it: p0 the portal end's centre, p1 - p0 the unit way that half goes
+  (the cut's normal, + or -), p2 = (radius, the cut's direction). The half drawn is the one centred on p1 - p0; it
+  slides 0.6 radius that way over the first 60 % of its age and folds shut toward its middle.
 - The flying swords' trails are kept by the order of the FX_FLYING instances in `sword.fx` (the k-th flying sword of a
   frame is the k-th of the next); a jump of over 30 m starts a trail afresh.
 - The knob's level 1 "trail every other frame": the tip trail takes a new place every other frame (it is drawn every
