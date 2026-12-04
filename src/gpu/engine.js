@@ -272,7 +272,8 @@ export class Engine {
       renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
       renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
     ]);
-    this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0];
+    this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0]; this.cloudBase = 0;
+    this.cloudCuts = new Float32Array(2 * 8);     // (the Sword's cuts, see cloudCut: x0, z0, x1, z1 world m, half width, burn /s, life left s, life s)
     // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
     // moves, frames left)
@@ -665,7 +666,7 @@ export class Engine {
     r[50] = this._cloudPix || 1;
     r[51] = this._cloudEdits(scene, u, wx, wz) ? 1 : 0;
     // (52..55: the shadow map is drawn whole each frame, one read a texel)
-    r[52] = r[53] = r[54] = 0; r[55] = 1;
+    r[52] = r[53] = r[54] = 0; r[55] = 1;   // (52..54 overwritten below by the Sword's cuts: their half widths and how open)
     // the cloud body: its drifting frame and floor, extinction | the seed map's offset, the layer's base, the box's
     // middle | the band the clouds stand in, the sun's height factor, whether any rain falls | the rain shafts
     const cp = this._cpData; r[56] = cp[0]; r[57] = cp[1]; r[58] = cp[4]; r[59] = cp[8]; r[60] = cp[2]; r[61] = cp[3]; r[62] = cp[5]; r[63] = cp[6];
@@ -676,6 +677,11 @@ export class Engine {
       r[68 + k * 4] = sl[o] - wx; r[69 + k * 4] = sl[o + 1] - wz; r[70 + k * 4] = Math.min(Math.max(sl[o + 2], 200), 1e5); r[71 + k * 4] = rn; any = 1; } }
     else if (fx.storm[3] > 0.05) { r[68] = fx.storm[0] - wx; r[69] = fx.storm[1] - wz; r[70] = fx.storm[2] * 0.4; r[71] = fx.storm[3]; any = 1; }
     r[67] = any;
+    // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
+    const cuts = this.cloudCuts;
+    for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
+      r[84 + k * 4] = cuts[o] - wx; r[85 + k * 4] = cuts[o + 1] - wz; r[86 + k * 4] = cuts[o + 2] - wx; r[87 + k * 4] = cuts[o + 3] - wz;
+      r[52 + k * 2] = cuts[o + 4]; r[53 + k * 2] = open; }
     this.device.queue.writeBuffer(this.cloudUBO, 0, r);
     this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
     this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
@@ -706,6 +712,13 @@ export class Engine {
     cp[8] = 0.03; cp[9] = this._driftV[0]; cp[10] = this._driftV[1]; cp[11] = scene.player && scene.player.flying ? 1 : 0;
     cp[12] = mod(wx - dr[0], 32768); cp[13] = mod(wz - dr[1], 32768);
     const ms = this._volShift; cp[14] = ms[2] > 0 ? ms[0] : 0; cp[15] = ms[2] > 0 ? ms[1] : 0;
+    // the Sword's cuts: each burns its lane in the body while it is new (its first 3 s), then the lane fills in as the
+    // body heals; the march's slit closes over the cut's life (cloudCut)
+    const cuts = this.cloudCuts, cdt = scene.dt || 1 / 30;
+    for (let k = 0; k < 2; k++) { const o = k * 8; if (cuts[o + 6] > 0) cuts[o + 6] = Math.max(0, cuts[o + 6] - cdt);
+      cp[16 + k * 8] = cuts[o] - wx; cp[17 + k * 8] = cuts[o + 1] - wz; cp[20 + k * 8] = cuts[o + 2] - wx; cp[21 + k * 8] = cuts[o + 3] - wz;
+      cp[32 + k * 4] = cuts[o + 4]; cp[33 + k * 4] = cuts[o + 6] > 0 && cuts[o + 6] > cuts[o + 7] - 3 ? cuts[o + 5] : 0; }
+    this.cloudBase = base;          // (the clouds' base, window y; main.js gives it to the Sword)
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     if (this._volFresh > 0) this._volFresh--;
     if (ms[2] > 0) ms[2]--;
@@ -717,6 +730,16 @@ export class Engine {
     this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 + 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
   }
 
+  // A cut through the clouds (the Sword, notes/sword-show.md "Interface for the clouds"): a straight lane along the
+  // segment x0, z0 - x1, z1 (window metres at the call) of half width hw (m), burnt at `burn` a second over its first
+  // 3 s; the march shows a clean slit that closes over `life` seconds while the body's lane heals (its cells are 48 m:
+  // the lane in the body is at least a cell wide). Two at most: a new cut takes the place of the older.
+  cloudCut(x0, z0, x1, z1, hw = 6, burn = 2, life = 20) {
+    const c = this.cloudCuts, wx = this.worldPos ? this.worldPos[0] : 0, wz = this.worldPos ? this.worldPos[1] : 0;
+    const o = c[6] <= c[14] ? 0 : 8;
+    c[o] = x0 + wx; c[o + 1] = z0 + wz; c[o + 2] = x1 + wx; c[o + 3] = z1 + wz; c[o + 4] = hw; c[o + 5] = burn; c[o + 6] = life; c[o + 7] = life;
+  }
+
   // The menu's Reset: the powers' work on the clouds goes too (a storm's tower, the marks). (The history is kept: started afresh it shows the start-up
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   resetSky() {
@@ -725,6 +748,7 @@ export class Engine {
     // (the cloud body: the weather's seeds worked out afresh, every cell set to what they want over the next 4 frames)
     if (this.cloudSeeds) this.cloudSeeds.reset();
     this._volFresh = VOL_FRESH;
+    this.cloudCuts.fill(0);
   }
 
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds

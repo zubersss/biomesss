@@ -26,17 +26,19 @@ import { VOL_COMMON } from './cloudbody.js';
 // it (so that none jumps when the drift is wrapped): the fine noise (x, z); the altocumulus' weather (x, z) | its
 // shape (x, z); the cirrus' weather (x, z) | the cirrus along and across the wind; picture pixels per half-size pixel
 // (1, more where the clouds' picture is capped: RES_STEPS[2]), 1 while the powers' marks on the clouds hold anything
-// (see CLOUD_EDIT; no shader reads this number); shd: unused; vol, vol2, band, rain: the cloud body's (below).
+// (see CLOUD_EDIT; no shader reads this number); shd: the Sword's cuts' half widths and how open (below); vol, vol2,
+// band, rain, cut: the cloud body's (below).
 export const SHADOW_N = 256, SHADOW_TEXEL = 90;      // the clouds' shadow map: texels a side, metres a texel
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4> }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2> }
 `;
-export const CLOUD_RU_FLOATS = 84;
+export const CLOUD_RU_FLOATS = 92;
 // (vol, vol2, band, rain: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's
 // base, the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor,
-// 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1)
+// 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1 | the Sword's two cuts:
+// x0, z0, x1, z1 (window m) each; their half widths and how open they are 0..1 in shd: hw0, open0, hw1, open1)
 
 export const CLOUD_SAMPLE = /* wgsl */`
 const BOX_TOP = 1920.0;
@@ -341,6 +343,12 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
 // (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
 // and the figure can be seen in it)
 fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeIn); }
+// How much of the cloud a Sword's cut leaves at a spot (s: x0, z0, x1, z1; k: half width, how open 0..1).
+fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
+  if (k.y <= 0.0) { return 1.0; }
+  let ab = s.zw - s.xy; let tt = clamp(dot(q - s.xy, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
+  return 1.0 - k.y * (1.0 - smoothstep(k.x, k.x + 6.0, distance(q, s.xy + ab * tt)));
+}
 // One step in the band: the volume, carved at its rims.
 fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let p = (*r).o + (*r).d * t;
@@ -374,6 +382,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let cs = smoothstep(0.0, 0.5, er) * 0.5;
     odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   }
+  // (the Sword's cuts: a clean slit along each, while it lives)
+  if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
   let sigC = d * R.vol.w * near * nearThin(t);
   let sigS = murk * murk * 0.03 * near;
   shade(r, p, t, ds, sigC, sigS, odS, odK);

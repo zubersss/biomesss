@@ -21,8 +21,10 @@ import { SIM_COMMON } from './sim.js';
 //   c  extinction per metre of full cloud; the drifting frame's velocity x, z (m/s); 1 while the player flies
 //   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); the window's last
 //      move x, z (m) for the 4 frames after it (0 otherwise)
+//   cut[2 k], cut[2 k + 1], cutK[k]: the Sword's cuts (Engine.cloudCut): a segment x0, z0 | x1, z1 (window m) | its half
+//      width (m), how hard it burns now (per second; 0: none), -, -
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
-export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 16;
+export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m).
 export const CLOUD_BASE = 190;
 
@@ -39,7 +41,7 @@ fn wrapC(v : f32, P : f32) -> f32 { return v - P * floor(v / P + 0.5); }
 `;
 
 const CP_STRUCT = /* wgsl */`
-struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2> }
 `;
 
 // The seed map, worked out afresh over 4 frames from the seeds (9 round each texel), a quarter of it each frame.
@@ -221,6 +223,15 @@ fn hashC(p : vec3i, n : u32) -> f32 {
     } else if (b.p.w == 5.0 && b.p.z >= 12.0) {
       sink += 0.5 * areaOf(d, b.p.z * 1.3) * min(b.d.z, 1.0) * step(CP.b.y - 40.0, y);
     }
+  }
+  // the Sword's cuts: a thin straight lane along each segment (as narrow as the body's cells let it be; the march
+  // carves the exact slit while the cut lives)
+  for (var k = 0; k < 2; k++) {
+    let ck = CP.cutK[k];
+    if (ck.y <= 0.0) { continue; }
+    let a = CP.cut[k * 2].xy; let ab = CP.cut[k * 2 + 1].xy - a;
+    let tt = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
+    sink += ck.y * (1.0 - smoothstep(ck.x, ck.x + VOL_CELL * 0.6, distance(p, a + ab * tt)));
   }
   let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
   sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, distance(vec3f(p.x, y, p.y), eye))) * step(0.5, CP.c.w);

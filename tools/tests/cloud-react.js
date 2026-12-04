@@ -1,6 +1,6 @@
 // The cloud body's reactions to the powers, counted (clouds-new): the cloud in a column round a power's spot, read back
 // from the volume, before and 1 and 5 s after the power starts (it is held throughout), for ?powers= any of:
-// heat (a fire, strong), lift (gravity lifting), ice (a wide freeze), hole (the black hole), none (nothing: the drift
+// heat (a fire, strong), lift (gravity lifting), ice (a wide freeze), hole (the black hole), cut (the Sword's cut: a lane across the spot, engine.cloudCut), none (nothing: the drift
 // and the weather alone). Each starts afresh (Reset) at the cloudiest spot near the start.
 // node tools/phys.cjs tools/tests/cloud-react.js --url "?place=prairie&nogov&nofolk&powers=heat,lift"
 const prm = new URLSearchParams(location.search);
@@ -38,10 +38,11 @@ for (const pw of only) {
   E.resetSky(); h.clearBrushes(); await h.show(16);
   const [x, z] = await pick();
   const series = [];
-  const R = pw === 'hole' ? 600 : 300;
+  const R = pw === 'hole' ? 600 : pw === 'cut' ? 60 : 300;
   series.push(amount(await read(), x, z, R));
   if (pw === 'heat') h.brush(0, { x, z, r: 40, kind: 2, s: 3500, mode: 1, last: 1 });
   if (pw === 'lift') h.brush(0, { x, z, r: 50, kind: 4, s: 3, mode: 3, last: -1 });
+  if (pw === 'cut') E.cloudCut(x - 800, z, x + 800, z, 6, 2, 20);
   if (pw === 'ice') h.brush(0, { x, z, r: 300, kind: 5, s: 1, mode: 1, last: 1 });
   const P = g.powers;
   if (pw === 'hole') {
