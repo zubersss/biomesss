@@ -104,20 +104,35 @@ export class Cuts {
     // local: plainer for a phone's compiler, the same picture)
     const want = [];
     for (let g = 0; g < GROUPS.length; g++) for (const lid of [false, true]) {
-      if (lid && GROUPS[g] === 'A') continue;
-      want.push({ g, lid, name: (lid ? 'cut lids ' : 'cut faces ') + GROUPS[g], code: facesCode(lid, { kinds: GROUPS[g], u32: true, local: true }),
-        targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }] });
+      want.push({ g, lid, name: (lid ? 'cut lids ' : 'cut faces ') + GROUPS[g], targets: lid ? [{ format: hdrFormat, writeMask: 0 }] : [{ format: hdrFormat }] });
     }
-    // (?cutsrefuse=L, S or CA: that group's pipelines are made to fail, to test the refusal path and its note)
-    const refuse = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('cutsrefuse') : null;
-    if (refuse) for (const w of want) if (GROUPS[w.g] === refuse) w.code += '\nfn broken( {';
-    const made = await Promise.allSettled(want.map(w => renderPipeline(device, w.name, [e.lFrame, lF], w.code, { targets: w.targets, depth: depthState, cullMode: 'back' })));
-    this.pColor = GROUPS.map(() => null); this.pLid = GROUPS.map(() => null);
-    const refused = [];
-    for (let i = 0; i < want.length; i++) {
-      if (made[i].status === 'fulfilled') (want[i].lid ? this.pLid : this.pColor)[want[i].g] = made[i].value;
-      else refused.push(want[i].name + ' (' + String(made[i].reason && made[i].reason.message || made[i].reason).split('\n')[0].slice(0, 70) + ')');
-    }
+    // (?cutsrefuse=L, S or CA: that group's pipelines are made to fail; L0..L3: that one form of the lines'; to test the
+    // refusal paths and their notes. ?cutsline=N: the lines start from form N, for pictures of each form)
+    const prm = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
+    const refuse = prm.get('cutsrefuse'), line0 = Math.max(0, Math.min(3, +(prm.get('cutsline') || 0)));
+    const build = (w, opts) => renderPipeline(device, w.name, [e.lFrame, lF], facesCode(w.lid, opts) + (refuse === GROUPS[w.g] || (opts.line !== undefined && refuse === 'L' + opts.line) ? '\nfn broken( {' : ''),
+      { targets: w.targets, depth: depthState, cullMode: 'back' });
+    this.pColor = GROUPS.map(() => null); this.pLid = GROUPS.map(() => null); this.lineForm = [-1, -1];
+    const refused = [], lineNotes = [];
+    await Promise.all(want.map(async w => {
+      const put = p => { (w.lid ? this.pLid : this.pColor)[w.g] = p; };
+      if (GROUPS[w.g] !== 'L') {
+        try { put(await build(w, { kinds: GROUPS[w.g], u32: true, local: true })); }
+        catch (err) { refused.push(w.name + ' (' + String(err && err.message || err).split('\n')[0].slice(0, 70) + ')'); }
+        return;
+      }
+      // the lines: a chain of plainer forms, the first that builds kept (a phone refused L0's vertex stage: build 808)
+      let tried = '';
+      for (let f = line0; f <= 3; f++) {
+        try { put(await build(w, { kinds: 'L', u32: true, local: true, line: f })); tried += ` L${f}+`; this.lineForm[w.lid ? 1 : 0] = f; break; }
+        catch (err) { tried += ` L${f}-`; }
+      }
+      if (tried !== ' L0+') lineNotes[w.lid ? 1 : 0] = (w.lid ? 'lids:' : 'lines faces:') + tried;
+      if (this.lineForm[w.lid ? 1 : 0] < 0) refused.push(w.name + ' (no form built)');
+    }));
+    if (lineNotes.length && !(line0 > 0 && !refuse)) (this.engine.gpuNotes ||= []).push(lineNotes.filter(Boolean).join(' | '));
+    this.groupFirst = new Uint32Array(GROUPS.length); this.groupCount = new Uint32Array(GROUPS.length);
+    this.sorted = new Float32Array(MAX_PIECES * 8);
     if (refused.length) await this._diagnose(device, refused, [e.lFrame, lF], depthState, hdrFormat);
     this.groupFirst = new Uint32Array(GROUPS.length); this.groupCount = new Uint32Array(GROUPS.length);
     this.sorted = new Float32Array(MAX_PIECES * 8);
