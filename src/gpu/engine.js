@@ -16,7 +16,7 @@ import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE } from './figure.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
-import { CLOUD_MARCH, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
+import { CLOUD_MARCH, CLOUD_MARCH_MARKS, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_SHADOW_MARKS, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
@@ -31,6 +31,17 @@ export const CLOUD_STEPS = [30, 22, 15, 10];
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// The powers' marks on the clouds (CLOUD_EDIT in wgsl/clouds.js). How they fade: a share a second (1/EDIT_TAU) and a
+// little more besides (1/EDIT_LIN), taken every EDIT_TICK seconds. And the bound the engine keeps on the largest
+// value in the map (b), put through a painting's own steps: what fades, what the stamps can add at most (`add`, the
+// sum of their rates times the seconds painted: 1 - (1 - b)(1 - add) is never under what any texel gets), rounded
+// down to the 2048ths the map is stored in (a hair over, for the GPU's own rounding). It is 0 only when the map is.
+const EDIT_TAU = 300, EDIT_LIN = 1200, EDIT_TICK = 2;
+const editBound = (b, keep, lose, add) => {
+  let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
+  if (add > 0) v += Math.min(1, add) * (1 - v);
+  return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
+};
 const MAX_CANVAS_PIXELS = 3.0e6;
 
 export class Engine {
@@ -223,15 +234,22 @@ export class Engine {
     this._editPass = { label: 'cloud marks', colorAttachments: [{ view: this.editNew.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
     this._editClearPass = { label: 'cloud marks cleared', colorAttachments: [{ view: this.editTex.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
     // (bx, by: bounds on the largest burn and gather anywhere in the map; acc: seconds since it was last painted)
-    this.cloudEdit = { bx: 0, by: 0, acc: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0 };
+    this.cloudEdit = { bx: 0, by: 0, acc: 0, fade: 0, n: 0, run: false, clear: true, live: false, sb: 0, sg: 0, ox: 0, oz: 0 };
     this._editStamp = this._editStampAt.bind(this);
     this._editCopy = [{ texture: this.editNew }, { texture: this.editTex }, [EDIT_N, EDIT_N, 1]];
-    // (6: the march's blue noise, 7: the powers' marks; this group is the march's and the shadow's own, not the frame's)
-    this.lCloud = layout(device, 'cloud march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f')]);
-    this.bgCloud = [];
+    // (6: the march's blue noise; this group is the march's and the shadow's own, not the frame's. Twice over: as it
+    // has always been, and with the powers' marks at 7, drawn with only while the marks hold anything: see `marks` in
+    // wgsl/clouds.js. Both are built here, while loading; nothing is compiled when a power first touches the sky.)
+    const lc = [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f', 'float', '3d'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f')];
+    this.lCloud = layout(device, 'cloud march', lc);
+    this.lCloudM = layout(device, 'cloud march, marks', [...lc, L.tex(7, 'f')]);
+    this.bgCloud = []; this.bgCloudM = [];
     const cn = this.cloudNoise;
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud,
-      [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, this.editTex.view]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) {
+      const e = [this.sim.viewAt('C', c, k), cn.shape.view, cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view];
+      this.bgCloud.push(bindGroup(device, `cloud march ${k}.${c}`, this.lCloud, e));
+      this.bgCloudM.push(bindGroup(device, `cloud march, marks ${k}.${c}`, this.lCloudM, [...e, this.editTex.view]));
+    }
     const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
     this.cloudUBO = uniformBuffer(device, 'cloud history', CLOUD_RU_FLOATS);
     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
@@ -239,9 +257,13 @@ export class Engine {
     // (the march reads the history's uniforms too: which of the four half-size pixels it takes this frame)
     this.lMarchSub = layout(device, 'cloud march sub', [L.ubo(0, 'f')]);
     this.bgMarchSub = bindGroup(device, 'cloud march sub', this.lMarchSub, [this.cloudUBO]);
-    this.pCloud = await renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud, this.lMarchSub], CLOUD_MARCH, { targets: [f16, f16] });
-    this.pResolve = await renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] });
-    this.pShadow = await renderPipeline(device, 'cloud shadow', [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] });
+    [this.pCloud, this.pCloudM, this.pResolve, this.pShadow, this.pShadowM] = await Promise.all([
+      renderPipeline(device, 'cloud march', [this.lFrame, this.lCloud, this.lMarchSub], CLOUD_MARCH, { targets: [f16, f16] }),
+      renderPipeline(device, 'cloud march, marks', [this.lFrame, this.lCloudM, this.lMarchSub], CLOUD_MARCH_MARKS, { targets: [f16, f16] }),
+      renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
+      renderPipeline(device, 'cloud shadow', [this.lFrame, this.lCloud, this.lResolve], CLOUD_SHADOW, { targets: [none, none, f16] }),
+      renderPipeline(device, 'cloud shadow, marks', [this.lFrame, this.lCloudM, this.lResolve], CLOUD_SHADOW_MARKS, { targets: [none, none, f16] }),
+    ]);
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
@@ -456,7 +478,8 @@ export class Engine {
     if (this.parts.clouds) {
       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
-      cp.setPipeline(this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.setBindGroup(2, this.bgMarchSub); cp.draw(3); c.draws++; c.tris++;
+      // (with the powers' marks only while there are any: otherwise the shaders the phone has always run)
+      cp.setPipeline(ed.live ? this.pCloudM : this.pCloud); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]); cp.setBindGroup(2, this.bgMarchSub); cp.draw(3); c.draws++; c.tris++;
       cp.end();
     }
     {
@@ -467,7 +490,7 @@ export class Engine {
         rp.setViewport(0, 0, hwv, hhv, 0, 1); rp.setScissorRect(0, 0, hwv, hhv);
         rp.setPipeline(this.pResolve); rp.setBindGroup(1, this.bgResolve); rp.draw(3); c.draws++;
         rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1); rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
-        rp.setPipeline(this.pShadow); rp.setBindGroup(1, this.bgCloud[this.sim.schedule * Sim.CYCLE + this.sim.phase]); rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
+        rp.setPipeline(ed.live ? this.pShadowM : this.pShadow); rp.setBindGroup(1, (ed.live ? this.bgCloudM : this.bgCloud)[this.sim.schedule * Sim.CYCLE + this.sim.phase]); rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
       }
       rp.end();
     }
@@ -647,14 +670,15 @@ export class Engine {
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   resetSky() {
     const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
-    const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = 0; ed.clear = true; ed.run = false; ed.live = false;
+    const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false;
     if (this._shadowRef) this._shadowRef.ok = false;
   }
 
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
-  // over it this frame, and whether the map is painted this frame (every frame while a power is at it, four times a
-  // second while it only heals, never while it is empty). Returns whether the clouds read it this frame. Rates are
-  // per second at a stamp's middle, made per painting by the seconds since the last one.
+  // over it this frame, and whether the map is painted this frame: every other frame while a power is at it (what the
+  // stamps add), every EDIT_TICK seconds while it holds anything (what fades), never while it is empty. Returns
+  // whether the clouds read it this frame. Rates are per second at a stamp's middle, made per painting by the
+  // seconds since the last one.
   _cloudEdits(scene, u, wx, wz) {
     const ed = this.cloudEdit, d = this.editUBO.data, b = scene.world.brushes;
     ed.n = 0; ed.sb = 0; ed.sg = 0; ed.run = false;
@@ -665,36 +689,46 @@ export class Engine {
     for (let i = 0; i < 8; i++) {
       const k = i * 12, kind = b[k + 3], r = b[k + 2], s = b[k + 6], md = b[k + 7], last = b[k + 11], x = b[k], z = b[k + 1];
       if (s <= 0) continue;
-      // heat and flame burn the cloud over them away (a touch of heat hardly: as it burns off the mist)
-      if (kind === 2) stamp(x, z, 300 + 9 * r, 0.5 * ss(0.1, 0.8, last), 0, 0);
+      const still = b[k + 4] === 0 && b[k + 5] === 0;
+      if (kind === 1) {
+        // a gale tears the cloud over it thin (the whole map's: over the eye); a great whirl's rising air gathers it
+        // at its middle (not a dust devil: as for the turn it gives the clouds, see cloudMove)
+        if (md < 0.5) { if (s > 25) { const all = r > 1600; stamp(all ? u[32] : x, all ? u[34] : z, Math.min(1600, Math.max(400, 1.5 * r)), 0.01 * (s - 25), 0, 0); } }
+        else { const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500)); if (wk > 0.2) stamp(x, z, Math.min(1200, Math.max(400, 1.2 * r)), 0, 0.15 * wk, 0); }
+      }
+      // heat and flame burn the cloud over them away, a wide fire faster than an ember (a touch of heat hardly: as
+      // it burns off the mist)
+      else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
       else if (kind === 4) {
         if (md > 2.5) { if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0); else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0); }  // a crush's sinking air clears it, a lift gathers it
         else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0);                   // a gather lifts the air too
         else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);                   // a slam
       }
-      // water poured still over a wide area is rain: a cloud gathers over it
-      else if (kind === 3 && md < 0.5 && b[k + 4] === 0 && b[k + 5] === 0 && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
-      // time turned back heals the marks
-      else if (kind === 16 && Math.round(md) === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s);
+      // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain)
+      else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
+      // a wide freeze seeds the cloud over it with ice, which falls out of it: a hole, slowly (the brush's mode is
+      // how much of the power is used)
+      else if (kind === 5 && still && r >= 12) stamp(x, z, 300 + 8 * r, 0.15 * Math.min(1, md), 0, 0);
+      // time turned back heals the marks; where it runs fast they age faster
+      else if (kind === 16) { const m = Math.round(md); if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s); else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90); }
     }
     // the black hole swallows the clouds it winds in; the storm the lightning power calls leaves its sky cloudier
     const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
     const st = this.skyFx.storm; if ((scene.world.sky?.rainCall || 0) > 0 && st[3] > 0.05) stamp(st[0] - wx, st[1] - wz, st[2] * 0.6, 0, 0.08 * st[3], 0);
     const dt = scene.world.dt || 1 / 30;
-    if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; return false; }      // (empty, and nothing adds to it)
-    ed.acc = Math.min(ed.acc + dt, 0.5);
-    if (ed.n === 0 && ed.acc < 0.25) return ed.live;
-    // paint: what fades, what the stamps add; and the same to the bounds on the largest burn and gather in the map
-    // (from the numbers the shader gets, as 32-bit floats, and a little over: its own rounding; a texel under a
-    // stamp is stored rounded to the nearest 16-bit float, up to 1/2048 more)
-    const a = ed.acc;
-    d[0] = Math.exp(-a / 90); d[1] = a / 300; d[2] = ed.n; d[3] = 0;
+    if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; ed.fade = 0; return false; }      // (empty, and nothing adds to it)
+    // (the stamps' clock runs only while there are any: a power's first painting is not given the idle time before it)
+    ed.acc = ed.n ? Math.min(ed.acc + dt, 0.2) : 0; ed.fade = Math.min(ed.fade + dt, 4 * EDIT_TICK);
+    const tick = ed.fade >= EDIT_TICK;
+    if (!tick && ed.acc < 0.06) return ed.live;
+    // paint: what fades (on its ticks only), what the stamps add; and the same steps to the bounds on the largest
+    // burn and gather in the map, see editBound
+    const a = ed.acc, keep = tick ? Math.exp(-ed.fade / EDIT_TAU) : 1, lose = tick ? ed.fade / EDIT_LIN : 0;
+    d[0] = keep; d[1] = lose; d[2] = ed.n; d[3] = 0;
     for (let i = 0; i < ed.n; i++) { const k = 4 + i * 8; d[k + 4] *= a; d[k + 5] *= a; d[k + 6] *= a; }
-    const slack = ed.n ? 1 / 2048 : 0;
-    ed.bx = ed.bx > 0 ? Math.max(0, ed.bx * d[0] - d[1] + 1e-6) : 0; ed.by = ed.by > 0 ? Math.max(0, ed.by * d[0] - d[1] + 1e-6) : 0;
-    if (ed.bx > 0 || ed.sb > 0) ed.bx = Math.min(1, ed.bx + ed.sb * a + slack);
-    if (ed.by > 0 || ed.sg > 0) ed.by = Math.min(1, ed.by + ed.sg * a + slack);
-    ed.acc = 0; ed.run = true;
+    ed.bx = editBound(ed.bx, keep, lose, ed.sb * a); ed.by = editBound(ed.by, keep, lose, ed.sg * a);
+    ed.acc = 0; if (tick) ed.fade = 0;
+    ed.run = true;
     ed.live = ed.bx > 0 || ed.by > 0;
     this.device.queue.writeBuffer(this.editUBO, 0, d);
     return ed.live;
