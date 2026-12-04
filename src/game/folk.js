@@ -323,7 +323,7 @@ export class Folk {
     for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player);
     for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
-    for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
+    for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; if (!s.gone) this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
     this._word(dt);
     // (what there is to say, one line at a time)
     this._sayT -= dt; if (this._told.length && this._sayT <= 0) { this.news.push(this._told.shift()); this._sayT = WORD.apart; }

@@ -164,9 +164,9 @@ export class FolkCut {
     const F = this.folk, B = this._body[c.kind] || this._body[0], s = c.scale;
     // (the plane must cross the body: when it passes outside it, as a bore's off to one side may, through its middle)
     const cx = c.x, cy = c.y + B.middle * s, cz = c.z;
-    const dc = pl[0] * cx + pl[1] * cy + pl[2] * cz + pl[3];
-    const reach = (Math.abs(pl[0]) * 0.25 + Math.abs(pl[1]) * B.height * 0.5 + Math.abs(pl[2]) * 0.25) * s;
-    if (Math.abs(dc) > reach * 0.8) pl[3] -= dc;
+    const dc = pl[0] * cx + pl[1] * cy + pl[2] * cz + pl[3], side = c.K.person ? 0.25 : 0.5 * Math.max(B.width, B.length);
+    const reach = (hyp(pl[0], pl[2]) * side + Math.abs(pl[1]) * B.height * 0.5) * s;
+    if (Math.abs(dc) > reach * 0.95) pl[3] -= dc;
     F._swallowed(c);
     this.hurt.push(c);
     this.stats.cut++;
@@ -291,7 +291,7 @@ export class FolkCut {
     C[12] = c.look; C[13] = clamp(c.heat, 0, 1); C[14] = c.char; C[15] = 0;
     C[16] = c.frozen; C[17] = c.wet; C[18] = 0; C[19] = 0;
     C[20] = c.scale; C[21] = c.kind === 2 ? 1 : c.kind === 3 ? 2 : 0;
-    C[22] = c.y; C[23] = 0;
+    C[22] = c.air || K.bird ? this.folk.map.solidAt(c.x, c.z) : c.y; C[23] = 0;
     if (K.person) { C[15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === 2 ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[23] = 0; }
     else { C[15] = K.bird ? c.glide || 0 : 0; C[23] = K.bird ? c.flare || 0 : 0; if (!K.bird && c.dAct !== undefined) { C[10] = c.dAct; C[11] = c.dAt; } }
     if (c.state === 'down' || c.tilt > 0.3) { C[10] = 0; C[11] = 0; }
@@ -370,9 +370,9 @@ export class FolkCut {
 
   // Pieces already cut, on a stroke's way: knocked 2 m along its normal; split once more where they can be
   _knockPieces(ev, k, plane) {
-    const pl = this._pl; let any = false;
+    const pl = this._pl, made = this.serial; let any = false;
     for (const q of this.halves) {
-      if (!q.on) continue;
+      if (!q.on || q.born > made) continue;           // (not a piece this very stroke made)
       const ax = this._anchorX(q), ay = this._anchorY(q), az = this._anchorZ(q), R = q.H * q.s * 0.55;
       if (!eventHits(ev, k, ax, ay - R, ay + R, az, R) || ay - R >= plane) continue;
       eventPlane(ev, k, ax, ay, az, 0.5, pl);
@@ -393,11 +393,12 @@ export class FolkCut {
       const H = q.row[6] + 2;
       if (!eventHits(ev, k, q.x, q.y, q.y + H, q.z, 0.35 * hyp(q.row[4], q.row[5])) || q.y >= plane) continue;
       eventPlane(ev, k, q.x, q.y + H * 0.5, q.z, 0.5, pl);
-      if (q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
-        const c = Math.cos(q.row[3]), s = Math.sin(q.row[3]);
-        q.pl2[0] = c * pl[0] + s * pl[2]; q.pl2[1] = pl[1]; q.pl2[2] = -s * pl[0] + c * pl[2]; q.pl2[3] = pl[0] * q.x + pl[1] * q.y + pl[2] * q.z + pl[3];
-      }
       const side = pl[0] * q.x + pl[2] * q.z + pl[1] * (q.y + 1) + pl[3] >= 0 ? 1 : -1;
+      if (q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
+        // (it keeps the side its middle is on)
+        const c = Math.cos(q.row[3]), s = Math.sin(q.row[3]), g = -side;
+        q.pl2[0] = (c * pl[0] + s * pl[2]) * g; q.pl2[1] = pl[1] * g; q.pl2[2] = (-s * pl[0] + c * pl[2]) * g; q.pl2[3] = (pl[0] * q.x + pl[1] * q.y + pl[2] * q.z + pl[3]) * g;
+      }
       q.x0 += pl[0] * side * 2; q.z0 += pl[2] * side * 2;
       this.stats.knocked++; any = true;
     }

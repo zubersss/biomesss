@@ -1132,8 +1132,8 @@ export class FolkDraw {
     if (warm) {
       const wx = cam.x + (cam.dx || 0) * 4, wy = cam.y + (cam.dy || 0) * 4 - 1, wz = cam.z + (cam.dz || 1) * 4;
       if (!N[0]) { P.fill(0, 0, PF + 4); P[0] = wx; P[1] = wy; P[2] = wz; P[4] = 1; P[PF + 3] = 1; N[0] = 1; np = 1; }
-      if (!N[1]) { A.fill(0, na * 32, na * 32 + 32); const r = na * 32; A[r] = wx; A[r + 1] = wy; A[r + 2] = wz; A[r + 4] = 11; A[r + 20] = 1; A[r + 27] = 1; N[1] = 1; na++; }
-      if (!N[2]) { const r = na * 32; A.fill(0, r, r + 32); A[r] = wx; A[r + 1] = wy; A[r + 2] = wz; A[r + 4] = 16; A[r + 20] = 1; A[r + 27] = 1; N[2] = 1; na++; }
+      // (only with no animal halves at all: an animal first, a rabbit after it)
+      if (!na) for (let j = 0; j < 2; j++) { const r = j * 32; A.fill(0, r, r + 32); A[r] = wx; A[r + 1] = wy; A[r + 2] = wz; A[r + 4] = j ? 16 : 11; A[r + 20] = 1; A[r + 27] = 1; N[1 + j] = 1; na++; }
     }
     if (np) q.writeBuffer(this.bCutPeople, 0, P, 0, np * (PF + 4));
     if (na) q.writeBuffer(this.bCutBeasts, 0, A, 0, na * 32);

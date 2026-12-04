@@ -181,6 +181,8 @@ if (want('ward')) {
 if (want('iaido')) {
   calm();
   const x0 = g.player.x + 6, z0 = g.player.z + 6, gy = map.solidAt(x0, z0);
+  for (const c of F.creatures) if (!c.village && Math.hypot(c.x - g.player.x, c.z - g.player.z) > 120) c.gone = true;
+  await step(1);
   const row = []; for (let i = 0; i < 5; i++) { const c = F.spawn(i % 2 ? 0 : 15, x0 + i * 2.2, z0 + (i % 2) * 0.6, { village: v }); if (c) { c.yaw = i * 0.7; row.push(c); } }
   look(x0 + 4, z0 + 6, x0 + 4, z0, 0.25, 3);
   await step(2);
@@ -188,7 +190,7 @@ if (want('iaido')) {
   const a = 25 * Math.PI / 180, n = [0, Math.cos(a), -Math.sin(a)];
   ev({ type: 4, kind: 0, x0: x0 - 2, z0, x1: x0 + 11, z1: z0, reach: 2, p: [x0, gy + 1.1, z0], n, delay: 0.6, half: 0 });
   await step(12);
-  out.iaido = { cut: row.filter(c => c.gone).length, still: F._cut.halves.filter(q => q.on && q.t < q.delay).length };
+  out.iaido = { row: row.length, cut: row.filter(c => c.gone).length, still: F._cut.halves.filter(q => q.on && q.t < q.delay).length };
   await shot('iaido-04');
   await step(18);
   await shot('iaido-1');
