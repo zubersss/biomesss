@@ -4449,6 +4449,7 @@ var ICONS = {
   timecut: '<path d="M8 3h9M6 21h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 3c0 4 3.500 5.500 3.500 7.500M16.500 3c0 3-2 4.500-3 5.500M7 21c0-4 3.500-5.500 3.500-8.500M14 21c0-4-2.500-5.500-3.500-8.500" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/><path d="M3 18L21 6" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>'
 };
 var ABILITY_ICONS = [["oneline", "crescent", "flying", "iaido", "ward"], ["oneline", "crescent", "flying", "spacecut", "timecut"]];
+var SWORD_KEPT = [[1, 3], [2, 0]];
 var CANCEL_REST_MS = 300;
 var EDGE_TURN = 0.698;
 var MAX_POINTERS = 6;
@@ -4477,8 +4478,8 @@ var TouchControls = class {
     this.area = 0.2;
     this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0, cancelled: false, moved: false };
     this.sword = false;
-    this.realm = 1;
-    this.ability = 0;
+    this.realm = SWORD_KEPT[0][0];
+    this.ability = SWORD_KEPT[0][1];
     this.swordAreas = new Float32Array(10);
     for (let r = 0; r < 2; r++) for (let a = 0; a < 5; a++) this.swordAreas[r * 5 + a] = swordAreaFor(r + 1, a, SLIDERS[r][a].def);
     this._lastSel = 0;
@@ -4648,12 +4649,17 @@ var TouchControls = class {
     this._showSize();
     return true;
   }
-  // Chooses an ability (0..4) of the realm; refused while a cast is held
+  // Chooses the ability on button i (SWORD_KEPT: its realm and ability); refused while a cast is held, and for a button
+  // with no ability
   setAbility(i) {
-    if (!this.sword || this.cast.down || i === this.ability) return false;
-    this.ability = i;
-    this.area = this.swordAreas[(this.realm - 1) * 5 + i];
+    const k = SWORD_KEPT[i];
+    if (!this.sword || this.cast.down || !k || k[0] === this.realm && k[1] === this.ability) return false;
+    if (k[0] !== this.realm && this.swordBusy) return false;
+    this.realm = k[0];
+    this.ability = k[1];
+    this.area = this.swordAreas[(this.realm - 1) * 5 + this.ability];
     this.sizeChangedAt = performance.now();
+    for (const el of this.elSel) el._p = -1;
     this._showSel();
     this.elSize._q = -1;
     this._showSize();
@@ -4682,6 +4688,8 @@ var TouchControls = class {
       this.elPage.innerHTML = this._dotsHTML;
       this.elSize.classList.remove("tc-r1", "tc-r2");
     }
+    this._hide(this.elPage, false);
+    for (const el of this.elSel) this._hide(el, false);
     this.elSword.className = "tc-btn tc-sword";
     for (let i = 0; i < PER_PAGE; i++) {
       const p = this.page * PER_PAGE + i, el = this.elSel[i];
@@ -4697,24 +4705,33 @@ var TouchControls = class {
     this.elPad.className = "tc-pad tc-" + POWERS[this.sel] + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._icons[this.sel];
   }
-  // While the Sword is chosen: the five buttons are the abilities, the page button the realm switch
+  // A button hidden (and not touchable: _hit passes over it) or shown again
+  _hide(el, off) {
+    if (el._off === off) return;
+    el._off = off;
+    el.style.visibility = off ? "hidden" : "";
+  }
+  // While the Sword is chosen: the first buttons are the kept abilities (SWORD_KEPT), each in its realm's colour; the rest
+  // and the page button are hidden
   _showSword() {
     const R = this.realm, rc = " tc-r" + R;
     for (let i = 0; i < PER_PAGE; i++) {
-      const el = this.elSel[i], key = 100 + R * 10 + i;
+      const el = this.elSel[i], k = SWORD_KEPT[i];
+      if (!k) {
+        this._hide(el, true);
+        continue;
+      }
+      this._hide(el, false);
+      const key = 100 + k[0] * 10 + k[1];
       if (el._p !== key) {
         el._p = key;
-        el.innerHTML = this._abIcons[R - 1][i];
+        el.innerHTML = this._abIcons[k[0] - 1][k[1]];
         if (el.dataset) el.dataset.ability = String(i);
       }
-      el.className = "tc-btn tc-sel tc-ab" + rc + (R === 2 && i < 3 ? " tc-super" : "") + (i === this.ability ? " sel" : "");
+      el.className = "tc-btn tc-sel tc-ab tc-r" + k[0] + (k[0] === 2 && k[1] < 3 ? " tc-super" : "") + (k[0] === R && k[1] === this.ability ? " sel" : "");
     }
-    if (!this.elPage._sw || this.elPage._r !== R) {
-      this.elPage._sw = true;
-      this.elPage._r = R;
-      this.elPage.innerHTML = '<b class="tc-realm">' + (R === 2 ? "II" : "I") + "</b>";
-    }
-    this.elPage.className = "tc-btn tc-page tc-realmbtn" + rc;
+    this.elPage._sw = true;
+    this._hide(this.elPage, true);
     this.elSword.className = "tc-btn tc-sword on-sword" + rc + (this._cancelArmed ? " cancel" : "");
     this.elPad.className = "tc-pad tc-swordpad" + rc + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._abIcons[R - 1][this.ability];
@@ -4806,6 +4823,7 @@ var TouchControls = class {
   _hit(x, y) {
     for (let i = 0; i < this.buttons.length; i++) {
       const b = this.buttons[i];
+      if (b.el && b.el._off) continue;
       const dx = x - b.cx, dy = y - b.cy;
       if (dx * dx + dy * dy < b.r * b.r * 1.3) return i;
     }
@@ -4938,8 +4956,7 @@ var TouchControls = class {
         this.jumpHeld = true;
       } else if (b.kind === "fly") this.flyPressed = true;
       else if (b.kind === "page") {
-        if (this.sword) this.setRealm(3 - this.realm);
-        else this.setPage(this.page + 1);
+        if (!this.sword) this.setPage(this.page + 1);
       } else if (b.kind === "sword") this.setSword(!this.sword);
       else if (this.sword) this.setAbility(b.kind);
       else this.setSel(this.page * PER_PAGE + b.kind);
@@ -5069,7 +5086,7 @@ var TouchControls = class {
       }
     } else if (k === "tab" || k === "p") {
       if (down) {
-        if (this.sword) this.setRealm(3 - this.realm);
+        if (this.sword) this.setAbility(SWORD_KEPT.findIndex((q) => q[0] !== this.realm || q[1] !== this.ability));
         else this.setPage(this.page + 1);
       }
       if (k === "tab") e.preventDefault();
@@ -34780,7 +34797,7 @@ function frame(t, interval) {
     lastChange = input.sizeChangedAt;
     if (input.sel === SWORD) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
-      shell.toast("Sword " + (R === 2 ? "II" : "I") + " \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
+      shell.toast("Sword \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
     } else shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel), 1100);
   }
   if (hint !== lastHint) {
