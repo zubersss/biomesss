@@ -14,7 +14,9 @@ const size = prm.get('size') || '50', whole = size === 'whole';
 const hold = +(prm.get('hold') || 5200), after = +(prm.get('after') || 45), form = prm.get('form') || 'held';
 const dist = +(prm.get('ahead') || 60), pitch = +(prm.get('up') || -0.12), more = +(prm.get('two') || 0);
 const area = whole ? 1 : 0.95 * Math.log(+size / 4) / Math.log(1500 / 4);
-const [sx, sz] = g.map.meta.start, yaw = g.map.meta.startYaw || 0;
+//   at     x,z,yaw: stand there instead of the place's start (e.g. at=1480,1838,3.14: the prairie pond's bank)
+const atP = prm.get('at') ? prm.get('at').split(',').map(Number) : null;
+const [sx, sz] = atP ? atP : g.map.meta.start, yaw = atP ? atP[2] : (g.map.meta.startYaw || 0);
 const ahead = (d, side = 0) => [sx + Math.sin(yaw) * d + Math.cos(yaw) * side, sz - Math.cos(yaw) * d + Math.sin(yaw) * side];
 const frames = +(prm.get('frames') || 8);
 g.pause(true); await h.run(8);
