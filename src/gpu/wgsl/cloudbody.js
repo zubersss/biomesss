@@ -28,9 +28,9 @@ export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m). (190 until build 674:
 // the owner asked for the clouds a little closer to the ground)
 export const CLOUD_BASE = 140;
-// How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 674 read as solid cotton: 100 m
-// of cloud let 5 % through; the owner asked for them less opaque. The body's light toward the sun and the march both use it.
-export const CLOUD_EXT = 0.014;
+// How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 674; the owner found the clouds
+// see-through ("they need to be more dense"): denser now. The body's light toward the sun and the march both use it.
+export const CLOUD_EXT = 0.045;
 
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
