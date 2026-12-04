@@ -147,6 +147,72 @@ desert picture; the cuts themselves are drawn by sword-ground.
   DESIGN.md 8.1); a realm-II intent's swing is 2 x the intent long, so it reaches 0.5 at the strike, and runs on through it
   (no second wind-up). Tested.
 
+## Review 1 (the combined Sword's code review on sword-all fd9fc66: tools/workflows/sword/review-1/core.json)
+
+Branch `ccr-b27f577a-uc4k9k-sword-fix-core`. All 26 findings fixed (none judged wrong); each major has a unit test
+in sword.test.mjs (show-1's is in sword-show.test.mjs), and each test was seen to fail on the code before the fix.
+
+- **core-13 (major)** the flying sword reads its last segment after `_line` (a full list merges and moves records),
+  and `_full` moves `_fly.last` when the record it names is merged away. Test: 490 records in the list, a held
+  Flying Sword and a Swarm keep every joint (it lost 14 of 21 before).
+- **core-10** only records that live alike merge: the same F_RELEASED, F_CARVED, F_REALM2 and F_SEAM, the same
+  hold, born within 0.5 s unless both are released already; the merged top is the higher. Tested.
+- **core-05 (major)** pushOut keeps a body r short of a kerf's closed (unjoined, not open) ends, and a body that got
+  into solid ground beside a kerf, at any speed (a slow frame, a dash), is put back inside the nearest kerf within
+  12 m (RESCUE), but only when it is down at that kerf's depth (one in a hollow another power made is left alone);
+  the search looks at the 3 x 3 buckets round it. Tested at 5, 20, 60 m/s (drawn) and 5, 25 m/s (carved). Note for
+  sword-things: folk.js sets a creature's y to the ground at its new place *before* calling pushOut, so a creature
+  that walks past a closed end is lifted before the rescue can act; calling pushOut first (or not snapping up when
+  pushOut pushed) would keep folk in too.
+- **core-06 (major)** main.js gives flight the cut floor (`around.heightAt = heightAt`, the Sword's floorAt). Tested
+  with the real Player over a levelled hill.
+- **show-1 (major)** the stop's grey stays on the stopped side the core names; the flip to the player's side is kept
+  for the rift only. sword-show.test now orders its lines as the core does and adds 1000 trials with the player on
+  either side (22483 points wrong before the fix, 0 after).
+- **show-2 (major)** the Sky Piercer's twelve swords are kept by the core (`_dive`) and written every frame, diving
+  from a ring 300 m up onto the aim in 0.3 s; they are drawn large (the shader scales a flying sword by a width over
+  1), and p2.x = 1 lets their trails keep their places across steps of up to 100 m a frame. Tested.
+- **spec-1 (major)** the ring abilities cut round the player, so their ring is drawn round the player: the slider's
+  radius before a press; while a Crescent or Leveller is held, out to max(slider, |A - player| + 2 m), with the arrow
+  along B's bearing, and the stroke reaches that far, so what was pressed on is cut. The hints say "round you ... out
+  past it". Tested (a trunk 20 m ahead is cut by an 8 m Crescent drawn from it).
+- **spec-7** realm II's mark before a press is the Sword's own aim (unclamped), not the 150 m reticle. Tested.
+- **spec-2 (major)** the aim's march reaches 4 km on foot as flying (about 90 tries, one floorAt and solidAt each). A
+  miss (the sky) puts the point on the ground under it, never in the air; in realm II a miss mid-stroke keeps B at
+  the last ground met and the meter says "too far". (Not refused at the press: a Heaven Splitter tap does not need
+  the aim, and refusing it when looking up would be worse.) Tested with a mountain 616 m away.
+- **core-11** floorAt beyond the bucket grid uses the edge bucket (whole lines and wide discs are in it): 8.5-9.2 us
+  a sample before, 0.034 us after (495 records, desktop node).
+- **core-02** `sound.swordQuiet()` silences the Sword's voices whatever the context's state; main.js calls it on
+  Reset and at play, and Reset now resumes the sound (it stayed silent after any Reset before: pre-existing).
+- **core-03** the aim tests each kind at its own height (KINDS h x scale); a four-legged body is two uprights along
+  its yaw. **core-04** fallen houses (damage > 0.7) are skipped; from 0.5 up the box comes down to 30 %.
+- **core-07** the clouds' lag skips half-plane brushes as the times do. **core-08** a resume tap matches its pulse
+  within 1 cm (the pulse moved with the window in float32). **core-09** pending Iaido slashes move with the window.
+- **core-12 (kept, a departure recorded):** One Line's reach is per end: each of A and B within 150 m of the player,
+  so a drag from behind to ahead can make a line up to about 300 m. Clamping the length would move B, and "a drag's
+  cut runs exactly from A to B" matters more.
+- **core-14** the Sword button is found once (cleared when the buttons are laid out again).
+- **show-3** the Leveller's phantom is drawn over at most a quarter of its sweep (a full circle's chord had no
+  length); its sparks run along the rim in short chords; the Sky Piercer's phantom comes down across the bore,
+  square to the view. **show-4** below 0.001 the sword's "drawn" snaps to 0, so the figure's arm is its own again at
+  once. **show-5** light made inside tick is not also copied at once (it was drawn twice on a realm-II strike
+  frame) and shows at age 0. **show-6** engine.js passes the counter to plants.drawCut.
+- **integration-02** a heal step no longer bumps gen (DESIGN.md 3.1 now says R_HEAL is the CPU's alone): a heal frame
+  with 495 records under a rewind brush, 91-100 us before, 23-25 us after.
+- **spec-5** the swarm sets off with the realm-II signature (phantom along its first way, bell and thunder, flash,
+  punch). **spec-6** a drag straight in or out (sweep under 0.05) is a 10-degree sector through A, not a full circle.
+- **core-01** sword.test.mjs runs itself again with --expose-gc when started without it, and takes the least of several
+  windows. Running it 16 times showed the real cause of its failures: in about a third of processes the engine did
+  not inline the second of the aim march's two ground probes (the march and the halving), and every frame boxed 9
+  numbers (144 B). The march and the halving are now one loop with one probe: 0 failures in 32 runs. aimAt is also
+  split into small parts (folk, houses, trees) so the ray tests inline; a single call into a function that is not
+  inlined boxes every number worked out for it.
+- **Times (desktop node, 495 records; before -> after):** floorAt inside 0.03 -> 0.03 us; beyond the window 8.5-9.2
+  -> 0.034 us; aimAt on ground 40 m out 0.67-0.72 -> 0.80-1.0 us; at the sky 1.35-1.44 -> 2.36-2.45 us (it now
+  marches to 4 km); pushOut on the rim 0.03 -> 0.02 us; pushOut below ground in no kerf 0.035 -> 0.23 us (the rescue
+  search); a heal frame 91-100 -> 23-25 us.
+
 ## Left to do / not finished
 
 - The pictures of a cut being drawn only show the mark; faces, light and the figure's sword come with the other

@@ -1262,12 +1262,15 @@ export class Sword {
       }
     }
     if (inside) return pushed;
-    // in no kerf: is it inside solid ground (below every floor here)? Then back into the nearest kerf (every record:
-    // this happens on the frame of an escape only)
+    // in no kerf: is it inside solid ground (below every floor here)? Then back into the nearest kerf: the records of
+    // the 3 x 3 buckets round it (a bucket is wider than RESCUE; a record may come twice, the nearest wins all the same)
     if (y >= this.floorAt(x, z, g, true) - 0.5) return 0;
-    let best = RESCUE * RESCUE, px = 0, pz = 0;
-    for (let i = 0; i < this.count; i++) {
-      const o = i * REC, k = rec[o + R_KIND], f = rec[o + R_FLAGS] | 0, half = rec[o + R_HALF];
+    let best = RESCUE * RESCUE, px = 0, pz = 0, wide = false;
+    for (let j = Math.max(0, bj - 1); j <= Math.min(B_N - 1, bj + 1); j++) for (let ii = Math.max(0, bi - 1); ii <= Math.min(B_N - 1, bi + 1); ii++) if (this._bAll[j * B_N + ii]) wide = true;
+    for (let j = Math.max(0, bj - 1); j <= Math.min(B_N - 1, bj + 1); j++) for (let ii = Math.max(0, bi - 1); ii <= Math.min(B_N - 1, bi + 1); ii++) {
+     const qq = j * B_N + ii, n0 = wide ? 0 : this._bOff[qq], n1 = wide ? this.count : this._bOff[qq + 1];
+     for (let n = n0; n < n1; n++) {
+      const i = wide ? n : this._bPool[n], o = i * REC, k = rec[o + R_KIND], f = rec[o + R_FLAGS] | 0, half = rec[o + R_HALF];
       if ((k !== K_LINE && k !== K_SHAFT) || half < 1.2 || half <= r || (f & (F_FOLDED | F_PENDING))) continue;
       let wx, wz;
       if (k === K_SHAFT) {
@@ -1285,6 +1288,8 @@ export class Sword {
       const m = (wx - x) * (wx - x) + (wz - z) * (wz - z);
       // (only a body down at this kerf's depth came out of it: one in a hollow the other powers made is left alone)
       if (m < best && y <= this._floorOf(i, wx, wz, this._ground(wx, wz), true, Infinity) + 1) { best = m; px = wx - x; pz = wz - z; }
+     }
+     if (wide) { j = B_N; break; }                  // (every record seen once already)
     }
     if (best >= RESCUE * RESCUE) return 0;
     this.push[0] = px; this.push[1] = pz;
