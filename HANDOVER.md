@@ -3,6 +3,13 @@
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
 ## NOW (2026-12-04 ~16:55 UTC): the CLOUDS are handed to another agent (Gemini in Antigravity, on the owner's computer)
+- **Sword integrated (17:00 UTC):** -sword-all e4e5595 = sword-all 6386222 + sword-fix-ground 6039f38 + sword-fix-things
+  fc09895 + dev (build 674); 13 conflicts resolved (none in cloud files); cloudbody.js guard: a half-plane time brush (the
+  Time Cut) is no time bubble; all unit tests pass; the Sword's cloud burn reaches the new clouds through the marks map.
+  Served on 8104 (scratchpad/wt-swmerge). Build 674 no-compile (prairie) clean: 0 creations. Left for the Sword: look-1
+  (a real-Sword house cut draws as a grey slab: folkcut.js _cutHouse / wgsl/folk.js cutHouses), the ground checks never
+  run (no-compile with cuts, sword-cost swc=main, place-change, rehearsals), costs, pictures. Brief for the child after the
+  portals report: scratchpad/sword-finish-brief.txt (copied in the session message).
 - The owner: "give a handover for what gemni antigravity will need to finish and upgrade the clouds make sure it doesnt
   touch anything else besides cloud stuff while you finish up the powers". Written: CLOUDS-HANDOVER.md (scope,
   interfaces, phone rules, what to do, tests, git). It works on branch `clouds-antigravity` from dev and never pushes
