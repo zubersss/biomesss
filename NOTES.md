@@ -3467,7 +3467,9 @@ field where they are, and what they did stays in a map of its own that the cloud
   feeding the map; rising mist joining the layer.
 - **Test:** tools/tests/cloud-edits.js (heat burns, a lift gathers and the hole does not fade the faster for it,
   rewinding heals, Reset clears, a gale tears; pictures looking up at the clouds over the heat: before, burnt,
-  after Reset).
+  after Reset). Passed on the published code (f36d6f3, software GPU, 860 s): the hole 0.696 after 2 s of
+  heat with the bound at 0.696 exactly, still 0.696 after a lift was held 1 s beside it (gather 0.318), 0.246 after
+  1.7 s of time turned back, everything 0 and the plain shaders back after Reset, 0.10 after half a second of gale.
 
 **Full screen by itself.** The page goes full screen and landscape at the first touch (a browser lets a page ask
 only from a touch), and again at the next touch after anything drops it out. The menu's button turns it off and on
