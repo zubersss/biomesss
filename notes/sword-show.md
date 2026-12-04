@@ -9,7 +9,9 @@ sword-core and sword-ground. Written as the work goes.
   its tip a wedge) and 7 (guard and grip, 24 triangles): +36 triangles, vertex layout unchanged (stride 28). `Fig`
   gains `sword : vec4f` (floats 8..11 = `sword.pose`: drawn, phase, kind, realm). rotY/rotZ as `my`, `mz` matrices
   next to `mx` (mat3x3f), the trunk twist, and every swing kind as a row of keys in one table (`SWING_KEYS`) that the
-  vertex shader and the CPU (`figTip`, for the tip trail) read alike. Realm II plays rows 11..14 for kinds 1, 2, 3, 7:
+  vertex shader (from a 3.6 KB uniform buffer made and written once at load, `engine.figKeys`, binding 3 of the
+  figure's group: a const array read at a runtime index would be copied into each vertex's own memory by the phone's
+  compiler) and the CPU (`figTip`, for the tip trail) read alike. Realm II plays rows 11..14 for kinds 1, 2, 3, 7:
   1.5 x the arc and the twist (chop 240° instead of 160°, sweep ±150° and a 60° twist instead of ±100° and 40°,
   thrust and guide deeper and higher). In realm II the blade floats upright 0.4 m off the right shoulder (bobbing
   1.5 cm each way at 0.5 Hz), flies to the hand over phase 0..0.2 of a swing and back over 0.75..1. The tear (9) is
@@ -75,6 +77,27 @@ For clouds-new, which keeps reading this (and for anyone who replaces `engine._c
   a capsule, at a finer texel near the line or as an analytic lane read by the march, would make Heaven Splitter's
   cloud lane as exact as its cleft. Until then the Sword uses the round stamps above.
 
+## Review (one adversarial agent on the diff) and what was done
+
+- Confirmed correct: the old vertex path untouched with `Fig.sword` = 0; `figTip` equal to the shader line by line;
+  post.js bit-identical with the seam off; `_swordSeam` side, clipping and no NaN; the stamps' bounds; buffer offsets.
+- Fixed: the garbage test was flaky (its own harness boxed numbers); the swing table moved from a WGSL const array to
+  a uniform buffer; the tip trail restarts on a fresh swing and on a jump of over 10 m (a window move), and is
+  uploaded only on frames it takes a place; an end clipped behind the eye can no longer overshoot the other end.
+- Left as is: flying-sword trails follow the order of FX_FLYING instances (a sword that ends shifts the later ones'
+  trails by one; at most 8 places smear); the Sword's cloud stamps keep their burn per second only on average (each is
+  placed with burn x listed/placed, and CLOUD_EDIT clamps a painting's burn at 1).
+
 ## Interface changes
 
-None so far.
+None to the fixed interfaces. Inside sword-show's own lines: the figure's bind group gains binding 3 (the swing
+table); `engine.figKeys`.
+
+Requests to sword-core (seen by reading its branch, not needed for the interfaces):
+- **Swing timing.** sword-core starts each swing at the moment of the cut (`_swingTo(kind, T)` sets phase 0 at the
+  strike) and, in realm II, restarts it at the strike after the intent's own swing. The figure's swings (DESIGN.md
+  8.1) wind up over phase 0..0.4 and land the blow at phase 0.5, so as sword-core has it the blade lands about 0.2 s
+  after the cut, and realm II winds up twice. For the blow to land on the cut: start the swing 0.5 T before the strike
+  (realm I: start it at the release with the cut 0.5 T later, or play phase from 0.5 at the strike), and in realm II
+  let the intent's swing run on through the strike (T = 0.6 s from the intent's start: phase 0.5 at the strike)
+  instead of starting a new one.
