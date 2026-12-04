@@ -173,7 +173,8 @@ if (want('ward')) {
   out.wardTrace = trace;
   sw.ward[3] = 0;
   out.ward = { shotsCut: F._cut.stats.shots - s0, pieces: F._cut.shotHalves.filter(q => q.on).length, wardDoors: F._cut.stats.wardDoors, hits: F.hits.length };
-  await step(6);
+  await step(20);
+  { const q = F._cut.shotHalves.filter(q => q.on).pop(); if (q) look(q.row[0] + 1.2, q.row[2] + 1.6, q.row[0], q.row[2], 0.55, 1.4); }
   await shot('ward-spear');
 }
 
@@ -243,6 +244,42 @@ if (want('door')) {
   const sec = L[1];
   out.door = { calls: L.length, line: L[0] && { inWindow: inWin(L[0]), onEdges: onEdge(L[0]) }, sector: sec && { r: +sec.r.toFixed(2), want: +(60 * Math.sin(15 * Math.PI / 180)).toFixed(2), len: +Math.hypot(sec.x - sec.x0, sec.z - sec.z0).toFixed(1) },
     shaft: L[2] && { r: L[2].r, hasStart: Number.isFinite(L[2].x0) } };
+}
+// ---- 10. Costs: CPU of the folk's frame with no halves and with a full pool; a whole-map line's tree cuts; draws
+if (want('cost')) {
+  const ctx = { dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world, leap: { how: '' } };
+  const time = (fn, n) => { const t0 = performance.now(); for (let i = 0; i < n; i++) fn(); return +((performance.now() - t0) / n).toFixed(3); };
+  F._cut.clear();
+  const idle = time(() => F.update(ctx), 60);
+  for (let i = 0; i < 24; i++) { const c = F.spawn(0, g.player.x + 10 + (i % 6) * 2, g.player.z + 10 + Math.floor(i / 6) * 2, { village: v }); }
+  await step(1);
+  ev({ kind: 1, x0: g.player.x + 15, z0: g.player.z + 13, half: 12, y: map.solidAt(g.player.x + 15, g.player.z + 13) + 1.1, a0: 0, a1: 6.2832 });
+  F.update(ctx); sw.nEvents = 0; await step(30);
+  for (let i = 0; i < 24; i++) F.spawn(0, g.player.x + 10 + (i % 6) * 2, g.player.z + 30 + Math.floor(i / 6) * 2, { village: v });
+  ev({ kind: 1, x0: g.player.x + 15, z0: g.player.z + 33, half: 12, y: map.solidAt(g.player.x + 15, g.player.z + 33) + 1.1, a0: 0, a1: 6.2832 });
+  const tCut = time(() => F.update(ctx), 1); sw.nEvents = 0;
+  const full = time(() => F.update(ctx), 60);
+  const fillT = time(() => F.fill(E.folk, g.camera), 60);
+  const bodiesT = time(() => F._cut.bodies(1 / 30, sw), 200), severT = time(() => F._cut.sever(ctx, sw), 200), cutFillT = time(() => F._cut.fill(E.folk, sw), 200);
+  const wb = time(() => E.device.queue.writeBuffer(E.folk.bCutPeople, 0, E.folk._cutP, 0, 48 * 52), 200);
+  out.costParts = { bodiesT, severT, cutFillT, writeBuffer10KB: wb };
+  E.folk.prepare(g.camera, 540);
+  const prepT = time(() => E.folk._prepareCut(g.camera), 60);
+  // a whole-map line across the window through the player's spot
+  const P = E.plants, q0 = P.cutStats.queued;
+  ev({ kind: 0, x0: g.player.x, z0: g.player.z - 10, x1: g.player.x + 1, z1: g.player.z + 10, half: 7.5, y: 1e4, flags: 8 });
+  // (once to warm the code up, then measured on a second line 60 m on)
+  P.cutTrees(sw, map, 1 / 30); sw.nEvents = 0; for (let i = 0; i < 40; i++) P.cutTrees(sw, map, 1 / 30);
+  ev({ kind: 0, x0: g.player.x + 60, z0: g.player.z - 10, x1: g.player.x + 61, z1: g.player.z + 10, half: 7.5, y: 1e4, flags: 8 });
+  const tFind = time(() => P.cutTrees(sw, map, 1 / 30), 1); sw.nEvents = 0;
+  const tNext = time(() => P.cutTrees(sw, map, 1 / 30), 1);
+  let frames = 0;
+  while (P._qN > 0 && frames < 200) { P.cutTrees(sw, map, 1 / 30); frames++; }
+  const tIdleTrees = time(() => P.cutTrees(sw, map, 1 / 30), 60);
+  await h.show(2);
+  out.cost = { folkUpdateMs: { noHalves: idle, cutFrame: tCut, with48Halves: full }, fillMs: fillT, prepareCutMs: prepT, halves: halves(), twinsDrawn: Array.from(E.folk._cutN),
+    wholeMapLine: { findMs: tFind, nextFrameMs: tNext, trees: P.cutStats.queued - q0, framesToTake: frames + 1, uploads: P.cutStats.uploads, idleMs: tIdleTrees, pieces: P._nPieces, treeDraws: P.cutDraws },
+    bytesPerFrame: { people: E.folk._cutN[0] * 208, animals: (E.folk._cutN[1] + E.folk._cutN[2]) * 128, houses: E.folk._cutN[3] * 96, shots: E.folk._cutN[4] * 64 } };
 }
 out.stats = F._cut.stats;
 out.garbage = 'see the node test for allocation';

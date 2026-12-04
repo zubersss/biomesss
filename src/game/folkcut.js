@@ -58,7 +58,7 @@ function newHalf() {
     pl: new Float64Array(4), pl2: new Float64Array(4), P0: new Float64Array(3), M0: new Float64Array(9), P: new Float64Array(3), M: new Float64Array(9),
     al: new Float64Array(3), A0: new Float64Array(3), mode: 0, delay: 0, t: 0, dx: 0, dz: 0, edge: 0.3, restH: 0.2, y0: 0,
     ax: 0, az: 0, px: 0, py: 0, pz: 0, lean: LEAN, wait: 0, sink: 0, sinkV: 0, fell: 0, sx: 0, sz: 0,
-    kt: -1, kx: 0, kz: 0, spin: 0, fade: 1, age: 0 };
+    kt: -1, kx: 0, kz: 0, spin: 0, fade: 1, age: 0, rest: false, restDt: 0 };
 }
 function newHouseHalf() {
   return { on: false, born: 0, h: null, row: new Float32Array(16), pl: new Float64Array(4), pl2: new Float64Array(4),
@@ -75,7 +75,7 @@ export class FolkCut {
     this.halves = []; for (let i = 0; i < MAX_HALVES; i++) this.halves.push(newHalf());
     this.houseHalves = []; for (let i = 0; i < MAX_HOUSE_HALVES; i++) this.houseHalves.push(newHouseHalf());
     this.shotHalves = []; for (let i = 0; i < MAX_SHOT_HALVES; i++) this.shotHalves.push(newShotHalf());
-    this.serial = 0;
+    this.serial = 0; this._frame = 0;
     // the frame's cuts, before bodies are given out (the nearest MAX_BODIES to the eye get them)
     this._cand = []; this._candPl = new Float64Array(256 * 4); this._candD = new Float64Array(256 * 4);
     this._order = new Int32Array(256); this._nCand = 0;
@@ -247,7 +247,7 @@ export class FolkCut {
     apply(q.M0, q.al[0] * s, q.al[1] * s, q.al[2] * s, q.A0, 0);
     q.A0[0] += q.P0[0]; q.A0[1] += q.P0[1]; q.A0[2] += q.P0[2];
     q.t = 0; q.delay = STILL + (delay || 0); q.dx = dx; q.dz = dz; q.y0 = y0; q.sink = 0; q.sinkV = 0; q.fell = 0;
-    q.kt = -1; q.kx = 0; q.kz = 0; q.spin = 0; q.fade = 1; q.age = 0;
+    q.kt = -1; q.kx = 0; q.kz = 0; q.spin = 0; q.fade = 1; q.age = 0; q.rest = false; q.restDt = 0;
     q.restH = Math.max(0.08, (q.person ? 0.18 : hx) * s);
     q.edge = (q.person ? 0.3 : Math.max(hx, hz)) * s;
     const ny = Math.abs(ky), up = ky > 0;
@@ -418,7 +418,7 @@ export class FolkCut {
     o.pl.set(q.pl); o.pl2.set(q.pl2); o.P0.set(q.P0); o.M0.set(q.M0); o.P.set(q.P); o.M.set(q.M); o.al.set(q.al); o.A0.set(q.A0);
     o.mode = q.mode; o.delay = q.delay; o.t = q.t; o.dx = q.dx; o.dz = q.dz; o.edge = q.edge; o.restH = q.restH; o.y0 = q.y0;
     o.ax = q.ax; o.az = q.az; o.px = q.px; o.py = q.py; o.pz = q.pz; o.sx = q.sx; o.sz = q.sz; o.lean = q.lean; o.wait = q.wait; o.sink = q.sink; o.sinkV = q.sinkV; o.fell = q.fell;
-    o.kt = q.kt; o.kx = q.kx; o.kz = q.kz; o.spin = q.spin; o.fade = q.fade; o.age = q.age;
+    o.kt = q.kt; o.kx = q.kx; o.kz = q.kz; o.spin = q.spin; o.fade = q.fade; o.age = q.age; o.rest = false; o.restDt = 0;
   }
   // the second plane, from the world plane pl (sg: which side it keeps), in the half's frame as it is now
   _secondPlane(q, pl, sg) {
@@ -431,7 +431,7 @@ export class FolkCut {
     q.P0.set(q.P); q.M0.set(q.M);
     apply(q.M0, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, q.A0, 0);
     q.A0[0] += q.P0[0]; q.A0[1] += q.P0[1]; q.A0[2] += q.P0[2];
-    q.mode = 5; q.t = 0; q.delay = 0; q.sink = 0; q.sinkV = 0; q.kt = -1; q.kx = 0; q.kz = 0; q.spin = 0;
+    q.mode = 5; q.t = 0; q.delay = 0; q.sink = 0; q.sinkV = 0; q.kt = -1; q.kx = 0; q.kz = 0; q.spin = 0; q.rest = false;
   }
   _knock(q, nx, nz) {
     const l = hyp(nx, nz) || 1;
@@ -534,7 +534,13 @@ export class FolkCut {
   // The halves' life (Folk._bodies)
   bodies(dt, sw) {
     const F = this.folk, map = F.map;
-    for (const q of this.halves) if (q.on) this._half(q, dt, sw, map);
+    this._frame = (this._frame + 1) | 0;
+    for (const q of this.halves) {
+      if (!q.on) continue;
+      // (one lying at rest is looked at every 8th frame: for the ground going from under it, a stroke, rewind)
+      if (q.rest && ((this._frame ^ q.born) & 7) !== 0) { q.age += dt; q.restDt += dt; continue; }
+      if (q.rest) { const d = q.restDt + dt; q.restDt = 0; this._half(q, d, sw, map); } else this._half(q, dt, sw, map);
+    }
     for (const q of this.houseHalves) if (q.on) this._houseHalf(q, dt, sw, map);
     for (const q of this.shotHalves) if (q.on) this._shotHalf(q, dt, sw, map);
   }
@@ -592,6 +598,7 @@ export class FolkCut {
     mul(q.M, R, q.M0);
     const v = this._v; apply(q.M, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, v, 0);
     q.P[0] = Ax - v[0]; q.P[1] = Ay - v[1]; q.P[2] = Az - v[2];
+    q.rest = tau > 3 && q.sinkV === 0 && (q.kt < 0 || q.kt > 0.5) && q.fade >= 1;
   }
   // falls (gravity) toward target (an offset in y; up at once if the ground rose)
   _fall(q, dt, target) {

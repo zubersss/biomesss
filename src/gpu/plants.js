@@ -799,6 +799,7 @@ export class Plants {
     this._hidAbs = new Float64Array(MAX_HIDDEN * 2); this._hidKi = new Int16Array(MAX_HIDDEN); this._hidI = new Int32Array(MAX_HIDDEN); this._hidT = new Float32Array(MAX_HIDDEN * 2);
     this.nHidden = 0; this._hidHead = 0;
     this._queue = new Float32Array(QUEUE * Q); this._qHead = 0; this._qN = 0;
+    this._scans = []; for (let i = 0; i < 16; i++) this._scans.push({ ev: new Float32Array(EV), ki: 0, c: 0, on: false }); this._scanHead = 0;
     this._first = new Int32Array(16); this._countK = new Int32Array(16); this._nPieces = 0;
     this._pl3 = new Float64Array(4); this._serial = 0; this._clock = 0; this._last = 0; this._stageDirty = true; this._wp0 = NaN; this._wp1 = NaN;
     this.cutStats = { hits: 0, hidden: 0, uploads: 0, queued: 0, restored: 0 };
@@ -848,10 +849,14 @@ export class Plants {
         const o = k * EV, type = ev[o + V_TYPE];
         if (type !== E_CUT && type !== E_THING) continue;
         if (type === E_CUT && ((ev[o + V_FLAGS] | 0) & F_PENDING)) continue;
-        this._findHits(ev, k, map);
         this._knockPieces(ev, k);
+        // (the search for what it cut is spread over frames: a copy of the event, scanned a few thousand plants a frame)
+        const S = this._scans[this._scanHead]; this._scanHead = (this._scanHead + 1) % this._scans.length;
+        for (let j = 0; j < EV; j++) S.ev[j] = ev[o + j];
+        S.ki = 0; S.c = 0; S.on = true;
       }
     }
+    this._scan(map);
     this._takeQueue(map);
     if (sword) this._comeBack(sword, dt);
     this._fall(sword, dt);
@@ -873,15 +878,28 @@ export class Plants {
     if (ends === 0) t = Math.max(0, Math.min(1, t)); else if (ends === 2) t = Math.max(t, 0);
     return hypP(ax + dx * t - x, az + dz * t - z) - (type === E_THING ? ev[o + V_REACH] : ev[o + V_HALF]);
   }
-  _findHits(ev, k, map) {
-    const o = k * EV, type = ev[o + V_TYPE], kind = ev[o + V_KIND], half = ev[o + V_HALF], level = type === E_CUT && kind === K_LEVEL;
+  // the events' searches, oldest first, SCAN_A_FRAME plants (and chunks passed over) a frame
+  _scan(map) {
+    let budget = 4000;
+    for (let n = 0; n < this._scans.length && budget > 0; n++) {
+      const S = this._scans[(this._scanHead + n) % this._scans.length]; if (!S.on) continue;
+      budget = this._findHits(S, map, budget);
+    }
+  }
+  // goes on with the search S from where it stopped; returns the budget left (S.on false once done)
+  _findHits(S, map, budget) {
+    const ev = S.ev, k = 0, o = 0, type = ev[V_TYPE], kind = ev[V_KIND], half = ev[V_HALF], level = type === E_CUT && kind === K_LEVEL;
     const bushes = type === E_CUT && !level && half >= 0.6, D = this._data, reach = this.half * 1.42 + 12, Qu = this._queue;
-    for (let ki = 0; ki < this.kinds.length; ki++) {
+    for (let ki = S.ki; ki < this.kinds.length; ki++, S.c = 0) {
+      S.ki = ki;
       const K = this.kinds[ki], tree = K.reach > 1000; if (!tree && !bushes) continue;
       const ch = K.chunks;
-      for (let c = 0; c < ch.length / 4; c++) {
+      for (let c = S.c; c < ch.length / 4; c++) {
+        if (budget <= 0) { S.c = c; return 0; }
+        budget--;
         if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach) continue;
         const a = ch[c * 4], e = a + ch[c * 4 + 1];
+        budget -= e - a;
         for (let i = a; i < e; i++) {
           const size = D[i * 4 + 2]; if (size <= 0) continue;
           const x = D[i * 4], z = D[i * 4 + 1];
@@ -893,7 +911,7 @@ export class Plants {
             const g = map.solidAt(x, z);
             if (!eventHits(ev, k, x, g, g + 1, z, 0)) continue;
           }
-          if (this._qN >= QUEUE) return;
+          if (this._qN >= QUEUE) { S.on = false; return budget; }
           const j = ((this._qHead + this._qN++) % QUEUE) * Q;
           Qu[j] = ki; Qu[j + 1] = i; Qu[j + 2] = tree ? 0 : 1; Qu[j + 3] = c;
           if (tree) {
@@ -911,6 +929,8 @@ export class Plants {
         }
       }
     }
+    S.on = false;
+    return budget;
   }
   // queued hits, at most NEW_A_FRAME a frame
   _takeQueue(map) {
@@ -1120,8 +1140,8 @@ export class Plants {
     for (const T of this.cutTreesList) if (T.on) T.i = again(T.ki, T.ax, T.az);
     for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1]);
     for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1]);
-    // (queued hits wait no longer: their places have moved)
-    this._qN = 0;
+    // (queued hits and searches wait no longer: their places have moved)
+    this._qN = 0; for (const S of this._scans) S.on = false;
     const D = this._data, q = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) { const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id]; q.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4); this._dirtyLo[id] = -1; }
     this._nDirty = 0; this._stageDirty = true;
@@ -1130,7 +1150,7 @@ export class Plants {
   clearCuts() {
     if (!this.pCut || !this._pl) return;
     for (const T of this.cutTreesList) T.on = false;
-    this.nStumps = 0; this._stumpHead = 0; this._stumpKi.fill(-1); this.nHidden = 0; this._hidHead = 0; this._hidKi.fill(-1); this._qN = 0; this._qHead = 0;
+    this.nStumps = 0; this._stumpHead = 0; this._stumpKi.fill(-1); this.nHidden = 0; this._hidHead = 0; this._hidKi.fill(-1); this._qN = 0; this._qHead = 0; for (const S of this._scans) S.on = false;
     this._data.set(this._pl.data);
     if (this._pl.data.byteLength) this.engine.device.queue.writeBuffer(this.inst, 0, this._pl.data);
     for (let j = 0; j < this._nDirty; j++) this._dirtyLo[this._dirtyList[j]] = -1;
