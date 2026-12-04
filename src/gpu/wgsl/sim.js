@@ -29,6 +29,10 @@ export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;    
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
 export const CENSUS_SLOTS = 32;
+// The snow that falls in a wide freeze (the ice power, see SKY2D): none in a freeze of `from` m and under, all of it
+// from `full` m on; `fall`: m of water a second at full strength (it lies as three times as much snow: about 10 cm
+// in half a minute).
+export const ICE_SNOW = { from: 50, full: 200, fall: 0.0011 };
 export const PROBES = 4, PROBE_FLOATS = 16;
 export const SIM_COMMON = /* wgsl */`
 struct Brush {
@@ -2408,7 +2412,26 @@ ${CLOUD_COMMON}
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
     shade += s.y * 1.6 + s.z * 0.8;
   }
-  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55), cloud, smoke));
+  // The powers' own weather over a wide area: the water power's rain (a brush of kind 7: its strength is the fall,
+  // m of water a second) and the snow that falls in a freeze wider than 50 m (the ice power held still or tapped; more
+  // the more of the power is used, most from 200 m on). Both come down as the weather's own rain does, through this
+  // map: as water where the ground is warm, as snow where it is cold (in a freeze it is), wetting the ground, seen
+  // and heard; and the light is dimmed under them. (A column is 64 m wide: an area not much wider is taken at four
+  // spots of it, so that as much falls wherever its middle lies.)
+  var fall = 0.0; var dimmed = 0.0;
+  let h4 = bs / f32(dim.x) * 0.25;
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.d.z <= 0.0 || (b.p.w != 7.0 && b.p.w != 5.0)) { continue; }
+    let f = 0.25 * (areaOf(distance(pos + vec2f(-h4, -h4), b.p.xy), b.p.z) + areaOf(distance(pos + vec2f(h4, -h4), b.p.xy), b.p.z)
+                  + areaOf(distance(pos + vec2f(-h4, h4), b.p.xy), b.p.z) + areaOf(distance(pos + vec2f(h4, h4), b.p.xy), b.p.z));
+    if (b.p.w == 7.0) { fall += b.d.z * f; dimmed = max(dimmed, f * clamp(b.e.w, 0.0, 1.0)); }
+    else if (dot(b.d.xy, b.d.xy) < 0.01) {
+      let k = clamp(b.d.w, 0.0, 1.0) * smoothstep(${ICE_SNOW.from.toFixed(1)}, ${ICE_SNOW.full.toFixed(1)}, b.p.z);
+      fall += ${ICE_SNOW.fall} * k * sqrt(k) * f; dimmed = max(dimmed, 0.6 * f * k);
+    }
+  }
+  textureStore(oK, p, vec4f(rain * 0.00016 + fall, exp(-shade * 0.55) * (1.0 - 0.45 * dimmed), cloud, smoke));
 }
 `;
 

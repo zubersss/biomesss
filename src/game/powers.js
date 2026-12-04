@@ -8,9 +8,12 @@
 //   Wind     a whirl round the middle of the area    a stream that way, driven up to a storm          a gust that runs
 //            (let go, it drifts off with the wind)                                                    across the area
 //   Fire     heat that grows (melts, boils, bakes)   the same, with a draft that drives it that way   a flash of flame
-//   Water    pours down over the area (wide: rain)   what pours is sent that way as a surge           a burst
+//   Water    pours down over the area; beyond 50 m    what pours is sent that way as a surge           a burst (wide: a
+//            it is rain from the sky, to a cloudburst  (wide: a flood driven across the area)           short cloudburst)
 //   Gravity  everything drawn to the middle, lifted  up: lifts   down: crushes   sideways: pulls      a slam
-//   Ice      ice grows over the area, deep cold      a wall of ice thrown up that way                 a burst of ice
+//   Ice      ice grows over the area, deep cold      a wall of ice thrown up that way (wide: a        a burst of ice
+//            (wide: the land frosts, water ices       long one, up to 1500 m)                          (wide: a cold snap)
+//            over, snow falls)
 //   Lightning a storm: rain, and bolts strike in it   bolts strike one after another that way          one bolt
 //   Mist     puffs of fog settle over the area       a fog bank: the puffs drift that way             a puff of mist
 //   Bloom    everything grows back, even burnt trees growth runs out that way                         a burst of bloom
@@ -40,7 +43,7 @@
 // - Time reaches everything here: in slow time a bolt fades slowly (stopped, it hangs in the air), a tap, a ring or
 //   a wind let go runs its course slowly, the black hole lives longer, and the portals stay open longer.
 // A brush is 12 numbers: x, z, radius, kind (1 wind, 2 fire, 3 water, 4 gravity, 5 ice, 6 a lightning strike,
-// 9 bloom, 15 a ring of force, 16 time) | dir x, dir z, strength, mode | start x, z (of a stroke), height, and a
+// 7 rain from the sky (strength: m of water a second), 9 bloom, 15 a ring of force, 16 time) | dir x, dir z, strength, mode | start x, z (of a stroke), height, and a
 // last one: how strongly the power shows itself 0..1 (gravity sent one way: up -1 .. down +1; ice: how high it may
 // grow, m; a ring of force: 0, a full ring). A ring of force's mode is the radius its ring has reached (m).
 // Time: the strength is how much time is changed (slow: 1 - the share of normal speed; fast forward: how many times
@@ -60,13 +63,31 @@ export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: i
 export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
 // Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
 // the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
-export const WIDE = [true, false, false, false, false, false, false, false, false, false];
+export const WIDE = [true, false, true, false, true, false, false, false, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep)
+// Water: how much falls on each square metre, as a share of what a pour of 10 m and under gives. Up to 50 m it
+// thins fast with the size, as it always did (a pour). Beyond 50 m it is rain from the sky, and eases off slowly:
+// at full about 25 mm a second over 300 m and 6 mm a second over 1500 m and the whole map, a cloudburst that fills
+// the hollows and floods low ground within about a minute (the old rule would have left 0.7 mm there: a drizzle).
+const fallOf = Rs => (!beyond(Rs) ? Math.min(1, Math.pow(10 / Rs, 1.5)) : Math.pow(10 / LIMIT, 1.5) * Math.pow(LIMIT / Rs, 0.88));
+// A surge beyond 50 m drives the water of the whole area: gently when the thumb has barely slid, a flood wave at
+// the rim (a share of the push a small surge gives; never under a tenth, or the simulation takes it for no way)
+const surgeOf = (R, ch) => 1 + (0.15 + 0.3 * ch - 1) * smoothstep(LIMIT, 200, R);
+// Ice: how high it may grow (m). Up to 50 m a mound, as it always was (9 m from 20 m on). Wider, the land must not
+// be buried under a slab: the mound sinks fast with the size to a glaze of a few centimetres from about 500 m on
+// (water still freezes as deep as it lies: thin on land, thick on water).
+const iceTall = R => (!beyond(R) ? clamp(R * 0.45, 1.2, 9) : Math.max(0.04, 9 * Math.pow(LIMIT / R, 2.2)));
+const beyond = R => R > LIMIT + 0.01;      // wider than 50 m (a slider place worked out for 50 m may give a hair more)
+const WALL = { most: 1500, thick: 15 };   // a wide ice wall: longest (m), half as thick as this is wide (m)
+// how long a wide tap lasts: a small one 0.6 s, as ever; from 400 m on `most` seconds (a cloudburst, a cold snap)
+const tapOf = (Rs, most) => 0.6 + (most - 0.6) * smoothstep(LIMIT, 400, Rs);
 
 // Radius in metres for a place on the size slider (0..1) and a power: each step along it multiplies the size.
 // A wide power goes from 4 m to the whole map; every other power from 4 m to 50 m.
 export function radiusOf(area, power = 0) { return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
+// The place on the size slider that gives a radius (the other way round; for scripts that think in metres).
+export function areaFor(r, power = 0) { return WIDE[power] ? clamp(Math.log(r / R_MIN) / Math.log(R_MAX / R_MIN), 0, 1) * WHOLE : clamp(Math.log(r / R_MIN) / Math.log(LIMIT / R_MIN), 0, 1); }
 export function sizeLabel(area, power = 0) { if (WIDE[power] && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
 
 const PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];      // brush slots for taps, strikes, rings and winds let go (slot 0 is the held power)
@@ -393,9 +414,16 @@ export class Powers {
         this.form = hasDir ? 'Driven fire' : 'Heat';
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show);
       } else if (i === WATER) {
-        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * Math.min(1, Math.pow(10 / Rs, 1.5));
-        this.form = hasDir ? 'Surge' : 'Pour';
-        this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show);
+        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * fallOf(Rs);
+        if (hasDir) {
+          // what pours is driven the way it is sent; beyond 50 m all the water of the area with it: a flood
+          const push = surgeOf(R, ch);
+          this.form = 'Surge'; this._set(0, mx, mz, R, 3, dx * push, dz * push, rate, 0, mx, mz, ay, show);
+        } else if (beyond(R)) {
+          // rain from the sky over the area (a brush of kind 7: the simulation lets it fall as the weather's rain
+          // does: water where the ground is warm, snow where it is cold; a drizzle only wets)
+          this.form = 'Rain'; this._set(0, mx, mz, R, 7, 0, 0, rate, 0, mx, mz, ay, show);
+        } else { this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show); }
       } else if (i === GRAVITY) {
         const s = ch;
         if (hasDir) {
@@ -423,11 +451,14 @@ export class Powers {
         // (the brush's mode carries how much of the power is used: at the low end there is frost and no ice to speak of)
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir) {
-          // a wall thrown up from the aim the way it is sent: three times as long as the area is wide (50 m at most)
-          // (no thinner than a few cells, and never much taller than it is thick: ice that stands as a blade breaks)
-          const len = Math.min(R * 3, LIMIT), wide = Math.max(4.5, R * 0.3);
-          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
-        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, clamp(R * 0.45, 1.2, 9) * tall); }
+          // a wall thrown up from the aim the way it is sent: three times as long as the area is wide (50 m at most);
+          // beyond 50 m, as long as the area is wide (1500 m at most, the whole map's too) and 30 m thick
+          // (no thinner than a few cells, and never much taller than it is thick: ice that stands as a blade breaks;
+          // a long wall grows as fast as one of 50 m, or it would take minutes to stand)
+          const far = beyond(R), len = far ? Math.min(Rs, WALL.most) : Math.min(R * 3, LIMIT), wide = far ? WALL.thick : Math.max(4.5, R * 0.3);
+          const up = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Math.min(Rs, LIMIT))) * 1.6;
+          this.form = 'Ice wall'; this._set(0, ax + dx * len, az + dz * len, wide, 5, dx, dz, up, ch, ax, az, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
+        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, iceTall(R) * tall); }
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {
@@ -526,14 +557,20 @@ export class Powers {
           this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9000 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f); hint = 'Flame';
           this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.3 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
         } else if (i === WATER) {
-          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst';
-          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
+          if (beyond(R)) {
+            // a short cloudburst over the area: rain from the sky for some seconds (no ring of force: nothing bursts)
+            this._pulse(tapOf(Rs, 4), mx, mz, R, 7, 0, 0, 2.5 * f * fallOf(Rs), 0, ay, 1); hint = 'Cloudburst';
+          } else {
+            this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * fallOf(Rs), 0, ay, 1); hint = 'Burst';
+            this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
+          }
         } else if (i === GRAVITY) {
           const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
           // (its ring starts at the slam's rim and runs out from there)
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
         }
-        else if (i === ICE) { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
+        // (wide, a cold snap of a couple of seconds: water skins over, the land frosts, a flurry of snow)
+        else if (i === ICE) { this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R)); hint = beyond(R) ? 'Cold snap' : 'Ice burst'; }
         else if (i === LIGHTNING) { this._strike(mx, mz, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25))); hint = 'Bolt'; }
         else if (i === MIST) { this._puff(mx, mz, Math.max(4, R * 0.6), 0.9 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0); hint = 'Puff of mist'; }
         else if (i === BLOOM) { this._pulse(0.7, mx, mz, R, 9, 0, 0, f, 2, ay, 1); hint = 'Burst of bloom'; }

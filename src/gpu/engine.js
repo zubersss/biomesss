@@ -44,6 +44,11 @@ const editBound = (b, keep, lose, add) => {
 };
 const MAX_CANVAS_PIXELS = 3.0e6;
 
+// How far a wide power's mark on the clouds reaches (m): `k0 + k1 r` up to 50 m, as it always was; beyond, a little
+// past the power's own area and not ten times it (a mark is full over the inner third of its reach: 1.7 r + 300 puts
+// that over the power's inner half); the whole map's (r = 100 km) covers the window and the sky seen from it.
+const markReach = (k0, k1, r) => Math.min(k0 + k1 * r, Math.max(k0 + k1 * 50, Math.min(1.7 * r + 300, 7500)));
+
 export class Engine {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device;
@@ -704,11 +709,12 @@ export class Engine {
         else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0);                   // a gather lifts the air too
         else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);                   // a slam
       }
-      // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain)
-      else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, 400 + 10 * r, 0, 0.25 * Math.min(1, last), 0);
+      // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
+      // beyond 50 m it is rain from the sky (kind 7), and the cloud gathers the same way
+      else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(400, 10, r), 0, 0.25 * Math.min(1, last), 0);
       // a wide freeze seeds the cloud over it with ice, which falls out of it: a hole, slowly (the brush's mode is
       // how much of the power is used)
-      else if (kind === 5 && still && r >= 12) stamp(x, z, 300 + 8 * r, 0.15 * Math.min(1, md), 0, 0);
+      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
       // time turned back heals the marks; where it runs fast they age faster
       else if (kind === 16) { const m = Math.round(md); if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s); else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90); }
     }
