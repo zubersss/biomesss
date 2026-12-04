@@ -126,7 +126,8 @@ first range), the player's figure, and a sky, into a texture made at load (half 
 oval's on-screen size and cropped to its box, with the near plane slanted onto the way out. The ovals are drawn first
 in the main pass and write depth, so nothing behind them is shaded.
 
-Counts on the software GPU, prairie, 1204 x 540, a pair with 12 m half-width, after the merge with build 674:
+Counts on the software GPU, prairie, 1204 x 540, a pair with 12 m half-width, after the merge with build 674 (desert
+and snow alike: 67 / 51 pieces at 10 / 40 m in the desert, 67 / 48 in the snow):
 
 | | passes | draws | triangles | view (px) | land pieces in view |
 |---|---|---|---|---|---|
@@ -146,3 +147,66 @@ the main pass skipping what the oval hides.
 The governor's knob `portals` (src/core/knobs.js): smaller view (x0.5) with coarser land, then a plain swirl. It is
 ranked only while a view is actually seen, and then as the cheapest loss of all, so the view through is shed before
 anything else visible (tools/tests/governor.test.mjs checks that the first step kept is the portals').
+
+### Checks (after the merge with dev 6830553, build 674)
+- Unit tests: flight, powers (new Space tests: facings, a walker through, not beside / over / from behind, no jump
+  past the plane, no bolt through the back, the round trip, a puff drifting through, no passage while held),
+  governor (new: a doorway in view sheds the view first; none in view leaves it alone; the knob table), folk-blame:
+  all pass.
+- Rehearsals: bench-dry check, &benchplace=snow, &benchplace=desert: errors: none each.
+- no-compile.js: 0 creations; no-compile-marks.js: ok, 0 creations.
+- bench-dry costs: costs check ok, 0 frames over 50 ms (the route has no doorway: 4 passes, 67 draws, 695k
+  triangles).
+- tools/tests/portals.js now also counts GPU creations while the pair is made, opened, looked through and walked
+  through: none from the portals. (In the desert the window census, Sim._census1 in sim.js, makes a bind group
+  'changes' each time the window moves; that is dev's own and not the portals', but it breaks "nothing created in
+  play" and is worth a look by its owner.)
+- The view through beside the carried eye's own picture (desert, the eye pinned): they match (notes/space-portals/
+  through-vs-carried-eye-desert.jpg). The game's camera alone may stand a little nearer than the carried eye (it
+  pulls in when a dune stands behind it), which is the camera's way, not the doorway's.
+
+### Pictures (notes/space-portals/, 1204 x 540 shrunk to half)
+front-10m-desert, front-40m-desert, up-100m-desert, front-10m-snow, front-40m-snow, side-snow, behind-snow,
+front-40m-prairie, front-10m-prairie-turned, side-prairie, behind-prairie, up-100m-prairie, single-10m-prairie,
+single-40m-prairie, walk-through-prairie / -desert / -snow (before, in the doorway, after),
+through-vs-carried-eye-desert. Run them again with tools/tests/portals.js (views=front:10,front:40,side:20,
+behind:20,up; walk=1; view=exit for the carried eye) and the counts with tools/tests/portals-cost.js.
+
+### Phone risks
+- The extra pass: up to ~0.10 MP and 50-110 land pieces with an oval in view; not measured in ms here (the software
+  GPU cannot). The governor sheds it first, but a phone that is already at the edge will see the view drop to the
+  smaller size or the swirl as soon as a doorway is in view. Worth a look on the phone: 'pass: portal view' in the
+  benchmark's stopwatch.
+- The oval drawn first with depth write: what lies behind it is not shaded, which should pay back part of the pass
+  at 10 m; not measured either.
+- The clouds through a turned pair come from the shadow map's flat layer: near overhead they show, toward the
+  horizon (beyond the map, past ~5-11 km) the sky through the oval is clear while the sky outside has clouds.
+- The frame grew by 16 floats (picVP at 460..475; FRAME_FLOATS 476). Uniforms only; nothing sampled was added to
+  any shader that had 16 (the portal shaders sample the cloud picture and their own view: 2 and 3 textures).
+
+### Unfinished, known
+- Not drawn through the oval: grass and flowers, trees one by one (forests as painted crowns, which reads mottled in
+  the snow at 10 m), houses, folk, animals, particles. The land through it is coarser than outside (half the first
+  range), so the grassy prairie reads flat and smooth through the oval.
+- GPU particles cross a doorway while it is still being held (the simulation does not know the hold); the rest wait
+  for the let-go.
+- The simulation still carries water and sand through a disk at the way in's foot (0.6 x half-width): in sand
+  country that leaves a bare patch at the way in and a heap at the way out. Fine for water; for sand the owner may
+  prefer it gone or smaller now that the doorways stand up.
+- Folk stepped through a turned pair are carried as the player is; their reactions unchanged otherwise.
+- The Space reticle while casting is still the old ring on the ground.
+
+### Shared files changed (beyond the Space branch of powers.js, portal.js, wgsl/portal.js, the portal parts of
+main.js and folk.js, the sim's portal carrying, camera.js's carry and doorway wall, and own tests)
+- src/gpu/wgsl/common.js: FRAME_FLOATS 476; `picVP` after `mist`; the worldx comment (yaws at 420/421);
+  cloudsBetween reads through F.picVP and returns nothing outside the picture (one line and the edge return).
+- src/gpu/engine.js: the PortalView made, prepared, encoded and its ovals drawn first; picVP written at 460, the
+  yaws at 420/421; its GPU objects destroyed; a stopwatch slot 'pass: portal view'.
+- src/gpu/wgsl/painted.js: the old ground hole gone (nothing else).
+- src/gpu/sim.js and wgsl/sim.js: the portal uniform's second vec4 (yaws, cells), the disk at the foot, particles
+  crossing the plane; the old ground-ring glints gone (one comment touched in the conflict).
+- src/gpu/wgsl/streaks.js: the rings stand upright.
+- src/core/knobs.js: the `portals` knob. src/core/bench.js: the portal pass counted with the picture.
+- tools/tests/governor.test.mjs, powers.test.mjs, folk-blame.test.mjs (the folk's words).
+- Not touched: clouds.js, cloudbody.js, cloudseeds.js, cloudground.js, cloudnoise.js, terrain.js (its timeSky is
+  read out of SKY_PASS's text), the Sword's files, the other powers.
