@@ -27,6 +27,15 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - **Trial merge pushed:** ccr-b27f577a-uc4k9k-merge-r6 9812bb0 = dev + wide-mist-time-fix 1d8fffb (fast-forward) +
   bloom-fix 4478693 (WIDE = all but 1, 3, 9; one test line). Unit tests flight 59, powers 223, governor 72,
   folk-blame 106, storm 15 all pass; build 604. Worktree scratchpad/wt-merge (not served yet).
+- **15:25-15:45 UTC fixes and full trial merge:** bloom code lens (4 findings) fixed in wt-bloom2 -> -bloom-fix bc9a4e3
+  (grown read filtered like the field: no grass bands on rock at cell edges; frost outruns the thaw on snowfields;
+  growth dithered; restored pieces mark only 12 m squares grown past the map's own). clouds code lens F1 major (wind,
+  whirl, time moved clouds only inside the brush) fixed in wt-clouds3 -> -clouds-new 0cdb2a6 (old reaches: push 1.5x
+  /600 m, strong whirl 2.5x/900 m, time 6x/320 m). Still open from clouds code lens: F2 reset-storm slot 55 + empty
+  seed check (test), F3 rain shafts behind the band near a storm, F4 wrapped strip after a window move, F5
+  cloud-react's fresh flag (test). -merge-r6 44567ab = dev + mist/time fix + bloom-fix bc9a4e3 + clouds-new 0cdb2a6:
+  conflicts resolved by hand (FRAME_FLOATS 460 = clouds' slots to 431 + mist 432-459; drift and the body's frame
+  motion at world.pace; old whirl/push/lag gone). Unit tests all pass; served on 8103 (wt-merge).
 - **Reviews running here:** clouds-new r3 wf_6489f29c-2b3 (task w0pa7kj6x; args scratchpad/clouds-r3-args.json);
   bloom-fix r3 wf_b2268922-cd6 (task wvg755a7r; lenses code, look, bloomchecks; args scratchpad/bloomfix-review-args.json).
 - **Portals (the one child):** create_session was refused by the permission check, so the idle Storm session
