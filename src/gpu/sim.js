@@ -652,7 +652,7 @@ export class Sim {
     const enc = device.createCommandEncoder({ label: 'keep piece' });
     for (const p of parts) enc.copyTextureToBuffer({ texture: p.f.tex[p.f.curAt(this.steps, this.schedule)], origin: [a * C, b * C, 0] }, { buffer: buf, offset: p.off, bytesPerRow: C * p.bytes, rowsPerImage: C }, [C, C, 1]);
     device.queue.submit([enc.finish()]);
-    const entry = { data: null, at: performance.now() };
+    const entry = { data: null, at: performance.now(), clock: this.keepClock };      // (clock: the Sword's, set by gpu/cuts.js each frame)
     this.kept.delete(name); this.kept.set(name, entry);
     while (this.kept.size > KEEP_MOST) this.kept.delete(this.kept.keys().next().value);      // (the longest kept goes)
     buf.mapAsync(GPUMapMode.READ).then(() => {
@@ -674,7 +674,7 @@ export class Sim {
       if (!got || !got.data) continue;
       const r = { i0: a * C, j0: b * C, w: C, h: C };
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
-      this.lastKept?.push(r.i0, r.j0, got.at);       // (the Sword's cuts re-bake a kept piece only for records made after it was kept)
+      this.lastKept?.push(r.i0, r.j0, got.clock ?? -Infinity);       // (the Sword's cuts re-bake a kept piece only for records made after it was kept)
       this.restored = (this.restored || 0) + 1;
     }
     this.wake?.();

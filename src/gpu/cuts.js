@@ -8,9 +8,9 @@
 import { uniformBuffer, L, layout, bindGroup, computePipeline, renderPipeline } from './util.js';
 import { Sim } from './sim.js';
 import { CUT_GROUND, CUT_STATE, FACES_COLOR, FACES_LID, FACE_VERTS, LID_VERTS } from './wgsl/cuts.js';
-import { REC, MAX_RECORDS, EV, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_INFINITE, F_RAY, F_PENDING, F_FOLDED, F_RELEASED, F_JOIN_A, F_JOIN_B,
+import { REC, MAX_RECORDS, EV, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_INFINITE, F_RAY, F_PENDING, F_FOLDED, F_RELEASED, F_SEAM, F_JOIN_A, F_JOIN_B,
   E_CUT, E_RELEASE, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN, R_HOLD, R_A0, R_A1, R_ID,
-  V_TYPE, V_KIND, V_REALM, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_A0, V_A1, V_FLAGS } from '../game/sword.js';
+  V_TYPE, V_REC, V_KIND, V_REALM, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_A0, V_A1, V_FLAGS } from '../game/sword.js';
 
 export const MAX_RULES = 64, MAX_TILES = 4096, MAX_PIECES = 4096;
 const CARVE_HALF = 6.5, CORE_IN = 4.25, BAND = 1.6, LEVEL_PAD = 2.2;
@@ -43,6 +43,7 @@ export class Cuts {
     this.kept = new Float64Array(3 * 256); this.nKept = 0;
     this.folded = new Float64Array(MAX_RECORDS); this.nFolded = 0;   // ids of records already folded into the fields
     this.lastGen = -1;
+    this.relNow = new Float64Array(16); this.nRelNow = 0;     // ids of the records released in this frame's events
     this._src = { texture: null, origin: { x: 0, y: 0, z: 0 } }; this._dst = { texture: null, origin: { x: 0, y: 0, z: 0 } }; this._size = [8, 8, 1];
     // ---- the faces: pieces, built on the CPU when the eye or the records change
     this.pieces = new Float32Array(MAX_PIECES * 8); this.nPieces = 0;
@@ -97,13 +98,14 @@ export class Cuts {
       renderPipeline(device, 'cut lids', [e.lFrame, lF], FACES_LID, { targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'back' }),
     ]);
     this.sim.lastKept = [];
-    this._capTiles();
+    this.capDirty = true;                     // (the cap tiles' heights are worked out only when a level cut needs them)
   }
 
   // ---- the carve pass: right after sim.step, into the same encoder (engine.frame)
   encode(enc, sw) {
     const sim = this.sim;
     if (sw) {
+      this.sim.keepClock = sw.clock;          // (kept pieces are stamped with it: see sim._save, _rebake)
       this._events(sw);
       if (sw.gen !== this.lastGen) { this.lastGen = sw.gen; this._folds(sw); }
       if (this.nStrips) this._rebake(sw);
@@ -143,9 +145,10 @@ export class Cuts {
 
   // this frame's E_CUT and E_RELEASE events become rules in the queue
   _events(sw) {
-    const ev = sw.events;
+    const ev = sw.events; this.nRelNow = 0;
     for (let k = 0; k < sw.nEvents; k++) {
       const o = k * EV, type = ev[o + V_TYPE];
+      if (type === E_RELEASE && this.nRelNow < 16) { const ri = ev[o + V_REC] | 0; this.relNow[this.nRelNow++] = ri >= 0 && ri < sw.count ? sw.records[ri * REC + R_ID] : -1; }
       if (type !== E_CUT && type !== E_RELEASE) continue;
       const flags = ev[o + V_FLAGS] | 0, kind = ev[o + V_KIND] | 0;
       if (flags & (F_PENDING | F_FOLDED)) continue;
@@ -157,6 +160,7 @@ export class Cuts {
       this._enqueue(ev[o + V_X0], ev[o + V_Z0], ev[o + V_X1], ev[o + V_Z1], half, depth, ev[o + V_Y], kind, ev[o + V_A0], ev[o + V_A1], flags, mode, push, trough, null);
     }
   }
+  _relNow(id) { for (let i = 0; i < this.nRelNow; i++) if (this.relNow[i] === id) return true; return false; }
   // records newly folded (the list was full): one last rule writes a LINE or SHAFT into the fields as a groove
   _folds(sw) {
     const r = sw.records;
@@ -173,14 +177,16 @@ export class Cuts {
   // after a window move: every live record that crosses an incoming strip is re-baked there (mode 2), except in the
   // pieces restored from kept data that already hold it (records born before the piece was kept)
   _rebake(sw) {
-    const r = sw.records, now = performance.now(), B = 128 * this.cell, clip = this._clip || (this._clip = new Float32Array(4 * 64));
+    const r = sw.records, B = 128 * this.cell, clip = this._clip || (this._clip = new Float32Array(4 * 64));
     for (let i = 0; i < sw.count; i++) {
       const o = i * REC, f = r[o + R_FLAGS] | 0;
       if (f & (F_PENDING | F_FOLDED)) continue;
       const box = this._recBox(r, o, this._box || (this._box = new Float32Array(4)));
       // (a block needs the re-bake (mode 2) when the record is newer than what was kept there; and its release
       // (mode 1: loose cells carved, the trough) when that came after the keep, or was never seen there)
-      const kind = r[o + R_KIND] | 0, released = (f & F_RELEASED) !== 0 && (kind === K_LINE || kind === K_SHAFT), relAt = r[o + R_BORN] + r[o + R_HOLD];
+      // (a sealed rift's seam is released but never had a trough cut: not here either; nor a record whose release is
+      // in this very frame's events: that rule is queued already)
+      const kind = r[o + R_KIND] | 0, released = (f & F_RELEASED) !== 0 && !(f & F_SEAM) && (kind === K_LINE || kind === K_SHAFT) && !this._relNow(r[o + R_ID]), relAt = r[o + R_BORN] + r[o + R_HOLD];
       const clip2 = this._clip2 || (this._clip2 = new Float32Array(4 * 64));
       let nc = 0, nc2 = 0;
       for (let s = 0; s < this.nStrips; s++) {
@@ -190,8 +196,11 @@ export class Cuts {
         // (the strip in pieces of 128 cells, as kept pieces are)
         for (let bz = Math.floor(sz0 / B) * B; bz < sz1; bz += B) for (let bx = Math.floor(sx0 / B) * B; bx < sx1; bx += B) {
           let keptAt = -Infinity;
-          for (let k = 0; k < this.nKept; k++) if (this.kept[k * 3] * this.cell === bx && this.kept[k * 3 + 1] * this.cell === bz) keptAt = sw.clock - (now - this.kept[k * 3 + 2]) / 1000;
-          const fresh = r[o + R_BORN] > keptAt, rel = released && relAt > keptAt;
+          // (kept pieces carry the Sword's clock when they were kept, sim.keepClock: pauses and a hidden tab cannot skew it)
+          for (let k = 0; k < this.nKept; k++) if (this.kept[k * 3] * this.cell === bx && this.kept[k * 3 + 1] * this.cell === bz) keptAt = this.kept[k * 3 + 2];
+          // (2 s of margin for the re-bake: a rule spread over frames may have been half done when the piece was kept;
+          // a re-bake is harmless, the rules compose)
+          const fresh = r[o + R_BORN] > keptAt - 2, rel = released && relAt > keptAt;
           if (!fresh && !rel) continue;
           const tgt = rel ? clip2 : clip, n = rel ? nc2 : nc;
           if (n < 64) { tgt[n * 4] = Math.max(bx, sx0); tgt[n * 4 + 1] = Math.max(bz, sz0); tgt[n * 4 + 2] = Math.min(bx + B, sx1); tgt[n * 4 + 3] = Math.min(bz + B, sz1); if (rel) nc2++; else nc++; }
@@ -252,12 +261,12 @@ export class Cuts {
   _segClip(x0, z0, x1, z1, flags, out) {
     const S = this.size, dx = x1 - x0, dz = z1 - z0;
     let t0 = (flags & F_INFINITE) ? -1e9 : 0, t1 = (flags & (F_INFINITE | F_RAY)) ? 1e9 : 1;
-    const clipAxis = (p, d) => {
-      if (Math.abs(d) < 1e-9) return p >= 0 && p <= S;
-      let a = (0 - p) / d, b = (S - p) / d; if (a > b) { const t = a; a = b; b = t; }
-      t0 = Math.max(t0, a); t1 = Math.min(t1, b); return t0 <= t1;
-    };
-    if (!clipAxis(x0, dx) || !clipAxis(z0, dz)) return null;
+    // (the two slabs, x and z, written out: no closure, no garbage)
+    if (Math.abs(dx) < 1e-9) { if (x0 < 0 || x0 > S) return null; }
+    else { let a = -x0 / dx, b = (S - x0) / dx; if (a > b) { const t = a; a = b; b = t; } t0 = Math.max(t0, a); t1 = Math.min(t1, b); }
+    if (Math.abs(dz) < 1e-9) { if (z0 < 0 || z0 > S) return null; }
+    else { let a = -z0 / dz, b = (S - z0) / dz; if (a > b) { const t = a; a = b; b = t; } t0 = Math.max(t0, a); t1 = Math.min(t1, b); }
+    if (t0 > t1) return null;
     out[0] = x0 + dx * t0; out[1] = z0 + dz * t0; out[2] = x0 + dx * t1; out[3] = z0 + dz * t1;
     return out;
   }
@@ -350,7 +359,55 @@ export class Cuts {
     const lk = this.sim.lastKept; this.nKept = 0;
     if (lk) { for (let i = 0; i + 2 < lk.length && this.nKept < 256; i += 3) { const o = this.nKept++ * 3; this.kept[o] = lk[i]; this.kept[o + 1] = lk[i + 1]; this.kept[o + 2] = lk[i + 2]; } lk.length = 0; }
     this.eye[0] = 1e30;                       // the pieces are built afresh
-    this._capTiles();
+    this.capDirty = true;                     // (worked out again only when a level cut is drawn: nothing runs here without one)
+  }
+
+  // The land over carved cuts (LOD_WGSL in terrainlod.js): the LOD_CUTS carved records nearest the eye, as capsules
+  // (LINE and SHAFT with half >= 6.5 m, clipped to the window) and rings and edges (LEVEL), into lod.cut and the
+  // land's uniform, written only when it changed. None: count 0, the land exactly as before. No garbage.
+  lodCuts(sw, lod, cam) {
+    const c = lod.cut, N = (c.length - 4) / 8, bestD = this._lodD || (this._lodD = new Float64Array(N)), tmp = this._lodT || (this._lodT = new Float32Array(c.length));
+    tmp.fill(0); tmp[1] = c[1]; tmp[2] = c[2];
+    this._lodN = 0; this._lodCam = cam;
+    if (sw) {        // (whatever is drawn of the faces: the land is the land)
+      const r = sw.records, seg = this._seg || (this._seg = new Float64Array(4));
+      for (let i = 0; i < sw.count; i++) {
+        const o = i * REC, f = r[o + R_FLAGS] | 0, kind = r[o + R_KIND] | 0, half = r[o + R_HALF];
+        if (f & (F_PENDING | F_FOLDED)) continue;
+        if ((kind === K_LINE && half >= CARVE_HALF) || (kind === K_SHAFT && half >= CARVE_HALF)) {
+          if (kind === K_SHAFT) this._lodAdd(r[o + R_X0], r[o + R_Z0], r[o + R_X0], r[o + R_Z0], half, 0);
+          else if (this._segClip(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], f, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], half, 0);
+        } else if (kind === K_LEVEL) {
+          const cx = r[o + R_X0], cz = r[o + R_Z0], R = half, a0 = r[o + R_A0], sw2 = r[o + R_A1];
+          if (R < 2 * this.size) this._lodAdd(cx, cz, cx, cz, R, 1);
+          if (Math.abs(sw2) < 6.2831) for (let e = 0; e < 2; e++) {
+            const ang = e === 0 ? a0 : a0 + sw2;
+            if (this._segClip(cx, cz, cx + Math.cos(ang) * R, cz + Math.sin(ang) * R, 0, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], 0, 0);
+          }
+        }
+      }
+    }
+    tmp[0] = this._lodN; this._lodCam = null;
+    let same = true; for (let i = 0; i < c.length; i++) if (c[i] !== tmp[i]) { same = false; break; }
+    if (same) return;
+    c.set(tmp);
+    const u = this.engine.lodCutBuf; if (u) { u.data.set(c); this.device.queue.writeBuffer(u, 0, u.data); }
+  }
+
+  // (one cut into lodCuts' list: the LOD_CUTS nearest the eye are kept)
+  _lodAdd(ax, az, bx, bz, r, kind) {
+    const cam = this._lodCam, tmp = this._lodT, bestD = this._lodD, N = bestD.length;
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz, t = L2 > 1e-6 ? Math.min(1, Math.max(0, ((cam.x - ax) * dx + (cam.z - az) * dz) / L2)) : 0;
+    const d = Math.hypot(cam.x - ax - dx * t, cam.z - az - dz * t);
+    let slot = this._lodN < N ? this._lodN++ : -1;
+    if (slot < 0) { let far = 0; for (let i = 1; i < N; i++) if (bestD[i] > bestD[far]) far = i; if (bestD[far] <= d) return; slot = far; }
+    bestD[slot] = d; const o = 4 + slot * 8; tmp[o] = ax; tmp[o + 1] = az; tmp[o + 2] = bx; tmp[o + 3] = bz; tmp[o + 4] = r; tmp[o + 5] = kind;
+  }
+
+  // Lets go of the GPU buffers (engine.destroy, on a change of place).
+  destroy() {
+    for (const b of [this.tilesBuf, this.rulesBuf, this.recBuf, this.pieceBuf, this.facesU]) b?.destroy();
+    this.tilesBuf = this.rulesBuf = this.recBuf = this.pieceBuf = this.facesU = null; this.map = null; this.sim = null; this.engine = null;
   }
 
   reset() {
@@ -361,7 +418,7 @@ export class Cuts {
 
   // ---- the faces
   // the highest built ground in each 64 m tile of the window (for the level caps' tiles: none where nothing stood
-  // above the plane); made at load and after each window move
+  // above the plane); made when a level cut is first drawn after loading or a window move
   _capTiles() {
     const map = this.map, n = map.n, g = map.ground, nt = Math.ceil(this.size / CAP_TILE), per = CAP_TILE / this.cell;
     if (!this.capMax || this.capMax.length !== nt * nt) this.capMax = new Float32Array(nt * nt);
@@ -433,8 +490,10 @@ export class Cuts {
   }
   _setPlanes(m) {
     const p = this.planes;
-    const row = (i, s, o) => { p[o] = m[3] + s * m[i]; p[o + 1] = m[7] + s * m[4 + i]; p[o + 2] = m[11] + s * m[8 + i]; p[o + 3] = m[15] + s * m[12 + i]; };
-    row(0, 1, 0); row(0, -1, 4); row(1, 1, 8); row(1, -1, 12);
+    for (let k = 0; k < 4; k++) {                      // left, right, bottom, top (no closure: no garbage)
+      const i = k >> 1, sg = (k & 1) ? -1 : 1, o = k * 4;
+      p[o] = m[3] + sg * m[i]; p[o + 1] = m[7] + sg * m[4 + i]; p[o + 2] = m[11] + sg * m[8 + i]; p[o + 3] = m[15] + sg * m[12 + i];
+    }
   }
   // is the box (x0..x1, y0..y1, z0..z1) at least partly inside the four side planes?
   _seen(x0, y0, z0, x1, y1, z1) {
@@ -458,7 +517,7 @@ export class Cuts {
       const lo = Math.min(u0, u1), hi = Math.max(u0, u1);
       const mA = sw.mitre ? sw.mitre[i * 2] : 0, mB = sw.mitre ? sw.mitre[i * 2 + 1] : 0;
       const pend = (f & F_PENDING) !== 0, carved = half >= CARVE_HALF && kind === K_LINE;
-      const deep = kind === K_VOID ? 400 : Math.max(depth, 0) + 60;
+      const a0f = r[o + R_A0];
       // the eye's liner offset: when the eye stands in a carved record's band, the liner on its side moves in
       const lx = (cam.x - ax) * tz - (cam.z - az) * tx;            // across, + to the left of A->B seen from above
       // the eye inside a carved cleft (below its rim, between its walls): the floor's liner is raised to just under
@@ -476,24 +535,31 @@ export class Cuts {
         if (hair) len *= 4;
         const u2 = Math.min(hi, u + len), qx = ax + tx * u2, qz = az + tz * u2;
         const pad = Math.max(half, 1) + 2;
-        if (this._seen(Math.min(px, qx) - pad, Math.min(gy, this._ground(qx, qz)) - deep, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, this._ground(qx, qz)) + 40, Math.max(pz, qz) + pad)) {
+        // (the box reaches the floor as the faces draw it: min(ground - depth, R_A0), so a cleft split to its foot keeps
+        // its near walls from inside; a rift 400 m)
+        const gq = this._ground(qx, qz), gl = Math.min(gy, gq), y0 = kind === K_VOID ? gl - 400 : Math.min(gl - Math.max(depth, 0), a0f) - 60;
+        if (this._seen(Math.min(px, qx) - pad, y0, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, gq) + 40, Math.max(pz, qz) + pad)) {
           let liner = 0;
           if (carved && cam.y < gy && Math.abs(lx) > half - CORE_IN && Math.abs(lx) < half) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, half - 0.05);
           // (the raised floor liner only near the eye, and never above this piece's own ground: a cleft running on
           // downhill would otherwise float a depth-only plane over the land and the sky)
-          const rz = raise && u2 > ue - 80 && u < ue + 80 ? Math.min(raise, Math.min(gy, this._ground(qx, qz)) - 0.3) : 0;
+          // (and only on pieces beyond the eye's finest land, 28 m and more along: near pieces keep the floor's liner, so
+          // particles, shadows and sword light at the player's feet are not hidden; it is for the coarse far land)
+          const near = u2 > ue - 28 && u < ue + 28;
+          const rz = raise && !near && u2 > ue - 80 && u < ue + 80 ? Math.min(raise, gl - 0.3) : 0;
           this._push(i, u, u2, (hair ? P_HAIR : 0) | P_LINE, u <= 1e-4 && (f & F_JOIN_A) ? mA : 0, u2 >= Lr - 1e-3 && (f & F_JOIN_B) ? mB : 0, liner, rz);
         }
         u = u2;
       }
     } else if (kind === K_SHAFT) {
       const x = r[o + R_X0], z = r[o + R_Z0], gy = this._ground(x, z), R = half;
-      if (!this._seen(x - R - 2, gy - depth - 60, z - R - 2, x + R + 2, gy + 40, z + R + 2)) return;
       const dist = Math.max(1, Math.hypot(cam.x - x, cam.y - gy, cam.z - z)), hair = (f & F_PENDING) !== 0 || 2 * R < 2 * pxAt1m * dist;
-      const raise = R >= CARVE_HALF && Math.hypot(cam.x - x, cam.z - z) < R && cam.y < gy - 0.3 ? cam.y - 0.3 : 0;
-      for (let q = 0; q < 4; q++) this._push(i, q, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0, raise);
+      // (no raised liner in a shaft: the eye inside one is always near its walls and floor, where the land is fine)
+      if (!this._seen(x - R - 2, Math.min(gy - depth, r[o + R_A0]) - 60, z - R - 2, x + R + 2, gy + 40, z + R + 2)) return;
+      for (let q = 0; q < 4; q++) this._push(i, q, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0, 0);
     } else if (kind === K_LEVEL) {
       if (f & F_PENDING) return;
+      if (this.capDirty) { this.capDirty = false; this._capTiles(); }
       const cx = r[o + R_X0], cz = r[o + R_Z0], R = Math.min(half, 3 * this.size), y = r[o + R_Y], a0 = r[o + R_A0], sw2 = r[o + R_A1];
       const full = Math.abs(sw2) >= 6.2831;
       // cap tiles: each 64 m tile of the sector's box (in the window) that the sector touches and where ground stood
@@ -511,7 +577,7 @@ export class Cuts {
         this._push(i, x0, z0, P_CAP, 0, 0, 0);
       }
       // walls along the arc (inside the window), split by distance as a line's are; and its two radial edges
-      if (R < 2 * this.size) {
+      if (R < 2 * this.size) {           // (the arc only where it lies near the window; the edges below always)
         const sweep = full ? Math.PI * 2 : Math.abs(sw2), dir = sw2 < 0 ? -1 : 1;
         let a = 0;
         while (a < sweep - 1e-5) {
@@ -522,16 +588,19 @@ export class Cuts {
             this._seen(px - len, y - 1, pz - len, px + len, gy + 50, pz + len)) this._push(i, a, a + da, P_ARC, 0, 0, 0);
           a += da;
         }
-        if (!full) for (let e = 0; e < 2; e++) {
+      }
+      if (!full) for (let e = 0; e < 2; e++) {
           const ang = e === 0 ? a0 : a0 + sw2, ex = Math.cos(ang), ez = Math.sin(ang);
-          let t = 0;
-          while (t < R - 1e-3) {
+          // (only the part of the edge inside the window: a whole-map Leveller's edges run 9 km)
+          const seg = this._segClip(cx, cz, cx + ex * R, cz + ez * R, 0, this._seg || (this._seg = new Float64Array(4)));
+          if (!seg) continue;
+          let t = (seg[0] - cx) * ex + (seg[1] - cz) * ez; const tEnd = (seg[2] - cx) * ex + (seg[3] - cz) * ez;
+          while (t < tEnd - 1e-3) {
             const px = cx + ex * t, pz = cz + ez * t, gy = this._ground(px, pz);
-            const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz)), len = Math.min(24, Math.max(1.5, dist * k)), t2 = Math.min(R, t + len);
+            const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz)), len = Math.min(24, Math.max(1.5, dist * k)), t2 = Math.min(tEnd, t + len);
             if (this._seen(Math.min(px, cx + ex * t2) - 1, y - 1, Math.min(pz, cz + ez * t2) - 1, Math.max(px, cx + ex * t2) + 1, gy + 50, Math.max(pz, cz + ez * t2) + 1)) this._push(i, t, t2, P_EDGE | (e << 4), 0, 0, 0);
             t = t2;
           }
-        }
       }
     }
   }
