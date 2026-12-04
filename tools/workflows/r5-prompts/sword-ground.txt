@@ -7,24 +7,40 @@ Your branch: ccr-b27f577a-uc4k9k-sword-ground. You merge second, after sword-cor
 The owner asked that "the places that are cut are perfect", of "anything from portals to sand to the ground". You make
 every cut real in the ground and exact on screen:
 - the carve pass writes the simulation's fields under each cut
-- the faces draw each cut's flat walls, floor and sharp rims at any distance
+- the faces draw each cut's flat walls, floor, end caps, a level cut's flat cap and walls, and sharp rims, at any
+  distance, from outside or from inside a cut
 - the main pass is reordered so the player, the folk and the halves show inside a cut
 
-Goal (DESIGN.md sections 3.5, 3.6, 3.8, 3.11, 10, 12):
+Goal (DESIGN.md sections 3.5, 3.6, 3.8, 3.11, 10, 12, 18):
 - **The carve pass:** src/gpu/cuts.js and src/gpu/wgsl/cuts.js.
   - Two compute pipelines, CUT_GROUND (writes E, G, H, L) and CUT_STATE (writes S, X, V, F; the water's push goes
-    into the flux F, DESIGN.md 3.5).
-  - One dispatch each over a tile list, at most 64 rects and 4096 tiles a frame, with a queue.
+    into the flux F). Both read the current copies of H, G, E, L, V, S, X, D, F and tGround (10 sampled textures).
+  - The frame's tiles are unique: a bitset over the window's 8 x 8 tiles with a 64-bit mask of the rules touching
+    each; `tiles: array<vec4u, 4096>` and `rules` (a uniform of 64 rules x 4 vec4). One dispatch each. Each
+    invocation applies its tile's rules in order and writes each texel once. Two cuts crossing in one frame give the
+    same fields as in two frames.
+  - The queue keeps rects in window metres, moved by `cuts.shift`; a frame takes rects until it holds 64 rules or
+    4096 tiles, never splitting a rect.
   - They read the current copies, write the other copies, copy the rects back, then call sim.wake().
-  - Every rule of 3.5, exactly: the scar band (marker, laid grass, firebreak, crowns, water push); the carved core
-    from half 6.5 m, cells 4.25 m inside; the loose cells at the release; the level bake; the fold of 3.10.
-  - Window moves: the re-bake over incoming strips, skipping kept ones, via one line in Sim.shift (`lastKept`).
+  - Every rule of 3.5, exactly: the scar band (marker, laid grass, firebreak, and the water push only in a fresh
+    cut, mode 0); the kerf (taken grass from half 0.6 m, crowns cleared from half 1.2 m); the carved core, a box
+    4.25 m inside, from half 6.5 m, floor min(rim − depth, R_A0); the loose cells at the release; the trough of a
+    drawn-only LINE or SHAFT at its release (mode 1 only); the level bake, 2.2 m past the sector; the fold (mode 3).
+    A re-bake (mode 2) never pushes water, never carves loose cells, never makes a trough.
+  - Window moves: the re-bake over incoming strips; kept strips are skipped, except for records born after the
+    strip was kept, through one line in `Sim._restore` (`this.lastKept.push(r.i0, r.j0, got.at)`, sim.js:667-679).
   - It runs only on frames with work. Bind groups for every schedule and cycle are made at load.
-- **The faces:** the piece list on the CPU, with no garbage, rebuilt only when the eye or the records change.
-  - Two instanced draws, FACES_COLOR (frag_depth at the ray-cast hit) and FACES_LID (frag_depth at the opening,
-    pulled toward the eye; colour writeMask 0), both depth 'greater' with depth write.
+- **The faces:** real geometry, shaped in the vertex shader from the records, the pieces and H and D. Nothing writes
+  `frag_depth` (on the Adreno that would turn off early depth for the rest of the pass).
+  - The piece list on the CPU, with no garbage, rebuilt only when the eye or the records change: LINE and VOID
+    pieces by distance, with mitres at joins (`sword.mitre`); SHAFT quarters; LEVEL cap tiles (64 m) and level walls.
+  - Two instanced draws, both depth 'greater' with depth write and cullMode 'back': FACES_COLOR (walls, floor, end
+    caps, level caps and level walls, 36 vertices) and FACES_LID (depth only, colour writeMask 0, 72 vertices: the
+    lid, the slanted face between the two rims raised by any bulge, pulled toward the eye 0.3 m + 0.004 x dist;
+    for carved records the liners at half − 4.25 m and on the floor, back to back, moved in when the eye stands in
+    that band; the cap's lid).
   - The shading: light, the far rim's shadow, strata from the fields, a dark deep floor, the rim line (gold fading to
-    steel in 10 s).
+    steel in 10 s); a level cap coloured by what lies at its height, kept only where the cut happened.
   - Dithered fades: heal, water closing, loose pouring, filled. Pending records are drawn as hairlines. Pads keep a
     slot at least 1.5 px wide.
 - **engine.js:** every line of sword-common.txt section 3 that is yours, including the new main-pass order and the
@@ -34,9 +50,10 @@ Goal (DESIGN.md sections 3.5, 3.6, 3.8, 3.11, 10, 12):
   GPU's timestamps. Report the numbers, and treat any rise as a warning for the phone.
 - **The knob 'sword'** in src/core/knobs.js (DESIGN.md 10).
 - **Warm-up:** while `sword.warm > 0`, draw one piece that discards everything and run the carve once on an
-  unchanged 8 x 8 rect.
-- **Tests:** tools/tests/sword-cuts.js (pictures) and tools/tests/sword-cost.js (timings: faces with 0, 10 and 100
-  records in view; the carve for 60, 300 and 1500 m and the whole map).
+  unchanged 8 x 8 rect, without `sim.wake()`.
+- **Tests:** tools/tests/sword-cuts.js (pictures and the crossing compare of DESIGN.md 12) and
+  tools/tests/sword-cost.js (timings of the whole main pass with 0, 1, 10 and 100 records in view and from inside a
+  cleft; the carve for 60, 300 and 1500 m, a whole-map line and a whole-window Leveller).
 
 You own: everything sword-common.txt lists for sword-ground.
 
@@ -48,7 +65,7 @@ Do not touch:
 
 You rely on:
 - the shared head (src/game/sword.js, sword-common.txt section 1)
-- `scene.world.sword` with records, count, gen, events, nEvents, clock and warm
+- `scene.world.sword` with records, count, gen, mitre, events, nEvents, clock and warm
 
 You provide:
 - `engine.cuts` with load, encode, prepare, draw, shift and reset
@@ -59,16 +76,21 @@ You provide:
 Stand-ins until sword-core lands:
 - Carry the shared head and the stand-in class as src/game/sword.js.
 - In your tests, set a plain object with the fields of sword-common.txt section 2 on `__game.world.sword`. Write
-  records and events into its arrays: a One Line, a Heaven Splitter of 600 m, a whole-map line, a Crescent, a
-  Leveller, a Bore, a Sky Piercer, a VOID, a pending line.
+  records and events into its arrays: a One Line, a Heaven Splitter of 600 m, a whole-map line (`F_INFINITE`) and a
+  whole-map ray (`F_RAY`), a line across the desert's north-west range with its `R_A0`, a joined path with mitres, a
+  Crescent, a Leveller, a Bore, a Sky Piercer, a VOID, a pending line.
 - To stand in for the halves and the folk drawn in a cut, use the player figure: put it inside a carved cleft.
 
 Acceptance checks:
 - With no records: the passes, draws and the picture are bit-identical to the development branch (still-ab.js), and
   the fields are bit for bit the same (rest-ab.js), the half-plane line included.
 - A Heaven Splitter of 600 m: water pours in, a lake drains, sand slumps after 20 s, and the player falls in and shows
-  inside.
+  inside. From 3 m below its rim, looking along and up: exact walls, the sky through the opening, no black.
 - A One Line in grass: an exact slit at 2 m, 50 m and 300 m, and a hairline beyond. Rewind closes it pixel by pixel.
+- Across a 30° slope, seen from downhill: the uphill wall is exact, drawn-only and carved.
+- A Crescent through a hillock and a Leveller over a hill: a flat face and a sharp wall, close up.
+- A slot in dry sand: the trough is still there at 30 s.
+- Two One Lines crossing in one frame: fields bit-equal to the same two in two frames.
 - A window move keeps a whole-map line whole.
 - The costs are inside DESIGN.md 10's targets: idle 0; at most 0.3 ms alive; at most 2 ms on the cut's frame. If
   not, say by how much and what you shed.
@@ -78,11 +100,13 @@ Acceptance checks:
 
 Pictures (1204 x 540; prairie, desert, snow; a handful under notes/sword-ground/):
 - One Line close and far
-- Heaven Splitter from its rim and from 300 m up, at 600 m and the whole map
-- a level shelf
+- Heaven Splitter from its rim and from 300 m up, at 600 m and the whole map; the north-west range split to its foot
+- from inside a cleft, 3 m below the rim
+- a cut across a slope from downhill
+- a level shelf, close up and from afar
 - a bore and the Sky Piercer
 - a slot in water (parted, then closed)
-- a slot in dry sand at 0, 2 and 6 s
+- a slot in dry sand at 0, 2, 6 and 30 s
 - the player inside a cleft
 - rewind closing a cut
 - the same view before and after a window move

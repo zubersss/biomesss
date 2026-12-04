@@ -83,6 +83,9 @@ powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.
 // (x, y, z, radius each; filled from the powers each frame)
 const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false };
 let portalWait = 0;           // a moment after passing through a hole of space before it can take the player again
+// What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
+// and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
+const leap = { how: '', x: 0, y: 0, z: 0 };
 const scene = {
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
@@ -233,7 +236,7 @@ async function play(placeId) {
     const cal = { ref: [], unit: [] };
     if (engine.timer) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
     engine.loadUnits = burst;
-    if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world });   // (the village life's first frame too)
+    if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world, leap });   // (the village life's first frame too)
     for (let i = 0; i < calFrames; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
     engine.loadUnits = 0;
     await new Promise(r => setTimeout(r, 80));
@@ -425,14 +428,15 @@ function frame(t, interval) {
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
-  const moveTo = (x, z) => {
+  const moveTo = (x, z, how) => {
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
+    if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw); player.vx = vx; player.vy = vy; player.vz = vz;
     if (flying) { player.flying = true; player.onGround = false; }       // (a flyer keeps flying)
     camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1);
   };
-  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z); events.mark('blink'); }
+  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z, 'blink'); events.mark('blink'); }
   portalWait = Math.max(0, portalWait - dt);
   // (only near the ground: flying high over a portal does not take the player through it)
   if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
@@ -443,7 +447,7 @@ function frame(t, interval) {
       // the other
       const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
       const vy = player.vy;
-      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5);
+      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5, 'portal');
       player.vy = Math.max(0, -vy) + 4; player.y += 0.3; player.onGround = false;
       portalWait = 1.2; events.mark('through a portal');
     }
@@ -486,18 +490,20 @@ function frame(t, interval) {
   if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
 
-  // the people and animals: they feel the powers and answer; blows that reach the player knock them back
+  // the people and animals: they feel the powers, perceive what the player does (their flight and their casts from
+  // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back
   if (folk) {
-    const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world }); pageW[1] = performance.now() - tFolk;
+    const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap }); pageW[1] = performance.now() - tFolk;
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }
       hurtSeen = Math.min(1, hurtSeen + h.hurt);
       sound.thud(); events.mark('hit by ' + h.what);
     }
-    for (const t of folk.news) shell.toast(t, 2600);
+    for (const t of folk.news) shell.toast(t, t.length > 40 ? 4200 : 2600);
     const tFill = performance.now(); folk.fill(engine.folk, camera); pageW[2] = performance.now() - tFill;
   }
+  leap.how = '';
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
   scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
   hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
