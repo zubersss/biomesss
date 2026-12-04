@@ -271,3 +271,10 @@ After it, settled, the first strokes cost 2.4 / 6.5 ms in the snow (was 12.5 / 7
 18 ms, a 32 ms step of V8's mark-compact in `--trace-gc`). In the 40-stroke runs after loading without the settle,
 stroke frames of 20-55 ms show up with the plain control at 15-37 ms around them: the page itself is busy there,
 mostly with no Sword step running.
+
+## Where I stopped (paused, 14:08)
+- The pushOut order in folk.js: done and tested (beea768; test part `cleft`).
+- The desert and snow stroke frame (the "up to 8 ms"): done. It was measured right after loading; settled, a warm stroke
+  costs the Sword 0.3-0.5 ms (table above). The cold first strokes are warmed behind the loading screen (88a943b).
+- Nothing half done; nothing open from review 1. The next step is only the merge onto -sword-all (6386222), then
+  `npm run build` before any phys.cjs test (it runs dist/).
