@@ -334,15 +334,15 @@ export class Folk {
     // (rain: the sky's call, a thunderstorm being held, and the storms and rains that live on (powers.storms, the
     // Storm package's list, notes/storm.md: 12 numbers a slot: x, z, radius (1e5 the whole map), strength (0: an empty
     // slot), ..., whole at 9, rain 0..1 at 10, kind at 11 (0 a storm, 1 rain only)), wherever there is one)
-    const sky = w && w.sky && w.sky.rainCall !== undefined ? w.sky : null, ps = pw.sky, R = A.rains;
+    const sky = w && w.sky && w.sky.rainCall !== undefined ? w.sky : null, ps = pw.sky;
     A.nRain = 0;
-    const rain = (x, z, r, k) => { if (k > 0.05 && A.nRain < 5) { const j = A.nRain++ * 4; R[j] = x; R[j + 1] = z; R[j + 2] = r; R[j + 3] = Math.min(1, k); } };
-    if (sky) rain(sky.rainX, sky.rainZ, sky.rainRadius || 90, sky.rainCall);
-    if (ps && ps.rain > 0) rain(ps.rainX, ps.rainZ, ps.radius || 90, ps.rain);
+    if (sky) this._rain(sky.rainX, sky.rainZ, sky.rainRadius || 90, sky.rainCall);
+    if (ps && ps.rain > 0) this._rain(ps.rainX, ps.rainZ, ps.radius || 90, ps.rain);
     const st = pw.storms;
-    if (st && st.length) for (let j = 0; j + 11 < st.length; j += 12) if (st[j + 3] > 0) rain(st[j], st[j + 1], st[j + 9] > 0 ? 1e6 : st[j + 2], st[j + 10]);
+    if (st && st.length) for (let j = 0; j + 11 < st.length; j += 12) if (st[j + 3] > 0) this._rain(st[j], st[j + 1], st[j + 9] > 0 ? 1e6 : st[j + 2], st[j + 10]);
     P.x = pl.x; P.y = pl.y; P.z = pl.z; P.alt = pl.y - this.map.solidAt(pl.x, pl.z); P.flying = !!pl.flying;
   }
+  _rain(x, z, r, k) { const A = this._air, R = A.rains; if (k > 0.05 && A.nRain < 5) { const j = A.nRain++ * 4; R[j] = x; R[j + 1] = z; R[j + 2] = r; R[j + 3] = Math.min(1, k); } }
   // How much of a creature's sight is left along a line over the ground: less through mist the line passes through
   // (by its thickness; not mist lifted over their heads) and in a called storm's rain (1: all of it)
   _thin(x0, z0, x1, z1) {
@@ -420,7 +420,7 @@ export class Folk {
       if (c.foeT > 0) c.foeT -= dt;
       const was = c.eye, dx = P.x - c.x, dz = P.z - c.z, d2 = dx * dx + dz * dz;
       const e = c.eye = d2 < near2 ? this._aware(c, P.x, py, P.z, big) : 0;
-      if (e) { c.sawT = 0; c.lastX = P.x; c.lastZ = P.z; if (c.village && c.K.person) c.village.seesT = 0; }
+      if (e) { c.sawT = 0; c.lastX = P.x; c.lastZ = P.z; if (c.village && c.K.person) { c.village.seesT = 0; c.village.lastX = P.x; c.village.lastZ = P.z; } }
       if (!c.K.person || c.knows) continue;
       // (gone from before its eyes, or there where no one was)
       if (leap && (was === 2 || e === 2)) { this._learn(c, leap.how); continue; }
@@ -499,7 +499,8 @@ export class Folk {
   _blames(c) {
     const v = c.village;
     if (c.K.person) return (c.knows || (!!v && v.knows)) && (c.sawT < BLAME.memory || (!!v && v.seesT < BLAME.memory));
-    return c.foeT > 0 || (c.eye > 0 && hyp(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close);
+    // (its foe while it perceives them; in the first second after the blow, whether it has them in view or not)
+    return (c.foeT > BLAME.foe - 1) || (c.eye > 0 && (c.foeT > 0 || hyp(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close));
   }
   // ... and whether a village does, for what befalls its houses and its livestock
   _villageBlames(v) { return v.knows && v.seesT < BLAME.memory; }
@@ -527,9 +528,11 @@ export class Folk {
   // at any time: during a frame or between two.
   happened(what) {
     const e = this._door;
+    if (!what || !Number.isFinite(what.x) || !Number.isFinite(what.z)) { const res = this._res; res.seen = 0; res.learned = 0; res.blamed = 0; return res; }
     e.x = what.x; e.z = what.z; e.r = what.r > 0 ? what.r : 0; e.kind = what.kind || 'strange'; e.s = 1;
     e.harm = what.harm > 0 ? what.harm : 0; e.fromPlayer = !!what.fromPlayer; e.hurt = what.hurt && what.hurt.length ? what.hurt : null;
-    e.x0 = what.x0 === undefined ? what.x : what.x0; e.z0 = what.z0 === undefined ? what.z : what.z0;
+    e.x0 = Number.isFinite(what.x0) ? what.x0 : what.x; e.z0 = Number.isFinite(what.z0) ? what.z0 : what.z;
+    if (!(e.r < 1e7)) e.r = 0;
     e.dx = 0; e.dz = 0; e.strike = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
     return this._react(e);
   }
@@ -550,7 +553,7 @@ export class Folk {
       if (s2 > 0.01) { let t = ((c.x - e.x0) * sx + (c.z - e.z0) * sz) / s2; t = t < 0 ? 0 : t > 1 ? 1 : t; qx = e.x0 + sx * t; qz = e.z0 + sz * t; }
       const dd = hyp(qx - c.x, qz - c.z);
       // (a bolt hurts whoever it falls on, whether they see it coming or not)
-      if (e.strike && dd < 4.5) { this._hurt(c, 0.6, true); if (rnd() < 0.6) c.heat = 1; this._knock(c, 0); }
+      if (e.strike && dd < 4.5 && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) c.heat = 1; this._knock(c, 0); }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
       if (c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) continue;
       const mine = c.hitBy === id, v = c.village;
@@ -562,7 +565,7 @@ export class Folk {
         // a pack it struck) has its foe
         // (an animal struck by it knows where the blow came from, whether it had the player in view or not)
         const saw = e.fromPlayer && (c.eye > 0 || (mine && !K.person));
-        if (saw) { if (K.person) { if (this._learn(c, e.why)) res.learned++; } else if (mine || (c.herd && c.herd.hitBy === id)) c.foeT = BLAME.foe; }
+        if (saw) { if (K.person) { if (this._learn(c, e.why)) res.learned++; } else if (mine || (c.herd && c.herd.hitBy === id && c.eye > 0)) c.foeT = BLAME.foe; }
         // done to it or to its own: on top of it, or one of its village hurt
         // (on top of it counts only for an aimed thing: weather over the whole land is on top of everyone)
         const blame = (mine || (!wide && dd < e.r + BLAME.on) || (!!v && v.hitBy === id)) && this._blames(c);
@@ -804,7 +807,7 @@ export class Folk {
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
-      eye: 0, sawT: 999, lastX: 0, lastZ: 0, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
+      eye: 0, sawT: 999, lastX: x, lastZ: z, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
     if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; c.t += c.chore ? 3 + rnd() * 6 : 0; }      // (busy from the start)
     this.creatures.push(c);
@@ -1400,7 +1403,9 @@ export class Folk {
     // (out of its senses just now: it makes for where it last saw or heard the player, and looks about there; it
     // does not strike at what it cannot perceive)
     if (c.eye === 0 && c.action !== 2) {
-      const lx = c.lastX - c.x, lz = c.lastZ - c.z, ld = hyp(lx, lz);
+      // (its own last sight of them, or its people's if theirs is newer: they call out where the player is)
+      const v = c.village, own = !v || v.lastX === undefined || c.sawT <= v.seesT;
+      const lx = (own ? c.lastX : v.lastX) - c.x, lz = (own ? c.lastZ : v.lastZ) - c.z, ld = hyp(lx, lz);
       if (ld < 2.5) { c.yaw += dt * 1.5; return [0, 0]; }
       c.yaw = lerpA(c.yaw, yawTo(lx, lz), Math.min(1, dt * 8));
       return [lx / ld * K.run * 0.8, lz / ld * K.run * 0.8];
@@ -1520,7 +1525,7 @@ export class Folk {
     for (const h of this.houses) { h.x -= dx; h.z -= dz; h.since = this._seq; }
     for (const s of this.shots) { s.x -= dx; s.z -= dz; s.since = this._seq; }
     for (const g of this.herds) { g.x -= dx; g.z -= dz; g.gx -= dx; g.gz -= dz; }
-    for (const v of this.villages) if (v.on) { v.lx -= dx; v.lz -= dz; if (v.fx !== undefined) { v.fx -= dx; v.fz -= dz; } }
+    for (const v of this.villages) if (v.on) { v.lx -= dx; v.lz -= dz; if (v.fx !== undefined) { v.fx -= dx; v.fz -= dz; } if (v.lastX !== undefined) { v.lastX -= dx; v.lastZ -= dz; } }
     this._pl.x -= dx; this._pl.z -= dz;
   }
   // Ages the villages' moods (call once a frame)
