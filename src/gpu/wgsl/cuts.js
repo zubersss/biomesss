@@ -473,13 +473,15 @@ const FACES_VS = lid => /* wgsl */`
 `;
 
 // The fades and tests both draws make alike, so the lid goes where the walls go. Returns how much of the face stands
-// here 0..1 (the caller discards by a 4 x 4 ordered dither).
+// here 0..1 (the caller discards where that is under dither()).
 const FACES_FADE = /* wgsl */`
 fn dither(p : vec2f) -> f32 {
-  // (the 4 x 4 Bayer matrix by bits, not a table indexed at run time: one fewer thing for a phone's compiler to choke on)
-  let i = vec2u(p) & vec2u(3u); let a = i.x ^ i.y;
-  let b = ((a & 1u) << 3u) | ((i.y & 1u) << 2u) | (a & 2u) | ((i.y & 2u) >> 1u);
-  return (f32(b) + 0.5) / 16.0;
+  // interleaved gradient noise, moved on each 1/30 s of the Sword's clock: a face letting go thins as an even fine grain
+  // that shimmers away, not as a fixed 4 x 4 grid of dots (review look-5). Both draws read the same clock in a frame,
+  // so the lid still goes where the walls go. (Plain float arithmetic: nothing indexed, nothing for a phone to choke on.)
+  let f = floor(fract(FU[0].x * (30.0 / 64.0)) * 64.0);       // (the 1/30 s step, 0..63)
+  let q = p + vec2f(5.588238 * f);
+  return fract(52.9829189 * fract(dot(q, vec2f(0.06711056, 0.00583715))));
 }
 fn looseAt(c : vec2i) -> bool { let l = textureLoad(tL, c, 0); return l.x + l.y > 0.3 && textureLoad(tS, c, 0).x < 0.25 && textureLoad(tX, c, 0).z < 0.5; }
 fn standing(v : VOut) -> f32 {
