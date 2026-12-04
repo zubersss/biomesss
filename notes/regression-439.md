@@ -8,7 +8,7 @@ its own worktree on port 8082. SwiftShader, 1204 x 540. src/ was not changed.
 | check | result |
 |---|---|
 | no-compile-marks.js (new), `&nofolk` | **pass**: 0 creations with no power, heat held (live true) and after Reset (live false); the wrapper sees the call made on purpose (131 s) |
-| no-compile.js, prairie | see the end (the last run) |
+| no-compile.js, prairie | **pass**: 0 creations in all 28 steps (526 s). No error lines in any log |
 | cost of 'pass: clouds', no marks, against 426 | close on the ground; **2x at 300 m over the prairie, 1.8x at 600 m over the snow** (table) |
 | clouds on the ground / fog | **600 m over the prairie start: the whole screen is cloud. Snow at 600 m: a flat grey ceiling across the upper half. Snow peaks rise into the cloud** (pictures) |
 
