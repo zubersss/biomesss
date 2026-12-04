@@ -144,3 +144,19 @@ that do not matter off): PASS.
 - A whole-map surge (r 1500) for 150 steps: nothing cut beyond 374 m from the aim (limit 390).
 - Rewind (kind 16, mode 2, r 60) for 60 steps: the sum of the cut over the map 733 -> 355 m (filling back).
 Not yet in that test (left to rest-ab and later runs): the desert's sand cover, sim.shift, a creek 1 km off.
+
+## Adversarial review of my own diff (one agent, read-only) and what I did
+It found nothing serious: no WGSL scope, uniformity, NaN or range fault; port 5 never cuts while the marks rest (a
+cut needs a kind-3 brush, which wakes them); the port 4 deviation can only trim water compared with today. Acted on:
+- Port 2, risk on the phone: with an approximate log2 just under a power of two, dither16's step can double and a
+  fading value round up past what was stored (a one-step rise, flicker). Now a fade is never stored above f0
+  (`if (tread <= f0.x) { treadS = min(treadS, f0.x); }`, the same for brushed). Two ALU, no load (f0 is loaded).
+- Port 4: in a world the shore weight dropped to 0 in one vertex step at the start of the 64 m blend band; it now
+  fades with (1 - wb).
+- Tests: rock-cut.js now really checks that nothing under 0.3 m of sand is cut (its header claimed it, the code did
+  not); grass-gusts.js now passes or fails (calm > 25 %, gusting > 18 %; before port 1 about 3 % and 1-3 %); the
+  rock-cut "no brush" step is labelled a sanity check (rest on/off agreement is rest-ab's).
+Noted, not changed: a standing player's brushed stamp is re-dithered each frame and flips between two adjacent f16
+values (invisible, and port 3 ignores clumps within 0.9 m of the foot); water sloping up to 4 cm per cell counts as
+level (see port 4 above: the cap keeps it within about 1 cm); shoreLevel loads the 4 depth texels fieldBilinear just
+read and outsideBy twice (cache-hot; sharing them would mean restructuring fieldBilinear, not worth the risk now).

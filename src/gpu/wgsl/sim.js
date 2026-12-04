@@ -2536,8 +2536,10 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   // (both fades take off less each step than a 16-bit float can hold near 1: plain rounding either keeps a print and a
   // trail for ever or takes a whole step off each time, as the GPU happens to round. So they are rounded at random, as
   // the ground's own fields are (dither16); what is left below 0.002 is let go to nothing)
-  var treadS = 0.0; if (tread > 0.002) { treadS = dither16(tread, cellRand(p, 71u)); }
-  var brushedS = 0.0; if (brushed > 0.002) { brushedS = dither16(brushed, cellRand(p, 72u)); }
+  // (and a fade never rounds up past what was stored: a GPU whose log2 is approximate can take a step twice too big
+  // just under a power of two)
+  var treadS = 0.0; if (tread > 0.002) { treadS = dither16(tread, cellRand(p, 71u)); if (tread <= f0.x) { treadS = min(treadS, f0.x); } }
+  var brushedS = 0.0; if (brushed > 0.002) { brushedS = dither16(brushed, cellRand(p, 72u)); if (brushed <= f0.w) { brushedS = min(brushedS, f0.w); } }
   textureStore(oFi, p, vec4f(treadS, hgt, vel, brushedS));
 }
 `;

@@ -345,10 +345,10 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   // water, a spreading flood and the first film of rain keep the cells' depth, faded in and out, never in one frame)
   var shore = vec3f(0.0);
   let lw = select(0.0, select(1.0 - k, 1.0, inst.z < 3.0), inst.z < 6.0);
-  if (lw > 0.0 && wb <= 0.0 && outsideBy(xz) <= 0.0) {
+  if (lw > 0.0 && wb < 1.0 && outsideBy(xz) <= 0.0) {
     let sl = shoreLevel(xz);
     let own = select(0.0, min(max(sl.x / max(sl.y, 1e-4) - h, 0.0), depth), sl.y > 1e-4);
-    shore = vec3f(sl.x, sl.y, sl.z * lw);
+    shore = vec3f(sl.x, sl.y, sl.z * lw * (1.0 - wb));      // (faded out over a world's 64 m blend to its coarse water)
     depth = mix(depth, own, shore.z);
   }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)

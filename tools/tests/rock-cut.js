@@ -25,7 +25,8 @@ for (let dz = -60; dz <= 60; dz += 2) for (let dx = -60; dx <= 60; dx += 2) {
 if (!spot) return { result: 'FAIL no bare slope found near the player' };
 const sx = (spot[0] + 0.5) * cell, sz = (spot[1] + 0.5) * cell;
 out.spot = [+sx.toFixed(1), +sz.toFixed(1)]; out.slope = +best.toFixed(3);
-// ---- 0. no water brush: nothing of the ground moves
+// ---- 0. no water brush: nothing of the ground moves (a sanity check only: with no brush the marks rest and the cut
+// cannot run; that rest on and off agree is rest-ab.js's to show)
 await h.run(60);
 const G1 = await h.read('G'); let gDiff = 0; for (let k = 0; k < G0.length; k++) if (G1[k] !== G0[k]) gDiff++;
 out.noBrushGChanged = gDiff; if (gDiff) fails.push('the ground moved with no water brush: ' + gDiff + ' cells');
@@ -47,6 +48,9 @@ for (let k = 0; k < n * n; k++) {
   if (d > 0.002 && pitNow && !pitBefore) pits++;
   for (const m of [k + 1, k + n]) if (Math.abs(E1[k * 4 + 1] - E1[m * 4 + 1]) > 3.6) cliff++;
 }
+// (in the desert: no cut where at least 0.3 m of sand lies on the ground)
+let sandCut = 0; for (let k = 0; k < n * n; k++) if (L0[k * 4] >= 0.3 && E1[k * 4 + 1] - Eb[k * 4 + 1] > 0.002) sandCut++;
+out.cutUnderSand = sandCut; if (sandCut) fails.push(sandCut + ' cells cut under 0.3 m of sand or more');
 Object.assign(out, { cutCells, deepest_m: +maxDown.toFixed(3), farthestCut_m: +farthest.toFixed(1), newPits: pits, cliffs: cliff });
 if (!(maxDown > 0.2)) fails.push('the pour cut no more than ' + maxDown.toFixed(3) + ' m (want > 0.2)');
 if (far) fails.push(far + ' cells cut beyond the pour\'s reach');

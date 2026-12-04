@@ -25,6 +25,9 @@ for (let k = 0; k < a.length; k += 16) {
 const m = L.reduce((s, v) => s + v, 0) / Math.max(L.length, 1);
 L.sort((x, y) => x - y);
 const pct = q => +L[Math.min(L.length - 1, Math.floor(q * L.length))].toFixed(3);
-return { wind: [+g.world.wind[0].toFixed(2), +g.world.wind[1].toFixed(2)], live, used: L.length, nan, mean: +m.toFixed(4),
+const calm = L.filter(v => v < 0.55 * m).length / L.length, gust = L.filter(v => v > 1.45 * m).length / L.length, fails = [];
+// (before port 1: about 3 % calm and 1-3 % gusting; after: about 34 % and 29 %)
+if (!(calm > 0.25)) fails.push('calm ' + calm.toFixed(3)); if (!(gust > 0.18)) fails.push('gusting ' + gust.toFixed(3)); if (nan) fails.push('NaN ' + nan);
+return { result: fails.length ? 'FAIL ' + fails.join('; ') : 'PASS', wind: [+g.world.wind[0].toFixed(2), +g.world.wind[1].toFixed(2)], live, used: L.length, nan, mean: +m.toFixed(4),
   calm: +(L.filter(v => v < 0.55 * m).length / L.length).toFixed(3), gust: +(L.filter(v => v > 1.45 * m).length / L.length).toFixed(3),
   max: +L[L.length - 1].toFixed(3), p5: pct(0.05), p50: pct(0.5), p95: pct(0.95) };
