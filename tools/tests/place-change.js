@@ -112,4 +112,6 @@ out.leaked = out.changes.reduce((s, c) => s + c.leaked, 0);
 out.ok = !out.places.some(p => p.problem) && out.places.length === 5 && out.places.every(p => p.govPlace === p.place && p.memory) &&
   want.every(p => out.keys.some(k => k.startsWith('biomesss.levels.' + p + '.'))) && out.keys.length === 4 && !!test && test.defaults &&
   out.changes.length === 4 && out.leaked === 0;
+// (?marks: every place must have been left with its marks live, or the run proved nothing about the map)
+if (MARKS && !out.places.every(p => p.marksLive)) { out.ok = false; out.marksNeverLive = out.places.filter(p => !p.marksLive).map(p => p.place); }
 return out;
