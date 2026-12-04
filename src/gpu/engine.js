@@ -995,6 +995,7 @@ export class Engine {
   }
 
   destroy() {
+    this.cuts?.destroy(); this.swordfx?.destroy?.(); this.cuts = this.swordfx = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy();
     // (the clouds' histories are an array, their noise an object: not caught by the sweep below)

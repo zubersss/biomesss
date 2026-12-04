@@ -347,7 +347,12 @@ const FACES_VS = lid => /* wgsl */`
     var y = 0.0;
     if (face == W_WALL) { y = select(fl, select(rm, rp, side > 0.0), k.y > 0.5); vo.top = select(rm, rp, side > 0.0); }
     else if (face == W_END) { y = select(fl, lidY, k.y > 0.5); vo.top = lidY; }
-    else if (face == W_FLOOR) { y = select(fl, max(fl, hc), o.carved && fl >= hc - 1.0); vo.top = lidY; }
+    else if (face == W_FLOOR) {
+      // (carved: the water standing in it is drawn at its surface, however deep; a dry loose core before the release
+      // keeps the cut floor)
+      let dc = fieldBilinear(tD, P(o, u, 0.0)).r;
+      y = select(fl, max(fl, hc), o.carved && (fl >= hc - 1.0 || dc > 0.05)); vo.top = lidY;
+    }
     else if (face == W_LINER) {
       let eu = dot(F.cam.xz - o.A, o.t); let ew = dot(F.cam.xz - o.A, o.l);
       if (!vertical) { y = max(fl + 0.05, pc.b.w); }
@@ -416,7 +421,7 @@ const FACES_VS = lid => /* wgsl */`
       let d2 = vec2f(cos(a0 + j2 * 0.3926991), sin(a0 + j2 * 0.3926991));
       corner = select(C + d2 * rad, C, mid2);
       let rimHere = select(surf(C + d2 * Rd), max(hc, rimLo), mid2);
-      if (face == W_FLOOR) { y = select(fl, max(fl, hc), carved && fl >= hc - 1.0); }
+      if (face == W_FLOOR) { y = select(fl, max(fl, hc), carved && (fl >= hc - 1.0 || fieldBilinear(tD, C).r > 0.05)); }
       else if (face == W_LINER) { y = max(fl + 0.05, pc.b.w); }
       else { y = rimHere; }
       vo.top = rimHere; vo.lip = C + d2 * (Rd + 0.75);
@@ -488,7 +493,10 @@ fn standing(v : VOut) -> f32 {
     let sw = rec(ri, 3).x;
     if (abs(sw) < 6.2831) { var a = atan2(o.y, o.x) - r2.w; if (sw < 0.0) { a = -a; } a = a - floor(a / 6.2831853) * 6.2831853; if (a > abs(sw)) { return 0.0; } }
     // (read smoothly, so the shelf's edge where the slope meets the plane is a clean line, not the cells' steps)
-    return select(0.0, 1.0, fieldBilinear(tGround, v.world.xz).r > y + 0.1 && fieldBilinear(tH, v.world.xz).r <= y + 0.1);
+    // (the plane's depth is kept in E.y, a half float: deep cuts round H above y by up to half its step, so the
+    // tolerance grows with the depth cut)
+    let g0 = fieldBilinear(tGround, v.world.xz).r;
+    return select(0.0, 1.0, g0 > y + 0.1 && fieldBilinear(tH, v.world.xz).r <= y + max(0.1, (g0 - y) / 1024.0 + 0.02));
   }
   if (kind == P_ARC || kind == P_EDGE) {
     let y = r1.z;
@@ -565,6 +573,11 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
   let r1 = rec(ri, 1); let r2 = rec(ri, 2); let r3 = rec(ri, 3);
   let flags = u32(r2.x + 0.5); let age = FU[0].x - r2.y;
   let pxY = fwidth(v.world.y); let pxR = fwidth(length(v.world.xz - rec(ri, 0).xy));     // (derivatives first, in uniform flow)
+  // (a level cap's two radial edges: the distance to each ray, not to the whole line through the centre)
+  let oc = v.world.xz - rec(ri, 0).xy;
+  let ce0 = vec2f(cos(r2.w), sin(r2.w)); let ce1 = vec2f(cos(r2.w + r3.x), sin(r2.w + r3.x));
+  let de0 = length(oc - ce0 * max(dot(oc, ce0), 0.0)); let de1 = length(oc - ce1 * max(dot(oc, ce1), 0.0));
+  let pxE0 = fwidth(de0); let pxE1 = fwidth(de1);
   if (standing(v) <= dither(v.pos.xy)) { discard; }
   let view = normalize(F.cam.xyz - v.world); let dist = distance(F.cam.xyz, v.world);
   var rimCol = FU[2].rgb;
@@ -590,14 +603,10 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
       c = rockAt(y) * (0.92 + 0.08 * sin(length(o) * 9.0 + hash1(floor(length(o) * 0.5)) * 6.0));
     }
     // the rim: a one-pixel line at the sector's edge
-    let px = pxR;
-    var edge = abs(length(v.world.xz - rec(ri, 0).xy) - r1.x);
-    if (abs(r3.x) < 6.2831) {
-      let o = v.world.xz - rec(ri, 0).xy;
-      let e0 = vec2f(cos(r2.w), sin(r2.w)); let e1 = vec2f(cos(r2.w + r3.x), sin(r2.w + r3.x));
-      edge = min(edge, min(abs(dot(o, vec2f(-e0.y, e0.x))), abs(dot(o, vec2f(-e1.y, e1.x)))));
-    }
-    if (edge < px * 1.2) { c = rimCol; }
+    // (each edge measured in its own pixels: the arc by the radial rate, each radial edge by its own distance's rate)
+    var rim = abs(length(oc) - r1.x) < pxR * 1.2;
+    if (abs(r3.x) < 6.2831) { rim = rim || de0 < pxE0 * 1.2 || de1 < pxE1 * 1.2; }
+    if (rim) { c = rimCol; }
   } else if (isVoid) {
     c = vec3f(0.0);
   } else {
