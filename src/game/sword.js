@@ -16,7 +16,7 @@ export const V_TYPE = 0, V_REC = 1, V_KIND = 2, V_REALM = 3, V_X0 = 4, V_Z0 = 5,
 // sword light (sword.fx: MAX_FX instances of FX floats: kind, age 0..1, realm, width | p0 xyz, - | p1 xyz, - | p2 xyz, seed)
 // (FX_ARC: a level band at height p0.y about p0.xz, radius p1.x, start bearing p1.y, signed sweep p1.z, width p2.x)
 export const FX_SLASH = 0, FX_PHANTOM = 1, FX_RING = 2, FX_FLYING = 3, FX_RIFT = 4, FX_TIME = 5, FX_HALFRIM = 6,
-  FX_TRAIL = 7, FX_SPARKS = 8, FX_ARC = 9;
+  FX_TRAIL = 7, FX_SPARKS = 8, FX_ARC = 9, FX_AIM = 10;      // (FX_AIM: the aim in the air's ring, facing the eye: main.js)
 // the figure's swing kinds (sword.pose[2]); realm II plays 1, 2, 3 and 7 at 1.5 x; 9 and 10 are realm II's own
 export const SWING_NONE = 0, SWING_CHOP = 1, SWING_SWEEP = 2, SWING_THRUST = 3, SWING_DASH = 4, SWING_SHEATHE = 5,
   SWING_GUARD = 6, SWING_GUIDE = 7, SWING_FLOAT = 8, SWING_TEAR = 9, SWING_STILL = 10;

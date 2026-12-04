@@ -138,13 +138,25 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     w = c + (dir * side + vec3f(0.0, 0.25 * (side + 1.0), 0.0)) * hw;
     o.q.w = reveal;
     light = 1.0 - smoothstep(0.4, 1.0, age);
+  } else if (kind == 10u) {
+    // the aim in the air (air-aim): a ring facing the eye at p0, radius p1.x but never under 14 px across, its band
+    // about 3 px, so that it reads from any side (a level ring is a line seen from beside a cloud)
+    let d = distance(F.cam.xyz, P0.xyz);
+    let R = max(P1.x, d * F.misc.w * 7.0);
+    let a = t * 6.2831853; let rd = F.camRight.xyz * cos(a) + F.camUp.xyz * sin(a);
+    let hw = max(width * 0.5, d * F.misc.w * 1.6);
+    w = P0.xyz + rd * (R + side * hw);
+    light = 1.0;
   } else {
     return off();
   }
-  // behind a cloud the light is hidden as the land is; far off it sinks into the air
+  // behind a cloud the light is hidden as the land is (not the aim's ring: it stands on the cloud); far off it sinks
+  // into the air
   let dist = distance(F.cam.xyz, w);
-  let cb = cloudsBetween(w, dist);
-  light *= (1.0 - cb.a) * (1.0 - smoothstep(0.35, 1.0, dist / max(F.skyMid.w, 1000.0)));
+  if (kind != 10u) {
+    let cb = cloudsBetween(w, dist);
+    light *= (1.0 - cb.a) * (1.0 - smoothstep(0.35, 1.0, dist / max(F.skyMid.w, 1000.0)));
+  }
   o.pos = F.viewProj * vec4f(w, 1.0);
   o.col = vec4f(col, light);
   o.uv = vec2f(t, side);
@@ -174,6 +186,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
       return vec4f((body * (0.5 + 0.5 * (1.0 - up)) * (1.0 - 0.6 * up) + wc * core * 2.6) * L, L * select(0.06, 0.18, first) * (1.0 - up));
     }
     case 2u: { let a = 1.0 - x; return vec4f(col * a * a * 2.5 * L, 0.0); }
+    case 10u: { let a = 1.0 - smoothstep(0.55, 1.0, x); return vec4f((col * 0.9 + vec3f(1.1)) * a * L, 0.0); }      // the aim's ring
     case 3u: {
       if (v.q.w < 0.5) { let a = 1.0 - smoothstep(0.2, 1.0, x); return vec4f((vec3f(0.35) * a + col * 1.7 * a) * L, L * a * 0.3); }
       let a = 1.0 - x; return vec4f(col * a * a * 1.4 * L, 0.0);

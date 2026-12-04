@@ -21,7 +21,7 @@ import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSe
 import { Folk } from './game/folk.js';
 import { HazeFloor } from './game/air.js';
 import { airAim } from './game/airaim.js';
-import { FX_RING } from './game/sword.js';
+import { FX_AIM } from './game/sword.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -510,9 +510,9 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
-  // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
+  // (the aim in the air, marked: a ring of the Sword's light facing the eye at the point, as wide as the power's area; the
   // Sword's light pipeline, made at load, draws it, so nothing new is made)
-  if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
+  if (airPoint.on && sword._fxNow) sword._fxNow(FX_AIM, 0, swordOn ? 2 : 1, 0, airPoint.x, airPoint.y, airPoint.z, Math.max(4, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
   // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
