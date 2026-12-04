@@ -674,6 +674,7 @@ export class Sim {
       if (!got || !got.data) continue;
       const r = { i0: a * C, j0: b * C, w: C, h: C };
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
+      this.lastKept?.push(r.i0, r.j0, got.at);       // (the Sword's cuts re-bake a kept piece only for records made after it was kept)
       this.restored = (this.restored || 0) + 1;
     }
     this.wake?.();
