@@ -1,4 +1,4 @@
-import { FRAME, SKY } from './common.js';
+import { FRAME, SKY, CLOUD_DIP } from './common.js';
 import { PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
 import { SKY_PASS } from './terrain.js';
 // (the main sky's look under bent time, taken from its own shader so that the two skies always agree)
@@ -25,13 +25,26 @@ ${TIME_SKY}
   let a = F.invViewProj * vec4f(v.ndc, 0.95, 1.0); let b = F.invViewProj * vec4f(v.ndc, 0.9, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   var cl = vec4f(0.0, 0.0, 0.0, 1.0);
+  var edge = 0.0;
   let pc = F.picVP * vec4f(dir, 0.0);
   if (pc.w > 1e-4) {
     let nd = pc.xy / pc.w;
-    let edge = 1.0 - smoothstep(0.85, 1.0, max(abs(nd.x), abs(nd.y)));
+    edge = 1.0 - smoothstep(0.85, 1.0, max(abs(nd.x), abs(nd.y)));
     if (edge > 0.0) {
       let uv = min(vec2f(nd.x * 0.5 + 0.5, 0.5 - nd.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
-      cl = mix(vec4f(0.0, 0.0, 0.0, 1.0), skyPicSmooth(uv, 0), edge);
+      cl = skyPicSmooth(uv, 0);
+    }
+  }
+  // where the main eye's picture does not reach (a turned pair looks elsewhere), the clouds as a flat layer: how much
+  // sunlight the clouds over the layer's floor let through there (their shadow map, a map round the eye), lit as the
+  // sky is lit, fading with distance
+  if (edge < 1.0 && dir.y > 0.02) {
+    let t = (F.sky[3].x - ${CLOUD_DIP}.0 - F.cam.y) / dir.y;
+    let uv = (F.cam.xz + dir.xz * t + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+    if (t > 0.0 && all(uv > vec2f(0.0)) && all(uv < vec2f(1.0))) {
+      let cover = (1.0 - textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r) * (1.0 - smoothstep(5000.0, 11000.0, t));
+      let lit = (F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyHorizon.rgb * 0.45 + F.skyTop.rgb * 0.1) * mix(1.05, 0.62, cover);
+      cl = mix(vec4f(lit * cover, 1.0 - cover), cl, edge);
     }
   }
   return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);

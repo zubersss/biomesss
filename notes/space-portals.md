@@ -94,3 +94,55 @@ stepping through), a blend (no gain), a cube or panorama (no parallax, dearer), 
 Estimate (to measure): +1 pass, +3 draws and the oval; 60-150 pieces at 40 m; pixels at most 0.56 of the oval's,
 capped at 0.16 MP; about 0.3-0.8 ms on the phone at 40 m, near break-even at 10 m (the main pass skips what the
 oval hides).
+
+## Report (branch ccr-b27f577a-uc4k9k-space-portals)
+
+### What it does, in plain words
+- **Upright doorways.** A Space portal is now an upright oval, 2.2 times as tall as it is wide, its foot a little
+  sunk into the ground. A held one faces you. A slid pair: the way in faces you, the way out faces the way you slid
+  (straight away: the same way, so walking through keeps your heading; sideways: turned a quarter). Made one by one,
+  each faces you as you stood when you made it.
+- **Passing through.** Walk or fly into the front of either oval and you come out of the front of the other, turned
+  by the difference in their facings, at your speed, at your height over the ground. Nothing passes through the back
+  (from behind it is a dim swirl inside the ring) and nothing while you are still holding the portal. A jump that
+  lands past the plane (a blink, a throw: more than 6 m in a frame) is not a passage. The same holds for folk and
+  animals (each keeps its side of each doorway), thrown things, blown particles, bolts aimed at a doorway's foot and
+  mist puffs. Water and sand still go through a disk at the way in's foot and come out at the way out's.
+- **The camera** follows without a jump. Close behind you, it is carried with you. Further back, it keeps following
+  where you would be on its side until its own eye crosses the doorway's plane, and is carried then (meanwhile you
+  are seen through the oval). If the doorways change, close, or you blink meanwhile, it snaps behind you, facing
+  your way.
+- **Seeing through.** Inside the oval you see what is on the other side from the eye carried through the pair, with
+  parallax, lit and fogged as there: the land and water (coarser), far land, sky, the sun, bent-time's tint, mist
+  banks, and the clouds (from the main eye's cloud picture where it reaches; elsewhere, for a turned pair, a flat
+  cloud layer from the clouds' shadow map), and your own figure. Not drawn through it: grass, flowers, trees (forests
+  as painted crowns only), houses, folk, animals and particles. A single unlinked portal shows a swirl; the rim stays
+  a ring of light. A doorway under ~32 px tall or over 300 m away shows the swirl.
+- **The folk** see you step through ("They saw you step through a doorway in the air") or vanish and reappear far off.
+
+### How the view is made, and what it costs
+One more render pass, before the main picture: the land (its own level-of-detail choice, half the main picture's
+first range), the player's figure, and a sky, into a texture made at load (half the picture's size), at 0.75 of the
+oval's on-screen size and cropped to its box, with the near plane slanted onto the way out. The ovals are drawn first
+in the main pass and write depth, so nothing behind them is shaded.
+
+Counts on the software GPU, prairie, 1204 x 540, a pair with 12 m half-width, after the merge with build 674:
+
+| | passes | draws | triangles | view (px) | land pieces in view |
+|---|---|---|---|---|---|
+| no doorway | 4 | 69 | 654k | - | - |
+| way in at 10 m | 5 | 74 | 684k | 482 x 216 | 55 |
+| way in at 40 m | 5 | 73 | 657k | 169 x 163 | 47 |
+| oval filling the screen | 5 | 79 | 771k | 482 x 216 | 112 |
+| filling, governor step 1 (x0.5, land coarser) | 5 | 79 | - | 321 x 144 | 80 |
+| filling, governor step 2 (swirl) | 4 | 76 | - | - | 0 |
+
+Milliseconds: the software GPU takes 4.5 to 12 s a frame and swings more between runs than the doorway adds, so it
+cannot give ms; the view has its own GPU stopwatch slot ('pass: portal view', counted with the picture in the
+benchmark) for the phone to read. Estimate for the phone: the extra pass draws at most 0.10 MP (half the picture's
+pixels or less) with 50-110 land pieces and no plants: about 0.3-0.8 ms with an oval in view, partly paid back by
+the main pass skipping what the oval hides.
+
+The governor's knob `portals` (src/core/knobs.js): smaller view (x0.5) with coarser land, then a plain swirl. It is
+ranked only while a view is actually seen, and then as the cheapest loss of all, so the view through is shed before
+anything else visible (tools/tests/governor.test.mjs checks that the first step kept is the portals').
