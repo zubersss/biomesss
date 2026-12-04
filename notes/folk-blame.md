@@ -88,7 +88,7 @@ the player's body, it calls the door with `fromPlayer: true`.
 
 ## Tests
 
-- tools/tests/folk-blame.test.mjs (node, made-up creatures): 85 checks, all pass. Awareness (street, back turned,
+- tools/tests/folk-blame.test.mjs (node, made-up creatures): 88 checks, all pass. Awareness (street, back turned,
   hill, house, mist, knocked out, frozen, dark), flight seen and unseen, word spreading and lasting while away, Reset,
   blink, portal, 13 cast forms with the real powers, lightning without and after proof, house fire, animals, the door,
   losing the player, greeting, whole-map weather.
@@ -99,11 +99,25 @@ the player's body, it calls the door with `fromPlayer: true`.
 
 ## Costs
 
-PENDING
+CPU only: no pass, draw, shader, texture or upload is added or changed.
+- folk.update in node (tools/tests/folk-cost.mjs: 15 people, 36 animals, 9 houses, a scripted storm, mist and
+  flight; repeatable random): before (25e0df7) calm 0.040-0.045 ms a frame, under the powers 0.110-0.130 ms; after,
+  on an idle machine, calm 0.039-0.052 ms, under the powers 0.094-0.116 ms. (Later runs with a browser busy beside
+  them: 0.06-0.10 / 0.18-0.27 ms for both the previous commit and the head, alternating: noise.) At the end of the
+  scripted powers: before 8 hostile, after 0 hostile (15 fleeing): nobody blames the player for a storm and mist.
+- bench-dry costs (build 485): page work mean 0.26 ms, p95 0.50 ms; folk 0.15 / 0.20 ms, folk fill 0.07 / 0.10 ms;
+  frames 6748, none over 50 ms; drawing passes 4, draw calls 68, triangles 705k; errors: none; "costs check: ok".
+- Rehearsals (build 488, head 7785881): prairie, snow, desert: each "errors: none".
+- No garbage per frame: happenings are pooled (32), the door's result object is reused, no closures in update
+  (the review caught one; fixed).
 
 ## Pictures
 
-PENDING
+tools/tests/folk-blame.js, prairie, 1204 x 540 (small copies in notes/folk-blame/):
+- unknown.jpg: the player stands 40 m off a village in plain view; the nearest house is set alight. People run and
+  hide (the white "!" of fright); nobody turns on the player, no news line.
+- flew.jpg: the player flies up 7 m before them; they stop and stare; the village knows (news line).
+- known.jpg: down again, another house set alight: the red marks of the angry, a spear thrown at the player.
 
 ## Risks
 
@@ -113,4 +127,6 @@ PENDING
 
 ## Not finished
 
-PENDING
+- Pictures only in the prairie and only of the village scene (the package changes no drawing; the desert and snow
+  villages run the same code).
+- The Sword's own cut function (the Sword packages): the door is ready for it.
