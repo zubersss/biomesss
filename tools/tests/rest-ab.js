@@ -28,6 +28,10 @@ const restoreWorld = () => { g.world.time = world0.time; g.world.wind = [...worl
 
 // ---- the scenarios: each starts from sim.reset(); `run` steps the simulation, `cast` sets brush 0
 const B = (o) => { h.clearBrushes(); if (o) h.brush(0, o); };
+// the powers' rain or snow from the sky, as game/powers.js _skyFall gives it: slot 3 of world.sky.storms and its fall
+// (m/s); no arguments: none
+const R = (x, z, r, fall, call = 1) => { const st = g.world.sky.storms, fl = g.world.sky.falls; if (!st || !fl) return; st.fill(0, 36, 48); fl[3] = 0;
+  if (r) { st[36] = x; st[37] = z; st[38] = r; st[39] = Math.max(call, 0.01); st[46] = call; st[47] = 1; fl[3] = fall; } };
 const run = async k => { await h.run(steps(k)); };
 const SC = {
   dry: async () => { await run(26); },
@@ -47,13 +51,13 @@ const SC = {
   off: async () => { await run(6); sim.off.add('water depth'); sim.off.add('ground state'); await run(6); sim.off.delete('water depth'); sim.off.delete('ground state'); await run(14); },
   sched: async () => { const k0 = sim.wantSchedule; sim.setSchedule((k0 + 2) % 3); await run(12); B({ kind: 3, x: drySpot[0], z: drySpot[1], r: 12, s: 2 }); await run(6); B(); sim.setSchedule(k0); await run(14); },
   shift: async () => { await run(8); sim.shift(384, 0); await run(16); },
-  // the wide water and ice: rain from the sky over 300 m and over the whole map (a brush of kind 7: it reaches the
-  // ground through the sky's rain map, every 4th step), a flood driven across 300 m, a freeze of 400 m (thin ice on
-  // the land, snow falling in it)
-  skyRain: async () => { B({ kind: 7, x: drySpot[0], z: drySpot[1], r: 300, s: 0.02 }); await run(12); B(); await run(14); },
-  skyRainAll: async () => { B({ kind: 7, x: size / 2, z: size / 2, r: 1e5, s: 0.006 }); await run(12); B(); await run(14); },
+  // the wide water and ice: rain from the sky over 300 m and over the whole map (slot 3 of the sky's storm list and
+  // its fall, as the Water's rain is given: it reaches the ground through the sky's rain map, every 4th step), a
+  // flood driven across 300 m, a freeze of 400 m (thin ice on the land, snow falling in it: the snow by the same slot)
+  skyRain: async () => { R(drySpot[0], drySpot[1], 300, 0.02); await run(12); R(); await run(14); },
+  skyRainAll: async () => { R(size / 2, size / 2, 1e5, 0.006); await run(12); R(); await run(14); },
   flood: async () => { B({ kind: 3, x: wetSpot[0], z: wetSpot[1], r: 300, s: 0.02, dx: 0.45, dz: 0 }); await run(12); B(); await run(14); },
-  wideIce: async () => { B({ kind: 5, x: wetSpot[0], z: wetSpot[1], r: 400, s: 0.3, mode: 1, last: 0.06, y: 2 }); await run(12); B(); await run(14); },
+  wideIce: async () => { B({ kind: 5, x: wetSpot[0], z: wetSpot[1], r: 400, s: 0.3, mode: 1, last: 0.06, y: 2 }); R(wetSpot[0], wetSpot[1], 400, 0.0011, 0.3); await run(12); B(); R(); await run(14); },
 };
 const want = (q.get('ab') || Object.keys(SC).join(',')).split(',').filter(s => SC[s]);
 if (!g.stream) { const i = want.indexOf('shift'); if (i >= 0) want.splice(i, 1); }

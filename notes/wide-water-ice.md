@@ -53,7 +53,7 @@ sets it now).
 - **Water tapped**: a burst as before. Wider, a short cloudburst (up to 4 s).
 - **Ice held still**: up to 50 m it freezes as before. Wider, the cold spreads over the area. Water ices over (thick
   on water, thin on land: about 17 cm of ice at 300 m and a few centimetres from about 500 m up), the ground frosts
-  to 0 C, plants frost, and snow falls (from about 200 m wide at full).
+  to 0 C (plants frost, as the recovered work has it: not checked in a picture), and snow falls (from about 200 m wide at full).
 - **Ice slid**: an ice wall. Wider, a long wall as long as the area (1500 m at most), 30 m thick and 12 m high.
 - **Ice tapped**: a burst of ice. Wider, a cold snap of a couple of seconds.
 
@@ -65,7 +65,7 @@ Counted:
 | SKY2D per column (96 x 96, every 4th frame) | the recovered work: a loop over the 8 brushes, 4 areaOf each for kind 7 and 5 | 4 flat areaOf (the four slots), no loop |
 | Sim uniforms | storms (16) | + falls (4 floats) |
 | CPU per frame | | `_skyFall`: one pass over the 8 brushes, no allocation |
-| water stages | a 50 m pour wakes the tiles under it | a whole-map rain wakes every water tile while it falls and the water runs (as the weather's own rain over the whole map would); 300 m: about 25 of the window's tiles |
+| water stages | a 50 m pour wakes the tiles under it | a whole-map rain wakes every water tile while it falls and the water runs (as the weather's own rain over the whole map would); 300 m: only the tiles under it |
 | particles | the rain streaks follow the sky map | the same, up to the particle budget (25k drops seen in view) |
 
 Risks for the phone: a whole-map rain or freeze makes the water, ground and particle stages work everywhere for as
