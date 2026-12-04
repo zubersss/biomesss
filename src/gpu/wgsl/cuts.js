@@ -229,10 +229,10 @@ var<private> vo : VOut;
 var<private> quadN : vec3f;
 // A quad's corner for this vertex: the two triangles of corners (0,0) (1,0) (0,1) and (1,0) (1,1) (0,1), in the
 // other order when the corners turn the wrong way about the face's normal seen from its front (flip).
+// (the two orders packed two bits a corner, 0 2 1 1 2 3 flipped and 0 1 2 1 3 2 not, read by shifting: no array
+// indexed by the vertex, which phone compilers turn into scratch memory or refuse)
 fn cornerOf(c : u32, flip : bool) -> vec2f {
-  var k = c;
-  var tf = array<u32, 6>(0u, 2u, 1u, 1u, 2u, 3u); var tn = array<u32, 6>(0u, 1u, 2u, 1u, 3u, 2u);
-  if (flip) { k = tf[c]; } else { k = tn[c]; }
+  let k = (select(2916u, 3672u, flip) >> (2u * c)) & 3u;
   return vec2f(f32(k & 1u), f32(k >> 1u));
 }
 // does an upright face from a to b (seen in the ground plane) turn its front toward n? A level one with edges e1, e2 toward n.y?
