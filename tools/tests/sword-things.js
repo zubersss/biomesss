@@ -277,14 +277,17 @@ if (want('cost')) {
   const P = E.plants, q0 = P.cutStats.queued;
   ev({ kind: 0, x0: g.player.x, z0: g.player.z - 10, x1: g.player.x + 1, z1: g.player.z + 10, half: 7.5, y: 1e4, flags: 8 });
   // (once to warm the code up, then measured on a second line 60 m on)
-  P.cutTrees(sw, map, 1 / 30); sw.nEvents = 0; for (let i = 0; i < 40; i++) P.cutTrees(sw, map, 1 / 30);
+  const coldMs = time(() => P.cutTrees(sw, map, 1 / 30), 1); sw.nEvents = 0; let coldWorst = coldMs; for (let i = 0; i < 40; i++) coldWorst = Math.max(coldWorst, time(() => P.cutTrees(sw, map, 1 / 30), 1)); out.coldEventMs = coldMs; out.coldWorstMs = coldWorst;
   ev({ kind: 0, x0: g.player.x + 60, z0: g.player.z - 10, x1: g.player.x + 61, z1: g.player.z + 10, half: 7.5, y: 1e4, flags: 8 });
   const tFind = time(() => P.cutTrees(sw, map, 1 / 30), 1); sw.nEvents = 0;
   const tNext = time(() => P.cutTrees(sw, map, 1 / 30), 1);
   let frames = 0;
   let worst = Math.max(tFind, tNext); const per = [];
-  while ((P._qN > 0 || P._scans.some(S => S.on)) && frames < 400) { const t0 = performance.now(); P.cutTrees(sw, map, 1 / 30); const d = performance.now() - t0; worst = Math.max(worst, d); if (per.length < 12) per.push(+d.toFixed(2)); frames++; }
-  out.worstFrameMs = +worst.toFixed(2); out.perFrameMs = per;
+  // (a control: the same moments, a fixed small piece of plain work that allocates nothing; pauses of the page show in
+  // it as much as in the trees' work)
+  let ctrl = 0, acc = 0; const control = () => { const t0 = performance.now(); for (let i = 0; i < 20000; i++) acc += Math.sqrt(i); ctrl = Math.max(ctrl, performance.now() - t0); };
+  while ((P._qN > 0 || P._scans.some(S => S.on)) && frames < 400) { control(); const t0 = performance.now(); P.cutTrees(sw, map, 1 / 30); const d = performance.now() - t0; control(); worst = Math.max(worst, d); per.push(d); frames++; }
+  per.sort((a, b) => a - b); out.medianFrameMs = per.length ? +per[per.length >> 1].toFixed(2) : 0; out.worstFrameMs = +worst.toFixed(2); out.controlWorstMs = +ctrl.toFixed(2); out.frames = frames; 
   const tIdleTrees = time(() => P.cutTrees(sw, map, 1 / 30), 60);
   await h.show(2);
   out.cost = { folkUpdateMs: { noHalves: idle, cutFrame: tCut, with48Halves: full }, fillMs: fillT, prepareCutMs: prepT, halves: halves(), twinsDrawn: Array.from(E.folk._cutN),

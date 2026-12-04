@@ -607,11 +607,14 @@ export const PLANTS_CUT = plantsCut(PLANTS);
 const MAX_CUT_TREES = 512, MAX_STUMPS = 4096, MAX_HIDDEN = 8192, NEW_A_FRAME = 256, QUEUE = 16384, Q = 14, PIECE = 20;
 // (the plants' search and the hits taken get at most these milliseconds a frame between them; the rest waits)
 const SEARCH_MS = 0.5, TAKE_MS = 0.4;
+// (and at most this many plants tested and chunks passed over a frame, whatever the clock says: a first run, before
+// the code is warm, is several times slower than the clock's box allows for)
+const SEARCH_MOST = 1500, TAKE_MOST = 64;
 const FALL = 1.48, FALL_T = 1.6;
 const newCutTree = () => ({ on: false, born: 0, ki: 0, i: -1, ax: 0, az: 0, y: 0, size: 1, own: 0, alive: 1, mask: 3,
   pl: new Float64Array(4), pl2: [new Float64Array(4), new Float64Array(4)], fa: new Float64Array(2), yp: new Float64Array(2),
   t: 0, delay: 0, tx: new Float64Array(2), tz: new Float64Array(2), kt: new Float64Array(2), kx: new Float64Array(2), kz: new Float64Array(2),
-  falls: new Uint8Array(2), drop: new Float64Array(2), rw: 0, bl: 0 });
+  falls: new Uint8Array(2), drop: new Float64Array(2), rw: 0, bl: 0, still: false });
 const hypP = (a, b) => Math.sqrt(a * a + b * b);
 
 export class Plants {
@@ -863,6 +866,16 @@ export class Plants {
         S.ki = 0; S.c = 0; S.i = -1; S.on = true; S.wx = (this.engine.worldPos || [0, 0])[0]; S.wz = (this.engine.worldPos || [0, 0])[1];
       }
     }
+    // (behind the loading screen, while the Sword warms up: the search run once on a stroke that can cut nothing, its
+    // top far under the land, so that the first real stroke finds the code ready rather than slow and cold)
+    if (sword && sword.warm > 0 && !this._searchWarm) {
+      this._searchWarm = true;
+      const S = this._warmScan || (this._warmScan = { ev: new Float32Array(EV), ki: 0, c: 0, on: true, wx: 0, wz: 0, i: -1 }), e = S.ev, M = map.size || 2048;
+      e.fill(0); e[V_TYPE] = E_CUT; e[V_X0] = 0; e[V_Z0] = 0; e[V_X1] = M; e[V_Z1] = M; e[V_HALF] = 1; e[V_Y] = -1e6;
+      const wp = this.engine.worldPos; S.wx = wp ? wp[0] : 0; S.wz = wp ? wp[1] : 0; S.ki = 0; S.c = 0; S.i = -1; S.on = true;
+      this._deadline = performance.now() + 50; this._work = 1e9;
+      this._findHits(S, map, 1e9); this._knockPieces(e, 0); S.on = false;
+    }
     this._scan(map);
     if (searchOnly) return;                 // (tests: only the search, so that hits wait in the queue)
     this._takeQueue(map);
@@ -889,7 +902,7 @@ export class Plants {
   // the events' searches, oldest first, SCAN_A_FRAME plants (and chunks passed over) a frame
   _scan(map) {
     const wp = this.engine.worldPos || [0, 0];
-    this._deadline = performance.now() + SEARCH_MS;
+    this._deadline = performance.now() + SEARCH_MS; this._work = SEARCH_MOST;
     for (let n = 0; n < this._scans.length; n++) {
       const S = this._scans[(this._scanHead + n) % this._scans.length]; if (!S.on) continue;
       // (the window moved since it began: its event moves with it, and it starts over on the new places; what it
@@ -911,13 +924,13 @@ export class Plants {
       const K = this.kinds[ki], tree = K.reach > 1000; if (!tree && !bushes) continue;
       const ch = K.chunks;
       for (let c = S.c; c < ch.length / 4; c++) {
-        if (performance.now() > this._deadline) { S.c = c; return 0; }
+        if (--this._work <= 0 || performance.now() > this._deadline) { S.c = c; return 0; }
         if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach) continue;
         const a = ch[c * 4], e = a + ch[c * 4 + 1];
         // (a big chunk of small plants is searched in parts: S.i is where it stopped)
         if (S.i < a || S.i > e) S.i = a;
         for (let i = S.i; i < e; i++) {
-          if (((i - a) & 255) === 255 && performance.now() > this._deadline) { S.c = c; S.i = i; return 0; }
+          if (--this._work <= 0 || (((i - a) & 31) === 31 && performance.now() > this._deadline)) { S.c = c; S.i = i; return 0; }
           const size = D[i * 4 + 2]; if (size <= 0) continue;
           const x = D[i * 4], z = D[i * 4 + 1];
           if (tree) {
@@ -954,7 +967,7 @@ export class Plants {
   _takeQueue(map) {
     const Qu = this._queue, D = this._data, wp = this.engine.worldPos || [0, 0];
     let taken = 0; const until = performance.now() + TAKE_MS;
-    while (this._qN > 0 && taken < NEW_A_FRAME && ((taken & 3) !== 3 || performance.now() < until)) {
+    while (this._qN > 0 && taken < Math.min(NEW_A_FRAME, TAKE_MOST) && performance.now() < until) {
       const j = this._qHead * Q; this._qHead = (this._qHead + 1) % QUEUE; this._qN--;
       const ki = Qu[j]; let i = Qu[j + 1], c = Qu[j + 3];
       // (found before the window moved: found again by its place in the world)
@@ -977,7 +990,7 @@ export class Plants {
       let nx = Qu[j + 4], ny = Qu[j + 5], nz = Qu[j + 6], d = Qu[j + 7];
       if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }          // (the top on the side the normal points to)
       T.pl[0] = nx; T.pl[1] = ny; T.pl[2] = nz; T.pl[3] = d; T.pl2[0].fill(0); T.pl2[1].fill(0);
-      T.t = 0; T.delay = 0.25 + Qu[j + 10]; T.mask = 3; T.rw = 0; T.bl = 0;
+      T.t = 0; T.delay = 0.25 + Qu[j + 10]; T.mask = 3; T.rw = 0; T.bl = 0; T.still = false;
       for (let p = 0; p < 2; p++) { T.tx[p] = 0; T.tz[p] = 0; T.kt[p] = -1; T.drop[p] = 0; }
       const r = 0.16 * size;
       if (ny <= 0.3) {
@@ -1025,10 +1038,14 @@ export class Plants {
   }
   // pieces fall (by the time where they are); the drop brings a fallen top down onto the ground
   _fall(sw, dt) {
+    // (time bent anywhere? only then is it asked for, tree by tree)
+    let bent = false; const b = sw && sw.powers && sw.powers.b;
+    if (b) for (let k = 0; k < 8; k++) if (b[k * 12 + 3] === 16 && b[k * 12 + 6] > 0) bent = true;
+    const wp = this.engine.worldPos || this._wp00 || (this._wp00 = new Float64Array(2));
     for (const T of this.cutTreesList) {
-      if (!T.on) continue;
-      const wp = this.engine.worldPos || [0, 0], x = T.ax - wp[0], z = T.az - wp[1];
-      const sc = sw ? Math.max(0, Math.min(8, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
+      if (!T.on || T.still) continue;
+      const x = T.ax - wp[0], z = T.az - wp[1];
+      const sc = bent ? Math.max(0, Math.min(8, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
       const before = T.t; T.t += d;
       let moving = false;
       for (let p = 0; p < 2; p++) {
@@ -1042,6 +1059,7 @@ export class Plants {
         if (T.kt[p] >= 0 && T.kt[p] < 0.4) { T.kt[p] += d; moving = true; }
       }
       if (moving || before === 0) this._stageDirty = true;
+      else T.still = true;                 // (lying where it fell: looked at again only when a stroke knocks it)
     }
   }
   // A stroke through a lying top or a stump: knocked 2 m along its normal; with its second plane free, split once more
@@ -1050,6 +1068,7 @@ export class Plants {
     for (const T of this.cutTreesList) {
       if (!T.on || T.t <= 0) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
+      if (this._away(ev, k, x, z) > 6 * T.size + 4) continue;       // (far from the stroke: not reached)
       for (let p = 0; p < 2; p++) {
         if (!(T.mask & (1 << p))) continue;
         // (where the piece is: the stump at its foot, a fallen top out along its fall)
@@ -1062,7 +1081,7 @@ export class Plants {
         // (bake the old push; a new one of 2 m)
         const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, kk = e * e * (3 - 2 * e);
         T.tx[p] += T.kx[p] * kk; T.tz[p] += T.kz[p] * kk;
-        T.kx[p] = pl[0] / l * 2 * side; T.kz[p] = pl[2] / l * 2 * side; T.kt[p] = 0;
+        T.kx[p] = pl[0] / l * 2 * side; T.kz[p] = pl[2] / l * 2 * side; T.kt[p] = 0; T.still = false;
         const P2 = T.pl2[p];
         if (P2[0] === 0 && P2[1] === 0 && P2[2] === 0 && !T.falls[p]) {
           // (a standing stump: the stroke's plane, in its own frame, keeps the side the push goes to)
