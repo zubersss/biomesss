@@ -59,8 +59,17 @@ the wall clock per frame with the simulation and the clouds switched off; 8 fram
 
 - The banks themselves cost little over no mist on the same build: whole map +3.3 %, 300 m +1.3 % (within the noise:
   the before build's three identical cases spread 6 %).
-- **Warning: with no mist at all, after is about 9.5 % over before**, in both rounds: the shader's shape changed even
-  where the fog block does not run. Bisected below.
+- **Warning: with no mist at all, after is over before in most pairs.** No mist, ms a frame (before / after):
+  run one after the other: 1100/1219, 1106/1200, 1300/1475, 1369/1281, 1256/1344; run at the same moment (two
+  browsers): 2044/2169, 2106/2319, 3075/3494 (four browsers). Mean +8 %, 7 of 8 pairs over.
+  Bisect: this branch without the wide fog block (v1): 1275, 1250 (sequential, no before beside it); also with the
+  development branch's particle and sky shaders (v2): 1244, 1213; with every shader as on the development branch, only
+  this branch's JS (v3): beside before 2013/1863 (+8 %) and 2856/2839 (+1 %), and sequentially 1300, 1319 against a
+  before of 1319 run right after. The page's own work a frame (JS) is 0.2 ms in both builds: the frame is all GPU.
+  The machine drifted 1100 -> 1370 over the hour; identical builds differ by up to 8 % between runs.
+  Reading: the software GPU here cannot resolve a difference under about 10 %; half of the gap is still there with
+  identical shaders. Nothing was found to undo. **For the phone: the Quick check should compare 'pass: picture'
+  with no mist against build 507's (8.99 ms median in phone-426) and flag anything over +3 %.**
 - The simulation's stages (summed, each the mean of the frames it ran) are too noisy here to say anything of a
   whole-map rewind (before: off 2278 / 2255, rewind 1596 / 967; after: off 2189 / 2183, rewind 1395 / 1432):
   rewind never costs more than off in these runs.
