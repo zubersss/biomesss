@@ -179,7 +179,7 @@ export class Sword {
     this.pose = new Float32Array([0, 0, 0, 1]); this.post = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]);
     this.cam = new Float32Array([1, 0, 0, 0]); this.ward = new Float32Array(4); this.push = new Float32Array(2);
     this._t = { scale: 1, rewind: 0 };
-    this._sliderV = 0; this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5;
+    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(1); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5;
     // ---- what main.js reads besides the interface: the stroke's meter, sounds this frame, the dash, the rift
     this.meter = '';                                   // the meter above the pad while drawing ('38 m', 'beyond the line')
     this.sounds = Array.from({ length: 8 }, () => ({ what: '', power: 0 })); this.nSounds = 0;
@@ -208,14 +208,15 @@ export class Sword {
     this._stop = { on: false, t: 0, mx: 0, mz: 0, nx: 0, nz: 0, R: 0, ax: 0, az: 0, bx: 0, bz: 0, y: 0, ox: 0, oz: 0, pending: 0, p: null };
     this._sheath = 0;                                  // seconds until the Iaido's sheath clicks (0: none)
     this._swing = { kind: 0, t: 0, T: 1, hold: false };
-    this._punch = 0; this._punchK = 1; this._intent = 0; this._grey = 0; this._shift = 0; this._fovEase = 1; this._drawn = 0;
+    this._v = new Float64Array(8);                    // drawn, intent left, grey, punch, punch scale, fov ease, intent length (numbers in a typed array: storing them makes nothing)
+    this._v[3] = 0; this._v[4] = 1; this._v[1] = 0; this._v[2] = 0; this._shift = 0; this._v[5] = 1; this._v[0] = 0;
     this._ward2 = false;                               // a parry this frame
     // the floor buckets (3.7)
     this._bOff = new Int32Array(B_N * B_N + 1); this._bPool = new Int16Array(B_POOL); this._bGen = -1; this._bAll = new Uint8Array(B_N * B_N);
     this._bSize = 3072; this._bDirty = true;
     this._tmp = { scale: 1, rewind: 0 };
     this._clip = new Float32Array(4);
-    this._aim = { x: 0, y: 0, z: 0, hit: false, dist: 0, what: 0 };
+    this._aim = { x: 0.5, y: 0.5, z: 0.5, hit: false, dist: 0.5, what: 0 };      // (numbers with fractions from the start: their fields hold doubles)
     this._said = new Set();
   }
 
@@ -247,6 +248,9 @@ export class Sword {
       this._born[i] = this._born[n]; this._ox[i * 2] = this._ox[n * 2]; this._ox[i * 2 + 1] = this._ox[n * 2 + 1];
       if (this._fly.last === n) this._fly.last = i;
     }
+    // (events already out this frame, and queued ones, keep pointing at their records)
+    for (let k = 0; k < this.nEvents; k++) { const o = k * EV + V_REC; if (this.events[o] === i) this.events[o] = -1; else if (this.events[o] === n) this.events[o] = i; }
+    for (let k = 0; k < this._qn; k++) { const o = k * EV + V_REC; if (this._q[o] === i) this._q[o] = -1; else if (this._q[o] === n) this._q[o] = i; }
     if (this._fly.last === i && i === n) this._fly.last = -1;
     this.gen++;
   }
@@ -270,7 +274,7 @@ export class Sword {
         if (Math.abs(wrap(a2 - a1)) > 2 * Math.PI / 180) break;
         r[o + R_X1] = r[q + R_X1]; r[o + R_Z1] = r[q + R_Z1];
         r[o + R_FLAGS] = (f & ~F_JOIN_B) | (g & F_JOIN_B); this.mitre[i * 2 + 1] = this.mitre[j * 2 + 1];
-        this._remove(j); if (j < i) i--;
+        const last = this.count - 1; this._remove(j); if (i === last) i = j;
         i--; break;                                    // (look at the merged record again: it may merge on)
       }
     }
@@ -280,7 +284,7 @@ export class Sword {
       let best = -1, bt = Infinity;
       for (let i = 0; i < this.count; i++) {
         const o = i * REC, f = r[o + R_FLAGS] | 0;
-        if ((f & F_FOLDED) || (r[o + R_KIND] === K_VOID && this._rift.on && r[o + R_ID] === this._rift.id)) continue;
+        if ((f & (F_FOLDED | F_PENDING)) || (r[o + R_KIND] === K_VOID && this._rift.on && r[o + R_ID] === this._rift.id)) continue;
         if (r[o + R_ID] < bt) { bt = r[o + R_ID]; best = i; }
       }
       if (best < 0) break;
@@ -405,14 +409,9 @@ export class Sword {
   // 2 the ray from A. False when none of it is inside.
   _clipLine(ax, az, bx, bz, ends) {
     const S = this._size(), dx = bx - ax, dz = bz - az;
-    let t0 = ends === 1 ? -1e9 : 0, t1 = ends === 0 ? 1 : 1e9;
-    const slab = (p, d) => {
-      if (Math.abs(d) < 1e-9) return p >= 0 && p <= S;
-      let u0 = (0 - p) / d, u1 = (S - p) / d; if (u0 > u1) { const t = u0; u0 = u1; u1 = t; }
-      t0 = Math.max(t0, u0); t1 = Math.min(t1, u1); return t0 <= t1;
-    };
-    if (!slab(ax, dx) || !slab(az, dz)) return false;
-    const c = this._clip; c[0] = ax + dx * t0; c[1] = az + dz * t0; c[2] = ax + dx * t1; c[3] = az + dz * t1;
+    this._lo = ends === 1 ? -1e9 : 0; this._hi = ends === 0 ? 1 : 1e9;
+    if (!this._slab(ax, dx, 0, S) || !this._slab(az, dz, 0, S)) return false;
+    const t0 = this._lo, t1 = this._hi, c = this._clip; c[0] = ax + dx * t0; c[1] = az + dz * t0; c[2] = ax + dx * t1; c[3] = az + dz * t1;
     return true;
   }
   // The lowest built ground on a line inside the window, sampled every 24 m (Heaven Splitter's floor, 5)
@@ -520,8 +519,10 @@ export class Sword {
     const c = input.cast, s = this._s;
     if (!this.held) { this.realm = input.realm === 2 ? 2 : 1; this.ability = Math.max(0, Math.min(4, input.ability | 0)); }
     const realm = this.held ? s.realm : this.realm, ab = this.held ? s.ab : this.ability;
-    const sl = swordSlider(realm, ab, input.area === undefined ? 0.5 : input.area), value = sl.value;
-    this._sliderV = value;
+    // (the slider's value only when the realm, ability or place changed: swordSlider makes strings)
+    const area = input.area === undefined ? 0.5 : input.area;
+    if (realm !== this._slR || ab !== this._slA || area !== this._slX) { this._slR = realm; this._slA = ab; this._slX = area; this._sliderV = swordSlider(realm, ab, area).value; }
+    const value = this._sliderV, sl = null;
     let hint = '';
     if (!this.held) this.meter = '';
     // the aim, kept within reach in realm I
@@ -577,7 +578,7 @@ export class Sword {
       return '';
     }
     if (s.ab === 4 && s.realm === 1) {                 // I-5 Sword Ward
-      if (!s.started) { s.started = true; this._wardS.on = true; this._wardS.t = 0; this._say('ward', 1); }
+      if (!s.started) { s.started = true; this._wardS.on = true; this._wardS.t = 0; this._say('ward', 1); this.used = 4; }
       const W = this._wardS; W.t += dt; W.r = value;
       if (W.t > 20) { W.on = false; this._say('ward', 0); this._swing.hold = false; return ''; }
       this._ward(player, 1);
@@ -678,7 +679,7 @@ export class Sword {
       if (P && P._pulse) P._pulse(0.5, player.x, player.z, 120, 16, 0, 0, 0.6, 0, d.ay, 1);
       d.t = INTENT;
     }
-    d.on = true; this._intent = d.t; this._intentT = d.t;
+    d.on = true; this._v[1] = d.t; this._v[6] = d.t;
     this._swingTo(swing, d.t + 0.45);
   }
 
@@ -687,9 +688,9 @@ export class Sword {
     const realm = d.realm, ab = d.ab, P = this.powers, gold = realm === 2 ? GOLD : STEEL, f2 = realm === 2 ? F_REALM2 : 0;
     const hold = HOLD[realm - 1];
     this.used = (realm - 1) * 5 + ab;
-    if (realm === 1) { this._punch = 1; this._punchK = 0.92; this.cam[2] = Math.max(this.cam[2], 0.25); this.flash = Math.max(this.flash, 0.2); }
+    if (realm === 1) { this._v[3] = 1; this._v[4] = 0.92; this.cam[2] = Math.max(this.cam[2], 0.25); this.flash = Math.max(this.flash, 0.2); }
     else {
-      this._punch = 1; this._punchK = 0.85; this.cam[2] = Math.max(this.cam[2], 0.6); this.flash = Math.max(this.flash, 0.8);
+      this._v[3] = 1; this._v[4] = 0.85; this.cam[2] = Math.max(this.cam[2], 0.6); this.flash = Math.max(this.flash, 0.8);
       if (!(ab === 4 && d.tap)) this._say('heavy', 1);
     }
     const ox = d.px, oz = d.pz;
@@ -743,10 +744,11 @@ export class Sword {
       e[V_TYPE] = E_THING; e[V_REC] = -1; e[V_REALM] = 1; e[V_X0] = d.ax; e[V_Z0] = d.az; e[V_X1] = d.bx; e[V_Z1] = d.bz;
       e[V_REACH] = 2; e[V_PX] = gx; e[V_PY] = py; e[V_PZ] = gz; e[V_DELAY] = 0.6; e[V_NX] = nx; e[V_NY] = ny; e[V_NZ] = nz; e[V_A0] = 1e4; e[V_OX] = ox; e[V_OZ] = oz;
       if (!this._pendingAt(gx, gz, 0)) this._send();
+      else if (this._nPendThing < 4) { this._pendThing.set(e, this._nPendThing * EV); this._nPendThing++; }     // (it lands when time resumes)
       const D = this.dash; D.on = true; D.t = 0; D.T = 0.15; D.x0 = d.ax; D.z0 = d.az; D.x1 = d.bx; D.z1 = d.bz;
       this._fxAdd(FX_SLASH, 0.6, 1, 0.08, d.ax, this._ground(d.ax, d.az) + 1.1, d.az, d.bx, this._ground(d.bx, d.bz) + 1.1, d.bz);
       this._sheath = 0.6; this._say('whoosh', 1); this._swingTo(SWING_DASH, 0.15);
-      this._punch = 0; this.flash = 0;
+      this._v[3] = 0; this.flash = 0;
     } else if (realm === 1 && ab === 4) {              // ---- I-5 the parry (a tap)
       this._ward(player, 2);
       if (P && P._pulse) P._pulse(d.value / RING_SPEED + 0.25, player.x, player.z, d.value, 15, 0, 0, 0.3, 0, this._ground(player.x, player.z), 0, undefined, undefined, RING_SPEED);
@@ -853,7 +855,7 @@ export class Sword {
       const a = { x: d.ax, z: d.az, open: 0 }, b = { x: d.bx, z: d.bz, open: 0 };
       P._exit(b, a, d.bx, d.bz, this._size());
       P._ends.length = 0; P._ends.push(a, b); P._pr = Math.min(8, 0.45 * hyp(d.bx - d.ax, d.bz - d.az)); P._plife = VOID_LIFE; P._hold = null;
-      R.portals = true;
+      R.portals = true; R.endA = a; R.endB = b;
     }
     this._phantom(d.ax, R.y, d.az, d.bx, R.y, d.bz);
     this._stampLine(d.ax, d.az, d.bx, d.bz, 0);
@@ -878,7 +880,8 @@ export class Sword {
     if (P) {
       P.flash = Math.max(P.flash || 0, 1); this.flash = Math.max(this.flash, 1);
       if (P._pulse) P._pulse(0.5 * L / RING_SPEED + 0.25, mx, mz, 0.5 * L, 15, 0, 0, 0.6, 0, this._ground(mx, mz), 0, undefined, undefined, RING_SPEED);
-      if (R.portals && P._ends) { P._ends.length = 0; P._hold = null; }
+      // (only the rift's own pair: portals the player opened since are theirs)
+      if (R.portals && P._ends && P._ends.length === 2 && P._ends[0] === R.endA && P._ends[1] === R.endB) { P._ends.length = 0; P._hold = null; }
     }
     R.portals = false;
     this._say('seal', 1);
@@ -931,7 +934,7 @@ export class Sword {
   _stopEnd() {
     const S = this._stop, p = S.p;
     S.on = false;
-    if (p && p.args[3] === 16 && Math.round(p.args[7]) === 3 && p.args[4] === S.nx) p.t = 0;
+    if (p && p.args[3] === 16 && Math.round(p.args[7]) === 3 && p.args[4] === Math.fround(S.nx) && p.args[5] === Math.fround(S.nz) && p.args[0] === Math.fround(S.mx)) p.t = 0;
     S.p = null;
     const r = this.records;
     for (let i = 0; i < this.count; i++) {
@@ -941,6 +944,8 @@ export class Sword {
       this._recEvent(E_CUT, i); this._send();
     }
     S.pending = 0;
+    for (let k = 0; k < this._nPendThing; k++) { this._ev.set(this._pendThing.subarray(k * EV, k * EV + EV)); this._send(); }
+    this._nPendThing = 0;
     this._say('resume', 1);
   }
 
@@ -948,8 +953,8 @@ export class Sword {
   _flyStart(player, cam, swarm, value) {
     const F = this._fly, s = this._s;
     F.on = true; F.swarm = swarm; F.t = 0; F.x = s.ax; F.z = s.az; F.y = s.ay + 1; F.lx = s.ax; F.lz = s.az; F.last = -1; F.depth = value; F.sinceStamp = 1e9;
-    F.startAt = swarm ? INTENT : 0;
-    if (swarm) { const P = this.powers; if (P && P._pulse) P._pulse(0.5, player.x, player.z, 120, 16, 0, 0, 0.6, 0, s.ay, 1); this._intent = INTENT; this._intentT = INTENT; this._say('swarm', 1); }
+    F.startAt = swarm ? INTENT : 0; this.used = swarm ? 7 : 2;
+    if (swarm) { const P = this.powers; if (P && P._pulse) P._pulse(0.5, player.x, player.z, 120, 16, 0, 0, 0.6, 0, s.ay, 1); this._v[1] = INTENT; this._v[6] = INTENT; this._say('swarm', 1); }
     else this._say('fly', 1);
     this._swingTo(SWING_GUIDE, 0.5, true);
   }
@@ -972,8 +977,8 @@ export class Sword {
         const i = this._line(F.lx, F.lz, F.x, F.z, half, F.depth, top, swarm ? F_REALM2 : 0, HOLD[swarm ? 1 : 0], 1e4, swarm ? GOLD : STEEL, player.x, player.z);
         if (i >= 0 && prev >= 0 && prev < this.count && this.records[prev * REC + R_KIND] === K_LINE && Math.abs(this.records[prev * REC + R_X1] - F.lx) < 1e-3 && Math.abs(this.records[prev * REC + R_Z1] - F.lz) < 1e-3) this._join(prev, i);
         F.last = i; F.lx = F.x; F.lz = F.z;
-        if (swarm) { F.sinceStamp += run; if (F.sinceStamp >= 120) { F.sinceStamp = 0; this._stamp(F.x, F.z, 160, 1.5); } this.used = 7; }
-        else { this._say('tick', 0.3); this.used = 2; }
+        if (swarm) { F.sinceStamp += run; if (F.sinceStamp >= 120) { F.sinceStamp = 0; this._stamp(F.x, F.z, 160, 1.5); } }
+        else this._say('tick', 0.3);
       }
     }
     // the swords as drawn: one, or twelve in a turning ring of 12 m
@@ -1007,27 +1012,27 @@ export class Sword {
   _showTick(dt, chosen, player) {
     const w = this._swing, pose = this.pose, realm = this.held ? this._s.realm : this.realm;
     if (w.kind) { w.t += dt; if (w.t >= w.T && !w.hold) { w.kind = 0; w.t = 0; } }
-    this._drawn += ((chosen || w.kind ? 1 : 0) - this._drawn) * Math.min(1, dt * 8);
-    pose[0] = this._drawn; pose[1] = w.kind ? Math.min(1, w.t / w.T) : 0;
+    this._v[0] += ((chosen || w.kind ? 1 : 0) - this._v[0]) * Math.min(1, dt * 8);
+    pose[0] = this._v[0]; pose[1] = w.kind ? Math.min(1, w.t / w.T) : 0;
     pose[2] = w.kind ? w.kind : chosen && realm === 2 ? SWING_FLOAT : SWING_NONE; pose[3] = realm;
     // the intent: dim, grey the whole screen, pull the camera back
-    if (this._intent > 0) this._intent = Math.max(0, this._intent - dt);
-    const inI = this._intent > 0 ? 1 : 0;
+    if (this._v[1] > 0) this._v[1] = Math.max(0, this._v[1] - dt);
+    const inI = this._v[1] > 0 ? 1 : 0;
     const post = this.post, S = this._stop, R = this._rift;
-    this._grey += ((S.on ? 0.65 : inI ? 0.25 : 0) - this._grey) * Math.min(1, dt / 0.1);
+    this._v[2] += ((S.on ? 0.65 : inI ? 0.25 : 0) - this._v[2]) * Math.min(1, dt / 0.1);
     post[0] = inI ? 0.55 : 1;
-    post[1] = this._grey < 0.005 ? 0 : this._grey;
+    post[1] = this._v[2] < 0.005 ? 0 : this._v[2];
     if (S.on) { post[2] = S.ax; post[3] = S.az; post[4] = S.bx; post[5] = S.bz; post[7] = S.y; }
     else if (R.on) { post[2] = R.ax; post[3] = R.az; post[4] = R.bx; post[5] = R.bz; post[7] = R.y + 20; }
-    else if (!this._grey) { post[2] = post[3] = post[4] = post[5] = 0; post[7] = 0; }
+    else if (!this._v[2]) { post[2] = post[3] = post[4] = post[5] = 0; post[7] = 0; }
     else if (inI) { post[2] = post[3] = post[4] = post[5] = 0; }
     // the rift's shear eases in over 0.3 s and out over its last 0.3 s
     post[6] = R.on ? 0.02 * Math.min(1, R.t / 0.3, Math.max(0, VOID_LIFE - R.t) / 0.3) : 0;
     // the camera: the drawing ease (0.6 x), the punch at a strike (0.85 or 0.92, back over 0.4 s), the pull, the shake
     const easing = this.held && this._s.moved && !this._heldKind(this._s.ab, this._s.realm) && this._s.ab !== 1;
-    this._fovEase += ((easing ? 0.6 : 1) - this._fovEase) * Math.min(1, dt / (easing ? 0.25 : 0.2) * 2.5);
-    if (this._punch > 0) this._punch = Math.max(0, this._punch - dt / 0.4);
-    this.cam[0] = this._fovEase * (1 - (1 - this._punchK) * this._punch);
+    this._v[5] += ((easing ? 0.6 : 1) - this._v[5]) * Math.min(1, dt / (easing ? 0.25 : 0.2) * 2.5);
+    if (this._v[3] > 0) this._v[3] = Math.max(0, this._v[3] - dt / 0.4);
+    this.cam[0] = this._v[5] * (1 - (1 - this._v[4]) * this._v[3]);
     this.cam[1] += ((inI ? 3 : 0) - this.cam[1]) * Math.min(1, dt * 8);
     this.cam[2] *= Math.exp(-6 * dt);
   }
@@ -1061,8 +1066,8 @@ export class Sword {
     this.count = 0; this.gen++; this.nEvents = 0; this._qn = 0; this.nStamps = 0; this.nFx = 0; this._nfl = 0;
     this.ward.fill(0); this.push.fill(0); this.post.set([1, 0, 0, 0, 0, 0, 0, 0]); this.cam.set([1, 0, 0, 0]);
     this.held = false; this._due.on = false; this._fly.on = false; this._wardS.on = false; this._rift.on = false; this._rift.portals = false;
-    this._stop.on = false; this._stop.p = null; this._stop.pending = 0; this._sheath = 0; this.dash.on = false;
-    this._swing.kind = 0; this._swing.hold = false; this._intent = 0; this._grey = 0; this._punch = 0; this._fovEase = 1;
+    this._stop.on = false; this._stop.p = null; this._stop.pending = 0; this._nPendThing = 0; this._sheath = 0; this.dash.on = false;
+    this._swing.kind = 0; this._swing.hold = false; this._v[1] = 0; this._v[2] = 0; this._v[3] = 0; this._v[5] = 1;
     this.active = false; this.meter = ''; this._bDirty = true; this.nSounds = 0;
   }
 
@@ -1185,32 +1190,41 @@ export class Sword {
   }
 
   // The refined aim (3.7): the camera's ray over carved ground, folk, houses and trees. One object, made once.
-  aimAt(cam, map, folk, plants) {
-    const a = this._aim, ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
+  // The ground along the camera's ray (cuts included): the distance to it, and whether it was met (this._hit)
+  _march(cam, map) {
+    const ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
     const high = cam._flying ? cam.altitude || 0 : 0;
     const reach = high > 0 ? Math.min(4000, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
-    this._hmap = map; const H = this._H || (this._H = (x, z) => this.floorAt(x, z, this._hmap.solidAt(x, z), true));
     let t = (cam._d || 0) + 0.5, prev = t, step = 0.75, hit = false;
     for (let i = 0; i < tries && t < reach; i++) {
-      if (oy + dy * t < H(ox + dx * t, oz + dz * t)) {
+      let x = ox + dx * t, z = oz + dz * t;
+      if (oy + dy * t < this.floorAt(x, z, map.solidAt(x, z), true)) {
         let lo = prev, hi = t;
-        for (let k = 0; k < halve; k++) { const m = (lo + hi) * 0.5; if (oy + dy * m < H(ox + dx * m, oz + dz * m)) hi = m; else lo = m; }
+        for (let k = 0; k < halve; k++) { const m = (lo + hi) * 0.5; x = ox + dx * m; z = oz + dz * m; if (oy + dy * m < this.floorAt(x, z, map.solidAt(x, z), true)) hi = m; else lo = m; }
         t = hi; hit = true; break;
       }
       prev = t; t += step; step *= 1.07;
     }
-    if (!hit) t = Math.min(t, 160);
+    this._hit = hit; this._tm[0] = hit ? t : Math.min(t, 160);      // (into a typed array: a number returned from a call that is not inlined is boxed)
+  }
+  aimAt(cam, map, folk, plants) {
+    const a = this._aim, ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
+    this._march(cam, map); const t = this._tm[0], hit = this._hit;
     let best = t, what = 0;
     const t0 = (cam._d || 0) + 0.3;
     // folk: upright capsules, feet to head
-    if (folk && folk.creatures) for (const c of folk.creatures) {
+    const FC = folk && folk.creatures;
+    if (FC) for (let ci = 0; ci < FC.length; ci++) {
+      const c = FC[ci];
       if (c.gone) continue;
       const sc = c.scale || 1, person = c.kind <= 3, hgt = (person ? 1.74 : 1.1) * sc, rad = (person ? 0.3 : 0.45) * sc;
       const u = this._rayCyl(ox, oy, oz, dx, dy, dz, c.x, c.z, rad, c.y, c.y + hgt, t0, best);
       if (u < best) { best = u; what = 1; }
     }
     // houses: boxes turned by their yaw, walls and roof
-    if (folk && folk.houses) for (const h of folk.houses) {
+    const FH = folk && folk.houses;
+    if (FH) for (let hi = 0; hi < FH.length; hi++) {
+      const h = FH[hi];
       if (h.cut) continue;
       const u = this._rayBox(ox, oy, oz, dx, dy, dz, h, t0, best);
       if (u < best) { best = u; what = 2; }
@@ -1219,7 +1233,8 @@ export class Sword {
     const P = map && map.plants;
     if (P && P.data && P.kinds) {
       const ch = P.chunk || 64, data = P.data, ex = ox + dx * best, ez = oz + dz * best;
-      for (const k of P.kinds) {
+      for (let ki = 0; ki < P.kinds.length; ki++) {
+        const k = P.kinds[ki];
         if (k.name !== 'pine' && k.name !== 'palm' && k.name !== 'thorn') continue;
         const C = k.chunks;
         for (let n = 0; n < C.length; n += 4) {
@@ -1252,15 +1267,20 @@ export class Sword {
     if (ta < t0 && tb >= t0) { const y = oy + dy * t0; if (y >= y0 && y <= y1) return t0; }
     return Infinity;
   }
+  // one slab of a ray-box test, narrowing this._lo .. this._hi (no closure: no garbage)
+  _slab(p, d, a, b) {
+    if (Math.abs(d) < 1e-9) return p >= a && p <= b;
+    let u0 = (a - p) / d, u1 = (b - p) / d; if (u0 > u1) { const t = u0; u0 = u1; u1 = t; }
+    if (u0 > this._lo) this._lo = u0; if (u1 < this._hi) this._hi = u1; return this._lo <= this._hi;
+  }
   _rayBox(ox, oy, oz, dx, dy, dz, h, t0, t1) {
     const c = Math.cos(h.yaw || 0), s = Math.sin(h.yaw || 0);
     // into the house's own frame (x along its width, z its depth)
     const px = ox - h.x, pz = oz - h.z, lx = px * c + pz * s, lz = -px * s + pz * c, ldx = dx * c + dz * s, ldz = -dx * s + dz * c;
     const hw = (h.w || 4) / 2, hd = (h.d || 4) / 2, y0 = (h.y || 0) - 0.5, y1 = (h.y || 0) + (h.hh || 3) * 1.6;
-    let lo = t0, hi = t1;
-    const slab = (p, d, a, b) => { if (Math.abs(d) < 1e-9) return p >= a && p <= b; let u0 = (a - p) / d, u1 = (b - p) / d; if (u0 > u1) { const t = u0; u0 = u1; u1 = t; } lo = Math.max(lo, u0); hi = Math.min(hi, u1); return lo <= hi; };
-    if (!slab(lx, ldx, -hw, hw) || !slab(lz, ldz, -hd, hd) || !slab(oy, dy, y0, y1)) return Infinity;
-    return lo;
+    this._lo = t0; this._hi = t1;
+    if (!this._slab(lx, ldx, -hw, hw) || !this._slab(lz, ldz, -hd, hd) || !this._slab(oy, dy, y0, y1)) return Infinity;
+    return this._lo;
   }
 
   // The time where (x, z) is, half-planes included: one object, used again by the next call

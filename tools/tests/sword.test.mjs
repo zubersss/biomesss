@@ -186,6 +186,20 @@ fresh();
   input.sel = FIRE; sawEvents.length = 0; for (let f = 0; f < 260; f++) { frame(); collect(); }
   check('a stop ends by itself at 8 s and its pending cut lands, the Sword not chosen', !S._stop.on && sawEvents.some(e => e[V_TYPE] === E_CUT) && !(rec(0).flags & F_PENDING), { on: S._stop.on, n: sawEvents.length }); }
 
+// ---- review fixes: an angled stop resumes on a tap; the rift's seal spares newer portals; V_REC through a removal
+fresh();
+{ stroke(2, 4, swordAreaFor(2, 4, Infinity), [960, 990], [1040, 910]); idle(15);
+  const frozen = P.timeAt(900, 850).scale; tap(2, 4, 0.5); idle(1);
+  check('a Time Cut drawn at an angle: a tap lets time run again beyond the line', frozen < 0.05 && P.timeAt(900, 850).scale > 0.9, { frozen, after: P.timeAt(900, 850) });
+  fresh(); stroke(2, 3, 0.5, [1000, 980], [1030, 950]); idle(15);
+  const mine = [{ x: 900, z: 900, open: 0 }, { x: 960, z: 900, open: 0 }]; P._ends.length = 0; P._ends.push(...mine); P._plife = 45;
+  input.sel = FIRE; idle(200);
+  check('a rift sealing leaves the portals the player opened since', P._ends.length === 2 && P._ends[0] === mine[0], P._ends.length);
+  fresh(); input.sel = SWORD;
+  const a = S._add(K_LINE, 100, 100, 120, 100, 0.3, 6, 50, 0, 3, 1e4, 0, 0, 0, 0), b = S._add(K_LINE, 200, 100, 220, 100, 0.3, 6, 50, 0, 3, 1e4, 0, 0, 0, 0);
+  S._recEvent(E_CUT, b); S._send(); const at = S.nEvents - 1; S._remove(a);
+  check('an event keeps pointing at its record when another is removed', S.events[at * EV + 1] === 0 && S.records[0 * REC + R_X0] === 200, S.events[at * EV + 1]); }
+
 // ---- the rift seals
 fresh();
 { stroke(2, 3, 0.5, [1000, 980], [1030, 950]); sawEvents.length = 0; input.sel = FIRE; for (let f = 0; f < 220; f++) { frame(); collect(); }
@@ -240,6 +254,16 @@ if (global.gc) {
   idle(30); const g0 = heap(); idle(600); const g1 = heap();
   check('no garbage: 600 frames with 100 records under a rewind brush (the heal)', g1 - g0 < 64 * 1024, { kb: ((g1 - g0) / 1024).toFixed(1), healed: rec(0).heal });
   input.sel = SWORD;
+  // nothing made at all by the Sword's own per-frame calls (no GC between: heapUsed counts what is allocated)
+  fresh(); input.sel = SWORD; input.realm = 1; input.ability = 0; input.area = 0.5;
+  const folkMock = { creatures: Array.from({ length: 40 }, (_, k) => ({ x: 1000 + k, y: 3, z: 950, kind: 0, scale: 1 })), houses: Array.from({ length: 40 }, (_, k) => ({ x: 900 + k * 9, y: 3, z: 940, yaw: 0.3, w: 6, d: 5, hh: 3 })) };
+  const camA = { x: 1000, y: 6, z: 1006, dx: 0, dy: -0.15, dz: -0.99, _d: 6 }, c0 = input.cast; c0.down = false; c0.pressed = false; c0.released = false;
+  // (long enough for the engine to optimise them: unoptimised code boxes every number it works out, which the game's frames soon leave behind)
+  for (let k = 0; k < 30000; k++) { S.tick(1 / 30, player, cam); S.cast(1 / 30, input, player, aim, cam, 3072); S.aimAt(camA, map, folkMock, null); }
+  global.gc(); const m0 = process.memoryUsage().heapUsed;
+  for (let k = 0; k < 2000; k++) { S.tick(1 / 30, player, cam); S.cast(1 / 30, input, player, aim, cam, 3072); S.aimAt(camA, map, folkMock, null); }
+  const m1 = process.memoryUsage().heapUsed;
+  check('no allocation at all: 2000 frames of tick, cast (the Sword chosen, idle) and aimAt over 40 folk and 40 houses', m1 - m0 < 16 * 1024, { bytes: m1 - m0 });
 } else console.log('(run with --expose-gc for the garbage checks)');
 
 console.log(ok ? 'all passed' : 'SOME FAILED');

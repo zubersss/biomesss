@@ -124,6 +124,25 @@ desert-drawing-fov.jpg (a Heaven Splitter being drawn, the view narrowed to 0.6 
 prairie-toast-struck.jpg (after the strike). The mark A -> B is the existing reticle line (kind 6, gold): thin in the
 desert picture; the cuts themselves are drawn by sword-ground.
 
+## Review fixes (an independent review of the diff, all confirmed, all fixed, each with a test)
+
+1. A Time Cut drawn at an angle never let time run again on a tap: the stop's pulse was found by comparing a
+   Float32Array value with a full-precision number. Now compared with `Math.fround` (and its middle too).
+2. Garbage every frame while the Sword was chosen: `swordSlider` (strings) each frame in `cast`, a closure per house in
+   `aimAt`'s box test and per call of the line clip. Now the slider's value is worked out only when it changes, and the
+   box/clip slabs are a method writing scratch fields. The ground march was split out of `aimAt`, its result passed
+   through a typed array (a number returned from a call that is not inlined is boxed). Measured in node with the
+   functions optimised: tick + cast 0.8 B a frame, aimAt over 40 folk and 40 houses 1.7 B a call (was ~280 B). The
+   unit test now measures allocation with no GC in between, after a long warm-up.
+3. A rift sealing wiped portals the player had opened since: now only the rift's own pair is closed.
+4. Events kept stale record indices (V_REC) when a record was removed later in the frame or while queued: `_remove`
+   now keeps every event out this frame and every queued one pointing at its record (-1 if removed).
+5. The first-use hints of Flying Sword and Ten-Thousand Swords were used up in one flight (a use counted per 4 m);
+   the Ward's never counted. Now one use per start.
+6. The full-list merge could lose its place after a removal, and the fold could take pending records (which then never
+   landed). Both fixed. Also: an Iaido dash whose middle lies in stopped time now waits and lands when time resumes
+   (it was dropped).
+
 ## Left to do / not finished
 
 - The pictures of a cut being drawn only show the mark; faces, light and the figure's sword come with the other
