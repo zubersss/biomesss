@@ -89,6 +89,48 @@ const { chromium } = require('playwright');
     await touch('touchStart', [[pg.x, pg.y, 1]]); await touch('touchEnd', []); await frames(1);
     res.page0 = await p.evaluate(() => window.__game.touch.page); want('two pages: back to the first', res.page0 === 0, res.page0);
   }
+  // ---- the Sword: its button, the abilities and the realm switch, a stroke drawn by turning the view, the edge turn,
+  // the resting cancel, a pass over the button, and leaving
+  const swb = lay.btn.find(q => q.kind === 'sword');
+  want('there is a Sword button', !!swb, lay.btn.map(q => q.kind));
+  if (swb && pg) {
+    const sw = () => p.evaluate(() => { const g = window.__game, t = g.touch, s = g.powers.sword; return { sel: t.sel, sword: t.sword, realm: t.realm, ability: t.ability, count: s.count, hint: g.powers.hint, yaw: +g.camera.yaw.toFixed(3), hasDir: t.cast.hasDir,
+      cls: t.elSel.map(e => e.className), icons: t.elSel.map(e => e.innerHTML.length + ':' + e.innerHTML.slice(40, 90)), page: t.elPage.innerHTML, btn: t.elSword.className, label: t.elSizeLabel.textContent }; });
+    const tapAt = async q => { await touch('touchStart', [[q.x, q.y, 1]]); await touch('touchEnd', []); await frames(1); };
+    const lastSel = (await state()).sel;
+    await tapAt(swb); res.sword1 = await sw();
+    want('the Sword chosen: sel 10, five ability buttons of realm I, none with the halo', res.sword1.sword && res.sword1.sel === 10 && res.sword1.cls.every(c => /tc-ab/.test(c) && /tc-r1/.test(c) && !/tc-super/.test(c)) && /on-sword/.test(res.sword1.btn), res.sword1);
+    await p.screenshot({ path: out.replace(/\.png$/, '-sword1.png') });
+    await tapAt(pg); res.sword2 = await sw();
+    want('the page button switches to realm II: the halo on 1 to 3 only, 4 and 5 their own icons', res.sword2.realm === 2 && res.sword2.cls.map(c => /tc-super/.test(c)).join() === 'true,true,true,false,false' &&
+      res.sword2.icons[3] !== res.sword1.icons[3] && res.sword2.icons[4] !== res.sword1.icons[4] && res.sword2.icons[0] === res.sword1.icons[0] && /II/.test(res.sword2.page), res.sword2);
+    await p.screenshot({ path: out.replace(/\.png$/, '-sword2.png') });
+    await tapAt(pg); await tapAt(of(0));
+    // a stroke: the pad's thumb turns the view (no direction), letting go strikes one record
+    const n0 = (await sw()).count, y0 = (await sw()).yaw;
+    await touch('touchStart', [[pad.x, pad.y, 1]]); await frames(1);
+    for (let k = 1; k <= 6; k++) { await touch('touchMove', [[pad.x - k * 12, pad.y - k * 3, 1]]); await frames(1); }
+    res.swordDraw = await sw();
+    await touch('touchEnd', []); await frames(2); res.swordStroke = await sw();
+    want('drawing turns the view and gives no direction; letting go makes one record', Math.abs(res.swordDraw.yaw - y0) > 0.05 && !res.swordDraw.hasDir && res.swordStroke.count === n0 + 1, { draw: res.swordDraw, after: res.swordStroke.count, n0 });
+    // the edge turn: the thumb held at the right edge keeps turning the view right
+    const y1 = (await sw()).yaw;
+    await touch('touchStart', [[pad.x, pad.y, 1]]); await frames(1); await touch('touchMove', [[lay.W - 3, pad.y, 1]]); await frames(12);
+    res.swordEdge = await sw(); await touch('touchEnd', []); await frames(2); res.swordEdgeAfter = await sw();
+    want('the edge turn: a thumb at the right edge turns the view right, and the stroke strikes', res.swordEdge.yaw - y1 > 0.3 && res.swordEdgeAfter.count === res.swordStroke.count + 1, { yaw0: y1, yaw: res.swordEdge.yaw, count: res.swordEdgeAfter.count });
+    // the resting cancel: rest on the lit Sword button for 0.3 s and let go there: no record
+    const n1 = (await sw()).count;
+    await touch('touchStart', [[pad.x, pad.y, 1]]); await frames(1); await touch('touchMove', [[(pad.x + swb.x) / 2, (pad.y + swb.y) / 2, 1]]); await frames(1);
+    await touch('touchMove', [[swb.x, swb.y, 1]]); await p.waitForTimeout(450); await frames(2);
+    res.swordArmed = await sw(); await touch('touchEnd', []); await frames(2); res.swordCancel = await sw();
+    want('resting on the Sword button turns it red, and letting go there cancels', /cancel/.test(res.swordArmed.btn) && res.swordCancel.count === n1, { btn: res.swordArmed.btn, count: res.swordCancel.count, n1 });
+    // passing over it on a long drag does nothing: the stroke strikes
+    await touch('touchStart', [[pad.x, pad.y, 1]]); await frames(1); await touch('touchMove', [[swb.x, swb.y, 1]]); await touch('touchMove', [[swb.x - 60, swb.y - 30, 1]]); await frames(2);
+    await touch('touchEnd', []); await frames(2); res.swordPass = await sw();
+    want('a pass over the Sword button does not cancel', res.swordPass.count === n1 + 1, res.swordPass.count);
+    await tapAt(swb); res.swordLeft = await sw();
+    want('leaving the Sword brings the last power back', !res.swordLeft.sword && res.swordLeft.sel === lastSel && /tc-dots/.test(res.swordLeft.page), res.swordLeft);
+  }
   // the menu button must be reachable
   await p.touchscreen.tap(27, 25); await p.waitForTimeout(300);
   res.menuOpen = await p.evaluate(() => document.getElementById('menu').style.display); want('menu opens', res.menuOpen === 'flex');

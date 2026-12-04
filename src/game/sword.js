@@ -543,7 +543,7 @@ export class Sword {
     if (this.held && c.released) {
       this.held = false;
       const tap = c.heldMs <= TAP_MS;
-      if (this._fly.on) this._flyEnd(); if (this._wardS.on) { this._wardS.on = false; this._say('ward', 0); }
+      if (this._fly.on) this._flyEnd(); if (this._wardS.on) { this._wardS.on = false; this._say('ward', 0); this._swing.hold = false; }
       if (c.cancelled) hint = 'cancelled';
       else if (tap) hint = this._tap(player, cam, ax, ay, az, value, input) || ABILITY_NAMES[s.realm - 1][s.ab];
       else if (!this._heldKind(s.ab, s.realm)) {
@@ -579,7 +579,7 @@ export class Sword {
     if (s.ab === 4 && s.realm === 1) {                 // I-5 Sword Ward
       if (!s.started) { s.started = true; this._wardS.on = true; this._wardS.t = 0; this._say('ward', 1); }
       const W = this._wardS; W.t += dt; W.r = value;
-      if (W.t > 20) { W.on = false; this._say('ward', 0); return ''; }
+      if (W.t > 20) { W.on = false; this._say('ward', 0); this._swing.hold = false; return ''; }
       this._ward(player, 1);
       this._swing.kind = SWING_GUARD; this._swing.hold = true; this._swing.t = W.t % 1; this._swing.T = 1;
       this._meter(3, value);
