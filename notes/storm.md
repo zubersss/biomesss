@@ -249,4 +249,8 @@ One smoothstep pair in the vertex stage, nothing in the fragment stage, no new p
   the near ones fall as before.
 - Cost (software GPU, wall ms per drawn frame, particles on minus off, two rounds): before +2.06 / +2.97 s, after
   +1.40 / +1.11 s: the particle draw got cheaper (the far ones are no longer drawn).
-- A 50 m snowstorm (aim 60 m ahead): after, see the numbers below; snow rehearsal `bench-dry check` errors none.
+- A 50 m snowstorm (aim 60 m ahead; notes/storm/snow-50m-before-after.jpg): luma difference in the upper half 9.84
+  before, 5.20 after. Its particle cost read +1.30 / +1.33 s before and +1.76 / +1.94 s after: the software GPU's
+  wall times wander by more than that between runs (the whole-map pair ran side by side and shows the saving); the
+  change can only remove fragments (fade scales alpha; past 200 m the card is not drawn), never add any.
+- Snow rehearsal `bench-dry check "&benchplace=snow"`: errors none. no-compile.js in the snow place: PASS, 0 creations.
