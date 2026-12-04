@@ -4,6 +4,39 @@ Branch ccr-b27f577a-uc4k9k-wide-mist-time. Carries on the stopped session's work
 NOTES.md holds its whole design, the two critics' reports and the replay); this file says what the tree holds now and
 what was decided after the restart. Its decisions stand except where said below.
 
+## What the owner will see (plain words)
+
+Mist (the size slider now runs 4 m .. 1500 m, then "whole map"):
+- Up to 50 m: puffs of fog, exactly as before.
+- Held still, over 50 m: a fog bank lies over the area chosen (the whole map: over everything). Within a second a thin
+  mist, then it thickens the longer it is held: after about six seconds sight ends at some tens of metres. Let go, it
+  stays half a minute and lifts over its last twelve seconds. The hint says "Mist · whole map" when it is the map's.
+- Slid ("Fog bank"): a bank sets out up wind of where you aim and rolls toward and over you; held on, the next one
+  follows. Over the whole map a fog front rolls in and stays.
+- Tapped ("Fog"): a fog that comes in a second and is gone in ten. Flicked, it drifts that way.
+- Other powers on it: a gale thins and blows it away (a whole-map gale clears a whole-map fog in a couple of seconds),
+  heat burns a clearing in it, ice freezes it out, a whirl's core and the black hole open holes, a gather draws puffs
+  of it in, a lift raises a cloud of it, a bolt thins it, slowed or rewound time holds it or takes it back. The folk
+  near a new bank (up to 400 m) stop and puzzle at it once; nobody blames the player for fog.
+Time (4 m .. 1500 m, then the whole map):
+- Held still: slow time; slid away: fast forward (up to 8x); slid toward you: rewind; tapped: time stops (3 s small,
+  up to 8 s wide). Over the whole map all of it runs so: the fields, the plants' sway, rain and weather, the clouds'
+  drift, the folk and animals, the dust devils. With no rim to see, the whole picture and the sky take the look:
+  slowed cold and pale, sped up warm, rewound like an old photograph, stopped almost grey; the hint says
+  "... · whole map". A whole-map rewind takes the land back to how it was made and heals the clouds' marks.
+
+Pictures (602 x 270, from 1204 x 540) in notes/wide-mist-time/: prairie-mist-held-300, prairie-mist-held-whole,
+prairie-mist-slid-whole-7s, prairie-mist-tap-50-8s, prairie-time-stopped-whole, prairie-time-rewind-whole,
+snow-mist-held-whole, snow-mist-whole-gale-lane, snow-mist-whole-heat-clearing, desert-mist-held-1500,
+desert-mist-slid-1500-2s, desert-time-slow-whole. (All forms at 50, 300, 1500 m and the whole map were taken in the
+three places and looked at: tools/tests/wide-views.js.)
+
+What the owner's Quick check should show: 'pass: picture' with no mist within 3 % of build 507's (see Timings); with a
+whole-map fog held, a few % more at most; no new knob is needed (no pass, draw, texture or particle added).
+
+Seen in the pictures and not this package's: a thin bright seam where the near land meets the far land (the desert's
+horizon, a snow mountain face) shows in clear weather too, and stands out more against fog.
+
 ## Steps since the restart
 
 1. Branch from e0f4655, the recovered patch applied and committed (ec0ea85), the development branch (build 507) merged
@@ -73,6 +106,12 @@ the wall clock per frame with the simulation and the clouds switched off; 8 fram
 - The simulation's stages (summed, each the mean of the frames it ran) are too noisy here to say anything of a
   whole-map rewind (before: off 2278 / 2255, rewind 1596 / 967; after: off 2189 / 2183, rewind 1395 / 1432):
   rewind never costs more than off in these runs.
+
+10. Merged the development branch at 8f2a079 (storm, wide-water-ice, folk-weather) at 9e87a1f: WIDE the union; both
+    sides' window shift, reset, taps and let-gos; the clouds' drift keeps the storms and the pace. No Frame clash (the
+    storms reach the sky by skyFx). Whole-map time slows storms too (they read timeAt). Rehearsals after it: check,
+    snow, desert all "errors: none"; costs check ok. Unit tests: powers, storm, folk-blame, flight, governor, lod,
+    cloud-forms, move-harness all pass. no-compile not run (this package creates no pipeline, texture or buffer).
 
 ## Not done / left open
 
