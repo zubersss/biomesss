@@ -2,7 +2,16 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~20:45 UTC): build 819 in the main link (a515dad; deployment 8296790371 success): clouds lower and denser
+## NOW (2026-12-04 ~21:20 UTC): build 821 in the main link (246fee7; deployment 8298409290 success): Sword cut to two
+- The owner: "for the sword powers get rid of everything besides laido and the heaven splitter". touch.js SWORD_KEPT
+  [[1,3],[2,0]]: two ability buttons (Iaido Dash, realm I colour; Heaven Splitter, gold with the halo), the other three
+  and the realm (page) button hidden and untouchable (_hide, _hit skips el._off); setAbility(i) takes a button slot and
+  sets realm + ability; Tab swaps the two; the toast reads "Sword · <name> · <size>". The other abilities' code and the
+  shafts / caps-arcs-edges pipelines are still built (unreachable; candidates to strip later for load time). Tests that
+  call setRealm + setAbility(ability index) (sword-play.js, place-change ?cut) need updating. flight.test.mjs updated.
+- The child (session_01R5BrhzAt8gpaN9QZSziWuL) is finishing water-look (ports 2-5 from a8b5c2f).
+
+## EARLIER (2026-12-04 ~20:45 UTC): build 819 in the main link (a515dad; deployment 8296790371 success): clouds lower and denser
 - Merged -sword-checks 2a3d389 (the 'sword light' buffer freed per place change; lid liners without bool select or sign;
   facesCode throws on an edit that finds nothing) and -clouds-thin 941e3e0: CLOUD_BASE 110 (was 190), CLOUD_EXT 0.07
   (was 0.03), CLOUD_NEAR 0.5 (the in-cloud sigma cap divided by 1 - near; nearThin's eye share times 1 - near).
