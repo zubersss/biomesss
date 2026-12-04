@@ -119,3 +119,7 @@ as before (the unit test's edges are identical to the digit). In a dry hollow it
 hold. With that cap the `under` guard is no longer needed and was removed (it only brought the old band back). The
 unit test gained a case with dry ground below the level right at the rim: without the cap 591 of 40,000 points draw
 water where the cells hold none (up to 46 cm deep); with it none.
+Pictures after the fix (views-water, prairie): notes/ground-grass/p4-pond60-rim-old.jpg / -new.jpg (the pond from 60 m,
+cropped at full size): the rim follows a smoother curve with fewer saw-teeth, the water no longer reaches up the bank,
+and the dashes are gone. creek300: the one-cell creek is drawn narrower, at its true width, and from 300 m it reads a
+little broken in places (the plan foresaw this); the coordinator may want the owner's eye on it.
