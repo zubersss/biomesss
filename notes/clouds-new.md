@@ -137,3 +137,64 @@ cloud is a little faster than before.
 - no-compile-marks.js: 0 creations (no power, heat held with marks live, after Reset). Unit tests: flight, powers,
   governor (knob table clouds 18/14/12/10), lod, cloud-box, bench-costs (27 bytes a frame), move-harness --check.
 - Step 3 look (deck tops lumpy with thinning rims and gaps; more erosion at the tops): notes/clouds-new/step3-*.jpg.
+
+## Review of the diff (one independent reviewer) and what was fixed
+Checked correct by the reviewer: bindings vs Sim.build's order, struct layouts (CP 16 floats, RU 84), slab quarters,
+the wrapped addressing and offsets, the window move's sign, nothing left of the old clouds, 6 textures in the march's
+group, no new passes. Fixed from its findings: Reset and the first load left the near sky empty for 20-60 s (the fresh
+flag now lasts 14 drawn frames: the seed map's latency + the body's quarters; tools/tests/cloud-reset.js: 6355 cloudy
+cells before Reset, 8456 20 frames after); the band's top cut gathered towers and stormy cloud flat (now it takes the
+gathering bound and the whole volume under a storm or called rain); the map's edge height was carried outward and cut
+cloud in streaks (outside the map the ground is the sea); the aloft wind differed from the drift (now the frame's own
+motion: no resampling aloft); a closure per frame in _cloudBody (gone); the drift was stepped after the body's numbers
+(order swapped); two window moves within 4 frames (now added up); murk from above; the place's base figure wired
+(0.08 x (figure - 1150): desert +48 m, snow -8 m); the dead sigma removed; the water reflection's plane put back at the
+clouds' bases; stale comments.
+
+## Report
+**Branch** ccr-b27f577a-uc4k9k-clouds-new, merged with dev f0df5ae (2835bef and after).
+
+**What the owner sees, in plain words.** The old clouds are gone. The sky's clouds are now one simulated body of
+cloud, low over the land (their flat bases about 190 m over the ground; the desert's a little higher, the snow's
+decks lie in its valleys between the peaks): heaps of many sizes, small ragged bits round big ones, masses where
+neighbours merge, flat grey undersides, lit tops, lumpy rims, decks with gaps; their shadows on the ground. They drift
+with the wind, are born, grow and die over 7-15 minutes. Flying into one is a soft, lit fog of lumps and gaps, never a
+grey screen; at 600 m over the snow the land and the valley clouds show. From above they are seen as heaps over the
+land. Beyond 3 km the same clouds are drawn from the weather's seeds, so the horizon is one sky with the near one.
+- The powers, at any size: heat and fire burn a hole in the cloud over them within a second, which heals in about 5
+  minutes; a lift heaps the cloud over it up to ~600 m taller; gravity gather gathers; the black hole winds the clouds
+  round into it and swallows them; a wide freeze makes cloud fall out; the wind's powers push and tear the clouds
+  (three times harder at cloud height, so a push shows within a second or two), whirls turn them; time slows, stops,
+  speeds and rewinds them (rewind heals); the storms (the storm power's list) stack the seeds under them into a dark,
+  heavy, taller mass with grey rain curtains beneath; a bolt lights the cloud from inside; flying through parts it.
+  Wide and whole-map powers act wherever their area reaches (the marks map and the brushes carry their radius).
+- Reset restores the sky at once.
+
+**Counts and costs** (software GPU, prairie, ms a run, medians: compare ratios only): the cloud pass 312 -> 60 on the
+ground, 454 -> 86 at 300 m (just under the base: no dearer than elsewhere), 235 -> 82 inside; history + shadow 45 -> 21;
+the body stage 16.5 a frame and the seed map 4 (spread) against the air box's 19 (kept: it feeds the body, the rain
+and K). Reads per pixel: one volume read a step (+1 noise read only at rims), 18/14/12/10 band steps by the 'clouds'
+knob, 4 murk steps, 8/6/5/4 far steps; no light steps. Memory +4.5 MB (the body twice, the seed map twice). Passes:
+none added; compute stages +2. Nothing compiled or created in play (no-compile-marks: 0).
+
+**Quick check for the owner**: stand in the prairie and look out (heaps low over the horizon, flat bases); fly up to
+300 m and 600 m (between and through the clouds; no grey screen, the frame rate holds); hold heat under a cloud (a
+hole within a second); hold a lift (a heap rises); make a black hole (the cloud winds in); look at the snow from a
+ridge (decks in the valleys); Reset (the sky comes back at once).
+
+**Risks for the phone**: the body writes an rgba8unorm 3D storage texture, never measured on the Adreno (fallback:
+rgba16float, twice the memory); the new march is one loop with a texture read and a conditional noise read (flat, no
+nested loops) - its phone cost is estimated, not measured: read 'clouds (march and history)' in the Costs run at the
+ground and 300 m; the seed map's 9-seed loop (compute, spread over 4 frames). Knobs: band and far steps on 'clouds';
+the body's share (4 frames) is fixed (not made a knob).
+
+**Not finished**: storm towers above the volume's lid (a storm's mass is capped at ~1.5 km over the ground; its rain
+and darkness are there); first-contact refinement / steps placed inside each cloud's span (search-2's cure 1: the
+grain at 10 steps was not measured on the new march); the Sword's cut (the Sword is being built: a segment sink in the
+body is the way in); the body's update share as a governor knob; from above the heaps still read a little like domes
+(the coordinator's note), and the high altocumulus/cirrus layer is kept as it was.
+
+**For the merge**: src/gpu/engine.js _skyPowers lost the whirl/push/lag warps (the storm branch changes this function
+too: keep its storm list and tower, drop the warps); the storm list is read from engine.skyFx.storms when present
+(the fallback is skyFx.storm); src/gpu/sim.js SKY2D's K.y is the smoke's shade alone; Sim.declare gained `reps`
+(repeating samplers) and fields can be `wraps` (skipped by shift).
