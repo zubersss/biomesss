@@ -392,7 +392,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   }
   // (the Sword's cuts: a clean slit along each, while it lives)
   if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
-  let sigC = d * R.vol.w * near * nearThin(t);
+  // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
+  // shaded cloud to see through, never a grey screen)
+  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeIn));
   let sigS = murk * murk * 0.03 * near;
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
