@@ -289,3 +289,41 @@ Branch cut from sword-all fd9fc66. Each finding, what was done:
 - **ground-13 (minor), closures**: `_segClip`'s slabs and `_setPlanes`'s rows written out; no closure per rebuild.
 - **ground-14 (minor), destroy**: `Cuts.destroy()` lets go of its buffers; engine.destroy calls it and
   `swordfx?.destroy?.()` (sword-show has no destroy yet: listed for it), then drops both.
+
+## Where I stopped (paused 2026-12-04 ~13:25 UTC, on the coordinator's word: one child session only)
+
+Branch ccr-b27f577a-uc4k9k-sword-fix-ground (from sword-all fd9fc66). Every finding of review-1/ground.json and spec-3:
+
+| finding | state | test / measure |
+|---|---|---|
+| ground-1 water in carved chasms | done, tested | checks lakeCut: 5.9 m of water in a cleft through a lake, floor drawn at its surface |
+| ground-2 raised liner hid near effects | done, tested | checks raisedLinerNearEye: 0 raised within 28 m, 30 beyond |
+| ground-3 whole-map Leveller edges | done, tested | checks wholeLevellerEdges: 199 edge pieces (were 0) |
+| ground-4 culling box to R_A0 | done, tested | checks deepCleftNearPieces: 13 near pieces (were 0) |
+| ground-12 cap tiles on every move | done, tested | checks capTilesOnMove: 0.2 ms, walk not done |
+| spec-3 LOD over cuts | done, tested in pictures and counts; phone timing not possible here | checks lodOverCuts: land pieces 121 -> 302 with a whole-map line from 300 m, 121 again without; still-ab with no cut identical to fd9fc66; fields bit-identical |
+| ground-5 kept pieces on the Sword's clock | done | not separately tested (window-move scene not re-run) |
+| ground-6 seam trough | done | not separately tested |
+| ground-7 cap rim by ray | done | builds and draws; no picture taken |
+| ground-8 cap tolerance by depth | done | no picture of a deep level taken |
+| ground-9 hold through dry snow | not done, on purpose (design decision; sword-core's floorAt) | - |
+| ground-10 lift/heave erase the marker | not done (sword-core's `_heal`; GPU must not change) | - |
+| ground-11 margin for spread rules | done | not separately tested |
+| ground-13 closures | done | - |
+| ground-14 destroy | done (Cuts.destroy; engine calls it and swordfx?.destroy?.()) | place-change.js not run |
+
+Checks run on this branch (head 9854776 and after): unit build loads; scn=checks all ok; still-ab (no cut) identical to
+sword-all fd9fc66 except the build label (7 views); fields A/B (5 scenarios) bit-identical to fd9fc66.
+
+Not run yet (stopped when paused): no-compile with cuts (killed mid-run), the land counts with 0/1/10/100 records
+(sword-cost.js swc=main, killed), the unit tests after these changes, the three rehearsals, &benchsword, costs,
+place-change.js, a fresh window-move scene for ground-5/6/11.
+
+Next steps, in order, when resumed:
+1. `node tools/phys.cjs <scratch>/no-compile-sword.js` (no-compile.js with the cut-of-each-kind step: see "No compiles
+   in play" above) and `sword-cost.js swc=main` for the land counts; unit tests (sword, powers, flight, governor, lod,
+   makerect, bench-costs, move-harness); place-change.js.
+2. Re-take the lake-cut and whole-map-line pictures (`scn=checks`) into notes/sword-ground/.
+3. The integration the coordinator described (merge -sword-fix-ground onto sword-all 6386222; things' two open items:
+   folk.js pushOut before the ground snap, with a test; the stroke frame's page work, median and worst of 20 strokes,
+   time-boxed if over ~2 ms), then the full checks on the combined head, and report.
