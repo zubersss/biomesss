@@ -75,6 +75,9 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+// the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
+// array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
+world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
@@ -609,7 +612,7 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => { powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
       title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
@@ -628,6 +631,9 @@ async function startBenchmark(kind) {
     }),
   });
   bench.driver.areaOf = benchArea;      // (the scripts' sizes stay what they were in metres when a power becomes wide)
+  // (a storm cast in the run ends when the next power is cast, and its sky with it: the old lightning was gone when
+  // the thumb lifted, and the stages after it were measured without one)
+  bench.driver.onCast = power => { if (power !== 5) { powers.endStorms(); engine.endStorms(); } };
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
   bench.start();
 }
