@@ -29,6 +29,22 @@ weird when its full sized make it better".
 | cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
 | clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
 
+- **The Sword (asked 2026-12-04 ~03:10 UTC, in the owner's words, whole):** "Also add a day of sword power make sure
+  the places that are cut are perfect and this one should be the most powerful one let me get precise cuts where I
+  want it and of anything from portals to sand to the ground for the strong strongest move give the dao of sword 2
+  places one where your just a powerful sword cultviator and one where your abilities can cut everything from time
+  and space change the ui when im on those special powers to allow me to access more abilities cause these ones
+  should each have 5 different abilities each one not like the other at least when it comes to the latter 2 the
+  first 3 should just be super versions for the more powerful one the animation and the effects should show it
+  though continue working on everything else as well use as many sessions as you need I have alot of usage so you
+  can start cloud sessions ultracode allowed as well".
+  Read as: an eleventh power, the Sword (Dao of the Sword), the strongest; exact cuts placed where wanted with
+  perfect faces, of anything (ground, sand, trees, water, portals ...); two realms (a sword cultivator; the Dao of
+  the Sword, which cuts time and space too); five unlike abilities in each; in realm II, 1-3 are super versions of
+  realm I's 1-3 (animation and effects must show it), 4-5 are new; the interface changes while the Sword is chosen.
+  **Design workflow wf_1f498b10-778** (map the code, three designs, judges, spec, sceptics, revision) writes
+  tools/workflows/sword/DESIGN.md and the briefs tools/workflows/r5-prompts/sword-common.txt, sword-<package>.txt.
+  When it ends: read them, commit, start one session per package (branches ccr-b27f577a-uc4k9k-sword-<package>).
 - **Then:** review each branch (tools/workflows/review-branch.js), merge (storm and the wide packages touch
   powers.js in different branches of one if-chain), regression, publish, tell the owner in plain words.
 
