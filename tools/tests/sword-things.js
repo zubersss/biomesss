@@ -316,6 +316,86 @@ if (want('move')) {
   }
   out.move = { moved, by: [wp[0] - w0[0], wp[1] - w0[1]], waiting: waiting.length, checked, outOfWindow: gone, standing, frames };
 }
+// ---- 12. (review things-1) A whole-map upright line through more trees than the pool holds: no tree is lost
+// standing; a stump row of an upright cut is a half lying at its final angle
+if (want('pool')) {
+  const P = E.plants, h0 = P.cutStats.hits;
+  for (let b = 0; b < 2; b++) {
+    for (let j = 0; j < 12; j++) ev({ kind: 0, x0: g.player.x - 400 + (b * 12 + j) * 37, z0: g.player.z - 10, x1: g.player.x - 399 + (b * 12 + j) * 37, z1: g.player.z + 10, half: 7.5, y: 1e4, flags: 8 });
+    P.cutTrees(sw, map, 1 / 30); sw.nEvents = 0;
+  }
+  let frames = 0; while ((P._qN > 0 || P._scans.some(S => S.on)) && frames < 3000) { P.cutTrees(sw, map, 1 / 30); frames++; }
+  for (let i = 0; i < 90; i++) P.cutTrees(sw, map, 1 / 30);
+  let frozen = 0, lying = 0, level = 0;
+  for (let s = 0; s < P.nStumps; s++) { if (P._stumpKi[s] < 0) continue; const R = P._stumpRow, o = s * 20; if (R[o + 5] > 0.3) level++; else if (R[o + 9] > 1.3) lying++; else frozen++; }
+  out.pool = { hits: P.cutStats.hits - h0, frames, pool: P.cutTreesList.filter(T => T.on).length, stumps: P.nStumps, uprightLying: lying, levelStumps: level, frozenUpright: frozen };
+}
+
+// ---- 13. (review things-2) A second stroke 0.1 s after the first, while the halves are still: they still topple
+if (want('knock2')) {
+  calm();
+  const p = F.spawn(0, g.player.x + 8, g.player.z + 8, { village: v }); p.yaw = 0; p.state = 'calm';
+  await step(1);
+  ev({ kind: 0, x0: p.x - 6, z0: p.z, x1: p.x + 6, z1: p.z, half: 12, y: 1e4 });
+  await step(3);
+  ev({ kind: 0, x0: p.x - 6, z0: p.z + 8, x1: p.x + 6, z1: p.z + 8, half: 12, y: 1e4 });
+  await step(150);
+  const hs = F._cut.halves.filter(q => q.on && q.row[0] === p.x - 0 || (q.on && Math.abs(q.row[0] - p.x) < 0.01 && Math.abs(q.row[2] - p.z) < 0.01));
+  out.knock2 = { halves: hs.length, upAxisY: hs.map(q => +q.M[4].toFixed(2)), modes: hs.map(q => q.mode) };
+}
+
+// ---- 14. (review things-4, spec-4) A house planed to rubble by a Leveller comes back on the shelf after its
+// village sleeps and wakes; a cut through a village asleep is written into what befell it
+if (want('wake')) {
+  calm();
+  const hs = v.houses.find(h => h.style !== 4 && !h.cut && h.damage < 0.3), y = hs.y - 3, idx = hs.i;
+  recs.push({ kind: 'level', x: hs.x, z: hs.z, r: 60, y });
+  ev({ kind: 1, x0: hs.x, z0: hs.z, half: 60, y, a0: 0, a1: 6.2832, realm: 2 });
+  await step(1);
+  const before = { y: +(hs.y - y).toFixed(2), damage: hs.damage };
+  F._sleep(v);
+  F._wake(v, v.lx, v.lz);
+  const back = v.houses.find(h => h.i === idx);
+  out.wake = { before, after: back ? { y: +(back.y - y).toFixed(2), damage: back.damage } : 'gone (a cut under it)' };
+  // a village asleep, inside the window (this one, put to sleep)
+  F._sleep(v);
+  const asleep = v;
+  if (asleep) {
+    const x = asleep.x - map.world.x0, z = asleep.z - map.world.z0, gy = map.solidAt(x, z), a0 = F._cut.stats.asleep;
+    const st0 = F.state.get(asleep.id); if (st0) st0.damage = [];
+    ev({ kind: 1, x0: x, z0: z, half: 300, y: gy + 1.5, a0: 0, a1: 6.2832, realm: 2 });
+    F._cut._cutAsleep(sw.events, 0); sw.nEvents = 0;          // (straight in: a step would wake the village first, the player being near)
+    const st = F.state.get(asleep.id);
+    out.wake.asleep = { housesBroken: F._cut.stats.asleep - a0, damage: st ? st.damage.filter(d => d >= 1).length : 0 };
+  } else out.wake.asleep = 'no village asleep in the window';
+  recs.length = 0;
+}
+
+// ---- 15. (review integration-01) A cut tree, then a window move with it still inside: Reset and rewind give back
+// its size as built
+if (want('reset')) {
+  const P = E.plants, D = () => P._data, wp = E.worldPos, ki = P.kinds.findIndex(k => k.reach > 1000);
+  // two trees near the player, kept in the window by the move
+  const near = []; { const K = P.kinds[ki]; for (let c = 0; c < K.chunks.length / 4 && near.length < 400; c++) { const a = K.chunks[c * 4], e = a + K.chunks[c * 4 + 1]; for (let i = a; i < e; i++) if (D()[i * 4 + 2] > 0 && Math.hypot(D()[i * 4] - g.player.x - 200, D()[i * 4 + 1] - g.player.z - 60) < 150) near.push(i); } }
+  const pick = near.slice(0, 2).map(i => ({ ax: D()[i * 4] + wp[0], az: D()[i * 4 + 1] + wp[1], size: D()[i * 4 + 2] }));
+  for (const t of pick) line(t.ax - wp[0], t.az - wp[1], 1, 0.2, { half: 0.3 });
+  await step(30);
+  const w0 = [wp[0], wp[1]];
+  g.player.x += 380; g.player.z += 60;
+  for (let i = 0; i < 600 && wp[0] === w0[0] && wp[1] === w0[1]; i++) { g.follow(); await new Promise(r => setTimeout(r, 50)); }
+  const sizeAt = t => { const i = P._find(ki, t.ax - wp[0], t.az - wp[1]); return i < 0 ? 'gone' : +D()[i * 4 + 2].toFixed(2); };
+  const afterMove = pick.map(sizeAt);
+  // rewind over the first, Reset for the rest
+  const t0 = pick[0];
+  if (t0) {
+    h.brush(1, { kind: 16, x: t0.ax - wp[0], z: t0.az - wp[1], r: 1.5, s: 1, mode: 2 });
+    for (let i = 0; i < 50; i++) P.cutTrees(sw, map, 1 / 30);
+    h.brush(1, { kind: 0, x: 0, z: 0, s: 0 });
+  }
+  const afterRewind = pick.map(sizeAt);
+  P.clearCuts();
+  out.reset = { moved: wp[0] !== w0[0] || wp[1] !== w0[1], built: pick.map(t => +t.size.toFixed(2)), afterMove, afterRewind, afterReset: pick.map(sizeAt) };
+}
 out.stats = F._cut.stats;
 out.garbage = 'see the node test for allocation';
 return out;
