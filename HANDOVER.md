@@ -2,7 +2,17 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~04:50 UTC): build 479 published; three restarted sessions at work; Sword design and salvage running
+## NOW (2026-12-04 ~06:56 UTC): four sessions at work; folk-blame merged (build 505), waiting on its village test to publish
+- **folk-blame merged** on dev (b64f733; branch head d75540f, review fixes with tests). Built as 505. The browser
+  village test (tools/tests/folk-blame.js on prairie) runs before publishing; then publish.sh and verify the deployment.
+- **Sword design finished** (wf_3d108d24-650; final revision ae457a8): tools/workflows/sword/DESIGN.md and
+  r5-prompts/sword-*.txt. The Sword build runs in place 4: session_01R5Bri3CXBqwoFmYJKAnL6N builds sword-core,
+  sword-ground, sword-show, sword-things in that order, each branch from the previous head (no stand-ins), and
+  sends a line when each is pushed; review and merge them in that order, after the round-5 packages that edit
+  powers.js/main.js/touch.js/sound.js. Tell it when something lands on dev so it merges.
+- Session 3 (folk-blame) moved on to bloom.
+
+## EARLIER (2026-12-04 ~04:50 UTC): build 479 published; three restarted sessions at work; Sword design and salvage running
 - **Build 479 (28004c4) published** on the owner's "Give me playable link with everything done now" (deployment
   8276937976 success): build 439 + cloud-marks (box painting, heaped gathered cloud, lumpy rims) with two review
   fixes (review workflow wf_bb914016-d14: the gathered heap's cap made continuous in ed.y, a seam at a lift's rim;
@@ -15,7 +25,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new (carries clouds-volume on; owns the far sky; may use clouds-puffs' recovered puffs) | ccr-b27f577a-uc4k9k-clouds-new |
 | 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm, then wide-water-ice | -storm, -wide-water-ice |
 | 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | folk-blame, then bloom, then wide-mist-time | -folk-blame, -bloom, -wide-mist-time |
-| 4 | (Sword build, when tools/workflows/sword/DESIGN.md lands) | | |
+| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, sword-ground, sword-show, sword-things | -sword-core, -sword-ground, -sword-show, -sword-things |
 
 - **Briefs for restarts:** tools/workflows/r5-prompts/restart.txt (apply the recovered patch first, push within half
   an hour, push work in progress every 20-30 min, no new sessions) and clouds-new.txt.
