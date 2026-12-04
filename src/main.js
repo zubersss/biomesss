@@ -167,10 +167,11 @@ function portalPassage(dt) {
     player.y = Math.max(c.y, g); if (!player.flying && player.y < g + 0.5) { player.y = g; }
     engine.sim.jumpTo(x, z); sound.whoosh(1); events.mark('through a portal'); portalWait = 0.3;
     portalSide[0] = powers.portalSide(0, x, z); portalSide[1] = powers.portalSide(1, x, z);
-    // the camera: near the doorway's plane (in it, or the player turned to look back): carried with the player;
-    // further back, it follows the player carried back until its own eye crosses
+    // the camera: already past the doorway's plane (the player turned to look back): carried with the player; still
+    // in front of it, however near, it follows the player carried back until its own eye crosses (carried now, a
+    // point in front of the way in would land behind the way out, looking at its back)
     const sc = powers.portalSide(k, camera.x, camera.z);
-    if (sc < 1.5) { const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0); camera.carry(f.turn, f.x, f.y, f.z); camera.update(0, 0, 0, player, aspect, heightAt); }
+    if (sc <= 0) { const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0); camera.carry(f.turn, f.x, f.y, f.z); camera.update(0, 0, 0, player, aspect, heightAt); }
     else { camVia = k; viaT = 0; camSide[k] = sc; }
     break;
   }
