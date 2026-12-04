@@ -2,7 +2,23 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~09:35 UTC): eight sessions at work; storm and wide-water-ice fixed and waiting on the last review lens
+## NOW (2026-12-04 ~11:25 UTC): build 551 published; reviews of clouds-new, bloom and the combined Sword running
+- **Published:** build 551 (9f24196): storm, wide-water-ice, folk-weather (build 547) + storm-snow ca7c9ba.
+- **Reviews running** (one browser per agent; the 4-core box is the limit, so at most two browser-heavy reviews):
+  bloom wf_88c063ba-761 (wt-bloom 8095, base f0df5ae on 8093); clouds-new wf_5484828e-cbf (wt-clouds cec64a7 on 8096,
+  base 8f2a079 on 8097); the combined Sword wf_be4b2d39-5c0 (tools/workflows/review-sword.js, code lenses only:
+  core, ground, show, things, integration, spec; wt-sword fd9fc66 on 8099). Next: the Sword's behaviour and look
+  lenses (same script, only: ["behaviour","look"]), then wide-mist-time (wt-mist f5dd173 on 8098, base 8097).
+- **Port 8097** now serves the scratchpad worktree wt-dev547 (8f2a079), so building or publishing in the main tree
+  no longer changes a running review's base. Don't rebuild a served worktree while a review uses it.
+- **Done, waiting on review:** sword-all fd9fc66 (all four packages, stand-ins dropped, all checks green),
+  wide-mist-time f5dd173 (dev merged; asks the phone to compare 'pass: picture' with no mist against 507's 8.99 ms:
+  +8 % on the software GPU with no shader cause found), ground-grass e620632 (all five ports built; its own checks
+  and adversarial review running), water-look c3aff0e (port 1; caustics next; told to merge dev for ports 2/3).
+- **For later (storm, notes/storm.md "For later"):** small storms reach about half a tower against the old
+  thunderstorm's full one; decide after clouds-new merges.
+
+## EARLIER (2026-12-04 ~09:35 UTC): eight sessions at work; storm and wide-water-ice fixed and waiting on the last review lens
 - **Published:** build 507 (folk-blame).
 - **Done, waiting to merge (merge order):** storm 568a9e2 (all 7 code-lens findings fixed; review wf_bf4786a1-59f's
   behaviour/look lenses still running), wide-water-ice dc0e0f5 (storm merged), folk-weather 5bc39de (folk gusts,
