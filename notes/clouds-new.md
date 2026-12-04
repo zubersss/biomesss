@@ -231,3 +231,17 @@ stamps through the marks map (sword-show's _cloudEdits lines) still work: the bo
 - F6: the rim lumps' tile (760 m) did not divide the frame's wrap (6144 m): now 768 m.
 - The other four (Reset refill, band top and gather, closures, ?oldclouds) were already fixed by my own review.
 - Picture after these fixes: notes/clouds-new/final-prairie-a600.jpg (600 m over the prairie: the land and the heaps round it, no grey screen; regression-439's case).
+
+## Merge of dev 8f2a079 (storm, wide-water-ice, folk-weather)
+- engine._skyPowers: the storm's list (fx.storms, 4 x 12, world m) and its one tower (fx.storm) kept; the whirl, push
+  and lag warps dropped (the body carries those powers). endStorms clears the list and the tower.
+- A storm's gusts (wind brushes of mode 0.25) must not carry the clouds (notes/storm.md): Sim.writeUniforms now sets
+  the stream's spare slot 6 to 1 for them and the body skips such streams. storm.test.mjs's two push checks (on the
+  removed warps) became checks of the gust mark; all its checks pass.
+- The whole-map storm with the body (tools/tests/storm.js size=whole, prairie): the seeds under it stack and grow heavy
+  everywhere (cover 0.95), the band's top opens to the whole volume, rain curtains everywhere (the rain shafts read the
+  list's radius 1e5); the sky map rains in 8100 of 9216 columns, the light at the player 0; picture:
+  notes/clouds-new/merge-whole-storm.jpg (a dark grey overcast, rain). The tower's 2600 m / 0.6 is only read by the
+  shadow readers' floor dip now.
+- On the merge: every node test passes (bench-costs, cloud-box, flight, folk-blame, governor, lod, makerect, powers,
+  storm); no-compile-marks 0 creations; prairie rehearsal errors: none.
