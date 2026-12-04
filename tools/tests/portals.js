@@ -16,6 +16,12 @@ const lookPitch = +(prm.get('pitch') || 0.05);
 const dist = +(prm.get('dist') || 20), view = prm.get('view') || 'front', walk = prm.get('walk') === '1', frames = +(prm.get('frames') || 6);
 const [sx, sz] = g.map.meta.start, yaw0 = g.map.meta.startYaw || 0;
 g.pause(true); await h.run(6);
+// (nothing made on the GPU from here on: the doorways, their view and their passage use only what was made at load)
+const dev = E.device, made = [], orig = {};
+for (const n of ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync', 'createShaderModule',
+  'createBindGroupLayout', 'createPipelineLayout', 'createBindGroup', 'createTexture', 'createBuffer', 'createSampler']) {
+  orig[n] = dev[n]; dev[n] = function (desc) { made.push(n + ' ' + ((desc && desc.label) || '')); return orig[n].call(this, desc); };
+}
 if (prm.get('noplants')) { E.parts.plants = false; }      // (to compare the view through with the carried eye's land alone)
 await h.stand(sx, sz, yaw0, 0.05, 7);
 const fwd = [Math.sin(yaw0), -Math.cos(yaw0)];
@@ -34,7 +40,26 @@ const still = async name => { const u = P.update; P.update = () => P.hint; try {
 // put the eye: the player stands at (x, z) facing yaw, the camera behind them
 const put = async (x, z, yaw, pitch) => { await h.stand(x, z, yaw, pitch, 7); };
 const yawTo = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
-if (!walk) {
+// views=front:10,front:40,side,behind,up: several pictures in one run (the pair made once), each named view-dist
+const many = prm.get('views');
+if (many) {
+  out.views = {};
+  for (const item of many.split(',')) {
+    const [v, ds] = item.split(':'), d = +(ds || dist);
+    let x, z, yw, pitch = lookPitch;
+    if (v === 'front') { x = pt[0] + nA[0] * d; z = pt[1] + nA[1] * d; }
+    else if (v === 'side') { x = pt[0] + Math.cos(ya) * d; z = pt[1] + Math.sin(ya) * d; }
+    else if (v === 'behind') { x = pt[0] - nA[0] * d; z = pt[1] - nA[1] * d; }
+    else if (v === 'up') { x = pt[0] + nA[0] * 60; z = pt[1] + nA[1] * 60; pitch = 0.9; }
+    else continue;
+    yw = yawTo(x, z, pt[0], pt[1]);
+    g.player.flying = false; await put(x, z, yw, v === 'up' ? 0.05 : pitch);
+    if (v === 'up') { g.player.flying = true; g.player.y = g.map.solidAt(x, z) + 100; g.camera.pitch = pitch; await h.run(2); }
+    await still(v + (ds ? '-' + ds : ''));
+    const pv = E.portal; out.views[item] = { drawn: pv.drawn, which: pv.which, view: pv.drawn ? [pv.w, pv.h] : 0, pieces: pv.pieces };
+  }
+  g.player.flying = false;
+} else if (!walk) {
   let x, z, yw, pitch = lookPitch;
   if (view === 'front') { x = pt[0] + nA[0] * dist; z = pt[1] + nA[1] * dist; yw = yawTo(x, z, pt[0], pt[1]); }
   else if (view === 'side') { x = pt[0] + Math.cos(ya) * dist; z = pt[1] + Math.sin(ya) * dist; yw = yawTo(x, z, pt[0], pt[1]); }
@@ -86,4 +111,6 @@ if (!walk) {
   await still('after');
   out.path = seen.filter((v, i) => i % 10 === 0);
 }
+for (const n in orig) dev[n] = orig[n];
+out.gpuCreated = made;
 return out;
