@@ -1935,11 +1935,36 @@ function cutHouses(text) {
   t = must(t, `@location(5) h3 : vec4f) -> HOut {`, `@location(5) h3 : vec4f, @location(6) cutA : vec4f, @location(7) cutB : vec4f) -> HOut {`, label);
   t = must(t, `  let wpos = h0.xyz + toWorld(q, h0.w);`, `  o.cutp = q; o.cut = cutA; o.cut2 = cutB; o.cutN = toWorld(cutA.xyz, h0.w); o.cutN2 = toWorld(cutB.xyz, h0.w);
   let wpos = h0.xyz + toWorld(q, h0.w);`, label);
-  // (a house's faces are not wound one way: the inside is where the eye looks at a wall from within the house)
+  // The inside shows where the eye, on the side a plane took away, looks through the opening it left: the line of
+  // sight crosses that plane within the house (its walls and its roof's slope), and the face it meets turns its back
+  // on the house's middle (a house's faces are not wound one way). Elsewhere the half is drawn as the house it was:
+  // the eye on the kept side sees only the outside. (Deciding by the middle alone painted a half's outer roof by the
+  // ridge with the cut face's colour, above a bowed line, whenever the eye was lower than the ridge: look-1.)
+  t = must(t, `@fragment fn fs(v : HOut) -> @location(0) vec4f {`, `// the top of the house's solid at (x, z) of its own frame: the walls' height, under a pitched roof the slope's
+fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32) -> f32 {
+  if (style == 1) { return Hw + 2.8 * D / 5.0 * (1.0 - 2.0 * abs(p.z) / D); }
+  if (style == 2) { return Hw + 2.1 * D / 5.5 * (1.0 - 2.0 * abs(p.z) / D); }
+  if (style == 3) { return Hw + 3.3 * W / 9.0 * (1.0 - 2.0 * abs(p.x) / W); }
+  if (style == 5) { return Hw + 1.5 * W / 5.5 * (1.0 - 2.0 * length(p.xz) / W); }
+  return Hw;
+}
+// is the pixel at p (the eye at e, both in the house's frame) seen through the opening the plane pl left?
+fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, dims : vec4f) -> bool {
+  let de = dot(pl.xyz, e) + pl.w;
+  if (de <= 0.0) { return false; }
+  let x = mix(e, p, de / max(de - (dot(pl.xyz, p) + pl.w), 1e-5));
+  if (dot(other, other) > 0.0 && dot(other.xyz, x) + other.w > 0.0) { return false; }
+  let W = max(dims.x, 0.5); let D = max(dims.y, 0.5);
+  return abs(x.x) < W * 0.5 + 0.05 && abs(x.z) < D * 0.5 + 0.05 && x.y < cutRoofTop(style, x, W, D, max(dims.z, 0.3));
+}
+@fragment fn fs(v : HOut) -> @location(0) vec4f {`, label);
   t = must(t, `  if (dot(n, toEye) < 0.0) { n = -n; }\n  let style = i32(v.info.x + 0.5);`, `  if (dot(n, toEye) < 0.0) { n = -n; }${CUT_FS}
   {
-    let out = toWorld(vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5)), v.dims.w);
-    if (dot(out, F.cam.xyz - v.world) < 0.0) { return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), faceN, v.world, v.lit, 0.02, vec3f(0.0)), 1.0); }
+    let cs = i32(v.info.x + 0.5); let eye = v.cutp + toLocal(toEye, v.dims.w);
+    let mid = vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5));
+    let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims);
+    let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims);
+    if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) { return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), normalize(select(v.cutN, v.cutN2, s2 && !s1)), v.world, v.lit, 0.02, vec3f(0.0)), 1.0); }
   }
   let style = i32(v.info.x + 0.5);`, label);
   return t;

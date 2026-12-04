@@ -60,8 +60,16 @@ Design: tools/workflows/sword/DESIGN.md 5.11, 9.1, 9.2, 9.5, 11, 12. Brief: tool
   draws the legs as standing (tilt 0). A creature cut while lying or rearing is drawn in its standing pose.
 - **A four-legged half rolls onto its side** rather than toppling end over end "away from the plane": a front half cut
   across the body toppled away from the cut ended standing on its nose. The halves also slide 0.35 m apart.
-- **The house twin decides "inside"** by where the wall faces (from the house's middle), not by `front_facing`: the
-  house mesh is not wound one way (its own shader flips normals toward the eye).
+- **The house twin decides "inside"** by the opening, not by `front_facing` (the house mesh is not wound one way: its
+  own shader flips normals toward the eye): a pixel takes the cut face's colour only where the eye is on the side a
+  plane took away, the line of sight crosses that plane within the house (walls, and a pitched roof's slope), and the
+  face turns its back on the house's middle. (look-1, review-sword-run: deciding by the middle alone painted the roof
+  by the ridge with the face colour, above a bowed line. The flat grey slab of that review's picture was the review
+  build's own: a stroke knocked the two halves it had just made, and one of them was emptied; fixed since by the
+  "made this stroke" guard in `_knockPieces`.) Pictures, a real-Sword One Line tap through the prairie house at
+  (1720.6, 1551.4): look1-before-front-8m, look1-before-back-8m (the bowed line), look1-after-side-13m-1s,
+  look1-after-front-8m-1s, look1-after-back-8m-1s, look1-after-along-1s, look1-after-face-testonly (one half moved
+  8 m off by the test, to show the other's cut face).
 - **Trees' frame**: metres from the foot, turned its own way (world-aligned); the foot's height on the CPU is the built
   map's (`map.solidAt`), so a level cut through a tree on ground the simulation has moved is off by that much.
   The crown's life at the cut is the built canopy (`map.soil` channel 3 × 3.5), not X.y (the CPU never sees X).
