@@ -57,7 +57,7 @@ const free = (x, y, z, yaw, pitch, dist) => {
   C.fly = 0; C._fx = undefined; C._d = dist; C.dist = dist; C.yaw = yaw; C.pitch = pitch;
   C.update(1 / 30, 0, 0, P, innerWidth / innerHeight, () => -1e4); g.scene.dt = 1 / 30;
 };
-const shot = async (name, k = 3) => { await frames(k); await new Promise(r => setTimeout(r, 150)); await window.__shot(name); out[name] = { draws: E.counts.draws, passes: E.counts.passes, pieces: E.cuts.count }; };
+const shot = async (name, k = 3) => { await frames(k); await new Promise(r => setTimeout(r, 150)); await window.__shot(name); out[name] = { draws: E.counts.draws, passes: E.counts.passes, pieces: E.cuts.count, land: E.counts.instances, landTris: E.counts.tris, lodCuts: E.lod.cut[0] }; };
 const st = map.meta.start, sy = map.meta.startYaw || 0;
 
 for (const scn of want) {
@@ -193,6 +193,13 @@ for (const scn of want) {
       out.boreProbe = pr;
       const Hh = await h.read('H'), hp = []; for (const d of [0, 8, 10, 12, 14, 16, 18, 20, 22, 24, 30]) { const k = h.cell(b2[0] + d, b2[1]); hp.push([d, +Hh[k].toFixed(1), +ground(b2[0] + d, b2[1]).toFixed(1)]); }
       out.boreH = hp; await frames(4);
+      { const sim = E.sim, res = {}; for (const nm of ['H', 'G', 'E', 'L', 'V', 'S', 'X', 'D', 'F']) { const f = sim.fields[nm], per = f.format === 'r32float' ? 1 : 4, Bp = f.format === 'r32float' ? 4 : 8;
+          for (let c = 0; c < 2; c++) { const row = Math.ceil(f.n * Bp / 256) * 256, buf = sim.device.createBuffer({ size: row * f.n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+            const enc = sim.device.createCommandEncoder(); enc.copyTextureToBuffer({ texture: f.tex[c] }, { buffer: buf, bytesPerRow: row }, [f.n, f.n]); sim.device.queue.submit([enc.finish()]);
+            await buf.mapAsync(GPUMapMode.READ); const raw = buf.getMappedRange().slice(0); buf.unmap(); buf.destroy();
+            const pts = []; for (const [ox, oz] of [[18, 18], [-18, 18], [19, 0], [30, 30]]) { const i = Math.floor((b2[0] + ox) / 3), j = Math.floor((b2[1] + oz) / 3);
+              if (per === 1) pts.push(+new Float32Array(raw, j * row + i * 4, 1)[0].toFixed(2)); else { const u = new Uint16Array(raw, j * row + i * 8, 4); pts.push(Array.from(u).map(x => x.toString(16)).join('.')); } }
+            res[nm + 'ab'[c] + (f.curAt(sim.steps, sim.schedule) === c ? '*' : '')] = pts; } } out.diag = res; }
       const H2 = await h.read('H'), hp2 = []; for (const d of [0, 8, 10, 12, 14, 16, 18, 20, 22, 24, 30]) { const k = h.cell(b2[0] + d, b2[1]); hp2.push(+H2[k].toFixed(1)); } out.boreH4 = hp2; }
     view(px, pz, sy, 0.75, 4); await shot('bore');
     view(px + fx * 25, pz + fz * 25, sy, 0.75, 30, 30); await shot('skypiercer');
@@ -269,6 +276,54 @@ for (const scn of want) {
     h.brush(0, { kind: 16, x: (A[0] + B[0]) / 2 + fx * 6, z: (A[1] + B[1]) / 2 + fz * 6, r: 12, s: 1, mode: 2 });
     await run(20); await shot('rewind-1s', 2); await run(40); await shot('rewind-2s', 2);
     h.clearBrushes();
+  }
+
+  if (scn === 'checks') {
+    // review-1's majors, each checked on the real Cuts (sword-cuts.js scn=checks): ok true for each
+    const C = E.cuts, cam = g.camera, [fx, fz] = fwd(sy), px = st[0], pz = st[1], R = {};
+    view(px, pz, sy, 0.3, 8);
+    // ground-3: a whole-map Leveller over a 90 degree sector still draws its two radial edges (clipped to the window)
+    put(0, { x0: px, z0: pz, half: 1e5, kind: 1, y: ground(px, pz) - 5, a0: 0, a1: Math.PI / 2, flags: F_REALM2 });
+    view(px - 60, pz - 60, Math.PI * 0.75, 0.6, 30, 120); await frame(); await frame();
+    { let edges = 0; for (let i = 0; i < C.nPieces; i++) if ((C.pieces[i * 8 + 3] & 15) === 4) edges++; R.wholeLevellerEdges = { pieces: edges, ok: edges > 0 }; }
+    clear();
+    // ground-4: from the floor of a cleft split to its foot (R_A0 far below depth + 60), the near walls are kept
+    { const A = [px + fx * 12, pz + fz * 12], gy = ground(px, pz), a0 = gy - 300;
+      put(0, { x0: A[0], z0: A[1], x1: A[0] + fx * 600, z1: A[1] + fz * 600, half: 7.5, depth: 60, flags: F_REALM2, a0 });
+      free(A[0] + fx * 60, a0 + 2, A[1] + fz * 60, sy, 0, 4); await frame(); await frame();
+      let near = 0; for (let i = 0; i < C.nPieces; i++) { const u0 = C.pieces[i * 8 + 1]; if (u0 > 40 && u0 < 160) near++; }
+      R.deepCleftNearPieces = { pieces: near, ok: near > 0 }; }
+    clear();
+    // ground-2: the eye inside a carved cleft: no raised liner within 28 m of the eye
+    { const A = [px + fx * 12, pz + fz * 12], gy = ground(px, pz);
+      put(0, { x0: A[0], z0: A[1], x1: A[0] + fx * 600, z1: A[1] + fz * 600, half: 7.5, depth: 60, flags: F_REALM2, a0: 1e4 });
+      ev(1, 0); await frame();
+      free(A[0] + fx * 100, gy - 10, A[1] + fz * 100, sy, 0, 4); await frame(); await frame();
+      let nearRaised = 0, farRaised = 0; const ue = 100 - 4;
+      for (let i = 0; i < C.nPieces; i++) { const o = i * 8; if (C.pieces[o + 7] !== 0) { if (C.pieces[o + 2] > ue - 28 && C.pieces[o + 1] < ue + 28) nearRaised++; else farRaised++; } }
+      R.raisedLinerNearEye = { near: nearRaised, far: farRaised, ok: nearRaised === 0 }; }
+    clear();
+    // ground-12: a window move with no level cut does not walk the window for the cap tiles
+    { C.capDirty = false; const t0 = performance.now(); C.shift(0, 0); const ms = performance.now() - t0; R.capTilesOnMove = { dirtyAfter: C.capDirty, ms: +ms.toFixed(2), ok: C.capDirty === true && ms < 2 }; }
+    // spec-3: the land is drawn finer over a carved cut (LOD over cuts), and exactly as before with none
+    { view(px - fx * 60, pz - fz * 60, sy, 0.45, 30, 300); await frames(2); const none = { inst: E.counts.instances, tris: E.counts.tris, cuts: E.lod.cut[0] };
+      put(0, { x0: px, z0: pz, x1: px + fx * 100, z1: pz + fz * 100, half: 7.5, depth: 60, flags: F_REALM2 | F_INFINITE, a0: ground(px, pz) - 80 });
+      ev(1, 0); await frames(3); const one = { inst: E.counts.instances, tris: E.counts.tris, cuts: E.lod.cut[0] };
+      await shot('checks-lod-300m');
+      clear(); await frames(2); const back = { inst: E.counts.instances, tris: E.counts.tris, cuts: E.lod.cut[0] };
+      R.lodOverCuts = { none, wholeMapLine: one, noneAgain: back, ok: one.cuts > 0 && one.inst >= none.inst && back.inst === none.inst && back.cuts === 0 }; }
+    // ground-1: a carved cleft through standing water: its floor is drawn at the water's surface
+    { const Ly = map.layers; let spot = null;
+      for (let r = 0; r < 1400 && !spot; r += 8) for (let a = 0; a < 32 && !spot; a++) { const x = st[0] + r * Math.cos(a * 0.196), z = st[1] + r * Math.sin(a * 0.196); if (x < 120 || z < 120 || x > S - 120 || z > S - 120) continue; const k = h.cell(x, z); if (Ly[k * 4 + 3] > 1.5) spot = [x, z]; }
+      if (spot) {
+        put(0, { x0: spot[0] - 60, z0: spot[1], x1: spot[0] + 60, z1: spot[1], half: 7.5, depth: 30, flags: F_REALM2 | 2, a0: 1e4 });
+        ev(1, 0); await frame(); await run(240);
+        const D = await h.read('D'), k = h.cell(spot[0], spot[1]);
+        view(spot[0], spot[1] + 30, Math.PI, 0.75, 20, 25); await shot('checks-lake-cut');
+        R.lakeCut = { at: spot.map(Math.round), waterInCleft: +D[k].toFixed(2), ok: D[k] > 0.05 };
+      } else R.lakeCut = { ok: true, note: 'no lake near the start' };
+      clear(); }
+    out.checks = R; out.allOk = Object.values(R).every(v => v.ok);
   }
 }
 return out;

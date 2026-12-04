@@ -362,6 +362,48 @@ export class Cuts {
     this.capDirty = true;                     // (worked out again only when a level cut is drawn: nothing runs here without one)
   }
 
+  // The land over carved cuts (LOD_WGSL in terrainlod.js): the LOD_CUTS carved records nearest the eye, as capsules
+  // (LINE and SHAFT with half >= 6.5 m, clipped to the window) and rings and edges (LEVEL), into lod.cut and the
+  // land's uniform, written only when it changed. None: count 0, the land exactly as before. No garbage.
+  lodCuts(sw, lod, cam) {
+    const c = lod.cut, N = (c.length - 4) / 8, bestD = this._lodD || (this._lodD = new Float64Array(N)), tmp = this._lodT || (this._lodT = new Float32Array(c.length));
+    tmp.fill(0); tmp[1] = c[1]; tmp[2] = c[2];
+    this._lodN = 0; this._lodCam = cam;
+    if (sw) {        // (whatever is drawn of the faces: the land is the land)
+      const r = sw.records, seg = this._seg || (this._seg = new Float64Array(4));
+      for (let i = 0; i < sw.count; i++) {
+        const o = i * REC, f = r[o + R_FLAGS] | 0, kind = r[o + R_KIND] | 0, half = r[o + R_HALF];
+        if (f & (F_PENDING | F_FOLDED)) continue;
+        if ((kind === K_LINE && half >= CARVE_HALF) || (kind === K_SHAFT && half >= CARVE_HALF)) {
+          if (kind === K_SHAFT) this._lodAdd(r[o + R_X0], r[o + R_Z0], r[o + R_X0], r[o + R_Z0], half, 0);
+          else if (this._segClip(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], f, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], half, 0);
+        } else if (kind === K_LEVEL) {
+          const cx = r[o + R_X0], cz = r[o + R_Z0], R = half, a0 = r[o + R_A0], sw2 = r[o + R_A1];
+          if (R < 2 * this.size) this._lodAdd(cx, cz, cx, cz, R, 1);
+          if (Math.abs(sw2) < 6.2831) for (let e = 0; e < 2; e++) {
+            const ang = e === 0 ? a0 : a0 + sw2;
+            if (this._segClip(cx, cz, cx + Math.cos(ang) * R, cz + Math.sin(ang) * R, 0, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], 0, 0);
+          }
+        }
+      }
+    }
+    tmp[0] = this._lodN; this._lodCam = null;
+    let same = true; for (let i = 0; i < c.length; i++) if (c[i] !== tmp[i]) { same = false; break; }
+    if (same) return;
+    c.set(tmp);
+    const u = this.engine.lodCutBuf; if (u) { u.data.set(c); this.device.queue.writeBuffer(u, 0, u.data); }
+  }
+
+  // (one cut into lodCuts' list: the LOD_CUTS nearest the eye are kept)
+  _lodAdd(ax, az, bx, bz, r, kind) {
+    const cam = this._lodCam, tmp = this._lodT, bestD = this._lodD, N = bestD.length;
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz, t = L2 > 1e-6 ? Math.min(1, Math.max(0, ((cam.x - ax) * dx + (cam.z - az) * dz) / L2)) : 0;
+    const d = Math.hypot(cam.x - ax - dx * t, cam.z - az - dz * t);
+    let slot = this._lodN < N ? this._lodN++ : -1;
+    if (slot < 0) { let far = 0; for (let i = 1; i < N; i++) if (bestD[i] > bestD[far]) far = i; if (bestD[far] <= d) return; slot = far; }
+    bestD[slot] = d; const o = 4 + slot * 8; tmp[o] = ax; tmp[o + 1] = az; tmp[o + 2] = bx; tmp[o + 3] = bz; tmp[o + 4] = r; tmp[o + 5] = kind;
+  }
+
   // Lets go of the GPU buffers (engine.destroy, on a change of place).
   destroy() {
     for (const b of [this.tilesBuf, this.rulesBuf, this.recBuf, this.pieceBuf, this.facesU]) b?.destroy();
