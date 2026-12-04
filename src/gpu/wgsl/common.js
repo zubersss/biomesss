@@ -356,12 +356,16 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
   // over its rim (a plain round bank made K times thicker, less K - 1 times the bank inside which that would pass
   // level); a clearing is a round bank taken out again.
   if (F.mist[0].w > 0.0) {
+    // (a line of sight that climbs leaves the fog once it has risen past the fog's top over the eye, F.mist[5].z, .w:
+    // so a far ridge seen through a bank is hazed as the sky above it is, not cut out white; the sky's own line ends so)
     let a = max(dot(rd.xz, rd.xz), 1e-5); let ta = F.mist[5].x * dist; let tb = F.mist[5].y * dist; let k = F.mist[2];
+    let up = 1.0 / max(rd.y, 0.02);
+    let ea = select(dist, min(dist, max(F.mist[5].z, 0.0) * up), rd.y > 0.0); let eb = select(dist, min(dist, max(F.mist[5].w, 0.0) * up), rd.y > 0.0);
     let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
-    var wide = (k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, dist) - (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, dist)) * F.mist[0].w;
-    if (F.mist[1].w > 0.0) { wide += (k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, dist) - (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, dist)) * F.mist[1].w; }
+    var wide = (k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea) - (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea)) * F.mist[0].w;
+    if (F.mist[1].w > 0.0) { wide += (k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb) - (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb)) * F.mist[1].w; }
     if (F.mist[3].w + F.mist[4].w > 0.0) {
-      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, ta, dist) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, ta, dist) * F.mist[4].w;
+      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, ta, ea) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, ta, ea) * F.mist[4].w;
     }
     tau += max(wide, 0.0);
   }

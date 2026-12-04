@@ -155,11 +155,9 @@ fn timeSky(col : vec3f) -> vec3f {
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
   let cl = skyPicSmooth(uv, 0);
-  // (mist over a wide area is a blanket on the ground: a line of sight into the sky leaves it once it has climbed
-  // past the fog's top, sooner the steeper it climbs: from inside, the sky is hidden toward the horizon and thins out
-  // overhead; from outside, a bank stands against the sky as high as it is deep)
-  let fogD = select(2500.0, min(2500.0, max(F.mist[5].z, F.mist[5].w) / max(dir.y, 0.02)), F.mist[0].w > 0.0);
-  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, fogD), 1.0);
+  // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
+  // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
+  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
 }
 `;
 export { GRID };
