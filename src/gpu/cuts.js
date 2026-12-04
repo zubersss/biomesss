@@ -110,8 +110,11 @@ export class Cuts {
     // refusal paths and their notes. ?cutsline=N: the lines start from form N, for pictures of each form)
     const prm = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
     const refuse = prm.get('cutsrefuse'), line0 = Math.max(0, Math.min(3, +(prm.get('cutsline') || 0)));
-    const build = (w, opts) => renderPipeline(device, w.name, [e.lFrame, lF], facesCode(w.lid, opts) + (refuse === GROUPS[w.g] || (opts.line !== undefined && refuse === 'L' + opts.line) ? '\nfn broken( {' : ''),
-      { targets: w.targets, depth: depthState, cullMode: 'back' });
+    // (a forced refusal rejects as a driver's does, after the shader is made: not a broken shader, which the device
+    // reports as an error of the game)
+    const build = (w, opts) => (refuse === GROUPS[w.g] || (opts.line !== undefined && refuse === 'L' + opts.line))
+      ? Promise.reject(new Error('refused for the test (?cutsrefuse)'))
+      : renderPipeline(device, w.name, [e.lFrame, lF], facesCode(w.lid, opts), { targets: w.targets, depth: depthState, cullMode: 'back' });
     this.pColor = GROUPS.map(() => null); this.pLid = GROUPS.map(() => null); this.lineForm = [-1, -1];
     const refused = [], lineNotes = [];
     await Promise.all(want.map(async w => {

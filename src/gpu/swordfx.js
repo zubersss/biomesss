@@ -12,6 +12,8 @@ const TRAILED = [false, true, true, true, true, true, true, false, false, false,
 const ADD = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
 
 export class SwordFx {
+  // (its buffer let go with the place: Engine.destroy calls this; without it each place change kept one alive)
+  destroy() { this.buf?.destroy(); this.buf = null; this.bg = null; this.pipe = null; }
   constructor(engine) {
     this.e = engine; this.count = 0; this.bytes = 0; this.frameNo = 0;
     this.data = new Float32Array(SFX_VEC4 * 4);

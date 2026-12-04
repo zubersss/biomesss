@@ -19,10 +19,13 @@ const CUT = new URLSearchParams(location.search).has('cut');
 const swordCut = async () => {
   const t = g.touch, sw = g.powers.sword, pad = t.buttons.find(b => b.kind === 'pad');
   t.setSword(true); t.setRealm(2); t.setAbility(0); t.setArea(0.6);
-  t._castBegin(performance.now(), pad.cx, pad.cy); g.pause(false);
-  for (let k = 0; k < 8 && !sw.held; k++) await new Promise(r => requestAnimationFrame(r));
+  // (waited on the Sword's own frames, with a long timeout: a software frame takes seconds)
+  const until = async (ok, ms) => { const t0 = performance.now(); while (!ok() && performance.now() - t0 < ms) await new Promise(r => setTimeout(r, 50)); };
+  g.pause(false); { const f = sw._frame; await until(() => sw._frame >= f + 4, 120000); }       // (the Sword warmed: its first frames)
+  t._castBegin(performance.now(), pad.cx, pad.cy);
+  await until(() => sw.held, 60000);
   t._castEnd(t.cast.since + 100);
-  const f0 = sw._frame; let guard = 0; while (sw._frame < f0 + 16 && guard++ < 200) await new Promise(r => setTimeout(r, 30));
+  { const f0 = sw._frame; await until(() => sw._frame >= f0 + 16, 240000); }
   const c = g.engine.cuts; t.setSword(false);
   return { records: sw.count, pieces: c ? c.count : null, carveFrames: c ? c.stats.carveFrames : null, queued: c ? c.qCount : null };
 };
