@@ -101,3 +101,56 @@ Requests to sword-core (seen by reading its branch, not needed for the interface
   (realm I: start it at the release with the cut 0.5 T later, or play phase from 0.5 at the strike), and in realm II
   let the intent's swing run on through the strike (T = 0.6 s from the intent's start: phase 0.5 at the strike)
   instead of starting a new one.
+
+## Measurements (software GPU in the container; no phone timings)
+
+- **No Sword: bit-identical.** still-ab.js, prairie `start` and `h60`, this branch against the development branch
+  (f0df5ae): the only differing pixels are the build number's label (38..110 x 522..535).
+- **Counts** (sword-show.js `cost`, prairie): no Sword 4 passes / 68 draws; the Sword idle (sword in the hand, no
+  light) 4 / 68; a rift's seam with the grey 4 / 68; twenty light instances with the seam 4 / 69 (+1 draw). The
+  figure: +36 triangles (716 instead of 680). Idle adds no pass and no draw.
+- **Post pass** ('to screen', the GPU's timer, 2 rounds x 8 frames each, ms in software): no Sword 51.8, idle 55.6,
+  seam + grey 53.3, light + seam 52.0: within the run's noise (idle without a seam reads higher than with one). The
+  post shader gains six flat lines, no branch and no read. The picture pass read 0 in software (its slot's pair too
+  close for the counter), so the main pass is shown by counts: one draw of at most 65 x 64 triangles.
+- **Hot shaders** (GRANULAR, GROUND, painted.js, terrain.js, timeTint): not touched by this package.
+- **Bytes per frame** written to the GPU: figure +16 B (12 floats instead of 8), post +32 B (16 instead of 8), the
+  sword light only while it lives: 64 B per instance, + 128 B per flying sword's trail, + 384 B for the tip trail on
+  the frames it takes a place (a held Ten-Thousand Swords: 12 x 64 + 12 x 128 = 2.3 KB). The swing table (3.6 KB) is
+  written once at load.
+- **Garbage**: node `--expose-gc tools/tests/sword-show.test.mjs`: the sword light's prepare (20 instances of every
+  kind, a flying sword's trail, the tip trail), the tip's pose and the seam: under 1.2 B a frame over 30000 frames
+  (noise; the same loop with nothing in it reads 0.2).
+- **Seam side** (same test): 2900 random eyes and lines, 140000 ground points in view: none on the wrong side.
+- **Rehearsals**: `node tools/bench-dry.cjs costs`: ok, errors: none.
+
+## Pictures (notes/sword-show/, 602 x 270)
+
+realm1-idle, realm2-idle (floating at the shoulder), swings-realm1-and-chop2 (chop, sweep, thrust, dash, sheathe,
+guard, guide; and the realm-II chop: bigger, gold), realm2-tear, realm2-still, one-line-slash, sig-minus0.2 / sig-0
+(the signature: the intent's dim grey, then the phantom blade coming down with its black edge), crescent-arc,
+gold-arc, ten-thousand-swords (with their trails), rift-seam, time-grey and time-grey-turned (the grey stays beyond
+the line as the eye turns), portal-cut, desert-rift, snow-crescent.
+
+## What the owner's Quick check should show
+
+The Quick check runs no Sword, so it should read as before (the figure's extra triangles are not drawn without the
+Sword). With the Sword (after sword-core): a steel sword in the hand in realm I; a gold sword floating at the right
+shoulder in realm II that flies to the hand for each strike; each ability's swing; and its light.
+
+## Risks for the phone
+
+- The figure's vertex shader: a uniform branch, then for the Sword ten table reads and a few 3x3 matrices per vertex
+  (716 vertices' worth of indices, 544 vertices): small. The table is a uniform array (no per-vertex copy).
+- The sword light: transparent ribbons, blended; the rift's and time sheet's strips can cover a large part of the
+  screen (a 120 m rift 50 m away covers the top third): fill cost while they live (6 s, 8 s). The knob 'sword' (level
+  1: no afterimages or sparks; level 2: no flying-sword trails) sheds some.
+- The post pass: six flat lines more, the same one read.
+
+## Not finished / open
+
+- The swing timing against sword-core (see Interface changes): the blow lands 0.2 s after the cut as sword-core has
+  it now.
+- The Leveller's arc at large radii was only checked from close (crescent-arc, gold-arc); my wide test views framed it
+  off the screen.
+- no-compile.js and the three check rehearsals: see the report.
