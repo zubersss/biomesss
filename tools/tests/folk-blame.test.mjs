@@ -391,6 +391,9 @@ const OX = 1300, OZ = 1500;
   w.stand(OX, OZ, 6); w.run(1.5); w.stand(OX, OZ);  // (now they see the player fly)
   for (let i = 0; i < 20; i++) { hs.fire = 1; hs.damage = Math.min(1, hs.damage + 0.05); w.run(0.1); }
   check('a fire that caught before they knew, burning on after: not blamed', w.v.knows && w.v.angry === 0, { knows: w.v.knows, angry: w.v.angry });
+  a.heat = 1; a.burnBlamed = false; a.state = 'calm'; w.run(1);     // (caught alight before they knew: burning on)
+  check('... nor does someone burning on from it', w.v.angry === 0, w.v.angry);
+  a.heat = 0;
   hs.fire = 0; w.run(0.2); hs.fire = 1; w.run(0.2);
   check('... one that catches once they know, with the player in view: blamed', w.v.angry > 0, w.v.angry);
 }

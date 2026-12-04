@@ -502,6 +502,8 @@ export class Folk {
     // (its foe while it perceives them; in the first second after the blow, whether it has them in view or not)
     return (c.foeT > BLAME.foe - 1) || (c.eye > 0 && (c.foeT > 0 || hyp(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close));
   }
+  // (whether a fire it catches now is the player's: its own judgement, or for livestock its village's)
+  _blamesFire(c) { return c.K.person || !c.village ? this._blames(c) : this._villageBlames(c.village); }
   // ... and whether a village does, for what befalls its houses and its livestock
   _villageBlames(v) { return v.knows && v.seesT < BLAME.memory; }
 
@@ -553,7 +555,7 @@ export class Folk {
       if (s2 > 0.01) { let t = ((c.x - e.x0) * sx + (c.z - e.z0) * sz) / s2; t = t < 0 ? 0 : t > 1 ? 1 : t; qx = e.x0 + sx * t; qz = e.z0 + sz * t; }
       const dd = hyp(qx - c.x, qz - c.z);
       // (a bolt hurts whoever it falls on, whether they see it coming or not)
-      if (e.strike && dd < 4.5 && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) c.heat = 1; this._knock(c, 0); }
+      if (e.strike && dd < 4.5 && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) { if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c); c.heat = 1; } this._knock(c, 0); }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
       if (c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) continue;
       const mine = c.hitBy === id, v = c.village;
@@ -807,7 +809,7 @@ export class Folk {
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
       // did; how long it has watched them do the impossible; whether it knows what they are, and how long it has
       // been told; how long it still holds the player its foe (an animal); the happening that last hurt it
-      eye: 0, sawT: 999, lastX: x, lastZ: z, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
+      eye: 0, sawT: 999, lastX: x, lastZ: z, burnBlamed: false, notice: 0, knows: false, told: 0, foeT: 0, hitBy: 0, wary: false };
     if (K.bird) { c.air = true; c.y = y + 20 + rnd() * 25; c.orbit = rnd() * 6.283; c.orbitR = 18 + rnd() * 26; }
     if (K.person) { c.chore = this._chore(c); c.action = c.chore ? 6 : 0; c.t += c.chore ? 3 + rnd() * 6 : 0; }      // (busy from the start)
     this.creatures.push(c);
@@ -895,9 +897,10 @@ export class Folk {
     const ground = map.solidAt(c.x, c.z) + c.fix, surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp(wx, wz), shock = hyp(sx, sz);
     // ---- fire, water and ice on the body
-    if (fire > 0.22 || temp > 75) { if (c.heat < 0.5) this._hurt(c, 0.05, true); c.heat = Math.max(c.heat, 1); }
+    // (set alight: whether the player is to blame for it is judged now, not again while it burns on)
+    if (fire > 0.22 || temp > 75) { if (c.heat < 0.5) { c.burnBlamed = this._blamesFire(c); this._hurt(c, 0.05, true); } c.heat = Math.max(c.heat, 1); }
     if (depth > 0.3 || c.wet > 0.6) { c.heat = Math.max(0, c.heat - dt * 3); }
-    if (c.heat > 0) { c.heat = Math.max(0, c.heat - dt * 0.07); c.char = Math.min(1, c.char + dt * 0.12); this._hurt(c, dt * 0.07, false); }
+    if (c.heat > 0) { c.heat = Math.max(0, c.heat - dt * 0.07); c.char = Math.min(1, c.char + dt * 0.12); this._hurt(c, dt * 0.07, false, true); }
     c.wet = depth > 0.2 ? 1 : Math.max(0, c.wet - dt * 0.03);
     // (frozen by the ice power over it, or deep cold; not by walking on a frozen lake or a glacier)
     let iced = temp < -28;
@@ -1024,13 +1027,14 @@ export class Folk {
     if (c.state === 'down') { if (c.action === 5) { c.action = 0; c.actionT = 0; c.t = 1.5 + rnd() * 2; } return; }
     c.state = 'down'; c.t = 1.5 + rnd() * 2; c.action = 0;
   }
-  _hurt(c, amount, flash) {
+  // burning: the hurt of a fire it is burning in (blamed as it was when it caught: c.burnBlamed)
+  _hurt(c, amount, flash, burning = false) {
     if (amount <= 0) return;
     c.hp -= amount; if (flash) c.hurt = 1;
     // its village is afraid; it is angry at the player, and a fighter turns on them, only when the player is held
     // to blame (_blames): else even a fighter runs from what hurt it
-    const v = c.village, blame = this._blames(c);
-    if (v) { v.fear = 30; if (c.K.person ? blame : this._villageBlames(v)) v.angry = Math.max(v.angry, 40); }
+    const v = c.village, blame = burning ? c.burnBlamed && this._blames(c) : this._blames(c);
+    if (v) { v.fear = 30; if (c.K.person ? blame : burning ? c.burnBlamed && this._villageBlames(v) : this._villageBlames(v)) v.angry = Math.max(v.angry, 40); }
     if (blame && (c.K.react === 'fight' || c.K.react === 'charge' || c.brave)) { if (c.state !== 'down') this._anger(c, c.K.react === 'charge' ? 6 : 30); }
     else if (c.state !== 'down') this._alarm(c, c.threatX, c.threatZ, 1);
     if (c.hp <= 0 && c.out <= 0) { c.out = 25 + rnd() * 15; c.state = 'down'; c.t = c.out; c.action = 0; }
