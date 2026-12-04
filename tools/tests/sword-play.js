@@ -65,6 +65,9 @@ try {
   choose(1, 3, 0.3); await one('I4 Iaido Dash (tap)', async () => { const x0 = P.x, z0 = P.z; await tap(8); R._dash = +Math.hypot(P.x - x0, P.z - z0).toFixed(1); });
   choose(1, 4, 0.5); await one('I5 Sword Ward (tap)', async () => { await tap(3); R._wardTap = Array.from(s.ward).map(v => +v.toFixed(2)); });
   choose(1, 4, 0.5); await one('I5 Sword Ward (hold)', async () => { const p = pad(); t._castBegin(performance.now(), p.cx, p.cy); await tick(4); R._wardHold = Array.from(s.ward).map(v => +v.toFixed(2)); t._castEnd(performance.now()); await tick(3); });
+  // the One Line again, now that the Sword has been used (the first one, straight after choosing the Sword, made none once)
+  g.camera.yaw -= 0.8; await show(1);
+  choose(1, 0, 0.5); await one('I1 One Line again (hold, turn)', () => hold(6, 0.06, 6));
   // realm II (turned a quarter between, so the cuts do not pile on one another)
   g.camera.yaw += 1.6; await show(2);
   choose(2, 0, 0.7); await one('II1 Heaven Splitter (tap)', () => tap(14));
