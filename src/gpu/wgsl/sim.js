@@ -2050,7 +2050,9 @@ ${FLORA}
   // ---- what bloom grew past the map's own, in ground below freezing, once bloom has let go: the frost takes it
   // (a snowfield's flowers are bitten within half a minute and die back over a few minutes to what the map had)
   if (bloom <= 0.0 && s.y < 0.0 && grow > orig.z + 0.02) {
-    frost = min(frost + dt * 0.05, 1.0);
+    // (it must outrun the thaw above, which takes 0.07 a second off the frost wherever the ground is warmer than
+    // the climate's own bite, as a snowfield's is: else the frost sat at 0.007 and the flowers stayed for good)
+    frost = min(frost + dt * (0.05 + 0.07 * smoothstep(bite, bite + 4.0, s.y)), 1.0);
     grow -= (grow - orig.z) * dt * 0.01 * frost; grass -= max(grass - orig.w, 0.0) * dt * 0.01 * frost;
   }
   // ---- rewind: flowers and grass go back to how they were when the map was made
@@ -2062,7 +2064,7 @@ ${FLORA}
   grass = clamp(grass, 0.0, 1.0);
   textureStore(oGr, p, vec4f(dither16(grass, cellRand(p, 64u)), 0.0, 0.0, 0.0));
   if (grow <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
-  textureStore(oB, p, vec4f(grow, dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
+  textureStore(oB, p, vec4f(dither16(grow, cellRand(p, 60u)), dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
 }
 `;
 // What the village lays on the land near the eye (look-5): the nearest of its ground rows (as the village code
