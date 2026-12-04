@@ -461,6 +461,16 @@ fn floraLean(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
   let wave = flNoise((q - drift) / 6.5, 4u) + 0.35 * flNoise((q - drift * 1.6) / 2.1, 5u);
   return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
 }
+// The same for the clumps and flowers drawn one by one near the eye, with the gusts made distinct: the wave is
+// remapped and squared, so calmer grass lies between patches that bow deep (and catch the light) as they run on with
+// the waves; the mean lean is as above. (The ground painted further off keeps the gentle form: its 6.5 m patches seen
+// from afar would sparkle.) The remap-and-square idea after 2Retr0/GodotGrass (MIT), written anew.
+fn floraLeanNear(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
+  let sp = length(wnd); let dir = wnd / max(sp, 0.01);
+  let wave = flNoise((q - drift) / 6.5, 4u) + 0.35 * flNoise((q - drift * 1.6) / 2.1, 5u);
+  let g = smoothstep(0.35, 1.05, wave);
+  return dir * min((1.0 - exp(-sp * 0.06)) * (0.35 + 1.47 * g * g), 0.95);
+}
 `;
 
 // (the same, with the cell's own time: for stages whose changes all stay in the cell)
@@ -2135,7 +2145,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
   // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
-  let lean = floraLean(q + U.world.xy, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
+  let lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? '1.2' : '0.3'}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q + U.world.xy);
@@ -2224,7 +2234,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (tall <= 0.03) { grass[slot] = o; return; }
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
-  var lean = floraLean(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
+  var lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
   // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
