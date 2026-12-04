@@ -10,7 +10,7 @@ const { Powers, FIRE, MIST, LIGHTNING } = await import('../../src/game/powers.js
 
 const size = 3072, cell = 3, n = size / cell, RIDGE = 1800;
 // flat land at 20 m, and a ridge 14 m high running north-south at x = 1800
-const height = (x, z) => 20 + 14 * Math.exp(-((x - RIDGE) / 14) ** 2);
+const height = (x, z) => 20 + 14 * Math.exp(-(((x - RIDGE) / 14) ** 2));
 const makeMap = () => ({ meta: { id: 'prairie', seed: 7, start: [1500, 1500], startYaw: 0 }, size, cell, n, world: null,
   solidAt: height, inside(x, z, m = 0) { return x >= m && z >= m && x <= size - m && z <= size - m; }, _bilinear: () => 0, soil: null, layers: null, ice: null, bloom: null });
 // what the powers write and the folk read (the fields named in folk.js), made by hand
