@@ -120,10 +120,10 @@ input.sel = 4; input.cast.down = true; input.cast.pressed = true; input.cast.hel
 input.cast.pressed = false; input.cast.down = false; input.cast.released = true; input.cast.heldMs = 100; const hint2 = P.update(1 / 30, input, player, aim, yaw, 3072); input.cast.released = false;
 check('ice tapped: a burst', hint2 === 'Ice burst' && [1, 2, 3, 4, 5, 6, 7].map(B).some(b => b.kind === 5), [1, 2, 3, 4, 5, 6, 7].map(B));
 check('size labels', sizeLabel(0) === '4 m' && sizeLabel(0.2) === '15 m' && sizeLabel(WHOLE) === 'whole map' && sizeLabel(0.9).endsWith(' m'), [sizeLabel(0), sizeLabel(0.2), sizeLabel(0.5), sizeLabel(0.9), sizeLabel(1)]);
-// (which powers are wide is the table WIDE in powers.js: the wind, the water, the ice, the storm, the mist and time)
+// (which powers are wide is the table WIDE in powers.js: all but gravity, fire and space)
 check('every power that is not wide: 4 m to 50 m, never the whole map', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => !WIDE[p]).every(p => sizeLabel(0, p) === '4 m' && sizeLabel(1, p) === '50 m' && sizeLabel(WHOLE, p) !== 'whole map'), [1, 5, 9].map(p => [sizeLabel(0, p), sizeLabel(0.5, p), sizeLabel(1, p)]));
 check('every wide power: 4 m to 1500 m, then the whole map', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => WIDE[p]).every(p => sizeLabel(0, p) === '4 m' && sizeLabel(0.94, p) === '1400 m' && sizeLabel(WHOLE, p) === 'whole map' && sizeLabel(1, p) === 'whole map'), [0, 5].map(p => [sizeLabel(0, p), sizeLabel(0.94, p), sizeLabel(1, p)]));
-check('the wind, the water, the ice, the storm, the mist and time are wide; gravity, fire and space are not', WIDE[WIND] && WIDE[WATER] && WIDE[ICE] && WIDE[LIGHTNING] && WIDE[MIST] && WIDE[TIME] && !WIDE[GRAVITY] && !WIDE[FIRE] && !WIDE[SPACE], WIDE);
+check('the wind, the water, the ice, the storm, the mist, bloom and time are wide; gravity, fire and space are not', WIDE[WIND] && WIDE[WATER] && WIDE[ICE] && WIDE[LIGHTNING] && WIDE[MIST] && WIDE[BLOOM] && WIDE[TIME] && !WIDE[GRAVITY] && !WIDE[FIRE] && !WIDE[SPACE], WIDE);
 check('areaFor is radiusOf the other way round (wide powers and the others)', [WIND, WATER, ICE, FIRE, GRAVITY].every(p => [4, 13, 50].every(m => near(radiusOf(areaFor(m, p), p), m, 1e-6))) && near(radiusOf(areaFor(700, WATER), WATER), 700, 1e-6) && areaFor(1e5, ICE) < WHOLE && sizeLabel(areaFor(1e5, ICE), ICE) !== 'whole map' && areaFor(1e5, FIRE) === 1, [areaFor(50, WATER), areaFor(50, FIRE), areaFor(700, WATER)]);
 
 // ---- the newer five: lightning, mist, bloom, time, space; and how they meet the others
@@ -370,6 +370,7 @@ check('rewound, a puff fades away (drawn back to how it was: no mist)', puffs().
 letGo();
 
 // bloom
+check('bloom: 4 m to 1500 m, and the whole map', sizeLabel(0, BLOOM) === '4 m' && sizeLabel(1, BLOOM) === 'whole map' && sizeLabel(WHOLE, BLOOM) === 'whole map', [sizeLabel(0, BLOOM), sizeLabel(0.9, BLOOM), sizeLabel(1, BLOOM)]);
 P.reset();
 r = hold(BLOOM, 0.5, 2000); check('bloom held: everything grows back over the area', r.form === 'Bloom' && r.b.kind === 9 && r.b.mode === 0 && r.b.s > 0.6 && r.b.x === 500 && r.reticle.kind === BLOOM + 1, r);
 r = hold(BLOOM, 0.5, 1500, [1, 0]); check('bloom sent right: wild growth runs out east', r.form === 'Wild growth' && r.b.kind === 9 && r.b.mode === 1 && r.b.x > 510, r);

@@ -607,6 +607,9 @@ export class Engine {
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
+    // (pieces of the land kept while the window was away come back with their flowers and grass: mark them grown again)
+    const gb = sim.grownBack;
+    if (gb && gb.length) { const c = map.cell; for (let k = 0; k < gb.length; k += 3) this.flowers.markRect(gb[k] * c, gb[k + 1] * c, gb[k + 2] * c); gb.length = 0; }
     this.folk.shift(dx, dz);
   }
 

@@ -674,6 +674,11 @@ export class Sim {
       if (!got || !got.data) continue;
       const r = { i0: a * C, j0: b * C, w: C, h: C };
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
+      // (a piece that holds flowers or grass comes back: the flowers' near squares must know they grow there again)
+      const hb = got.data.B, hg = got.data.Gr; let grows = false;
+      if (hb) for (let q = 0; q < hb.length && !grows; q += 4) if (hb[q] & 0x7fff) grows = true;
+      if (hg) for (let q = 0; q < hg.length && !grows; q += 4) if (hg[q] & 0x7fff) grows = true;
+      if (grows) (this.grownBack || (this.grownBack = [])).push(r.i0, r.j0, C);
       this.restored = (this.restored || 0) + 1;
     }
     this.wake?.();
