@@ -17,7 +17,7 @@
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16;
+export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -25,6 +25,7 @@ export const SIM_DRIFT = SIM_PORTAL + 8;                                        
 export const SIM_WORLD = SIM_DRIFT + 4;                                                   // and `world`
 export const SIM_REST = SIM_WORLD + 4;                                                    // and `rest`
 export const SIM_STORMS = SIM_REST + 4;                                                   // and `storms`
+export const SIM_FALLS = SIM_STORMS + 16;                                                 // and `falls`
 // the slots of world.sky.storms and the numbers in each (game/powers.js STORM_SLOTS, STORM_FLOATS: tested equal)
 export const STORM_SLOTS = 4, STORM_FLOATS = 12;
 export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;      // where `flora` starts
@@ -78,6 +79,8 @@ struct Sim {
   storms : array<vec4f, 4>,      // where rain is called down (game/powers.js Powers.storms: the three storms, and the Water's
                                  // wide rain): x, z, the radius of its rain (m; no narrower than the air's columns can hold),
                                  // the rain it calls down 0..1 (0: none). Read by the air's two stages only
+  falls : vec4f,                 // what falls straight down in each of those four besides (m of water a second, over the
+                                 // inner half of its rain radius: the Water's rain, a wide freeze's snow). SKY2D only
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2428,9 +2431,15 @@ ${CLOUD_COMMON}
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
     shade += s.y * 1.6 + s.z * 0.8;
   }
-  // (under rain being called down the light is dimmed by up to a half besides: a storm's own dark, which its cloud,
-  // a few columns wide and its shadow cast along the sun, does not always give the ground right under it)
-  textureStore(oK, p, vec4f(rain * 0.00016, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
+  // what falls straight from the sky besides (the Water's rain, a wide freeze's snow: U.falls, see game/powers.js
+  // _skyFall), over the inner half of each slot's rain radius; it comes down as the rest does, as water where the
+  // ground is warm and as snow where it is cold. Under rain being called down the light is dimmed by up to a half
+  // besides: a storm's own dark, which its cloud, a few columns wide and its shadow cast along the sun, does not
+  // always give the ground right under it.
+  let s0 = U.storms[0]; let s1 = U.storms[1]; let s2 = U.storms[2]; let s3 = U.storms[3];
+  let fall = U.falls.x * areaOf(distance(pos, s0.xy), s0.z) + U.falls.y * areaOf(distance(pos, s1.xy), s1.z)
+           + U.falls.z * areaOf(distance(pos, s2.xy), s2.z) + U.falls.w * areaOf(distance(pos, s3.xy), s3.z);
+  textureStore(oK, p, vec4f(rain * 0.00016 + fall, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
 }
 `;
 
@@ -2468,7 +2477,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   let wnd2 = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wind = length(wnd2);
 
   // footprints: pressed in where a foot comes down; slowly filled by wind, rain and time
-  var tread = f0.x * (1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0));
+  var tread = f0.x * max(1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0), 0.0);      // (a cloudburst washes them out at once, never below nothing)
   if (U.foot.z > 0.0) { tread = max(tread, U.foot.z * falloff(distance(q, U.foot.xy), 0.24)); }
   // ripples: a small wave equation on the water, stirred by wading, by rain and by wind
   var hgt = f0.y; var vel = f0.z;

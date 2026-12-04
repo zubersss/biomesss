@@ -1,23 +1,24 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, sizeLabel, WHOLE, WIDE, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
-const B = k => ({ x: brushes[k * 12], z: brushes[k * 12 + 1], r: +brushes[k * 12 + 2].toFixed(1), kind: brushes[k * 12 + 3], dx: +brushes[k * 12 + 4].toFixed(2), dz: +brushes[k * 12 + 5].toFixed(2), s: +brushes[k * 12 + 6].toFixed(3), mode: brushes[k * 12 + 7], last: +brushes[k * 12 + 11].toFixed(2) });
+const B = k => ({ x: brushes[k * 12], z: brushes[k * 12 + 1], r: +brushes[k * 12 + 2].toFixed(1), kind: brushes[k * 12 + 3], dx: +brushes[k * 12 + 4].toFixed(2), dz: +brushes[k * 12 + 5].toFixed(2), s: +brushes[k * 12 + 6].toFixed(3), mode: brushes[k * 12 + 7], last: +brushes[k * 12 + 11].toFixed(2), exact: brushes[k * 12 + 6] });       // (exact: the strength, unrounded)
 // hold a power for `ms`, with the thumb slid (dx right, dy up) or not; returns the brush near the end and the form's name
 function hold(sel, area, ms, dir, str) {
   input.sel = sel; input.area = area; const c = input.cast;
   c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = !!dir; c.dx = dir ? dir[0] : 0; c.dy = dir ? dir[1] : 0; c.mag = c.peak = str === undefined ? 1 : str;
   let hint = '', b = null;
   for (let t = 0; t <= ms; t += 33.3) { c.heldMs = t; hint = P.update(1 / 30, input, player, aim, yaw, 3072) || hint; c.pressed = false; b = B(0); }
-  const reticle = { ...P.reticle };
+  const reticle = { ...P.reticle }, sky = Array.from(P.storms.slice(36, 48)).map(v => +v.toFixed(4)), fall = P.falls[3];
   c.down = false; c.released = true; P.update(1 / 30, input, player, aim, yaw, 3072); c.released = false;
-  return { form: hint, b, reticle };
+  return { form: hint, b, reticle, sky, fall };
 }
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
+const near = (a, b, e) => Math.abs(a - b) <= e;
 let r;
 r = hold(0, 0.2, 2600, [0, 1]); check('wind sent away: a stream north at storm speed', r.form === 'Wind' && r.b.kind === 1 && r.b.mode === 0 && r.b.dz < -0.99 && r.b.s > 40 && Math.abs(r.b.r - radiusOf(0.2)) < 0.1, r);
 r = hold(0, 0.2, 1500, [1, 0]); check('wind sent right: east', r.b.dx > 0.99 && Math.abs(r.b.dz) < 0.01 && r.reticle.arrow > 0, r);
@@ -26,8 +27,21 @@ r = hold(1, 0.2, 2600); check('fire: heat over the area', r.form === 'Heat' && r
 r = hold(1, 0.2, 1500, [-1, 0]); check('fire sent left: driven west', r.form === 'Driven fire' && r.b.dx < -0.99, r);
 r = hold(2, 0.2, 2600); check('water: pours', r.form === 'Pour' && r.b.kind === 3 && r.b.s > 0.8 && r.b.s < 1.5, r);
 r = hold(2, 0.2, 1500, [0, -1]); check('water sent toward the eye: a surge south', r.form === 'Surge' && r.b.dz > 0.99, r);
-r = hold(2, 1.0, 2600); check('water with the slider at the top: 50 m, at the aim, gentler per square metre', r.b.x === 500 && r.b.z === 470 && Math.abs(r.b.r - LIMIT) < 0.1 && r.b.s < 0.2, r);
-r = hold(0, 1.0, 2600, [0, 1]); check('only the wind covers the whole map', r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.reticle.r === 0, r);
+r = hold(2, areaFor(LIMIT, 2), 2600); check('water at 50 m: still a pour, at the aim, gentler per square metre (as before it was wide)', r.form === 'Pour' && r.b.kind === 3 && r.b.x === 500 && r.b.z === 470 && Math.abs(r.b.r - LIMIT) < 0.1 && r.b.s > 0.1 && r.b.s < 0.13, r);
+r = hold(0, 1.0, 2600, [0, 1]); check('the wind covers the whole map', r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.reticle.r === 0, r);
+// water beyond 50 m: rain from the sky (a brush of kind 7), a flood when sent one way, a cloudburst when tapped
+r = hold(2, areaFor(300, 2), 2600); check('water at 300 m, thumb still: rain over the area, about 25 mm a second at full', r.form === 'Rain' && r.b.kind === 7 && r.b.x === 500 && r.b.z === 470 && Math.abs(r.b.r - 300) < 1 && r.b.s > 0.02 && r.b.s < 0.03 && r.b.dx === 0 && r.b.dz === 0 && r.reticle.r > 299, r);
+check('... it rains the one way the storms do: slot 3 of the sky\'s list (over the area, the power\'s use as its call, held, kind 1) and its fall straight down', r.sky[0] === 500 && r.sky[1] === 470 && near(r.sky[2], 300, 1) && r.sky[10] > 0.95 && r.sky[8] === 1 && r.sky[11] === 1 && near(r.fall, r.b.exact, 1e-7), r);
+{ let k = 0; for (let i = 0; i < 30 * 4; i++) { P.update(1 / 30, input, player, aim, yaw, 3072); if (P.falls[3] > 0) k++; }
+  check('... let go, it eases off over three seconds and the slot empties', k > 80 && k < 95 && P.falls[3] === 0 && P.storms[36 + 3] === 0, { k }); }
+r = hold(2, 1.0, 2600); check('water over the whole map: a cloudburst of about 6 mm a second, about the middle of the map, no ring', r.form === 'Rain' && r.b.kind === 7 && r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.b.s > 0.005 && r.b.s < 0.007 && r.b.last > 0.95 && r.reticle.r === 0, r);
+r = hold(2, areaFor(1500, 2) - 0.001, 2600); check('... and as much at 1500 m as over the whole map', r.b.kind === 7 && r.b.r < 1500 && r.b.r > 1450 && r.b.s > 0.005 && r.b.s < 0.007, r);
+r = hold(2, 1.0, 330); check('... held only a moment: a drizzle (under a fifth of a millimetre a second: it only wets)', r.b.kind === 7 && r.b.exact > 0 && r.b.exact < 0.0002, r);
+{ const rates = [60, 100, 200, 400, 800, 1500].map(m => hold(2, areaFor(m, 2) - 1e-6, 2600).b.s), pour = hold(2, areaFor(LIMIT, 2), 2600).b.s;
+  check('the fall per square metre eases off steadily with the size, with no jump where pour turns to rain', rates.every((v, k) => v < (k ? rates[k - 1] : pour) && v > 0.4 * (k ? rates[k - 1] : pour)), [pour, ...rates]); }
+r = hold(2, areaFor(300, 2), 2600, [1, 0]); check('water at 300 m sent east: a flood: water poured over the area and driven east, under half as hard as a small surge', r.form === 'Surge' && r.b.kind === 3 && r.b.dx > 0.4 && r.b.dx < 0.5 && Math.abs(r.b.dz) < 0.01 && r.b.s > 0.02 && r.b.s < 0.03, r);
+r = hold(2, 1.0, 1500, [1, 0], 0.05); check('... slid a hair over the whole map: a trickle, driven gently (and still a way: over a tenth)', r.b.kind === 3 && r.b.dx > 0.12 && r.b.dx < 0.2 && r.b.exact > 0 && r.b.exact < 0.0003, r);
+r = hold(2, 0.2, 1500, [1, 0]); check('a small surge drives as hard as ever', r.b.kind === 3 && r.b.dx > 0.99, r);
 r = hold(3, 0.2, 2600); check('gravity, thumb still: gather', r.form === 'Gather' && r.b.mode === 2, r);
 r = hold(3, 0.2, 2600, [0, 1]); check('gravity, thumb up: lift', r.form === 'Lift' && r.b.mode === 3 && r.b.last === -1 && r.b.s > 2.5, r);
 r = hold(3, 0.2, 2600, [0, -1]); check('gravity, thumb down: crush', r.form === 'Crush' && r.b.last === 1 && r.b.s > 5, r);
@@ -55,6 +69,15 @@ r = hold(0, 0.2, 2600, [1, 0]);                                   // a wind east
 // ice
 r = hold(4, 0.2, 2600); check('ice, thumb still: it grows over the area, to a set height', r.form === 'Freeze' && r.b.kind === 5 && r.b.s > 1 && r.b.last > 1, r);
 r = hold(4, 0.4, 2600, [1, 0]); check('ice sent right: a wall east of the aim', r.form === 'Ice wall' && r.b.kind === 5 && r.b.x > 520 && Math.abs(r.b.z - 470) < 0.5 && r.b.r < radiusOf(0.4, 4), r);
+// ice beyond 50 m: thin on the land, the whole map at the top of the slider, a long wall, a cold snap
+r = hold(4, areaFor(LIMIT, 4), 2600); check('ice at 50 m: a mound up to 9 m, as before it was wide', r.form === 'Freeze' && r.b.kind === 5 && Math.abs(r.b.r - LIMIT) < 0.1 && near(r.b.last, 9, 0.05) && r.b.x === 500, r);
+r = hold(4, areaFor(300, 4), 2600); check('ice at 300 m: the land takes under a fifth of a metre of ice, the deep cold all of it', r.form === 'Freeze' && r.b.kind === 5 && Math.abs(r.b.r - 300) < 1 && r.b.last > 0.1 && r.b.last < 0.2 && r.b.mode > 0.95 && r.b.s > 0.2, r);
+r = hold(4, 1.0, 2600); check('ice over the whole map: about its middle, a glaze of a few centimetres on the land, no ring', r.form === 'Freeze' && r.b.kind === 5 && r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.b.last > 0.03 && r.b.last <= 0.05 && r.b.s > 0.1 && r.reticle.r === 0, r);
+{ const caps = [50, 70, 100, 200, 400, 800, 1500].map(m => hold(4, areaFor(m, 4) - 1e-6, 2600).b.last);
+  check('the ice a freeze may grow sinks steadily with its size beyond 50 m, with no jump', caps.every((v, k) => !k || (v < caps[k - 1] + 1e-6 && v > 0.15 * caps[k - 1])) && caps[0] > 8.9, caps); }
+r = hold(4, areaFor(300, 4), 2600, [1, 0]); check('an ice wall at 300 m: 300 m long from the aim, 30 m thick, 12 m high, growing as fast as one of 50 m', r.form === 'Ice wall' && near(r.b.x, 800, 0.5) && Math.abs(r.b.z - 470) < 0.5 && near(r.b.r, 15, 0.01) && near(r.b.last, 12, 0.05) && near(brushes[8], 500, 1e-3) && near(r.b.s, hold(4, areaFor(LIMIT, 4), 2600, [1, 0]).b.s, 1e-3), r);
+r = hold(4, 1.0, 2600, [0, 1]); check('an ice wall over the whole map: 1500 m long, from the aim (not from the middle of the map)', r.form === 'Ice wall' && near(r.b.x, 500, 0.5) && near(r.b.z, 470 - 1500, 0.5) && near(r.b.r, 15, 0.01), r);
+r = hold(4, areaFor(LIMIT, 4), 2600, [1, 0]); check('an ice wall at 50 m is what it was: 50 m long, 15 m to each side', near(r.b.x, 550, 0.5) && near(r.b.r, 15, 0.05) && near(r.b.last, 12, 0.05), r);
 // the black hole: a gather held on the smallest area
 r = hold(3, 0.2, 4000); check('a gather at 15 m held 4 s stays a gather', r.form === 'Gather' && !P.hole.on, { form: r.form, hole: P.hole.on });
 {
@@ -100,7 +123,8 @@ check('size labels', sizeLabel(0) === '4 m' && sizeLabel(0.2) === '15 m' && size
 // (which powers are wide is the table WIDE in powers.js: the wind, and the storm)
 check('every power that is not wide: 4 m to 50 m, never the whole map', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => !WIDE[p]).every(p => sizeLabel(0, p) === '4 m' && sizeLabel(1, p) === '50 m' && sizeLabel(WHOLE, p) !== 'whole map'), [1, 5, 9].map(p => [sizeLabel(0, p), sizeLabel(0.5, p), sizeLabel(1, p)]));
 check('every wide power: 4 m to 1500 m, then the whole map', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => WIDE[p]).every(p => sizeLabel(0, p) === '4 m' && sizeLabel(0.94, p) === '1400 m' && sizeLabel(WHOLE, p) === 'whole map' && sizeLabel(1, p) === 'whole map'), [0, 5].map(p => [sizeLabel(0, p), sizeLabel(0.94, p), sizeLabel(1, p)]));
-check('the wind and the storm are wide; gravity, fire and space are not', WIDE[WIND] && WIDE[LIGHTNING] && !WIDE[GRAVITY] && !WIDE[FIRE] && !WIDE[SPACE], WIDE);
+check('the wind, the water, the ice and the storm are wide; gravity, fire and space are not', WIDE[WIND] && WIDE[WATER] && WIDE[ICE] && WIDE[LIGHTNING] && !WIDE[GRAVITY] && !WIDE[FIRE] && !WIDE[SPACE], WIDE);
+check('areaFor is radiusOf the other way round (wide powers and the others)', [WIND, WATER, ICE, FIRE, GRAVITY].every(p => [4, 13, 50].every(m => near(radiusOf(areaFor(m, p), p), m, 1e-6))) && near(radiusOf(areaFor(700, WATER), WATER), 700, 1e-6) && areaFor(1e5, ICE) < WHOLE && sizeLabel(areaFor(1e5, ICE), ICE) !== 'whole map' && areaFor(1e5, FIRE) === 1, [areaFor(50, WATER), areaFor(50, FIRE), areaFor(700, WATER)]);
 
 // ---- the newer five: lightning, mist, bloom, time, space; and how they meet the others
 const ALL = [1, 2, 3, 4, 5, 6, 7];
@@ -116,7 +140,6 @@ const letGo = () => { const c = input.cast; c.down = false; c.released = true; c
 const puffs = () => { const o = []; for (let k = 0; k < 8; k++) if (P.fogs[k * 4 + 3] > 0) o.push({ x: +P.fogs[k * 4].toFixed(2), z: +P.fogs[k * 4 + 1].toFixed(2), r: +P.fogs[k * 4 + 2].toFixed(2), d: +P.fogs[k * 4 + 3].toFixed(3), rise: +P.fogRise[k].toFixed(2) }); return o; };
 const at = (x, z) => { aim.x = x; aim.z = z; };
 const lastBolt = () => P.thunder[P.thunder.length - 1];
-const near = (a, b, e) => Math.abs(a - b) <= e;
 
 check('ten powers, named, in this order (the sixth is the Storm)', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Storm,Mist,Bloom,Time,Space' && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
 P.reset(); at(500, 470);
@@ -218,6 +241,9 @@ const lifeLost = (act, secs = 2) => { P.reset(); at(500, 470); press(LIGHTNING, 
   check('a storm let go loses a second of its life a second', near(calm, 2, 0.05), calm);
   check('... a gale over it tears at it (45 m/s: nine times as fast); strong heat under it burns it off faster still; a crush wears it down', near(gale, 18, 0.5) && near(heat, 26, 0.6) && near(crush, 2 + 2 * 2.4 * 5.5, 0.6), { gale, heat, crush });
   check('... a lift under it feeds it (its life runs back up, two seconds a second); heat a kilometre off does nothing to it', lift === 0 && near(fed, 4, 0.3) && near(farHeat, 2, 0.05), { lift, fed, farHeat }); }
+{ P.reset(); at(500, 470); press(LIGHTNING, 0.4); keep(5200); letGo(); idle(300); const st = P._storms[0], l0 = st.left;
+  press(WATER, areaFor(300, WATER)); keep(2000); const rained = +(st.left - l0).toFixed(2), form = P.form; letGo();
+  check('... rain held over it beyond 50 m (the Water\'s rain from the sky) feeds it: it loses its life slower than the two seconds it would (and gains once the rain is full)', form === 'Rain' && rained > -1.2, { form, rained }); }
 { P.reset(); at(500, 470); press(LIGHTNING, 0.4); keep(5200); letGo(); const st = P._storms[0];
   tap(TIME); const l0 = st.left; idle(60); const stopped = +(l0 - st.left).toFixed(3);
   check('where time is stopped a storm\'s life stands still (and it strikes no more)', stopped < 0.06, stopped);
@@ -453,6 +479,19 @@ P.reset(); P.windAt = () => [0, 0];
 press(WIND, 0.2); keep(1500); letGo();
 { const w0 = pulses().find(b => b.kind === 1 && b.mode === 1); idle(90); const w1 = pulses().find(b => b.kind === 1 && b.mode === 1), d = Math.hypot(w1.x - w0.x, w1.z - w0.z);
   check('... in still air it only wanders about (a few metres at most)', w0 && w1 && d > 0.05 && d < 4.5, { w0, w1, d }); }
+// 2b. the wide water and ice, tapped: a cloudburst and a cold snap
+{ P.reset(); const h = tap(WATER, areaFor(300, WATER)), ps = pulses(), rain = ps.find(b => b.kind === 7);
+  check('water tapped at 300 m: a cloudburst: rain from the sky over the area (no burst of water, no ring of force)', h === 'Cloudburst' && rain && ps.length === 1 && rain.x === 500 && rain.z === 470 && near(rain.r, 300, 1) && near(rain.s, 2.5 * 0.0894 * Math.pow(50 / 300, 0.88), 0.002), ps);
+  let frames = 1; while (pulses().some(b => b.kind === 7) && frames < 400) { step(); frames++; }
+  check('... it rains for about three seconds', near(frames / 30, 0.6 + 3.4 * 0.81, 0.3), frames);
+  P.reset(); tap(WATER, 1); const all = pulses().find(b => b.kind === 7); frames = 1; while (pulses().some(b => b.kind === 7) && frames < 400) { step(); frames++; }
+  check('water tapped over the whole map: four seconds of rain everywhere, harder than the held rain at full', all && all.x === 1536 && all.r > 5000 && all.exact > 0.009 && all.exact < 0.013 && near(frames / 30, 4, 0.15), [all, frames]);
+  P.reset(); const hb = tap(WATER, areaFor(LIMIT, WATER)), small = pulses();
+  check('water tapped at 50 m is the burst it was: water and a ring of force', hb === 'Burst' && small.some(b => b.kind === 3 && near(b.r, 50, 0.1)) && small.some(b => b.kind === 15) && !small.some(b => b.kind === 7), small);
+  P.reset(); const hi = tap(ICE, 1), ice = pulses().find(b => b.kind === 5); frames = 1; while (pulses().some(b => b.kind === 5) && frames < 400) { step(); frames++; }
+  check('ice tapped over the whole map: a cold snap of two and a half seconds, a glaze at most on the land', hi === 'Cold snap' && ice && ice.x === 1536 && ice.r > 5000 && ice.last <= 0.05 && ice.last > 0.03 && ice.mode === 1 && ice.s > 0.2 && near(frames / 30, 2.5, 0.15), [ice, frames]);
+  P.reset(); const hs = tap(ICE, areaFor(LIMIT, ICE)), burst = pulses().find(b => b.kind === 5);
+  check('ice tapped at 50 m is the burst it was', hs === 'Ice burst' && burst && near(burst.r, 50, 0.1) && near(burst.last, 9, 0.01), burst); P.reset(); }
 // 3. more pushes send rings of force
 for (const [sel, name, s, rr] of [[FIRE, 'a flame', 0.3, 1.3], [WATER, 'a burst of water', 0.25, 1.3], [GRAVITY, 'a slam', 0.7, 2.4]]) {
   P.reset(); tap(sel, 0.2);
@@ -551,8 +590,8 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   P.update = (...a) => { const h = up(...a); for (let k = 0; k < 8; k++) if (brushes[k * 12 + 3]) seen.add(brushes[k * 12 + 3]); return h; };
   for (let p = 0; p < 10; p++) { hold(p, 0.5, 1500); hold(p, 0.5, 1500, [1, 0]); hold(p, 0.5, 1500, [0, -1]); tap(p); idle(30); }
   P.update = up;
-  const known = [1, 2, 3, 4, 5, 6, 9, 15, 16];
-  check('every power in every form: only brush kinds 1-6, 9, 15 and 16', [...seen].every(k => known.includes(k)) && [6, 9, 15, 16].every(k => seen.has(k)), [...seen].sort((a, b) => a - b)); }
+  const known = [1, 2, 3, 4, 5, 6, 7, 9, 15, 16];
+  check('every power in every form: only brush kinds 1-7, 9, 15 and 16', [...seen].every(k => known.includes(k)) && [6, 9, 15, 16].every(k => seen.has(k)), [...seen].sort((a, b) => a - b)); }
 
 console.log('sizes along the slider:', [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1].map(a => a + ': ' + sizeLabel(a)).join('  '));
 console.log(ok ? 'all passed' : 'SOME FAILED');
