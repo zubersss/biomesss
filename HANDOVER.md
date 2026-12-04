@@ -19,6 +19,15 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   -review-wide-mist-time).
 - **In this box:** wide-mist-time review wf_18df03a8-6a6 (task wjn9jl3ox). Next here: the Sword's behaviour/look
   lenses on the integrated head; water-look ports 1-4 review; small fixes for paused packages myself.
+- **Paused heads (13:20-13:22 UTC), each with "Where I stopped" in its notes:** water-look a8b5c2f (ports 1, 4 done;
+  3 built, needs storm/rain pictures; 2's ship gate tools/tests/puddle-gate.js not run: don't ship 2 before it; 5 not
+  started), bloom 47bf938 (all 12 fixes in code, dev df8c047 merged; code-F2 half; no pictures/rehearsals/no-compile
+  on the fixes yet), partial reviews: -review-wide-mist-time d038c5f (no blockers/majors; minors L2 far-land specks,
+  C3 early whole-map rewind freezes world.time at 0, C2 wasted bankPath; C1 idle +8 % not reproduced on GPU),
+  -review-sword-run 114839c (notes/review-sword-run.md, 47 pictures, no sceptic: MAJOR look-1 a cut house renders
+  as a flat grey slab (folk.js cutHouses face test?); minors: rim saw-teeth at 50 m from the air, walls short from
+  inside a cleft (ground-4?), faint realm-II intent blade, ordered dither on sand walls; not run: no-Sword A/B,
+  window shift/place change/rewind after a cut, village blame, pour, water/snow, Leveller + second cut).
 - **Restart order when the place frees:** sword-ground (Sword fixes + integration), then bloom, ground-grass, water-look.
 
 ## EARLIER (2026-12-04 ~11:25 UTC): build 551 published; reviews of clouds-new, bloom and the combined Sword running
