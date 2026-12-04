@@ -196,6 +196,8 @@ export class Sim {
     // what the weather's seeds want, in the same frame: neither is moved with the window (see shift)
     const CV = this.field('CV', VOL_N, 'rgba8unorm', VOL_L), CM = this.field('CM', SEEDMAP_N, F16);
     CV.wraps = CM.wraps = true;
+    // (the powers' marks on the clouds: the engine's map, made before the simulation; standing alone, an empty one)
+    if (!this.cloudEditTex) { const t = this.cloudEditTex = device.createTexture({ label: 'cloud marks (none)', size: [1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); this._ownEdit = t; }
     this.cloudSeedBuf = device.createBuffer({ label: 'cloud seeds', size: SEED_COUNT * SEED_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.cloudParamBuf = device.createBuffer({ label: 'cloud numbers', size: CP_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const Fi = this.field('Fi', FINE_N, F16);        // the fine window that follows the player

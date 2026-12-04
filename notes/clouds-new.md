@@ -75,3 +75,29 @@ The march costs a fifth to a quarter of the old one in every view, and no more u
 shadow (inside the history pass) is one read a texel now. The old air box stage still runs (it feeds the body).
 Pictures: notes/clouds-new/step1-prairie-ground.jpg, -a300.jpg, -above.jpg (heaps with flat grey bases and lit tops,
 the far sky from the seed map beyond 3 km).
+
+## Judges (notes/clouds-new/judge-*.md) and what was taken
+Both judges: (a) keep the air box C beside the body, feeding it (rain, K and its readers depend on C; replacing it buys
+nothing visible); (b) keep the marks map as source and sink, with a FAST rate (step 1's relaxation made a heat hole
+take ~a minute to open: fixed, tau ~1.5 s where a mark is); (c) far sky: the seed-map columns (CM already is the 2.5D
+column map); the puffs rejected for now (never compiled, new instanced pipeline, CPU sort, hand-matched light).
+Bugs they found in step 1, all fixed in step 2: odK counted layer k+3 twice; Reset did not restore the new sky (now
+seeds.reset() and every cell set afresh for 4 frames); the fresh flag lasted 1 frame of 4; cells brought in by a window
+move held wrapped content from 3 km behind (now set to the target for the 4 frames after a move); CloudSeeds.region()
+made a closure per call (garbage each frame: now a method); C's cloud shadowed the ground twice (SKY2D's K.y is now the
+smoke's shade alone with the new clouds); one extinction (0.03/m) for light and march; the seed map's work spread over
+4 frames (slabs) instead of a spike every 4th; VOL_STEPS 18/14/12/10 (the phone judge's read budget).
+Taken for later steps: first-contact refinement and steps placed inside each column's span (search-2's cure 1, grain
+2.48 -> 0.81) if the grain shows; the history's plain 9-sample min/max box with a count to 16 (never the mean +- k sd
+form); rain shafts from the storm list; storm tops above the lid; marks in the far sky (CM reads the map).
+
+## Step 2: the body's own rules
+'cloud body' now: carried by the air (only what moves unlike the drifting frame: the ground wind near the land, the
+powers' winds and whirls at three times their strength at cloud height, the black hole's spiral; rising over heat,
+in growing cloud, up a lift, over a mountainside; sinking where gravity is heavy; rewound time runs it back); forms
+inside the seeds (tau 18 s) and fades outside them (40-70 s, faster in dry air); the marks map's burnt and gathered
+cloud as target, at a fast rate where marked; cells at the box's rim and cells a window move brought in take the
+target at once; C's steam and cloud taken in full under the base and only beyond the weather's own above it; heavy
+cloud (f > 1.4) rains out; direct sinks: heat and flame burn the column over them (strong heat all of it), a wide
+freeze makes it fall out, the black hole's core swallows it, the flyer parts it (70 m round the eye). 8 bits a
+channel, dithered before storing.
