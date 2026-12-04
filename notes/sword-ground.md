@@ -162,3 +162,27 @@ The fix, kept small:
   held as today), so no crack;
 - measured: the terrain's vertex and fragment time (still-ab and the stage timer) before and after with no cut (must be
   identical: no bit set), triangles and draws from 300 m with no cut and with a whole-map line.
+- **The half-plane line in timeAt, timed** (sword-cost.js `&swc=stages`, sched 0, rest off, 20 frames, prairie; the
+  development branch and this branch run one after the other on the same machine; ms on the software GPU's stage
+  timestamps). With a round time brush over the whole map (the line runs, giving 1.0):
+
+  | stage | before | after |
+  |---|---|---|
+  | wind | 30.9 | 34.3 |
+  | water flux | 293.1 | 317.7 |
+  | clouds | 28.7 | 27.8 |
+  | fine detail | 34.6 | 34.0 |
+  | light | 30.2 | 29.7 |
+  | flowers | 581.1 | 622.8 |
+  | particles | 82.9 | 90.0 |
+
+  With no time brush at all (timeAt returns before the line) the same run gave wind 34.0 / 29.2, water flux 307 / 305,
+  flowers 535 / 498: the noise between two runs is about +-10 %, larger than any change the one select could make.
+  The sand-and-snow, water-depth and ground-state stages read 0 here in both builds (the software GPU's stamps for
+  them, with rest off), so they could not be timed. Treat water flux +8 % and particles +9 % as a warning to check
+  on the phone's own stage timer with a Time Cut alive; the line costs nothing while no time brush exists (timeAt's
+  early return on U.more.x). The fields are bit-identical (above).
+- **Merged the development branch at 8f2a079** (storm, wide-water-ice, folk-weather). Conflicts only in sword-core's
+  lines (NAMES with Storm and the Sword, WIDE with the Sword false, sword.tick beside the storm's flag, both setup
+  blocks in main.js), taken as the union; and one test line of sword-core's in powers.test.mjs: `Powers.timeAt` now
+  hands back one reused object, so the half-plane check copies each result at once. Unit tests all pass after it.
