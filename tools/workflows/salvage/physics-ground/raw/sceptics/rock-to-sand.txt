@@ -1,0 +1,163 @@
+## label : sceptic-rock-to-sand
+
+## verdict : weakened
+
+## summary : The idea is sound and the sources say what was claimed, but the first round's version (a new stage, about 0.1 ms a frame, rivers carving by themselves, cliffs shedding scree) does not survive as written. Our code has one global "marks rest" switch: any carving that runs by itself keeps the ground stage writing G and E on every map with a creek, which costs about as much as the whole claimed pass, and without it the bit-for-bit rest test fails. Carving that is always on also conflicts with the long-run map test, with the list of world pieces "the player changed", and with the seam where the window moves. Always-on scree would slowly eat the buttes and canyon walls the maps were built with. What survives is smaller: let the player's water power cut bare rock while it pours, by adding to the existing "pressed down" mark inside the ground stage (design B). That needs no new stage, field, read or store. Rewind, Reset, kept pieces and the game's own height read-back already handle it. Turning the removed rock into sand (designs C or A) is a second step that touches the dearest stage and must be measured on the phone. Exact equality of rock removed and sand added buys little: the game already moves sand under water by a look-back that does not conserve it.
+
+## source_check : Fetched again today as plain text; copies in /tmp/claude-0/s/581765383683/scratchpad/read/sceptic-rock-to-sand/.
+
+- **Clocktown erosion, core/geo/device/erosion.cu:120-208 (sedimentKernel): confirmed.** The rock rate is max(1 - sand * iSandThreshold, 0) * Kb * slope * speed * waterScale (line 166), clamped to the rock above the floor (172). Sand gains and bedrock loses the same amount in the same column (175-176). waterScale is 1 - tanh(depth * k), ramped in over the first millimetre (162-163). Slope fades near vertical (158-160). It has no speed threshold and no pit rule, and "slope" is read from a buffer another kernel fills. It also has a "damage recovery" term that lowers bedrock without making sand (198-200).
+- **joshbrew, erosionCompute.wgsl:590-678 (erosionMain): confirmed.** Capacity is Kc * slope * speed * depthLimiter * movingWater (634). The response is 1 - exp(-k * looseSoil * dt) (638). The cut limit is half the drop to the lowest of the 4 neighbours' terrain (639-648). The cut is the minimum of that, the material limit, the water depth and a maximum cut (655-656). depthLimiter is at 371-376.
+- **Clocktown dunes, projects/dunes/dunes/device/bedrock_avalancing.cu:24-86: confirmed, but it is not in place.** Excess is measured on bedrock height alone over 8 neighbours (55). Size is strength * max / (1 + max/sum) (63-64). The cell's bedrock loses; the neighbours' sand gains, through atomic adds (75, 84).
+- **SebLague, Craters.cginc:18-33:** confirmed.
+- **Analytic strata:** aquaforge simShader.ts:202 and the Desertscapes sim.cpp:243-244 comment (bedrock resistance as a sine) checked from the first round's saved copies.
+- **Not read:** the VMV 2024 paper itself (diglib.eg.org is outside this session's allowed hosts). Its title, authors, venue and DOI were confirmed by web search only.
+
+## corrections
+  - No slot exists for 'every 8th frame'. SCHEDULES holds periods 1, 2 and 4 and CYCLE = 8 (src/gpu/sim.js:20, 55-59). A period-8 stage needs CYCLE = 16, which doubles the bind groups made at load, plus its own entry at every level. Otherwise it runs every 4th frame at best, at twice the claimed cost per frame.
+  - 'The new pass rewrites L right after GRANULAR' is not possible. A field has one writing stage whose schedule fixes which copy is current (sim.js:75-78, 130). GRANULAR already has 4 storage outputs (wgsl/sim.js:823-826) and GROUND has 4 (1144-1147), the limit, so neither can write an extra hand-over field.
+  - The hidden cost was left out. U.rest.z is one global flag (sim.js:796-800, wgsl/sim.js:1162). While it is set, GROUND skips the E and ground0 loads and the G and E stores (1309, 1367-1370). Carving that depends on the water field must keep the marks awake for good, or rest on and rest off give different fields and tools/tests/rest-ab.js fails. NOTES.md:3226 forecasts that saving at 0.65 to about 0.5 ms a frame, which is as much as the whole claimed pass.
+  - The pass estimate of 0.7-0.8 ms a run did not count the two r32 stores or the strata arithmetic. By the brief's own rule, 9 loads + 2 stores is 0.6-1.1 ms, about 0.9 ms at GROUND's rate.
+  - 'Less if it honours the rest tiles' is unproven. That means the helper + atomic + barrier + tile-word shape in a new stage, the shape that cost 6x in the sand stage.
+  - The 'half the drop to the lowest neighbour' rule changes meaning for in-place conversion. In joshbrew it is applied to the same terrain that is cut. In place, the surface does not move until GRANULAR scours the new sand, so the rule only bounds the cut through that scour.
+  - joshbrew's 'max cut depth' is a per-step cap (params.thermal0.x, the same number as the depth-limiter length, lines 372 and 656), not a cap on the total. Nothing in either source bounds the cut over a long session; we must add our own.
+  - 'Films do not cut' is wrong for Clocktown. Only films under 1 mm fade (erosion.cu:163); thin water above that cuts at full strength. Our water stage gives thin films high speeds (wgsl/sim.js:715-719), so we need a depth floor of 0.05 m and the 'no more than the water depth' limit.
+  - The exponential response adds nothing at our rates (millimetres a run against drops of centimetres). A plain min() does the same.
+  - Scree in place is the first round's own invention. The dune source moves rock to the neighbours' sand with atomics and tests bedrock heights only. Always on, it would lay every built cliff, butte wall and the desert slot canyon back to the rock angle, break the 'settle' rule (NOTES.md:851-853), and make sand from nothing in tools/tests/soak-map.js.
+  - Analytic strata bring almost nothing at safe depths. painted.js draws one band per about 13 m of height (painted.js:634); a cut capped at 1.5-3 m never crosses a band. A softness number per place is enough for now.
+  - '16-bit E cannot hold slow centimetre changes' is only true without dither and without a cap. With dither16 and a cap of 1.5-3 m it works, at the price of centimetre-scale bed roughness. dither16 clamps negatives to 0 (wgsl/sim.js:393), and 'down' is negative where ground was heaved, so it must be applied to the absolute value.
+  - Exact equality of rock removed and sand added (design A's selling point) is moot. Sand under water is moved by a bilinear look-back (wgsl/sim.js:993-994), which does not conserve it; tools/tests/erode.js reports sandChange_pct for that reason.
+  - Design A needs more than 'one load and one add'. It needs 'carve' in KEEP (sim.js:16), carve subtracted in COVER's dent (wgsl/sim.js:2531-2533) so the game's read-back heights follow, a rewind term, 16 MB more GPU memory (two r32 fields, two copies each), a 15th texture in GROUND and a 13th in GRANULAR.
+
+## licence_and_provenance : LICENSE texts read today:
+
+- **Clocktown/CUDA-3D-Hydraulic-Erosion-Simulation-with-Layered-Stacks:** MIT, Copyright (c) 2023 Max Nilles. Its README says it holds the code of the authors' VMV 2025 rendering paper built on their VMV 2024 simulation.
+- **Clocktown/CUDA-Dune-Simulation:** MIT, Copyright (c) 2023 Max Nilles.
+- **joshbrew/webgpu_hydraulic_thermal_erosion_Jako2011:** MIT, Copyright (c) 2026 Joshua Brewster. The README calls it an implementation of Jako 2011 (CESCG) "with some modern tweaks". The cut limiters are the author's own and unpublished. No Shadertoy or GPL markers in the shader.
+- **SebLague/Solar-System:** MIT, Copyright (c) 2020 Sebastian Lague.
+- **alinaemoe/aquaforge:** no LICENSE (404 today; the search API says none), so ideas only. The same strata idea is in the Desertscapes code (Paris et al. 2019).
+
+Paper: Nilles, Günther, Wagner, Müller, "3D Real-Time Hydraulic Erosion Simulation using Multi-Layered Heightmaps", VMV 2024, DOI 10.2312/vmv.20241211, confirmed by web search. The dune paper attribution (Nilles, Günther, Müller, GRAPP 2024) was not checked again here.
+
+We would copy no code. The rule we would write (our own speed threshold, their sand-cover gate, the half-drop limit) is a mix that no source runs as such.
+
+## risk_notes : - **Clocktown:** university research code, CUDA and Windows only. The repositories are 339 MB and 92 MB with scenes.zip and screenshots.zip (not fetched). Dependencies come through vcpkg. No install scripts seen. Both repositories have 0 and 4 stars, so there is little outside validation beyond the paper.
+- **A comment in erosion.cu (137-155)** points to an online Python runner with a plotting snippet. It was not opened or run.
+- **joshbrew:** created 2026-04, 0 stars, single author. It has a checked-in dist bundle and a vendor directory (not read). package.json has no install hooks; its dev dependencies are playwright and tinybuild. Its limiters are tested only by its own scripts.
+- **aquaforge:** three days old at last push, no licence.
+- No page tried to instruct the reader.
+
+## patents : None found. Two web searches by title words (hydraulic erosion, terrain erosion simulation, heightmap, sediment) returned only papers and manuals. No patent database was queried, and only titles and abstracts would have been read. This is a flag for a proper check, not legal advice.
+
+## adds_to_our_game : **What we have.** Running water already scours and drops the loose sand (/home/user/biomesss/src/gpu/wgsl/sim.js:1020-1023, tested by /home/user/biomesss/tools/tests/erode.js). The ground is ground0 less "down", written only by GROUND (1368). "down" is E.y, a 16-bit float (/home/user/biomesss/src/gpu/sim.js:195), changed by pressing, lift and the black hole (1313-1345), held to 3.6 m against its neighbours (1350-1354), and undone by rewind (1358-1363). The bedrock never erodes.
+
+**What is new.** Rock that gives way to fast water.
+
+**Reads.** GROUND already loads everything design B needs: water velocity and depth (1169), sand and snow cover (1168), the surface at 5 cells (1178, 1188), "down" (1309) and ground0 (1368). It loads 20 textures always, plus 2 when the marks are awake. B adds no reads and no stores.
+
+**The three designs, and what the owner sees:**
+
+| | What it is | What the owner sees | What it costs us |
+|---|---|---|---|
+| A | New ERODE stage, r32 carve field, per-run delta read by GRANULAR | Channels, sand from the rock washed into bars, scree aprons; exact amounts | New stage; two fields (16 MB); a period-8 slot or a flag; GROUND +1 texture and marks awake; GRANULAR +1 texture; KEEP, COVER, rewind and drawing all need work |
+| B | Carve folded into GROUND's "down", rock vanishes | The flood cuts a gully in bare rock on a slope, which stays, darkens slightly and steers later water; no new sand | Nothing new to store or read |
+| C | B, plus GRANULAR adds about the same amount from its own reads | As B, plus fresh sand in the gully washed into a fan where the flood slows | Arithmetic in GRANULAR; one more texture there if the cap is kept |
+
+**Why B is the smallest safe step.** Rewind and Reset restore it. E and G are already in KEEP (sim.js:16). COVER's dent already subtracts it (2531-2533). CHANGES already counts it as the player's change (2572). The 3.6 m neighbour clamp already stops a deep one-cell slot.
+
+**Does C's inexactness matter?** Not for the small mismatch per run: transport under water is not conservative anyway. It matters for anything GRANULAR cannot see. GRANULAR has no E and no ground0, so it cannot know the cap or the neighbour clamp, and would keep making sand after the rock has stopped. C therefore needs either one more load in GRANULAR (E, a 13th texture) or no cap.
+
+## breaks_or_conflicts
+  - Marks rest and the bit-for-bit test. rest-ab.js compares both copies of every field with rest on and off. Carve in GROUND must be zero whenever U.rest.z is set, so the switch must be something the CPU knows (the water power: anyWater, sim.js:793-794), with that same flag holding the marks awake (sim.js:796).
+  - World pieces. CHANGES counts a cell as player-changed when H differs from the built ground by 0.25 m or 'down' exceeds 0.2 m (wgsl/sim.js:2564, 2572). Creeks carving by themselves would mark every river piece as changed and fill the 48 kept slots (sim.js:17).
+  - Moving window. Strips that enter are as built. A reach carved 1 m deeper inside the window meets an uncarved bed downstream at the seam, a 1 m sill that ponds the river. A low cap, and no self-running carve, avoid it.
+  - Drawing. painted.js darkens with E.y (763), turns it into a dark chasm from 1.5 m (764) and removes grass and cover between 1.5 and 3 m (746, 900); terrain.js:86 darkens too. A cap of 1.5 m keeps the look to a mild darkening.
+  - Other users of 'down'. A carved bed cannot be pressed deeper unless the press exceeds the carve (1314), and the lift's heave is skipped where down > 0.02 (1315).
+  - Long-run test. soak-map.js demands sand kept within 2 %, land moving under 5 cm on average, no towers and water bodies keeping their size, with no powers used. Any self-running carve or scree can fail it; carve tied to the water power cannot.
+  - Two copies and turns. At level 0, H lags G by two runs, so the half-drop rule can overshoot by at most two runs' cut (millimetres). At levels 1 and 2, one GRANULAR run falls between GROUND runs, so there is no lag problem.
+  - 16-bit rounding. Dithered 'down' gathers roughness of about sqrt(total cut x rounding step): 1.5-6 cm for 0.5-2 m of cut. That can leave small puddles; the half-drop rule smooths it while cutting continues. G and E must be stored from the same rounded value.
+  - Binding limits. GROUND has 14 textures and 4 storage outputs; GRANULAR has 12 and 4. Design A makes that 15 and 13, and no fifth output is possible in either.
+  - Design A's delta. If ERODE and GRANULAR have different periods, GRANULAR would add the same delta twice. They need equal periods or a per-step flag. If the marks rest, sand is added but G is never lowered.
+
+## corrected_cost : All figures are estimates scaled from the brief's table; none is measured.
+
+**Design A as claimed (a new pass, always on):**
+
+| Part | Cost |
+|---|---|
+| The pass: 9 loads + 2 stores at 1024 x 1024 | 0.6-1.1 ms a run, about 0.9 |
+| Per frame at period 4, which the schedule supports | 0.22 ms |
+| Per frame at period 8, if CYCLE is raised to 16 | 0.11 ms |
+| Marks awake for good: 2 loads + 2 stores in GROUND | 0.4-0.6 ms a run, 0.10-0.15 ms a frame at level 2 |
+| GROUND +1 load | about 0.02 ms a frame |
+| GRANULAR +1 load and a 13th texture | 0.02-0.025 ms a frame |
+| COVER +4 loads at 256 x 256 | about 0.01 ms a run |
+| **Total** | **0.26-0.4 ms a frame, against the claimed 0.1** |
+
+It also needs 16 MB more GPU memory. The 0.9 ms spike must land on a water frame (2.8 ms of the 5.9 / 2.8 / 3.2 / 3.4 round), not the sand frame.
+
+**Design B tied to the water power:**
+- No new reads or stores, about 25 arithmetic operations in a branch.
+- Nothing measurable while idle.
+- While pouring, the marks are awake (the same 0.10-0.15 ms a frame that most other powers already cost), plus 4 E loads on the cells being cut.
+
+**Design C:** B plus arithmetic in GRANULAR's under-water branch, and about 0.02-0.025 ms a frame if GRANULAR reads E for the cap.
+
+## shape_risk : **B** changes only the inside of GROUND's groundCell: one "if" block of straight-line arithmetic on values already loaded, and a rounding of "down" before the two existing stores. It adds no binding, store, loop, atomic or barrier. GROUND already has the helper + atomic + barrier + tile-word shape (wgsl/sim.js:1151-1156), so its shape does not change. Keep the block inline and keep the two stores inside the existing "if (!marksRest)".
+
+**C** adds arithmetic inside GRANULAR's existing "if (under > 0.5)" block (1020-1023). Reading E there adds a 13th texture binding to the stage where a shape change cost sixfold. That is not a control-flow change, but the binding count is new, so it must be measured on the phone before it is trusted.
+
+**A** adds a binding and a load to both dear stages and a new flat pass. Keep that pass free of rest words and atomics.
+
+## first_step : Design B, tied to the water power. Two files; no new stage, field, binding or uniform.
+
+1. **/home/user/biomesss/src/gpu/wgsl/sim.js, GROUND.** After the black-hole block (line 1345) and before the neighbour clamp (1350), add a block that runs only while U.rest.w is 1 or 3 (a water brush exists) and v0.w > 0.05:
+   - cut = min( KR * max(length(v0.xy) - 0.7, 0)^2 * dt * max(1 - l0.x / 0.3, 0) * step(l0.y, 0.02) * step(v0.z, 0.02), 0.5 * max(h0 - lowest of hN4, 0), v0.w, max(1.5 - down, 0) )
+   - down += cut
+   - KR about 0.003 m/s per (m/s)^2, so 30 s of a 3 m/s flood cuts about half a metre.
+   - The existing clamp at 1350-1354 then holds it to 3.6 m against neighbours.
+
+2. **Same file, lines 1367-1370.** When "down" changed, round it with the existing dither16 applied to its absolute value, with the sign put back (dither16 clamps negatives to 0, line 393). Store G and E from that same rounded value.
+
+3. **/home/user/biomesss/src/gpu/sim.js, line 796.** Add "|| anyWater === 1" to "marks" (anyWater is worked out at 793-794). The marks are then awake while the power pours and for two quiet runs after, so rest on and rest off stay bit for bit the same.
+
+Leave out for now: natural rivers and rain, scree, strata, and sand from the rock.
+
+## work_estimate : - **Step 1 (B):** small, a few hours of code (about 15 lines of WGSL, 1 line of JS, one new test), plus about half a day of test runs in software (rest-ab at three levels on four places is slow) and one Quick check on the phone.
+- **Step 2 (C, sand from the cut rock):** small to medium, about a day including a phone measurement of the sand stage.
+- **Design A (own stage, exact amounts, scree on shocks):** large, several days. It needs the stage, two fields, a period-8 slot or a flag, KEEP, COVER, rewind, drawing and tests.
+
+## test_plan : **Existing scripts** (all through node tools/phys.cjs unless noted):
+- tools/tests/rest-ab.js on lab, prairie, desert and snow at sched=0, 1 and 2. Every scenario must stay "same", above all water, pond, rim, rewind, sched and shift.
+- tools/tests/soak-map.js on the three places. It must be unchanged, since no powers are used.
+- tools/tests/erode.js. The jet on a dune must still cut and fan; watch sandChange_pct.
+- tools/tests/water.js, tools/tests/sand.js, tools/tests/world-keep.js, tools/tests/no-compile.js.
+- node tools/tests/maps-stats.mjs for each place.
+- node tools/bench-dry.cjs check, also with &benchplace=snow and &benchplace=desert.
+- The owner's Quick check on the phone: the "sim: ground state" and "sim: sand and snow" rows, and the census share of ground runs that left the marks alone.
+
+**A new test (a jet held on a bare rock slope) must show:**
+1. G falls along the flow line by more than a set amount and never by more than the cap.
+2. No cell of H ends lower than all four neighbours unless it was so before.
+3. Neighbouring E.y values differ by at most 3.6 m.
+4. With no water power, G is bit-identical after 600 steps on a map with a creek.
+5. Rewind brings G back to ground0, and Reset does so exactly.
+6. The cut survives the window leaving and coming back.
+7. For step 2: the sand added is within about 30 % of the rock removed, and stops when the cutting stops.
+
+## what_could_go_wrong_on_phone : - The phone's compiler may price the extra block in GROUND differently from the estimate. Compare the "sim: ground state" row before and after.
+- While water is poured the marks no longer rest, so scenes that pour lose that saving (about 0.1-0.15 ms a frame) for the duration.
+- Dither roughness of a few centimetres can leave small puddles in a cut bed.
+- Thin fast films on steep wet rock could cut where no stream is visible. The depth floor and the "no more than the water depth" limit are there for that.
+- A cap set above 1.5 m brings the dark-chasm look and removes grass at the rim.
+- If step 2 adds a 13th texture to the sand stage, that stage (5.1 ms, the dearest) is where the phone has punished changes before. It may cost more than one load's worth and must be measured alone.
+- Design A adds a 0.9 ms pass on one frame in eight and 16 MB of GPU memory.
+
+## open_questions
+  - Should creeks and rain floods cut by themselves, or only the player's water? By themselves means the marks never rest, river pieces are kept as 'changed', and a sill forms at the window seam.
+  - Should the cut rock vanish (B) or come back as sand (C or A)? If sand, is one more texture in the sand stage acceptable, or do we drop the cap?
+  - Is a cap of 1.5 m right (the look stays as it is), or does the owner want real canyons (then the drawing of 'down' needs its own treatment)?
+  - How soft is the ground in each place (prairie soil, desert sandstone, mountain rock)? One number per place is enough for now.
+  - Should the cut go on for some seconds after the pour ends? That needs one new uniform; U.rest.w alone stops it with the brush.
+  - What is the marks-rest saving actually worth on the phone? NOTES.md gives a forecast (0.65 to about 0.5 ms a frame), not a measurement.
+  - The VMV 2024 paper text could not be read from this session (diglib.eg.org is not an allowed host); only its source code was.

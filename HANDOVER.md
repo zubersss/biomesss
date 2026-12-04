@@ -2,7 +2,37 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~04:50 UTC): build 479 published; three restarted sessions at work; Sword design and salvage running
+## NOW (2026-12-04 ~07:06 UTC): the owner allows 8 sessions ("8 sessions allow"); eight at work; build 507 published
+- **Build 507 (66d9448) published**: folk-blame (village test passed: unknown village burns a house and only flees,
+  a village that saw the player fly turns hostile and shoots).
+- **Sessions (at most 8 at work, the owner's word at ~07:03 UTC):**
+
+| place | session | package(s) | branch(es) |
+|---|---|---|---|
+| 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new | -clouds-new |
+| 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm (report done 8052724), wide-water-ice | -storm, -wide-water-ice |
+| 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | bloom, then stops (its place goes to the physics ports) | -bloom |
+| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, then integration on -sword-all | -sword-core, -sword-all |
+| 5 | session_01R5BrhzmkcfwXqo9wL726aq | sword-ground (stand-ins until core lands) | -sword-ground |
+| 6 | session_01R5Bri2syUoTkqumH6x997c | sword-show | -sword-show |
+| 7 | session_01R5Bri1uuHQ5uUpPVHs9NZY | sword-things (folk door is live) | -sword-things |
+| 8 | session_01R5Bri21GEyirKUymvQJPBE | wide-mist-time (from salvage) | -wide-mist-time |
+
+- **Physics ports:** workflow wf_d031f5aa-5f2 checks the 12 recovered ideas against today's code, refutes the
+  survivors and writes up to two briefs; start them as sessions when places free (place 3 first).
+- Tell sessions when something lands on dev so they merge; the Sword sessions' stand-ins are dropped on -sword-all.
+
+## EARLIER (2026-12-04 ~06:56 UTC): four sessions at work; folk-blame merged (build 505), waiting on its village test to publish
+- **folk-blame merged** on dev (b64f733; branch head d75540f, review fixes with tests). Built as 505. The browser
+  village test (tools/tests/folk-blame.js on prairie) runs before publishing; then publish.sh and verify the deployment.
+- **Sword design finished** (wf_3d108d24-650; final revision ae457a8): tools/workflows/sword/DESIGN.md and
+  r5-prompts/sword-*.txt. The Sword build runs in place 4: session_01R5Bri3CXBqwoFmYJKAnL6N builds sword-core,
+  sword-ground, sword-show, sword-things in that order, each branch from the previous head (no stand-ins), and
+  sends a line when each is pushed; review and merge them in that order, after the round-5 packages that edit
+  powers.js/main.js/touch.js/sound.js. Tell it when something lands on dev so it merges.
+- Session 3 (folk-blame) moved on to bloom.
+
+## EARLIER (2026-12-04 ~04:50 UTC): build 479 published; three restarted sessions at work; Sword design and salvage running
 - **Build 479 (28004c4) published** on the owner's "Give me playable link with everything done now" (deployment
   8276937976 success): build 439 + cloud-marks (box painting, heaped gathered cloud, lumpy rims) with two review
   fixes (review workflow wf_bb914016-d14: the gathered heap's cap made continuous in ed.y, a seam at a lift's rim;
@@ -15,7 +45,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 | 1 | session_01R5Bri291aY9bhnojAzJoJp | clouds-new (carries clouds-volume on; owns the far sky; may use clouds-puffs' recovered puffs) | ccr-b27f577a-uc4k9k-clouds-new |
 | 2 | session_01R5BrhzAt8gpaN9QZSziWuL | storm, then wide-water-ice | -storm, -wide-water-ice |
 | 3 | session_01R5BrhzuzxaLRpfEcb5tH5Q | folk-blame, then bloom, then wide-mist-time | -folk-blame, -bloom, -wide-mist-time |
-| 4 | (Sword build, when tools/workflows/sword/DESIGN.md lands) | | |
+| 4 | session_01R5Bri3CXBqwoFmYJKAnL6N | sword-core, sword-ground, sword-show, sword-things | -sword-core, -sword-ground, -sword-show, -sword-things |
 
 - **Briefs for restarts:** tools/workflows/r5-prompts/restart.txt (apply the recovered patch first, push within half
   an hour, push work in progress every 20-30 min, no new sessions) and clouds-new.txt.

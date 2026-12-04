@@ -323,3 +323,37 @@ In the replay worktree at e0f4655 + patch (node_modules linked from the main che
   all 14 passed.
 - The patch also applies cleanly (git apply --check and --3way) on the development head ceb4510 as it stood during
   this salvage; there powers.test.mjs and storm.test.mjs both exit 0. Not checked: anything in a browser or on a GPU.
+
+## Check
+
+A second, independent check (2026-12-04, after the salvage). The patch was not changed.
+
+- Applies: yes. In a fresh detached worktree at e0f4655, `git apply --index storm.patch` applied with no
+  error. 13 files, +557/-91 (this count includes the two new files, tools/tests/storm.js and
+  tools/tests/storm.test.mjs).
+- Builds: yes. `node tools/build.mjs` printed "build 446 (e0f4655+)  main.L33KH542.js 1143 kB
+  mapgen.worker.GB7HF6SI.js 215 kB".
+- Tests: flight, powers, lod and cloud-forms printed "all passed". governor ended with a PASS and printed no
+  FAIL. makerect printed "byte-identical for every field" (756 cases). storm.test.mjs printed "all passed".
+- What I read: the newest page of the session's assistant events (03:33:27 to 03:39:09 UTC; the page holds the
+  session's last 21 tool calls before the usage-limit messages). From it I confirmed five late changes in the patch:
+  1. The Storm icon in src/ui/touch.js (03:34:13): the moved cloud path and the new bolt path
+     "M13.400 13.400L8 20h3.300L9.900 24l5.900-7h-3.300l1.900-3.600z" are in the patch.
+  2. The thunder in src/audio/sound.js (same script): the fade beyond 900 m, `(dist - 900) / 2100`, is in the patch.
+  3. The powers.test.mjs rewrites (03:35:59, 03:36:44, 03:37:01, 03:37:13): the WIDE import and the not-wide size
+     check, `near(R6, 169, 1)`, `near(mine.x, 1110, 5)`, the storm moved to (1560, 1420), and the whole-map bolt
+     check over 30 s (`nearBy > 0.5 && nearBy < 0.9`) are all in the patch.
+  4. The two Write calls, tools/tests/storm.js (03:37:53) and tools/tests/storm.test.mjs (03:38:41): both files in
+     the patched tree are byte-identical to the content the session wrote.
+  5. The session's last edit (03:39:05), a script that changed tools/tests/views-clouds.js (STORM50 and the "storm"
+     view), tools/tests/lab-spikes.js and tools/touch-test.cjs: I ran that script unchanged on the base (e0f4655)
+     copies of the three files. It ran without an assert failing, and all three results are byte-identical to the
+     patched files.
+- Files the patch lacks: none in the repository, as far as this page shows. The session wrote shots/icon.png into
+  the repository by mistake and moved it out to its scratch folder at 03:33:42. The pictures and the logs of the
+  two storm runs started at 03:37:55 (p50, pwhole) were in the lost container's scratch folder. They are not
+  recoverable and were never read.
+- Corrected: nothing.
+- Still missing (unchanged from above): the pictures and run logs, the session's reasoning, and tasks 3 (rest), 4
+  and 5. Not checked here: older transcript pages (the salvage above replayed them), and anything in a browser or
+  on a GPU.

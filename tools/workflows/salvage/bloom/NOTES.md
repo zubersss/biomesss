@@ -242,3 +242,32 @@ In a detached worktree at e0f4655 with the patch applied (node_modules linked fr
 - The session added no node test. Its two scripts are browser scripts for tools/phys.cjs (not run here: no browsers);
   both parse as the async function body phys.cjs wraps them in.
 - `git apply --check` of bloom.patch passes on e0f4655.
+
+## Check
+
+A second agent checked this salvage on 2026-12-04, starting from a fresh detached worktree at e0f4655.
+
+- Applies: yes. `git apply --index bloom.patch` ran cleanly at e0f4655. It adds exactly two files,
+  tools/tests/bloom-spots.js and tools/tests/bloom-views.js.
+- Builds: yes. `DIST=... node tools/build.mjs` printed "build 446 (e0f4655+)  main.CN7Q4WRB.js 1131 kB
+  mapgen.worker.GB7HF6SI.js 215 kB", the same bundle hash recorded above.
+- Tests: all six pass (flight, powers, governor, lod, makerect, cloud-forms).
+- The two scripts: `node --check` rejects them with "Illegal return statement". That is expected, because they have a
+  top-level `return`. Both parse without error as the body of an async function (`new AsyncFunction('g', src)`), which
+  is how phys.cjs runs them. They were not run in a browser.
+- What I confirmed against the transcript: I read every assistant page, back to the first event at 03:05:42, not just
+  the last 100. The session made no Write, Edit or Agent calls. It wrote into the repository in three places only, and
+  the patch holds all three:
+  1. bloom-spots.js. The heredoc at 03:07:35, re-extracted from the transcript, is byte-identical to the patched file.
+  2. bloom-views.js. The heredoc at 03:09:56 is the original version.
+  3. The python edit of bloom-views.js at 03:24:33. I applied it to that heredoc text myself; each of its 5 targets
+     occurred exactly once. The result is byte-identical to the patched file. Its five changes are all in the patch:
+     the warm-up loop that holds the charge without stepping the world; `const warm = prm.get('warm') !== '0'`; the
+     `&sched` switch calling `sim.setSchedule`; the high camera 45 m back at pitch 0.95 (it was 70 m and 0.75); and
+     the updated comment for the high camera.
+  The session's only other files were in its own scratch folder: time-steps.js, the before/*.png pictures and the
+  *.txt outputs. Its `npm ci` and build wrote only node_modules and dist, which are not tracked.
+- Corrected: nothing. The patch was not changed.
+- Still missing, as stated above and outside the repository: the session's reasoning (its thinking blocks are empty),
+  the contents of desert.txt and snow.txt, and the desert-rock and snow-rock pictures, along with any later pictures
+  from the runs that were still going.
