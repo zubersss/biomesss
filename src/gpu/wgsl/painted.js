@@ -1071,6 +1071,15 @@ fn grassPatch(p : vec2f) -> vec3f {
   let pxAcross = min(length(dpdx(xz)), length(dpdy(xz)));             // a pixel's width on the ground, across the line of sight
   if (depth > 0.002) {
     let flow = Vw.xy; let speed = length(flow);
+    // (thin water lies in the ground's small hollows first: as much water as the veil shows on average, gathered into
+    // puddles near by; where it runs, on slopes, under grass and far off it is the veil over the cell as before.
+    // After Lagarde's flood level against a height: our depth against our own noise)
+    let microH = nMid.a * 0.6 + mix(nNear.b, 0.5, smoothstep(0.015, 0.06, px)) * 0.4;
+    let thr = 0.18 + depth * 23.0;
+    let pe = 0.015 + px * 0.6;
+    let pud = 1.0 - smoothstep(thr - pe, thr + pe, microH);
+    let still = (1.0 - smoothstep(0.10, 0.30, slope)) * (1.0 - smoothstep(0.4, 1.2, speed)) * (1.0 - smoothstep(0.25, 1.0, px)) * (1.0 - smoothstep(0.08, 0.35, S.z));
+    let wAmt = mix(smoothstep(0.002, 0.025, depth), pud, still);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 + flow * 0.6;
@@ -1199,7 +1208,7 @@ fn grassPatch(p : vec2f) -> vec3f {
     var seethe = 0.0;
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
-    col = mix(col, wc, smoothstep(0.002, 0.025, depth) * (1.0 - ice));
+    col = mix(col, wc, wAmt * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too
   // (the glow of the fire on the ground flickers)
