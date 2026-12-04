@@ -70,7 +70,6 @@ struct Frame {
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
                              // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
-  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416; 417..431 reserved
   // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
   // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
   // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
