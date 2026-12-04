@@ -2,7 +2,34 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~03:05 UTC): round 5 started on the owner's word: new clouds, a Storm power, wide powers, stronger growth
+## NOW (2026-12-04 ~04:05 UTC): the Fable limit stopped every round-5 session; recovering their work; max 4 sessions from here
+- **What happened:** at about 03:39-03:53 UTC the account hit its Fable weekly limit (resets 2026-12-11 01:00 UTC).
+  Every child made on Fable stopped mid-turn with unpushed work (get_session: unpushed_work true): clouds-volume,
+  clouds-puffs, storm, folk-blame, wide-water-ice (its branch has a partial push, 6b1662a), wide-mist-time, bloom,
+  cloud search 2 and 3, physics search 1 and 2. They cannot be woken (their model is refused) and children cannot
+  read transcripts, so the coordinator recovers them from their transcripts (list_events). The Sword design
+  workflow wf_3d108d24-650 also died after its four map agents (their results are cached in its journal).
+- **The owner then (04:00 UTC), after switching this session to Opus 5.5:** "Resume work but max 4 total cloud
+  sessions though now make sure you dont lose the work the others were working on". Read as: at most 4 child
+  sessions at work at once (this coordinator not counted); every stopped session's work is recovered before its
+  package goes on. New children: model claude-opus-5-5, effort not set (the owner's "extra high" was asked with
+  Fable). The account's Opus 7-day limit shows "allowed_warning": spend carefully.
+- **Recovery** (workflow `salvage-r5`): for each stopped session, its file changes replayed from the transcript onto
+  its start commit, written as tools/workflows/salvage/<package>/<package>.patch + base.txt + NOTES.md (what it did,
+  decided, measured, had left); for the searches tools/workflows/salvage/<name>/REPORT.md. Nothing of theirs is
+  merged into the game until a new session has built on it and it is reviewed.
+- **Still on Opus and alive:** cloud-marks (session_01R5BrhzACD31DCFTKirbZAS) and regression
+  (session_01R5Bri2hZujvNvXw5MqNKeA): told to finish what they have running, push and report, and stop, so that
+  the 4 places go to the round's work.
+- **Plan for the 4 places** once recovered: (1) clouds (continue clouds-volume from its patch; puffs only as far sky
+  if needed); (2) storm, then wide-water-ice; (3) folk-blame, then bloom, then wide-mist-time; (4) the Sword build
+  (its design finished here first by resuming the design workflow). Searches are not restarted: their reports are
+  recovered from transcripts.
+- Regression's finding on build 439 (03:38): flying at about 600 m over the prairie the eye is inside the cloud deck
+  and the screen is flat grey; at 300 m the cloud pass costs 2x on the software GPU (camera just under the base).
+  The new clouds replace these, but the first new-clouds build must be checked for both.
+
+## EARLIER (2026-12-04 ~03:05 UTC): round 5 started on the owner's word: new clouds, a Storm power, wide powers, stronger growth
 The owner, after build 439 (whole): "Yea get rid of these clouds as a whole keep looking through github till you
 find a better match closer to the ground with actual density and reactions I also do want it to react to the powers
 as well make a storm power option that you can make storms with and besides gravity and fire make all the other
@@ -25,10 +52,11 @@ weird when its full sized make it better".
 | wide-mist-time | session_01R5BrhzGS17bVu2nF3vSP6G | ccr-b27f577a-uc4k9k-wide-mist-time | Mist and Time to the whole map |
 | storm | session_01R5Bri3KcaC2gQ9FY66FErk | ccr-b27f577a-uc4k9k-storm | Lightning becomes Storm: lasting storms of any size |
 | bloom | session_01R5Bri1pBz57nn2YgCEmmG1 | ccr-b27f577a-uc4k9k-bloom | growth: full, anywhere, whole map, right at full size |
-| folk-blame | (starting) | ccr-b27f577a-uc4k9k-folk-blame | the folk blame the player only for what they can perceive to be the player's doing (flying is proof); brief r5-prompts/folk-blame.txt |
+| folk-blame | session_01R5BrhzKL8m1t8f3HaJC4v3 | ccr-b27f577a-uc4k9k-folk-blame | the folk blame the player only for what they can perceive to be the player's doing (flying is proof); brief r5-prompts/folk-blame.txt |
 | cloud search 3 | session_01R5BrhzA5WfGLyiiLpCGCRG | ccr-b27f577a-uc4k9k-cloud-search-3 | GitHub: clouds as a simulated, reacting body near the ground; report tools/workflows/cloud-repos-3.md |
 | cloud search 2 | session_01R5BrhzNE1DjzLSBfuiRrpf | ccr-b27f577a-uc4k9k-cloud-search-2 | told the owner's new words: rank for low, dense, reacting; shortlist first |
-| clouds-new | not started | ccr-b27f577a-uc4k9k-clouds-new | starts when a search gives a shortlist: the coordinator picks the design, the session builds it |
+| clouds-volume | session_01R5Bri3mGS1UtNiZjhMPXCF | ccr-b27f577a-uc4k9k-clouds-volume | THE NEW CLOUDS, first choice (decided 03:20 on search 3's shortlist, tools/workflows/cloud-shortlist-3.md): the simulation's air box becomes the clouds: a finer simulated cloud volume low over the ground with the light baked in, marched in the quarter-size pass; reacts to every power as physics; then the old noise clouds are removed. Brief r5-prompts/clouds-volume.txt |
+| clouds-puffs | session_01R5Bri1W5KRiiHdJQJYCaUF | ccr-b27f577a-uc4k9k-clouds-puffs | second choice built at the same time, and the likely far sky: lit ellipsoid puffs (Cesium's idea, Apache-2.0). Whichever looks and runs better wins. Brief r5-prompts/clouds-puffs.txt |
 
 - **The Sword (asked 2026-12-04 ~03:10 UTC, in the owner's words, whole):** "Also add a day of sword power make sure
   the places that are cut are perfect and this one should be the most powerful one let me get precise cuts where I
