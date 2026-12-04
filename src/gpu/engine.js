@@ -21,7 +21,7 @@ import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
-import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT } from './wgsl/cloudbody.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -286,8 +286,8 @@ export class Engine {
     this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0]; this.cloudBase = 0;
     // (the layer's base over its ground and the clouds' extinction; ?cloudbase=m and ?cloudext=per-metre try others, read
     // once here: the tests set these two fields live, then make the body afresh with _volFresh)
-    { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, b = q && +q.get('cloudbase'), x = q && +q.get('cloudext');
-      this.cloudBaseM = b > 0 ? b : CLOUD_BASE; this.cloudExt = x > 0 ? x : CLOUD_EXT; }
+    { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, b = q && +q.get('cloudbase'), x = q && +q.get('cloudext'), n = q && q.get('cloudnear');
+      this.cloudBaseM = b > 0 ? b : CLOUD_BASE; this.cloudExt = x > 0 ? x : CLOUD_EXT; this.cloudNear = n !== null && n !== '' && +n >= 0 ? +n : CLOUD_NEAR; }
     this.cloudCuts = new Float32Array(2 * 8);     // (the Sword's cuts, see cloudCut: x0, z0, x1, z1 world m, half width, burn /s, life left s, life s)
     // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
@@ -674,8 +674,9 @@ export class Engine {
     // half-size picture's own size
     const sub = SUB_ORDER[this.frameNo & 3];
     r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
-    // steps through the far sky (by the same knob), (37, 38 unused), whether any bolt is in flight
-    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = r[38] = 0;
+    // steps through the far sky (by the same knob), how solid a cloud stays round the eye (CLOUD_NEAR), (38 unused), whether
+    // any bolt is in flight
+    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = 0;
     let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
     r[39] = bolt;
     // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and

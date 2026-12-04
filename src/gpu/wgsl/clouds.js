@@ -21,7 +21,7 @@ import { VOL_COMMON } from './cloudbody.js';
 // last frame (x, z, m), how much of the new march to take at least, 1 if there is a history; size: the history's size
 // (w, h), the march's (w, h); shadow: the shadow map's corner (world x, z), metres per texel; sub: which of the four
 // half-size pixels the march took this frame (x, y), the half-size picture's size (w, h); slab: steps through the far
-// sky, -, -, 1 if any bolt
+// sky, how solid a cloud stays round the eye (CLOUD_NEAR), -, 1 if any bolt
 // is in flight; drA, drB, drC: how far the clouds have drifted, reduced in turn by the tile of each noise that reads
 // it (so that none jumps when the drift is wrapped): the fine noise (x, z); the altocumulus' weather (x, z) | its
 // shape (x, z); the cirrus' weather (x, z) | the cirrus along and across the wind; picture pixels per half-size pixel
@@ -297,6 +297,7 @@ struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
 ${MARCH_HELPERS}
 ${HIGH_LAYERS}
 var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
+var<private> eyeK : f32 = 0.0;       // (eyeIn, less the share of the near thinning taken back: R.slab.y, see CLOUD_NEAR)
 // Light a sample of cloud (density sigC per m, optical depths odS toward the sun and odK from above, its height in the
 // cloud h) and of murk (sigS), over a step ds at distance t, into the ray.
 fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) { shadeR(r, p, t, ds, sigC, sigS, 0.0, odS, odK); }
@@ -343,7 +344,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
 }
 // (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
 // and the figure can be seen in it)
-fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeIn); }
+fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeK); }
 // How much of the cloud a Sword's cut leaves at a spot (s: x0, z0, x1, z1; k: half width, how open 0..1).
 fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
   if (k.y <= 0.0) { return 1.0; }
@@ -394,7 +395,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
-  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeIn));
+  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, 0.004 + 0.06 * smoothstep(250.0, 900.0, t), eyeK));
   let sigS = murk * murk * 0.03 * near;
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
@@ -492,6 +493,7 @@ const MAXD = 46000.0;
   let jit = fract(textureLoad(tBlue, bq, 0).r + strat + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
   let ro = r.o;
   eyeIn = smoothstep(0.1, 0.6, volAt(ro).r * 2.0) * (1.0 - boxFar(ro.xz));
+  eyeK = eyeIn * (1.0 - clamp(R.slab.y, 0.0, 1.0));
   let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
   let lo = R.band.x; let hi = R.band.y;
   let band = slabT(ro, rd, lo, hi, maxd);

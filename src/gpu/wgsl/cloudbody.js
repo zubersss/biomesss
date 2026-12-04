@@ -31,6 +31,10 @@ export const CLOUD_BASE = 140;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 674; the owner found the clouds
 // see-through ("they need to be more dense"): denser now. The body's light toward the sun and the march both use it.
 export const CLOUD_EXT = 0.045;
+// How solid a cloud stays round the eye when one flies into it (0..1): 0 thins the near few hundred metres to a see-through
+// ghost (as until build 810), 1 leaves the cloud its full density (a grey screen). The owner found the near clouds
+// see-through.
+export const CLOUD_NEAR = 0.5;
 
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
