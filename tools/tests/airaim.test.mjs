@@ -1,0 +1,38 @@
+// The aim in the air (game/airaim.js): the eye's middle ray against the clouds' seeds, and open sky.
+// node tools/tests/airaim.test.mjs
+import { airAim, inCloud, AIR_REACH } from '../../src/game/airaim.js';
+import { SEED_GRID, SEED_CELL, SEED_FLOATS, SEED_COUNT } from '../../src/gpu/cloudseeds.js';
+let ok = true;
+const check = (name, cond, info) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (info !== undefined ? ' ' + JSON.stringify(info) : '')); if (!cond) ok = false; };
+// one cloud: seed (2, 1) at frame (1500, 900), radius 300, 200 m thick at its middle, a heap, fully standing; base 0
+const seeds = { data: new Float32Array(SEED_COUNT * SEED_FLOATS) };
+const put = (i, j, x, z, r, h, s, base = 0, flat = 0) => { const o = (j * SEED_GRID + i) * SEED_FLOATS; seeds.data.set([x, z, r, h, s, base, flat, 0], o); };
+put(2, 1, 1500, 900, 300, 200, 1);
+const base = 800, band = [780, 1060], out = {};
+check('inside its middle', inCloud(seeds, base, 0, 0, 1500, 900, 900));
+check('above its dome at the middle (over 1000 m)', !inCloud(seeds, base, 0, 0, 1500, 1010, 900));
+check('under its base', !inCloud(seeds, base, 0, 0, 1500, 790, 900));
+check('beside it', !inCloud(seeds, base, 0, 0, 1900, 900, 900));
+check('the dome is lower near its rim (270 m out: about 87 m thick)', inCloud(seeds, base, 0, 0, 1770, 880, 900) && !inCloud(seeds, base, 0, 0, 1770, 895, 900));
+check('a seed that hardly stands is no cloud', (() => { put(2, 1, 1500, 900, 300, 200, 0.05); const r = !inCloud(seeds, base, 0, 0, 1500, 900, 900); put(2, 1, 1500, 900, 300, 200, 1); return r; })());
+check('the drift and the window: the cloud moved by (ox, oz)', inCloud(seeds, base, 200, -100, 1700, 900, 800) && !inCloud(seeds, base, 200, -100, 1300, 900, 900));
+// the eye on the ground under the cloud's middle, looking straight up: the cloud's base at 800 m
+let a = airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, 1, 0, Infinity, false, out);
+check('looking up from under it: the cloud, at its base', a.on && a.cloud && Math.abs(a.y - 800) < 31 * 0.05 + 1, a);
+// looking up at open sky (no cloud): the clouds' base plane
+const s2 = Math.SQRT1_2;
+a = airAim(seeds, band, base, 0, 0, 5000, 10, 5000, s2, s2, 0, Infinity, false, out);
+check('open sky, looking up 45 degrees: the base plane, 790 m up, about 1117 m along', a.on && !a.cloud && Math.abs(a.y - 800) < 1e-6 && Math.abs(a.dist - 790 / s2) < 1e-3, a);
+// too far: the base plane beyond AIR_REACH
+a = airAim(seeds, band, base, 0, 0, 5000, 10, 5000, 0.999, 0.0447, 0, Infinity, false, out);
+check('open sky nearly level: the base too far, nothing in the air', !a.on, { reach: AIR_REACH });
+// looking at the ground (a ground hit 40 m off) under the cloud: the ground wins
+a = airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, -1, 0, 40, true, out);
+check('looking down at the ground: nothing in the air', !a.on, a);
+// a flyer in the band, the cloud nearer than the ground far below
+a = airAim(seeds, band, base, 0, 0, 1000, 900, 900, 1, 0, 0, 3000, true, out);
+check('a flyer beside it 100 m over the base, looking at it: the dome\'s side, 260 m from its middle', a.on && a.cloud && Math.abs(a.x - 1240) < 2, a);
+// no garbage: the same object back, many calls
+let same = true; for (let k = 0; k < 1000; k++) same = same && airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, 1, 0, Infinity, false, out) === out;
+check('one object, rewritten', same);
+console.log(ok ? 'all passed' : 'FAILED'); process.exit(ok ? 0 : 1);

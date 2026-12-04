@@ -20,6 +20,8 @@ import { Sound } from './audio/sound.js';
 import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSegment } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
 import { HazeFloor } from './game/air.js';
+import { airAim } from './game/airaim.js';
+import { FX_RING } from './game/sword.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -99,6 +101,7 @@ let portalWait = 0;           // a moment after passing through a doorway of spa
 // yet (-1: none): it then follows where the player would be on its side (the player carried back), until its own eye
 // crosses (or, failing that, a few seconds), and is carried then. viaT: how long it has waited.
 const portalSide = [NaN, NaN], camSide = [NaN, NaN]; let portalGen = -1, camVia = -1, viaT = 0;
+const airPoint = { on: false, cloud: false, x: 0, y: 0, z: 0, dist: 0 };      // (the aim in the air: game/airaim.js)
 const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: undefined, speed: 0, altitude: 0 };   // (the player as the camera follows them meanwhile)
 // What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
 // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
@@ -497,10 +500,18 @@ function frame(t, interval) {
   camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
   camera.fovScale = sword.cam[0]; camera.pull = sword.cam[1];
   camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  // the aim in the air beside the ground aim: a cloud the middle of the picture meets (nearer than the ground), or,
+  // looking up at open sky, the clouds' base (game/airaim.js; the drawn clouds' seeds, their drift and the window)
+  { const a = camera.aim, wp = engine.worldPos, dr = engine.cloudDrift;
+    airAim(engine.cloudSeeds, engine.cloudBand, engine.cloudBase, (dr ? dr[0] : 0) - (wp ? wp[0] : 0), (dr ? dr[1] : 0) - (wp ? wp[1] : 0),
+      camera.x, camera.y, camera.z, camera.dx, camera.dy, camera.dz, a.hit ? a.dist : Infinity, a.hit, airPoint); }
   // (the Sword aims at folk, houses, trunks and carved ground too)
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
+  // Sword's light pipeline, made at load, draws it, so nothing new is made)
+  if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
   // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
@@ -747,7 +758,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');
