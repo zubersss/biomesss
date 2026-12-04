@@ -225,3 +225,19 @@ MINOR, port 5, a known effect (not gated): the cut has no gate for houses or vil
 data bound (villageAt lives in the plants' stages, through a buffer), and no binding may be added; a pour held on a
 house cuts the ground under it (9 cells by up to 0.22 m in 150 steps in the reviewer's run; to 1.5 m if held long),
 and the house stays where it was, so it can stand over a ditch. Rewind or Reset fills it back.
+
+## Where I stopped (paused by the coordinator: the owner cut cloud sessions to two)
+Head: see the last commit on ccr-b27f577a-uc4k9k-ground-grass. Build 571 is the tree as it stands.
+- Creek major (port 4 flow gate): DONE and tested. Unit test (shore.test.mjs, running-creek case) passes; built and
+  drawn in the browser (creek40 and pond60, before/after pictures in notes/ground-grass/); it compiled and the ribbon
+  and the outlet are back. Unit tests all pass on 571.
+  NOT yet re-run on 571 (the step left): no-compile (prairie), and the three rehearsals `node tools/bench-dry.cjs
+  check` with "", "&benchplace=snow", "&benchplace=desert". Expect them unchanged: the change adds no pipeline,
+  texture or binding (binding 10's visibility changed in engine.js, which only alters the layout at load).
+- House / rock-cut minor (port 5): written up as a known effect (notes above), not gated: GROUND has no village data
+  bound and no binding may be added. Nothing half-done.
+- rest-ab: prairie sched 2 (build 558) all 21 same; snow sched 1 (build 563) all same; desert sched 0 was cut off by
+  the pause (killed, no result). Not run: lab, and the other place/level pairs. Re-run after the Sword lands.
+- Still not done (as in the report): still-ab old vs new; rock-cut in the desert and across sim.shift; port 4's
+  rain-onset frames; the re-baselines of erode, water, powers-phys, level, interact, world-keep; 'sim: ground state'
+  timing while pouring.
