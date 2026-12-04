@@ -59,4 +59,29 @@ for (const [name, sel, area, frames] of [['fire', 1, 0.35, 60], ['mist', 6, 0.35
   out[name] = { air: a0, before: m0, after: marks(), form: P2.form, hole: hl.on ? { x: +hl.x.toFixed(0), y: +hl.y.toFixed(0), z: +hl.z.toFixed(0) } : null };
   await still(name);
 }
+// stage 3: the Sword aimed at the cloud's underside from the 'up' place: a Heaven Splitter stroke (button 1: the
+// stamps it leaves on the clouds, no new record in the ground), then an Iaido tap (button 0: where the player ends)
+if (best && (views.includes('split') || views.includes('iaido'))) {
+  const sw = g.powers.sword;
+  const k = 300 / best.dist, px = best.x + (sx - best.x) * k, pz = best.z + (sz - best.z) * k;
+  const [yaw, pitch] = look(px, g.map.solidAt(px, pz) + 3, pz, best.x, best.base + 20, best.z);
+  await h.stand(px, pz, yaw, Math.max(-1.0, pitch), 7); await h.show(2);
+  t.setSword(true);
+  if (views.includes('split')) {
+    t.setAbility(1); t.setArea(0.4); await h.show(2);
+    const r0 = sw.count, m0 = marks(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); t.cast.moved = true;
+    for (let i = 0; i < 6; i++) { g.camera.yaw += 0.08; await h.show(1); }
+    t._castEnd(Math.max(performance.now(), t.cast.since + 400)); for (let i = 0; i < 20; i++) await h.show(1);
+    out.split = { air: ap(), recordsBefore: r0, recordsAfter: sw.count, stamps: sw.nStamps, before: m0, after: marks() };
+    await still('split');
+  }
+  if (views.includes('iaido')) {
+    g.camera.yaw -= 0.48; t.setAbility(0); t.setArea(1.0); await h.show(3);
+    const y0 = g.player.y, a0 = ap(), p = pad(); t._castBegin(performance.now(), p.cx, p.cy); await h.show(1); t._castEnd(t.cast.since + 100);
+    for (let i = 0; i < 12; i++) await h.show(1);
+    out.iaido = { air: a0, y0: +y0.toFixed(1), y1: +g.player.y.toFixed(1), flying: g.player.flying, ground: +g.map.solidAt(g.player.x, g.player.z).toFixed(1) };
+    await still('iaido');
+  }
+  t.setSword(false);
+}
 return out;
