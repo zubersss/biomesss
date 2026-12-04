@@ -51,8 +51,10 @@ export class Cuts {
     this.facesGen = -1; this.facesDetail = -1; this.count = 0;
     this.capMax = null;                       // the highest built ground in each 64 m tile of the window
     // the tiles one frame's carve may take (at most MAX_TILES): a rule bigger than that, such as a whole-window
-    // Leveller, is spread over more frames
-    this.frameTiles = MAX_TILES;
+    // Leveller, is spread over more frames. 2048: measured against the light and wind stages in the same frames
+    // (115 x the phone's time on the software GPU), 4096 tiles of a Leveller came to about 2.4 ms on the phone, over
+    // DESIGN.md 10's 2 ms; 2048 is about 1.2 ms a frame over eight frames. A whole-map line (about 1228) still takes one.
+    this.frameTiles = 2048;
     this.stats = { carveFrames: 0, rules: 0, tiles: 0, rects: 0, pieces: 0, rebuilt: 0 };
   }
 

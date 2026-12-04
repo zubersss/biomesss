@@ -256,7 +256,9 @@ fn P(o : Line, u : f32, w : f32) -> vec2f { return o.A + o.t * u + o.l * w; }
 // rift, 400 m under its rim
 fn floorAt(o : Line, u : f32, rm : f32, rp : f32) -> f32 {
   if (o.void_) { return min(rm, rp) - 400.0; }
-  if (o.carved) { return fieldBilinear(tH, P(o, u, 0.0)).r; }
+  // (carved: the field's own floor; but before the release its loose cells, dry sand and snow, are not carved yet and
+  // its walls stand: never above the floor it is cut to)
+  if (o.carved) { let h = fieldBilinear(tH, P(o, u, 0.0)).r; return select(min(h, min(min(rm, rp) - o.depth, o.a0)), h, (o.flags & F_RELEASED) != 0u); }
   return min(min(rm, rp) - o.depth, o.a0);
 }
 // A liner's top: at its rim, but never above the line from the eye to the wall's rim (a liner nearer the eye than
@@ -345,7 +347,7 @@ const FACES_VS = lid => /* wgsl */`
     var y = 0.0;
     if (face == W_WALL) { y = select(fl, select(rm, rp, side > 0.0), k.y > 0.5); vo.top = select(rm, rp, side > 0.0); }
     else if (face == W_END) { y = select(fl, lidY, k.y > 0.5); vo.top = lidY; }
-    else if (face == W_FLOOR) { y = select(fl, hc, o.carved); vo.top = lidY; }
+    else if (face == W_FLOOR) { y = select(fl, max(fl, hc), o.carved && fl >= hc - 1.0); vo.top = lidY; }
     else if (face == W_LINER) {
       let eu = dot(F.cam.xz - o.A, o.t); let ew = dot(F.cam.xz - o.A, o.l);
       if (!vertical) { y = max(fl + 0.05, pc.b.w); }
@@ -374,7 +376,7 @@ const FACES_VS = lid => /* wgsl */`
     let rimLo = min(min(surf(C + vec2f(rr, 0.0)), surf(C - vec2f(rr, 0.0))), min(surf(C + vec2f(0.0, rr)), surf(C - vec2f(0.0, rr))));
     let hc = surf(C);
     var fl = min(rimLo - r1.y, r2.w);
-    if (carved) { fl = fieldBilinear(tH, C).r; }
+    if (carved) { let hf = fieldBilinear(tH, C).r; fl = select(min(hf, fl), hf, (u32(r2.x + 0.5) & F_RELEASED) != 0u); }
     var face = W_NONE; var vertical = true; var rad = Rd; var s0 = 0.0; var s1 = 0.0; var n = vec3f(0.0, 1.0, 0.0); var yb = fl;
     ${lid ? `
     if (q < 2) { face = W_LID; vertical = false; s0 = f32(q) * 2.0; }
@@ -414,7 +416,7 @@ const FACES_VS = lid => /* wgsl */`
       let d2 = vec2f(cos(a0 + j2 * 0.3926991), sin(a0 + j2 * 0.3926991));
       corner = select(C + d2 * rad, C, mid2);
       let rimHere = select(surf(C + d2 * Rd), max(hc, rimLo), mid2);
-      if (face == W_FLOOR) { y = select(fl, hc, carved); }
+      if (face == W_FLOOR) { y = select(fl, max(fl, hc), carved && fl >= hc - 1.0); }
       else if (face == W_LINER) { y = max(fl + 0.05, pc.b.w); }
       else { y = rimHere; }
       vo.top = rimHere; vo.lip = C + d2 * (Rd + 0.75);

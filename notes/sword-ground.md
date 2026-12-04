@@ -189,3 +189,15 @@ The fix, kept small:
 - **Rehearsals** (after the merge, software GPU): `bench-dry check` default, `&benchplace=snow`, `&benchplace=desert`:
   each "errors: none", no hitch over 50 ms; `bench-dry costs`: "errors: none", costs check ok (legs 2, parts per leg
   12/12, sweep yes).
+- **The carve's ratio to the phone, measured** (coordinator's ask): sword-cost.js `&swc=carve`, sched 0, the carve's
+  own timestamps beside the light and wind stages in the same frames. Light read 15-39 ms and wind 16-32 ms here
+  (phone: 0.2 ms each): about 115 x. Ground state read 0 in most frames here and 170-950 ms in others (its stamps are
+  unreliable on this GPU), so it was not used. Carve, ms here (three runs) and on the phone at 115 x:
+  60 m 1.1-1.3 (0.01); 300 m 3.2-5.1 (0.04); 1500 m 23-38 (0.3); whole-map line 75-100 in one frame (0.8); a
+  whole-window Leveller 840-1270 over 4 frames, about 275 a frame (2.4 ms a frame: over 2 ms). So the frame's tile
+  budget (cuts.frameTiles) is now 2048: the Leveller is spread over 8 frames at about 1.2 ms each on the phone; a
+  whole-map line still carves in one frame.
+- **Snow** (sword-cuts.js `scn=oneline,level,splitter` on snow): a carved Heaven Splitter through deep dry snow leaves
+  its core uncarved during the 20 s hold (loose cells wait for the release, as designed), so the field's floor was the
+  surface and the cleft drew shallow for 20 s. Fixed: before the release a carved record's floor is never above the
+  floor it is cut to (min(H at the middle, min(lower rim - depth, R_A0))); after it, the field's own.
