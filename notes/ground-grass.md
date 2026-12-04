@@ -123,3 +123,10 @@ Pictures after the fix (views-water, prairie): notes/ground-grass/p4-pond60-rim-
 cropped at full size): the rim follows a smoother curve with fewer saw-teeth, the water no longer reaches up the bank,
 and the dashes are gone. creek300: the one-cell creek is drawn narrower, at its true width, and from 300 m it reads a
 little broken in places (the plan foresaw this); the coordinator may want the owner's eye on it.
+
+### Port 4 costs (counts; the software GPU cannot time it)
+The software GPU's timestamps on render passes read 0 ('pass: picture' is 0.000 in every run above), so the terrain
+pass cannot be timed here; the phone's Quick check ('pass: terrain') is the judge. Counts: the vertex stage gains 8
+textureLoads (the four cells fieldBilinear already read, so cache-hot) and about 40 ALU, only on pieces of 4 m and
+less inside the window; the bone-dry test returns after the 4 depth loads for most of the land. The fragment stage
+gains no load, one vec3 interpolant, one min and a few ALU, and stays at 16 sampled textures (nothing new bound).
