@@ -1,0 +1,243 @@
+// The Sword's cut through what stands on the land (sword-things; DESIGN.md 9 and 12): people, animals, houses, shots
+// and trees cut along the stroke, and folk-blame's door told once per event. Until sword-core lands this sets a plain
+// stand-in Sword (the fields of sword-common.txt section 2) on __game.powers.sword and __game.world.sword and writes
+// its events by hand; it clears nEvents itself each frame (the real tick does).
+// node tools/phys.cjs tools/tests/sword-things.js --url "?place=prairie&nogov" --out shots/st.png --w 1204 --h 540
+// (&only=a,b runs some parts: line, crescent, trees, level, ward, iaido, bore, again, door)
+const F = g.folk; if (!F) return 'no folk';
+const E = g.engine, map = g.map, sim = E.sim, out = {};
+const only = (new URLSearchParams(location.search).get('only') || '').split(',').filter(Boolean), want = p => !only.length || only.includes(p);
+g.pause(true);
+E.parts.figure = false; if (location.search.includes('nograss')) E.parts.grass = false;                  // (the pictures are of what is cut, not of the player)
+const EVN = 24, REC = 16;
+// ---- the stand-in Sword: records the folk stand on (shafts and level shelves), events written by hand
+const recs = [];            // { kind: 'shaft' | 'level', x, z, r, y }
+const sw = {
+  clock: 0, realm: 1, ability: 0, active: false, warm: 0, records: new Float32Array(512 * REC), count: 0, gen: 0, mitre: new Float32Array(1024),
+  events: new Float32Array(16 * EVN), nEvents: 0, stamps: new Float32Array(256), nStamps: 0, cloudBase: Infinity, fx: new Float32Array(64 * 16), nFx: 0,
+  pose: new Float32Array([0, 0, 0, 1]), post: new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]), cam: new Float32Array([1, 0, 0, 0]), ward: new Float32Array(4), push: new Float32Array(2),
+  powers: g.powers, _t: { scale: 1, rewind: 0 },
+  tick() {}, cast() { return ''; }, mark() {}, shift() {}, reset() {},
+  floorAt(x, z, ground) {
+    let y = ground;
+    for (const r of recs) { const d = Math.hypot(x - r.x, z - r.z); if (d <= r.r) y = Math.min(y, r.kind === 'shaft' ? ground - r.depth : r.y); }
+    return y;
+  },
+  pushOut() { return 0; }, aimAt(c) { return c.aim; }, timeAt() { return this._t; }, cuts() { return false; },
+};
+g.powers.sword = sw; g.world.sword = sw;
+F.cutLog = [];
+function ev(o) {
+  const e = sw.events, b = sw.nEvents++ * EVN; e.fill(0, b, b + EVN);
+  e[b] = o.type ?? 1; e[b + 1] = -1; e[b + 2] = o.kind ?? 0; e[b + 3] = o.realm ?? 1;
+  e[b + 4] = o.x0; e[b + 5] = o.z0; e[b + 6] = o.x1 ?? 0; e[b + 7] = o.z1 ?? 0; e[b + 8] = o.half ?? 0.15; e[b + 9] = o.depth ?? 12;
+  e[b + 10] = o.y ?? 1e4; e[b + 11] = o.reach ?? 0; if (o.p) { e[b + 12] = o.p[0]; e[b + 13] = o.p[1]; e[b + 14] = o.p[2]; }
+  e[b + 15] = o.delay ?? 0; if (o.n) { e[b + 16] = o.n[0]; e[b + 17] = o.n[1]; e[b + 18] = o.n[2]; }
+  e[b + 19] = o.a0 ?? 1e4; e[b + 20] = o.a1 ?? 0; e[b + 21] = g.player.x; e[b + 22] = g.player.z; e[b + 23] = o.flags ?? 0;
+}
+// a One Line through (x, z) along (dx, dz), 2 m either side
+const line = (x, z, dx, dz, o = {}) => { const l = Math.hypot(dx, dz); ev({ kind: 0, x0: x - dx / l * (o.len || 2), z0: z - dz / l * (o.len || 2), x1: x + dx / l * (o.len || 2), z1: z + dz / l * (o.len || 2), half: o.half ?? 0.15, y: map.solidAt(x, z) + 40, flags: o.flags || 0 }); };
+// one frame of the folk (and the trees), the events read once, then gone; with sim, a simulation step too
+async function step(n, simulate = false) {
+  for (let i = 0; i < n; i++) {
+    F.update({ dt: 1 / 30, player: g.player, cam: g.camera, powers: g.powers, sim, world: g.world, leap: { how: '' } });
+    E.plants.cutTrees(sw, map);
+    sw.nEvents = 0; sw.ward[3] = sw.ward[3] === 2 ? 0 : sw.ward[3];
+    if (simulate) await E.simulate(1, g.world);
+    if ((i & 7) === 7) await new Promise(r => setTimeout(r, 0));
+  }
+}
+const look = (px, pz, tx, tz, pitch = 0.15, dist = 7) => h.look(px, pz, Math.atan2(tx - px, -(tz - pz)), pitch, dist);
+const halves = () => F._cut.halves.filter(q => q.on).length;
+const shot = async name => { await h.shot(name); };
+await step(8);
+const v = F.villages.find(v => v.on); if (!v) return 'no village awake';
+const people = () => F.creatures.filter(c => c.K.person && !c.gone && !c.hidden && c.village === v);
+const st = F.state.get(v.id);
+const calm = () => { v.fear = 0; v.angry = 0; for (const c of F.creatures) { if (c.gone) continue; c.state = 'calm'; c.hidden = false; c.inside = null; c.t = 9; c.vx = c.vz = 0; c.gx = c.x; c.gz = c.z; } };
+const houses = v.houses.filter(h => h.style !== 4 && !h.cut && h.damage < 0.3);
+
+// ---- 1. One Line through a person, a wolf and a house: halves along the exact line, still, then apart; rubble at 8 s
+if (want('line')) {
+  calm();
+  const hs = houses[0], p = people().sort((a, b) => Math.hypot(a.x - hs.x, a.z - hs.z) - Math.hypot(b.x - hs.x, b.z - hs.z))[0];
+  p.x = hs.x + hs.rad + 3; p.z = hs.z; p.y = map.solidAt(p.x, p.z); p.yaw = 0;
+  const wolf = F.spawn(11, p.x + 2.2, p.z + 0.5); wolf.yaw = 1.2; wolf.state = 'calm';
+  const pop0 = st.pop, n0 = F.creatures.length;
+  look(p.x + 0.6, p.z + 2.6, p.x + 0.6, p.z, 0.32, 1.8);
+  await step(2);
+  line(p.x, p.z, 1, 0.15); line(wolf.x, wolf.z, 0.2, 1); line(hs.x, hs.z, 0.3, 1, { len: 8 });
+  await step(1);
+  out.line = { dbg: F._cut.halves.filter(q => q.on).map(q => ({ fam: q.fam, pl: Array.from(q.pl).map(v => +v.toFixed(3)), P: Array.from(q.P).map(v => +v.toFixed(1)), mode: q.mode })),
+    hh: F._cut.houseHalves.filter(q => q.on).map(q => ({ pl: Array.from(q.pl).map(v => +v.toFixed(3)), x: +q.x.toFixed(1), mode: q.mode })), halves: halves(), personGone: !F.creatures.includes(p), wolfGone: !F.creatures.includes(wolf), houseCut: !!hs.cut, popDown: pop0 - st.pop, creatures: n0 - F.creatures.length,
+    doors: F.cutLog.length, door0: F.cutLog[0] };
+  await shot('line-0');
+  await step(14);
+  await shot('line-05');
+  await step(75);
+  await shot('line-3');
+  { const a = hs.yaw + 0.6, d = Math.max(hs.w, hs.d) + 5; look(hs.x + Math.sin(a) * d, hs.z - Math.cos(a) * d, hs.x, hs.z, 0.3, 4); }
+  await shot('line-house');
+  await step(160);
+  out.line.rubble = { cut: !!hs.cut, damage: hs.damage };
+  look(hs.x + 9, hs.z + 9, hs.x, hs.z, 0.2, 7);
+  await shot('house-rubble');
+}
+
+// ---- 2. A Crescent at 1.1 m through a group of 20 (20 bodies, the tops sliding off), and through a house (the roof slides off)
+if (want('crescent')) {
+  calm();
+  const hs = houses[1] || houses[0], cx = hs.x + hs.rad + 9, cz = hs.z + 2, gy = map.solidAt(cx, cz);
+  const group = [];
+  for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283, r = 2 + (i % 3) * 1.6, c = F.spawn(i % 4 === 2 ? 2 : 0, cx + Math.cos(a) * r, cz + Math.sin(a) * r, { village: v }); if (c) { c.yaw = a; group.push(c); } }
+  look(cx + 1, cz + 7, cx, cz, 0.35, 3);
+  await step(2);
+  const h0 = halves(), cut0 = F._cut.stats.cut;
+  ev({ kind: 1, x0: cx, z0: cz, half: 8, y: gy + 1.1, a0: 0, a1: 6.2832 });
+  ev({ kind: 1, x0: hs.x, z0: hs.z, half: 6, y: hs.y + hs.hh * 0.7, a0: 0, a1: 6.2832 });
+  await step(1);
+  out.crescent = { cut: F._cut.stats.cut - cut0, bodies: (halves() - h0) / 2, liveHalves: halves(), houseCut: !!hs.cut, houseHalves: F._cut.houseHalves.filter(q => q.on).length };
+  await step(20);
+  await shot('crescent-07');
+  { const a = hs.yaw + 0.5, d = Math.max(hs.w, hs.d) + 5; look(hs.x + Math.sin(a) * d, hs.z - Math.cos(a) * d, hs.x, hs.z, 0.25, 4); }
+  await step(20);
+  await shot('crescent-house');
+}
+
+// ---- 3. Trees: a Crescent through a wood (stumps with rings, tops falling) and an upright One Line through a tree
+if (want('trees')) {
+  const P = E.plants, D = P._data, ki = P.kinds.findIndex(k => k.reach > 1000);
+  if (ki < 0) out.trees = 'no trees here';
+  else {
+    // a tree with the most others within 14 m, not far from the player
+    const K = P.kinds[ki]; let best = -1, bd = -1;
+    const all = []; for (let c = 0; c < K.chunks.length / 4; c++) { const a = K.chunks[c * 4], e = a + K.chunks[c * 4 + 1]; for (let i = a; i < e; i++) if (D[i * 4 + 2] > 0 && map.inside(D[i * 4], D[i * 4 + 1], 80) && Math.hypot(D[i * 4] - g.player.x, D[i * 4 + 1] - g.player.z) < 600) all.push(i); }
+    for (let t = 0; t < all.length; t += Math.max(1, all.length >> 9)) { const i = all[t]; let n = 0; for (const j of all) if (Math.hypot(D[j * 4] - D[i * 4], D[j * 4 + 1] - D[i * 4 + 1]) < 14) n++; if (n > bd) { bd = n; best = i; } }
+    const tx = D[best * 4], tz = D[best * 4 + 1], gy = map.solidAt(tx, tz);
+    look(tx + 2, tz + 18, tx, tz, 0.15, 5);
+    await step(4, true);
+    const hits0 = P.cutStats.hits;
+    ev({ kind: 1, x0: tx + 1, z0: tz + 1, half: 14, y: gy + 1.1, a0: 0, a1: 6.2832 });
+    await step(1);
+    await step(3);
+    const cutN = P.cutStats.hits - hits0;
+    await shot('trees-03');
+    await step(45);
+    await shot('trees-2');
+    // an upright One Line through a tree not yet cut
+    let j = -1; bd = 1e9;
+    for (let c = 0; c < K.chunks.length / 4; c++) { const a = K.chunks[c * 4], e = a + K.chunks[c * 4 + 1]; for (let i = a; i < e; i++) { if (D[i * 4 + 2] <= 0) continue; const d = Math.hypot(D[i * 4] - tx, D[i * 4 + 1] - tz); if (d > 20 && d < bd) { bd = d; j = i; } } }
+    if (j >= 0) {
+      const ux = D[j * 4], uz = D[j * 4 + 1];
+      look(ux + 2, uz + 11, ux, uz, 0.12, 5);
+      await step(2);
+      line(ux, uz, 1, 0.1, { half: 0.3 });
+      await step(50);
+      await shot('tree-upright');
+    }
+    out.trees = { cutByCrescent: cutN, uploads: P.cutStats.uploads, pieces: P._nPieces, stumps: P.nStumps };
+  }
+}
+
+// ---- 4. A Leveller under a hilltop house and its folk: the house drops onto the shelf as rubble, the folk onto it
+if (want('level')) {
+  calm();
+  const hs = houses[2] || houses[0], y = hs.y - 2.5, folk = people().filter(c => Math.hypot(c.x - hs.x, c.z - hs.z) < 20);
+  recs.push({ kind: 'level', x: hs.x, z: hs.z, r: 22, y });
+  look(hs.x + 10, hs.z + 14, hs.x, hs.z, 0.3, 5);
+  const cut0 = F._cut.stats.cut;
+  ev({ kind: 1, x0: hs.x, z0: hs.z, half: 22, y, a0: 0, a1: 6.2832, realm: 2 });
+  await step(1);
+  out.level = { houseY: +(hs.y - y).toFixed(2), damage: hs.damage, houseCut: !!hs.cut, folkCut: F._cut.stats.cut - cut0, inAir: folk.filter(c => c.air).length, near: folk.length };
+  await step(40);
+  out.level.landed = folk.filter(c => !c.gone && Math.abs(c.y - y) < 0.6).length;
+  await shot('leveller');
+  recs.length = 0;
+}
+
+// ---- 5. The ward held over a spearman's spear: the spear is cut in two and falls
+if (want('ward')) {
+  calm();
+  const sp = F.creatures.find(c => c.kind === 2 && !c.gone && !c.hidden) || F.spawn(2, g.player.x + 20, g.player.z, { village: v });
+  const px = sp.x + 16, pz = sp.z;
+  look(px + 1, pz + 3, px - 4, pz, 0.2, 3);
+  F._launch(1, sp.x, sp.y + 1.5, sp.z, px, g.player.y + 1.1, pz, 21, sp);
+  const s0 = F._cut.stats.shots;
+  sw.ward[0] = px; sw.ward[1] = pz; sw.ward[2] = 6; sw.ward[3] = 1;
+  const trace = [];
+  for (let i = 0; i < 40 && F._cut.stats.shots === s0; i++) { await step(1); const s = F.shots[F.shots.length - 1]; if (s && i % 5 === 0) trace.push([+(s.x - px).toFixed(1), +(s.z - pz).toFixed(1), +s.y.toFixed(1), s.stuck]); }
+  out.wardTrace = trace;
+  sw.ward[3] = 0;
+  out.ward = { shotsCut: F._cut.stats.shots - s0, pieces: F._cut.shotHalves.filter(q => q.on).length, wardDoors: F._cut.stats.wardDoors, hits: F.hits.length };
+  await step(6);
+  await shot('ward-spear');
+}
+
+// ---- 6. Iaido: one slash plane through a line of creatures; nothing moves for 0.6 s, then all fall together
+if (want('iaido')) {
+  calm();
+  const x0 = g.player.x + 6, z0 = g.player.z + 6, gy = map.solidAt(x0, z0);
+  const row = []; for (let i = 0; i < 5; i++) { const c = F.spawn(i % 2 ? 0 : 15, x0 + i * 2.2, z0 + (i % 2) * 0.6, { village: v }); if (c) { c.yaw = i * 0.7; row.push(c); } }
+  look(x0 + 4, z0 + 6, x0 + 4, z0, 0.25, 3);
+  await step(2);
+  // (tilted 25 degrees about the path, rising to the right)
+  const a = 25 * Math.PI / 180, n = [0, Math.cos(a), -Math.sin(a)];
+  ev({ type: 4, kind: 0, x0: x0 - 2, z0, x1: x0 + 11, z1: z0, reach: 2, p: [x0, gy + 1.1, z0], n, delay: 0.6, half: 0 });
+  await step(12);
+  out.iaido = { cut: row.filter(c => c.gone).length, still: F._cut.halves.filter(q => q.on && q.t < q.delay).length };
+  await shot('iaido-04');
+  await step(18);
+  await shot('iaido-1');
+}
+
+// ---- 7. Folk walking into a drawn bore fall in
+if (want('bore')) {
+  calm();
+  const c = people()[0], bx = c.x + 1.5, bz = c.z;
+  recs.push({ kind: 'shaft', x: bx, z: bz, r: 1.4, depth: 6 });
+  c.gx = bx + 6; c.gz = bz; c.vx = 1.3; c.vz = 0; c.yaw = Math.PI / 2; c.state = 'calm'; c.t = 9;
+  const y0 = c.y;
+  for (let i = 0; i < 45; i++) { if (!c.air) { c.x = Math.min(c.x + 0.06, bx); c.z = bz; } await step(1); }
+  out.bore = { fell: +(y0 - c.y).toFixed(2), air: c.air };
+  look(bx + 4, bz + 5, bx, bz, 0.5, 5);
+  await shot('bore');
+  recs.length = 0;
+}
+
+// ---- 8. A second stroke through a wolf's halves splits them again; through a person's halves it knocks them
+if (want('again')) {
+  calm();
+  const x = g.player.x + 8, z = g.player.z - 6;
+  const w = F.spawn(11, x, z), p = F.spawn(0, x + 4, z, { village: v });
+  w.yaw = 0; p.yaw = 0;
+  await step(1);
+  line(w.x, w.z, 0, 1); line(p.x, p.z, 0, 1);
+  await step(30);
+  const n1 = halves(), k1 = F._cut.stats.knocked;
+  line(w.x + 0.3, w.z, 1, 0, { len: 3 }); line(p.x, p.z + 0.2, 1, 0, { len: 3 });
+  await step(1);
+  out.again = { halvesBefore: n1, halvesAfter: halves(), split: F._cut.halves.filter(q => q.on && (q.pl2[0] || q.pl2[1] || q.pl2[2])).length, knocked: F._cut.stats.knocked - k1 };
+  look(x + 2, z + 5, x + 2, z, 0.35, 3);
+  await step(14);
+  await shot('again');
+}
+
+// ---- 9. The door: once per event; a whole-map line's ends clipped to the window; a 30 degree sector's bisector stroke
+if (want('door')) {
+  F.cutLog.length = 0;
+  const x = g.player.x, z = g.player.z, S = map.size;
+  ev({ kind: 0, x0: x + 5, z0: z + 5, x1: x + 25, z1: z + 15, half: 7.5, y: 1e4, flags: 8 });               // F_INFINITE
+  ev({ kind: 1, x0: x, z0: z, half: 60, y: map.solidAt(x, z) + 30, a0: 0.3, a1: 30 * Math.PI / 180 });       // a 30 degree sector
+  ev({ kind: 2, x0: x + 3, z0: z + 3, half: 1.2, depth: 6, y: map.solidAt(x, z) + 3 });                     // a bore
+  sw.ward[0] = x; sw.ward[1] = z; sw.ward[2] = 6; sw.ward[3] = 0;
+  await step(1);
+  const L = F.cutLog;
+  const inWin = e => e.x0 >= -0.01 && e.x0 <= S + 0.01 && e.z0 >= -0.01 && e.z0 <= S + 0.01 && e.x >= -0.01 && e.x <= S + 0.01 && e.z >= -0.01 && e.z <= S + 0.01;
+  const onEdge = e => [e.x0, e.z0, e.x, e.z].filter(v => Math.abs(v) < 0.01 || Math.abs(v - S) < 0.01).length >= 2;
+  const sec = L[1];
+  out.door = { calls: L.length, line: L[0] && { inWindow: inWin(L[0]), onEdges: onEdge(L[0]) }, sector: sec && { r: +sec.r.toFixed(2), want: +(60 * Math.sin(15 * Math.PI / 180)).toFixed(2), len: +Math.hypot(sec.x - sec.x0, sec.z - sec.z0).toFixed(1) },
+    shaft: L[2] && { r: L[2].r, hasStart: Number.isFinite(L[2].x0) } };
+}
+out.stats = F._cut.stats;
+out.garbage = 'see the node test for allocation';
+return out;

@@ -57,7 +57,7 @@ function newHalf() {
   return { on: false, born: 0, sid: 0, row: new Float32Array(24), person: false, fam: 0, kind: 0, s: 1, H: 1, R: 0.5,
     pl: new Float64Array(4), pl2: new Float64Array(4), P0: new Float64Array(3), M0: new Float64Array(9), P: new Float64Array(3), M: new Float64Array(9),
     al: new Float64Array(3), A0: new Float64Array(3), mode: 0, delay: 0, t: 0, dx: 0, dz: 0, edge: 0.3, restH: 0.2, y0: 0,
-    ax: 0, az: 0, px: 0, py: 0, pz: 0, lean: LEAN, wait: 0, sink: 0, sinkV: 0, fell: 0,
+    ax: 0, az: 0, px: 0, py: 0, pz: 0, lean: LEAN, wait: 0, sink: 0, sinkV: 0, fell: 0, sx: 0, sz: 0,
     kt: -1, kx: 0, kz: 0, spin: 0, fade: 1, age: 0 };
 }
 function newHouseHalf() {
@@ -263,14 +263,23 @@ export class FolkCut {
       const l = hyp(kx, kz) || 1; q.dx = kx / l; q.dz = kz / l; q.mode = 4;
     } else { q.mode = 3; q.wait = 0; this._toppleAbout(q, kx, kz); }
   }
-  // falls over toward (fx, fz), about the outer edge of its foot
+  // falls over toward (fx, fz), about the outer edge of its foot. (A four-legged half rolls onto its side instead,
+  // the side away from the plane where the cut runs along it; and the halves slide a little apart.)
   _toppleAbout(q, fx, fz) {
     let l = hyp(fx, fz); if (l < 1e-6) { fx = 1; fz = 0; l = 1; }
     fx /= l; fz /= l;
+    q.sx = 0; q.sz = 0;
+    if (!q.person) {
+      const rx = q.M0[0], rz = q.M0[6], rl = hyp(rx, rz) || 1;            // (its right, world)
+      const sg = (fx * rx + fz * rz) / rl;
+      q.sx = fx * 0.35 * q.s; q.sz = fz * 0.35 * q.s;
+      const side = Math.abs(sg) > 0.2 ? Math.sign(sg) : (q.row[7] > 0.5 ? 1 : -1);
+      fx = rx / rl * side; fz = rz / rl * side;
+    }
     const foot = (q.person ? 0.18 : this._body[q.kind].width * 0.5) * q.s;
     q.ax = fz; q.az = -fx;                          // (turning about (fz, 0, -fx) tips up toward (fx, fz))
     q.px = q.A0[0] + fx * foot; q.py = q.y0; q.pz = q.A0[2] + fz * foot;
-    q.lean = q.person ? LEAN : 1.38;
+    q.lean = q.person ? LEAN : 1.45;
   }
 
   // The frozen row a creature is drawn by (as Folk.fill writes it)
@@ -407,7 +416,7 @@ export class FolkCut {
     o.sid = q.sid; o.row.set(q.row); o.person = q.person; o.fam = q.fam; o.kind = q.kind; o.s = q.s; o.H = q.H; o.R = q.R;
     o.pl.set(q.pl); o.pl2.set(q.pl2); o.P0.set(q.P0); o.M0.set(q.M0); o.P.set(q.P); o.M.set(q.M); o.al.set(q.al); o.A0.set(q.A0);
     o.mode = q.mode; o.delay = q.delay; o.t = q.t; o.dx = q.dx; o.dz = q.dz; o.edge = q.edge; o.restH = q.restH; o.y0 = q.y0;
-    o.ax = q.ax; o.az = q.az; o.px = q.px; o.py = q.py; o.pz = q.pz; o.lean = q.lean; o.wait = q.wait; o.sink = q.sink; o.sinkV = q.sinkV; o.fell = q.fell;
+    o.ax = q.ax; o.az = q.az; o.px = q.px; o.py = q.py; o.pz = q.pz; o.sx = q.sx; o.sz = q.sz; o.lean = q.lean; o.wait = q.wait; o.sink = q.sink; o.sinkV = q.sinkV; o.fell = q.fell;
     o.kt = q.kt; o.kx = q.kx; o.kz = q.kz; o.spin = q.spin; o.fade = q.fade; o.age = q.age;
   }
   // the second plane, from the world plane pl (sg: which side it keeps), in the half's frame as it is now
@@ -560,8 +569,8 @@ export class FolkCut {
       const tt = tau - (q.mode === 2 ? q.wait : 0), th = tt > 0 ? q.lean * Math.min(1, (tt / TOPPLE) * (tt / TOPPLE)) : 0;
       setAxis(R, q.ax, 0, q.az, th);
       // (about the pivot: the anchor turns about it too)
-      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz;
-      Ax = q.px + R[0] * rx + R[1] * ry + R[2] * rz; Ay = q.py + R[3] * rx + R[4] * ry + R[5] * rz; Az = q.pz + R[6] * rx + R[7] * ry + R[8] * rz;
+      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease(tt / TOPPLE);
+      Ax = q.px + R[0] * rx + R[1] * ry + R[2] * rz + q.sx * e; Ay = q.py + R[3] * rx + R[4] * ry + R[5] * rz; Az = q.pz + R[6] * rx + R[7] * ry + R[8] * rz + q.sz * e;
       this._fall(q, dt, this._floor(sw, map, q.px, q.pz) - q.y0);
       Ay += q.sink;
     } else {

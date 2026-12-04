@@ -1035,26 +1035,26 @@ export class Plants {
     if (!rw && !bl) { if (this._timing) { for (const T of this.cutTreesList) { T.rw = 0; T.bl = 0; } this._stumpT.fill(0); this._hidT.fill(0); this._timing = false; } return; }
     this._timing = true;
     const wp = this.engine.worldPos || [0, 0];
-    const bloomAt = (x, z) => { for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && b[o + 6] > 0 && hypP(x - b[o], z - b[o + 1]) < b[o + 2]) return true; } return false; };
     for (const T of this.cutTreesList) {
       if (!T.on) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
-      T.rw = rw && sw.timeAt(x, z).rewind >= 0.5 ? T.rw + dt : 0; T.bl = bl && bloomAt(x, z) ? T.bl + dt : 0;
+      T.rw = rw && sw.timeAt(x, z).rewind >= 0.5 ? T.rw + dt : 0; T.bl = bl && this._bloomAt(b, x, z) ? T.bl + dt : 0;
       if (T.rw >= 1 || T.bl >= 2) { this._restore(T.ki, T.i, T.ax, T.az); T.on = false; this._stageDirty = true; this.cutStats.restored++; }
     }
     for (let s = 0; s < this.nStumps; s++) {
       if (this._stumpKi[s] < 0) continue;
       const x = this._stumpAbs[s * 2] - wp[0], z = this._stumpAbs[s * 2 + 1] - wp[1];
-      this._stumpT[s * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._stumpT[s * 2] + dt : 0; this._stumpT[s * 2 + 1] = bl && bloomAt(x, z) ? this._stumpT[s * 2 + 1] + dt : 0;
+      this._stumpT[s * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._stumpT[s * 2] + dt : 0; this._stumpT[s * 2 + 1] = bl && this._bloomAt(b, x, z) ? this._stumpT[s * 2 + 1] + dt : 0;
       if (this._stumpT[s * 2] >= 1 || this._stumpT[s * 2 + 1] >= 2) { this._restoreStump(s); this._stageDirty = true; }
     }
     for (let h = 0; h < this.nHidden; h++) {
       if (this._hidKi[h] < 0) continue;
       const x = this._hidAbs[h * 2] - wp[0], z = this._hidAbs[h * 2 + 1] - wp[1];
-      this._hidT[h * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._hidT[h * 2] + dt : 0; this._hidT[h * 2 + 1] = bl && bloomAt(x, z) ? this._hidT[h * 2 + 1] + dt : 0;
+      this._hidT[h * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._hidT[h * 2] + dt : 0; this._hidT[h * 2 + 1] = bl && this._bloomAt(b, x, z) ? this._hidT[h * 2 + 1] + dt : 0;
       if (this._hidT[h * 2] >= 1 || this._hidT[h * 2 + 1] >= 2) this._restoreHidden(h);
     }
   }
+  _bloomAt(b, x, z) { for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && b[o + 6] > 0 && hypP(x - b[o], z - b[o + 1]) < b[o + 2]) return true; } return false; }
   // its size back, as the map has it (by its place in the world: the window may have moved since)
   _restore(ki, i, ax, az) {
     const wp = this.engine.worldPos || [0, 0], x = ax - wp[0], z = az - wp[1], D = this._pl.data;
