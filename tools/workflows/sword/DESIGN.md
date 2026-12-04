@@ -115,8 +115,10 @@ Idle cost is zero. Each new GPU piece runs only while it has something to draw.
 `REC = 16`.
 
 - Records are packed: indices 0 to `count - 1` are live. To remove one, the last record is moved into its place.
-- `gen` goes up by one whenever any float of any record changes, including a removal. The GPU uploads the records
-  when `gen` differs from what it last saw.
+- `gen` goes up by one whenever any float of any record changes, including a removal, except R_HEAL: R_HEAL is the
+  CPU's alone (floorAt reads it from the record; no GPU code reads it), so a heal step does not move `gen` and the
+  copy on the GPU may keep an old R_HEAL (review-1 integration-02). The GPU uploads the records when `gen` differs
+  from what it last saw.
 - Record coordinates are **window metres**, the same as `player.x` and `player.z`. Heights are window y.
 
 | float | name | LINE (0) | LEVEL (1) | SHAFT (2) | VOID (3) |

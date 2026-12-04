@@ -9,9 +9,26 @@
 // (performance.memory is reported too, but the test browser rounds it to nothing useful); the GPU memory alive.
 // ?selftest: the check checks itself: the old way of Engine.destroy is put back (the clouds' histories and noise
 // left alive), one change to the test place is made, and the test passes only if the leak is caught.
-// ?marks: heat marks the clouds in each place before it is left (the marks' map and marked shaders in use).
+// ?marks: heat marks the clouds in each place before it is left (the marks' map painted and read).
+// ?cut: a real Sword cut in each place before it is left (a realm-II Heaven Splitter tapped through the touch pad,
+// carved into the ground and its faces drawn), and the cuts' state reported after each change.
 // node tools/phys.cjs tools/tests/place-change.js --url "?place=prairie&govmem=1" --out shots/pc.png --w 1204 --h 540
 const out = { places: [], changes: [] }, SELF = new URLSearchParams(location.search).has('selftest'), MARKS = new URLSearchParams(location.search).has('marks');
+const CUT = new URLSearchParams(location.search).has('cut');
+// a Heaven Splitter tapped through the touch pad (as a player does), then a few game frames for its carve and faces
+const swordCut = async () => {
+  const t = g.touch, sw = g.powers.sword, pad = t.buttons.find(b => b.kind === 'pad');
+  t.setSword(true); t.setRealm(2); t.setAbility(0); t.setArea(0.6);
+  // (waited on the Sword's own frames, with a long timeout: a software frame takes seconds)
+  const until = async (ok, ms) => { const t0 = performance.now(); while (!ok() && performance.now() - t0 < ms) await new Promise(r => setTimeout(r, 50)); };
+  g.pause(false); { const f = sw._frame; await until(() => sw._frame >= f + 4, 120000); }       // (the Sword warmed: its first frames)
+  t._castBegin(performance.now(), pad.cx, pad.cy);
+  await until(() => sw.held, 60000);
+  t._castEnd(t.cast.since + 100);
+  { const f0 = sw._frame; await until(() => sw._frame >= f0 + 16, 240000); }
+  const c = g.engine.cuts; t.setSword(false);
+  return { records: sw.count, pieces: c ? c.count : null, carveFrames: c ? c.stats.carveFrames : null, queued: c ? c.qCount : null };
+};
 const problem = () => document.getElementById('message').style.display === 'flex' ? document.getElementById('msgDetail').textContent.slice(0, 400) : '';
 const frames = async n => { g.pause(false); const f0 = g.gpu.framesShown || 0, t0 = performance.now(); while ((g.gpu.framesShown || 0) < f0 + n && performance.now() - t0 < 120000) await new Promise(r => setTimeout(r, 50)); };
 const KEY = /^biomesss\.levels\./;
@@ -58,11 +75,13 @@ const visit = async id => {
       if (/Building the land/.test(loadText())) { held.looks++; if (g.map === oldMap) held.map = true; if (g.engine === oldEngine) held.engine = true; if (g.governor === oldGov) held.governor = true; }
     }, 20);
     const from = g.map.meta.id;
+    const cutBefore = CUT ? await swordCut() : null;
     gen++;
     await g.play(id);
     clearInterval(tick);
     const old = [...live].filter(t => t.gen < gen && !allowed(t));
     out.changes.push({ from, to: id, oldHeldWhileBuilding: held, oldPlaceMB: +(oldBytes / 1e6).toFixed(1), heapMB: { before: before.heap, peak, after: mem() }, gpuMB: { before: before.gpu, peak: +peakGpu.toFixed(1), after: gpuMB() },
+      cutBefore, cutAfter: CUT ? { records: g.powers.sword.count, pieces: g.engine.cuts ? g.engine.cuts.count : null, queued: g.engine.cuts ? g.engine.cuts.qCount : null } : null,
       leaked: old.length, leakedMB: +(old.reduce((s, t) => s + t.bytes, 0) / 1e6).toFixed(2), leaks: sum(old) });
   }
   await frames(4);
@@ -112,4 +131,6 @@ out.leaked = out.changes.reduce((s, c) => s + c.leaked, 0);
 out.ok = !out.places.some(p => p.problem) && out.places.length === 5 && out.places.every(p => p.govPlace === p.place && p.memory) &&
   want.every(p => out.keys.some(k => k.startsWith('biomesss.levels.' + p + '.'))) && out.keys.length === 4 && !!test && test.defaults &&
   out.changes.length === 4 && out.leaked === 0;
+// (?marks: every place must have been left with its marks live, or the run proved nothing about the map)
+if (MARKS && !out.places.every(p => p.marksLive)) { out.ok = false; out.marksNeverLive = out.places.filter(p => !p.marksLive).map(p => p.place); }
 return out;

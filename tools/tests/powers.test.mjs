@@ -1,6 +1,6 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
@@ -120,10 +120,10 @@ input.sel = 4; input.cast.down = true; input.cast.pressed = true; input.cast.hel
 input.cast.pressed = false; input.cast.down = false; input.cast.released = true; input.cast.heldMs = 100; const hint2 = P.update(1 / 30, input, player, aim, yaw, 3072); input.cast.released = false;
 check('ice tapped: a burst', hint2 === 'Ice burst' && [1, 2, 3, 4, 5, 6, 7].map(B).some(b => b.kind === 5), [1, 2, 3, 4, 5, 6, 7].map(B));
 check('size labels', sizeLabel(0) === '4 m' && sizeLabel(0.2) === '15 m' && sizeLabel(WHOLE) === 'whole map' && sizeLabel(0.9).endsWith(' m'), [sizeLabel(0), sizeLabel(0.2), sizeLabel(0.5), sizeLabel(0.9), sizeLabel(1)]);
-// (which powers are wide is the table WIDE in powers.js: the wind, and the storm)
+// (which powers are wide is the table WIDE in powers.js: all but gravity, fire and space)
 check('every power that is not wide: 4 m to 50 m, never the whole map', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => !WIDE[p]).every(p => sizeLabel(0, p) === '4 m' && sizeLabel(1, p) === '50 m' && sizeLabel(WHOLE, p) !== 'whole map'), [1, 5, 9].map(p => [sizeLabel(0, p), sizeLabel(0.5, p), sizeLabel(1, p)]));
 check('every wide power: 4 m to 1500 m, then the whole map', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(p => WIDE[p]).every(p => sizeLabel(0, p) === '4 m' && sizeLabel(0.94, p) === '1400 m' && sizeLabel(WHOLE, p) === 'whole map' && sizeLabel(1, p) === 'whole map'), [0, 5].map(p => [sizeLabel(0, p), sizeLabel(0.94, p), sizeLabel(1, p)]));
-check('the wind, the water, the ice and the storm are wide; gravity, fire and space are not', WIDE[WIND] && WIDE[WATER] && WIDE[ICE] && WIDE[LIGHTNING] && !WIDE[GRAVITY] && !WIDE[FIRE] && !WIDE[SPACE], WIDE);
+check('the wind, the water, the ice, the storm, the mist, bloom and time are wide; gravity, fire and space are not', WIDE[WIND] && WIDE[WATER] && WIDE[ICE] && WIDE[LIGHTNING] && WIDE[MIST] && WIDE[BLOOM] && WIDE[TIME] && !WIDE[GRAVITY] && !WIDE[FIRE] && !WIDE[SPACE], WIDE);
 check('areaFor is radiusOf the other way round (wide powers and the others)', [WIND, WATER, ICE, FIRE, GRAVITY].every(p => [4, 13, 50].every(m => near(radiusOf(areaFor(m, p), p), m, 1e-6))) && near(radiusOf(areaFor(700, WATER), WATER), 700, 1e-6) && areaFor(1e5, ICE) < WHOLE && sizeLabel(areaFor(1e5, ICE), ICE) !== 'whole map' && areaFor(1e5, FIRE) === 1, [areaFor(50, WATER), areaFor(50, FIRE), areaFor(700, WATER)]);
 
 // ---- the newer five: lightning, mist, bloom, time, space; and how they meet the others
@@ -131,7 +131,10 @@ const ALL = [1, 2, 3, 4, 5, 6, 7];
 const pulses = () => ALL.map(B).filter(b => b.kind > 0);
 const step = () => P.update(1 / 30, input, player, aim, yaw, 3072);
 const idle = n => { for (let i = 0; i < n; i++) step(); };
-const tap = (sel, area = 0.5) => { input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.mag = c.peak = 1; step();
+// (the checks of mist and time below were written when they reached 50 m at most: they are cast at the same metres
+// still, the 14 m of the middle of that slider; their wide forms have their own checks further down)
+const M14 = WHOLE * Math.log(Math.sqrt(LIMIT / 4)) / Math.log(1500 / 4);
+const tap = (sel, area = WIDE[sel] && sel !== WIND ? M14 : 0.5) => { input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.mag = c.peak = 1; step();
   c.pressed = false; c.down = false; c.released = true; c.heldMs = 120; const h = step(); c.released = false; return h; };
 // press and keep holding (keep: for so many more ms), then let go
 const press = (sel, area, dir, str) => { input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = !!dir; c.dx = dir ? dir[0] : 0; c.dy = dir ? dir[1] : 0; c.mag = c.peak = str === undefined ? 1 : str; step(); c.pressed = false; };
@@ -141,7 +144,7 @@ const puffs = () => { const o = []; for (let k = 0; k < 8; k++) if (P.fogs[k * 4
 const at = (x, z) => { aim.x = x; aim.z = z; };
 const lastBolt = () => P.thunder[P.thunder.length - 1];
 
-check('ten powers, named, in this order (the sixth is the Storm)', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Storm,Mist,Bloom,Time,Space' && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
+check('eleven powers, named, in this order (the sixth is the Storm, the Sword last)', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Storm,Mist,Bloom,Time,Space,Sword' && SWORD === 10 && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
 P.reset(); at(500, 470);
 
 // ---- the storm power (LIGHTNING inside the code)
@@ -300,8 +303,8 @@ letGo(); idle(60);
 
 // mist
 P.reset();
-press(MIST, 0.5); keep(3000);
-{ const f = puffs(), R = radiusOf(0.5, MIST);
+press(MIST, M14); keep(3000);
+{ const f = puffs(), R = radiusOf(M14, MIST);
   check('mist held: puffs of fog settle at random over the area, several of them (each a little wider than it began: it spreads)', P.form === 'Mist' && f.length >= 6 && f.every(p => Math.hypot(p.x - 500, p.z - 470) <= R && p.r >= Math.max(4, R * 0.45) && p.r < Math.max(4, R * 0.45) + 1.5), f);
   check('... with no brush of its own', B(0).kind === 0, B(0));
   keep(3000); const g = puffs();
@@ -310,12 +313,12 @@ letGo(); idle(300);
 check('... they stay when let go: still there ten seconds later', puffs().length === 8 && puffs().every(p => p.d > 0.2), puffs());
 idle(700);
 check('... and gone after half a minute', puffs().length === 0, puffs());
-press(MIST, 0.5, [1, 0]); keep(1500);
+press(MIST, M14, [1, 0]); keep(1500);
 { const form = P.form; letGo(); const a = puffs(); idle(30); const b = puffs(), moved = b[b.length - 1].x - a[a.length - 1].x;
   check('mist sent right: a fog bank, its puffs drifting east at a few metres a second', form === 'Fog bank' && moved > 4.5 && moved < 6 && near(b[b.length - 1].z, a[a.length - 1].z, 0.01), { form, moved }); }
 P.reset();
 { const h = tap(MIST), f = puffs();
-  check('mist tapped: one thick puff at the aim', h === 'Puff of mist' && P.tapped === MIST && f.length === 1 && f[0].x === 500 && f[0].z === 470 && near(f[0].r, radiusOf(0.5, MIST) * 0.6, 0.05) && near(f[0].d, 0.9, 0.01), f);
+  check('mist tapped: one thick puff at the aim', h === 'Puff of mist' && P.tapped === MIST && f.length === 1 && f[0].x === 500 && f[0].z === 470 && near(f[0].r, radiusOf(M14, MIST) * 0.6, 0.05) && near(f[0].d, 0.9, 0.01), f);
   idle(240); check('... thinning away over its last seconds', puffs().length === 1 && puffs()[0].d < 0.45, puffs());
   idle(70); check('... and gone after ten seconds', puffs().length === 0, puffs()); }
 // the wind carries it
@@ -359,14 +362,15 @@ P.reset(); tap(TIME); tap(MIST);
 P._pulse(1.0, 500, 470, 30, 1, 1, 0, 20, 0, 3, 1, undefined, undefined, 0, true);
 idle(15);
 { const f = puffs()[0]; check('where time is stopped a puff hardly stirs in a 20 m/s wind, nor thins', f && f.x < 500.3 && f.d > 0.74, f); }
-P.reset(); tap(MIST); press(TIME, 0.5, [1, 0]); keep(1800);
+P.reset(); tap(MIST); press(TIME, M14, [1, 0]); keep(1800);
 check('fast forward over a puff: it thins and lives out its ten seconds eight times as fast (gone in under two)', puffs().length === 0, puffs());
 letGo();
-P.reset(); tap(MIST); press(TIME, 0.5, [0, -1]); keep(1800);
+P.reset(); tap(MIST); press(TIME, M14, [0, -1]); keep(1800);
 check('rewound, a puff fades away (drawn back to how it was: no mist)', puffs().length === 0, puffs());
 letGo();
 
 // bloom
+check('bloom: 4 m to 1500 m, and the whole map', sizeLabel(0, BLOOM) === '4 m' && sizeLabel(1, BLOOM) === 'whole map' && sizeLabel(WHOLE, BLOOM) === 'whole map', [sizeLabel(0, BLOOM), sizeLabel(0.9, BLOOM), sizeLabel(1, BLOOM)]);
 P.reset();
 r = hold(BLOOM, 0.5, 2000); check('bloom held: everything grows back over the area', r.form === 'Bloom' && r.b.kind === 9 && r.b.mode === 0 && r.b.s > 0.6 && r.b.x === 500 && r.reticle.kind === BLOOM + 1, r);
 r = hold(BLOOM, 0.5, 1500, [1, 0]); check('bloom sent right: wild growth runs out east', r.form === 'Wild growth' && r.b.kind === 9 && r.b.mode === 1 && r.b.x > 510, r);
@@ -374,8 +378,8 @@ check('bloom tapped: a burst of bloom', tap(BLOOM) === 'Burst of bloom' && pulse
 
 // time
 P.reset();
-press(TIME, 0.5); keep(300);
-{ const b = B(0); check('time held still: slow time; barely held, a little under half the pace (0.45 .. 0.5 of it taken out)', P.form === 'Slow time' && b.kind === 16 && b.mode === 0 && b.s >= 0.45 && b.s < 0.5 && b.x === 500 && b.z === 470 && near(b.r, radiusOf(0.5, TIME), 0.1) && b.dx === 0 && b.dz === 0, b); }
+press(TIME, M14); keep(300);
+{ const b = B(0); check('time held still: slow time; barely held, a little under half the pace (0.45 .. 0.5 of it taken out)', P.form === 'Slow time' && b.kind === 16 && b.mode === 0 && b.s >= 0.45 && b.s < 0.5 && b.x === 500 && b.z === 470 && near(b.r, radiusOf(M14, TIME), 0.1) && b.dx === 0 && b.dz === 0, b); }
 keep(3000);
 { const b = B(0), t = { ...P.timeAt(500, 470) }, far = { ...P.timeAt(800, 470) };
   check('... held long: a twentieth of the pace (0.95 taken out)', b.s > 0.94 && b.s <= 0.951 && b.last > 0.99, b);
@@ -384,17 +388,18 @@ letGo();
 { const p = pulses().find(b => b.kind === 16); check('... let go, it comes back to the usual pace over a second', p && p.mode === 0 && p.s > 0.9, pulses());
   idle(24); const q = pulses().find(b => b.kind === 16); check('... (fading: the pace nearly back)', q && q.s < 0.5 && P.timeAt(500, 470).scale > 0.5, q);
   idle(8); check('... (gone)', !pulses().some(b => b.kind === 16), pulses()); }
-press(TIME, 0.5, [1, 0]); keep(1500);
+press(TIME, M14, [1, 0]); keep(1500);
 { const b = B(0); check('time sent sideways: fast forward, up to eight times the pace, and no arrow on the ground', P.form === 'Fast forward' && b.kind === 16 && b.mode === 1 && b.s > 6.9 && near(P.timeAt(500, 470).scale, 1 + b.s, 0.01) && P.reticle.arrow === 0, { b, reticle: P.reticle }); }
 letGo(); check('... let go, it eases back too', pulses().some(b => b.kind === 16 && b.mode === 1), pulses()); idle(40);
-r = hold(TIME, 0.5, 1500, [0, 1], 0.5); check('time sent away, half way: fast forward at four and a half times the pace', r.form === 'Fast forward' && r.b.mode === 1 && near(r.b.s, 3.5, 0.05), r);
+r = hold(TIME, M14, 1500, [0, 1], 0.5); check('time sent away, half way: fast forward at four and a half times the pace', r.form === 'Fast forward' && r.b.mode === 1 && near(r.b.s, 3.5, 0.05), r);
 idle(40);
-press(TIME, 0.5, [0, -1], 0.5); keep(1500);
+press(TIME, M14, [0, -1], 0.5); keep(1500);
 { const b = B(0), t = P.timeAt(500, 470); check('time slid toward the eye: rewind, drawn back with 0.2 + 0.8 x how far it slid', P.form === 'Rewind' && b.kind === 16 && b.mode === 2 && near(b.s, 0.6, 0.01) && near(t.rewind, b.s, 0.001) && t.scale === 1, { b, t }); }
-letGo(); check('... let go, nothing lingers', !pulses().some(b => b.kind === 16), pulses());
-r = hold(TIME, 0.5, 1500, [1, -0.5]); check('slid down but more sideways: fast forward, not rewind', r.form === 'Fast forward', r);
+letGo(); check('... let go, it eases off over half a second (no pop over a wide area), and nothing lingers after', pulses().some(b => b.kind === 16 && b.mode === 2), pulses());
+idle(24); check('... (gone)', !pulses().some(b => b.kind === 16), pulses());
+r = hold(TIME, M14, 1500, [1, -0.5]); check('slid down but more sideways: fast forward, not rewind', r.form === 'Fast forward', r);
 idle(40);
-{ const h = tap(TIME), s = pulses().find(b => b.kind === 16), R = radiusOf(0.5, TIME);
+{ const h = tap(TIME), s = pulses().find(b => b.kind === 16), R = radiusOf(M14, TIME);
 // (timeAt hands back one object it rewrites on every call: copy what is kept)
   check('time tapped: it stops over the area', h === 'Stop time' && P.tapped === TIME && s && s.mode === 3 && near(s.s, 0.98, 0.001) && near(s.r, R, 0.1), s);
   const mid = { ...P.timeAt(500, 470) }, half = { ...P.timeAt(500 + 0.75 * R, 470) }, out = { ...P.timeAt(500 + R + 0.5, 470) };
@@ -410,15 +415,23 @@ check('... where it is not, it is gone in a third of a second', P.bolts[3] === 0
 P.setMap({ cell: 3, n: 1024, size: 3072, solidAt: () => 0, soil: new Float32Array(1024 * 1024 * 4) });
 P.reset(); at(500, 470);
 press(SPACE, 0.5); keep(3000);
-{ const p = Array.from(P.portals); check('space held still: a portal opens at the aim, 12 m across held long, on its own (not linked)', P.form === 'Portal' && p[0] === 500 && p[1] === 470 && p[2] > 11.5 && p[2] <= 12 && p[3] > 0.99 && p[7] === 0 && p[6] === 45 && P.throughPortal(500, 470) === null && near(P.reticle.r, p[2], 1e-4) && P.reticle.kind === SPACE + 1 && B(0).kind === 0, { p, reticle: P.reticle }); }
+{ const p = Array.from(P.portals); check('space held still: a doorway opens at the aim, 12 m across held long, facing the eye, on its own (not linked)', P.form === 'Portal' && p[0] === 500 && p[1] === 470 && p[2] > 11.5 && p[2] <= 12 && p[3] > 0.99 && p[7] === 0 && p[6] === 45 && P.portalPoint(500, 470) === null && !P.portalOpen(0) && near(p[8], Math.PI, 1e-6) && near(P.reticle.r, p[2], 1e-4) && P.reticle.kind === SPACE + 1 && B(0).kind === 0, { p, reticle: P.reticle }); }
 letGo();
 at(531.7, 455.2); press(SPACE, 0.5); keep(400);
 { const p = Array.from(P.portals), cells = [...P.portalCells];
   check('a second held: its exit, linked, a whole number of map cells from the entrance', p[7] === 1 && p[0] === 500 && p[1] === 470 && near(p[4], 531.7, 1.5) && near(p[5], 455.2, 1.5) && cells[0] === 11 && cells[1] === -5 && near(p[4] - p[0], cells[0] * 3, 1e-3) && near(p[5] - p[1], cells[1] * 3, 1e-3), { p, cells });
-  check('... sized by the newest (small, held briefly), nothing through until it is half open', p[2] < 6 && p[3] < 0.5 && P.throughPortal(500, 470) === null, p); }
+  check('... sized by the newest (small, held briefly), facing the eye too, nothing through until it is half open and let go', p[2] < 6 && p[3] < 0.5 && near(p[9], Math.PI, 1e-6) && !P.portalOpen(0), p); }
 letGo(); idle(20);
-{ const p = Array.from(P.portals), w = P.throughPortal(503, 471);
-  check('throughPortal: in the entrance, out of the exit at the same offset; elsewhere, nowhere', p[3] > 0.99 && w && w[0] === 536 && w[1] === 456 && P.throughPortal(500, 470 + p[2] + 0.5) === null && P.throughPortal(533, 455) === null, { p, w }); }
+{ const p = Array.from(P.portals), r = p[2], g0 = P.portalGen;
+  // (the way in at 500, 470 faces +z, toward the eye; the way out at 533, 455 faces +z too: the turn is half a circle)
+  const s0 = P.portalSide(0, 503, 471.5), s1 = P.portalSide(0, 503, 469.5), x = P.portalCross(0, s0, s1, 503, 1, 469.5);
+  const c = P.portalCarry(0, 503, 1, 469.5, 0, -2), out = { ...c };
+  check('a walker crossing the way in from its front, inside the oval, goes through: out of the front of the way out, turned by the pair, its speed kept', p[3] > 0.99 && x && near(s0, 1.5, 1e-5) && near(out.x, 530, 1e-4) && near(out.z, 455.5, 1e-4) && near(out.vx, 0, 1e-5) && near(out.vz, 2, 1e-5) && near(out.turn, Math.PI, 1e-6) && P.portalSide(1, out.x, out.z) > 0, { p, s0, s1, x, out });
+  check('... not beside the oval, nor over its top, nor from behind', !P.portalCross(0, s0, s1, 500 + r + 0.5, 1, 469.5) && !P.portalCross(0, s0, s1, 503, 2.0 * r + 0.5, 469.5) && !P.portalCross(0, -s0, -s1, 503, 1, 470.5), r);
+  check('... nor by a jump across its plane (a blink 20 m past it), nor through the back at its foot (a bolt 1 m behind)', !P.portalCross(0, 40, -20, 503, 1, 450) && P.portalPoint(503, 471) !== null && P.portalPoint(503, 469) === null);
+  const back = P.portalCarry(1, out.x, out.y, out.z, out.vx, out.vz);
+  check('... and the way back out of the way out returns it where it went in (the pair is one turn and its undoing)', near(back.x, 503, 1e-4) && near(back.z, 469.5, 1e-4) && near(back.vz, -2, 1e-5) && back === c, back);
+  check('... no new doorway, no new count (readers keep their sides)', P.portalGen === g0, g0); }
 at(480, 420); press(SPACE, 0.5); keep(1000);
 { const p = Array.from(P.portals), cells = [...P.portalCells];
   check('a third held: the older is gone, the other is now the entrance and the new one its exit', p[7] === 1 && p[0] === 533 && p[1] === 455 && near(p[4], 480, 1.5) && near(p[5], 420, 1.5) && cells[0] === -18 && cells[1] === -12 && near(p[4] - p[0], -54, 1e-3), { p, cells }); }
@@ -430,14 +443,21 @@ idle(45);
 check('... then gone', P.portals.every(v => v === 0) && P.portalCells[0] === 0 && P.portalCells[1] === 0, Array.from(P.portals));
 P.reset(); at(500, 470); press(SPACE, 0.5, [0, 1], 0.6); keep(1000);
 { const p = Array.from(P.portals), d = Math.hypot(p[4] - p[0], p[5] - p[1]);
-  check('space sent away: a pair, the exit 96 m off (15 m + 135 m x 0.6) the way it was sent, on whole cells', P.form === 'Portal pair' && p[7] === 1 && p[0] === 500 && p[1] === 470 && near(d, 96, 2.5) && p[5] < 470 && near(p[4], 500, 1e-3) && P.portalCells[1] === Math.round((p[5] - p[1]) / 3) && p[6] === 45 && near(p[2], 12, 0.01) && p[3] > 0.99, { p, d, form: P.form }); }
+  check('space sent away: a pair, the exit 96 m off (15 m + 135 m x 0.6) the way it was sent, on whole cells', P.form === 'Portal pair' && p[7] === 1 && p[0] === 500 && p[1] === 470 && near(d, 96, 2.5) && p[5] < 470 && near(p[4], 500, 1e-3) && P.portalCells[1] === Math.round((p[5] - p[1]) / 3) && p[6] === 45 && near(p[2], 12, 0.01) && p[3] > 0.99, { p, d, form: P.form });
+  check('... the way in faces the eye, the way out faces on the way it was sent: straight in, straight on out (no turn)', near(p[8], Math.PI, 1e-6) && near(p[9], 0, 1e-6) && near(P.portalCarry(0, 500, 0, 469, 0, -3).vz, -3, 1e-5) && near(P._carry.vx, 0, 1e-5), p); }
 letGo(); idle(2);
-{ tap(LIGHTNING); const t = lastBolt(), out = P.throughPortal(500, 470);
-  check('a bolt that falls in the entrance strikes out of the exit', t && out && t.x === out[0] && t.z === out[1] && t.z < 400, { t, out }); }
-{ tap(MIST); const f = puffs(); check('a puff of mist in the entrance comes out of the exit', f.length === 1 && f[0].x === 500 && f[0].z === +P.portals[5].toFixed(2), { f, p: Array.from(P.portals) }); }
+{ const o = P.portalPoint(500, 470), want = o && { x: o.x, z: o.z }; tap(LIGHTNING); const t = lastBolt();
+  check('a bolt that falls at the foot of the way in strikes out of the way out, a little in front of it', t && want && t.x === want.x && t.z === want.z && t.z < P.portals[5], { t, want }); }
+{ P._puff(500, 472, 4, 0.9, 30, 0, -3); idle(30); const f = puffs();
+  check('a puff of mist drifting through the way in drifts on out of the way out', f.length === 1 && near(f[0].x, 500, 0.5) && f[0].z < P.portals[5], { f, p: Array.from(P.portals) }); }
+P.reset(); at(500, 470); press(SPACE, 0.5, [1, 0], 0.6); keep(1000);
+{ const p = Array.from(P.portals), c = P.portalCarry(0, 500, 0, 469, 0, -3);
+  check('sent to the right: the way out faces right (east), so a walker going in northward comes out eastward', near(p[9], Math.PI / 2, 1e-6) && near(c.vx, 3, 1e-6) && near(c.vz, 0, 1e-6) && near(c.turn, Math.PI / 2, 1e-6), { p, c: { ...c } }); }
+letGo();
 P.reset(); player.z = 100; at(500, 70); press(SPACE, 0.5, [0, 1], 1); keep(1000);
 { const p = Array.from(P.portals), n = (p[5] - p[1]) / 3;
-  check('... sent toward the map\'s edge: the exit kept 10 m inside it, still on whole cells', p[7] === 1 && p[5] >= 10 && p[5] < 13 && near(n, Math.round(n), 1e-4), p); }
+  check('... sent toward the map\'s edge: the exit kept 10 m inside it, still on whole cells', p[7] === 1 && p[5] >= 10 && p[5] < 13 && near(n, Math.round(n), 1e-4), p);
+  check('... while held, nothing goes through it (a doorway dragged about sweeps nothing along)', !P.portalOpen(0), p); }
 letGo(); player.z = 500; at(500, 470);
 P.reset();
 { const h = tap(SPACE), ring = pulses().find(b => b.kind === 15);
@@ -585,13 +605,60 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   const hit = walk(0, 0, 0, 30, 2, 0.15, 0.7), hit60 = walk(0, 0, 0, 60, 2, 0.15, 0.7), soft = walk(0, 0, 0, 30, 2, 0.15, 0.2);
   check('a strong ring of force running past shoves the player along it and off their feet a little; a weak one only nudges', hit.x > 0.5 && hit.top > 0.1 && near(hit60.x, hit.x, 0.15) && soft.x > 0.05 && soft.x < 0.3 && soft.top === 0, { hit, hit60, soft }); }
 
+// ---- mist and time over a wide area (the wide forms)
+{ const bank = k => ({ x: +P.banks[k * 4].toFixed(1), z: +P.banks[k * 4 + 1].toFixed(1), r: +P.banks[k * 4 + 2].toFixed(1), t: +P.banks[k * 4 + 3].toFixed(3) });
+  const A300 = WHOLE * Math.log(300 / 4) / Math.log(1500 / 4);
+  P.reset(); at(500, 470); press(MIST, 1.0); keep(1000);
+  { const b = bank(0); check('mist over the whole map, held a second: one bank over the map\'s middle, a thin mist already (0.25 .. 0.4), no puffs', near(b.x, 1536, 1) && near(b.z, 1536, 1) && b.r >= 1e5 && b.t > 0.25 && b.t < 0.4 && puffs().length === 0, { b, puffs: puffs() }); }
+  keep(7000);
+  { const b = bank(0), h = P.hint || ''; check('... held eight seconds: thick (over 0.95), and the hint says the whole map', b.t > 0.95 && /whole map/.test(h), { b, h }); }
+  letGo(); idle(300);
+  { const b = bank(0); check('... let go: ten seconds on it is still there, as thick', b.t > 0.9, b); }
+  idle(630);
+  check('... thirty-one seconds on it has lifted', !(P.banks[3] > 0) && !(P.banks[7] > 0), [bank(0), bank(1)]);
+  P.reset(); press(MIST, A300); keep(4000);
+  { const b = bank(0); check('mist held at 300 m: a bank of 300 m at the aim, half grown in four seconds', near(b.x, 500, 1) && near(b.z, 470, 1) && near(b.r, 300, 3) && b.t > 0.4 && b.t < 0.9 && puffs().length === 0, b); }
+  letGo();
+  P.reset(); tap(MIST, A300); idle(45);
+  { const b = bank(0); check('mist tapped at 300 m: a fog that comes (thick but not blinding: 0.5 .. 0.75 a second and a half on)', near(b.r, 300, 3) && b.t > 0.5 && b.t <= 0.75, b); }
+  idle(330);
+  check('... and goes (gone eleven seconds on)', !(P.banks[3] > 0), bank(0));
+  P.reset(); press(MIST, 1.0, [0, 1]); keep(600);
+  { const b0 = bank(0); keep(2000); const b1 = bank(0); check('mist slid over the whole map: a fog front that rolls the way it is sent (north)', P.form === 'Fog bank' && b0.r > 3000 && b1.z < b0.z - 10 && b1.t > 0, { b0, b1 }); }
+  letGo();
+  P.reset(); idle(2);
+  // time
+  press(TIME, 1.0); keep(1500);
+  { const b = B(0), far = P.timeAt(3000, 3000); check('time held over the whole map: slow time everywhere, the world\'s clock slowed with it, the hint says so', P.form === 'Slow time' && b.kind === 16 && b.r >= 1e5 && near(far.scale, 1 - b.s, 0.01) && near(P.clock.pace, 1 - b.s, 0.02) && /whole map/.test(P.hint || ''), { b, far, clock: P.clock, hint: P.hint }); }
+  letGo(); idle(60);
+  press(TIME, 1.0, [0, -1]); keep(1500);
+  { const b = B(0); check('time turned back over the whole map: the clock runs backward', P.form === 'Rewind' && b.mode === 2 && P.clock.pace < 0 && P.timeAt(10, 10).rewind > 0.5, { b, clock: P.clock }); }
+  letGo(); idle(60);
+  check('... let go, the world clock is back at the usual pace', near(P.clock.pace, 1, 0.01), P.clock);
+  const h = tap(TIME, 1.0); idle(150);
+  { const s = pulses().find(b => b.kind === 16); check('time tapped over the whole map: stopped, still five seconds on (up to eight seconds wide)', s && s.mode === 3 && P.clock.pace < 0.1, { h, s, clock: P.clock }); }
+  idle(120);
+  check('... and running again nine seconds on', !pulses().some(b => b.kind === 16) && near(P.clock.pace, 1, 0.01), { p: pulses(), clock: P.clock });
+  P.reset(); idle(2); }
+
 // every power in every form writes only the brushes the simulation knows
 { const seen = new Set(), up = P.update.bind(P);
   P.update = (...a) => { const h = up(...a); for (let k = 0; k < 8; k++) if (brushes[k * 12 + 3]) seen.add(brushes[k * 12 + 3]); return h; };
-  for (let p = 0; p < 10; p++) { hold(p, 0.5, 1500); hold(p, 0.5, 1500, [1, 0]); hold(p, 0.5, 1500, [0, -1]); tap(p); idle(30); }
+  for (let p = 0; p < 11; p++) { hold(p, 0.5, 1500); hold(p, 0.5, 1500, [1, 0]); hold(p, 0.5, 1500, [0, -1]); tap(p); idle(30); }
   P.update = up;
   const known = [1, 2, 3, 4, 5, 6, 7, 9, 15, 16];
   check('every power in every form: only brush kinds 1-7, 9, 15 and 16', [...seen].every(k => known.includes(k)) && [6, 9, 15, 16].every(k => seen.has(k)), [...seen].sort((a, b) => a - b)); }
+
+// the Sword (sword-core): a tapped Sword never blinks; the CPU half-plane time; `active` back to -1 after a stroke
+{ P.reset(); idle(2); tap(SWORD); check('a tapped Sword never blinks the player, and cuts', P.blink === null && P.sword.count === 1, { blink: P.blink, count: P.sword.count });
+  hold(SWORD, 0.5, 800); idle(1);
+  check('after a Sword stroke the power is let go', P.active === -1, P.active);
+  input.sel = FIRE; idle(1);
+  check('... and choosing fire shows fire\'s mark', P.reticle.kind === FIRE + 1, P.reticle);
+  const hb = new Float32Array(12); hb[0] = 100; hb[1] = 100; hb[2] = 1e5; hb[3] = 16; hb[4] = 1; hb[5] = 0; hb[6] = 0.98; hb[7] = 3;
+  check('a time brush with a direction acts only on its side (timeSide)', timeSide(hb, 0, 150, 100) === 1 && timeSide(hb, 0, 50, 100) === 0 && timeSide(new Float32Array(12), 0, 5, 5) === 1, [timeSide(hb, 0, 150, 100), timeSide(hb, 0, 50, 100)]);
+  P.reset(); brushes.fill(0); brushes.set(hb, 0); const tA = { ...P.timeAt(400, 100) }, tB = { ...P.timeAt(-200, 100) };     // (timeAt hands back one reused object: copied at once)
+  check('... and Powers.timeAt follows the side: stopped beyond, running behind', tA.scale < 0.05 && tB.scale === 1, [tA, tB]); brushes.fill(0); P.reset(); }
 
 console.log('sizes along the slider:', [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1].map(a => a + ': ' + sizeLabel(a)).join('  '));
 console.log(ok ? 'all passed' : 'SOME FAILED');

@@ -8,6 +8,8 @@
 import { L, layout, bindGroup, renderPipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
+import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
+  V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
 const CROWN = [0.9, 8.2, 0];           // where a palm's fronds spring from, for a palm of size 1
 
@@ -44,6 +46,7 @@ function palm(rings = 7, sides = 6, fronds = 11, segs = 7, roots = true) {
     const c = m.vert(ca * 0.55, -0.55, sa * 0.55, ca, 0.3, sa, 0, 0.1), d = m.vert(ca * (0.95 + 0.2 * (r % 2)), -1.25 - 0.2 * (r % 3), sa * (0.95 + 0.2 * (r % 2)), ca, 0.3, sa, 0, 0.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
+  m.trunk = m.idx.length;                                   // (the trunk and roots come first: a stump draws only them)
   // fronds: each a feather that rises from the crown and droops, its two halves folded down along the rib
   for (let f = 0; f < fronds; f++) {
     const az = f / fronds * Math.PI * 2 + (f % 3) * 0.21;
@@ -118,6 +121,7 @@ function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
     const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.1, -1.1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 4.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
+  m.trunk = m.idx.length;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
     const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
@@ -146,6 +150,7 @@ function thorn() {
     const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 6.1), d = m.vert(ca * 1.1, -1.0 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 6.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
+  m.trunk = m.idx.length;
   const limbs = [[-1.5, 4.5, 0.5], [1.7, 4.7, -0.6], [0.3, 4.9, 1.6]];
   for (const e of limbs) {
     const tip = m.vert(e[0], e[1], e[2], 0, 1, 0, 0.4, 6.75);
@@ -551,8 +556,72 @@ fn gHash(i : u32) -> vec4f {
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
 `;
 
+// ---- Trees the Sword cut (sword-things; DESIGN.md 9.5). A cut tree's instance is given size 0 (it draws nothing);
+// in its place this twin of PLANTS draws its two pieces: the stump and the top for a level or tilted cut (the top
+// falling about the cut's low edge), the two halves for an upright cut (each falling away from the plane about its own
+// foot edge). Instance: x, z, size, own (as PLANTS) | the plane (the tree's own frame: metres from its foot, turned its
+// own way; it keeps n.p + w < 0) | the fall: axis angle, angle now, the pivot's height, how far it has dropped | a
+// second plane (0: none) | the crown's life at the cut, a push x, z, -. Wind does not move a cut piece; the inside of
+// the trunk where the cut opens it is painted as a cut face: pale wood in rings, bark at the rim.
+function mustP(text, from, to) {
+  if (text.split(from).length !== 2) throw new Error('plants cut twin: expected one "' + from.slice(0, 60) + '"');
+  return text.replace(from, () => to);
+}
+function plantsCut(t) {
+  t = mustP(t, `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }`,
+    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) cutp : vec3f, @location(2) @interpolate(flat) cut : vec4f,
+  @location(3) @interpolate(flat) cut2 : vec4f, @location(4) @interpolate(flat) ring : vec4f, @location(5) face : f32, @location(6) @interpolate(flat) cutN : vec3f }`);
+  t = mustP(t, `@location(3) inst : vec4f) -> VOut {`, `@location(3) inst : vec4f, @location(4) cutA : vec4f, @location(5) fallA : vec4f, @location(6) cutB : vec4f, @location(7) moreA : vec4f) -> VOut {`);
+  t = mustP(t, `    alive = clamp(X.y * 3.5, 0.0, 1.0);`, `    alive = moreA.x;`);
+  t = mustP(t, `  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);\n`, `  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);\n  let cutp = p;\n`);
+  t = mustP(t, `  let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;`, `  let lean = 0.0;`);
+  t = mustP(t, `  var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8`, `  // the piece's fall: turned about its pivot by the fall's angle, dropped and pushed
+  let fax = vec3f(cos(fallA.x), 0.0, sin(fallA.x)); let ff = vec3f(-sin(fallA.x), 0.0, cos(fallA.x));
+  let piv = ff * (0.16 * size) + vec3f(0.0, fallA.z, 0.0);
+  let fc = cos(fallA.y); let fs = sin(fallA.y); let rr = p - piv;
+  p = piv + rr * fc + cross(fax, rr) * fs + fax * dot(fax, rr) * (1.0 - fc) + vec3f(moreA.y, -fallA.w, moreA.z);
+  n = n * fc + cross(fax, n) * fs + fax * dot(fax, n) * (1.0 - fc);
+  let cn = cutA.xyz * fc + cross(fax, cutA.xyz) * fs + fax * dot(fax, cutA.xyz) * (1.0 - fc);
+  var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8`);
+  t = mustP(t, `  o.pos = F.viewProj * vec4f(world, 1.0);\n\n  // ---- colour`, `  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.cutp = cutp; o.cut = cutA; o.cut2 = cutB; o.ring = vec4f(size, f32(kind), 0.0, 0.0);
+  o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
+
+  // ---- colour`);
+  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
+  let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, dot(v.cut2, v.cut2) > 0.0);
+  if (cd1 > 0.0 || cd2 > 0.0) { discard; }
+  // the inside of a trunk, seen through the cut: the cut face (rings from the trunk's axis, bark at the rim)
+  if (v.ring.y < 0.5 && v.face < 0.0) {
+    let r = length(v.cutp.xz) / max(0.24 * v.ring.x, 0.02);
+    var c = mix(vec3f(0.80, 0.66, 0.46), vec3f(0.66, 0.50, 0.32), 0.5 + 0.5 * sin(r * 26.0));
+    c = mix(c, vec3f(0.30, 0.21, 0.14), smoothstep(0.78, 0.92, r));
+    let N = normalize(v.cutN);
+    let sunC = F.sunColor.rgb * F.sunColor.a;
+    let col = c * (sunC * clamp(dot(N, F.sunDir.xyz) * 0.8 + 0.2, 0.0, 1.0) + (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y));
+    return vec4f(col, 1.0);
+  }
+  return vec4f(v.color, 1.0);
+}`);
+  return t;
+}
+export const PLANTS_CUT = plantsCut(PLANTS);
+const MAX_CUT_TREES = 1024, MAX_STUMPS = 4096, MAX_HIDDEN = 8192, NEW_A_FRAME = 256, QUEUE = 16384, Q = 14, PIECE = 20;
+// (the plants' search and the hits taken get at most these milliseconds a frame between them; the rest waits)
+const SEARCH_MS = 0.5, TAKE_MS = 0.4;
+// (and at most this many plants tested and chunks passed over a frame, whatever the clock says: a first run, before
+// the code is warm, is several times slower than the clock's box allows for)
+const SEARCH_MOST = 1500, TAKE_MOST = 64;
+const FALL = 1.48, FALL_T = 1.6;
+const newCutTree = () => ({ on: false, born: 0, ki: 0, i: -1, ax: 0, az: 0, y: 0, size: 1, own: 0, alive: 1, mask: 3,
+  pl: new Float64Array(4), pl2: [new Float64Array(4), new Float64Array(4)], fa: new Float64Array(2), yp: new Float64Array(2),
+  t: 0, delay: 0, tx: new Float64Array(2), tz: new Float64Array(2), kt: new Float64Array(2), kx: new Float64Array(2), kz: new Float64Array(2),
+  falls: new Uint8Array(2), drop: new Float64Array(2), rw: 0, bl: 0, still: false });
+const hypP = (a, b) => Math.sqrt(a * a + b * b);
+
 export class Plants {
-  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; }
+  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; this.cutDraws = 0; }
 
   // The far groves (see above): built once from the coarse world, drawn chunk by chunk.
   async loadGroves(map, hdrFormat, depthState) {
@@ -621,7 +690,7 @@ export class Plants {
     const verts = [], idx = [];
     for (const k of pl.kinds) {
       const m = BUILD[k.name](); if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null };
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null };
       this.kinds.push(kind);
       for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
       if (FAR[k.name]) {
@@ -644,6 +713,12 @@ export class Plants {
         { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    this.pCut = await renderPipeline(device, 'plants cut', [lFrame, this.layout], PLANTS_CUT, {
+      buffers: [
+        { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
+        { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
+      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    this._loadCuts(pl);
     await this.loadGroves(map, hdrFormat, depthState);
     return true;
   }
@@ -661,6 +736,8 @@ export class Plants {
     this.count = pl.data.length / 4;
     for (const k of this.kinds) { const nk = pl.kinds.find(q => q.name === k.name); k.chunks = nk ? nk.chunks : new Float32Array(0); }
     this._chunkSizes(pl.data);
+    this._pl = pl;
+    this.reapplyCuts();
   }
 
   // The biggest plant in each chunk of each kind (for letting a whole chunk of trees go at once)
@@ -714,5 +791,476 @@ export class Plants {
     if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
   }
 
-  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); }
+  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); this.cutBuf?.destroy(); }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Trees the Sword cut (see PLANTS_CUT). Made once at load: the size shadow (a copy of the places, where cut ones are
+  // given size 0 and uploaded a chunk's changed range at a time), the queue of hits waiting their turn (at most 256 are
+  // taken a frame), the cut trees (each two pieces), the stumps left when the pool was full, the hidden small plants.
+  _loadCuts(pl) {
+    const { device } = this.engine;
+    this.cutBuf = device.createBuffer({ label: 'plants cut', size: (MAX_CUT_TREES * 2 + MAX_STUMPS + 1) * PIECE * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this._stage = new Float32Array((MAX_CUT_TREES * 2 + MAX_STUMPS + 1) * PIECE);
+    this.cutTreesList = []; for (let i = 0; i < MAX_CUT_TREES; i++) this.cutTreesList.push(newCutTree());
+    this._stumpAbs = new Float64Array(MAX_STUMPS * 2); this._stumpRow = new Float32Array(MAX_STUMPS * PIECE); this._stumpKi = new Int16Array(MAX_STUMPS); this._stumpI = new Int32Array(MAX_STUMPS);
+    this._stumpT = new Float32Array(MAX_STUMPS * 2); this.nStumps = 0; this._stumpHead = 0; this._stumpSize = new Float32Array(MAX_STUMPS);
+    this._hidAbs = new Float64Array(MAX_HIDDEN * 2); this._hidKi = new Int16Array(MAX_HIDDEN); this._hidI = new Int32Array(MAX_HIDDEN); this._hidT = new Float32Array(MAX_HIDDEN * 2);
+    this.nHidden = 0; this._hidHead = 0; this._hidSize = new Float32Array(MAX_HIDDEN);
+    this._queue = new Float32Array(QUEUE * Q); this._qHead = 0; this._qN = 0;
+    this._scans = []; for (let i = 0; i < 16; i++) this._scans.push({ ev: new Float32Array(EV), ki: 0, c: 0, on: false, wx: 0, wz: 0, i: -1 }); this._scanHead = 0;
+    this._first = new Int32Array(16); this._countK = new Int32Array(16); this._nPieces = 0;
+    this._firstS = new Int32Array(16); this._countS = new Int32Array(16); this._firstF = new Int32Array(16); this._countF = new Int32Array(16); this._nStumpRows = 0; this._stumpsDirty = false; this._treeHead = 0;
+    this._pl3 = new Float64Array(4); this._pl4 = new Float64Array(4); this._serial = 0; this._clock = 0; this._last = 0; this._stageDirty = true; this._wp0 = NaN; this._wp1 = NaN;
+    this.cutStats = { hits: 0, hidden: 0, uploads: 0, queued: 0, restored: 0 };
+    this._pl = pl;
+    this._shadow(pl);
+  }
+  // the places as drawn (sizes zeroed where cut), each kind's chunks by where they are, and which ranges to upload
+  _shadow(pl) {
+    // (the places themselves carry the zeroes, so that the Sword's aim (sword.aimAt) passes through cut trunks; the
+    // sizes as the map has them are kept aside, for standing them up again)
+    this._data = pl.data; const n4 = pl.data.length >> 2;
+    if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
+    for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    let n = 0; for (const k of this.kinds) { k.chunkBase = n; n += k.chunks.length / 4; }
+    this._dirtyLo = new Int32Array(n).fill(-1); this._dirtyHi = new Int32Array(n); this._dirtyList = new Int32Array(n); this._nDirty = 0;
+    this._chunkStep = pl.chunk || 64;
+    for (const k of this.kinds) {
+      const m = k.grid = new Map(), ch = k.chunks, st = this._chunkStep;
+      for (let c = 0; c < ch.length / 4; c++) m.set(Math.floor(ch[c * 4 + 2] / st) * 100003 + Math.floor(ch[c * 4 + 3] / st), c);
+    }
+  }
+  _dirty(ki, c, i) {
+    const id = this.kinds[ki].chunkBase + c;
+    if (this._dirtyLo[id] < 0) { this._dirtyLo[id] = i; this._dirtyHi[id] = i; this._dirtyList[this._nDirty++] = id; }
+    else { if (i < this._dirtyLo[id]) this._dirtyLo[id] = i; if (i > this._dirtyHi[id]) this._dirtyHi[id] = i; }
+  }
+  _setSize(ki, c, i, size) { if (i < 0 || i * 4 + 2 >= this._data.length) return; this._data[i * 4 + 2] = size; this._dirty(ki, c, i); }
+  // the chunk of kind ki holding window point (x, z), or -1
+  _chunkAt(ki, x, z) { const k = this.kinds[ki], st = this._chunkStep, c = k.grid ? k.grid.get(Math.floor(x / st) * 100003 + Math.floor(z / st)) : undefined; return c === undefined ? -1 : c; }
+  // the instance of kind ki at window point (x, z) (within 0.5 m), or -1; its chunk in this._foundC
+  _find(ki, x, z) {
+    const k = this.kinds[ki], ch = k.chunks, D = this._pl ? this._pl.data : this._data;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const c = this._chunkAt(ki, x + dx * 0.5, z + dz * 0.5); if (c < 0) continue;
+      const a = ch[c * 4], e = a + ch[c * 4 + 1];
+      for (let i = a; i < e; i++) { const ex = D[i * 4] - x, ez = D[i * 4 + 1] - z; if (ex * ex + ez * ez < 0.25) { this._foundC = c; return i; } }
+    }
+    return -1;
+  }
+
+  // Once a frame, before drawing (sword-ground's hook): the Sword's events this frame find the trees and small plants
+  // they cut; queued hits are taken (256 a frame); pieces fall; changed chunks are uploaded.
+  cutTrees(sword, map, step, searchOnly) {
+    if (!this.pCut || !this._data) return;
+    this._sw = sword || null;
+    // (the game's time, as the engine counts it frame by frame; a test may give the step itself)
+    const now = this.engine.time || 0, dt = step !== undefined ? step : Math.min(0.1, Math.max(0, now - this._last)); this._last = now;
+    if (sword) {
+      const ev = sword.events, n = Math.min(sword.nEvents | 0, ev ? (ev.length / EV) | 0 : 0);
+      for (let k = 0; k < n; k++) {
+        const o = k * EV, type = ev[o + V_TYPE];
+        if (type !== E_CUT && type !== E_THING) continue;
+        if (type === E_CUT && ((ev[o + V_FLAGS] | 0) & F_PENDING)) continue;
+        this._knockPieces(ev, k);
+        // (the search for what it cut is spread over frames: a copy of the event, scanned a few thousand plants a frame)
+        const S = this._scans[this._scanHead]; this._scanHead = (this._scanHead + 1) % this._scans.length;
+        for (let j = 0; j < EV; j++) S.ev[j] = ev[o + j];
+        S.ki = 0; S.c = 0; S.i = -1; S.on = true; S.wx = (this.engine.worldPos || [0, 0])[0]; S.wz = (this.engine.worldPos || [0, 0])[1];
+      }
+    }
+    // (behind the loading screen, while the Sword warms up: the search run once on a stroke that can cut nothing, its
+    // top far under the land, so that the first real stroke finds the code ready rather than slow and cold)
+    if (sword && sword.warm > 0 && !this._searchWarm) {
+      this._searchWarm = true;
+      const S = this._warmScan || (this._warmScan = { ev: new Float32Array(EV), ki: 0, c: 0, on: true, wx: 0, wz: 0, i: -1 }), e = S.ev, M = map.size || 2048;
+      e.fill(0); e[V_TYPE] = E_CUT; e[V_X0] = 0; e[V_Z0] = 0; e[V_X1] = M; e[V_Z1] = M; e[V_HALF] = 1; e[V_Y] = -1e6;
+      const wp = this.engine.worldPos; S.wx = wp ? wp[0] : 0; S.wz = wp ? wp[1] : 0; S.ki = 0; S.c = 0; S.i = -1; S.on = true;
+      this._deadline = performance.now() + 50; this._work = 1e9;
+      this._findHits(S, map, 1e9); this._knockPieces(e, 0); S.on = false;
+    }
+    this._scan(map);
+    if (searchOnly) return;                 // (tests: only the search, so that hits wait in the queue)
+    this._takeQueue(map);
+    if (sword) this._comeBack(sword, dt);
+    this._fall(sword, dt);
+    // (one writeBuffer per changed chunk)
+    const D = this._data, q = this.engine.device.queue;
+    for (let j = 0; j < this._nDirty; j++) {
+      const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id];
+      q.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4); this._dirtyLo[id] = -1; this.cutStats.uploads++;
+    }
+    this._nDirty = 0;
+    this._stageCuts(sword);
+  }
+  // how far the event's shape is from (x, z), less its half-width (m)
+  _away(ev, k, x, z) {
+    const o = k * EV, type = ev[o + V_TYPE], kind = ev[o + V_KIND];
+    if (type === E_CUT && (kind === K_LEVEL || kind === 2)) return hypP(x - ev[o + V_X0], z - ev[o + V_Z0]) - ev[o + V_HALF];
+    const ax = ev[o + V_X0], az = ev[o + V_Z0], dx = ev[o + V_X1] - ax, dz = ev[o + V_Z1] - az, L2 = dx * dx + dz * dz, ends = type === E_THING ? 0 : endsOf(ev[o + V_FLAGS]);
+    let t = L2 > 0 ? ((x - ax) * dx + (z - az) * dz) / L2 : 0;
+    if (ends === 0) t = Math.max(0, Math.min(1, t)); else if (ends === 2) t = Math.max(t, 0);
+    return hypP(ax + dx * t - x, az + dz * t - z) - (type === E_THING ? ev[o + V_REACH] : ev[o + V_HALF]);
+  }
+  // the events' searches, oldest first, SCAN_A_FRAME plants (and chunks passed over) a frame
+  _scan(map) {
+    const wp = this.engine.worldPos || [0, 0];
+    this._deadline = performance.now() + SEARCH_MS; this._work = SEARCH_MOST;
+    for (let n = 0; n < this._scans.length; n++) {
+      const S = this._scans[(this._scanHead + n) % this._scans.length]; if (!S.on) continue;
+      // (the window moved since it began: its event moves with it, and it starts over on the new places; what it
+      // already found is in the queue, which keeps world places)
+      if (S.wx !== wp[0] || S.wz !== wp[1]) {
+        const dx = wp[0] - S.wx, dz = wp[1] - S.wz, e = S.ev;
+        e[V_X0] -= dx; e[V_Z0] -= dz; e[V_X1] -= dx; e[V_Z1] -= dz; e[12] -= dx; e[14] -= dz;
+        S.wx = wp[0]; S.wz = wp[1]; S.ki = 0; S.c = 0; S.i = -1;
+      }
+      if (this._findHits(S, map, 1e9) <= 0) return;
+    }
+  }
+  // goes on with the search S from where it stopped; returns the budget left (S.on false once done)
+  _findHits(S, map, budget) {
+    const ev = S.ev, k = 0, o = 0, type = ev[V_TYPE], kind = ev[V_KIND], half = ev[V_HALF], level = type === E_CUT && kind === K_LEVEL;
+    const bushes = type === E_CUT && !level && half >= 0.6, D = this._data, reach = this.half * 1.42 + 12, Qu = this._queue;
+    for (let ki = S.ki; ki < this.kinds.length; ki++, S.c = 0) {
+      S.ki = ki;
+      const K = this.kinds[ki], tree = K.reach > 1000; if (!tree && !bushes) continue;
+      const ch = K.chunks;
+      for (let c = S.c; c < ch.length / 4; c++) {
+        if (--this._work <= 0 || performance.now() > this._deadline) { S.c = c; return 0; }
+        if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach) continue;
+        const a = ch[c * 4], e = a + ch[c * 4 + 1];
+        // (a big chunk of small plants is searched in parts: S.i is where it stopped)
+        if (S.i < a || S.i > e) S.i = a;
+        for (let i = S.i; i < e; i++) {
+          if (--this._work <= 0 || (((i - a) & 31) === 31 && performance.now() > this._deadline)) { S.c = c; S.i = i; return 0; }
+          const size = D[i * 4 + 2]; if (size <= 0) continue;
+          const x = D[i * 4], z = D[i * 4 + 1];
+          if (tree) {
+            const g = map.solidAt(x, z);
+            if (!eventHits(ev, k, x, g, g + 6 * size, z, 0.12 * size)) continue;
+            if (level && g >= ev[o + V_Y] - 0.05) continue;     // (wholly above a level cut: it rides the planed ground down)
+          } else {
+            const g = map.solidAt(x, z);
+            if (!eventHits(ev, k, x, g, g + 1, z, 0)) continue;
+          }
+          if (this._qN >= QUEUE) { S.on = false; return budget; }
+          const j = ((this._qHead + this._qN++) % QUEUE) * Q;
+          Qu[j] = ki; Qu[j + 1] = i; Qu[j + 2] = tree ? 0 : 1; Qu[j + 3] = c; Qu[j + 12] = x + S.wx; Qu[j + 13] = z + S.wz;
+          if (tree) {
+            const g = map.solidAt(x, z), pl = this._pl3;
+            eventPlane(ev, k, x, g + 1.2, z, D[i * 4 + 3], pl);
+            // (the plane must cross the trunk: through it, as it was, where it passes beside it)
+            const dc = pl[0] * x + pl[1] * (g + 1.2) + pl[2] * z + pl[3];
+            if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > 0.15 * size) pl[3] -= dc;
+            Qu[j + 4] = pl[0]; Qu[j + 5] = pl[1]; Qu[j + 6] = pl[2]; Qu[j + 7] = pl[3] + pl[0] * x + pl[1] * g + pl[2] * z;   // (the tree's frame: from its foot)
+            let dx = ev[o + V_X1] - ev[o + V_X0], dz = ev[o + V_Z1] - ev[o + V_Z0];
+            if (level) { const an = Math.atan2(z - ev[o + V_Z0], x - ev[o + V_X0]), sg = ev[o + V_A1] < 0 ? -1 : 1; dx = -Math.sin(an) * sg; dz = Math.cos(an) * sg; }
+            const l = hypP(dx, dz) || 1; Qu[j + 8] = dx / l; Qu[j + 9] = dz / l; Qu[j + 10] = ev[o + V_DELAY]; Qu[j + 11] = g;
+          }
+          this.cutStats.queued++;
+        }
+        S.i = -1;
+      }
+    }
+    S.on = false;
+    return budget;
+  }
+  // queued hits, at most NEW_A_FRAME a frame
+  _takeQueue(map) {
+    const Qu = this._queue, D = this._data, wp = this.engine.worldPos || [0, 0];
+    let taken = 0; const until = performance.now() + TAKE_MS;
+    while (this._qN > 0 && taken < Math.min(NEW_A_FRAME, TAKE_MOST) && performance.now() < until) {
+      const j = this._qHead * Q; this._qHead = (this._qHead + 1) % QUEUE; this._qN--;
+      const ki = Qu[j]; let i = Qu[j + 1], c = Qu[j + 3];
+      // (found before the window moved: found again by its place in the world)
+      const qx = Qu[j + 12] - wp[0], qz = Qu[j + 13] - wp[1];
+      if (i * 4 + 2 >= D.length || Math.abs(D[i * 4] - qx) > 0.05 || Math.abs(D[i * 4 + 1] - qz) > 0.05) { i = this._find(ki, qx, qz); if (i < 0) continue; c = this._foundC; }
+      if (D[i * 4 + 2] <= 0) continue;
+      taken++;
+      const x = D[i * 4], z = D[i * 4 + 1], size = D[i * 4 + 2];
+      if (Qu[j + 2] === 1) {
+        // a small plant in a slot: hidden
+        const h = this._hidHead; this._hidHead = (h + 1) % MAX_HIDDEN;
+        if (this.nHidden < MAX_HIDDEN) this.nHidden++;            // (full: the oldest is forgotten, and stays hidden)
+        this._hidAbs[h * 2] = x + wp[0]; this._hidAbs[h * 2 + 1] = z + wp[1]; this._hidKi[h] = ki; this._hidI[h] = i; this._hidT[h * 2] = 0; this._hidT[h * 2 + 1] = 0; this._hidSize[h] = size;
+        this._setSize(ki, c, i, 0); this.cutStats.hidden++;
+        continue;
+      }
+      const T = this._takeTree();
+      // (every cut tree still falling: this hit waits in the queue for one to come to rest)
+      if (!T) { this._qHead = (this._qHead + QUEUE - 1) % QUEUE; this._qN++; taken--; break; }
+      T.on = true; T.born = ++this._serial; T.ki = ki; T.i = i; T.ax = x + wp[0]; T.az = z + wp[1]; T.y = Qu[j + 11]; T.size = size; T.own = D[i * 4 + 3];
+      T.alive = map.soil && map.inside(x, z) ? Math.min(1, Math.max(0.2, map._bilinear(map.soil, x, z, 4, 3) * 3.5)) : 1;
+      let nx = Qu[j + 4], ny = Qu[j + 5], nz = Qu[j + 6], d = Qu[j + 7];
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }          // (the top on the side the normal points to)
+      T.pl[0] = nx; T.pl[1] = ny; T.pl[2] = nz; T.pl[3] = d; T.pl2[0].fill(0); T.pl2[1].fill(0);
+      T.t = 0; T.delay = 0.25 + Qu[j + 10]; T.mask = 3; T.rw = 0; T.bl = 0; T.still = false;
+      for (let p = 0; p < 2; p++) { T.tx[p] = 0; T.tz[p] = 0; T.kt[p] = -1; T.drop[p] = 0; }
+      const r = 0.16 * size;
+      if (ny <= 0.3) {
+        // upright: both halves fall away from the plane, each about its own foot edge
+        const l = hypP(nx, nz) || 1;
+        T.fa[0] = Math.atan2(nx / l, -nz / l); T.fa[1] = Math.atan2(-nx / l, nz / l); T.yp[0] = 0; T.yp[1] = 0; T.falls[0] = 1; T.falls[1] = 1;
+      } else {
+        // level or tilted: the stump stands; the top falls along the stroke (down the cut where it is tilted)
+        let fx = Qu[j + 8], fz = Qu[j + 9];
+        if (ny < 0.7) { const l = hypP(nx, nz) || 1; fx = nx / l; fz = nz / l; }
+        T.fa[1] = Math.atan2(-fx, fz); T.fa[0] = 0; T.falls[0] = 0; T.falls[1] = 1; T.yp[0] = 0;
+        const px = fx * r, pz = fz * r; T.yp[1] = -(nx * px + nz * pz + d) / ny;
+      }
+      this._setSize(ki, c, i, 0); this.cutStats.hits++;
+    }
+    if (taken) this._stageDirty = true;
+  }
+  _takeTree() {
+    // (given out in turn: the next free one after the last, or, all taken, the one given out longest ago)
+    const L = this.cutTreesList;
+    for (let k = 0; k < L.length; k++) { const j = (this._treeHead + k) % L.length; if (!L[j].on) { this._treeHead = (j + 1) % L.length; return L[j]; } }
+    // (the pool is full: the oldest goes once it has come to rest; its first piece, a stump or a lying half where it
+    // fell, joins the stumps, and its top goes. Until then none is taken.)
+    const best = L[this._treeHead];
+    if (!this._resting(best)) return null;
+    this._treeHead = (this._treeHead + 1) % L.length;
+    if (best.mask & 1) this._addStump(best);
+    best.on = false;
+    return best;
+  }
+  _resting(T) { return T.still || (T.t >= T.delay + FALL_T + 0.1 && !(T.kt[0] >= 0 && T.kt[0] < 0.4) && !(T.kt[1] >= 0 && T.kt[1] < 0.4)); }
+  _addStump(T) {
+    const s = this._stumpHead; this._stumpHead = (s + 1) % MAX_STUMPS;
+    if (this.nStumps < MAX_STUMPS) this.nStumps++;              // (full: the oldest stump's row goes; its tree stays cut)
+    this._stumpAbs[s * 2] = T.ax; this._stumpAbs[s * 2 + 1] = T.az; this._stumpKi[s] = T.ki; this._stumpI[s] = T.i; this._stumpT[s * 2] = 0; this._stumpT[s * 2 + 1] = 0; this._stumpSize[s] = T.size;
+    this._rowOf(T, 0, this._stumpRow, s * PIECE, 0, 0);
+    this._stumpsDirty = true;
+  }
+  // a piece's row (window x, z as given)
+  _rowOf(T, p, R, o, x, z) {
+    R[o] = x; R[o + 1] = z; R[o + 2] = T.size; R[o + 3] = T.own;
+    const sg = p === 0 ? 1 : -1;
+    R[o + 4] = T.pl[0] * sg; R[o + 5] = T.pl[1] * sg; R[o + 6] = T.pl[2] * sg; R[o + 7] = T.pl[3] * sg;
+    const th = T.falls[p] ? FALL * Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2)) : 0;
+    R[o + 8] = T.fa[p]; R[o + 9] = th; R[o + 10] = T.yp[p]; R[o + 11] = T.drop[p];
+    const P2 = T.pl2[p]; R[o + 12] = P2[0]; R[o + 13] = P2[1]; R[o + 14] = P2[2]; R[o + 15] = P2[3];
+    const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, k = e * e * (3 - 2 * e);
+    R[o + 16] = T.alive; R[o + 17] = T.tx[p] + T.kx[p] * k; R[o + 18] = T.tz[p] + T.kz[p] * k; R[o + 19] = 0;
+  }
+  // pieces fall (by the time where they are); the drop brings a fallen top down onto the ground
+  _fall(sw, dt) {
+    // (time bent anywhere? only then is it asked for, tree by tree)
+    let bent = false; const b = sw && sw.powers && sw.powers.b;
+    if (b) for (let k = 0; k < 8; k++) if (b[k * 12 + 3] === 16 && b[k * 12 + 6] > 0) bent = true;
+    const wp = this.engine.worldPos || this._wp00 || (this._wp00 = new Float64Array(2));
+    for (const T of this.cutTreesList) {
+      if (!T.on || T.still) continue;
+      const x = T.ax - wp[0], z = T.az - wp[1];
+      const sc = bent ? Math.max(0, Math.min(8, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
+      const before = T.t; T.t += d;
+      let moving = false;
+      for (let p = 0; p < 2; p++) {
+        if (T.falls[p]) {
+          const u = Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2));
+          if (u < 1 || T.t - d < T.delay + FALL_T) moving = true;
+          // (the top lies on the ground, not on its pivot's height)
+          const want = Math.max(0, T.yp[p] - 0.35 * T.size) * Math.min(1, Math.max(0, (u - 0.6) / 0.4));
+          if (T.drop[p] !== want) { T.drop[p] = want; moving = true; }
+        }
+        if (T.kt[p] >= 0 && T.kt[p] < 0.4) { T.kt[p] += d; moving = true; }
+      }
+      if (moving || before === 0) this._stageDirty = true;
+      else T.still = true;                 // (lying where it fell: looked at again only when a stroke knocks it)
+    }
+  }
+  // A stroke through a lying top or a stump: knocked 2 m along its normal; with its second plane free, split once more
+  _knockPieces(ev, k) {
+    const wp = this.engine.worldPos || [0, 0], pl = this._pl3, made = this._serial;
+    for (const T of this.cutTreesList) {
+      if (!T.on || T.t <= 0 || T.born > made) continue;
+      const x = T.ax - wp[0], z = T.az - wp[1];
+      if (this._away(ev, k, x, z) > 6 * T.size + 4) continue;       // (far from the stroke: not reached)
+      for (let p = 0; p < 2; p++) {
+        if (!(T.mask & (1 << p))) continue;
+        // (where the piece is: the stump at its foot, a fallen top out along its fall)
+        const th = T.falls[p] ? FALL * Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2)) : 0;
+        const fx = -Math.sin(T.fa[p]), fz = Math.cos(T.fa[p]), along = p === 1 || T.falls[p] ? 3 * T.size * Math.sin(th) : 0;
+        const cx = x + fx * along + T.tx[p], cz = z + fz * along + T.tz[p], cy = T.y + (p === 0 && !T.falls[p] ? 0.5 : 0.6);
+        if (!eventHits(ev, k, cx, cy - 1, cy + 1.5, cz, 0.5 * T.size)) continue;
+        eventPlane(ev, k, cx, cy, cz, 0.5, pl);
+        const side = pl[0] * cx + pl[1] * cy + pl[2] * cz + pl[3] >= 0 ? 1 : -1, l = hypP(pl[0], pl[2]) || 1;
+        // (bake the old push; a new one of 2 m)
+        const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, kk = e * e * (3 - 2 * e);
+        T.tx[p] += T.kx[p] * kk; T.tz[p] += T.kz[p] * kk;
+        T.kx[p] = pl[0] / l * 2 * side; T.kz[p] = pl[2] / l * 2 * side; T.kt[p] = 0; T.still = false;
+        const P2 = T.pl2[p];
+        if (P2[0] === 0 && P2[1] === 0 && P2[2] === 0) {
+          // (cut once more: the stroke's plane carried into the piece's own frame, as it lies now; it keeps the side its
+          // push goes to, and the other side becomes a piece of its own, pushed the other way, where there is room)
+          const t = this._treePlane(T, p, pl, x, z, this._pl4);
+          const N = this._freeTree();
+          if (N && N !== T) {
+            this._copyTree(N, T); N.mask = 1 << p; N.born = ++this._serial;
+            const Q2 = N.pl2[p]; Q2[0] = t[0] * side; Q2[1] = t[1] * side; Q2[2] = t[2] * side; Q2[3] = t[3] * side;
+            N.kx[p] = -T.kx[p]; N.kz[p] = -T.kz[p];
+          }
+          P2[0] = -t[0] * side; P2[1] = -t[1] * side; P2[2] = -t[2] * side; P2[3] = -t[3] * side;
+        }
+        this._stageDirty = true;
+      }
+    }
+  }
+  // The world plane pl in piece p's own frame (from its foot, before its fall), as it lies now, into out
+  _treePlane(T, p, pl, x, z, out) {
+    const th = T.falls[p] ? FALL * Math.min(1, Math.pow(Math.max(0, T.t - T.delay) / FALL_T, 2)) : 0;
+    const ax = Math.cos(T.fa[p]), az = Math.sin(T.fa[p]), r = 0.16 * T.size;
+    const pvx = -az * r, pvy = T.yp[p], pvz = ax * r;                       // (the pivot: the fall's own edge)
+    const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, kk = e * e * (3 - 2 * e);
+    const tx = T.tx[p] + T.kx[p] * kk, ty = -T.drop[p], tz = T.tz[p] + T.kz[p] * kk;
+    // n turned back by the fall: about (ax, 0, az) by -th
+    const nx = pl[0], ny = pl[1], nz = pl[2], c = Math.cos(-th), sn = Math.sin(-th), dot = ax * nx + az * nz;
+    const cx = 0 * nz - az * ny, cy = az * nx - ax * nz, cz = ax * ny - 0 * nx;  // (axis x n)
+    const mx = nx * c + cx * sn + ax * dot * (1 - c), my = ny * c + cy * sn, mz = nz * c + cz * sn + az * dot * (1 - c);
+    out[0] = mx; out[1] = my; out[2] = mz;
+    out[3] = nx * (x + pvx + tx) + ny * (T.y + pvy + ty) + nz * (z + pvz + tz) + pl[3] - (mx * pvx + my * pvy + mz * pvz);
+    return out;
+  }
+  _freeTree() { for (const T of this.cutTreesList) if (!T.on) return T; return null; }
+  _copyTree(N, T) {
+    N.on = true; N.ki = T.ki; N.i = T.i; N.ax = T.ax; N.az = T.az; N.y = T.y; N.size = T.size; N.own = T.own; N.alive = T.alive; N.mask = T.mask;
+    N.pl.set(T.pl); N.pl2[0].set(T.pl2[0]); N.pl2[1].set(T.pl2[1]); N.fa.set(T.fa); N.yp.set(T.yp); N.t = T.t; N.delay = T.delay;
+    N.tx.set(T.tx); N.tz.set(T.tz); N.kt.set(T.kt); N.kx.set(T.kx); N.kz.set(T.kz); N.falls.set(T.falls); N.drop.set(T.drop); N.rw = 0; N.bl = 0; N.still = false;
+  }
+  // Rewind (0.5 or more for a second) or bloom (two seconds) at its foot: it stands whole again
+  _comeBack(sw, dt) {
+    const b = sw.powers && sw.powers.b; if (!b) return;
+    let rw = false, bl = false;
+    for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 6] <= 0) continue; if (b[o + 3] === 16 && Math.round(b[o + 7]) === 2) rw = true; if (b[o + 3] === 9) bl = true; }
+    if (!rw && !bl) { if (this._timing) { for (const T of this.cutTreesList) { T.rw = 0; T.bl = 0; } this._stumpT.fill(0); this._hidT.fill(0); this._timing = false; } return; }
+    this._timing = true;
+    const wp = this.engine.worldPos || [0, 0];
+    for (const T of this.cutTreesList) {
+      if (!T.on) continue;
+      const x = T.ax - wp[0], z = T.az - wp[1];
+      T.rw = rw && sw.timeAt(x, z).rewind >= 0.5 ? T.rw + dt : 0; T.bl = bl && this._bloomAt(b, x, z) ? T.bl + dt : 0;
+      if (T.rw >= 1 || T.bl >= 2) { this._restore(T.ki, T.i, T.ax, T.az, T.size); T.on = false; this._stageDirty = true; this.cutStats.restored++; }
+    }
+    for (let s = 0; s < this.nStumps; s++) {
+      if (this._stumpKi[s] < 0) continue;
+      const x = this._stumpAbs[s * 2] - wp[0], z = this._stumpAbs[s * 2 + 1] - wp[1];
+      this._stumpT[s * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._stumpT[s * 2] + dt : 0; this._stumpT[s * 2 + 1] = bl && this._bloomAt(b, x, z) ? this._stumpT[s * 2 + 1] + dt : 0;
+      if (this._stumpT[s * 2] >= 1 || this._stumpT[s * 2 + 1] >= 2) { this._restoreStump(s); this._stageDirty = true; }
+    }
+    for (let h = 0; h < this.nHidden; h++) {
+      if (this._hidKi[h] < 0) continue;
+      const x = this._hidAbs[h * 2] - wp[0], z = this._hidAbs[h * 2 + 1] - wp[1];
+      this._hidT[h * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._hidT[h * 2] + dt : 0; this._hidT[h * 2 + 1] = bl && this._bloomAt(b, x, z) ? this._hidT[h * 2 + 1] + dt : 0;
+      if (this._hidT[h * 2] >= 1 || this._hidT[h * 2 + 1] >= 2) this._restoreHidden(h);
+    }
+  }
+  _bloomAt(b, x, z) { for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && b[o + 6] > 0 && hypP(x - b[o], z - b[o + 1]) < b[o + 2]) return true; } return false; }
+  // its size back, as the map has it (by its place in the world: the window may have moved since)
+  _restore(ki, i, ax, az, size) {
+    const wp = this.engine.worldPos || [0, 0], x = ax - wp[0], z = az - wp[1], D = this._data;
+    if (i >= 0 && i * 4 + 2 < D.length && Math.abs(D[i * 4] - x) < 0.5 && Math.abs(D[i * 4 + 1] - z) < 0.5) {
+      const c = this._chunkAt(ki, x, z); if (c >= 0) { this._setSize(ki, c, i, size); this._size0[i] = size; }
+    }
+  }
+  _restoreStump(s) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s]); this._stumpKi[s] = -1; this._stumpsDirty = true; }
+  _restoreHidden(h) { if (this._hidKi[h] >= 0) this._restore(this._hidKi[h], this._hidI[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h]); this._hidKi[h] = -1; }
+
+  // the pieces' rows, by kind (one draw per kind), when anything about them changed; one discarded while warming up
+  _stageCuts(sw) {
+    const wp = this.engine.worldPos || [0, 0];
+    if (wp[0] !== this._wp0 || wp[1] !== this._wp1) { this._wp0 = wp[0]; this._wp1 = wp[1]; this._stageDirty = true; this._stumpsDirty = true; }
+    const warm = !!(sw && sw.warm > 0), R = this._stage, q = this.engine.device.queue;
+    // the stumps (they move only with the window): their own part of the rows, written only when they change
+    if (this._stumpsDirty) {
+      const FS = this._firstS, NS = this._countS, base = MAX_CUT_TREES * 2;
+      let n = 0;
+      for (let ki = 0; ki < this.kinds.length; ki++) {
+        FS[ki] = base + n; NS[ki] = 0; this._firstF[ki] = base + n; this._countF[ki] = 0;
+        if (this.kinds[ki].reach <= 1000) continue;
+        // (stumps cut level first: only their trunk is drawn; then the rest, lying halves, whole)
+        for (let pass = 0; pass < 2; pass++) {
+          if (pass === 1) { NS[ki] = n - (FS[ki] - base); this._firstF[ki] = base + n; }
+          for (let s = 0; s < this.nStumps; s++) {
+            if (this._stumpKi[s] !== ki || (this._stumpRow[s * PIECE + 5] > 0.3) !== (pass === 0)) continue;
+            const o = (base + n) * PIECE; for (let k = 0; k < PIECE; k++) R[o + k] = this._stumpRow[s * PIECE + k];
+            R[o] = this._stumpAbs[s * 2] - wp[0]; R[o + 1] = this._stumpAbs[s * 2 + 1] - wp[1]; n++;
+          }
+        }
+        this._countF[ki] = base + n - this._firstF[ki];
+      }
+      if (n) q.writeBuffer(this.cutBuf, base * PIECE * 4, R, base * PIECE, n * PIECE);
+      this._nStumpRows = n; this._stumpsDirty = false;
+    }
+    if (!this._stageDirty && !warm && !this._warmed) return;
+    const F = this._first, N = this._countK;
+    let n = 0;
+    for (let ki = 0; ki < this.kinds.length; ki++) { F[ki] = 0; N[ki] = 0; }
+    for (let ki = 0; ki < this.kinds.length; ki++) {
+      F[ki] = n;
+      if (this.kinds[ki].reach <= 1000) continue;
+      for (const T of this.cutTreesList) {
+        if (!T.on || T.ki !== ki) continue;
+        for (let p = 0; p < 2; p++) if (T.mask & (1 << p)) { this._rowOf(T, p, R, n * PIECE, T.ax - wp[0], T.az - wp[1]); n++; }
+      }
+      N[ki] = n - F[ki];
+    }
+    this._warmed = false;
+    if (!n && warm) {
+      // (one piece in front of the eye, its plane discarding everything: the twin is drawn once while warming up)
+      const ki = this.kinds.findIndex(k => k.reach > 1000);
+      if (ki >= 0) { const u = this.engine.frameUBO.data; R.fill(0, 0, PIECE); R[0] = u[32] + 3; R[1] = u[34] + 3; R[2] = 1; R[7] = 1; R[16] = 1; F[ki] = 0; N[ki] = 1; n = 1; this._warmed = true; }
+    }
+    if (n) q.writeBuffer(this.cutBuf, 0, R, 0, n * PIECE);
+    this._nPieces = n + (this._nStumpRows || 0); this._stageDirty = false;
+  }
+
+  // In the main pass after the folk (sword-ground's hook): one draw per kind with cut pieces
+  drawCut(pass, c) {
+    this.cutDraws = 0;
+    if (!this.pCut || !this._nPieces) return;
+    const sim = this.engine.sim;
+    pass.setPipeline(this.pCut); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.cutBuf); pass.setIndexBuffer(this.ib, 'uint16');
+    for (let ki = 0; ki < this.kinds.length; ki++) {
+      const K = this.kinds[ki];
+      for (let part = 0; part < 3; part++) {
+        const n = part === 0 ? this._countK[ki] : part === 1 ? this._countS[ki] : this._countF[ki]; if (!n) continue;
+        const count = part === 1 ? K.trunkCount : K.indexCount;
+        pass.drawIndexed(count, n, K.firstIndex, K.baseVertex, part === 0 ? this._first[ki] : part === 1 ? this._firstS[ki] : this._firstF[ki]); this.cutDraws++;
+        if (c) { c.draws++; c.tris += count / 3 * n; }
+      }
+    }
+  }
+  // After the window moved (reload): the cut ones are found again in the new places (within 0.5 m) and zeroed
+  reapplyCuts() {
+    if (!this.pCut || !this._pl) return;
+    this._shadow(this._pl);
+    const wp = this.engine.worldPos || [0, 0];
+    // (the new places carry the zeroes over from the old: each record keeps the size it had as built, and gives it
+    // back to the sizes kept aside, for Reset and rewind)
+    for (const T of this.cutTreesList) if (T.on) T.i = this._again(T.ki, T.ax, T.az, T.size, wp);
+    for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], wp);
+    for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = this._again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h], wp);
+    // (queued hits keep their places in the world and are found again when taken; searches move with the window)
+    const D = this._data, q = this.engine.device.queue;
+    for (let j = 0; j < this._nDirty; j++) { const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id]; q.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4); this._dirtyLo[id] = -1; }
+    this._nDirty = 0; this._stageDirty = true;
+  }
+  _again(ki, ax, az, size, wp) { const i = this._find(ki, ax - wp[0], az - wp[1]); if (i >= 0) { this._setSize(ki, this._foundC, i, 0); this._size0[i] = size; } return i; }
+  // Reset: every plant stands as the map has it; nothing is cut
+  clearCuts() {
+    if (!this.pCut || !this._pl) return;
+    // (each record's own size first, where its plant still is: the sizes kept aside may have come zeroed with a move)
+    for (const T of this.cutTreesList) if (T.on) this._restore(T.ki, T.i, T.ax, T.az, T.size);
+    for (let s = 0; s < this.nStumps; s++) this._restoreStump(s);
+    for (let h = 0; h < this.nHidden; h++) this._restoreHidden(h);
+    for (const T of this.cutTreesList) T.on = false;
+    this.nStumps = 0; this._stumpHead = 0; this._stumpKi.fill(-1); this.nHidden = 0; this._hidHead = 0; this._hidKi.fill(-1); this._qN = 0; this._qHead = 0; for (const S of this._scans) S.on = false;
+    for (let i = 0, n = this._data.length >> 2; i < n; i++) this._data[i * 4 + 2] = this._size0[i];
+    if (this._pl.data.byteLength) this.engine.device.queue.writeBuffer(this.inst, 0, this._pl.data);
+    for (let j = 0; j < this._nDirty; j++) this._dirtyLo[this._dirtyList[j]] = -1;
+    this._nDirty = 0; this._stageDirty = true; this._stumpsDirty = true;
+  }
 }

@@ -7,7 +7,7 @@ export const meta = {
   ],
 }
 
-// args: { name, branch, worktree, base_sha, base_port, branch_port, scratch, spec, notes, round }
+// args: { name, branch, worktree, base_sha, base_port, branch_port, scratch, spec, notes, round, extra_lenses, only }
 const A = args || {}
 const SCR = `${A.scratch}/review-${A.name}`
 
@@ -75,12 +75,18 @@ compare them: seams, bands, stripes, missing things, wrong colours, shimmer-pron
 every visible difference with both picture paths; say plainly if they look the same.` },
 ]
 
+// args.extra_lenses: [{ key, browser, prompt }] more lenses for this package (e.g. its own leftover checks)
+for (const L of (A.extra_lenses || [])) LENSES.push(L)
+// args.only: run only these lenses (keys)
+if (A.only) { const keep = LENSES.filter(L => A.only.includes(L.key)); LENSES.length = 0; LENSES.push(...keep) }
+
 phase('Review')
 const reviews = await parallel(LENSES.map(L => () => agent(`${CTX}\nYOUR SCRATCH DIRECTORY: ${SCR}/${L.key} (create it).\n\n${L.prompt}\n\nReturn findings (only real defects, each with a concrete failing case), the checks you ran, and a short summary.`,
   { label: `review:${A.name}:${L.key}`, phase: 'Review', schema: FINDINGS })))
 
 const all = []
-reviews.forEach((r, i) => { if (r) for (const f of r.findings) all.push({ ...f, lens: LENSES[i].key }) })
+// ids are made unique per lens (two lenses both said F1 once, and the sceptic's verdicts were matched to the wrong finding)
+reviews.forEach((r, i) => { if (r) for (const f of r.findings) all.push({ ...f, id: `${LENSES[i].key}-${f.id}`, lens: LENSES[i].key }) })
 log(`${A.name}: ${all.length} findings from review`)
 
 const VERD = {

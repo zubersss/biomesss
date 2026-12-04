@@ -1,4 +1,4 @@
-import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
+import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
@@ -294,9 +294,35 @@ struct VOut {
   @location(0) world : vec3f,
   @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
   @location(2) water : f32,        // water depth at this vertex
+  @location(3) shore : vec3f,      // a pond at rest near the eye: x its level times y, y how sure 0..1, z how much of it to use
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
+// The level of a pond at rest about a spot of the window, from the four cells round it (those fieldBilinear reads):
+// x the level times y, y how sure 0..1 (every wet cell at one level within 2-4 cm), z how much of it to use (y where
+// there is water; 1 on bone-dry ground, which has no level of its own but takes its wet neighbours'). A cell's say
+// grows over its first 4 mm of water, so the first film of rain fades the edge out over a second or so and never
+// switches it in a frame. (Where it is used the depth drawn is never more than the cells' own: at rest that never
+// binds, as the cells' depth read across a rim is at least the level's; but a dry hollow below a pond's level, which
+// the map leaves beyond the pond's rim and the water has not reached, stays dry instead of taking the pond's level.)
+fn shoreLevel(xz : vec2f) -> vec3f {
+  let m = vec2i(i32(F.map.z) - 1);
+  let fl = floor(xz / F.map.y - 0.5);
+  let i0 = clamp(vec2i(fl), vec2i(0), m); let i1 = clamp(vec2i(fl) + 1, vec2i(0), m);
+  let a = vec2i(i1.x, i0.y); let b = vec2i(i0.x, i1.y);
+  let d = vec4f(textureLoad(tD, i0, 0).r, textureLoad(tD, a, 0).r, textureLoad(tD, b, 0).r, textureLoad(tD, i1, 0).r);
+  if (all(d == vec4f(0.0))) { return vec3f(0.0, 0.0, 1.0); }
+  let hc = vec4f(textureLoad(tH, i0, 0).r, textureLoad(tH, a, 0).r, textureLoad(tH, b, 0).r, textureLoad(tH, i1, 0).r);
+  let say = smoothstep(vec4f(0.0), vec4f(0.004), d);
+  let L = dot(hc + d, say) / max(dot(say, vec4f(1.0)), 1e-6);
+  let off = abs(hc + d - vec4f(L)) * say;
+  // (running water keeps the cells' depth: a creek one cell wide is level in its own block and would be drawn a
+  // thread; the speed of the deepest of the four cells, which is the stream's own where there is one)
+  let ib = select(select(i1, b, d.z > d.w), select(a, i0, d.x > d.y), max(d.x, d.y) > max(d.z, d.w));
+  let flow = 1.0 - smoothstep(0.05, 0.2, length(textureLoad(tV, ib, 0).xy));
+  let y = (1.0 - smoothstep(0.02, 0.04, max(max(off.x, off.y), max(off.z, off.w)))) * flow;
+  return vec3f(L * y, y, y);
+}
 
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
@@ -318,6 +344,17 @@ ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; re
     depth = d0;
     if (wb > 0.0) { depth = mix(select(d0, 0.0, out), hw.y, wb); }
   }
+  // (ponds at rest are level to their edge: near the eye the pond's own level is drawn where it meets the ground, not
+  // the depth read over 3 m cells, which drew stairs at every rim with the water a metre or two up the bank. Running
+  // water, a spreading flood and the first film of rain keep the cells' depth, faded in and out, never in one frame)
+  var shore = vec3f(0.0);
+  let lw = select(0.0, select(1.0 - k, 1.0, inst.z < 3.0), inst.z < 6.0);
+  if (lw > 0.0 && wb < 1.0 && outsideBy(xz) <= 0.0) {
+    let sl = shoreLevel(xz);
+    let own = select(0.0, min(max(sl.x / max(sl.y, 1e-4) - h, 0.0), depth), sl.y > 1e-4);
+    shore = vec3f(sl.x, sl.y, sl.z * lw * (1.0 - wb));      // (faded out over a world's 64 m blend to its coarse water)
+    depth = mix(depth, own, shore.z);
+  }
   // the lie of the land, from the heights a little way off on each side (further off where the pieces are coarse)
   let e = max(F.map.y, inst.z * (1.0 + k));
   let hx0 = landAt(xz - vec2f(e, 0.0)); let hx1 = landAt(xz + vec2f(e, 0.0));
@@ -326,6 +363,7 @@ ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; re
   o.world = vec3f(xz.x, h + depth, xz.y);
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
+  o.shore = shore;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
@@ -572,7 +610,16 @@ fn grassPatch(p : vec2f) -> vec3f {
     let dune = sin(dot(xz, F.wind.xy) / 55.0 + nFar.r * 8.0 + nFar.a * 5.0);
     n = normalize(n + vec3f(F.wind.x, 0.0, F.wind.y) * dune * 0.28 * smoothstep(0.25, 0.75, nFar.a) * bk * step(0.5, F.farMat.x));
   }
-  let depth = Vw.w;
+  var depth = Vw.w;
+  // (near the eye a pond at rest is drawn to its own level where it meets the drawn ground: see shoreLevel. Only the
+  // corners that know the level count: the ratio of the two interpolated values is their level, perspective-correct)
+  // (and faded out where the water runs, as the vertices are: see shoreLevel)
+  let shoreW = v.shore.z * (1.0 - smoothstep(0.05, 0.2, length(Vw.xy)));
+  if (shoreW > 0.0) {
+    // (where no corner knows a level, as round a running creek, the cells' depth stays)
+    let lvl = select(Vw.w, min(max(v.shore.x / max(v.shore.y, 1e-4) - (v.world.y - v.water), 0.0), Vw.w), v.shore.y > 1e-4);
+    depth = mix(Vw.w, lvl, shoreW);
+  }
   let ground = v.world.y - v.water;                                    // height of the solid surface here
   let wet = clamp(S.x, 0.0, 1.0);
 
@@ -706,9 +753,18 @@ fn grassPatch(p : vec2f) -> vec3f {
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
   var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
+  var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   {
     var gr = 0.0;
-    if (winRead) { gr = textureSampleLevel(tGr, sLin, uv, 0.0).x; }
+    if (winRead) {
+      gr = textureSampleLevel(tGr, sLin, uv, 0.0).x;
+      // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
+      // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
+      if (gr > 0.02) {
+        let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+        grown = smoothstep(0.02, 0.1, gr - mapGr) * (1.0 - wkM);
+      }
+    }
     let gk = mix(gr, farTall, wkM);
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
@@ -747,9 +803,9 @@ fn grassPatch(p : vec2f) -> vec3f {
         gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
         gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
       }
-      let rim3 = F.flora[7].z - max(abs(xz.x - F.flora[7].x), abs(xz.y - F.flora[7].y));
+      let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt) * (1.0 - sandCover) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
+      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -776,7 +832,9 @@ fn grassPatch(p : vec2f) -> vec3f {
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
-  let snow = snowCover;
+  // (grass bloom has grown stands up through the snow: hidden under it, it showed only where the clumps are drawn one by
+  // one near the eye, a patch that moved with the eye)
+  let snow = snowCover * (1.0 - 0.85 * grown);
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
@@ -834,8 +892,13 @@ fn grassPatch(p : vec2f) -> vec3f {
       if (kind > 0) { fcol = mix(stems * 0.8, fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
-      if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65); }
-      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(0.24, 1.0, kind > 0);
+      // (but where bloom has grown them past any meadow of the map (over 1), they are a carpet in their own colours)
+      // (seen from afar the carpet's three colours run together and soften: their drifts with hard edges read as
+      // camouflage from a few hundred metres)
+      let carpet = smoothstep(1.0, 1.35, B.x) * (1.0 - 0.45 * smoothstep(0.6, 4.0, px));
+      if (kind == 0 && carpet > 0.0) { fcol = mix(fcol, (c0 + c1 + c2) / 3.0, 0.45 * carpet); }
+      if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65 + 0.2 * carpet); }
+      var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(mix(0.24, 0.75, carpet), 1.0, kind > 0);
       if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
@@ -857,7 +920,7 @@ fn grassPatch(p : vec2f) -> vec3f {
         // (softly: a hard cut where the field thins drew a hairy ring round the nearer part of a field, seen from the air.
         // On average as much as the wash further off covers, so that no ring shows where the one gives way to the other)
         let scov = smoothstep(-0.15, 0.45, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.55 * max(B.x, 0.25) / max(view.y, 0.14))) * 1.15;
-        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(0.22, 1.0, kind > 0), strokes);
+        fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(mix(0.22, 0.75, carpet), 1.0, kind > 0), strokes);
       }
       if (kind > 0) { cover *= mix(0.85, 0.6, smoothstep(0.1, 0.9, view.y)); }
       if (fine > 0.0) {
@@ -882,7 +945,7 @@ fn grassPatch(p : vec2f) -> vec3f {
       // their state: petals gone (stems and leaves are left), dried, charred, frosted
       // (where they are drawn one by one a dab is the plant's leaves on the ground, not its flowers: those stand above
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
-      let rim = sq.z - max(abs(xz.x - sq.x), abs(xz.y - sq.y));
+      let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
       let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
       let atFeet = inSquare * select(1.0 - smoothstep(5.0, 15.0, dist), 1.0, kind > 0);
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
@@ -902,8 +965,11 @@ fn grassPatch(p : vec2f) -> vec3f {
       // less is painted under those drawn one by one (enough that the ground between them is never bare);
       // none under water or ice, or where they were torn out
       cover *= 1.0 - 0.5 * inSquare * select(1.0, 0.0, kind > 0);
-      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z)) * (1.0 - clamp(E.w, 0.0, 1.0));
-      cover *= (1.0 - rockAmt) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));   // (none on rock, cliffs, fresh rock walls, chasms)
+      // (on ice only those bloom keeps open: frost-bitten under it they are gone)
+      cover *= (1.0 - smoothstep(0.08, 0.4, depth + Vw.z * smoothstep(0.5, 0.9, B.w))) * (1.0 - clamp(E.w, 0.0, 1.0));
+      // (none on cliffs, fresh rock walls, chasms; rock hides the map's own, not what bloom grew there: bloom raises the
+      // grass wherever it raises the flowers, so the grass says which)
+      cover *= (1.0 - rockAmt * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
   }
@@ -1161,7 +1227,7 @@ fn grassPatch(p : vec2f) -> vec3f {
     let ry = length(vec2f(max(rdir.y, 0.0), 1.0 * sig));
     let rd = normalize(vec3f(rdir.x, max(ry, 0.004), rdir.z));
     var refl = skyBase(rd);
-    let base = F.sky[3].x - 120.0;
+    let base = F.sky[3].x - ${CLOUD_DIP}.0 + 90.0;      // (the band's floor + 90 m: about the clouds' bases)
     let reach = min(max(base - v.world.y, 50.0) / rd.y, 9000.0);
     // (the ripples break up the clouds' rims in it, as they break the sky's in a real lake)
     let hit = xz + rd.xz * reach + (w1 + w2 * 0.6) * reach * 0.10;
@@ -1217,21 +1283,8 @@ fn grassPatch(p : vec2f) -> vec3f {
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
 
-  // ---- the holes of space and time bent: shown on the ground they lie on
+  // ---- time bent: shown on the ground it lies on (the doorways of space stand upright: drawn by their own pass)
   if (F.fx.w > 0.0) {
-    for (var i = 0; i < 2; i++) {
-      let h = F.portals[i]; if (h.w <= 0.0) { continue; }
-      let o = xz - h.xz; let d = length(o) / h.w;
-      if (d < 1.2) {
-        // a hole: dark arms turning into it (the way in one way, the way out the other), a bright rim
-        let spin = select(1.0, -1.0, i == 1);
-        let arms = 0.5 + 0.5 * sin(atan2(o.y, o.x) * 3.0 + spin * F.cam.w * 2.5 + d * 9.0 * spin);
-        let hue = select(vec3f(0.55, 0.30, 1.0), vec3f(0.20, 0.85, 0.80), i == 1);
-        let inside = (1.0 - smoothstep(0.90, 1.0, d)) * (0.55 + 0.4 * F.fx.y);
-        col = mix(col, mix(vec3f(0.012, 0.006, 0.024), hue * 0.45, arms * smoothstep(0.05, 0.95, d)), inside);
-        col += hue * 1.6 * (1.0 - smoothstep(0.0, 0.05 + px / h.w, abs(d - 0.97)));
-      }
-    }
     for (var i = 0; i < 4; i++) {
       let t = F.times[i]; if (t.w <= 0.0) { continue; }
       let d = distance(xz, t.xy) / max(t.z, 0.5);

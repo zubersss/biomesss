@@ -9,7 +9,10 @@
 //   groveReach  how far the far groves are drawn, as a share                          1 | 0.6 | 0.35 | 0.35
 //   farFolk     far houses, smoke and far animals: 0 all, 1 fewer and nearer, 2 fewest   0 | 1 | 2 | 2
 //   farShape    the far land's light on ridges and gullies beyond the window (worldShape): 1 on, 0 off   1 | 1 | 1 | 0
-//   cloudQuality  the clouds' steps along each ray, as an index into CLOUD_STEPS (engine.js)   0 | 1 | 2 | 3 (30, 22, 15, 10)
+//   portal.scale, portal.coarse  the view through a doorway of space: its pixels to the doorway's, and how much coarser
+//               its land is than the main picture's                                  0.75, 2 | 0.5, 3 | 0 (a swirl)
+//   cloudQuality  the clouds' steps through their band, as an index into VOL_STEPS (engine.js)   0 | 1 | 2 | 3 (18, 14, 12, 10)
+//   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
 export const KNOBS_VERSION = 2;     // 2: clouds and far got a 4th level; the clock's yardstick is calibrated by a mean, not a median
@@ -22,6 +25,10 @@ const LAND_DETAIL = [1, 0.8, 0.65, 0.65], GROVE_REACH = [1, 0.6, 0.35, 0.35], FA
 // resolution and before the simulation is coarsened) and 1 ms high up (so it comes first there).
 const FAR_GROUND = [3, 6, 9], FAR_HIGH = [0.8, 2, 3], FAR_RANK_GROUND = 0.32, FAR_RANK_HIGH = 1;
 const HIGH = 150;     // m over the land
+// The view through a doorway: smaller, then a swirl. Ranked only while a view is seen (a doorway of a pair facing the
+// eye, big enough on the picture): otherwise its steps would save nothing, so they are ranked as losing everything.
+// Seen, its steps are ranked the cheapest losses of all, so that the view through is shed before anything else visible.
+const PORTAL_SCALE = [0.75, 0.5, 0], PORTAL_COARSE = [2, 3, 3], PORTAL_LOSS = [0.3, 0.8], PORTAL_UNSEEN = [99, 99];
 
 // Whether the levels settled on are remembered per place: not for tests and fixed settings (?nogov, ?res, ?sched),
 // benchmarks (?bench) or the software test GPU, unless asked for with ?govmem=1.
@@ -47,6 +54,15 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   governor.addKnob({ name: 'far', kind: 'work', levels: 4, level: 0, loss: FAR_GROUND, gain: 0.5, rankGain: FAR_RANK_GROUND,
     apply: l => { engine.landDetail = LAND_DETAIL[l]; engine.groveReach = GROVE_REACH[l]; engine.farFolk = FAR_FOLK[l]; engine.farShape = FAR_SHAPE[l]; },
     context: (ctx, k) => { const high = ctx.above > HIGH; k.loss = high ? FAR_HIGH : FAR_GROUND; k.rankGain = high ? FAR_RANK_HIGH : FAR_RANK_GROUND; } });
+  // the Sword's cuts drawn coarser: longer pieces; at level 2 records beyond 1200 m as hairlines (sword light sheds
+  // its afterimages, sparks and trails too). Cuts themselves, the carve and the things never change with it.
+  // (never tried while no cut is drawn: it would save nothing then, and the trial would cost the others their turn)
+  if (engine.cuts) governor.addKnob({ name: 'sword', kind: 'work', levels: 3, level: 0, loss: [0.6, 2], gain: 0.3, apply: l => { engine.swordDetail = l; },
+    context: (ctx, k) => { if (!(engine.cuts && engine.cuts.count > 0)) k.uselessUntil = Math.max(k.uselessUntil, governor.frame + 2); } });
+  // the view through a doorway of space: fewer pixels and coarser land, then a plain swirl
+  if (engine.portal) governor.addKnob({ name: 'portals', kind: 'work', levels: 3, level: 0, loss: PORTAL_UNSEEN, gain: 0.3, rankGain: 0.5,
+    apply: l => { engine.portal.scale = PORTAL_SCALE[l]; engine.portal.coarse = PORTAL_COARSE[l]; },
+    context: (ctx, k) => { k.loss = engine.portal.seen ? PORTAL_LOSS : PORTAL_UNSEEN; } });
   if (params.has('sched')) governor.force('simulation', +params.get('sched'));
   return governor;
 }
