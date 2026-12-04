@@ -34,6 +34,9 @@ export class FollowCamera {
   // fz); how far back it hangs, its pitch and its flight are kept, so the picture goes on as it was (the game calls
   // update(0, ...) right after, to rebuild the eye and the matrices for this frame).
   carry(turn, fx, fy, fz) { this.yaw += turn; this._fx = fx; this._fy = fy; this._fz = fz; }
+  // A doorway of space just come out of (wallK: which, in the doorways' array `portals`; -1 none): the eye is not let
+  // behind its plane (where it would look at the doorway's back) while it stands there; main.js sets and clears it.
+  wallK = -1; portals = null;
 
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player, aspect, heightAt) {
@@ -75,6 +78,12 @@ export class FollowCamera {
     for (let i = 1; i <= steps; i++) {
       const d = want * i / steps, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
       if (ey < heightAt(ex, ez) + 0.35 + 0.4 * this.fly) { free = Math.max(0.8, want * (i - 1) / steps); break; }
+    }
+    // (and in front of the doorway just come out of: no further back than 0.3 m before its plane)
+    if (this.wallK >= 0 && this.portals) {
+      const p = this.portals, o = this.wallK * 4, nx = Math.sin(p[8 + this.wallK]), nz = -Math.cos(p[8 + this.wallK]);
+      const st = (this.tx - p[o]) * nx + (this.tz - p[o + 1]) * nz, fn = fx * nx + fz * nz;
+      if (fn > 1e-3) free = Math.min(free, Math.max(0.8, (st - 0.3) / fn));
     }
     this._d = free < this._d ? free : damp(this._d, free, 4, dt);
     this.x = this.tx - fx * this._d; this.y = this.ty - fy * this._d; this.z = this.tz - fz * this._d;

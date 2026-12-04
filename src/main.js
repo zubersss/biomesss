@@ -75,6 +75,7 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
@@ -143,7 +144,10 @@ function portalPassage(dt) {
   if (powers.portalGen !== portalGen || camVia >= 0 && gone) {
     portalGen = powers.portalGen; portalSide[0] = portalSide[1] = camSide[0] = camSide[1] = NaN;
     if (camVia >= 0) { camVia = -1; camera.snap(player); camera.update(0, 0, 0, player, aspect, heightAt); }
+    camera.wallK = -1;
   }
+  // (the eye kept in front of the doorway just come out of until the player is well away from it, or behind it)
+  if (camera.wallK >= 0) { const sp = powers.portalSide(camera.wallK, player.x, player.z); if (sp > 12 || sp < -1) camera.wallK = -1; }
   // the camera still behind: carried when its eye crosses the doorway's plane (in the oval or over it: it is chasing
   // the player through), or when the doorway is shut, or after 4 s
   if (camVia >= 0) {
@@ -151,7 +155,7 @@ function portalPassage(dt) {
     const k = camVia, s1 = powers.portalSide(k, camera.x, camera.z);
     if (camSide[k] > 0 && s1 <= 0 || !powers.portalOpen(k) && !powers._hold || viaT > 4 || s1 < -2) {
       const c = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0);
-      camera.carry(c.turn, c.x, c.y, c.z); camVia = -1;
+      camera.carry(c.turn, c.x, c.y, c.z); camVia = -1; camera.wallK = 1 - k;
       camera.update(0, 0, 0, player, aspect, heightAt);
     }
     camSide[k] = s1;
@@ -171,7 +175,7 @@ function portalPassage(dt) {
     // in front of it, however near, it follows the player carried back until its own eye crosses (carried now, a
     // point in front of the way in would land behind the way out, looking at its back)
     const sc = powers.portalSide(k, camera.x, camera.z);
-    if (sc <= 0) { const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0); camera.carry(f.turn, f.x, f.y, f.z); camera.update(0, 0, 0, player, aspect, heightAt); }
+    if (sc <= 0) { const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0); camera.carry(f.turn, f.x, f.y, f.z); camera.wallK = 1 - k; camera.update(0, 0, 0, player, aspect, heightAt); }
     else { camVia = k; viaT = 0; camSide[k] = sc; }
     break;
   }
@@ -501,7 +505,7 @@ function frame(t, interval) {
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
   const moveTo = (x, z, how) => {
-    camVia = -1;        // (a blink ends the camera's following through a doorway: it is snapped to the player below)
+    camVia = -1; camera.wallK = -1;        // (a blink ends the camera's following through a doorway: it is snapped to the player below)
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
     if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
@@ -662,7 +666,7 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { camVia = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => { camVia = -1; camera.wallK = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
       title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
