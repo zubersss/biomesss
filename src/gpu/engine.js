@@ -354,7 +354,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: portal view'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -363,6 +363,7 @@ export class Engine {
       this._tFarLight = nS + 5;          // (far light: timed only on the frames it runs, after a window move or a sun turn)
       this._tAir = nS + 6;               // (the flowers' and grass's air, once per instance: only on frames with any drawn)
       this._tEdit = nS + 7; this.timer.attach(this._editPass, nS + 7);   // (the powers' marks on the clouds: only while there are any)
+      this._tPortal = nS + 8; this.timer.attach(this.portal._pass, nS + 8);   // (the view through a doorway: only while one is drawn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }

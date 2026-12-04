@@ -154,7 +154,7 @@ export class PortalView {
   // The pass that draws the view (before the main picture; cur: the cloud history this frame reads).
   encode(enc, cur, c) {
     if (!this.drawn) return;
-    const e = this.e, p = enc.beginRenderPass(this._pass); c.passes++;
+    const e = this.e, p = enc.beginRenderPass(this._pass); c.passes++; if (e.timer) e.timer.mark(e._tPortal);
     p.setViewport(0, 0, this.w, this.h, 0, 1); p.setScissorRect(0, 0, this.w, this.h);
     p.setBindGroup(0, this.bgFrames[cur]);
     const set = e.sim.schedule * Sim.CYCLE + e.sim.phase;
