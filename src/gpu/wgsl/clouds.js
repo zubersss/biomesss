@@ -760,7 +760,8 @@ fn farAt(p : vec3f) -> vec4f {
   if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
   let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
   let above = (top - p.y) * min(m.x, 2.0) * R.vol.w;
-  return vec4f(d, min(above * R.band.z, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
+  // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
+  return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
 }
 `;
 const volMarch = () => /* wgsl */`
@@ -831,7 +832,7 @@ fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS 
 }
 // (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
 // and the figure can be seen in it)
-fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.45 + 0.55 * smoothstep(60.0, 500.0, t), eyeIn); }
+fn nearThin(t : f32) -> f32 { return (0.15 + 0.85 * smoothstep(10.0, 90.0, t)) * mix(1.0, 0.2 + 0.8 * smoothstep(80.0, 450.0, t), eyeIn); }
 // One step in the band: the volume, carved at its rims.
 fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let p = (*r).o + (*r).d * t;
@@ -840,25 +841,30 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let v = volAt(p);
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { return; }
-  let odS = v.b * OD_MAX; let odK = v.a * OD_MAX;
+  var odS = v.b * OD_MAX; var odK = v.a * OD_MAX;
   var d = 0.0;
   if (f >= 0.01) {
     // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
     let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odK));
     // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
     // so that flying through one passes lumps and gaps
-    let er = max((1.0 - body) * 0.5, eyeIn * 0.4 * (1.0 - smoothstep(120.0, 600.0, t)));
+    let er = (1.0 - body) * 0.5;
+    let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
     var n = 0.5;
-    if (er > 0.02 && t < 6000.0) {
+    if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud)
       let foot = max(ds, t * (*r).pix);
       let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 760.0, log2(max(foot / 24.0, 1.0)));
       n = dn.r * 0.78 + dn.g * 0.22;
     }
-    // the cell's share that is cloud, rounded into heaps (inset + smoothstep)
-    d = smoothstep(0.12, 0.42, f - er * (1.0 - n)) * min(0.55 + 0.45 * f, 1.4);
+    // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
+    // itself is carved into lumps and gaps
+    let carve = er * (1.0 - n);
+    d = smoothstep(0.12, 0.42, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
+    // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
+    odS *= 1.0 - 0.6 * carve; odK *= 1.0 - 0.4 * carve;
   }
-  let sigC = d * R.vol.w * 1.6 * near * nearThin(t);
+  let sigC = d * R.vol.w * near * nearThin(t);
   let sigS = murk * murk * 0.03 * near;
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
@@ -871,7 +877,7 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (c.x <= 0.0) { return; }
   let d = smoothstep(0.12, 0.42, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  shade(r, p, t, ds, d * R.vol.w * 1.6 * k, 0.0, c.y * 0.4, c.z * 0.5);
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y, c.z);
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -929,7 +935,7 @@ const MAXD = 46000.0;
         let p = ro + rd * t;
         let vv = volAt(p);
         let f = vv.r * 2.0;
-        shade(&r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * nearThin(t), vv.g * vv.g * 0.03, vv.b * OD_MAX, vv.a * OD_MAX);
+        shade(&r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, vv.b * OD_MAX, vv.a * OD_MAX);
         prev = tn;
       }
     }

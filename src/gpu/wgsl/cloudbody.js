@@ -17,9 +17,13 @@ import { SIM_COMMON } from './sim.js';
 // CP, the clouds' own numbers (a storage buffer the engine writes each frame), 4 vec4:
 //   a  offV x, z: (window's corner - drift) mod VOL_SPAN; offM x, z: the same mod the seeds' period
 //   b  Y0 (m), the layer's base (m), the middle of the box (window m: the window's middle), 1 to set every cell afresh
-//   c  extinction per metre of full cloud; the drifting frame's velocity x, z (m/s); -
-//   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); -, -
+//      (for 4 frames: at the start and after Reset)
+//   c  extinction per metre of full cloud; the drifting frame's velocity x, z (m/s); 1 while the player flies
+//   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); the window's last
+//      move x, z (m) for the 4 frames after it (0 otherwise)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
+// The old clouds instead (?oldclouds: kept until the new ones are finished, for side by side pictures).
+export const oldClouds = () => typeof location !== 'undefined' && /[?&]oldclouds(&|=|$)/.test(location.search || '');
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 16;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m).
 export const CLOUD_BASE = 190;
@@ -40,7 +44,7 @@ const CP_STRUCT = /* wgsl */`
 struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 `;
 
-// The seed map, worked out afresh every 4th frame from the seeds (9 round each texel).
+// The seed map, worked out afresh over 4 frames from the seeds (9 round each texel), a quarter of it each frame.
 export const CLOUD_SEEDS = /* wgsl */`
 ${SIM_COMMON}
 ${CP_STRUCT}
@@ -50,7 +54,9 @@ ${CP_STRUCT}
 const SG = 32; const SC = 672.0; const SP = 21504.0;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let N = i32(textureDimensions(oM).x);
-  let p = vec2i(id.xy);
+  // (a quarter of its rows each frame: the work spread evenly)
+  let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
+  let p = vec2i(id.xy) + vec2i(0, quarter * (N / 4));
   if (p.x >= N || p.y >= N) { return; }
   let a = (vec2f(p) + 0.5) * (SP / f32(N));
   let c = vec2i(floor(a / SC));
@@ -111,7 +117,7 @@ ${VOL_COMMON}
 const SP = 21504.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
 fn hashC(p : vec3i, n : u32) -> f32 {
-  var h = u32(p.x) * 73856093u ^ u32(p.y) * 19349663u ^ u32(p.z) * 83492791u ^ n * 2654435761u;
+  var h = (u32(p.x) * 73856093u) ^ (u32(p.y) * 19349663u) ^ (u32(p.z) * 83492791u) ^ (n * 2654435761u);
   h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
   return f32(h & 0xffffu) / 65536.0;
 }
@@ -153,9 +159,24 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), U.wind.xy * 1.6, aloft);
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);
   let pw = powerWind(p, horiz);
-  horiz = mix(horiz, pw.v, low);
+  // (a power's wind carries the clouds harder than it blows at the ground: at a kilometre a wind of 15 m/s barely
+  // seems to move them; three times over, a push shows within a second or two)
+  horiz += (pw.v - horiz) * low * (1.0 + 2.0 * aloft);
   let wh = whirlAt(p, 1.0);
-  horiz += wh.xy * mix(0.5, 1.0, low);
+  horiz += wh.xy * mix(0.5, 1.0, low) * (1.0 + 1.5 * aloft);
+  // the black hole winds the clouds in, round and round, tighter near it
+  let bh = U.extra[0];
+  var holeK = 0.0;
+  if (bh.w > 0.0) {
+    let rr = p - bh.xy; let dd = length(rr); let R = 2400.0;
+    if (dd < R) {
+      let fh = 1.0 - dd / R; let f2 = fh * fh * (3.0 - 2.0 * fh);
+      let k = bh.w * smoothstep(0.0, 0.2, U.extra[1].z);
+      let rn = rr / max(dd, 1.0);
+      horiz += (vec2f(-rn.y, rn.x) * 26.0 - rn * 18.0) * f2 * k;
+      holeK = k * (1.0 - smoothstep(120.0, 600.0, dd));
+    }
+  }
   let old = textureLoad(tV, cell, 0);
   let lifted = lightAt(p).x;
   var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
@@ -177,11 +198,36 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   // grows inside a seed (fast), fades outside it (slower; faster where the air is dry); rewound time heals
   let heal = 1.0 + 6.0 * tm.y;
   let adt = abs(dt);
-  let rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
+  rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   f += (t - f) * rate;
-  f = mix(f, t, max(max(rim, CP.b.w), step(U.b.w, 8.0)));
-  // the air box's steam and cloud
-  f = max(f, min(1.6 * c.y, 1.5));
+  // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
+  let sh = CP.d.zw;
+  let fresh = (sh.x > 0.0 && rel.x > VOL_SPAN * 0.5 - sh.x - VOL_CELL) || (sh.x < 0.0 && rel.x < -VOL_SPAN * 0.5 - sh.x + VOL_CELL)
+           || (sh.y > 0.0 && rel.y > VOL_SPAN * 0.5 - sh.y - VOL_CELL) || (sh.y < 0.0 && rel.y < -VOL_SPAN * 0.5 - sh.y + VOL_CELL);
+  f = mix(f, t, max(max(rim, CP.b.w), select(0.0, 1.0, fresh)));
+  // the powers that take cloud away where they stand: heat and flame burn the column over them (strong heat all of
+  // it), a wide freeze seeds it so it falls out, the black hole swallows what it winds in, the flyer parts it
+  var sink = holeK * 2.5;
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.d.z <= 0.0) { continue; }
+    let d = distance(p, b.p.xy);
+    if (b.p.w == 2.0) {
+      let k = areaOf(d, max(b.p.z * 3.0, 140.0)) * min(b.d.z / 60.0, 1.0) * select(1.0 - smoothstep(600.0, 1100.0, hag), 1.0, b.d.z > 200.0);
+      sink += 1.6 * k;
+    } else if (b.p.w == 5.0 && b.p.z >= 12.0) {
+      sink += 0.5 * areaOf(d, b.p.z * 1.3) * min(b.d.z, 1.0) * step(CP.b.y - 40.0, y);
+    }
+  }
+  let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
+  sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, distance(vec3f(p.x, y, p.y), eye))) * step(0.5, CP.c.w);
+  f *= exp(-adt * sink);
+  // the air box's steam and cloud: all of it under the clouds' base (steam, fog, a lift's cloud), above it only what
+  // it holds beyond the weather's own (its coarse cells condense at their own heights)
+  let cb = min(1.6 * c.y, 1.5);
+  f = max(f, select(cb, max(cb - t - 0.3, 0.0), y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
@@ -191,13 +237,14 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let sig = CP.c.x;
   let u1 = ldV(cell + vec3i(0, 0, 1)); let u2 = ldV(cell + vec3i(0, 0, 2)); let u3 = ldV(cell + vec3i(0, 0, 3));
   let dz1 = volDz(w + 1.0 / VOL_L); let dz2 = volDz(w + 2.0 / VOL_L); let dz3 = volDz(w + 3.0 / VOL_L);
-  let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + u3.r * dz3) + 0.5 * f * sig * dz + 0.6 * murk * dz * sig, OD_MAX);
+  let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * f * sig * dz + 0.6 * murk * dz * sig, OD_MAX);
   let L = 72.0;
   let sd = U.sun.xyz;
   let sp = vec3f((ax + sd.xz * L) / VOL_SPAN, clamp(volW(y + sd.y * L, y0), 0.5 / VOL_L, 1.0 - 0.5 / VOL_L));
   let s = select(textureSampleLevel(tV, sRep, sp, 0.0), vec4f(0.0), y + sd.y * L > y0 + VOL_H);
   let odS = min(OD_MAX * s.b + 0.5 * (f + 2.0 * s.r) * sig * L + 0.6 * murk * sig * L, OD_MAX);
   let dith = (hashC(cell, u32(U.b.w)) - 0.5) / 255.0;
-  textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, odS / OD_MAX, odK / OD_MAX));
+  let dith2 = (hashC(cell, u32(U.b.w) + 7919u) - 0.5) / 255.0;
+  textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, odS / OD_MAX + dith2, odK / OD_MAX - dith2));
 }
 `;

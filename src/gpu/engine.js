@@ -19,7 +19,7 @@ import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_MARCH, CLOUD_MARCH_MARKS, CLOUD_RESOLVE, CLOUD_SHADOW, CLOUD_SHADOW_MARKS, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
-import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE } from './wgsl/cloudbody.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, oldClouds } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -32,7 +32,7 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 export const CLOUD_STEPS = [30, 22, 15, 10];
 // (the new clouds: steps through the band the clouds stand in, by the same knob; the murk and the far sky take 4 and 8
 // more, and the inside of a body takes no noise read)
-export const VOL_STEPS = [24, 18, 14, 10];
+export const VOL_STEPS = [18, 14, 12, 10];
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -280,7 +280,7 @@ export class Engine {
     ]);
     // the new clouds (clouds-new): the march through the cloud body and its shadow; the old march stays behind
     // ?oldclouds until the new ones are finished (then it goes, whole)
-    this.cloudMode = typeof location !== 'undefined' && /[?&]oldclouds(&|=|$)/.test(location.search || '') ? 'old' : 'new';
+    this.cloudMode = oldClouds() ? 'old' : 'new';
     this.lVol = layout(device, 'cloud body march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d')]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
@@ -290,6 +290,7 @@ export class Engine {
       renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
     ]);
     this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0];
+    this._volFresh = 4; this._volShift = [0, 0, 0];     // (frames left to set every cell afresh; the window's last move, frames left)
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     this.skyFx = { storm: new Float32Array(4), whirl: new Float32Array(4), push: new Float32Array(4), lag: new Float32Array(4) };
@@ -618,6 +619,7 @@ export class Engine {
     this.plants.reload(map.plants);
     this.flowers.shift(dx, dz);
     this.folk.shift(dx, dz);
+    if (this._volShift) { this._volShift[0] = dx; this._volShift[1] = dz; this._volShift[2] = 4; }
   }
 
   // The clouds' and the sky's uniforms (F.sky, see the list at the top of wgsl/clouds.js), and the history's own.
@@ -726,11 +728,13 @@ export class Engine {
     const gm = this.groundMean, base = gm + CLOUD_BASE + (cl.baseK || 0), y0 = gm - VOL_UNDER;
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
-    cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this._volFresh ? 0 : 1;
-    cp[8] = 0.02; cp[9] = this._driftV[0]; cp[10] = this._driftV[1];
+    cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this._volFresh > 0 ? 1 : 0;
+    cp[8] = 0.03; cp[9] = this._driftV[0]; cp[10] = this._driftV[1]; cp[11] = scene.player && scene.player.flying ? 1 : 0;
     cp[12] = mod(wx - dr[0], 32768); cp[13] = mod(wz - dr[1], 32768);
+    const ms = this._volShift; cp[14] = ms[2] > 0 ? ms[0] : 0; cp[15] = ms[2] > 0 ? ms[1] : 0;
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
-    this._volFresh = true;
+    if (this._volFresh > 0) this._volFresh--;
+    if (ms[2] > 0) ms[2]--;
     this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40); this.cloudBand[1] = Math.min(y0 + VOL_H, base + sd.highest + 60);
   }
 
@@ -741,6 +745,9 @@ export class Engine {
     const fx = this.skyFx; fx.storm.fill(0); fx.whirl.fill(0); fx.push.fill(0); fx.lag.fill(0);
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
     if (this._shadowRef) this._shadowRef.ok = false;
+    // (the cloud body: the weather's seeds worked out afresh, every cell set to what they want over the next 4 frames)
+    if (this.cloudSeeds) this.cloudSeeds.reset();
+    this._volFresh = 4;
   }
 
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds

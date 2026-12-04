@@ -69,9 +69,10 @@ export class CloudSeeds {
     const L = REGION_L, c = SEED_PERIOD / L, fx = x / c, fz = z / c, i = Math.floor(fx), j = Math.floor(fz);
     let u = fx - i, v = fz - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
     const tt = this.clock / REGION_T, n = Math.floor(tt); let w = tt - n; w = w * w * (3 - 2 * w);
-    const at = (a, b) => { const p = mod(a, L), q = mod(b, L); return seedHash(p, q, n, 7 + k) * (1 - w) + seedHash(p, q, n + 1, 7 + k) * w; };
-    return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+    return (this._at2(i, j, n, w, k) * (1 - u) + this._at2(i + 1, j, n, w, k) * u) * (1 - v) + (this._at2(i, j + 1, n, w, k) * (1 - u) + this._at2(i + 1, j + 1, n, w, k) * u) * v;
   }
+  // (a corner of the slow noise, eased between two of its steps; a method, not a closure: no garbage each frame)
+  _at2(a, b, n, w, k) { const L = REGION_L, p = mod(a, L), q = mod(b, L); return seedHash(p, q, n, 7 + k) * (1 - w) + seedHash(p, q, n + 1, 7 + k) * w; }
 
   // Works one seed out afresh from the weather, its own life, the storms and the powers' marks.
   one(q) {
