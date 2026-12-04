@@ -430,7 +430,7 @@ function frame(t, interval) {
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
   const moveTo = (x, z, how) => {
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
-    leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z;
+    if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw); player.vx = vx; player.vy = vy; player.vz = vz;
     if (flying) { player.flying = true; player.onGround = false; }       // (a flyer keeps flying)
