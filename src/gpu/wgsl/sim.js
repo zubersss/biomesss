@@ -2454,11 +2454,17 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
     vel *= exp(-dt * 1.1);
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
+    // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
+    // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
+    // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean
+    // level has almost no restoring force, so any imbalance carried it onto one stop or the other)
     let pDrop = min(rain * 900.0, 0.05) * dt * 30.0;
-    let drop = step(1.0 - pDrop, hashf(q + U.a.y * 7.13));
-    // (a drop pushes its cell down and the rest of the water is lifted by as much on average: pushed one way only,
-    // rain pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings)
-    vel -= (drop - pDrop) * 0.5;
+    if (pDrop > 0.0) {
+      let tq = q + U.a.y * 7.13; let th = 1.0 - pDrop;
+      let drop = step(th, hashf(tq));
+      let around = step(th, hashf(tq + vec2f(CELL, 0.0))) + step(th, hashf(tq - vec2f(CELL, 0.0))) + step(th, hashf(tq + vec2f(0.0, CELL))) + step(th, hashf(tq - vec2f(0.0, CELL)));
+      vel -= (drop - 0.25 * around) * 0.5;
+    }
     // (the wind raises short crests that lie across it and run down wind, bigger over open water, not a random fizz)
     let crest = sin(dot(q - U.fine.xy * ${FINE_CELL}, wnd2 / max(wind, 0.1)) * 5.2 - U.a.y * 10.1 + 4.0 * vnoise(q * 0.45));
     vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;
