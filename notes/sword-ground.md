@@ -144,3 +144,21 @@ Work in progress: this file is written as the work goes.
   expects 1.1 m for a default One Line), 0.55 m on average along the band, and it is still there at 12 s (the
   software GPU is too slow for 30 s in a test's time: `&sandlong` runs to 30 s). Pieces of the slit whose rim is not
   loose (firm or damp ground) keep their walls, as the design says.
+
+## Later: LOD over cuts (a separate small package, agreed with the coordinator)
+
+The land's mesh is chosen by distance (terrainlod.js) and its vertex shader (LOD_WGSL, part of the terrain's hot
+vertex stage) slides each piece's odd vertices onto the coarser grid by the same distance. Seen from the air, the
+coarse pieces round a carved cut (2 to 16 m between vertices) sample the carved floor and sag into the hole past the
+drawn rim: a square bevel round a Sky Piercer from 30 m up, teeth along a Heaven Splitter from 300 m. Inside a carved
+cleft the same coarse pieces show above the rim lines. The fields and the faces are exact; this is the land's mesh.
+The fix, kept small:
+- a "held fine" bit in each piece's inst.w (next to the edges) that sets the morph to 0 in lodMorph: one select, no
+  loop, no new read;
+- on the CPU, select() forces the nodes that overlap a live carved record's box (LINE or SHAFT with half >= 6.5 m,
+  and LEVEL caps) one or two levels finer than distance gives, capped (say 256 extra pieces), the records' boxes from
+  engine.cuts (counted once a frame from sword.records when gen changes);
+- borders stepped one level at a time (a forced node's neighbours at most one level coarser, with their facing edges
+  held as today), so no crack;
+- measured: the terrain's vertex and fragment time (still-ab and the stage timer) before and after with no cut (must be
+  identical: no bit set), triangles and draws from 300 m with no cut and with a whole-map line.
