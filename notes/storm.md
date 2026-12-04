@@ -138,3 +138,14 @@ The whole-map storm costs what the whole-map wind and a whole-map rain cost: its
 window (the wind is already wide), and its rain wets every tile, so the water stages run everywhere while it rains
 (the Water's whole-map rain does the same). Risk for the phone: a storm lives up to two minutes, so these costs last
 as long; the governor's simulation and particle knobs shed them as for the wind and the rain (no new knob).
+
+## Review of the diff (one adversarial reviewer, code only)
+
+- Fixed: starting a slide (chain lightning) within half a second of pressing ended a living storm when three stood
+  (the new storm evicted one, then was dropped as the start of a chain): the one it ends is now kept aside and comes
+  back with its gusts (tested). The "start of a slide" test now counts real seconds held (`heldT`), not the storm's
+  own clock, which crawls in slowed or stopped time. `shift()` no longer moves empty slots (an empty slot is all 0).
+- Known, left: three storms let go hold three of the seven pulse slots for their gusts, so many bolts at once (each
+  takes two pulses) cut each other's flashes and rings short sooner; their gusts count against the simulation's
+  four driven winds and the sky's four pushes (a fifth wind let go is not felt). `timeAt()` returns a small object,
+  now once per storm per frame too (as the pulses already do).

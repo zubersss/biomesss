@@ -242,6 +242,11 @@ P.reset(); at(500, 470);
   check('a storm that had only just begun when the thumb slid is gone: it was the start of a chain', P.form === 'Chain lightning' && storms().length === 0, { form: P.form, st: storms() });
   letGo(); }
 P.reset();
+{ for (const x of [300, 600, 900]) { at(x, 470); press(LIGHTNING, 0.4); keep(1000); letGo(); }
+  const before = storms().map(q => Math.round(q.x)).join(); at(1200, 470); press(LIGHTNING, 0.4); keep(300); input.cast.hasDir = true; input.cast.dx = 0; input.cast.dy = 1; keep(300);
+  const after = storms().map(q => Math.round(q.x)).join(); input.cast.hasDir = false; letGo(); idle(2);
+  check('... and with three storms up, the one it would have ended comes back (with its gusts)', after === before && storms().length === 3 && gusts().length === 3, { before, after, g: gusts().length }); at(500, 470); }
+P.reset();
 idle(30);
 { const h = tap(LIGHTNING), strike = pulses().find(b => b.kind === 6), ring = pulses().find(b => b.kind === 15);
   check('lightning tapped: one bolt, drawn, with a strike that heats the ground', h === 'Bolt' && P.bolts[3] > 0 && strike && strike.x === 500 && strike.z === 470 && P.tapped === LIGHTNING, pulses());

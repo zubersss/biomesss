@@ -149,7 +149,7 @@ export class Powers {
     this._next = 0;                           // seconds until the next puff of mist
     // the storms (see STORM): as the sky and the simulation are told them; the storms themselves, oldest first; the
     // one being held
-    this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS); this._storms = []; this._held = null;
+    this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS); this._storms = []; this._held = null; this._aside = null;
     this.skyWind = null;                      // the weather's own wind, m/s: () => [x, z] (the game sets this): storms drift with it
     this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
@@ -168,14 +168,14 @@ export class Powers {
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
     for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder, ...this._storms]) { o.x -= dx; o.z -= dz; }
-    for (let i = 0; i < STORM_SLOTS; i++) { this.storms[i * STORM_FLOATS] -= dx; this.storms[i * STORM_FLOATS + 1] -= dz; }
+    if (this._aside) { this._aside.st.x -= dx; this._aside.st.z -= dz; }
     if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
   }
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
-    this._storms.length = 0; this._held = null; this.storms.fill(0);
+    this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0);
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
   }
@@ -283,20 +283,24 @@ export class Powers {
       if (st.whole !== whole) continue;
       if (whole || (hyp(st.x - x, st.z - z) < 0.5 * Math.max(st.r, r) && r < 2 * st.r && st.r < 2 * r)) { st.held = true; this._endGust(st); return st; }
     }
-    if (L.length >= STORM.most) { let k = 0; for (let j = 1; j < L.length; j++) if (L[j].left < L[k].left) k = j; this._endGust(L[k]); L.splice(k, 1); }
+    // (the one it ends is kept aside until the new one is sure: if the thumb slides at once, the new one was the start
+    // of a chain and is dropped, and the old one comes back)
+    this._aside = null;
+    if (L.length >= STORM.most) { let k = 0; for (let j = 1; j < L.length; j++) if (L[j].left < L[k].left) k = j; this._endGust(L[k]); this._aside = { st: L[k], at: k }; L.splice(k, 1); }
     // (s: its strength now; top: the strength it was let go with; left, T: seconds of life left, and its whole life,
     // once let go; next: seconds to its next bolt; t: the clock of its gusts; p: the pulse that carries its gusts
     // once let go)
-    const st = { x, z, r, whole, s: STORM.low, top: STORM.low, age: 0, left: 1, T: 0, held: true, next: 0.15, t: rnd() * 20, p: null };
+    const st = { x, z, r, whole, s: STORM.low, top: STORM.low, age: 0, heldT: 0, left: 1, T: 0, held: true, next: 0.15, t: rnd() * 20, p: null };
     L.push(st);
     return st;
   }
   _endGust(st) { if (st.p) { st.p.t = 0; st.p = null; } }
   // Every storm ends at once, its gusts with it (the benchmark, as it moves to its next place: a storm let go there
   // would otherwise strike and gust on into the next minutes of the run, which the old lightning never did)
-  endStorms() { for (const st of this._storms) this._endGust(st); this._storms.length = 0; this._held = null; this.storms.fill(0); }
+  endStorms() { for (const st of this._storms) this._endGust(st); this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); }
   // Let go, a storm lives on by itself, the longer the stronger it was built.
   _letGo(st) {
+    if (st.heldT >= 0.5) this._aside = null;
     st.held = false; st.top = st.s;
     st.T = st.left = stormLife(st.s);
     if (this._held === st) this._held = null;
@@ -606,7 +610,7 @@ export class Powers {
           // map's (or a sized one) taken hold of: there is never more than one over the whole map)
           if (this._held && this._held.whole !== whole) this._letGo(this._held);
           const st = this._held || (this._held = this._storm(mx, mz, R, whole)), k = Math.min(1, dt * 3); st.x += (mx - st.x) * k; st.z += (mz - st.z) * k; st.r += (R - st.r) * k;
-          st.s = Math.min(1, st.s + dt * (1 - STORM.low) / STORM.build);
+          st.s = Math.min(1, st.s + dt * (1 - STORM.low) / STORM.build); st.heldT += dt;      // (heldT: real seconds held)
           this.charge = st.s;
         }
       } else if (i === MIST) {
@@ -715,7 +719,10 @@ export class Powers {
     // that had only just begun when the thumb slid was the start of a slide, and is gone
     if (this._held && !storming) {
       const st = this._held;
-      if (c.down && st.T === 0 && st.age < 0.5) { this._storms.splice(this._storms.indexOf(st), 1); this._held = null; } else this._letGo(st);
+      if (c.down && st.T === 0 && st.heldT < 0.5) {
+        this._storms.splice(this._storms.indexOf(st), 1); this._held = null;
+        const a = this._aside; if (a) { this._storms.splice(Math.min(a.at, this._storms.length), 0, a.st); this._aside = null; }
+      } else this._letGo(st);
     }
     this._stormsStep(dt, player, mapSize);
     // taps, strikes, rings and winds let go ring on and fade, at the pace time runs where each is (a stop of time
