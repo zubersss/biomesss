@@ -2,7 +2,28 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~18:50 UTC): THE SWORD IS IN THE MAIN LINK (build 774, dc14e80; deployment 8294520429 success)
+## NOW (2026-12-04 ~19:50 UTC): build 810 in the main link (3d98545; deployment 8295321124 success); clouds being swept
+- The phone (build 801) refused the Sword's cut faces and lids, vertex stage only. Build 808 (e9c487e, split by kind)
+  showed only the LINES group refused ("faces vs: F- L- S+ C+ A+ b- v- f+ | lids vs: F- L- S+ C+ b- v- f+"): shafts,
+  caps, arcs and edges build. Build 810 merges -sword-checks a7d6627: the lines' faces and lids each try L0 (as 808) ->
+  L1 (no struct Line) -> L2 (nearest-cell heights) -> L3 (no mitres or liners) at load and keep the first that builds;
+  the note names the forms ("lines faces: L0- L1+ | lids: ..."). Load check on 8107: every pipeline built, no notes,
+  16/16. Waiting on the owner's phone note. Looks (child, software GPU): L1 = 801; L2 moves the lip outline a few px up
+  close; L3 loses the liners inside a cleft (plainer but clearly a cut).
+- Research wf_9a5d0678-d89 (SPIR-V of every face form vs six vertex shaders that build on the phone): the colour line
+  stage has no unique instruction form, so likely a size/combination limit in the line branch (the L chain bisects it);
+  the lid's liner block alone had bool OpSelect and FSign. -sword-checks cfd4298 rewrites those exactly and makes
+  facesCode throw on any edit that finds nothing: NOT merged yet (waiting on the phone's 810 note). Next forms if L0-L3
+  all fail: a fused surf (4 taps not 8), flip helpers returning f32. Dumps and tools: scratchpad/spv/.
+- Clouds (-clouds-thin, scratchpad/wt-thin, 8105): sweep 1 (thin/sw-*.png): 190 vs 140 barely differs from the ground;
+  extinction 0.07 makes the overhead cloud a solid body with a grey underside (0.03 a ghost). Near the eye the clouds
+  read as see-through smoke: the in-cloud thinning (eyeIn: nearThin and the sigma cap). New knob CLOUD_NEAR (0..1, R.slab.y,
+  engine.cloudNear, ?cloudnear=): 0 = the old ghost, 1 = full density. Sweep 2 (thin/s2/) runs 140:0.07 at near 0, 0.5,
+  0.85 and 105:0.07:0.5. Then pick, commit, merge dev in, check, publish.
+- The child (session_01R5BrhzAt8gpaN9QZSziWuL, -sword-checks) runs: ?cutsrefuse=L0, sword-play, desert rehearsal,
+  place-change ?cut, idle cost.
+
+## EARLIER (2026-12-04 ~18:50 UTC): THE SWORD IS IN THE MAIN LINK (build 774, dc14e80; deployment 8294520429 success)
 - **19:06 UTC: portals published too: build 801 (717d999; deployment 8294878786 success).** space-portals 8a05940
   merged (conflicts: knobs both, stopwatch slots sword nS+8 / portal nS+9, main.js both). Load check: faces, lids,
   light, portal built, no notes. The portals session now runs the Sword's skipped checks on -sword-checks (from 717d999).
