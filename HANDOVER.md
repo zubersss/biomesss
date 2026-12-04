@@ -2,7 +2,18 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~17:05 UTC): the clouds are back with the coordinator (handover withdrawn)
+## NOW (2026-12-04 ~17:30 UTC): SWORD FIRST (the owner), clouds paused
+- The owner: "just focus on finishing up the sword first before the clouds give me the link when its done then continue
+  working on everything else". The Sword test copy crashed on the phone ('cut lids' VK_ERROR_UNKNOWN on Adreno 740):
+  42c4e4f leaves a refused face pipeline out (allSettled + per-stage diagnosis to engine.gpuNotes, shown 30 s) and
+  works the dither out by bits; republished as /sword/ build 764 (deployment 8292576482). Unknown yet whether the phone
+  still refuses it.
+- Workflow wf_1753f372-754 (sword-finish): house (look-1) then minors (look-5, 4, 2, 3) in scratchpad/wt-sw-house
+  (-sword-house, 8106); checks (no-compile with cuts, sword-cost, place-change, rehearsals x3, costs, every ability) on
+  wt-swmerge 42c4e4f (8104); sceptic. Then: merge -sword-house -> -sword-all -> dev, publish, owner gets the main link.
+- Clouds paused: -clouds-thin 59e01b9 (base 140, extinction 0.045); the sweep was stopped before pictures.
+
+## EARLIER (2026-12-04 ~17:05 UTC): the clouds are back with the coordinator (handover withdrawn)
 - **Sword test copy published (17:25 UTC):** https://zubersss.github.io/biomesss/sword/ = sword-all e4e5595 (build 763),
   via tools/publish-preview.sh (publish.sh now keeps gh-pages folders the build has not). Deployment 8292386925 success.
   The ground checks on e4e5595 (sword-cuts.js scn=checks, 8104): allOk (lakeCut 5.87 m, raised liner 0 near/30 far,
