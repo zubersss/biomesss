@@ -313,7 +313,6 @@ const FACES_VS = lid => /* wgsl */`
     let capA = (o.flags & (F_JOIN_A | F_INFINITE)) == 0u && u0 <= 1e-3;
     let capB = (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u && u1 >= o.L - 1e-3;
     let li = hd - 4.25;
-    var liner = li;
     ${lid ? `
     if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; } }
     else if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; }
@@ -322,7 +321,7 @@ const FACES_VS = lid => /* wgsl */`
       // the long liners, back to back, at |w| = half - 4.25 (or just past the eye where it stands in the band)
       let s = select(-1.0, 1.0, q <= 2);
       var lw = li;
-      if (pc.b.z != 0.0 && sign(pc.b.z) == s) { lw = abs(pc.b.z); }
+      if (pc.b.z * s > 0.0) { lw = abs(pc.b.z); }      // (s is exactly -1 or +1: no sign(), no bool compare)
       w0 = s * lw; w1 = w0; face = W_LINER; side = s;
       ua = select(u0, max(u0, 4.25), (o.flags & (F_JOIN_A | F_INFINITE)) == 0u);
       ub = select(u1, min(u1, o.L - 4.25), (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u);
@@ -331,7 +330,8 @@ const FACES_VS = lid => /* wgsl */`
     } else if (o.carved && q <= 8) {
       // the end liners, 4.25 m in from each end that has a cap
       let atA = q <= 6; let ue = select(o.L - 4.25, 4.25, atA);
-      let has = select((o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u, (o.flags & (F_JOIN_A | F_INFINITE)) == 0u, atA) && ue >= u0 && ue < u1;
+      let capMask = select(F_JOIN_B | F_INFINITE | F_RAY, F_JOIN_A | F_INFINITE, atA);      // (a u32 select, not a bool one)
+      let has = (o.flags & capMask) == 0u && ue >= u0 && ue < u1;
       if (has) { face = W_LINER; ua = ue; ub = ue; w0 = li; w1 = -li; n = vec3f(o.t.x, 0.0, o.t.y) * select(-1.0, 1.0, (q & 1) == 0); }
     } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; if (pc.b.w != 0.0) { w0 = -hd + 0.05; w1 = hd - 0.05; } }
     /*N>*/
@@ -561,39 +561,55 @@ fn standing(v : VOut) -> f32 {
 // while loading: see Cuts._diagnose). kinds: the piece kinds whose branch the vertex stage keeps, any of 'L' (lines),
 // 'S' (shafts), 'C' (level caps), 'A' (a level cut's arcs and edges; the colour faces only); u32: struct Line's two
 // flags as u32, not bool; local: the vertex stage's output a local variable, not a private one written by helpers.
+// (every edit must find what it edits, or this throws while loading: a later change to the shaders cannot quietly
+// leave a form as it was. one: a plain string or a regex that must match once; all: a regex that must match at least once)
+function one(s, from, to, what) {
+  const n = typeof from === 'string' ? s.split(from).length - 1 : (s.match(new RegExp(from.source, 'g')) || []).length;
+  if (n !== 1) throw new Error(`facesCode: ${what}: ${n} matches, 1 wanted`);
+  return s.replace(from, to);
+}
+function all(s, re, to, what) {
+  if (!re.global) throw new Error('facesCode: ' + what + ': not a global regex');
+  if (!(s.match(re) || []).length) throw new Error(`facesCode: ${what}: no match`);
+  return s.replace(re, to);
+}
+const region = k => new RegExp('/\\*<' + k + '\\*/[\\s\\S]*?/\\*' + k + '>\\*/');
 export function facesCode(lid, { kinds = 'LSCA', u32 = false, local = false, line = 0 } = {}) {
   let s = lid ? FACES_LID : FACES_COLOR;
-  for (const k of 'LSCA') if (!kinds.includes(k)) s = s.replace(new RegExp('/\\*<' + k + '\\*/[\\s\\S]*?/\\*' + k + '>\\*/'), '');
+  for (const k of 'LSCA') if (!kinds.includes(k) && (lid ? k !== 'A' : true)) s = one(s, region(k), '', 'kind ' + k);
   if (line > 0) {
     // the lines' branch in a plainer form: L1 no struct Line (its fields plain locals, P and the floor with plain
     // arguments); L2 also each height read once at the nearest cell, not bilinear; L3 also without mitres and liners
-    s = s.replace(/\/\*<L\*\/[\s\S]*?\/\*L>\*\//, br => {
-      let b = br.replace('let o = lineOf(ri);', `let r0l = rec(ri, 0); let r1l = rec(ri, 1); let r2l = rec(ri, 2);
+    if (!kinds.includes('L')) throw new Error('facesCode: a line form without the lines');
+    const m = s.match(region('L')); let b = m[0];
+    b = one(b, 'let o = lineOf(ri);', `let r0l = rec(ri, 0); let r1l = rec(ri, 1); let r2l = rec(ri, 2);
     let oA = r0l.xy; let od = r0l.zw - r0l.xy; let oL = max(length(od), 1e-4); let ot = od / oL; let ol = vec2f(ot.y, -ot.x);
     let ohalf = r1l.x; let odepth = r1l.y; let oa0 = r2l.w; let oflags = u32(r2l.x + 0.5);
-    let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`);
-      b = b.replace(/floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m, u, a, c) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a}, ${c})`);
-      b = b.replace(/\bP\(o, /g, 'Pl(oA, ot, ol, ');
-      b = b.replace(/\bo\.carved\b/g, '(ocarved != 0u)').replace(/\bo\.void_\b/g, '(ovoid != 0u)');
-      b = b.replace(/\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, 'o$1');
-      if (line >= 2) {
-        b = b.replace(/\bsurf\(/g, 'surfN(').replace(/floorAtL\(/g, 'floorAtN(')
-          .replace(/fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`);
-      }
-      if (line >= 3) b = b.replace(/\/\*<M\*\/[\s\S]*?\/\*M>\*\//, '').replace(/\/\*<N\*\/[\s\S]*?\/\*N>\*\//, '');
-      return b;
-    });
+    let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`, 'lineOf');
+    b = all(b, /floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m0, u, a1, c1) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a1}, ${c1})`, 'floorAt');
+    b = all(b, /\bP\(o, /g, 'Pl(oA, ot, ol, ', 'P(o');
+    b = all(b, /\bo\.carved\b/g, '(ocarved != 0u)', 'o.carved');
+    b = all(b, /\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, 'o$1', 'o.fields');
+    if (/\bo\.\w/.test(b) || /\blineOf\(/.test(b)) throw new Error('facesCode: struct Line still used in a line form');
+    if (line >= 2) {
+      b = all(b, /\bsurf\(/g, 'surfN(', 'surf');
+      b = all(b, /floorAtL\(/g, 'floorAtN(', 'floorAtL');
+      b = all(b, /fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m0, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`, 'fieldBilinear');
+    }
+    if (line >= 3) { b = one(b, region('M'), '', 'mitres'); if (lid) b = one(b, region('N'), '', 'liners'); }
+    s = s.replace(m[0], () => b);
   }
   if (u32) {
-    s = s.replace('carved : bool, void_ : bool }', 'carved : u32, void_ : u32 }')
-      .replace('o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;',
-        'o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);')
-      .replace(/o\.(carved|void_)(?!\s*=[^=])/g, '(o.$1 != 0u)');
+    s = one(s, 'carved : bool, void_ : bool }', 'carved : u32, void_ : u32 }', 'Line bools');
+    s = one(s, 'o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;',
+      'o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);', 'Line flags set');
+    s = all(s, /o\.(carved|void_)(?!\s*=[^=])/g, '(o.$1 != 0u)', 'Line flags used');
   }
   if (local) {
-    s = s.replace('var<private> vo : VOut;\n', '').replace('var<private> quadN : vec3f;\n', '')
-      .replace('fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }', 'fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }')
-      .replace('-> VOut {\n  let pc = pieces[ii];', '-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];');
+    s = one(s, 'var<private> vo : VOut;\n', '', 'private vo');
+    s = one(s, 'var<private> quadN : vec3f;\n', '', 'quadN');
+    s = one(s, 'fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }', 'fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }', 'emit');
+    s = one(s, '-> VOut {\n  let pc = pieces[ii];', '-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];', 'local vo');
   }
   return s;
 }
