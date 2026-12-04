@@ -9,7 +9,7 @@ const only = (prm.get('views') || '').split(',').filter(Boolean);
 const sizes = (prm.get('sizes') || '50,300,1500,whole').split(',');
 const fly = +(prm.get('fly') || 0);
 const WIND = 0, FIRE = 1, ICE = 4, MIST = 6, TIME = 8;
-const areaFor = s => s === 'whole' ? 1 : 0.95 * Math.log(+s / 4) / Math.log(375);
+const areaFor = s => s === 'whole' ? 1 : 0.95 * Math.min(Math.log(+s / 4) / Math.log(375), 0.999);   // (1500 m: just under the whole map)
 const [sx, sz] = g.map.meta.start, yaw = +(prm.get('yaw') || g.map.meta.startYaw || 0.785);
 const aim = { x: sx + Math.sin(yaw) * 40, y: 0, z: sz - Math.cos(yaw) * 40 }; aim.y = g.map.solidAt(aim.x, aim.z);
 const idle = { sel: 0, area: 0, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false } };
