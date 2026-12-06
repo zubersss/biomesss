@@ -6,6 +6,7 @@
 //        build's own; clock: the sky's clock put there (s) for this set: its weather systems are other ones every
 //        900 s, so the start has another sky over it (a clearer or a cloudier one)
 //   shots=h (the start, a little over the horizon), p (as play starts: pitch +0.22), u (looking up), s (toward the sun),
+//        b (standing right under the nearest cloud, looking up),
 //        fNNN (flying NNN m over the ground, level), aNNN (the same, looking down), gNNN (the same, level, the sun
 //        behind: the clouds' lit sides), tNNN (level, toward the sun: their shaded sides), x:z (standing at that spot of the
 //        window, looking where the start looks), mNNN (flying NNN m up, level, the camera turning 1.1 degrees and going
@@ -18,7 +19,9 @@
 //   levels=1    the cost at each of the governor's four cloud levels in turn (the pictures stay at the address' level)
 //   sun=deg     the sun put that many degrees over the horizon (a morning or evening light: g.setSun)
 //   heap=0.97&least=0.8&fill=0.2&deck=0.55:1&wide=0.42:0.2&deckup=70&swing=0.35   the seeds' own figures
-//        (gpu/cloudseeds.js: heapMax, least, fill, deckShare, wide, deckUp, swing)
+//        (gpu/cloudseeds.js: heapMax, least, fill, deckShare, wide, deckUp, swing; and puffs=0.45&small=80:20&
+//        big=110:60&low=60:130: the share of small puffs, a puff's and a heap's radius, m (least and spread), and
+//        their thickness, m (least and most))
 //   cloudy=x    the day's cloudiness held at x (the weather's clock turns it between about 0.30 and 0.54 in the
 //               prairie, to 0.74 in a squall)
 //   flick=N     N more pictures two frames apart in each view (name-kN): what changes from one to the next is the
@@ -47,7 +50,11 @@ const tune = () => { const sd = E.cloudSeeds; if (!sd) return;
   if (prm.get('fill')) sd.fill = +prm.get('fill');
   if (prm.get('wide')) sd.wide = prm.get('wide').split(':').map(Number);
   if (prm.get('deckup')) sd.deckUp = +prm.get('deckup');
-  if (prm.get('swing')) sd.swing = +prm.get('swing'); };
+  if (prm.get('swing')) sd.swing = +prm.get('swing');
+  if (prm.get('small')) sd.small = prm.get('small').split(':').map(Number);
+  if (prm.get('big')) sd.big = prm.get('big').split(':').map(Number);
+  if (prm.get('puffs')) sd.puffs = +prm.get('puffs');
+  if (prm.get('low')) sd.low = prm.get('low').split(':').map(Number); };
 const sd = g.scene.sky.sunDir, sunYaw = Math.atan2(sd[0], -sd[2]);
 const buf = dev.createBuffer({ size: N * 4 * N * L, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 const read = async () => {
@@ -129,6 +136,8 @@ const cost = async n => {
 g.pause(true); await h.run(30);
 if (!prm.get('whole')) for (const st of ['sand and snow', 'ground state', 'water depth', 'water flux', 'flowers', 'particles', 'fine detail']) sim.off.add(st);
 const out = {}; const T0 = performance.now();
+// (the weather's wind where the game starts and how fast the clouds drift in it, m/s)
+out.drift = { wind: +Math.hypot(g.world.wind[0], g.world.wind[1]).toFixed(2), clouds: +Math.hypot(E._driftV[0], E._driftV[1]).toFixed(2), seeds: E.cloudSeeds ? E.cloudSeeds.data.length / 8 : 0 };
 { const gr = g.map.ground, a = []; for (let k = 0; k < gr.length; k += 37) a.push(gr[k]); a.sort((x, y) => x - y);
   const q = fr => Math.round(a[Math.min(a.length - 1, Math.floor(fr * a.length))]);
   out.land = { cloudsGround: Math.round(E.groundMean), p10: q(0.1), p50: q(0.5), p90: q(0.9), p99: q(0.99), max: q(1), size: g.map.size, sea: g.map.meta.seaLevel };
@@ -152,6 +161,7 @@ for (const [b, x, c, nr, tm, ck] of sets) {
     if (s === 'h') await stand(sx, sz, yaw0, -0.10);
     else if (s === 'p') await stand(sx, sz, yaw0, 0.22);
     else if (s === 'u') await stand(sx, sz, yaw0 + 1.2, -0.75);
+    else if (s === 'b') { const c = await cloudSpot(110); o['under'] = c ? c.map(Math.round) : 'no cloud 110 m up'; if (!c) continue; await stand(c[0], c[1], yaw0, -0.7); }
     else if (s === 's') await stand(sx, sz, sunYaw + 0.35, -0.08);
     else if (s[0] === 'f') await fly(+s.slice(1), yaw0, 0.05);
     else if (s[0] === 'a') await fly(+s.slice(1), yaw0, 0.45);

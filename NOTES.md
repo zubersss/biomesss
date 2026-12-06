@@ -3895,3 +3895,45 @@ walking people. Steps 2 (it lives), 3 (it answers the powers as a town) and 4 (i
 - **Not proven on the phone**: all of it. Above all the page's time with the streets full (the valve is there for
   it, and has only run in the node test), the hitch as the quarters wake on the way in, and whether the coarse
   figures at 45 m read as people at the phone's sharpness.
+
+## Clouds: small, separate, dense, 60 to 80 m up, slow (2026-12-06, the owner on build 885: "The clouds are too large and massive now just make them fly 80 meters to 60 meters off the ground make them slow down and make them denser")
+The record with the table of every figure, the pictures and what is left: `notes/clouds-small.md`, `notes/clouds-small/`.
+This is step A of three (B: the clouds as bodies the powers push, the Gather's thunderhead; C: one thing of its own
+for every other power): the look only.
+- **What was wrong.** The owner's screenshot (the desert, flying low): the whole sky one flat beige-grey sheet. The
+  play camera shows only the lowest 18 degrees of the sky, so what is seen is the clouds 200 m to 3 km off, from the
+  side; bodies kilometres wide and hundreds of metres tall on two levels hid every gap behind them. Reproduced on
+  build 885 before anything was changed (`notes/clouds-small/desert-fly-before-after.jpg`).
+- **What it is now.** One level of small clouds: 9216 seeds in cells of 224 m (were 1024 in cells of 672 m), about
+  seven cells in ten holding a cloud in every place, of two sorts mixed (puffs 160 to 200 m across on the map, heaps 220 to 340 m,
+  the solid body the middle two thirds), 60 to 130 m thick, each anywhere in its cell so that they stand in loose
+  twos and threes with blue between. Bases 60 to 80 m over each cloud's own land in every place (the layer's base
+  70 m; the places' own offsets, the desert's +10 m and the snow's -8 m, are gone). Denser and firmer: extinction
+  0.16 a metre (0.10), base and top fading over 20 and 30 m (34 and 50), the veil outside the skin cut (density from
+  a fill of 0.22, was 0.12), the lumps' reach 80 m (260 m joined small clouds into banks), and light from above
+  falling off faster inside a body so that a cloud 100 m thick has a grey base (`up` in shadeR: exp(-1.2 depth), was
+  0.35). Slower: the drift is three tenths of what it was (`CLOUD_DRIFT`): in the desert's wind of 6.7 m/s the
+  clouds went 12.2 m/s and go 3.7.
+- **Figures** (one run each on the shared rig at `&clouds=3`): the desert's near sky 48.4 % covered on build 885,
+  33.1 % now (prairie 41.3 %, snow 20.7 %: no cloud stands over its mountains); the mean sun on the desert's
+  ground 0.46 and 0.44. Cost, the desert, march / seed map / body / history in ms on the software GPU: the play
+  camera 45.5 / 6.0 / 80.7 / 26.6 on build 885 and 48.0 / 5.3 / 84.1 / 32.6 now; flying at 60 m 68.6 / 8.2 / 118.7 /
+  40.2 and 34.5 / 3.1 / 44.0 / 14.9 (inside build 885's lid a flyer's rays marched cloud all the way). Nothing was
+  added to a frame. Every unit test passes; the bare device reports 0 errors. `storm.js` and the benchmark's
+  rehearsals were not run by this step's builder (the coordinator runs them on the merged build).
+- **What it is not.** Each cloud stands 60 to 80 m over ITS OWN land, so from a high standpoint (the plateau the
+  desert opens on) the clouds over the lower ground ahead are at eye level and stand behind one another as a bank
+  with blue above; a flyer at 60 to 100 m is among them and sees them edge on. From flat ground (the prairie) they
+  are overhead and apart.
+- **Kept**: the seed map's column formula (the air aim's mirror reads the grid's size from `cloudseeds.js`; its test
+  now places its seeds by cell size, not by 672 m), `LIGHT_THIN`, the skin search, the blur and the running mean,
+  the steps per level. The work a step is the same: 128 seeds a step (a round of all of them takes 72 steps, was 8),
+  9 cells a texel of the seed map.
+- **Lessons.** (1) Cover is not the figure that decides: at 22 % near-sky cover the desert read "an empty sky and a
+  row of heaps on the horizon" from every low view, at 30 % it is a sky of clouds; the horizon is a band either
+  way, because bases at 70 m put every cloud beyond a kilometre within three degrees of it; and the share of cells
+  that hold a cloud must not follow the place's cover far (at nine cells in ten the prairie's clouds joined into
+  masses again). (2) A cloud under
+  about 150 m across is a faint blot at this volume's 48 m cells and the seed map's 84 m texels: "small" stops
+  there. (3) On this rig one picture run of five views takes 3 to 16 minutes by what else runs: a background
+  command that waits on another run must be given a time limit long enough for both, or it is stopped mid-run.

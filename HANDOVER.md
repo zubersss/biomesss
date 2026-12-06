@@ -56,6 +56,27 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - The first cloud workflow was stopped (its builder had spent five hours polishing a look the owner then rejected);
   its last round is commit 3289a71. The two helper sessions (grass, Gather) are idle and are not to be used.
 
+## NOW (2026-12-06, clouds, after build 885's "too large and massive"): small separate clouds 60 to 80 m up, slow; the powers' reactions wait
+- The owner on build 885: "The clouds are too large and massive now just make them fly 80 meters to 60 meters off
+  the ground make them slow down and make them denser with a lot more particle physics like 10x I want them to
+  interact with the wind if pushed against or pulled with I want gravity to gather them and turn them into a dark
+  thunder cloud and all the other powers to interact with them in some way". Then (17:50): "continue working on the
+  powers first then the clouds the clouds get pulled all over the sky by the gravity one rn fix that and finish the
+  new clouds after the powers".
+- STEP A, done (the look; record `notes/clouds-small.md`, pictures `notes/clouds-small/`): 9216 seeds in cells of
+  224 m, seven in ten holding a cloud, puffs and heaps mixed (the solid body 110 to 240 m across, 60 to 130 m
+  thick), one level, bases 60 to 80 m over each cloud's own land in every place, firmer and denser, drifting at
+  three tenths of the old speed. Every figure and where it lives is in the record's table.
+- STEPS B AND C WAIT until the powers are done (the owner's order). B: the clouds as bodies the powers push, the
+  Gather's dark thundercloud, cloud stuff as particles. C: one clear thing of its own for every other power. What
+  they start from is kept outside the repository, in the session's scratch folder `clouds/react/`: `B/` (the
+  bodies' physics with its unit test passing, the reader of the powers' brushes, the wisps, two scripts that put
+  them into the tree) and `wip/` (the earlier reactions mechanism as a patch against build 885). If that folder is
+  gone, the design is in `notes/clouds-small.md` under "Steps B and C".
+- Do not undo: the grid's size is read by the seed map's shader and by the air aim's mirror from `cloudseeds.js`
+  (one place); `ROUND` stays 128 seeds a step; a cloud under about 150 m across is a faint blot at this volume's
+  cells, so "smaller" stops here; the share of cells that hold a cloud must stay nearly flat across places.
+
 ## NOW (2026-12-06, clouds' look): another sky after "still horrible" on build 872 (published as build 881; its finish round as the build after it, see the main link's version.json)
 - What it is: no grain at the phone's lowest cloud level (a solid body is lit at its skin, a small blur before the
   history); streets of big low heaps on two levels with lanes between, the lanes along the sun's bearing (bases
