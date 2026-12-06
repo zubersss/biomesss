@@ -3568,3 +3568,63 @@ default branch, no commit pinned); no third-party code was cloned, installed, bu
   A page pinned in place (position: fixed, as the Samsung's is) never loses Safari's bars.
 - Sound on the iPhone follows the ring/silent switch (a page's sound is "ambient" there): silent mode = no game sound.
   Left so on purpose; `navigator.audioSession.type = 'playback'` would override it if the owner asks.
+
+## The grass out to 200 m (2026-12-06, owner: "there's a tuft of grass that follows you around instead of being on the whole map the grass should be visible from the whole map or whatever can render in your visual field up to 200 meters if you can manage")
+Details, numbers and pictures: notes/grass-far.md, notes/grass-far/.
+- **Why it was a tuft.** Blades were drawn only in one round field round the eye, 14 to 39 m by the plants knob (the
+  phone often sits low) and none from 22 m up; beyond, the painted ground was lit as level ground while blades catch
+  the low sun, so the field was a pale island on a darker lawn. And its middle moved a tile (7 m) at a time.
+- **Two rings beyond the near clumps** (flowers.js `RINGS`, wgsl/sim.js `GRASS_FAR`, `grassStage`): a tuft every
+  1.2 m to 46 m, then every 3.84 m to about 200 m ahead (185 m sideways). A tuft is a few broad blades standing for
+  all the clumps of its cell (far off, breadth stands in for number: a blade under a pixel wide only flickers);
+  where it stands is a hash of its world cell. Rings cross-fade into each other by height (no line), and ring 1
+  shrinks away over its last 50 m into the painted ground.
+- **Same stage, same form, same pipeline.** The rings are the near stage's own text with bigger cells, so a tuft
+  is gone where fire burnt or wind mowed (Gr), under water and ice, bends in a gale, takes the land's and clouds'
+  shadows and the haze, and keeps off village yards and fields. No new render pipeline; two more compute stages.
+- **The plants knob never shortens the rings** (the complaint was exactly its low levels): it picks tufts of fewer,
+  broader blades. Only the eye's height takes them away (ring 0 from 30 to 70 m up, ring 1 from 70 to 150 m).
+- **The painted ground agrees** (painted.js `canopy`): where it is tall grass it takes the blades' light (more sun
+  when the sun is low, the glow against the sun, less sky), fading out 300 to 900 m off. The prairie is warmer and
+  lighter near by in a low sun: a change of look, done so that the join cannot show.
+- **Nothing jumps**: every grass field's middle goes smoothly with the eye; the tiles under it step unseen
+  (tools/tests/grass-far-steady.js: no clump or tuft changes by more than 0.29 m of height per metre walked).
+- **Cost**: 30,000 to 47,000 triangles more (the picture is about 400,000), 4 to 14 draw calls, and compute about
+  three quarters of the near grass's. The picture pass could not be timed on the test GPU: the phone's Quick check
+  must say ('pass: picture'; the Costs benchmark's 'flowers and grass squares').
+- Rules for whoever changes it: a ring's cell must divide 384 m; its radius must stay half a tile under its square's
+  half width (the middle floats within the middle tile); thinning by leaving instances out saves nothing (they are
+  still handed to the GPU): give up blades instead; the Sim uniforms now end with `flora4` (storm.test.mjs).
+
+## The Gather, the strongest pull in the game (2026-12-06, owner: "work on the gather it should gather more things it doesn't feel powerful enough it should pull down and gather clouds as well and a bunch more for everything else")
+Details, tables and what the cloud code is handed: `notes/gather.md`; pictures in `notes/gather/`. The clouds are the
+coordinator's part and are not in this.
+- **What was weak** (measured first, `tools/tests/gather.js`): not the sand (a 50 m gather already heaped an 11 m
+  dune in 9 s) but everything else. It reached 65 m and no further however long it was held; the air stood still, so
+  nothing in the air came with it; water only mounded; flowers kept their roots; trees and houses stood.
+- **It builds for as long as it is held.** After the couple of seconds every power takes to come to its strength,
+  `powers.might` (0..1) grows for 7 s more: 2.2 times the pull (75 m/s2), twice the reach (50 m on the slider: 65 m,
+  then 130 m). The mark on the ground grows with the reach, the meter counts on to 220 %, the hint says "Great
+  gather", the hum deepens, the ground trembles. The brush carries `might` as its last number, and
+  `gatherReach` is one rule in `powers.js` and in the shader.
+- **What it takes now**, all through stages that already ran (no stage added, none widened): an inward, turning wind
+  (`gravAir`; 12 m/s at the most) that raises and carries dust, snow, leaves and embers and bends fire in; a middle
+  that bears up what is in its air and draws water up into it (`gatherCore`); flowers and grass laid flat and, past
+  45 m/s2, torn out; trees worked loose and, past 55 m/s2, felled; houses dragged apart; people and animals dragged
+  and fleeing from as far as it reaches; the Sword's cut pieces dragged (`Powers.pullAt`); mist and bolts from the
+  whole reach. Let go: what hung falls, the heap slumps, a ring of force runs out.
+- **The black hole is the far end of it**: 140 m of reach (was 46) and 150 m/s2 at its heart, more than the hardest
+  gather at every distance; the pit it leaves is the size it was.
+- **Guards kept** (NOTES "Glitch mountains"): no weightless middle (that built a spire once); the pull on sand is at
+  the old bounds, more comes because it comes from further; in the dry desert a great gather moved 35 000 m3 into
+  50 m and the window's sand was the same to the cubic metre before and after, no towers, the steepest step 1.9 m
+  after against 1.7 before. Near water the heap is wet and stands steeper (the lab's sea, 4.1 m a cell): wet sand
+  does; noted, not changed.
+- **Lessons**: (1) dust. The first version blew 16 m/s and bore dust thickly; the pictures showed a pale square
+  sheet laid on the dunes (the particles' birth square, edges and all). A mote lives seconds, so any birth chance
+  near a tenth a step fills every place there is: inside a gather's reach a mote of dust is now born at most once in
+  some eighty steps, and the wind is 12 m/s. (2) `tools/tests/lab-spikes.js` never handed the black hole to the
+  simulation (the game's loop does that, and the test pauses it): it does now. (3) On this rig a step of the real
+  places takes two seconds and a run twenty to thirty minutes: tune in the lab (`?place=lab`), prove in the places.
+- **Not proven on the phone**: the cost while a great gather is held (see the note's table: on the rig it is in line
+  with a lift), how the streams of petals and dust read at the phone's sharpness, the hum on its speaker.

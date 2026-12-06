@@ -754,6 +754,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   // wind or burnt, it is gone (the char shows).
   var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
+  var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
   {
     var gr = 0.0;
     if (winRead) {
@@ -805,7 +806,9 @@ fn grassPatch(p : vec2f) -> vec3f {
       }
       let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      c = mix(c, gc, smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y))));
+      let gWeight = smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
+      c = mix(c, gc, gWeight);
+      canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -1103,14 +1106,24 @@ fn grassPatch(p : vec2f) -> vec3f {
   lit *= 1.0 - 0.85 * (1.0 - smoothstep(0.16, 0.42, blob)) * step(F.player.y - ground, 30.0);
   let nl = dot(farSlope(n, v.nrm, dist), sunDir);
   let soft = mix(0.0, 0.22, max(sandCover, snow));                     // sand and snow take light a little past the edge
-  let direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
+  var direct = clamp((nl + soft) / (1.0 + soft), 0.0, 1.0) * lit;
+  // tall grass stands up into the light: its blades catch a low sun that only grazes the ground they stand on, glow
+  // when the sun is behind them, and see less of the sky. Lit as the clumps and tufts drawn blade by blade are
+  // (flowers.js), so that where those thin out and end the ground goes on in their colour. (Fading out some
+  // hundreds of metres off, where the land's own light and shade are the picture.)
+  var skyShare = 1.0;
+  if (canopy > 0.0) {
+    let through = pow(max(dot(-view, sunDir), 0.0), 2.0) * 0.9 * 0.3;
+    direct = mix(direct, (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * lit * 0.8, canopy);
+    skyShare = mix(1.0, 0.45, canopy);
+  }
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
   let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
-  var col = c * (sunC * direct * farS.y + (skyL + bounce) * open * farS.x);
+  var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);

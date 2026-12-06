@@ -62,7 +62,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN } from './villages.js';
-import { FIRE, WATER, GRAVITY, ICE, BANK } from './powers.js';
+import { FIRE, WATER, GRAVITY, ICE, BANK, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -673,7 +673,8 @@ export class Folk {
       const o = i * 12, kind = b[o + 3], s = b[o + 6]; if (kind === 0 || s <= 0) continue;
       const dir = b[o + 4] !== 0 || b[o + 5] !== 0;
       const bad = kind === 2 || kind === 5 || kind === 6 || (kind === 15 && s > 0.2) || (kind === 4 && (b[o + 11] >= -0.05 || s > 2.2)) || (kind === 1 && s > 22) || (kind === 3 && ((dir && s > 0.25) || s > 1.5));
-      const e = this._ev(b[o], b[o + 1], b[o + 2], kind, s, bad ? 1 : 0);
+      // (a gather is felt from as far as it pulls, which grows as it is held)
+      const e = this._ev(b[o], b[o + 1], kind === 4 && b[o + 7] === 2 ? gatherReach(b[o + 2], b[o + 11]) : b[o + 2], kind, s, bad ? 1 : 0);
       // (a bolt's heat, and the ring of force where it strikes (r 7 at a bolt's spot): a bolt's, not an aimed power)
       if (e && (kind === 6 || (kind === 15 && b[o + 2] <= 7.01 && this._boltAt(b, b[o], b[o + 1])))) e.bolt = true;
       // (the gusts of a storm (a wind brush of mode GUST, 0.25) and the Water's rain from the sky (kind 7): weather.
@@ -904,7 +905,7 @@ export class Folk {
     this._seq = sim.folkSeq;
   }
 
-  // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm or a strike, is mended by time
+  // ---- a house: burns with the fire round it, breaks under a crush, a slam, a storm, a strike or a hard gather, is mended by time
   // turned back; while it stands its people can hide in it
   _house(h, dt, ctx) {
     const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
@@ -919,6 +920,9 @@ export class Folk {
       if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
       if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
+      // a hard sideways pull of gravity (a gather, the black hole) drags it apart: at a gather's first full strength
+      // (34 m/s2) it creaks and loses a little over many seconds; one held to the full (75) has it down in three
+      { const pull = hyp(d[a + 9], d[a + 11]); if (pull > 30) h.damage = Math.min(1, h.damage + (pull - 30) / 45 * dt * 0.35); }
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
       if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
       h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);

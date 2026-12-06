@@ -4,6 +4,8 @@
 //
 // Engine properties read by other parts (each reads them with a default, so a missing one changes nothing):
 //   plantReach  how far grass and scrub are drawn, as a share of their full reach   1 | 0.72 | 0.5 | 0.36
+//               (the grass's far rings, out to some 200 m, are never shortened by it: they are drawn with plainer
+//               tufts instead, see flowers.js RING_MESH)
 //   treeLetGo   how many times bigger a tree must look on screen before it is let go   1 | 1.25 | 1.6 | 2
 //   landDetail  the far land's detail (the ground pieces' first range, as a share)    1 | 0.8 | 0.65 | 0.65
 //   groveReach  how far the far groves are drawn, as a share                          1 | 0.6 | 0.35 | 0.35

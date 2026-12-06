@@ -703,6 +703,10 @@ export class FolkCut {
     const dt = dt0 * scale;
     if (dt <= 0) return;
     q.t += dt;
+    // a gather or the black hole drags it over the ground toward itself (from a pull of 8 m/s2 on, at up to 10 m/s;
+    // its fall and its lying follow the ground where it now is)
+    const dragged = this._drag(sw, ax0, az0, dt);
+    if (dragged) { const g = this._g2; q.A0[0] += g[0]; q.A0[2] += g[1]; if (q.px !== undefined) { q.px += g[0]; q.pz += g[1]; } }
     const tau = q.t - q.delay, R = this._M, M2 = this._M2;
     // where its middle (anchor) is now, and its turn R (world) about it
     let Ax = q.A0[0], Ay = q.A0[1], Az = q.A0[2];
@@ -747,7 +751,15 @@ export class FolkCut {
     mul(q.M, R, q.M0);
     const v = this._v; apply(q.M, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, v, 0);
     q.P[0] = Ax - v[0]; q.P[1] = Ay - v[1]; q.P[2] = Az - v[2];
-    q.rest = tau > 3 && q.sinkV === 0 && (q.kt < 0 || q.kt > 0.5) && q.fade >= 1;
+    q.rest = tau > 3 && q.sinkV === 0 && (q.kt < 0 || q.kt > 0.5) && q.fade >= 1 && !dragged;
+  }
+  // How far the pull of gravity at (x, z) drags a piece lying there this frame: into this._g2 (x, z, m); false: none.
+  _drag(sw, x, z, dt) {
+    const P = sw && sw.powers; if (!P || !P.pullAt) return false;
+    const g = P.pullAt(x, z, this._g2 || (this._g2 = [0, 0])), gl = Math.sqrt(g[0] * g[0] + g[1] * g[1]);
+    if (!(gl > 8)) return false;
+    const k = Math.min(gl * 0.12, 10) * dt / gl; g[0] *= k; g[1] *= k;
+    return true;
   }
   // falls (gravity) toward target (an offset in y; up at once if the ground rose)
   _fall(q, dt, target) {
@@ -761,6 +773,7 @@ export class FolkCut {
     if (!h || !h.v || !h.v.on) { q.on = false; if (h) h.cut = false; return; }
     const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp(tm.scale, 0, 8) : 1);
     q.t += dt;
+    if (this._drag(sw, q.x0, q.z0, dt)) { q.x0 += this._g2[0]; q.z0 += this._g2[1]; }      // (dragged by a gather, as the body halves are)
     const tau = q.t - q.delay;
     let x = q.x0, y = q.y0, z = q.z0;
     if (tau > 0) {

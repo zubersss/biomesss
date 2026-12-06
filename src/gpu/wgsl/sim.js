@@ -18,7 +18,9 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
+// (the far grass's four lanes, `flora4`, come last: SIM_FAR is where they start)
+export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
+export const SIM_FLOATS = SIM_FAR + 16;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -45,7 +47,7 @@ struct Sim {
   a : vec4f,      // dt, time, cell size, cells per side
   b : vec4f,      // sea level, air temperature at sea level, cooling per metre of height, frame number
   wind : vec4f,   // prevailing wind x, z, gustiness, rain everywhere (m/s of water)
-  sun : vec4f,    // direction to the sun xyz; 1 while a power is changing gravity somewhere
+  sun : vec4f,    // direction to the sun xyz; 1 while a power is changing gravity somewhere (2: and one of them is a gather)
   sea : vec4f,    // tide offset (m), swell height (m), swell period (s), swell direction (radians)
   cam : vec4f,    // the eye: x, y, z; metres that one pixel spans at one metre away
   camDir : vec4f, // the way it looks: x, y, z; height of the picture in pixels
@@ -84,6 +86,11 @@ struct Sim {
                                  // the rain it calls down 0..1 (0: none). Read by the air's two stages only
   falls : vec4f,                 // what falls straight down in each of those four besides (m of water a second, over the
                                  // inner half of its rain radius: the Water's rain, a wide freeze's snow). SKY2D only
+  flora4 : array<vec4f, 4>,      // the grass further off, in two rings of bigger cells (GRASS_FAR), two lanes each: first cell of
+                                 // the ring's square x, z (in its cells), the middle of the round field it fades out within
+                                 // x, z (m) | the middle of the finer grass inside it x, z (m), the radius that one fades out
+                                 // within (0: none inside), the radius the ring itself fades out within (m).
+                                 // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -159,6 +166,28 @@ fn powerWind(q : vec2f, field : vec2f) -> PWind {
   }
   return o;
 }
+// How far a sideways pull of gravity lays a stem over (1: its tip as far out as it is tall), no further than flat.
+fn pullLean(gr : vec4f) -> vec2f { let v = vec2f(gr.y, gr.w) * 0.02; let l = length(v); return v * min(1.0, 1.25 / max(l, 0.001)); }
+// How far a gather pulls from (m). Its brush's last number is how long it has been held past its full strength,
+// 0..1 (powers.js: its might): let go at once it reaches a third past its area, as it always did; held, twice as far
+// again. Everything that asks where a gather acts asks here, so that all agree.
+fn gatherReach(b : Brush) -> f32 { return b.p.z * (1.3 + 1.3 * clamp(b.e.w, 0.0, 1.0)); }
+// The middle of a gather, where the pulls from all sides meet: x: the share of the water standing there that is
+// drawn up into the air this step; y: how high (m) what hangs in the air there is held. Both grow with how long the
+// gather has been held (none before that: a gather just begun only draws things along the ground), and both ease
+// out from the middle to nothing at half the area, so that what is let go comes down as a mound and not a block.
+fn gatherCore(q : vec2f) -> vec2f {
+  var o = vec2f(0.0);
+  if (U.sun.w < 1.5) { return o; }                 // (no gather anywhere)
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.e.w <= 0.0 || b.d.z <= 0.0) { continue; }
+    let m = clamp(b.e.w, 0.0, 1.0);
+    let c = 1.0 - smoothstep(0.1, 0.5, distance(q, b.p.xy) / max(b.p.z, 0.5));
+    o = max(o, vec2f(c * m, c * smoothstep(0.0, 0.3, m) * clamp(b.p.z * 0.5, 3.0, 16.0)));
+  }
+  return vec2f(clamp(o.x * stepDt() * 0.9, 0.0, 0.3), o.y);
+}
 // Gravity as the powers have it at a spot: x: how strong and which way up (1 normal, 0 weightless, below nought it
 // lifts); y, w: a sideways pull x, z (m/s2). Worked out from the powers themselves.
 fn gravityWant(q : vec2f) -> vec4f {
@@ -177,9 +206,13 @@ fn gravityWant(q : vec2f) -> vec4f {
       // gathered to a point: all round, a hard pull along the ground toward the middle (strongest part-way in, and
       // dying away toward the middle, where the pulls from all sides meet and cancel). What arrives keeps its
       // weight, so it heaps up as loose stuff does: a cone at its own angle of rest, not a spire
-      let r = b.p.xy - q;
-      let ring = areaOf(d, b.p.z * 1.3) * smoothstep(0.05, 0.4, d / max(b.p.z, 0.01));
-      let side = r / max(d, 0.5) * b.d.z * ring;
+      // The longer it is held the further it reaches (gatherReach: from 1.3 times its area out to 2.6 times), and
+      // what it draws turns about the middle as it comes in, more the longer it has been held: sand runs in curved
+      // arms, water as a slow whirlpool, what flies circles
+      let r = b.p.xy - q; let m = clamp(b.e.w, 0.0, 1.0);
+      let ring = areaOf(d, gatherReach(b)) * smoothstep(0.05, 0.4, d / max(b.p.z, 0.01));
+      let rn = r / max(d, 0.5);
+      let side = (rn + vec2f(rn.y, -rn.x) * (0.1 + 0.25 * m)) * b.d.z * ring;
       want = vec4f(want.x, want.y + side.x, want.z, want.w + side.y);
     }
   }
@@ -188,8 +221,11 @@ fn gravityWant(q : vec2f) -> vec4f {
   if (bh.w > 0.0) {
     let r = bh.xy - q; let d = length(r); let k = clamp(1.0 - d / bh.z, 0.0, 1.0);
     // (what falls in turns as it falls, faster the nearer: sand runs in spiral arms, water as a whirlpool)
-    let side = (r + vec2f(r.y, -r.x) * 0.4 * smoothstep(0.15, 0.6, k)) / max(d, 0.5) * 65.0 * bh.w * pow(k, 1.3) * smoothstep(0.0, 4.0, d);
-    want = vec4f(want.x - 3.2 * bh.w * smoothstep(0.75, 0.95, k), want.y + side.x, want.z, want.w + side.y);
+    // (150 m/s2 at its heart, falling off evenly to nothing at its reach: at every distance harder than the hardest
+    // gather held to the full, which pulls 75 m/s2 out to 65 m and nothing beyond 130 m; see HOLE in powers.js)
+    let side = (r + vec2f(r.y, -r.x) * 0.4 * smoothstep(0.15, 0.6, k)) / max(d, 0.5) * 150.0 * bh.w * k * smoothstep(0.0, 4.0, d);
+    // (upside down only within about 7 m of it, whatever its reach)
+    want = vec4f(want.x - 3.2 * bh.w * (1.0 - smoothstep(2.3, 11.5, d)), want.y + side.x, want.z, want.w + side.y);
   }
   return want;
 }
@@ -260,6 +296,12 @@ fn swallowOf(q : vec2f) -> f32 {
   let r = U.extra[1].x * 3.0 + 3.0;
   return clamp(stepDt() * 5.0 * h.w * (1.0 - distance(q, h.xy) / r), 0.0, 0.5);
 }
+// The black hole: how hard it tears out what grows at a spot, 0..1. Over its life it tears out everything within
+// a little over half its reach (some 75 m), and thins what stands further off.
+fn holeRip(q : vec2f) -> f32 {
+  let h = U.extra[0]; if (h.w <= 0.0) { return 0.0; }
+  return h.w * pow(clamp(1.0 - distance(q, h.xy) / max(h.z, 1.0), 0.0, 1.0), 2.5);
+}
 // Part of the water under a whirl that it draws up into the air this step (a waterspout).
 fn spoutOf(q : vec2f) -> f32 { return clamp(whirlAt(q, 0.0).w * stepDt() * 0.5, 0.0, 0.3); }
 
@@ -295,12 +337,21 @@ fn portalFrom(p : vec2i) -> vec2i { return p - vec2i(i32(U.portal[1].z), i32(U.p
 fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 1.1, 0.0, 0.25) * portalIn(q); }
 // The air gravity powers move along the ground: heavy air pressed down by a crush or a slam spreads out from under
 // it (a downburst); a lift is a rising column that draws air in toward its foot. m/s.
+// A gather draws the air in with everything else: a wind toward its middle that turns as it comes (5 m/s for one
+// just come to its strength, 12 m/s for one held to the full: enough to raise dust, powder snow and leaves and carry
+// them in, to fan a fire and bend its flames inward; not the 30 m/s of a storm, which would strip a dune to the rock
+// and hide the land under a sheet of dust), still in the middle, where what it carries is dropped.
 fn gravAir(q : vec2f) -> vec2f {
-  if (U.rainAt.w <= 0.0 && U.extra[3].w <= 0.0) { return vec2f(0.0); }
+  if (U.rainAt.w <= 0.0 && U.extra[3].w <= 0.0 && U.sun.w < 1.5) { return vec2f(0.0); }
   var v = vec2f(0.0);
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w != 4.0 || b.d.w < 0.5 || (b.d.w > 1.5 && b.d.w < 2.5)) { continue; }
+    if (b.p.w != 4.0 || b.d.w < 0.5) { continue; }
+    if (b.d.w > 1.5 && b.d.w < 2.5) {
+      let m = clamp(b.e.w, 0.0, 1.0); let r = b.p.xy - q; let d = length(r); let rn = r / max(d, 0.5);
+      v += (rn + vec2f(rn.y, -rn.x) * 0.5) * b.d.z * (0.15 + 0.01 * m) * areaOf(d, gatherReach(b)) * smoothstep(0.1, 0.6, d / max(b.p.z, 0.5));
+      continue;
+    }
     let s = select(b.d.z, b.e.w * b.d.z, b.d.w > 2.5); let r = q - b.p.xy; let d = length(r); let R = max(b.p.z, 1.0);
     // (the downburst is strong; the draw of a lift is a gentle breeze in, or it would sweep a dune into its middle)
     v += r / max(d, 0.5) * s * select(0.8, 3.0, s > 0.0) * smoothstep(0.3, 1.0, d / R) * (1.0 - smoothstep(1.0, 2.5, d / R));
@@ -441,6 +492,13 @@ export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72]
 // Tall grass (the prairie's): a clump to every cell of 0.3 m in a square round the eye; how tall it grows where
 // comes from the map (`tall`), in the same never-changing picture as the kinds of flower (its second number).
 export const GRASS_GRID = 176, GRASS_TILE = 16, GRASS_CELL = 384 / 872, GRASS_KIND = 4;
+// The grass further off: two rings of bigger cells round the near square, a tuft to each cell that stands for all the
+// clumps the cell would hold. (Cell sizes divide 384 m, as every lattice that must stay put in the world.)
+//   in, out: over how many metres a ring's tufts grow in (as the finer grass inside shrinks away) and shrink away
+export const GRASS_FAR = [
+  { grid: 96, tile: 8, cell: 384 / 320, lift: 1.05 },      // to about 45 m: a tuft every 1.2 m
+  { grid: 104, tile: 8, cell: 384 / 100, lift: 1.12 },     // to about 200 m: a tuft every 3.84 m
+];
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -765,7 +823,8 @@ fn depthCell(id : vec3u) -> bool {
   // reversed gravity lifts water off; what was lifted comes back down when the lift ends
   let m0 = textureLoad(tM, p, 0);
   let g0 = gravityAt(q, textureSampleLevel(tGrav, sLin, (vec2f(p) + 0.5) / f32(n), 0.0)).x;
-  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0) - d0 * spoutOf(q) - d0 * clashLiftOf(q) - d0 * splashOf(q);
+  // (and the middle of a gather held a while draws water up: gatherCore)
+  d += m0.w * settleOf(m0.z) - d0 * liftOf(g0) - d0 * spoutOf(q) - d0 * clashLiftOf(q) - d0 * splashOf(q) - d0 * gatherCore(q).x;
   // the space power: water at the entrance falls in, and pours out at the same place in the exit
   // (the two holes are joined at the bottom: water runs from the deeper side to the shallower, either way, until the
   // two stand alike; both cells of a pair work the same amount out from the same old depths)
@@ -1007,6 +1066,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 22.0)); }
   // a whirl carries what is in its air up its column
   if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
+  // the middle of a gather held a while bears up what is in its air (dust, snow, leaves, the water it draws up);
+  // let go, it all comes down where it hung
+  let gc = gatherCore(cellPos(p));
+  if (gc.y > 0.0) { loft = max(loft, min(mAdv.z + dt * 8.0, gc.y)); }
   let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
 
   let bare = step(depth, 0.01);
@@ -1069,7 +1132,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
   // (what comes down is exactly what the water stage adds to the water under it: same amount, same old values)
-  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf + depth * spoutOf(cellPos(p)) + depth * clashLiftOf(cellPos(p)) + depth * splashOf(cellPos(p));
+  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf + depth * spoutOf(cellPos(p)) + depth * clashLiftOf(cellPos(p)) + depth * splashOf(cellPos(p)) + depth * gc.x;
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
@@ -1353,6 +1416,16 @@ fn groundCell(id : vec3u) -> u32 {
   // (a quake at full strength, a ring of force, a meteor's strike and a chasm opening under them fell trees too)
   var flat = min(e0.z + dt * (max(heavy - 1.0, 0.0) * 0.9 + shock * 12.0), 1.0);
   if (lt.x > 0.0) { flat = max(flat, min(e0.z + dt * lt.x * 0.35, 0.45)); }
+  // a gather drags at what grows. Pulled past some 25 m/s2 (a gather at full strength on any area) small plants are
+  // worked loose, as a lift loosens them; one held on until it pulls past 55 m/s2 tears the trees out too: they go
+  // over and lie where they fell (growth or turning time back stands them up again, as after a crush)
+  if (U.sun.w > 1.5) {
+    let gp = length(gravityWant(q).yw);
+    // (loosened no further than 0.28: from 0.3 on a house standing there counts as broken, and a gather breaks
+    // houses by its pull, slowly; see _house in game/folk.js)
+    if (gp > 25.0) { flat = max(flat, min(e0.z + dt * (gp - 25.0) * 0.03, 0.28)); }
+    flat = min(flat + dt * max(gp - 55.0, 0.0) * 0.06, 1.0);
+  }
   // (at rest the crowns are already no higher than this allows: they only fall without bloom or rewind, and a value
   // that rounded above the bound on its way into 16 bits rounds to the same again)
   if (!marksRest) { canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat)); }
@@ -1365,10 +1438,10 @@ fn groundCell(id : vec3u) -> u32 {
   let bh = U.extra[0];
   if (bh.w > 0.0) {
     let dh = distance(q, bh.xy); let k = clamp(1.0 - dh / bh.z, 0.0, 1.0);
-    let rip = bh.w * k * dt * 1.1;
+    let rip = holeRip(q) * dt * 1.1;
     taken = min(taken + rip, 1.0);
     canopy = max(canopy - rip, 0.0); fuel = max(fuel - rip * 0.7, 0.0); fire = max(fire - rip * 2.0, 0.0);
-    let bowl = 1.0 - smoothstep(0.0, 0.55, dh / bh.z);
+    let bowl = 1.0 - smoothstep(0.0, 25.3, dh);          // (the hole it leaves is some 25 m across at the top, however far it pulled from)
     down = max(down, U.extra[1].w * bowl * bowl * U.extra[1].z);
   }
   // growth stands flattened plants up again and brings back trees the black hole tore out; cracks close over
@@ -1740,6 +1813,12 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let bh = U.extra[0];
       let torn = bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0);
       lifting += hvy.x * 0.5 + hvy.y * 2.0 + torn * 3.0;
+      // a gather's pull here (m/s2), over its whole reach: dust and motes come off the ground where it drags, grass
+      // blades where it tears the grass out, petals as hard as the flowers' own stage loses them
+      var dragP = 0.0;
+      // (few of them: they are born all over its reach and fly in within a second or two, so they are seen as
+      // streaks running in and as the ball they make over the middle; born thickly they lay a pale sheet on the land)
+      if (U.sun.w > 1.5) { dragP = length(gravityWant(q).yw); lifting += min(dragP / 34.0, 2.2) * 0.04; }
       for (var k = 0; k < 8; k++) {
         let b = U.brushes[k];
         if (b.p.w == 0.0) { continue; }
@@ -1761,7 +1840,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       // a ring of force raises dust as it runs; a hard wind mows the grass (the blades fly)
       if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
-      let blades = grassHere * max(length(wnd.xy) - 15.0, 0.0) * 0.06;
+      let blades = grassHere * (max(length(wnd.xy) - 15.0, 0.0) * 0.06 + max(dragP - 45.0, 0.0) * 0.03);
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       if (i < ${512}u) {
@@ -1779,6 +1858,11 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         w[1] += dusty * 0.5 * (1.0 - onWater) * few;
+        // (in a gather's reach the sand runs and the air carries dust everywhere at once. A mote lives a few seconds,
+        // so a chance of even a tenth a step fills every place there is with dust, and the land it runs over is
+        // hidden under one pale sheet: there, a mote of dust or powder is born at most once in some eighty steps,
+        // and they are seen as streaks running in. Not in the still middle, where the ball of it hangs.)
+        if (dragP > 1.0) { w[1] = min(w[1], 0.012); w[2] = min(w[2], 0.02); }
         w[12] = (sparks + motes + glints) * few;
         if (i >= 20000u) { w[15] = blades * few; }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
@@ -1794,7 +1878,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
             let uw = length(wnd.xy);
             fkind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
             let hold = floraHold(fkind);
-            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0;
+            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0 + dragP * 0.02;
             // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
             w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
@@ -1905,6 +1989,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x * 16.0, length(sk.xy) * 2.5, sk.y * 16.0); }
   // a sideways pull of gravity carries them along; inside a whirl they are held to its turning
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
+  // in the middle of a gather that has been held a while, what flies is borne up to where the gathered mass hangs
+  // (and sinks back to it from above): a ball of dust, leaves and spray over the heap
+  if (U.sun.w > 1.5) { let gc = gatherCore(q); if (gc.y > 0.0) { want.y += clamp((gc.y * (0.5 + 0.5 * own) - hag) * 1.5, -3.0, 7.0) + pullDown; } }
   if (wh.w > 0.0) { drag = max(drag, 5.0); }
   // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
   var gone = false;
@@ -2019,7 +2106,7 @@ ${FLORA}
   tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
   let bh = U.extra[0];
   var rip = 0.0;
-  if (bh.w > 0.0) { rip = bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0); tear += rip * 3.0; }
+  if (bh.w > 0.0) { tear += bh.w * clamp(1.0 - distance(q, bh.xy) / max(bh.z, 1.0), 0.0, 1.0) * 3.0; rip = holeRip(q); }
   tear += s.w * 3.0 + smoothstep(0.2, 0.6, v.w) * (0.1 + length(v.xy) * 0.2);
   tear += smoothstep(0.6, 1.0, frost) * 0.06;                     // frost-bitten, they drop them one by one
   if (U.more.y > 0.0) { tear += shockAt(q).z * 3.0; }             // a ring of force
@@ -2040,12 +2127,14 @@ ${FLORA}
   let cool = step(s.y, 50.0) * (1.0 - step(0.02, s.w));
   scorch = max(scorch - cool * dt * (0.05 * s.x + 0.004 * step(scorch, 0.5)), 0.0);
   // ---- a gale tears whole flowers out (they fly as petals); the black hole tears them out by the roots
-  grow = max(grow - (rip * 1.1 + max(u - 30.0, 0.0) * 0.008) * dt, 0.0);
+  // (and so does a gather held until it pulls past 45 m/s2: over a few seconds the meadow round it is stripped)
+  let dragged = max(length(gr.yw) - 45.0, 0.0) * 0.012;
+  grow = max(grow - (rip * 1.1 + max(u - 30.0, 0.0) * 0.008 + dragged) * dt, 0.0);
 
   // ---- grass: as tall as the map grew it, and it grows back toward that (slowly) when nothing is at it; a hard
   // wind mows it (the blades fly), fire burns it down, and the black hole tears it out
   let soil = (1.0 - smoothstep(0.05, 0.3, v.w + v.z)) * step(0.02, s.z + orig.w + bloom);
-  grass -= (max(u - 15.0, 0.0) * 0.008 * (1.0 - 0.5 * s.x) + s.w * 0.6 + rip * 1.5) * dt;
+  grass -= (max(u - 15.0, 0.0) * 0.008 * (1.0 - 0.5 * s.x) + s.w * 0.6 + rip * 1.5 + dragged) * dt;
   grass += (orig.w - grass) * step(grass, orig.w) * calm * soil * dt / 150.0;
   // (and the flowers the map grew come back too, as slowly)
   grow += (orig.z - grow) * step(grow, orig.z) * calm * soil * dt / 150.0;
@@ -2094,7 +2183,8 @@ ${FLORA}
 // number, how strongly 0..1 (Sim.setVillageRows picks at most 64, the nearest first; count 0 when the test is off).
 // villageAt(q) -> x: bare 0..1 (a yard, a path or a crop: nothing grows), y: wheat 0..1, z: pasture 0..1.
 // (vHash, vNoise and the mott are copies of FIELDS' own, so the grass's edge follows the painted one.)
-const VILLAGE_ROWS = binding => /* wgsl */`
+// (all: every row uploaded, for the grass's far rings; otherwise only those near the eye, which come first)
+const VILLAGE_ROWS = (binding, all = false) => /* wgsl */`
 @group(1) @binding(${binding}) var<storage, read_write> vRows : array<vec4f>;
 const V_ROWS = 64u;
 fn vHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
@@ -2104,7 +2194,7 @@ fn vNoise(p : vec2f) -> f32 {
 }
 fn villageAt(q : vec2f) -> vec3f {
   var r = vec3f(0.0);
-  let n = min(u32(max(vRows[0].x, 0.0)), V_ROWS);
+  let n = min(u32(max(vRows[0].${all ? 'y' : 'x'}, 0.0)), V_ROWS);
   var mott = -1.0;
   for (var i = 0u; i < n; i++) {
     let g0 = vRows[1u + 2u * i]; let g1 = vRows[2u + 2u * i];
@@ -2219,7 +2309,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let flat = clamp(e.z + heavy * 0.7, 0.0, 1.0);
   // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
-  let lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * stiff + vec2f(gr.y, gr.w) * 0.02;
+  // (a sideways pull of gravity lays them over toward it: at 34 m/s2 well over, past 60 flat along the ground)
+  let lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * stiff + pullLean(gr);
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? '1.2' : '0.3'}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q + U.world.xy);
@@ -2238,7 +2329,10 @@ export const FLOWERS_NEAR = flowersNear(false), GIANTS_NEAR = flowersNear(true);
 // passing over in waves (the same waves the flowers lean in), and round the player's feet it is pushed aside.
 //   a: x, y, z of its foot; height in m (0: none)       b: lean x, z (share of its height); flattened 0..1; in the light 0..1
 //   c: -, charred 0..1, -, on fire                      d: how dry (straw) or green 0..1; -; 4 + its own number; how weightless
-export const GRASS_NEAR = /* wgsl */`
+// (far: undefined for the clumps near the eye, or 0, 1: which ring of GRASS_FAR)
+function grassStage(far) {
+  const near = far === undefined, R = near ? null : GRASS_FAR[far];
+  return /* wgsl */`
 ${SIM_COMMON}
 ${FLORA}
 struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
@@ -2253,12 +2347,12 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(8) var tV : texture_2d<f32>;
 @group(1) @binding(9) var tKind : texture_2d<f32>;       // x: kind of flower; y: how tall grass grows here 0..1 (from the map)
 @group(1) @binding(10) var tGr : texture_2d<f32>;        // grass: how tall it stands now 0..1 (it grows, is mowed and burnt)
-@group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside
-@group(1) @binding(12) var sLin : sampler;
-@group(1) @binding(13) var<storage, read_write> grass : array<Flower>;
-${VILLAGE_ROWS(14)}
-const GRID = ${GRASS_GRID};
-const TILE = ${GRASS_TILE};
+${near ? '@group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside' : ''}
+@group(1) @binding(${near ? 12 : 11}) var sLin : sampler;
+@group(1) @binding(${near ? 13 : 12}) var<storage, read_write> grass : array<Flower>;
+${VILLAGE_ROWS(near ? 14 : 13, !near)}
+const GRID = ${near ? GRASS_GRID : R.grid};
+const TILE = ${near ? GRASS_TILE : R.tile};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -2271,14 +2365,18 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (c.x >= GRID || c.y >= GRID) { return; }
   let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
   var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
-  let sq = U.flora3;
+  let sq = ${near ? 'U.flora3' : `vec4f(U.flora4[${far * 2}].xy, ${R.cell}, U.flora4[${far * 2 + 1}].w)`};
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;
   let cs = sq.z; let size = U.a.z * U.a.w;
   let gw = g + vec2i(round(U.world.xy / cs));
-  let r1 = flHash(gw, 51u); let r2 = flHash(gw, 52u); let r3 = flHash(gw, 53u); let r4 = flHash(gw, 54u);
+  ${near ? 'let r1 = flHash(gw, 51u); let r2 = flHash(gw, 52u); let r3 = flHash(gw, 53u); let r4 = flHash(gw, 54u);'
+    : `let k0 = ${71 + far * 8}u; let r1 = flHash(gw, k0); let r2 = flHash(gw, k0 + 1u); let r3 = flHash(gw, k0 + 2u); let r4 = flHash(gw, k0 + 3u);
+  let hole = U.flora4[${far * 2 + 1}];`}
   let q = (vec2f(g) + vec2f(r1, r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
+  ${near ? '' : `// (well inside the finer grass, or past this ring's own rim: none, and nothing is read)
+  if (hole.z - distance(q, hole.xy) >= ${far ? '22.0' : '9.0'} || distance(q, U.flora4[${far * 2}].zw) >= sq.w) { grass[slot] = o; return; }`}
   // a village's yards, paths and crops have none; its wheat stands in every cell, even and straw-coloured, and its
   // pastures are grazed short
   let vil = villageAt(q);
@@ -2297,20 +2395,31 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let mm = textureSampleLevel(tM, sLin, uv, 0.0);
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
-  let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
-  // (a round rim, not the square's: a square edge of tall clumps showed as a patch that moved with the eye)
+  // (a round rim, not the square's: a square edge of tall clumps showed as a patch that moved with the eye; and its
+  // middle goes smoothly with the eye, not in steps with the square's tiles: a step made the whole rim jump)
+  let mid = ${near ? 'U.flora4[1].xy' : `U.flora4[${far * 2}].zw`};
   let rim = sq.w - distance(q, mid);
+  ${near ? 'let grow = smoothstep(0.3, 9.0, rim);'
+    : `// (a ring: its tufts grow in where the finer grass inside it shrinks away, and shrink away at its own rim, so that
+  // nowhere is there a line where one gives way to the other)
+  let rimIn = hole.z - distance(q, hole.xy);
+  let grow = smoothstep(0.5, ${far ? '50.0' : '22.0'}, rim) * (1.0 - smoothstep(${far ? '4.0, 22.0' : '2.0, 9.0'}, rimIn)) * ${R.lift};`}
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
-  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * grow;
   tall *= (1.0 - vil.x) * (1.0 - 0.85 * vil.z);
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice
   if (tall <= 0.03) { grass[slot] = o; return; }
+  ${near ? '' : `// (none on a cliff: seen from afar, tufts standing out of a rock face were all one saw of it; the ground is
+  // painted as grass only up to the same steepness)
+  let steep = length(vec2f(bil(tH, q + vec2f(cs, 0.0)).r - h, bil(tH, q + vec2f(0.0, cs)).r - h)) / cs;
+  tall *= 1.0 - smoothstep(0.7, 1.3, steep);
+  if (tall <= 0.03) { grass[slot] = o; return; }`}
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
-  var lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
-  // round the player's feet it is pushed aside and trodden down a little
+  var lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * 0.9 + pullLean(gr);
+${near ? `  // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
   // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
@@ -2331,6 +2440,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
       lean -= sl / max(sll, 0.001) * (smoothstep(0.02, 0.15, sll) * tr * 0.8 * smoothstep(0.9, 1.25, da));
     }
   }
+` : ''}
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
@@ -2345,6 +2455,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   grass[slot] = o;
 }
 `;
+}
+export const GRASS_NEAR = grassStage();
+export const GRASS_RING = [grassStage(0), grassStage(1)];
 
 // ---------------------------------------------------------------------------------------------------------
 // The air above: a box of cells holding water vapour, cloud water, smoke, and how much sunlight reaches each cell.
