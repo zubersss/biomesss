@@ -11552,6 +11552,368 @@ var FOLK_FUEL = (
 `
 );
 
+// src/gpu/cloudseeds.js
+var SEED_GRID = 96;
+var SEED_CELL = 224;
+var SEED_PERIOD = SEED_GRID * SEED_CELL;
+var SEED_FLOATS = 8;
+var SEED_COUNT = SEED_GRID * SEED_GRID;
+var STORM_MAX = 4;
+var STORM_FLOATS3 = 8;
+var LIST_FLOATS = 12;
+var MARK_TAU = 240;
+var REGION_T = 900;
+var REGION_L = 4;
+var BREAK_T = 1200;
+var ROUND = 128;
+var clamp2 = (x, a, b) => x < a ? a : x > b ? b : x;
+var ss = (a, b, x) => {
+  const t = clamp2((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+var mod = (a, m) => a - Math.floor(a / m) * m;
+function seedHash(i, j, n, k) {
+  let h = Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(n, 83492791) ^ Math.imul(k, 2654435761);
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822507);
+  h ^= h >>> 13;
+  h = Math.imul(h, 3266489909);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+var CloudSeeds = class {
+  // place: the place's cloud figures (main.js CLOUDS): cover, coverK, type, thick, base
+  constructor(place = {}) {
+    this.place = place;
+    this.data = new Float32Array(SEED_COUNT * SEED_FLOATS);
+    this.storms = new Float32Array(STORM_MAX * STORM_FLOATS3);
+    this.drift = [0, 0];
+    this.clock = place.clock0 || 0;
+    this.burn = new Float32Array(SEED_COUNT);
+    this.gather = new Float32Array(SEED_COUNT);
+    this.marked = 0;
+    this._at = new Float32Array(SEED_COUNT);
+    this._next = 0;
+    this.dirty0 = 0;
+    this.dirty1 = 0;
+    this.env = { cloudiness: 0.5, squall: 0 };
+    this.lowest = 0;
+    this.highest = 0;
+    this.landAt = null;
+    this.land0 = 0;
+    this.follow = [0, 0];
+    this.liftHere = 0;
+    this.heapMax = 0.75;
+    this.least = 0.65;
+    this.fill = 0.1;
+    this.deckShare = [-1, 0];
+    this.wide = [1.1, 0.1];
+    this.swing = 0.35;
+    this.deckUp = 110;
+    this.deckThick = [60, 60];
+    this.deckWide = [0.84, 0.2];
+    this.highShare = 0;
+    this.puffs = 0.45;
+    this.small = [80, 20];
+    this.big = [110, 60];
+    this.low = [60, 130];
+    this.breakAt = 0.11;
+    this.breakCov = 0.05;
+    this.openShare = 1;
+    this.street = [7, 4];
+    this.bend = 1.8;
+    this.streetN = [52, 80];
+    this.laneVar = 0.6;
+    this.laneOver = 1e9;
+    this.laneLow = [600, 1];
+    this.slowL = [4, 12];
+    this.all();
+  }
+  // The slow weather over a spot of the drifting frame: 0..1, systems some kilometres across that change over a
+  // quarter of an hour (k: which of the two fields: 0 how cloudy, 1 what kind).
+  region(x, z, k) {
+    const L3 = REGION_L, c = SEED_PERIOD / L3, fx2 = x / c, fz = z / c, i = Math.floor(fx2), j = Math.floor(fz);
+    let u = fx2 - i, v = fz - j;
+    u = u * u * (3 - 2 * u);
+    v = v * v * (3 - 2 * v);
+    const tt = this.clock / REGION_T, n = Math.floor(tt);
+    let w = tt - n;
+    w = w * w * (3 - 2 * w);
+    return (this._at2(i, j, n, w, k) * (1 - u) + this._at2(i + 1, j, n, w, k) * u) * (1 - v) + (this._at2(i, j + 1, n, w, k) * (1 - u) + this._at2(i + 1, j + 1, n, w, k) * u) * v;
+  }
+  // The field of the masses and the breaks over a spot of the drifting frame, 0..1 (low: a break). The breaks are
+  // LANES between streets of cloud some 2.7 km apart (as cumulus lines up in a steady wind), bent and pinched shut
+  // here and there by a slow noise: laid out by chance alone, the breaks left one six-kilometre stretch of sky half
+  // empty and the next overcast; lanes give every stretch its share of both, and blue to the horizon along them.
+  breaks(x, z) {
+    const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
+    return 0.5 + 0.5 * Math.cos(6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5)) + this.laneVar * (n2 - 0.5);
+  }
+  // How far inside a mass a spot lies: metres from the nearest lane's edge, under 0 in the lane itself (the same
+  // field as breaks(), read as a distance across the streets; add: what the spot's weather system adds to the field).
+  edgeAt(x, z, add3) {
+    const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
+    const ph = 6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5), c = Math.cos(ph);
+    this._side = Math.sin(ph) > 0 ? -1 : 1;
+    const c0 = 2 * (this.breakAt - this.laneVar * (n2 - 0.5) - add3) - 1;
+    return (Math.acos(clamp2(-c, -1, 1)) - Math.acos(clamp2(-c0, -1, 1))) / 6.2832 * SEED_PERIOD / Math.hypot(this.street[0], this.street[1]);
+  }
+  // The lanes laid along the sun's own bearing (its direction on the map: x, z). With the sun low (23 degrees in the
+  // prairie) a heap 250 m tall shades 600 m of ground beside it: lanes lying across the light were in shade from
+  // side to side and 3 % of the land had sun. Along the light the sun shines down each lane: strips of sunlit land
+  // that travel with the wind, and shafts of light between the streets. (The streets' count across the world is a
+  // whole number each way, so that the pattern closes on itself: the pair nearest the sun's bearing with lanes some
+  // 2.7 km apart.)
+  setSun(x, z) {
+    const l = Math.hypot(x, z);
+    if (!(l > 1e-3)) return;
+    let best = this.street, bd = 1e9;
+    for (let a = -9; a <= 9; a++) for (let b = 0; b <= 9; b++) {
+      const n = a * a + b * b;
+      if (n < this.streetN[0] || n > this.streetN[1]) continue;
+      const off = Math.abs(a * x + b * z) / (l * Math.sqrt(n));
+      if (off < bd) {
+        bd = off;
+        best = [a, b];
+      }
+    }
+    this.street = best;
+  }
+  // (a slow noise 0..1 over the drifting frame: L cells across the world, changing over twenty minutes)
+  _slow(x, z, L3, k) {
+    const c = SEED_PERIOD / L3, fx2 = x / c, fz = z / c, i = Math.floor(fx2), j = Math.floor(fz);
+    let u = fx2 - i, v = fz - j;
+    u = u * u * (3 - 2 * u);
+    v = v * v * (3 - 2 * v);
+    const tt = this.clock / BREAK_T + 0.37, n = Math.floor(tt);
+    let w = tt - n;
+    w = w * w * (3 - 2 * w);
+    const p0 = mod(i, L3), p1 = mod(i + 1, L3), q0 = mod(j, L3), q1 = mod(j + 1, L3);
+    const a = seedHash(p0, q0, n, k) * (1 - w) + seedHash(p0, q0, n + 1, k) * w, b = seedHash(p1, q0, n, k) * (1 - w) + seedHash(p1, q0, n + 1, k) * w;
+    const c2 = seedHash(p0, q1, n, k) * (1 - w) + seedHash(p0, q1, n + 1, k) * w, d = seedHash(p1, q1, n, k) * (1 - w) + seedHash(p1, q1, n + 1, k) * w;
+    return (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v;
+  }
+  // (a corner of the slow noise, eased between two of its steps; a method, not a closure: no garbage each frame)
+  _at2(a, b, n, w, k) {
+    const L3 = REGION_L, p = mod(a, L3), q = mod(b, L3);
+    return seedHash(p, q, n, 7 + k) * (1 - w) + seedHash(p, q, n + 1, 7 + k) * w;
+  }
+  // Works one seed out afresh from the weather, its own life, the storms and the powers' marks.
+  one(q) {
+    const G5 = SEED_GRID, C2 = SEED_CELL, i = q % G5, j = q / G5 | 0, d = this.data, o = q * SEED_FLOATS, P = this.place, env = this.env;
+    const T = 420 + 480 * seedHash(i, j, 0, 1), ph = this.clock / T + seedHash(i, j, 0, 2), gen = Math.floor(ph), l = ph - gen;
+    const life = ss(0, 0.12, l) * (1 - ss(0.86, 1, l));
+    let jx = 0.14 + 0.72 * seedHash(i, j, gen, 3), jz = 0.14 + 0.72 * seedHash(i, j, gen, 4);
+    const size = seedHash(i, j, gen, 5), rank = seedHash(i, j, gen, 6), lump = seedHash(i, j, gen, 9);
+    const cx = (i + 0.5) * C2, cz = (j + 0.5) * C2, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
+    let cov = clamp2((P.cover === void 0 ? 0.1 : P.cover) + env.cloudiness * (P.coverK || 0.8) + (reg - 0.5) * this.swing, 0, 1.2);
+    let kind = clamp2((P.type === void 0 ? 0.5 : P.type) + 0.45 * env.squall + (kreg - 0.5) * 0.8, 0, 1);
+    let storm = 0, px = 0, pz = 0;
+    const st = this.storms;
+    for (let k = 0; k < STORM_MAX; k++) {
+      const s2 = st[k * STORM_FLOATS3 + 3];
+      if (s2 <= 2e-3) continue;
+      let dx = st[k * STORM_FLOATS3] - this.drift[0] - cx, dz = st[k * STORM_FLOATS3 + 1] - this.drift[1] - cz;
+      dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
+      dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
+      const R = Math.max(st[k * STORM_FLOATS3 + 2], 1), f = s2 * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R));
+      if (f > storm) {
+        storm = f;
+        const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C2);
+        px = dx * pull;
+        pz = dz * pull;
+      }
+    }
+    cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
+    const pick2 = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
+    const build = ss(0.35, 0.85, kind);
+    let edge = this.edgeAt((i + jx) * C2, (j + jz) * C2, this.breakCov * (reg - 0.5));
+    const mass = Math.max(ss(-70, 70, edge), Math.min(1, storm * 2));
+    const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick2) * (1 - ss(0.5, 0.9, storm)) * mass;
+    const towers = ss(0.55, 1, kind);
+    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
+    jx += (0.5 - jx) * 0.6 * deck;
+    jz += (0.5 - jz) * 0.6 * deck;
+    const sort = seedHash(i, j, gen, 14) < this.puffs ? this.small : this.big;
+    const rHeap = sort[0] + sort[1] * size, hHeap = clamp2(rHeap * (0.55 + 0.3 * tall + 0.2 * build), this.low[0], this.low[1]);
+    let r = rHeap + (C2 * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap;
+    h = h + (this.deckThick[0] + this.deckThick[1] * size - h) * deck;
+    if (edge < r - this.laneOver && this.laneOver < 1e8) {
+      if (edge > -70) {
+        const nl = Math.hypot(this.street[0], this.street[1]), mv = this._side * Math.min(r - this.laneOver - edge, 0.45 * C2) / (nl * C2);
+        jx = clamp2(jx + mv * this.street[0], 0.04, 0.96);
+        jz = clamp2(jz + mv * this.street[1], 0.04, 0.96);
+        edge = this.edgeAt((i + jx) * C2, (j + jz) * C2, this.breakCov * (reg - 0.5));
+      }
+      r = Math.min(r, Math.max(edge + this.laneOver, C2 * 0.3));
+    }
+    r = Math.min(r, C2 * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
+    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
+    r = r + (C2 * 0.95 - r) * Math.min(1, storm * 1.3);
+    h = h + (820 - h) * Math.min(1, storm * 1.2);
+    const dtm = this.clock - this._at[q];
+    this._at[q] = this.clock;
+    let b = this.burn[q], g = this.gather[q];
+    if (b > 0 || g > 0) {
+      const keep = Math.exp(-dtm / MARK_TAU), lose = dtm / (4 * MARK_TAU);
+      b = Math.max(0, b * keep - lose);
+      g = Math.max(0, g * keep - lose);
+      if ((this.burn[q] > 0 || this.gather[q] > 0) && b <= 0 && g <= 0) this.marked--;
+      this.burn[q] = b;
+      this.gather[q] = g;
+    }
+    let s = on * ss(0, 0.3, life);
+    r *= 0.6 + 0.4 * life;
+    h *= 0.65 + 0.35 * life;
+    s = (s + g * (1 - s)) * (1 - b);
+    if (g > 0) {
+      h = Math.max(h, 260 + 420 * g);
+      r = Math.max(r, C2 * (0.75 + 0.4 * g));
+    }
+    s *= 1 + storm;
+    d[o] = (i + clamp2(jx + px / C2, 0.02, 0.98)) * C2;
+    d[o + 1] = (j + clamp2(jz + pz / C2, 0.02, 0.98)) * C2;
+    d[o + 2] = r;
+    d[o + 3] = h;
+    d[o + 4] = s;
+    let lift = 0;
+    if (this.landAt) {
+      const over = this.landAt(mod(d[o] + this.drift[0], SEED_PERIOD), mod(d[o + 1] + this.drift[1], SEED_PERIOD)) - this.land0;
+      lift = clamp2(over, -this.follow[0], this.follow[1]);
+      d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));
+    }
+    const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
+    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 12 * (lump - 0.5) + lift;
+    d[o + 6] = deck;
+    d[o + 7] = lump;
+  }
+  // All of them at once (at the start, after Reset, and when the place's figures change).
+  all() {
+    for (let q = 0; q < SEED_COUNT; q++) this.one(q);
+    this.dirty0 = 0;
+    this.dirty1 = SEED_COUNT;
+    this.band();
+  }
+  // One step: the frame has drifted to (dx, dz) (world m, the clouds' drift: engine.cloudDrift), the clock runs (rate:
+  // how fast time runs for the sky, 1 normally), a share of the seeds is worked out afresh; and the band the seeds'
+  // clouds stand in, against the layer's base: `lowest` base and `highest` top (m).
+  step(dt, dx, dz, rate = 1) {
+    this.clock += dt * rate;
+    this.drift[0] = mod(dx, SEED_PERIOD);
+    this.drift[1] = mod(dz, SEED_PERIOD);
+    const a = this._next;
+    for (let k = 0; k < ROUND; k++) this.one((a + k) % SEED_COUNT);
+    this._next = (a + ROUND) % SEED_COUNT;
+    if (this.dirty1 > this.dirty0) {
+      this.dirty0 = 0;
+      this.dirty1 = SEED_COUNT;
+    } else {
+      this.dirty0 = a;
+      this.dirty1 = a + ROUND;
+    }
+    this.band();
+  }
+  band() {
+    const d = this.data;
+    let lo = 0, hi = 0;
+    for (let q = 0, o = 0; q < SEED_COUNT; q++, o += SEED_FLOATS) if (d[o + 4] > 4e-3) {
+      lo = Math.min(lo, d[o + 5]);
+      hi = Math.max(hi, d[o + 5] + d[o + 3]);
+    }
+    this.lowest = lo;
+    this.highest = hi;
+  }
+  // The band of the clouds near a spot (x, z in the drifting frame, within R metres), against the layer's base, into
+  // out = [lowest base, highest top]: what the march steps through near the eye. (With the bases following the land
+  // the whole sky's band is as deep as the world's relief; the near one is not.)
+  bandNear(x, z, R, out) {
+    const d = this.data, G5 = SEED_GRID, C2 = SEED_CELL;
+    let lo = 0, hi = 0;
+    const i0 = Math.floor((x - R) / C2), i1 = Math.floor((x + R) / C2), j0 = Math.floor((z - R) / C2), j1 = Math.floor((z + R) / C2);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const o = (mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS;
+      if (d[o + 4] > 4e-3) {
+        lo = Math.min(lo, d[o + 5]);
+        hi = Math.max(hi, d[o + 5] + d[o + 3]);
+      }
+    }
+    out[0] = lo;
+    out[1] = hi;
+    return out;
+  }
+  // The storms from the storm power's list (engine.skyFx.storms: STORM_MAX slots of LIST_FLOATS, world metres), or,
+  // without one, from the one tower the sky draws (engine.skyFx.storm: x, z, radius, grown).
+  setStorms(list, tower) {
+    const st = this.storms;
+    st.fill(0);
+    if (list) {
+      for (let k = 0; k < STORM_MAX && (k + 1) * LIST_FLOATS <= list.length; k++) {
+        const o = k * LIST_FLOATS, s = list[o + 3], r = list[o + 2];
+        if (!(s > 0)) continue;
+        st[k * STORM_FLOATS3] = list[o];
+        st[k * STORM_FLOATS3 + 1] = list[o + 1];
+        st[k * STORM_FLOATS3 + 2] = r >= 5e4 ? 1e5 : 1e3 + 1.6 * r;
+        st[k * STORM_FLOATS3 + 3] = s * (0.5 + 0.5 * ss(4, 300, r));
+      }
+    } else if (tower && tower[3] > 0) {
+      st[0] = tower[0];
+      st[1] = tower[1];
+      st[2] = tower[2];
+      st[3] = tower[3];
+    }
+  }
+  // A power reaching the clouds over a spot (WORLD metres), over a radius R, for dt seconds: burn (heat, a crush, a
+  // gale, ice: the cloud goes), gather (a lift, rain called, a whirl's rising air: cloud grows), heal (time turned
+  // back: the marks go), each a rate per second at the middle. The seeds whose middles it reaches are marked, and
+  // worked out afresh at once. Gathering fills a burnt seed first, and burning takes gathered cloud first.
+  stamp(x, z, R, burn, gather, heal, dt) {
+    if (burn + gather + heal <= 0) return;
+    const G5 = SEED_GRID, C2 = SEED_CELL, d = this.data;
+    const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach = R + C2;
+    if (reach * 2 >= SEED_PERIOD) {
+      for (let q = 0; q < SEED_COUNT; q++) this._mark(q, 1, burn, gather, heal, dt);
+      return;
+    }
+    const i0 = Math.floor((fx2 - reach) / C2), i1 = Math.floor((fx2 + reach) / C2), j0 = Math.floor((fz - reach) / C2), j1 = Math.floor((fz + reach) / C2);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const q = mod(j, G5) * G5 + mod(i, G5), o = q * SEED_FLOATS;
+      let dx = d[o] - fx2, dz = d[o + 1] - fz;
+      dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
+      dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
+      const f = 1 - ss(0.35, 1, Math.hypot(dx, dz) / (R + 0.6 * d[o + 2]));
+      if (f > 0) this._mark(q, f, burn, gather, heal, dt);
+    }
+  }
+  _mark(q, f, burn, gather, heal, dt) {
+    let b = this.burn[q], g = this.gather[q];
+    const had = b > 0 || g > 0;
+    const db = Math.min(1, burn * f * dt), dg = Math.min(1, gather * f * dt);
+    const eat = Math.min(db, g), fill = Math.min(dg, b);
+    b = b - fill + (db - eat) * (1 - b);
+    g = g - eat + (dg - fill) * (1 - g);
+    const k = 1 - Math.min(1, heal * f * dt);
+    b *= k;
+    g *= k;
+    if (b < 2e-3) b = 0;
+    if (g < 2e-3) g = 0;
+    this.burn[q] = b;
+    this.gather[q] = g;
+    if (!had && (b > 0 || g > 0)) {
+      this.marked++;
+      this._at[q] = this.clock;
+    } else if (had && b <= 0 && g <= 0) this.marked--;
+    this.one(q);
+  }
+  // The menu's Reset: the powers' marks and the storms go; the weather is as its clock has it.
+  reset() {
+    this.burn.fill(0);
+    this.gather.fill(0);
+    this.marked = 0;
+    this.storms.fill(0);
+    this.all();
+  }
+};
+
 // src/gpu/wgsl/cloudbody.js
 var VOL_N = 128;
 var VOL_L = 32;
@@ -11562,11 +11924,11 @@ var VOL_UNDER = 120;
 var SEEDMAP_N = 256;
 var OD_MAX = 8;
 var CP_FLOATS = 40;
-var CLOUD_BASE = 40;
-var CLOUD_EXT = 0.1;
+var CLOUD_BASE = 70;
+var CLOUD_EXT = 0.16;
 var LIGHT_THIN = 0.15;
 var CLOUD_NEAR = 0.5;
-var LUMP_WARP = 260;
+var LUMP_WARP = 80;
 var LUMP_TOP = "0.9";
 var LUMP_HIGH = 1.22;
 var VOL_COMMON = (
@@ -11597,7 +11959,7 @@ ${CP_STRUCT}
 @group(1) @binding(0) var oM : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(1) var<storage, read_write> seeds : array<vec4f>;
 @group(1) @binding(2) var<storage, read_write> CP : CloudP;
-const SG = 32; const SC = 672.0; const SP = 21504.0;
+const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let N = i32(textureDimensions(oM).x);
   // (a quarter of its rows each frame: the work spread evenly)
@@ -11754,7 +12116,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
   let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y;
-  var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y)) * (1.0 - ed.x);
+  // (a firm base and a firm top: a small heap 70 to 130 m thick that faded over 34 m below and 50 m above was a haze)
+  var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 12.0, y) * (1.0 - smoothstep(top - 26.0, top + 4.0, y)) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
@@ -12185,7 +12548,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let sig = sigC + sigS + sigR;
   if (sig < 1e-6) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
-  let up = exp(-0.35 * odK);
+  // (0.35 until build 885: the small heaps, 60 to 130 m thick, hold a fifth of the depth the masses had, and their
+  // bases came out as white as their tops; counted 1.2, a heap 100 m thick has a grey base and a white crown)
+  let up = exp(-1.2 * odK);
   let Ts = exp(-sig * ds);
   // (the side light goes to what the ray meets first: the mean over this step of what is left of the ray. A skin
   // found from the sample's own water was a layer one cell thick that a step either hit or missed: grain that
@@ -12317,7 +12682,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     g = carved(f, odK, n, ds, nearEye).x;
     if (cut) { g *= lanes(p.xz); }
     let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    d = smoothstep(0.12 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
+    // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
+    d = smoothstep(0.22 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
     cs = smoothstep(0.0, 0.5, er) * 0.5;
   }
@@ -12885,364 +13251,6 @@ fn swirl(l : vec2f, which : f32, dim : f32) -> vec3f {
 }
 `
 );
-
-// src/gpu/cloudseeds.js
-var SEED_GRID = 32;
-var SEED_CELL = 672;
-var SEED_PERIOD = SEED_GRID * SEED_CELL;
-var SEED_FLOATS = 8;
-var SEED_COUNT = SEED_GRID * SEED_GRID;
-var STORM_MAX = 4;
-var STORM_FLOATS3 = 8;
-var LIST_FLOATS = 12;
-var MARK_TAU = 240;
-var REGION_T = 900;
-var REGION_L = 4;
-var BREAK_T = 1200;
-var ROUND = 128;
-var clamp2 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ss = (a, b, x) => {
-  const t = clamp2((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
-};
-var mod = (a, m) => a - Math.floor(a / m) * m;
-function seedHash(i, j, n, k) {
-  let h = Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(n, 83492791) ^ Math.imul(k, 2654435761);
-  h ^= h >>> 15;
-  h = Math.imul(h, 2246822507);
-  h ^= h >>> 13;
-  h = Math.imul(h, 3266489909);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-var CloudSeeds = class {
-  // place: the place's cloud figures (main.js CLOUDS): cover, coverK, type, thick, base
-  constructor(place = {}) {
-    this.place = place;
-    this.data = new Float32Array(SEED_COUNT * SEED_FLOATS);
-    this.storms = new Float32Array(STORM_MAX * STORM_FLOATS3);
-    this.drift = [0, 0];
-    this.clock = place.clock0 || 0;
-    this.burn = new Float32Array(SEED_COUNT);
-    this.gather = new Float32Array(SEED_COUNT);
-    this.marked = 0;
-    this._at = new Float32Array(SEED_COUNT);
-    this._next = 0;
-    this.dirty0 = 0;
-    this.dirty1 = 0;
-    this.env = { cloudiness: 0.5, squall: 0 };
-    this.lowest = 0;
-    this.highest = 0;
-    this.landAt = null;
-    this.land0 = 0;
-    this.follow = [0, 0];
-    this.liftHere = 0;
-    this.heapMax = 0.97;
-    this.least = 0.8;
-    this.fill = 0.2;
-    this.deckShare = [0.2, 1];
-    this.wide = [1.1, 0.1];
-    this.swing = 0.35;
-    this.deckUp = 110;
-    this.deckThick = [60, 60];
-    this.deckWide = [0.84, 0.2];
-    this.highShare = 0.5;
-    this.breakAt = 0.11;
-    this.breakCov = 0.05;
-    this.openShare = 0.12;
-    this.street = [7, 4];
-    this.bend = 1.8;
-    this.streetN = [52, 80];
-    this.laneVar = 0.6;
-    this.laneOver = 130;
-    this.laneLow = [600, 0.3];
-    this.slowL = [4, 12];
-    this.all();
-  }
-  // The slow weather over a spot of the drifting frame: 0..1, systems some kilometres across that change over a
-  // quarter of an hour (k: which of the two fields: 0 how cloudy, 1 what kind).
-  region(x, z, k) {
-    const L3 = REGION_L, c = SEED_PERIOD / L3, fx2 = x / c, fz = z / c, i = Math.floor(fx2), j = Math.floor(fz);
-    let u = fx2 - i, v = fz - j;
-    u = u * u * (3 - 2 * u);
-    v = v * v * (3 - 2 * v);
-    const tt = this.clock / REGION_T, n = Math.floor(tt);
-    let w = tt - n;
-    w = w * w * (3 - 2 * w);
-    return (this._at2(i, j, n, w, k) * (1 - u) + this._at2(i + 1, j, n, w, k) * u) * (1 - v) + (this._at2(i, j + 1, n, w, k) * (1 - u) + this._at2(i + 1, j + 1, n, w, k) * u) * v;
-  }
-  // The field of the masses and the breaks over a spot of the drifting frame, 0..1 (low: a break). The breaks are
-  // LANES between streets of cloud some 2.7 km apart (as cumulus lines up in a steady wind), bent and pinched shut
-  // here and there by a slow noise: laid out by chance alone, the breaks left one six-kilometre stretch of sky half
-  // empty and the next overcast; lanes give every stretch its share of both, and blue to the horizon along them.
-  breaks(x, z) {
-    const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
-    return 0.5 + 0.5 * Math.cos(6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5)) + this.laneVar * (n2 - 0.5);
-  }
-  // How far inside a mass a spot lies: metres from the nearest lane's edge, under 0 in the lane itself (the same
-  // field as breaks(), read as a distance across the streets; add: what the spot's weather system adds to the field).
-  edgeAt(x, z, add3) {
-    const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
-    const ph = 6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5), c = Math.cos(ph);
-    this._side = Math.sin(ph) > 0 ? -1 : 1;
-    const c0 = 2 * (this.breakAt - this.laneVar * (n2 - 0.5) - add3) - 1;
-    return (Math.acos(clamp2(-c, -1, 1)) - Math.acos(clamp2(-c0, -1, 1))) / 6.2832 * SEED_PERIOD / Math.hypot(this.street[0], this.street[1]);
-  }
-  // The lanes laid along the sun's own bearing (its direction on the map: x, z). With the sun low (23 degrees in the
-  // prairie) a heap 250 m tall shades 600 m of ground beside it: lanes lying across the light were in shade from
-  // side to side and 3 % of the land had sun. Along the light the sun shines down each lane: strips of sunlit land
-  // that travel with the wind, and shafts of light between the streets. (The streets' count across the world is a
-  // whole number each way, so that the pattern closes on itself: the pair nearest the sun's bearing with lanes some
-  // 2.7 km apart.)
-  setSun(x, z) {
-    const l = Math.hypot(x, z);
-    if (!(l > 1e-3)) return;
-    let best = this.street, bd = 1e9;
-    for (let a = -9; a <= 9; a++) for (let b = 0; b <= 9; b++) {
-      const n = a * a + b * b;
-      if (n < this.streetN[0] || n > this.streetN[1]) continue;
-      const off = Math.abs(a * x + b * z) / (l * Math.sqrt(n));
-      if (off < bd) {
-        bd = off;
-        best = [a, b];
-      }
-    }
-    this.street = best;
-  }
-  // (a slow noise 0..1 over the drifting frame: L cells across the world, changing over twenty minutes)
-  _slow(x, z, L3, k) {
-    const c = SEED_PERIOD / L3, fx2 = x / c, fz = z / c, i = Math.floor(fx2), j = Math.floor(fz);
-    let u = fx2 - i, v = fz - j;
-    u = u * u * (3 - 2 * u);
-    v = v * v * (3 - 2 * v);
-    const tt = this.clock / BREAK_T + 0.37, n = Math.floor(tt);
-    let w = tt - n;
-    w = w * w * (3 - 2 * w);
-    const p0 = mod(i, L3), p1 = mod(i + 1, L3), q0 = mod(j, L3), q1 = mod(j + 1, L3);
-    const a = seedHash(p0, q0, n, k) * (1 - w) + seedHash(p0, q0, n + 1, k) * w, b = seedHash(p1, q0, n, k) * (1 - w) + seedHash(p1, q0, n + 1, k) * w;
-    const c2 = seedHash(p0, q1, n, k) * (1 - w) + seedHash(p0, q1, n + 1, k) * w, d = seedHash(p1, q1, n, k) * (1 - w) + seedHash(p1, q1, n + 1, k) * w;
-    return (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v;
-  }
-  // (a corner of the slow noise, eased between two of its steps; a method, not a closure: no garbage each frame)
-  _at2(a, b, n, w, k) {
-    const L3 = REGION_L, p = mod(a, L3), q = mod(b, L3);
-    return seedHash(p, q, n, 7 + k) * (1 - w) + seedHash(p, q, n + 1, 7 + k) * w;
-  }
-  // Works one seed out afresh from the weather, its own life, the storms and the powers' marks.
-  one(q) {
-    const G5 = SEED_GRID, C2 = SEED_CELL, i = q % G5, j = q / G5 | 0, d = this.data, o = q * SEED_FLOATS, P = this.place, env = this.env;
-    const T = 420 + 480 * seedHash(i, j, 0, 1), ph = this.clock / T + seedHash(i, j, 0, 2), gen = Math.floor(ph), l = ph - gen;
-    const life = ss(0, 0.12, l) * (1 - ss(0.86, 1, l));
-    let jx = 0.22 + 0.56 * seedHash(i, j, gen, 3), jz = 0.22 + 0.56 * seedHash(i, j, gen, 4);
-    const size = seedHash(i, j, gen, 5), rank = seedHash(i, j, gen, 6), lump = seedHash(i, j, gen, 9);
-    const cx = (i + 0.5) * C2, cz = (j + 0.5) * C2, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
-    let cov = clamp2((P.cover === void 0 ? 0.1 : P.cover) + env.cloudiness * (P.coverK || 0.8) + (reg - 0.5) * this.swing, 0, 1.2);
-    let kind = clamp2((P.type === void 0 ? 0.5 : P.type) + 0.45 * env.squall + (kreg - 0.5) * 0.8, 0, 1);
-    let storm = 0, px = 0, pz = 0;
-    const st = this.storms;
-    for (let k = 0; k < STORM_MAX; k++) {
-      const s2 = st[k * STORM_FLOATS3 + 3];
-      if (s2 <= 2e-3) continue;
-      let dx = st[k * STORM_FLOATS3] - this.drift[0] - cx, dz = st[k * STORM_FLOATS3 + 1] - this.drift[1] - cz;
-      dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
-      dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const R = Math.max(st[k * STORM_FLOATS3 + 2], 1), f = s2 * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R));
-      if (f > storm) {
-        storm = f;
-        const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C2);
-        px = dx * pull;
-        pz = dz * pull;
-      }
-    }
-    cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
-    const pick2 = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
-    const build = ss(0.35, 0.85, kind);
-    let edge = this.edgeAt((i + jx) * C2, (j + jz) * C2, this.breakCov * (reg - 0.5));
-    const mass = Math.max(ss(-70, 70, edge), Math.min(1, storm * 2));
-    const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick2) * (1 - ss(0.5, 0.9, storm)) * mass;
-    const towers = ss(0.55, 1, kind);
-    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
-    jx += (0.5 - jx) * 0.6 * deck;
-    jz += (0.5 - jz) * 0.6 * deck;
-    const thick = P.thick || 500;
-    const sz = size * Math.sqrt(size) * (0.55 + 0.45 * mass), wide = this.wide[0] + this.wide[1] * Math.min(cov, 1);
-    const rHeap = C2 * (0.34 + wide * sz), hHeap = Math.min(thick * (0.22 + 0.5 * sz) * (0.6 + 0.4 * build), rHeap * (0.4 + 0.5 * tall + 0.4 * build));
-    const hTower = 380 + 300 * size * tall;
-    let r = rHeap + (C2 * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers * (tall > 0.55 ? 1 : 0.35);
-    h = h + (this.deckThick[0] + this.deckThick[1] * size - h) * deck;
-    if (edge < r - this.laneOver && this.laneOver < 1e8) {
-      if (edge > -70) {
-        const nl = Math.hypot(this.street[0], this.street[1]), mv = this._side * Math.min(r - this.laneOver - edge, 0.45 * C2) / (nl * C2);
-        jx = clamp2(jx + mv * this.street[0], 0.04, 0.96);
-        jz = clamp2(jz + mv * this.street[1], 0.04, 0.96);
-        edge = this.edgeAt((i + jx) * C2, (j + jz) * C2, this.breakCov * (reg - 0.5));
-      }
-      r = Math.min(r, Math.max(edge + this.laneOver, C2 * 0.3));
-    }
-    r = Math.min(r, C2 * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
-    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
-    r = r + (C2 * 0.95 - r) * Math.min(1, storm * 1.3);
-    h = h + (820 - h) * Math.min(1, storm * 1.2);
-    const dtm = this.clock - this._at[q];
-    this._at[q] = this.clock;
-    let b = this.burn[q], g = this.gather[q];
-    if (b > 0 || g > 0) {
-      const keep = Math.exp(-dtm / MARK_TAU), lose = dtm / (4 * MARK_TAU);
-      b = Math.max(0, b * keep - lose);
-      g = Math.max(0, g * keep - lose);
-      if ((this.burn[q] > 0 || this.gather[q] > 0) && b <= 0 && g <= 0) this.marked--;
-      this.burn[q] = b;
-      this.gather[q] = g;
-    }
-    let s = on * life;
-    s = (s + g * (1 - s)) * (1 - b);
-    if (g > 0) {
-      h = Math.max(h, 260 + 420 * g);
-      r = Math.max(r, C2 * (0.34 + 0.2 * g));
-    }
-    s *= 1 + storm;
-    d[o] = (i + clamp2(jx + px / C2, 0.02, 0.98)) * C2;
-    d[o + 1] = (j + clamp2(jz + pz / C2, 0.02, 0.98)) * C2;
-    d[o + 2] = r;
-    d[o + 3] = h;
-    d[o + 4] = s;
-    let lift = 0;
-    if (this.landAt) {
-      const over = this.landAt(mod(d[o] + this.drift[0], SEED_PERIOD), mod(d[o + 1] + this.drift[1], SEED_PERIOD)) - this.land0;
-      lift = clamp2(over, -this.follow[0], this.follow[1]);
-      d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));
-    }
-    const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
-    d[o + 5] = -(reg - 0.5) * 12 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 10 * (lump - 0.5) + lift;
-    d[o + 6] = deck;
-    d[o + 7] = lump;
-  }
-  // All of them at once (at the start, after Reset, and when the place's figures change).
-  all() {
-    for (let q = 0; q < SEED_COUNT; q++) this.one(q);
-    this.dirty0 = 0;
-    this.dirty1 = SEED_COUNT;
-    this.band();
-  }
-  // One step: the frame has drifted to (dx, dz) (world m, the clouds' drift: engine.cloudDrift), the clock runs (rate:
-  // how fast time runs for the sky, 1 normally), a share of the seeds is worked out afresh; and the band the seeds'
-  // clouds stand in, against the layer's base: `lowest` base and `highest` top (m).
-  step(dt, dx, dz, rate = 1) {
-    this.clock += dt * rate;
-    this.drift[0] = mod(dx, SEED_PERIOD);
-    this.drift[1] = mod(dz, SEED_PERIOD);
-    const a = this._next;
-    for (let k = 0; k < ROUND; k++) this.one((a + k) % SEED_COUNT);
-    this._next = (a + ROUND) % SEED_COUNT;
-    if (this.dirty1 > this.dirty0) {
-      this.dirty0 = 0;
-      this.dirty1 = SEED_COUNT;
-    } else {
-      this.dirty0 = a;
-      this.dirty1 = a + ROUND;
-    }
-    this.band();
-  }
-  band() {
-    const d = this.data;
-    let lo = 0, hi = 0;
-    for (let q = 0, o = 0; q < SEED_COUNT; q++, o += SEED_FLOATS) if (d[o + 4] > 4e-3) {
-      lo = Math.min(lo, d[o + 5]);
-      hi = Math.max(hi, d[o + 5] + d[o + 3]);
-    }
-    this.lowest = lo;
-    this.highest = hi;
-  }
-  // The band of the clouds near a spot (x, z in the drifting frame, within R metres), against the layer's base, into
-  // out = [lowest base, highest top]: what the march steps through near the eye. (With the bases following the land
-  // the whole sky's band is as deep as the world's relief; the near one is not.)
-  bandNear(x, z, R, out) {
-    const d = this.data, G5 = SEED_GRID, C2 = SEED_CELL;
-    let lo = 0, hi = 0;
-    const i0 = Math.floor((x - R) / C2), i1 = Math.floor((x + R) / C2), j0 = Math.floor((z - R) / C2), j1 = Math.floor((z + R) / C2);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const o = (mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS;
-      if (d[o + 4] > 4e-3) {
-        lo = Math.min(lo, d[o + 5]);
-        hi = Math.max(hi, d[o + 5] + d[o + 3]);
-      }
-    }
-    out[0] = lo;
-    out[1] = hi;
-    return out;
-  }
-  // The storms from the storm power's list (engine.skyFx.storms: STORM_MAX slots of LIST_FLOATS, world metres), or,
-  // without one, from the one tower the sky draws (engine.skyFx.storm: x, z, radius, grown).
-  setStorms(list, tower) {
-    const st = this.storms;
-    st.fill(0);
-    if (list) {
-      for (let k = 0; k < STORM_MAX && (k + 1) * LIST_FLOATS <= list.length; k++) {
-        const o = k * LIST_FLOATS, s = list[o + 3], r = list[o + 2];
-        if (!(s > 0)) continue;
-        st[k * STORM_FLOATS3] = list[o];
-        st[k * STORM_FLOATS3 + 1] = list[o + 1];
-        st[k * STORM_FLOATS3 + 2] = r >= 5e4 ? 1e5 : 1e3 + 1.6 * r;
-        st[k * STORM_FLOATS3 + 3] = s * (0.5 + 0.5 * ss(4, 300, r));
-      }
-    } else if (tower && tower[3] > 0) {
-      st[0] = tower[0];
-      st[1] = tower[1];
-      st[2] = tower[2];
-      st[3] = tower[3];
-    }
-  }
-  // A power reaching the clouds over a spot (WORLD metres), over a radius R, for dt seconds: burn (heat, a crush, a
-  // gale, ice: the cloud goes), gather (a lift, rain called, a whirl's rising air: cloud grows), heal (time turned
-  // back: the marks go), each a rate per second at the middle. The seeds whose middles it reaches are marked, and
-  // worked out afresh at once. Gathering fills a burnt seed first, and burning takes gathered cloud first.
-  stamp(x, z, R, burn, gather, heal, dt) {
-    if (burn + gather + heal <= 0) return;
-    const G5 = SEED_GRID, C2 = SEED_CELL, d = this.data;
-    const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach = R + C2;
-    if (reach * 2 >= SEED_PERIOD) {
-      for (let q = 0; q < SEED_COUNT; q++) this._mark(q, 1, burn, gather, heal, dt);
-      return;
-    }
-    const i0 = Math.floor((fx2 - reach) / C2), i1 = Math.floor((fx2 + reach) / C2), j0 = Math.floor((fz - reach) / C2), j1 = Math.floor((fz + reach) / C2);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const q = mod(j, G5) * G5 + mod(i, G5), o = q * SEED_FLOATS;
-      let dx = d[o] - fx2, dz = d[o + 1] - fz;
-      dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
-      dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const f = 1 - ss(0.35, 1, Math.hypot(dx, dz) / (R + 0.6 * d[o + 2]));
-      if (f > 0) this._mark(q, f, burn, gather, heal, dt);
-    }
-  }
-  _mark(q, f, burn, gather, heal, dt) {
-    let b = this.burn[q], g = this.gather[q];
-    const had = b > 0 || g > 0;
-    const db = Math.min(1, burn * f * dt), dg = Math.min(1, gather * f * dt);
-    const eat = Math.min(db, g), fill = Math.min(dg, b);
-    b = b - fill + (db - eat) * (1 - b);
-    g = g - eat + (dg - fill) * (1 - g);
-    const k = 1 - Math.min(1, heal * f * dt);
-    b *= k;
-    g *= k;
-    if (b < 2e-3) b = 0;
-    if (g < 2e-3) g = 0;
-    this.burn[q] = b;
-    this.gather[q] = g;
-    if (!had && (b > 0 || g > 0)) {
-      this.marked++;
-      this._at[q] = this.clock;
-    } else if (had && b <= 0 && g <= 0) this.marked--;
-    this.one(q);
-  }
-  // The menu's Reset: the powers' marks and the storms go; the weather is as its clock has it.
-  reset() {
-    this.burn.fill(0);
-    this.gather.fill(0);
-    this.marked = 0;
-    this.storms.fill(0);
-    this.all();
-  }
-};
 
 // src/gpu/sim.js
 var F16 = "rgba16float";
@@ -27373,6 +27381,7 @@ var Cuts = class {
 var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 var VOL_STEPS = [15, 12, 10, 8];
 var FAR_STEPS = [6, 5, 4, 3];
+var CLOUD_DRIFT = 0.3;
 var VOL_FRESH = 20;
 var SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 var mod2 = (a, m) => a - Math.floor(a / m) * m;
@@ -28617,7 +28626,7 @@ var Engine = class {
       sd.dirty0 = sd.dirty1 = 0;
     }
     const under = cl.under || VOL_UNDER;
-    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - under;
+    const gm = this.groundMean, base = gm + this.cloudBaseM, y0 = gm - under;
     const cp = this._cpData;
     cp[0] = mod2(wx - dr[0], VOL_SPAN);
     cp[1] = mod2(wz - dr[1], VOL_SPAN);
@@ -28890,10 +28899,12 @@ var Engine = class {
   // left s, held, whole map, rain, kind). fx.storm (frame uniforms 400..403) is the one that counts most for the eye
   // (the whole map's; else the one being held; else the strongest and nearest), or the sky's one rain call: x, z world
   // m, the radius of its cloud, how far grown 0..1 (the readers of the clouds' shadow dip the band's floor under it).
+  // (CLOUD_DRIFT: the clouds drift at three tenths of the pace they had until build 885, "make them slow down": in
+  // a wind of 5 m/s at 2.9 m/s, was 9.5)
   _skyPowers(world2) {
     const fx2 = this.skyFx, b = world2.brushes, sk = world2.sky || {}, st = fx2.storm, dt = world2.dt || 1 / 30;
     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
-    const wb = world2.windBase || world2.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world2.wind[0], world2.wind[1]) * 1.6 + 1.5;
+    const wb = world2.windBase || world2.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = (Math.hypot(world2.wind[0], world2.wind[1]) * 1.6 + 1.5) * CLOUD_DRIFT;
     const dr = this.cloudDrift;
     const pace = Math.min(world2.pace ?? 1, 3);
     dr[0] += wb[0] / wbl * sp * dt * pace;
