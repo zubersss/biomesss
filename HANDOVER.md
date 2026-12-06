@@ -33,7 +33,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - The first cloud workflow was stopped (its builder had spent five hours polishing a look the owner then rejected);
   its last round is commit 3289a71. The two helper sessions (grass, Gather) are idle and are not to be used.
 
-## NOW (2026-12-06, clouds' look): another sky after "still horrible" on build 872 (published as build 881; the finish round on top of it is NOT published)
+## NOW (2026-12-06, clouds' look): another sky after "still horrible" on build 872 (published as build 881; its finish round as the build after it, see the main link's version.json)
 - What it is: no grain at the phone's lowest cloud level (a solid body is lit at its skin, a small blur before the
   history); streets of big low heaps on two levels with lanes between, the lanes along the sun's bearing (bases
   25-50 m over each cloud's OWN land, half of them 80-140 m higher); light that goes into a body (white lit sides,
@@ -65,7 +65,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   wide, deckup, swing; sets with the sky's clock).
 
 ## NOW (2026-12-06, the Sword's cuts): a blade's cut, and the cut place reacts
-- Branch `worktree-agent-aff853ff903a6218e` (a builder's worktree; not pushed, not published). The Heaven Splitter's
+- Built in a builder's worktree (branch `worktree-agent-aff853ff903a6218e`), merged as 375ac43 and published in build 881. The Heaven Splitter's
   cut is a lens in plan and a V in section (`taperAt` in `game/sword.js`, the carve and the faces in
   `gpu/wgsl/cuts.js`), its verge runs clean across the grid, and the place answers within a second or two (the
   blade's wake, loose lips giving way, water closing, a fresh glow). Record: `notes/sword-cut.md`, NOTES.md's last
