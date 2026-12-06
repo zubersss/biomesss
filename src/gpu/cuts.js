@@ -620,7 +620,7 @@ export class Cuts {
       while (u < hi - 1e-3) {
         const px = ax + tx * u, pz = az + tz * u, gy = this._ground(px, pz);
         const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
-        let len = Math.min(24, Math.max(1.5, dist * k));
+        let len = Math.min(16, Math.max(1.5, dist * k));         // (16 m at most: a lid is flat between its corners, the ground is not)
         const far = det >= 2 && dist > 1200;
         // (a hairline where the cut is under two pixels wide here: its thin ends, and all of it from far away. Judged
         // at the wider end of a normal piece, so a piece that opens from the point is drawn as faces as soon as it shows)

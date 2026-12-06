@@ -2,6 +2,19 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## NOW (2026-12-06, the Sword's cuts): a blade's cut, and the cut place reacts
+- Branch `worktree-agent-aff853ff903a6218e` (a builder's worktree; not pushed, not published). The Heaven Splitter's
+  cut is a lens in plan and a V in section (`taperAt` in `game/sword.js`, the carve and the faces in
+  `gpu/wgsl/cuts.js`), its verge runs clean across the grid, and the place answers within a second or two (the
+  blade's wake, loose lips giving way, water closing, a fresh glow). Record: `notes/sword-cut.md`, NOTES.md's last
+  section; pictures `notes/sword-cut/`; test `tools/tests/sword-cut-look.js`.
+- Left: in deep sand the wake's blown sand lies as a pale patch over the first stretch of the cut for seconds (the
+  weakest part: try a weaker or narrower wake, judged on the phone), and for the first second a dune's crest shows
+  through the cut as dark teeth; a mark on the ground for the Iaido Dash; the look of cut trees, houses and pieces;
+  the phone (see the note's last part).
+- The Sword's release now comes 1 s after the strike (R_HOLD; it was 3 s and 20 s): whatever reads the Sword's events
+  for the clouds' slit gets its E_RELEASE that much sooner; records and E_CUT are as before.
+
 ## IN FLIGHT (2026-12-06 ~02:50 UTC): clouds here, grass and Gather in two helper sessions
 - The owner: "Keep working on the grass there's a tuft of grass that follows you around ... visible ... up to 200
   meters ... work on the gather it should gather more things ... pull down and gather clouds as well ... keep working

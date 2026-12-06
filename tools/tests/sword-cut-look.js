@@ -7,6 +7,7 @@
 //          iaido  an Iaido Dash through the nearest tree
 //   &yaw=  the heading of the cut, radians from the map's start heading (0.4: across the ground's grid)
 //   &len=  the tapped length, m       &wait= seconds of game time between the 'at once' and the 'later' pictures
+//   &base  a picture and the frame's counts before the cut too       &more  more eyes       &long=s  a third set, s later
 //   &at=x,z  where to stand (window m; the map's start otherwise)       &water  pour a pond across the line first
 //   &on=sand|snow|water  stand at the nearest spot where the cut would run through deep sand (2 m), snow (0.8 m), or
 //          from dry land into standing water
@@ -25,7 +26,10 @@ const hold = async (k, dyaw = 0.04, after = 6) => { const p = pad(); t._castBegi
 const choose = (i, area) => { t.setSword(true); t.setAbility(i); if (area !== undefined) t.setArea(area); };
 // seconds of game time: the simulation stepped without drawing (fast on a slow rig), the Sword's clock moved with it,
 // and one real frame after each half second so that the Sword's tick sends what is due (releases) and the carve runs
-const wait = async sec => { const n = Math.round(sec * 30); for (let i = 0; i < n; i += 15) { const k = Math.min(15, n - i); await h.run(k); s.clock += k / 30; await tick(1); } };
+// (and the powers' pulses moved with it, as powers.update moves them in the frame loop: a gust travels, a ring grows)
+const pulses = dt => { const W = g.powers; for (const p of W.pulses) { if (p.t > 0) { const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
+  if (p.vx || p.vz) { a[0] += p.vx * dt; a[1] += p.vz * dt; } a[7] += p.grow * dt; W._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[9]); p.t -= dt; } else W._clear(p.slot); } };
+const wait = async sec => { const n = Math.round(sec * 30); for (let i = 0; i < n; i += 3) { const k = Math.min(3, n - i); await h.run(k); s.clock += k / 30; pulses(k / 30); if ((i + k) % 15 === 0 || i + k >= n) await tick(1); } };
 // a still from a free eye: the point looked at is (x, y, z), the eye dist back along the view; frames drawn by hand
 // (the Sword's last events are not seen twice: its tick would have cleared them)
 const still = async (name, x, y, z, yaw, pitch, dist, figure = false) => {
@@ -38,7 +42,7 @@ const still = async (name, x, y, z, yaw, pitch, dist, figure = false) => {
   s.nEvents = 0;
   for (let i = 0; i < 3; i++) { E.frame(g.scene); await E.device.queue.onSubmittedWorkDone(); }
   await new Promise(r => setTimeout(r, 150)); await window.__shot(name);
-  out[name] = { draws: E.counts.draws, pieces: E.cuts.count };
+  out[name] = { draws: E.counts.draws, tris: Math.round(E.counts.tris), passes: E.counts.passes, pieces: E.cuts.count };
   E.parts.figure = fig;
   [P.x, P.y, P.z, P.flying, P.onGround, C.yaw, C.pitch, C.dist, C._d, C.fly] = keep; C._fx = undefined;
   E.sim.jumpTo(P.x, P.z);
@@ -78,6 +82,8 @@ if (scn === 'split' || scn === 'draw') {
     await h.run(60); h.clearBrushes(); await h.run(30);
   }
   const len = +prm.get('len') || 0;
+  // (before the cut, the same eye as '0-up-near': what a frame draws with no cut alive)
+  if (prm.has('base')) await above('b-up-near', px + f[0] * 22, pz + f[1] * 22, yaw, 30);
   choose(1);
   if (len) { // the slider's place for that length (length 4..1500 m over 0..0.95, each step multiplying)
     t.setArea(Math.min(0.949, Math.log(len / 4) / Math.log(1500 / 4) * 0.95)); }
@@ -87,13 +93,12 @@ if (scn === 'split' || scn === 'draw') {
   const r = s.records, A = [r[0], r[1]], B = [r[2], r[3]], L = Math.hypot(B[0] - A[0], B[1] - A[1]), cf = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], cyaw = Math.atan2(cf[0], -cf[1]), cn = [-cf[1], cf[0]];
   out.L = +L.toFixed(1);
   const mid = u => [A[0] + cf[0] * u, A[1] + cf[1] * u];
-  // at once: the player's own view; from 30 m up at the near end, along; from 30 m up where it is widest, along; and
-  // with &more from 30 m up across it and at the far end
+  // at once: the player's own view; from 30 m up at the near end, along; and with &more from 30 m up where it is
+  // widest, across it and at the far end (later: the first two and the widest)
   await h.shot('0-own');
   const um = Math.min(L * 0.5, 60), un = Math.min(22, L * 0.3), uw = Math.min(L * 0.5, Math.max(L * 0.22, 40));
   await above('0-up-near', ...mid(un), cyaw, 30);
-  await above('0-up-wide', ...mid(uw), cyaw, 30);
-  if (prm.has('more')) { await above('0-up-across', ...mid(um), cyaw + Math.PI / 2, 30); await above('0-up-tip', ...mid(L - Math.min(30, L * 0.2)), cyaw, 30); }
+  if (prm.has('more')) { await above('0-up-wide', ...mid(uw), cyaw, 30); await above('0-up-across', ...mid(um), cyaw + Math.PI / 2, 30); await above('0-up-tip', ...mid(L - Math.min(30, L * 0.2)), cyaw, 30); }
   out.profile0 = await profile(A, cf, L * 0.5, 15, map.cell);
   // later: the same eyes after some seconds of the game
   await wait(later);
@@ -123,4 +128,5 @@ if (scn === 'iaido') {
 }
 out.err = document.getElementById('message').style.display === 'flex' ? document.getElementById('msgDetail').textContent.slice(0, 400) : '';
 out.gpuNotes = E.gpuNotes || null;
+out.lineForm = E.cuts ? Array.from(E.cuts.lineForm) : null;      // (which form of the lines' shaders was built: 0, or ?cutsline=1..3)
 return out;

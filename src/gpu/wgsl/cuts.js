@@ -271,7 +271,9 @@ fn cornerOf(c : u32, flip : bool) -> vec2f {
 // does an upright face from a to b (seen in the ground plane) turn its front toward n? A level one with edges e1, e2 toward n.y?
 fn flipUp(a : vec2f, b : vec2f, n : vec3f) -> bool { let d = b - a; return dot(vec2f(-d.y, d.x), n.xz) < 0.0; }
 fn flipFlat(e1 : vec2f, e2 : vec2f, n : vec3f) -> bool { return (e1.y * e2.x - e1.x * e2.y) * n.y < 0.0; }
-fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.004 * L); }
+// (toward the eye by 0.3 m and 1.2 % of the distance: a lid is flat between its corners, and the swell of a dune or a
+// hill's brow within one piece of a cut must not come up through it)
+fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.012 * L); }
 fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }
 const NOWHERE = vec4f(0.0, 0.0, 2.0, 1.0);          // (all three corners here: a point, clipped)
 
@@ -388,14 +390,14 @@ const FACES_VS = lid => /* wgsl */`
     // ground's own floor under the middle line if that is lower (the nearest cell: always one of the carved ones).
     var ap = lo - max(o.depth, lo - o.a0) * tp;
     if (o.void_) { ap = lo - 400.0; }
-    // what stands in a carved V, at its surface: water, however deep, and after the release whatever slid in (before
-    // it a loose core is not carved yet: the V is drawn empty to its bottom line)
+    // what stands in a carved V, at its surface: water, however deep, and the sand or snow that has run in. Only
+    // where the ground under the middle line is really cut (its cell at least a quarter of the way down: right where
+    // the cut grows wide enough to carve, the cell may still be whole, and would read as a V full to the brim).
     var yf = ap;
     if (o.carved && hv >= 6.5) {
       let cc = cellOf(P(o, u, 0.0));
       let hN = textureLoad(tH, cc, 0).r; let dN = textureLoad(tD, cc, 0).r;
-      ap = min(ap, hN);
-      if ((o.flags & F_RELEASED) != 0u || dN > 0.05 || hN <= ap + 1.0) { yf = max(ap, hN + dN); }
+      if (hN < lo - 0.25 * (lo - ap)) { ap = min(ap, hN); yf = max(ap, hN + dN); }
     }
     var y = lidY;                                     // (the lid, a hairline, the opening from below)
     if (face == W_WALL) {
@@ -583,8 +585,8 @@ fn standing(v : VOut) -> f32 {
   let carved = r1.x >= 6.5 && v.id.w >= 6.5;
   let ca = cellOf(v.axis);
   if (!carved) {
-    // water closes over a drawn slot after 1.5 s (realm I) or 4 s (realm II), over 1 s
-    let hw = select(1.5, 4.0, (flags & F_REALM2) != 0u);
+    // water closes over a drawn slot after 1 s (realm I) or 1.5 s (realm II), over 1 s: it runs in while one looks
+    let hw = select(1.0, 1.5, (flags & F_REALM2) != 0u);
     if (textureLoad(tD, ca, 0).r > 0.05) { a = min(a, 1.0 - clamp(age - hw, 0.0, 1.0)); }
     // filled: sand, snow or a heave piled into it above the higher rim
     if (kind == P_LINE) {
@@ -774,6 +776,12 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
   var col = c * (F.sunColor.rgb * (sun * lit + bounce) * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  // a fresh cut glows where the blade went through and cools: its faces in the blade's own light (gold in realm II),
+  // most at the lips, gone in a second and a half. (Only while it is that young: nothing is worked out later.)
+  if (age < 1.5 && (what == W_WALL || what == W_FLOOR)) {
+    let hot = 1.0 - age / 1.5;
+    col += rimCol * hot * hot * (0.12 + 1.1 * exp(-max(v.top - v.world.y, 0.0) / max(0.5 * half, 0.4)));
+  }
   if (isVoid) { col = vec3f(0.0); }
   col = airBetween(col, v.world, view, dist);
   return vec4f(col, 1.0);

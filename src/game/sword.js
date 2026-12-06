@@ -805,6 +805,8 @@ export class Sword {
       else if (this._nPendThing < 4) { this._pendThing.set(e, this._nPendThing * EV); this._nPendThing++; }     // (it lands when time resumes)
       const D = this.dash; D.on = true; D.t = 0; D.T = 0.15; D.x0 = d.ax; D.z0 = d.az; D.x1 = d.bx; D.z1 = d.bz;
       this._fxAdd(FX_SLASH, 0.6, 1, 0.08, d.ax, this._ground(d.ax, d.az) + 1.1, d.az, d.bx, this._ground(d.bx, d.bz) + 1.1, d.bz);
+      // (the dash's wake follows the blade along its path and dies 6 m short of where the dash ends)
+      { const wl = hyp(d.bx - d.ax, d.bz - d.az); if (wl > 10) this._wake(d.ax, d.az, d.bx - (d.bx - d.ax) / wl * 6, d.bz - (d.bz - d.az) / wl * 6, 5, 30); }
       this._sheath = 0.6; this._say('whoosh', 1); this._blow(SWING_DASH, 0.15);
       this._v[3] = 0; this.flash = 0;
     } else if (realm === 1 && ab === 4) {              // ---- I-5 the parry (a tap)
@@ -904,6 +906,27 @@ export class Sword {
     this._fxAdd(FX_SLASH, 0.35, 2, 3, x0, gy + 1.5, z0, x1, gy + 1.5, z1, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
     this._stampLine(ax, az, bx, bz, ends);
     this._blow(SWING_CHOP, 0.45);
+    // (the wake sets out a little ahead of the feet: where the cut has opened, and not onto the one who made it)
+    const wr = half + 5, wl = hyp(x1 - x0, z1 - z0);
+    if (wl > wr + 8) this._wake(x0 + (x1 - x0) / wl * (wr + 3), z0 + (z1 - z0) / wl * (wr + 3), x1, z1, wr, 40);
+  }
+  // The blade's wake: the air it parted rushes along the cut after it, from the near end toward the far one. It is a
+  // gust of the Wind's own kind (a body of wind that travels, with a small fan of force where it sets out), so
+  // everything the wind already moves answers a cut: the grass bows along it and torn blades and petals fly, dust and
+  // snow rise along the stroke, flames, embers, smoke and mist lean and stream that way, water is ruffled. It runs at
+  // 80 m/s for at most 220 m (under three seconds), and leaves nothing behind.
+  // (DUST: a wind brush's last value is how thickly dust is born under it. The Wind's gust passes 1, a chance of one
+  // in two a step, and under a wake that laid one pale sheet over the dunes, wider than the cut and hiding it. An
+  // eighth of that: streaks along the lips.)
+  _wake(ax, az, bx, bz, r, s) {
+    const P = this.powers; if (!P || !P._pulse) return;
+    const L = hyp(bx - ax, bz - az); if (L < 2) return;
+    const tx = (bx - ax) / L, tz = (bz - az) / L, sp = 80, run = Math.min(L, 220), y = this._ground(ax, az);
+    const p = P._pulse(0.4 + run / sp, ax, az, r, 1, tx, tz, s, 0, y, 0.12);
+    p.vx = tx * sp; p.vz = tz * sp;
+    // (the fan lives as long as its ring takes to run out to its own radius, as every ring here)
+    const fr = Math.min(r * 1.5, run + 40);
+    P._pulse(fr / RING_SPEED + 0.25, ax, az, fr, 15, tx, tz, 0.25, 0, y, 0.55, undefined, undefined, RING_SPEED);
   }
 
   // II-4 Space Cut (6.1)
