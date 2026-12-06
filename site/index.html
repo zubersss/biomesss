@@ -130,6 +130,20 @@
   /* choosing a power: four small buttons; the chosen one is filled with its colour */
   .tc-sel { padding: 8px; color: var(--pc); border-color: color-mix(in srgb, var(--pc) 55%, transparent); transition: transform 0.1s; }
   .tc-sel.sel { background: var(--pc); color: #10131a; border-color: #fff; transform: scale(1.16); box-shadow: 0 0 12px color-mix(in srgb, var(--pc) 70%, transparent); }
+  /* the sub-abilities button of what is chosen: a plus in a dashed ring, in its colour (dim for a power that has
+     none yet). Pressed, the power buttons give their places to that power's sub-abilities (tc-subb: a picture and a
+     one-word name each, the arc tinted with the power's colour, the armed one filled) and this button reads
+     "Regular": the way back. */
+  .tc-more { padding: 9px; color: var(--pc); border-color: color-mix(in srgb, var(--pc) 70%, transparent); border-style: dashed; transition: transform 0.1s; }
+  .tc-more.none { opacity: 0.3; }
+  .tc-more.back { padding: 3px; flex-direction: column; background: #f2f4f8; color: #10131a; border-color: #fff; border-style: solid; box-shadow: 0 0 10px #ffffff66; }
+  .tc-sel.tc-subb { padding: 3px; flex-direction: column; background: color-mix(in srgb, var(--pc) 20%, #101318e6); border-color: color-mix(in srgb, var(--pc) 85%, transparent); }
+  .tc-sel.tc-subb.sel { background: var(--pc); border-color: #fff; }
+  .tc-subicon { width: 46%; height: 46%; flex: none; } .tc-subicon svg { display: block; }
+  .tc-subname { font: 700 var(--subfont, 7px)/1.1 system-ui, sans-serif; letter-spacing: 0.01em; text-transform: uppercase; white-space: nowrap; margin-top: 1px; }
+  /* (the swap of the arc's buttons: they come in with a short swell; two names, so that it plays at every swap) */
+  .tc-swa { animation: tcswa 0.16s ease-out; } .tc-swb { animation: tcswb 0.16s ease-out; }
+  @keyframes tcswa { from { opacity: 0.2; transform: scale(0.6); } } @keyframes tcswb { from { opacity: 0.2; transform: scale(0.6); } }
   /* the cast pad: press to cast, slide to send it that way */
   .tc-pad { position: absolute; border-radius: 50%; box-sizing: border-box; pointer-events: none; color: var(--pc);
     background: #10131880; border: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); }

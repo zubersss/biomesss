@@ -10,7 +10,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, NEWS, sizeLabel, benchArea, SWORD } from './game/powers.js';
+import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD } from './game/powers.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
@@ -36,7 +36,7 @@ const camera = new FollowCamera();
 
 const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null, stream = null;
-let playing = false, paused = false, lastHint = '', lastStep = 0;
+let playing = false, paused = false, lastHint = '', lastSaid = '', lastStep = 0;
 let bench = null;
 const gpuErrors = [];
 const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
@@ -84,13 +84,13 @@ const sword = powers.sword;
 // the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
 const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
 let dashWas = false;
-// What a power can newly do, in one line (game/powers.js NEWS), said when the power is chosen or first cast: each line
-// once a visit to the page, a power with several one more each time it is chosen, never one whose thing has already
-// been done (powers.found), and never during a benchmark. '' if there is nothing to say now.
-const newsTold = new Set(); let newsSel = -1;
+// What is new for a power, in one line (game/powers.js newsLine: the names on its buttons, "New for Wind: Tornado"),
+// said the first time the power is chosen or cast in a visit to the page, and never during a benchmark. '' if there
+// is nothing to say now.
+const newsTold = new Set(); let newsSel = -1, newsSub = 0;
 function newsFor(sel) {
-  for (const [key, line] of NEWS[sel] || []) if (!powers.found.has(key) && !newsTold.has(key)) { newsTold.add(key); return line; }
-  return '';
+  if (newsTold.has(sel)) return '';
+  newsTold.add(sel); return newsLine(sel);
 }
 camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
@@ -550,8 +550,8 @@ function frame(t, interval) {
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
   // Sword's light pipeline, made at load, draws it, so nothing new is made)
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
-  // (the meter runs on past 100 % for a power held past its full strength: the gather's might, any other's `over`)
-  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : powers.over);
+  // (the meter fills to 100 % and stops, for every power)
+  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
   // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
   if (sword.dash.on || dashWas) {
@@ -582,15 +582,22 @@ function frame(t, interval) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
       shell.toast('Sword · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
     } else {
-      // (a power just chosen says in one line what it can newly do: see newsFor)
+      // (a power just chosen says in one line what is new for it: see newsFor; an ability just armed, how it is cast)
+      const sub = input.sub | 0, ab = (ABILITIES[input.sel] || [])[sub], armed = sub > 0 && ab && (input.sel !== newsSel || sub !== newsSub);
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : '';
-      shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
+      if (armed && !bench) shell.toast(NAMES[input.sel] + ' · ' + ab.name + ' — ' + ab.how, 4200);
+      else shell.toast(NAMES[input.sel] + (sub > 0 && ab ? ' · ' + ab.name : '') + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
+      newsSub = sub;
     }
     newsSel = input.sel;
   }
   // (and a power cast without having been chosen in this visit, as the one the game opens with: at its first press)
   else if (input.cast.pressed && input.sel !== SWORD && !bench) { const tip = newsFor(input.sel); if (tip) shell.toast(NAMES[input.sel] + ' — ' + tip, 5200); }
-  if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
+  // (the line under the aim: what is being cast; with nothing cast, the sub-ability that is armed)
+  const armedNow = !hint && input.sel !== SWORD && (input.sub | 0) > 0 && !bench ? (ABILITIES[input.sel] || [])[input.sub | 0] : null;
+  const said = armedNow ? armedNow.name : hint;
+  if (said !== lastSaid) { lastSaid = said; shell.hint(said); }
+  if (hint !== lastHint) { lastHint = hint; if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
@@ -645,7 +652,7 @@ function frame(t, interval) {
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;          // ice: a thin hiss of cold air
     // (a gather that has built past its full strength hums louder and deeper: `might`; the black hole is its far end)
     heard.might = powers.active === 3 ? powers.might : 0;
-    heard.over = powers.active === 0 ? powers.over : 0;          // (a whirl built into a tornado roars lower)
+    heard.over = powers.active === 0 && powers.ability === 'tornado' ? powers.charge : 0;          // (a tornado spun up in the hand roars lower than a whirl)
     if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; heard.might = Math.max(heard.might, powers.hole.pull); }
     if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);

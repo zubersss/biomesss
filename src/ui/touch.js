@@ -6,6 +6,16 @@
 //                bottom to 50 m at the top (the wind's and the storm's go up to the whole map); the big pad casts it. Tap the pad
 //                for the quick form, hold for the form that grows, and slide the thumb while holding to send it
 //                that way (up is away from you; for gravity up is up; time slid toward you runs backward).
+//   Abilities  : every power is used from its one button, as ever. One more round button sits over the powers'
+//                arc: the SUB-ABILITIES button of what is chosen (its colour, a plus; dim for a power that has none
+//                yet: game/powers.js ABILITIES). Pressed, the power buttons give their places to THAT power's
+//                sub-abilities (a picture and a one-word name each) and the first is armed; tap another to arm it;
+//                the same pad casts whichever is armed. The button itself now reads "Regular": pressing it is the
+//                one way back to the power buttons, with the same power chosen as its plain self (the page and
+//                Sword buttons are away meanwhile). The owner: "once you click sub abilities it should replace the
+//                regular powers with the sub abilities while still using the singular pad ... to go back to
+//                regular you just click regular". The Sword's sub-abilities hang on the same button (its row of
+//                ABILITIES; `sub` is what its code reads).
 //   Jump       : its own button beside the pad.
 //   Fly        : the round button beside the jump button: tap to take off, tap again to stop flying (it is lit
 //                while flying). In flight the stick flies where the camera looks and the jump button held rises.
@@ -14,7 +24,7 @@
 //                button are hidden), the slider sets each ability's own size, and the pad's thumb turns the view while a cut is drawn (press: one end; turn:
 //                the other; let go: strike; rest the thumb on the lit Sword button and let go there: cancel).
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
-import { sizeLabel } from '../game/powers.js';
+import { sizeLabel, ABILITIES } from '../game/powers.js';
 import { swordSlider, swordAreaFor, SLIDERS } from '../game/sword.js';
 export const SWORD = 10;
 
@@ -38,6 +48,15 @@ const ICONS = {
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
   // a wing: three feathers fanning up and out from the shoulder
   fly: '<path d="M3.500 18.500Q7.500 7 20.500 3.500Q17.500 12.500 3.500 18.500zM5 20Q12 12.500 21.500 10.500Q16.500 17 5 20zM7 21.500Q13 17.500 20 17Q14.500 21 7 21.500z" fill="currentColor"/>',
+  // the sub-abilities button: a plus in a ring of dots ("more")
+  back: '<path d="M11 5l-7 7 7 7M4.500 12H20.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
+  more: '<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.700" stroke-dasharray="0.100 3.830" stroke-linecap="round"/><path d="M12 7v10M7 12h10" stroke="currentColor" stroke-width="2.500" stroke-linecap="round"/>',
+  // the sub-abilities' pictures: a funnel narrowing to the ground; a ball flung off up and to the right; a dark ball
+  // with a ring of what falls into it; a crescent moon
+  tornado: '<path d="M3 4.500h18M5 8.500h14M7.500 12.500h10M10 16.500h6M12 20.500h3" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round"/>',
+  throw: '<circle cx="7.500" cy="16.500" r="4.200" fill="currentColor"/><path d="M13 11l7.500-7M20.500 4h-5.500M20.500 4v5.500" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/>',
+  hole: '<circle cx="12" cy="12" r="4.600" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="3.800" transform="rotate(-22 12 12)" fill="none" stroke="currentColor" stroke-width="1.900"/>',
+  moon: '<path d="M15.500 2.800a9.400 9.400 0 1 0 5.700 14.400A8 8 0 0 1 15.500 2.800z" fill="currentColor"/>',
   // the Sword: a straight blade at 45 degrees with a guard
   sword: '<path d="M20 4L9.500 14.500M20 4l-1 4.200M20 4l-4.200 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.500 12.500l5 5M8.300 15.700L4 20" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
   // its abilities: one line (a blade over a single straight cut), crescent (a level arc with a blade), flying sword (a
@@ -77,6 +96,8 @@ export class TouchControls {
     this.descend = false;                // in flight: sink (keyboard only: Shift or C)
     this.flying = false;                 // told by the game, to light the fly button
     this.sel = 0;                        // the chosen power, 0..9
+    this.sub = 0;                        // its armed ability: its place in ABILITIES[sel]. 0: the power's own self, the power buttons shown (as whenever
+                                         // a power is chosen); from 1: a sub-ability, and the power buttons' places show that power's sub-abilities
     this.page = 0;                       // which five of them the buttons show, 0..1
     this.area = 0.2;                     // place on the size slider, 0 (a few metres) .. 1 (the whole map)
     // the cast pad: dx, dy is the way the thumb has slid from where it landed (dx right, dy up), if it has
@@ -131,6 +152,8 @@ export class TouchControls {
     this.elJump = mk('tc-btn tc-jump', svg('jump'));
     this.elFly = mk('tc-btn tc-fly', svg('fly'));
     this.elSel = [0, 1, 2, 3, 4].map(i => mk('tc-btn tc-sel tc-' + POWERS[i], svg(POWERS[i])));
+    this.elMore = mk('tc-btn tc-more', svg('more')); this._moreIcon = this.elMore.innerHTML;
+    this._backHTML = '<div class="tc-subicon">' + svg('back') + '</div><div class="tc-subname">Regular</div>';
     this.elPage = mk('tc-btn tc-page', '<div class="tc-dots">' + '<i></i>'.repeat(PAGES) + '</div>');
     this._dotsHTML = this.elPage.innerHTML;
     this.elSword = mk('tc-btn tc-sword', svg('sword')); this.elSword.id = 'tc-sword';
@@ -140,6 +163,7 @@ export class TouchControls {
     this.elSize = mk('tc-size', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
     this._icons = POWERS.map(p => svg(p));
+    this._subIcons = {};
     this._abIcons = ABILITY_ICONS.map(row => row.map(n => svg(n)));
     this._swordBtn = null; this.buttons = [];   // { el, cx, cy, r, kind: 'jump' | 'fly' | 'page' | 'pad' | index of a power }
   }
@@ -174,6 +198,12 @@ export class TouchControls {
     // the Sword button, beside it (clear of the arc's buttons by over 10 px at the smallest scale)
     { const a = 214 * Math.PI / 180, rr = 142 * s; place(this.elSword, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, 'sword'); }
     this.s = s;
+    // the sub-abilities button: over the top of the arc, between the page button and the slider (clear of the arc's
+    // buttons by 10 px and more at the smallest scale, and of the slider's touch strip): the thumb finds it where the
+    // arc ends, and a thumb casting on the pad is nowhere near it
+    { const a = 260 * Math.PI / 180, rr = 147 * s; place(this.elMore, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 18 * s, 'more'); }
+    // (the one-word names on the sub-abilities' buttons and on "Regular": sized with the buttons)
+    if (this.root.style && this.root.style.setProperty) this.root.style.setProperty('--subfont', (5.8 * s).toFixed(1) + 'px');
     const jx = px - rPad - 16 * s - rJ;
     place(this.elJump, jx, H - iB - 16 * s - rJ, rJ, 'jump');
     // the fly button: on the same line, left of the jump button
@@ -193,13 +223,36 @@ export class TouchControls {
   // Turns the page of power buttons (the chosen power stays chosen).
   setPage(p) { this.page = ((p % PAGES) + PAGES) % PAGES; this._showSel(); }
   // Chooses a power (0..9); choosing one leaves the Sword.
-  setSel(i) { if (this.sword) this.setSword(false); if (i === this.sel) return; this.sel = i; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize(); }
+  // (a power chosen is its plain self, always, with the power buttons shown)
+  setSel(i) {
+    if (this.sword) this.setSword(false);
+    if (i === this.sel && !this.sub) return;
+    if (this.sub) this._swapped();
+    this.sel = i; this.sub = 0; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize();
+  }
+  // Arms ability k of what is chosen (a power, or the Sword): its place in ABILITIES[sel]. From 1 on, the power
+  // buttons give their places to that power's sub-abilities; 0 is "Regular": the power buttons come back, the same
+  // power chosen as its plain self. Refused while a cast is held, and for an ability the power has not.
+  setSub(k) {
+    const list = ABILITIES[this.sel];
+    if (this.cast.down || !list || k < 0 || k >= list.length) return false;
+    if (k === this.sub) return true;
+    if ((k > 0) !== (this.sub > 0)) this._swapped();
+    this.sub = k; this.sizeChangedAt = performance.now(); this._showSel(); return true;
+  }
+  // The sub-abilities button: pressed among the power buttons, it shows the chosen power's sub-abilities and arms
+  // the first; pressed among those (it reads "Regular" then), it brings the power buttons back. It does nothing
+  // for a power that has none.
+  toggleSubs() { return this.setSub(this.sub > 0 ? 0 : 1); }
+  // (the arc's buttons are about to show another set: they are drawn afresh, and come in with a short swell)
+  _swapped() { this._swapN = (this._swapN | 0) ^ 1; for (const el of this.elSel) el._p = -1; }
   setArea(a) { a = Math.max(0, Math.min(1, a)); if (a === this.area) return; this.area = a; if (this.sword) this.swordAreas[(this.realm - 1) * 5 + this.ability] = a; this.sizeChangedAt = performance.now(); this._showSize(); }
   // Enters or leaves the Sword (leaving brings the last power, its page and its size back)
   setSword(on) {
     on = !!on; if (on === this.sword || this.cast.down) return false;
     if (on) { this._lastSel = this.sel; this._lastPage = this.page; this._lastArea = this.area; this.sword = true; this.sel = SWORD; this.area = this.swordAreas[(this.realm - 1) * 5 + this.ability]; }
     else { this.sword = false; this.sel = this._lastSel; this.page = this._lastPage; this.area = this._lastArea; }
+    this.sub = 0;
     this.sizeChangedAt = performance.now(); for (const el of this.elSel) el._p = -1; this._showSel(); this.elSize._q = -1; this._showSize();
     return true;
   }
@@ -219,18 +272,56 @@ export class TouchControls {
     this.sizeChangedAt = performance.now(); for (const el of this.elSel) el._p = -1; this._showSel(); this.elSize._q = -1; this._showSize(); return true;
   }
   _showSel() {
+    if (this.sub > 0) { this._showSubs(); return; }
     if (this.sword) { this._showSword(); return; }
     if (this.elPage._sw) { this.elPage._sw = false; this.elPage.className = 'tc-btn tc-page'; this.elPage.innerHTML = this._dotsHTML; this.elSize.classList.remove('tc-r1', 'tc-r2'); }
-    this._hide(this.elPage, false); for (const el of this.elSel) this._hide(el, false);
+    this._hide(this.elPage, false); this._hide(this.elSword, false); for (const el of this.elSel) this._hide(el, false);
     this.elSword.className = 'tc-btn tc-sword';
+    const sw = this._swapN ? ' tc-swa' : ' tc-swb';
     for (let i = 0; i < PER_PAGE; i++) {
       const p = this.page * PER_PAGE + i, el = this.elSel[i];
-      if (el._p !== p) { el._p = p; el.className = 'tc-btn tc-sel tc-' + POWERS[p]; el.innerHTML = this._icons[p]; }
+      if (el._p !== p) { el._p = p; el.className = 'tc-btn tc-sel tc-' + POWERS[p] + sw; el.innerHTML = this._icons[p]; }
       el.classList.toggle('sel', p === this.sel);
     }
     const dots = this.elPage.firstChild.children; for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? 'on' : '';
     this.elPad.className = 'tc-pad tc-' + POWERS[this.sel] + (this.cast.down ? ' on' : '');
     this.elPadKnob.innerHTML = this._icons[this.sel];
+    this._showMore();
+  }
+  // The sub-abilities of what is chosen, in the places of the power buttons: the first in the first place, the
+  // places left over empty; all in the power's colour (the arc is tinted with it), each with its picture and its
+  // one-word name, the armed one filled. The page and Sword buttons are away: the one way back is the
+  // sub-abilities button, which reads "Regular" meanwhile. The pad wears the armed one's picture.
+  _showSubs() {
+    const list = ABILITIES[this.sel] || [], pc = this._tint(), sw = this._swapN ? ' tc-swa' : ' tc-swb';
+    for (let i = 0; i < PER_PAGE; i++) {
+      const el = this.elSel[i], a = list[i + 1];
+      if (!a) { this._hide(el, true); continue; }
+      this._hide(el, false);
+      const key = 1000 + this.sel * 8 + i;
+      if (el._p !== key) { el._p = key; el.innerHTML = '<div class="tc-subicon">' + this._subIcon(a) + '</div><div class="tc-subname"></div>'; el.lastChild.textContent = a.name; }
+      el.className = 'tc-btn tc-sel tc-subb' + pc + sw + (i + 1 === this.sub ? ' sel' : '');
+    }
+    this._hide(this.elPage, true); this._hide(this.elSword, true);
+    this.elPad.className = (this.sword ? 'tc-pad tc-swordpad' : 'tc-pad') + pc + (this.cast.down ? ' on' : '');
+    this.elPadKnob.innerHTML = this._subIcon(list[this.sub]);
+    this._showMore();
+  }
+  // The sub-abilities button itself. Among the power buttons: the plus, in the colour of what is chosen (dim, and
+  // doing nothing, for a power that has no sub-ability yet). While the sub-abilities are shown: a back mark and
+  // the word "Regular".
+  _showMore() {
+    const list = ABILITIES[this.sel], n = list ? list.length - 1 : 0, back = this.sub > 0;
+    if (this.elMore._back !== back) { this.elMore._back = back; this.elMore.innerHTML = back ? this._backHTML : this._moreIcon; }
+    this.elMore.className = 'tc-btn tc-more' + this._tint() + (back ? ' back' : n < 1 ? ' none' : '');
+  }
+  // the colour of what is chosen (a power's own; the Sword's realm's)
+  _tint() { return this.sword ? ' tc-r' + this.realm : ' tc-' + POWERS[this.sel]; }
+  // An ability's picture: its own (`icon` in its entry of ABILITIES: what goes inside an svg of 24 x 24), or the
+  // one drawn here under its key (ICONS); with neither, the plus
+  _subIcon(a) {
+    const c = this._subIcons, k = a ? a.key : '';
+    return c[k] || (c[k] = `<svg viewBox="0 0 24 24" width="100%" height="100%">${(a && a.icon) || ICONS[k] || ICONS.more}</svg>`);
   }
   // A button hidden (and not touchable: _hit passes over it) or shown again
   _hide(el, off) { if (el._off === off) return; el._off = off; el.style.visibility = off ? 'hidden' : ''; }
@@ -246,7 +337,7 @@ export class TouchControls {
       if (el._p !== key) { el._p = key; el.innerHTML = this._abIcons[k[0] - 1][k[1]]; if (el.dataset) el.dataset.ability = String(i); }
       el.className = 'tc-btn tc-sel tc-ab tc-r' + k[0] + (k[0] === 2 && k[1] < 3 ? ' tc-super' : '') + (k[0] === R && k[1] === this.ability ? ' sel' : '');
     }
-    this.elPage._sw = true; this._hide(this.elPage, true);
+    this.elPage._sw = true; this._hide(this.elPage, true); this._hide(this.elSword, false); this._showMore();
     this.elSword.className = 'tc-btn tc-sword on-sword' + rc + (this._cancelArmed ? ' cancel' : '');
     this.elPad.className = 'tc-pad tc-swordpad' + rc + (this.cast.down ? ' on' : '');
     this.elPadKnob.innerHTML = this._abIcons[R - 1][this.ability];
@@ -373,8 +464,11 @@ export class TouchControls {
       b.el.classList.add('on');
       if (b.kind === 'jump') { this.jumpPressed = true; this.jumpHeld = true; }
       else if (b.kind === 'fly') this.flyPressed = true;
-      else if (b.kind === 'page') { if (!this.sword) this.setPage(this.page + 1); }
-      else if (b.kind === 'sword') this.setSword(!this.sword);
+      else if (b.kind === 'more') this.toggleSubs();
+      else if (b.kind === 'page') { if (!this.sword && !this.sub) this.setPage(this.page + 1); }
+      else if (b.kind === 'sword') { if (!this.sub) this.setSword(!this.sword); }
+      // (while the sub-abilities are shown, the arc's buttons are those: a tap arms that one)
+      else if (this.sub) this.setSub(b.kind + 1);
       else if (this.sword) this.setAbility(b.kind);
       else this.setSel(this.page * PER_PAGE + b.kind);
     } else if (this._inSize(x, y)) {
@@ -448,15 +542,15 @@ export class TouchControls {
     if (el._q !== -1) { el._q = -1; el.style.opacity = '0'; }
     if (this.elMeter.textContent !== text) this.elMeter.textContent = text;
   }
-  // (more: how far a power has built past its full strength, 0..1: a gather held on. The ring is full by then; the
-  // number goes on up, to 220 %, the gather's pull at its fullest)
-  setCharge(v, more = 0) {
+  // (the ring fills to 100 % and stops, for every power: a gather that builds on shows it in the world, by what it
+  // draws in, not in a longer ring)
+  setCharge(v) {
     const el = this.elPad.firstChild;
-    const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0, m = q ? Math.round(more * 24) : 0;
-    if (el._q !== q || el._m !== m) { el._q = q; el._m = m; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5 + m * 5) + '%' : ''; }
+    const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
+    if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5) + '%' : ''; }
   }
 
-  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, [ and ] change the size,
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q is the sub-abilities button (then 1-5 arm one; Q again: regular), [ and ] change the size,
   // E casts, and the arrow keys held with E send it that way. F takes off or stops flying; in flight space rises and
   // shift or C sinks.
   _key(e, down) {
@@ -467,9 +561,10 @@ export class TouchControls {
     const K = this._keys;
     if ('wasd'.includes(k) || k === 'shift' || k === 'c') this._keyMoves();
     else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
-    else if (k === 'g') { if (down) this.setSword(!this.sword); }
-    else if (k >= '1' && k <= '5') { if (down) { if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
-    else if (k === 'tab' || k === 'p') { if (down) { if (this.sword) this.setAbility(SWORD_KEPT.findIndex(q => q[0] !== this.realm || q[1] !== this.ability)); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
+    else if (k === 'g') { if (down && !this.sub) this.setSword(!this.sword); }
+    else if (k === 'q') { if (down) this.toggleSubs(); }
+    else if (k >= '1' && k <= '5') { if (down) { if (this.sub) this.setSub(+k); else if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
+    else if (k === 'tab' || k === 'p') { if (down && !this.sub) { if (this.sword) this.setAbility(SWORD_KEPT.findIndex(q => q[0] !== this.realm || q[1] !== this.ability)); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
     else if (k === 'e') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
     else if (k === 'f') { if (down) this.flyPressed = true; }
