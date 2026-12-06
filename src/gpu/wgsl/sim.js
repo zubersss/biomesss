@@ -331,9 +331,9 @@ fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 1.1, 0.0, 0.25) * port
 // The air gravity powers move along the ground: heavy air pressed down by a crush or a slam spreads out from under
 // it (a downburst); a lift is a rising column that draws air in toward its foot. m/s.
 // A gather draws the air in with everything else: a wind toward its middle that turns as it comes (5 m/s for one
-// just begun, 16 m/s for one held to the full: enough to raise dust, powder snow and leaves and carry them in, to
-// fan a fire and bend its flames inward; not the 30 m/s of a storm, which would strip a dune to the rock), still in
-// the middle, where what it carries is dropped.
+// just come to its strength, 12 m/s for one held to the full: enough to raise dust, powder snow and leaves and carry
+// them in, to fan a fire and bend its flames inward; not the 30 m/s of a storm, which would strip a dune to the rock
+// and hide the land under a sheet of dust), still in the middle, where what it carries is dropped.
 fn gravAir(q : vec2f) -> vec2f {
   if (U.rainAt.w <= 0.0 && U.extra[3].w <= 0.0 && U.sun.w < 1.5) { return vec2f(0.0); }
   var v = vec2f(0.0);
@@ -342,7 +342,7 @@ fn gravAir(q : vec2f) -> vec2f {
     if (b.p.w != 4.0 || b.d.w < 0.5) { continue; }
     if (b.d.w > 1.5 && b.d.w < 2.5) {
       let m = clamp(b.e.w, 0.0, 1.0); let r = b.p.xy - q; let d = length(r); let rn = r / max(d, 0.5);
-      v += (rn + vec2f(rn.y, -rn.x) * 0.5) * b.d.z * (0.15 + 0.065 * m) * areaOf(d, gatherReach(b)) * smoothstep(0.1, 0.6, d / max(b.p.z, 0.5));
+      v += (rn + vec2f(rn.y, -rn.x) * 0.5) * b.d.z * (0.15 + 0.01 * m) * areaOf(d, gatherReach(b)) * smoothstep(0.1, 0.6, d / max(b.p.z, 0.5));
       continue;
     }
     let s = select(b.d.z, b.e.w * b.d.z, b.d.w > 2.5); let r = q - b.p.xy; let d = length(r); let R = max(b.p.z, 1.0);
@@ -1802,7 +1802,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       // a gather's pull here (m/s2), over its whole reach: dust and motes come off the ground where it drags, grass
       // blades where it tears the grass out, petals as hard as the flowers' own stage loses them
       var dragP = 0.0;
-      if (U.sun.w > 1.5) { dragP = length(gravityWant(q).yw); lifting += min(dragP / 34.0, 2.2) * 0.5; }
+      // (few of them: they are born all over its reach and fly in within a second or two, so they are seen as
+      // streaks running in and as the ball they make over the middle; born thickly they lay a pale sheet on the land)
+      if (U.sun.w > 1.5) { dragP = length(gravityWant(q).yw); lifting += min(dragP / 34.0, 2.2) * 0.04; }
       for (var k = 0; k < 8; k++) {
         let b = U.brushes[k];
         if (b.p.w == 0.0) { continue; }
@@ -1842,6 +1844,9 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         w[1] += dusty * 0.5 * (1.0 - onWater) * few;
+        // (in a gather's reach the sand runs and the air carries dust everywhere at once: a third as many motes of
+        // dust and powder there, or they hide the land they run over under one pale sheet)
+        if (dragP > 1.0) { w[1] *= 0.3; w[2] *= 0.4; }
         w[12] = (sparks + motes + glints) * few;
         if (i >= 20000u) { w[15] = blades * few; }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)

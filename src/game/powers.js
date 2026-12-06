@@ -307,6 +307,23 @@ export class Powers {
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
     return p;
   }
+  // The sideways pull of the gathers being held and of the black hole at a spot, m/s2 (x, z into out), as the
+  // simulation works it out (gravityWant in gpu/wgsl/sim.js; without the turning): for what the simulation does not
+  // carry, the pieces the Sword has cut.
+  pullAt(x, z, out) {
+    const b = this.b, hole = this.hole; let px = 0, pz = 0;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12; if (b[o + 3] !== 4 || b[o + 7] !== 2 || b[o + 6] <= 0) continue;
+      const ox = b[o] - x, oz = b[o + 1] - z, d = hyp(ox, oz), R = Math.max(b[o + 2], 0.01);
+      const f = b[o + 6] * areaOf(d, gatherReach(R, b[o + 11])) * smoothstep(0.05, 0.4, d / R) / Math.max(d, 0.5);
+      px += ox * f; pz += oz * f;
+    }
+    if (hole.on && hole.pull > 0) {
+      const ox = hole.x - x, oz = hole.z - z, d = hyp(ox, oz), f = 150 * hole.pull * clamp(1 - d / hole.reach, 0, 1) * smoothstep(0, 4, d) / Math.max(d, 0.5);
+      px += ox * f; pz += oz * f;
+    }
+    out[0] = px; out[1] = pz; return out;
+  }
   _height(x, z) { return this.map ? this.map.solidAt(x, z) : 0; }
   _cell() { return this.map && this.map.cell ? this.map.cell : 1; }
   // how thick the tree crowns are at a spot 0..1 (as the map was built: the CPU does not see them burn)

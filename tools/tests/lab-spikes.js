@@ -7,14 +7,17 @@ const n = g.map.n, cell = g.map.cell, P = g.powers, out = { rows: [] }, fails = 
 const only = (new URLSearchParams(location.search).get('only') || '').split(',').filter(Boolean);
 const want = (name, ok, info) => { if (!ok) fails.push(name + ' ' + JSON.stringify(info)); };
 g.world.fogs = P.fogs; g.world.fogRise = P.fogRise; g.world.portals = P.portals;
+// (the black hole as the game's own loop hands it to the simulation each frame, main.js: without this the hole the
+// powers open never reaches the simulation here)
+const holeStep = () => { const o = P.hole, w = g.world.hole; w[0] = o.x; w[1] = o.z; w[2] = o.reach; w[3] = o.pull; w[4] = o.eventR; w[5] = o.y; w[6] = Math.min(1, o.age / 7.5); w[7] = o.deep; };
 const cast = async (sel, x, z, area, ms, dir, str = 1) => {
   g.player.x = x - 20; g.player.z = z + 20;          // (near enough: an aim further off is drawn back toward the player)
   const input = { sel, area, cast: { down: true, pressed: true, released: false, heldMs: 0, dx: dir ? dir[0] : 0, dy: dir ? dir[1] : 0, hasDir: !!dir, mag: str, peak: str } };
   const aim = { x, y: g.map.solidAt(x, z), z };
-  for (let t = 0; t <= ms; t += 33.3) { input.cast.heldMs = t; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.pressed = false; await h.run(1); }
+  for (let t = 0; t <= ms; t += 33.3) { input.cast.heldMs = t; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.pressed = false; holeStep(); await h.run(1); }
   input.cast.down = false; input.cast.released = true; input.cast.heldMs = ms; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.released = false;
   const idle = { sel, area, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false } };
-  return async steps => { for (let i = 0; i < steps; i++) { P.update(1 / 30, idle, g.player, aim, g.camera.yaw, g.map.size); await h.run(1); } };
+  return async steps => { for (let i = 0; i < steps; i++) { P.update(1 / 30, idle, g.player, aim, g.camera.yaw, g.map.size); holeStep(); await h.run(1); } };
 };
 const bad = a => { let c = 0; for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) c++; return c; };
 // the state of the ground in a box round (x, z): heights, the steepest step between neighbours, lone towers
@@ -38,6 +41,8 @@ const S = [
   ['2 water pour', 2, SAND, 0.8, 3000, null, 120], ['2 water surge', 2, SAND, 0.8, 3000, [1, 0], 120], ['2 water burst', 2, SAND, 0.8, 60, null, 90],
   ['3 gravity gather', 3, SAND, 0.8, 3000, null, 90], ['3 gravity lift', 3, SAND, 0.8, 3000, [0, 1], 90], ['3 gravity crush', 3, SAND, 0.8, 3000, [0, -1], 90],
   ['3 gravity pull', 3, SAND, 0.8, 3000, [1, 0], 90], ['3 gravity slam', 3, SAND, 0.8, 60, null, 90], ['3 black hole', 3, SAND, 0.0, 4000, null, 300],
+  // (a gather held on until it has built to the full, 2.4 + 7 s, on the widest area and a middling one; and on snow)
+  ['3 great gather 50 m', 3, SAND, 1.0, 10500, null, 150], ['3 great gather 20 m', 3, SAND, 0.64, 10500, null, 150], ['3 great gather snow', 3, SNOW, 0.8, 10500, null, 150],
   ['3 gravity lift snow', 3, SNOW, 0.8, 3000, [0, 1], 90], ['3 gravity crush snow', 3, SNOW, 0.8, 3000, [0, -1], 90],
   ['4 ice grow', 4, POND, 0.8, 3000, null, 90], ['4 ice wall', 4, SAND, 0.8, 3000, [1, 0], 90], ['4 ice burst', 4, POND, 0.8, 60, null, 90],
   // (the storm's slider runs on to the whole map: 0.324 is the 30 m that 0.8 is for the others)
@@ -62,7 +67,7 @@ const run = async (name, where, fn) => {
   await fn();
   // (a portal's exit may lie outside the box round the aim: look there too)
   const ex = P.portals[7] > 0 ? [P.portals[4], P.portals[5]] : null;
-  P.reset(); g.brushes.fill(0); await h.run(4);
+  P.reset(); g.brushes.fill(0); holeStep(); await h.run(4);
   const b = await look(x, z, R);
   let rise = 0, drop = 0; const [i0, i1, j0, j1] = b.box;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * n + i, d = b.H[k] - a.H[k]; if (d > rise) rise = d; if (-d > drop) drop = -d; }

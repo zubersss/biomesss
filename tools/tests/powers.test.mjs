@@ -360,6 +360,14 @@ letGo();
 P.reset(); at(500, 470); tap(MIST); at(510, 470); press(GRAVITY, 0.4); keep(1500);
 check('a gather draws a puff toward its middle', puffs().length === 1 && puffs()[0].x > 502.5 && near(puffs()[0].z, 470, 0.01), puffs());
 letGo(); at(500, 470);
+// a great gather reaches further: a puff of mist, a bolt and the pull on the Sword's pieces 90 to 110 m from its middle
+{ P.reset(); at(500, 470); tap(MIST); const f0 = puffs()[0]; at(610, 470); press(GRAVITY, 1.0); keep(2400); const f1 = puffs()[0], early = P.pullAt(520, 470, [0, 0]).slice();
+  keep(7500); const f2 = puffs()[0], g = B(0), pull = P.pullAt(520, 470, [0, 0]).slice(), near50 = P.pullAt(560, 470, [0, 0]).slice(), far = P.pullAt(460, 470, [0, 0]).slice();
+  check('a gather of 50 m just come to its strength leaves a puff 110 m off alone; held to the full it draws it in', f1 && Math.abs(f1.x - f0.x) < 0.5 && f2 && f2.x > f0.x + 5 && near(f2.z, 470, 0.01), { f0, f1, f2 });
+  check('... the pull as the Sword\'s pieces feel it (pullAt): none 90 m off at first, some 50 m/s2 toward the middle at the full; all 75 at 50 m; none 150 m off', early[0] === 0 && pull[0] > 45 && pull[0] < 55 && pull[1] === 0 && near(near50[0], 74.8, 0.2) && far[0] === 0, { early, pull, near50, far });
+  P._strike(520, 470, 1, 0); const t = { ...lastBolt() };
+  check('... and a bolt 90 m off is drawn to its middle (as far as it pulls, not only 40 m)', g.last === 1 && t.x === 610 && t.z === 470, { g, t });
+  letGo(); idle(60); at(500, 470); P.reset(); }
 P.reset(); press(GRAVITY, 0); keep(2800); letGo();
 { const on = P.hole.on; at(530, 470); tap(MIST); idle(30); const f = puffs()[0];
   check('the black hole draws a puff in from far off (15 m/s)', on && f && f.x > 513 && f.x < 517, { on, f });
