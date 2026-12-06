@@ -56,7 +56,7 @@ const ICONS = {
   tornado: '<path d="M3 4.500h18M5 8.500h14M7.500 12.500h10M10 16.500h6M12 20.500h3" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round"/>',
   throw: '<circle cx="7.500" cy="16.500" r="4.200" fill="currentColor"/><path d="M13 11l7.500-7M20.500 4h-5.500M20.500 4v5.500" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/>',
   hole: '<circle cx="12" cy="12" r="4.600" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="3.800" transform="rotate(-22 12 12)" fill="none" stroke="currentColor" stroke-width="1.900"/>',
-  moon: '<path d="M15.500 2.800a9.400 9.400 0 1 0 5.700 14.400A8 8 0 0 1 15.500 2.800z" fill="currentColor"/>',
+  fields: '<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.700" stroke-dasharray="3.200 2.400"/><path d="M12 5.500v13M8.300 9l3.700-3.700L15.700 9M8.300 15l3.700 3.700 3.700-3.700" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>',
   // the Sword: a straight blade at 45 degrees with a guard
   sword: '<path d="M20 4L9.500 14.500M20 4l-1 4.200M20 4l-4.200 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.500 12.500l5 5M8.300 15.700L4 20" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
   // its abilities: one line (a blade over a single straight cut), crescent (a level arc with a blade), flying sword (a

@@ -91,11 +91,17 @@ export const WHOLE = 0.95;   // from here up on the size slider: the whole map (
 export const WIDE = [true, false, true, false, true, true, true, true, true, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 // The black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep). It is the far end
-// of the gather: it pulls from further than the widest gather held to the full (140 m against 130 m), and harder at
-// every distance (see gravityWant in gpu/wgsl/sim.js). The hole it leaves is as wide as it always was.
+// of the gather: it pulls from far further than the widest gather held to the full, and harder at every distance
+// (see gravityWant in gpu/wgsl/sim.js).
+// The owner: "make the blackhole more powerful, a lot more". So (before -> now): it pulls from 140 -> 320 m (five
+// times the land); its heart (the radius nothing comes back from) grows to 2.5 -> 6.5 m over `grow` s, so that
+// what it swallows outright (ground, water, sand, snow, what stands) lies within 10 -> 22 m of it; the pit it
+// leaves is 7 -> 20 m deep and 25 -> 45 m across (the bowl is the simulation's); it tears out what grows within
+// some 75 -> 170 m; it is led faster; and it lives 7.5 -> 9 s where a gather fell in on itself (`life`) and 14 s
+// cast from its own button (`long`).
 // steer, slow: held on while it lives, it creeps toward the aim at `steer` m/s and ages at `slow` of its pace (so a
-// steered one lasts up to twice as long, and can be walked some 80 m).
-const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7, steer: 6, slow: 0.5 };
+// led one lasts up to twice as long, and can be walked some 250 m).
+const HOLE = { under: 5.2, after: 2.2, life: 9, long: 14, reach: 320, deep: 20, steer: 9, slow: 0.5, heart: 6.5, grow: 4 };
 // The gather builds for as long as it is held. Over the first couple of seconds it comes to its full strength, as
 // every power does (`charge`); held on, it goes on building for `build` seconds more (`might`, 0..1): it pulls up
 // to 1 + `pull` times as hard, and from further off: `reach` times its area at first (as it always did), `reach` +
@@ -153,7 +159,7 @@ export const ABILITIES = [
   [{ key: '', name: 'Water' }],
   [{ key: '', name: 'Gather' }, { key: 'throw', name: 'Throw', how: 'hold to gather, then slide: it flies that way with all it holds' },
     { key: 'hole', name: 'Hole', how: 'a black hole where you aim. Keep holding: it follows your aim' },
-    { key: 'moon', name: 'Moon', how: 'low gravity where you aim, for eight seconds. Jump!' }],
+    { key: 'fields', name: 'Fields', how: 'a field of other gravity where you aim, for half a minute. Slide up: lighter. Slide down: heavier' }],
   [{ key: '', name: 'Ice' }], [{ key: '', name: 'Storm' }], [{ key: '', name: 'Mist' }], [{ key: '', name: 'Bloom' }], [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
   [{ key: '', name: 'Sword' }]];
 // What is new for a power, in one line the game says the first time the power is chosen in a visit: the names on
@@ -174,11 +180,25 @@ export const TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], li
 // times it, over `wide` times its area): without it the gather would fly on and leave what it held behind. Slid at
 // once, or tapped, it grabs what is there with a might of `least` and throws that.
 export const THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.3 };
-// The Moon (Gravity's fourth button): a patch of low gravity where it is aimed, there for as long as the pad is
-// held and for `life` s after (fading over the last `tail`): the area keeps `weight` of its weight: what is thrown
-// up there comes down slowly, and a jump goes four times as high. (Never weightless: notes/gather.md. It is a
-// gravity brush of mode 0, "lighter", which nothing else uses: no heave of the ground, no cracks.)
-export const MOON = { life: 8, tail: 2, weight: 0.25 };
+// GRAVITY FIELDS (Gravity's fourth button). The owner: "give gravity the ability to change different levels of
+// gravity in different fields". The player lays fields, each with its own level of gravity, in different places at
+// once. The thumb chooses the level as the field is laid: held still, Light; slid up, lighter (`far` of the way to
+// the rim and beyond: Weightless); slid down, Heavy (far down: Crushing); the line under the aim names it. A field
+// lies where it is aimed for as long as the pad is held and `life` s after (fading over the last `tail`); `most`
+// stand at once (one more ends the oldest; one laid with its middle in another takes that one's place).
+// levels: name; mode and s: the gravity brush it is (mode 0 lighter, 1 heavier: the simulation's own modes, see
+// gravityWant in gpu/wgsl/sim.js; s: how many g it takes off or puts on); what things weigh there is 1 -/+ s:
+//   Weightless (a little less than nothing): what is there drifts up and hangs: standing water lifts off in
+//               drops, dust and leaves rise, a jump does not come down (the player comes to float under the
+//               lift's ceiling, some 20 m up), what is thrown or blown through it sails on.
+//   Light     : a quarter of the weight, as on the moon (the moon patch that was): a jump goes four times as high.
+//   Heavy     : twice the weight: what flies drops out of the air, grass lies flat, a whirl turns half as fast.
+//   Crushing  : five times: the ground is pressed into a hollow and cracks, trees fall, ice and glass break, a
+//               wind runs out from under it, nothing gets off the ground.
+export const FIELD = { life: 30, tail: 3, most: 3, far: 0.6,
+  levels: [{ name: 'Weightless', mode: 0, s: 1.1 }, { name: 'Light', mode: 0, s: 0.75 }, { name: 'Heavy', mode: 1, s: 1 }, { name: 'Crushing', mode: 1, s: 4 }] };
+// Which level the thumb asks for: not slid, Light; slid up (or level), the lighter two; slid down, the heavier two.
+export function fieldLevel(hasDir, dy, mag) { return !hasDir ? 1 : dy >= 0 ? (mag >= FIELD.far ? 0 : 1) : (mag >= FIELD.far ? 3 : 2); }
 // Steam: strong heat (`from` of the power or more) held on water (`water` m deep or more at the aim) boils fog off
 // it: a puff every `every` s just outside the heated area (inside it the heat burns mist off), drifting outward at
 // `drift` m/s, up to `thick` thick, lasting `life` s. Fog like any other: it hides, wets and chills.
@@ -282,7 +302,7 @@ export class Powers {
     this.air = null;                          // the aim in the air (main.js: game/airaim.js's point), or none
     this.skyB = new Float32Array(12); this._sky = false;     // the sky brush: the held power aimed at the clouds (as a brush; read by engine _cloudEdits only)
     // (up: how high over the ground it hangs; held: it is being steered this frame)
-    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false, up: 4.5, held: false };
+    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false, up: 4.5, held: false, life: HOLE.life };
     this.shake = 0;                           // how hard the ground is being shaken near the player, 0..1
     // bolts as drawn (x, y, z, age 0..1; age 0: none), and the flash of the last bolt 0..1
     this.bolts = new Float32Array(16); this.flash = 0; this._bolts = [];
@@ -1051,17 +1071,33 @@ export class Powers {
     w.tag = 'throwWind'; w.vx = p.vx; w.vz = p.vz;
     return p;
   }
-  // The moon patch at (x, z), r wide (see MOON). One lies at a time.
-  _moon(x, z, r, y) {
-    const old = this._tagged('moon'); if (old) old.t = 0;
-    const p = this._pulse(MOON.life, x, z, r, 4, 0, 0, 1 - MOON.weight, 0, y, -1, undefined, undefined, 0, true, false, true);
-    p.tag = 'moon'; p.tail = MOON.tail;
+  // A gravity field at (x, z), r wide, of a level (see FIELD). `most` stand at once: one more ends the oldest; one
+  // laid with its middle inside another takes that one's place.
+  _field(x, z, r, y, level) {
+    const all = this.pulses.filter(q => q.t > 0 && q.tag === 'field');
+    for (const q of all) if (hyp(q.args[0] - x, q.args[1] - z) < q.args[2]) q.t = 0;
+    const left = all.filter(q => q.t > 0).sort((a, b) => a.no - b.no);
+    while (left.length >= FIELD.most) left.shift().t = 0;
+    for (const q of all) if (q.t <= 0) this._clear(q.slot);
+    const L = FIELD.levels[level];
+    const p = this._pulse(FIELD.life, x, z, r, 4, 0, 0, L.s, L.mode, y, L.mode ? 0 : -1, undefined, undefined, 0, true, false, true);
+    p.tag = 'field'; p.tail = FIELD.tail; p.level = level;
     return p;
   }
+  // What things weigh at a spot, in g, as the gravity fields (and a slam) have it: the brushes of gravity made
+  // lighter or heavier, read as the simulation reads them (gravityWant in gpu/wgsl/sim.js). 1 where none acts.
+  weightAt(x, z) {
+    const b = this.b; let w = 1;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12; if (b[o + 3] !== 4 || b[o + 7] > 1.5 || b[o + 6] <= 0) continue;
+      w += (b[o + 7] > 0.5 ? 1 : -1) * b[o + 6] * areaOf(hyp(b[o] - x, b[o + 1] - z), b[o + 2]);
+    }
+    return w;
+  }
   // The black hole opens at (x, z), 4.5 m over the ground or the point aimed at in the air (y). One at a time.
-  _open(x, z, y) {
+  _open(x, z, y, life = HOLE.life) {
     const hole = this.hole;
-    hole.on = true; hole.born = true; hole.age = 0; hole.x = x; hole.z = z; hole.y = y + 4.5; hole.up = hole.y - this._height(x, z); hole.charge = 0; this._clear(0);
+    hole.on = true; hole.born = true; hole.age = 0; hole.life = life; hole.x = x; hole.z = z; hole.y = y + 4.5; hole.up = hole.y - this._height(x, z); hole.charge = 0; this._clear(0);
   }
   // ... and is led: while the power is held it creeps toward the aim, over the ground as high as it hung, and lives
   // on at a slower pace (see HOLE). Returns whether it moved.
@@ -1138,8 +1174,10 @@ export class Powers {
           const p = this._tagged('tornado');
           if (p && hasDir) { const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid; p.vx = dx * v; p.vz = dz * v; }
         } else {
-          this.form = 'Tornado';
-          this._set(0, ax, az, Rt, 1, 0, 0, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * ch, 1, ax, az, ay, show);
+          // (heavy gravity presses it flat, as it does one that walks: see the pulses below)
+          const wgt = Math.max(1, this.weightAt(ax, az));
+          this.form = wgt >= 1.5 ? 'Tornado: pressed flat' : 'Tornado';
+          this._set(0, ax, az, Rt, 1, 0, 0, (TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * ch) / wgt, 1, ax, az, ay, show);
         }
         ringR = Rt;
       } else if (i === WIND) {
@@ -1176,18 +1214,20 @@ export class Powers {
         } else { this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show); }
       } else if (i === GRAVITY) {
         const s = ch;
-        if (able === 'moon') {
-          // The Moon (see MOON): the patch lies where it is aimed for as long as the pad is held, and stays when
-          // the thumb lifts
-          this.form = 'Moon'; this._clear(0);
-          let p = this._mine && this._mine.t > 0 && this._mine.tag === 'moon' ? this._mine : null;
-          if (!p) p = this._mine = this._moon(mx, mz, R, ay);
-          const a = p.args; a[0] = mx; a[1] = mz; a[2] = R; a[8] = ay; p.t = p.T;
+        if (able === 'fields') {
+          // A gravity field (see FIELD): it lies where it is aimed for as long as the pad is held, at the level
+          // the thumb asks for, and stays when the thumb lifts
+          const lv = fieldLevel(hasDir, c.dy, slid), L = FIELD.levels[lv];
+          this.form = 'Field: ' + L.name.toLowerCase(); this._clear(0);
+          let p = this._mine && this._mine.t > 0 && this._mine.tag === 'field' ? this._mine : null;
+          if (!p) p = this._mine = this._field(mx, mz, R, ay, lv);
+          const a = p.args; a[0] = mx; a[1] = mz; a[2] = R; a[6] = L.s; a[7] = L.mode; a[8] = ay; a[9] = L.mode ? 0 : -1; p.level = lv; p.t = p.T;
+          if (lv === 3) this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (R + 30), 0, 1) * 0.6;
         } else if (able === 'hole') {
           // The Black hole (see HOLE): it opens where it is aimed as the pad is held, one to a cast, and follows the
           // aim for as long as the thumb stays down
           this._clear(0); this.form = 'Black hole';
-          if (!hole.on && !this._holed) { this._holed = true; this._open(mx, mz, ay); }
+          if (!hole.on && !this._holed) { this._holed = true; this._open(mx, mz, ay, HOLE.long); }
           if (hole.on && this._lead(mx, mz, dt)) this.form = 'Black hole: led';
         } else if (able === 'throw' && (this.sent || hasDir) && !hole.on) {
           // The Throw (see THROW): slid, the gather leaves the hand with what it holds (slid at once, it grabs what
@@ -1375,10 +1415,12 @@ export class Powers {
           // what is there is grabbed and thrown away from the eye (or the way it was flicked)
           if (!hole.on) { this._throw(mx, mz, R, ay, 34 * (1 + GATHER.pull * THROW.least), THROW.least, dx, dz, f); hint = 'Throw'; }
         } else if (able === 'hole') {
-          if (!hole.on) this._open(mx, mz, ay);
+          if (!hole.on) this._open(mx, mz, ay, HOLE.long);
           hint = 'Black hole';
-        } else if (able === 'moon') {
-          this._moon(mx, mz, R, ay); hint = 'Moon';
+        } else if (able === 'fields') {
+          // (a tap: a light field; flicked down: a heavy one)
+          const lv = fieldLevel(hasDir, c.dy, 0);
+          this._field(mx, mz, R, ay, lv); hint = 'Field: ' + FIELD.levels[lv].name.toLowerCase();
         } else if (i === WIND) {
           if (whole) this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
           else {
@@ -1485,10 +1527,12 @@ export class Powers {
           a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
         }
         a[7] += p.grow * sdt;
+        // (heavy gravity presses a whirl that goes by itself flat: under twice the weight it turns half as fast,
+        // and so lifts half as much half as high; under five times it is a breeze)
+        const press = a[3] === 1 && a[7] >= 0.5 ? 1 / Math.max(1, this.weightAt(a[0], a[1])) : 1;
         // (time stopped shows less and less over its last moments: it is about to run again)
-        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]); p.t -= sdt;
+        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env * press, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]); p.t -= sdt;
         if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? 'Time stopped · whole map' : 'Time stopped';
-        if (!hint && p.tag === 'moon') hint = 'Moon';
         if (p.tag === 'throw') { if (!hint) hint = 'Throw'; if (p.t <= 0) landed = p; }
       } else this._clear(p.slot);
     }
@@ -1526,10 +1570,10 @@ export class Powers {
     // (at the pace time runs where it is: slowed, it lasts longer)
     if (hole.on) {
       hole.age += dt * this.timeAt(hole.x, hole.z).scale * (hole.held ? HOLE.slow : 1);
-      const a = hole.age, L = HOLE.life;
+      const a = hole.age, L = hole.life;
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
-      hole.eventR = 0.6 + 1.9 * clamp(a / 2.5, 0, 1);
+      hole.eventR = 1 + (HOLE.heart - 1) * clamp(a / HOLE.grow, 0, 1);
       this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.2), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';

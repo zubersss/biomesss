@@ -426,7 +426,7 @@ function updateWhirls(dt) {
   // the black hole, for the simulation (x, z, reach, pull | radius of no return, height, how far through, depth it leaves)
   // and for the picture (x, y, z, pull | radius of no return, reach, how far through, its last flash)
   const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
-  wh[0] = h.x; wh[1] = h.z; wh[2] = h.reach; wh[3] = h.pull; wh[4] = h.eventR; wh[5] = h.y; wh[6] = Math.min(1, h.age / 7.5); wh[7] = h.deep;
+  wh[0] = h.x; wh[1] = h.z; wh[2] = h.reach; wh[3] = h.pull; wh[4] = h.eventR; wh[5] = h.y; wh[6] = Math.min(1, h.age / (h.life || 7.5)); wh[7] = h.deep;
   sh[0] = h.x; sh[1] = h.y; sh[2] = h.z; sh[3] = h.pull; sh[4] = h.eventR; sh[5] = h.reach; sh[6] = wh[6]; sh[7] = h.flash;
 }
 

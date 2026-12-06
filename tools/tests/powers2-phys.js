@@ -4,7 +4,7 @@
 // (held()) and sets how far a power has built (the unit test tools/tests/powers2.test.mjs covers the building) to get
 // to what the world does with it. Run one case at a time (each takes about ten minutes on the rig):
 //   node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=wind" --out shot.png --w 1204 --h 540
-// t: layout | wind | buttons | gravity | gdraw | holepow (or several, with commas between). layout: the sub-abilities button and the
+// t: layout | wind | buttons | gravity | gdraw | holepow | fields (or several, with commas between). layout: the sub-abilities button and the
 // swap it makes, against everything else that is pressed, for every power, and the thumbs' way through them (also
 // run it in a 915 x 412 window: --w 915 --h 412).
 const params = new URLSearchParams(location.search), which = (params.get('t') || 'wind').split(',');
@@ -141,8 +141,8 @@ if (which.includes('wind')) {
     walked: !!out.beyond.b.find(q => q.kind === 1 && q.x > pd.x + 10), waterspout: out.walking.whirlOn.includes(1), pondLowered: out.after.pond_m3 < out.before.pond_m3 * 0.97, wetterDownWind: out.after.wetEast > out.before.wetEast * 1.05 };
 }
 if (which.includes('buttons')) {
-  // Gravity's sub-abilities, each from its button, shortly: the Throw (a gather, then slid: it flies), the Moon (the
-  // player's weight there is a quarter), the Hole (it opens where it is aimed, at once).
+  // Gravity's sub-abilities, each from its button, shortly: the Throw (a gather, then slid: it flies), the Fields tapped (the
+  // player's weight there is a quarter: a light field), the Hole (it opens where it is aimed, at once).
   const [sx, sz] = g.map.meta.start;
   await stand(sx, sz, 0, 0.2, 9); aimAt(sx, sz - 40);
   choose(3, 0.5, 1); press(); await play(2); held(3); await play(8);
@@ -150,7 +150,7 @@ if (which.includes('buttons')) {
   slide(1, 0, 1); await play(5);
   out.thrown = { hint: P.hint, sent: P.sent, b: brushesNow(), tags: (P._tagged('throw') ? 1 : 0) + (P._tagged('throwWind') ? 1 : 0) };
   lift(); await play(3);
-  aimAt(pl.x, pl.z); choose(3, 0.4, 3); await tap(); await play(10);
+  aimAt(pl.x, pl.z); choose(3, 0.4, 3); await tap(); await play(10);       // (a tap of the Fields: a light field, the moon patch that was)
   out.moon = { hint: P.hint, b: brushesNow().filter(q => q.kind === 4 && q.mode === 0), weight: +g.around.gravity.toFixed(2) };
   aimAt(sx + 60, sz - 60); choose(3, 0.4, 2); await tap(); await play(2);
   out.hole = { on: P.hole.on, at: [Math.round(P.hole.x - sx), Math.round(P.hole.z - sz)], hint: P.hint };
@@ -218,5 +218,51 @@ if (which.includes('holepow')) {
     water_m3: Math.round(sumIn(D0, 1, 0, hx, hz, 60) - sumIn(D1, 1, 0, hx, hz, 60)), sand_m3: Math.round(sumIn(L0, 4, 0, hx, hz, 60) - sumIn(L1, 4, 0, hx, hz, 60)),
     pit_m: pit(G0, G1), grass: Math.round((sumIn(R0, 4, 0, hx, hz, 120) - sumIn(R1, 4, 0, hx, hz, 120)) / (cell * cell)), census: c1, small: small(c1), calmSmall: small(calm), s: took() };
   (out.pass = out.pass || {}).holepow = { open: at0.on, took: out.hole.water_m3 + out.hole.sand_m3 > 0 };
+}
+if (which.includes('fields')) {
+  // Gravity fields. Three laid at once at three levels: what things weigh in each, by the game's own reading
+  // (weightAt) and by the simulation's, where the player stands. Then what they do to other powers:
+  // a Tornado held on a pond under a Crushing field is pressed flat (it lifts next to nothing), and the same
+  // tornado with the field gone draws the pond up; water burst into a Weightless field lifts off and hangs.
+  const pd = pond(); out.pond = pd;
+  const A = { x: pd.x - 70, z: pd.z + 40 }, Hq = { x: pd.x - 70, z: pd.z - 20 };
+  await stand(pd.x - 20, pd.z + 85, 0.1, 0.2, 9);
+  const lay = async (x, z, area, dir, mag) => { aimAt(x, z); choose(3, area, 3); press(); await play(2); held(0.4); await play(2); if (dir) slide(0, dir, mag); await play(2); const f = P.hint; lift(); await play(2); return f; };
+  const f1 = await lay(A.x, A.z, 0.6, 1, 0.9), f2 = await lay(Hq.x, Hq.z, 0.6, -1, 0.3), f3 = await lay(pd.x, pd.z, 0.8, -1, 0.95);
+  const fb = () => brushesNow().filter(q => q.kind === 4 && q.mode < 1.5);
+  out.laid = { forms: [f1, f2, f3], b: fb(), weights: [P.weightAt(A.x, A.z), P.weightAt(Hq.x, Hq.z), P.weightAt(pd.x, pd.z), P.weightAt(pd.x + 80, pd.z + 80)].map(v => +v.toFixed(2)) };
+  // the simulation's own word, where the player stands (the probe): in the heavy one, then outside every field
+  await stand(Hq.x, Hq.z, 0.1, 0.2, 9); await play(4); const gHeavy = +g.around.gravity.toFixed(2);
+  await stand(pd.x - 20, pd.z + 85, 0.1, 0.2, 9); await play(4); const gOut = +g.around.gravity.toFixed(2);
+  out.sim = { gHeavy, gOut };
+  // a tornado held on the pond, under the crushing field
+  const lifted = async () => { const M = await h.read('M'); return { water_m3: Math.round(sumIn(M, 4, 3, pd.x, pd.z, 45)), loft: +maxIn(M, 4, 2, pd.x, pd.z, 25).toFixed(1) }; };
+  const D0 = await h.read('D');
+  aimAt(pd.x, pd.z); choose(0, 0.33, 1); press(); await play(2); held(3); await play(40);
+  const t1 = { hint: P.hint, b: brushesNow().find(q => q.kind === 1), air: await lifted() };
+  await shot('fields-1-tornado-pressed-flat');
+  lift(); await play(1); for (const q of P.pulses) if (q.tag === 'tornado' || (q.tag === 'field' && q.level === 3)) q.t = 0;
+  await play(8);
+  const D1 = await h.read('D');
+  // ... and the same with the field gone
+  press(); await play(2); held(3); await play(40);
+  const t2 = { hint: P.hint, b: brushesNow().find(q => q.kind === 1), air: await lifted() };
+  await shot('fields-2-tornado-free');
+  lift(); await play(1); for (const q of P.pulses) if (q.tag === 'tornado') q.t = 0;
+  await play(4);
+  const D2 = await h.read('D'), pondV = D => Math.round(sumIn(D, 1, 0, pd.x, pd.z, 30));
+  out.tornado = { pressed: t1, free: t2, pond_m3: [pondV(D0), pondV(D1), pondV(D2)] };
+  // water burst into the weightless field, and the same burst on plain ground beside it
+  const C = { x: A.x, z: A.z + 70 };
+  const burst = async q => { aimAt(q.x, q.z); choose(2, 0.3, 0); await tap(); await play(28); const M = await h.read('M'), D = await h.read('D'); return { inAir_m3: +sumIn(M, 4, 3, q.x, q.z, 40).toFixed(1), loft: +maxIn(M, 4, 2, q.x, q.z, 30).toFixed(1), onGround_m3: +sumIn(D, 1, 0, q.x, q.z, 40).toFixed(1) }; };
+  out.water = { weightless: await burst(A), plain: await burst(C), fieldStill: fb().length };
+  await stand(A.x + 10, A.z + 60, 0.0, 0.2, 9); aimAt(A.x, A.z); await play(3);
+  await shot('fields-3-water-in-weightless');
+  choose(3, 0.4, 0);
+  (out.pass = out.pass || {}).fields = { threeAtOnce: out.laid.b.length === 3 && out.laid.forms.join() === 'Field: weightless,Field: heavy,Field: crushing',
+    weights: out.laid.weights[0] < 0 && Math.abs(out.laid.weights[1] - 2) < 0.05 && Math.abs(out.laid.weights[2] - 5) < 0.05 && out.laid.weights[3] === 1,
+    simAgrees: Math.abs(gHeavy - 2) < 0.3 && Math.abs(gOut - 1) < 0.1,
+    tornadoPressedFlat: t1.b && t2.b && t1.b.s < t2.b.s * 0.3 && t1.air.loft < 2 && t2.air.loft > 6 && (out.tornado.pond_m3[0] - out.tornado.pond_m3[1]) < 0.25 * (out.tornado.pond_m3[1] - out.tornado.pond_m3[2]),
+    waterHangs: out.water.weightless.inAir_m3 > 3 * Math.max(out.water.plain.inAir_m3, 0.3) && out.water.weightless.loft > 3 };
 }
 return out;
