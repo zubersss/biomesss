@@ -65,11 +65,12 @@ import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, ho
 import { FIRE, WATER, GRAVITY, ICE, BANK, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
+import { CITIES, planCity, CityLife } from './city.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 
 // what the drawing takes (see gpu/folk.js)
-export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 96, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;
+export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 160, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;      // (houses: 160 since the city, whose quarters hold 123 pieces between them)
 const SLOT_HOUSE = MAX_CREATURES, SLOT_SHOT = MAX_CREATURES + MAX_HOUSES;      // probe slots: creatures, houses, shots
 
 export const VILLAGER = 0, CHILD = 1, SPEAR = 2, ARCHER = 3;
@@ -165,9 +166,23 @@ const rngOf = seed => { let s = (seed >>> 0) || 1; return () => { s = (s + 0x6D2
 const rnd = Math.random, pick = (a, r = rnd) => a[Math.floor(r() * a.length) % a.length];
 const lerpA = (a, b, t) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * t; };
 const yawTo = (dx, dz) => Math.atan2(dx, -dz);       // facing (dx, dz); forward is (sin yaw, -cos yaw)
+// How far to move a point at (x, z) to get it out of a long house's own rectangle (grown by m), the shorter way out,
+// in BOX; false when it is not inside. (A row of shops is some 20 m long and 8 deep: the round that keeps people out
+// of a village house would close half the street in front of it. Only the city's long pieces are `long`.)
+const BOX = [0, 0];
+function boxOut(h, x, z, m) {
+  const cy = Math.cos(h.yaw), sy = Math.sin(h.yaw), dx = x - h.x, dz = z - h.z, lx = dx * cy + dz * sy, lz = -dx * sy + dz * cy;
+  const px = h.w / 2 + m - Math.abs(lx), pz = h.d / 2 + m - Math.abs(lz);
+  if (px <= 0 || pz <= 0) return false;
+  if (px < pz) { const s = lx < 0 ? -px : px; BOX[0] = cy * s; BOX[1] = sy * s; } else { const s = lz < 0 ? -pz : pz; BOX[0] = -sy * s; BOX[1] = cy * s; }
+  return true;
+}
 
 export class Folk {
-  constructor(map) {
+  // far: for a game that opens elsewhere in the world than its home (?at=city, see cityStart in city.js): the start in
+  // world m and the home village as it was planned on the home map (homeVillage), which this window does not hold
+  constructor(map, far = null) {
+    this.far = far && far.start ? far : null; this.city = null;
     this.map = map; this.place = PLACES[map.meta.id] || null;
     this.creatures = []; this.houses = []; this.shots = []; this.herds = [];
     this.villages = []; this.state = new Map();          // villages (world m) and what has befallen each (by id)
@@ -198,17 +213,30 @@ export class Folk {
   _plan() {
     const map = this.map, W = map.world, seed = (map.meta.seed || 7) | 0, id = map.meta.id;
     // the village near the start first (always a full village: it is the one the player first meets)
-    const [ox, oz] = this.origin, st = map.meta.start || [map.size / 2, map.size / 2], yaw0 = map.meta.startYaw || 0;
-    const spot = this._homeSpot(st[0], st[1], yaw0), keep = [{ x: st[0] + ox, z: st[1] + oz, r: 380 }];
+    const [ox, oz] = this.origin, st = map.meta.start || [map.size / 2, map.size / 2], yaw0 = map.meta.startYaw || 0, far = this.far;
+    const spot = far ? null : this._homeSpot(st[0], st[1], yaw0), keep = [far ? { x: far.start[0], z: far.start[1], r: 380 } : { x: st[0] + ox, z: st[1] + oz, r: 380 }];
     if (spot) {
       const v = { id: 'home', x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true };
       settleHome(v, this._reader(), id, spot[0], spot[1]);
       this.villages.push(v); keep.push({ x: v.x, z: v.z, r: 900 });
-    }
+    } else if (far && far.home) { this.villages.push(far.home); keep.push({ x: far.home.x, z: far.home.z, r: 900 }); }
+    // the city, where the place has one (city.js): planned by hand, and no village within its round
+    const site = W ? CITIES[id] : null;
+    if (site) keep.push({ x: site.x, z: site.z, r: 900 });
     // then the rest of the world (the home map too, kept clear round the start and the home village)
     if (W) for (const v of planWorld(W, id, seed, keep)) this.villages.push(v);
     if (W) this.roads = planRoads(W, this.villages, seed);
+    // (the city's quarters stand among the villages from here on: each wakes, sleeps and is drawn from afar as a
+    // village is. They come after the roads are planned: the streets join them, not village roads.)
+    if (site) { this.city = new CityLife(this, planCity(site, seed)); for (const q of this.city.plan.quarters) this.villages.push(q); }
   }
+  // The home village as planned here, for a game of the same place that opens elsewhere (its window does not hold the
+  // home map the village's spot is found on): a fresh record with no layout or life in it; null if there is none
+  homeVillage() {
+    const v = this.villages[0]; if (!v || !v.home) return null;
+    return { id: v.id, x: v.x, z: v.z, seed: v.seed, home: true, size: v.size, plan: v.plan, dir: v.dir, water: v.water };
+  }
+  _phase(c, sp) { return folkPhaseRate(c.kind, sp, c.scale); }
   // The map as built, read like the coarse world (window m)
   _reader() {
     const m = this.map;
@@ -310,11 +338,12 @@ export class Folk {
   update(ctx) {
     this.hits.length = 0; this.news.length = 0;
     if (!this.enabled) return;
-    const { player, sim } = ctx, dt = ctx.dt;
+    const { player, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     // the world as it was again (the menu's reset): everything is put back
     if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
     this._villages(player, sim);
+    if (city) city.update(ctx, dt);                       // (the people in the city's streets: who is awake, who is crowd)
     this.herdClock -= dt; if (this.herdClock <= 0) { this.herdClock = 2 + rnd() * 2; this._roam(player); }
     if (this.fuelDue.length) { sim.addFuel(this.fuelDue.splice(0, 64)); }
     // who perceives the player and what they see them do; then what the powers are doing, through the door
@@ -325,12 +354,14 @@ export class Folk {
     this._bodies(dt);
     for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player);
-    for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
+    // (the city's crowd is stepped its own cheap way: city.js)
+    for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } if (c.crowd) city.walk(c, dt, ctx); else this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
     for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; if (!s.gone) this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
     this._word(dt);
     // (what there is to say, one line at a time)
     this._sayT -= dt; if (this._told.length && this._sayT <= 0) { this.news.push(this._told.shift()); this._sayT = WORD.apart; }
     this._ask(sim);
+    if (city) city.clock(performance.now() - t0, dt);     // (how long this step took: the city's valve steers on it)
   }
 
   // ---- awareness (see the header)
@@ -445,6 +476,7 @@ export class Folk {
     const flying = P.flying && P.alt > PROOF.off, py = P.y + 1.2, big = flying ? SENSE.flyer : 1;
     const own = this._ownCast(ctx.powers), near2 = SENSE.near * SENSE.near, far2 = PROOF.far * PROOF.far;
     for (const c of this.creatures) {
+      if (c.crowd) continue;                             // (the city's crowd has no senses of its own)
       if (c.sawT < 999) c.sawT += dt;
       if (c.foeT > 0) c.foeT -= dt;
       const was = c.eye, dx = P.x - c.x, dz = P.z - c.z, d2 = dx * dx + dz * dz;
@@ -596,6 +628,9 @@ export class Folk {
       // (a bolt hurts whoever it falls on, whether they see it coming or not)
       if (e.strike && dd < 4.5 && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) { if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c); c.heat = 1; } this._knock(c, 0); }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
+      // (one of the city's crowd: an aimed thing at hand wakes it, and it answers as a villager from here on, if
+      // there is room among the awake; else, and under weather, it only hurries on its way)
+      if (c.crowd) { if (wide || dd > e.r + (e.harm > 0 ? 40 : 10) || !this.city.touch(c)) { if (e.harm > 0 || e.rain) c.walk.hurry = wide ? 4 : 8; continue; } }
       if (c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) continue;
       const mine = c.hitBy === id, v = c.village;
       if (e.harm > 0) {
@@ -738,7 +773,7 @@ export class Folk {
       if (at.rubble) st.damage[i] = 1;
       const H = HOUSE[L.style];
       const h = { v, i, style: L.style, x: hx, z: hz, y: at.y, yaw: L.yaw, w: L.w, d: L.d, hh: L.hh, seed: L.seed, found: g.hi - g.lo + 0.5, rad: L.rad,
-        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, outT: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1 };
+        smoke: L.smoke, damage: st.damage[i] || 0, burnt: st.burnt[i] || 0, char: st.burnt[i] || 0, fire: 0, lit: false, blamed: false, outT: 0, ice: 0, snowRoof: P.snow, slot: this.houseSlots.pop(), since: -1, long: !!L.long, reach: hyp(L.w, L.d) / 2 + 0.5 };
       h.since = this._seq;
       this.houses.push(h); v.houses.push(h);
       // fuel where it stands (none left in one that has burnt)
@@ -750,7 +785,10 @@ export class Folk {
     const n = v.houses.length;
     // its people: guards and archers by its size, children, the rest villagers; then its animals
     const nh = v.houses.filter(h => h.style !== 4).length;
-    const want = st.pop !== null ? st.pop : Math.min(22, Math.round(nh * (1.6 + r() * 0.8)));     // (a big village does not crowd the creatures' slots)
+    // (a quarter of the city wakes with its houses only: its people are the city's, in the streets (city.js); the one
+    // with the common has the flock in its pasture)
+    const cityQ = v.quarter !== undefined;
+    const want = cityQ ? 0 : st.pop !== null ? st.pop : Math.min(22, Math.round(nh * (1.6 + r() * 0.8)));     // (a big village does not crowd the creatures' slots)
     const kinds = [];
     for (let i = 0; i < want; i++) {
       const k = i === 0 ? SPEAR : i === 1 && nh >= 3 ? ARCHER : i % 5 === 3 ? SPEAR : i % 7 === 5 ? ARCHER : i % 4 === 2 ? CHILD : VILLAGER;
@@ -763,7 +801,7 @@ export class Folk {
     }
     if (st.pop === null) st.pop = want;
     // (its livestock in its pasture or paddock, if it has one)
-    const nStock = st.stock !== undefined ? st.stock : 3 + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
+    const nStock = cityQ && !lay.pasture ? 0 : st.stock !== undefined ? st.stock : (cityQ ? 6 : 3) + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
     const pas = lay.pasture, px = pas ? x + pas.x : x + Math.cos(pa) * pr, pz = pas ? z + pas.z : z + Math.sin(pa) * pr, spread = pas ? Math.min(pas.hl, pas.hw) * 1.4 : 14;
     for (let i = 0; i < nStock; i++) {
       const c = this._spawn(i % 3 === 2 ? pick(P.stock, r) : sk, px + (r() - 0.5) * spread, pz + (r() - 0.5) * spread, { village: v, stock: true });
@@ -789,7 +827,7 @@ export class Folk {
     for (let i = this.creatures.length - 1; i >= 0; i--) this._remove(this.creatures[i], i);
     for (const s of this.shots) this.shotSlots.push(s.slot);
     this.shots.length = 0; this.herds.length = 0; this.fuelDue.length = 0; this._told.length = 0;
-    this._cut.clear();
+    this._cut.clear(); if (this.city) this.city.clear();
     if (forget) { this.state.clear(); this.seen.fight = false; this.seen.village = false; }
   }
   reset() { this._clearAll(true); }
@@ -801,15 +839,16 @@ export class Folk {
       const g = this.herds[i];
       if (hyp(g.x - player.x, g.z - player.z) > HERD_FAR || g.members.every(c => c.gone)) { for (const c of g.members) c.gone = true; this.herds.splice(i, 1); }
     }
-    if (this.herds.length >= HERDS_MOST || this.creatures.length > MAX_CREATURES - 24) return;
+    // (while the city's streets are full the wild herds are held to two: the creatures' pool is the city's)
+    if (this.herds.length >= (this.city && this.city.on ? 2 : HERDS_MOST) || this.creatures.length > MAX_CREATURES - 24) return;
     let tot = 0; for (const h of P.herds) tot += h[3];
     let w = rnd() * tot, H = P.herds[0]; for (const h of P.herds) { w -= h[3]; if (w <= 0) { H = h; break; } }
     for (let t = 0; t < 10; t++) {
       const a = rnd() * 6.283, r = HERD_NEAR[0] + rnd() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
       if (!this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
       if (H[0] === BIRD && !map.inside(x, z, 120)) continue;
-      // not on top of a village
-      if (this.villages.some(v => v.on && hyp(v.lx - x, v.lz - z) < 90)) continue;
+      // not on top of a village, nor in the city or its fields
+      if (this.villages.some(v => v.on && hyp(v.lx - x, v.lz - z) < 90) || (this.city && this.city.near(x, z, 430))) continue;
       const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
       const n = H[1] + Math.floor(rnd() * (H[2] - H[1] + 1));
       for (let k = 0; k < n; k++) { const c = this._spawn(H[0], x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (c) g.members.push(c); }
@@ -1339,7 +1378,10 @@ export class Folk {
       if (pd2 > 900) c.greeted = false;
     }
     if (c.village && c.village.fear > 0 && K.person) { const v = c.village; this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5); return [0, 0]; }
-    if (c.t <= 0) {
+    // (one of the city's people, awake: it goes on along its street instead of pottering about a village's middle)
+    if (c.walk) {
+      if (c.walk.pause > 0) c.walk.pause -= dt; else if (c.t <= 0 || hyp(c.gx - c.x, c.gz - c.z) < 2) this.city.goal(c);
+    } else if (c.t <= 0) {
       c.t = 3 + rnd() * 8;
       const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
       const r = c.herd ? 10 : c.stock ? 18 : 32, a = rnd() * 6.283;
@@ -1623,8 +1665,12 @@ export class Folk {
   // keeps creatures out of the houses (unless hiding in one) and inside the window
   _keepOut(c) {
     for (const h of this.houses) {
-      if (h.damage > 0.7) continue;
-      const dx = c.x - h.x, dz = c.z - h.z, d = hyp(dx, dz), r = h.rad + 0.4;
+      // (first the cheap test, which nearly every house fails: with a city awake this runs for a hundred people
+      // against a hundred and thirty houses a frame)
+      const dx = c.x - h.x, dz = c.z - h.z, R = h.reach;
+      if (dx > R || dx < -R || dz > R || dz < -R || h.damage > 0.7) continue;
+      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; } continue; }
+      const d = hyp(dx, dz), r = h.rad + 0.4;
       if (d < r && d > 0.01) { c.x = h.x + dx / d * r; c.z = h.z + dz / d * r; }
     }
     const m = 30, s = this.map.size;
@@ -1635,6 +1681,7 @@ export class Folk {
     let ox = 0, oz = 0;
     for (const h of this.houses) {
       if (h.damage > 0.7 || y > h.y + h.hh + 1.5) continue;
+      if (h.long) { if (boxOut(h, x, z, 0.35)) { ox += BOX[0]; oz += BOX[1]; } continue; }
       const dx = x - h.x, dz = z - h.z, d = hyp(dx, dz), r = h.rad + 0.35;
       if (d < r && d > 0.01) { ox += dx / d * (r - d); oz += dz / d * (r - d); }
     }
@@ -1650,6 +1697,7 @@ export class Folk {
     for (const g of this.herds) { g.x -= dx; g.z -= dz; g.gx -= dx; g.gz -= dz; }
     for (const v of this.villages) if (v.on) { v.lx -= dx; v.lz -= dz; if (v.fx !== undefined) { v.fx -= dx; v.fz -= dz; } if (v.lastX !== undefined) { v.lastX -= dx; v.lastZ -= dz; } }
     this._pl.x -= dx; this._pl.z -= dz;
+    if (this.city) this.city.place();
   }
   // Ages the villages' moods (call once a frame)
   tick(dt) { for (const v of this.villages) if (v.on) { v.angry = Math.max(0, v.angry - dt); v.fear = Math.max(0, v.fear - dt); if (v.seesT < 999) v.seesT += dt; if (v.knowSeesT < 999) v.knowSeesT += dt; if (v.fear <= 0) v.shelter = false; } }
@@ -1663,7 +1711,8 @@ export class Folk {
       if (hyp(c.x - cam.x, c.z - cam.z) > (c.K.person ? DRAW_FAR : ANIMAL_FAR)) continue;
       const o = n * CREATURE_FLOATS; n++;
       C[o] = c.x; C[o + 1] = c.y; C[o + 2] = c.z; C[o + 3] = c.yaw;
-      C[o + 4] = c.kind; C[o + 5] = c.phase; C[o + 6] = c.speed; C[o + 7] = c.seed;
+      // (a quarter over its kind marks one of the city's crowd: the drawing may give it the coarse figure, gpu/folk.js)
+      C[o + 4] = c.city ? c.kind + 0.25 : c.kind; C[o + 5] = c.phase; C[o + 6] = c.speed; C[o + 7] = c.seed;
       C[o + 8] = c.tilt; C[o + 9] = c.tumble; C[o + 10] = c.action; C[o + 11] = c.actionT;
       C[o + 12] = c.look; C[o + 13] = clamp(c.heat, 0, 1); C[o + 14] = c.char; C[o + 15] = 0;
       C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
@@ -1677,6 +1726,7 @@ export class Folk {
       }
     }
     draw.nCreatures = n;
+    draw.poseMost = this.city && this.city.on ? this.city.poses : 0;      // (how many figures may be posed afresh in a frame: the city's valve; 0: as many as there are)
     let m = 0; const H = draw.houses;
     if (this.enabled) for (const h of this.houses) {
       if (m >= MAX_HOUSES) break;
@@ -1798,12 +1848,25 @@ export class Folk {
         path(px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1, 3.2, 0.9 * edge(dm, reachG));
       }
     }
+    // the road down the creek to the city's North Gate, from the home village's edge (a little wider than a village road)
+    if (this.city) {
+      const rd = this.city.plan.road, hv = this.villages[0] && this.villages[0].home ? this.villages[0] : null;
+      for (let i = hv ? -1 : 0; i + 1 < rd.length; i++) {
+        let ax = (i < 0 ? hv.x : rd[i][0]) - ox, az = (i < 0 ? hv.z : rd[i][1]) - oz; const bx = rd[i + 1][0] - ox, bz = rd[i + 1][1] - oz;
+        const L = hyp(bx - ax, bz - az), dm = hyp((ax + bx) / 2 - cam.x, (az + bz) / 2 - cam.z) - L / 2;
+        if (dm > reachG || L < 1) continue;
+        if (i < 0) { const t0 = Math.min(0.4, 60 / L); ax += (bx - ax) * t0; az += (bz - az) * t0; }
+        path(ax, az, bx, bz, 4.2, 0.95 * edge(dm, reachG));
+      }
+    }
     draw.nFar = nf; draw.nGround = ng; draw.nFences = ne; draw.nSmoke = ns;
   }
   // How many of each there are now (for tests and the meter)
   count() {
     const o = { people: 0, animals: 0, houses: this.houses.length, villages: this.villages.filter(v => v.on).length, shots: this.shots.length, states: {}, know: 0, see: 0, villagesKnow: this.villages.filter(v => v.on && v.knows).length };
     for (const c of this.creatures) { if (c.K.person) o.people++; else o.animals++; o.states[c.state] = (o.states[c.state] || 0) + 1; if (c.knows) o.know++; if (c.eye > 0) o.see++; }
+    // (the city: its people in the streets, crowd and awake; the rung of its valve; the folk's step, ms, smoothed)
+    if (this.city) { o.city = { on: this.city.on, crowd: 0, awake: 0, level: this.city.level, ms: this.city.ms }; for (const c of this.creatures) if (c.city) { if (c.crowd) o.city.crowd++; else o.city.awake++; } }
     return o;
   }
 }

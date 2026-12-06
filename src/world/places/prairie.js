@@ -380,17 +380,17 @@ export function generate(v, seed, progress, info) {
       // shrubs and dry scrub about rock, scrub thinly over the badlands
       let shrub = about > 0 ? about * smooth(0.0, 0.3, patch + 0.1) * off : 0;
       let scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
-      // ---- the city: nothing tall grows in its streets and yards and the ground there is trodden pale; its fields
-      // and common are clear of trees, reeds and flowers and kept short. (The streets, yards and crops themselves are
-      // laid over this as rows by villages.js; the game keeps grass off only the nearest 64 rows, and a city has more
-      // than that near the eye, so the grass has to be gone from the map itself.) Heights are not touched.
+      // ---- the city: nothing grows in its streets and yards, and the ground there is pale, dried mud (houses have no
+      // trodden yard round each of them as a village's have, and the game keeps grass off only the rows nearest the
+      // eye: under a town's floors it has to be gone from the map itself); its fields and common are clear of trees,
+      // reeds and flowers and their grass is shorter, the crops laid over it as a village's are. Heights are not touched.
       let cityBuilt = 0, cityKeep = 1;
       if (cityNear) {
         const cy = W.cityAt(x, z);
         if (cy) {
           cityBuilt = cy[0]; cityKeep = 1 - cy[1];
-          grass *= 1 - 0.94 * cy[1]; thorn *= cityKeep; pine *= cityKeep; reed *= cityKeep; shrub *= cityKeep; scrub *= cityKeep;
-          if (water <= 0) gravel = Math.max(gravel, 0.62 * cityBuilt);
+          grass *= (1 - 0.96 * cy[0]) * (1 - 0.3 * cy[1]); thorn *= cityKeep; pine *= cityKeep; reed *= cityKeep; shrub *= cityKeep; scrub *= cityKeep;
+          if (water <= 0) gravel = Math.max(gravel, 0.08 * cityBuilt);
         }
       }
       // ---- the water table: wet swales, pond and lake shores (by how little they stand above the water), the
@@ -415,6 +415,7 @@ export function generate(v, seed, progress, info) {
       bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bl)); bloomKind[k] = giant > 0.02 ? gf[0] : 0;
       tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
       paint[k * 4] = Math.round(255 * Math.min(1, rock)); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
+      if (cityBuilt > 0 && water <= 0) paint[k * 4 + 2] = Math.round(255 * 0.82 * cityBuilt);
       paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)));
   };
   for (let j = 0; j < n; j++) {

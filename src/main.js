@@ -19,6 +19,7 @@ import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
 import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSegment } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
+import { cityStart } from './game/city.js';
 import { HazeFloor } from './game/air.js';
 import { airAim } from './game/airaim.js';
 import { FX_RING } from './game/sword.js';
@@ -263,6 +264,13 @@ async function play(placeId) {
     if (engine) engine.destroy();
     engine = null; map = null; folk = null; governor = null; powers.setMap(null);
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
+    // (the city, for the owner and for tests: ?at=city opens the game on the bluff above it, ?at=square on its market
+    // square. The home village is found on the home map as ever and handed to the folk of the window built there.)
+    const far = map.world ? cityStart(placeId, params.get('at')) : null;
+    if (far) {
+      far.start = [map.meta.start[0] + map.world.x0, map.meta.start[1] + map.world.z0]; far.home = new Folk(map).homeVillage();
+      map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land at the city'), far.corner);
+    }
     powers.setMap(map); powers.reset();
     setPlace(map.meta);
     around.top = Math.max(0, map.meta.seaLevel) + SKY;
@@ -281,7 +289,8 @@ async function play(placeId) {
     // (for development: ?schedx=wind:1:0,ground state:2:1 changes when a stage takes its turn in the coarser schedules)
     if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
     await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
-    folk = params.has('nofolk') ? null : new Folk(map);
+    folk = params.has('nofolk') ? null : new Folk(map, far);
+    if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total; stat.total.push(total);
@@ -306,7 +315,8 @@ async function play(placeId) {
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
-    player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
+    else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
     // the simulation is asked about the player's own spot from the first step (not the map's corner)
     engine.sim.jumpTo(player.x, player.z); engine.sim.probeHold = 0;
@@ -337,6 +347,8 @@ async function play(placeId) {
     };
     shell.loaded(); shell.inGame(true); touch.layout();
     if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
+    // (once, as play starts where there is a city: that it is there, and which way)
+    if (!bench && folk && folk.city && !far) setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000);
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
     if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 30000); }
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);

@@ -113,7 +113,10 @@ export const MOUNTS = [
 //   ux, uz : the way the High Street runs, from the North Gate down to the quay: straight at the river's nearest
 //            bank (its middle is 248 m off that way, the bank about 228 m). Cross Street runs square to it (toward
 //            the creek, which is some 400 m off on that side)
-//   core   : half the built oval's length along the High Street and along Cross Street
+//   arms   : the built part, as blocks along its streets ([from, to] along the High Street, [from, to] along Cross
+//            Street, m from the square): the High Street's block with its back lanes and homes, Cross Street's, Mill
+//            Lane's, the barns on the common, the windmill's foot. A cross, not a disc: the fields come up into its
+//            angles to the garden fences
 //   quay   : the cleared river front: from how far down the High Street, to the bank, and half its width
 //   belt   : half the lengths of the oval of fields and common round it; `beltTo`: how far it may come toward the
 //            river and toward the creek (their trees stay)
@@ -121,7 +124,7 @@ export const MOUNTS = [
 //   road   : the road from the start's side down the creek's valley to the North Gate (world m): it leaves the
 //            creek's ford below the home village, keeps some 40 m off the creek's west bank (fording it where the
 //            creek swings across its way), and crosses the plain to the gate
-export const CITY = { x: 10500, z: 14900, ux: 0.78, uz: 0.62578, core: [205, 190], quay: [140, 236, 92], belt: [440, 480], beltTo: [182, 318],
+export const CITY = { x: 10500, z: 14900, ux: 0.78, uz: 0.62578, arms: [[-212, 196, -60, 60], [-66, 66, -172, 172], [-26, 26, 172, 226], [12, 40, -270, -220], [143, 157, 92, 126]], quay: [140, 236, 92], belt: [440, 480], beltTo: [182, 318],
   bluff: [10646, 13603],
   road: [[10573, 11321], [10542, 11490], [10481, 11672], [10473, 11854], [10463, 12031], [10437, 12209], [10417, 12383], [10420, 12583], [10418, 12709],
     [10410, 12889], [10402, 13000], [10346, 13174], [10320, 13302], [10262, 13461], [10250, 13616], [10210, 13777], [10290, 13958], [10314, 14078], [10330, 14430]] };
@@ -133,7 +136,10 @@ export function cityAt(x, z) {
   const C = CITY, dx = x - C.x, dz = z - C.z;
   if (dx * dx + dz * dz > 560 * 560) return null;
   const a = dx * C.ux + dz * C.uz, b = dx * C.uz - dz * C.ux, ab = Math.abs(b);
-  let built = smooth(1.04, 0.97, Math.sqrt(a * a / (C.core[0] * C.core[0]) + b * b / (C.core[1] * C.core[1])));
+  // (how far inside the nearest block, m; its edge wanders by a couple of metres, so that it is not ruled)
+  let inside = -1e9;
+  for (const r of C.arms) inside = Math.max(inside, Math.min(a - r[0], r[1] - a, b - r[2], r[3] - b));
+  let built = inside > -12 ? smooth(-3, 3, inside + 2.2 * Math.sin(x * 0.19 + z * 0.11) + 1.6 * Math.sin(z * 0.31 - x * 0.23)) : 0;
   if (a > C.quay[0] && ab < C.quay[2]) built = Math.max(built, smooth(C.quay[2], C.quay[2] - 10, ab) * smooth(C.quay[1], C.quay[1] - 6, a));
   // (the belt's rim wanders by a few tens of metres: an even oval reads from the air as a disc laid on the grass)
   const rho = Math.sqrt(a * a / (C.belt[0] * C.belt[0]) + b * b / (C.belt[1] * C.belt[1])) + 0.05 * Math.sin(x * 0.013 + z * 0.007) + 0.04 * Math.sin(z * 0.021 - x * 0.011);
