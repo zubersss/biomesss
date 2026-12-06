@@ -2910,27 +2910,32 @@ function areaFor(r, power = 0) {
 function benchArea(area, power = 0) {
   return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power);
 }
-var OVER = { from: 0.15 };
-var TORNADO = { build: 4, speed: 20, wide: 0.6, walk: [5, 14], life: 12, tail: 3, still: 6 };
-var NEWS = [
-  [["tornado", "Whirl: keep holding past full for a tornado, then slide your thumb to send it walking"]],
-  [],
-  [],
+var ABILITIES = [
+  [{ key: "", name: "Wind" }, { key: "tornado", name: "Tornado", how: "hold: it spins up where you aim. Slide: it walks that way" }],
+  [{ key: "", name: "Fire" }],
+  [{ key: "", name: "Water" }],
   [
-    ["throw", "Gather: hold past full, then slide your thumb to throw what it holds"],
-    ["steer", "Black hole: keep holding and it follows your aim"],
-    ["moon", "Lift: let go at full and the ground there stays light for a while. Jump!"]
+    { key: "", name: "Gather" },
+    { key: "throw", name: "Throw", how: "hold to gather, then slide: it flies that way with all it holds" },
+    { key: "hole", name: "Hole", how: "a black hole where you aim. Keep holding: it follows your aim" },
+    { key: "moon", name: "Moon", how: "low gravity where you aim, for eight seconds. Jump!" }
   ],
-  [],
-  [],
-  [],
-  [],
-  [],
-  [],
-  []
+  [{ key: "", name: "Ice" }],
+  [{ key: "", name: "Storm" }],
+  [{ key: "", name: "Mist" }],
+  [{ key: "", name: "Bloom" }],
+  [{ key: "", name: "Time" }],
+  [{ key: "", name: "Space" }],
+  [{ key: "", name: "Sword" }]
 ];
-var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3 };
-var MOON = { from: 0.9, life: 8, tail: 2, weight: 0.25 };
+function newsLine(power) {
+  const a = ABILITIES[power];
+  return a && a.length > 1 ? "New for " + NAMES[power] + ": " + a.slice(1).map((q) => q.name).join(", ") + " (the + button)" : "";
+}
+var TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
+var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.3 };
+var MOON = { life: 8, tail: 2, weight: 0.25 };
+var STEAM = { from: 0.5, water: 0.1, every: 0.7, drift: 1.5, thick: 0.75, life: 14 };
 var LASTING_MOST = 4;
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
@@ -2982,13 +2987,16 @@ function timeShown(s, mode, r, last) {
 var Powers = class {
   constructor(brushes2) {
     this.b = brushes2;
-    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: "", tail: 0, args: new Float32Array(12) }));
+    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: "", tail: 0, age: 0, held: false, args: new Float32Array(12) }));
+    this._mine = null;
     this._no = 0;
     this.active = -1;
     this.charge = 0;
     this.might = 0;
     this.over = 0;
     this.sent = false;
+    this.sub = 0;
+    this.ability = "";
     this.found = /* @__PURE__ */ new Set();
     this.tapped = -1;
     this.form = "";
@@ -3045,7 +3053,7 @@ var Powers = class {
     this._chain = null;
     this.map = null;
     this.aimIs = { water: 0, fire: 0, heat: 0 };
-    this.watch = { on: false, x: 0, z: 0, water: 0, fire: 0, heat: 0 };
+    this.watch = { on: false, x: 0, z: 0, water: 0, fire: 0, heat: 0, tag: "" };
     this.sword = new Sword(this);
     this.clock = { pace: 1, look: 0 };
     this.bankNo = 0;
@@ -3259,6 +3267,8 @@ var Powers = class {
     p.no = ++this._no;
     p.tag = "";
     p.tail = 0;
+    p.age = 0;
+    p.held = false;
     const a = p.args;
     a[0] = x;
     a[1] = z;
@@ -3279,7 +3289,7 @@ var Powers = class {
     for (const p of this.pulses) if (p.t > 0 && p.tag === tag) return p;
     return null;
   }
-  // A new thing has been done (a key of NEWS): the game stops telling of it.
+  // A new thing has been done: the game stops telling how (the black hole led).
   _found(key) {
     if (!this.found.has(key)) this.found.add(key);
   }
@@ -4166,36 +4176,70 @@ var Powers = class {
     this.portalCells[0] = linked ? b.di : 0;
     this.portalCells[1] = linked ? b.dj : 0;
   }
-  // Rule 2: the power held past its full strength is slid: what it built leaves the hand, the way the thumb went
-  // (dx, dz). Returns whether this power, in the form it was held in, has anything to send.
-  _send(i, dx, dz, c, mapSize) {
-    const b = this.b, mag = clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
-    if (i === WIND && b[3] === 1 && b[7] >= 0.5 && b[6] > 0) {
-      const old = this._tagged("tornado");
-      if (old) old.t = 0;
-      const p = this._pulse(TORNADO.life, b[0], b[1], b[2], 1, 0, 0, b[6], 1, b[10], 0.7, void 0, void 0, 0, true, false, true);
-      const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * mag;
-      p.tag = "tornado";
-      p.tail = TORNADO.tail;
-      p.vx = dx * v;
-      p.vz = dz * v;
-      return true;
-    }
-    if (i === GRAVITY && b[3] === 4 && b[7] === 2 && b[6] > 0 && !this.hole.on) {
-      for (const q of this.pulses) if (q.t > 0 && (q.tag === "throw" || q.tag === "throwWind")) q.t = 0;
-      const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
-      const p = this._pulse(THROW.life, b[0], b[1], b[2], 4, 0, 0, b[6], 2, b[10], b[11], void 0, void 0, 0, true, false, true);
-      p.tag = "throw";
-      p.vx = dx * v;
-      p.vz = dz * v;
-      const w = this._pulse(THROW.life, b[0], b[1], b[2] * THROW.wide, 1, dx, dz, v * THROW.wind, 0, b[10], 0.5, void 0, void 0, 0, true, false, true);
-      w.tag = "throwWind";
-      w.vx = p.vx;
-      w.vz = p.vz;
-      this._found("throw");
-      return true;
-    }
-    return false;
+  // The tornado leaves the hand at (x, z), r wide, turning at s m/s: a thing that lasts by itself and walks the way
+  // (dx, dz) by how far the thumb is slid (mag; 0: it stands, and wanders with the wind). See TORNADO.
+  // (one walks at a time: the simulation turns two whirls of the wind's at most, the one held and one let go)
+  _tornado(x, z, r, y, s, dx, dz, mag) {
+    const old = this._tagged("tornado");
+    if (old) old.t = 0;
+    const p = this._pulse(TORNADO.life, x, z, r, 1, 0, 0, s, 1, y, 0.7, void 0, void 0, 0, true, false, true);
+    const v = mag > 0 ? TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * mag : 0;
+    p.tag = "tornado";
+    p.tail = TORNADO.tail;
+    p.vx = dx * v;
+    p.vz = dz * v;
+    return p;
+  }
+  // The throw: a gather at (x, z), r wide, pulling at s with a might of mt (its last number: it goes on bearing up
+  // what hangs in it), now flying the way (dx, dz), and the wind that carries what it holds along with it (see
+  // THROW). One flies at a time.
+  _throw(x, z, r, y, s, mt, dx, dz, mag) {
+    for (const q of this.pulses) if (q.t > 0 && (q.tag === "throw" || q.tag === "throwWind")) q.t = 0;
+    const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
+    const p = this._pulse(THROW.life, x, z, r, 4, 0, 0, s, 2, y, mt, void 0, void 0, 0, true, false, true);
+    p.tag = "throw";
+    p.vx = dx * v;
+    p.vz = dz * v;
+    const w = this._pulse(THROW.life, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, void 0, void 0, 0, true, false, true);
+    w.tag = "throwWind";
+    w.vx = p.vx;
+    w.vz = p.vz;
+    return p;
+  }
+  // The moon patch at (x, z), r wide (see MOON). One lies at a time.
+  _moon(x, z, r, y) {
+    const old = this._tagged("moon");
+    if (old) old.t = 0;
+    const p = this._pulse(MOON.life, x, z, r, 4, 0, 0, 1 - MOON.weight, 0, y, -1, void 0, void 0, 0, true, false, true);
+    p.tag = "moon";
+    p.tail = MOON.tail;
+    return p;
+  }
+  // The black hole opens at (x, z), 4.5 m over the ground or the point aimed at in the air (y). One at a time.
+  _open(x, z, y) {
+    const hole = this.hole;
+    hole.on = true;
+    hole.born = true;
+    hole.age = 0;
+    hole.x = x;
+    hole.z = z;
+    hole.y = y + 4.5;
+    hole.up = hole.y - this._height(x, z);
+    hole.charge = 0;
+    this._clear(0);
+  }
+  // ... and is led: while the power is held it creeps toward the aim, over the ground as high as it hung, and lives
+  // on at a slower pace (see HOLE). Returns whether it moved.
+  _lead(x, z, dt) {
+    const hole = this.hole, hx = x - hole.x, hz = z - hole.z, hd = hyp2(hx, hz);
+    hole.held = true;
+    if (hd <= 2) return false;
+    const st = Math.min(HOLE.steer * dt * this.timeAt(hole.x, hole.z).scale, hd - 2);
+    hole.x += hx / hd * st;
+    hole.z += hz / hd * st;
+    hole.y = this._height(hole.x, hole.z) + hole.up;
+    this._found("steer");
+    return true;
   }
   // input: { sel: 0..9, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
@@ -4243,51 +4287,71 @@ var Powers = class {
       this.might = 0;
       this.over = 0;
       this.sent = false;
+      this._mine = null;
       this.casts++;
       this._next = 0.15;
       this._hold = null;
       this.form = "";
       this._rang = false;
       this._bank = null;
+      const ab = ABILITIES[sel], sb = ab ? clamp(input.sub | 0, 0, ab.length - 1) : 0;
+      this.sub = sb;
+      this.ability = ab ? ab[sb].key : "";
+      this._holed = false;
     }
     this._mid = mapSize / 2;
-    const i = this.active;
+    const i = this.active, able = i >= 0 ? this.ability : "";
+    const slid = clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS2) {
-      if (hasDir && !this.sent) {
-        if ((i === GRAVITY ? this.might : this.over) >= OVER.from && this._send(i, dx, dz, c, mapSize)) this.sent = true;
-        else this.over = 0;
-      }
-      const want = this.sent ? 1 : hasDir ? clamp(c.mag === void 0 ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
+      const want = this.sent ? 1 : hasDir ? slid : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show2 = ch;
-      if (i === WIND) {
+      if (i === WIND && able === "tornado") {
+        const Rt = Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, b2 = this.b;
+        if (hasDir && !this.sent) {
+          const there = b2[3] === 1 && b2[7] >= 0.5 && b2[6] > 0;
+          this._tornado(there ? b2[0] : ax, there ? b2[1] : az, Rt, ay, TORNADO.speed[1], dx, dz, Math.max(slid, 0.01));
+          this.sent = true;
+        }
         if (this.sent) {
           this._clear(0);
-          this.form = "Tornado: sent";
+          this.form = "Tornado: walking";
           const p = this._tagged("tornado");
           if (p && hasDir) {
-            const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
+            const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid;
             p.vx = dx * v;
             p.vz = dz * v;
           }
-        } else if (hasDir) {
+        } else {
+          this.form = "Tornado";
+          this._set(0, ax, az, Rt, 1, 0, 0, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * ch, 1, ax, az, ay, show2);
+        }
+        ringR = Rt;
+      } else if (i === WIND) {
+        if (hasDir) {
           this.form = "Wind";
           this._set(0, mx, mz, R, 1, dx, dz, 3 + 42 * ch, 0, mx, mz, ay, show2);
         } else {
           this.form = "Whirl";
-          if (ch > 0.95 && !whole && !this._sky) this.over = Math.min(1, this.over + dt / TORNADO.build);
-          const ov = this.over, Rt = whole ? mapSize * 0.6 : R * (1 + TORNADO.wide * ov);
-          if (ov >= OVER.from) {
-            this.form = ov >= 1 ? "Tornado: full" : "Tornado";
-            this._found("tornado");
-          }
-          this._set(0, mx, mz, Rt, 1, 0, 0, 6 + 44 * ch + TORNADO.speed * ov, 1, mx, mz, ay, show2);
-          if (!whole) ringR = Rt;
+          this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 6 + 44 * ch, 1, mx, mz, ay, show2);
         }
       } else if (i === FIRE) {
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? "Driven fire" : "Heat";
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
+        if (!hasDir && !this._sky) {
+          const on = this.aimIs;
+          if (ch >= STEAM.from && on.water >= STEAM.water) {
+            this.form = "Heat: steam";
+            this._next -= dt;
+            if (this._next <= 0) {
+              const a = rnd() * 6.2832, pr = Math.max(4, R * 0.5), d = R + 0.5 * pr + 1;
+              this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pr, STEAM.thick * ch, STEAM.life, Math.cos(a) * STEAM.drift, Math.sin(a) * STEAM.drift);
+              this._next = STEAM.every;
+              this._found("steam");
+            }
+          }
+        }
       } else if (i === WATER) {
         const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * fallOf(Rs);
         if (hasDir) {
@@ -4303,12 +4367,36 @@ var Powers = class {
         }
       } else if (i === GRAVITY) {
         const s = ch;
-        if (this.sent) {
+        if (able === "moon") {
+          this.form = "Moon";
+          this._clear(0);
+          let p = this._mine && this._mine.t > 0 && this._mine.tag === "moon" ? this._mine : null;
+          if (!p) p = this._mine = this._moon(mx, mz, R, ay);
+          const a = p.args;
+          a[0] = mx;
+          a[1] = mz;
+          a[2] = R;
+          a[8] = ay;
+          p.t = p.T;
+        } else if (able === "hole") {
+          this._clear(0);
+          this.form = "Black hole";
+          if (!hole.on && !this._holed) {
+            this._holed = true;
+            this._open(mx, mz, ay);
+          }
+          if (hole.on && this._lead(mx, mz, dt)) this.form = "Black hole: led";
+        } else if (able === "throw" && (this.sent || hasDir) && !hole.on) {
+          if (!this.sent) {
+            const b2 = this.b, there = b2[3] === 4 && b2[7] === 2 && b2[6] > 0, mt = Math.max(this.might, THROW.least);
+            this._throw(there ? b2[0] : mx, there ? b2[1] : mz, R, ay, there ? b2[6] : 34 * (1 + GATHER.pull * mt), there ? Math.max(b2[11], THROW.least) : mt, dx, dz, slid);
+            this.sent = true;
+          }
           this.form = "Throw";
           this._clear(0);
           const p = this._tagged("throw"), w = this._tagged("throwWind");
           if (p && hasDir) {
-            const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
+            const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * slid;
             p.vx = dx * v;
             p.vz = dz * v;
             if (w) {
@@ -4332,16 +4420,7 @@ var Powers = class {
         } else if (hole.on) {
           this.form = "Black hole";
           this._clear(0);
-          hole.held = true;
-          const hx = mx - hole.x, hz = mz - hole.z, hd = hyp2(hx, hz);
-          if (hd > 2) {
-            const st = Math.min(HOLE.steer * dt * this.timeAt(hole.x, hole.z).scale, hd - 2);
-            hole.x += hx / hd * st;
-            hole.z += hz / hd * st;
-            hole.y = this._height(hole.x, hole.z) + hole.up;
-            this.form = "Black hole: led";
-            this._found("steer");
-          }
+          if (this._lead(mx, mz, dt)) this.form = "Black hole: led";
         } else {
           this.form = "Gather";
           gathering = true;
@@ -4351,21 +4430,12 @@ var Powers = class {
           this._set(0, mx, mz, R, 4, 0, 0, (4 + 30 * ch) * (1 + GATHER.pull * mt), 2, mx, mz, ay, mt);
           ringR = R * (1 + (GATHER.reach + GATHER.more - 1) * mt);
           this.shake = clamp(1 - hyp2(mx - player2.x, mz - player2.z) / (reach + 30), 0, 1) * ch * (0.1 + 0.5 * mt);
-          if (R <= HOLE.under) {
+          if (R <= HOLE.under && able !== "throw") {
             hole.charge += dt;
             if (hole.charge > HOLE.after * 0.4) this.form = "Gather: collapsing";
-            if (hole.charge >= HOLE.after) {
-              hole.on = true;
-              hole.born = true;
-              hole.age = 0;
-              hole.x = mx;
-              hole.z = mz;
-              hole.y = ay + 4.5;
-              hole.up = hole.y - this._height(mx, mz);
-              hole.charge = 0;
-              this._clear(0);
-            }
+            if (hole.charge >= HOLE.after) this._open(mx, mz, ay);
           }
+          if (able === "throw") this.form = "Gather: slide to throw";
         }
       } else if (i === ICE) {
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
@@ -4529,7 +4599,21 @@ var Powers = class {
       if (c.heldMs <= TAP_MS2) {
         const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === void 0 ? 1 : c.peak, 0, 1) : 1;
         const fan = hasDir ? 0.3 : 0;
-        if (i === WIND) {
+        if (able === "tornado") {
+          this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[1], dx, dz, 0.35 * f);
+          hint = "Tornado";
+        } else if (able === "throw") {
+          if (!hole.on) {
+            this._throw(mx, mz, R, ay, 34 * (1 + GATHER.pull * THROW.least), THROW.least, dx, dz, f);
+            hint = "Throw";
+          }
+        } else if (able === "hole") {
+          if (!hole.on) this._open(mx, mz, ay);
+          hint = "Black hole";
+        } else if (able === "moon") {
+          this._moon(mx, mz, R, ay);
+          hint = "Moon";
+        } else if (i === WIND) {
           if (whole) this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
           else {
             const sp = 25 + 20 * f, run = Math.min(1.4 * R, 2.6 * sp), back = run / 2;
@@ -4585,22 +4669,17 @@ var Powers = class {
           this._pulse(6 / RING_SPEED2 + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, void 0, void 0, RING_SPEED2);
           hint = "Blink";
         }
-        this.tapped = i;
-      } else if (i === WIND && this.charge > 0.15 && !this.sent) {
-        const ov = this.over;
+        this.tapped = able ? -1 : i;
+      } else if (able === "tornado") {
+        if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0);
+      } else if (i === WIND && this.charge > 0.15) {
         if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, void 0, void 0, 0, false, false, true);
-        else this._pulse(6 + TORNADO.still * ov, mx, mz, whole ? mapSize * 0.6 : R * (1 + TORNADO.wide * ov), 1, 0, 0, (6 + 44 * this.charge + TORNADO.speed * ov) * 0.9, 1, ay, 0.7, void 0, void 0, 0, false, false, true);
+        else this._pulse(6, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, void 0, void 0, 0, false, false, true);
       } else if (i === GRAVITY && this.might >= GATHER.burst && this.form.includes("ather") && !this._sky) {
         const mt = this.might;
         this._pulse(R * 1.3 / RING_SPEED2 + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, void 0, void 0, RING_SPEED2);
         this.shake = Math.max(this.shake, clamp(1 - hyp2(mx - player2.x, mz - player2.z) / (gatherReach(R, mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
         hint = "Gather let go";
-      } else if (i === GRAVITY && this.form === "Lift" && this.charge >= MOON.from && !this._sky) {
-        const p = this._pulse(MOON.life, mx, mz, R, 4, 0, 0, 1 - MOON.weight, 0, ay, -1, void 0, void 0, 0, true, false, true);
-        p.tag = "moon";
-        p.tail = MOON.tail;
-        hint = "Moon patch";
-        this._found("moon");
       } else if (i === MIST && this._bank) {
         const p = this._bank;
         if (p.sent && !p.front) {
@@ -4623,6 +4702,8 @@ var Powers = class {
       this.over = 0;
       this.sent = false;
       this._bank = null;
+      this.sub = 0;
+      this.ability = "";
     }
     if (this._held && !storming) {
       const st = this._held;
@@ -4666,7 +4747,7 @@ var Powers = class {
         this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]);
         p.t -= sdt;
         if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? "Time stopped \xB7 whole map" : "Time stopped";
-        if (!hint && p.tag === "moon") hint = "Moon patch";
+        if (!hint && p.tag === "moon") hint = "Moon";
         if (p.tag === "throw") {
           if (!hint) hint = "Throw";
           if (p.t <= 0) landed = p;
@@ -4703,11 +4784,12 @@ var Powers = class {
     {
       const w = this.watch;
       w.on = false;
-      for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5) {
+      w.tag = "";
+      for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5 && (!w.on || p.tag === "tornado")) {
         w.on = true;
         w.x = p.args[0];
         w.z = p.args[1];
-        break;
+        w.tag = p.tag;
       }
     }
     this._skyFall(dt);
@@ -4771,6 +4853,15 @@ var ICONS = {
   jump: '<path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
   // a wing: three feathers fanning up and out from the shoulder
   fly: '<path d="M3.500 18.500Q7.500 7 20.500 3.500Q17.500 12.500 3.500 18.500zM5 20Q12 12.500 21.500 10.500Q16.500 17 5 20zM7 21.500Q13 17.500 20 17Q14.500 21 7 21.500z" fill="currentColor"/>',
+  // the sub-abilities button: a plus in a ring of dots ("more")
+  back: '<path d="M11 5l-7 7 7 7M4.500 12H20.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
+  more: '<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.700" stroke-dasharray="0.100 3.830" stroke-linecap="round"/><path d="M12 7v10M7 12h10" stroke="currentColor" stroke-width="2.500" stroke-linecap="round"/>',
+  // the sub-abilities' pictures: a funnel narrowing to the ground; a ball flung off up and to the right; a dark ball
+  // with a ring of what falls into it; a crescent moon
+  tornado: '<path d="M3 4.500h18M5 8.500h14M7.500 12.500h10M10 16.500h6M12 20.500h3" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round"/>',
+  throw: '<circle cx="7.500" cy="16.500" r="4.200" fill="currentColor"/><path d="M13 11l7.500-7M20.500 4h-5.500M20.500 4v5.500" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/>',
+  hole: '<circle cx="12" cy="12" r="4.600" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="3.800" transform="rotate(-22 12 12)" fill="none" stroke="currentColor" stroke-width="1.900"/>',
+  moon: '<path d="M15.500 2.800a9.400 9.400 0 1 0 5.700 14.400A8 8 0 0 1 15.500 2.800z" fill="currentColor"/>',
   // the Sword: a straight blade at 45 degrees with a guard
   sword: '<path d="M20 4L9.500 14.500M20 4l-1 4.200M20 4l-4.200 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.500 12.500l5 5M8.300 15.700L4 20" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
   // its abilities: one line (a blade over a single straight cut), crescent (a level arc with a blade), flying sword (a
@@ -4810,6 +4901,7 @@ var TouchControls = class {
     this.descend = false;
     this.flying = false;
     this.sel = 0;
+    this.sub = 0;
     this.page = 0;
     this.area = 0.2;
     this.cast = { down: false, since: 0, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 0, peak: 0, cancelled: false, moved: false };
@@ -4879,6 +4971,9 @@ var TouchControls = class {
     this.elJump = mk("tc-btn tc-jump", svg("jump"));
     this.elFly = mk("tc-btn tc-fly", svg("fly"));
     this.elSel = [0, 1, 2, 3, 4].map((i) => mk("tc-btn tc-sel tc-" + POWERS[i], svg(POWERS[i])));
+    this.elMore = mk("tc-btn tc-more", svg("more"));
+    this._moreIcon = this.elMore.innerHTML;
+    this._backHTML = '<div class="tc-subicon">' + svg("back") + '</div><div class="tc-subname">Regular</div>';
     this.elPage = mk("tc-btn tc-page", '<div class="tc-dots">' + "<i></i>".repeat(PAGES) + "</div>");
     this._dotsHTML = this.elPage.innerHTML;
     this.elSword = mk("tc-btn tc-sword", svg("sword"));
@@ -4892,6 +4987,7 @@ var TouchControls = class {
     this.elSizeKnob = this.elSize.children[1];
     this.elSizeLabel = this.elSize.children[2];
     this._icons = POWERS.map((p) => svg(p));
+    this._subIcons = {};
     this._abIcons = ABILITY_ICONS.map((row) => row.map((n) => svg(n)));
     this._swordBtn = null;
     this.buttons = [];
@@ -4935,6 +5031,11 @@ var TouchControls = class {
       place(this.elSword, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, "sword");
     }
     this.s = s;
+    {
+      const a = 260 * Math.PI / 180, rr = 147 * s;
+      place(this.elMore, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 18 * s, "more");
+    }
+    if (this.root.style && this.root.style.setProperty) this.root.style.setProperty("--subfont", (5.8 * s).toFixed(1) + "px");
     const jx = px - rPad - 16 * s - rJ;
     place(this.elJump, jx, H - iB - 16 * s - rJ, rJ, "jump");
     place(this.elFly, jx - rJ - 12 * s - rF, H - iB - 16 * s - rF, rF, "fly");
@@ -4960,14 +5061,41 @@ var TouchControls = class {
     this._showSel();
   }
   // Chooses a power (0..9); choosing one leaves the Sword.
+  // (a power chosen is its plain self, always, with the power buttons shown)
   setSel(i) {
     if (this.sword) this.setSword(false);
-    if (i === this.sel) return;
+    if (i === this.sel && !this.sub) return;
+    if (this.sub) this._swapped();
     this.sel = i;
+    this.sub = 0;
     this.sizeChangedAt = performance.now();
     this._showSel();
     this.elSize._q = -1;
     this._showSize();
+  }
+  // Arms ability k of what is chosen (a power, or the Sword): its place in ABILITIES[sel]. From 1 on, the power
+  // buttons give their places to that power's sub-abilities; 0 is "Regular": the power buttons come back, the same
+  // power chosen as its plain self. Refused while a cast is held, and for an ability the power has not.
+  setSub(k) {
+    const list = ABILITIES[this.sel];
+    if (this.cast.down || !list || k < 0 || k >= list.length) return false;
+    if (k === this.sub) return true;
+    if (k > 0 !== this.sub > 0) this._swapped();
+    this.sub = k;
+    this.sizeChangedAt = performance.now();
+    this._showSel();
+    return true;
+  }
+  // The sub-abilities button: pressed among the power buttons, it shows the chosen power's sub-abilities and arms
+  // the first; pressed among those (it reads "Regular" then), it brings the power buttons back. It does nothing
+  // for a power that has none.
+  toggleSubs() {
+    return this.setSub(this.sub > 0 ? 0 : 1);
+  }
+  // (the arc's buttons are about to show another set: they are drawn afresh, and come in with a short swell)
+  _swapped() {
+    this._swapN = (this._swapN | 0) ^ 1;
+    for (const el of this.elSel) el._p = -1;
   }
   setArea(a) {
     a = Math.max(0, Math.min(1, a));
@@ -4994,6 +5122,7 @@ var TouchControls = class {
       this.page = this._lastPage;
       this.area = this._lastArea;
     }
+    this.sub = 0;
     this.sizeChangedAt = performance.now();
     for (const el of this.elSel) el._p = -1;
     this._showSel();
@@ -5030,6 +5159,10 @@ var TouchControls = class {
     return true;
   }
   _showSel() {
+    if (this.sub > 0) {
+      this._showSubs();
+      return;
+    }
     if (this.sword) {
       this._showSword();
       return;
@@ -5041,13 +5174,15 @@ var TouchControls = class {
       this.elSize.classList.remove("tc-r1", "tc-r2");
     }
     this._hide(this.elPage, false);
+    this._hide(this.elSword, false);
     for (const el of this.elSel) this._hide(el, false);
     this.elSword.className = "tc-btn tc-sword";
+    const sw = this._swapN ? " tc-swa" : " tc-swb";
     for (let i = 0; i < PER_PAGE; i++) {
       const p = this.page * PER_PAGE + i, el = this.elSel[i];
       if (el._p !== p) {
         el._p = p;
-        el.className = "tc-btn tc-sel tc-" + POWERS[p];
+        el.className = "tc-btn tc-sel tc-" + POWERS[p] + sw;
         el.innerHTML = this._icons[p];
       }
       el.classList.toggle("sel", p === this.sel);
@@ -5056,6 +5191,55 @@ var TouchControls = class {
     for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? "on" : "";
     this.elPad.className = "tc-pad tc-" + POWERS[this.sel] + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._icons[this.sel];
+    this._showMore();
+  }
+  // The sub-abilities of what is chosen, in the places of the power buttons: the first in the first place, the
+  // places left over empty; all in the power's colour (the arc is tinted with it), each with its picture and its
+  // one-word name, the armed one filled. The page and Sword buttons are away: the one way back is the
+  // sub-abilities button, which reads "Regular" meanwhile. The pad wears the armed one's picture.
+  _showSubs() {
+    const list = ABILITIES[this.sel] || [], pc = this._tint(), sw = this._swapN ? " tc-swa" : " tc-swb";
+    for (let i = 0; i < PER_PAGE; i++) {
+      const el = this.elSel[i], a = list[i + 1];
+      if (!a) {
+        this._hide(el, true);
+        continue;
+      }
+      this._hide(el, false);
+      const key = 1e3 + this.sel * 8 + i;
+      if (el._p !== key) {
+        el._p = key;
+        el.innerHTML = '<div class="tc-subicon">' + this._subIcon(a) + '</div><div class="tc-subname"></div>';
+        el.lastChild.textContent = a.name;
+      }
+      el.className = "tc-btn tc-sel tc-subb" + pc + sw + (i + 1 === this.sub ? " sel" : "");
+    }
+    this._hide(this.elPage, true);
+    this._hide(this.elSword, true);
+    this.elPad.className = (this.sword ? "tc-pad tc-swordpad" : "tc-pad") + pc + (this.cast.down ? " on" : "");
+    this.elPadKnob.innerHTML = this._subIcon(list[this.sub]);
+    this._showMore();
+  }
+  // The sub-abilities button itself. Among the power buttons: the plus, in the colour of what is chosen (dim, and
+  // doing nothing, for a power that has no sub-ability yet). While the sub-abilities are shown: a back mark and
+  // the word "Regular".
+  _showMore() {
+    const list = ABILITIES[this.sel], n = list ? list.length - 1 : 0, back = this.sub > 0;
+    if (this.elMore._back !== back) {
+      this.elMore._back = back;
+      this.elMore.innerHTML = back ? this._backHTML : this._moreIcon;
+    }
+    this.elMore.className = "tc-btn tc-more" + this._tint() + (back ? " back" : n < 1 ? " none" : "");
+  }
+  // the colour of what is chosen (a power's own; the Sword's realm's)
+  _tint() {
+    return this.sword ? " tc-r" + this.realm : " tc-" + POWERS[this.sel];
+  }
+  // An ability's picture: its own (`icon` in its entry of ABILITIES: what goes inside an svg of 24 x 24), or the
+  // one drawn here under its key (ICONS); with neither, the plus
+  _subIcon(a) {
+    const c = this._subIcons, k = a ? a.key : "";
+    return c[k] || (c[k] = `<svg viewBox="0 0 24 24" width="100%" height="100%">${a && a.icon || ICONS[k] || ICONS.more}</svg>`);
   }
   // A button hidden (and not touchable: _hit passes over it) or shown again
   _hide(el, off) {
@@ -5084,6 +5268,8 @@ var TouchControls = class {
     }
     this.elPage._sw = true;
     this._hide(this.elPage, true);
+    this._hide(this.elSword, false);
+    this._showMore();
     this.elSword.className = "tc-btn tc-sword on-sword" + rc + (this._cancelArmed ? " cancel" : "");
     this.elPad.className = "tc-pad tc-swordpad" + rc + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._abIcons[R - 1][this.ability];
@@ -5308,9 +5494,12 @@ var TouchControls = class {
         this.jumpPressed = true;
         this.jumpHeld = true;
       } else if (b.kind === "fly") this.flyPressed = true;
+      else if (b.kind === "more") this.toggleSubs();
       else if (b.kind === "page") {
-        if (!this.sword) this.setPage(this.page + 1);
-      } else if (b.kind === "sword") this.setSword(!this.sword);
+        if (!this.sword && !this.sub) this.setPage(this.page + 1);
+      } else if (b.kind === "sword") {
+        if (!this.sub) this.setSword(!this.sword);
+      } else if (this.sub) this.setSub(b.kind + 1);
       else if (this.sword) this.setAbility(b.kind);
       else this.setSel(this.page * PER_PAGE + b.kind);
     } else if (this._inSize(x, y)) {
@@ -5406,20 +5595,19 @@ var TouchControls = class {
     }
     if (this.elMeter.textContent !== text) this.elMeter.textContent = text;
   }
-  // (more: how far a power has built past its full strength, 0..1: a gather held on. The ring is full by then; the
-  // number goes on up, to 220 %, the gather's pull at its fullest)
-  setCharge(v, more = 0) {
+  // (the ring fills to 100 % and stops, for every power: a gather that builds on shows it in the world, by what it
+  // draws in, not in a longer ring)
+  setCharge(v) {
     const el = this.elPad.firstChild;
-    const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0, m = q ? Math.round(more * 24) : 0;
-    if (el._q !== q || el._m !== m) {
+    const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
+    if (el._q !== q) {
       el._q = q;
-      el._m = m;
       el.style.setProperty("--c", q * 9 + "deg");
       el.style.opacity = q ? "1" : "0";
-      this.elMeter.textContent = q ? Math.round(q * 2.5 + m * 5) + "%" : "";
+      this.elMeter.textContent = q ? Math.round(q * 2.5) + "%" : "";
     }
   }
-  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, [ and ] change the size,
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q is the sub-abilities button (then 1-5 arm one; Q again: regular), [ and ] change the size,
   // E casts, and the arrow keys held with E send it that way. F takes off or stops flying; in flight space rises and
   // shift or C sinks.
   _key(e, down) {
@@ -5434,14 +5622,17 @@ var TouchControls = class {
       if (down) this.jumpPressed = true;
       this.jumpHeld = down;
     } else if (k === "g") {
-      if (down) this.setSword(!this.sword);
+      if (down && !this.sub) this.setSword(!this.sword);
+    } else if (k === "q") {
+      if (down) this.toggleSubs();
     } else if (k >= "1" && k <= "5") {
       if (down) {
-        if (this.sword) this.setAbility(+k - 1);
+        if (this.sub) this.setSub(+k);
+        else if (this.sword) this.setAbility(+k - 1);
         else this.setSel(this.page * PER_PAGE + (+k - 1));
       }
     } else if (k === "tab" || k === "p") {
-      if (down) {
+      if (down && !this.sub) {
         if (this.sword) this.setAbility(SWORD_KEPT.findIndex((q) => q[0] !== this.realm || q[1] !== this.ability));
         else this.setPage(this.page + 1);
       }
@@ -32869,7 +33060,7 @@ function cityStart(placeId, at, worldSize = 21504, step = 384, windowSize = 3072
   return { x, z, yaw: yawTo2(tx - x, tz - z), corner: [corner(x), corner(z)], start: null, home: null };
 }
 var LADDER3 = [[136, 48, 64], [86, 48, 64], [56, 48, 64], [16, 48, 64], [16, 32, 64], [16, 24, 64], [16, 24, 48], [16, 24, 32]];
-var OVER2 = 1.6;
+var OVER = 1.6;
 var UNDER = 0.9;
 var IN = 70;
 var OUT = 90;
@@ -32948,7 +33139,7 @@ var CityLife = class {
       }
       return;
     }
-    if (this.ms > OVER2) {
+    if (this.ms > OVER) {
       this._hot += dt;
       this._cool = 0;
     } else if (this.ms < UNDER) {
@@ -36341,6 +36532,7 @@ var stream = null;
 var playing = false;
 var paused = false;
 var lastHint = "";
+var lastSaid = "";
 var lastStep = 0;
 var bench = null;
 var gpuErrors = [];
@@ -36440,12 +36632,11 @@ var swordHints = (() => {
 var dashWas = false;
 var newsTold = /* @__PURE__ */ new Set();
 var newsSel = -1;
+var newsSub = 0;
 function newsFor(sel) {
-  for (const [key, line] of NEWS[sel] || []) if (!powers.found.has(key) && !newsTold.has(key)) {
-    newsTold.add(key);
-    return line;
-  }
-  return "";
+  if (newsTold.has(sel)) return "";
+  newsTold.add(sel);
+  return newsLine(sel);
 }
 camera.portals = powers.portals;
 world.sky.storms = powers.storms;
@@ -37076,7 +37267,7 @@ function frame(t, interval) {
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
-  else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : powers.over);
+  else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
   if (sword.dash.on || dashWas) {
     const D = sword.dash, k = sword.dash.on ? Math.min(1, D.t / D.T) : 1, x = D.x0 + (D.x1 - D.x0) * k, z = D.z0 + (D.z1 - D.z0) * k;
@@ -37119,17 +37310,25 @@ function frame(t, interval) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
       shell.toast("Sword \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
     } else {
+      const sub3 = input.sub | 0, ab = (ABILITIES[input.sel] || [])[sub3], armed = sub3 > 0 && ab && (input.sel !== newsSel || sub3 !== newsSub);
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : "";
-      shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
+      if (armed && !bench) shell.toast(NAMES[input.sel] + " \xB7 " + ab.name + " \u2014 " + ab.how, 4200);
+      else shell.toast(NAMES[input.sel] + (sub3 > 0 && ab ? " \xB7 " + ab.name : "") + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
+      newsSub = sub3;
     }
     newsSel = input.sel;
   } else if (input.cast.pressed && input.sel !== SWORD && !bench) {
     const tip = newsFor(input.sel);
     if (tip) shell.toast(NAMES[input.sel] + " \u2014 " + tip, 5200);
   }
+  const armedNow = !hint && input.sel !== SWORD && (input.sub | 0) > 0 && !bench ? (ABILITIES[input.sel] || [])[input.sub | 0] : null;
+  const said = armedNow ? armedNow.name : hint;
+  if (said !== lastSaid) {
+    lastSaid = said;
+    shell.hint(said);
+  }
   if (hint !== lastHint) {
     lastHint = hint;
-    shell.hint(hint);
     if (hint && !seenForms.has(hint)) {
       seenForms.add(hint);
       events.mark("first use: " + hint);
@@ -37247,7 +37446,7 @@ function frame(t, interval) {
     }
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;
     heard.might = powers.active === 3 ? powers.might : 0;
-    heard.over = powers.active === 0 ? powers.over : 0;
+    heard.over = powers.active === 0 && powers.ability === "tornado" ? powers.charge : 0;
     if (powers.hole.on) {
       heard.held[3] = Math.max(heard.held[3], powers.hole.pull);
       heard.forms[3] = "Gather";
