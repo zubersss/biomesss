@@ -470,7 +470,7 @@ ok &= run({ name: 'DVFS lag, a heavy picture', frames: 4000, lag: 60, res0: 5,
   const { VOL_STEPS: CLOUD_STEPS } = await import('../../src/gpu/engine.js');
   const pass = KNOBS_VERSION === 2 && g.knob('far').levels === 4 && g.knob('clouds').levels === 4 && g.knob('clouds').loss.length === 3 &&
     JSON.stringify(far) === JSON.stringify([[1, 1, 0, 1], [0.8, 0.6, 1, 1], [0.65, 0.35, 2, 1], [0.65, 0.35, 2, 0]]) &&
-    JSON.stringify(cl) === '[0,1,2,3]' && CLOUD_STEPS[3] === 10 && CLOUD_STEPS.length === 4;
+    JSON.stringify(cl) === '[0,1,2,3]' && CLOUD_STEPS[3] === 8 && CLOUD_STEPS.length === 4;
   console.log((pass ? 'PASS ' : 'FAIL ') + JSON.stringify({ name: 'knob table', far, clouds: cl.map(l => CLOUD_STEPS[l]) }));
   ok &= pass;
   // the doorways' knob (only with a portal view on the engine): smaller and coarser, then a swirl

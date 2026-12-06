@@ -51,7 +51,10 @@ export class CloudSeeds {
     this.data = new Float32Array(SEED_COUNT * SEED_FLOATS);
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS);
     this.drift = [0, 0];                         // how far the drifting frame has moved (m, wrapped at SEED_PERIOD)
-    this.clock = 0;                              // the sky's own clock (s)
+    // the sky's own clock (s). It opens at the place's `clock0`: an hour whose weather shows the place well where the
+    // game starts (the prairie at 0 opened under a heap: a grey lid from the ground and mist on the first climb; at
+    // 1050 the start stands in a lane with bodies round it and ahead, and stays so for some twenty minutes).
+    this.clock = place.clock0 || 0;
     this.burn = new Float32Array(SEED_COUNT);    // the powers' marks: how much of each seed is burnt or cleared away 0..1
     this.gather = new Float32Array(SEED_COUNT);  // and how much cloud has been gathered on it 0..1
     this.marked = 0;                             // seeds that hold a mark (a count kept as they are worked out)

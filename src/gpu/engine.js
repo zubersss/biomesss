@@ -36,7 +36,10 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // (texels a side, metres a texel).
 // The clouds: steps through the band they stand in at each quality level (the governor's 'clouds' knob); the murk and
 // the far sky take 4 and FAR_STEPS more, and the inside of a body takes no noise read. (VOL_MARCH in wgsl/clouds.js)
-export const VOL_STEPS = [18, 14, 12, 10], FAR_STEPS = [8, 6, 5, 4];
+// (2026-12-06: 15, 12, 10, 8 for 18, 14, 12, 10. A solid body is lit at its skin, found by halving between two
+// samples, so its look no longer hangs on where the samples fall; and the fuller sky made each step dearer: at the old
+// counts the march and the history together cost a tenth to a third more than before it.)
+export const VOL_STEPS = [15, 12, 10, 8], FAR_STEPS = [8, 6, 5, 4];
 const VOL_FRESH = 20;      // (steps of the simulation the body is set afresh for, see _cloudBody)
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;

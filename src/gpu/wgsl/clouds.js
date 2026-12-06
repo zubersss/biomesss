@@ -498,7 +498,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       // they can be drawn on it): the hollows between them lie deeper in shade
       let ps = (*r).o + (*r).d * tS;
       let wq = ps.xz + R.vol.xy;      // (the drifting frame: the lumps travel with the cloud; their tile, 384 m, divides its wrap)
-      let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, ps.y * 1.2, wq.y) / 384.0, log2(max(tS * (*r).pix / 12.0, 1.0)) + 0.7);
+      // (never finer than its third level: the skin's place shifts a few metres from frame to frame with the samples
+      // that found it, and finer lumps than that changed with it: a stipple on a near body while the camera turned)
+      let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, ps.y * 1.2, wq.y) / 384.0, max(log2(max(tS * (*r).pix / 12.0, 1.0)) + 0.7, 2.0));
       let bump = smoothstep(0.2, 0.85, bn.r * 0.6 + bn.g * 0.4);
       skinLit = mix(0.74, 1.07, bump);
       odS += (1.0 - bump) * 1.3; odK += (1.0 - bump) * 0.5;

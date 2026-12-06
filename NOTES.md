@@ -3628,3 +3628,102 @@ coordinator's part and are not in this.
   places takes two seconds and a run twenty to thirty minutes: tune in the lab (`?place=lab`), prove in the places.
 - **Not proven on the phone**: the cost while a great gather is held (see the note's table: on the rig it is in line
   with a lift), how the streams of petals and dust read at the phone's sharpness, the hum on its speaker.
+
+## Clouds: the look after the owner's verdict on build 872 (2026-12-06)
+
+The owner on build 872, for the third time: "The clouds still look horrible make them denser and closer to the ground
+... change up the clouds if you have too these clouds are not it rn". Their screenshot: flying some tens of metres
+up, the top half of the screen empty blue, a row of speckled heaps on the horizon, crumbs round their outlines, flecks
+high up. So this was not a step of the old figures but another sky. Three parts, in the order they were built.
+
+- **The grain (commit 1968825).** Its cause was not too few steps as such. A step through a solid body took ONE
+  sample at a random depth and the light stored there; that light falls to nothing within one 48 m cell of the
+  surface, so each pixel showed the light of a random depth: sand. Now a step that lands in a solid body looks for
+  the body's SKIN (the place where the carved field crosses 0.36: up to three halvings between the last sample
+  outside and this one, then a straight line), and lights the body there with the depths interpolated to that place;
+  the rest of the ray inside the same body keeps that skin's light. A thin rim is never lit as longer than 90 m
+  (`RIM_LEN`), so a lone sample in a wisp is not a bright crumb. The march's picture gets a 3 x 3 soft blur before
+  the history takes it (CLOUD_RESOLVE; the picture is laid over the scene with each point's own depth, so a
+  mountain's outline stays sharp), and the history is a plain running mean. The altocumulus flecks are gone and the
+  cirrus is soft streaks. Smooth at the phone's lowest level (`&clouds=3`), still and with the camera turning
+  (the sweep tool's `mNNN` shot).
+- **Where the clouds stand (`gpu/cloudseeds.js`).** Nearly every cell of the seeds' grid holds a cloud now (it was
+  5 to 76 % of the near sky by the hour in the prairie, 4 % in the desert). What keeps that from being an overcast:
+  - *Streets and lanes* (`breaks`, `setSun`): the cloud stands in streets some 2.7 km apart with lanes between
+    them, bent by a slow noise, laid along the sun's bearing. In a lane only 40 % of the cells hold a (small) heap.
+    Laid out by chance alone, one stretch of sky was half empty and the next shut.
+  - *Two levels*: half the heaps stand low, bases 25 to 50 m over their land (`CLOUD_BASE` 40, was 70); the other
+    half and the few thin patches of deck ride 80 to 140 m higher. At one height the sky from under it was a flat
+    lid, and a flyer 60 m up sat in fog most of the time; now about a quarter of the air at a flyer's height is
+    cloud and the rest is clear air under and between bodies.
+  - *Each cloud's base follows its own land* (`cloudground.js landAt`: the world's land in blocks, softened;
+    `follow` per place in main.js CLOUDS: how far below and above the start's ground a base may go). A quarter of the
+    prairie's world lies over 60 m higher than its start, and the snow place's start valley lies 300 m under its
+    mean ground: one base for the world put the first in cloud and left the second with clouds 350 m up. Over land
+    higher than a base may follow (a mountain) no cloud stands: in the snow place the valleys hold a sea of cloud and
+    the peaks stand out of it. The snow place's volume starts 340 m under its mean ground (`under`).
+  - Mostly heaps (wide ones that merge: radius 0.34 to 1.24 cells), few decks (`deckShare`): a picture of mostly
+    deck was a bright fog from under it, however it was lit; heaps read as bodies.
+  - `tools/tests/cloud-sweep.js` takes the seeds' fields from the address and has the shots that judge this: `oNNN`
+    (flying in clear air), `iNNN` (inside a cloud), `mNNN` (camera turning), `gNNN` (sun behind).
+- **The light (`wgsl/cloudbody.js LIGHT_THIN`, `wgsl/clouds.js shade`).** The stored depths (toward the sun, from
+  above) are counted with 0.15 of the extinction the eye sees: light is scattered forward and goes deeper than
+  sight. Counted in full, every body was one grey from its skin inward and every underside as dark as the next. Now
+  a body shades from its sun side to its far side, a thin patch's underside is light and a thick heap's base dark.
+  At the skin the cell's own share of the depth is taken off and the fine lumps of the surface are read once from
+  the noise (their hollows deeper in shade). The sun's light that comes DOWN through a cloud goes by how much cloud
+  stands above, not by the long slant toward a low sun. Light scattered many times is half white (it was beige in a
+  warm sun). Far columns are lit by where one looks (sun behind: lit sides). How deep in cloud the eye is comes from
+  the picture's corners (the vertex stage: the body at the eye and on a ring 90 m off), and round an eye in cloud
+  the cloud is thinned to a white mist some hundreds of metres deep. The ground's shade: `SHADE_FLOOR` 0.34 of the
+  sun's light is left under the thickest cloud, and thin cloud and edges pass more (`exp(-1.4 od)`).
+- **The air aim** follows: its picture of a seed has the deck's holes and each seed's own base.
+- **Numbers** (rig, the phone's lowest cloud level `&clouds=3`; "covered": the share of the near box's columns, 6 km
+  square, that hold cloud; "sun": the mean share of the sun's direct light left at the floor of the clouds' band).
+  Prairie, at the sky's clock 0 / 900 / 2700 / 4500 s: covered 68 / 79 / 67 / 84 %, sun 0.17 / 0.03 / 0.09 / 0.03
+  (build 872 at clock 0: 23 % and 0.50; by the hour 5 to 76 %). Desert at clock 0: 56 %, sun 0.30 (was 4 %). Snow
+  at clock 0: 44 %, sun 0.50, with its cover figure at 0.30 (was 25 %; no cloud stands over its mountains, which
+  are a good part of the box); the figure is 0.42 now, by the estimate four to six points more, not measured in the
+  game. An estimate from the seeds alone over seven hours of the clock and three cloudinesses of the day (it leaves
+  the land out, so it is too high for the snow place): prairie least 53, median 66, most 85 %; snow 57 / 72 / 86;
+  desert 40 / 57 / 76; cloud at a flyer's height (50 to 95 m) over a quarter of the land.
+- **What is not right yet.** (1) The sun on the land: at the cloudier hours 3 % of the prairie's land has direct sun.
+  The sun stands 23 degrees up there, a heap 250 m tall shades 600 m beside it, and the lanes are about one seed
+  cell wide, so the heaps at their edges nearly close them. The shade is soft and the land is not grey in the
+  pictures, but "moving patches of sun" are few. Wider lanes (`streetN` lower: streets further apart), lower heaps
+  (`thick` in main.js CLOUDS) or a higher sun would give more; each costs cover or height, so it is a choice for
+  the owner's eye, not a bug to fix blind. (2) A flyer INSIDE a body sees a white mist with the land faint below
+  (about a quarter of the air at 40 to 100 m): smooth, but not shapes. (3) The lit faces are white with soft grey
+  lumps; at some angles the lumps read as smudges, and a few small dark specks can stand on an outline against the
+  sky. The last picture with the camera turning (lowest level, 8 steps) showed a faint stipple on one near body:
+  the surface's lumps were then held to the noise's third level (the skin's place shifts a few metres from frame to
+  frame, and finer lumps shifted with it); that last change was pictured only with a still camera. (4) Seen from
+  far above, the streets are regular. (5) Measured in the game at three hours of the clock in the prairie only.
+- **Steps and the opening hour.** `VOL_STEPS` went 18/14/12/10 -> 15/12/10/8 (the skin is found whatever the steps;
+  `tools/tests/governor.test.mjs` knows the table). The prairie's sky opens at the sky's clock 1050 (`clock0` in
+  main.js CLOUDS): at 0 the start stood under a heap, a grey lid from the ground and mist on the first climb; at 1050
+  it stands in a lane with bodies round it and ahead, for some twenty minutes (worked out from the seeds alone and
+  then pictured).
+- **Cost: DEARER, not brought back to what it was.** Rig (a software GPU shared with another builder's runs: the
+  body's stage, which did not change, read 43 to 108 ms a frame in the same hour, so the march and the history are
+  given here as a share of the body's stage in the same frames; 8 frames a figure; levels 0..3):
+  - before (8094457), two runs: from the ground 0.92/0.94, 0.75/0.85, 0.78/0.81, 0.87/0.71; flying 60 m up
+    1.06/1.08, 0.96/0.97, 0.94/0.88, 0.85/0.94;
+  - after with the old steps (the sky at clock 0, the start under a heap): ground 1.24, 1.30, 1.07, 0.97; flying
+    1.38, 1.10, 1.04, 0.98;
+  - after with 15/12/10/8 (the sky at clock 1050, big bodies filling the view): ground 1.54, 1.28, 1.11, 1.13;
+    flying 1.33, 1.24, 1.20, 1.16; flying in clear air with the camera turning 1.30, 1.14, 0.98, 1.00.
+  In milliseconds at level 3: the march 40 to 53 before, 45 to 69 after; the history 25 to 29 before and after (its
+  nine reads cost nothing that shows here). A step through the band is about 3 ms of that, so fewer steps bought
+  little: the cost is in every ray that meets cloud (each sample in cloud is shaded, the skin is searched for, the
+  far columns are lit), and three times as many rays meet cloud now. So at the same level the clouds' passes cost
+  a fifth to a half more on this rig. Not measured on a phone, where reads and arithmetic weigh differently. What
+  would bring it down, untried: fewer far steps (`FAR_STEPS`), two halvings for the skin instead of three, a plain
+  shade for samples deep inside a body, and letting the lowest level skip the surface's lumps.
+- **Checked / not checked.** Checked on the last build: every unit test; the benchmark's rehearsal in the three
+  places ("errors: none"); the bare device (errors 0); flying into, inside and above the clouds, the far sky joining
+  the near, the shadow on the land (pictures). NOT checked for want of time: the storm (`tools/tests/storm.js`),
+  the powers' marks in the game (`cloud-marks-powers.js`; `cloud-react.js` with `powers=cut,heat` was stopped after
+  14 minutes without an answer: whether it is only slow on the loaded rig or stuck on this sky is not known), the
+  Sword's slit in a picture (its code was not touched; its cloud height is now the base over the land where the
+  player stands, `engine.cloudBaseHere`), the water's reflection in a picture. Run these before publishing.

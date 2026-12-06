@@ -13,7 +13,7 @@
 //   farShape    the far land's light on ridges and gullies beyond the window (worldShape): 1 on, 0 off   1 | 1 | 1 | 0
 //   portal.scale, portal.coarse  the view through a doorway of space: its pixels to the doorway's, and how much coarser
 //               its land is than the main picture's                                  0.75, 2 | 0.5, 3 | 0 (a swirl)
-//   cloudQuality  the clouds' steps through their band, as an index into VOL_STEPS (engine.js)   0 | 1 | 2 | 3 (18, 14, 12, 10)
+//   cloudQuality  the clouds' steps through their band, as an index into VOL_STEPS (engine.js)   0 | 1 | 2 | 3 (15, 12, 10, 8)
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
@@ -47,7 +47,8 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
     apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
   governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
-  // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost; 10 steps show grain at edges)
+  // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost: a body is lit at its
+  // skin whatever the steps, see VOL_MARCH; the fewest steps make thin wisps fainter)
   governor.addKnob({ name: 'clouds', kind: 'work', levels: 4, level: 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
   // grass and scrub drawn less far, and trees let go while they still look bigger
   if (engine.plants && engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4,

@@ -118,7 +118,7 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // weather at all and how much more the weather's cloudiness adds; what kind (0 flat layers, 0.5 heaped fair-weather
 // cumulus, 1 towers); the base over the land's mean height and how thick heaped ones grow (m); how dense.
 // (2026-12-06, the owner on build 872: "still horrible, make them denser and closer to the ground": the cover is up
-// again, the prairie's to 0.40 (0.06 until build 859, 0.24 until 874), and the seeds fill the sky far more for the
+// again, the prairie's to 0.44 (0.06 until build 859, 0.24 until 874), and the seeds fill the sky far more for the
 // same figure, see gpu/cloudseeds.js; ?cloudcover=x adds x more to all of them, for tools/tests/cloud-sweep.js)
 // base: the layer's base against CLOUD_BASE (40 m over the land), 0.08 m per unit over 1150: the desert's 10 m higher.
 // bounce: how brightly the land lights the clouds' undersides (its own brightness: grass, sand, snow).
@@ -126,10 +126,11 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // higher still no cloud stands). In the snow world down into the valleys (its start lies 300 m under the mean of its
 // window) and only 150 m up the slopes: a sea of cloud in the valleys, the peaks standing out of it.
 // under: how far under the clouds' ground the cloud volume's floor lies (m; 120 where none is named).
+// clock0: the hour the sky's clock opens at (s; gpu/cloudseeds.js: one whose weather shows the place well at its start).
 const CLOUDS = {
   desert: { cover: 0.34, coverK: 0.9, type: 0.42, base: 1275, thick: 650, bounce: 0.45, follow: [80, 300] },
-  prairie: { cover: 0.44, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, bounce: 0.3, follow: [80, 300] },
-  snow: { cover: 0.30, coverK: 0.9, type: 0.30, base: 1050, thick: 750, bounce: 0.75, follow: [300, 150], under: 340 },
+  prairie: { cover: 0.44, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, bounce: 0.3, follow: [80, 300], clock0: 1050 },
+  snow: { cover: 0.42, coverK: 0.9, type: 0.30, base: 1050, thick: 750, bounce: 0.75, follow: [300, 150], under: 340 },
   plain: { cover: 0.36, coverK: 0.9, type: 0.5, base: 1150, thick: 900, bounce: 0.3, follow: [0, 0] },
 };
 { const add = +params.get('cloudcover') || 0; if (add) for (const k in CLOUDS) CLOUDS[k].cover += add; }

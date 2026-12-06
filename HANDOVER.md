@@ -2,6 +2,26 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## NOW (2026-12-06, clouds' look): another sky after "still horrible" on build 872 (commits 1968825, 00f0f23 and the one after; NOT published)
+- What it is: no grain at the phone's lowest cloud level (a solid body is lit at its skin, a small blur before the
+  history); streets of big low heaps on two levels with lanes between (prairie 67-84 % of the near sky by the hour,
+  it was 5-76 %; bases 25-50 m over each cloud's OWN land, half of them 80-140 m higher); light that goes into a
+  body (white lit sides, grey bases); the prairie's sky opens at an hour that shows it (`clock0`). The steps per
+  cloud level went 18/14/12/10 -> 15/12/10/8 to pay for the fuller sky. NOTES "Clouds: the look after the owner's
+  verdict on build 872" has the figures, the cost and the faults.
+- Not done, in order: (1) the phone has not seen any of it: look at it there first, and its cost: on the rig the
+  clouds' march and history cost a fifth to a half MORE than before at the same level (far more rays meet cloud;
+  NOTES has the table and what would bring it down); (2) little direct sun reaches
+  the land at the sky's cloudier hours (3 % in the prairie; the shade is soft, the land is not grey, but moving sun
+  patches are few): wider lanes or lower heaps, a matter of taste; (3) a flyer inside a body sees white mist;
+  (4) the cover at three hours of the clock was measured in the prairie only (snow and desert at one hour, and by
+  an estimate from the seeds).
+- NOT checked before this was handed back (time): the storm, the powers' marks in the game, the Sword's slit, the
+  water's reflection (`storm.js`, `cloud-marks-powers.js`, `cloud-react.js`, a Sword picture). `cloud-react.js` was
+  stopped after 14 minutes without an answer: find out whether it is slow or stuck before publishing.
+- Tools: `tools/tests/cloud-sweep.js` (shots oNNN/nNNN flying in clear air, iNNN inside a cloud, mNNN turning;
+  `levels=1` the cost per cloud level; the seeds' fields from the address: least, fill, deck, wide, deckup, swing).
+
 ## IN FLIGHT (2026-12-06 ~02:50 UTC): clouds here, grass and Gather in two helper sessions
 - The owner: "Keep working on the grass there's a tuft of grass that follows you around ... visible ... up to 200
   meters ... work on the gather it should gather more things ... pull down and gather clouds as well ... keep working
