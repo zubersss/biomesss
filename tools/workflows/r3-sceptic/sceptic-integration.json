@@ -1,0 +1,62 @@
+{
+ "lens": "integration",
+ "verdicts": [
+  {
+   "id": "integration-1",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Reproduced with my probe (flowers-live's read-back, folk on, home yard at (1681,1599), yaw 0 and 3pi/2, 1204x540). Dead share of vertex invocations: 75.3 % (658k dead / 216k live, 21 rows) and 91.6 % (657k / 60k, 20 rows). The prairie start with folk on: 40.3 % (314k dead). New split, per tile of 256 instances: wholly dead tiles hold 48 % and 59 % of the yard's dead work (the near and mid small-flower tiles are 100 % dead: 230k). The rest is dead instances in partly live tiles: grass near 46 of 768 live, grass far 8.9k of 20.7k. At the start, wholly dead tiles hold only 6 % of the dead work (20k of 314k). EXACTNESS: dead instances emit pos (2,2,2,1) for all three corners, i.e. degenerate triangles that draw no pixel, and the pipeline is opaque with a depth test. So removing them is pixel-identical only if live instances keep their draw order. The auditor's atomic append makes the order nondeterministic, which brings depth-tie flicker, and an A/B could not be bit-identical. FIX (b), CPU TILE SKIP: exact only with a conservative test, and it can prove almost nothing in a yard. villageAt's kind-6 bare value is a*smoothstep(0.2,0.55,mott+0.25(1-e)), which needs mott >= 0.3 even at the yard's centre, and mott is value noise in 0..1, so no part of a yard is guaranteed bare. Only rectangle rows qualify (path or crop interior >= 0.9 m inside, str > 0.999; for small flowers only, since grass is not culled in wheat). So it removes only a fraction of the 0.32-0.39 M wholly-dead work in the yard, and ~0 at the start. COMPACTION, by contrast, removes all 0.66 M in the yard and also 0.31 M at the prairie start, where the bench legs run. PHONE COST: gpu-6's yardstick (a dead vertex is 1/5-1/10 of a live one after air-flowers: 80 B of attributes, a compare, exit; binning included) gives 0.03-0.06 ms for 0.28 M dead. Scaled, that is ~0.07-0.14 ms in a village and ~0.04-0.07 at the start. Also, index-verts overstate real invocations (the post-transform cache). The auditor's 0.1-0.3 ms is the upper end. BRIEF notes that cutting triangles from 3 M to 2 M changed nothing on the phone. Compaction costs: a scan dispatch inside the existing air compute pass (no new pass), ~25k x 80 B of copies, and Dawn's indirect-validation dispatch, all small. PLANTS KNOB: unaffected. Village rows go off at plantReach <= 0.36 (the plants floor), so village-specific gains vanish there, while compaction keeps paying wherever flowers are sparse. CONFLICT: gpu-6 says record compaction as not worth doing, but it used prairie counts only (21-38 %). The village case triples the dead work, but the absolute gain is still ~0.1 ms.",
+   "better_fix": "Now: gpu-6's _kinds margin fix (cheap, exact). Compaction only if the phone's Costs 'flowers' part, measured standing in a village, shows it is worth ~0.1 ms. Then do it deterministically in FLOWER_AIR (src/gpu/flowers.js encodeAir): (1) a per-tile live count (workgroup reduce over the tile's 256 instances; make the workgroup one tile, or 4 workgroups writing 4 partial counts); (2) one single-workgroup exclusive scan over the <= ~100 listed tiles per set, which gives each run's live count and each tile's base; (3) a scatter of live instances (64 B instance + 16 B air) in their original order into a parallel 'compacted' buffer at each run's base, plus drawIndexedIndirect args per run. draw() keeps today's runs (same draw count, ~30) and does setVertexBuffer(1/2, compacted, base*stride) with firstInstance 0, so 'indirect-first-instance' is not needed. Order is preserved, so the A/B must be bit-identical (still-ab), with ?compact=0 kept. Do not take the CPU tile skip as the 'cheap first step': exact but nearly useless in yards.",
+   "phone_gain": "~0.07-0.14 ms standing in a village, ~0.04-0.07 ms at the prairie start (gpu-6's per-dead-vertex yardstick x my counts); 0 at the plants floor near villages. Unconfirmed until Costs 'flowers' is measured at a village."
+  },
+  {
+   "id": "integration-2",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Real as a process gate, and the same finding as sim-1 (which reproduced bit-exactness in 8 prairie scenarios, the 4 new ones included). On d8a0992 notes/sand-rest.md does not exist, and rest-ab with every scenario does not fit 45 min at 602x270. The sand-rest session is finishing its notes and the rest-ab matrix on its own branch. I did not re-run rest-ab.",
+   "better_fix": "As the auditor says: merge only with notes/sand-rest.md, a reviewer and the rest-ab matrix split into &ab= groups (desert, snow, prairie/test). Take sim-1's gates as the checklist.",
+   "phone_gain": "per sim-1: 21-29 % of prairie sand-and-snow tiles skipped dry, ~1.5 % on snow; read 'sim: sand and snow' on the phone"
+  },
+  {
+   "id": "integration-3",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Reproduced. villages-view ?place=snow&nogov&views=ground,home60 gives the same counts as the auditor: 45 rows, 3 near fields, 18 path pieces, 13 shadows, 0 pipelines; the home village is a 'square' plan at (1696,1277). In my 3x crop of home60, pines stand along and on the road through the forest and in the trodden square round the two houses; the paddock is mostly clear. My probe counted plant feet inside the home village's rows (yard ellipse e <= 0.9, rectangles without the rim), within 200 m: pine 79 (19 on path rows, 55 in yards, 5 in row kind 7) and shrub 73. look-near-5 independently gives pine 63 / shrub 63 with a stricter rim, so 'a dozen' undercounts. Prairie: 4 thorn trees, negligible. Cause confirmed: checkLayout (src/game/villages.js) tests canopy only for houses (houseFits, wood > 0.45). Fields and paths test water, rock and giants only; F_YARD is always ok; plants are scattered at map build and nothing removes them. folk._homeSpot already adds 100 x _wooded(x,z,45) and still picked this spot: snow-valley's trough is wooded nearly everywhere. FIX (b) is the weaker one: (1) it cannot clear the square, because yards are exempt (f.ok = f.kind === F_YARD || ...), and a canopy test on yards would delete the trodden ground instead; (2) in a valley wooded nearly everywhere it cuts roads and spoke paths into stubs; (3) it changes every snow village's layout and the far/near parity rule for all of them; (4) it does not move the home village unless _homeSpot changes too, which is a look decision snow-valley made. FIX (a) matches village-grass and look-near-5's fix.",
+   "better_fix": "(a): once per village wake and per window move (Plants.reload / after stream.movePlants), never per frame. Set the size (data[i*4+2]) to 0 for plant instances whose foot lies in the woken village's ok yard, path or field rows (engine.folk.ground, the same rows village-grass reads; yards by the ellipse to ~0.9). Write only the touched ranges of 'plants places' with writeBuffer subranges. Scan only the chunks within lay.R of the village: my naive scan of all 70k snow plants x 51 rows took 18.6 ms in the container, so the phone needs the chunk limit (~3k plants, < 1 ms) or the worker. Keep desert garden palms (look-near-5). Side effects to accept or check: the sim's canopy/fuel field under removed trees stays (fire unchanged, invisible), and from afar grove cards and the ground's crown wash still read the coarse canopy over a sleeping village. That is minor, but look at villages-view home300 after the fix.",
+   "phone_gain": "0 per frame (a few dozen fewer tree instances); a one-off sub-millisecond CPU pass at wake or window move if chunk-limited"
+  },
+  {
+   "id": "integration-4",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Confirmed: notes/air-flowers.md:112 literally ends 'LAB_RESULTS'; NOTES.md:86 'Four render passes and one compute pass per frame' and :91 '30/22/15'; NOTES.md:3276 (inside the long sky-2/afar-5 table row) '?clouds=N forces the clouds knob (0-2)'; NOTES.md:1463 and :2149 name farWater, while src has only farWaterMix (2149 is a dated round entry, so 1463 is the one worth fixing); notes/sand-rest.md is absent. REFUTED SUB-POINT: tools/tests/bench-costs.test.mjs:73's names are a 7-entry made-up list for a synthetic Costs run ('sim: wind', ..., 'pass: cloud history'). It never mirrored the engine's list, so nothing there went stale.",
+   "better_fix": "Fill or delete LAB_RESULTS; fix NOTES 86/91/3276/1463 when the notes are folded in; leave bench-costs.test.mjs alone.",
+   "phone_gain": "none (docs)"
+  },
+  {
+   "id": "integration-5",
+   "refuted": false,
+   "severity": "low",
+   "reason": "vs-count.mjs: confirmed. It compares against --from (default the dev branch), has no expected numbers and only ever exits 0. place-change.js: confirmed. Line 108's ok requires every place's p.memory, which only govmem=1 provides, while notes/lifecycle.md:119 says just 'run place-change.js'. rest-ab.js: the length problem is real, but the claim that 'its header gives no subset advice' is partly wrong: line 6 documents '&ab=dry,water,...' for picking scenarios. It just does not say the full set exceeds 45 min. On the dev branch these test files differ (lifecycle and sand-rest are not merged there); the verdict is for d8a0992.",
+   "better_fix": "As the auditor says. For rest-ab, add a line to the header with the timing and 2-3 recommended &ab= groups, and print each scenario's verdict as it finishes.",
+   "phone_gain": "none (tests)"
+  },
+  {
+   "id": "integration-6",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Confirmed by reading: engine.js:453 evaluates timer.compute(this._tAir) as an argument, and timer.js:25 compute(i) sets ran[i] = 1. encodeAir (flowers.js:551) can then return at 'if (!any) return' when parts.flowers is false and only small or giant tiles are listed. No effect in today's prairie legs.",
+   "better_fix": "Pass the timer and slot into encodeAir and call timer.compute just before beginComputePass, as farLight.encode does.",
+   "phone_gain": "none (correct Costs run counts)"
+  },
+  {
+   "id": "integration-7",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Confirmed by grep (each name occurs once, at its declaration or import only): src/gpu/folk.js:917 'ox = 0' (oz is used, ox never), src/gpu/sim.js FLORA_CELL and REST_STAGES, src/gpu/farlight.js bindGroup, src/world/places/snow-home.js noise2 (still unused on the dev branch). WorldStream.warm and Sim.warmMove are called only by tools/tests/move-harness.mjs:119. main.js:236 calls folk.warm, a different function.",
+   "better_fix": "Drop the unused names; leave warm/warmMove where they are (a few hundred bytes) unless a harness-only module already exists.",
+   "phone_gain": "none"
+  }
+ ],
+ "summary": "All seven findings survive on d8a0992, with two sub-points refuted (the bench-costs name list and rest-ab's 'no subset advice'). integration-1 is real (re-counted 75 % / 92 % dead in the yard), but on the phone it is ~0.1 ms. If it is done, compaction must keep the instance order (a per-run scan, not an atomic append) to be pixel-exact, and the CPU tile skip cannot prove yard tiles dead (mott noise). Reconcile it with gpu-6 through a Costs 'flowers' measurement at a village before spending M effort. integration-3 is real and bigger than reported (79 pines / 73 shrubs by my count, 63/63 in look-near-5): take fix (a), clearing instances once at wake or window move, chunk-limited, because (b) cannot clear yards and would cut snow roads into stubs. integration-2 duplicates sim-1 and is being handled. integration-4 through -7 are confirmed docs, tests and dead-code items."
+}

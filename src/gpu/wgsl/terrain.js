@@ -28,7 +28,6 @@ struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) water : f32,        // water depth at this vertex
-  @location(2) haze : vec4f,       // cloud and smoke between the eye and here: light added (rgb), how much shows through (a)
 }
 
 fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: water depth
@@ -39,9 +38,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 @vertex fn vs(@location(0) grid : vec2f, @location(1) inst : vec4f) -> VOut {
   var xz = inst.xy + grid * inst.z;
   // slide the in-between vertices onto the coarser grid as this level reaches the end of its range
-  let range = lodReach(inst.w);
-  let d = distance(xz, F.cam.xz);
-  let k = clamp((d - range * F.lod.y) / (range * (1.0 - F.lod.y)), 0.0, 1.0);
+  let k = lodMorph(grid, inst, xz);
   xz -= fract(grid * 0.5) * 2.0 * inst.z * k;
   let s = surfaceAt(xz);
   var o : VOut;
@@ -49,7 +46,6 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   o.water = s.y;
   o.pos = F.viewProj * vec4f(o.world, 1.0);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
-  o.haze = vec4f(0.0, 0.0, 0.0, 1.0);
   return o;
 }
 
@@ -139,6 +135,19 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   return SOut(vec4f(p, 0.0, 1.0), p);          // depth 0 = the far end (reversed depth)
 }
+// Time bent over a wide area: the sky takes its look too, as the land in it does (timeTint in common.js: slowed cold
+// and pale, sped up warm, turned back like an old photograph, stopped almost grey). F.mist[6].x: which, and how
+// strongly as the part after the point.
+fn timeSky(col : vec3f) -> vec3f {
+  let w = F.mist[6].x;
+  if (w <= 0.0) { return col; }
+  let what = i32(floor(w)); let shown = fract(w);
+  let grey = vec3f(dot(col, vec3f(0.30, 0.59, 0.11)));
+  if (what == 1) { return mix(col, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
+  if (what == 2) { return mix(col, col * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
+  if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
+  return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
+}
 // The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
@@ -146,7 +155,9 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
   let cl = skyPicSmooth(uv, 0);
-  return vec4f(fogBanks(skyColor(dir) * cl.a + cl.rgb, -dir, 2500.0), 1.0);
+  // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
+  // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
+  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
 }
 `;
 export { GRID };

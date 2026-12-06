@@ -136,7 +136,17 @@ ${PARAMS}
 // For the ground's shader: the far light at a spot in window coordinates (bilinear between the coarse cells).
 // Its storage buffer is bound as farL, with as many cells a side as the coarse world (tWorld).
 export const FAR_LIGHT_READ = /* wgsl */`
-fn farLightCell(i : vec2i, n : i32) -> vec4f { let c = clamp(i, vec2i(0), vec2i(n - 1)); return unpack4x8unorm(farL[c.y * n + c.x]); }
+// (beyond the world's edge the land is the world mirrored, worldCell in painted.js: so is its light, else the edge
+// cells' light ran out to the horizon in stripes. Inside the world, the common case, no integer division at all)
+fn farLightCell(i : vec2i, n : i32) -> vec4f {
+  var c = i;
+  if (any(i < vec2i(0)) || any(i >= vec2i(n))) {
+    let p = 2 * n;
+    c = ((i % vec2i(p)) + vec2i(p)) % vec2i(p);
+    c = select(c, vec2i(p - 1) - c, c >= vec2i(n));
+  }
+  return unpack4x8unorm(farL[c.y * n + c.x]);
+}
 fn farLightAt(xz : vec2f) -> vec4f {
   if (F.world.z <= 0.0) { return vec4f(1.0, 1.0, 1.0, 0.5); }
   let n = i32(textureDimensions(tWorld).x);
@@ -144,6 +154,8 @@ fn farLightAt(xz : vec2f) -> vec4f {
   return mix(mix(farLightCell(i, n), farLightCell(i + vec2i(1, 0), n), u.x), mix(farLightCell(i + vec2i(0, 1), n), farLightCell(i + vec2i(1, 1), n), u.x), u.y);
 }
 `;
+
+const FAR_PASS = { label: 'far light' };
 
 export class FarLight {
   constructor(engine) { this.engine = engine; this.off = false; }
@@ -220,8 +232,10 @@ export class FarLight {
   }
 
   // Each frame, before the picture: starts the work over when the sun has turned or the window has moved, and
-  // encodes the next pass or two of it. now: every pass at once (while loading, in tests).
-  encode(enc, sunDir, now = false) {
+  // encodes the next pass or two of it. now: every pass at once (while loading, in tests). timer, slot: the GPU's
+  // stopwatch and this pass's slot in it, marked as run only on the frames a pass is really encoded (on the others
+  // the slot reads 0 and is left out of the GPU's work).
+  encode(enc, sunDir, now = false, timer = null, slot = -1) {
     if (!this.active || this.off) return;
     const wp = this.engine.worldPos, s = sunDir;
     const sunMoved = !this.sun || Math.abs(s[0] - this.sun[0]) + Math.abs(s[1] - this.sun[1]) + Math.abs(s[2] - this.sun[2]) > 0.004;
@@ -237,7 +251,7 @@ export class FarLight {
     }
     if (this.next < 0) return;
     const g = Math.ceil(this.n / WG);
-    const cp = enc.beginComputePass({ label: 'far light' });
+    const cp = enc.beginComputePass(timer && slot >= 0 ? timer.compute(slot) : FAR_PASS);
     // (the first time, all at once: there is nothing older to show meanwhile)
     const all = now || !this.ready; this.ready = true;
     for (let k = 0; k < (all ? 99 : PASSES_PER_FRAME) && this.next >= 0; k++) {
@@ -246,5 +260,12 @@ export class FarLight {
       cp.dispatchWorkgroups(g, g);
     }
     cp.end();
+  }
+
+  // Everything it made on the GPU (the engine's destroy calls this; the pipelines and bind groups need nothing).
+  destroy() {
+    this.buf?.destroy(); this.ubo?.destroy(); this.tStatic?.destroy();
+    for (const t of this.tTop || []) t.destroy();
+    this.buf = this.ubo = this.tStatic = this.tTop = null; this.active = false;
   }
 }

@@ -1,0 +1,15 @@
+25e0df7a55539c85d3e78931015599cb2ca9aaa2
+
+How this is known:
+- The session's first git command (03:18:15 UTC, `git status && git branch -a && git log --oneline | head -20`)
+  printed: on branch ccr-b27f577a-uc4k9k-folk-blame, "nothing to commit, working tree clean", and the newest commit
+  25e0df7 ("Round 5: the folk blame the player only for what they can see is the player's doing (brief), and the
+  Sword cuts them too").
+- Its build at 03:31:18 printed "build 455 (25e0df7+)", so HEAD was still 25e0df7 with uncommitted work.
+- It never committed and never pushed (no git commit or git push in the transcript; origin has no branch
+  ccr-b27f577a-uc4k9k-folk-blame to fetch now).
+- The base files match what the session read: 1525 numbered lines of its Read results (src/game/folk.js and
+  src/main.js) were compared with 25e0df7 and none differ. Every replayed command printed the same output as in
+  the transcript.
+- The development branch has not changed src/ or tools/tests/ since 25e0df7 (checked against ceb4510), so the
+  patch also applies to the development head as it is now.

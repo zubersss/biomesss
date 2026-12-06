@@ -4,20 +4,24 @@ import { TouchControls } from './ui/touch.js';
 import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
+import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, sizeLabel } from './game/powers.js';
+import { Powers, NAMES, sizeLabel, benchArea, SWORD } from './game/powers.js';
+import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
-import { testScript, quickScript, checkScript, FlightPilot } from './game/benchscript.js';
+import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSegment } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
 import { HazeFloor } from './game/air.js';
+import { airAim } from './game/airaim.js';
+import { FX_RING } from './game/sword.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
@@ -37,6 +41,7 @@ const gpuErrors = [];
 const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
 const benchIdx = new Int32Array(64).fill(-1);
 const benchLevels = [0, 0];
+const pageW = new Float32Array(8);           // the page's work this frame by part, ms (bench.js PAGE_PARTS: window, folk, folk fill, engine prepare, encode, to screen, submit; governor)
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
@@ -73,14 +78,35 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
+const sword = powers.sword;
+// the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
+const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
+let dashWas = false;
+camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
+// the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
+// array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
+world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
 const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
-powers.windAt = (x, z) => engine && engine.sim && engine.sim.coverWind ? engine.sim.windAt(x, z) : [world.wind[0], world.wind[1]];
+powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out); out[0] = world.wind[0]; out[1] = world.wind[1]; return out; };
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
-const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), linked: 0, anyFog: 0, streaks: false };
-let portalWait = 0;           // a moment after passing through a hole of space before it can take the player again
+let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
+const fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
+let portalWait = 0;           // a moment after passing through a doorway of space before it can take the player again
+// The player's side of each doorway (m in front of it; NaN: not known yet), and of the camera's eye; the doorways'
+// count when they were taken. camVia: the doorway the player has gone through while the camera, behind them, has not
+// yet (-1: none): it then follows where the player would be on its side (the player carried back), until its own eye
+// crosses (or, failing that, a few seconds), and is carried then. viaT: how long it has waited.
+const portalSide = [NaN, NaN], camSide = [NaN, NaN]; let portalGen = -1, camVia = -1, viaT = 0;
+const airPoint = { on: false, cloud: false, x: 0, y: 0, z: 0, dist: 0 };      // (the aim in the air: game/airaim.js)
+powers.air = airPoint; world.skyB = powers.skyB;     // (the aim in the air, and the sky brush the clouds read: air-aim)
+const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: undefined, speed: 0, altitude: 0 };   // (the player as the camera follows them meanwhile)
+// What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
+// and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
+const leap = { how: '', x: 0, y: 0, z: 0 };
 const scene = {
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
@@ -92,10 +118,10 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // weather at all and how much more the weather's cloudiness adds; what kind (0 flat layers, 0.5 heaped fair-weather
 // cumulus, 1 towers); the base over the land's mean height and how thick heaped ones grow (m); how dense.
 const CLOUDS = {
-  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650, sigma: 0.028 },
-  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, sigma: 0.032 },
-  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750, sigma: 0.030 },
-  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900, sigma: 0.03 },
+  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650 },
+  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250 },
+  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750 },
+  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900 },
 };
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
@@ -107,6 +133,62 @@ function setPlace(meta) {
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
   // the place's own weather, about which the day's weather turns
   world.windBase = [meta.wind[0], meta.wind[1]]; weather.gust = w.gust; weather.cloud = w.cloudiness; weather.clock = 0; world.drift.fill(0);
+}
+// The player as the camera follows them while it is still on the near side of a doorway they have gone through:
+// carried back through it (one object, rewritten).
+function viaPlayer() {
+  const c = powers.portalCarry(1 - camVia, player.x, player.y, player.z, player.vx, player.vz), o = camPlayer;
+  o.x = c.x; o.y = c.y; o.z = c.z; o.yaw = player.yaw + c.turn; o.flying = player.flying; o.flyBlend = player.flyBlend;
+  o.airSpeed = player.airSpeed; o.speed = player.speed; o.altitude = player.altitude;
+  return o;
+}
+// The doorways of space: whoever crosses one from its front, inside the oval, comes out of the front of the other,
+// turned as the pair turns, going on as they were going (their speed kept, their height over the ground carried), and
+// the camera after them: carried at once if it is near, or when its own eye crosses (the picture through the doorway
+// showing the player meanwhile), so that the view goes on without a jump.
+function portalPassage(dt) {
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  // (doorways made anew, or gone, while the camera is still behind: it is put behind the player at once, facing as
+  // they face, since the pair it would be carried by is no more)
+  const gone = powers.portals[7] < 1 || powers.portals[3] <= 0;
+  if (powers.portalGen !== portalGen || camVia >= 0 && gone) {
+    portalGen = powers.portalGen; portalSide[0] = portalSide[1] = camSide[0] = camSide[1] = NaN;
+    if (camVia >= 0) { camVia = -1; camera.snap(player); camera.update(0, 0, 0, player, aspect, heightAt); }
+    camera.wallK = -1;
+  }
+  // (the eye kept in front of the doorway just come out of until the player is well away from it, or behind it)
+  if (camera.wallK >= 0) { const sp = powers.portalSide(camera.wallK, player.x, player.z); if (sp > 12 || sp < -1) camera.wallK = -1; }
+  // the camera still behind: carried when its eye crosses the doorway's plane (in the oval or over it: it is chasing
+  // the player through), or when the doorway is shut, or after 4 s
+  if (camVia >= 0) {
+    viaT += dt;
+    const k = camVia, s1 = powers.portalSide(k, camera.x, camera.z);
+    if (camSide[k] > 0 && s1 <= 0 || !powers.portalOpen(k) && !powers._hold || viaT > 4 || s1 < -2) {
+      const c = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0);
+      camera.carry(c.turn, c.x, c.y, c.z); camVia = -1; camera.wallK = 1 - k;
+      camera.update(0, 0, 0, player, aspect, heightAt);
+    }
+    camSide[k] = s1;
+  }
+  for (let k = 0; k < 2; k++) {
+    const s1 = powers.portalSide(k, player.x, player.z), s0 = portalSide[k];
+    portalSide[k] = s1;
+    if (portalWait > 0 || camVia >= 0 || !powers.portalCross(k, s0, s1, player.x, player.y + 0.9, player.z)) continue;
+    if (!leap.how) { leap.how = 'portal'; leap.x = player.x; leap.y = player.y; leap.z = player.z; }
+    const c = powers.portalCarry(k, player.x, player.y, player.z, player.vx, player.vz);
+    const x = Math.max(8, Math.min(map.size - 8, c.x)), z = Math.max(8, Math.min(map.size - 8, c.z)), g = map.solidAt(x, z);
+    player.x = x; player.z = z; player.vx = c.vx; player.vz = c.vz; player.yaw += c.turn;
+    player.y = Math.max(c.y, g); if (!player.flying && player.y < g + 0.5) { player.y = g; }
+    engine.sim.jumpTo(x, z); sound.whoosh(1); events.mark('through a portal'); portalWait = 0.3;
+    portalSide[0] = powers.portalSide(0, x, z); portalSide[1] = powers.portalSide(1, x, z);
+    // the camera: already past the doorway's plane (the player turned to look back): carried with the player; still
+    // in front of it, however near, it follows the player carried back until its own eye crosses (carried now, a
+    // point in front of the way in would land behind the way out, looking at its back)
+    const sc = powers.portalSide(k, camera.x, camera.z);
+    if (sc <= 0) { const f = powers.portalCarry(k, camera._fx, camera._fy, camera._fz, 0, 0); camera.carry(f.turn, f.x, f.y, f.z); camera.wallK = 1 - k; camera.update(0, 0, 0, player, aspect, heightAt); }
+    else { camVia = k; viaT = 0; camSide[k] = sc; }
+    break;
+  }
 }
 function norm(v) { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }
 // The sun put at another height (el, radians; on the same bearing as the place's own): the light comes through more
@@ -136,7 +218,8 @@ function problem(e) {
     String(e && e.stack || e) + '\nbuild ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'));
 }
 
-const heightAt = (x, z) => map.solidAt(x, z);
+const heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);     // (cuts included: the aim falls into them)
+around.heightAt = heightAt;           // (flight's floor too: over a levelled hill, down into a cleft: review core-06)
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
 async function play(placeId) {
@@ -159,7 +242,16 @@ async function play(placeId) {
     }
     await pacer.calibrate();
     shell.loading('Loading', 0.08, 'Building the land');
+    // The old place goes before the new one is built, so the two are never in memory together (the map's arrays,
+    // the simulation's kept pieces, the folk, the governor and its knobs' hold on the old engine): the frame loop
+    // stops, the last place's levels are kept for its next visit, and nothing refers to the old place any more.
+    // (Until the new ones are made below, engine, map, folk and governor are null: only the error handler looks at
+    // them meanwhile, and it allows for that.)
+    playing = false;
+    if (governor) governor.saveLevels();
     if (stream) { stream.destroy(); stream = null; }
+    if (engine) engine.destroy();
+    engine = null; map = null; folk = null; governor = null; powers.setMap(null);
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     powers.setMap(map); powers.reset();
     setPlace(map.meta);
@@ -172,7 +264,6 @@ async function play(placeId) {
       around.top = Math.max(around.top, hi + 700);
       if (!params.has('nostream')) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, () => new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' }));
     }
-    if (engine) engine.destroy();
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
     if (params.has('look')) engine.look = params.get('look');
@@ -186,21 +277,22 @@ async function play(placeId) {
       stat.lastTotal = total; stat.total.push(total);
       if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
     };
-    governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, onChange: (k, from, to, why, info) => {
+    governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, version: KNOBS_VERSION,
+      memory: memoryAllowed(params, gpu.software), onChange: (k, from, to, why, info) => {
       events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
       if (bench && bench.running && why !== 'kept') bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== undefined ? ` (${info.gain.toFixed(2)} ms of work)` : '') +
         `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
     } });
-    governor.addKnob({ name: 'resolution', kind: 'pixels', levels: RES_STEPS.length, level: engine.resLevel,
-      loss: [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, apply: l => engine.setResolution(l) });
-    governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
-      apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
-    // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
-    governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
-    // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost)
-    governor.addKnob({ name: 'clouds', kind: 'work', levels: 3, level: 0, loss: [1.2, 3.5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
-    if (engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4, apply: l => { engine.plantReach = [1, 0.72, 0.5, 0.36][l]; } });
-    if (params.has('sched')) governor.force('simulation', +params.get('sched'));
+    addKnobs(governor, engine, { params, resSteps: RES_STEPS });     // (the table is in core/knobs.js; ?sched is applied there)
+    if (params.has('clouds')) governor.force('clouds', Math.max(0, Math.min(3, +params.get('clouds') || 0)));      // (pictures: the phone's clouds level)
+    // what the eye is doing, for judging trials and remembering levels per place (one object, filled in place)
+    { let casts = powers.casts; governor.setContextSource(c => {
+      c.x = camera.x + (map.world ? map.world.x0 : 0); c.z = camera.z + (map.world ? map.world.z0 : 0); c.yaw = camera.yaw;
+      c.above = Math.max(0, camera.y - map.solidAt(camera.x, camera.z));
+      c.casting = powers.active >= 0 || powers.casts !== casts; casts = powers.casts;
+      c.place = map.meta.id;
+      if (bench) governor.benching = true;
+    }); }
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
@@ -211,30 +303,33 @@ async function play(placeId) {
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
-    world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset();
+    world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
     if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
     // The same frames carry a burst of pure load, which makes the phone clock its GPU right up: how long the
     // reference stage takes now is its time at full clock, the yardstick the governor reads the clock from later.
-    const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 28 : 5;
+    const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 40 : 5;
     const cal = { ref: [], unit: [] };
     if (engine.timer) engine.timer.onResult = (no, ms) => { if (ms[engine.clockSlot] > 0) cal.ref.push(ms[engine.clockSlot]); if (burst && ms[engine._tUnit] > 0) cal.unit.push(ms[engine._tUnit] / burst); };
     engine.loadUnits = burst;
-    for (let i = 0; i < calFrames; i++) { engine.frame(scene); await gpu.device.queue.onSubmittedWorkDone(); }
+    if (folk) folk.warm(engine.folk, { dt: 1 / 30, player, cam: camera, powers, sim: engine.sim, world, leap });   // (the village life's first frame too)
+    for (let i = 0; i < calFrames; i++) { engine.frame(scene); sword.warm = Math.max(0, sword.warm - 1); await gpu.device.queue.onSubmittedWorkDone(); }
     engine.loadUnits = 0;
     await new Promise(r => setTimeout(r, 80));
-    const mid = a => { const b = a.slice(-12).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
-    calibration.ref = mid(cal.ref); calibration.unit = mid(cal.unit);
+    // (the mean of the last 24 readings less slow ones past 1.5x their median: the clock-up ramp; the software GPU's few: their mean. See Governor.calibrate)
+    calibration.ref = Governor.calibrate(cal.ref); calibration.unit = Governor.calibrate(cal.unit);
     governor.setReference(calibration.ref);
-    if (engine.timer) engine.timer.onResult = (no, ms, busy) => {
+    if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
       stat.busy.push(busy); governor.workSample(busy, ms[engine.clockSlot]);
-      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy);
+      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
     if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
-    playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.pause(false);
+    // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
+    if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 30000); }
+    playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }
 }
@@ -259,10 +354,13 @@ function updateWhirls(dt) {
         }
       }
     } else {
-      v.life -= dt;
-      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * dt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * dt;
+      // (a dust devil lives and wanders at the pace time runs where it is)
+      const vdt = dt * powers.timeAt(v.x, v.z).scale;
+      v.life -= vdt;
+      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * vdt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * vdt;
       v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
-      if (v.life <= 0 || !map.inside(v.x, v.z, 120)) { v.life = 0; v.wait = 10 + Math.random() * 30; }
+      // (a Sword cut through its core ends it, as when it dies)
+      if (v.life <= 0 || !map.inside(v.x, v.z, 120) || (sword.nEvents && sword.cuts(v.x, map.solidAt(v.x, v.z), map.solidAt(v.x, v.z) + 200, v.z, 4))) { v.life = 0; v.wait = 10 + Math.random() * 30; }
     }
     const s = v.life > 0 ? v.s : 0;
     // (slots 1 and 2 of the whirls; slots 0 and 3 are the wind power's own)
@@ -299,17 +397,33 @@ let clock = () => performance.now();        // tests may replace the clock to ru
 
 // The window the simulation holds moves a step through the world once the player is more than a step from its
 // middle and the tiles coming in are built: on one frame the slow part (springs and plants sorted for the window
-// as it will be), on the next the move itself; everything held in window coordinates then moves the other way.
+// as it will be), over the next frames the window's arrays and strips as they will be (AHEAD_MS of page work a
+// frame, about 20-40 frames on the phone), then the move itself; everything held in window coordinates then moves
+// the other way. What the player changed in the pieces about to leave is copied out last, a frame or two before the
+// move, so nothing done in the frames before is lost; and the move is never on a frame that did work ahead.
 function followWindow() {
+  const AHEAD_MS = 2;
   stream.update(player.x, player.z);
   if (stream.error) { events.mark('tiles: ' + String(stream.error).slice(0, 120)); stream.error = null; }
+  // (the GPU's time over the last move's copies arrives a few frames after it, where the device can time it)
+  const sim = engine.sim;
+  if (sim.moveCopySeq !== followWindow.copySeq) {
+    followWindow.copySeq = sim.moveCopySeq;
+    if (sim.moveCopySeq) events.mark(`move copies: ${sim.moveCopyMs[0].toFixed(1)} ms shifted, ${sim.moveCopyMs[1].toFixed(1)} ms back`);
+  }
   const [wx, wz] = stream.wanted(player.x, player.z);
   if (wx === stream.x0 && wz === stream.z0) return;
   if (!stream.ready(wx, wz)) return;
-  // (what the player changed in the pieces about to leave is copied out first: a frame or two)
-  if (!engine.sim.keepReady(wx, wz)) return;
   const pre = stream.prepared;
   if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) { stream.prepare(map, wx, wz); return; }
+  // (then, a couple of ms a frame, the window's arrays as they will be, and what the fields' strips coming in will
+  // hold: the move frame itself then only swaps the arrays and writes the strips; once both are done, a call costs
+  // nothing. The frame that finishes them does not move as well.)
+  const key = stream.x0 + ',' + stream.z0 + '>' + wx + ',' + wz, until = performance.now() + AHEAD_MS;
+  if (!stream.ahead(map, wx, wz, until) || !engine.sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until)) { followWindow.ahead = null; return; }
+  if (followWindow.ahead !== key) { followWindow.ahead = key; return; }
+  // (what the player changed in the pieces about to leave is copied out: a frame or two)
+  if (!engine.sim.keepReady(wx, wz)) return;
   const t = performance.now();
   const [dx, dz] = stream.move(map, wx, wz);
   map.world.x0 = stream.x0; map.world.z0 = stream.z0;
@@ -344,12 +458,12 @@ function frame(t, interval) {
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
   if (sim.probeReady) {
-    around.solid = pr[0]; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
+    around.solid = sword.floorAt(player.x, player.z, pr[0], false); around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
     around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
-  } else { around.solid = map.solidAt(player.x, player.z); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
+  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
   around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
   around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
   around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
@@ -362,7 +476,9 @@ function frame(t, interval) {
     // (a flyer's own flight steadies them there; this is for those carried up)
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
   const wasFlying = player.flying;
-  player.update(dt, input, camera.yaw, around, camera.pitch);
+  // (while the camera is still on the far side of a doorway the player has gone through, the stick works the way
+  // the camera looks carried through the doorway)
+  player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
   if (player.flying !== wasFlying) {
     events.mark(player.flying ? 'take off' : 'stop flying');
     if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing to land', 6000); }
@@ -370,8 +486,10 @@ function frame(t, interval) {
   touch.setFlying(player.flying);
   // standing houses are solid
   if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
+  // and inside a cut, its walls
+  if (sword.count && sword.pushOut(player.x, player.z, player.y, 0.35)) { player.x += sword.push[0]; player.z += sword.push[1]; }
   // A world: the window the simulation holds follows the player.
-  if (stream) followWindow();
+  pageW.fill(0); const tWin = performance.now(); if (stream) followWindow(); pageW[0] = performance.now() - tWin;
   // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes
   // back, harder the further out.
   const edge = player.stormWall(dt, map.size, EDGE, stream ? [-stream.x0, -stream.z0, WORLD - stream.x0, WORLD - stream.z0] : null);
@@ -380,11 +498,38 @@ function frame(t, interval) {
   // dust in the air around the eye: a storm raised by the wind, or the wall at the rim
   const dust = Math.max(edge * 0.9, sim.probeReady ? Math.min(0.75, pr[51] / 40) : 0);
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
-  camera.shake = Math.max(powers.shake, hurtSeen * 0.6);
-  camera.update(dt, input.lookDX, input.lookDY, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
-  const hint = powers.update(dt, input, player, camera.aim, camera.yaw, map.size);
-  touch.setCharge(powers.charge);
-  turnWeather(dt);
+  camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
+  camera.fovScale = sword.cam[0]; camera.pull = sword.cam[1];
+  camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  // the aim in the air beside the ground aim: a cloud the middle of the picture meets (nearer than the ground), or,
+  // looking up at open sky, the clouds' base (game/airaim.js; the drawn clouds' seeds, their drift and the window)
+  { const a = camera.aim, wp = engine.worldPos, dr = engine.cloudDrift;
+    airAim(engine.cloudSeeds, engine.cloudBand, engine.cloudBase, (dr ? dr[0] : 0) - (wp ? wp[0] : 0), (dr ? dr[1] : 0) - (wp ? wp[1] : 0),
+      camera.x, camera.y, camera.z, camera.dx, camera.dy, camera.dz, a.hit ? a.dist : Infinity, a.hit, airPoint); }
+  // (the Sword aims at folk, houses, trunks and carved ground too)
+  const swordOn = input.sel === SWORD || sword.held;
+  sword.cloudBase = engine.cloudBase ?? Infinity;
+  const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
+  // Sword's light pipeline, made at load, draws it, so nothing new is made)
+  if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
+  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
+  touch.swordBusy = sword.busy();
+  // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
+  if (sword.dash.on || dashWas) {
+    const D = sword.dash, k = sword.dash.on ? Math.min(1, D.t / D.T) : 1, x = D.x0 + (D.x1 - D.x0) * k, z = D.z0 + (D.z1 - D.z0) * k;
+    player.x = x; player.z = z; player.y = Math.max(player.y, sword.floorAt(x, z, map.solidAt(x, z), true)); player.vx = player.vz = 0;
+    dashWas = sword.dash.on;
+  }
+  // the Sword's sounds this frame, its flash, and the hints of its first three uses
+  for (let k = 0; k < sword.nSounds; k++) sound.sword(sword.sounds[k].what, sword.sounds[k].power);
+  if (sword.used >= 0 && swordHints[sword.used] < 3) { swordHints[sword.used]++; try { localStorage.setItem('swordHints', JSON.stringify(swordHints)); } catch (e) { /* private window */ } }
+  // (time bent over a wide area turns the world's one clock too: the weather, the waves over grass and water, what
+  // the picture sways and ripples by, the clouds' drift; see Powers._clock)
+  // (what the picture and the simulation animate by the clock goes no faster than three times, or a flicker of 13
+  // turns a second would be drawn at 30 frames a second as something else; the weather and the drifts go the whole way)
+  const pace = powers.clock.pace, shownPace = Math.max(-1.5, Math.min(3, pace)); world.pace = pace; scene.pace = shownPace;
+  turnWeather(dt * pace);
   updateWhirls(dt);
   if (powers.hole.born) { shell.toast('Black hole', 1800); events.mark('black hole'); }
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
@@ -392,45 +537,48 @@ function frame(t, interval) {
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
   rv[4] = rt.dx; rv[5] = rt.dz; rv[6] = rt.arrow; rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
   // a word on what was just chosen
-  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) { lastChange = input.sizeChangedAt; shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100); }
+  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
+    lastChange = input.sizeChangedAt;
+    if (input.sel === SWORD) {
+      const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
+      shell.toast('Sword · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
+    } else shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100);
+  }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of
   // the way out. Either way they keep going as they were going (player.place stops them: their speed is put back)
-  const moveTo = (x, z) => {
+  const moveTo = (x, z, how, y) => {
+    camVia = -1; camera.wallK = -1;        // (a blink ends the camera's following through a doorway: it is snapped to the player below)
     x = Math.max(8, Math.min(map.size - 8, x)); z = Math.max(8, Math.min(map.size - 8, z));
+    if (!leap.how) { leap.how = how; leap.x = player.x; leap.y = player.y; leap.z = player.z; }   // (a blink into a portal: the first leap, from where they stood)
     const vx = player.vx, vy = player.vy, vz = player.vz, flying = player.flying;
     player.place(x, map.solidAt(x, z), z, player.yaw); player.vx = vx; player.vy = vy; player.vz = vz;
     if (flying) { player.flying = true; player.onGround = false; }       // (a flyer keeps flying)
+    // (a blink to a point in the air: there, flying)
+    if (y !== undefined && y > player.y + 3) { player.flying = true; player.onGround = false; player.y = y; player.vy = 0; }
     camera.snap(player); engine.sim.jumpTo(x, z); sound.whoosh(1);
   };
-  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z); events.mark('blink'); }
+  if (powers.blink) { moveTo(powers.blink.x, powers.blink.z, 'blink', powers.blink.y); events.mark('blink'); }
+  // a fall of 8 m into the Sword's open rift: out at its far end, 10 m above the ground there
+  { const out = sword.riftFall(player.x, player.y, player.z); if (out) { moveTo(out[0], out[1], 'portal'); player.y = map.solidAt(player.x, player.z) + 10; player.onGround = false; events.mark('through the rift'); } }
   portalWait = Math.max(0, portalWait - dt);
-  // (only near the ground: flying high over a portal does not take the player through it)
-  if (portalWait === 0 && powers.throughPortal && player.y < map.solidAt(player.x, player.z) + 4) {
-    const to = powers.throughPortal(player.x, player.z);
-    if (to) {
-      // out a little beyond the middle of the way out, the way the player was going (or facing), so as not to land
-      // on its rim; thrown up out of it as fast as they fell in, and a little more: a fall into one is a leap out of
-      // the other
-      const sp = Math.hypot(player.vx, player.vz), ux = sp > 0.3 ? player.vx / sp : Math.sin(player.yaw), uz = sp > 0.3 ? player.vz / sp : -Math.cos(player.yaw);
-      const vy = player.vy;
-      moveTo(to[0] + ux * 1.5, to[1] + uz * 1.5);
-      player.vy = Math.max(0, -vy) + 4; player.y += 0.3; player.onGround = false;
-      portalWait = 1.2; events.mark('through a portal');
-    }
-  }
+  portalPassage(dt);
   // what the newer powers show: bolts, mist (and the height of its floors: the ground, or as high as the lift has
   // carried it), a bolt's flash, the holes of space; and what is heard of them
   fx.bolts = powers.bolts; fx.fogs = powers.fogs; fx.flash = powers.flash;
   world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals;
   const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
   for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
+  // (mist over a wide area: banks of fog, drawn as a blanket over the ground; and time bent wide, for the sky's look)
+  world.fogWide = powers.wide;
+  if (powers.wideFog(fx.mist, camera.x, camera.y, camera.z, heightAt, dt)) fx.anyFog = 1;
   { const pt = powers.portals, o = fx.portals; o.fill(0);
     if (pt && pt[3] > 0) {
       const open = Math.min(1, pt[3]), r = pt[2] * (0.25 + 0.75 * open);
-      o[0] = pt[0]; o[1] = map.solidAt(pt[0], pt[1]); o[2] = pt[1]; o[3] = r;
-      if (pt[7] > 0) { o[4] = pt[4]; o[5] = map.solidAt(pt[4], pt[5]); o[6] = pt[5]; o[7] = r; }
+      o[0] = pt[0]; o[1] = pt[10]; o[2] = pt[1]; o[3] = r;
+      if (pt[7] > 0) { o[4] = pt[4]; o[5] = pt[11]; o[6] = pt[5]; o[7] = r; }
+      fx.portalYaw[0] = pt[8]; fx.portalYaw[1] = pt[9];
     }
     fx.linked = pt && pt[7] > 0 ? 1 : 0; }
   fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] > 0;
@@ -445,7 +593,8 @@ function frame(t, interval) {
   if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; }
   // what is heard: the surroundings as the simulation reports them
   if (sim.probeReady) {
-    heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);   // (flying fast, the air rushes past) heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
+    heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);   // (flying fast, the air rushes past)
+    heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
     for (let i = 0; i < 4; i++) { heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0; heard.forms[i] = powers.active === i ? powers.form : ''; }
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;          // ice: a thin hiss of cold air
     if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; }
@@ -457,29 +606,35 @@ function frame(t, interval) {
   if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
 
-  // the people and animals: they feel the powers and answer; blows that reach the player knock them back
+  // the people and animals: they feel the powers, perceive what the player does (their flight and their casts from
+  // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back
   if (folk) {
-    folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world });
+    const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap }); pageW[1] = performance.now() - tFolk;
+    // (a new fog bank up to 400 m across: those near where it was cast (a sent one rolls in there) stop and puzzle at
+    // it, once; wider is weather. Strange only,
+    // never the player's doing: harm 0 and not from the player's body, so nobody blames the player for it)
+    if (powers.bankNo !== bankSeen) { bankSeen = powers.bankNo; const p = powers.bankNew; if (p && p.r <= 400) { bankWhat.x = powers.reticle.x; bankWhat.z = powers.reticle.z; bankWhat.r = Math.min(p.r, 60); folk.happened(bankWhat); } }   // (the folk take anything wider than 60 m as weather and skip it: they puzzle at the part near the cast)
     for (const h of folk.hits) {
       player.vx += h.x * h.push; player.vz += h.z * h.push;
       if (!player.flying) { player.vy = Math.max(player.vy, h.up); player.onGround = false; }
       hurtSeen = Math.min(1, hurtSeen + h.hurt);
       sound.thud(); events.mark('hit by ' + h.what);
     }
-    for (const t of folk.news) shell.toast(t, 2600);
-    folk.fill(engine.folk, camera);
+    for (const t of folk.news) shell.toast(t, t.length > 40 ? 4200 : 2600);
+    const tFill = performance.now(); folk.fill(engine.folk, camera); pageW[2] = performance.now() - tFill;
   }
+  leap.how = '';
   hurtSeen = Math.max(0, hurtSeen - dt * 1.4); scene.hurt = hurtSeen;
-  scene.dt = 1 / 30; world.dt = 1 / 30; world.time += world.dt; world.sunDir = scene.sky.sunDir;
+  scene.dt = 1 / 30; world.dt = 1 / 30; world.time = Math.max(0, world.time + world.dt * shownPace); world.sunDir = scene.sky.sunDir;
   hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
-  engine.frame(scene);
+  const tEng = performance.now(); engine.frame(scene); { const m = engine.pageMarks; if (m && m[0] >= tEng) { pageW[3] = m[1] - m[0]; pageW[4] = m[2] - m[1]; pageW[5] = m[3] - m[2]; pageW[6] = performance.now() - m[3]; } }
 
   const js = performance.now() - real0;
   stat.interval.push(interval); stat.js.push(js);
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
-  governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh);
+  const tGov = performance.now(); governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh); pageW[7] = performance.now() - tGov;
   if (bench && bench.running) {
-    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough);
+    benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough, pageW);
     if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration, mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; shell.hint(`measuring ${mm(e)} of about ${mm(d)}`); }
   }
   if (shell.meterOn && (stat.frames % 15) === 0) {
@@ -494,20 +649,58 @@ function frame(t, interval) {
 
 shell.onChoose = id => { sound.start(); play(id); };
 // ---- the benchmark
-// kind: 'full' (ten minutes), 'check' (two minutes, no ladder), 'quick' (seconds, for trying the benchmark itself)
+// kind: 'full' (ten minutes), 'check' (a few minutes, no ladder), 'costs' (about four minutes: what each part costs,
+// quality held still), 'quick' (seconds, for trying the benchmark itself)
+const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLand: 'far land (beyond the window)', trees: 'trees', groves: 'far groves', plants: 'plants (all, trees too)',
+  flowers: 'flowers and grass squares', folkNear: 'folk and houses near', folkFar: 'villages afar', sky: 'sky', clouds: 'clouds (march and history)', particles: 'particles', rest: 'resting tiles (sim; negative: it saves)' };
 async function startBenchmark(kind) {
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
-  const quick = kind === 'quick';
-  // the quick check runs where the work is: the newest place (the full benchmark stays on the test ground for now)
-  const where = params.get('benchplace') || params.get('place') || (kind === 'check' ? 'prairie' : 'test');
+  const quick = kind === 'quick', costs = kind === 'costs';
+  // the quick check and the Costs run go where the work is: the newest place (the full benchmark stays on the test ground for now)
+  const where = params.get('benchplace') || params.get('place') || (kind === 'check' || costs ? 'prairie' : 'test');
   await play(kind === 'full' ? 'test' : where);
   if (!playing) return;
   touch.setEnabled(false);
+  // (the governor knows a benchmark is on: it remembers no levels from it; the full benchmark starts from the defaults)
+  governor.benching = true;
+  if (kind === 'full') governor.resetLevels?.();
+  // The Costs run times the parts at the phone's own quality: the levels the governor last settled on in this place
+  // (loaded now, before the benchmark flag stops it loading them), or else the levels it finds in a first 15 s at the
+  // ground spot. Quality is then held still from the first block on (levels kept, nothing forced).
+  const freezeQuality = on => { governor.enabled = !on && !params.has('nogov'); };
+  let costsSettle = 0, qualityFrom = '';
+  if (costs) {
+    if (params.has('nogov')) qualityFrom = 'fixed by ?nogov (the starting levels)';
+    else {
+      governor.benching = false; governor.enabled = true;
+      if (governor.loadLevels && map.meta.id) governor.place = map.meta.id;
+      const loaded = governor.loadLevels?.();
+      // (loadLevels keeps each knob within 3 steps of its default, a guard for play; to measure, the exact levels)
+      if (loaded) try { const saved = JSON.parse(governor.storage.getItem(governor._key())); for (const k of governor.knobs) { const v = saved[k.name]; if (Number.isInteger(v) && v >= 0 && v < k.levels) governor.force(k.name, v); } } catch (e) { /* as loaded */ }
+      governor.benching = true;
+      if (loaded) qualityFrom = `remembered from the last visit to ${map.meta.id}`;
+      else { costsSettle = 15; qualityFrom = `found by the governor in the first ${costsSettle} s at the ground spot (none remembered)`; }
+    }
+  }
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : testScript(+(params.get('benchsecs') || 600));
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle }) : testScript(+(params.get('benchsecs') || 600));
+  if (params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
+  const resKnob = governor.knob('resolution');
+  let resKept = -1;
   bench = new Benchmark(script, {
     governor,
+    ref: () => governor.ref ?? calibration.ref,
+    freezeQuality,
+    pictureSlot: engine.timer ? engine._tMain : -1,
+    // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
+    setCostPart: (name, on) => { if (name === 'rest') { if ('rest' in engine.sim) engine.sim.rest = on; } else engine.parts[name] = on; },
+    ready: seg => !seg.fly || !!(pilot && pilot.seg === seg && pilot.holding),
+    resLevels: RES_STEPS.length,
+    setRes: l => {
+      if (l >= 0) { if (resKept < 0) resKept = resKnob ? resKnob.level : engine.resLevel; governor.force('resolution', l); if (!resKnob) engine.setResolution(l); }
+      else if (resKept >= 0) { governor.force('resolution', resKept); if (!resKnob) engine.setResolution(resKept); resKept = -1; }
+    },
     parts: [...names.map(n => 'sim: ' + n), ...drawParts.map(n => 'draw: ' + n)].slice(0, +(params.get('benchparts') || 99)),
     timerNames: engine.timer ? engine.timer.names : [],
     clockSlot: engine.timer ? engine.clockSlot : -1, unitSlot: engine.timer ? engine._tUnit : -1,
@@ -522,10 +715,10 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => { camVia = -1; camera.wallK = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
-      title: kind === 'check' ? 'QUICK CHECK' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
+      title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         'ua: ' + navigator.userAgent,
@@ -534,8 +727,16 @@ async function startBenchmark(kind) {
         folk ? (c => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + ' creatures, ' + engine.folk.nHouses + ' houses' : '-'}`)(folk.count()) : 'folk: off',
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
+      census: (c => (c ? (c.looks !== undefined ? `water tiles at rest ${Math.round(c.dryShare * 100)} % on average over ${c.looks} looks (the last: ${c.waterDry} of ${c.waterTiles}); water depth worked every tile on ${c.waterRuns ? Math.round(c.waterFull / c.waterRuns * 100) : 0} % of its ${c.waterRuns} runs (powers, window moves); ground marks rested on ${c.groundRuns ? Math.round(c.marksRested / c.groundRuns * 100) : 0} % of ${c.groundRuns} runs` : `water tiles dry ${c.waterDry} of ${c.waterTiles}, ground marks quiet for ${c.marksQuiet} runs`) : 'no resting tiles in this build') +
+        `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}`)(engine.sim.tileCensus?.()),
+      quality: governor.describe(), qualityFrom,
+      partNames: PART_NAMES,
     }),
   });
+  bench.driver.areaOf = benchArea;      // (the scripts' sizes stay what they were in metres when a power becomes wide)
+  // (a storm cast in the run ends when the next power is cast, and its sky with it: the old lightning was gone when
+  // the thumb lifted, and the stages after it were measured without one)
+  bench.driver.onCast = power => { if (power !== 5) { powers.endStorms(); engine.endStorms(); } };
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
   bench.start();
 }
@@ -548,19 +749,19 @@ function finishBenchmark() {
 }
 shell.onBenchmark = kind => { sound.start(); startBenchmark(kind); };
 shell.onMenu = act => {
-  if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); }
+  if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset') { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); paused = false; pacer.lastFrame = 0; shell.toast('The world is as it was.'); }
+  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 document.addEventListener('visibilitychange', () => {
   sound.pause(document.hidden || paused || !playing);
-  if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
+  if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) { if (bench.costs) bench.interrupted('the page was hidden'); else bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
 });
 
 // For automated checks during development.
-window.__game = { get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene };
+window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

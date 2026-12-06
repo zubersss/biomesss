@@ -1,0 +1,86 @@
+{
+ "lens": "look-near",
+ "verdicts": [
+  {
+   "id": "look-near-1",
+   "refuted": false,
+   "severity": "high",
+   "reason": "Reproduced on d8a0992 (same code on dev f268f96). Snap found on the CPU from the camera at the start (1536,1560, pitch 0.08, dist 6.2) at yaw 0.744630 (the auditor's 0.695 was for its own eye): mid2 (1541.2,1520.4) -> (1562.0,1520.4), 20.8 m, 13 -> 17 giant tiles, on a 1e-9 rad turn. Crop (shots/s2-crop.png; frozen repeat q0-crop): before = a 0.002 rad no-snap turn exactly (field tapers off at ~2/3 of the crop); after = full-height heads run ~10 % of the screen width further right and heads across the right third change size. Pixel-share numbers are dominated by the turn's own 1 px shift (base 9.4 % vs snap 10.0 % in the band; 38 % vs 20 % in the column block 700-840 where the end moves), so I judged by the crops. Auditor's fix built (?sq=1: smooth centre, fade 62.5): snap gone (before = after), BUT the left ~quarter of the sunflower field (left of the thorn tree) is gone too: plain grass where q0 shows heads (shots/q-all.png, middle block), and giant tiles drawn 13/17 -> 9/12. Cause: the giants' paint is flat on the ground; from a 2 m eye a field 100 m off is a thin line on the ground and only the 3D heads stand above it against the sky, so beyond the square the field simply has no outline. Any shrink of the reach therefore shortens the field visibly.",
+   "better_fix": "Keep the 83 m reach: rim (sim.js flowersNear, painted.js inSquare/atFeet) measured from the continuous centre cam + look*44, and make the square's tile list one tile wider so that the smooth square always fits: GIANT_GRID 128 -> 144 (9 tiles of 16), tiles in _square culled against the smooth centre with the same fade (flowers.js _square: Math.max(|cx-ccx|,|cz-ccz|) - tileM/2 > fade). Sim side: one more vec2 (the centre's offset from the snapped mid) in sim.flora2; painted side: just set mid2 to the continuous centre (F.flora[6].xy, already a CPU value). If the grid must stay 128: snap with Math.round instead of floor and fade = half - tileM/2 = 72.9 m (tested ?sq=2: snap gone, the field's ends lose at most ~10 m on one side, most of the field kept). Do not use 62 m. Easing the centre over ~0.5 s would turn the jump into a slide but still change the field's ends.",
+   "phone_gain": "Quality only. Cost of the better fix: giant cells computed 16384 -> 20736 per frame (+27 % of a small stage; the auditor's ~16k-cell figure), vertex work about as today on average (tiles outside the smooth square are culled, so drawn tiles stay ~13-17). flowers-live: the per-draw live/dead shares change with any version (fewer dead rim cells, tile counts as above): re-baseline it after the change; the 62 m version would cut giant draws ~30 % only by not drawing the field."
+  },
+  {
+   "id": "look-near-2",
+   "refuted": false,
+   "severity": "high",
+   "reason": "Real, but the cause is only partly colour. Measured with grass on/off pairs (edge = top row where blades exist), mean of 6 rows either side over 950 columns: tall2 (1250,1560 yaw -1.2): drawn luma 151 (147,167,77), painted 113 (102,127,70): -25 %. sun2 (start, yaw -2.3): -1 %. side (1300,1600 yaw 0.3): +2 %. away (start, yaw 0.85): +20 % but unreliable (the sunflower band lies just beyond the edge). Pictures (shots/ed-all.png): in tall2 bright lime blades stop on a ruler-straight line with darker flat green beyond (the hedge); in sun2 and side the colours match yet the straight end of blade height and texture still reads as a line. So the mismatch depends strongly on view and sun direction (blades: sun*(0.55+0.35*sun.y+through) regardless of slope; ground: n.l), and a fixed x1.45 would make a bright step in the views that match today. The proposed gate px < ~1 m does not protect the far grass seen from the ground (px at 300 m is ~0.26 m at the phone's sharpness).",
+   "better_fix": "In painted.js tall grass (after rim3): (1) beyond the square, multiply gc by the ratio of the blades' lighting to the ground's lighting at this pixel (the flowers.js grass terms: sunC*(0.55+0.35*max(sun.y,0)+through)*lit + skyL*0.7*0.55, over the ground's sun*n.l + sky term), mixed in by grazing (1 - smoothstep(0.08, 0.45, view.y)); (2) gate it by distance beyond the square, not px: k = smoothstep(-150, 0, rim3) * step(0.5, fade3), so it is 1 (no change) everywhere once the squares are off (above 22 m: fade3 = 0) and far from the eye, which keeps far-flight/look-far's tuned far colour untouched by construction; (3) jitter rim3 by a 5-10 m noise in both grass near (sim.js) and painted.js so the end is ragged. Verify with the on/off luma pairs on tall2/sun2/side plus a low sun.",
+   "phone_gain": "Quality only; a few ALU per prairie ground pixel near the eye. No effect on flowers-live counts (the grass's instance count is unchanged; a ragged rim changes which rim cells are live by a few %)."
+  },
+  {
+   "id": "look-near-3",
+   "refuted": true,
+   "severity": "medium",
+   "reason": "Not confirmed by my own pictures: my one try at a 20 m eye over the dandelion field stayed low (shots/dd-h20.png shows the field as 3D white heads, which reads fine). The code agrees with the claim (painted.js:811 dandelion c0 (0.90,0.92,0.95), headsShow 0.42-0.88 and cover near 1 from above; flowers.js:524 low = 1-(above-8)/14), so it is plausible; marking it refuted only by the default rule. It should be pictured at 10, 20, 28 m before it is planned.",
+   "better_fix": "As the auditor's paint change (see-through dandelion clocks from afar, ragged rim from above), but first picture it; look-near-2's fix (gated by fade3) does not help above 22 m.",
+   "phone_gain": "Quality only, 0 cost for the paint part."
+  },
+  {
+   "id": "look-near-4",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed. plants.js pine() :115-118 and thorn() :143-147: each root's a and b at y = +0.12 at r 0.12 m, c at (0.6, -0.5), d at (1.1, -1.1); on flat ground the top sticks out ~10 cm, and where the drawn land lies below the sampled foot whole roots show. My picture at the snow home village (shots/vt-village.png) shows long dark-brown spikes on the snow beside the trunk feet, as reported. I did not repeat the lowered-roots experiment.",
+   "better_fix": "As proposed (a, b at about -0.25 m, c, d a little lower) in pine, palm and thorn. Check that a tree torn out by the black hole or the lift still shows roots.",
+   "phone_gain": "Quality only, 0 cost."
+  },
+  {
+   "id": "look-near-5",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed on both trees, with my own count (map.plants instances inside the home village's ground rows of strength > 0.5: yards as ellipse < 0.9, other rows rectangle less 0.5 m). d8a0992 (village at 1696,1277): pine 76 (yard 55, path 16, paddock 5), juniper 66 (paddock 35, yard 20, path 11). dev f268f96 (snow-home.js differs; the village is still at the OLD spot 1298,1931): pine 44 (path 24, yard 11, paddock 9), juniper 104 (yard 76, paddock 18, path 10). Pictures: a wall of pines at the village (vt-village.png), a pine standing in the trodden yard on dev (vtdev-village.png). So the cause is general: nothing clears trees under a village's rows; snow-valley's move only made it worse at one spot. integration-3 is the same defect. Fix (a) of both (drop plant instances whose foot lies in a row) is the better one: integration-3's (b) (canopy test on paths and fields in checkLayout) would delete the snow village's road and paddocks rather than the trees, and could push villages out of wooded places entirely; it also does nothing on dev's spot, where the rows are mostly yard.",
+   "better_fix": "(a), once per village wake/plan and per window move (not per frame), in or right after Plants.movePlants / the place's plants for the window, using the layout's uncut rows (yards as their ellipse, others as their rectangle, a 1-2 m margin, and a few metres round each house); keep desert garden palms. Optional and cheap: in folk.js _homeSpot add the canopy under the whole layout (paths, fields) to the score, not only _wooded(x, z, 45), so the start village prefers a clearing where there is one.",
+   "phone_gain": "Quality only; 0 per frame, a few ms of CPU at a window move or village wake."
+  },
+  {
+   "id": "look-near-6",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed in code (sim.js VILLAGE_ROWS villageAt: kind 1 -> r.y wheat, 4 -> r.z pasture, every other kind incl. 2 green crop -> r.x bare; same on dev, line 2058) and in a picture: shots/dd-h20.png (prairie, near 1752,1662) shows a field of soft flat green stripes on the ground right beside 3D wheat.",
+   "better_fix": "As proposed (green crop keeps short green clumps on its rows only, phase from FIELDS' row spacing). Re-run tools/tests/village-grass.js.",
+   "phone_gain": "Quality only, about 0."
+  },
+  {
+   "id": "look-near-7",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "The defect is real (plants.js :376 and :390 key snow only on the sim temperature S.y: at 0 deg C 1-smoothstep(-3,1,0) = 0.16, times the tip mask; my snow village pictures show bare dark pines and junipers on white ground). But the proposed fix is wrong: it reads tPaint.y, which in the snow place is SCREE (snow.js:202 'rock, scree, -, how green'; :370 writes scree into channel 1), not snow; the ground's white comes from the land's snow depth tL.y (painted.js:675 snowCover from L.y), which the plants shader does not bind (plants.js bindings 0-9: tH, tS, tX, tWind, tSh, sLin, tPaint, tGrav, tE, tM). The auditor's 'paint snow 230/255' was most likely scree or L.y.",
+   "better_fix": "Bind the land texture (sand, snow, leaves, ash) in the plants vertex shader and use snow = max(cold term, smoothstep(0.0, 0.12, L.y)) for junipers (more) and pine tips (less). L.y is live, so melting and fire clear it with no char gate. One more texture read per plant vertex: sample it only for the conifer/juniper kinds (the kind is per instance) or once per instance.",
+   "phone_gain": "Quality only; cost: one sampled read per conifer vertex (small; not 0 as claimed)."
+  },
+  {
+   "id": "look-near-8",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Re-ran the sub-pixel move method at --w 2746 --h 1093 &res=6 with time frozen (so wind cannot move the grass between stills): prairie start, eye moved 0.04 m twice, mean |luma change|. Far band (rows 480-600): sharpen 0 14.98, 0.05 16.79, 0.07 17.75 (+18.5 %, matches the auditor's +17 %); near grass 17.67 / 18.86 / 19.50. Crispness (Laplacian energy): near grass 8.81 / 10.52 / 11.43; ridge view (knoll 1150,1650) 2.33 / 2.66 / 2.84. Stricter limiter (amp = ratio^1 instead of sqrt, at 0.07): far band 17.02, near 19.05, near crisp 10.81, ridge 2.71. As a share of 0.07's extra over no sharpen: 0.05 keeps 65 % of the shimmer, 65 % of the grass's crispness and 65 % of the ridge's; amp^1 keeps 74 %, 76 % and 75 %. So the limiter is not selective (the auditor's 'ridges and edges keep the most, grass loses the most' is refuted): it acts as a uniform strength of about 0.052. Caveat as the auditor's: read-back presenter, not the phone's 1:1 post pass.",
+   "better_fix": "Lower the default to 0.05 (engine.js p[6]; no shader change, keeps ?sharpen=) if the owner wants less shimmer; shimmer and crispness fall together whichever way, so it is a taste trade for the owner's Quick check, not a bug. Do it together with gpu-2 (the sharpen's tonemap rework), which changes the same branch and must be re-matched anyway.",
+   "phone_gain": "Quality/taste; 0 ms either way (gpu-2 is where the sharpen's cost is)."
+  },
+  {
+   "id": "look-near-9",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Not recounted for the prairie; follows from look-near-5's cause (no tree is ever cleared under rows), confirmed above.",
+   "better_fix": "Folded into look-near-5 (a).",
+   "phone_gain": "Quality only."
+  },
+  {
+   "id": "look-near-s1",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Beyond the giants' square a giant field has no outline at all when seen low: in the as-built start view (q0 'before', shots/s2-crop.png) the real field runs ~10 % of the screen further right than the 3D heads, and that part shows as plain grass, not even a yellow line. painted.js giants from afar are a flat colour on the ground (cover by B.x / view.y), which at a 2 m eye and 100+ m is a sub-pixel strip under the heads' height. This is why look-near-1's snap shows and why any shrink of the giants' reach costs field.",
+   "better_fix": "Keep the 3D reach as in look-near-1's better fix. Optionally, beyond the square, lift the paint's cover for kind > 0 at grazing views over the last ~30 m of the field toward the horizon, or let the far terrain/grove cards carry a thin band of heads; measure first, since any 3D extension costs vertices under the plants knob.",
+   "phone_gain": "Quality only."
+  }
+ ],
+ "summary": "8 of 9 hold (look-near-3 only unconfirmed by my pictures). Corrected: look-near-1's fix (shrinking the giants to 62 m cuts off a quarter of the start view's sunflower field; keep 83 m with a continuous centre and a 9-tile grid, or round-snap at 72.9 m); look-near-2 (the darkness is view-dependent: -25 % west, about 0 into the sun and sideways; match by the blades' lighting ratio, gate by distance beyond the square and fade3, and rag the edge); look-near-7 (tPaint.y is scree; use the land's snow tL.y, one more read per conifer vertex); look-near-8 (amp^1 is not selective; 0.05 is the simple choice, with gpu-2). look-near-5 holds on dev too (village back at 1298,1931: 44 pines, 104 junipers on rows): clear trees under rows (a), better than integration-3 (b). New: look-near-s1, giant fields have no outline beyond their square when seen low."
+}

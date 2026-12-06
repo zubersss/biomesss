@@ -9,18 +9,22 @@
 // Vertex: where on its stem (x, share of the stem's height, z), offset from the middle of its head (in head
 // radii), and: part + 4 x the kind this mesh is of (part 0 stem, 1 petal or down, 2 the head's middle, 3 leaf),
 // the petal's turn to fall 0..1, which flower of the clump, a tone 0..1.
-// Instance: the four numbers-of-four the simulation writes per flower.
-import { renderPipeline } from './util.js';
+// Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
+import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
-const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18 };
-const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40 };
+// back: drawn smaller (the governor's reach), how far behind the eye the field still reaches.
+const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
+const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
-const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14 };
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
 for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
+// (per sort of square, 0 small flowers, 1 giants, 2 tall grass: its first and last kind, and the bits of its kinds)
+const AIR_SETS = [SMALL, GIANT, GRASS];
+const SORT_FIRST = [0, 1, GRASS_KIND], SORT_LAST = [0, 3, GRASS_KIND], SORT_BITS = [1, 14, 1 << GRASS_KIND];
 
 function builder(kind) {
   const v = [], idx = [];
@@ -179,7 +183,8 @@ ${FRAME}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
 @vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
-              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f) -> VOut {
+              @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
+              @location(7) airM : vec4f, @location(8) airA : vec4f) -> VOut {
   var o : VOut;
   let scale = i0.w;
   let code = i32(a2.x + 0.5); let part = code % 4;
@@ -297,10 +302,58 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
-  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  // the air between it and the eye, worked out once per flower (FLOWER_AIR): the cloud's shadow, the haze and the
+  // clouds in front act on the colour as col * M + A. Time bent (it mixes the channels) is done here, before it,
+  // and the mist's banks after it, per corner: their fog thickens by 0.22 per metre of path, so the near and far
+  // sides of one clump differ (only while there is mist: a branch on the frame's numbers)
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  col = col * airM.rgb + airA.rgb;
+  if (F.fx.z > 0.0) { col = fogBanks(col, view, distance(F.cam.xyz, world)); }
+  o.color = col;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+`;
+
+// The air between the eye and each flower or clump, once per instance instead of once per corner of its mesh (a clump
+// spans a metre at most): airBetween's parts after time bent (the cloud's shadow, the haze, the clouds in front) each
+// act on a colour as col * m + a per channel, and so do all of them together. (The mist's banks are affine too, but
+// thick enough to differ across one clump: the drawing does them per corner.) Worked out at the
+// middle of the stem's height, from this frame's cloud picture, and written as M and A (half floats) beside the
+// instance, where the drawing reads them. Instances with nothing standing there are skipped.
+export const FLOWER_AIR = /* wgsl */`
+${FRAME}
+${SKY}
+struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
+@group(1) @binding(0) var<storage, read> inst : array<Inst>;
+@group(1) @binding(1) var<storage, read_write> air : array<vec4u>;
+@group(1) @binding(2) var<storage, read> tiles : array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) wg : vec3u, @builtin(local_invocation_id) l : vec3u) {
+  let i = tiles[wg.y] + wg.x * 64u + l.x;
+  let p = inst[i];
+  let scale = p.a.w;
+  if (scale <= 0.0) { return; }
+  let kind = i32(floor(p.d.z));
+  // (half the height it stands, as the drawing makes it, less its own variation)
+  var tall = F.flora[3].w;
+  if (kind == ${GRASS_KIND}) { tall = 1.0; } else if (kind == 1) { tall = ${GIANT_TALL[1]}; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; }
+  let wilt = max(smoothstep(0.05, 0.5, p.c.y), p.c.z * 0.8);
+  let hgt = tall * scale * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(p.d.w, -0.5, 2.5)) * (1.0 - 0.93 * p.b.z);
+  let world = p.a.xyz + vec3f(0.0, 0.5 * hgt, 0.0);
+  let dist = distance(F.cam.xyz, world);
+  let view = (F.cam.xyz - world) / max(dist, 1e-4);
+  // the cloud's shadow takes the sun's share of the light
+  let m0 = mix(0.48, 1.0, cloudShadow(world));
+  // the haze
+  let t = airTau(world.y, dist);
+  let T = hazeThrough(t);
+  let hz = airTint(view, 1.0 - exp(-(t.x + t.y + t.z))) * (1.0 - T);
+  // the clouds in front
+  let cb = cloudsBetween(world, dist);
+  let M = m0 * T * (1.0 - cb.a);
+  let A = hz * (1.0 - cb.a) + cb.rgb;
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, 1.0)), pack2x16float(A.xy), pack2x16float(vec2f(A.z, 0.0)));
+}
 `;
 
 // Is any of a box in view? planes: the four side planes of the view (a, b, c, d each).
@@ -341,13 +394,32 @@ export class Flowers {
       buffers: [
         { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
         { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
-          { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] }],
+          { shaderLocation: 5, offset: 32, format: 'float32x4' }, { shaderLocation: 6, offset: 48, format: 'float32x4' }] },
+        { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 7, offset: 0, format: 'float16x4' }, { shaderLocation: 8, offset: 8, format: 'float16x4' }] }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    // ---- the air in front of each flower, worked out once per instance (FLOWER_AIR) after the clouds' picture of the
+    // frame is made: its own layouts (seen by compute), a frame group per cloud history picture, and per set (small
+    // flowers, giants, grass) the instances read, the air written (16 B each, indexed like them) and the tiles to do
+    const { sim, frameUBO, cloudHist, sCloudPic } = this.engine;
+    this.lAirFrame = layout(device, 'flowers air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
+    this.lAir = layout(device, 'flowers air', [L.buf(0, 'c', true), L.buf(1, 'c'), L.buf(2, 'c', true)]);
+    this.pAir = await computePipeline(device, 'flowers air', [this.lAirFrame, this.lAir], FLOWER_AIR);
+    this.bgAirFrame = cloudHist.map((t, i) => bindGroup(device, 'flowers air frame ' + i, this.lAirFrame, [frameUBO, t.view, sCloudPic]));
+    // (the tiles of each set at its own 256-byte-aligned part of one small buffer, uploaded once a frame)
+    const qs = [SMALL, GIANT, GRASS];
+    this.airPart = qs.map(q => Math.ceil(q.tiles * q.tiles * 4 / 256) * 256);
+    this.airBase = [0, this.airPart[0], this.airPart[0] + this.airPart[1]];
+    this.airTiles = new Uint32Array((this.airBase[2] + this.airPart[2]) / 4);
+    this.airTileBuf = device.createBuffer({ label: 'flowers air tiles', size: this.airTiles.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.airN = [0, 0, 0]; this._seenTile = new Uint8Array(Math.max(...qs.map(q => q.tiles * q.tiles)));
+    const ins = [sim.flowerBuf, sim.giantBuf, sim.grassBuf];
+    this.airBuf = qs.map((q, k) => device.createBuffer({ label: 'flowers air ' + k, size: q.grid * q.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
+    this.bgAir = qs.map((q, k) => bindGroup(device, 'flowers air ' + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
     // per tile to draw: first entry in the buffer, which mesh (the giants' tiles may be listed once per kind in them)
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
     const most = Math.max(this.list.length, this.list2.length, this.list3.length);
-    this._far = new Float32Array(most / 2); this._ord = new Uint32Array(most / 2); this._tmp = new Int32Array(most);
+    this._key = new Float64Array(most / 2); this._tmp = new Int32Array(most);
     return true;
   }
 
@@ -377,53 +449,97 @@ export class Flowers {
     for (let k = 0; k < brushes.length; k += 12) {
       if (brushes[k + 3] !== 9 || brushes[k + 6] <= 0) continue;
       const x = brushes[k], z = brushes[k + 1], r = brushes[k + 2] + B;
+      // (over the whole map: every block, once, until the window moves or the world is put back)
+      if (r > nb * B * 1.5) { if (!this._all) { for (let i = 0; i < g.length; i++) g[i] |= mark; this._all = true; this.anyGrown = true; } continue; }
       // (a strip: the slid form works from where it started to where it is)
       const x0 = brushes[k + 8] || x, z0 = brushes[k + 9] || z;
-      const lo = [Math.min(x, x0) - r, Math.min(z, z0) - r], hi = [Math.max(x, x0) + r, Math.max(z, z0) + r];
-      for (let j = Math.max(0, Math.floor(lo[1] / B)); j <= Math.min(nb - 1, Math.floor(hi[1] / B)); j++)
-        for (let i = Math.max(0, Math.floor(lo[0] / B)); i <= Math.min(nb - 1, Math.floor(hi[0] / B)); i++) {
-          const cx = (i + 0.5) * B, cz = (j + 0.5) * B;
-          // distance from the block's middle to the segment from where it started to where it is
-          const sx = x - x0, sz = z - z0, l2 = sx * sx + sz * sz, t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * sx + (cz - z0) * sz) / l2)) : 0;
-          if (Math.hypot(cx - (x0 + sx * t), cz - (z0 + sz * t)) <= r) { g[j * nb + i] |= mark; this.anyGrown = true; }
-        }
+      // the blocks whose middles lie within r of the segment: on each row of blocks they are one span (the shape is
+      // convex), found from the nearest block outward by halving; the span is filled at once (the array only ever
+      // holds `mark`). Some hundred steps a row at most, whatever the size, instead of testing every block of the box.
+      const sx = x - x0, sz = z - z0, l2 = sx * sx + sz * sz, r2 = r * r;
+      const inside = (i, cz) => {
+        const cx = (i + 0.5) * B, t = l2 > 0 ? Math.max(0, Math.min(1, ((cx - x0) * sx + (cz - z0) * sz) / l2)) : 0;
+        const ex = cx - (x0 + sx * t), ez = cz - (z0 + sz * t); return ex * ex + ez * ez <= r2;
+      };
+      const j0 = Math.max(0, Math.floor((Math.min(z, z0) - r) / B)), j1 = Math.min(nb - 1, Math.floor((Math.max(z, z0) + r) / B));
+      for (let j = j0; j <= j1; j++) {
+        const cz = (j + 0.5) * B;
+        // (the nearest point of the segment to this row's line, and the block under it)
+        const t = l2 > 0 && sz !== 0 ? Math.max(0, Math.min(1, (cz - z0) / sz)) : (Math.abs(cz - z0) < Math.abs(cz - z) ? 0 : 1);
+        const im = Math.max(0, Math.min(nb - 1, Math.floor((x0 + sx * t) / B)));
+        if (!inside(im, cz)) continue;
+        let lo = Math.max(0, Math.floor((Math.min(x, x0) - r) / B)), hi = im;          // leftmost inside: in (lo-1, hi]
+        if (inside(lo, cz)) hi = lo; else while (hi - lo > 1) { const m = (lo + hi) >> 1; if (inside(m, cz)) hi = m; else lo = m; }
+        const a = hi;
+        lo = im; hi = Math.min(nb - 1, Math.floor((Math.max(x, x0) + r) / B));          // rightmost inside: in [lo, hi+1)
+        if (inside(hi, cz)) lo = hi; else while (hi - lo > 1) { const m = (lo + hi) >> 1; if (inside(m, cz)) lo = m; else hi = m; }
+        g.fill(mark, j * nb + a, j * nb + lo + 1); this.anyGrown = true;
+      }
     }
   }
 
+  // Marks the blocks of a square of land (window metres: corner x, z, side s) as grown: a piece of land kept while
+  // the window was away came back with flowers or grass on it.
+  markRect(x, z, s) {
+    if (!this.grown) return;
+    const B = this.block, nb = this.nb, mark = 1 | (1 << GRASS_KIND), i0 = Math.max(0, Math.floor(x / B)), i1 = Math.min(nb - 1, Math.floor((x + s - 0.01) / B));
+    for (let j = Math.max(0, Math.floor(z / B)); j <= Math.min(nb - 1, Math.floor((z + s - 0.01) / B)); j++) if (i1 >= i0) this.grown.fill(mark, j * nb + i0, j * nb + i1 + 1);
+    this.anyGrown = true;
+  }
   // The window has moved by (dx, dz) m: so does where bloom has grown things (what comes in has none).
   shift(dx, dz) {
     if (!this.grown) return;
-    const nb = this.nb, g = this.grown, di = Math.round(dx / this.block), dj = Math.round(dz / this.block), o = new Uint8Array(g.length);
-    for (let j = 0; j < nb; j++) for (let i = 0; i < nb; i++) { const si = i + di, sj = j + dj; if (si >= 0 && sj >= 0 && si < nb && sj < nb) o[j * nb + i] = g[sj * nb + si]; }
-    g.set(o);
+    this._all = false;
+    // (in place: rows moved along with copyWithin, in the order that never reads a row already written)
+    const nb = this.nb, g = this.grown, di = Math.round(dx / this.block), dj = Math.round(dz / this.block);
+    if (Math.abs(di) >= nb || Math.abs(dj) >= nb) { g.fill(0); return; }
+    const a0 = Math.max(-di, 0), a1 = nb - Math.max(di, 0);
+    const row = j => {
+      const sj = j + dj, o = j * nb;
+      if (sj < 0 || sj >= nb) { g.fill(0, o, o + nb); return; }
+      g.copyWithin(o + a0, sj * nb + a0 + di, sj * nb + a1 + di);
+      g.fill(0, o, o + a0); g.fill(0, o + a1, o + nb);
+    };
+    if (dj > 0 || (dj === 0 && di >= 0)) for (let j = 0; j < nb; j++) row(j); else for (let j = nb - 1; j >= 0; j--) row(j);
   }
   // Back to the map as built (a new place, or the world reset).
-  clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; }
+  clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; this._all = false; }
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
   _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
-    const giants = sort === 1, first = [0, 1, GRASS_KIND][sort], last = [0, 3, GRASS_KIND][sort];
-    const hl = Math.hypot(look.dx, look.dz) || 1;
-    const tx = Math.floor((cam.x + look.dx / hl * q.ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * q.ahead) / q.tileM) - q.tiles / 2;
+    const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
+    const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
+    // (drawn smaller, the round field comes back toward the eye so that it still starts a little behind it: kept at its
+    // full distance ahead it began some metres in front of the feet, a patch of tall clumps out ahead that moved with
+    // the eye)
+    const ahead = Math.min(q.ahead, Math.max(0, fade - q.back));
+    const tx = Math.floor((cam.x + look.dx / hl * ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * ahead) / q.tileM) - q.tiles / 2;
     const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
     mid[0] = mx; mid[1] = mz;
     simArr[0] = tx * q.tile; simArr[1] = tz * q.tile; simArr[2] = q.cell; simArr[3] = fade;
     let k = 0;
     for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
       const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
-      if (Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) - q.tileM / 2 > fade) continue;
-      const bits = this._kinds(x0, z0, q.tileM) & [1, 14, 1 << GRASS_KIND][sort];
+      // (round: the clumps and flowers fade out within a circle of radius `fade` round the middle, see wgsl/sim.js)
+      const ex = Math.max(Math.abs(cx - mx) - q.tileM / 2, 0), ez = Math.max(Math.abs(cz - mz) - q.tileM / 2, 0);
+      if (ex * ex + ez * ez > fade * fade) continue;
+      const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
-      const far = Math.hypot(cx - cam.x, cz - cam.z), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
-      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { this._far[k / 2] = far; list[k++] = (j * q.tiles + i) * q.tile * q.tile; list[k++] = kind * 3 + detail; }
+      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
+      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { const off = (j * q.tiles + i) * q.tile * q.tile; this._key[k / 2] = detail * 1e6 + kind * 1e5 + off; list[k++] = off; list[k++] = kind * 3 + detail; }
     }
-    // nearest first: what is near hides what is behind it, and the GPU then skips drawing what is hidden
-    const nT = k / 2, ord = this._ord, tmp = this._tmp;
-    for (let t = 0; t < nT; t++) ord[t] = t;
-    ord.subarray(0, nT).sort((a, b) => this._far[a] - this._far[b]);
-    for (let t = 0; t < nT; t++) { tmp[t * 2] = list[ord[t] * 2]; tmp[t * 2 + 1] = list[ord[t] * 2 + 1]; }
+    // the nearest band first (what is near hides what is behind it, and the GPU then skips drawing what is hidden),
+    // and within a band by kind and place, so that neighbouring tiles of one mesh are drawn as one (see draw)
+    // (an insertion sort: a few hundred tiles at most, nearly in order already, and no garbage)
+    const nT = k / 2, key = this._key, tmp = this._tmp;
+    for (let t = 0; t < nT * 2; t++) tmp[t] = list[t];
+    for (let t = 1; t < nT; t++) {
+      const kk = key[t], a = tmp[t * 2], b = tmp[t * 2 + 1]; let u = t - 1;
+      while (u >= 0 && key[u] > kk) { key[u + 1] = key[u]; tmp[(u + 1) * 2] = tmp[u * 2]; tmp[(u + 1) * 2 + 1] = tmp[u * 2 + 1]; u--; }
+      key[u + 1] = kk; tmp[(u + 1) * 2] = a; tmp[(u + 1) * 2 + 1] = b;
+    }
     list.set(tmp.subarray(0, nT * 2));
     return nT;
   }
@@ -447,6 +563,35 @@ export class Flowers {
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
 
+  // The air in front of every flower and clump that will be drawn this frame (FLOWER_AIR), over the tiles listed in
+  // prepare and only for the sets draw will draw. cur: the cloud history picture made current this frame; desc: the
+  // timer's pass descriptor, or a function that gives it (called only when the pass runs, so the slot is marked used
+  // only then), or undefined.
+  encodeAir(enc, cur, show = { flowers: true, grass: true }, desc) {
+    if (!this.pAir) return;
+    const seen = this._seenTile, tiles = this.airTiles; let any = false;
+    for (let s = 0; s < 3; s++) {
+      const count = s === 0 ? this.count : s === 1 ? this.count2 : this.count3, list = s === 0 ? this.list : s === 1 ? this.list2 : this.list3, q = AIR_SETS[s];
+      this.airN[s] = 0;
+      if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
+      // (a giants' tile is listed once per kind in it: its instances are done once)
+      const per = q.tile * q.tile, base = this.airBase[s] / 4; let n = 0;
+      seen.fill(0, 0, q.tiles * q.tiles);
+      for (let k = 0; k < count; k++) { const off = list[k * 2], t = off / per; if (!seen[t]) { seen[t] = 1; tiles[base + n++] = off; } }
+      this.airN[s] = n; any = true;
+    }
+    if (!any) return;
+    this.engine.device.queue.writeBuffer(this.airTileBuf, 0, tiles);
+    const cp = enc.beginComputePass(typeof desc === 'function' ? desc() : desc);
+    cp.setPipeline(this.pAir); cp.setBindGroup(0, this.bgAirFrame[cur]);
+    for (let s = 0; s < 3; s++) {
+      if (!this.airN[s]) continue;
+      const q = AIR_SETS[s];
+      cp.setBindGroup(1, this.bgAir[s]); cp.dispatchWorkgroups(q.tile * q.tile / 64, this.airN[s]);
+    }
+    cp.end();
+  }
+
   // show: { flowers, grass }: which sets to draw (the benchmark switches them off one at a time to see what each costs)
   draw(pass, show = { flowers: true, grass: true }) {
     this.draws = 0; this.tris = 0;
@@ -454,19 +599,22 @@ export class Flowers {
     pass.setPipeline(this.pipeline);
     pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, 'uint16');
     const sim = this.engine.sim;
-    const sets = [[this.count, this.list, sim.flowerBuf, SMALL], [this.count2, this.list2, sim.giantBuf, GIANT], [this.count3, this.list3, sim.grassBuf, GRASS]];
-    for (const [count, list, buf, q] of sets) {
+    const sets = [[this.count, this.list, sim.flowerBuf, SMALL, 0], [this.count2, this.list2, sim.giantBuf, GIANT, 1], [this.count3, this.list3, sim.grassBuf, GRASS, 2]];
+    for (const [count, list, buf, q, s] of sets) {
       if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
       const per = q.tile * q.tile;
-      pass.setVertexBuffer(1, buf);
+      pass.setVertexBuffer(1, buf); pass.setVertexBuffer(2, this.airBuf[s]);
+      // (neighbouring tiles of one mesh, next to each other in the buffer, are drawn as one)
+      let run = null, first = 0, n = 0;
       for (let k = 0; k < count; k++) {
-        const m = this.mesh[list[k * 2 + 1]];
-        pass.drawIndexed(m.count, per, m.first, m.base, list[k * 2]);
+        const m = this.mesh[list[k * 2 + 1]], off = list[k * 2];
+        if (n && m === run && off === first + n) n += per;
+        else { if (n) { pass.drawIndexed(run.count, n, run.first, run.base, first); this.draws++; } run = m; first = off; n = per; }
         this.tris += m.count / 3 * per;
       }
-      this.draws += count;
+      if (n) { pass.drawIndexed(run.count, n, run.first, run.base, first); this.draws++; }
     }
   }
 
-  destroy() { this.vb?.destroy(); this.ib?.destroy(); }
+  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.airTileBuf?.destroy(); for (const b of this.airBuf || []) b.destroy(); }
 }

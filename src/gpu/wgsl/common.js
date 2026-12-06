@@ -1,5 +1,9 @@
 // WGSL shared by the drawing shaders.
-export const FRAME_FLOATS = 432;
+export const FRAME_FLOATS = 476;
+// How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
+// readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
+// it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
+export const CLOUD_DIP = 190, CLOUD_STORM_DIP = 260, CLOUD_HOLE_DIP = 160;
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -47,7 +51,7 @@ struct Frame {
   // as far as the lift has carried it); fx: x the flash of a bolt 0..1, y 1 when the two holes of space are linked,
   // z 1 when there is any mist; rings of force (x, z, how far out the ring has run (m), how hard 0..1); the holes
   // of space (x, y, z, radius; 0: none; the first is the way in); time bent (x, z, radius, what: 1 slowed, 2 sped up,
-  // 3 turned back, 4 stopped, and how much as the part after the point; 0: none)
+  // 3 turned back, 4 stopped, and how strongly it shows as the part after the point; 0: none)
   bolts : array<vec4f, 4>,
   fogs : array<vec4f, 8>,
   fogY : array<vec4f, 2>,
@@ -64,7 +68,20 @@ struct Frame {
   world : vec4f,        // the window the simulation holds, in the world: its corner x, z (world m); the world's size (m) (0: the
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
-  worldx : array<vec4f, 4>,  // the far world (slots 416..431)
+  worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
+  // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
+  // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
+  // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
+  // levelled), and the radius inside which it is level (m). 3, 4: a clearing: x, z, radius, how much less the fog
+  // hides a metre at its middle. 5: x, y for each bank, the share of a line of sight to the ground that runs above
+  // its fog (0: the eye is in it, or level with it); z, w for each bank, how far its top stands over the eye (m; 0:
+  // the eye is above it). 6: x time bent over a wide area, for the sky's look (which, and how strongly as the part
+  // after the point, as in times; 0: none); y, z for each bank the height of its fog's top near the eye (m; far
+  // below when none). (A bank is always in slot 0 before one is in slot 1.)
+  mist : array<vec4f, 7>,
+  picVP : mat4x4f,           // the main eye's viewProj, through which the clouds' picture is read (slots 460..475): the
+                             // same as viewProj, but in the picture seen through a doorway, drawn from another eye
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
@@ -116,6 +133,11 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
     let head = (1.0 - smoothstep(w, w * 2.0, abs(tx + ty) * 0.7071)) * step(-L * 0.32, tx) * step(tx, w);
     a = max(a, max(shaft, head));
   }
+  // (where a pixel spans far more ground than the mark's own lines, on the edge of a hill against the sky or at the
+  // horizon, its lines would widen to hundreds of metres: a bright jagged line along the horizon through a wide fog.
+  // There it fades out instead)
+  let Rf = max(R, 20.0);
+  a *= 1.0 - smoothstep(min(0.06 * Rf, 30.0), min(0.2 * Rf, 120.0), px);
   return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
 }
 `;
@@ -137,9 +159,12 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   // (so that from high up the sky's haze meets the land's where the land is lost, not a grey strip above it)
   let dip = clamp((F.cam.y - F.air.z) / 24000.0, 0.0, 0.06);
   let up = clamp(dir.y + dip, -0.2, 1.0);
-  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  // (the falls with height, exp(-u0 * k) for k = 5, 6, 7, 9 and 14, are all powers of one exp(-u0), and the sun's
+  // glows pow(s, 3), pow(s, 12) and pow(s, 70) products of squares: the same numbers to float rounding, at two exps)
   let u0 = max(up, 0.0);
-  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - exp(-u0 * 9.0)), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
+  let e1 = exp(-u0); let e2 = e1 * e1; let e4 = e2 * e2; let e5 = e4 * e1; let e7 = e5 * e2;
+  // three colours, so that a warm horizon under a blue sky passes through light, not through grey
+  var c = mix(mix(F.skyHorizon.rgb, F.skyMid.rgb, 1.0 - e5 * e4), F.skyTop.rgb, 1.0 - exp(-u0 * 2.6));
   // below the horizon: the haze lying over the land, as thick as it gets (the same colour the far land fades into),
   // between the horizon's colour and the place's haze colour, and eased in (a sharp change here is a line round the
   // world); the glow toward the sun and the cool away from it below act on it as on the sky
@@ -148,20 +173,21 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   let toward = 0.5 + 0.5 * dot(hz, sz);
   // the haze low down glows warm toward the sun (it throws the light on forward) and stays cooler and bluer away
   // from it, at any height of the sun
-  let band = exp(-u0 * 7.0);
+  let band = e7;
   c *= mix(vec3f(1.0), mix(vec3f(0.86, 0.93, 1.05), vec3f(1.10, 1.02, 0.90), toward * toward), band * 0.8);
   // the sun low: the horizon toward it glows, the far side darkens and cools (the earth's shadow and the band above it)
   let low = 1.0 - smoothstep(0.0, 0.32, F.sunDir.y);
   if (low > 0.0) {
-    let band6 = exp(-u0 * 6.0);
+    let band6 = e4 * e2;
     c += F.sunColor.rgb * low * band6 * toward * toward * 0.30;
     let away = (1.0 - toward) * low;
-    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * exp(-u0 * 14.0) * 0.8);
-    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * exp(-u0 * 5.0) * low;
+    c = mix(c, c * vec3f(0.66, 0.64, 0.82), away * (e7 * e7) * 0.8);
+    c += vec3f(0.10, 0.05, 0.07) * away * smoothstep(0.0, 0.08, u0) * e5 * low;
   }
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
+  let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * (pow(s, 3.0) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + pow(s, 12.0) * (0.16 + 0.10 * low) + pow(s, 70.0) * 0.5);
+  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {
@@ -179,7 +205,7 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
     let t = F.times[i]; if (t.w <= 0.0) { continue; }
     let d = distance(xz, t.xy) / max(t.z, 0.5);
     if (d >= 1.0) { continue; }
-    let what = i32(floor(t.w)); let shown = (0.35 + 0.65 * fract(t.w)) * (1.0 - smoothstep(0.6, 1.0, d));
+    let what = i32(floor(t.w)); let shown = fract(t.w) * (1.0 - smoothstep(0.6, 1.0, d));
     let grey = vec3f(dot(c, vec3f(0.30, 0.59, 0.11)));
     if (what == 1) { c = mix(c, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
     else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
@@ -253,9 +279,10 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
-  let clip = F.viewProj * vec4f(world, 1.0);
+  let clip = F.picVP * vec4f(world, 1.0);
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
+  if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
   let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
   let A = 1.0 - c.a;
@@ -272,7 +299,7 @@ fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
 // Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
 fn cloudShadow(world : vec3f) -> f32 {
   let sd = F.sunDir.xyz;
-  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - 280.0 - max(450.0 * F.sky[4].w, 260.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
+  let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
   let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
   let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
   return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
@@ -294,6 +321,18 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
+}
+// The length of the stretch ta..tb of a line of sight that lies in a round bank of fog (seen from above), each metre
+// counted by how thick the bank is there: 1 in its middle, falling to nothing at its rim as 1 - (distance from the
+// middle / radius)^2. oc: where the line starts, from the bank's middle; d: its direction (both on the ground);
+// a: dot(d, d). A line that misses the bank gets 0. (No branches; the cubes' difference is taken as a product, which
+// keeps its digits where the line is nearly upright and the two are huge.)
+fn bankPath(oc : vec2f, d : vec2f, a : f32, r : f32, ta : f32, tb : f32) -> f32 {
+  let r2 = max(r * r, 1.0); let b = dot(oc, d); let c = dot(oc, oc);
+  let sq = sqrt(max(b * b - a * (c - r2), 0.0));
+  let t0 = clamp((-b - sq) / a, ta, tb); let t1 = clamp((-b + sq) / a, ta, tb);
+  let tc = -b / a; let e0 = t0 - tc; let e1 = t1 - tc;
+  return max((t1 - t0) * (1.0 - (max(c - b * b / a, 0.0) + a * (e1 * e1 + e1 * e0 + e0 * e0) / 3.0) / r2), 0.0);
 }
 // Fog the mist power has laid: banks lying on the ground about fifteen metres deep. How much of the way from the eye
 // to a point runs through each bank (its round shape seen from above, and only the part low enough) dims what is
@@ -317,6 +356,40 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     let e0 = t0 - tc; let e1 = t1 - tc;
     let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
     tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+  }
+  // Mist over a wide area (F.mist): a blanket of fog some tens of metres deep that follows the ground. The line of
+  // sight is taken to come down evenly from the eye's height over the ground to the ground where it ends, so the fog
+  // fills its last part (all of it when the eye is in the fog). Each bank is round, level over its middle and thinning
+  // over its rim (a plain round bank made K times thicker, less K - 1 times the bank inside which that would pass
+  // level); a clearing is a round bank taken out again.
+  if (F.mist[0].w > 0.0) {
+    // (a line of sight that climbs leaves the fog once it has risen past the fog's top over the eye, F.mist[5].z, .w:
+    // so a far ridge seen through a bank is hazed as the sky above it is, not cut out white; the sky's own line ends so)
+    // (and from above the fog, a line coming down enters it no sooner than it has sunk to the fog's top, F.mist[6].y,
+    // .z: a flyer, a bird or smoke over a fogged valley is not fogged as if it stood on the ground. Each start is kept
+    // at most its end: clamp with its low end over its high end is not the same on every GPU)
+    let a = max(dot(rd.xz, rd.xz), 1e-5); let k = F.mist[2];
+    let up = 1.0 / max(rd.y, 0.02); let down = 1.0 / max(-rd.y, 1e-3);
+    let ta0 = max(F.mist[5].x * dist, select(0.0, (ro.y - F.mist[6].y) * down, rd.y < 0.0));
+    let tb0 = max(F.mist[5].y * dist, select(0.0, (ro.y - F.mist[6].z) * down, rd.y < 0.0));
+    let ea = select(dist, min(dist, max(F.mist[5].z, 0.0) * up), rd.y > 0.0); let eb = select(dist, min(dist, max(F.mist[5].w, 0.0) * up), rd.y > 0.0);
+    let ta = min(ta0, ea); let tb = min(tb0, eb);
+    let o0 = ro.xz - F.mist[0].xy; let o1 = ro.xz - F.mist[1].xy;
+    // (the level part only where a bank has one: K is 1 for the whole map's, and that part would be worked out only to
+    // be multiplied by nought. K comes from the uniforms, so the test is the same for every pixel)
+    var w0 = k.x * bankPath(o0, rd.xz, a, F.mist[0].z, ta, ea);
+    if (k.x > 1.0) { w0 -= (k.x - 1.0) * bankPath(o0, rd.xz, a, k.y, ta, ea); }
+    var wide = w0 * F.mist[0].w;
+    if (F.mist[1].w > 0.0) {
+      var w1 = k.z * bankPath(o1, rd.xz, a, F.mist[1].z, tb, eb);
+      if (k.z > 1.0) { w1 -= (k.z - 1.0) * bankPath(o1, rd.xz, a, k.w, tb, eb); }
+      wide += w1 * F.mist[1].w;
+    }
+    if (F.mist[3].w + F.mist[4].w > 0.0) {
+      let tc = min(ta, tb); let ec = max(ea, eb);   // (a clearing may lie in either bank: the widest stretch of the two)
+      wide -= bankPath(ro.xz - F.mist[3].xy, rd.xz, a, F.mist[3].z, tc, ec) * F.mist[3].w + bankPath(ro.xz - F.mist[4].xy, rd.xz, a, F.mist[4].z, tc, ec) * F.mist[4].w;
+    }
+    tau += max(wide, 0.0);
   }
   let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
   return mix(fogC, col, exp(-tau));

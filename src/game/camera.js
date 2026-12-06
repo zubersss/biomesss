@@ -23,6 +23,8 @@ export class FollowCamera {
     this.flyDist = 8;                          // how far back it hangs in flight, m
     this.altitude = 0;                         // height of the eye over the ground under it, m
     this._flying = false; this._level = 0;
+    this.fovScale = 1;                         // the field of view is multiplied by this (the Sword's steadier aim and punch)
+    this.pull = 0;                             // and the eye pulled this much further back, m (the Sword's realm-II intent)
   }
   // The window moved through the world: the eye and what it looks at move with everything else.
   shift(dx, dz) {
@@ -30,6 +32,13 @@ export class FollowCamera {
     if (this._fx !== undefined) { this._fx -= dx; this._fz -= dz; }
   }
   snap(player) { this.yaw = player.yaw; this._fx = player.x; this._fy = player.y; this._fz = player.z; }
+  // Carried through a doorway of space: turned by turn, the point it follows put where the doorway carries it (fx, fy,
+  // fz); how far back it hangs, its pitch and its flight are kept, so the picture goes on as it was (the game calls
+  // update(0, ...) right after, to rebuild the eye and the matrices for this frame).
+  carry(turn, fx, fy, fz) { this.yaw += turn; this._fx = fx; this._fy = fy; this._fz = fz; }
+  // A doorway of space just come out of (wallK: which, in the doorways' array `portals`; -1 none): the eye is not let
+  // behind its plane (where it would look at the doorway's back) while it stands there; main.js sets and clears it.
+  wallK = -1; portals = null;
 
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player, aspect, heightAt) {
@@ -61,7 +70,7 @@ export class FollowCamera {
     const speed = player.airSpeed === undefined ? player.speed : player.airSpeed;
     const far = clamp(0.55 * smoothstep(0, 300, player.altitude || 0) + 0.45 * clamp(speed / 60, 0, 1), 0, 1);
     this.flyDist = damp(this.flyDist, 8 + 22 * far, 1.5, dt);
-    const back = this.dist + (this.flyDist - this.dist) * this.fly;
+    const back = this.dist + (this.flyDist - this.dist) * this.fly + (this.pull || 0);
     const shoulder = 0.55, lift = 0.12 * back * this.fly;      // (in flight the point looked at is raised: the eye is a little above)
     this.tx = this._fx + rx * shoulder; this.ty = this._fy + 1.72 + lift; this.tz = this._fz + rz * shoulder;
     // pull the eye back as far as the ground allows
@@ -72,14 +81,21 @@ export class FollowCamera {
       const d = want * i / steps, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
       if (ey < heightAt(ex, ez) + 0.35 + 0.4 * this.fly) { free = Math.max(0.8, want * (i - 1) / steps); break; }
     }
+    // (and in front of the doorway just come out of: no further back than 0.3 m before its plane)
+    if (this.wallK >= 0 && this.portals) {
+      const p = this.portals, o = this.wallK * 4, nx = Math.sin(p[8 + this.wallK]), nz = -Math.cos(p[8 + this.wallK]);
+      const st = (this.tx - p[o]) * nx + (this.tz - p[o + 1]) * nz, fn = fx * nx + fz * nz;
+      if (fn > 1e-3) free = Math.min(free, Math.max(0.8, (st - 0.3) / fn));
+    }
     this._d = free < this._d ? free : damp(this._d, free, 4, dt);
     this.x = this.tx - fx * this._d; this.y = this.ty - fy * this._d; this.z = this.tz - fz * this._d;
     const ground = heightAt(this.x, this.z), floor = ground + 0.3 + 0.4 * this.fly; if (this.y < floor) this.y = floor;
     this.altitude = this.y - ground;
     // (the camera's own up, so that looking straight down still has a way up in the picture)
     lookAt(this.view, this.x, this.y, this.z, this.x + fx, this.y + fy, this.z + fz, sy * sp, cp, -cy * sp);
-    if (this.zeroToOne) perspectiveZO(this.proj, this.fov, aspect, this.near, this.far, true);
-    else perspectiveNO(this.proj, this.fov, aspect, this.near, this.far);
+    const fov = this.fov * (this.fovScale || 1);
+    if (this.zeroToOne) perspectiveZO(this.proj, fov, aspect, this.near, this.far, true);
+    else perspectiveNO(this.proj, fov, aspect, this.near, this.far);
     mul(this.viewProj, this.proj, this.view);
     invert(this.invViewProj, this.viewProj);
     this._findAim(heightAt, flying ? this.altitude : 0);

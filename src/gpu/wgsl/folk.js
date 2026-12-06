@@ -1098,7 +1098,11 @@ fn canon(style : i32) -> vec3f {
   var o : HOut;
   let style = i32(h1.w + 0.5); let own = i32(a.y + 100.5) - 100; let part = i32(a.x + 0.5); let zone = i32(a.z + 0.5);
   let dist = distance(F.cam.xyz, h0.xyz);
-  if ((own >= 0 && own != style) || dist > 1500.0) { o.pos = hidden(); return o; }
+  // (an awake village's houses: villages wake and sleep by the distance across the land (1100 / 1500 m from the player,
+  // to the village's middle), and asleep ones are drawn as far houses; so the cut is across the land too, with room
+  // for a house standing off its village's middle and the eye behind the player: seen from high up, no hole is left in
+  // the ring of far houses)
+  if ((own >= 0 && own != style) || length(h0.xz - F.cam.xz) > 1800.0) { o.pos = hidden(); return o; }
   let W = max(h1.x, 0.5); let D = max(h1.y, 0.5); let Hw = max(h1.z, 0.3);
   let seed = h2.x; let dmg = clamp(h2.y, 0.0, 1.0);
   let d1 = smoothstep(0.05, 0.6, dmg); let d2 = smoothstep(0.5, 1.0, dmg);
@@ -1351,30 +1355,55 @@ struct SOut {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Soft dark blobs on the ground under creatures (round) and houses (a rounded rectangle), lying over the land's
-// own height so they follow a slope. Instance: x, z, -, yaw | half length (along yaw), half width, darkness, shape.
+// own height so they follow a slope (vertices 0-53), and the shadow each casts away from the sun (54-107: the same
+// shape drawn out along the sun's way by the caster's height). Instance: x, z, the caster's height (m), yaw | half
+// length (along yaw), half width, darkness, shape (0 round, 1 a rounded rectangle).
 export const SHADOWS = /* wgsl */`
 ${HEAD}
-struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec2f }
+struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) k : vec4f, @location(2) t : f32 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> BOut {
   var o : BOut;
-  let qd = vid / 6u; let cr = vid % 6u;
+  let thrown = vid >= 54u;
+  let qd = (vid % 54u) / 6u; let cr = vid % 6u;
   var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
   let ij = vec2u(qd % 3u, qd / 3u) + off[cr];
   let uv = vec2f(ij) / 3.0 * 2.0 - 1.0;
   let lx = uv.x * s1.y; let lz = uv.y * s1.x;
   let c = cos(s0.w); let s = sin(s0.w);
-  let xz = vec2f(s0.x + c * lx - s * lz, s0.y + s * lx + c * lz);
+  let rel = vec2f(c * lx - s * lz, s * lx + c * lz);
+  var xz = s0.xy + rel;
+  var dark = s1.z; var t = 0.0;
+  if (thrown) {
+    // the shadow it casts: the footprint drawn out away from the sun, by as much as it stands tall (at most three times
+    // that, the sun low); none with the sun near the horizon, nor where the caster already stands in the land's or a
+    // cloud's shadow (that would be dark twice over)
+    let sd = F.sunDir.xyz; let h = s0.z;
+    let foot = vec3f(s0.x, fieldBilinear(tH, s0.xy).x + 0.3, s0.y);
+    let strength = smoothstep(0.05, 0.3, sd.y) * landLit(foot) * cloudShadow(foot);
+    dark = min(s1.z * 1.5, 0.55) * strength;
+    if (dark < 0.01 || h < 0.05) { o.pos = hidden(); return o; }
+    var sv = -sd.xz / max(sd.y, 0.25) * h;
+    let L = length(sv); if (L > 3.0 * h) { sv *= 3.0 * h / L; }
+    // (t: 0 on the side toward the sun, 1 on the far side; the vertices move by that share of the way)
+    let away = sv / max(length(sv), 1e-4);
+    let reach = s1.y * abs(c * away.x + s * away.y) + s1.x * abs(-s * away.x + c * away.y);
+    t = clamp(0.5 + 0.5 * dot(rel, away) / max(reach, 1e-3), 0.0, 1.0);
+    xz += sv * t;
+  }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = F.viewProj * vec4f(xz.x, gy + 0.04, xz.y, 1.0);
+  o.pos = F.viewProj * vec4f(xz.x, gy + select(0.04, 0.06, thrown), xz.y, 1.0);
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
-  o.uv = uv; o.k = s1.zw;
+  o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
 }
 @fragment fn fs(v : BOut) -> @location(0) vec4f {
   var r = length(v.uv);
   if (v.k.y > 0.5) { let a = abs(v.uv); r = pow(pow(a.x, 4.0) + pow(a.y, 4.0), 0.25); }
-  let k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
-  let a = v.k.x * k * k;
+  var k = 1.0 - smoothstep(select(0.15, 0.55, v.k.y > 0.5), 1.0, r);
+  k *= k;
+  // (a cast shadow: a firmer edge, paler toward its far end)
+  if (v.k.z > 0.5) { k = (1.0 - smoothstep(select(0.5, 0.75, v.k.y > 0.5), 1.0, r)) * (1.0 - 0.4 * v.t); }
+  let a = v.k.x * k;
   return vec4f(0.0, 0.0, 0.0, a);
 }
 `;
@@ -1499,7 +1528,8 @@ struct FOut {
   let gy = groundY(h0.xz);
   // far off: larger, so it stays a few pixels across; and its walls go deeper (the land is drawn coarsely there)
   let px = max(W, D) / max(dist * F.misc.w, 1e-4);
-  let grow = clamp(3.0 / px, 1.0, 3.0);
+  // (h2.w: 1, or less over the last of the governor's reach for far houses, where they shrink away into the ground)
+  let grow = clamp(3.0 / px, 1.0, 3.0) * h2.w;
   let found = 1.0 + dist * 0.004;
   var q = vec3f(0.0);
   if (part == 0) { q = vec3f(a.x * W * 0.5, select(-found, Hw, a.y > 0.5), a.z * D * 0.5); }
@@ -1548,14 +1578,19 @@ struct FOut {
 
 // What lies on the land round a village: trodden ground, paths and roads, fields of wheat, green crops and ploughed
 // earth, pastures, kitchen gardens, paddocks in the snow, green gardens by desert water. Each is a rectangle laid on
-// the land (a grid of 2 x 8 cells following its heights), soft at its edges, drawn over the land (after it; no
-// depth written). Rows and furrows fade out where they would be finer than a pixel; the dark line round a field
+// the land (a grid of cells following its heights: 2 x 8 far off, 6 x 24 for fields within about 400 m, FIELDS_NEAR),
+// soft at its edges, drawn over the land (after it; no depth written). A long path near the eye comes as several
+// pieces of one rectangle (g2: the stretch along it that this piece covers), so its cells stay short enough to follow
+// the land, and the pieces meet with no seam: each works out its look in the whole rectangle's own coordinates. Rows and furrows fade out where they would be finer than a pixel; the dark line round a field
 // (its hedge, ditch or fence) and a road are kept at least about a pixel wide, so from the air the fields show as a
 // patchwork and the roads as lines. Instance: x, z, yaw, kind (0 path or road, 1 wheat, 2 green crop, 3 ploughed,
 // 4 pasture, 5 kitchen garden, 6 trodden yard, 7 paddock, 8 desert garden) | half length (along yaw), half width,
-// its own number, how strongly 0..1
-export const FIELDS = /* wgsl */`
+// its own number, how strongly 0..1 | the stretch along it this piece covers (from, to: -half length..half length), -, -
+// (The game's rows, engine.folk.ground, have only the first two parts: FolkDraw.prepare adds the third.)
+const fieldsWgsl = (gx, gy) => /* wgsl */`
 ${VILLAGE_HEAD}
+const GX = ${gx}u;                                 // (cells across)
+const GY = ${gy}u;                                 // (cells along)
 struct GOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -1564,12 +1599,12 @@ struct GOut {
   @location(3) @interpolate(flat) k2 : vec4f,     // strength, metres per pixel there, sunlit, -
   @location(4) nrm : vec3f,
 }
-@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f) -> GOut {
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) g0 : vec4f, @location(1) g1 : vec4f, @location(2) g2 : vec4f) -> GOut {
   var o : GOut;
   let qd = vid / 6u; let cr = vid % 6u;
   var off = array<vec2u, 6>(vec2u(0u, 0u), vec2u(1u, 0u), vec2u(1u, 1u), vec2u(0u, 0u), vec2u(1u, 1u), vec2u(0u, 1u));
-  let ij = vec2u(qd % 2u, qd / 2u) + off[cr];
-  let uv = vec2f(f32(ij.x) - 1.0, f32(ij.y) / 4.0 - 1.0);       // across -1..1, along -1..1
+  let ij = vec2u(qd % GX, qd / GX) + off[cr];
+  let uv = vec2f(f32(ij.x) / f32(GX) * 2.0 - 1.0, f32(ij.y) / f32(GY));       // across -1..1, along 0..1 (of this piece)
   let c = cos(g0.z); let s = sin(g0.z);
   let mid = vec3f(g0.x, F.cam.y, g0.y);
   let dist = max(distance(F.cam.xyz, mid) - g1.x, 1.0);
@@ -1580,7 +1615,9 @@ struct GOut {
   let kind = i32(g0.w + 0.5);
   var strength = g1.w;
   if (kind == 0) { let want = max(hw, mpp * 0.7); strength *= clamp(hw / want, 0.25, 1.0); hw = want; }
-  let al = uv.y * (hl + rim); let ac = uv.x * (hw + rim);
+  // (the rim only at the rectangle's own ends, not where one piece meets the next)
+  let a0 = select(g2.x, -hl - rim, g2.x <= 0.01 - hl); let a1 = select(g2.y, hl + rim, g2.y >= hl - 0.01);
+  let al = mix(a0, a1, uv.y); let ac = uv.x * (hw + rim);
   let xz = vec2f(g0.x + c * al - s * ac, g0.y + s * al + c * ac);
   let y = groundY(xz);
   // the land's slope (lit as the land is); far off the light on a slope hardly shows, and it is not worth the reads
@@ -1605,7 +1642,9 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
 }
 @fragment fn fs(v : GOut) -> @location(0) vec4f {
   let kind = i32(v.k.x + 0.5); let hl = v.k.y; let hw = v.k.z; let seed = v.k.w;
-  let mpp = max(v.k2.y, fwidth(v.loc.x));
+  // (a pixel's footprint both ways: the rows run along the field and vary across it, and seen end on their footprint
+  // across is what matters; along alone they shimmered when flying over)
+  let mpp = max(v.k2.y, max(fwidth(v.loc.x), fwidth(v.loc.y)));
   let place = i32(U.info.x + 0.5);
   // the edge: how far inside the rectangle (m)
   let inside = min(hl - abs(v.loc.x), hw - abs(v.loc.y));
@@ -1678,6 +1717,8 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
 }
 `;
 
+export const FIELDS = fieldsWgsl(2, 8), FIELDS_NEAR = fieldsWgsl(6, 24);
+
 // Fences round pastures, gardens and paddocks (near only): a post at the start of each span and two rails along
 // it, weathered wood. Instance: ax, az, bx, bz | height, -, -, -
 export const FENCES = /* wgsl */`
@@ -1745,8 +1786,11 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let c = off[cr];
   let t = (f32(seg) + c.y) / f32(SEGS);
   let size = s1.y;
-  let H = 42.0 * size * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   let foot = vec3f(s0.x, groundY(s0.xy) + s0.z, s0.y);
+  // near, a wisp some 26 m tall (wood smoke thins out within a few house heights); from 150 m on it grows back to the
+  // 42 m column that marks a village from afar
+  let Hn = mix(26.0, 42.0, smoothstep(150.0, 1000.0, distance(F.cam.xyz, foot))) * size;
+  let H = Hn * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
   let ws = F.wind.z;
   let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 6.0, 0.12, 2.5);
@@ -1782,7 +1826,11 @@ fn sNoise(p : vec2f) -> f32 {
   let puff = sNoise(q) * 0.6 + sNoise(q * 2.3 + 5.1) * 0.4;
   let across = 1.0 - smoothstep(0.15 + 0.45 * puff, 1.0, abs(x));
   let along = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.25 + 0.3 * puff, 1.0, t));
-  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * 0.6 * clamp(v.k.x, 0.0, 1.0);
+  // (near it thins out faster as it rises, a wisp rather than a pillar, but stays plain to see low down: smoke is a
+  // sign of life in a village)
+  let dist = distance(F.cam.xyz, v.world); let near = 1.0 - smoothstep(150.0, 1000.0, dist);
+  var a = across * along * smoothstep(0.2, 0.75, puff + 0.3 - 0.3 * t) * mix(0.6, 0.75, near) * clamp(v.k.x, 0.0, 1.0);
+  a *= 1.0 - near * 0.4 * smoothstep(0.3, 0.95, t);
   // (widened far off: fainter by as much, but not below a half, so it still shows)
   a *= mix(0.5, 1.0, clamp(v.k.z, 0.0, 1.0));
   if (a < 0.004) { discard; }
@@ -1792,7 +1840,152 @@ fn sNoise(p : vec2f) -> f32 {
   let base = mix(vec3f(0.62, 0.65, 0.72), vec3f(0.82, 0.83, 0.86), t);
   let sun = mix(F.sunColor.rgb, vec3f(dot(F.sunColor.rgb, vec3f(0.333))), 0.5) * F.sunColor.a;   // (half its warmth: smoke greys the light)
   var col = base * (sun * (0.35 + 0.45 * fwd) * v.k.w + F.skyTop.rgb * 0.6 + vec3f(0.08));
-  col = airBetween(col, v.world, view, distance(F.cam.xyz, v.world));
+  // (toward its top it takes the colour of the air it is thinning into)
+  col = mix(col, airColor(view), 0.25 * t * t);
+  col = airBetween(col, v.world, view, dist);
   return vec4f(col * a, a);
 }
 `;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The cut twins (the Sword, sword-things; DESIGN.md 9.2): the same shaders, made at load, for the halves of what the
+// Sword cut. Each takes one plane (people) or two (the rest) at the end of its row, in the body's own frame before its
+// whole-body turn (people: before the pose's pitch, roll and lunge; animals: after rearing; houses: their frame
+// before the yaw; thrown things: their frame along the shaft). The far side of each plane is discarded, exactly, per
+// pixel; with nothing culled, the inside of what is left shows through the opening, and those faces are painted flat
+// and pale (the cloth, the coat, the wood: no blood) and lit by the plane's normal, so the cut reads as a flat face.
+// Beyond the test, one change is made to the animals' text: their whole-body turn takes the row's 8 and 9 as a roll
+// and a pitch (radians) about the middle, so a half can lie any way; its legs keep the standing pose it was cut in.
+// A plane of (0, 0, 0, 1) discards everything (the warm-up's instance).
+function must(text, from, to, label) {
+  const n = text.split(from).length - 1;
+  if (n !== 1) throw new Error(`folk cut twin (${label}): expected one "${from.slice(0, 60)}", found ${n}`);
+  return text.replace(from, () => to);
+}
+// (where on the body, its own frame before the turn; the plane, keeping n.p + w < 0; the second plane, 0: none; the
+// planes' normals, world. People have one plane only.)
+const cutOut = (at, two) => `
+  @location(${at}) cutp : vec3f,
+  @location(${at + 1}) @interpolate(flat) cut : vec4f,
+  @location(${at + 2}) @interpolate(flat) cutN : vec3f,${two ? `
+  @location(${at + 3}) @interpolate(flat) cut2 : vec4f,
+  @location(${at + 4}) @interpolate(flat) cutN2 : vec3f,` : ''}
+}`;
+// the test, and the cut face: albedo of the face where this pixel shows the inside (back), else nothing
+const CUT_FS = /* wgsl */`
+  let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
+  let two = dot(v.cut2, v.cut2) > 0.0;
+  let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, two);
+  if (cd1 > 0.0 || cd2 > 0.0) { discard; }
+  let faceN = normalize(select(v.cutN, v.cutN2, two && abs(cd2) < abs(cd1)));`;
+const CUT_FS1 = /* wgsl */`
+  if (dot(v.cut.xyz, v.cutp) + v.cut.w > 0.0) { discard; }
+  let faceN = normalize(v.cutN);`;
+function cutCreatures(text, label, people) {
+  let t = text;
+  // the output: the body point and the planes
+  if (people) t = must(t, `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows\n}`,
+    `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows${cutOut(11, false)}`, label);
+  else t = must(t, `  @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)\n}`,
+    `  @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)${cutOut(9, true)}`, label);
+  if (people) {
+    t = must(t, `@location(14) i11 : vec4f) -> PVOut {`, `@location(14) i11 : vec4f, @location(15) cutA : vec4f) -> PVOut {`, label);
+    t = must(t, `  // the whole body: knocked over, tumbling, lunging, getting up\n  lp = rotX(rotZ(lp, i3.y), i3.x)`,
+      `  o.cutp = lp; o.cut = cutA; o.cutN = toWorld(rotX(rotZ(cutA.xyz, i3.y), i3.x), i0.w);
+  // the whole body: knocked over, tumbling, lunging, getting up\n  lp = rotX(rotZ(lp, i3.y), i3.x)`, label);
+    t = must(t, `@fragment fn fs(v : PVOut) -> @location(0) vec4f {`, `@fragment fn fs(v : PVOut, @builtin(front_facing) ff : bool) -> @location(0) vec4f {${CUT_FS1}
+  if (!ff) { return vec4f(shadeLit(mix(v.colA, vec3f(0.86, 0.82, 0.75), 0.55), faceN, v.world, v.lu.x, 0.02, vec3f(0.0)), 1.0); }`, label);
+  } else {
+    t = must(t, `@location(8) c5 : vec4f) -> CVOut {`, `@location(8) c5 : vec4f, @location(9) cutA : vec4f, @location(10) cutB : vec4f) -> CVOut {`, label);
+    t = must(t, `  let tilt = clamp(c2.x, 0.0, 1.0);`, `  let tilt = 0.0;`, label);
+    const turn = label === 'animals'
+      ? `  // knocked over: onto its side (the spine stays over its place); tumbling: about its middle
+  let mid = vec3f(0.0, B.w, 0.0);
+  let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
+  lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
+  lp.y -= (B.w - B.z * 0.5) * (1.0 - cos(fall));
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);`
+      : `  // knocked over: onto its side; tumbling about its middle
+  let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
+  lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
+  lp.y -= (mid.y - 0.07) * (1.0 - cos(fall));
+  lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);`;
+    t = must(t, turn, `  o.cutp = lp; o.cut = cutA; o.cut2 = cutB;
+  o.cutN = toWorld(rotX(rotZ(cutA.xyz, c2.x), c2.y), c0.w); o.cutN2 = toWorld(rotX(rotZ(cutB.xyz, c2.x), c2.y), c0.w);
+  // (a half: rolled by the row's 8 and pitched by its 9, radians, about its middle)
+  ${label === 'animals' ? 'let mid = vec3f(0.0, B.w, 0.0);\n  ' : ''}lp = mid + rotX(rotZ(lp - mid, c2.x), c2.y); ln = rotX(rotZ(ln, c2.x), c2.y);`, label);
+    t = must(t, `@fragment fn fs(v : CVOut) -> @location(0) vec4f {`, `@fragment fn fs(v : CVOut, @builtin(front_facing) ff : bool) -> @location(0) vec4f {${CUT_FS}
+  if (!ff) { return vec4f(shadeLit(mix(v.colA, vec3f(0.84, 0.78, 0.70), 0.6), faceN, v.world, v.lu.x, 0.02, vec3f(0.0)), 1.0); }`, label);
+  }
+  return t;
+}
+export const PEOPLE_CUT = cutCreatures(PEOPLE, 'people', true);
+export const BEASTS_CUT = cutCreatures(BEASTS, 'animals', false);
+export const SMALL_CUT = cutCreatures(SMALL, 'small', false);
+function cutHouses(text) {
+  let t = text;
+  const label = 'houses';
+  t = must(t, `  @location(5) lit : f32,\n}`, `  @location(5) lit : f32,
+  @location(6) cutp : vec3f,
+  @location(7) @interpolate(flat) cut : vec4f,
+  @location(8) @interpolate(flat) cut2 : vec4f,
+  @location(9) @interpolate(flat) cutN : vec3f,
+  @location(10) @interpolate(flat) cutN2 : vec3f,
+}`, label);
+  t = must(t, `@location(5) h3 : vec4f) -> HOut {`, `@location(5) h3 : vec4f, @location(6) cutA : vec4f, @location(7) cutB : vec4f) -> HOut {`, label);
+  t = must(t, `  let wpos = h0.xyz + toWorld(q, h0.w);`, `  o.cutp = q; o.cut = cutA; o.cut2 = cutB; o.cutN = toWorld(cutA.xyz, h0.w); o.cutN2 = toWorld(cutB.xyz, h0.w);
+  let wpos = h0.xyz + toWorld(q, h0.w);`, label);
+  // The inside shows where the eye, on the side a plane took away, looks through the opening it left: the line of
+  // sight crosses that plane within the house (its walls and its roof's slope), and the face it meets turns its back
+  // on the house's middle (a house's faces are not wound one way). Elsewhere the half is drawn as the house it was:
+  // the eye on the kept side sees only the outside. (Deciding by the middle alone painted a half's outer roof by the
+  // ridge with the cut face's colour, above a bowed line, whenever the eye was lower than the ridge: look-1.)
+  t = must(t, `@fragment fn fs(v : HOut) -> @location(0) vec4f {`, `// the top of the house's solid at (x, z) of its own frame: the walls' height, under a pitched roof the slope's
+fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32) -> f32 {
+  if (style == 1) { return Hw + 2.8 * D / 5.0 * (1.0 - 2.0 * abs(p.z) / D); }
+  if (style == 2) { return Hw + 2.1 * D / 5.5 * (1.0 - 2.0 * abs(p.z) / D); }
+  if (style == 3) { return Hw + 3.3 * W / 9.0 * (1.0 - 2.0 * abs(p.x) / W); }
+  if (style == 5) { return Hw + 1.5 * W / 5.5 * (1.0 - 2.0 * length(p.xz) / W); }
+  return Hw;
+}
+// is the pixel at p (the eye at e, both in the house's frame) seen through the opening the plane pl left?
+fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, dims : vec4f) -> bool {
+  let de = dot(pl.xyz, e) + pl.w;
+  if (de <= 0.0) { return false; }
+  let x = mix(e, p, de / max(de - (dot(pl.xyz, p) + pl.w), 1e-5));
+  if (dot(other, other) > 0.0 && dot(other.xyz, x) + other.w > 0.0) { return false; }
+  let W = max(dims.x, 0.5); let D = max(dims.y, 0.5);
+  return abs(x.x) < W * 0.5 + 0.05 && abs(x.z) < D * 0.5 + 0.05 && x.y < cutRoofTop(style, x, W, D, max(dims.z, 0.3));
+}
+@fragment fn fs(v : HOut) -> @location(0) vec4f {`, label);
+  t = must(t, `  if (dot(n, toEye) < 0.0) { n = -n; }\n  let style = i32(v.info.x + 0.5);`, `  if (dot(n, toEye) < 0.0) { n = -n; }${CUT_FS}
+  {
+    let cs = i32(v.info.x + 0.5); let eye = v.cutp + toLocal(toEye, v.dims.w);
+    let mid = vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5));
+    let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims);
+    let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims);
+    if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) { return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), normalize(select(v.cutN, v.cutN2, s2 && !s1)), v.world, v.lit, 0.02, vec3f(0.0)), 1.0); }
+  }
+  let style = i32(v.info.x + 0.5);`, label);
+  return t;
+}
+export const HOUSES_CUT = cutHouses(HOUSES);
+function cutShots(text) {
+  let t = text;
+  const label = 'shots';
+  t = must(t, `  @location(3) @interpolate(flat) vis : f32,\n}`, `  @location(3) @interpolate(flat) vis : f32,
+  @location(4) cutp : vec3f,
+  @location(5) @interpolate(flat) cut : vec4f,
+  @location(6) @interpolate(flat) cut2 : vec4f,
+  @location(7) @interpolate(flat) cutN : vec3f,
+  @location(8) @interpolate(flat) cutN2 : vec3f,
+}`, label);
+  t = must(t, `@location(4) s1 : vec4f) -> SOut {`, `@location(4) s1 : vec4f, @location(5) cutA : vec4f, @location(6) cutB : vec4f) -> SOut {`, label);
+  t = must(t, `  let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;`, `  o.cutp = q; o.cut = cutA; o.cut2 = cutB;
+  o.cutN = X * cutA.x + Y * cutA.y + Z * cutA.z; o.cutN2 = X * cutB.x + Y * cutB.y + Z * cutB.z;
+  let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;`, label);
+  t = must(t, `@fragment fn fs(v : SOut) -> @location(0) vec4f {`, `@fragment fn fs(v : SOut) -> @location(0) vec4f {${CUT_FS}
+  if (dot(v.nrm, F.cam.xyz - v.world) < 0.0 && v.col.w < 0.5) { return vec4f(shadeLit(mix(v.col.rgb, vec3f(0.8, 0.72, 0.58), 0.5), faceN, v.world, 1.0, 0.02, vec3f(0.0)), 1.0); }`, label);
+  return t;
+}
+export const SHOTS_CUT = cutShots(SHOTS);

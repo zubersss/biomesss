@@ -1,0 +1,29 @@
+You are the implementing session for the work package `wide-mist-time` of biomesss, round 5. Read
+tools/workflows/r5-prompts/common.txt first (the owner's words, who owns what, the rules), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-wide-mist-time.
+
+Goal: the Mist and the Time power reach the whole map, and are worth using there.
+
+Mist (src/game/powers.js, `i === MIST`; the puffs: FOG, _puff, this.fog):
+- Today: at most 8 puffs, each at most 90 m wide, 30 s of life. Wide, the fog must lie over the area, up to the
+  whole map: at full the world stands in thick fog (sight down to some tens of metres), thinner at the low end, and
+  it lifts again after it is let go, about as the puffs do. Decide how: more or larger puffs, or a fog level in the
+  air that the picture's haze reads (cheaper, and it has no rim), or both (puffs near, a level far). Whatever it is,
+  it must still do what the header of powers.js says mist does as far as it can be afforded: ride the wind, be torn
+  thin by a gale, burnt off by strong heat, frozen out by ice, lifted, pressed down, drawn in.
+- Slid (Fog bank): wide, a bank that drifts that way across the area. Tapped: wide, a fog that comes and goes.
+Time (`i === TIME`; kind 16; modes 0 slow, 1 fast forward, 2 rewind, 3 stopped):
+- Wide, up to the whole map: all of the window runs slow, fast, backward, or stands still. Check everything time
+  reaches (the header lists it: bolts, taps, rings, winds let go, the black hole, the portals; and the simulation's
+  fields, the plants' sway, the rain, the folk and animals) behaves over the whole map as it does in a small bubble.
+- Rewind over the whole map draws everything back to how it was built: check what it costs when every cell is in
+  it, and that it ends cleanly (the land as built, the marks healed: time already heals the clouds' marks, kind 16
+  in engine._cloudEdits).
+- The picture: a small bubble shows its rim; the whole map has none: make the changed time readable all the same
+  (the hint, a tint or what the small bubble already does), without a new full-screen pass.
+
+You own: the MIST and TIME branches of src/game/powers.js (held, slid, tapped), the puffs, `WIDE[MIST]`,
+`WIDE[TIME]`, their lines in tools/tests/powers.test.mjs, and what the simulation, the engine and the shaders need
+for the wide forms (only what these two powers need).
+Do not touch: the other powers' branches; the clouds' shaders (src/gpu/wgsl/clouds.js).

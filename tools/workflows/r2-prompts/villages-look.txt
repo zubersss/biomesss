@@ -1,0 +1,16 @@
+You are the implementing session for the work package `villages-look` of biomesss, round 2 (quality, size L). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-villages-look (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `villages-look`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Make villages read right from near and from the air: whole fields with no missing strips or crawling rows (look-2), wisps of smoke instead of pillars (look-3), houses and people that cast sun-directed shadows (look-6), and a frustum cull for folk rows (gpu-11's better fix). Also fold in the folk housekeeping (sim-7, integration-3) and fix the flaky villages-view test.
+
+Findings: look-2, look-3, look-6, gpu-11, sim-7, integration-3. Expected gain: In flight about 0.02-0.05 ms less, from the frustum cull. Near smoking villages, 0-0.05 ms less blended fill. Near villages, +0.02-0.06 ms for the fine field grid, owned by the far knob. Shadows cost about 0. About 5-10 kB less garbage per frame. Look: whole fields, wisps instead of pillars, and houses and people that stand on the ground.
+
+Files you own: src/gpu/folk.js; src/gpu/wgsl/folk.js; src/game/folk.js; tools/tests/villages-view.js; notes/villages-look.md.
+Do not touch: the ground-row contract: GROUND_FLOATS = 8; the field order (x, z, yaw, kind | halfLen, halfWidth, seed, strength); the kind codes as documented at src/gpu/wgsl/folk.js 1559-1560; MAX_GROUND; the names engine.folk.ground and nGround; and what _fillVillages writes into that array (cut pieces go into the near buffer only); src/gpu/engine.js, src/main.js; src/gpu/wgsl/painted.js (LAND_WGSL is imported, not edited); src/gpu/terrainlod.js (read _planes only).
+Interfaces: Keeps the engine.folk.ground and nGround contract for village-grass (above). Reads engine.farFolk (the far knob, 0..2) for the near-field grid, and engine.lod._planes for the frustum test. Any new GPU object is destroyed in FolkDraw.destroy (lifecycle's leak check enforces this).
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/villages-look.md, merge the development branch before reporting, and stay available for the review.

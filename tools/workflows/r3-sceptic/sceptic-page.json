@@ -1,0 +1,70 @@
+{
+ "lens": "page",
+ "verdicts": [
+  {
+   "id": "page-1",
+   "refuted": false,
+   "severity": "high",
+   "reason": "Reproduced. The desert start is (734,2236) in the home window, which is -802/+700 m from its middle. wanted() (stream.js 59-63) gives (-384,+384) and then (-384,0). Node move-harness with a diagonal pattern on the desert: the diagonal move is 150 writeTexture / 31.6 MB, the straight one 75 / 15.8 MB, 49 GPU copies each, and --check is byte-identical. BUT both proposed fixes change the cloud height. makeCloudGround (cloudground.js 45-52) pins the desert's cloud ground (fixed, k=0, spread 134 m) to the exact ground mean of the meta.home window when the place loads there: 51.995 m today, and the clouds stay there after the moves. With an offset load (meta.home kept, W.x0 != home) it takes the coarse box: 66.65 m (+14.7 m). With meta.home moved to [8448,9984] it takes the exact mean of the new window: 79.01 m (+27.0 m). An offset-built window equals the home build on their overlap, byte for byte (ground, layers, soil, paint, damp), so the land itself is consistent. The bench script is safe: its coordinates are window-relative and bench.shift (bench.js 189) already moves them. The desert Quick check still moves 4 times after the fix (5 today): its teleport to the dunes (1500,1420) makes a diagonal move either way.",
+   "better_fix": "Keep meta.home: it anchors the clouds, tools/horizon.mjs and lod.test. Add a load offset, e.g. meta.open=[-768,768], applied only in loadMap (build homeView+open; map.world x0/z0 = home+open). In main.js play, subtract it from meta.start; the bench script goes through bench.shift(open) at start; folk.origin follows map.world. Pin the cloud figure: meta.cloudGround=51.99542111946104, used by makeCloudGround when W.x0 != home, plus a node test that rebuilds the home window and asserts the figure. Acceptance: move-harness-style byte compare of the offset-loaded window against the window after today's two moves; home village at the same world spot (villages-view); cloud-base.js unchanged; desert start picture by eye. Do not ask for pixel-identical: today half of the start window is tile strips that never ran the load settle, so the settled sand will differ slightly.",
+   "phone_gain": "Every desert visit loses, in its first 2 s: one diagonal move frame (32-44 ms of page work, about 1.0x on the phone by the auditor's build-222 calibration), one straight move (17-28 ms), two prepare frames (7-10 ms) and two sets of about 230 MB of GPU copies (phone ms unknown until the 'move copies' line)."
+  },
+  {
+   "id": "page-2",
+   "refuted": true,
+   "severity": "medium",
+   "reason": "The problem is real, but the fix makes it worse on a GPU-bound phone. Every move, straight or diagonal, makes the same 49 whole-field copies (about 230 MB; mh.mjs shows 49 for both). Splitting doubles the number of moves. Model of followWindow at 30 fps, 77 m/s, heading 45, 2 min: today 16 moves (all diagonal); split, 32 straight. Uploads are the same in total (16x31.6 = 32x15.8 MB), prepares about the same (34 vs 33), but there are 16 more full GPU copy frames. The real waste is the target change: with the prairie's 24 m start offset, 17 of 34 prepares (and their ahead work) are thrown away at 45 degrees. At headings of 10-30 degrees there are 1-5 target changes and 1-5 diagonal moves.",
+   "better_fix": "Keep diagonal moves. (a) Do page-3, so a diagonal's 31.6 MB upload is spread ahead like a straight one's. (b) Stop the target changes by predicting the target: in followWindow, take wanted() at the position about 1.5 s ahead (player.x + vx*1.5) for the second axis, or with a ~120 m lookahead on an axis whose velocity points outward. The diagonal job then starts at once, with one prepare and one copy set. (c) page-4 makes any leftover target change cheap.",
+   "phone_gain": "(b) saves one prepare (5-14 ms of page work) plus part of an ahead job per diagonal move in flight near 45 degrees. With page-3, the diagonal move frame falls to about 5 ms, the same as a straight one. The split as written would add about 230 MB of GPU copies per diagonal."
+  },
+  {
+   "id": "page-3",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed. sim.shift (sim.js 494+) writes every strip with writeTexture into oth after enc1 is submitted. In the container's Chrome (wt.cjs), 15.7 MB in 60 writeTexture calls takes 21.4 ms of page time cold and 6-14 ms warm. Staged the same way: writeBuffer at 2 MB a frame costs <=1.0 ms per frame, and on the move frame 60 copyBufferToTexture calls take 0.1-1.6 ms. Node's mock memcpy shows only a 7.7-13.4 ms move frame, which matches the auditor's point that the GPU channel makes the difference.",
+   "better_fix": "One staging GPUBuffer instead of staging textures per format. copyBufferToTexture works for any format, and the pieces are already rectangles. Best is MAP_WRITE|COPY_SRC, filled directly by _rect through the mapped range in shiftAhead (no extra memcpy), then unmapped and re-mapped after the move. Pad rows to 256 bytes (the r8/rg8 and half-size C/K fields). Encode the copies in enc1 after the 'moved' copy into oth and after scratch->still. _restore's writes stay after enc1's submit, as now, so restores still win. 32 MB covers a diagonal, about +9 % of the phone's ~345 MB of GPU memory (phone.md); or 16 MB and plain writes for a diagonal's second strip. move-harness's mock keeps the contents of buffers <=4 KB only: extend it so --check compares the staged bytes. Do the ground-kinds strip and 'plants places' (0.3-1 MB) last.",
+   "phone_gain": "About 15-20 ms of page work off every move frame (straight 17-28 ms down to about 5 ms), 30+ ms off a diagonal. The GPU still does the same upload, now on ahead frames."
+  },
+  {
+   "id": "page-4",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed. prepare runs movePlants in one go. In node, movePlants takes 11.7 ms cold and 3.6-4.4 ms warm on the snow (70,074 plants), 12.6 cold and 4.5-5.3 warm on the desert. mh.mjs prepare frames on the desert: 7-16 ms (noisy container). shiftAhead checks `until` only after each 32k-cell piece, so a slice overshoots by one piece (node max 2.4-4.3 ms). I tried a closure-free movePlants: byte-identical, but no gain cold (13.9/16.3 ms) and mixed warm, so only slicing helps. page-4 against sim-6: the same movePlants slicing, plus the PIECE cut.",
+   "better_fix": "One package with page-4's plan: sim-6's sliced movePlants (a cursor per kind and source, output arrays made once, --check byte-identical) plus PIECE 32k->8k. Land it after page-3, or treat pieces as copy regions inside one staging region per strip; otherwise the smaller pieces raise the move frame's writeTexture count from 75 to about 300. Coordinate with look-near-5, which wants to edit plants on a window move. Fallback if slicing gets messy: movePlants in a worker (pure typed arrays in and out), which also takes the cold JIT off the page.",
+   "phone_gain": "A 7-14 ms page frame per move (phone about 1-2x) becomes 2-3 ms slices, and ahead frames stay near 2-3 ms. The move comes a few frames later."
+  },
+  {
+   "id": "page-5",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Reproduced: the prairie's home window as 4 quarters at margin 64 has 470 ground cells different, max 7.2 cm, in a box i 341-467 / j 342-546 across the j=512 seam. The cause is the creek beds' hollow filling, drain() at prairie.js 413. At margin 96: 434 cells. At margin 128: identical. Snow and desert are identical at margin 64. But at margin 128 a prairie quarter takes 1.16-1.42 s here (0.72-0.97 s at 64; the whole window 3.1-3.6 s in this run), so about 2.3x, not 4x. The prairie's critical path is the coarse world (2.2-2.4 s) anyway. Stitching is more than buildView's crop. Plants: merged through movePlants they have identical chunks, but 10,488 of 250,064 floats differ in x/z (max 0.24 mm, from re-offsetting in float32). Springs: each place sorts them by distance from its view's middle and strips the home flag (prairie.js 419-420), so concatenated quarters come out in another order (prairie: 4 springs, 2 swapped). Beds: info.beds (the prairie creek, the desert wadi) must be stitched too.",
+   "better_fix": "Quarters at margin 128 for the prairie (64 is enough for snow and desert), or anchor the hollow filling to the world. Add a buildView option so a quarter emits plants (and springs) in the whole window's coordinates. Quarters return springs unsorted, with home and far; the stitch sorts them once. Stitch the beds. Use 4 workers, not more. Check peak memory: 4 quarters at margin 128 hold 2.25x the whole window's cells in flight. The byte-compare tool is the acceptance test (all arrays, plants, springs, beds). Keep the coarse world whole, except the desert.",
+   "phone_gain": "In node: snow 3.1 -> 1.9 s, desert 1.5 -> 1.2 s, prairie 2.8 -> 2.3 s (limited by the coarse world). On the phone (x1.5-3) about 0.5-3.5 s off each load and place change; a quarter on a small core could eat part of it. No frame time."
+  },
+  {
+   "id": "page-6",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Confirmed: main.js 162 awaits pacer.calibrate() (40 animation frames, pacer.js 15-17) before loadMap at 174. On a place change it also calibrates while the old place is still drawing (playing goes false only after it).",
+   "better_fix": "Start loadMap after the teardown at 171-173, so two maps are never in memory together, and calibrate while it runs. Calibrate once per session. Fold into owner-8's loading package.",
+   "phone_gain": "About 0.65 s off every load and place change."
+  },
+  {
+   "id": "page-7",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Confirmed: bench-dry.cjs 17 stubs engine.frame and yields every 400 virtual frames (33), so no window ever moves in a rehearsal. owner-8 asks for the same load times in the report.",
+   "better_fix": "One package with owner-8: timestamps on the existing shell.loading steps, printed as load lines in the Quick check and the Costs run, plus the auditor's page probe as a tool, with a desert start leg and a 45-degree leg.",
+   "phone_gain": "No frame time. It gives page-1..6 phone numbers and puts them under regression checks."
+  },
+  {
+   "id": "page-8",
+   "refuted": false,
+   "severity": "low",
+   "reason": "The closures are there (folk.js 1195-1208: seen, ground, smoke, edge, path, made every frame). There is no phone evidence of a GC hitch, and PLAN-R2 deferred sim-7 for that reason.",
+   "better_fix": "Ship only the cheap _fillVillages and origin parts, inside whichever package next touches folk.js; not a package of its own.",
+   "phone_gain": "No ms shown; fewer scavenges."
+  }
+ ],
+ "summary": "page-1 (desert start moves), page-3 (strip uploads ahead) and page-4 (sliced prepare, which includes sim-6) are the substance and stand, with corrections. page-1 must pin the desert's cloud ground (51.995 m) or the cloud base rises 14.7-27 m. page-3 is simpler as one staging GPUBuffer (Chrome: move-frame uploads 6-21 ms -> 0.1-1.6 ms). page-2's split is refuted: it doubles the whole-field GPU copies; predict the target from velocity instead, and let page-3 cover the diagonal's extra uploads. page-5 is real, but byte-identical prairie quarters need margin 128 (about 2.3x, not 4x) and a real merge of plants, springs and beds. page-6 and page-7 are confirmed; fold both into owner-8's loading package. page-8 is low."
+}

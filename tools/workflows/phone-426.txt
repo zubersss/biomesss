@@ -1,0 +1,77 @@
+=== BIOMES QUICK CHECK build 426 (bfeaca4) 2026-12-03T23:31:06.298Z ===
+ua: Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36
+gpu: qualcomm adreno-7xx; WebGPU; picture format rg11b10ufloat; canvas 2746x1093; page 748x298 css, dpr 3.75
+refresh 59.9 Hz, a frame every 33.4 ms; map prairie 1024x1024 cells of 3 m; particles up to 65536
+folk at the end: 1 villages awake, 9 houses, 15 people, 49 animals, 9 things in flight; drawn 58 creatures, 9 houses
+overall (the route, governor at work): 221.7 s, 6611 frames, 29.83 fps; late frames 54 (0.82 %); GPU not done within 33.4 ms: 4385 (66.34 %); hitches over 50 ms: 21
+frame interval ms: p50 33.3 p95 33.4 p99 33.5 max 116.7
+start of frame to GPU finished, ms: p50 40.8 p95 65.4 p99 83.4 max 161.1
+page work ms: mean 3.47 p95 4.80 max 28.0
+page work by part (the governor after it), ms mean/p95: window 0.16/0.20 | folk 0.75/1.20 | folk fill 0.25/0.40 | engine prepare 0.61/1.20 | engine encode 0.64/0.90 | engine to screen 0.14/0.20 | submit 0.51/0.70 | rest 0.41/0.60 | governor 0.03/0.10
+GPU at work per frame (its own stopwatch), ms: mean 25.6 p50 18.5 p95 52.1 max 81.9 = 77% of the frame
+full-clock reference: stage 0.15 ms, one load unit 0.094 ms (learned in a burst while loading); governor's ceiling at the end: 11.0 ms of work
+reference stage's raw readings: 6610, 11 different; smallest step between two of them 65.54 us (the timer's quantum if it has one: about 0.001 us means none)
+resolution held (MP: share of time): 1.92: 1%  0.75: 99%  (mean 0.76 MP)
+particles held (full / half / quarter): 100% / 0% / 0%;  simulation held (every frame / in turns of 2 / in turns of 4): 0% / 2% / 98%
+see-through layers (particle cards, in screens covered): mean 0.61 p95 1.85 max 4.27; frames over 3 screens: 0.06 %
+-- minute by minute: fps | late % | GPU finished p50/p95 | GPU at work ms | clock | work at full clock ms | page ms | MP --
+min 1: 29.55 | 1.86 | 40.9/72.3 | 25.8 | 86% | 22.2 | 3.71 | 0.77
+min 2: 29.95 | 0.28 | 40.6/64.5 | 25.2 | 79% | 19.8 | 3.26 | 0.75
+min 3: 29.88 | 0.73 | 40.7/64.9 | 25.5 | 88% | 22.3 | 3.39 | 0.75
+min 4: 29.96 | 0.24 | 41.1/62.3 | 25.9 | 87% | 22.5 | 3.56 | 0.75
+-- by part of the route: name | s | fps | late % | GPU finished p50/p95 | work at full clock ms: mean, busiest second | see-through screens, most --
+from the hill: grass and flowers, then a walk into them: 12 | 28.36 | 6.42 | 48.0/107.4 | 20.7, 34.5 | 0.36
+in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift: 34 | 29.81 | 0.89 | 40.8/62.9 | 24.3, 28.7 | 1.72
+giant dandelions: a moderate wind blows them away, then a storm: 16 | 29.85 | 0.84 | 39.4/66.4 | 18.9, 22.7 | 1.85
+tall grass: fire with the wind behind it, then water on it: 36 | 29.99 | 0.09 | 40.7/64.0 | 20.1, 23.8 | 2.02
+among the sunflowers: a crush, two winds against each other, a black hole: 36 | 29.87 | 0.93 | 40.5/65.2 | 20.6, 27.2 | 4.27
+lightning, mist, bloom, time and space at the pond: 40 | 29.90 | 0.50 | 40.6/64.8 | 22.8, 28.4 | 2.90
+flight: climb to 300 m, across the map, look down, dive: 48 | 29.96 | 0.21 | 41.2/63.2 | 22.1, 29.9 | 1.75
+-- GPU finished at (ms after start of frame): share of frames | next frame late % (route only) --
+  16.0-19.0: 0.0% | 0.0%   19.0-22.0: 0.1% | 0.0%   22.0-25.0: 2.5% | 0.0%   25.0-28.0: 10.9% | 0.0%   28.0-31.0: 12.0% | 0.0%   31.0-33.4: 8.1% | 0.0%   over 33.4: 66.3% | 1.2%
+-- GPU time by part over the route, from its own stopwatch: ms per frame as it ran | as work at full clock (for the simulation, then: ms of work each time it runs, and in what share of frames) --
+  sim: gravity 0.03 | 0.03 | 0.03 in 100%   sim: wind 0.29 | 0.25 | 0.25 in 100%   sim: water flux 0.19 | 0.17 | 0.33 in 50%   sim: water depth 0.61 | 0.53 | 1.06 in 50%   sim: sand and snow 8.87 | 7.63 | 29.96 in 25%   sim: ground state 0.74 | 0.64 | 2.51 in 25%   sim: clouds 0.07 | 0.06 | 0.06 in 100%   sim: rain and shadow 0.01 | 0.01 | 0.02 in 25%   sim: fine detail 0.10 | 0.09 | 0.09 in 100%   sim: cover 0.05 | 0.05 | 0.18 in 25%   sim: light 0.18 | 0.15 | 0.15 in 100%   sim: flowers 0.20 | 0.17 | 0.68 in 25%   sim: flowers near 0.03 | 0.02 | 0.05 in 46%   sim: giants near 0.02 | 0.01 | 0.03 in 47%   sim: grass near 0.06 | 0.05 | 0.06 in 83%   sim: particles 0.32 | 0.28 | 0.28 in 100%   sim: probe 0.03 | 0.03 | 0.03 in 100%   sim: folk probe 0.05 | 0.04 | 0.04 in 100%   pass: clouds 2.71 | 2.34   pass: picture 10.25 | 8.99   pass: to screen 0.47 | 0.40   pass: cloud history 0.28 | 0.24   pass: far light 0.00 | 0.00   pass: flowers air 0.05 | 0.04
+  all together: 25.60 | 22.20
+counts: drawing passes 4, simulation stages this frame 12, draw calls 52, triangles 355k, ground pieces 179
+census: water tiles at rest 70 % on average over 112 looks (the last: 15113 of 16384); water depth worked every tile on 27 % of its 3354 runs (powers, window moves); ground marks rested on 85 % of 1729 runs; ground pieces 179, draw calls 52, triangles 355k; textures per shader allowed 24
+-- quality changes (16) --
+00:02 resolution 2 > 6: far over the work ceiling  [work 33.8 of ceiling 11.0, clock 80%, GPU busy 123%]
+00:02 clouds 0 > 3: far over the work ceiling  [work 24.6 of ceiling 11.0, clock 99%, GPU busy 90%]
+00:03 clouds 3 > 0: saved nothing, put back (-2.83 ms of work)  [work 27.4 of ceiling 11.0, clock 100%, GPU busy 83%]
+00:03 particles 0 > 2: far over the work ceiling  [work 27.3 of ceiling 11.0, clock 100%, GPU busy 82%]
+00:03 particles 2 > 0: saved nothing, put back (-5.80 ms of work)  [work 33.1 of ceiling 11.0, clock 100%, GPU busy 98%]
+00:03 plants 0 > 3: far over the work ceiling  [work 31.1 of ceiling 11.0, clock 100%, GPU busy 99%]
+00:04 plants 3 > 0: saved nothing, put back (-0.99 ms of work)  [work 32.1 of ceiling 11.0, clock 100%, GPU busy 96%]
+00:04 simulation 1 > 2: far over the work ceiling  [work 31.9 of ceiling 11.0, clock 100%, GPU busy 96%]
+00:06 far 0 > 3: far over the work ceiling  [work 22.3 of ceiling 11.0, clock 73%, GPU busy 78%]
+01:07 clouds 0 > 3: far over the work ceiling  [work 17.2 of ceiling 11.0, clock 72%, GPU busy 70%]
+01:07 clouds 3 > 0: saved nothing, put back (0.04 ms of work)  [work 17.1 of ceiling 11.0, clock 63%, GPU busy 72%]
+01:08 particles 0 > 2: far over the work ceiling  [work 16.9 of ceiling 11.0, clock 63%, GPU busy 77%]
+01:08 particles 2 > 0: saved nothing, put back (-1.27 ms of work)  [work 18.1 of ceiling 11.0, clock 80%, GPU busy 71%]
+01:08 plants 0 > 3: far over the work ceiling  [work 18.0 of ceiling 11.0, clock 71%, GPU busy 72%]
+03:08 clouds 0 > 3: far over the work ceiling  [work 19.7 of ceiling 11.0, clock 87%, GPU busy 78%]
+03:08 clouds 3 > 0: saved nothing, put back (-3.10 ms of work)  [work 22.8 of ceiling 11.0, clock 90%, GPU busy 74%]
+-- hitches over 50 ms (21) --
+00:00 50 ms: GPU at work 65 ms, most of it in sim: sand and snow (46 ms); see-through 0.0 screens; near it: no event near it
+00:00 83 ms: GPU at work 63 ms, most of it in sim: sand and snow (44 ms); see-through 0.0 screens; near it: no event near it
+00:00 67 ms: GPU at work 61 ms, most of it in sim: sand and snow (42 ms); see-through 0.0 screens; near it: no event near it
+00:01 67 ms: GPU at work 65 ms, most of it in sim: sand and snow (46 ms); see-through 0.1 screens; near it: no event near it
+00:01 67 ms: GPU at work 59 ms, most of it in sim: sand and snow (40 ms); see-through 0.1 screens; near it: no event near it
+00:01 67 ms: GPU at work 59 ms, most of it in sim: sand and snow (40 ms); see-through 0.1 screens; near it: no event near it
+00:01 117 ms: GPU at work 58 ms, most of it in sim: sand and snow (39 ms); see-through 0.1 screens; near it: no event near it
+00:01 100 ms: GPU at work 57 ms, most of it in sim: sand and snow (38 ms); see-through 0.2 screens; near it: no event near it
+00:02 67 ms: GPU at work 46 ms, most of it in sim: sand and snow (34 ms); see-through 0.2 screens; near it: quality: resolution 2>6 (far over the work ceiling)
+00:03 67 ms: GPU at work 46 ms, most of it in sim: sand and snow (32 ms); see-through 0.1 screens; near it: no event near it
+00:04 67 ms: GPU at work 46 ms, most of it in sim: sand and snow (32 ms); see-through 0.4 screens; near it: no event near it
+00:07 67 ms: GPU at work 58 ms, most of it in sim: sand and snow (45 ms); see-through 0.3 screens; near it: no event near it
+00:19 83 ms: GPU at work 74 ms, most of it in sim: sand and snow (58 ms); see-through 1.0 screens; near it: no event near it
+00:24 67 ms: GPU at work 53 ms, most of it in sim: sand and snow (36 ms); see-through 0.7 screens; near it: no event near it
+00:26 67 ms: GPU at work 61 ms, most of it in sim: sand and snow (41 ms); see-through 0.7 screens; near it: no event near it
+01:01 67 ms: GPU at work 54 ms, most of it in sim: sand and snow (38 ms); see-through 0.1 screens; near it: no event near it
+01:45 50 ms: GPU at work 46 ms, most of it in sim: sand and snow (35 ms); see-through 0.7 screens; near it: no event near it
+02:10 50 ms: GPU at work 48 ms, most of it in sim: sand and snow (34 ms); see-through 0.2 screens; near it: no event near it
+02:35 67 ms: GPU at work 56 ms, most of it in sim: sand and snow (39 ms); see-through 0.4 screens; near it: no event near it
+02:40 67 ms: GPU at work 55 ms, most of it in sim: sand and snow (40 ms); see-through 1.3 screens; near it: no event near it
+03:14 67 ms: GPU at work 50 ms, most of it in sim: sand and snow (34 ms); see-through 0.0 screens; near it: the window moved to 9600, 9216 (21 ms); move copies: 1.8 ms shifted, 1.2 ms back
+errors: none
+=== end ===

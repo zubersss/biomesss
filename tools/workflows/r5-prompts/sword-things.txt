@@ -1,0 +1,137 @@
+You are the implementing session for the work package `sword-things` of biomesss, round 5. Read
+tools/workflows/r5-prompts/sword-common.txt first, then this. sword-common.txt has the owner's words, who owns what
+and the fixed interfaces, and it sends you to common.txt, session-brief.md and tools/workflows/sword/DESIGN.md.
+
+Your branch: ccr-b27f577a-uc4k9k-sword-things. You merge last, after sword-core, sword-ground, sword-show and
+folk-blame. Start from the development branch as it is. If folk-blame has landed by then, build on it; if not,
+merge it in when it lands.
+
+The owner asked that the Sword cut "anything", and answered about the folk: "No cut them". You make what stands on
+the land come apart along the cut, exactly and cleanly:
+- people and animals in two halves with flat, pale, bloodless faces, which stay still a moment and then come apart
+  by the cut's lie (a level cut slides the top off, an upright cut topples both halves)
+- houses split, the roof sliding off a level cut, then rubble
+- arrows, spears and stones cut in flight
+- trees cut into a stump with rings and a falling top, or felled in two by an upright cut
+- pieces already cut, knocked apart again by the next stroke
+
+You keep all of it apart from blame: you do the cut, then call folk-blame's door.
+
+Goal (DESIGN.md sections 9.1, 9.2, 9.5, 5.11, 11, 12, 18):
+- **game/folk.js** (9.1):
+  - `_sever(ctx)`, called inside update right after `_sense` (folk.js:239), reading `ctx.powers.sword` (events,
+    nEvents, ward, clock), and one line at the top of the creature loop (folk.js:242):
+    `if (c.gone) { this._remove(c, i); continue; }`
+    - creatures tested with `eventHits` and cut with `eventPlane` (the shared head); removed with
+      `this._swallowed(c)` (folk.js:666-669); two halves into a pool of 24 bodies, each with the plane in body
+      space (animals' halves with room for a second plane). A full pool gives the oldest slot to the new body; past
+      24 in one frame, the 24 nearest the eye get bodies.
+    - creatures standing wholly above a level cut are not cut: their ground drops away and they fall onto the shelf
+    - house boxes: the house hidden (`h.cut`), two halves moving by the plane's lie (a level cut slides the roof and
+      upper walls 3 m off; an upright or tilted cut parts them 0.5 m and sinks them), rubble after 8 s; a house
+      wholly above a level cut drops onto the shelf as rubble at once
+    - shots crossing a cut, or inside the ward, or in a parry: two pieces that fall
+    - the ward severing creatures with state 'hostile' inside its radius
+    - a stroke through a half, house half or shot piece knocks it 2 m along the stroke's normal; those with a free
+      second plane split once more; people's halves are only knocked
+    - creatures and halves that fall 8 m into a live VOID are gone
+  - `_bodies(dt)`: still for 0.25 s plus `V_DELAY`, aged by `sword.timeAt(x, z).scale` (no garbage), then apart by
+    the plane's lie: level (|ny| ≥ 0.7), the top slides off along the stroke at 2 m/s and falls while the lower part
+    topples after 0.4 s; upright (|ny| ≤ 0.3), both halves topple away from the plane over 0.6 s; between, as
+    DESIGN.md 9.1 says. All through the row's own x, y, z, yaw, knocked-over and tumble floats. They rest on
+    `floorAt(…, true)`. They fade under rewind.
+  - The folk's ground (folk.js:515-517, 559) is `sword.floorAt(x, z, map.solidAt(x, z) + c.fix, false)`. Add
+    `sword.pushOut` for creatures.
+  - `reset` clears your pools.
+  - The door, after the cut, exactly as 9.1 gives it:
+    `this.happened?.({ kind: 'sword', fromPlayer: true, harm, hurt, x, z, r, x0, z0 })`, once per event and once per
+    frame in which the ward severed anything. Whole-map lines (`F_INFINITE`, `F_RAY`) pass their ends clipped to the
+    window; a level sector under 180° passes the stroke from its centre to its rim along the bisector, with r =
+    radius × sin(|sweep| / 2).
+  - Never call `_anger`, `_alarm` or `_hurt` for a cut. Never touch `village.angry`. Never change folk-blame's
+    awareness, proof or blame code.
+- **gpu/folk.js and wgsl/folk.js** (9.2):
+  - five cut twins made with the others at load: people (the plane at location 15, the 16th and last attribute: one
+    plane only), animals and small (9, and a second plane at 10), houses (6 and 7), shots (5 and 6)
+  - the same shader text, plus the test after the body-local pose and before the whole-body turn
+    (wgsl/folk.js:324, ~808, ~1044): the far side of each plane discarded, cullMode 'none', back faces painted flat
+    and pale (cloth, coat or wood) and lit by the plane's normal
+  - their instance buffers made at load (DESIGN.md 3.11), filled by `fill` only while halves exist
+  - `drawCut(pass, c)`: one draw per twin with halves; one discarded instance while `sword.warm > 0`
+- **gpu/plants.js** (9.5):
+  - `cutTrees(sword, map)`: tree instances whose trunk an event hits (for a level cut, only those the plane crosses:
+    a tree wholly above rides the planed field down), and bushes and small plants whose centre is inside a kerf of
+    half ≥ 0.6 m, found chunk by chunk
+  - a CPU shadow of the instance sizes: hits marked there, then one writeBuffer per changed chunk; at most 256 new
+    hits a frame, the rest queued
+  - a pool of 512 cut trees (each with the crown's life at the cut, and a second plane) and 4096 stumps; a list of
+    8192 hidden plants
+  - the cut twin (the PLANTS text, plus the plane at location 4, the fall at location 5, the second plane at 6, the
+    discard, wood rings on the caps, the crown drawn with the stored life): a stump and a falling top for a level or
+    tilted cut, two falling halves for an upright cut; one draw per kind with cuts
+  - `reapplyCuts()` at the end of `reload` (plants.js:653-664), testing chunk bounds first
+  - `clearCuts()` for Reset
+  - trees and bushes under rewind ≥ 0.5 for 1 s, or bloom for 2 s, stand whole again
+  - `drawCut(pass)`
+- **Test:** tools/tests/sword-things.js (pictures and checks of DESIGN.md 12).
+
+You own: everything sword-common.txt lists for sword-things.
+
+Do not touch:
+- folk-blame's code in folk.js: awareness, proof, blame, the door's body, the news
+- folk.js beyond the functions named above, the one ground line and the one line at the top of the creature loop
+- the folk's other pipelines' text, beyond the twins as copies
+- the main pass's order block (sword-ground calls your `drawCut` and `cutTrees`)
+- powers.js, main.js, the ground, the figure, the post pass
+
+You rely on:
+- the shared head (eventHits, eventPlane, the constants)
+- `ctx.powers.sword` (events, nEvents, ward, clock, floorAt, pushOut, timeAt)
+- sword-ground's hook lines `this.folk.drawCut?.(mp, c)`, `this.plants.drawCut?.(mp)` and
+  `this.plants.cutTrees?.(scene.world.sword, this.map)`
+- folk-blame's `folk.happened`
+
+You provide: `folk._sever`, `folk.drawCut`, `plants.cutTrees`, `plants.drawCut`, `plants.reapplyCuts` and
+`plants.clearCuts`.
+
+Stand-ins until the others land:
+- Carry the shared head and the stand-in class as src/game/sword.js.
+- Until sword-ground's main-pass block lands, add the two drawCut calls after `folk.drawFar` and the cutTrees call
+  before the main pass yourself, in one commit marked "stand-in, drop at merge".
+- Until folk-blame lands, `this.happened` does not exist and the optional call does nothing: the folk react to the cut
+  as to nothing at all, and that is correct.
+- In tests, set a plain object on `__game.powers.sword` and `__game.world.sword` (sword-common.txt section 2, with
+  a `timeAt` that returns `{ scale: 1, rewind: 0 }`), write events into it by hand (a One Line through a person, a
+  wolf, a house and a tree; a Crescent at 1.1 m through a group of 20; a Leveller under a hilltop house and its folk;
+  a whole-map line; an Iaido THING event with `V_DELAY` 0.6; the ward held over a spearman's spear; a second stroke
+  through lying halves), and set `nEvents`. Clear `nEvents` yourself each frame (the real `tick` does it).
+- Use `folk.spawn` (folk.js:445) to place the folk.
+
+Acceptance checks:
+- With no cut: the picture and the fields are bit-identical to the development branch (still-ab.js, rest-ab.js), and
+  the folk act as before (folk-act.js, folk-look.js).
+- A person, a wolf and a house cut by One Line: two halves along the exact line, faces flat and pale, still for
+  0.25 s, then toppling apart; the house is rubble after 8 s; the village's count is down by one.
+- A Crescent through 20 creatures: 20 bodies, the tops sliding off; through a house, the roof slides off.
+- A Leveller under a hilltop: the house drops onto the shelf as rubble, the folk fall onto it.
+- A second stroke splits a wolf's halves again and knocks a person's.
+- Iaido: nothing moves for 0.6 s, then everything falls together.
+- Trees: stumps with rings, tops falling; an upright cut fells both halves; bushes in a slot are gone; after a window
+  move the cut trees stay cut; Reset brings them back. A whole-map line across a forest spreads its uploads over
+  frames, one writeBuffer per changed chunk.
+- Folk walk into a drawn bore and fall in.
+- `happened` is called once per event and once per ward frame, with the shape folk-blame wrote and the shapes of
+  DESIGN.md 9.1, inside `folk.update`.
+- No garbage per frame (the pools are made once). no-compile.js lists no call. The cut twins compile at load and are
+  drawn once in warm-up.
+- `node tools/bench-dry.cjs costs` and the three rehearsals end `errors: none`. The unit tests of session-brief.md
+  pass.
+
+Pictures (1204 x 540; prairie, desert, snow; a handful under notes/sword-things/):
+- a person, a wolf and a house at the cut, at 0.5 s and at 3 s
+- a Crescent through a group and through trees; an upright cut through a tree
+- a Leveller under a hilltop house
+- the ward cutting a spear
+- Iaido still, then falling
+- folk falling into a cleft
+- a house as rubble

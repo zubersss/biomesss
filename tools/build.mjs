@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const dist = path.join(root, 'dist');
+const dist = process.env.DIST ? path.resolve(process.env.DIST) : path.join(root, 'dist');      // (DIST=dir builds elsewhere: a test running on dist/ keeps its files)
 const sh = c => execSync(c, { cwd: root }).toString().trim();
 
 const count = +sh('git rev-list --count HEAD');

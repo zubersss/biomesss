@@ -4,11 +4,13 @@
 // A segment: { name, dur (s), at: [x, z] (jump there first), yaw, face (direction to look when standing),
 //              go: [[x, z, gait]...], gait, pitch, jumpEvery, cost (measure parts here), ladder: [units...], rung (s),
 //              casts: [{ t, power, hold (s; none = tap), area, dir, pitch, yaw, sweep, jump }] }
-// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 lightning, 6 mist, 7 bloom, 8 time, 9 space. area: place on the
+// Powers: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 storm (once lightning), 6 mist, 7 bloom, 8 time, 9 space. area: place on the
 // size slider, 0 (4 m) .. 1 (the whole map); 0.2 (about 13 m) if none. dir: the way the thumb slides on the cast pad,
 // [right, up]; none = the thumb stays put.
 // Pitch: > 0 looks down (0.06 aims about 50 m ahead).
-// fly: { to: [x, z], back: [x, z], high } makes a segment a flight that flies itself (see FlightPilot below).
+// fly: { to: [x, z], back: [x, z], high } makes a segment a flight that flies itself (see FlightPilot below);
+// fly: { to: [x, z], hold: { height } } climbs toward `to` and then hovers there, looking across (the Costs run).
+// costs: { parts: [...], leg, sweep, wait } makes a segment a block of the Costs run (see bench.js).
 import { clamp, wrapAngle } from '../core/math.js';
 
 const WIND = 0, FIRE = 1, WATER = 2, GRAV = 3, ICE = 4, BOLT = 5, MIST = 6, GROW = 7, TIME = 8, SPACE = 9;
@@ -70,12 +72,14 @@ function flight(from, to, back) {
 // the stick, the jump and fly buttons, and the way the camera looks. It goes on to its next step when the flight has
 // got there (high enough, near enough, low enough), not by the clock, so the same flight works over every map.
 export class FlightPilot {
-  constructor(seg) { this.seg = seg; this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.t = -1; this.low = 0; }
+  constructor(seg) { this.seg = seg; this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.t = -1; this.low = 0; this.holdYaw = 0; }
+  // A flight with hold: at its height and still for a moment (the Costs run measures from then on).
+  get holding() { return this.step === 'hold' && this.since > 2; }
   // t: seconds into the scene. input: the driver standing in for the thumbs (its fields are overwritten).
   drive(t, dt, input, player, camera) {
     if (t < this.t) { this.step = 'take off'; this.since = 0; this.pressedAt = -1e9; this.low = 0; }   // (the scene began again)
     this.t = t; this.since += dt;
-    const f = this.seg.fly, high = f.high || 300, to = f.to, back = f.back || f.to;
+    const f = this.seg.fly, high = (f.hold && f.hold.height) || f.high || 300, to = f.to, back = f.back || f.to;
     const toward = p => Math.atan2(p[0] - player.x, -(p[1] - player.z));
     const next = step => { this.step = step; this.since = 0; };
     let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
@@ -88,7 +92,11 @@ export class FlightPilot {
         break;
       case 'climb':           // looking up a little, the stick pushed all the way and the jump button held (let go near the top)
         pitch = -0.35; moveY = 1; sprint = true; rise = player.altitude < high - 60;
-        if (player.altitude > high - 10) next('across');
+        if (player.altitude > high - 10) { this.holdYaw = toward(to); next(f.hold ? 'hold' : 'across'); }
+        break;
+      case 'hold':            // (hold only) let go: a hover at the height, looking across toward `to`, the height kept
+        yaw = this.holdYaw; pitch = 0.1;
+        rise = player.altitude < high - 15;
         break;
       case 'across': {        // level at the height, at full speed
         pitch = clamp((player.altitude - high) / 80, -0.35, 0.35); moveY = 1; sprint = true;
@@ -140,8 +148,8 @@ export function checkScript(place = 'test') {
   // the prairie: tall grass, flowers and the giant fields. (str: how far the thumb slides on the pad, which is how much of the power is used)
   if (place === 'prairie') return [
     { name: 'from the hill: grass and flowers, then a walk into them', dur: 12, at: [1536, 1560], yaw: 0.785, face: 0.785, pitch: 0.08, go: [[1570, 1526, 'walk']] },
-    // (quality held at its starting levels while each part of the picture is switched off alone: what each costs)
-    { name: 'what each part of the picture costs, in the flowers', dur: 1, cost: true, parts: ['draw: grass', 'draw: flowers', 'draw: terrain', 'draw: plants', 'draw: particles', 'sim: grass near', 'sim: flowers near'] },
+    // (what each part of the picture costs is no longer measured here: forcing quality up for it cost the check 4
+    // hitches and 8 s of overload, and it timed the finish, which follows the clock. The Costs run measures it.)
     { name: 'in the flowers: a breeze, a storm, a whirl, a touch of heat, a lift', dur: 34, at: [1560, 1536], yaw: 0.785, face: 0.785,
       casts: [{ t: 1, power: WIND, hold: 5, pitch: 0.10, dir: [1, 0], area: 0.3, str: 0.15 }, { t: 7, power: WIND, hold: 6, pitch: 0.10, dir: [1, 0], area: 0.3, str: 1 }, { t: 14, power: WIND, hold: 6, pitch: 0.10, area: 0.22 },
               { t: 21, power: FIRE, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 }, { t: 27, power: GRAV, hold: 5, pitch: 0.10, dir: [0, 1], area: 0.25, str: 0.9 }] },
@@ -152,7 +160,7 @@ export function checkScript(place = 'test') {
     { name: 'among the sunflowers: a crush, two winds against each other, a black hole', dur: 36, at: [1600, 1496], yaw: 0.785, face: 0.785,
       casts: [{ t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 }, { t: 8, power: WIND, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 }, { t: 13.5, power: WIND, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
               { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 }, { t: 32, power: WATER }, { t: 34, power: ICE }] },
-    // (a thunderstorm; mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
+    // (a storm (30 m: benchArea keeps the old slider place's size); mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
     // blink, and water poured into the entrance. The blink is held 0.15 s, still a tap, while the view tips down:
     // a hop of a few metres that stays out of the entrance, so the water at the same aim as the pair falls into it)
     { name: 'lightning, mist, bloom, time and space at the pond', dur: 40, at: [1480, 1838], yaw: 3.14, face: 3.14,
@@ -191,6 +199,29 @@ export function checkScript(place = 'test') {
   ];
 }
 
+// The Costs run, about four minutes: what each part of the picture (and the simulation's resting tiles) costs, as
+// work at full clock, at the quality the governor had chosen (held still). First on the ground where the quick
+// check begins (no casts, the player and the camera still), with a sweep through the steps of sharpness; then
+// hovering 300 m up, looking across. The parts are the engine's own switches (engine.parts, sim.rest): skipping a
+// draw changes no shader, so nothing is compiled during the run.
+export const COST_PARTS = ['terrain', 'farLand', 'trees', 'groves', 'plants', 'flowers', 'folkNear', 'folkFar', 'sky', 'clouds', 'particles', 'rest'];
+const COST_SPOTS = {
+  prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
+  snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
+  desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
+  test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1000] },
+};
+// settle: seconds the governor is first left at work at the ground spot to find the phone's own levels (when it had
+// none remembered for the place); quality is frozen from the first block on.
+export function costsScript(place = 'test', { settle = 0 } = {}) {
+  const p = COST_SPOTS[place] || COST_SPOTS.test;
+  return [
+    ...(settle > 0 ? [{ name: 'the governor finds its levels', dur: settle, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : []),
+    { name: 'on the ground: each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: 'on the ground', sweep: true } },
+    { name: 'up to 300 m, then each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: 'hovering 300 m up', wait: true } },
+  ];
+}
+
 // A half-minute version for trying the benchmark itself.
 export function quickScript(seconds = 12) {
   return [
@@ -200,3 +231,18 @@ export function quickScript(seconds = 12) {
       casts: [{ t: 1, power: WIND, hold: 2, pitch: 0.06 }, { t: 4, power: WATER, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }] },
   ];
 }
+
+// &benchsword: the Sword's own segment, at the end of the chosen script: ten realm-I cuts and two realm-II cuts (a
+// Heaven Splitter and a Leveller), then a Costs block that switches the Sword's drawing (engine.parts.sword) off and on.
+// The Quick check itself does not change. A stroke is drawn by turning the view while held (sweep).
+export function swordSegment(at = [1536, 1536], yaw = 0.6) {
+  const S = 10, I = (t, ability, extra = {}) => ({ t, power: S, realm: 1, ability, pitch: 0.12, ...extra });
+  return [
+    { name: 'the Sword', dur: 26, at, yaw, face: yaw, pitch: 0.12,
+      casts: [I(1, 0), I(2, 0, { hold: 0.8, sweep: 0.5 }), I(3.5, 1), I(4.5, 1, { hold: 0.8, sweep: 0.8, area: 0.4 }), I(6, 2), I(7, 2, { hold: 2, sweep: 0.6 }),
+              I(10, 3), I(11.5, 4), I(12.5, 4, { hold: 1.5 }), I(15, 0, { hold: 0.6, sweep: 0.4, area: 0.8 }),
+              { t: 17, power: S, realm: 2, ability: 0, area: 0.5, pitch: 0.1 }, { t: 20, power: S, realm: 2, ability: 1, hold: 0.8, sweep: 0.6, area: 0.3, pitch: 0.2 }] },
+    { name: 'the Sword: its drawing off and on', dur: 1, at, yaw, face: yaw, pitch: 0.12, costs: { parts: ['sword'], leg: 'the Sword', sweep: false } },
+  ];
+}
+

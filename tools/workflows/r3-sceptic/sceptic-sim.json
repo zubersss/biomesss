@@ -1,0 +1,78 @@
+{
+ "lens": "sim",
+ "verdicts": [
+  {
+   "id": "sim-1",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Exactness holds on d8a0992. I read sandQuiet and main's 16-lane footprint checks against every granCell term. Neighbour and halo: own streak >= 2, and the 8 neighbours' bit 1 from their last-run outputs. The mAdv reach is bounded by sp*stepDt()/cell < 7, and granCell's dt is stepDt(). Bilinear wind magnitude never exceeds the texel maximum, so the texel test bounds u. Crown tearing (stripOf: u > 8, or world.shed) is covered by ground bit 4 + sp < 7.9 and the shed exclusion. Snowfall (s0.y <= 0.5, K + U.wind.w) is covered by bit 8 (T <= 0.75, a margin for the f16 store) + U.wind.w != 0 + the K footprint. Loft from g0 < 0 is covered by the grav texels >= 0, with gravityAt's gravityWant path gated by U.sun.w = gravOn, which is excluded. gravAir, powerWind, whirls, portal, fog-snow, rewind and blast are all in sandCalm. Embers and ash: own S.w via bit 2. Water, ice and spray: depth and v0.z via the DRY word. hOut = gnd needs Gd fixed, which needs rest.z. Window moves, restores and schedule changes all call wake(). dither16c(0) = 0. rest-ab, run by me: prairie dry 33621/10 runs, liftDrop 67242/26, burn 33621/10, census 4783 skipped and 6086 empty (29.2 %), all bit-identical; snow dry 1857/10 runs, diagWind 517/10, allSame true (1.1 %). Two small corrections. (1) The preview holds only bdab2c7; 5c28b36 (gran-census parameters) is on the sand-rest branch alone. (2) Conservative but harmless: a place that leaves weather.shed unset gets shed = 1 (main.js:109), which switches the class off everywhere; desert, snow and prairie all set 0. The process point is being handled: the package is being finished on its own branch.",
+   "better_fix": "None to the code. Before merge, have the sand-rest session add notes/sand-rest.md, rest-ab on desert, snow and test with the remaining scenarios, still-ab, and the snow census. Optional: test ground bit 4 per tile instead of excluding world.shed > 0 globally.",
+   "phone_gain": "29 % x 0.9 x 1.40 = about 0.37 ms a frame at full clock, level 2, prairie (about 0.7 at level 1); about 0.015 on snow (1.1 %). A fair estimate."
+  },
+  {
+   "id": "sim-2",
+   "refuted": false,
+   "severity": "high",
+   "reason": "Census re-derived with my own script, applying the conditions in the auditor's order (snow, sched 2, wind 4.73/1.45, gust 0.35, storm at steps 120-180), at steps 60 / 120 / 240 / 300. Static with material: 89.1 / 88.8 / 56.0 / 52.7 %. Plus 8 neighbours static: 85.5 / 84.7 / 47.1 / 44.5. Plus A and M at +0 in the tile and a 1-cell ring: no change. Plus grav texels exactly (1, 0, -, 0): no change. Plus no water or fire: 85.0 / 84.3 / 46.6 / 43.9. Plus no T > 0: 84.7 / 84.0 / 46.6 / 43.9. Plus footprint max u x 1.35 < 6: 34.9 / 37.7 / 15.4 / 17.7. The auditor had 84.4/83.7 and 32.3/35.3; mine are within about 3 points. Mean wind 3.9-4.5, max 7.7-11.5. So the tier-1 class is about 35-38 % in calm weather and about 15-18 % for the two minutes after a storm. Its condition list matches granCell (checked: tanSnow depends only on slide memory and g; tanSand also on X.w, hence its condition 3; trig and kick come from U.foot and U.c1). Three gaps in the proposed fix. (a) A skipped calm tile must keep wOut's 'snow lies' bit 1. sand-rest writes wOut = f & 3 = 0 for a skipped tile, which is right for EMPTY but wrong for a tile with snow. water depth's tileQuiet reads (gr & 1) && warm ground, and the ground state can run between the two stages. (b) A and M must be +0 over the 8 neighbour tiles, not a thin halo: mAdv samples up to 7 cells upwind. (c) Condition 6 depends on cloud K. Both gran-census and my census check only world.rain; the snow place has humidity 0.8, so the share during cloud snowfall is unmeasured, and 35-38 % is a dry-weather figure. The class adds only word bits (storage buffers), not a storage texture, so phone-audit's 4/4 storage-texture limit does not block it. Already planned: PLAN-R2 'Deferred' says round 3 sizes and builds this from sand-rest's census, which this now supplies.",
+   "better_fix": "As proposed, plus: on skip, write wOut[ti] = the previous word's bits (or OR in bit 1 when the tile holds snow), so water depth sees snow lying; and require A = M = +0 over the whole 3x3-tile block. Add rest-ab scenarios for cloud snowfall starting over a calm drift, and for a warm-ground tile next to a skipped snow tile. Tier 2 (a per-tile terrain speed-up factor) is unmeasured: treat the 84 % only as an upper bound.",
+   "phone_gain": "Tier 1: 0.35-0.38 x 0.9 x 1.40 = 0.44-0.48 ms a frame at level 2 in calm snow, about 0.2 after storms, less during cloud snowfall. The 1.40 ms for snow is assumed equal to prairie's, not measured: the snow Quick check's sand-and-snow stage figure should confirm it."
+  },
+  {
+   "id": "sim-3",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "I rebuilt the model myself: governor.test's Phone (9 DVFS levels, hold 6, thresholds 0.5 and 0.75), the auditor's costs (picture 6.5 + 18.6 s^2, simulation 6/4/2.7, clouds 1.3/0.95/0.65/0.43, particles 0.5/0.3/0.2, plants 0.45/0.3/0.22/0.16), ref 0.16/f, cap 11, 24 seeds x 5 min, real Governor and knobs. Counted: down-trials truly worth >= 0.15 ms that were judged 'saved nothing'. At jitter 0 / noise 2 % the share depends on where the plateau sits: extra -7: 2/144 (1.4 %, 0 of 24 sessions end at simulation 2); extra -6: 26/168 (15.5 %); extra -8: 27/127 (21 %). The auditor's fix 1 (ref x mean busy / mean ref over the same frames, held frames left out) cuts these to 2/168 and 0/120. So the clock-lag mechanism is real, and fix 1 is right for it. But at 7 % reference jitter: extra -7 19.7 % (21 of 24 sessions end at simulation 2), -6 24.7 %, -8 26.6 %, and with fix 1: 20.2 %, 21.1 %, 20.5 % (20 of 24 at simulation 2 at -7). The auditor's own 7 % run (24 %) agrees. With any realistic reference noise, reference noise is the dominant cause, not the clock lag; the phone's timer steps of 0.065-0.1 ms on a 0.16 ms stage are noisier than 7 %. I also tried not learning gainMs from a 'saved nothing' verdict (variant N): sessions at simulation 2 fell only from 21 to 17 of 24, so the uselessFor rest, not the learned gain, is what drives the simulation step. The claim that simulation level 2 becomes the normal state is reproduced at 7 % jitter, but it is very scene-dependent (24/24 at extra -6, 0/24 at -8).",
+   "better_fix": "Fix 2 first: in governor.js _trialWork's saved-nothing branch, for steps whose guess is under about 0.4 ms, require a second trial (or a 72-frame window) before both the gainMs write and the uselessFor rest. Fix 1 (a ratio of means) as well: it is cheap and removes the clock-step bias. Test both together against governor.test (38 PASS) and with 7-14 % reference jitter.",
+   "phone_gain": "No GPU ms. Under a tight budget it keeps turns of 2 more often, by paying 0.3-0.6 ms from cheap look steps instead. In my model this matters only within about \u00b11 ms of the plateau edge."
+  },
+  {
+   "id": "sim-4",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Mechanism confirmed in code. After a put-back, _changed('up') sets _freshFrom = frame + 8 and wait = 6. The next decision then comes with since = -1, so _work uses the full 24 frames, and t.before = this.work at _begin includes frames at the undone level. My A/B (the auditor's govD rule as a subclass) moved the misjudged share by noise only: jitter 0: 15.5 to 15.0 % (extra -6) and 21.3 to 19.4 % (-8); jitter 7 %: 24.7 to 27.7 % and 26.6 to 23.1 %. The auditor saw 25 to 21-22 %. The fix is correct and cheap, but its gain is small and uncertain.",
+   "better_fix": "As proposed (no new decision until _freshFrom + 8, unless saturated), bundled with sim-3, since its re-trials add more decisions straight after a put-back.",
+   "phone_gain": "None directly; removes a small bias in the governor's trial judgements."
+  },
+  {
+   "id": "sim-5",
+   "refuted": false,
+   "severity": "low",
+   "reason": "T += (Tsun - T)(1 - exp(-dt (0.25 + 0.01 u)...)), with Tsun following K.y and the wind's u, is confirmed at sim.js about 1330-1336, so ground-state outputs change every run on sunlit ground and an exact skip is impossible. The auditor's census numbers (93.6 % snow vs 0.1 % prairie) were not re-run; they are consistent with the code: the 0.15 sun factor on snow, and f16 absorbing small changes below 0.",
+   "better_fix": "Leave it (as the auditor recommends). The coarse snow option is not bit-exact and would need an owner look; not worth about 0.2 ms now.",
+   "phone_gain": "Coarse option about 0.2 ms a frame at level 2 on snow only; not recommended."
+  },
+  {
+   "id": "sim-6",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "main.js followWindow does stream.prepare(map, wx, wz) as one job on one frame (stream.js prepare, movePlants), confirmed. My move-harness --nowarm (12 moves): prepare frame mean 2.5 ms, max 8.1; first three 6.8 / 4.6 / 8.1; move frame mean 2.8, max 4.6 (auditor: prepare mean 3.9, max 6.3). That is container noise, but the same order. The same run also showed frames-ahead max 11.0 ms (99 % 4.5), i.e. an ahead slice once overran its 2 ms budget; worth a look in the same package. PLAN-R2 deferred this 'only if the warm prepare frame still shows ... after lifecycle's warm-up'. That condition is moot: lifecycle took the warm-up out of the game, and the V8 recompile comes back on every move with new tiles.",
+   "better_fix": "As proposed: a cursor per kind and source in movePlants, `until = now + AHEAD_MS`, output arrays allocated once, driven like stream.ahead, with move-harness --check guarding the bytes. Also find which ahead slice reached 11 ms.",
+   "phone_gain": "About 5-30 ms of page work (2-4x node's 2.5-8 ms) taken off one frame per move, i.e. a likely late frame every 5 s in flight. No GPU ms."
+  },
+  {
+   "id": "sim-7",
+   "refuted": false,
+   "severity": "medium",
+   "reason": "Unchanged, and still waiting on the phone. move-harness: 75 writeTexture (15.78 MB), 49 copies, 4 submits, 4 timestamps and 1 resolve on the last move frame, matching the report. The mock stamps read 3.0 / 5.0 ms, which means nothing for the phone. The 'move copies' event exists on the preview (lifecycle) but not yet on dev.",
+   "better_fix": "As proposed: decide from the next Quick check's 'move copies' line once lifecycle is merged.",
+   "phone_gain": "Unknown until then; at most about half of each move frame's bytes."
+  },
+  {
+   "id": "sim-8",
+   "refuted": false,
+   "severity": "low",
+   "reason": "Keep deferred. The physics costs are as round 2 found them, and sim-3 (confirmed at realistic jitter) shows the governor would make a level 3 the phone's normal state.",
+   "better_fix": "None now.",
+   "phone_gain": "0"
+  },
+  {
+   "id": "sim-9",
+   "refuted": false,
+   "severity": "low",
+   "reason": "The arithmetic checks: prairie 1.03 + 0.5 + 0.05 + 0.05 + 0.25 + 0.16 + 0.16 + 0.46 = 2.66; snow 1.38 + 0.5 + 0.1 + 0.05 + 0.25 + 0.16 + 0.16 + 0.4 = 3.0. My snow rest-ab census gives a sand skip of 1.1 %, consistent with its 1.38. It rests on build 222's per-stage phone figures and assumes snow's sand-and-snow cost equals prairie's.",
+   "better_fix": "Add the snow calm share, and the sand-and-snow stage ms on snow, to the Quick check census line.",
+   "phone_gain": "info"
+  }
+ ],
+ "summary": "Nothing refuted. sim-1: the exactness argument holds; I reproduced rest-ab bit-identical on prairie (exact counts) and on snow (1.1 % skipped). The preview holds only bdab2c7. sim-2: census reproduced (35-38 % tier 1 in calm weather, 15-18 % after a storm, 84 % upper bound). Its fix must keep wOut's snow bit on a skipped tile, require A = M = +0 over the whole 3x3-tile block, and still be measured under cloud snowfall. It is already planned in PLAN-R2 for round 3. sim-3: the clock-lag bias is real and fix 1 removes it, but under realistic reference jitter (7 %+) noise dominates: about 20-27 % misjudged with or without fix 1, so the re-trial rule (fix 2) is the essential part. sim-4: correct but small. sim-6: confirmed, and its PLAN-R2 deferral condition is moot. sim-5, 7, 8 and 9 stand."
+}

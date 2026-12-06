@@ -1,0 +1,16 @@
+You are the implementing session for the work package `gov-knobs` of biomesss, round 2 (mixed, size M). First read tools/workflows/session-brief.md in the repository and follow it exactly.
+
+- Your branch: ccr-b27f577a-uc4k9k-gov-knobs (create it from the development branch; push only there).
+- Development branch: ccr-b27f577a-uc4k9k.
+- The plan: PLAN-R2.md. Read its section "Since this plan was written" first (what is already done, and line numbers that moved), then your section "Package `gov-knobs`" (read the whole plan to know who owns what); the audit with each finding in full: AUDIT-R2.md.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Your goal in short: Make the governor's clock reading true (one fix for sim-2 and integration-2, including the bench report's own read-outs), and give the governor two new cheap steps: a 4th clouds level of 10 steps, and a far-knob step that turns worldShape off beyond the window. Add the test that proves no pipeline is compiled after load at any knob level.
+
+Findings: sim-2, integration-2, gpu-8, gpu-10. Expected gain: Clouds level 3 saves about 0.15-0.3 ms when taken; the far step saves about 0.1-0.3 ms at 300 m once far-flight is in. The work figure becomes about 4-14 % truer, so the governor over-commits sharpness by about 0.5-1.8 ms less near the ceiling. The bench report's clock and work-at-full-clock columns become trustworthy for later rounds.
+
+Files you own: src/core/governor.js; src/core/knobs.js; src/core/bench.js; src/main.js: line 199 (clouds clamp) and lines 225-235 (calibration) only; src/gpu/engine.js: line 30 (CLOUD_STEPS) only; src/gpu/wgsl/clouds.js: the march step layout for N < 15 only (about 440-500), and only if needed; tools/tests/governor.test.mjs, tools/tests/bench-costs.test.mjs, tools/tests/far-knobs.js; tools/tests/no-compile.js (new); notes/gov-knobs.md.
+Do not touch: src/main.js 163-191, the new block after 214, 311-338 and 610 (lifecycle); lines 192-198 and 215-224 stay unedited, so that the hunks do not abut; src/main.js 545-592 (the bench handle: not needed, bench.js reads hooks.governor); src/gpu/engine.js outside line 30; src/gpu/wgsl/painted.js (far-flight reads engine.farShape); src/gpu/wgsl/post.js (sharpen); the cloud height, base and thickness (clouds.js and engine.js u[396-398]); the reference stage: keep 'sim: light', with no second timing and no load units in play.
+Interfaces: Sets `engine.farShape` (1 or 0) from the far-knob level. far-flight writes it to u[416] and reads it as F.worldx[0].x; until far-flight merges, the step is a no-op on the GPU. CLOUD_STEPS gains index 3 = 10, so engine.cloudQuality can be 3. KNOBS_VERSION = 2, and the far and clouds knobs have 4 levels each. engine.plantReach keeps [1, .72, .5, .36] and engine.farFolk keeps 0..2, because village-grass and villages-look key their own costs on them. bench.js exports smallestStep(readings).
+
+Prove what you claim with counts and before/after pictures at 1204x540 (tools/tests/still-ab.js draws identical stills for two builds), and the acceptance checks in your section. If a task turns out wrong or not worth it once you read the code, say so in your notes and report rather than forcing it. Write notes/gov-knobs.md, merge the development branch before reporting, and stay available for the review.

@@ -1,0 +1,10 @@
+You are the independent, adversarial reviewer of the work package `sand-rest` of biomesss, round 2 (perf: EMPTY sand-and-snow tiles rest bit for bit). First read tools/workflows/reviewer-brief.md in the repository and follow it exactly (BEFORE on 8080 = dev branch, AFTER on 8081 = package branch with dev merged in, the three lenses, the report format). Do not change, push or publish anything.
+
+- Package branch: ccr-b27f577a-uc4k9k-sand-rest (head 5c28b36 or later; review the head you check out, and at the end `git fetch` and say in your report whether the head moved).
+- Development branch: ccr-b27f577a-uc4k9k (head df9db23 or later).
+- The package's spec: the section "Package `sand-rest`" of PLAN-R2.md (read its "Since this plan was written" section too, and skim the other packages to know who owns what). The findings it addresses, in full: AUDIT-R2.md. The package's notes: notes/sand-rest.md on the package branch.
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+
+Go after what this package could break: its own claims (re-count them), the other places (prairie, desert, snow, ?place=test), window shifts, place changes, the menu's reset, the governor's levels, the phone's limits, and the look where it acts. Report only real defects this branch causes, each with a concrete failing case.
+
+Note: the package's session is still finishing its notes (notes/sand-rest.md) and its rest-ab matrix on desert, snow and the test place; the code is expected not to change. Review the code at the head you check out now, and fetch again before you report: if the head moved, say what changed. Two round-3 sceptics already read the exactness argument and reproduced rest-ab bit-identical on prairie (8 scenarios) and snow; do not repeat that, go after what they did not cover (other places, the remaining scenarios, the census and the Quick check line, the code's overhead and clarity).

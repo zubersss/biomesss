@@ -1,0 +1,47 @@
+You are the implementing session for the work package `clouds-puffs` of biomesss, round 5. Read
+tools/workflows/r5-prompts/common.txt first (the owner's words, the round, the rules, how to report), then
+tools/workflows/cloud-shortlist-3.md (the sources), then tools/workflows/r5-prompts/clouds-volume.txt (the sister
+package: the first choice for the new clouds), then this.
+
+Your branch: ccr-b27f577a-uc4k9k-clouds-puffs.
+
+The owner wants the present clouds gone and replaced by ones "closer to the ground with actual density and
+reactions" that react to the powers. The first choice is a simulated cloud volume (package clouds-volume). You
+build the second choice, in earnest and at the same time: clouds as lit puffs. Whichever looks and runs better on
+the phone becomes the game's clouds; and your puffs are the likely far sky for the volume (beyond about 3 km of
+the eye) even if the volume wins near the player. So build it to stand alone, and to be cut down to "far only".
+
+What you build:
+- A cloud is a cluster of puffs; a puff is a lit ellipsoid drawn as one quad whose pixel shader meets the ellipsoid
+  and shades it as a solid body (normal light, a dark flat underside, a lit top, light through the rim), with
+  noise making only the rim see-through. The idea is Cesium's CloudCollection (CesiumGS/cesium, Apache-2.0,
+  packages/engine/Source/Shaders/CloudCollectionFS.glsl; Gardner 1985): read it on GitHub's pages only, port by
+  hand in WGSL, keep the Apache notice and credit it in NOTES.md. Go beyond it where it helps: puffs that shade
+  each other (a cluster's inner puffs darker), soft joins between puffs, a storm cluster that is tall and dark with
+  rain under it.
+- Drawn into the quarter-size cloud picture (the pass the present clouds use), so that the history resolve,
+  the upsample and the cost stay bounded; count the overdraw (puffs near the eye fill the screen: cap it, fade
+  puffs the eye is inside into fog) and the instances.
+- Seeds: where clouds stand, how big and how thick, from the place's weather and cloudiness (src/main.js CLOUDS,
+  the weather systems in src/gpu/wgsl/clouds.js weatherAt, the simulation's air box where it holds cloud). The
+  sister package will publish how it stores its seeds (notes/clouds-volume.md, "Seeds", on its branch): draw from
+  the same once it has; until then keep your own small array (place, size, strength, kind) on the CPU.
+- Low: bases about 120-250 m over the ground (decide by pictures), one figure to raise or lower the layer.
+- Reactions as physics on the puffs, on the CPU or in a small compute pass: the wind carries them and tears
+  clusters apart, heat shrinks and burns them off, water and rain grow them, a lift raises them, a crush presses
+  them down into fog, ice makes them fall out, a storm gathers puffs into a tower (today: world.sky.rainCall ->
+  engine.skyFx.storm; the Storm package will write its interface in notes/storm.md on its branch), the black hole
+  winds them in, time slows, speeds and rewinds them, the player flying through pushes them aside, the Sword cuts
+  a cluster in two along a line. The powers' marks map (engine._cloudEdits) may serve as a cheap source and sink.
+- The shadow the clouds cast on the ground must come from the puffs too (the present cloud shadow map pass).
+- A switch to compare: a URL flag that draws your puffs in place of the present clouds (the present clouds stay
+  the default on your branch until the coordinator decides), and one that draws them only beyond a distance.
+
+Prove it with pictures at 1204 x 540 beside the present clouds in the prairie, the desert and the snow (the start
+view, toward the sun, from 300 m up, under a storm, a power acting), counts (instances, pixels shaded, reads per
+pixel) and the cloud pass timed here per run before and after. Send the coordinator a first picture as soon as
+puffs stand in the sky, then go on.
+
+You own: new files for the puffs (shader, pass, seeds), their hooks in src/gpu/engine.js beside the present cloud
+pass, your tests. Do not touch: src/gpu/wgsl/clouds.js and the air box (clouds-volume owns them: add beside, do not
+edit), the powers' branches in src/game/powers.js.

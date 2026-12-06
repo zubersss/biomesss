@@ -1,0 +1,39 @@
+
+ROUND 3 SPECIFICS (from the coordinator):
+- The checkout you read is the final round-2 tree as it will be: the development branch with all nine round-2 packages (sand-rest and
+  lifecycle merged locally there; both are in final review and their code is not expected to change). The audit was made on an earlier
+  merge of the same packages (d8a0992); the sceptics checked each finding on that tree and on the development branch; line numbers can
+  differ by a few lines.
+- The owner asked for the best quality whatever the token cost: plan about 12 packages (11-13), each a solid 1.5-2.5 hours of a cloud
+  session, two independent reviewers each. Performance first, then what the owner sees, then robustness. The phone sits at resolution
+  levels 5-6 (the sharpness floor) about 92 % of the time, so every ms saved buys sharpness.
+- Include ONE package for the owner's experience (owner-2..11, all confirmed, page code / text / CSS with zero frame cost) together with
+  phone-3's message-screen fixes and page-7's load-time lines in the Quick check (owner-6 and phone-3 touch the same message screen;
+  owner-8 and page-7 both add the load time). The copy button's code must be inline in site/index.html (errors can come before the shell
+  loads).
+- Contested or confounded items: phone-1 (undrawn render-target stores) is worth about 0.05 ms, so only as an A/B switch bundled with
+  gpu-1 (canvas fit) if at all; gpu-s1 (the canvas already resizes on every 5<->6 change) wants a one-line mark now. integration-1
+  (flower compaction near villages, ~0.1 ms) conflicts with gpu-6's "not worth it": the sceptic says compaction must keep instance order
+  (a per-run scan, not an atomic append) and the CPU tile skip cannot prove yard tiles dead; decide, or defer it with a measurement in the
+  Quick check (Costs 'flowers' standing in a village).
+- integration-3 and look-near-5/9 are the same defect (trees on village rows): fix (a), clear plant instances once at village wake or
+  window move, chunk-limited, never per frame; keep desert garden palms.
+- look-far-3 (the meanC 0.3 change) and look-far-4 (look-7 cloud holes) close round-2 leads with "no change": put them in deferred as
+  closed. Do not change the cloud height or the cloud deck (a taste question waits on the owner).
+- sim-3/sim-4 (governor trials): the essential part is the re-trial rule for small steps (fix 2), with the ratio of means (fix 1); test
+  against governor.test (38 PASS lines) and with 7-14 % reference jitter. Do not plan sim-5 (coarse ground state) or sim-8 (a 4th level).
+- sim-6 and page-4 are the same work (slice movePlants / the prepare frame); page-1, page-2 and page-3 (the desert's start moves, diagonal
+  moves, strip uploads ahead) belong with it or next to it: they share src/world/stream.js, src/main.js followWindow and src/gpu/sim.js
+  shift. sim-7 (the flip) waits on the phone's 'move copies' figure: defer it.
+- Docs, tests and dead code (integration-4/5/7) can ride in whichever package owns those files, or in the owner package; the coordinator
+  fixes NOTES.md lines when the round-2 notes are folded in, so do not plan those NOTES lines.
+- Acceptance checks that are known to work in a cloud container: place-change.js needs `?place=prairie&govmem=1`; rest-ab.js's full set
+  does not fit 45 min at 602x270, so split it into &ab= groups; no-compile.js (`?place=prairie&nogov`) is the check that no pipeline is
+  made during play; tools/tests/flowers-live.js and village-grass.js count plants; still-ab.js for identical stills.
+- page-1 (the desert's start moves): both of the auditor's fixes would RAISE the desert's cloud base (+14.7 m with an offset load,
+  +27 m with meta.home moved), because makeCloudGround pins it to the mean of the meta.home window (51.995 m). Plan the page sceptic's
+  version: keep meta.home, add a load offset applied only in loadMap, and pin meta.cloudGround = 51.99542111946104 with a node test.
+  The cloud height must not change.
+- page-2's split of diagonal moves is REFUTED (it doubles the whole-field GPU copies); plan the sceptic's alternative: predict the
+  window target from velocity so it does not change mid-job, and let page-3 (strip uploads ahead through one staging GPUBuffer with
+  copyBufferToTexture) cover the diagonal's extra uploads.

@@ -1,6 +1,6 @@
 // The ten powers. The player chooses three things: which power, how big an area (from a few metres up to 50 m;
-// the wind's up to the whole map), and which way it is sent (by sliding the thumb on the cast pad; none if the
-// thumb stays put).
+// the wind's and the storm's up to the whole map), and which way it is sent (by sliding the thumb on the cast pad;
+// none if the thumb stays put).
 // A power only writes "brushes": places where the simulation is pushed (wind), heated (fire), given water, has
 // its gravity changed, is frozen, struck, made to grow, or has its time changed. What happens next is up to the fields.
 //
@@ -8,28 +8,42 @@
 //   Wind     a whirl round the middle of the area    a stream that way, driven up to a storm          a gust that runs
 //            (let go, it drifts off with the wind)                                                    across the area
 //   Fire     heat that grows (melts, boils, bakes)   the same, with a draft that drives it that way   a flash of flame
-//   Water    pours down over the area (wide: rain)   what pours is sent that way as a surge           a burst
+//   Water    pours down over the area; beyond 50 m    what pours is sent that way as a surge           a burst (wide: a
+//            it is rain from the sky, to a cloudburst  (wide: a flood driven across the area)           short cloudburst)
 //   Gravity  everything drawn to the middle, lifted  up: lifts   down: crushes   sideways: pulls      a slam
-//   Ice      ice grows over the area, deep cold      a wall of ice thrown up that way                 a burst of ice
-//   Lightning a storm: rain, and bolts strike in it   bolts strike one after another that way          one bolt
+//   Ice      ice grows over the area, deep cold      a wall of ice thrown up that way (wide: a        a burst of ice
+//            (wide: the land frosts, water ices       long one, up to 1500 m)                          (wide: a cold snap)
+//            over, snow falls)
+//   Storm    a storm builds: cloud, rain, bolts,     bolts strike one after another that way          one bolt
+//            gusts (let go, it lives on by itself)
 //   Mist     puffs of fog settle over the area       a fog bank: the puffs drift that way             a puff of mist
 //   Bloom    everything grows back, even burnt trees growth runs out that way                         a burst of bloom
 //   Time     time runs slow over the area            away or sideways: fast forward                   time stops there
 //                                                    toward you: rewind (drawn back to how it was)    for three seconds
-//   Space    a portal opens (the next one held is    a pair of portals, the exit that far away        a blink: you are
-//            its exit: in at one, out at the other)                                                   at the aim at once
+//   Space    a doorway stands up at the aim, facing  a pair of doorways: the way in faces you, the    a blink: you are
+//            you (the next one held is its exit:     way out stands that far off and faces on that    at the aim at once
+//            in at the front of one, out of the      way (walk straight in, walk straight on out)
+//            front of the other)
 //
 // How much of the power is used: slid, it is how far the thumb has slid (just past the still zone: so little that
 // things barely stir, fire only smokes, water trickles; at the rim: all of it). Not slid, it builds up while held,
 // over a couple of seconds. The meter round the pad shows it. On the pad, up is away from the eye; for gravity up is up.
 // - A wind let go keeps blowing for a few seconds and dies away, so a second wind can be sent against it.
+// - A storm let go stays where it was made and lives on for a minute or two (the stronger it was built, the longer),
+//   weakening over the last part of its life, drifting slowly with the wind, raining, striking and gusting. Three
+//   at once at most (see STORM); one more takes the place of the one nearest its end. Held where one already
+//   stands, the power takes hold of that one again and builds it up. Over the whole map there is one storm.
 // - Crushing reaches 50 m at most.
 // - A gather held on the smallest area (under 5 m) for a couple of seconds collapses into a black hole: for some
 //   seconds it draws in everything in a wide reach and swallows it, then it is gone and a wide hole is left.
 // How the powers meet here (the rest is up to the simulation):
 // - A bolt strikes the tallest thing within its reach (a crown, a crest, a rock); it is drawn to a gather being
 //   held near it and to the black hole; one that falls in a portal strikes out of the other; every strike sends
-//   out a small ring of force and thins the mist it falls in. A thunderstorm brings a gusty wind with it.
+//   out a small ring of force and thins the mist it falls in. A storm brings a gusty wind with it.
+// - A storm let go answers the powers as the clouds do: a wind carries it along, and a gale tears at it; strong heat,
+//   a crush, a slam and a wide freeze under it wear it down; a lift, a gather, a great whirl and wide rain feed it;
+//   the black hole swallows it. Its life runs at the pace of time where it stands (slowed, it lasts; hurried, it is
+//   soon over; turned back, it is gone in seconds).
 // - A push sends a ring of force out over the ground: a strike, a blink, a gust (ahead of it), a flame, a burst of
 //   water, a slam (from its rim), and a crush once it comes down hard.
 // - Mist rides the wind (the weather's and the powers'), is torn thin by a gale, burnt off by strong heat, frozen
@@ -40,39 +54,128 @@
 // - Time reaches everything here: in slow time a bolt fades slowly (stopped, it hangs in the air), a tap, a ring or
 //   a wind let go runs its course slowly, the black hole lives longer, and the portals stay open longer.
 // A brush is 12 numbers: x, z, radius, kind (1 wind, 2 fire, 3 water, 4 gravity, 5 ice, 6 a lightning strike,
-// 9 bloom, 15 a ring of force, 16 time) | dir x, dir z, strength, mode | start x, z (of a stroke), height, and a
+// 7 rain from the sky (strength: m of water a second), 9 bloom, 15 a ring of force, 16 time) | dir x, dir z, strength, mode | start x, z (of a stroke), height, and a
 // last one: how strongly the power shows itself 0..1 (gravity sent one way: up -1 .. down +1; ice: how high it may
 // grow, m; a ring of force: 0, a full ring). A ring of force's mode is the radius its ring has reached (m).
+// A wind's mode: 0 a stream, 1 a whirl, GUST (0.25) a storm's gusts: a stream like any other to the simulation,
+// which the sky does not let push the clouds along (engine._skyPowers).
 // Time: the strength is how much time is changed (slow: 1 - the share of normal speed; fast forward: how many times
 // faster, less one; rewind: how hard the area is drawn back to how it was; stopped: 0.98), the mode which:
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
+import { Sword } from './sword.js';
+// (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
+const hyp = (a, b) => Math.sqrt(a * a + b * b);
 
-export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9;
-export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Lightning', 'Mist', 'Bloom', 'Time', 'Space'];
+export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9, SWORD = 10;
+export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space', 'Sword'];     // (5: LIGHTNING inside the code; the player sees Storm)
 const TAP_MS = 240;          // released sooner than this: a tap
 const GROW_S = 2.2;          // seconds for a held power to reach full strength
 const REACH = 150;           // how far the aim may be from the player, m
 const R_MIN = 4, R_MAX = 1500;
-export const LIMIT = 50;     // every power but the wind reaches 50 m at most: the whole slider runs from 4 m to that
-export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wind only)
+export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: its whole slider runs from 4 m to that
+export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
+// Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
+// the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
+export const WIDE = [true, false, true, false, true, true, true, true, true, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep)
+// Water: how much falls on each square metre, as a share of what a pour of 10 m and under gives. Up to 50 m it
+// thins fast with the size, as it always did (a pour). Beyond 50 m it is rain from the sky, and eases off slowly:
+// at full about 25 mm a second over 300 m and 6 mm a second over 1500 m and the whole map, a cloudburst that fills
+// the hollows and floods low ground within about a minute (the old rule would have left 0.7 mm there: a drizzle).
+const fallOf = Rs => (!beyond(Rs) ? Math.min(1, Math.pow(10 / Rs, 1.5)) : Math.pow(10 / LIMIT, 1.5) * Math.pow(LIMIT / Rs, 0.88));
+// A surge beyond 50 m drives the water of the whole area: gently when the thumb has barely slid, a flood wave at
+// the rim (a share of the push a small surge gives; never under a tenth, or the simulation takes it for no way)
+const surgeOf = (R, ch) => 1 + (0.15 + 0.3 * ch - 1) * smoothstep(LIMIT, 200, R);
+// Ice: how high it may grow (m). Up to 50 m a mound, as it always was (9 m from 20 m on). Wider, the land must not
+// be buried under a slab: the mound sinks fast with the size to a glaze of a few centimetres from about 500 m on
+// (water still freezes as deep as it lies: thin on land, thick on water).
+const iceTall = R => (!beyond(R) ? clamp(R * 0.45, 1.2, 9) : Math.max(0.04, 9 * Math.pow(LIMIT / R, 2.2)));
+const beyond = R => R > LIMIT + 0.01;      // wider than 50 m (a slider place worked out for 50 m may give a hair more)
+const WALL = { most: 1500, thick: 15 };   // a wide ice wall: longest (m), half as thick as this is wide (m)
+// how long a wide tap lasts: a small one 0.6 s, as ever; from 400 m on `most` seconds (a cloudburst, a cold snap)
+const tapOf = (Rs, most) => 0.6 + (most - 0.6) * smoothstep(LIMIT, 400, Rs);
 
 // Radius in metres for a place on the size slider (0..1) and a power: each step along it multiplies the size.
-// The wind goes from 4 m to the whole map; every other power from 4 m to 50 m.
-export function radiusOf(area, power = 0) { return power === 0 ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
-export function sizeLabel(area, power = 0) { if (power === 0 && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
+// A wide power goes from 4 m to the whole map; every other power from 4 m to 50 m.
+export function radiusOf(area, power = 0) { return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)); }
+export function sizeLabel(area, power = 0) { if (WIDE[power] && area >= WHOLE) return 'whole map'; const r = radiusOf(area, power); return r < 10 ? r.toFixed(0) + ' m' : r < 100 ? Math.round(r / 5) * 5 + ' m' : Math.round(r / 50) * 50 + ' m'; }
+
+// The place on the size slider that gives a radius: the inverse of radiusOf, for the power as it is now.
+export function areaFor(r, power = 0) { const t = Math.log(Math.max(r, R_MIN) / R_MIN); return WIDE[power] ? Math.min(t / Math.log(R_MAX / R_MIN), 0.999) * WHOLE : clamp(t / Math.log(LIMIT / R_MIN), 0, 1); }
+// The benchmark's scripts give sizes as places on the slider of the time they were written, when only the wind was
+// wide (4 m .. 50 m for the rest): the place on today's slider that gives the same size in metres, so that a Quick
+// check goes on measuring the same casts as the builds before it.
+export function benchArea(area, power = 0) { return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power); }
 
 const PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];      // brush slots for taps, strikes, rings and winds let go (slot 0 is the held power)
 const STRIKE_S = 0.2;                            // how long a lightning strike heats the ground, s
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
 const DRAWN = 40;                                // a bolt is drawn to a gather being held this near, m
 const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mist: puffs at most, one every (s) while held, how long they last (s), widest (m)
+// Mist over a wide area (a radius of more than LIMIT m) is a bank of fog, not puffs: two at most.
+// quick, first, grow: a held bank thickens fast (a second) until it is `first` thick, a thin mist, then slowly, so
+// that how long it is held is how thick it gets (six seconds to the full); come: how fast a tapped one comes (a
+// second), tap: how thick; rim, rimMost, rimSent: how much of a bank's radius its thinning rim takes, the widest
+// that rim gets (m), and for a bank sent one way (its rim is a front); front: the bank that rolls over the whole map
+// is this many maps in radius; lead: a bank sent one way starts with its rim this far (m) up wind of the aim; clears:
+// clearings the other powers make in a bank, at most; open, shut: how fast one opens and closes (a second).
+// dense, denser: how much a bank at its thickest hides a metre: a wide one 0.066 (nineteen parts in twenty of what
+// stands 45 m off), a small one up to 0.22 as a puff does; it goes by the square of how thick the bank is (at 0.3,
+// what stands 500 m off). deep: how deep the fog lies over the ground, a fifth of the bank's radius, between these
+// (m). felt: how much of a puff's damp, cold and rime the ground under a bank at its thickest gets (it too goes by
+// the square: a thin mist over the whole map does not put every fire out).
+export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, tap: 0.75, rim: 0.35, rimMost: 250, rimSent: 100, front: 1.5, lead: 150,
+  clears: 2, open: 2, shut: 0.15, dense: 0.066, denser: 0.154, deep: [15, 30], felt: 0.3 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
+// A portal is an upright doorway: an oval TALL x its half-width high, standing on the ground under its middle with
+// SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
+// facing its yaw (its front looks along (sin yaw, -cos yaw), as the player's heading does). What the simulation
+// carries (water, sand, air) goes through a disk of DISK x the half-width round each foot.
+export const PORTAL_STEP = 6;       // m: the most a crossing may cover in one frame (180 m/s at 30 frames a second)
+export const PORTAL_TALL = 2.2, PORTAL_SINK = 0.1, PORTAL_DISK = 0.6;
+// Storms. most: how many at once (each holds one of the eight brushes for its gusts, and the simulation drives four
+// winds at most: one is left for the power being held). low: the strength one starts at; build: seconds held from
+// that to full. life: seconds it lives once let go, for one let go at once and for a full one; it weakens over the
+// last `fade` of that. near: a wide storm's bolts mostly come down within this far of a player standing under it
+// (m). drift: the share of the wind's speed it moves at (a small one less: it stays near where it was made).
+export const STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, near: 220, drift: 0.3 };
+// The storms as the sky and the simulation are told them (Powers.storms): STORM_SLOTS slots of STORM_FLOATS numbers,
+// rewritten every frame. Slots 0..2 are the storms (oldest first); slot 3 is kept for the Water power's wide rain (a
+// rain without bolts or gusts: kind 1). A slot whose strength is 0 is empty. Each: x, z (window m; the whole map's:
+// its middle), radius (m; the whole map's: 1e5), strength now 0..1, grown 0..1 (the strength it was built to: held,
+// as strength; let go, what it was let go with), age (s), the share of its life left 0..1 (1 while held), its life
+// left (s; held: the life it would have if let go now), 1 while held, 1 if it is the whole map's, its rain 0..1 (the
+// call the simulation gets: strength x STORM_RAIN by size), kind (0 a storm, 1 rain only). See notes/storm.md,
+// "Interface for the clouds".
+export const STORM_FLOATS = 12, STORM_SLOTS = 4;
+// The snow that falls in a wide freeze (the ice power held still or tapped): none in a freeze of `from` m and under,
+// all of it from `full` m on; `fall`: m of water a second at full strength (it lies as three times as much snow:
+// about 10 cm in half a minute). It falls through slot 3 as the Water's rain does (see _skyFall).
+export const ICE_SNOW = { from: 50, full: 200, fall: 0.0011 };
+// a storm's rain by its size: a few metres a shower (the first figure), from 300 m up all of it (the second)
+export const STORM_RAIN = [0.35, 1];
+export const stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
+export const GUST = 0.25;                        // the mode of a storm's wind brush (see the brushes above)
+const WHOLE_HINT = {};                           // a form's name with ' · whole map', made once each
+const WIDE_CLOCK = [40, 250];                    // bent time this wide (m) begins to turn the world's one clock too, and to show less strongly; this wide, in full
 const rnd = () => Math.random();
+// the seconds a storm of strength s lives once let go
+const stormLife = s => STORM.life[0] + (STORM.life[1] - STORM.life[0]) * clamp((s - STORM.low) / (1 - STORM.low), 0, 1);
 // a power's area: full strength over its inner half, nothing at its rim (as the simulation has it)
 const areaOf = (d, r) => 1 - smoothstep(0.5, 1, d / Math.max(r, 0.01));
+// A time brush whose direction is set acts only on the side it points to (the Time Cut, sword.js): 1 there, 0 behind.
+export const timeSide = (b, o, x, z) => (b[o + 4] !== 0 || b[o + 5] !== 0) && (x - b[o]) * b[o + 4] + (z - b[o + 1]) * b[o + 5] < 0 ? 0 : 1;
+
+// How strongly bent time shows 0..1 (the tint over what is in it, and over the sky when it is wide): by how much
+// time is changed (s, as the brush has it; mode 0 slow, 1 fast forward, 2 rewind, 3 stopped), down to nothing as a
+// change fades away; half as strongly over a wide area (r, m), where there is no outside to tell it from; and by how
+// far the power has come on (`last`, the brush's twelfth number).
+export function timeShown(s, mode, r, last) {
+  const how = clamp(mode === 1 ? s / 7 : s, 0, 1);
+  return Math.min(1, how / 0.25) * (0.35 + 0.65 * how) * (1 - 0.45 * smoothstep(WIDE_CLOCK[0], WIDE_CLOCK[1], r)) * clamp(last, 0, 1);
+}
 
 export class Powers {
   constructor(brushes) {
@@ -89,6 +192,8 @@ export class Powers {
     // the mark on the ground: where, how wide, which power, which way, how brightly
     this.reticle = { x: 0, z: 0, r: 10, kind: 1, dx: 0, dz: 0, arrow: 0, glow: 0.2 };
     // the black hole: its place, how long it has lived; `pull` 0..1 is how hard it draws, `flash` its last moment
+    this.air = null;                          // the aim in the air (main.js: game/airaim.js's point), or none
+    this.skyB = new Float32Array(12); this._sky = false;     // the sky brush: the held power aimed at the clouds (as a brush; read by engine _cloudEdits only)
     this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
     this.shake = 0;                           // how hard the ground is being shaken near the player, 0..1
     // bolts as drawn (x, y, z, age 0..1; age 0: none), and the flash of the last bolt 0..1
@@ -96,17 +201,39 @@ export class Powers {
     this.thunder = [];                        // bolts that struck this frame (the game plays thunder for them): { x, z, power }
     // puffs of mist (x, z, radius, how thick 0..1; 0: none) and how high each has been lifted off the ground (m)
     this.fogs = new Float32Array(FOG.most * 4); this.fogRise = new Float32Array(FOG.most); this._fogs = [];
-    this.windAt = () => [0, 0];               // the weather's wind at a spot, m/s (the game sets this)
-    // the portals: entrance x, z, radius (both), how far open 0..1 | exit x, z, seconds left, 1 when there are two.
-    // The exit is a whole number of map cells from the entrance: portalCells is that offset (di, dj)
-    this.portals = new Float32Array(8); this.portalCells = [0, 0];
+    // banks of fog (mist over a wide area): x, z, radius, how thick 0..1 (0: none) | the radius inside which each is
+    // at its thickest (m); and the clearings the other powers make in them: x, z, radius, how far open 0..1 (0: none)
+    this.banks = new Float32Array(BANK.most * 4); this.bankIn = new Float32Array(BANK.most); this.clears = new Float32Array(BANK.clears * 4);
+    // the same for the simulation, as entries like the puffs': x, z, radius, how thick (a clearing: below nought)
+    this.wide = new Float32Array((BANK.most + BANK.clears) * 4);
+    this._banks = []; this._bank = null;      // (the bank the power being held feeds)
+    this._slot = new Array(BANK.most).fill(null);
+    this._clears = []; for (let k = 0; k < BANK.clears; k++) this._clears.push({ by: -1, x: 0, z: 0, r: 0, k: 0, on: false });
+    this._mid = 0;                            // the middle of the map (the whole map's fog lies about it)
+    this.windAt = (x, z, out = [0, 0]) => { out[0] = 0; out[1] = 0; return out; };   // the weather's wind at a spot, m/s (the game sets this; out: written into)
+    this._w = [0, 0];                         // (one array the per-frame callers of windAt write into: no garbage)
+    // the portals: entrance x, z, half-width (both), how far open 0..1 | exit x, z, seconds left, 1 when there are two
+    // | the entrance's facing, the exit's facing (yaw, radians), the ground under the entrance's foot, under the exit's.
+    // The exit is a whole number of map cells from the entrance: portalCells is that offset (di, dj). portalGen
+    // counts the portals made (a reader that keeps a side of each knows to start again when it changes).
+    this.portals = new Float32Array(12); this.portalCells = [0, 0]; this.portalGen = 0;
+    this._carry = { x: 0, y: 0, z: 0, vx: 0, vz: 0, turn: 0, dy: 0 };     // (portalCarry's answer: one object, rewritten)
     this._ends = []; this._pr = 0; this._plife = 0; this._hold = null;      // (the ends, oldest first: [0] the entrance)
     this.blink = null;                        // where the player blinks to, on the frame of the tap: { x, z }
-    this._next = 0;                           // seconds until the next strike of a storm, or the next puff of mist
-    this._t = 0;                              // a clock for the storm's gusts, s
+    this._next = 0;                           // seconds until the next puff of mist
+    // the storms (see STORM): as the sky and the simulation are told them; the storms themselves, oldest first; the
+    // one being held
+    this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS); this._storms = []; this._held = null; this._aside = null;
+    // what falls straight from the sky in each slot besides the rain its call wrings out of the air, m of water a
+    // second (only slot 3, the Water's rain or a wide freeze's snow, has any; see _skyFall)
+    this.falls = new Float32Array(STORM_SLOTS); this._fallAge = 0;
+    this.skyWind = null;                      // the weather's own wind, m/s: () => [x, z] (the game sets this): storms drift with it
     this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
+    this.sword = new Sword(this);             // the Sword (game/sword.js): its records, events and abilities
+    this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
+    this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
   }
   setMap(map) { this.map = map; }
   // The window the simulation holds has moved through the world by (dx, dz) m: everything held in its coordinates
@@ -120,18 +247,31 @@ export class Powers {
     for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; }
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
-    for (const o of [...this._bolts, ...this._fogs, ...this._ends, ...this.thunder]) { o.x -= dx; o.z -= dz; }
+    for (const o of this._fogs) { o.px -= dx; o.pz -= dz; }
+    for (const o of [...this._bolts, ...this._fogs, ...this._banks, ...this._clears, ...this._ends, ...this.thunder, ...this._storms]) { o.x -= dx; o.z -= dz; }
+    for (let i = 0; i < BANK.most; i++) { this.banks[i * 4] -= dx; this.banks[i * 4 + 1] -= dz; }
+    for (let i = 0; i < BANK.clears; i++) { this.clears[i * 4] -= dx; this.clears[i * 4 + 1] -= dz; }
+    for (let i = 0; i < BANK.most + BANK.clears; i++) { this.wide[i * 4] -= dx; this.wide[i * 4 + 1] -= dz; }
+    if (this._aside) { this._aside.st.x -= dx; this._aside.st.z -= dz; }
     if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
+    this.sword.shift(dx, dz);
   }
   reset() {
     this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
+    this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
+    for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
+    this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
+    this.sword.reset();
+    this.clock.pace = 1; this.clock.look = 0;
   }
 
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
+    // (the held power aimed at the clouds: into the sky brush, not onto the ground)
+    if (slot === 0 && this._sky) { this.b[3] = 0; this.b[6] = 0; const q = this.skyB; q[0] = x; q[1] = z; q[2] = r; q[3] = kind; q[4] = dx; q[5] = dz; q[6] = s; q[7] = mode; q[8] = x0; q[9] = z0; q[10] = y; q[11] = last; return; }
     const b = this.b, k = slot * 12;
     b[k] = x; b[k + 1] = z; b[k + 2] = r; b[k + 3] = kind; b[k + 4] = dx; b[k + 5] = dz; b[k + 6] = s; b[k + 7] = mode; b[k + 8] = x0; b[k + 9] = z0; b[k + 10] = y; b[k + 11] = last;
   }
@@ -139,8 +279,12 @@ export class Powers {
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
   // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false) {
-    let p = this.pulses[0]; for (const q of this.pulses) if (q.t < p.t) p = q;
+  // (high: of the free slots, the last one: a storm's gusts, which hold theirs for minutes, so that the driven winds
+  // let go before them keep their order, which the sky's push on the clouds follows)
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false) {
+    const L = this.pulses; let p = L[high ? L.length - 1 : 0];
+    if (high) { let free = null; for (let i = L.length - 1; i >= 0 && !free; i--) if (L[i].t <= 0) free = L[i]; if (free) p = free; else for (const q of L) if (q.t < p.t) p = q; }
+    else for (const q of L) if (q.t < p.t) p = q;
     p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep; p.vx = 0; p.vz = 0; p.wob = rnd() * 6.2832;
     const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
@@ -164,29 +308,94 @@ export class Powers {
     for (let k = 0; k < 8; k++) {
       const o = k * 12, s = b[o + 6];
       if (b[o + 3] !== 16 || s <= 0) continue;
-      const f = areaOf(Math.hypot(x - b[o], z - b[o + 1]), b[o + 2]);
+      const f = areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]) * timeSide(b, o, x, z);
       if (f <= 0) continue;
       const mode = Math.round(b[o + 7]);
       if (mode === 1) scale = Math.max(scale, 1 + s * f);
       else if (mode === 2) rewind = Math.max(rewind, s * f);
       else scale *= 1 - s * f;
     }
-    return { scale, rewind: Math.min(1, rewind) };
+    // (one object, written afresh on each call: no garbage per frame; read it before the next call)
+    const t = this._time || (this._time = { scale: 1, rewind: 0 }); t.scale = scale; t.rewind = Math.min(1, rewind);
+    return t;
   }
-  // Where something at (x, z) comes out if it has gone into the entrance (null: it has not). Only once both
-  // portals are there and more than half open.
-  throughPortal(x, z) {
-    const p = this.portals;
-    if (p[7] < 1 || p[3] <= 0.5 || Math.hypot(x - p[0], z - p[1]) >= p[2]) return null;
-    const cell = this._cell();
-    return [x + this.portalCells[0] * cell, z + this.portalCells[1] * cell];
+  // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
+  // How far (m) a spot lies in front of portal k (behind: below 0). Unchanged by a window move.
+  portalSide(k, x, z) {
+    const p = this.portals, o = k * 4, y = p[8 + k];
+    return (x - p[o]) * Math.sin(y) - (z - p[o + 1]) * Math.cos(y);
+  }
+  // Whether the doorway k can take anything through now: both are there, more than half open, and it is not being
+  // held (a doorway dragged about does not sweep things through).
+  portalOpen(k) { const p = this.portals; return p[7] >= 1 && p[3] > 0.5 && !this._hold && k >= 0 && k <= 1; }
+  // Whether something that was s0 in front of doorway k and is now at (x, y, z), s1 in front of it, has gone through:
+  // from its front to its back, inside the oval (y: the height of its middle; undefined: anything low on the ground).
+  portalCross(k, s0, s1, x, y, z) {
+    // (a step across the plane of more than PORTAL_STEP is a jump past it, a blink or a throw, not a passage)
+    if (!(s0 > 0 && s1 <= 0) || s0 - s1 > PORTAL_STEP || !this.portalOpen(k)) return false;
+    // (the oval as drawn: smaller while it opens or closes)
+    const p = this.portals, o = k * 4, r = p[2] * (0.25 + 0.75 * Math.min(1, p[3])), yw = p[8 + k];
+    const t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
+    if (y === undefined) return Math.abs(t) < r;
+    const H = PORTAL_TALL * r, h = y - p[10 + k] - (0.5 - PORTAL_SINK) * H;
+    return (t / r) ** 2 + (h / (0.5 * H)) ** 2 < 1;
+  }
+  // Something gone into doorway k at (x, y, z), moving (vx, vz), comes out of the other's front: its place carried
+  // by the pair (turned by turn = the other's facing - this one's + pi, the height by the grounds' difference), its
+  // way turned as much, its speed kept. Writes this._carry and returns it (no garbage).
+  portalCarry(k, x, y, z, vx, vz) {
+    const p = this.portals, a = k * 4, b = (1 - k) * 4, turn = p[9 - k] - p[8 + k] + Math.PI;
+    const c = Math.cos(turn), s = Math.sin(turn), ox = x - p[a], oz = z - p[a + 1], o = this._carry;
+    o.x = p[b] + ox * c - oz * s; o.z = p[b + 1] + ox * s + oz * c;
+    o.dy = p[11 - k] - p[10 + k]; o.y = y + o.dy;
+    o.vx = vx * c - vz * s; o.vz = vx * s + vz * c; o.turn = turn;
+    return o;
+  }
+  // A point aimed at the foot of either doorway (a bolt striking, a puff drifting in): where it comes out (a little
+  // in front of the other's foot, turned as the pair turns), in this._carry; null if it is not in either doorway.
+  portalPoint(x, z) {
+    const p = this.portals; if (!this.portalOpen(0)) return null;
+    for (let k = 0; k < 2; k++) {
+      const yw = p[8 + k], o = k * 4, s = this.portalSide(k, x, z), t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
+      if (s > -0.3 && s < Math.max(1.5, 0.15 * p[2]) && Math.abs(t) < p[2]) {      // (in front: nothing through the back)
+        const c = this.portalCarry(k, x, 0, z, 0, 0), yo = p[9 - k];
+        c.x += Math.sin(yo) * 1.5; c.z -= Math.cos(yo) * 1.5;
+        return c;
+      }
+    }
+    return null;
+  }
+  // How time runs for what has one clock for the whole world (the sway of the trees, the ripples on the water, the
+  // waves over the grass, the weather, the clouds' drift): time as it is at the eye, each area of bent time counted
+  // by how wide it is (one of 60 m or less not at all: only what is in it changes; from 400 m up in full: the eye
+  // inside it sees nothing but it). Written into this.clock: pace (1 as usual, 0.02 stopped, up to 8 hurried, below
+  // nought backward: rewound in full, one and a half times as fast as it ran) and look (what the sky is tinted as:
+  // 1 slowed, 2 sped up, 3 turned back, 4 stopped, and how strongly as the part after the point; 0: as usual).
+  _clock(x, z) {
+    let scale = 1, rewind = 0, look = 0, most = 0;
+    const b = this.b;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12, s = b[o + 6];
+      if (b[o + 3] !== 16 || s <= 0) continue;
+      const f = areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]) * smoothstep(WIDE_CLOCK[0], WIDE_CLOCK[1], b[o + 2]);
+      if (f <= 0) continue;
+      const mode = Math.round(b[o + 7]);
+      if (mode === 1) scale = Math.max(scale, 1 + s * f);
+      else if (mode === 2) rewind = Math.max(rewind, Math.min(1, s) * f);
+      else scale *= 1 - Math.min(s, 0.99) * f;
+      // (the sky takes the look of the one that holds the eye most, as strongly as the ground inside it is tinted)
+      const shown = timeShown(s, mode, b[o + 2], b[o + 11]) * f;
+      if (shown > most) { most = shown; look = (mode === 3 ? 4 : mode + 1) + Math.min(0.999, shown); }
+    }
+    // (a stop and a rewind over the same spot: the rewind wins, never faster backward than its own -1.5)
+    this.clock.pace = clamp(scale * (1 - rewind) - 1.5 * rewind, -1.5, 8); this.clock.look = look;
   }
 
   // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  _strike(x, z, power, look = 6) {
+  _strike(x, z, power, look = 6, lit = 1) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -207,22 +416,174 @@ export class Powers {
     const b = this.b;
     for (let k = 0; k < 8; k++) {
       const o = k * 12;
-      if (b[o + 3] === 4 && b[o + 7] === 2 && b[o + 6] > 0 && Math.hypot(b[o] - bx, b[o + 1] - bz) < DRAWN) { bx = b[o]; bz = b[o + 1]; break; }
+      if (b[o + 3] === 4 && b[o + 7] === 2 && b[o + 6] > 0 && hyp(b[o] - bx, b[o + 1] - bz) < DRAWN) { bx = b[o]; bz = b[o + 1]; break; }
     }
     const hole = this.hole;
-    if (hole.on && Math.hypot(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
+    if (hole.on && hyp(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
     // one that falls in a portal strikes out of the other
-    const out = this.throughPortal(bx, bz); if (out) { bx = out[0]; bz = out[1]; }
+    const out = this.portalPoint(bx, bz); if (out) { bx = out.x; bz = out.z; }
     const y = this._height(bx, bz);
     this._pulse(STRIKE_S, bx, bz, 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
     // and a small ring of force runs out from where it struck
     this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
     this._bolts.push({ x: bx, y, z: bz, age: 0 });
     if (this._bolts.length > 4) this._bolts.shift();
-    this.flash = Math.max(this.flash, 0.4 + 0.6 * power);
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit);      // (lit: how much of its flash reaches the eye, see _stormsStep)
     this.thunder.push({ x: bx, z: bz, power });
     // the mist it strikes through is thinned
-    for (const p of this._fogs) if (Math.hypot(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
+    for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
+    for (const p of this._banks) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);     // (a bank: by how little of it a bolt reaches)
+  }
+
+  // ---- storms
+  // The storm the power takes hold of at (x, z): one of about that size already standing there (over the whole map:
+  // the one there is), or a new one. One more than there may be takes the place of the one nearest its end.
+  _storm(x, z, r, whole) {
+    const L = this._storms;
+    for (const st of L) {
+      if (st.whole !== whole) continue;
+      if (whole || (hyp(st.x - x, st.z - z) < 0.5 * Math.max(st.r, r) && r < 2 * st.r && st.r < 2 * r)) {
+        // (what it was is kept, in case the thumb slides at once: then it was a chain cast over it, not a hold)
+        st.was = st.was || {}; const w = st.was; w.left = st.left; w.T = st.T; w.top = st.top; w.s = st.s; w.x = st.x; w.z = st.z; w.r = st.r;
+        st.held = true; st.heldT = 0; this._endGust(st); return st;
+      }
+    }
+    // (the one it ends is kept aside until the new one is sure: if the thumb slides at once, the new one was the start
+    // of a chain and is dropped, and the old one comes back)
+    this._aside = null;
+    if (L.length >= STORM.most) { let k = 0; for (let j = 1; j < L.length; j++) if (L[j].left < L[k].left) k = j; this._endGust(L[k]); this._aside = { st: L[k], at: k }; L.splice(k, 1); }
+    // (s: its strength now; top: the strength it was let go with; left, T: seconds of life left, and its whole life,
+    // once let go; next: seconds to its next bolt; t: the clock of its gusts; p: the pulse that carries its gusts
+    // once let go)
+    const st = { x, z, r, whole, s: STORM.low, top: STORM.low, age: 0, heldT: 0, left: 1, T: 0, held: true, next: 0.15, t: rnd() * 20, p: null };
+    L.push(st);
+    return st;
+  }
+  _endGust(st) { if (st.p) { st.p.t = 0; st.p = null; } }
+  // Every storm ends at once, its gusts with it (the benchmark, as it moves to its next place: a storm let go there
+  // would otherwise strike and gust on into the next minutes of the run, which the old lightning never did)
+  endStorms() { for (const st of this._storms) this._endGust(st); this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); }
+  // Let go, a storm lives on by itself, the longer the stronger it was built.
+  _letGo(st) {
+    if (st.heldT >= 0.5) this._aside = null;
+    st.held = false; st.top = st.s;
+    st.T = st.left = stormLife(st.s);
+    if (this._held === st) this._held = null;
+  }
+  // Each storm runs its course. One let go drifts with the wind (the weather's, and the winds the powers drive
+  // over it), is worn down or fed by the powers that reach it (as they mark the clouds: engine._cloudEdits), and
+  // weakens toward its end, all at the pace time runs where it stands. Every one strikes, each bolt at the tallest
+  // thing within its reach (14 m for a weak bolt, 36 m for the strongest), and brings a gusty wind: the wind blowing
+  // there (if there is next to none, from the west), rising to gusts and easing off again every few seconds, harder
+  // the stronger the storm (even at its calmest a breeze of over 5 m/s). Then all are written out for the sky and
+  // the simulation.
+  _stormsStep(dt, player, mapSize) {
+    const L = this._storms, b = this.b, hole = this.hole;
+    for (let n = L.length - 1; n >= 0; n--) {
+      const st = L[n];
+      if (st.whole) { st.x = mapSize / 2; st.z = mapSize / 2; st.r = 1e5; }
+      // (the whole map's storm is judged where the player is, and counts as 1500 m wide for what reaches it)
+      const px = st.whole ? player.x : st.x, pz = st.whole ? player.z : st.z, size = st.whole ? R_MAX : Math.max(st.r, 1);
+      const tm = this.timeAt(px, pz), pace = tm.scale;
+      // what the powers are doing to it: wear and feed (seconds of its life a second), and the winds driven over it
+      let wear = 0, feed = 0, wx = 0, wz = 0;
+      for (let k = 0; k < 8; k++) {
+        const o = k * 12, kind = b[o + 3], s = b[o + 6];
+        if (!kind || s <= 0) continue;
+        const r = b[o + 2], md = b[o + 7], last = b[o + 11], d = hyp(b[o] - px, b[o + 1] - pz);
+        // (how much of the storm a power reaches: all of it when the mark it leaves on the clouds, some hundreds of
+        // metres across, is as wide as the storm; none when it stands clear of it)
+        const reach = 300 + 9 * Math.min(r, R_MAX), over = areaOf(d, size + reach) * Math.min(1, (reach / size) ** 2);
+        const still = b[o + 4] === 0 && b[o + 5] === 0;
+        if (kind === 1) {
+          if (md === GUST) continue;                                   // (a storm's own gusts)
+          if (md < 0.5) { const f = areaOf(d, r); wx += b[o + 4] * s * f; wz += b[o + 5] * s * f; if (s > 25) wear += 0.4 * (s - 25) * over; }   // a gale tears at it
+          else { const wk = clamp((s * r - 400) / 2500, 0, 1); if (wk > 0.2) feed += 1.2 * wk * over; }                                 // a great whirl's rising air feeds it
+        }
+        else if (kind === 2) wear += 12 * smoothstep(0.05, 0.5, last) * (0.4 + 0.6 * clamp((r - 4) / 30, 0, 1)) * over;                  // strong heat burns it off
+        else if (kind === 4) {
+          if (md > 2.5) { if (last > 0.05) wear += 2.4 * s * last * over; else if (last < -0.05) feed += s * -last * over; }             // a crush's sinking air; a lift
+          else if (md > 1.5) feed += Math.min(1.6, 0.05 * s) * over;                                                                      // a gather
+          else if (md > 0.5) wear += Math.min(10, 1.6 * s) * over;                                                                        // a slam
+        }
+        else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) feed += 2 * Math.min(1, last) * over;            // wide rain (beyond 50 m the Water's rain is kind 7)
+        else if (kind === 5 && still && r >= 12) wear += 3 * Math.min(1, md) * over;                                                      // a wide freeze
+      }
+      // the black hole swallows a storm within the reach it clears the sky in
+      if (hole.on && hyp(hole.x - px, hole.z - pz) < 1600 + size) wear += 15 * hole.pull * Math.min(1, (1600 / size) ** 2);
+      const sky = this.skyWind ? this.skyWind() : this.windAt(px, pz, this._w), ax = ((sky && sky[0]) || 0) + wx, az = ((sky && sky[1]) || 0) + wz;
+      if (!st.held) {
+        st.left -= dt * (pace * (1 + wear) + 40 * tm.rewind);
+        if (feed > 0) st.left = Math.min(st.T, st.left + dt * pace * feed);
+        // (it is gone at its end, and when it has drifted out of the air the simulation holds)
+        if (st.left <= 0 || (!st.whole && (st.x < -0.5 * mapSize || st.z < -0.5 * mapSize || st.x > 1.5 * mapSize || st.z > 1.5 * mapSize))) { this._endGust(st); L.splice(n, 1); continue; }
+        st.s = st.top * clamp(st.left / (st.T * STORM.fade), 0, 1);
+        if (!st.whole) { const k = STORM.drift * clamp(st.r / 60, 0.15, 1) * dt * Math.min(1, pace); st.x += ax * k; st.z += az * k; }
+      }
+      st.age += dt * pace;
+      // bolts: more often the stronger it is (held, as the power builds it: one every half second at full strength)
+      st.next -= dt * pace;
+      if (st.next <= 0) {
+        const pw = 0.4 + 0.6 * st.s, a = rnd() * 6.2832, q = Math.sqrt(rnd());
+        // (a wide storm's bolts mostly come down within sight of a player standing under it; the rest anywhere in
+        // it: a flash and a late rumble)
+        const under = st.whole || (st.r > STORM.near && hyp(player.x - st.x, player.z - st.z) < st.r);
+        let bx, bz;
+        if (under && (st.whole || rnd() < 0.7)) { const d = st.whole && rnd() > 0.7 ? STORM.near + q * 700 : 15 + q * (STORM.near - 15); bx = player.x + Math.cos(a) * d; bz = player.z + Math.sin(a) * d; }
+        else { const d = q * st.r * 0.9; bx = st.x + Math.cos(a) * d; bz = st.z + Math.sin(a) * d; }
+        // (a storm let go far off lights the sky less: from full within 300 m to nothing at 2.5 km; the one held flashes in full)
+        const lit = st.held ? 1 : 1 - smoothstep(300, 2500, hyp(bx - player.x, bz - player.z));
+        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit);
+        st.next = st.held ? 2.4 - 2.0 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
+      }
+      // its gusts: the brush of the power while it is held, a pulse of its own after (fading out over its last seconds)
+      st.t += dt * pace;
+      const wl = hyp(ax, az), ux = wl > 0.3 ? ax / wl : 1, uz = wl > 0.3 ? az / wl : 0;
+      const gust = 0.55 + 0.45 * Math.sin(st.t * 0.9) * Math.sin(st.t * 0.37 + 1);
+      const gr = st.whole ? st.r : Math.max(st.r, 12) * 1.5, gs = (5 + (4 + 16 * st.s) * gust) * (st.held ? 1 : Math.min(1, st.left / 4));
+      const gy = this._height(px, pz);
+      if (st.held) this._set(0, st.x, st.z, gr, 1, ux, uz, gs, GUST, st.x, st.z, gy, 0.3);
+      else {
+        // (its pulse never runs out while the storm lives, so no tap or strike takes its place: _pulse takes the
+        // one nearest its end)
+        if (!st.p || st.p.t < 1e5) st.p = this._pulse(1e6, st.x, st.z, gr, 1, ux, uz, gs, GUST, gy, 0.3, undefined, undefined, 0, true, true);
+        const a = st.p.args; a[0] = a[10] = st.x; a[1] = a[11] = st.z; a[2] = gr; a[4] = ux; a[5] = uz; a[6] = gs; a[8] = gy; st.p.t = 1e6;
+      }
+    }
+    const o = this.storms; o.fill(0);
+    for (let k = 0; k < L.length; k++) {
+      const st = L[k], j = k * STORM_FLOATS;
+      o[j] = st.x; o[j + 1] = st.z; o[j + 2] = st.r; o[j + 3] = st.s; o[j + 4] = st.held ? st.s : st.top; o[j + 5] = st.age;
+      o[j + 6] = st.held ? 1 : clamp(st.left / st.T, 0, 1); o[j + 7] = st.held ? stormLife(st.s) : Math.max(0, st.left);
+      o[j + 8] = st.held ? 1 : 0; o[j + 9] = st.whole ? 1 : 0; o[j + 10] = stormRain(st.r, st.s); o[j + 11] = 0;
+    }
+  }
+
+  // The powers' own weather over a wide area, for the sky: slot 3 of this.storms and this.falls[3]. The Water's rain
+  // (a brush of kind 7, held, tapped or easing off: its strength is the fall, m of water a second; its last, how much
+  // of the power is used) or the snow of a wide freeze (a still brush of kind 5 wider than ICE_SNOW.from), whichever
+  // falls faster. It rains the one way the storms do: its call loads the air over it (cloud gathers, darkens and
+  // rains out: the Water's as much as the power is used, a freeze's snow cloud a third of that) and its fall comes
+  // down besides; both through the sky map, as water where the ground is warm and as snow where it is cold.
+  _skyFall(dt) {
+    const b = this.b, o = this.storms, j = 3 * STORM_FLOATS;
+    let k = -1, fall = 0, call = 0;
+    for (let i = 0; i < 8; i++) {
+      const q = i * 12, kind = b[q + 3], s = b[q + 6];
+      if (s <= 0 || (kind !== 7 && kind !== 5)) continue;
+      let f = 0, c = 0;
+      if (kind === 7) { f = s; c = clamp(b[q + 11], 0, 1); }
+      else if (b[q + 4] === 0 && b[q + 5] === 0) { const w = clamp(b[q + 7], 0, 1) * smoothstep(ICE_SNOW.from, ICE_SNOW.full, b[q + 2]); f = ICE_SNOW.fall * w * Math.sqrt(w); c = 0.3 * w; }
+      if (f > fall) { k = i; fall = f; call = c; }
+    }
+    for (let n = 0; n < STORM_FLOATS; n++) o[j + n] = 0;
+    this.falls[3] = 0;
+    if (k < 0) { this._fallAge = 0; return; }
+    const q = k * 12, r = b[q + 2], whole = r >= 1e5 - 1;
+    this._fallAge += dt;
+    o[j] = b[q]; o[j + 1] = b[q + 1]; o[j + 2] = r; o[j + 3] = Math.max(call, 0.01); o[j + 4] = o[j + 3]; o[j + 5] = this._fallAge;
+    o[j + 6] = 1; o[j + 7] = 0; o[j + 8] = k === 0 && this.active >= 0 ? 1 : 0; o[j + 9] = whole ? 1 : 0; o[j + 10] = call; o[j + 11] = 1;
+    this.falls[3] = fall;
   }
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
@@ -230,19 +591,201 @@ export class Powers {
     this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: 0 });
     if (this._fogs.length > FOG.most) this._fogs.shift();
   }
+  // ---- mist over a wide area: a bank of fog. The one a cast feeds: the bank already lying over much the same area
+  // (the whole map's is always the same one), or a new one, which takes the place of the fainter of two.
+  // (x, z, r: its middle and radius; whole: it lies over the whole map; life: how long it lasts once let go, s;
+  // sent: it is sent one way, always a bank of its own)
+  _bankAt(x, z, r, whole, life, sent = false) {
+    let p = null;
+    if (!sent) for (const q of this._banks) if (whole ? q.whole : !q.whole && !q.sent && hyp(q.x - x, q.z - z) < 0.5 * Math.max(r, q.r) && q.r < 2 * r && r < 2 * q.r) p = q;
+    // (one that was fading is taken up as thick as it shows now: nothing jumps)
+    if (p) { p.d = this._shown(p); p.life = Math.max(p.life, life); p.T = p.life; }
+    else {
+      p = { x, z, r, over: -1, d: 0, want: 0, rate: BANK.grow, vx: 0, vz: 0, life, T: life, whole, sent, front: false, held: false, go: 0, lim: 0, next: 0 };
+      // (both places taken: one gives way, never the whole map's while another can, else the fainter. A bank still
+      // to be seen is not dropped in one frame (a whole-map fog vanished at a stroke): it lifts over a second, and the
+      // new one waits for its place, kept at nought till then. Going, it lifts at its own pace whatever time does.)
+      // (one already waiting is not seen yet: the newer cast takes its turn instead)
+      for (let i = this._banks.length - 1; i >= 0; i--) if (this._banks[i].wait) { if (this._bank === this._banks[i]) this._bank = null; this._banks.splice(i, 1); }
+      const live = this._banks.filter(q => !q.wait && !q.going);
+      if (live.length >= BANK.most) {
+        let v = live[0];
+        for (const q of live) if ((q.whole ? 1 : 0) < (v.whole ? 1 : 0) || ((q.whole ? 1 : 0) === (v.whole ? 1 : 0) && this._shown(q) < this._shown(v))) v = q;
+        if (this._shown(v) > 0.03) { v.d = this._shown(v); v.T = 2.5; v.life = 1; v.want = 0; v.going = true; if (this._bank === v) this._bank = null; }
+        else { this._banks.splice(this._banks.indexOf(v), 1); if (this._bank === v) this._bank = null; }
+      }
+      if (this._banks.filter(q => !q.wait).length >= BANK.most) p.wait = true;
+      this._banks.push(p);
+      // (a new bank by a cast: the folk near it may stop and puzzle at it, once; see main.js. Weather, never proof)
+      this.bankNo++; this.bankNew = p;
+    }
+    return p;
+  }
+  // how thick a bank (or a puff) shows: as thick as it is, fading over the last 40 % of its life
+  _shown(p) { return clamp(p.d, 0, 1) * Math.min(1, p.life / (p.T * 0.4)); }
+  // How much of a bank a power's area covers 0..1: all of it when the power is as wide as the bank and over it, a
+  // small share when the power is small (it cannot burn off, freeze out or blow away what it does not reach).
+  _share(p, o, d) { const r = this.b[o + 2]; return Math.min(1, (r / p.r) ** 2) * areaOf(d, r + 0.5 * p.r); }
+  // The banks: each rides the wind, is thinned by a gale, by heat and by ice by as much of it as they cover, runs at
+  // the pace of the time over it, and lifts once its time is up. A power at work well inside a bank far wider than
+  // itself acts on the fog where it is: heat, ice, a whirl's core, a gale's lane and the black hole make a clearing
+  // (it opens fast, and closes slowly once the power stops); so do a crush and a slam (the fog is squeezed out from
+  // under them); a lift makes one too and raises the fog it took as a puff, a cloud with a floor; a gather draws
+  // the fog in: puffs gather at its middle. Then written out for the picture and the simulation.
+  _mistWide(dt) {
+    const b = this.b, hole = this.hole, C = this._clears;
+    for (const c of C) c.on = false;
+    for (const p of this._banks) {
+      if (p.whole) { p.x = this._mid; p.z = this._mid; }
+      const w = this.windAt(p.x, p.z, this._w) || this._w;
+      let wx = w[0] || 0, wz = w[1] || 0, gx = 0, gz = 0, thin = 0;
+      let scale = 1, rewind = 0;
+      p.next -= dt;
+      for (let k = 0; k < 8; k++) {
+        const o = k * 12, kind = b[o + 3], s = b[o + 6];
+        if (!kind || s <= 0) continue;
+        const ox = p.x - b[o], oz = p.z - b[o + 1], d = hyp(ox, oz), sh = this._share(p, o, d);
+        const mode = b[o + 7], r = b[o + 2];
+        // (acted on where the power is: only where it is well inside a bank far wider than it)
+        const inside = 3 * r < p.r && d + r < p.r;
+        let clear = 0, cr = r, puff = 0;
+        if (kind === 1) {
+          if (mode < 0.5) { wx += b[o + 4] * s * sh; wz += b[o + 5] * s * sh; clear = smoothstep(8, 25, s); }
+          else { thin += 0.02 * s * sh; clear = smoothstep(4, 20, s); cr = 0.6 * r; }
+        } else if (kind === 2) {
+          if (b[o + 4] || b[o + 5]) { wx += b[o + 4] * 6 * sh; wz += b[o + 5] * 6 * sh; }
+          if (s > 200) { thin += 1.5 * sh; clear = 1; cr = 1.2 * r; }
+        } else if (kind === 4) {
+          const up = b[o + 11];
+          if (mode === 2) { if (d > 0.01) { gx -= ox / d * 6 * sh; gz -= oz / d * 6 * sh; } puff = 1; }
+          else if (mode === 1) clear = Math.min(1, s / 3);
+          else if (mode > 2.5) {
+            if (up < 0) { thin += 0.1 * sh; clear = Math.min(1, -up) * Math.min(1, s / 1.5); puff = clear; }
+            else if (up > 0) clear = Math.min(1, up) * Math.min(1, s / 3);
+            gx += b[o + 4] * 0.3 * sh; gz += b[o + 5] * 0.3 * sh;
+          }
+        } else if (kind === 5) { thin += 0.6 * sh; clear = 1; }
+        else if (kind === 16 && sh > 0) {
+          const m = Math.round(mode);
+          if (m === 1) scale = Math.max(scale, 1 + s * sh); else if (m === 2) rewind = Math.max(rewind, Math.min(1, s) * sh); else scale *= 1 - Math.min(s, 0.99) * sh;
+        }
+        if (clear > 0.05 && inside) this._clear2(k, b[o], b[o + 1], cr, clear, dt);
+        // (the fog a gather draws in, or a lift takes up: a puff of it, every half second, as thick as the bank is; the
+        // gather then draws it to its middle, the lift raises it, as they do any puff)
+        if (puff > 0.05 && inside && p.next <= 0 && this._shown(p) > 0.1) {
+          const a = rnd() * 6.2832, e = Math.sqrt(rnd()) * r * 0.7;
+          this._puff(b[o] + Math.cos(a) * e, b[o + 1] + Math.sin(a) * e, Math.max(4, r * 0.5), 0.3 + 0.6 * this._shown(p), 6, 0, 0); p.next = 0.5;
+        }
+      }
+      if (hole.on) {
+        const d = hyp(hole.x - p.x, hole.z - p.z);
+        thin += 0.5 * Math.min(1, (hole.reach / p.r) ** 2) * areaOf(d, hole.reach + 0.5 * p.r);
+        if (3 * hole.reach < p.r && d + hole.reach < p.r) this._clear2(8, hole.x, hole.z, 0.8 * hole.reach, hole.pull, dt);
+      }
+      // a gale tears it thin
+      const u = hyp(wx, wz);
+      if (u > 8) thin += (u - 8) * 0.02;
+      const slow = Math.min(1, scale), fast = Math.max(1, scale), pace = slow * fast, sdt = dt * slow;
+      if (!p.whole) {
+        p.x += (0.8 * wx * (p.held ? 0 : 1) + p.vx + gx) * sdt; p.z += (0.8 * wz * (p.held ? 0 : 1) + p.vz + gz) * sdt;
+        if (p.held) p.go += hyp(p.vx, p.vz) * sdt;
+      }
+      // (fed by the power: it thickens toward what the power gives it, fast while it is still thin; a tapped one
+      // until it has come)
+      if (p.want > 0) { p.d = Math.max(p.d, Math.min(p.want, p.d + Math.max(p.rate, p.d < BANK.first ? BANK.quick : 0) * dt)); if (!p.held && p.d >= p.want) p.want = 0; }
+      p.d -= dt * (thin * pace + (fast > 1 ? 0.05 * fast : 0) + 0.6 * rewind);
+      if (p.going) { p.life -= dt; p.held = false; }
+      else if (p.held) { p.life = p.T; p.held = false; } else p.life -= dt * pace;     // (the power holding it says so afresh each frame)
+      if (p.wait) p.d = 0;
+    }
+    // (a bank being fed is kept however thin it is yet)
+    let any = false; for (const p of this._banks) if (!(p.life > 0 && (p.d > 0.005 || p.want > 0))) any = true;
+    if (any) { this._banks = this._banks.filter(p => (p.wait && p.life > 0) || (p.life > 0 && (p.d > 0.005 || p.want > 0))); if (!this._banks.includes(this._bank)) this._bank = null; }
+    // (a waiting bank takes the place one going has left)
+    { let n = 0; for (const p of this._banks) if (!p.wait) n++; for (const p of this._banks) if (p.wait && n < BANK.most) { p.wait = false; n++; } }
+    for (const c of C) { if (!c.on) { c.k -= BANK.shut * dt; if (c.k <= 0) { c.k = 0; c.by = -1; } } }
+    const B = this.banks, I = this.bankIn, O = this.clears; B.fill(0); I.fill(0); O.fill(0);
+    const slot = this._slot; slot.fill(null);                      // (which bank each place shows, for the picture)
+    for (let j = 0, k = 0; j < this._banks.length && k < BANK.most; j++) {
+      const p = this._banks[j]; if (p.wait) continue;              // (one waiting for its place is not shown yet)
+      slot[k] = p;
+      const o = k * 4, rim = p.whole ? p.r / 2 : Math.min(BANK.rim * p.r, p.sent ? BANK.rimSent : BANK.rimMost);
+      B[o] = p.x; B[o + 1] = p.z; B[o + 2] = p.r; B[o + 3] = Math.max(0.001, this._shown(p));
+      // (thickest within this radius, thinning over the rim outside it; see bankPath in wgsl/common.js)
+      I[k] = p.r * Math.sqrt(Math.max(0, 1 - 2 * rim / p.r));
+      k++;
+    }
+    if (this._banks.length) for (let k = 0; k < C.length; k++) { const c = C[k], o = k * 4; if (c.k > 0) { O[o] = c.x; O[o + 1] = c.z; O[o + 2] = c.r; O[o + 3] = c.k; } }
+    // for the simulation: a bank wets, cools and rimes the ground under it less than a puff does; a clearing takes
+    // out what the banks have at its middle
+    const W = this.wide; W.fill(0);
+    for (let k = 0; k < BANK.most; k++) { const o = k * 4; if (B[o + 3] > 0) { W[o] = B[o]; W[o + 1] = B[o + 1]; W[o + 2] = B[o + 2]; W[o + 3] = BANK.felt * B[o + 3] * B[o + 3]; } }
+    for (let k = 0; k < BANK.clears; k++) {
+      const o = k * 4, q = (BANK.most + k) * 4; if (!(O[o + 3] > 0)) continue;
+      let t = 0; for (let j = 0; j < BANK.most; j++) if (W[j * 4 + 3] > 0) t += W[j * 4 + 3] * areaOf(hyp(O[o] - W[j * 4], O[o + 1] - W[j * 4 + 1]), W[j * 4 + 2]);
+      W[q] = O[o]; W[q + 1] = O[o + 1]; W[q + 2] = O[o + 2]; W[q + 3] = -O[o + 3] * Math.min(1, t);
+    }
+  }
+  // The banks and clearings as the picture wants them (the frame's `mist`, 28 numbers; see wgsl/common.js), for an
+  // eye at (ex, ey, ez); heightAt(x, z): the ground's height. Returns whether there is any bank.
+  // (The fog is a blanket on the ground. Seen from inside a bank, it is as deep over the eye as the eye stands under
+  // its top; seen from outside, a bank lies on its own ground: the eye's height is taken over the ground at the
+  // bank's nearest point, so a bank down in a valley, seen from the cliff over it, is not a column up to the eye.)
+  wideFog(m, ex, ey, ez, heightAt, dt = 1 / 30) {
+    const B = this.banks, I = this.bankIn, O = this.clears; let any = false;
+    for (let k = 0; k < BANK.most; k++) {
+      const o = k * 4, t = B[o + 3], r = B[o + 2], q = r > 0 ? I[k] / r : 0;
+      m[o] = B[o]; m[o + 1] = B[o + 1]; m[o + 2] = r;
+      m[o + 3] = t > 0 ? (BANK.dense + BANK.denser * (1 - smoothstep(50, 250, r))) * t * t : 0;
+      m[8 + k * 2] = 1 / Math.max(1 - q * q, 1e-3); m[9 + k * 2] = I[k];
+      m[20 + k] = 0; m[22 + k] = 0; m[25 + k] = -1e6;
+      const p = this._slot[k];
+      if (!(t > 0) || !p) continue;
+      any = true;
+      const deep = clamp(0.2 * r, BANK.deep[0], BANK.deep[1]), dx = ex - B[o], dz = ez - B[o + 1], d = hyp(dx, dz), f = d > r ? r / d : 1;
+      // (the eye's height over the bank's ground, eased over about a second: the eye swinging over a drop or a flyer
+      // crossing a ridge would otherwise turn the fog on and off over the whole screen in one frame)
+      const now = Math.max(ey - heightAt(B[o] + dx * f, B[o + 1] + dz * f), 0);
+      // (kept with the bank, not its slot: a bank moved to the other slot keeps its own)
+      p.over = p.over < 0 ? now : p.over + (now - p.over) * Math.min(1, dt * 2.5);
+      const over = p.over;
+      m[20 + k] = Math.max(0, 1 - deep / Math.max(over, 0.01)); m[22 + k] = Math.max(deep - over, 0);
+      m[25 + k] = ey - over + deep;              // (the fog's top over the bank's ground near the eye, a height)
+    }
+    for (let k = 0; k < BANK.clears; k++) {
+      const o = k * 4, q = 12 + o, kk = O[o + 3]; let take = 0;
+      // (what the banks hide a metre at the clearing's middle, as the picture has them there)
+      if (kk > 0) for (let j = 0; j < BANK.most; j++) { const d2 = ((O[o] - m[j * 4]) ** 2 + (O[o + 1] - m[j * 4 + 1]) ** 2) / Math.max(m[j * 4 + 2] ** 2, 1); take += m[j * 4 + 3] * clamp(m[8 + j * 2] * (1 - d2), 0, 1); }
+      m[q] = O[o]; m[q + 1] = O[o + 1]; m[q + 2] = O[o + 2]; m[q + 3] = kk * take;
+    }
+    m[24] = this.clock.look;
+    return any;
+  }
+  // A clearing in a bank, made by brush `by` (8: the black hole) at (x, z), r wide, as far open as `much` allows:
+  // the one that brush already has, or a free one.
+  _clear2(by, x, z, r, much, dt) {
+    let c = null;
+    for (const q of this._clears) if (q.by === by) c = q;
+    if (!c) for (const q of this._clears) if (!c && q.by < 0) c = q;
+    if (!c) return;
+    // (opened once a frame, however many banks the power stands in)
+    if (!c.on) c.k = Math.min(much, c.k + BANK.open * dt);
+    c.by = by; c.x = x; c.z = z; c.r = r; c.on = true;
+  }
   // Each puff is carried by the wind and worked on by every power near it, then written out for the picture.
   _mist(dt) {
     const b = this.b, hole = this.hole;
+    this._mistWide(dt);
     for (const p of this._fogs) {
       const t = this.timeAt(p.x, p.z), slow = Math.min(1, t.scale), fast = Math.max(1, t.scale), pace = slow * fast;
-      const w = this.windAt(p.x, p.z) || [0, 0];
+      const w = this.windAt(p.x, p.z, this._w) || this._w;
       let wx = w[0] || 0, wz = w[1] || 0;         // the air it rides on
       let gx = 0, gz = 0;                         // what else draws it along, m/s
       let thin = 0, spread = 0, lift = 0, press = 0;
       for (let k = 0; k < 8; k++) {
         const o = k * 12, kind = b[o + 3], s = b[o + 6];
         if (!kind || s <= 0) continue;
-        const ox = p.x - b[o], oz = p.z - b[o + 1], d = Math.hypot(ox, oz);
+        const ox = p.x - b[o], oz = p.z - b[o + 1], d = hyp(ox, oz);
         const at = areaOf(d, b[o + 2]);                       // the power where the puff's middle is
         const over = areaOf(d, b[o + 2] + 0.5 * p.r);         // how much the power and the puff overlap
         if (over <= 0) continue;
@@ -273,12 +816,12 @@ export class Powers {
       }
       // the black hole draws it in from far, and tears it apart close in
       if (hole.on) {
-        const ox = hole.x - p.x, oz = hole.z - p.z, d = Math.hypot(ox, oz);
+        const ox = hole.x - p.x, oz = hole.z - p.z, d = hyp(ox, oz);
         if (d < hole.reach * 1.5 && d > 0.01) { const v = Math.min(15, d / Math.max(dt, 1e-3)); gx += ox / d * v; gz += oz / d * v; }
         if (d < 10) thin += 0.5;
       }
       // a gale tears it thin and spreads it out
-      const u = Math.hypot(wx, wz);
+      const u = hyp(wx, wz);
       if (u > 8) { thin += (u - 8) * 0.02; spread += (u - 8) * 0.25; }
       // on the ground it is cold heavy air: it runs down a slope (up to 3 m/s) and gathers in the hollows; and a
       // light wind blowing it up a slope loses most of its way (a gale carries it up all the same)
@@ -287,7 +830,7 @@ export class Powers {
         const sx = (h(p.x + e, p.z) - h(p.x - e, p.z)) / (2 * e), sz = (h(p.x, p.z + e) - h(p.x, p.z - e)) / (2 * e);
         if (Number.isFinite(sx) && Number.isFinite(sz)) {
           gx -= clamp(sx * 8, -3, 3); gz -= clamp(sz * 8, -3, 3);
-          const sl = Math.hypot(sx, sz), upw = wx * sx + wz * sz;        // (how fast the wind would carry it upward, m/s)
+          const sl = hyp(sx, sz), upw = wx * sx + wz * sz;        // (how fast the wind would carry it upward, m/s)
           if (upw > 0 && sl > 1e-4) {
             const k = clamp(upw / 3, 0, 0.8) * (1 - smoothstep(8, 16, u)), up = upw / sl;   // up: the wind's speed up the slope
             wx -= sx / sl * up * k; wz -= sz / sl * up * k;
@@ -305,8 +848,14 @@ export class Powers {
       if (lift > 0) p.rise += lift * sdt; else p.rise = Math.max(0, p.rise - sdt);      // (it sinks back at 1 m/s)
       if (press > 0) p.rise = Math.max(0, p.rise - press * sdt);
       p.life -= dt * pace;
-      // into a portal and out of the other
-      const out = this.throughPortal(p.x, p.z); if (out) { p.x = out[0]; p.z = out[1]; }
+      // into a doorway's front and out of the other's (its foot: a puff drifts low)
+      for (let k = 0; k < 2; k++) {
+        if (p.px === undefined || !this.portalOpen(k)) break;
+        if (this.portalCross(k, this.portalSide(k, p.px, p.pz), this.portalSide(k, p.x, p.z), p.x, undefined, p.z)) {
+          const c = this.portalCarry(k, p.x, 0, p.z, p.vx, p.vz); p.x = c.x; p.z = c.z; p.vx = c.vx; p.vz = c.vz; break;
+        }
+      }
+      p.px = p.x; p.pz = p.z;
     }
     this._fogs = this._fogs.filter(p => p.d > 0.005 && p.life > 0);
     this.fogs.fill(0); this.fogRise.fill(0);
@@ -340,41 +889,53 @@ export class Powers {
     for (const e of E) e.open = Math.min(1, e.open + dt / PORTAL.open);
     const a = E[0], linked = E.length === 2, b = linked ? E[1] : a;
     // (one size for both; never so wide that the two overlap)
-    const r = linked ? Math.min(this._pr, 0.45 * Math.hypot(b.x - a.x, b.z - a.z)) : this._pr;
+    const r = linked ? Math.min(this._pr, 0.45 * hyp(b.x - a.x, b.z - a.z)) : this._pr;
     P[0] = a.x; P[1] = a.z; P[2] = r; P[3] = Math.min(a.open, b.open) * clamp(this._plife / PORTAL.close, 0, 1);
     P[4] = b.x; P[5] = b.z; P[6] = this._plife; P[7] = linked ? 1 : 0;
+    P[8] = a.yaw; P[9] = b.yaw; P[10] = this._height(a.x, a.z); P[11] = this._height(b.x, b.z);
     this.portalCells[0] = linked ? b.di : 0; this.portalCells[1] = linked ? b.dj : 0;
   }
 
   // input: { sel: 0..9, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
-  update(dt, input, player, aim, camYaw, mapSize) {
+  update(dt, input, player, aim, camYaw, mapSize, cam) {
     const c = input.cast, sel = input.sel, area = input.area;
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;           // the power the size is for
-    const whole = pw === WIND && area >= WHOLE;
+    const whole = WIDE[pw] && area >= WHOLE;
     // the middle of the area: the aim, kept within reach; the whole map has its middle in the middle
     // (the reach is measured along the ground, so a flyer a few hundred metres up can cast at the ground below)
     let ax = aim.x, az = aim.z;
-    const ddx = ax - player.x, ddz = az - player.z, dist = Math.hypot(ddx, ddz);
-    if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
-    // (flying, an aim at the open sky acts on the ground under it, not up in the air where the flyer is)
-    const ay = player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
+    const ddx = ax - player.x, ddz = az - player.z, dist = hyp(ddx, ddz);
+    // aimed in the air (main.js gives this.air: a cloud the middle of the picture meets, or the clouds' base under open
+    // sky; game/airaim.js), the point itself, as far as it is (up to 2500 m along the view): wind, fire, gravity, time
+    // and mist act on the clouds there (their held brush is the sky brush, which only the clouds read: engine
+    // _cloudEdits), the black hole forms there and a blink goes there; water and ice fall from there onto the ground
+    // under it, and lightning and growth act on that ground
+    const air = this.air, sky = !!(air && air.on && pw !== SWORD && !whole);
+    this._sky = sky && (pw === WIND || pw === FIRE || pw === GRAVITY || pw === TIME || pw === MIST);
+    this.skyB[6] = 0;
+    if (sky) { ax = air.x; az = air.z; }
+    else if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
+    // (flying, an aim at the open sky that meets nothing acts on the ground under it)
+    const ay = sky ? (this._sky || pw === SPACE ? air.y : this._height(ax, az)) : player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     // which way: the pad's slide turned to the way the camera looks
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     let dx = sin, dz = -cos;                                                   // away from the eye, if no way is given
     const hasDir = !!c.hasDir;
-    if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = Math.hypot(wx, wz) || 1; dx = wx / l; dz = wz / l; }
+    if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = hyp(wx, wz) || 1; dx = wx / l; dz = wz / l; }
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; this.blink = null;
     this.thunder.length = 0;
-    let gathering = false;
+    this.sword.tick(dt, player, cam);
+    let gathering = false, storming = false;
 
-    if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; }
+    if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
+    this._mid = mapSize / 2;
     const i = this.active;
-    if (i >= 0 && c.down && c.heldMs > TAP_MS) {
+    if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
       const want = hasDir ? clamp(c.mag === undefined ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
@@ -388,17 +949,24 @@ export class Powers {
         this.form = hasDir ? 'Driven fire' : 'Heat';
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show);
       } else if (i === WATER) {
-        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * Math.min(1, Math.pow(10 / Rs, 1.5));
-        this.form = hasDir ? 'Surge' : 'Pour';
-        this._set(0, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, rate, 0, mx, mz, ay, show);
+        const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * fallOf(Rs);
+        if (hasDir) {
+          // what pours is driven the way it is sent; beyond 50 m all the water of the area with it: a flood
+          const push = surgeOf(R, ch);
+          this.form = 'Surge'; this._set(0, mx, mz, R, 3, dx * push, dz * push, rate, 0, mx, mz, ay, show);
+        } else if (beyond(R)) {
+          // rain from the sky over the area (a brush of kind 7: the simulation lets it fall as the weather's rain
+          // does: water where the ground is warm, snow where it is cold; a drizzle only wets)
+          this.form = 'Rain'; this._set(0, mx, mz, R, 7, 0, 0, rate, 0, mx, mz, ay, show);
+        } else { this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show); }
       } else if (i === GRAVITY) {
         const s = ch;
         if (hasDir) {
           // up and down on the pad are up and down; left and right pull sideways as the camera sees it
-          const l = Math.hypot(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
+          const l = hyp(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
-          if (crush) this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
+          if (crush) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
           this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);   // (a pull sideways neither lifts nor crushes)
           // a crush coming down hard sends a ring of force out over the ground from its rim, once
           if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED); }
@@ -418,50 +986,85 @@ export class Powers {
         // (the brush's mode carries how much of the power is used: at the low end there is frost and no ice to speak of)
         const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir) {
-          // a wall thrown up from the aim the way it is sent: three times as long as the area is wide (50 m at most)
-          // (no thinner than a few cells, and never much taller than it is thick: ice that stands as a blade breaks)
-          const len = Math.min(R * 3, LIMIT), wide = Math.max(4.5, R * 0.3);
-          this.form = 'Ice wall'; this._set(0, mx + dx * len, mz + dz * len, wide, 5, dx, dz, grow * 1.6, ch, mx, mz, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
-        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, clamp(R * 0.45, 1.2, 9) * tall); }
+          // a wall thrown up from the aim the way it is sent: three times as long as the area is wide (50 m at most);
+          // beyond 50 m, as long as the area is wide (1500 m at most, the whole map's too) and 30 m thick
+          // (no thinner than a few cells, and never much taller than it is thick: ice that stands as a blade breaks;
+          // a long wall grows as fast as one of 50 m, or it would take minutes to stand)
+          const far = beyond(R), len = far ? Math.min(Rs, WALL.most) : Math.min(R * 3, LIMIT), wide = far ? WALL.thick : Math.max(4.5, R * 0.3);
+          const up = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Math.min(Rs, LIMIT))) * 1.6;
+          this.form = 'Ice wall'; this._set(0, ax + dx * len, az + dz * len, wide, 5, dx, dz, up, ch, ax, az, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
+        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, iceTall(R) * tall); }
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {
           // bolts strike one after another along the way it is sent, each a few metres on (at the tallest thing
-          // within 4 m)
+          // within 4 m), from the aim out to twice the area's width (200 m at most)
           this.form = 'Chain lightning';
-          if (!this._chain) this._chain = { x: mx, z: mz, d: 0, wait: 0 };
-          const ch2 = this._chain; ch2.wait -= dt;
-          if (ch2.wait <= 0 && ch2.d <= R * 2) { this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 4); ch2.d += 3 + 3 * ch; ch2.wait = 0.16 - 0.08 * ch; }
-          if (ch2.d > R * 2) { ch2.d = 0; ch2.x = mx; ch2.z = mz; ch2.wait = 0.5; }
+          if (!this._chain) this._chain = { x: ax, z: az, d: 0, wait: 0 };
+          const ch2 = this._chain, run = Math.min(R * 2, 200); ch2.wait -= dt;
+          if (ch2.wait <= 0 && ch2.d <= run) { this._strike(ch2.x + dx * ch2.d, ch2.z + dz * ch2.d, 0.35 + 0.65 * ch, 4); ch2.d += 3 + 3 * ch; ch2.wait = 0.16 - 0.08 * ch; }
+          if (ch2.d > run) { ch2.d = 0; ch2.x = ax; ch2.z = az; ch2.wait = 0.5; }
         } else {
-          // a thunderstorm: rain over the area, and bolts strike in it, more often the stronger it is, each at the
-          // tallest thing within its reach (14 m for a weak bolt, 36 m for the strongest)
-          this.form = 'Thunderstorm';
-          this.sky.rain = 0.25 + 0.75 * ch; this.sky.rainX = mx; this.sky.rainZ = mz; this.sky.radius = Math.max(R, 12);
-          this._next -= dt;
-          if (this._next <= 0) { const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.9, pw = 0.4 + 0.6 * ch; this._strike(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pw, 14 + 22 * pw); this._next = 2.4 - 2.0 * ch + rnd() * 0.5; }
-          // and it brings a gusty wind: the wind blowing there (if there is next to none, from the west), rising to
-          // gusts and easing off again every few seconds, harder the stronger the storm (even at its calmest a
-          // breeze of over 5 m/s)
-          this._t += dt;
-          const w = this.windAt(mx, mz) || [0, 0], wl = Math.hypot(w[0] || 0, w[1] || 0), ux = wl > 0.3 ? w[0] / wl : 1, uz = wl > 0.3 ? w[1] / wl : 0;
-          const gust = 0.55 + 0.45 * Math.sin(this._t * 0.9) * Math.sin(this._t * 0.37 + 1);
-          this._set(0, mx, mz, Math.max(R, 12) * 1.5, 1, ux, uz, 5 + (4 + 16 * ch) * gust, 0, mx, mz, ay, 0.3);
+          // a storm builds over the area (over the whole map: one storm over everything): the sky and the simulation
+          // are told where it is, how wide and how strong (this.storms), and make its cloud and its rain; it strikes
+          // and gusts (see _stormsStep). The longer it is held the stronger it gets, and the longer it will live
+          // once let go. While held it stays at the aim. The meter round the pad shows the storm's own strength.
+          this.form = 'Storm'; storming = true;
+          // (the slider moved to or from the whole map while held: the storm held so far is let go, and the whole
+          // map's (or a sized one) taken hold of: there is never more than one over the whole map)
+          if (this._held && this._held.whole !== whole) this._letGo(this._held);
+          const st = this._held || (this._held = this._storm(mx, mz, R, whole)), k = Math.min(1, dt * 3); st.x += (mx - st.x) * k; st.z += (mz - st.z) * k; st.r += (R - st.r) * k;
+          st.s = Math.min(1, st.s + dt * (1 - STORM.low) / STORM.build); st.heldT += dt;      // (heldT: real seconds held)
+          this.charge = st.s;
         }
+      } else if (i === MIST && this._sky) {
+        // aimed in the air: cloud gathers there (as a gather's rising air gathers it: the sky brush, kind 4 mode 2)
+        this.form = 'Gather cloud';
+        this._set(0, mx, mz, R, 4, 0, 0, 34 * (0.25 + 0.75 * ch), 2, mx, mz, ay, show);
       } else if (i === MIST) {
         // puffs of fog settle at random over the area, one every third of a second or so, thicker the longer it is
         // held (held long, thicker than shows: it spreads and thins as it lies, so it stays thick fog for a good
         // while); each lasts half a minute. Sent one way, they drift that way: a fog bank
         this._clear(0);
         this.form = hasDir ? 'Fog bank' : 'Mist';
+        if (R > LIMIT) {
+          // over a wide area: a bank of fog, not puffs. Held still it lies over the area and thickens the longer it
+          // is held: a thin mist within a second, then slowly to the full, where the land stands in thick fog (sight
+          // is down to some tens of metres). It lasts half a minute once let go.
+          let p = this._bank;
+          if (p && p.sent && !p.front && p.go >= p.lim) p = this._bank = null;      // (it has rolled over the area: let go, it rolls on, and the next sets out)
+          if (!p || p.sent !== hasDir || (!hasDir && p.whole !== whole) || !this._banks.includes(p)) {
+            if (hasDir) {
+              // sent one way: a bank as wide as the area that starts up wind of the aim (and of the player, if they
+              // stand up wind of it), rolls over it at up to 50 m/s and on; once it has passed, the next sets out.
+              // (The whole map: a front, the rim of a bank far wider than the map, which rolls in and stays.)
+              const rb = whole ? BANK.front * mapSize : R, lead = BANK.lead + Math.max(0, (ax - player.x) * dx + (az - player.z) * dz);
+              p = this._bankAt(ax - dx * (rb + lead), az - dz * (rb + lead), rb, false, FOG.life, true);
+              p.front = whole; p.lim = whole ? rb + lead : 2 * rb + lead + BANK.lead;
+            } else p = this._bankAt(mx, mz, R, whole, FOG.life);
+            this._bank = p;
+          }
+          if (hasDir) {
+            // (how far the thumb has slid: how fast it rolls and how thick it is)
+            const v = (0.4 + 0.6 * ch) * clamp(Rs / 8, 6, 50), on = p.go < p.lim ? v : 0;
+            p.vx = dx * on; p.vz = dz * on; p.want = 0.3 + 0.7 * ch; p.rate = 3 * BANK.grow;
+          } else {
+            // (it lies where it is aimed: it follows the aim, and the size chosen)
+            const e = Math.min(1, dt * 2); p.vx = p.vz = 0; p.want = 1; p.rate = BANK.grow;
+            if (!whole) { p.x += (mx - p.x) * e; p.z += (mz - p.z) * e; p.r += (R - p.r) * e; }
+          }
+          p.held = true;
+        } else {
         this._next -= dt;
         if (this._next <= 0) {
           const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * R * 0.8, v = hasDir ? 1.5 + 4 * ch : 0;
           this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, Math.max(4, R * 0.45), 0.4 + 0.8 * ch, FOG.life, dx * v, dz * v);
           this._next = FOG.every;
         }
+        }
       } else if (i === BLOOM) {
-        if (hasDir) { const len = Math.min(R * 2, LIMIT); this.form = 'Wild growth'; this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show); }
+        // (bloom reaches the whole map: a strip of wild growth runs out twice the area's size, as far as the map is wide)
+        if (hasDir) { const len = Math.min(R * 2, whole ? mapSize : 2 * R_MAX); this.form = 'Wild growth'; this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show); }
         else { this.form = 'Bloom'; this._set(0, mx, mz, R, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show); }
       } else if (i === TIME) {
         // a bubble of changed time over the area. Held still it runs slow (at full strength a twentieth of the
@@ -476,28 +1079,33 @@ export class Powers {
       } else if (i === SPACE) {
         this._clear(0);
         if (hasDir) {
-          // a pair: the entrance at the aim, the exit that far off the way it is sent (15 m to 150 m)
+          // a pair: the entrance at the aim, facing the eye; the exit that far off the way it is sent (15 m to 150 m),
+          // facing on that way (so that walking straight in at the front of one walks straight on out of the other)
           this.form = 'Portal pair';
-          if (this._hold !== 'pair') { this._ends = [{ x: mx, z: mz, open: 0 }, { x: mx, z: mz, open: 0 }]; this._hold = 'pair'; }
+          if (this._hold !== 'pair') { this._ends = [{ x: mx, z: mz, open: 0, yaw: 0 }, { x: mx, z: mz, open: 0, yaw: 0 }]; this._hold = 'pair'; this.portalGen++; }
           const a = this._ends[0], far = 15 + 135 * ch;
-          a.x = mx; a.z = mz; this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
+          a.x = mx; a.z = mz; a.yaw = camYaw + Math.PI; this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
+          this._ends[1].yaw = Math.atan2(dx, -dz);
           this._pr = Math.min(R, PORTAL.most);
         } else {
           // one portal opens at the aim, wider the longer it is held. The next one held is its exit; after that
           // each new one takes the place of the older of the two
           this.form = 'Portal';
-          if (this._hold !== 'one') { if (this._ends.length >= 2) this._ends.shift(); this._ends.push({ x: mx, z: mz, open: 0 }); this._hold = 'one'; }
-          const e = this._ends[this._ends.length - 1];
+          // (each faces the eye as it stands while it is made: its front toward the player)
+          if (this._hold !== 'one') { if (this._ends.length >= 2) this._ends.shift(); this._ends.push({ x: mx, z: mz, open: 0, yaw: 0 }); this._hold = 'one'; this.portalGen++; }
+          const e = this._ends[this._ends.length - 1]; e.yaw = camYaw + Math.PI;
           if (this._ends.length === 2) this._exit(e, this._ends[0], mx, mz, mapSize); else { e.x = mx; e.z = mz; }
           this._pr = Math.min(R, PORTAL.most) * (0.4 + 0.6 * ch);
           ringR = this._pr;
         }
         this._plife = PORTAL.life;
       }
-      hint = this.form;
+      hint = whole && (i === TIME || i === MIST) ? (WHOLE_HINT[this.form] ??= this.form + ' · whole map') : this.form;   // (made once each)
     }
     if (!gathering) hole.charge = 0;
-    if (c.released && i >= 0) {
+    if (i === SWORD || (i < 0 && sel === SWORD)) hint = this.sword.cast(dt, input, player, aim, cam, mapSize) || hint;
+    if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
+    if (c.released && i >= 0 && i !== SWORD) {
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {
@@ -521,21 +1129,34 @@ export class Powers {
           this._pulse(0.45, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, 9000 * f * f * Math.min(1, Math.sqrt(12 / Rs)), 0, ay, f); hint = 'Flame';
           this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.3 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
         } else if (i === WATER) {
-          this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * Math.min(1, Math.pow(10 / Rs, 1.5)), 0, ay, 1); hint = 'Burst';
-          this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
+          if (beyond(R)) {
+            // a short cloudburst over the area: rain from the sky for some seconds (no ring of force: nothing bursts)
+            this._pulse(tapOf(Rs, 4), mx, mz, R, 7, 0, 0, 2.5 * f * fallOf(Rs), 0, ay, 1); hint = 'Cloudburst';
+          } else {
+            this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * fallOf(Rs), 0, ay, 1); hint = 'Burst';
+            this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
+          }
         } else if (i === GRAVITY) {
-          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - Math.hypot(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
           // (its ring starts at the slam's rim and runs out from there)
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
         }
-        else if (i === ICE) { this._pulse(0.6, mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, clamp(R * 0.45, 1.2, 9)); hint = 'Ice burst'; }
-        else if (i === LIGHTNING) { this._strike(mx, mz, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25))); hint = 'Bolt'; }
+        // (wide, a cold snap of a couple of seconds: water skins over, the land frosts, a flurry of snow)
+        else if (i === ICE) { this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R)); hint = beyond(R) ? 'Cold snap' : 'Ice burst'; }
+        else if (i === LIGHTNING) { this._strike(ax, az, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25))); hint = 'Bolt'; }
+        else if (i === MIST && R > LIMIT) {
+          // over a wide area: a fog that comes within a second and is gone again in ten (flicked: it drifts that way)
+          const p = this._bankAt(mx, mz, R, whole, FOG.tapLife), v = hasDir && !whole ? 0.6 * clamp(Rs / 8, 6, 50) : 0;
+          p.want = Math.max(p.want, BANK.tap * f); p.rate = BANK.come; p.vx = dx * v; p.vz = dz * v; hint = 'Fog';
+        }
         else if (i === MIST) { this._puff(mx, mz, Math.max(4, R * 0.6), 0.9 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0); hint = 'Puff of mist'; }
         else if (i === BLOOM) { this._pulse(0.7, mx, mz, R, 9, 0, 0, f, 2, ay, 1); hint = 'Burst of bloom'; }
-        else if (i === TIME) { this._pulse(3.0, mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
-        else {
+        // (time stops for three seconds over a small area, for up to eight over a wide one: a world standing still
+        // is there to be walked through)
+        else if (i === TIME) { this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
+        else if (i === SPACE) {
           // a blink: the player is at the aim at once, and a small ring of force runs out from where they arrive
-          this.blink = { x: ax, z: az };
+          this.blink = { x: ax, z: az, y: sky ? ay : undefined };      // (aimed in the air: there, in the air)
           this._pulse(6 / RING_SPEED + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, undefined, undefined, RING_SPEED); hint = 'Blink';
         }
         this.tapped = i;
@@ -543,13 +1164,37 @@ export class Powers {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
         if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
         else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
+      } else if (i === MIST && this._bank) {
+        // a bank let go lies half a minute more; one that was sent rolls on the way it was going
+        const p = this._bank;
+        if (p.sent && !p.front) { const v = (0.4 + 0.6 * this.charge) * clamp(Rs / 8, 6, 50); p.vx = dx * v; p.vz = dz * v; }
+        p.want = 0;
+      } else if (i === WATER && this.form === 'Rain' && this.charge > 0.15) {
+        // a rain let go does not stop dead: it eases off over three seconds
+        this._pulse(3.0, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
       } else if (i === TIME && (this.form === 'Slow time' || this.form === 'Fast forward')) {
         // slow or fast time let go comes back to the usual pace over a second
         const slow = this.form === 'Slow time', s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;
         if (s > 0.02) this._pulse(1.0, mx, mz, R, 16, 0, 0, s, slow ? 0 : 1, ay, 0.25 + 0.75 * this.charge);
+      } else if (i === TIME && this.form === 'Rewind') {
+        // a rewind let go eases off over half a second (over a wide area its look would otherwise be gone at a blow)
+        this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       }
-      this.active = -1; this.charge = 0;
+      this.active = -1; this.charge = 0; this._bank = null;
     }
+    // a storm no longer held (the thumb lifted, or slid, or another power is being cast) lives on by itself; one
+    // that had only just begun when the thumb slid was the start of a slide, and is gone
+    if (this._held && !storming) {
+      const st = this._held;
+      if (c.down && st.T === 0 && st.heldT < 0.5) {
+        this._storms.splice(this._storms.indexOf(st), 1); this._held = null;
+        const a = this._aside; if (a) { this._storms.splice(Math.min(a.at, this._storms.length), 0, a.st); this._aside = null; }
+      } else if (c.down && st.T > 0 && st.heldT < 0.5 && st.was) {
+        // a standing storm taken hold of and slid from at once: it goes on as it was
+        const w = st.was; st.left = w.left; st.T = w.T; st.top = w.top; st.s = w.s; st.x = w.x; st.z = w.z; st.r = w.r; st.held = false; this._held = null;
+      } else this._letGo(st);
+    }
+    this._stormsStep(dt, player, mapSize);
     // taps, strikes, rings and winds let go ring on and fade, at the pace time runs where each is (a stop of time
     // itself always runs its three seconds). A gust travels (its start, x0 z0, stays where it set out); a whirl let
     // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
@@ -559,11 +1204,13 @@ export class Powers {
         const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
         if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
         if (a[3] === 1 && a[7] >= 0.5) {
-          const w = this.windAt(a[0], a[1]) || [0, 0], age = p.T - p.t + p.wob;
+          const w = this.windAt(a[0], a[1], this._w) || this._w, age = p.T - p.t + p.wob;
           a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
         }
         a[7] += p.grow * sdt;
-        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[9]); p.t -= sdt;
+        // (time stopped shows less and less over its last moments: it is about to run again)
+        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]); p.t -= sdt;
+        if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? 'Time stopped · whole map' : 'Time stopped';
       } else this._clear(p.slot);
     }
     // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off
@@ -575,14 +1222,15 @@ export class Powers {
       for (let j = 0; j < 8; j++) {
         const q = j * 12;
         if (j === k || b[q + 3] !== 1 || b[q + 7] > 0.5 || b[q + 6] <= 0) continue;
-        const d = Math.hypot(b[o] - b[q], b[o + 1] - b[q + 1]) / Math.max(b[q + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
+        const d = hyp(b[o] - b[q], b[o + 1] - b[q + 1]) / Math.max(b[q + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
         wx += b[q + 4] * b[q + 6] * f; wz += b[q + 5] * b[q + 6] * f;
       }
-      const w = Math.hypot(wx, wz);
+      const w = hyp(wx, wz);
       if (w <= 0) continue;
       b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
       const p = this.pulses.find(q => q.slot === k); if (p && p.t > 0) { p.args[0] += wx * dt * 0.6; p.args[1] += wz * dt * 0.6; }
     }
+    this._skyFall(dt);
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
     // (at the pace time runs where it is: slowed, it lasts longer)
     if (hole.on) {
@@ -591,7 +1239,7 @@ export class Powers {
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
       hole.eventR = 0.6 + 1.9 * clamp(a / 2.5, 0, 1);
-      this.shake = Math.max(this.shake, clamp(1 - Math.hypot(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.5), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
+      this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.5), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';
     }
@@ -602,6 +1250,7 @@ export class Powers {
     this.bolts.fill(0); this._bolts.forEach((bt, k) => this.bolts.set([bt.x, bt.y, bt.z, Math.max(bt.age, 0.001)], k * 4));
     this.flash = Math.max(0, this.flash - dt * 4);
     this._mist(dt);
+    this._clock(player.x, player.z);
     // the mark on the ground: always there faintly for the chosen power, bright while it is cast
     // (a portal's mark is the portal's size; time has no way to point, so it shows no arrow)
     const m = this.reticle, shown = i >= 0 ? i : sel;
@@ -610,6 +1259,7 @@ export class Powers {
     const showDir = hasDir && shown !== TIME && !(shown === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
     m.dx = dx; m.dz = dz; m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;
     m.glow = i >= 0 && c.down ? 0.55 + 0.45 * this.charge : 0.2;
+    if (shown === SWORD) this.sword.mark(m);
     this.hint = hint;
     return hint;
   }

@@ -1,0 +1,156 @@
+{
+ "review": "combined Sword, code lenses (wf_be4b2d39-5c0) on sword-all fd9fc66",
+ "package": "ground",
+ "findings": [
+  {
+   "id": "ground-1",
+   "title": "Water is never drawn in a carved chasm: a cut through a lake becomes a dry black hole for good",
+   "severity": "major",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/wgsl/cuts.js:350 (W_FLOOR) and :419 (shaft floor)",
+   "failing_case": "Cut a cleft or Sky Piercer shaft through a lake or river (D well over 1 m after the water pours in). The carved floor is raised to hc (H+D) only when fl >= hc - 1.0. With deeper water the floor stays at fl, and the depth-only lid covers the terrain's water surface over the kerf. Result: dry rock walls going down into a black pit, with no water drawn where the sim holds metres of water.",
+   "fix": "In both floor branches, test the centreline water depth itself: let D = fieldBilinear(tD, centre).r, and set y = max(fl, hc) when o.carved && (fl >= hc - 1.0 || D > 0.05). Do not drop the threshold outright: before release, a dry loose core has hc - fl = the cut depth with no water, and must keep the deep floor. The floor's colour branch already gives water where Dc > 0.05.",
+   "lens": "ground",
+   "sceptic": "Confirmed in the code, and new on this branch (both cuts files are new). For a released carved record, floorAt returns H at the centreline, and hc = H + D, so hc - fl = D. W_FLOOR (wgsl/cuts.js:350) and the shaft floor (:419) lift the floor to hc only when D < 1 m. Water is drawn as part of the land surface (terrain.js surfaceAt = H + D). The lid (q==0, depth only, persists for carved records: no water-close fade for carved) hides that surface over the kerf. Deeper water is therefore drawn as the floor at the carved bottom, in the water colour, darkened by exp(-(top-fl)/(4*half+2)): about 0.15 for a 60 m Heaven Splitter, so near black. Only the top D_lip metres of each wall get the water band (strataAt reads D at the lip cell, i.e. the lake's own depth), and rock shows below that. A cleft cut through a lake therefore reads as a dark slot rather than water standing flush. The visible surface also jumps to the bottom once the water passes 1 m. This contradicts the owner-facing reading 'water flows into carved chasms' (DESIGN 1) and the rehearsal 'water pouring in' (DESIGN 1683). One small correction: the floor is very dark teal, not black or dry. Not run in a browser."
+  },
+  {
+   "id": "ground-2",
+   "title": "The raised floor liner at cam.y-0.3 hides near-field effects when the camera is inside a carved cleft or shaft",
+   "severity": "major",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:468 and :493; /tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/wgsl/cuts.js:321, :353, :384, :420",
+   "failing_case": "Stand or fly inside a carved cleft below ground level (cam.y < ground - 0.3). The liner (q==9 / shaft q 10-11) is lifted to cam.y-0.3 across the whole kerf, up to +/-80 m along it, and drawn before the land. Sword light, particles, folk shadows and water drawn after the faces fail the depth test against it, so they vanish under the player's feet across the whole cleft.",
+   "fix": "Set the raise (rz) only on pieces beyond the eye's fine-LOD reach, e.g. pieces whose nearest u is more than about 24-32 m from ue; nearer pieces keep the normal floor liner at fl + 0.05. The raise exists only for the land's coarse far pieces that bridge the cleft (notes' own rationale). Do the same for the shaft (raise only when R is large and the eye is near the wall), or drop the shaft raise.",
+   "lens": "ground",
+   "sceptic": "Confirmed. main.js:153 passes the camera heightAt = sword.floorAt(all=true), so the follow camera goes into a carved cleft. cuts.js:468 and :493 test cam.y against the built ground (_ground = map.solidAt), so the raise applies whenever the eye is inside the kerf. The q==9 liner (wgsl:321, 353) and the shaft liners q 10-11 (384, 420) then form a front-facing, depth-only plane at cam.y - 0.3 across the whole kerf, within +-80 m along it. It is drawn before the land. Everything drawn after it in engine.js:563-583 fails the depth test below that plane: folk.drawGround, drawShadows, particles, streaks, swordfx (depthCompare 'greater' at swordfx.js:29), smoke and marks. With the default camera (target at head + 1.72 m, pitch 0.22, dist 6.2) the eye sits about 3.1 m above the player's feet, so the plane is about 2.8 m up. Most of the slash ribbons and blade-tip trail round the player, any particles, and the shadows on the cleft floor vanish whenever the player stands in a cleft. DESIGN 3.6 accepted only the much smaller case (liners at half - 4.25 and at floor + 0.05) as minor. This raised plane is a session deviation (notes/sword-ground.md 'Decisions') that covers the whole near field, and being inside a cleft is a designed situation."
+  },
+  {
+   "id": "ground-3",
+   "title": "Whole-map Leveller sector gets no radial-edge walls (and no arc)",
+   "severity": "major",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:514",
+   "failing_case": "The Leveller uses R = 1e5 for a whole-map sweep. `if (R < 2 * this.size)` gates both the arc and the two radial edge walls. Harness (harness.mjs): LEVEL 90 deg R1500 gives cap 508 / arc 99 / edge 126 pieces; R 1e5 gives cap 625 / arc 0 / edge 0. So a 90-degree whole-map level shows a flat cap with open vertical drops along its two straight edges: no wall faces, and the lid-less terrain cliff is the only thing drawn there.",
+   "fix": "Gate only the arc loop on R < 2*size. Always emit the radial edges when the sweep is not full, walking t only over the part of each ray inside [0, size] x [0, size] (clip t0..t1 with the same slab test as _segClip). That also keeps the loop from stepping 9 km per edge.",
+   "lens": "ground",
+   "sceptic": "Confirmed. Re-ran the reviewer's CPU harness (copied to verify-ground/harness.mjs: node harness.mjs <worktree>). A 90-degree sector at R 1500 gives cap 508 / arc 99 / edge 126; at R 1e5 it gives cap 625 / arc 0 / edge 0. For a whole-map stroke, R = min(1e5, 3*size) = 9216, above 2*size = 6144, so cuts.js:514 skips the radial edges as well as the arc. A whole-map Leveller keeps a drawn sweep (sword.js: a0/sw are kept unless it is a tap or |sw| < 0.05), so this happens in normal play. Wording correction: the edges are not open holes. The land is drawn there, with the field's own 3 m step 2.2 m outside the edge, a zigzag staircase along any diagonal edge, coarser further off. These are exactly the steps the level walls exist to hide (DESIGN 3.6), and they run across the whole window."
+  },
+  {
+   "id": "ground-4",
+   "title": "Face culling box ignores the R_A0 floor, so walls below depth+60 are culled",
+   "severity": "major",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:461 (and the matching box near :479)",
+   "failing_case": "`deep = kind === K_VOID ? 400 : Math.max(depth, 0) + 60` sizes the culling box. Heaven Splitter's split-to-its-foot and other severing strokes set a floor via a0 (for example low - 20) far below depth+60. Looking horizontally from inside the deep part of such a cut, the near wall pieces fall outside the box and are culled, leaving holes in the walls.",
+   "fix": "Per piece, use bottom = Math.min(Math.min(gy, gq) - depth, r[o+R_A0]) - 60 (VOID stays gy - 400) as the box's y0 in the _seen call at :479. That is the same as the reviewer's max(depth, ground - a0) + 60, but taken per piece rather than per record.",
+   "lens": "ground",
+   "sceptic": "Confirmed with a CPU test (verify-ground/deepcull.mjs: the real Cuts._pieces, the real lookAt/perspectiveZO, 62-degree fov). The record is a Heaven Splitter (depth 60, R_A0 = low - 20, as sword.js:831 and the severing stroke at :921 set it) through ground at 300 m with a0 = 30. With the eye on the floor (y 32) looking level along the cleft, 31 pieces are made, none within 100 m ahead (the nearest is 235.7 m away). Looking 20 degrees up, the nearest is 112 m away. From the rim, 57 pieces lie within 100 m. The cause: deep = depth + 60 = 120 (cuts.js:461), so each box (used at :479) stops 120 m under its rim while the walls reach a0. Whenever the rim stands more than about 100 m above the line's lowest point (the headline 'split to its foot' case), the near walls, floor and liners vanish from inside, leaving the land's own soft trench. Shafts are unaffected (a0 = 1e4)."
+  },
+  {
+   "id": "ground-12",
+   "title": "_capTiles walks about 1M cells on every window move, even with no records",
+   "severity": "major",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:353 and :365",
+   "failing_case": "shift() calls _capTiles() every window move. captiles.mjs measured 30.8 ms on the first call and about 4.3 ms warm, on the desktop node. That stall lands in the move frame with no Sword records present, and is worse on the phone.",
+   "fix": "Make it lazy: shift() sets this.capDirty = true, and _recordPieces rebuilds capMax only when it meets a K_LEVEL record and capDirty is set. A window move is 384 m = 6 cap tiles, so capMax could also be shifted by 6 tiles with only the incoming strip rescanned.",
+   "lens": "ground",
+   "sceptic": "Confirmed, and the severity is understated. engine.cuts is always created (engine.js:321, parts.sword true), and engine.shift calls cuts.shift on every window move (:636). That calls _capTiles (cuts.js:353), a loop over all n*n = 1M cells, with or without Sword records. This breaks the file's own rule 'With no records and no events nothing runs'. node captiles.mjs here gave a cold first call of 86 / 193 ms, then 4-16 ms per call warm on this shared 4-core box; the reviewer measured 4.3 ms. notes/lifecycle.md measures the whole first move frame at 6.6-7.8 ms in node, so this adds roughly 60 %+ to every move frame. The project tunes that frame at the 2 ms level. move-harness.mjs's stand-in engine has no cuts, so the integration's move-harness run never saw the cost. On the phone it is likely several ms on every move frame (every few seconds when flying fast), for every player."
+  },
+  {
+   "id": "spec-3",
+   "title": "Cuts are not 'perfect' from the air: the land's coarse mesh sags round carved cuts (LOD over cuts not built)",
+   "severity": "major",
+   "where": "notes/sword-ground.md:76-80, 147-163, 231-234; pictures notes/sword-ground/prairie-skypiercer.jpg, prairie-splitter-300m.jpg, prairie-whole-map-after-move.jpg",
+   "failing_case": "In the integration's own pictures at a normal play camera: a Sky Piercer shows a dark square bevel of sagging land triangles round its round rim, and a Heaven Splitter or whole-map line shows saw-teeth all along both rims. The fields and faces are exact, but what the owner sees is jagged. He asked first of all that 'the places that are cut are perfect', and realm II cuts are mostly seen from some distance or from the air. prairie-leveller.jpg also shows stair-stepped dark blocks along the planed shelf's rim where the design promises a sharp wall. That is my reading of the picture; I did not measure it.",
+   "fix": "This is the coordinator's call. Either land the queued LOD-over-cuts package (the 'held fine' bit, forcing nodes over live carved records one or two levels finer, with stepped borders) before publishing, or publish and tell the owner it is a known gap with a fix coming. Check the Leveller's rim on the phone either way.",
+   "lens": "spec",
+   "sceptic": "Confirmed from the pictures. prairie-skypiercer.jpg shows a dark square bevel round the round shaft. prairie-splitter-300m.jpg and prairie-whole-map-after-move.jpg show saw-teeth along both rims of the cleft. prairie-leveller.jpg shows dark stair-stepped blocks along the shelf's left rim; I did not verify their cause (LOD sag or the 3 m field's cells). notes/sword-ground.md (lines 76-80, 147-163, 'Not finished') admits the coarse terrain mesh sags round carved cuts and queues a separate LOD-over-cuts package. There were no cuts before this branch, so the branch brings this in. It is visible at normal play and flying cameras and goes against the owner's first ask ('the places that are cut are perfect'). Major is fair."
+  },
+  {
+   "id": "ground-5",
+   "title": "keptAt uses the wall clock, so restored pieces re-bake with a second trough or a spurious mode-2 after a pause, hidden tab or dt cap",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:192-196 (_rebake), with sim.js:677 storing performance.now()",
+   "failing_case": "keptAt = sw.clock - (now - at)/1000 assumes the sword clock advanced with real time. Pauses (paused frames skip), a hidden tab and the 0.1 s dt cap all make the sword clock lag real time, so keptAt comes out too early. Then relAt > keptAt holds for a piece released before it was kept, and the rel/mode-1 path runs again. harness.mjs: release at 103 s, kept at 110 s, re-bake gives 'mode 1 trough 1.125 m', a second trough that re-carves sand poured in after release. Records born before the keep also count as fresh, so mode 2 re-bake wipes fuel and ice. An E_RELEASE in the same frame as a window move also double-troughs.",
+   "fix": "Stamp kept pieces with the sword clock. For example, cuts.encode sets this.sim.keepClock = sw.clock each frame, sim._save stores entry.at = this.keepClock ?? performance.now() (entry.at is read only by lastKept), and _rebake uses keptAt = kept[k*3+2] directly. For the same-frame case, skip the rebake's mode-1 path for records with an E_RELEASE in this frame's events.",
+   "lens": "ground",
+   "sceptic": "The mechanism is real. sim._save stamps performance.now() (sim.js:655), restored pieces carry it into lastKept (:677), and _rebake converts it with keptAt = sw.clock - (now - at)/1000 (cuts.js:193). sw.clock only advances by the frame dt (sword.js:437), and that dt stops while paused, stops while the tab is hidden (no rAF), and is capped at 0.1 s (main.js:367-371). The re-run harness prints 're-bake rule: mode 1 trough 1.125 m (release at 103 s, kept at 110 s)', where no rule is correct. The same-frame double is also real: followWindow (main.js:417) runs before sword.tick (:432), so an E_RELEASE in a move frame gets its event rule and also a mode-1 rule from the rebake. Severity is overstated. It needs a pause or hidden tab between the keep and the return, longer than the gap between release and keep. The effect is a sand/snow trough 1-2 m deeper, or loose fill re-emptied from a carved cut. It lands at the window's edge, about 1.5 km from the player, so it is unlikely to be noticed. The mode-2 'fresh' misfire is mostly harmless by design (rules compose)."
+  },
+  {
+   "id": "ground-6",
+   "title": "A sealed rift seam gets a 1.875 m trough on re-bake",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/game/sword.js:872-878 (_seal) with cuts.js:194-196",
+   "failing_case": "_seal sets F_SEAM|F_RELEASED (half 0.15, depth 20) and never sends E_RELEASE, so no trough is carved live. When a kept piece holding the seam is restored, _rebake sees released and carves a trough with mode 1 (1.875 m by the record's numbers). The trough appears only after walking away and back.",
+   "fix": "In _rebake, treat F_SEAM records as not released (released = ... && !(f & F_SEAM)). That is one condition, and live and re-bake then agree.",
+   "lens": "ground",
+   "sceptic": "Real, but the failing case is partly wrong. _seal (sword.js:872-879) turns the record into a released LINE (half 0.15, depth 20, hold 0) and sends only E_SEAL, which cuts._events ignores, so no trough is cut live. In _rebake, the release path computes min(2, 0.15*20/1.6) = 1.875 m. A piece kept after the seal does not get it, though: relAt (the seal time) < keptAt, so rel is false (unless ground-5's clock skew applies). The trough appears where the seam crosses an incoming strip with no kept piece (seam ground never in the window, or a piece not kept or evicted, KEEP_MOST 48), or a piece kept during the rift's 6 s life. Only in loose dry sand or snow. Live and re-bake do disagree."
+  },
+  {
+   "id": "ground-7",
+   "title": "Level cap rim uses infinite-line distance: spurious rim lines inside the cap for sweeps over 180 degrees, and the wrong pixel width on radial edges",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/wgsl/cuts.js:593-598",
+   "failing_case": "edge = min(|dot(o, perp(e0))|, |dot(o, perp(e1))|) measures distance to the full infinite lines through the radial edges. For |sweep| in (pi, 2pi) those lines pass through the inside of the cap (the opposite half-lines), so rim lines are drawn across the levelled area. The width also uses px = pxR (the radial derivative), which is wrong along the radial edges.",
+   "fix": "Use ray distances, as levelRule does: t = max(dot(o, e), 0.0); d = length(o - e*t) for each edge. Take fwidth of that edge distance in uniform flow, before the standing() discard, next to pxY/pxR, and use it as that edge's px.",
+   "lens": "ground",
+   "sceptic": "Confirmed by reading wgsl/cuts.js:593-598. edge uses |dot(o, perp(e))|, the distance to the full lines through the centre. For a0 = 0 and sweep 270 degrees, o = (-10, 0) lies inside the sector, but its distance to e0's line is 0, so a rim-coloured line runs along the 180-degree ray, and likewise along 90 degrees for e1. It shows wherever the cap passes its test (cut ground). Sweeps under pi are unaffected. px = pxR is the screen rate of the radial distance, not of the distance across the edge, so the edges' line width varies with the view."
+  },
+  {
+   "id": "ground-8",
+   "title": "Level depth is rounded in half-float E.y, so H sits above y and the cap speckles",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/wgsl/cuts.js:127 (levelRule) with the cap standing test fieldBilinear(tGround) > y + 0.1 && fieldBilinear(tH) <= y + 0.1",
+   "failing_case": "E is rgba16float. tg - y is rounded to the nearest half, so G = tGround - E.y can land above y. half.mjs: H above the plane by up to 0.031 / 0.063 / 0.125 / 0.250 m for cuts 64-128 / 128-256 / 256-512 / 512-1024 m deep. Cells failing the cap test: 0 / 0 / 10 / 30 %. Deep levels show a speckled cap, and at 128-256 m the error beats the lid pull at shallow angles.",
+   "fix": "Scale the cap test's tolerance with depth, in the fragment stage only (cold): tol = max(0.1, (tGround - y) / 1024.0 + 0.02), and test H <= y + tol. This is cheaper and simpler than forcing upward rounding into a 16-bit store.",
+   "lens": "ground",
+   "sceptic": "Confirmed. levelRule writes G = H = y, but E.y = max(E.y, tg - y) goes into rgba16float. On the next awake step, the ground stage rewrites G = tGround0 - down from that half value (wgsl/sim.js:1367-1368), so G and H can end up above y by up to half a half-float step: 0.031 / 0.063 / 0.125 / 0.25 m for 64-128 / 128-256 / 256-512 / 512-1024 m. The cap test needs H <= y + 0.1, so about 10 % of cells fail at 256-512 m and about 30 % at 512-1024 m. Those cells discard both the cap and its lid, and the land shows through. DESIGN 3.5 accepts the field's half-float step but assumes the cap covers it; the fixed 0.1 m tolerance contradicts that. Only deep levels (over 256 m) speckle."
+  },
+  {
+   "id": "ground-9",
+   "title": "The 20 s hold through dry snow draws a deep cleft while the field still holds the snow",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js (faces for held records) and /tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/game/sword.js:1120 (floorAt)",
+   "failing_case": "Strike through dry snow with a held (unreleased) cut. The faces draw the carved cleft at once, but the loose core stays in the field and the probe until release, so the player and folk stand on what looks like air over the cleft. floorAt's 2 s rule then drops the player in, and on release the ground pops.",
+   "fix": "No minimal fix without a design decision. If one is wanted: during the hold, have floorAt treat the carved core as open (the cut floor, without the 2 s rule) for unreleased records, so the player matches the drawn cleft. Folk would still need the field. Otherwise accept and note it.",
+   "lens": "ground",
+   "sceptic": "Real; the description of the player is slightly off. Before release, a carved record's faces floor is min(H, rim - depth, a0) (wgsl:261, a deliberate session fix: 'the cleft drew shallow for 20 s'), while the carve leaves loose core cells uncarved until E_RELEASE (wgsl:92, by design). The player first falls for up to 2 s, because floorAt returns the cut floor. After 2 s, _floorOf returns the probe's ground for the carved core (sword.js:1165), and the player snaps up onto the invisible snow (player.js:129-132). Folk stand on it too, until release at 20 s, when the field drops at once. Only dry snow or sand, only carved realm-II cuts. The suggested fixes each undo a design decision: 'floor at H until release' brings back the shallow-cleft defect, and carving the loose core at strike starts the granular pour at once, ending the designed hold."
+  },
+  {
+   "id": "ground-10",
+   "title": "GROUND lift/heave lowers E.y and erases the drawn-only 0.016 marker, so faces vanish while the record stays",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/wgsl/sim.js:1324 and :1330",
+   "failing_case": "`down = max(-lt.y, down - dt*lt.x)` and the heave branch reduce down (E.y) in cells a cut marked with 0.016. The heal test then reads the marker as gone and stops drawing the faces, but the record still occupies its slot (floorAt / pushOut still act on an invisible cut). Lift also refills carved floors.",
+   "fix": "Keep the GPU unchanged: on the CPU, heal or remove a record when a lift or heave brush covers it, as _heal already does for rewind brushes (powers.b, kind and strength checks), so the record goes with its faces.",
+   "lens": "ground",
+   "sceptic": "Real interaction, new on this branch. Lines 1324 (heave, down <= 0.02) and 1330 (lift, down > -lt.y) are unchanged from 8f2a079, but the 0.016 marker is new. A lift (lt.y up to 0.8 m) or heave drives the marker cells negative within a fraction of a second. The heal test (smoothstep(0.002, 0.012)) then discards the faces, while the record stays, because the CPU heals records only under rewind (sword.js:491-511). floorAt and pushOut therefore still act for drawn-only records with half >= 1.2 m: the player can drop into a slot that is no longer drawn. Lift slowly refilling a carved floor is arguably intended. It takes a Ground-power lift or heave right over a Sword cut, which is rare. The suggested fix changes the hot GROUND stage, which the design forbids ('hot shaders gain nothing'), and would alter the Ground power on pressed hollows."
+  },
+  {
+   "id": "ground-11",
+   "title": "Rules for records born before sim._save but landing after it are lost in pieces leaving the window",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:192-196 (_rebake fresh test) with the Leveller's 8-frame spread",
+   "failing_case": "The Leveller spreads its rects over 8+ frames (8-11 with a backlog). If the window moves part-way through, the piece saved by sim._save has only part of the rect carved. Its record was born before keptAt, so on restore fresh = false and the piece is skipped, and the uncarved part stays uncarved for good.",
+   "fix": "Mode 2 is harmless by design (rules compose), so use a margin: fresh = r[o+R_BORN] > keptAt - 2 (seconds). That covers any spread or backlog without tracking the queue.",
+   "lens": "ground",
+   "sceptic": "Confirmed by reading the code. A rule bigger than frameTiles (2048) is taken a part at a time over frames (cuts.js:283-313). keepReady and _save copy the leaving pieces as the fields stand (sim.js:603-661), which can be part-way through a whole-window Leveller's 8 frames. shift() then empties the queued rects that left the window (cuts.js:341-345). On return, the record was born before keptAt, so fresh is false and the uncarved part is never baked. The cap and walls there fail their H tests, and the hill stays unlevelled in that piece. It needs a window move within about 0.3 s (8+ frames) of a big Leveller, so it is rare."
+  },
+  {
+   "id": "ground-13",
+   "title": "Per-rebuild garbage from closures in _segClip and _setPlanes",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/cuts.js:255 (clipAxis) and :436 (row)",
+   "failing_case": "garbage.mjs/garbage2.mjs (--expose-gc): about 414-443 B allocated per piece-list rebuild (50 records). A scratch copy with the two closures hoisted measured about 289 B, so the closures account for about 150 B of per-frame garbage in play.",
+   "fix": "Inline the two clipAxis calls, keeping t0/t1 as locals, and write row as a 4-step loop, exactly as ground/cuts-nogc.mjs does (byte-identical results).",
+   "lens": "ground",
+   "sceptic": "Confirmed by re-running both scripts. node --expose-gc garbage.mjs gave 411 B per rebuild as written; garbage2.mjs, with the reviewer's copy that inlines clipAxis and row, gave 289 B. The closures in _segClip (cuts.js:255) and _setPlanes (:436) account for about 120 B per rebuild. That is about 3.6 KB/s at a rebuild every frame: trivial for the GC, but it breaks DESIGN 3.6's 'no garbage' and the notes' claim of no closures. Close to a nit."
+  },
+  {
+   "id": "ground-14",
+   "title": "engine.destroy() never destroys the cuts' GPU buffers or drops engine.cuts",
+   "severity": "minor",
+   "where": "/tmp/claude-0/s/755881504675/scratchpad/wt-sword/src/gpu/engine.js:997-1003",
+   "failing_case": "On a place change, destroy() frees sim, plants, folk and others, and sweeps only top-level GPUBuffer/GPUTexture fields. The Cuts instance's buffers (rules, tiles, records, faces) are not destroyed, and engine.cuts keeps references to the old map and sim, so each place change leaks GPU memory and the old place's CPU arrays. swordfx is likewise not released.",
+   "fix": "Add Cuts.destroy() (destroy tilesBuf, rulesBuf, recBuf, pieceBuf, facesU) and SwordFx.destroy() (destroy buf). In engine.destroy call this.cuts?.destroy() and this.swordfx?.destroy(), then set this.cuts = this.swordfx = null. Run tools/tests/place-change.js after.",
+   "lens": "ground",
+   "sceptic": "Confirmed. engine.destroy (engine.js:997-1006) sweeps only top-level GPUBuffer/GPUTexture fields. Cuts owns 'cut tiles', 'cut rules', 'cut records', 'cut pieces' and the facesU uniform buffer, about 230 KB, and SwordFx owns 'sword light' (swordfx.js:24); none are destroyed. tools/tests/place-change.js wraps createBuffer and fails if any GPU object from an earlier place is still alive, so this branch would fail it (the integration did not report running it). Overstated part: main.js:184-185 sets engine = null right after destroy(), so engine.cuts's hold on the old map and sim does not outlive the engine. The buffers are freed only at GC, not promptly."
+  }
+ ]
+}

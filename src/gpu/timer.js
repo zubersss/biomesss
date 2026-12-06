@@ -13,7 +13,10 @@ export class GpuTimer {
     this.ms = new Float32Array(this.n);       // latest time of each slot (0 if it did not run that frame)
     this.busy = 0;                            // their sum: how long the GPU worked on that frame
     this.frame = 0;                           // which frame the latest values belong to
-    this.onResult = null;                     // (frameNo, ms, busy) => void
+    this.ranDone = new Uint8Array(this.n);    // which slots ran on that frame (1), whatever their time read
+    // (frameNo, ms, busy, ran) => void: ms, busy and ran are reused each time; copy what is kept. A slot that ran
+    // can still read 0 ms (a time stamp pair too close for the GPU's counter), so count runs from ran, not ms > 0.
+    this.onResult = null;
     this._pending = null;
   }
   index(name) { return this.names.indexOf(name); }
@@ -38,8 +41,9 @@ export class GpuTimer {
         const d = r.ran[i] ? Number(t[i * 2 + 1] - t[i * 2]) / 1e6 : 0;
         this.ms[i] = d > 0 && d < 1000 ? d : 0; sum += this.ms[i];
       }
+      this.ranDone.set(r.ran);
       r.buf.unmap(); r.busy = false; this.busy = sum; this.frame = r.frame;
-      if (this.onResult) this.onResult(r.frame, this.ms, sum);
+      if (this.onResult) this.onResult(r.frame, this.ms, sum, this.ranDone);
     }, () => { r.busy = false; });
   }
   destroy() { this.querySet.destroy(); this.resolveBuf.destroy(); for (const r of this.read) r.buf.destroy(); }

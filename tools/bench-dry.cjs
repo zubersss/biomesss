@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   const logs = [];
   p.on('console', m => { const t = m.text(); if (!/ReadPixels/.test(t)) logs.push('[' + m.type() + '] ' + t.slice(0, 400)); });
   p.on('pageerror', e => logs.push('[pageerror] ' + e.message));
-  await p.goto('http://localhost:8080/?nogov' + (process.argv[3] || ''));      // e.g. node tools/bench-dry.cjs check "&benchplace=desert"
+  await p.goto('http://localhost:' + (process.env.PORT || 8080) + '/?nogov' + (process.argv[3] || ''));      // e.g. node tools/bench-dry.cjs check "&benchplace=desert"
   await p.waitForFunction(() => window.__game);
   const out = await p.evaluate(async kind => {
     const g = window.__game;
@@ -37,6 +37,14 @@ const { chromium } = require('playwright');
   console.log('frames', out.frames, '\nforms used:', out.forms.join(', '), '\nbrush kind:mode seen:', out.brushKinds.join(' '));
   console.log('route:'); for (const q of out.places) console.log('  ', q[3] + ' s', q[0], 'player at', q[1], q[2]);
   console.log(out.report);
+  console.log(`virtual time: ${(out.frames / 30 / 60).toFixed(2)} min`);
+  if ((process.argv[2] || 'full') === 'costs') {
+    // the Costs report must hold every part in both legs (ground, 300 m) and the sharpness sweep, in at most 4 minutes
+    const legs = out.report.split('\n-- ').slice(1).filter(b => / everything on: /.test(b.split('\n')[0]));
+    const rows = legs.map(b => b.split('\n').slice(1).filter(l => /^  \S.*: \S+ ± /.test(l)).length);
+    const sweep = /\n-- sharpness, on the ground/.test(out.report), ok = legs.length === 2 && rows.every(r => r === 12) && sweep && out.frames <= 4 * 60 * 30;
+    console.log(`costs check: ${ok ? 'ok' : 'FAILED'} (legs ${legs.length}, parts per leg ${rows.join('/')}, sweep ${sweep ? 'yes' : 'no'}, ${out.frames} frames)`);
+  }
   if (logs.length) console.log(logs.slice(0, 20).join('\n'));
   await b.close();
 })();

@@ -1,0 +1,72 @@
+Shared part of every round-5 prompt (2026-12-04). Read it with your own prompt file.
+
+First read tools/workflows/session-brief.md in the repository and follow it. Where it speaks of a plan file or an
+audit file: there is none for this round; your prompt file is your plan, and this file says who owns what.
+
+- Development branch: ccr-b27f577a-uc4k9k. Your branch: ccr-b27f577a-uc4k9k-<your package> (create it from the
+  development branch; push only there).
+- Coordinator session id for send_message: session_01R5Bri2bX21ZErPTnAC9z8G.
+- The owner allowed multi-agent workflows and wants the best result, not the cheapest: use a workflow where it helps
+  (a design panel before you build, an adversarial review of your own diff before you report). Your container has
+  4 CPUs: about two workflow agents and at most two browsers at once.
+- No model names in commits, comments or files.
+
+The owner's words (2026-12-04, after build 439), whole:
+"Yea get rid of these clouds as a whole keep looking through github till you find a better match closer to the
+ground with actual density and reactions I also do want it to react to the powers as well make a storm power option
+that you can make storms with and besides gravity and fire make all the other powers full map and the growth should
+be more powerful full bloom even where plants shouldn't grow and it looks weird when its full sized make it better"
+
+The packages of this round, and what each owns:
+- wide-water-ice: the Water and Ice powers reach the whole map (their branches in src/game/powers.js, what the
+  simulation and the picture need for it).
+- wide-mist-time: the Mist and Time powers reach the whole map (their branches in powers.js, the mist's puffs and
+  the air, the time field).
+- storm: the Lightning power becomes the Storm power: storms the player makes, of any size up to the whole map,
+  that live on after they are let go (the LIGHTNING branch in powers.js, the sky's storm call, rain, bolts).
+- bloom: the Bloom power grows everything fully, also where nothing grows by itself, reaches the whole map, and
+  looks right at full size (the BLOOM branch in powers.js, the growth stages of the simulation, how flowers and
+  grass are drawn).
+- clouds-new (starts later): the clouds are thrown out and replaced. Until it lands the present clouds stay. What
+  it will keep reading: the sky's storm call (world.sky.rainCall, rainX, rainZ, rainRadius -> engine.skyFx.storm)
+  and the powers' marks (engine._cloudEdits: which power stamps what into the marks map). If your package changes
+  what the sky is told, write the exact interface in your notes under "Interface for the clouds".
+- folk-blame: the folk turn on the player only for what they can perceive to be the player's doing (the owner:
+  "make the only react to powers that can forsure be blamed to me from there field of awareness things like mist
+  and other stuff are not mine same for lighting and stuff unless I start flying which proves I have powers"). It
+  owns the awareness, proof and blame logic in src/game/folk.js.
+- sword-* (starting after its design is written: tools/workflows/sword/DESIGN.md): an eleventh power, the Sword
+  (the Dao of the Sword): exact, perfect cuts of anything, people and animals too; two realms of five abilities.
+- Gravity, Fire and Space keep their sizes (4 to 50 m). The Wind is already wide.
+
+How a power gets wide: src/game/powers.js has `WIDE` (by power, in the order of NAMES). Set your powers' entries to
+true: the size slider then runs 4 m .. 1500 m and, from WHOLE up, the whole map (`whole`: R = 1e5 about the middle of
+the map, strengths scaled by Rs = R_MAX), exactly as the wind's does. Everything else that assumed 50 m at most for
+your power is yours to put right: rates per square metre, the taps and the slid forms, lengths cut at LIMIT, what
+the CPU side does (puffs, strikes, rain), the aim ring, hints, the unit test lines about your power
+(tools/tests/powers.test.mjs: its line "every power but the wind: 4 m to 50 m" changes for your powers only; the
+coordinator resolves the one-line clashes between packages there and in WIDE).
+
+What "whole map" means in the simulation: the fields live in a window that follows the player (NOTES.md, the window
+move). A whole-map brush acts on all of the window, and goes on doing so as the window moves.
+
+Rules that matter most here (the rest are in BRIEF.md and session-brief.md):
+- The phone runs at 30 fps with little to spare (the governor's ceiling is about 11 ms of GPU work). A wide power
+  must stay playable: count what it costs against the same power at 50 m (stages that run, cells they touch, passes,
+  draws, particles), run `node tools/bench-dry.cjs costs` and the three rehearsals, and where a wide form costs more,
+  give the governor a way to shed it (src/core/knobs.js) or make it cheaper.
+- A change of shape in a shader can cost several times more on the phone's compiler than the software GPU shows (the
+  sand shader went 6x slower on the phone from a restructuring; the software GPU's own timestamps showed +38 %, which
+  nobody looked at: so time your stage here before and after, per run, and treat any rise as a warning). Prefer changing figures and adding
+  small flat pieces over restructuring a hot shader; never add a loop, a branchy helper or a barrier to a hot stage
+  without saying so in your notes as a risk for the phone.
+- Nothing is compiled, created or uploaded during play (tools/tests/no-compile.js, no-compile-marks.js); no garbage
+  per frame.
+- Pictures at the phone's shape (1204 x 540) of every form (held still, slid, tapped) at 50 m, about 300 m, 1500 m and
+  the whole map, in the prairie, the desert and the snow; look at them yourself and fix what looks wrong before you
+  report. Keep a handful, small, under notes/<package>/.
+- Third-party code: nothing is downloaded, installed or copied in this round's power packages.
+
+Report (send_message to the coordinator, and notes/<package>.md): branch and head; what each form now does at each
+size, in plain words the owner could read; the counts and costs; what the owner's Quick check should show; the risks
+for the phone; what you did not finish.
