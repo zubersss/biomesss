@@ -2884,7 +2884,7 @@ var LIMIT = 50;
 var WHOLE = 0.95;
 var WIDE = [true, false, true, false, true, true, true, true, true, false, false];
 var CRUSH_REACH = 50;
-var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7, steer: 6, slow: 0.5 };
+var HOLE = { under: 5.2, after: 2.2, life: 9, long: 14, reach: 320, deep: 20, steer: 9, slow: 0.5, heart: 6.5, grow: 4 };
 var GATHER = { build: 7, pull: 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
 function gatherReach(R, might = 0) {
   return R * (GATHER.reach + GATHER.more * clamp(might, 0, 1));
@@ -2910,15 +2910,21 @@ function areaFor(r, power = 0) {
 function benchArea(area, power = 0) {
   return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power);
 }
+var SEND_MS = 450;
+var DOUBLE_S = 0.35;
 var ABILITIES = [
-  [{ key: "", name: "Wind" }, { key: "tornado", name: "Tornado", how: "hold: it spins up where you aim. Slide: it walks that way" }],
-  [{ key: "", name: "Fire" }],
+  [{ key: "", name: "Wind" }, { key: "tornado", name: "Tornado", on: "send", tip: "hold, then slide: a tornado walks off" }],
+  [
+    { key: "", name: "Fire" },
+    { key: "fireball", name: "Fireball", on: "send", tip: "hold, then slide and let go: a fireball" },
+    { key: "out", name: "Fire out", on: "double", tip: "double tap and hold: fire out" }
+  ],
   [{ key: "", name: "Water" }],
   [
     { key: "", name: "Gather" },
-    { key: "throw", name: "Throw", how: "hold to gather, then slide: it flies that way with all it holds" },
-    { key: "hole", name: "Hole", how: "a black hole where you aim. Keep holding: it follows your aim" },
-    { key: "moon", name: "Moon", how: "low gravity where you aim, for eight seconds. Jump!" }
+    { key: "throw", name: "Throw", on: "send", tip: "hold, then slide: throw it" },
+    { key: "hole", name: "Black hole", on: "small", tip: "smallest size, hold: a black hole you lead" },
+    { key: "fields", name: "Gravity field", on: "double", tip: "double tap and hold: gravity fields" }
   ],
   [{ key: "", name: "Ice" }],
   [{ key: "", name: "Storm" }],
@@ -2928,14 +2934,45 @@ var ABILITIES = [
   [{ key: "", name: "Space" }],
   [{ key: "", name: "Sword" }]
 ];
+function abilityOn(power, on) {
+  const a = ABILITIES[power];
+  if (!a) return -1;
+  for (let k = 1; k < a.length; k++) if (a[k].on === on) return k;
+  return -1;
+}
 function newsLine(power) {
   const a = ABILITIES[power];
-  return a && a.length > 1 ? "New for " + NAMES[power] + ": " + a.slice(1).map((q) => q.name).join(", ") + " (the + button)" : "";
+  return a && a.length > 1 ? a.slice(1).map((q) => q.tip).join(" \xB7 ") : "";
 }
 var TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
 var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.3 };
-var MOON = { life: 8, tail: 2, weight: 0.25 };
+var FIELD = {
+  life: 30,
+  tail: 3,
+  most: 3,
+  far: 0.6,
+  levels: [{ name: "Weightless", mode: 0, s: 1.1 }, { name: "Light", mode: 0, s: 0.75 }, { name: "Heavy", mode: 1, s: 1 }, { name: "Crushing", mode: 1, s: 4 }]
+};
+function fieldLevel(hasDir, dy, mag) {
+  return !hasDir ? 1 : dy >= 0 ? mag >= FIELD.far ? 0 : 1 : mag >= FIELD.far ? 3 : 2;
+}
 var STEAM = { from: 0.5, water: 0.1, every: 0.7, drift: 1.5, thick: 0.75, life: 14 };
+var HOT = { white: 3e3 };
+var FIREBALL = {
+  size: [0.8, 3.2],
+  flight: [0.9, 50],
+  range: [15, 110],
+  most: 3,
+  life: 10,
+  burst: [3, 14],
+  heat: 2600,
+  burn: 2.4,
+  whirl: 8,
+  ring: 0.4,
+  carry: 14,
+  hand: 1.5
+};
+var FIREOUT = { wide: 2, life: 4 };
 var LASTING_MOST = 4;
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
@@ -2989,12 +3026,25 @@ var Powers = class {
     this.b = brushes2;
     this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: "", tail: 0, age: 0, held: false, args: new Float32Array(12) }));
     this._mine = null;
+    this.balls = [];
+    this._ball = null;
+    this._ballNo = 0;
+    this.lastBurst = null;
+    this.waterAt = () => 0;
     this._no = 0;
     this.active = -1;
     this.charge = 0;
     this.might = 0;
     this.over = 0;
     this.sent = false;
+    this._padT = 0;
+    this._tapAt = -9;
+    this._tapSel = -1;
+    this._tapNo = 0;
+    this._tapEnd = 0;
+    this._dirSeen = false;
+    this._sending = false;
+    this._sendCh = 0;
     this.sub = 0;
     this.ability = "";
     this.found = /* @__PURE__ */ new Set();
@@ -3007,7 +3057,7 @@ var Powers = class {
     this.air = null;
     this.skyB = new Float32Array(12);
     this._sky = false;
-    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false, up: 4.5, held: false };
+    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false, up: 4.5, held: false, life: HOLE.life };
     this.shake = 0;
     this.bolts = new Float32Array(16);
     this.flash = 0;
@@ -3135,10 +3185,14 @@ var Powers = class {
   }
   reset() {
     this.b.fill(0);
+    this._tapAt = -9;
     for (const p of this.pulses) {
       p.t = 0;
       p.vx = p.vz = 0;
     }
+    this.balls.length = 0;
+    this._ball = null;
+    this.lastBurst = null;
     this.active = -1;
     this._rang = false;
     this.charge = 0;
@@ -4206,21 +4260,215 @@ var Powers = class {
     w.vz = p.vz;
     return p;
   }
-  // The moon patch at (x, z), r wide (see MOON). One lies at a time.
-  _moon(x, z, r, y) {
-    const old = this._tagged("moon");
-    if (old) old.t = 0;
-    const p = this._pulse(MOON.life, x, z, r, 4, 0, 0, 1 - MOON.weight, 0, y, -1, void 0, void 0, 0, true, false, true);
-    p.tag = "moon";
-    p.tail = MOON.tail;
+  // A new fireball in the hand (see FIREBALL), as big as the area chosen (R) makes it. With `most` already about, the
+  // oldest in the air bursts where it is to make room; none if all are in hands.
+  _newBall(player2, R) {
+    if (this.balls.length >= FIREBALL.most) {
+      const old = this.balls.find((q) => !q.inHand);
+      if (!old) return null;
+      this._burst(old, false);
+    }
+    const bl = { x: player2.x, y: player2.y + FIREBALL.hand, z: player2.z, vx: 0, vy: 0, vz: 0, r: 1, burstR: 3, power: 0.45, area: R, age: 0, inHand: true, caught: 0, p: null, no: ++this._ballNo };
+    this.balls.push(bl);
+    return bl;
+  }
+  // ... it keeps to the hand, a step ahead of the player the way they aim, and is as big as its power makes it
+  _inHand(bl, player2, dx, dz) {
+    bl.x = player2.x + dx * 0.9;
+    bl.z = player2.z + dz * 0.9;
+    bl.y = player2.y + FIREBALL.hand;
+    bl.burstR = clamp(bl.area * 0.45, FIREBALL.burst[0], FIREBALL.burst[1]) * (0.6 + 0.4 * bl.power);
+    bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
+  }
+  // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
+  _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
+    bl.inHand = false;
+    if (hasDir) {
+      const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag;
+      tx = bl.x + dx * d;
+      tz = bl.z + dz * d;
+    }
+    if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
+    const T = FIREBALL.flight[0] + hyp2(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
+    bl.vx = (tx - bl.x) / T;
+    bl.vz = (tz - bl.z) / T;
+    bl.vy = (ty - bl.y) / T + 4.9 * T;
+  }
+  // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
+  _balls(dt) {
+    const L3 = this.balls, b = this.b;
+    for (const p of this.pulses) {
+      if (p.t <= 0 || p.tag !== "burst" || !p.ride) continue;
+      const w = p.ride, on = w.args === b ? b[3] === 1 && b[7] >= 0.5 && b[6] > 0 : w.t > 0 && w.args[3] === 1;
+      if (on) {
+        p.args[0] = p.args[10] = w.args[0];
+        p.args[1] = p.args[11] = w.args[1];
+        continue;
+      }
+      const t = w.args === b ? this._tagged("tornado") : null;
+      if (t && hyp2(t.args[0] - p.args[0], t.args[1] - p.args[1]) < t.args[2]) p.ride = t;
+      else {
+        p.ride = null;
+        p.t = Math.min(p.t, 1);
+      }
+    }
+    if (!L3.length) return;
+    const hole = this.hole, g = this._bg || (this._bg = [0, 0]);
+    for (const p of this.pulses) if (p.t > 0 && p.tag === "out") this._snuff(p.args[0], p.args[1], p.args[2]);
+    for (let n = L3.length - 1; n >= 0; n--) {
+      const bl = L3[n];
+      if (!bl.p || bl.p.t <= 0 || bl.p.tag !== "fireball") {
+        bl.p = this._pulse(1e6, bl.x, bl.z, bl.r, 2, 0, 0, 1, 2, bl.y, 0, void 0, void 0, 0, true);
+        bl.p.tag = "fireball";
+      }
+      if (!bl.inHand) {
+        const d = dt * this.timeAt(bl.x, bl.z).scale;
+        bl.age += d;
+        let held = false;
+        for (let k = 0; k < 8 && !held; k++) {
+          const o = k * 12;
+          if (b[o + 3] !== 4 || b[o + 7] !== 2 || b[o + 6] <= 0) continue;
+          const R = Math.max(b[o + 2], 1), ox = b[o] - bl.x, oz = b[o + 1] - bl.z;
+          if (hyp2(ox, oz) > R * 0.5) continue;
+          held = true;
+          const e = Math.min(1, d * 8), top = this._height(b[o], b[o + 1]) + clamp(R * 0.5, 3, 16) * 0.6;
+          bl.x += ox * e;
+          bl.z += oz * e;
+          bl.y += (top - bl.y) * Math.min(1, d * 3);
+          bl.vx = bl.vy = bl.vz = 0;
+          bl.caught += d;
+        }
+        if (!held) {
+          bl.caught = 0;
+          this.pullAt(bl.x, bl.z, g);
+          bl.vx += g[0] * d;
+          bl.vz += g[1] * d;
+          bl.vy -= 9.8 * this.weightAt(bl.x, bl.z) * d;
+          bl.x += bl.vx * d;
+          bl.y += bl.vy * d;
+          bl.z += bl.vz * d;
+        }
+        if (hole.on && hyp2(bl.x - hole.x, bl.z - hole.z) < hole.eventR + bl.r + 2 && Math.abs(bl.y - hole.y) < hole.eventR + bl.r + 4) {
+          this._endBall(bl);
+          continue;
+        }
+        let wh = null;
+        for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5 && p.args[6] > 0 && hyp2(p.args[0] - bl.x, p.args[1] - bl.z) < p.args[2] * 0.45) wh = p;
+        if (!wh && b[3] === 1 && b[7] >= 0.5 && b[6] > 0 && hyp2(b[0] - bl.x, b[1] - bl.z) < b[2] * 0.45) wh = { args: b, vx: 0, vz: 0 };
+        if (wh) {
+          bl.x = wh.args[0];
+          bl.z = wh.args[1];
+          this._burst(bl, false, wh);
+          continue;
+        }
+        const water = this.waterAt(bl.x, bl.z) || 0;
+        if (bl.y - bl.r * 0.4 <= this._height(bl.x, bl.z) + water || bl.age > FIREBALL.life || bl.caught > FIREBALL.carry) {
+          this._burst(bl, water > 0.05);
+          continue;
+        }
+      }
+      const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
+      a[0] = bl.x;
+      a[1] = bl.z;
+      a[2] = bl.r;
+      a[8] = bl.y;
+      a[9] = 0;
+      a[10] = bl.x;
+      a[11] = bl.z;
+      a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
+      bl.p.t = bl.p.T;
+    }
+  }
+  _endBall(bl) {
+    const k = this.balls.indexOf(bl);
+    if (k >= 0) this.balls.splice(k, 1);
+    if (bl.p && bl.p.tag === "fireball") {
+      bl.p.t = 0;
+      bl.p.tag = "";
+      this._clear(bl.p.slot);
+    }
+    if (this._ball === bl) this._ball = null;
+  }
+  // A fireball bursts where it is (see FIREBALL). whirl: the whirl that took it in (the burning patch goes with it).
+  _burst(bl, onWater, whirl) {
+    const x = bl.x, z = bl.z, y = this._height(x, z), R = bl.burstR, pw = bl.power;
+    this._endBall(bl);
+    if (bl.y - y < R * 2 + 6 || whirl) {
+      const h = this._pulse(whirl ? FIREBALL.whirl : FIREBALL.burn, x, z, R, 2, 0, 0, FIREBALL.heat * pw, 1, y, 1);
+      h.tag = "burst";
+      h.ride = whirl || null;
+      this._pulse(STRIKE_S, x, z, Math.max(2, R * 0.4), 6, 0, 0, 0.45 * pw, 0, y, 1);
+    }
+    this._pulse(R * 2.2 / RING_SPEED2 + 0.25, x, z, R * 2.2, 15, 0, 0, FIREBALL.ring * pw, R * 0.3, bl.y, 0, void 0, void 0, RING_SPEED2);
+    if (onWater) for (let k = 0; k < 4; k++) {
+      const a = k * 1.5708 + rnd() * 1.2;
+      this._puff(x + Math.cos(a) * R * 0.6, z + Math.sin(a) * R * 0.6, Math.max(4, R * 0.7), 0.85, 12, Math.cos(a) * 1.5, Math.sin(a) * 1.5);
+    }
+    this.lastBurst = { x, y: bl.y, z, r: R, water: !!onWater, whirl: !!whirl, no: bl.no };
+  }
+  // Fire out, the game's part (the simulation's is the brush: see FIREOUT): fireballs in the air within r of (x, z)
+  // go out in a puff, and the patches that bursts left burning there end. Returns how many things it ended.
+  _snuff(x, z, r) {
+    let n = 0;
+    for (let k = this.balls.length - 1; k >= 0; k--) {
+      const bl = this.balls[k];
+      if (bl.inHand || hyp2(bl.x - x, bl.z - z) > r) continue;
+      this._puff(bl.x, bl.z, Math.max(4, bl.r * 2), 0.5, 6, 0, 0);
+      this._endBall(bl);
+      n++;
+    }
+    for (const p of this.pulses) if (p.t > 0 && p.tag === "burst" && hyp2(p.args[0] - x, p.args[1] - z) <= r) {
+      p.t = 0;
+      p.tag = "";
+      this._clear(p.slot);
+      n++;
+    }
+    return n;
+  }
+  // ... tapped or let go: it lies there a few seconds more (nothing catches again at once), and where there was
+  // fire, heat or water under the aim a puff of steam is left
+  _out(x, z, r, y) {
+    const p = this._pulse(FIREOUT.life, x, z, r, 2, 0, 0, 1, 3, y, 0, void 0, void 0, 0, true);
+    p.tag = "out";
+    p.tail = 0.5;
+    const on = this.aimIs;
+    if (this._snuff(x, z, r) > 0 || on.fire > 0.05 || on.heat > 150 || on.water > 0.1) this._puff(x, z, clamp(r * 0.35, 4, 14), 0.5, 8, 0, 0);
     return p;
   }
+  // A gravity field at (x, z), r wide, of a level (see FIELD). `most` stand at once: one more ends the oldest; one
+  // laid with its middle inside another takes that one's place.
+  _field(x, z, r, y, level) {
+    const all2 = this.pulses.filter((q) => q.t > 0 && q.tag === "field");
+    for (const q of all2) if (hyp2(q.args[0] - x, q.args[1] - z) < q.args[2]) q.t = 0;
+    const left = all2.filter((q) => q.t > 0).sort((a, b) => a.no - b.no);
+    while (left.length >= FIELD.most) left.shift().t = 0;
+    for (const q of all2) if (q.t <= 0) this._clear(q.slot);
+    const L3 = FIELD.levels[level];
+    const p = this._pulse(FIELD.life, x, z, r, 4, 0, 0, L3.s, L3.mode, y, L3.mode ? 0 : -1, void 0, void 0, 0, true, false, true);
+    p.tag = "field";
+    p.tail = FIELD.tail;
+    p.level = level;
+    return p;
+  }
+  // What things weigh at a spot, in g, as the gravity fields (and a slam) have it: the brushes of gravity made
+  // lighter or heavier, read as the simulation reads them (gravityWant in gpu/wgsl/sim.js). 1 where none acts.
+  weightAt(x, z) {
+    const b = this.b;
+    let w = 1;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12;
+      if (b[o + 3] !== 4 || b[o + 7] > 1.5 || b[o + 6] <= 0) continue;
+      w += (b[o + 7] > 0.5 ? 1 : -1) * b[o + 6] * areaOf2(hyp2(b[o] - x, b[o + 1] - z), b[o + 2]);
+    }
+    return w;
+  }
   // The black hole opens at (x, z), 4.5 m over the ground or the point aimed at in the air (y). One at a time.
-  _open(x, z, y) {
+  _open(x, z, y, life = HOLE.life) {
     const hole = this.hole;
     hole.on = true;
     hole.born = true;
     hole.age = 0;
+    hole.life = life;
     hole.x = x;
     hole.z = z;
     hole.y = y + 4.5;
@@ -4245,6 +4493,7 @@ var Powers = class {
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
   update(dt, input, player2, aim, camYaw, mapSize, cam) {
     const c = input.cast, sel = input.sel, area = input.area;
+    this._padT += dt;
     const pw = this.active >= 0 && !c.pressed ? this.active : sel;
     const whole = WIDE[pw] && area >= WHOLE;
     let ax = aim.x, az = aim.z;
@@ -4294,22 +4543,53 @@ var Powers = class {
       this.form = "";
       this._rang = false;
       this._bank = null;
-      const ab = ABILITIES[sel], sb = ab ? clamp(input.sub | 0, 0, ab.length - 1) : 0;
-      this.sub = sb;
-      this.ability = ab ? ab[sb].key : "";
+      const dbl = this._padT - this._tapAt < DOUBLE_S && this._tapSel === sel ? abilityOn(sel, "double") : -1;
+      this.sub = Math.max(0, dbl);
+      this.ability = dbl > 0 ? ABILITIES[sel][dbl].key : "";
+      this._tapAt = -9;
+      if (dbl > 0) {
+        for (const p of this.pulses) if (p.t > 0 && p.no > this._tapNo && p.no <= this._tapEnd) {
+          p.t = 0;
+          p.tag = "";
+          this._clear(p.slot);
+        }
+      }
       this._holed = false;
+      this._ball = null;
+      this._dirSeen = false;
+      this._sending = false;
+      this._sendCh = 0;
+    }
+    if (this.active >= 0 && this.active !== SWORD && c.down && !this.ability) {
+      const pw0 = this.active;
+      if (hasDir && !this._dirSeen) {
+        this._dirSeen = true;
+        const k = c.heldMs >= SEND_MS ? abilityOn(pw0, "send") : -1;
+        if (k > 0) {
+          this.sub = k;
+          this.ability = ABILITIES[pw0][k].key;
+          this._sending = true;
+          this._sendCh = this.charge;
+        }
+      } else if (!hasDir && !this._dirSeen && c.heldMs > TAP_MS2 && R <= HOLE.under) {
+        const k = abilityOn(pw0, "small");
+        if (k > 0) {
+          this.sub = k;
+          this.ability = ABILITIES[pw0][k].key;
+        }
+      }
     }
     this._mid = mapSize / 2;
     const i = this.active, able = i >= 0 ? this.ability : "";
     const slid = clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS2) {
-      const want = this.sent ? 1 : hasDir ? slid : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
+      const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show2 = ch;
       if (i === WIND && able === "tornado") {
         const Rt = Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, b2 = this.b;
         if (hasDir && !this.sent) {
-          const there = b2[3] === 1 && b2[7] >= 0.5 && b2[6] > 0;
+          const there = !whole && b2[3] === 1 && b2[7] >= 0.5 && b2[6] > 0;
           this._tornado(there ? b2[0] : ax, there ? b2[1] : az, Rt, ay, TORNADO.speed[1], dx, dz, Math.max(slid, 0.01));
           this.sent = true;
         }
@@ -4323,8 +4603,9 @@ var Powers = class {
             p.vz = dz * v;
           }
         } else {
-          this.form = "Tornado";
-          this._set(0, ax, az, Rt, 1, 0, 0, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * ch, 1, ax, az, ay, show2);
+          const wgt = Math.max(1, this.weightAt(ax, az));
+          this.form = wgt >= 1.5 ? "Tornado: pressed flat" : "Tornado";
+          this._set(0, ax, az, Rt, 1, 0, 0, (TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * ch) / wgt, 1, ax, az, ay, show2);
         }
         ringR = Rt;
       } else if (i === WIND) {
@@ -4335,9 +4616,24 @@ var Powers = class {
           this.form = "Whirl";
           this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 6 + 44 * ch, 1, mx, mz, ay, show2);
         }
+      } else if (i === FIRE && able === "fireball") {
+        this.form = "Fireball";
+        this._clear(0);
+        let bl = this._ball && this._ball.inHand ? this._ball : null;
+        if (!bl) bl = this._ball = this._newBall(player2, R);
+        if (bl) {
+          bl.power = 0.45 + 0.55 * ch;
+          this._inHand(bl, player2, dx, dz);
+          ringR = bl.burstR;
+        }
+      } else if (i === FIRE && able === "out") {
+        this.form = "Fire out";
+        ringR = R * FIREOUT.wide;
+        this._set(0, mx, mz, ringR, 2, 0, 0, 1, 3, mx, mz, ay, 0);
+        this._snuff(mx, mz, ringR);
       } else if (i === FIRE) {
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
-        this.form = hasDir ? "Driven fire" : "Heat";
+        this.form = hasDir ? "Driven fire" : this.aimIs.heat >= HOT.white ? "Heat: white hot" : "Heat";
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
         if (!hasDir && !this._sky) {
           const on = this.aimIs;
@@ -4367,23 +4663,29 @@ var Powers = class {
         }
       } else if (i === GRAVITY) {
         const s = ch;
-        if (able === "moon") {
-          this.form = "Moon";
+        if (able === "fields") {
+          const lv = fieldLevel(hasDir, c.dy, slid), L3 = FIELD.levels[lv];
+          this.form = "Field: " + L3.name.toLowerCase();
           this._clear(0);
-          let p = this._mine && this._mine.t > 0 && this._mine.tag === "moon" ? this._mine : null;
-          if (!p) p = this._mine = this._moon(mx, mz, R, ay);
+          let p = this._mine && this._mine.t > 0 && this._mine.tag === "field" ? this._mine : null;
+          if (!p) p = this._mine = this._field(mx, mz, R, ay, lv);
           const a = p.args;
           a[0] = mx;
           a[1] = mz;
           a[2] = R;
+          a[6] = L3.s;
+          a[7] = L3.mode;
           a[8] = ay;
+          a[9] = L3.mode ? 0 : -1;
+          p.level = lv;
           p.t = p.T;
+          if (lv === 3) this.shake = clamp(1 - hyp2(mx - player2.x, mz - player2.z) / (R + 30), 0, 1) * 0.6;
         } else if (able === "hole") {
           this._clear(0);
           this.form = "Black hole";
           if (!hole.on && !this._holed) {
             this._holed = true;
-            this._open(mx, mz, ay);
+            this._open(mx, mz, ay, HOLE.long);
           }
           if (hole.on && this._lead(mx, mz, dt)) this.form = "Black hole: led";
         } else if (able === "throw" && (this.sent || hasDir) && !hole.on) {
@@ -4597,6 +4899,11 @@ var Powers = class {
       this._chain = null;
       this._hold = null;
       if (c.heldMs <= TAP_MS2) {
+        if (!able) {
+          this._tapAt = this._padT;
+          this._tapSel = i;
+          this._tapNo = this._no;
+        }
         const f = hasDir ? 0.12 + 0.88 * clamp(c.peak === void 0 ? 1 : c.peak, 0, 1) : 1;
         const fan = hasDir ? 0.3 : 0;
         if (able === "tornado") {
@@ -4608,11 +4915,23 @@ var Powers = class {
             hint = "Throw";
           }
         } else if (able === "hole") {
-          if (!hole.on) this._open(mx, mz, ay);
+          if (!hole.on) this._open(mx, mz, ay, HOLE.long);
           hint = "Black hole";
-        } else if (able === "moon") {
-          this._moon(mx, mz, R, ay);
-          hint = "Moon";
+        } else if (able === "fields") {
+          const lv = fieldLevel(hasDir, c.dy, 0);
+          this._field(mx, mz, R, ay, lv);
+          hint = "Field: " + FIELD.levels[lv].name.toLowerCase();
+        } else if (able === "fireball") {
+          const bl = this._newBall(player2, R);
+          if (bl) {
+            bl.power = 0.45;
+            this._inHand(bl, player2, dx, dz);
+            this._loose(bl, mx, mz, ay, hasDir, dx, dz, f);
+          }
+          hint = "Fireball";
+        } else if (able === "out") {
+          this._out(mx, mz, R * FIREOUT.wide, ay);
+          hint = "Fire out";
         } else if (i === WIND) {
           if (whole) this._pulse(0.5, mx, mz, R, 1, dx, dz, 55 * f, 0, ay, 1);
           else {
@@ -4670,6 +4989,12 @@ var Powers = class {
           hint = "Blink";
         }
         this.tapped = able ? -1 : i;
+      } else if (able === "fireball") {
+        const bl = this._ball;
+        if (bl && bl.inHand) this._loose(bl, mx, mz, ay, hasDir, dx, dz, slid);
+        this._ball = null;
+      } else if (able === "out") {
+        this._out(mx, mz, R * FIREOUT.wide, ay);
       } else if (able === "tornado") {
         if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0);
       } else if (i === WIND && this.charge > 0.15) {
@@ -4744,10 +5069,10 @@ var Powers = class {
           a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
         }
         a[7] += p.grow * sdt;
-        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]);
+        const press = a[3] === 1 && a[7] >= 0.5 ? 1 / Math.max(1, this.weightAt(a[0], a[1])) : 1;
+        this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env * press, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]);
         p.t -= sdt;
         if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? "Time stopped \xB7 whole map" : "Time stopped";
-        if (!hint && p.tag === "moon") hint = "Moon";
         if (p.tag === "throw") {
           if (!hint) hint = "Throw";
           if (p.t <= 0) landed = p;
@@ -4793,12 +5118,15 @@ var Powers = class {
       }
     }
     this._skyFall(dt);
+    this._balls(dt);
+    if (!hint && this.balls.length && !this.balls[0].inHand) hint = this.balls.some((q) => q.caught > 0) ? "Fireball: caught" : "Fireball";
+    if (!hint && this.pulses.some((q) => q.t > 0 && q.tag === "burst" && q.ride)) hint = "Fire whirl";
     if (hole.on) {
       hole.age += dt * this.timeAt(hole.x, hole.z).scale * (hole.held ? HOLE.slow : 1);
-      const a = hole.age, L3 = HOLE.life;
+      const a = hole.age, L3 = hole.life;
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L3 - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L3 - a) / 0.5, 0, 1);
-      hole.eventR = 0.6 + 1.9 * clamp(a / 2.5, 0, 1);
+      hole.eventR = 1 + (HOLE.heart - 1) * clamp(a / HOLE.grow, 0, 1);
       this.shake = Math.max(this.shake, clamp(1 - hyp2(hole.x - player2.x, hole.z - player2.z) / (HOLE.reach * 1.2), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
       if (a >= L3) {
         hole.on = false;
@@ -4827,6 +5155,7 @@ var Powers = class {
     m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;
     m.glow = i >= 0 && c.down ? 0.55 + 0.45 * this.charge : 0.2;
     if (shown === SWORD) this.sword.mark(m);
+    if (this._tapAt === this._padT) this._tapEnd = this._no;
     this.hint = hint;
     return hint;
   }
@@ -4861,7 +5190,9 @@ var ICONS = {
   tornado: '<path d="M3 4.500h18M5 8.500h14M7.500 12.500h10M10 16.500h6M12 20.500h3" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round"/>',
   throw: '<circle cx="7.500" cy="16.500" r="4.200" fill="currentColor"/><path d="M13 11l7.500-7M20.500 4h-5.500M20.500 4v5.500" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/>',
   hole: '<circle cx="12" cy="12" r="4.600" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="3.800" transform="rotate(-22 12 12)" fill="none" stroke="currentColor" stroke-width="1.900"/>',
-  moon: '<path d="M15.500 2.800a9.400 9.400 0 1 0 5.700 14.400A8 8 0 0 1 15.500 2.800z" fill="currentColor"/>',
+  fireball: '<circle cx="15.500" cy="8.500" r="5" fill="currentColor"/><path d="M11 13L4 20M8.500 9.500L3 15M14.500 15.500L9.500 20.500" fill="none" stroke="currentColor" stroke-width="2.100" stroke-linecap="round"/>',
+  out: '<path d="M12 3.500c0.800 3.200 4.800 5 4.800 9.500a4.800 4.800 0 0 1-9.600 0c0-2.300 1.500-3.100 2-5C10.600 9.700 11.600 6.500 12 3.500z" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linejoin="round"/><path d="M4.500 4.500l15 15" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round"/>',
+  fields: '<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.700" stroke-dasharray="3.200 2.400"/><path d="M12 5.500v13M8.300 9l3.700-3.700L15.700 9M8.300 15l3.700 3.700 3.700-3.700" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>',
   // the Sword: a straight blade at 45 degrees with a guard
   sword: '<path d="M20 4L9.500 14.500M20 4l-1 4.200M20 4l-4.200 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.500 12.500l5 5M8.300 15.700L4 20" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
   // its abilities: one line (a blade over a single straight cut), crescent (a level arc with a blade), flying sword (a
@@ -5031,10 +5362,7 @@ var TouchControls = class {
       place(this.elSword, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, "sword");
     }
     this.s = s;
-    {
-      const a = 260 * Math.PI / 180, rr = 147 * s;
-      place(this.elMore, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 18 * s, "more");
-    }
+    if (this.elMore.style) this.elMore.style.display = "none";
     if (this.root.style && this.root.style.setProperty) this.root.style.setProperty("--subfont", (5.8 * s).toFixed(1) + "px");
     const jx = px - rPad - 16 * s - rJ;
     place(this.elJump, jx, H - iB - 16 * s - rJ, rJ, "jump");
@@ -5078,6 +5406,7 @@ var TouchControls = class {
   // power chosen as its plain self. Refused while a cast is held, and for an ability the power has not.
   setSub(k) {
     const list = ABILITIES[this.sel];
+    if (k > 0) return false;
     if (this.cast.down || !list || k < 0 || k >= list.length) return false;
     if (k === this.sub) return true;
     if (k > 0 !== this.sub > 0) this._swapped();
@@ -5623,8 +5952,6 @@ var TouchControls = class {
       this.jumpHeld = down;
     } else if (k === "g") {
       if (down && !this.sub) this.setSword(!this.sword);
-    } else if (k === "q") {
-      if (down) this.toggleSubs();
     } else if (k >= "1" && k <= "5") {
       if (down) {
         if (this.sub) this.setSub(+k);
@@ -9761,6 +10088,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 22.0)); }
   // a whirl carries what is in its air up its column
   if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
+  // (gravity made heavy presses it down, a whirl's column too: under twice the weight nothing hangs higher than
+  // 6 m, under five times 1 m)
+  if (g0 > 1.5) { loft = min(loft, 24.0 / (g0 * g0)); }
   // the middle of a gather held a while bears up what is in its air (dust, snow, leaves, the water it draws up);
   // let go, it all comes down where it hung
   let gc = gatherCore(cellPos(p));
@@ -10012,7 +10342,31 @@ fn groundCell(id : vec3u) -> u32 {
     let b = U.brushes[i];
     // (the water power's pour or surge near by: for the water that wears bare ground away, below)
     if (b.p.w == 3.0) { pourNear = max(pourNear, areaOf(strokeDist(b, q), min(b.p.z, 300.0) + 90.0)); }
-    if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
+    if (b.p.w == 2.0) {
+      let d2 = strokeDist(b, q);
+      if (b.d.w > 2.5) {
+        // FIRE OUT (powers.js FIREOUT, mode 3): every flame under it goes out at once, and every hot spot cools
+        let f = areaOf(d2, b.p.z);
+        fire = max(fire - fire * f * min(dt * 14.0, 1.0), 0.0);
+        T = mix(T, min(T, Tamb + 25.0), f * min(dt * 7.0, 1.0));
+      } else if (b.d.w > 1.5) {
+        // a FIREBALL in the air (powers.js FIREBALL, mode 2): it heats the ground only where it skims it (its
+        // strength above 1 says how much)
+        T += max(b.d.z - 1.0, 0.0) * dt * areaOf(d2, b.p.z * 2.0);
+      } else if (b.d.w > 0.5) {
+        // the heat that is HELD (and the patch a fireball leaves burning): it may go on up to the new ceiling, and
+        // past the old one it takes better (ground that glows soaks it up), so that held at the full on a small area
+        // it gets to the top in six or seven seconds, against the cooling
+        let f = areaOf(d2, b.p.z); T += b.d.z * dt * f * (1.0 + 0.6 * smoothstep(1200.0, 3000.0, T)); char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0);
+        // WHITE HEAT is felt from afar: heat held hard on a small area (more than 1200 degrees a second) warms what
+        // stands round it out to three times as far: at the full, enough to set dry grass, trees and houses
+        // alight two areas away
+        T += max(b.d.z - 1200.0, 0.0) * 0.1 * dt * areaOf(d2, b.p.z * 3.0) * (1.0 - covered);
+      } else {
+        // a tapped flame: as hot as it ever got, no hotter (the old ceiling is its own now)
+        let f = areaOf(d2, b.p.z); T = max(T, min(T + b.d.z * dt * f, 1600.0)); char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0);
+      }
+    }
     // the ice power: deep cold over its area, and no fire lives in it
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
@@ -10035,7 +10389,8 @@ fn groundCell(id : vec3u) -> u32 {
   if (newer > 0.0) {
     // a bolt of lightning: a few thousand degrees for a moment (it sets alight, fuses sand to glass, boils water)
     let st = strikeAt(q);
-    T += st * 26000.0 * dt; char = min(char + st * dt * 3.0 * (1.0 - covered), 1.0);
+    // (as far as the old ceiling of 1600 degrees and no further: the new one is the fire power's)
+    T = max(T, min(T + st * 26000.0 * dt, 1600.0)); char = min(char + st * dt * 3.0 * (1.0 - covered), 1.0);
     if (st > 0.0) {
       fire = max(fire, min(st, 1.0) * smoothstep(0.1, 0.4, canopy) * (1.0 - covered));
       canopy = max(canopy - canopy * min(st * dt * 3.0, 1.0), 0.0);
@@ -10069,7 +10424,11 @@ fn groundCell(id : vec3u) -> u32 {
       if (kin > 0.0) { let sx = textureLoad(tS, clamp(pout, vec2i(0), m), 0); T = mix(T, sx.y, 0.5 * kin); }
     }
   }
-  T = clamp(T, -60.0, 1600.0);
+  // (the owner: "make it get 10x hotter": the ground may reach 16 000 degrees; it could reach 1600. The fire power
+  // held at full on a small area gets there in some ten seconds; a bolt of lightning and a tapped flame stop at
+  // 1600 as before. Ground that hot is dry at once, any sand on it is glass, it glows white (the terrain's shader),
+  // drives the air up hard (the wind's stage) and takes a quarter of a minute to stop glowing.)
+  T = clamp(T, -60.0, 16000.0);
   // sand that gets hot enough while dry fuses to glass
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
 
@@ -10136,7 +10495,7 @@ fn groundCell(id : vec3u) -> u32 {
     let rip = holeRip(q) * dt * 1.1;
     taken = min(taken + rip, 1.0);
     canopy = max(canopy - rip, 0.0); fuel = max(fuel - rip * 0.7, 0.0); fire = max(fire - rip * 2.0, 0.0);
-    let bowl = 1.0 - smoothstep(0.0, 25.3, dh);          // (the hole it leaves is some 25 m across at the top, however far it pulled from)
+    let bowl = 1.0 - smoothstep(0.0, 45.0, dh);          // (the hole it leaves is some 45 m across at the top, however far it pulled from)
     down = max(down, U.extra[1].w * bowl * bowl * U.extra[1].z);
   }
   // growth stands flattened plants up again and brings back trees the black hole tore out; cracks close over
@@ -10253,7 +10612,8 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let gT = vec2f(textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0).y,
                  textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
-  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0), 0.2);
+  // (over white-hot ground harder still: up to 26 m/s)
+  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2);
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
@@ -10377,6 +10737,8 @@ fn particleLook(kind : i32, life : f32) -> Look {
 }
 `
 );
+var BIG_POOL = 512;
+var BLOB_POOL = 3072;
 var PARTICLES = (
   /* wgsl */
   `
@@ -10456,6 +10818,49 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   return o;
 }
 
+// What a gather does to what flies, beyond what it does to the ground and the air: over TWICE its reach (the
+// ground's: gatherReach) the particles are drawn toward its middle, faster the nearer, turning as they come.
+// xy: that velocity, m/s; z: how hard it draws here (nought at the edge of that reach, about 1 near the middle of one
+// at first strength, 2.2 for one held to the full): how thickly they are born; w: in its still middle, how high (m)
+// what arrives hangs: a ball that turns over the heap. (The owner: "I want the gather to gather more particles to
+// have a stronger pull so have it effect more particles around it".) Only the particles read this: the sand, the
+// water and the air are drawn as before (their bounds are the glitch-mountain guards, notes/gather.md).
+// A black hole draws them likewise over three quarters of its own reach, and harder (z up to 2.6; no ball).
+fn gatherDraw(q : vec2f) -> vec4f {
+  var o = vec4f(0.0);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+    let r = b.p.xy - q; let d = length(r); let far = gatherReach(b) * 2.0;
+    if (d >= far) { continue; }
+    let m = clamp(b.e.w, 0.0, 1.0); let rn = r / max(d, 0.5); let k = 1.0 - d / far;
+    let s = clamp(b.d.z / 34.0, 0.0, 2.2);
+    let mid = 1.0 - smoothstep(0.1, 0.5, d / max(b.p.z, 0.5));       // (the still middle, as gatherCore has it)
+    let turn = vec2f(rn.y, -rn.x) * (0.5 + 0.2 * m) * (1.0 - 0.5 * mid);
+    o = vec4f(o.xy + (rn * (1.0 - mid) + turn) * (8.0 + 24.0 * k * k) * s, max(o.z, s * (0.3 + 0.7 * k)), max(o.w, mid * clamp(b.p.z * 0.5, 3.0, 16.0)));
+  }
+  let bh = U.extra[0];
+  if (bh.w > 0.0) {
+    let r = bh.xy - q; let d = length(r); let far = bh.z * 0.75;
+    if (d < far) {
+      let rn = r / max(d, 0.5); let k = 1.0 - d / far;
+      o = vec4f(o.xy + (rn + vec2f(rn.y, -rn.x) * 0.6) * (10.0 + 30.0 * k * k) * bh.w, max(o.z, 2.6 * bh.w * (0.3 + 0.7 * k)), o.w);
+    }
+  }
+  return o;
+}
+// A gravity FIELD's doing on what flies (powers.js FIELD; a slam's too, for its second): how much heavier (above
+// nought) or lighter (below) the brushes of gravity made heavier or lighter make this spot, in g.
+fn fieldAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w > 1.5 || b.d.z <= 0.0) { continue; }
+    o += select(-b.d.z, b.d.z, b.d.w > 0.5) * areaOf(distance(q, b.p.xy), b.p.z);
+  }
+  return o;
+}
+
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }
@@ -10472,8 +10877,46 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     var centre = cam.xz + U.camDir.xz * 26.0; var radius = 64.0;
     if (nearby) { centre = cam.xz + U.camDir.xz * 6.0; radius = 26.0; }
     let ang = r1 * 6.2832;
-    let q = centre + vec2f(cos(ang), sin(ang)) * sqrt(r2) * radius;
+    var q = centre + vec2f(cos(ang), sin(ang)) * sqrt(r2) * radius;
+    // While a gather is held (or flies, thrown) or a black hole is open, most of the dead small particles look for
+    // their place round IT and not round the eye: anywhere within twice a gather's reach (three quarters of a
+    // black hole's), thicker toward its middle. (Before, they drew only what was born in the eye's own circle, and
+    // thinly: see the cap below.) gAt: such a look; gMid: its middle.
+    var gAt = false; var gMid = vec2f(0.0); var gFar = 0.0;
+    if (i >= ${BIG_POOL}u && r6 >= 0.3) {
+      if (U.extra[0].w > 0.0) { gMid = U.extra[0].xy; gFar = U.extra[0].z * 0.75; gAt = true; }
+      else if (U.sun.w > 1.5) {
+        for (var k = 0; k < 8; k++) {
+          let b = U.brushes[k];
+          if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+          gMid = b.p.xy; gFar = gatherReach(b) * 2.0; gAt = true; break;
+        }
+      }
+      if (gAt) { q = gMid + vec2f(cos(ang), sin(ang)) * (0.04 + 0.96 * r2) * gFar; }
+    }
     pt.life = 0.0; pt.kind = 0.0;
+    // A FIREBALL (powers.js FIREBALL: a heat brush of mode 2 whose height is the ball's): a few of the dead small
+    // particles are born IN it, as flames, and one in eight as a spark it sheds. It flies on and they stay behind
+    // for their moment, so it draws a tail of fire; the bigger the ball, the more of them.
+    if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.3 && r6 < 0.32) {
+      let k0 = i32(r5 * 8.0);
+      for (var kk = 0; kk < 8; kk++) {
+        let b = U.brushes[(k0 + kk) % 8];
+        if (b.p.w != 2.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+        if (r3 < (0.03 + 0.022 * b.p.z * b.p.z) * U.rainAt.z) {
+          let az = r1 * 6.2832; let cz = r2 * 2.0 - 1.0; let sz = sqrt(max(1.0 - cz * cz, 0.0));
+          let dir3 = vec3f(cos(az) * sz, cz, sin(az) * sz);
+          let spark = (r6 - 0.3) < 0.0025;
+          pt.pos = vec3f(b.p.x, b.e.z, b.p.y) + dir3 * b.p.z * sqrt(r4);
+          pt.vel = dir3 * select(1.2, 5.0, spark) + vec3f(0.0, select(0.8, 2.0, spark), 0.0);
+          pt.life = select(0.45 + 0.55 * r5, 1.2 + 1.6 * r5, spark);
+          pt.kind = select(8.0, 5.0, spark) + r5 * 0.98;
+          parts[i] = pt;
+          return;
+        }
+        break;
+      }
+    }
     if (q.x > 0.0 && q.y > 0.0 && q.x < size && q.y < size) {
       let uv = q / size;
       let a = textureSampleLevel(tA, sLin, uv, 0.0);
@@ -10490,7 +10933,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
       var windy = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
-      var sparks = 0.0; var dusty = 0.0; var motes = 0.0; var glints = 0.0;
+      var sparks = 0.0; var dusty = 0.0; var motes = 0.0; var glints = 0.0; var snuff = 0.0;
       // heavy gravity throws up dust (most at its rim); the black hole tears loose whatever is round it
       let hvy = heavyAt(q);
       let bh = U.extra[0];
@@ -10508,7 +10951,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
-        else if (b.p.w == 2.0) { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; }      // (a touch of heat makes no flames: it only warms)
+        // (Fire out makes no flames: it ends them; and a fireball's are its own, born in the air: see above)
+        else if (b.p.w == 2.0) { if (b.d.w > 2.5) { snuff += f; } else { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; } }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
         else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
@@ -10526,13 +10970,15 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let blades = grassHere * (max(length(wnd.xy) - 15.0, 0.0) * 0.06 + max(dragP - 45.0, 0.0) * 0.03);
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
+      var gd = vec4f(0.0); if (gAt) { gd = gatherDraw(q); }
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
         let gale = smoothstep(13.0, 30.0, length(wnd.xy));
         w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; 
         // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
-        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07) * gate;
+        // (and from what Fire out has just put out: the charred ground under it smokes while it lies there)
+        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07 + snuff * smoothstep(0.03, 0.3, xx.x) * 0.5) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
         w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
       } else {
@@ -10546,6 +10992,18 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // hidden under one pale sheet: there, a mote of dust or powder is born at most once in some eighty steps,
         // and they are seen as streaks running in. Not in the still middle, where the ball of it hangs.)
         if (dragP > 1.0) { w[1] = min(w[1], 0.012); w[2] = min(w[2], 0.02); }
+        // ... but the looks a gather (or a black hole) called for are born far more thickly, and along three arms
+        // that turn about its middle and wind in, so that they are seen as streams running in from all round and not
+        // as a sheet: dust off dry ground, powder off cold ground, leaves from under trees and out of the air
+        if (gAt) {
+          let rel = q - gMid;
+          let arm = smoothstep(0.2, 0.9, sin(atan2(rel.y, rel.x) * 3.0 + length(rel) * 0.07 - time * 1.4));
+          let g = gd.z * (0.04 + 0.96 * arm) * few;
+          w[1] = max(w[1], g * 0.014 * (1.0 - onWater) * (1.0 - cold)); w[2] = max(w[2], g * 0.014 * (1.0 - onWater) * cold);
+          w[3] += g * 0.008 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
+          // (blades off the grass, where it stands)
+          if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
+        }
         w[12] = (sparks + motes + glints) * few;
         if (i >= 20000u) { w[15] = blades * few; }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
@@ -10566,7 +11024,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
             w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
         }
-        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
+        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few; }
       }
       var total = 0.0;
       for (var k = 1; k < 16; k++) { total += w[k]; }
@@ -10601,6 +11059,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
+        // (born of a gather or a black hole: already on its way in, a little off the ground, and living long enough to arrive)
+        if (gAt && gd.z > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 15)) { hgt += r4 * r4 * 4.0; life = max(life, 2.6 + 2.4 * r1); v = vec3f(gd.x, 0.8 + 2.5 * r5, gd.y); }
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
@@ -10666,7 +11126,13 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   // embers and light things are drawn up it, and it bends over down wind as it climbs
   if (kind == 5 || kind == 8 || kind == 9 || kind == 10 || kind == 3 || kind == 11 || kind == 15) {
     let Tg = textureSampleLevel(tS, sLin, uv, 0.0).y;
-    if (Tg > 90.0) { want.y += clamp((Tg - 90.0) * select(0.012, 0.005, kind == 8), 0.0, select(11.0, 4.0, kind == 8)) * exp(-max(hag, 0.0) / 30.0); }
+    // (over white-hot ground the plume is twice as strong)
+    if (Tg > 90.0) { want.y += (clamp((Tg - 90.0) * select(0.012, 0.005, kind == 8), 0.0, select(11.0, 4.0, kind == 8)) + clamp((Tg - 2500.0) * 0.002, 0.0, 12.0)) * exp(-max(hag, 0.0) / 30.0); }
+  }
+  // FIRE OUT: no flame and no ember lives in it
+  var snuffed = false;
+  if (kind == 5 || kind == 8) {
+    for (var k = 0; k < 8; k++) { let b = U.brushes[k]; if (b.p.w == 2.0 && b.d.w > 2.5 && b.d.z > 0.0 && distance(q, b.p.xy) < b.p.z * 0.9) { snuffed = true; } }
   }
   // a ring of force throws what flies outward and up
   if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x * 16.0, length(sk.xy) * 2.5, sk.y * 16.0); }
@@ -10674,7 +11140,18 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
   // in the middle of a gather that has been held a while, what flies is borne up to where the gathered mass hangs
   // (and sinks back to it from above): a ball of dust, leaves and spray over the heap
-  if (U.sun.w > 1.5) { let gc = gatherCore(q); if (gc.y > 0.0) { want.y += clamp((gc.y * (0.5 + 0.5 * own) - hag) * 1.5, -3.0, 7.0) + pullDown; } }
+  // (and it draws what flies in from twice as far as it draws the ground, turning as it comes: gatherDraw; in the
+  // middle what arrives hangs from the first, as a ball of its own, and ages a third as fast: the ball grows dense)
+  var age = 1.0;
+  if (U.sun.w > 1.5) {
+    let gd = gatherDraw(q); let gc = gatherCore(q);
+    want += vec3f(gd.x, 0.0, gd.y);
+    let hang = max(gc.y * (0.5 + 0.5 * own), gd.w * (0.3 + 0.7 * own));
+    if (hang > 0.0) { want.y += clamp((hang - hag) * 1.5, -3.0, 7.0) + pullDown; age = 0.34; }
+  }
+  // a gravity field: made heavy, what flies is dragged down out of the air (twice the weight: 7 m/s; five times:
+  // 28); made light, it rises a little and hangs
+  if (U.sun.w > 0.5) { let fl = fieldAt(q); want.y -= select(fl * 1.8, fl * 7.0, fl > 0.0); }
   if (wh.w > 0.0) { drag = max(drag, 5.0); }
   // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
   var gone = false;
@@ -10700,7 +11177,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (kind == 11 || kind == 3) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < select(6.0, 14.0, kind == 3); }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dtp - G0 * max(gr.x, 0.0) * dtp * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dtp;
-  var life = pt.life - dtp;
+  var life = pt.life - dtp * age;
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
   if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
@@ -10710,7 +11187,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     let pa = portalPass(pt.pos, pos, v, 0.0); let pb = portalPass(pt.pos, pos, v, 1.0);
     if (pa.w > 0.5) { pos = pa.xyz; v = portalTurn(v, 0.0); } else if (pb.w > 0.5) { pos = pb.xyz; v = portalTurn(v, 1.0); }
   }
-  if (gone) { life = 0.0; }
+  if (gone || snuffed) { life = 0.0; }
   if (burntUp) { life = min(life, 0.25); }
   if (pos.y < sf.x + 0.02) {
     if (kind == 3 || kind == 11 || kind == 15) {      // a leaf, a petal or a blade lies where it lands, drifts on water, and is picked up again by a strong wind
@@ -13106,6 +13583,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   // fire glows
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
+  col += vec3f(2.6, 2.0, 1.1) * smoothstep(2500.0, 9000.0, S.y);         // white-hot ground (the fire power held at full: sim.js, the heat's ceiling)
 
   // air in between, and the clouds
   let dist = distance(F.cam.xyz, v.world);
@@ -19287,7 +19765,7 @@ const SPAN = 7.0;                              // the card is this many radii of
   // what falls in: streaks that wind inward, faster nearer
   let n = textureSample(tNoise, sTri, vec2f(ang * 0.4775 + t * 0.35 + 1.4 / max(r, 0.3), log(max(r, 0.2)) * 0.55 - t * 0.5));
   let disc = (1.0 - smoothstep(1.05, 4.6, r)) * smoothstep(1.0, 1.25, r);
-  let glow = disc * (0.25 + 1.6 * n.r * n.g) * pull;
+  let glow = disc * (0.4 + 2.6 * n.r * n.g) * pull;
   let ring = exp(-pow((r - 1.12) / 0.07, 2.0)) * pull;
   var col = vec3f(4.2, 2.0, 0.7) * glow * (1.0 - smoothstep(1.2, 4.0, r) * 0.6) + vec3f(1.0, 0.5, 1.6) * glow * smoothstep(1.6, 4.4, r) + vec3f(9.0, 7.5, 6.0) * ring;
   col += vec3f(10.0, 9.0, 12.0) * flash * exp(-r * 0.6);
@@ -36717,7 +37195,6 @@ var swordHints = (() => {
 var dashWas = false;
 var newsTold = /* @__PURE__ */ new Set();
 var newsSel = -1;
-var newsSub = 0;
 function newsFor(sel) {
   if (newsTold.has(sel)) return "";
   newsTold.add(sel);
@@ -36734,6 +37211,12 @@ powers.windAt = (x, z, out = [0, 0]) => {
   out[0] = world.wind[0];
   out[1] = world.wind[1];
   return out;
+};
+powers.waterAt = (x, z) => {
+  const s = engine && engine.sim;
+  if (!s || !s.coverWater || !s.map) return 0;
+  const nw = s.coverN, c = s.map.cell * (s.n / nw);
+  return s.coverWater[Math.max(0, Math.min(nw - 1, Math.floor(z / c))) * nw + Math.max(0, Math.min(nw - 1, Math.floor(x / c)))] || 0;
 };
 var bankSeen = 0;
 var bankWhat = { x: 0, z: 0, r: 0, kind: "mist", harm: 0, fromPlayer: false };
@@ -37174,7 +37657,7 @@ function updateWhirls(dt) {
   wh[3] = h.pull;
   wh[4] = h.eventR;
   wh[5] = h.y;
-  wh[6] = Math.min(1, h.age / 7.5);
+  wh[6] = Math.min(1, h.age / (h.life || 7.5));
   wh[7] = h.deep;
   sh[0] = h.x;
   sh[1] = h.y;
@@ -37396,19 +37879,15 @@ function frame(t, interval) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
       shell.toast("Sword \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
     } else {
-      const sub3 = input.sub | 0, ab = (ABILITIES[input.sel] || [])[sub3], armed = sub3 > 0 && ab && (input.sel !== newsSel || sub3 !== newsSub);
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : "";
-      if (armed && !bench) shell.toast(NAMES[input.sel] + " \xB7 " + ab.name + " \u2014 " + ab.how, 4200);
-      else shell.toast(NAMES[input.sel] + (sub3 > 0 && ab ? " \xB7 " + ab.name : "") + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
-      newsSub = sub3;
+      shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
     }
     newsSel = input.sel;
   } else if (input.cast.pressed && input.sel !== SWORD && !bench) {
     const tip = newsFor(input.sel);
     if (tip) shell.toast(NAMES[input.sel] + " \u2014 " + tip, 5200);
   }
-  const armedNow = !hint && input.sel !== SWORD && (input.sub | 0) > 0 && !bench ? (ABILITIES[input.sel] || [])[input.sub | 0] : null;
-  const said = armedNow ? armedNow.name : hint;
+  const said = hint;
   if (said !== lastSaid) {
     lastSaid = said;
     shell.hint(said);
