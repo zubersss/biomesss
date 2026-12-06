@@ -44,12 +44,16 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   224 m, seven in ten holding a cloud, puffs and heaps mixed (the solid body 110 to 240 m across, 60 to 130 m
   thick), one level, bases 60 to 80 m over each cloud's own land in every place, firmer and denser, drifting at
   three tenths of the old speed. Every figure and where it lives is in the record's table.
+- STEP A2, done (the fault "the clouds get pulled all over the sky by the gravity one"): it was the engine's mark
+  for a gather (cloud grown over up to 800 m round the point, 840 m tall, for five minutes). Now the cloud within
+  the Gather's reach goes and ONE clump stands over the point, and the place heals after the hold; the black
+  hole's reach on the clouds is 900 m, was 2400. `notes/clouds-small.md` "Step A2", `tools/tests/cloud-gather.js`.
 - STEPS B AND C WAIT until the powers are done (the owner's order). B: the clouds as bodies the powers push, the
   Gather's dark thundercloud, cloud stuff as particles. C: one clear thing of its own for every other power. What
-  they start from is kept outside the repository, in the session's scratch folder `clouds/react/`: `B/` (the
-  bodies' physics with its unit test passing, the reader of the powers' brushes, the wisps, two scripts that put
-  them into the tree) and `wip/` (the earlier reactions mechanism as a patch against build 885). If that folder is
-  gone, the design is in `notes/clouds-small.md` under "Steps B and C".
+  they start from is in `notes/clouds-small/steps-b-c/` (the bodies' physics with its unit test passing, the
+  reader of the powers' brushes, the wisps' motion, two scripts that put them into the tree, the earlier
+  reactions mechanism as a patch against build 885); the design is in `notes/clouds-small.md` under "Steps B and
+  C". Nothing there is read by the build.
 - Do not undo: the grid's size is read by the seed map's shader and by the air aim's mirror from `cloudseeds.js`
   (one place); `ROUND` stays 128 seeds a step; a cloud under about 150 m across is a faint blot at this volume's
   cells, so "smaller" stops here; the share of cells that hold a cloud must stay nearly flat across places.

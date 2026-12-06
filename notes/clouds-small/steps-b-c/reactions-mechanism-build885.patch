@@ -1,0 +1,733 @@
+diff --git a/src/game/sword.js b/src/game/sword.js
+index 5fa1ed8..92f6030 100644
+--- a/src/game/sword.js
++++ b/src/game/sword.js
+@@ -905,6 +905,7 @@ export class Sword {
+     this._phantom(x0, gy, z0, x1, gy, z1);
+     this._fxAdd(FX_SLASH, 0.35, 2, 3, x0, gy + 1.5, z0, x1, gy + 1.5, z1, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
+     this._stampLine(ax, az, bx, bz, ends);
++    this.skyCut = [x0, z0, x1, z1]; this.skyCutN = (this.skyCutN | 0) + 1;      // (the cut's line inside the window, and a count of them: the clouds blaze along it, game/cloudfx.js)
+     this._blow(SWING_CHOP, 0.45);
+     // (the wake sets out a little ahead of the feet: where the cut has opened, and not onto the one who made it)
+     const wr = half + 5, wl = hyp(x1 - x0, z1 - z0);
+diff --git a/src/gpu/cloudseeds.js b/src/gpu/cloudseeds.js
+index 9700cb2..1c99c54 100644
+--- a/src/gpu/cloudseeds.js
++++ b/src/gpu/cloudseeds.js
+@@ -27,6 +27,14 @@
+ export const SEED_GRID = 32, SEED_CELL = 672, SEED_PERIOD = SEED_GRID * SEED_CELL;     // 21504 m: the world's width
+ export const SEED_FLOATS = 8, SEED_COUNT = SEED_GRID * SEED_GRID;
+ export const STORM_MAX = 4, STORM_FLOATS = 8;
++// The powers' reactions on the seeds (`fx`, FX_SEED numbers each, up to FX_SEEDS; game/cloudfx.js hands them over
++// through the engine each frame; setFx): 0 x, 1 z (WORLD metres), 2 R: the radius of its middle (m), 3 pull: how far
++// the seeds inside are drawn toward the middle (a share of a cell), 4 heavy: 0..1, how much of a storm's weight they
++// take (they stand whatever the weather, wide and dark), 5 how far their bases come down (m), 6 how tall they stack
++// (m), 7 the outer radius of the ring round the middle that is cleared (m; 0: none), 8 how much of the cloud there
++// goes 0..1. So a reaction is real cloud: the body grows it (fast where the reaction also marks the clouds), the far
++// sky draws it and the air aim finds it.
++export const FX_SEEDS = 6, FX_SEED = 9;
+ // (the storm power's list: slots of LIST_FLOATS numbers: x, z (world m), radius (1e5: the whole map), strength, grown, ...)
+ const LIST_FLOATS = 12;
+ // How long a mark of the powers on a seed lasts (s: down to a third after this long), and how fast the sky's own
+@@ -62,6 +70,8 @@ export class CloudSeeds {
+     this._next = 0;
+     this.dirty0 = 0; this.dirty1 = 0;            // the seeds changed by the last step: [dirty0, dirty1) (may pass SEED_COUNT: wraps)
+     this.env = { cloudiness: 0.5, squall: 0 };
++    this.fx = new Float32Array(FX_SEEDS * FX_SEED); this.nFx = 0;      // the powers' reactions (see FX_SEEDS)
++    this._fxOld = new Float32Array(FX_SEEDS * FX_SEED); this._nOld = 0; this._fxTurn = 0; this._fxEnd = 0;
+     this.lowest = 0; this.highest = 0;
+     // How the sky fills (2026-12-06, the owner on build 872: "still horrible, make them denser and closer to the
+     // ground"; plain fields so that tools/tests/cloud-sweep.js can try others, then all()). The sky is mostly cloud
+@@ -187,6 +197,20 @@ export class CloudSeeds {
+       if (f > storm) { storm = f; const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C); px = dx * pull; pz = dz * pull; }
+     }
+     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
++    // the powers' reactions (see FX_SEEDS): inside one a seed is drawn toward its middle, made heavy, lowered and
++    // stacked; in its ring it is cleared
++    let fxHeavy = 0, fxLow = 0, fxTall = 0, fxClear = 0, fpx = 0, fpz = 0;
++    for (let k = 0; k < this.nFx; k++) {
++      const f0 = this.fx, e = k * FX_SEED;
++      let dx = f0[e] - this.drift[0] - cx, dz = f0[e + 1] - this.drift[1] - cz;
++      dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD); dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
++      const dd = Math.hypot(dx, dz), R = Math.max(f0[e + 2], 1), f = 1 - ss(0.55, 1.2, dd / R);
++      if (f > 0) {
++        if (dd > 1) { fpx += dx / dd * f0[e + 3] * Math.min(1, dd / C); fpz += dz / dd * f0[e + 3] * Math.min(1, dd / C); }
++        fxHeavy = Math.max(fxHeavy, f0[e + 4] * f); fxLow = Math.max(fxLow, f0[e + 5] * f); fxTall = Math.max(fxTall, f0[e + 6] * f);
++      }
++      if (f0[e + 7] > R) fxClear = Math.max(fxClear, f0[e + 8] * ss(0.8, 1.3, dd / R) * (1 - ss(0.75, 1, dd / f0[e + 7])));
++    }
+     // What stands in the cell. Nearly every cell holds a cloud, and each is one of three kinds, by its own number and
+     // the weather over it: a low flat patch of deck (commoner where it is cloudier and the air is not building), a
+     // heap, or a tall heap (where the air builds). The patches and the big heaps are wider than their cells: masses
+@@ -198,7 +222,7 @@ export class CloudSeeds {
+     const mass = Math.max(ss(-70, 70, edge), Math.min(1, storm * 2));
+     const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick) * (1 - ss(0.5, 0.9, storm)) * mass;
+     const towers = ss(0.55, 1.0, kind);
+-    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
++    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, Math.max(storm, fxHeavy) * 2));
+     // (a deck's seeds stand nearer the middles of their cells and reach into each other: one sheet with a few holes)
+     jx += (0.5 - jx) * 0.6 * deck; jz += (0.5 - jz) * 0.6 * deck;
+     const thick = (P.thick || 500);
+@@ -224,6 +248,8 @@ export class CloudSeeds {
+     h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
+     // (stacked by the storm: wide, as tall as the cloud volume holds, and heavy)
+     r = r + (C * 0.95 - r) * Math.min(1, storm * 1.3); h = h + (820 - h) * Math.min(1, storm * 1.2);
++    // (and by a reaction: wide, and as tall as it stacks them)
++    if (fxHeavy > 0) { r = r + (C * 0.9 - r) * Math.min(1, fxHeavy * 1.5); h = Math.max(h, fxTall); }
+     // the powers' marks, faded since they were last looked at
+     const dtm = this.clock - this._at[q]; this._at[q] = this.clock;
+     let b = this.burn[q], g = this.gather[q];
+@@ -236,8 +262,8 @@ export class CloudSeeds {
+     let s = on * life;
+     s = (s + g * (1 - s)) * (1 - b);                       // gathered cloud stands where the weather had none; what is burnt goes
+     if (g > 0) { h = Math.max(h, 260 + 420 * g); r = Math.max(r, C * (0.34 + 0.2 * g)); }
+-    s *= 1 + storm;                                        // (heavy: over 1)
+-    d[o] = (i + clamp(jx + px / C, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C, 0.02, 0.98)) * C;
++    s *= (1 + Math.max(storm, fxHeavy)) * (1 - fxClear);     // (heavy: over 1; cleared in a reaction's ring)
++    d[o] = (i + clamp(jx + px / C + fpx, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C + fpz, 0.02, 0.98)) * C;
+     d[o + 2] = r; d[o + 3] = h; d[o + 4] = s;
+     // (its own base against the layer's: a little lower in the cloudier systems and under a storm, each cloud's a few
+     // metres off its neighbours', and a patch of deck on the upper level (deckUp). With the layer's base 40 m over
+@@ -254,8 +280,8 @@ export class CloudSeeds {
+       lift = clamp(over, -this.follow[0], this.follow[1]);
+       d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));      // (a storm's own cloud stands anywhere)
+     }
+-    const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
+-    d[o + 5] = -(reg - 0.5) * 12 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 10 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
++    const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, Math.max(storm, fxHeavy) * 2));
++    d[o + 5] = -(reg - 0.5) * 12 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm - fxLow + 10 * (lump - 0.5) + lift; d[o + 6] = deck * (1 - Math.min(1, fxHeavy * 2)); d[o + 7] = lump;
+   }
+ 
+   // All of them at once (at the start, after Reset, and when the place's figures change).
+@@ -271,6 +297,15 @@ export class CloudSeeds {
+     for (let k = 0; k < ROUND; k++) this.one((a + k) % SEED_COUNT);
+     this._next = (a + ROUND) % SEED_COUNT;
+     if (this.dirty1 > this.dirty0) { this.dirty0 = 0; this.dirty1 = SEED_COUNT; } else { this.dirty0 = a; this.dirty1 = a + ROUND; }
++    // (the seeds a reaction reaches are worked out afresh a third of them a step, not once in eight steps: its cloud
++    // follows it; and for a few steps after it has gone, so they go back to the weather's own)
++    if (this.nFx > 0 || this._fxEnd > 0) {
++      const live = this.nFx > 0, L = live ? this.fx : this._fxOld, n = live ? this.nFx : this._nOld;
++      this._fxTurn = (this._fxTurn + 1) % 3;
++      for (let k = 0; k < n; k++) this._fxTouch(L[k * FX_SEED] - this.drift[0], L[k * FX_SEED + 1] - this.drift[1], Math.max(L[k * FX_SEED + 2] * 1.2, L[k * FX_SEED + 7]) + SEED_CELL);
++      if (live) { this._fxOld.set(this.fx); this._nOld = this.nFx; this._fxEnd = 6; } else this._fxEnd--;
++      this.dirty0 = 0; this.dirty1 = SEED_COUNT;
++    }
+     this.band();
+   }
+   band() {
+@@ -303,6 +338,18 @@ export class CloudSeeds {
+     } else if (tower && tower[3] > 0) { st[0] = tower[0]; st[1] = tower[1]; st[2] = tower[2]; st[3] = tower[3]; }
+   }
+ 
++  // The powers' reactions this frame (list: n x FX_SEED numbers, see FX_SEEDS; none: null or n 0).
++  setFx(list, n) { this.nFx = list ? Math.min(n | 0, FX_SEEDS) : 0; if (this.nFx) this.fx.set(list.subarray(0, this.nFx * FX_SEED)); }
++  // (the seeds whose cells lie within `reach` of a spot of the drifting frame, a third of them a call)
++  _fxTouch(x, z, reach) {
++    const G = SEED_GRID, C = SEED_CELL;
++    if (reach * 2 >= SEED_PERIOD) return;
++    const i0 = Math.floor((x - reach) / C), i1 = Math.floor((x + reach) / C), j0 = Math.floor((z - reach) / C), j1 = Math.floor((z + reach) / C);
++    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const q = mod(j, G) * G + mod(i, G); if (q % 3 === this._fxTurn) this.one(q); }
++  }
++  // How far a cloud's own base follows the land at a spot (WORLD metres) off the layer's base (m): see one().
++  liftAt(x, z) { return this.landAt ? clamp(this.landAt(mod(x, SEED_PERIOD), mod(z, SEED_PERIOD)) - this.land0, -this.follow[0], this.follow[1]) : 0; }
++
+   // A power reaching the clouds over a spot (WORLD metres), over a radius R, for dt seconds: burn (heat, a crush, a
+   // gale, ice: the cloud goes), gather (a lift, rain called, a whirl's rising air: cloud grows), heal (time turned
+   // back: the marks go), each a rate per second at the middle. The seeds whose middles it reaches are marked, and
+@@ -335,5 +382,5 @@ export class CloudSeeds {
+   }
+ 
+   // The menu's Reset: the powers' marks and the storms go; the weather is as its clock has it.
+-  reset() { this.burn.fill(0); this.gather.fill(0); this.marked = 0; this.storms.fill(0); this.all(); }
++  reset() { this.burn.fill(0); this.gather.fill(0); this.marked = 0; this.storms.fill(0); this.nFx = 0; this._fxEnd = 0; this.all(); }
+ }
+diff --git a/src/gpu/engine.js b/src/gpu/engine.js
+index 84bad2c..5932a86 100644
+--- a/src/gpu/engine.js
++++ b/src/gpu/engine.js
+@@ -20,7 +20,7 @@ import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4 } from './figure.js';
+ import { SwordFx } from './swordfx.js';
+ import { FolkDraw } from './folk.js';
+ import { PARTICLE_DRAW } from './wgsl/particles.js';
+-import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
++import { VOL_MARCH, VOL_MARCH_FX, VOL_MARCH_FX_LITE, VOL_SHADOW, VOL_SHADOW_FX, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, FX_SLOTS, FX_VEC, FX_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
+ import { makeCloudNoise } from './cloudnoise.js';
+ import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
+ import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH } from './wgsl/cloudbody.js';
+@@ -283,7 +283,7 @@ export class Engine {
+     for (let i = 0; i < 4; i++) this._editCopy.push([{ texture: this.editNew, origin: { x: 0, y: 0, z: 0 } }, { texture: this.editTex, origin: { x: 0, y: 0, z: 0 } }, [EDIT_N, EDIT_N, 1]]);
+     const cn = this.cloudNoise;
+     const f16 = { format: 'rgba16float' }, none = { format: 'rgba16float', writeMask: 0 };
+-    this.cloudUBO = uniformBuffer(device, 'cloud history', CLOUD_RU_FLOATS);
++    this.cloudUBO = uniformBuffer(device, 'cloud history', CLOUD_RU_FLOATS + FX_FLOATS);      // (and the reactions' slots after them: only the reacting march reads those)
+     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
+     this.bgResolve = bindGroup(device, 'cloud history', this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
+     // (the march reads the history's uniforms too: which of the four half-size pixels it takes this frame)
+@@ -298,11 +298,27 @@ export class Engine {
+     this.bgVol = [];
+     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
+       this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view]));
++    // The reacting march (wgsl/clouds.js VOL_MARCH_FX; game/cloudfx.js): the same layouts, made here while loading
++    // and bound in place of the plain march ONLY on frames in which a power's reaction is live in the sky (frame();
++    // fxFrames counts them). Should a device refuse it, its lighter form is tried (no shafts or funnels under the
++    // clouds); should that fail too the game plays on with the plain march, and the powers still mark the clouds
++    // and move their seeds as they did: gpuNotes says which. (?fxfail=1 / 2 refuse the first / both, to test that.)
++    const fxFail = typeof location !== 'undefined' ? +new URLSearchParams(location.search).get('fxfail') || 0 : 0;
++    const fxMake = (code, refuse) => (refuse ? Promise.reject(new Error('refused for a test')) : renderPipeline(device, 'cloud body march, reacting', [this.lFrame, this.lVol, this.lMarchSub], code, { targets: [f16, f16] })).catch(err => err instanceof Error ? err : new Error(String(err)));
++    const fxFull = fxMake(VOL_MARCH_FX, fxFail >= 1);
++    // (and the reacting form of the ground's shade: the land dims under a sky a reaction darkens; without it, the plain shade)
++    const fxShade = (fxFail >= 1 ? Promise.reject(new Error('refused for a test')) : renderPipeline(device, 'cloud body shadow, reacting', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW_FX, { targets: [none, none, f16] })).catch(() => null);
+     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
+       renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
+       renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
+       renderPipeline(device, 'cloud body shadow', [this.lFrame, this.lVol, this.lResolve], VOL_SHADOW, { targets: [none, none, f16] }),
+     ]);
++    { let pf = await fxFull; this.fxForm = 'full';
++      const why = e => String(e && e.message || e).split('\n')[0].slice(0, 90);
++      if (pf instanceof Error) { (this.gpuNotes ||= []).push('sky reactions without their shafts and funnels (' + why(pf) + ')'); pf = await fxMake(VOL_MARCH_FX_LITE, fxFail >= 2); this.fxForm = 'lite'; }
++      if (pf instanceof Error) { this.gpuNotes.push('sky reactions left out: the powers mark the clouds as before (' + why(pf) + ')'); pf = null; this.fxForm = 'none'; }
++      this.pVolFx = pf; this.fxFrames = 0; this.fxLive = 0;
++      this.pVolShadowFx = await fxShade; if (!pf) this.pVolShadowFx = null; }
+     this.cloudSeeds = null; this._cpData = new Float32Array(CP_FLOATS); this.cloudBand = [0, 0]; this.cloudBase = 0;
+     // (the layer's base over its ground and the clouds' extinction; ?cloudbase=m and ?cloudext=per-metre try others, read
+     // once here: the tests set these two fields live, then make the body afresh with _volFresh)
+@@ -555,11 +571,14 @@ export class Engine {
+       ep.end();
+       for (let i = 0; i < m; i++) { const cp = this._editCopy[i]; enc.copyTextureToTexture(cp[0], cp[1], cp[2]); }
+     }
++    const fxOn = this.fxLive > 0 && !!this.pVolFx;
+     if (this.parts.clouds) {
+       const cp = enc.beginRenderPass(this._cloudPass); c.passes++; if (timer) timer.mark(this._tCloud);
+       cp.setViewport(0, 0, cwv, chv, 0, 1); cp.setScissorRect(0, 0, cwv, chv);
+       // (with the powers' marks only while there are any: otherwise the shaders the phone has always run)
+-      cp.setPipeline(this.pVol); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgVol[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
++      // (and the reacting march only while a power's reaction is live in the sky: game/cloudfx.js)
++      if (fxOn) this.fxFrames++;
++      cp.setPipeline(fxOn ? this.pVolFx : this.pVol); cp.setBindGroup(0, this.bgFrames[prev]); cp.setBindGroup(1, this.bgVol[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
+       cp.setBindGroup(2, this.bgMarchSub); cp.draw(3); c.draws++; c.tris++;
+       cp.end();
+     }
+@@ -571,7 +590,7 @@ export class Engine {
+         rp.setViewport(0, 0, hwv, hhv, 0, 1); rp.setScissorRect(0, 0, hwv, hhv);
+         rp.setPipeline(this.pResolve); rp.setBindGroup(1, this.bgResolve); rp.draw(3); c.draws++;
+         rp.setViewport(0, 0, SHADOW_N, SHADOW_N, 0, 1); rp.setScissorRect(0, 0, SHADOW_N, SHADOW_N);
+-        rp.setPipeline(this.pVolShadow); rp.setBindGroup(1, this.bgVol[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
++        rp.setPipeline(fxOn && this.pVolShadowFx ? this.pVolShadowFx : this.pVolShadow); rp.setBindGroup(1, this.bgVol[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
+         rp.setBindGroup(2, this.bgResolve); rp.draw(3); c.draws++;
+       }
+       rp.end();
+@@ -803,6 +822,17 @@ export class Engine {
+     // middle | the band the clouds stand in, the sun's height factor, whether any rain falls | the rain shafts
+     const cp = this._cpData; r[56] = cp[0]; r[57] = cp[1]; r[58] = cp[4]; r[59] = cp[8]; r[60] = cp[2]; r[61] = cp[3]; r[62] = cp[5]; r[63] = cp[6];
+     r[64] = this.cloudBand[0]; r[65] = this.cloudBand[1]; r[66] = 1 / Math.max(sd[1], 0.2);
++    // The powers' reactions (game/cloudfx.js, world.cloudFx): their slots after the history's own numbers, world
++    // metres made window metres; the march's band widened to hold the cloud they stand themselves (the march's own
++    // floor and top only: cloudBand, which the shadow, the water's mirror and the air aim hang on, stays).
++    const cf = scene.world.cloudFx, fxN = cf && this.pVolFx && this.parts.clouds ? cf.n : 0;
++    if (fxN > 0) {
++      const sl2 = cf.slots, per = FX_VEC * 4;
++      r.set(sl2, CLOUD_RU_FLOATS);
++      for (let i = 0; i < FX_SLOTS; i++) { r[CLOUD_RU_FLOATS + i * per] -= wx; r[CLOUD_RU_FLOATS + i * per + 1] -= wz; }
++      if (cf.top > cf.low) { r[64] = Math.min(r[64], cf.low - 14); r[65] = Math.min(Math.max(r[65], cf.top + 10), this._cpData[4] + VOL_H); }
++    }
++    this.fxLive = fxN;
+     // (the rain shafts: from the storm power's list (engine.skyFx.storms, world m), or the one tower without one)
+     let any = 0; const sl = fx.storms; r.fill(0, 68, 84);
+     if (sl) { for (let k = 0; k < 4 && (k + 1) * 12 <= sl.length; k++) { const o = k * 12, rn = sl[o + 10]; if (!(sl[o + 3] > 0) || !(rn > 0)) continue;
+@@ -814,7 +844,8 @@ export class Engine {
+     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
+       r[84 + k * 4] = cuts[o] - wx; r[85 + k * 4] = cuts[o + 1] - wz; r[86 + k * 4] = cuts[o + 2] - wx; r[87 + k * 4] = cuts[o + 3] - wz;
+       r[52 + k * 2] = cuts[o + 4]; r[53 + k * 2] = open; }
+-    this.device.queue.writeBuffer(this.cloudUBO, 0, r);
++    // (an idle frame sends what it always sent: the slots go only while a reaction is live)
++    this.device.queue.writeBuffer(this.cloudUBO, 0, r, 0, fxN > 0 ? r.length : CLOUD_RU_FLOATS);
+     this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
+     this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
+     this.cloudPrev = true;
+@@ -841,6 +872,8 @@ export class Engine {
+     const dr = this.cloudDrift, fx = this.skyFx;
+     sd.env.cloudiness = cloudy; sd.env.squall = squall; sd.land0 = this.groundMean;
+     sd.setStorms(fx.storms, fx.storm);
++    // (the powers' reactions gather, lower, stack and clear the seeds themselves: real cloud, and the far sky's too)
++    { const cf = scene.world.cloudFx; sd.setFx(cf ? cf.seedFx : null, cf ? cf.nSeed : 0); }
+     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
+     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
+     if (b > a) {
+@@ -912,6 +945,7 @@ export class Engine {
+     if (this.cloudSeeds) this.cloudSeeds.reset();
+     this._volFresh = this.sim.steps + VOL_FRESH;
+     this.cloudCuts.fill(0);
++    this._worldFx?.reset();      // (the powers' reactions in the sky go too)
+   }
+ 
+   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
+@@ -970,6 +1004,9 @@ export class Engine {
+     // the Sword's cuts up to the sky burn lanes (DESIGN.md 8.6): at most 4 of its stamps a frame, after every other
+     // power's (so at least 8 of the 12 places stay theirs), taking turns; the turn moves on only on frames that paint,
+     // and each is made as strong as its share of the turns, so the burn per second is the core's
++    // the powers' reactions (game/cloudfx.js): what they burn and gather, so that the real cloud follows the picture
++    // within a second or two and what is left afterwards is what was shown (world metres)
++    { const cf = scene.world.cloudFx; if (cf) for (let i = 0; i < cf.nStamp; i++) { const o = i * 6, q = cf.stamps; stamp(q[o] - wx, q[o + 1] - wz, q[o + 2], q[o + 3], q[o + 4], q[o + 5]); } }
+     const sw = scene.world.sword, nS = sw ? Math.min(sw.nStamps | 0, sw.stamps.length >> 2) : 0;
+     this._swordStamps = 0;
+     if (nS > 0) {
+@@ -1061,6 +1098,7 @@ export class Engine {
+   // (the whole map's; else the one being held; else the strongest and nearest), or the sky's one rain call: x, z world
+   // m, the radius of its cloud, how far grown 0..1 (the readers of the clouds' shadow dip the band's floor under it).
+   _skyPowers(world) {
++    this._worldFx = world.cloudFx;
+     const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm, dt = world.dt || 1 / 30;
+     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
+     const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5;
+@@ -1077,7 +1115,10 @@ export class Engine {
+     const sts = sk.storms, fs = fx.storms, cam = world.cam;
+     let tx = 0, tz = 0, tr = 0, ts = 0, score = 0, wholeT = false;
+     for (let i = 0; i < STORMS; i++) {
+-      const j = i * STORM_FLOATS, s = sts && sts.length >= j + STORM_FLOATS ? sts[j + 3] : 0;
++      // (slot 3 while a reaction's own fall holds it, game/cloudfx.js claim(): the simulation and the folk read the
++      // powers' list themselves, so its rain still lands; for the sky it is no storm: no tower, no stacked seeds,
++      // no whole-volume band, and the reaction draws its own shaft)
++      const j = i * STORM_FLOATS, s = sts && sts.length >= j + STORM_FLOATS && !(i === 3 && world.cloudFx && world.cloudFx.claimed) ? sts[j + 3] : 0;
+       if (!(s > 0)) { for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = 0; continue; }
+       for (let k = 0; k < STORM_FLOATS; k++) fs[j + k] = sts[j + k];
+       fs[j] += wx; fs[j + 1] += wz;
+@@ -1106,6 +1147,9 @@ export class Engine {
+       world.time += world.dt;
+       this.flowers.markGrown(world.brushes);
+       this.sim.step(enc, world); this._skyPowers(world);
++      // (the marks are painted on drawn frames only: their clock runs on through undrawn steps, up to its cap, so a
++      // test that draws one frame in six stamps the clouds as hard a second as play does)
++      if (this.cloudEdit.n) this.cloudEdit.acc = Math.min(this.cloudEdit.acc + world.dt, 0.2);
+       this.device.queue.submit([enc.finish()]);
+       this.sim.afterSubmit();
+       if ((i & 7) === 7) await this.device.queue.onSubmittedWorkDone();
+diff --git a/src/gpu/wgsl/clouds.js b/src/gpu/wgsl/clouds.js
+index bd2b041..b4481de 100644
+--- a/src/gpu/wgsl/clouds.js
++++ b/src/gpu/wgsl/clouds.js
+@@ -32,11 +32,32 @@ import { VOL_COMMON, LIGHT_THIN } from './cloudbody.js';
+ export const SHADOW_N = 256, SHADOW_TEXEL = 90;      // the clouds' shadow map: texels a side, metres a texel
+ export const SHADE_FLOOR = 0.34;                     // the share of the sun's light left under the thickest cloud
+ export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
+-export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
++export const EDIT_STAMPS = 16, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them; 12 until the powers' reactions brought stamps of their own)
+ export const CLOUD_RU = /* wgsl */`
+ struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2> }
+ `;
+ export const CLOUD_RU_FLOATS = 92;
++// The powers' reactions in the sky (game/cloudfx.js; notes/clouds-react.md): up to FX_SLOTS of them a frame, FX_VEC
++// vec4 each, laid AFTER the 92 floats above in the same buffer. Only the reacting form of the march (VOL_MARCH_FX)
++// declares them; the plain march, the history and the shadow keep the struct above, so their text is what it was
++// (a binding may be larger than the struct a shader reads). A slot:
++//   0  x, z (window m), R: how far it reaches in the sky (m; 0: no slot), k: how hard its form carves 0..1
++//   1  form (0 a disc, 1 a hole, 2 a ring, 3 spiral arms, 4 a comb, 5 a line), phase (the form's own clock: radians
++//      for the arms and the comb), p, q (the form's two figures: a hole open to p m with a rim q m soft; a ring's
++//      front at p m, q m wide; p arms, an eye q of R wide; a comb's streets p m apart; a line q m to each side)
++//   2  dir x, z (a ring's one side, the comb's and the line's way), fast (1: the history follows it at once),
++//      how far the tint reaches (m; 0: as far as R)
++//   3  tint r, g, b (light added to the cloud inside, in units of the day's own light), dark (the share of its own
++//      light taken; under 0: paled)
++//   4  what hangs under the cloud: its radius (m), how thick (per m; 0: nothing), its foot and its top (window y)
++//   5  its colour r, g, b, and how much it shines by itself
++//   6  its foot's width against its top's (under 1: a funnel; over 1: a flared foot), how fast its streaks fall
++//      (under 0: rise), how long they are drawn out (the height counted this much: 0.04 rain, 0.5 lumps), how wide
++//      they are (m)
++//   7  cloud that stands there whatever the weather (a puff: 0..2, over 1 heavy and dark), its radius (m), its top
++//      and its base (window y)
++export const FX_SLOTS = 4, FX_VEC = 8, FX_FLOATS = FX_SLOTS * FX_VEC * 4;
++const CLOUD_RU_FX = CLOUD_RU.replace('cut : array<vec4f, 2> }', `cut : array<vec4f, 2>, fx : array<vec4f, ${FX_SLOTS * FX_VEC}> }`);
+ // (vol, vol2, band, rain: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's
+ // base, the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor,
+ // 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1 | the Sword's two cuts:
+@@ -94,6 +115,141 @@ fn highLayers(r : ptr<function, Ray>) {
+ 
+ `;
+ 
++// The powers' reactions in the sky, for the reacting form of the march only (VOL_MARCH_FX; the slots: R.fx, see
++// FX_SLOTS). Three things a slot can do, all worked out from its numbers at each sample, so they show on the very
++// next frame: carve its FORM into the cloud inside its reach (a hole, a ring running out, spiral arms, a comb, a
++// line), LIGHT the cloud there (a tint in its own colour, darker or paler), stand a PUFF of cloud of its own where
++// the weather had none, and hang something UNDER the cloud (fxColumns: a shaft of rain or snow, a funnel, a pillar).
++// The shapes are kept wide (hundreds of metres): a step of the march takes one sample in 30 to 300 m, and a thin
++// shape met by one sample in a few is grain, not an edge.
++const FX_MARCH = /* wgsl */`
++// (where along the ray it lies inside each reaction's reach: x enter, y leave; leave < enter: never)
++var<private> fxT : array<vec2f, ${FX_SLOTS}>;
++var<private> fxAny : bool = false;
++var<private> fxTint : vec3f = vec3f(0.0);
++var<private> fxDark : f32 = 0.0;
++var<private> fxFast : f32 = 0.0;
++var<private> fxPuff : f32 = 0.0;
++var<private> fxPuffTop : f32 = 0.0;
++var<private> fxRain : f32 = 0.0;                             // (how much of the rain's light a reaction's shade takes)
++var<private> fxCol : vec4f = vec4f(0.0, 0.0, 0.0, -1.0);      // (the colour of what hangs under a cloud, while it is lit; a under 0: none)
++fn fxRay(ro : vec3f, rd : vec3f, maxd : f32) {
++  let h2 = dot(rd.xz, rd.xz);
++  for (var i = 0; i < ${FX_SLOTS}; i++) {
++    let a = R.fx[i * ${FX_VEC}];
++    fxT[i] = vec2f(0.0, -1.0);
++    if (a.z <= 0.0) { continue; }
++    if (h2 < 1e-5) {
++      // (looking straight up or down: inside its reach all the way, or never)
++      if (distance(ro.xz, a.xy) < a.z) { fxT[i] = vec2f(0.0, maxd); fxAny = true; }
++      continue;
++    }
++    let tc = dot(a.xy - ro.xz, rd.xz) / h2;
++    let dc = distance(ro.xz + rd.xz * tc, a.xy);
++    if (dc >= a.z) { continue; }
++    let hw = sqrt((a.z * a.z - dc * dc) / h2);
++    if (tc + hw <= 0.0) { continue; }
++    fxT[i] = vec2f(max(tc - hw, 0.0), min(tc + hw, maxd)); fxAny = true;
++  }
++}
++// What the reactions make of the cloud at a spot: returns the share of it they leave (their forms' carving), and
++// leaves the light they add (fxTint), how much of its own light they take (fxDark), whether the history is to follow
++// at once (fxFast) and the cloud they stand there themselves (fxPuff, and its top).
++fn fxAt(p : vec3f, t : f32) -> f32 {
++  var mul = 1.0; fxTint = vec3f(0.0); fxDark = 0.0; fxFast = 0.0; fxPuff = 0.0;
++  for (var i = 0; i < ${FX_SLOTS}; i++) {
++    if (t < fxT[i].x || t > fxT[i].y) { continue; }
++    let a = R.fx[i * ${FX_VEC}]; let b = R.fx[i * ${FX_VEC} + 1]; let c = R.fx[i * ${FX_VEC} + 2]; let lt = R.fx[i * ${FX_VEC} + 3];
++    let q = p.xz - a.xy; let d = length(q);
++    let w = 1.0 - smoothstep(0.7 * a.z, a.z, d);
++    var tw = select(w, 1.0 - smoothstep(0.45 * c.w, c.w, d), c.w > 0.0);
++    var dw = w;
++    var cv = 0.0;
++    let form = i32(b.x);
++    if (form == 1) {
++      // a hole, open to p metres, its rim q metres soft; the rim takes the tint twice over
++      cv = 1.0 - smoothstep(b.z, b.z + b.w, d);
++      let e = (d - b.z - 0.6 * b.w) / max(b.w, 1.0); tw += 2.0 * exp(-e * e) * w;
++    } else if (form == 2) {
++      // a ring: its front at p metres, q metres wide (one-sided where a way is given); the light rides the front
++      let e = (d - b.z) / max(b.w, 1.0);
++      var band = exp(-e * e) * w;
++      if (dot(c.xy, c.xy) > 0.25) { band *= smoothstep(-0.2, 0.6, dot(q, c.xy) / max(d, 1.0)); }
++      cv = band; tw = band + 0.15 * tw;
++      // (the dark it brings is behind its front: a wave of shade runs out after the light)
++      dw = w * (1.0 - smoothstep(b.z - b.w, b.z + b.w, d));
++    } else if (form == 3) {
++      // spiral arms (p of them; their sense its sign), wound tighter toward the middle and turned by the phase:
++      // the lanes between the arms are carved; an eye of q x R stays open at the middle
++      let s = 0.5 + 0.5 * cos(b.z * (atan2(q.y, q.x) + 4.5 * sqrt(d / a.z)) - b.y);
++      cv = smoothstep(0.4, 0.8, s) * smoothstep(0.1 * a.z, 0.3 * a.z, d) * w;
++      if (b.w > 0.0) { cv = max(cv, 1.0 - smoothstep(b.w * a.z, (b.w + 0.1) * a.z, d)); }
++    } else if (form == 4) {
++      // a comb: streets along the way given, p metres apart, with gaps that run down them by the phase
++      let u = dot(q, vec2f(-c.y, c.x)); let v = dot(q, c.xy);
++      cv = smoothstep(0.3, 0.75, 0.5 + 0.5 * cos(6.2832 * u / b.z)) * (0.7 + 0.3 * cos(6.2832 * v / (2.5 * b.z) - b.y)) * w;
++      tw *= 1.0 - 0.6 * cv;
++    } else if (form == 5) {
++      // a line along the way given, q metres to each side
++      let band = (1.0 - smoothstep(b.w, 2.5 * b.w, abs(dot(q, vec2f(-c.y, c.x))))) * w;
++      cv = band; tw = band;
++    }
++    mul *= 1.0 - clamp(a.w * cv, 0.0, 1.0);
++    // (the shade a reaction brings is on the bellies: the tops, some hundreds of metres over the base, keep the sun)
++    if (lt.a > 0.0) { dw *= 1.0 - 0.8 * smoothstep(R.vol2.z + 250.0, R.vol2.z + 700.0, p.y); }
++    fxTint += lt.rgb * tw; fxDark += lt.a * dw;
++    fxFast = max(fxFast, c.z * min(tw, 1.0));
++    let pf = R.fx[i * ${FX_VEC} + 7];
++    if (pf.x > 0.0) {
++      // a puff: a dome over a flat base, its top lumpy
++      let dn = d / max(pf.y, 1.0);
++      let tp = pf.w + (pf.z - pf.w) * sqrt(max(1.0 - 0.8 * dn * dn, 0.0)) * (0.8 + 0.2 * sin(q.x * 0.013 + 2.0 * sin(q.y * 0.009 + f32(i))));
++      let u = pf.x * (1.0 - smoothstep(0.6, 1.0, dn)) * smoothstep(pf.w - 12.0, pf.w + 22.0, p.y) * (1.0 - smoothstep(tp - 0.3 * (tp - pf.w), tp, p.y));
++      if (u > fxPuff) { fxPuff = u; fxPuffTop = tp; }
++    }
++  }
++  return mul;
++}
++`;
++const FX_LOOKS = /* wgsl */`
++// What hangs under the cloud in a reaction: a shaft, a funnel or a pillar from its top (the cloud's base) down to
++// its foot (the LAND under it: the march knows no land, and a column drawn on under the ground was cut off at the
++// foot by the land in front of it). Two samples along the stretch of the ray inside it, the nearer one counted from
++// where the ray goes in. Lit in its own colour (fxCol, read by shadeR).
++fn fxColumns(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
++  let h2 = max(dot(rd.xz, rd.xz), 1e-6);
++  for (var i = 0; i < ${FX_SLOTS}; i++) {
++    let e = R.fx[i * ${FX_VEC} + 4];
++    if (e.y <= 0.0 || e.w - e.z < 1.0 || (*r).T < 0.01) { continue; }
++    let a = R.fx[i * ${FX_VEC}]; let g = R.fx[i * ${FX_VEC} + 6];
++    let vs = slabT(ro, rd, e.z, e.w, maxd);
++    if (vs.y <= vs.x) { continue; }
++    let Rb = e.x * max(g.x, 1.0);
++    let tc = dot(a.xy - ro.xz, rd.xz) / h2;
++    let dc = distance(ro.xz + rd.xz * tc, a.xy);
++    if (dc >= Rb) { continue; }
++    let hw = sqrt((Rb * Rb - dc * dc) / h2);
++    let t0 = max(max(tc - hw, vs.x), 0.0); let t1 = min(tc + hw, vs.y);
++    if (t1 <= t0) { continue; }
++    fxCol = R.fx[i * ${FX_VEC} + 5];
++    for (var k = 0; k < 2; k++) {
++      let t = mix(t0, t1, 0.25 + 0.5 * f32(k)); let p = ro + rd * t;
++      let hh = clamp((p.y - e.z) / (e.w - e.z), 0.0, 1.0);
++      // (its radius at this height: narrowing to its foot, a funnel; or flared out over the ground, a pillar's foot)
++      let rad = e.x * select(mix(g.x, 1.0, hh * sqrt(hh)), 1.0 + (g.x - 1.0) * exp(-7.0 * hh), g.x > 1.0);
++      let dr = distance(p.xz, a.xy) / max(rad, 0.5);
++      if (dr >= 1.0) { continue; }
++      let rp = vec3f(p.x + F.world.x, p.y * g.z + F.cam.w * g.y, p.z + F.world.y) / vec3f(g.w, 3.0, g.w);
++      let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * (*r).pix, 2.8) / 2.8));
++      let sigR = e.y * (1.0 - smoothstep(0.5, 1.0, dr)) * (0.3 + 0.7 * smoothstep(0.3, 0.7, n.r));
++      skyOpen = 0.0;
++      shadeR(r, p, mix(t0, t1, 0.5 * f32(k)), 0.5 * (t1 - t0), 0.0, 0.0, sigR, 0.0, 0.0);
++    }
++    fxCol.a = -1.0;
++  }
++}
++`;
++
+ // Settles each frame's march into the history, at half the size of the main picture: what was there, moved to where
+ // it is seen now (by the camera's last matrix and the window's last place in the world), held within what the new
+ // march finds around the pixel, and blended with it. Each frame's march goes through one of the four half-size
+@@ -283,7 +439,10 @@ fn farAt(p : vec3f) -> vec4f {
+   return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
+ }
+ `;
+-const volMarch = () => /* wgsl */`
++// (fx: 0 the plain march, the one bound while no power reacts in the sky: its text holds none of what follows;
++// 2 the reacting march (FX_MARCH below); 1 the same without what hangs under the clouds, tried on a device that
++// will not build the whole of it)
++const volMarch = (fx = 0) => /* wgsl */`
+ ${FRAME}
+ ${SKY}
+ @group(1) @binding(0) var tV : texture_3d<f32>;
+@@ -294,7 +453,7 @@ ${SKY}
+ @group(1) @binding(5) var sRep : sampler;
+ @group(1) @binding(6) var tBlue : texture_2d<f32>;
+ @group(1) @binding(7) var tShape : texture_3d<f32>;
+-${CLOUD_RU}
++${fx ? CLOUD_RU_FX : CLOUD_RU}
+ @group(2) @binding(0) var<uniform> R : RU;
+ const WTILE = 32768.0;
+ fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
+@@ -313,7 +472,7 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f, @locatio
+ }
+ struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
+ ${MARCH_HELPERS}
+-${HIGH_LAYERS}
++${HIGH_LAYERS}${fx ? FX_MARCH : ''}${fx > 1 ? FX_LOOKS : ''}
+ // The fine lumps of a body's surface are drawn on once a ray, after the band's steps (in fs): where the ray
+ // first met a skin and how wide a picture point is there (under 0: it met none), the light that skin gave the ray
+ // (before the air between dims it), and whether the sample being lit is a skin's.
+@@ -362,7 +521,11 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
+   // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
+   // from above is past what a fair heap can reach, is darker below)
+   let amb = (mix((*r).ambLow * 0.8, (*r).ambTop * 0.62, up) + (*r).ambSide * (1.2 * side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
+-  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit);
++  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit);${fx ? `
++  // (a reaction's light on the cloud: dimmed or paled, and its own colour added, in units of the day's light)
++  let fxUnit = 0.5 * lum3(sunL) + lum3((*r).ambTop);
++  Lc = Lc * (1.0 - clamp(fxDark, -1.0, 0.94)) + fxTint * fxUnit;
++  (*r).dyn += (*r).T * (1.0 - Ts) * fxFast * sigC / sig;` : ''}
+   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
+   if (R.slab.w > 0.5) {
+     var Lb = vec3f(0.0);
+@@ -379,7 +542,10 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
+     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
+   }
+   let Ls = (sunL * 0.35 * e2 * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
+-  let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
++  ${fx ? 'var' : 'let'} Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains${fx ? `
++  // (what hangs under a reaction's cloud has its own colour, and may shine)
++  Lr *= 1.0 - fxRain;
++  if (fxCol.a >= 0.0) { Lr = (amb * 0.9 + sunL * 0.3) * fxCol.rgb + fxCol.rgb * (fxCol.a * (0.5 * lum3(sunL) + lum3((*r).ambTop))); }` : ''}
+   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
+   let tf = t / 50000.0;
+   let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
+@@ -441,12 +607,17 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
+   let near = 1.0 - boxFar(p.xz);
+   if (near <= 0.0) { pT = -1.0; return; }
+   let v = volAt(p);
+-  let f = v.r * 2.0; let murk = v.g;
++  ${fx ? `// (the reactions at this spot: what they leave of the cloud, their light, and cloud of their own)
++  var fxMul = 1.0; fxTint = vec3f(0.0); fxDark = 0.0; fxFast = 0.0; fxPuff = 0.0;
++  if (fxAny) { fxMul = fxAt(p, t); }
++  let f = max(v.r * 2.0, fxPuff); let murk = v.g;` : 'let f = v.r * 2.0; let murk = v.g;'}
+   if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
+   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
+   // dark grey through, its base near black)
+   let heavy = smoothstep(1.05, 1.8, f);
+-  var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
++  var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;${fx ? `
++  // (a puff has no stored light: it is as deep as it stands thick over the spot)
++  if (fxPuff > v.r * 2.0) { let dep = max(fxPuffTop - p.y, 0.0) * fxPuff * R.vol.w * ${LIGHT_THIN}; odK = max(odK, dep + 6.0 * heavy); odS = max(odS, 0.7 * dep + 4.0 * heavy); }` : ''}
+   var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
+   let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
+   // (the Sword's cuts: a clean slit along each, while it lives)
+@@ -463,7 +634,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
+     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
+     // itself is carved into lumps and gaps
+     g = carved(f, odK, n, ds, nearEye).x;
+-    if (cut) { g *= lanes(p.xz); }
++    if (cut) { g *= lanes(p.xz); }${fx ? `
++    g *= fxMul;` : ''}
+     let wd = clamp(ds / 1600.0, 0.0, 0.22);
+     d = smoothstep(0.12 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
+     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
+@@ -490,10 +662,12 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
+         let tm = 0.5 * (tA + tB);
+         let pm = (*r).o + (*r).d * tm;
+         let vm = volAt(pm);
+-        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);
++        ${fx ? `var fxM = 1.0; if (fxAny) { fxM = fxAt(pm, tm); }
++        let fm = max(vm.r * 2.0, fxPuff); let hm = smoothstep(1.05, 1.8, fm);` : 'let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);'}
+         let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+         var gm = carved(fm, om.y, n, ds, nearEye).x;
+-        if (cut) { gm *= lanes(pm.xz); }
++        if (cut) { gm *= lanes(pm.xz); }${fx ? `
++        gm *= fxM;` : ''}
+         if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
+       }
+       let sk = select(1.0, clamp((SKIN - gA) / max(gB - gA, 1e-3), 0.0, 1.0), known);
+@@ -527,7 +701,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
+   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
+   skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
+   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
+-  skinLit = 1.0; skinOn = 0.0;
++  skinLit = 1.0; skinOn = 0.0;${fx ? `
++  fxTint = vec3f(0.0); fxDark = 0.0; fxFast = 0.0;` : ''}
+ }
+ // One step of the far sky: the seed map's column.
+ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+@@ -535,7 +710,10 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+   let k = boxFar(p.xz);
+   if (k <= 0.0) { return; }
+   let c = farAt(p);
+-  if (c.x <= 0.0) { return; }
++  if (c.x <= 0.0) { return; }${fx ? `
++  // (the reactions reach the far sky too: from the ground the play camera sees little cloud nearer than 3 km)
++  var fxM = 1.0;
++  if (fxAny) { fxM = fxAt(p, t); }` : ''}
+   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
+   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
+   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
+@@ -545,7 +723,8 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+   // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded
+   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
+   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
+-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 4.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
++  shade(r, p, t, ds, d * R.vol.w * k${fx ? ' * fxM' : ''}, 0.0, min(c.y, face) + 4.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);${fx ? `
++  fxTint = vec3f(0.0); fxDark = 0.0; fxFast = 0.0;` : ''}
+ }
+ // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
+ fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
+@@ -587,8 +766,11 @@ fn rainShafts(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
+     let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * (*r).pix, 2.8) / 2.8));
+     let rk = rs.w * (1.0 - smoothstep(0.35, 0.8, dc / max(rs.z, 1.0)));
+     let sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014;
+-    skyOpen = 0.0;
+-    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);
++    skyOpen = 0.0;${fx ? `
++    // (a reaction's shade is on the rain under its cloud too: a storm's shafts stand dark against the horizon)
++    if (fxAny) { _ = fxAt(vec3f(p.x, R.vol2.z, p.z), t); fxRain = clamp(fxDark, 0.0, 0.9); fxTint = vec3f(0.0); fxDark = 0.0; fxFast = 0.0; }` : ''}
++    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);${fx ? `
++    fxRain = 0.0;` : ''}
+   }
+ }
+ // Under the band: the murk (smoke, steam, fog) in the volume, 4 steps.
+@@ -640,14 +822,16 @@ const MAXD = 46000.0;
+   let band = slabT(ro, rd, lo, hi, maxd);
+   let nearEnd = squareOut(ro, rd, NEAR_OUT);
+   let farStart = squareOut(ro, rd, NEAR_IN);
+-  let N = i32(F.sky[3].w);
++  let N = i32(F.sky[3].w);${fx ? `
++  fxRay(ro, rd, maxd);` : ''}
+   // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
+   let murkFirst = ro.y < lo;
+   if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
+   // (from under the rain's top the curtains stand between the eye and the storm's base: they come before the band,
+   // else a ray that met the heavy base near by was used up first and the rain under it was not drawn)
+   let rainFirst = ro.y < R.vol2.z - 20.0;
+-  if (rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
++  if (rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }${fx > 1 ? `
++  if (rainFirst && r.T > 0.01) { fxColumns(&r, ro, rd, maxd); }` : ''}
+   // the band, in the volume: N steps, finer near, from where the ray enters it
+   {
+     let t0 = band.x; let t1 = min(band.y, nearEnd);
+@@ -693,7 +877,8 @@ const MAXD = 46000.0;
+     r.C += skinAcc * (mix(0.84, 1.20, bump) - 1.0);
+   }
+   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
+-  if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
++  if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }${fx > 1 ? `
++  if (!rainFirst && r.T > 0.01) { fxColumns(&r, ro, rd, maxd); }` : ''}
+   // beyond the volume: the far sky from the seed map, 3-6 steps (the knob)
+   {
+     // (through the band of every seed in the sky: their bases follow the land, higher and lower than near the window)
+@@ -728,7 +913,7 @@ const MAXD = 46000.0;
+ // The clouds' shadow on the land from the body: for each texel, the light left toward the sun from the height the
+ // readers project to (cloudShadow in common.js: the band's floor), read once from the volume's own optical depth; beyond
+ // the volume from the seed map's columns. All of it each frame (one read a texel).
+-const volShadow = () => /* wgsl */`
++const volShadow = (fx = 0) => /* wgsl */`
+ ${FRAME}
+ @group(1) @binding(0) var tV : texture_3d<f32>;
+ @group(1) @binding(1) var tM : texture_2d<f32>;
+@@ -737,7 +922,7 @@ ${FRAME}
+ @group(1) @binding(4) var sLin : sampler;
+ @group(1) @binding(5) var sRep : sampler;
+ @group(2) @binding(0) var tMarch : texture_2d_array<f32>;
+-${CLOUD_RU}
++${fx ? CLOUD_RU_FX : CLOUD_RU}
+ @group(2) @binding(1) var<uniform> R : RU;
+ ${VOL_FIELD}
+ struct SOut { @builtin(position) pos : vec4f }
+@@ -763,9 +948,18 @@ struct ShOut { @location(2) shade : vec4f }
+   // (a cloud lets a share of the light through, scattered: under a sky that is mostly cloud the land in shade keeps a
+   // soft light with a direction to it, and the patches of sun move over it; black shade made the whole land flat grey)
+   // (the stored depth is the light's own, thinner than the cloud looks: see LIGHT_THIN)
+-  let T = mix(${SHADE_FLOOR}, 1.0, exp(-1.4 * od));
++  ${fx ? 'var' : 'let'} T = mix(${SHADE_FLOOR}, 1.0, exp(-1.4 * od));${fx ? `
++  // (under a reaction that darkens the sky the land is dimmer still: a storm's dusk, the Gather's shade. Those that
++  // stand, a disc or a wheel; not a ring of light that crosses the sky in two seconds)
++  for (var i = 0; i < ${FX_SLOTS}; i++) {
++    let a = R.fx[i * ${FX_VEC}]; let dk = R.fx[i * ${FX_VEC} + 3].a; let form = i32(R.fx[i * ${FX_VEC} + 1].x);
++    if (a.z <= 0.0 || dk <= 0.0 || (form != 0 && form != 3)) { continue; }
++    T *= 1.0 - 0.8 * min(dk, 1.0) * (1.0 - smoothstep(0.45 * a.z, 0.9 * a.z, distance(xz, a.xy)));
++  }` : ''}
+   o.shade = vec4f(T, T, T, 1.0);
+   return o;
+ }
+ `;
+ export const VOL_MARCH = volMarch(), VOL_SHADOW = volShadow();
++// (the reacting march, bound only while a power's reaction is live in the sky, and its lighter form: see volMarch)
++export const VOL_MARCH_FX = volMarch(2), VOL_MARCH_FX_LITE = volMarch(1), VOL_SHADOW_FX = volShadow(1);
+diff --git a/src/main.js b/src/main.js
+index cd707a1..7839de8 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -21,6 +21,7 @@ import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSe
+ import { Folk } from './game/folk.js';
+ import { HazeFloor } from './game/air.js';
+ import { airAim } from './game/airaim.js';
++import { CloudFx } from './game/cloudfx.js';
+ import { FX_RING } from './game/sword.js';
+ import { clamp, smoothstep } from './core/math.js';
+ 
+@@ -103,6 +104,7 @@ let portalWait = 0;           // a moment after passing through a doorway of spa
+ const portalSide = [NaN, NaN], camSide = [NaN, NaN]; let portalGen = -1, camVia = -1, viaT = 0;
+ const airPoint = { on: false, cloud: false, x: 0, y: 0, z: 0, dist: 0 };      // (the aim in the air: game/airaim.js)
+ powers.air = airPoint; world.skyB = powers.skyB;     // (the aim in the air, and the sky brush the clouds read: air-aim)
++const cloudFx = new CloudFx(); world.cloudFx = cloudFx;     // (the clouds' reactions to the powers: game/cloudfx.js; the engine reads them from the world)
+ const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpeed: undefined, speed: 0, altitude: 0 };   // (the player as the camera follows them meanwhile)
+ // What the folk are told of the player's leaps through space, on the frame of one: how ('blink', 'portal'; '' none)
+ // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
+@@ -521,6 +523,7 @@ function frame(t, interval) {
+   const swordOn = input.sel === SWORD || sword.held;
+   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
+   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
++  cloudFx.update(dt, powers, world, map, engine, player, camera);     // (what the sky does in answer: right after the powers, before the blink's move and the frame)
+   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
+   // Sword's light pipeline, made at load, draws it, so nothing new is made)
+   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
+@@ -777,7 +780,7 @@ document.addEventListener('visibilitychange', () => {
+ });
+ 
+ // For automated checks during development.
+-window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
++window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint, cloudFx };
+ 
+ shell.showStart(AVAILABLE);
+ if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

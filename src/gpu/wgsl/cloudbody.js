@@ -29,6 +29,10 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 //      how far the volume's floor lies under the clouds' ground, m)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
+// How far from the black hole the clouds are wound in and swallowed, m (the engine's mark of it is as wide). It was
+// 2400 m of winding and a burn 1600 m wide: the whole near sky dragged round and emptied (the owner, 2026-12-06:
+// "the clouds get pulled all over the sky by the gravity one"). Cloud beyond this is not touched.
+export const HOLE_CLOUDS = 900;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m). (190 until build 810:
 // the owner asked for the clouds closer to the ground, "just lower on the map"; 110 until build 859: "increase the
 // density of the clouds and lower them"; 70 until build 874: "still horrible, make them denser and closer to the
@@ -284,12 +288,12 @@ fn lumpAt(q : vec3f) -> vec2f {
   let bh = U.extra[0];
   var holeK = 0.0;
   if (bh.w > 0.0) {
-    let rr = p - bh.xy; let dd = length(rr); let R = 2400.0;
+    let rr = p - bh.xy; let dd = length(rr); let R = ${HOLE_CLOUDS}.0;
     if (dd < R) {
       let fh = 1.0 - dd / R; let f2 = fh * fh * (3.0 - 2.0 * fh);
       let k = bh.w * smoothstep(0.0, 0.2, U.extra[1].z);
       let rn = rr / max(dd, 1.0);
-      horiz += (vec2f(-rn.y, rn.x) * 26.0 - rn * 18.0) * f2 * k;
+      horiz += (vec2f(-rn.y, rn.x) * 16.0 - rn * 14.0) * f2 * k;
       holeK = k * (1.0 - smoothstep(120.0, 600.0, dd));
     }
   }

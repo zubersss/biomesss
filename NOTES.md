@@ -3885,3 +3885,22 @@ for every other power): the look only.
   about 150 m across is a faint blot at this volume's 48 m cells and the seed map's 84 m texels: "small" stops
   there. (3) On this rig one picture run of five views takes 3 to 16 minutes by what else runs: a background
   command that waits on another run must be given a time limit long enough for both, or it is stopped mid-run.
+
+## The Gather no longer pulls the clouds all over the sky (2026-12-06, the owner: "the clouds get pulled all over the sky by the gravity one rn fix that")
+Record: `notes/clouds-small.md`, "Step A2"; test `tools/tests/cloud-gather.js`.
+- **What it was.** Not a wind: the engine's MARK for a gather (`engine._cloudEdits`, "a gather lifts the air too")
+  stamped cloud gathered over 350 + 9 r metres round the point (up to 800 m) at up to a fifth a second, and a full
+  mark is cloud from the base to 840 m over it that stands five minutes. Under small clouds that is a wall of
+  towers 1.5 km wide over the player a second after the Gather is pressed. The black hole wound every cloud within
+  2400 m round it (cells carried at 26 m/s smear) and emptied the sky within 1600 m for five minutes.
+- **What it is now** (the same marks, no new mechanism). The cloud within the Gather's reach on the clouds (300 to
+  800 m, by its area and might) goes from where it stands and ONE clump stands over the point, some 350 m across
+  and 500 m tall; beyond the reach nothing is touched; the clump follows the point; let go, it stays 8 s and the
+  place then heals: half way back to the ordinary clouds half a minute after, all but gone after a minute and a
+  half. The black hole's reach on the clouds is 900 m (the winding and the mark alike) and its sky heals the same
+  way. The Mist aimed at the sky keeps the wide mark (it breeds cloud): `world.skyMist`, one line in `main.js`.
+- **Not done here**: the clouds within the reach thin away where they stand, they do not travel to the point (that
+  needs the bodies of step B); a Lift's, a Crush's and a Slam's marks are as wide as they were.
+- **Lesson for tests of the marks.** The engine counts a thirtieth of a second for the marks per DRAWN frame
+  (`world.dt`), and a test that draws one frame in six steps stamps and heals at a sixth of the game's pace:
+  `cloud-gather.js` makes each drawn frame count for the steps since the last.
