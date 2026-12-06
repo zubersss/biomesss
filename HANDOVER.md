@@ -2,7 +2,7 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-06, later): the iPhone without "the share thing": one swipe up (this build)
+## NOW (2026-12-06, later): the iPhone without "the share thing": one swipe up (build 857 in the main link, f4c1ca4)
 - The owner, on build 855: "Your doing too much for the iPhone just make it full screen without the share thing".
   Keep iPhone work small and say little about it. The Share / Add to Home Screen tip is gone (the home-screen meta tags
   stay, silently: opened from an icon it is still truly full screen).
