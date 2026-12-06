@@ -300,6 +300,8 @@ export function generate(v, seed, progress, info) {
   // slopes over its wide cells, so it starts lower)
   const rs0 = coarse ? 0.3 : 0.5, rs1 = coarse ? 0.62 : 0.95;
   const lone = 0.07, oneOver = 1 / (2 * cell), GF = {}, GFL = [GF];
+  // (is the city anywhere near this view: only then is each cell asked about it)
+  const cityNear = !!W.city && x0v < W.city.x + 580 && x1v > W.city.x - 580 && z0v < W.city.z + 580 && z1v > W.city.z - 580;
   // (a cell at a time, in a function of its own: the compiler does better with it than with one loop as long as this)
   const paintCell = (i, j, z, jm, jp) => {
       const x = X0 + (i + 0.5) * cell, k = j * n + i, im = i > 0 ? i - 1 : i, ip = i < n - 1 ? i + 1 : i;
@@ -376,15 +378,28 @@ export function generate(v, seed, progress, info) {
       if (marsh > 0) reed = Math.max(reed, marsh * 0.75 * smooth(0.25, -0.05, h - vlA[k] + 0.12) * (water > 0.4 ? 0 : 1));
       if (bankC > 0) reed = Math.max(reed, bankC * 0.45 * smooth(-0.15, 0.25, fbm(lx / 27, lz / 27, 2, seed + 115)));
       // shrubs and dry scrub about rock, scrub thinly over the badlands
-      const shrub = about > 0 ? about * smooth(0.0, 0.3, patch + 0.1) * off : 0;
-      const scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
+      let shrub = about > 0 ? about * smooth(0.0, 0.3, patch + 0.1) * off : 0;
+      let scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
+      // ---- the city: nothing tall grows in its streets and yards and the ground there is trodden pale; its fields
+      // and common are clear of trees, reeds and flowers and kept short. (The streets, yards and crops themselves are
+      // laid over this as rows by villages.js; the game keeps grass off only the nearest 64 rows, and a city has more
+      // than that near the eye, so the grass has to be gone from the map itself.) Heights are not touched.
+      let cityBuilt = 0, cityKeep = 1;
+      if (cityNear) {
+        const cy = W.cityAt(x, z);
+        if (cy) {
+          cityBuilt = cy[0]; cityKeep = 1 - cy[1];
+          grass *= 1 - 0.94 * cy[1]; thorn *= cityKeep; pine *= cityKeep; reed *= cityKeep; shrub *= cityKeep; scrub *= cityKeep;
+          if (water <= 0) gravel = Math.max(gravel, 0.62 * cityBuilt);
+        }
+      }
       // ---- the water table: wet swales, pond and lake shores (by how little they stand above the water), the
       // floodplain, the creeks' banks; dry crests, drier still in the badlands
       let wet = water > 0 ? 1 : Math.max(0.05, h - pondL[k] < 1.2 ? 0.75 * smooth(1.2, 0.15, h - pondL[k]) : 0, mid[k] < -0.05 ? 0.45 * smooth(0.05, 0.35, -mid[k]) * (1 - vm) : 0, 0.5 * vm, 0.35 * cv, 0.5 * foot, marsh * 0.95,
         rd < Infinity ? 0.8 * smooth(rh + 60, rh + 8, rd) : 0, cd < Infinity ? Math.max(0.85 * smooth(1.5, 0.2, above) * smooth(25, 5, cd), inBed) : 0) * (water > 0 ? 1 : 1 - 0.6 * e);
       // ---- what the creek's bed takes away, and gives (pebbles)
       grass *= 1 - inBed; gravel = Math.max(gravel, 0.75 * inBed);
-      let bl = bloomHere; if (cd < Infinity) bl *= smooth(ckHalf - 0.2, ckHalf + 1.8, cd);
+      let bl = bloomHere * cityKeep; if (cd < Infinity) bl *= smooth(ckHalf - 0.2, ckHalf + 1.8, cd);
       // sand: a thin skim on the shores and the river's banks (none on the creek's bed)
       let sand = shore * 0.12 * (1 - gravel);
       if (rd < Infinity && water <= 0) sand = Math.max(sand, 0.08 * smooth(rh - 1, rh + 2, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - smooth(0.15, 0.3, sl)), 0.16 * rbar * (1 - smooth(0.12, 0.25, sl)));
