@@ -4,7 +4,7 @@ import { VOL_COMMON } from './cloudbody.js';
 // marched along each line of sight at a quarter of the picture's size (VOL_MARCH, below), then settled over frames
 // into a history at half its size (CLOUD_RESOLVE: each frame's march takes one of the four half-size pixels under each
 // of its own, and starts at a different point along the ray, so the grain of a few steps averages away). Over them
-// thin altocumulus and cirrus (highLayers). Everything drawn afterwards reads the result from the frame's bind group
+// thin cirrus (highLayers). Everything drawn afterwards reads the result from the frame's bind group
 // (see cloudsOver in common.js), and so does the sky.
 //
 // The frame's sky slots (F.sky, written by the engine):
@@ -58,57 +58,48 @@ fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80
 fn lum3(c : vec3f) -> f32 { return dot(c, vec3f(0.30, 0.59, 0.11)); }
 `;
 const HIGH_LAYERS = /* wgsl */`
-// The high layers, thin sheets far over the heaped clouds, laid behind everything else (two reads each, once per
-// ray): altocumulus in flocks some 3 km over the heaped clouds' base, cirrus in streaks along the wind at 7 km.
-// Both are thicker in the cloudier weather systems and drift faster than the clouds below (each read moved by the
-// drift reduced by its own tile, R.drA..drC, so that none jumps when the drift is wrapped).
+// The high layer, far over the heaped clouds and laid behind everything else: cirrus in long soft streaks along the
+// wind at 7 km (two reads, once per ray that reaches the sky), thicker in the cloudier weather systems, drifting
+// faster than the clouds below (each read moved by the drift reduced by its own tile, R.drB, R.drC, so that none jumps
+// when the drift is wrapped). (Until build 875 there were altocumulus flocks at 3 km too, and the cirrus was finer:
+// at the phone's size both came out as flecks, which the owner saw as crumbs in the blue. Now a soft veil or nothing.)
 fn highLayers(r : ptr<function, Ray>) {
   let ro = (*r).o; let rd = (*r).d;
   if (rd.y <= 0.004) { return; }
+  let H = F.sky[3].x + 6800.0;
+  if (ro.y >= H) { return; }
+  let t = (H - ro.y) / rd.y;
+  if (t > 70000.0) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
   let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
-  for (var k = 0; k < 2; k++) {
-    let H = F.sky[3].x + select(3200.0, 6800.0, k == 1);
-    if (ro.y >= H) { continue; }
-    let t = (H - ro.y) / rd.y;
-    if (t > 70000.0) { continue; }
-    let P = ro.xz + rd.xz * t + F.world.xy;
-    let lod = log2(max(t * (*r).pix / 48.0, 1.0));
-    let wm = textureSampleLevel(tWeather, sRep, (P - select(R.drA.zw, R.drB.zw, k == 1)) / (WTILE * 1.3) + vec2f(0.37, 0.61) * f32(k + 1), 1.0 + lod * 0.5);
-    var a = 0.0;
-    if (k == 0) {
-      let cov = clamp(F.sky[2].z * 0.6 + (wm.b - 0.5) * 1.3 + (wm.g - 0.5) * 0.5 - 0.12, 0.0, 1.0);
-      let wp = P - R.drB.xy;
-      let s = textureSampleLevel(tShape, sRep, vec3f(wp.x / 2600.0, 0.5, wp.y / 2600.0), lod);
-      a = remap01(s.r * (0.55 + 0.45 * s.b), 1.0 - cov * 0.8, 1.0) * 0.9;
-    } else {
-      let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
-      let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
-      let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 1500.0, 0.3), lod);
-      a = smoothstep(1.0 - cov, 1.05, n.a * 0.65 + n.r * 0.35) * 0.5;
-    }
-    // (seen edge on near the horizon a thin sheet is all haze)
-    a *= smoothstep(0.004, 0.05, rd.y);
-    if (a < 0.002) { continue; }
-    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * select(0.75, 0.6, k == 1) + (*r).ambTop * 0.9;
-    let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
-    let dA = (*r).T * a;
-    (*r).C += dA * mix(L, (*r).air, amt);
-    if ((*r).d0 < 0.0) { (*r).d0 = t; }
-    (*r).dsum += t * dA; (*r).wsum += dA;
-    (*r).T *= 1.0 - a;
-  }
+  let P = ro.xz + rd.xz * t + F.world.xy;
+  // (read two sizes coarser than the picture could hold: streaks, no flecks)
+  let lod = log2(max(t * (*r).pix / 48.0, 1.0)) + 2.0;
+  let wm = textureSampleLevel(tWeather, sRep, (P - R.drB.zw) / (WTILE * 1.3) + vec2f(0.74, 1.22), 2.0 + lod * 0.5);
+  let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
+  let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
+  let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 3000.0, 0.3), lod);
+  // (seen edge on near the horizon a thin sheet is all haze)
+  let a = smoothstep(1.0 - cov, 1.25, n.a * 0.65 + n.r * 0.35) * 0.4 * smoothstep(0.004, 0.05, rd.y);
+  if (a < 0.002) { return; }
+  let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * 0.6 + (*r).ambTop * 0.9;
+  let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+  let dA = (*r).T * a;
+  (*r).C += dA * mix(L, (*r).air, amt);
+  if ((*r).d0 < 0.0) { (*r).d0 = t; }
+  (*r).dsum += t * dA; (*r).wsum += dA;
+  (*r).T *= 1.0 - a;
 }
 
 `;
 
 // Settles each frame's march into the history, at half the size of the main picture: what was there, moved to where
 // it is seen now (by the camera's last matrix and the window's last place in the world), held within what the new
-// march finds around the pixel, and blended with it. Each frame's march stands for one of the four half-size
-// pixels in each of its own: that one takes the new march; the other three keep their history, drawn slowly toward
-// the march read smoothly between its pixels (and take that alone where there is no history). Each pixel counts the
-// marches it holds (layer 1 .w, up to 16): a pixel with few takes a new one at 1/(n+1), so that after a turn or a
-// jump the clouds are sharp in four frames, not thirty. Cloud lit by lightning (layer 1 .z, from the march) follows
+// march finds around the pixel, and blended with it. Each frame's march goes through one of the four half-size
+// pixels in each of its own, another each frame; every pixel takes the march read under a small blur at its own
+// place (see `cur`), a tenth of it once its history is full. Each pixel counts the frames it holds (layer 1 .w, up
+// to 16): a pixel with few takes a new one at 1/(n+1), so that after a turn or a jump the clouds are settled in a
+// few frames, not thirty. Cloud lit by lightning (layer 1 .z, from the march) follows
 // the march faster, so that a flash lights all four pixels of a block together, not one in four (a checker). Also: the clouds' shadow on the land, made fresh
 // each frame in layer 2.
 export const CLOUD_RESOLVE = /* wgsl */`
@@ -126,33 +117,49 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) a : vec4f, @location(
 struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
 @fragment fn fs(v : SOut) -> ROut {
   let hp = vec2i(v.pos.xy);
-  let qp = hp / 2;
   let mx = vec2i(R.size.zw) - 1;
-  let own = all(hp - qp * 2 == vec2i(R.sub.xy));
-  // the march read smoothly at this pixel from its four nearest samples (which stand at 2 q + sub + 0.5 in half-size
-  // pixels), and the range they span: the history is held within it (a little widened), so that the bounds change
-  // smoothly from pixel to pixel and do not show the march's own squares
-  // (for the pixel the march took this frame the smooth read is exactly its own sample: f falls on it)
+  // the march's four nearest samples round this pixel (they stand at 2 q + sub + 0.5 in half-size pixels: f is the
+  // pixel's place among them)
   let f = (vec2f(hp) - R.sub.xy) * 0.5;
   let q0 = vec2i(floor(f)); let w = f - floor(f);
   let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
   let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
   let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
   let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
-  let cur = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
+  var o : ROut;
   let msz = vec2f(textureDimensions(tMarch).xy);
-  let curD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
-  var o : ROut; o.light = cur; o.depth = vec4f(curD.xyz, select(0.0, 1.0, own));
-  if (R.shift.w < 0.5) { return o; }
-  // (the box the history is held in: the least and greatest of the nine march samples round the pixel (the four
-  // nearest and the ring beyond them on the far side), a plain box: a rim's history no longer collapses onto one
-  // frame's grain when its few nearest samples happen to agree)
+  if (R.shift.w < 0.5) {
+    // (no history yet: the march alone, read smoothly between its four nearest samples)
+    o.light = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
+    o.depth = vec4f(textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0).xyz, 1.0);
+    return o;
+  }
+  // the ring beyond the four nearest samples on the side the pixel is nearer to: nine samples in all, three by three
   let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
   let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
   let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
   let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
   let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
   let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  // What this frame's march gives the pixel: the nine samples under a small blur (each way: a half for a sample within
+  // half a march pixel, falling to nothing at one and a half), not the nearest four alone. A march of few steps is
+  // grainy from one pixel to the next (each ray starts at another point of its first step), and the grain is all in
+  // the finest pattern the march can hold, which this blur takes out; the history then has little left to settle, so
+  // a turning or flying view is as smooth as a still one. The clouds come out a march pixel softer; the land's
+  // outline against them stays sharp, since every point of the picture is laid in front of or behind the cloud by its
+  // own distance (cloudsBetween).
+  let wx = vec3f(min(0.5, 0.75 - 0.5 * w.x), min(0.5, 0.25 + 0.5 * w.x), 0.5 * abs(w.x - 0.5));
+  let wy = vec3f(min(0.5, 0.75 - 0.5 * w.y), min(0.5, 0.25 + 0.5 * w.y), 0.5 * abs(w.y - 0.5));
+  let cur = (a00 * wx.x + a10 * wx.y + b0 * wx.z) * wy.x + (a01 * wx.x + a11 * wx.y + b1 * wx.z) * wy.y + (b2 * wx.x + b3 * wx.y + b4 * wx.z) * wy.z;
+  // (the distances under the same blur: four smooth reads half a march pixel to each side)
+  let fc = f + 0.5; let cLo = vec2f(0.5); let cHi = R.size.zw - 0.5;
+  let curD = 0.25 * (textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
+                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
+                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, 0.5), cLo, cHi) / msz, 1, 0.0)
+                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, 0.5), cLo, cHi) / msz, 1, 0.0));
+  o.light = cur; o.depth = vec4f(curD.xyz, 1.0);
+  // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
+  // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
   let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
   let pad = (hi - lo) * 0.2 + 0.004;
@@ -171,15 +178,15 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
   let h = clamp(h0, lo - pad, hi + pad);
-  // (the marches the history holds)
+  // (the frames the history holds, up to 16: a pixel with few takes the new one at 1/(n+1), a plain mean, so that
+  // after a turn or a jump the clouds are settled in a few frames)
   let n = hd.w;
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   let dyn = curD.z;
-  let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn);
-  let k = clamp(select(mix(0.03, 0.35, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
+  let k = clamp(max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn) + moved * 0.02, 0.0, 1.0);
   o.light = mix(h, cur, k);
-  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 16.0), own));
+  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
   return o;
 }
 `;
@@ -367,73 +374,112 @@ fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
   let ab = s.zw - s.xy; let tt = clamp(dot(q - s.xy, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
   return 1.0 - k.y * (1.0 - smoothstep(k.x, k.x + 6.0, distance(q, s.xy + ab * tt)));
 }
-// One step in the band: the volume, carved at its rims. (back: how far behind the sample the step began, m)
-fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, back : f32) {
+// A solid body is drawn by its skin. The eye sees only the first ten or twenty metres of a dense cloud, and the light
+// there falls off fast with depth; a step's one sample fell anywhere in the step, mostly deep inside, where the body is
+// dark: so each pixel took the light of another depth and the body's face was sand (worst at the phone's 10 steps, and
+// the history hides it only while the view holds still). So, where a sample finds itself inside a body (its carved
+// field over SKIN), the place where the ray went in is found between the sample before and this one (the stretch
+// halved up to three times, one read of the volume each, then the crossing taken on the straight line between its
+// ends), and the body is lit as it is THERE, whatever the sample's own depth: the same light in every frame and from
+// pixel to pixel. Thin cloud (under SKIN: a rim, a wisp) is still summed along the ray, but one sample of it stands for
+// no more than RIM_LEN of the ray (a long step used to make a faint fringe solid).
+const SKIN = 0.36; const RIM_LEN = 90.0;
+// (what the band's last sample found: where along the ray (under 0: nothing known), its carved field, its depths
+// toward the sun and from above)
+var<private> pT : f32 = -1.0;
+var<private> pG : f32 = 0.0;
+var<private> pOd : vec2f = vec2f(0.0);
+// The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
+// of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
+// flying through one passes lumps and gaps. Faded to nothing where a step (ds) is far longer than the lumps: carved by
+// a few far-apart samples, a rim would only sparkle from frame to frame. y: how much is carved there.
+fn carved(f : f32, odK : f32, n : f32, ds : f32, nearEye : f32) -> vec2f {
+  // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
+  // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
+  let odE = odK * (0.07 / max(R.vol.w, 0.01));
+  let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
+  // (more at the tops, where the light from above is least dimmed: cauliflower)
+  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds));
+  return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - er * (1.0 - n), er);
+}
+fn lanes(q : vec2f) -> f32 { return cutLane(q, R.cut[0], R.shd.xy) * cutLane(q, R.cut[1], R.shd.zw); }
+// One step in the band: the volume, carved at its rims. (tStart: where along the ray the step began, m)
+fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let p = (*r).o + (*r).d * t;
   let near = 1.0 - boxFar(p.xz);
-  if (near <= 0.0) { return; }
+  if (near <= 0.0) { pT = -1.0; return; }
   let v = volAt(p);
   let f = v.r * 2.0; let murk = v.g;
-  if (f < 0.01 && murk < 0.004) { return; }
-  var odS = v.b * OD_MAX; var odK = v.a * OD_MAX;
+  if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
   // dark grey through, its base near black)
   let heavy = smoothstep(1.05, 1.8, f);
-  odS += 4.0 * heavy; odK += 6.0 * heavy;
-  var d = 0.0; var cs = 0.0;
+  var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
+  var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
+  let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
+  // (the Sword's cuts: a clean slit along each, while it lives)
+  let cut = R.shd.y + R.shd.w > 0.0;
   if (f >= 0.01) {
-    // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
-    // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
-    let odE = odK * (0.07 / max(R.vol.w, 0.01));
-    let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
-    // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
-    // so that flying through one passes lumps and gaps
-    // (more at the tops, where the light from above is least dimmed: cauliflower)
-    // (and faded to nothing where a step is far longer than the lumps: carved by a few far-apart samples, a rim would
-    // only sparkle from frame to frame; prefiltered there instead, below)
-    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds));
-    let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
-    var n = 0.5;
+    let er = carved(f, odK, 0.5, ds, 0.0).y;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
       let foot = max(ds, t * (*r).pix);
-      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)));
+      // (round an eye inside a cloud the lumps are big and soft: fine ones, met by a few samples, were a wall of dots)
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)) + 1.5 * nearEye);
       n = dn.r * 0.6 + dn.g * 0.4;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
-    let carve = er * (1.0 - n);
+    g = carved(f, odK, n, ds, nearEye).x;
+    if (cut) { g *= lanes(p.xz); }
     let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    d = smoothstep(0.12 - wd, 0.42 + wd, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
+    d = smoothstep(0.12 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
     cs = smoothstep(0.0, 0.5, er) * 0.5;
   }
-  // (the Sword's cuts: a clean slit along each, while it lives)
-  if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
   // (CLOUD_NEAR, R.slab.y, raises that cap: 0 the old ghost, 0.5 twice as dense, 1 none)
   let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.004 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
-  // A long step that meets a solid body, with most of the ray still unspent: the picture gets this one sample's
-  // light, and the sample fell anywhere in the step, mostly deep inside where the body is dark. What the eye sees of
-  // such a body is its skin, where the ray goes in. So the light is taken from nearer there: the stretch back to the
-  // step's start is halved once or twice toward the body's edge (one read of the volume each), and the depths of the
-  // innermost spot known to be inside are used. Without it a dense body was dimmer the fewer the steps, and its face
-  // was grain that crawled (the phone marches 10 to 12 steps); the body's shape and how solid it is are not touched.
-  if (back > 40.0 && sigC * ds > 0.9 && (*r).T > 0.3) {
-    var bIn = 0.0; var bOut = back;
-    let nb = select(1, 2, back > 120.0);
-    for (var k = 0; k < nb; k++) {
-      let bm = 0.5 * (bIn + bOut);
-      let vm = volAt(p - (*r).d * bm);
-      if (vm.r > 0.15) { bIn = bm; odS = vm.b * OD_MAX + 4.0 * heavy; odK = vm.a * OD_MAX + 6.0 * heavy; } else { bOut = bm; }
+  var tS = t; var dsS = ds;
+  let rawOd = vec2f(odS, odK);
+  if (g >= SKIN && sigC * ds > 1.2) {
+    // a solid body: lit at its skin (see SKIN)
+    if (pG >= SKIN && pT >= 0.0) {
+      // (the sample before was inside it already: what is left of the ray takes the same skin's light)
+      tS = pT; odS = pOd.x; odK = pOd.y;
+    } else if ((*r).T > 0.08) {
+      var tA = pT; var gA = pG; var odA = pOd; var known = pT >= 0.0;
+      if (!known) { tA = tStart; gA = 0.0; }
+      var tB = t; var gB = g; var odB = rawOd;
+      for (var k = 0; k < 3; k++) {
+        if (known && tB - tA < 56.0) { break; }
+        let tm = 0.5 * (tA + tB);
+        let pm = (*r).o + (*r).d * tm;
+        let vm = volAt(pm);
+        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);
+        let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+        var gm = carved(fm, om.y, n, ds, nearEye).x;
+        if (cut) { gm *= lanes(pm.xz); }
+        if (gm >= SKIN) { tB = tm; gB = gm; odB = om; } else { tA = tm; gA = gm; odA = om; known = true; }
+      }
+      let sk = select(1.0, clamp((SKIN - gA) / max(gB - gA, 1e-3), 0.0, 1.0), known);
+      tS = mix(tA, tB, sk);
+      let od = mix(select(odB, odA, known), odB, sk);
+      odS = od.x; odK = od.y;
     }
+    pT = tS; pG = SKIN; pOd = vec2f(odS, odK);
+    dsS = max(ds, 60.0);
+  } else {
+    pT = t; pG = g; pOd = rawOd;
+    if (g < SKIN) { dsS = min(ds, RIM_LEN); }
   }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
+  let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
-  skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, p.y - R.vol2.z);
-  shade(r, p, t, ds, sigC, sigS, odS, odK);
+  skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
+  shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
 }
 // One step of the far sky: the seed map's column.
 fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
@@ -558,11 +604,12 @@ const MAXD = 46000.0;
     if (len > 1.0 && r.T > 0.01) {
       let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
       var prev = t0;
+      pT = -1.0;
       for (var i = 0; i < N; i++) {
         let xf = (f32(i) + 1.0) / f32(N);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
-        bandStep(&r, prev + ds * jit, ds, ds * jit);
+        bandStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
         if (r.T < 0.01) { break; }
       }

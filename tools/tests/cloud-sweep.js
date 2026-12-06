@@ -7,9 +7,12 @@
 //        900 s, so the start has another sky over it (a clearer or a cloudier one)
 //   shots=h (the start, a little over the horizon), p (as play starts: pitch +0.22), u (looking up), s (toward the sun),
 //        fNNN (flying NNN m over the ground, level), aNNN (the same, looking down), x:z (standing at that spot of the
-//        window, looking where the start looks)
+//        window, looking where the start looks), mNNN (flying NNN m up, level, the camera turning 1.1 degrees and going
+//        forward 1.5 m every frame, as a player does: the history hides grain only while the view holds still),
+//        iNNN (flying NNN m up inside the nearest cloud there is at that height)
 //   frames=16   frames drawn before each picture (the clouds' picture settles over about that many)
 //   cost=N      also the GPU's own stopwatch over N drawn frames in each view: the march, the history, the body
+//   levels=1    the cost at each of the governor's four cloud levels in turn (the pictures stay at the address' level)
 //   sun=deg     the sun put that many degrees over the horizon (a morning or evening light: g.setSun)
 //   heap=0.84&deck=0.76:1.06&swing=1.15   the seeds' own figures (gpu/cloudseeds.js: heapMax, deck, swing)
 //   cloudy=x    the day's cloudiness held at x (the weather's clock turns it between about 0.30 and 0.54 in the
@@ -60,11 +63,32 @@ const stats = async () => {
   return { sun: +(T / n).toFixed(3), shaded: +(dark / n).toFixed(3), covered: +(cloudy / n).toFixed(3), base: Math.round(E.cloudBase), band: E.cloudBand.map(Math.round), seedLowHigh: [Math.round(s.lowest), Math.round(s.highest)], cloudsGround: Math.round(E.groundMean), startGround: Math.round(g.map.solidAt(sx, sz)) };
 };
 const stand = async (x, z, yaw, pitch) => { await h.stand(x, z, yaw, pitch, 7); await h.run(2); };
-const fly = async (H, yaw, pitch) => {
-  h.look(sx, sz, yaw, pitch, 24);
-  g.player.y = g.map.solidAt(sx, sz) + H; g.player.vy = 0; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true;
+const fly = async (H, yaw, pitch, px = sx, pz = sz) => {
+  h.look(px, pz, yaw, pitch, 24);
+  g.player.y = g.map.solidAt(px, pz) + H; g.player.vy = 0; g.player.onGround = false; if ('flying' in g.player) g.player.flying = true;
   g.camera._fx = undefined; g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
   await h.run(2);
+};
+// The camera turned and carried forward a little on every drawn frame (see mNNN), while `moving`.
+let moving = false, seenFrame = -1;
+const mover = () => { const n = g.gpu.framesShown || 0;
+  if (moving && n !== seenFrame) { seenFrame = n; g.camera.yaw += 0.02; g.player.yaw = g.camera.yaw; g.player.x += Math.sin(g.camera.yaw) * 1.5; g.player.z -= Math.cos(g.camera.yaw) * 1.5; g.player.vx = g.player.vy = g.player.vz = 0; }
+  if (mover.on) requestAnimationFrame(mover); };
+mover.on = true; requestAnimationFrame(mover);
+// The nearest spot to the start whose column holds cloud at H m over the start's ground (from the body itself).
+const cloudSpot = async H => {
+  const d = await read(), cp = E._cpData, y0 = cp[4], y = g.map.solidAt(sx, sz) + H;
+  const k = Math.min(L - 1, Math.max(0, Math.floor(volW(y, y0) * L))), half = g.map.size / 2;
+  let best = null, bd = 1e9;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    if (d[((k * N + j) * N + i) * 4] < 120) continue;
+    // (cell i holds the drifting frame's point (i + 0.5) * 48: put nearest the window's middle, as the body does)
+    let x = (i + 0.5) * 48 - cp[0] - half, z = (j + 0.5) * 48 - cp[1] - half;
+    x -= 6144 * Math.floor(x / 6144 + 0.5); z -= 6144 * Math.floor(z / 6144 + 0.5); x += half; z += half;
+    if (x < 200 || z < 200 || x > g.map.size - 200 || z > g.map.size - 200) continue;
+    const dd = Math.hypot(x - sx, z - sz); if (dd < bd) { bd = dd; best = [x, z]; }
+  }
+  return best;
 };
 // the GPU's stopwatch over n drawn frames (mean ms of the cloud passes; the body's stage runs on the simulation's steps)
 const T = E.timer, names = T ? T.names || [] : [];
@@ -81,7 +105,14 @@ if (!prm.get('whole')) for (const st of ['sand and snow', 'ground state', 'water
 const out = {}; const T0 = performance.now();
 { const gr = g.map.ground, a = []; for (let k = 0; k < gr.length; k += 37) a.push(gr[k]); a.sort((x, y) => x - y);
   const q = fr => Math.round(a[Math.min(a.length - 1, Math.floor(fr * a.length))]);
-  out.land = { cloudsGround: Math.round(E.groundMean), p10: q(0.1), p50: q(0.5), p90: q(0.9), p99: q(0.99), max: q(1), size: g.map.size, sea: g.map.meta.seaLevel }; }
+  out.land = { cloudsGround: Math.round(E.groundMean), p10: q(0.1), p50: q(0.5), p90: q(0.9), p99: q(0.99), max: q(1), size: g.map.size, sea: g.map.meta.seaLevel };
+  // (the whole world's land against the clouds' ground, in blocks of about 670 m: how far a base fixed for the world
+  // stands off the land elsewhere)
+  const W = g.map.world, cg = E.cloudGround;
+  if (W && W.coarse) { const n = W.coarse.n, cf = new Float32Array(W.coarse.data.buffer, W.coarse.data.byteOffset, n * n * 4), sea = g.map.meta.seaLevel || 0, st = Math.max(1, Math.round(n / 32)), b = [];
+    for (let j = 0; j + st <= n; j += st) for (let i = 0; i + st <= n; i += st) { let m = 0, c = 0; for (let v = 0; v < st; v += 2) for (let u = 0; u < st; u += 2) { m += Math.max(cf[((j + v) * n + i + u) * 4], sea); c++; } b.push(m / c - E.groundMean); }
+    b.sort((x, y) => x - y); const qb = fr => Math.round(b[Math.min(b.length - 1, Math.floor(fr * b.length))]);
+    out.world = { size: W.size, spread: Math.round(cg.spread || 0), follows: +(cg.k || 0).toFixed(2), blocks: { min: qb(0), p05: qb(0.05), p25: qb(0.25), p50: qb(0.5), p75: qb(0.75), p95: qb(0.95), max: qb(1) } }; } }
 for (const [b, x, c, nr, tm, ck] of sets) {
   const name = [b, x, c, nr, tm].join('_') + (ck >= 0 ? '_t' + ck : '');
   if (ck >= 0 && E.cloudSeeds) E.cloudSeeds.clock = ck;
@@ -98,12 +129,16 @@ for (const [b, x, c, nr, tm, ck] of sets) {
     else if (s === 's') await stand(sx, sz, sunYaw + 0.35, -0.08);
     else if (s[0] === 'f') await fly(+s.slice(1), yaw0, 0.05);
     else if (s[0] === 'a') await fly(+s.slice(1), yaw0, 0.45);
+    else if (s[0] === 'm') { await fly(+s.slice(1), yaw0 - 0.02 * (frames + 2), 0.05); moving = true; }
+    else if (s[0] === 'i') { const c = await cloudSpot(+s.slice(1)); o['in ' + s] = c ? c.map(Math.round) : 'no cloud at that height'; if (!c) continue; await fly(+s.slice(1), yaw0, 0.05, c[0], c[1]); }
     else if (s.includes(':')) { const [px, pz] = s.split(':').map(Number); await stand(px, pz, yaw0, -0.05); }
     else continue;
     hold(); await h.show(frames); await h.shot(name + '-' + s.replace(':', '_'));
     for (let k = 1; k <= flick; k++) { await h.show(2); await h.shot(name + '-' + s.replace(':', '_') + '-k' + k); }
-    if (costN) o['cost ' + s] = await cost(costN);
+    moving = false;
+    if (costN && !prm.get('levels')) o['cost ' + s] = await cost(costN);
+    if (costN && prm.get('levels')) { const q0 = E.cloudQuality; for (let l = 0; l < 4; l++) { E.cloudQuality = l; await h.show(2); o['cost ' + s + ' level ' + l] = await cost(costN); } E.cloudQuality = q0; }
   }
 }
-cl.cover = cover0; cl.thick = thick0; buf.destroy(); sim.off.clear(); out.secs = Math.round((performance.now() - T0) / 1000);
+mover.on = false; cl.cover = cover0; cl.thick = thick0; buf.destroy(); sim.off.clear(); out.secs = Math.round((performance.now() - T0) / 1000);
 return out;
