@@ -11924,6 +11924,7 @@ var VOL_UNDER = 120;
 var SEEDMAP_N = 256;
 var OD_MAX = 8;
 var CP_FLOATS = 40;
+var HOLE_CLOUDS = 900;
 var CLOUD_BASE = 70;
 var CLOUD_EXT = 0.16;
 var LIGHT_THIN = 0.15;
@@ -12152,12 +12153,12 @@ fn lumpAt(q : vec3f) -> vec2f {
   let bh = U.extra[0];
   var holeK = 0.0;
   if (bh.w > 0.0) {
-    let rr = p - bh.xy; let dd = length(rr); let R = 2400.0;
+    let rr = p - bh.xy; let dd = length(rr); let R = ${HOLE_CLOUDS}.0;
     if (dd < R) {
       let fh = 1.0 - dd / R; let f2 = fh * fh * (3.0 - 2.0 * fh);
       let k = bh.w * smoothstep(0.0, 0.2, U.extra[1].z);
       let rn = rr / max(dd, 1.0);
-      horiz += (vec2f(-rn.y, rn.x) * 26.0 - rn * 18.0) * f2 * k;
+      horiz += (vec2f(-rn.y, rn.x) * 16.0 - rn * 14.0) * f2 * k;
       holeK = k * (1.0 - smoothstep(120.0, 600.0, dd));
     }
   }
@@ -27392,6 +27393,12 @@ var ss2 = (a, b, x) => {
 var EDIT_TAU = 300;
 var EDIT_LIN = 1200;
 var EDIT_TICK = 2;
+var GATHER_REACH = [260, 3.5, 300, 800];
+var GATHER_CLUMP = 320;
+var GATHER_FULL = 0.5;
+var GATHER_HEAL = 0.04;
+var GATHER_STAY = 8;
+var GATHER_MEND = 100;
 var STORMS = STORM_SLOTS2;
 var editBound = (b, keep, lose, add3) => {
   let v = b > 0 ? Math.max(0, b * keep - lose) : 0;
@@ -27726,6 +27733,7 @@ var Engine = class {
       ny: 0
     };
     this._editStamp = this._editStampAt.bind(this);
+    this._gath = { on: false, mx: 0, mz: 0, lx: 0, lz: 0, R: 0, hole: false, hx: 0, hz: 0, heal: [0, 1, 2, 3].map(() => ({ mx: 0, mz: 0, R: 0, left: 0, wait: 0 })), next: 0 };
     this._editCopy = [];
     for (let i = 0; i < 4; i++) this._editCopy.push([{ texture: this.editNew, origin: { x: 0, y: 0, z: 0 } }, { texture: this.editTex, origin: { x: 0, y: 0, z: 0 } }, [EDIT_N, EDIT_N, 1]]);
     const cn = this.cloudNoise;
@@ -28709,6 +28717,10 @@ var Engine = class {
     ed.run = false;
     ed.live = false;
     ed.has = false;
+    const G5 = this._gath;
+    G5.on = false;
+    G5.hole = false;
+    for (const m of G5.heal) m.left = 0;
     if (this.cloudSeeds) this.cloudSeeds.reset();
     this._volFresh = this.sim.steps + VOL_FRESH;
     this.cloudCuts.fill(0);
@@ -28729,7 +28741,8 @@ var Engine = class {
     ed.ox = wx - u[392];
     ed.oz = wz - u[393];
     const stamp = this._editStamp;
-    const skyB = scene2.world.skyB;
+    const skyB = scene2.world.skyB, G5 = this._gath;
+    let gOn = false, gx = 0, gz = 0, gr = 0, gs = 0, gm = 0;
     for (let i = 0; i < 9; i++) {
       const B2 = i === 8 ? skyB : b;
       if (!B2) continue;
@@ -28751,8 +28764,17 @@ var Engine = class {
         if (md > 2.5) {
           if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0);
           else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0);
-        } else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 6e-3 * s), 0);
-        else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);
+        } else if (md > 1.5) {
+          if (i === 8 && scene2.world.skyMist) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 6e-3 * s), 0);
+          else {
+            gOn = true;
+            gx = x;
+            gz = z;
+            gr = r;
+            gs = s;
+            gm = Math.min(1, Math.max(0, last));
+          }
+        } else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);
       } else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(400, 10, r), 0, 0.25 * Math.min(1, last), 0);
       else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
       else if (kind === 16 && still) {
@@ -28761,8 +28783,49 @@ var Engine = class {
         else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90);
       }
     }
+    if (gOn) {
+      const Rc = Math.min(GATHER_REACH[3], Math.max(GATHER_REACH[2], GATHER_REACH[0] + GATHER_REACH[1] * gr * (1.3 + 1.3 * gm))), burn = 0.15 + 0.3 * Math.min(1, gs / 60);
+      const mx = gx + ed.ox, mz = gz + ed.oz;
+      if (!G5.on) {
+        G5.mx = mx;
+        G5.mz = mz;
+        for (const m of G5.heal) if (m.left > 0 && Math.hypot(m.mx - mx, m.mz - mz) < 0.5 * m.R) m.left = 0;
+      } else if (Math.hypot(mx - G5.mx, mz - G5.mz) > 0.6 * G5.R) {
+        this._gatherHeal(G5.mx, G5.mz, 2 * G5.R, 0);
+        G5.mx = mx;
+        G5.mz = mz;
+      }
+      G5.on = true;
+      G5.R = Rc;
+      G5.lx = mx;
+      G5.lz = mz;
+      stamp(gx, gz, Rc, burn, 0, 0);
+      stamp(gx, gz, Math.min(GATHER_CLUMP, 0.75 * Rc), 0, burn / (1 - GATHER_FULL), 0);
+    } else if (G5.on) {
+      G5.on = false;
+      this._gatherHeal(G5.lx, G5.lz, 2 * G5.R, GATHER_STAY);
+    }
     const hole = scene2.hole;
-    if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
+    if (hole && hole[3] > 0) {
+      stamp(hole[0], hole[2], HOLE_CLOUDS, 0.5 * hole[3], 0, 0);
+      G5.hole = true;
+      G5.hx = hole[0] + ed.ox;
+      G5.hz = hole[2] + ed.oz;
+    } else if (G5.hole) {
+      G5.hole = false;
+      this._gatherHeal(G5.hx, G5.hz, 2 * HOLE_CLOUDS, GATHER_STAY);
+    }
+    const dtG = scene2.world.dt || 1 / 30;
+    for (let i = 0; i < 4; i++) {
+      const m = G5.heal[i];
+      if (m.left <= 0) continue;
+      if (m.wait > 0) {
+        m.wait -= dtG;
+        continue;
+      }
+      m.left -= dtG;
+      stamp(m.mx - ed.ox, m.mz - ed.oz, m.R, 0, 0, GATHER_HEAL);
+    }
     const fs = this.skyFx.storms;
     for (let i = 0; i < STORMS; i++) {
       const j = i * STORM_FLOATS2, s = fs[j + 3];
@@ -28825,6 +28888,17 @@ var Engine = class {
     if (!ed.live) ed.has = false;
     this.device.queue.writeBuffer(this.editUBO, 0, d);
     return ed.live;
+  }
+  // A place the Gather or the black hole has left heals (see GATHER_REACH): x, z in the marks' own frame (window
+  // metres + ed.ox, ed.oz), the radius healed, and how long it waits first (s). Four at a time: the oldest gives way.
+  _gatherHeal(mx, mz, R, wait) {
+    const G5 = this._gath, m = G5.heal[G5.next];
+    G5.next = (G5.next + 1) % 4;
+    m.mx = mx;
+    m.mz = mz;
+    m.R = R;
+    m.wait = wait;
+    m.left = GATHER_MEND;
   }
   // One stamp of the powers' marks (see _cloudEdits): x, z window metres, R radius (m), burn, gather and heal per
   // second at its middle. (A method bound once, not a closure made each frame: no garbage per frame.)
@@ -37276,6 +37350,7 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  world.skyMist = !!powers._sky && powers.active === 6;
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
   else touch.setCharge(powers.charge);
