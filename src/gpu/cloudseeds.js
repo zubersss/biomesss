@@ -82,7 +82,7 @@ export class CloudSeeds {
     //   to [0] + [1] m) and deckWide[0] to [0] + [1] of a cell in radius: a broken ceiling over the heaps. All at one height, the sky from under it was one flat grey
     //   lid and a flyer 60 m up sat in fog most of the time; now they fly in clear air under the deck, between the
     //   heaps, and from the ground the heaps hang in front of the deck: near, middle and far cloud.
-    this.heapMax = 0.97; this.least = 0.80; this.fill = 0.2; this.deckShare = [0.2, 1.0]; this.wide = [0.7, 0.2]; this.swing = 0.35;
+    this.heapMax = 0.97; this.least = 0.80; this.fill = 0.2; this.deckShare = [0.2, 1.0]; this.wide = [1.1, 0.1]; this.swing = 0.35;
     this.deckUp = 110; this.deckThick = [60, 60]; this.deckWide = [0.84, 0.2]; this.highShare = 0.5;
     // breakAt, breakCov, openShare: the BREAKS. Cloud in every cell alike is an overcast from under it, however many
     //   small holes it has: a hole shows its blue only to who stands near it. So the sky is laid out in masses and
@@ -93,7 +93,21 @@ export class CloudSeeds {
     //   in (how far apart the lanes are), and how far the slow noise bends them (radians of their phase).
     //   A cell lies in a break where the field + breakCov x (its weather system - 0.5) is under breakAt (fewer breaks
     //   in the cloudier systems).
-    this.breakAt = 0.14; this.breakCov = 0.2; this.openShare = 0.4; this.street = [7, 4]; this.bend = 3.5; this.streetN = [52, 80];
+    //   laneVar, laneOver, laneLow, slowL: the SUN IN THE LANES. With the lanes laid along the sun's bearing (setSun)
+    //   and 68 to 84 % of the sky cloud, still only 2 to 16 % of the prairie's land had direct sun: the lanes bent
+    //   across the light (bend was 3.5 over 2.7 km), 40 % of their cells held a heap, and the heaps at their edges,
+    //   up to 1.2 cells wide, reached across them; a lane lets the sun down only as far as nothing stands in its
+    //   light, and that was its narrowest place over a kilometre, not its mean width. So: the lanes bend gently
+    //   (bend 1.8 over slowL[0] = 4 noise cells across the world, 5.4 km each); few heaps stand in them (openShare);
+    //   a heap beside a lane is pushed back into its street, as far as its cell lets it, and then made no wider than
+    //   reaches laneOver metres into the lane; and the heaps within laneLow[0] metres of a lane are lower (down to
+    //   laneLow[1] of their height at its edge: a low heap's shadow is short), so the tall bodies stand in the
+    //   streets' middles and shade their own street. The streets' heaps are wider in turn (wide), which keeps the
+    //   cover. laneVar is how much a second slow noise (slowL[1] cells across the world) widens and pinches the
+    //   lanes: at 0.6 they swell to pools of blue and shut in places, so the sunlit land is patches some kilometres
+    //   long that travel with the wind, not rulers' lines from horizon to horizon.
+    this.breakAt = 0.11; this.breakCov = 0.05; this.openShare = 0.12; this.street = [7, 4]; this.bend = 1.8; this.streetN = [52, 80];
+    this.laneVar = 0.6; this.laneOver = 130; this.laneLow = [600, 0.3]; this.slowL = [4, 12];
     this.all();
   }
 
@@ -110,8 +124,17 @@ export class CloudSeeds {
   // here and there by a slow noise: laid out by chance alone, the breaks left one six-kilometre stretch of sky half
   // empty and the next overcast; lanes give every stretch its share of both, and blue to the horizon along them.
   breaks(x, z) {
-    const n1 = this._slow(x, z, 8, 21), n2 = this._slow(x, z, 16, 22);
-    return 0.5 + 0.5 * Math.cos(6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5)) + 0.5 * (n2 - 0.5);
+    const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
+    return 0.5 + 0.5 * Math.cos(6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5)) + this.laneVar * (n2 - 0.5);
+  }
+  // How far inside a mass a spot lies: metres from the nearest lane's edge, under 0 in the lane itself (the same
+  // field as breaks(), read as a distance across the streets; add: what the spot's weather system adds to the field).
+  edgeAt(x, z, add) {
+    const n1 = this._slow(x, z, this.slowL[0], 21), n2 = this._slow(x, z, this.slowL[1], 22);
+    const ph = 6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5), c = Math.cos(ph);
+    this._side = Math.sin(ph) > 0 ? -1 : 1;                // (which way across the streets leads away from the lane)
+    const c0 = 2 * (this.breakAt - this.laneVar * (n2 - 0.5) - add) - 1;
+    return (Math.acos(clamp(-c, -1, 1)) - Math.acos(clamp(-c0, -1, 1))) / 6.2832 * SEED_PERIOD / Math.hypot(this.street[0], this.street[1]);
   }
   // The lanes laid along the sun's own bearing (its direction on the map: x, z). With the sun low (23 degrees in the
   // prairie) a heap 250 m tall shades 600 m of ground beside it: lanes lying across the light were in shade from
@@ -171,7 +194,8 @@ export class CloudSeeds {
     const pick = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
     const build = ss(0.35, 0.85, kind);
     // (in a mass or in a break: see breakAt)
-    const mass = Math.max(ss(this.breakAt - 0.06, this.breakAt + 0.06, this.breaks(cx, cz) + this.breakCov * (reg - 0.5)), Math.min(1, storm * 2));
+    let edge = this.edgeAt((i + jx) * C, (j + jz) * C, this.breakCov * (reg - 0.5));
+    const mass = Math.max(ss(-70, 70, edge), Math.min(1, storm * 2));
     const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick) * (1 - ss(0.5, 0.9, storm)) * mass;
     const towers = ss(0.55, 1.0, kind);
     const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
@@ -186,6 +210,18 @@ export class CloudSeeds {
     const hTower = 380 + 300 * size * tall;
     let r = rHeap + (C * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers * (tall > 0.55 ? 1 : 0.35);
     h = h + (this.deckThick[0] + this.deckThick[1] * size - h) * deck;
+    // (beside a lane: pushed back from it across the streets, no further into it than laneOver, and low: see laneVar)
+    if (edge < r - this.laneOver && this.laneOver < 1e8) {
+      if (edge > -70) {
+        const nl = Math.hypot(this.street[0], this.street[1]), mv = this._side * Math.min(r - this.laneOver - edge, 0.45 * C) / (nl * C);
+        jx = clamp(jx + mv * this.street[0], 0.04, 0.96); jz = clamp(jz + mv * this.street[1], 0.04, 0.96);
+        edge = this.edgeAt((i + jx) * C, (j + jz) * C, this.breakCov * (reg - 0.5));
+      }
+      r = Math.min(r, Math.max(edge + this.laneOver, C * 0.3));
+    }
+    // (and no wider than the seed map can draw whole: a column looks for its cloud in its own cell and the eight round it)
+    r = Math.min(r, C * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
+    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
     // (stacked by the storm: wide, as tall as the cloud volume holds, and heavy)
     r = r + (C * 0.95 - r) * Math.min(1, storm * 1.3); h = h + (820 - h) * Math.min(1, storm * 1.2);
     // the powers' marks, faded since they were last looked at
