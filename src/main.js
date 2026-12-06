@@ -10,7 +10,8 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD } from './game/powers.js';
+import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST } from './game/powers.js';
+import { CloudPush } from './game/cloudpush.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
@@ -79,6 +80,7 @@ const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 const powers = new Powers(brushes);
+const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 const sword = powers.sword;
 // the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
@@ -554,6 +556,7 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  cloudPush.update(dt, powers, world, engine, camera, MIST);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
   // Sword's light pipeline, made at load, draws it, so nothing new is made)
@@ -828,7 +831,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
+window.__game = { cloudPush, play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');

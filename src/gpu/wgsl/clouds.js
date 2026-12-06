@@ -1,5 +1,5 @@
 import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './common.js';
-import { VOL_COMMON, LIGHT_THIN } from './cloudbody.js';
+import { VOL_COMMON, LIGHT_THIN, knob } from './cloudbody.js';
 // The clouds (clouds-new, notes/clouds-new.md): the cloud body, a simulated volume in the low sky (wgsl/cloudbody.js),
 // marched along each line of sight at a quarter of the picture's size (VOL_MARCH, below), then settled over frames
 // into a history at half its size (CLOUD_RESOLVE: each frame's march takes one of the four half-size pixels under each
@@ -335,7 +335,10 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let sunL = F.sunColor.rgb * F.sunColor.a;
   // (0.35 until build 885: the small heaps, 60 to 130 m thick, hold a fifth of the depth the masses had, and their
   // bases came out as white as their tops; counted 1.2, a heap 100 m thick has a grey base and a white crown)
-  let up = exp(-1.2 * odK);
+  // (1.6 since build 903, with the lower floor of the light from above (downmin 0.15, was 0.22), a mildly darker
+  // belly (0.7 at 0.4, was none), a firmer outline (edge0 0.28, was 0.22) and a denser body for the light (thin 0.25,
+  // was 0.15), on heaps as tall as they are wide: the owner found the clouds "pale")
+  let up = exp(-${knob('up', 1.6)} * odK);
   let Ts = exp(-sig * ds);
   // (the side light goes to what the ray meets first: the mean over this step of what is left of the ray. A skin
   // found from the sample's own water was a layer one cell thick that a step either hit or missed: grain that
@@ -354,17 +357,21 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // (and the sun's light that comes DOWN through the cloud, scattered on its way: by how much cloud stands above, not
   // by the long slant toward a low sun. A thin deck's underside glows white, a thick heap's base is dark: under a
   // sky that is mostly cloud the undersides are most of what one sees, and all of one grey they were a lid)
-  sunD += 0.4 * max(up, 0.22) * exp(-odS * 0.1);
+  sunD += ${knob('down', 0.4)} * max(up, ${knob('downmin', 0.15)}) * exp(-odS * 0.1);
   let powder = 1.0 - exp(-sigC * 260.0);
   let pw = mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
-  sunS *= pw; sunD *= pw;
+  sunS *= pw * ${knob('sun', 1)}; sunD *= pw;
   // the sky's light: blue-white at the tops, a dark grey under a deep body
   // (a deep body's underside darker: the flat grey base that shows a cloud floats)
   // (a flank's skin takes the light of the sky beside it: without it a dense heap's shaded side had only the sun's
   // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
   // from above is past what a fair heap can reach, is darker below)
-  let amb = (mix((*r).ambLow * 0.8, (*r).ambTop * 0.62, up) + (*r).ambSide * (1.2 * side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
-  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit);
+  let amb = (mix((*r).ambLow * 0.8, (*r).ambTop * 0.62, up) + (*r).ambSide * (1.2 * side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK)) * ${knob('amb', 1)};
+  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
+  // (heavy cloud, a storm's, one the Water has soaked, the thunderhead the Gather squeezes, is dark slate through,
+  // its sunny side too: shaded only by its depth, its flanks took the sky's light and it stood white (the owner,
+  // 2026-12-06: "pouring lighting into a cloud to create a storm cloud"))
+  Lc *= mix(vec3f(1.0), vec3f(0.36, 0.38, 0.44), heavyK);
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
@@ -423,6 +430,8 @@ var<private> pOd : vec2f = vec2f(0.0);
 // for the skin it lights, kept for what is left of the ray, 1 again for thin cloud).
 var<private> skinLit : f32 = 1.0;
 var<private> pLit : f32 = 1.0;
+// (how heavy the cloud being lit is, 0..1: set by the steps for the one sample they shade)
+var<private> heavyK : f32 = 0.0;
 // The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
 // of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
 // flying through one passes lumps and gaps. Faded to nothing where a step (ds) is far longer than the lumps: carved by
@@ -433,7 +442,7 @@ fn carved(f : f32, odK : f32, n : f32, ds : f32, nearEye : f32) -> vec2f {
   let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
   let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
   // (more at the tops, where the light from above is least dimmed: cauliflower)
-  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds));
+  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds)) * ${knob('erode', 1)};
   return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - er * (1.0 - n), er);
 }
 fn lanes(q : vec2f) -> f32 { return cutLane(q, R.cut[0], R.shd.xy) * cutLane(q, R.cut[1], R.shd.zw); }
@@ -468,7 +477,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     if (cut) { g *= lanes(p.xz); }
     let wd = clamp(ds / 1600.0, 0.0, 0.22);
     // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
-    d = smoothstep(0.22 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
+    d = smoothstep(${knob('edge0', 0.28)} - wd, ${knob('edge1', 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
     cs = smoothstep(0.0, 0.5, er) * 0.5;
   }
@@ -529,8 +538,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
   skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
+  heavyK = heavy;
   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
-  skinLit = 1.0; skinOn = 0.0;
+  skinLit = 1.0; skinOn = 0.0; heavyK = 0.0;
 }
 // One step of the far sky: the seed map's column.
 fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
@@ -548,7 +558,9 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
+  heavyK = heavy;
   shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 4.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
+  heavyK = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -693,7 +705,7 @@ const MAXD = 46000.0;
     let bump = smoothstep(0.2, 0.85, bn.r * 0.6 + bn.g * 0.4);
     // (0.84 to 1.20: with more between a hollow and a lump, a near body seen from a turning camera was speckled, the
     // skin's place not being the same from frame to frame)
-    r.C += skinAcc * (mix(0.84, 1.20, bump) - 1.0);
+    r.C += skinAcc * (mix(${knob('bump0', 0.84)}, ${knob('bump1', 1.2)}, bump) - 1.0);
   }
   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }

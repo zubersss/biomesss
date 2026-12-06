@@ -2,6 +2,32 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## THE PLAN NOW (2026-12-06 ~20:40 UTC): build 903, the clouds as bodies, flowers from the air, denser grass
+- THE BUTTON IS WITHDRAWN (the owner: "Nvm for the sub abilities button just keep it how it was before hand with the
+  master control being the one that does all the abilities"). Build 902 (6b4443a): every ability from the one pad by
+  a grammar: a tap / a still hold / a slide at once are the power's own forms; `send` = hold 450 ms then slide;
+  `double` = tap, then press again within 0.35 s and hold; the smallest size held = the black hole. The `ABILITIES`
+  table and notes/powers-new.md still describe the button in places: the grammar wins.
+- THE BUILDERS ARE GONE: both builder subagents stopped on the usage limit (it resets 2026-12-12 23:00 UTC), and a new
+  builder was refused by the permission check. Do not work round that: the coordinator does the work itself until
+  the owner asks for builders again. Old patches for the powers still to do: the coordinator's scratchpad
+  powers/b2/{space,wind,water}.patch and i-all.py (not merged; read before reusing).
+- THE OWNER, 19:15 on build 899: the clouds "still aren't dense enough", the Gather turned the whole sky white; "a lot
+  more particle style physics"; pull clouds apart with wind; a storm poured in makes a storm cloud; the Gather makes
+  a ball of water; "all the other powers doing something unique with the clouds"; "the flowers look horrible flying
+  above them they dont render till im close to them they should render and look good at least 200 meters to 300
+  meters above them and the grass should be denser as well".
+- BUILD 903 answers it: notes/clouds-small.md ("Step B in the game", its table of every power's reaction, and
+  "Denser"): clouds as bodies the powers push, tear, shed puffs, charge, soak, freeze, stop and cut; the Gather's one
+  compact thunderhead, squeezed into a ball of water that falls and floods; taller heaps and heavy cloud dark through.
+  Flowers (notes/flowers-air.md): the giants drawn one by one up to 25-45 m over the ground (was 8-22 m), and above
+  that painted standing up (read at their heads' height along the line of sight), lit, with dark leaves between, a
+  sunflower's face or green back as the sun has it; the sunflower's dark middle smaller. Grass: the far rings' tufts
+  9 and 6 blades (were 6 and 4), the ground between them in the grass's shade.
+- NEXT, in the owner's order: the rest of the powers (Space bending, Wind Updraft, Water Wave/Spring, Ice
+  Spikes/Ramp, Lightning ball lightning/live water, Mist Cloak/Drizzle, Time modes), then the Sword's three things
+  (scratchpad sword/brief-sword-2.md), the Bloom, the city's steps 2 to 4, grass as far as the eye can see.
+
 ## THE PLAN NOW (2026-12-06 ~18:00 UTC, the owner's corrections after builds 891 to 894): SUB-ABILITIES, POWERS FIRST, THEN THE CLOUDS
 - The owner turned down "hold past full" (builds 891, 892): "the greater thing where the circle just gets bigger is
   not what I want ... add unique sub abilities to all of them while still focusing on the physics based aspect of

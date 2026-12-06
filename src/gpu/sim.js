@@ -8,7 +8,7 @@
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS } from './wgsl/cloudbody.js';
-import { SEED_COUNT, SEED_FLOATS } from './cloudseeds.js';
+import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 
@@ -199,7 +199,7 @@ export class Sim {
     CV.wraps = CM.wraps = true;
     // (the powers' marks on the clouds: the engine's map, made before the simulation; standing alone, an empty one)
     if (!this.cloudEditTex) { const t = this.cloudEditTex = device.createTexture({ label: 'cloud marks (none)', size: [1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); this._ownEdit = t; }
-    this.cloudSeedBuf = device.createBuffer({ label: 'cloud seeds', size: SEED_COUNT * SEED_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.cloudSeedBuf = device.createBuffer({ label: 'cloud seeds', size: (SEED_COUNT + FREE_MAX) * SEED_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.cloudParamBuf = device.createBuffer({ label: 'cloud numbers', size: CP_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const Fi = this.field('Fi', FINE_N, F16);        // the fine window that follows the player
     const Cover = this.field('cover', nw, F16);      // what lies on the ground, coarsely, for the game to read back

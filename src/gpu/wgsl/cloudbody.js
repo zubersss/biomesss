@@ -52,7 +52,11 @@ export const CLOUD_EXT = 0.16;
 // from above) are counted with this share of the extinction. Counted with all of it they were full (OD_MAX) within one
 // cell of the surface: every body one flat grey from its skin inward, every underside as dark as the next. Now a body
 // shades from its sun side to its far side, a thin deck's underside is light and a thick heap's dark.
-export const LIGHT_THIN = 0.15;
+// (a figure of the clouds' look the tests may set from the page's address, ?cl_<name>=<value>, to compare two looks
+// in one build; the game never sets them. As a WGSL float.)
+const Q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+export const knob = (k, d) => { const v = Q && Q.get('cl_' + k), x = v !== null && v !== '' && isFinite(+v) ? +v : d; return Number.isInteger(x) ? x.toFixed(1) : String(x); };
+export const LIGHT_THIN = knob('thin', 0.25);       // (0.15 until build 903: the owner found the clouds pale)
 // How solid a cloud stays round the eye when one flies into it (0..1): 0 thins the near few hundred metres to a see-through
 // ghost (as until build 810), 0.5 lets twice as much through the cap, 1 leaves the cloud its full density (a grey
 // screen). The owner found the clouds see-through.
@@ -98,9 +102,13 @@ const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
   let a = (vec2f(p) + 0.5) * (SP / f32(N));
   let c = vec2i(floor(a / SC));
   var S = 0.0; var top = 0.0; var wsum = 0.0; var base = 0.0; var flat = 0.0;
-  for (var dj = -1; dj <= 1; dj++) {
-    for (var di = -1; di <= 1; di++) {
-      let q = ((c.y + dj + SG) % SG) * SG + ((c.x + di + SG) % SG);
+  // (the nine cells round the spot, then the clouds the powers have taken off the grid, the bodies: as many as there
+  // are, none on an idle frame. gpu/cloudbodies.js; their count is the whole part of CP.cutK[1].w)
+  let nB = i32(CP.cutK[1].w);
+  for (var n = 0; n < 9 + nB; n++) {
+    {
+      var q = SG * SG + n - 9;
+      if (n < 9) { q = ((c.y + n / 3 - 1 + SG) % SG) * SG + ((c.x + n % 3 - 1 + SG) % SG); }
       let s0 = seeds[q * 2]; let s1 = seeds[q * 2 + 1];      // x, z, r, h | s, base, flat, lump
       let d2 = vec2f(s0.x - a.x - SP * floor((s0.x - a.x) / SP + 0.5), s0.y - a.y - SP * floor((s0.y - a.y) / SP + 0.5));
       let d = length(d2) / max(s0.z, 1.0);
@@ -321,6 +329,9 @@ fn lumpAt(q : vec3f) -> vec2f {
   var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
+  // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
+  // within a second: real cloud is where a pushed cloud is, and gone from where it was)
+  rate = max(rate, step(0.25, fract(CP.cutK[1].w)) * (1.0 - exp(-adt / 0.6)));
   f += (t - f) * rate;
   // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
   let sh = CP.d.zw;

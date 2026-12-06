@@ -23,6 +23,7 @@ import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
+import { CloudBodies, FORCE_FLOATS, FORCE_MAX } from './cloudbodies.js';
 import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH, HOLE_CLOUDS } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
@@ -322,6 +323,8 @@ export class Engine {
     // once here: the tests set these two fields live, then make the body afresh with _volFresh)
     { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, b = q && +q.get('cloudbase'), x = q && +q.get('cloudext'), n = q && q.get('cloudnear');
       this.cloudBaseM = b > 0 ? b : CLOUD_BASE; this.cloudExt = x > 0 ? x : CLOUD_EXT; this.cloudNear = n !== null && n !== '' && +n >= 0 ? +n : CLOUD_NEAR; }
+    // (the powers' forces on the clouds as bodies, world m: game/cloudpush.js writes them each frame; cloudbodies.js)
+    this.cloudForces = new Float32Array(FORCE_MAX * FORCE_FLOATS); this.cloudForceN = 0; this._bodiesSent = 0;
     this.cloudCuts = new Float32Array(2 * 8);     // (the Sword's cuts, see cloudCut: x0, z0, x1, z1 world m, half width, burn /s, life left s, life s)
     // (frames left to set every cell afresh: the seeds are sent on the first drawn frame, the seed map takes 4 frames to
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
@@ -843,7 +846,7 @@ export class Engine {
     // from them, counted in steps of the simulation: the seeds sent, 2 rounds of the seed map, a round of the body, and
     // some slack; Reset does the same)
     if (!sd || sd.place !== cl || Math.abs(cloudy - sd.env.cloudiness) > 0.05 || Math.abs(squall - sd.env.squall) > 0.1) {
-      if (!sd || sd.place !== cl) sd = this.cloudSeeds = new CloudSeeds(cl);
+      if (!sd || sd.place !== cl) { sd = this.cloudSeeds = new CloudSeeds(cl); new CloudBodies(sd); this._bodiesSent = 0; }
       // (each cloud's base follows the land under it, by as much as the place allows: see CloudSeeds.one)
       sd.landAt = this.cloudGround.landAt || null; sd.land0 = this.groundMean; sd.follow = cl.follow || [0, 0];
       // (and the lanes between its streets of cloud lie along the sun's bearing: see CloudSeeds.setSun)
@@ -856,6 +859,9 @@ export class Engine {
     sd.env.cloudiness = cloudy; sd.env.squall = squall; sd.land0 = this.groundMean;
     sd.setStorms(fx.storms, fx.storm);
     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
+    // (the clouds the powers push about: stepped here, on the CPU; nothing when no force acts and none is out)
+    const bd = sd.bodies; sd.baseM = this.cloudBaseM;
+    bd.step((scene.dt || 1 / 30) * Math.min(scene.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
       const e = Math.min(b, SEED_COUNT);
@@ -863,6 +869,10 @@ export class Engine {
       if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
       sd.dirty0 = sd.dirty1 = 0;
     }
+    // (the seeds changed out of turn, and the bodies' own numbers after the grid's while any moves)
+    if (sd.touched.length) { for (const t of sd.touched) q.writeBuffer(buf, t * SEED_FLOATS * 4, D.buffer, D.byteOffset + t * SEED_FLOATS * 4, SEED_FLOATS * 4); sd.touched.length = 0; }
+    const nb2 = Math.max(bd.n, this._bodiesSent);
+    if (nb2 > 0 && (bd.moved || bd.n !== this._bodiesSent)) { q.writeBuffer(buf, SEED_COUNT * SEED_FLOATS * 4, D.buffer, D.byteOffset + SEED_COUNT * SEED_FLOATS * 4, nb2 * SEED_FLOATS * 4); this._bodiesSent = bd.n; }
     // (the place's own figure moved its base a little until build 885, the desert's 10 m higher, the snow's 8 m
     // lower: "80 meters to 60 meters off the ground" is for every place, so the layer's base is CLOUD_BASE in all)
     // (the volume's floor: under the clouds' ground by as much as the place's low land needs, so that the clouds that
@@ -890,6 +900,7 @@ export class Engine {
     sd.liftHere = sd.landAt && cam ? Math.min(sd.follow[1], Math.max(-sd.follow[0], sd.landAt(mod(cam.x + wx, SEED_PERIOD), mod(cam.z + wz, SEED_PERIOD)) - gm)) : 0;
     this.cloudBaseHere = base + sd.liftHere;
     cp[38] = under;
+    cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);     // (the bodies: how many the seed map looks at; + a half while the body follows fast)
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
@@ -946,6 +957,10 @@ export class Engine {
     // powers.skyB, main.js world.skyB)
     const skyB = scene.world.skyB, G = this._gath;
     let gOn = false, gx = 0, gz = 0, gr = 0, gs = 0, gm = 0;
+    // (while the clouds are bodies, gravity moves the real clouds (gpu/cloudbodies.js): a Lift raises them, a Crush and
+    // a Slam push them down and out. Its marks, cloud grown from nothing or cleared over hundreds of metres for five
+    // minutes, are left out: they were the white over the whole sky)
+    const bodies = !!(this.cloudSeeds && this.cloudSeeds.bodies);
     for (let i = 0; i < 9; i++) {
       const B = i === 8 ? skyB : b; if (!B) continue;
       const k = i === 8 ? 0 : i * 12, kind = B[k + 3], r = B[k + 2], s = B[k + 6], md = B[k + 7], last = B[k + 11], x = B[k], z = B[k + 1];
@@ -961,10 +976,10 @@ export class Engine {
       // it burns off the mist)
       else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
       else if (kind === 4) {
-        if (md > 2.5) { if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0); else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0); }  // a crush's sinking air clears it, a lift gathers it
+        if (md > 2.5) { if (bodies) continue; if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0); else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0); }  // a crush's sinking air clears it, a lift gathers it
         // (the Mist aimed at the sky breeds cloud there, wide, as a gather did; the Gather itself: below)
         else if (md > 1.5) { if (i === 8 && scene.world.skyMist) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0); else { gOn = true; gx = x; gz = z; gr = r; gs = s; gm = Math.min(1, Math.max(0, last)); } }
-        else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);                   // a slam
+        else if (md > 0.5 && !bodies) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);       // a slam
       }
       // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
       // beyond 50 m it is rain from the sky (kind 7), and the cloud gathers the same way
@@ -977,8 +992,11 @@ export class Engine {
     }
     // the black hole swallows the clouds it winds in; every storm leaves its sky cloudier (cloud gathers over it,
     // as wide as its tower: the whole map's over the eye), and so does the sky's one rain call
-    // the Gather: the cloud within its reach goes, and stands as one clump over the point (see GATHER_REACH)
-    if (gOn) {
+    // the Gather: the cloud within its reach goes, and stands as one clump over the point (see GATHER_REACH). Not while
+    // the clouds are bodies (gpu/cloudbodies.js): the Gather draws the real clouds in and squeezes them into one, and
+    // this clump, as wide as the reach, grown from nothing, was the white that filled the sky (the owner, 2026-12-06
+    // 19:15: "when i gather the whole sky turns white")
+    if (gOn && !bodies) {
       const Rc = Math.min(GATHER_REACH[3], Math.max(GATHER_REACH[2], GATHER_REACH[0] + GATHER_REACH[1] * gr * (1.3 + 1.3 * gm))), burn = 0.15 + 0.3 * Math.min(1, gs / 60);
       const mx = gx + ed.ox, mz = gz + ed.oz;
       // (taken up again where a hold was let go: that place stops healing)

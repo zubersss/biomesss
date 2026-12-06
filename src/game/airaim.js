@@ -10,7 +10,7 @@
 // sky fuller of seeds those domes reach into each other, and a flyer in clear air between two heaps counted as inside
 // a cloud.) Seeds live in a frame that drifts with the wind aloft: a seed at x in that frame is at
 // x + drift - corner in the window (corner: where the window lies in the world), wrapped at the seeds' period.
-import { SEED_GRID, SEED_CELL, SEED_PERIOD, SEED_FLOATS } from '../gpu/cloudseeds.js';
+import { SEED_GRID, SEED_CELL, SEED_PERIOD, SEED_FLOATS, SEED_COUNT } from '../gpu/cloudseeds.js';
 
 export const AIR_REACH = 2500;       // m along the ray: how far an aim in the air may be
 // An aim in the air nearer than this is none (m), and the eye inside a seed's cloud aims at no cloud at all. The seeds
@@ -40,8 +40,9 @@ function shoulders(ux, uz, lump) {
 export function inCloud(seeds, base, ox, oz, x, y, z) {
   const d = seeds.data, fx = mod(x - ox, SEED_PERIOD), fz = mod(z - oz, SEED_PERIOD);
   const ci = Math.floor(fx / SEED_CELL), cj = Math.floor(fz / SEED_CELL);
-  for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
-    const o = (mod(j, SEED_GRID) * SEED_GRID + mod(i, SEED_GRID)) * SEED_FLOATS;
+  // (the nine cells round the point, then the clouds the powers have taken off the grid: gpu/cloudbodies.js)
+  for (let n = 0, nn = 9 + (seeds.nFree || 0); n < nn; n++) {
+    const o = (n < 9 ? mod(cj + ((n / 3) | 0) - 1, SEED_GRID) * SEED_GRID + mod(ci + n % 3 - 1, SEED_GRID) : SEED_COUNT + n - 9) * SEED_FLOATS;
     if (d[o + 4] < MIN_S) continue;
     let dx = d[o] - fx, dz = d[o + 1] - fz;
     dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD); dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);

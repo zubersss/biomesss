@@ -19,6 +19,8 @@ import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL,
 // back: drawn smaller (the governor's reach), how far behind the eye the field still reaches.
 const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
+// (the eye's height over the ground between which the giants' square shrinks away: m)
+const GIANT_UP = [25, 45];
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
 const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
 // The grass further off (the owner: "the grass should be visible from the whole map or whatever can render in your
@@ -171,8 +173,10 @@ function sunflower(detail) {
   m.stem(0.05, detail);
   if (detail === 0) { stemLeaf(m, 0.28, 0.4, 0.62, 0.20, true); stemLeaf(m, 0.44, 3.3, 0.58, 0.19, true); stemLeaf(m, 0.60, 1.8, 0.50, 0.16, true); stemLeaf(m, 0.74, 4.9, 0.40, 0.13, true); }
   else if (detail === 1) { stemLeaf(m, 0.32, 0.4, 0.6, 0.2, false); stemLeaf(m, 0.56, 3.3, 0.52, 0.18, false); }
-  rays(m, [16, 9, 6][detail], 0.56, 0.80, detail);
-  disc(m, 0.62, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
+  // (its dark middle a little under half its width, as a real one's: at 0.62 of it (until build 903) a field seen from
+  // the air was brown blots)
+  rays(m, [16, 9, 6][detail], 0.42, 0.74, detail);
+  disc(m, 0.46, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
   return m;
 }
 // ---- tall grass: a clump of blades fanning out from one foot. Full: eight blades, each bent once; plainer: seven
@@ -212,7 +216,9 @@ function tuft(span, wide, counts) {
     return m;
   };
 }
-const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [6, 4, 3]), tuft(RINGS[1].cell, 0.21, [6, 4, 3])];
+// (the rings' tufts: 9 and 6 blades at full detail, 6 and 4 until build 903: the owner, 2026-12-06, "the grass
+// should be denser as well"; beyond the near clumps the tufts stood apart over bare ground)
+const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.08, [9, 6, 4]), tuft(RINGS[1].cell, 0.23, [8, 6, 4])];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -616,20 +622,28 @@ export class Flowers {
     // (flowers and grass are drawn one by one only near the eye: from high up they are painted on the ground instead,
     // where tiny ones in rows would only flicker into stripes)
     const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 8) / 14));
+    // (the giants, metres tall with heads a metre or more across, stay drawn one by one far higher: from 25 to 45 m
+    // their square shrinks away. The owner (2026-12-06): "the flowers look horrible flying above them they dont render
+    // till im close to them". Above that the painting stands them up: see painted.js)
+    const lowG = 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
     // (none drawn one by one: the painting must not leave room for them either)
-    if (low <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; }
-    else this._near(cam, look, planes, reach * low);
+    if (low <= 0 && lowG <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; }
+    else this._near(cam, look, planes, reach * low, lowG, reach);
     sim.flora4[4] = this.mid3[0]; sim.flora4[5] = this.mid3[1];       // (the near grass's own stage reads its middle here)
     this._rings(cam, look, planes, reach, above);
   }
-  _near(cam, look, planes, reach) {
+  // reach: the small flowers' and the grass's (less from 8 m over the ground, none from 22 m); lowG: the giants' height
+  // share (1 to 25 m up, none from 45 m); rG: the governor's share alone
+  _near(cam, look, planes, reach, lowG = 1, rG = reach) {
     const sim = this.engine.sim;
-    this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
+    // (the giants' square keeps the governor's share, and shrinks to nothing as the eye rises through GIANT_UP)
+    this.fade = SMALL.half * reach; this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
     // (the grass's round field: within its square wherever its middle lies in the middle tile)
     this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
-    if (this.map.bloom || this.anyGrown) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
-    if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
-    if (this.map.tall || this.anyGrown) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
+    if (reach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
+    if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
+    if (!(this.fade2 > 2)) this.fade2 = 0;
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
   // The grass's two rings beyond the near square. The plants knob never shortens them (the owner's complaint was the

@@ -806,6 +806,9 @@ fn grassPatch(p : vec2f) -> vec3f {
       }
       let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
       gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
+      // (and where the rings' tufts stand, out to some 180 m, the ground between them is the grass's own shade, a
+      // little greener: lit as open ground it was a pale floor that made the tufts stand apart)
+      gc *= mix(vec3f(1.0), vec3f(0.70, 0.76, 0.68), (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
       let gWeight = smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
       c = mix(c, gc, gWeight);
       canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
@@ -873,18 +876,35 @@ fn grassPatch(p : vec2f) -> vec3f {
       var c0 = F.flora[0].rgb; var c1 = F.flora[1].rgb; var c2 = F.flora[2].rgb; var eye = F.flora[3].rgb; var eyeR = 0.0;
       var stems = F.flora[4].rgb * 0.8; var cs = ${FLORA_CELL}; var seed = 0u; var sq = F.flora[5];
       var headR = F.flora[2].w * 1.1 + 0.05; var tall = F.flora[3].w * 0.9; var band = 7.0;
+      var headH = 0.0; var face = 1.0;                   // (a giant's: how high its head stands, m; how much of a sunflower's face shows)
       if (kind > 0) {
         cs = ${GIANT_CELL}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
         if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
         else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = ${(GIANT_HEAD[2] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[2] * 0.45).toFixed(2)}; }
-        else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.6; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
+        else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.46; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
         c1 = c0; c2 = c0;
+        headH = ${GIANT_TALL[1].toFixed(2)}; if (kind == 2) { headH = ${GIANT_TALL[2].toFixed(2)}; } else if (kind == 3) { headH = ${GIANT_TALL[3].toFixed(2)}; }
+        // (a sunflower's head faces the sun, tipped 60 degrees from the sky (as the ones drawn one by one): looked at
+        // from the sun's side its face shows, from the other its green back ringed with the tips of its petals.
+        // Painted always as faces, a field looked at against the sun was brown blots round a ring of green backs)
+        if (kind == 3) { let sx = normalize(F.sunDir.xz + vec2f(1e-4, 0.0)); face = smoothstep(-0.25, 0.25, view.y * 0.5 + dot(view.xz, sx) * 0.87); eye = mix(vec3f(0.20, 0.30, 0.09), eye, face); eyeR = mix(0.62, eyeR, face); }
       }
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
-      let fine = 1.0 - smoothstep(0.10 * big, 0.28 * big, px); let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
+      // (a giant's dabs, a metre and more across, are drawn with edges as soft as a pixel is wide, out to where a
+      // pixel spans nearly two of them: as strokes of noise further in they were worms of green across a field)
+      let fine = select(1.0 - smoothstep(0.10 * big, 0.28 * big, px), 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
+      let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
       if (strokes > 0.0) { q = q - floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy) * tall; }
+      // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
+      // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
+      // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
+      let rise = select(0.0, 1.0 - smoothstep(0.5 * max(headH, 0.1), 1.5 * max(headH, 0.1), px), kind > 0);
+      if (rise > 0.0) {
+        let lv = length(view.xz);
+        q += view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0) * headH * 0.92 * rise;
+      }
       let tone = floraTone(xz + F.world.xy);
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
@@ -914,9 +934,12 @@ fn grassPatch(p : vec2f) -> vec3f {
         if (kind > 1) { sc = mix(sc, eye, eyeR * eyeR * 0.7 * smoothstep(0.05, 0.6, view.y)); }
         // (the giants: heads here and there, their dark leaves between, so a field seen from the air has a grain)
         if (kind > 0) {
-          let hn = flNoise(q / (0.45 * big), 24u) * 0.7 + flNoise(q / (1.4 * big), 25u) * 0.3;
-          let head = smoothstep(-0.04, 0.04, 0.5 + (headsShow - 0.5) * 0.55 - hn);     // (the noise gathers round a half: this covers about headsShow of it)
-          sc = mix(stems * (0.55 + 0.5 * flNoise(q / (0.8 * big), 26u)), sc, head);
+          // (mostly the grain of single heads: a coarser octave as strong drew green blots over the field from the air)
+          let hn = flNoise(q / (0.45 * big), 24u) * 0.88 + flNoise(q / (1.4 * big), 25u) * 0.12;
+          // (the heads' share, with a soft grain: a hard cut of the noise drew worms of green across the field)
+          let head = clamp(headsShow + (0.5 - hn) * 0.9, 0.0, 1.0);
+          // (between the heads their leaves, in the heads' shade)
+          sc = mix(stems * (0.38 + 0.3 * flNoise(q / (0.8 * big), 26u)), sc, head);
         }
         // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
         // field they hide it)
@@ -930,6 +953,9 @@ fn grassPatch(p : vec2f) -> vec3f {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
         var dcol = vec3f(0.0); var dcov = 0.0;
+        // (a giant's head is lit as it stands: a dandelion's ball bright on its sunny side and grey beneath, a flat head
+        // a little darker toward its rim)
+        let sunH = normalize(F.sunDir.xyz + vec3f(0.0, 1e-3, 0.0));
         for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
           let g = g0 + vec2i(i, j);
           if (select(B.x * 0.5, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
@@ -937,12 +963,22 @@ fn grassPatch(p : vec2f) -> vec3f {
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
           let rad = headR * (0.72 + 0.6 * r4);
           let dd = distance(q, mid);
-          let a = 1.0 - smoothstep(rad * 0.7, rad, dd);
+          var a = 1.0 - smoothstep(rad * 0.7, rad, dd);
+          // (a giant's: its rim as soft as a pixel is wide, about the same area whatever the pixel)
+          if (kind > 0) { a = clamp((rad + 0.5 * px - dd) / max(px, 0.3 * rad), 0.0, 1.0); }
           if (a <= dcov) { continue; }
           let r = fract(r4 * 7.31 + 0.13);
           var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
           dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;
+          if (kind > 0) {
+            let o = (q - mid) / rad; let o2 = min(dot(o, o), 1.0);
+            let ball = vec3f(o.x, sqrt(1.0 - o2), o.y);
+            let lit = select(0.94 - 0.24 * smoothstep(0.45, 1.0, o2), clamp(0.62 + 0.5 * dot(ball, sunH), 0.5, 1.15), kind == 1);
+            dcol *= lit;
+          }
         } }
+        // (a giant field: where no head is, its leaves in the heads' shade, not the open grass)
+        if (kind > 0) { dcol = mix(stems * (0.36 + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
         fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
       }
       // their state: petals gone (stems and leaves are left), dried, charred, frosted

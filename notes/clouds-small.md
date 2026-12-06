@@ -146,4 +146,56 @@ What it does now (no new mechanism: the same marks, a few stamps and a little st
 Not changed, and of the same family (a mark hundreds of metres wide that stands five minutes): a Lift's gathered
 cloud (350 + 9 r), a Crush's and a Slam's cleared sky (400 + 10 r). They are step B's, with the bodies.
 
-A2_RESULT
+
+## Step B in the game, and the owner's message of 19:15 (2026-12-06)
+
+The owner (on build 899): "The clouds still aren't dense enough and they overly react to gravity when i gather the
+whole sky turns white it should gather better and closer and also make the clouds alot denser and alot more particle
+style physics interactive with my powers ... i want to be able to pull the clouds apart with wind or gather or the
+other abilities and enrich the clouds too with powers that become reactive like pouring lighting into a cloud to
+create a storm cloud or gathering clouds with gravity till it becomes a ball of water ectera with all the other
+powers doing something unique with the clouds".
+
+Step B (the clouds as bodies) is in: `src/gpu/cloudbodies.js`, `src/game/cloudpush.js`, and the scripts' changes to
+`cloudseeds.js`, the seed map's and the body's shaders, `sim.js`, `engine.js`, `airaim.js`, `main.js` (one line after
+the powers' update). On top of it, what each power does to a cloud now (all of it on the CPU, a few dozen bodies; an
+idle frame costs what it did):
+
+| power, aimed at the clouds | what the clouds do | where |
+|---|---|---|
+| Wind, a stream | carried along; a strong one (k 0.6 and over) TEARS a cloud in two that fly apart, once a second a cloud, down to 80 m across | `TEAR`, `_tear` |
+| Wind, a whirl / tornado | round it and in to a ring; a tornado ropes them down | (step B) |
+| Gravity, Gather | drawn in from up to a kilometre and down, merged into ONE thunderhead no wider than 150 m in radius and no taller than 240 m (was 430 m and 800 m, then 280 m and 420 m: either way it stood over the whole near sky), dark from six clouds on; held on with nothing new coming (or once it holds 12 clouds), SQUEEZED over 4.5 s into a dark ball a third as wide; squeezed all the way it is a ball of WATER: it drops, faster and faster, and bursts on the land as a flood (some metres of water over a disc 30 to 60 m in radius, and a ring of force) | `HEAD`, `_headStep`, `cloudpush.js` `BALL` |
+| Gravity, Lift / Crush / Slam / black hole | up; down and out; out and down; wound in and swallowed | (step B) |
+| Storm (lightning) held over clouds | CHARGED: they darken (heavy cloud, shaded dark grey through), tower 2.4 times as tall, draw slowly together, keep the charge 90 s after the storm, and flash: a bolt from under one of them every few seconds | `CHARGE`, `STORM_CLOUD` |
+| Water aimed at clouds | they swell, grey and heavy (the Water's own rain falls under them) | `WET` |
+| Ice aimed at clouds | frozen: a wide flat thin sheet that stands still in any wind | `ICE` |
+| Time (any bubble, ground or sky) | stopped: they stand still; slowed or hurried: their motion too; rewound: back in their own places at once | `F_TIME`, `_home` |
+| Sword (a cut through the sky) | the clouds on its line cut in two halves that drift apart | `F_CUT` |
+| Fire | burns them away (the marks, as before) | `engine._cloudEdits` |
+| Mist | breeds cloud (the marks, as before) | |
+
+"The whole sky turns white": the engine's marks for the Gather (a clump grown from nothing as wide as its reach), a
+Lift (cloud grown over 350 + 9 r m) and a Crush or Slam (cleared over 400 + 10 r m), each standing five minutes, are
+left out while the clouds are bodies: gravity moves the real clouds instead (`engine.js`, `bodies`).
+
+The look ("a lot denser ... pale"): see "Denser" below.
+
+
+### Denser
+
+Compared in the game on the prairie (`tools/tests/cloud-light-ab.js`, views out, up and from 300 m, with the page's
+`?cl_*` knobs; pictures in the session's scratchpad, clouds/look):
+
+- Shading alone (thinner light, darker belly, eroded rims, a wider bump range) changed little, and the strong forms
+  of it made the clouds see-through and bluish with a speckled core: a cloud darkened all over reads as thin, not
+  dense. Erosion under 1 must never be used.
+- What reads as dense is SHAPE: heaps as tall as they are wide. `cloudseeds.js` now makes a heap's height 0.85 of
+  its radius (+0.45 by how tall the weather wants them, +0.3 by how built-up), within 90 to 230 m (was 0.55, 0.3,
+  0.2 within 60 to 130 m). From the ground they are solid domes; from 300 m, voluminous.
+- With them a mild shading (variant E): `LIGHT_THIN` 0.25 (was 0.15), the light from above counted 1.6 (was 1.2)
+  down to a floor of 0.15 (was 0.22), a belly 0.7 as bright at depth 0.4 (was none), the outline's inner edge 0.28
+  (was 0.22). E against F (the shape alone) is a small step: a crisper, more shaded underside.
+
+The cost: the band of cloud is taller (the march's steps run through more of it). Measured with the bench before
+publishing (build 903's checkpoint).

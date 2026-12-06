@@ -30,6 +30,9 @@
 // of them in 72 steps, a second or two, were 8)
 export const SEED_GRID = 96, SEED_CELL = 224, SEED_PERIOD = SEED_GRID * SEED_CELL;     // 21504 m: the world's width
 export const SEED_FLOATS = 8, SEED_COUNT = SEED_GRID * SEED_GRID;
+// The clouds the powers have taken off the grid, the BODIES (gpu/cloudbodies.js): at most this many at once. Their
+// numbers (the same eight) stand after the grid's seeds in `data` and in the GPU's buffer.
+export const FREE_MAX = 48;
 export const STORM_MAX = 4, STORM_FLOATS = 8;
 // (the storm power's list: slots of LIST_FLOATS numbers: x, z (world m), radius (1e5: the whole map), strength, grown, ...)
 const LIST_FLOATS = 12;
@@ -52,7 +55,10 @@ export class CloudSeeds {
   // place: the place's cloud figures (main.js CLOUDS): cover, coverK, type, thick, base
   constructor(place = {}) {
     this.place = place;
-    this.data = new Float32Array(SEED_COUNT * SEED_FLOATS);
+    this.data = new Float32Array((SEED_COUNT + FREE_MAX) * SEED_FLOATS);
+    // (the bodies: how many there are now; the cells whose cloud is off as one (its slot + 1); the seeds changed out
+    // of turn, for the engine to send; the layer's base over the land, m)
+    this.nFree = 0; this.freed = new Int16Array(SEED_COUNT); this.touched = []; this.bodies = null; this.baseM = 70;
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS);
     this.drift = [0, 0];                         // how far the drifting frame has moved (m, wrapped at SEED_PERIOD)
     // the sky's own clock (s). It opens at the place's `clock0`: an hour whose weather shows the place well where the
@@ -99,7 +105,12 @@ export class CloudSeeds {
     // figures of the two-level sky stay as fields, set to nothing: deckShare under any pick, highShare 0.)
     this.heapMax = 0.75; this.least = 0.65; this.fill = 0.1; this.deckShare = [-1, 0]; this.wide = [1.1, 0.1]; this.swing = 0.35;
     this.deckUp = 110; this.deckThick = [60, 60]; this.deckWide = [0.84, 0.2]; this.highShare = 0;
-    this.puffs = 0.45; this.small = [80, 20]; this.big = [110, 60]; this.low = [60, 130];
+    this.puffs = 0.45; this.small = [80, 20]; this.big = [110, 60]; this.low = [90, 230]; this.tallK = [0.85, 0.45, 0.3];
+    // (low, tallK: [60, 130] and [0.55, 0.3, 0.2] until build 903. The owner (2026-12-06): "make the clouds alot
+    // denser ... its pale". Heaps as tall as they are wide read as solid bodies from the ground and from the air)
+    // (the tests may set the heaps' heights from the page's address to compare two looks: ?cl_low=a,b&cl_tallk=a,b,c)
+    { const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null, lo = q && q.get('cl_low'), tk = q && q.get('cl_tallk');
+      if (lo) this.low = lo.split(',').map(Number); if (tk) this.tallK = tk.split(',').map(Number); }
     // breakAt, breakCov, openShare: the BREAKS. Cloud in every cell alike is an overcast from under it, however many
     //   small holes it has: a hole shows its blue only to who stands near it. So the sky is laid out in masses and
     //   breaks (a field of its own, breaks(): streets of cloud with lanes between): in a mass every cell holds cloud;
@@ -228,7 +239,7 @@ export class CloudSeeds {
     // from under half as thick as that radius to as thick as it, thicker where the air builds, within `low`: tops
     // under 200 m over the land. No towers in fair weather: a storm stacks its own, below.)
     const sort = seedHash(i, j, gen, 14) < this.puffs ? this.small : this.big;
-    const rHeap = sort[0] + sort[1] * size, hHeap = clamp(rHeap * (0.55 + 0.3 * tall + 0.2 * build), this.low[0], this.low[1]);
+    const rHeap = sort[0] + sort[1] * size, hHeap = clamp(rHeap * (this.tallK[0] + this.tallK[1] * tall + this.tallK[2] * build), this.low[0], this.low[1]);
     let r = rHeap + (C * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap;
     h = h + (this.deckThick[0] + this.deckThick[1] * size - h) * deck;
     // (beside a lane: pushed back from it across the streets, no further into it than laneOver, and low: see laneVar)
@@ -280,10 +291,29 @@ export class CloudSeeds {
     const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
     // (with the layer's base 70 m over the land, CLOUD_BASE: each cloud's own base 60 to 80 m over its own land)
     d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 12 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
+    if (this.freed[q]) d[o + 4] = 0;                       // (its cloud is off as a body: cloudbodies.js)
   }
 
   // All of them at once (at the start, after Reset, and when the place's figures change).
   all() { for (let q = 0; q < SEED_COUNT; q++) this.one(q); this.dirty0 = 0; this.dirty1 = SEED_COUNT; this.band(); }
+  // A seed changed out of turn (a cloud taken off the grid, a cell left empty): the engine sends it this frame.
+  touch(q) { this.touched.push(q); }
+  // The cell a body left: empty as a burnt one, for the weather's own cloud to grow in over some minutes.
+  emptied(q) {
+    const had = this.burn[q] > 0 || this.gather[q] > 0; this.burn[q] = 1; this.gather[q] = 0;
+    if (!had) this.marked++;
+    this._at[q] = this.clock; this.one(q); this.touch(q);
+  }
+  // How far the land lifts a cloud's base at a spot of the drifting frame (as one() has it: `follow`), and the
+  // lowest a base may stand there against the layer's (14 m clear of the land's mean).
+  liftAt(fx, fz) {
+    if (!this.landAt) return 0;
+    return clamp(this.landAt(mod(fx + this.drift[0], SEED_PERIOD), mod(fz + this.drift[1], SEED_PERIOD)) - this.land0, -this.follow[0], this.follow[1]);
+  }
+  floorAt(fx, fz) {
+    if (!this.landAt) return 14 - this.baseM;
+    return this.landAt(mod(fx + this.drift[0], SEED_PERIOD), mod(fz + this.drift[1], SEED_PERIOD)) - this.land0 + 14 - this.baseM;
+  }
 
   // One step: the frame has drifted to (dx, dz) (world m, the clouds' drift: engine.cloudDrift), the clock runs (rate:
   // how fast time runs for the sky, 1 normally), a share of the seeds is worked out afresh; and the band the seeds'
@@ -299,7 +329,7 @@ export class CloudSeeds {
   }
   band() {
     const d = this.data; let lo = 0, hi = 0;
-    for (let q = 0, o = 0; q < SEED_COUNT; q++, o += SEED_FLOATS) if (d[o + 4] > 0.004) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
+    for (let q = 0, o = 0, n = SEED_COUNT + this.nFree; q < n; q++, o += SEED_FLOATS) if (d[o + 4] > 0.004) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
     this.lowest = lo; this.highest = hi;
   }
   // The band of the clouds near a spot (x, z in the drifting frame, within R metres), against the layer's base, into
@@ -311,6 +341,12 @@ export class CloudSeeds {
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const o = (mod(j, G) * G + mod(i, G)) * SEED_FLOATS;
       if (d[o + 4] > 0.004) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
+    }
+    // (and the bodies within reach)
+    for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) {
+      if (d[o + 4] <= 0.004) continue;
+      let dx = d[o] - x, dz = d[o + 1] - z; dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD); dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
+      if (Math.max(Math.abs(dx), Math.abs(dz)) < R + d[o + 2]) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
     }
     out[0] = lo; out[1] = hi; return out;
   }
@@ -359,5 +395,5 @@ export class CloudSeeds {
   }
 
   // The menu's Reset: the powers' marks and the storms go; the weather is as its clock has it.
-  reset() { this.burn.fill(0); this.gather.fill(0); this.marked = 0; this.storms.fill(0); this.all(); }
+  reset() { if (this.bodies) this.bodies.reset(); this.freed.fill(0); this.burn.fill(0); this.gather.fill(0); this.marked = 0; this.storms.fill(0); this.all(); }
 }
