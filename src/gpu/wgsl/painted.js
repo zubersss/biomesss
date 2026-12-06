@@ -879,7 +879,7 @@ fn grassPatch(p : vec2f) -> vec3f {
       var headH = 0.0; var face = 1.0;                   // (a giant's: how high its head stands, m; how much of a sunflower's face shows)
       if (kind > 0) {
         cs = ${GIANT_CELL}; seed = 20u; sq = F.flora[6]; band = 14.0; stems = vec3f(0.14, 0.30, 0.09);
-        if (kind == 1) { c0 = vec3f(0.90, 0.92, 0.95); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
+        if (kind == 1) { c0 = vec3f(0.97, 0.97, 0.94); headR = ${(GIANT_HEAD[1] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[1] * 0.45).toFixed(2)}; }
         else if (kind == 2) { c0 = vec3f(0.98, 0.98, 0.95); eye = vec3f(1.0, 0.76, 0.08); eyeR = 0.32; headR = ${(GIANT_HEAD[2] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[2] * 0.45).toFixed(2)}; }
         else { c0 = vec3f(1.0, 0.70, 0.03); eye = vec3f(0.22, 0.12, 0.04); eyeR = 0.46; headR = ${(GIANT_HEAD[3] * 1.05).toFixed(3)}; tall = ${(GIANT_TALL[3] * 0.4).toFixed(2)}; }
         c1 = c0; c2 = c0;
@@ -911,8 +911,11 @@ fn grassPatch(p : vec2f) -> vec3f {
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
       // (a field of giants seen from above is their heads and their leaves between them, not one colour: the heads
       // hide the leaves when looked at low across the field, a good half of them show from straight above)
-      let headsShow = mix(0.88, 0.42, smoothstep(0.12, 0.8, view.y));
-      if (kind > 0) { fcol = mix(stems * 0.8, fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
+      // (0.42 from straight above until build 903: from 250 m a sunflower field was a faint stain. Looked down on, a
+      // field of giants is mostly heads: they stand a metre and more across, a cell of 1.3 m apart)
+      // (a dandelion's puffs are thinner, see-through balls with their leaves low between them: fewer show)
+      let headsShow = mix(0.9, 0.72, smoothstep(0.12, 0.8, view.y)) * select(1.0, 0.72, kind == 1);
+      if (kind > 0) { fcol = mix(stems * select(0.8, 1.1, kind == 1), fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
       // (but where bloom has grown them past any meadow of the map (over 1), they are a carpet in their own colours)
@@ -939,7 +942,7 @@ fn grassPatch(p : vec2f) -> vec3f {
           // (the heads' share, with a soft grain: a hard cut of the noise drew worms of green across the field)
           let head = clamp(headsShow + (0.5 - hn) * 0.9, 0.0, 1.0);
           // (between the heads their leaves, in the heads' shade)
-          sc = mix(stems * (0.38 + 0.3 * flNoise(q / (0.8 * big), 26u)), sc, head);
+          sc = mix(stems * (select(0.38, 0.85, kind == 1) + 0.3 * flNoise(q / (0.8 * big), 26u)), sc, head);
         }
         // (looked at from above the heads cover only part of the ground, the green between them shows; low across a
         // field they hide it)
@@ -948,7 +951,7 @@ fn grassPatch(p : vec2f) -> vec3f {
         let scov = smoothstep(-0.15, 0.45, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.55 * max(B.x, 0.25) / max(view.y, 0.14))) * 1.15;
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(mix(0.22, 0.75, carpet), 1.0, kind > 0), strokes);
       }
-      if (kind > 0) { cover *= mix(0.85, 0.6, smoothstep(0.1, 0.9, view.y)); }
+      if (kind > 0) { cover *= mix(0.92, 0.85, smoothstep(0.1, 0.9, view.y)); }      // (0.85, 0.6 until build 903)
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
@@ -961,7 +964,7 @@ fn grassPatch(p : vec2f) -> vec3f {
           if (select(B.x * 0.5, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
           let r4 = flHash(g, 14u + seed);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
-          let rad = headR * (0.72 + 0.6 * r4);
+          let rad = headR * (0.72 + 0.6 * r4) * select(1.0, 0.82, kind == 1);
           let dd = distance(q, mid);
           var a = 1.0 - smoothstep(rad * 0.7, rad, dd);
           // (a giant's: its rim as soft as a pixel is wide, about the same area whatever the pixel)
@@ -978,7 +981,8 @@ fn grassPatch(p : vec2f) -> vec3f {
           }
         } }
         // (a giant field: where no head is, its leaves in the heads' shade, not the open grass)
-        if (kind > 0) { dcol = mix(stems * (0.36 + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
+        // (a dandelion's leaves lie low in the open, in the sun: a lit green, or its field was grey frost from the air)
+        if (kind > 0) { dcol = mix(stems * (select(0.36, 0.9, kind == 1) + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
         fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
       }
       // their state: petals gone (stems and leaves are left), dried, charred, frosted

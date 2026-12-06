@@ -2,7 +2,7 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## THE PLAN NOW (2026-12-06 ~20:40 UTC): build 903, the clouds as bodies, flowers from the air, denser grass
+## THE PLAN NOW (2026-12-06 ~21:30 UTC): build 904, the clouds as bodies, flowers from the air, denser grass
 - THE BUTTON IS WITHDRAWN (the owner: "Nvm for the sub abilities button just keep it how it was before hand with the
   master control being the one that does all the abilities"). Build 902 (6b4443a): every ability from the one pad by
   a grammar: a tap / a still hold / a slide at once are the power's own forms; `send` = hold 450 ms then slide;
@@ -17,7 +17,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   a ball of water; "all the other powers doing something unique with the clouds"; "the flowers look horrible flying
   above them they dont render till im close to them they should render and look good at least 200 meters to 300
   meters above them and the grass should be denser as well".
-- BUILD 903 answers it: notes/clouds-small.md ("Step B in the game", its table of every power's reaction, and
+- BUILD 904 answers it (its two commits, 903 and 904, published together): notes/clouds-small.md ("Step B in the game", its table of every power's reaction, and
   "Denser"): clouds as bodies the powers push, tear, shed puffs, charge, soak, freeze, stop and cut; the Gather's one
   compact thunderhead, squeezed into a ball of water that falls and floods; taller heaps and heavy cloud dark through.
   Flowers (notes/flowers-air.md): the giants drawn one by one up to 25-45 m over the ground (was 8-22 m), and above

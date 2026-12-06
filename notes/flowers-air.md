@@ -1,4 +1,4 @@
-# Flowers from the air, and denser grass (build 903)
+# Flowers from the air, and denser grass (build 904)
 
 The owner, 2026-12-06 19:15, on build 899 (with a picture of a sunflower field from about 20 m up, one of a
 dandelion field from 7 m, one of the prairie's grass from the ground): "the flowers look horrible flying above them
@@ -30,7 +30,11 @@ and the grass should be denser as well".
   little darker toward its rim. Between the heads, where a giant field stands, its leaves in the heads' shade (not
   the open grass). A sunflower shows its face or its green back by where the eye is against the sun (the same tilt
   as the drawn ones), in the dabs, the strokes and the wash. The strokes' coarse octave is 0.12 of the noise (was
-  0.3): the grain of single heads, not blots.
+  0.3), and soft (the heads' share plus a grain, not a hard cut of the noise, which drew worms of green across a
+  field from 40 m); a giant's dabs are drawn with rims as soft as a pixel is wide out to where a pixel spans nearly
+  two cells (0.8 to 2.3 m a pixel; the small flowers' as before). Looked down on, a giant field shows 0.72 heads
+  (0.9 aslant; was 0.42 and 0.88) and covers 0.85 of the ground (0.92 aslant; was 0.6 and 0.85): from 250 m a
+  sunflower field was a faint stain.
 - The grass: the rings' tufts 9 and 6 blades at full detail (were 6 and 4; 9, 6, 4 and 8, 6, 4 by detail), so a ring
   cell is half again as covered; out to some 180 m from the eye the ground between them takes the grass's shade, a
   little greener (`painted.js`, after the near clumps' own shade).
