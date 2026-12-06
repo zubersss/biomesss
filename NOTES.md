@@ -3650,7 +3650,8 @@ high up. So this was not a step of the old figures but another sky. Three parts,
 - **Where the clouds stand (`gpu/cloudseeds.js`).** Nearly every cell of the seeds' grid holds a cloud now (it was
   5 to 76 % of the near sky by the hour in the prairie, 4 % in the desert). What keeps that from being an overcast:
   - *Streets and lanes* (`breaks`, `setSun`): the cloud stands in streets some 2.7 km apart with lanes between
-    them, bent by a slow noise, laid along the sun's bearing. In a lane only 40 % of the cells hold a (small) heap.
+    them, bent by a slow noise, laid along the sun's bearing. In a lane only 40 % of the cells hold a (small) heap
+    (12 % since the finish round, which also keeps the lanes open to the sun: see the end of this section).
     Laid out by chance alone, one stretch of sky was half empty and the next shut.
   - *Two levels*: half the heaps stand low, bases 25 to 50 m over their land (`CLOUD_BASE` 40, was 70); the other
     half and the few thin patches of deck ride 80 to 140 m higher. At one height the sky from under it was a flat
@@ -3662,7 +3663,7 @@ high up. So this was not a step of the old figures but another sky. Three parts,
     mean ground: one base for the world put the first in cloud and left the second with clouds 350 m up. Over land
     higher than a base may follow (a mountain) no cloud stands: in the snow place the valleys hold a sea of cloud and
     the peaks stand out of it. The snow place's volume starts 340 m under its mean ground (`under`).
-  - Mostly heaps (wide ones that merge: radius 0.34 to 1.24 cells), few decks (`deckShare`): a picture of mostly
+  - Mostly heaps (wide ones that merge: radius 0.34 to 1.24 cells; to 1.5 since the finish round), few decks (`deckShare`): a picture of mostly
     deck was a bright fog from under it, however it was lit; heaps read as bodies.
   - `tools/tests/cloud-sweep.js` takes the seeds' fields from the address and has the shots that judge this: `oNNN`
     (flying in clear air), `iNNN` (inside a cloud), `mNNN` (camera turning), `gNNN` (sun behind).
@@ -3687,7 +3688,8 @@ high up. So this was not a step of the old figures but another sky. Three parts,
   game. An estimate from the seeds alone over seven hours of the clock and three cloudinesses of the day (it leaves
   the land out, so it is too high for the snow place): prairie least 53, median 66, most 85 %; snow 57 / 72 / 86;
   desert 40 / 57 / 76; cloud at a flyer's height (50 to 95 m) over a quarter of the land.
-- **What is not right yet.** (1) The sun on the land: at the cloudier hours 3 % of the prairie's land has direct sun.
+- **What is not right yet.** (1) [DONE in the finish round, see the end of this section: 19 to 30 % now.] The sun
+  on the land: at the cloudier hours 3 % of the prairie's land has direct sun.
   The sun stands 23 degrees up there, a heap 250 m tall shades 600 m beside it, and the lanes are about one seed
   cell wide, so the heaps at their edges nearly close them. The shade is soft and the land is not grey in the
   pictures, but "moving patches of sun" are few. Wider lanes (`streetN` lower: streets further apart), lower heaps
@@ -3704,7 +3706,8 @@ high up. So this was not a step of the old figures but another sky. Three parts,
   main.js CLOUDS): at 0 the start stood under a heap, a grey lid from the ground and mist on the first climb; at 1050
   it stands in a lane with bodies round it and ahead, for some twenty minutes (worked out from the seeds alone and
   then pictured).
-- **Cost: DEARER, not brought back to what it was.** Rig (a software GPU shared with another builder's runs: the
+- **Cost: DEARER, not brought back to what it was** (looked into again in the finish round, see the end of this
+  section: still dearer, and why is not found). Rig (a software GPU shared with another builder's runs: the
   body's stage, which did not change, read 43 to 108 ms a frame in the same hour, so the march and the history are
   given here as a share of the body's stage in the same frames; 8 frames a figure; levels 0..3):
   - before (8094457), two runs: from the ground 0.92/0.94, 0.75/0.85, 0.78/0.81, 0.87/0.71; flying 60 m up
@@ -3727,6 +3730,87 @@ high up. So this was not a step of the old figures but another sky. Three parts,
   14 minutes without an answer: whether it is only slow on the loaded rig or stuck on this sky is not known), the
   Sword's slit in a picture (its code was not touched; its cloud height is now the base over the land where the
   player stands, `engine.cloudBaseHere`), the water's reflection in a picture. Run these before publishing.
+
+- **Finish round (2026-12-06, on build 881 = 375ac43): the sun on the land, and the cost looked into.**
+  - *Sun on the land (`gpu/cloudseeds.js`: `edgeAt`, `laneVar`, `laneOver`, `laneLow`, `slowL` new; `wide`,
+    `openShare`, `bend`, `breakAt`, `breakCov` changed).* With 68 to 84 % of the prairie's near sky cloud, 2 to 16 %
+    of its land had direct sun. The lanes already lay along the sun's bearing; what shut them: they bent across the
+    light (3.5 radians of their phase over 2.7 km), 40 % of their cells held a heap, and the heaps at their edges
+    (up to 1.2 cells wide, a cell 672 m) reached across. A lane lets the sun down only as far as nothing stands in
+    its light, which is its narrowest place over the kilometre toward the sun, not its mean width. Now: the lanes
+    bend gently (`bend` 1.8 over noise cells 5.4 km wide); 12 % of a lane's cells hold a heap (`openShare`); each
+    seed knows how far it stands from the nearest lane's edge (`edgeAt`, metres: the field of `breaks()` read as a
+    distance), and a heap beside a lane is pushed back across its street, as far as its cell lets it, and then made
+    no wider than reaches 130 m into the lane (`laneOver`); heaps within 600 m of a lane are lower, down to 0.3 of
+    their height at its edge (`laneLow`: a low heap's shadow is short), so the tall bodies stand in the streets'
+    middles and shade their own street; the streets' heaps are wider (`wide` 1.1, 0.1; none wider than the seed map
+    can draw whole), which keeps the cover. A second slow noise widens and pinches the lanes (`laneVar` 0.6): pools
+    of blue and necks that shut, so the sunlit land is patches some kilometres long, not rulers' lines from horizon
+    to horizon. (That also answers "the streets are regular from far above" a little: they still lie 2.7 km apart
+    and one way, but their edges swell and close.)
+  - *Numbers.* Prairie, the phone's lowest cloud level, the game's own measure over the near box (6 km square), at
+    the sky's clock 1050 (the opening hour) / 0 / 4500: covered 69 / 56 / 70 % (the floor asked for is 55), land in
+    direct sun (over half the sun's light left) 23 / 30 / 19 %, mean sun 0.24 / 0.30 / 0.20. Before the round, at
+    0 / 900 / 2700 / 4500: covered 68 / 79 / 67 / 84 %, in direct sun 16 / 2 / 8 / 2 %. With the lanes a little
+    wider (`breakAt` 0.14, `laneOver` 120, measured first): covered 66 / 53 / 66 %, in sun 27 / 34 / 24 %: more
+    sun, but the clearest hour under the floor, so the lanes were narrowed to what stands. An estimate from the
+    seeds alone (the scratch tool `sun4.mjs`, set against these measures: within 2 points of cover and 5 of sun),
+    over eight hours of the clock, three cloudinesses of the day and three boxes: prairie cover least 56, median
+    70, most 78 %, in sun least 16, median 22, most 35 %; snow 56 / 71 / 78 % and 21 / 26 / 43 %; desert 48 / 63 /
+    74 % and 23 / 30 / 48 %. The estimate leaves the land out (no cloud stands over the snow place's mountains, so
+    its true cover is lower and its sun higher), and NEITHER the snow nor the desert was measured in the game this
+    round. The prairie still opens at clock 1050 with the start in a lane, bodies round it and ahead (pictured).
+  - *Cost: looked into, one cause found, NOT brought back to what it was.* Rig; the march and the history together
+    as a share of the cloud body's stage in the same frames (the body's stage did not change; on this shared
+    machine a figure moves by a tenth either way from run to run, so only more than that counts); levels 0..3:
+    - before the fuller sky (8094457), measured again this round: from the ground 0.94, 0.86, 0.98, 0.80; flying
+      60 m up 1.23, 0.95, 1.15, 0.90 (the march alone at level 3: 0.53 and 0.60; the history 0.27 and 0.30);
+    - build 881 at level 3 (four figures, ground and flying): 1.06 to 1.18 (the march 0.72 to 0.79, the history
+      0.31 to 0.41);
+    - after this round: from the ground 1.20, 1.01, 1.11, 1.14; flying 80 m up with the camera turning 1.31, 1.10,
+      1.37, 1.06 (the march alone at level 3: 0.75 and 0.75; the history 0.38 and 0.32). Nine more figures at
+      level 3 at three hours of the clock, before the last change: 1.09 to 1.30.
+    So at the phone's level the two stages still cost about a quarter to a third more than before the fuller sky,
+    and this round changed that by nothing the measure can show. In milliseconds at level 3 (the rig's load moved
+    the body's stage between 45 and 96 ms meanwhile): before, the march 48 to 50 and the history 24 to 26 with the
+    body at 81 to 96; after, the march 35 to 80 and the history 16 to 34 with the body at 45 to 94.
+    What was tried and what each bought:
+    - *A switch* in the frame's uniforms turned parts of the march off one at a time at level 3 (taken out again):
+      the skin's search, the surface lumps' read, the far steps, the rims' noise read, the cirrus, the murk. Each
+      moved the march by 0.00 to 0.05 of the body's stage, inside the measure's noise; all six together took it
+      from 0.76 to 0.66, and the old march is 0.53 with two steps more. So the extra cost is not in what the fuller
+      sky added to a step.
+    - *The band's floor* (the one cause found). It is the lowest base in the near box less 40 m, and since each
+      base follows its own land that is 45 m UNDER an eye on the prairie's start (the band 1 to 1212 m, the eye at
+      47; before, 53 to 1214 with the eye under it). So every ray starts inside the band, and the rays going down,
+      half the picture from the ground, took all N steps in clear air and under the land, where they took none
+      before. Now a stretch gets a step for every 60 m of it and three more, and a ray going down from under the
+      base over the eye's own land gets a third of N, at least 4 (`F.sky[3].z` carries that base; the 4 are what
+      the murk's steps gave the ground's steam before). From the ground the march went from 1.30 and 1.03 of the
+      body's stage to 0.93 and 0.69 at levels 0 and 1 (15 and 12 steps); at levels 2 and 3 (10 and 8 steps) from
+      0.82 and 0.72..0.96 to 0.79 and 0.75: nothing sure. Flying, nothing changes (the eye is over its base).
+    - *Far steps* 8/6/5/4 -> 6/5/4/3, and the surface lumps' noise read ONCE a ray after its steps (a factor on the
+      light the skin gave the ray: `skinP`, `skinF`, `skinAcc`) instead of inside the step: neither showed in the
+      measure; both kept (less work on any GPU, and the pictures the same).
+    - *Two halvings* for the skin instead of three: nothing measurable, and the lumps crawled more on a near body
+      while the camera turned: three again. The lumps' factor is 0.84 to 1.20 (a wider one speckled a near body in
+      a moving picture).
+    - *The history's depth blur* from nine plain reads instead of four smooth ones: dearer (the history 0.39 of the
+      body's stage against 0.34): taken back.
+    Not tried: stopping a ray at the land (the march does not know the scene's depth: every land pixel's ray is
+    marched to the band's end; reading the depth would need one more texture in the march and the scene drawn
+    first); a plainer shade for the far columns; and a phone, where a branch not taken costs nothing: whether the
+    rig's software GPU skips them is not known, and if it does not, only the count of steps matters there.
+  - *Checked / not checked in the finish round.* Checked on the last state: every unit test; the benchmark's
+    rehearsal in the three places ("errors: none"); the bare device (errors 0); pictures in the prairie at the
+    lowest level: from the ground and from 150 m up at three hours of the clock, flying 80 m up in clear air with
+    the camera turning against a near body (smooth: a faint fine texture on the body's shaded side, no sand; with a
+    wider lumps' factor and two halvings it was speckled), inside a cloud (white mist, the land faint below, as
+    before). Still seen: small dark specks on some outlines against the sky; a row of small teeth where a tall
+    near body met the picture's top edge in one view from 150 m; the streets are still rows from far above. NOT
+    checked: the snow and the desert, in pictures or by measure; the storm and the powers' marks (they ran to their
+    ends on build 881, not since); the water's reflection; a phone. The commits: the march (bd4cef3), the seeds
+    (5280dba), these records.
 
 ## The Sword's cuts: a blade's cut, and the cut place reacts (2026-12-06, owner: "the sword cuts are a square make it realistic to a cut and also make the area being cut react better to the environment look wise and physics wise")
 The record, the costs and what is left: `notes/sword-cut.md`; pictures in `notes/sword-cut/`; the test that takes

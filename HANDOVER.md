@@ -33,25 +33,36 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - The first cloud workflow was stopped (its builder had spent five hours polishing a look the owner then rejected);
   its last round is commit 3289a71. The two helper sessions (grass, Gather) are idle and are not to be used.
 
-## NOW (2026-12-06, clouds' look): another sky after "still horrible" on build 872 (commits 1968825, 00f0f23 and the one after; NOT published)
+## NOW (2026-12-06, clouds' look): another sky after "still horrible" on build 872 (published as build 881; the finish round on top of it is NOT published)
 - What it is: no grain at the phone's lowest cloud level (a solid body is lit at its skin, a small blur before the
-  history); streets of big low heaps on two levels with lanes between (prairie 67-84 % of the near sky by the hour,
-  it was 5-76 %; bases 25-50 m over each cloud's OWN land, half of them 80-140 m higher); light that goes into a
-  body (white lit sides, grey bases); the prairie's sky opens at an hour that shows it (`clock0`). The steps per
-  cloud level went 18/14/12/10 -> 15/12/10/8 to pay for the fuller sky. NOTES "Clouds: the look after the owner's
-  verdict on build 872" has the figures, the cost and the faults.
-- Not done, in order: (1) the phone has not seen any of it: look at it there first, and its cost: on the rig the
-  clouds' march and history cost a fifth to a half MORE than before at the same level (far more rays meet cloud;
-  NOTES has the table and what would bring it down); (2) little direct sun reaches
-  the land at the sky's cloudier hours (3 % in the prairie; the shade is soft, the land is not grey, but moving sun
-  patches are few): wider lanes or lower heaps, a matter of taste; (3) a flyer inside a body sees white mist;
-  (4) the cover at three hours of the clock was measured in the prairie only (snow and desert at one hour, and by
-  an estimate from the seeds).
-- NOT checked before this was handed back (time): the storm, the powers' marks in the game, the Sword's slit, the
-  water's reflection (`storm.js`, `cloud-marks-powers.js`, `cloud-react.js`, a Sword picture). `cloud-react.js` was
-  stopped after 14 minutes without an answer: find out whether it is slow or stuck before publishing.
-- Tools: `tools/tests/cloud-sweep.js` (shots oNNN/nNNN flying in clear air, iNNN inside a cloud, mNNN turning;
-  `levels=1` the cost per cloud level; the seeds' fields from the address: least, fill, deck, wide, deckup, swing).
+  history); streets of big low heaps on two levels with lanes between, the lanes along the sun's bearing (bases
+  25-50 m over each cloud's OWN land, half of them 80-140 m higher); light that goes into a body (white lit sides,
+  grey bases); the prairie's sky opens at an hour that shows it (`clock0`). Steps per cloud level 15/12/10/8, far
+  steps 6/5/4/3. NOTES "Clouds: the look after the owner's verdict on build 872" has the figures and the faults;
+  its last bullet is the finish round.
+- The finish round (after 881): (1) SUN ON THE LAND: the lanes are kept open to the sun (heaps beside a lane pushed
+  back and low, few heaps in a lane, gentle bends, lanes that swell and pinch): prairie 19-30 % of the near land in
+  direct sun by the hour (it was 2-16 %), cover 56-70 % (floor 55). (2) COST: looked into, NOT brought down: at the phone's level the march and
+  the history still cost about a quarter to a third more on the rig than before the fuller sky. One cause found
+  and mended (rays going down from the ground spent all the band's steps under the land: the band's floor now lies
+  under the eye), far steps 6/5/4/3; NOTES has the figures, what else was tried and what was not.
+- Not done, in order: (1) the phone has not seen any of it: look at it there first, and its cost; (2) the snow and
+  the desert were not measured in the game after the finish round (cover and sun by the estimate from the seeds
+  only: NOTES); (3) a flyer inside a body sees white mist; (4) small dark specks on some outlines against the sky,
+  smudges on some lit faces; (5) the streets are still 2.7 km apart and one way: from far above they read as rows.
+- NOT checked after the finish round: the storm (`storm.js`, ten minutes on this rig) and the powers' marks
+  (`cloud-react.js`, over twenty) ran to their ends on build 881, not since; the water's reflection in a picture;
+  the Sword's slit (no caller in the game today). The march's change of step counts for rays going down from the
+  ground (NOTES) was pictured in the prairie only.
+- For whoever builds the powers' reactions and the storm's look next, the hooks: the seeds' fields and `stamp` /
+  `setStorms` / `edgeAt` in `gpu/cloudseeds.js` (the marks burn and gather, each cloud's own base at `d[o+5]`,
+  `engine.cloudBaseHere`), the skin's light in the march (`skinLit`, `skinAcc`, `skinP` in `wgsl/clouds.js`), the
+  ground's shade (`SHADE_FLOOR`). Do not disturb: `LIGHT_THIN` (the units of every stored depth), the skin search
+  and the history's blur (the grain comes back), the seed map's column formula (mirrored in `game/airaim.js`), a
+  seed's width against its cell (the cap at the end of `one()`), whole numbers for `street` and `slowL`.
+- Tools: `tools/tests/cloud-sweep.js` (shots oNNN/nNNN flying in clear air, iNNN inside a cloud, mNNN turning,
+  aNNN looking down; `levels=1` the cost per cloud level; the seeds' fields from the address: least, fill, deck,
+  wide, deckup, swing; sets with the sky's clock).
 
 ## NOW (2026-12-06, the Sword's cuts): a blade's cut, and the cut place reacts
 - Branch `worktree-agent-aff853ff903a6218e` (a builder's worktree; not pushed, not published). The Heaven Splitter's
