@@ -45,7 +45,7 @@ struct Sim {
   a : vec4f,      // dt, time, cell size, cells per side
   b : vec4f,      // sea level, air temperature at sea level, cooling per metre of height, frame number
   wind : vec4f,   // prevailing wind x, z, gustiness, rain everywhere (m/s of water)
-  sun : vec4f,    // direction to the sun xyz; 1 while a power is changing gravity somewhere
+  sun : vec4f,    // direction to the sun xyz; 1 while a power is changing gravity somewhere (2: and one of them is a gather)
   sea : vec4f,    // tide offset (m), swell height (m), swell period (s), swell direction (radians)
   cam : vec4f,    // the eye: x, y, z; metres that one pixel spans at one metre away
   camDir : vec4f, // the way it looks: x, y, z; height of the picture in pixels

@@ -169,5 +169,50 @@ before. A great gather of 50 m on the lab's dunes fails the cliff bound (4.1 m a
 in the lab's sea, and wet sand stands steeper. On dry dunes it holds (the desert, above). It is left out of the
 list there, with that reason.
 
-COSTS
+## Cost
+
+No stage was added and none widened. While a gather is held the stages that already read gravity do a little more
+(the gather's wind at the five spots the sand stage asks about, its lifted middle, its drag on plants), and the marks
+are awake (as under a crush) once it pulls past 25 m/s2.
+
+`tools/tests/gather-steps.js` in the prairie (wall-clock ms for one simulation step run without drawing, the least of
+three runs of 12; software GPU, so the time is the shaders' own work; a run to run offset of some 6 to 9 % shows in
+the "no power" rows, so read each column against its own first row):
+
+| a brush of 50 m held | before (61769bd) | now |
+|---|---|---|
+| no power | 1 772 | 1 935 |
+| a gather at first strength (34 m/s2) | 1 880 (+6 %) | 2 179 (+13 %) |
+| a great gather at the full (75 m/s2, might 1) | 1 900 (+7 %; the old build ignores might) | 2 245 (+16 %) |
+| a lift | 2 133 (+20 %) | 2 257 (+17 %) |
+| a crush | 2 128 (+20 %) | 2 205 (+14 %) |
+| no power, again | 1 793 | 1 888 |
+
+So a held gather cost about 6 % of a step more than no power and now costs 13 to 16 %: what a lift or a crush costs.
+`tools/tests/gather-cost.js` (the game's own stage timer over drawn frames) could not tell the builds apart: its
+run to run noise on this rig (some 10 % of a frame) is larger than the difference.
+
+Not measured on the phone. If a great gather held there shows in the work per frame, the first thing to look at is
+the marks waking (the ground stage then works every tile in full): raise `drag`'s 25 m/s2 in `Sim.writeUniforms`
+toward the 55 at which trees fall, and plants are only loosened later.
+
+## Checks run
+
+- every `tools/tests/*.test.mjs` passes (powers.test.mjs has new checks: the build-up, the mark, the ring on letting
+  go, the far reach on mist, bolts and `pullAt`; no older expectation had to change);
+- `node tools/bench-dry.cjs check`, and with `&benchplace=snow` and `&benchplace=desert`: each ends "errors: none";
+- `tools/tests/bare-device.js` with `?bare`: errors 0, no optional feature.
+
+## Not done, not proven
+
+- Not proven on the phone: the cost above; how the streams read at the phone's sharpness; the hum on its speaker;
+  the tremble of the camera (felt, not measured).
+- Fire and embers bent in, and the player's tug, are by construction (the fire stage and the particles read the
+  gather's wind; the player reads the pull the probe reports): no numbers were taken for them.
+- The trees a great gather tears out fall the way each leans by its own number, as trees felled by a crush do, not
+  toward the gather: the plants' picture has no "which way it fell" to give them, and a new one would be a new field.
+- A camera pull-back was not added; the shake is.
+- The pale motes of running sand still show the particles' birth square from far off (100 m and more) while a whole
+  reach of sand runs at once: thinned to streaks, not gone. The same square shows under any power that sets a wide
+  area of sand sliding.
 
