@@ -23,7 +23,7 @@ import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
-import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH } from './wgsl/cloudbody.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH, HOLE_CLOUDS } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -53,6 +53,17 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 // sum of their rates times the seconds painted: 1 - (1 - b)(1 - add) is never under what any texel gets), rounded
 // down to the 2048ths the map is stored in (a hair over, for the GPU's own rounding). It is 0 only when the map is.
 const EDIT_TAU = 300, EDIT_LIN = 1200, EDIT_TICK = 2;
+// The Gather and the clouds (2026-12-06, the owner: "the clouds get pulled all over the sky by the gravity one rn fix
+// that"; notes/clouds-small.md, step A2). Its mark was cloud gathered over 350 + 9 r metres, up to 800 m: at the
+// full, in five seconds, one mass 840 m tall and 1.6 km wide over the player, which then stood for five minutes.
+// Now the cloud within its reach (GATHER_REACH: metres, then a share of the power's own reach on the ground, at
+// the least, at the most) is taken from where it stands (a burn) and stands as ONE clump over the point (a
+// gather mark GATHER_CLUMP wide at the most, which settles at GATHER_FULL of a full mark: some 500 m tall, grey
+// under); cloud beyond the reach is not touched. The clump follows the point; a place the point has left, and
+// the place it is let go at, are healed (GATHER_HEAL a second, after GATHER_STAY seconds where it was let go):
+// the clump stays, then thins, and the clouds it took stand again where they were: half way back half a minute
+// after it is let go, all but gone after a minute and a half.
+const GATHER_REACH = [260, 3.5, 300, 800], GATHER_CLUMP = 320, GATHER_FULL = 0.5, GATHER_HEAL = 0.04, GATHER_STAY = 8, GATHER_MEND = 100;
 // The storms the storm power makes and the Water's wide rain, as the game hands them over (world.sky.storms:
 // game/powers.js STORM_SLOTS slots of STORM_FLOATS numbers), and the mode of a storm's own wind brush (GUST there).
 export const STORMS = STORM_SLOTS, STORM_GUST = 0.25;
@@ -279,6 +290,8 @@ export class Engine {
     // unwrapped about its middle; only that is painted and copied: rx, ry its texel spans, split where the map wraps,
     // as start, length pairs, nx, ny how many)
     this._editStamp = this._editStampAt.bind(this);
+    // (the Gather's and the hole's places in the marks' own frame, and the places healing after them: x, z, radius, seconds left, seconds to wait)
+    this._gath = { on: false, mx: 0, mz: 0, lx: 0, lz: 0, R: 0, hole: false, hx: 0, hz: 0, heal: [0, 1, 2, 3].map(() => ({ mx: 0, mz: 0, R: 0, left: 0, wait: 0 })), next: 0 };
     // (one copy for each painted rectangle, at most four where the box straddles the map's wrap both ways)
     this._editCopy = [];
     for (let i = 0; i < 4; i++) this._editCopy.push([{ texture: this.editNew, origin: { x: 0, y: 0, z: 0 } }, { texture: this.editTex, origin: { x: 0, y: 0, z: 0 } }, [EDIT_N, EDIT_N, 1]]);
@@ -910,6 +923,7 @@ export class Engine {
   resetSky() {
     const fx = this.skyFx; fx.storm.fill(0); fx.storms.fill(0);
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
+    const G = this._gath; G.on = false; G.hole = false; for (const m of G.heal) m.left = 0;
     // (the cloud body: the weather's seeds worked out afresh, every cell set to what they want over the next 4 frames)
     if (this.cloudSeeds) this.cloudSeeds.reset();
     this._volFresh = this.sim.steps + VOL_FRESH;
@@ -930,7 +944,8 @@ export class Engine {
     const stamp = this._editStamp;
     // (the eight brushes on the ground, then the sky brush: the held power aimed at the clouds, which only they read;
     // powers.skyB, main.js world.skyB)
-    const skyB = scene.world.skyB;
+    const skyB = scene.world.skyB, G = this._gath;
+    let gOn = false, gx = 0, gz = 0, gr = 0, gs = 0, gm = 0;
     for (let i = 0; i < 9; i++) {
       const B = i === 8 ? skyB : b; if (!B) continue;
       const k = i === 8 ? 0 : i * 12, kind = B[k + 3], r = B[k + 2], s = B[k + 6], md = B[k + 7], last = B[k + 11], x = B[k], z = B[k + 1];
@@ -947,7 +962,8 @@ export class Engine {
       else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
       else if (kind === 4) {
         if (md > 2.5) { if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0); else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0); }  // a crush's sinking air clears it, a lift gathers it
-        else if (md > 1.5) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0);                   // a gather lifts the air too
+        // (the Mist aimed at the sky breeds cloud there, wide, as a gather did; the Gather itself: below)
+        else if (md > 1.5) { if (i === 8 && scene.world.skyMist) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0); else { gOn = true; gx = x; gz = z; gr = r; gs = s; gm = Math.min(1, Math.max(0, last)); } }
         else if (md > 0.5) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);                   // a slam
       }
       // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
@@ -961,7 +977,28 @@ export class Engine {
     }
     // the black hole swallows the clouds it winds in; every storm leaves its sky cloudier (cloud gathers over it,
     // as wide as its tower: the whole map's over the eye), and so does the sky's one rain call
-    const hole = scene.hole; if (hole && hole[3] > 0) stamp(hole[0], hole[2], 1600, 0.5 * hole[3], 0, 0);
+    // the Gather: the cloud within its reach goes, and stands as one clump over the point (see GATHER_REACH)
+    if (gOn) {
+      const Rc = Math.min(GATHER_REACH[3], Math.max(GATHER_REACH[2], GATHER_REACH[0] + GATHER_REACH[1] * gr * (1.3 + 1.3 * gm))), burn = 0.15 + 0.3 * Math.min(1, gs / 60);
+      const mx = gx + ed.ox, mz = gz + ed.oz;
+      // (taken up again where a hold was let go: that place stops healing)
+      if (!G.on) { G.mx = mx; G.mz = mz; for (const m of G.heal) if (m.left > 0 && Math.hypot(m.mx - mx, m.mz - mz) < 0.5 * m.R) m.left = 0; }
+      else if (Math.hypot(mx - G.mx, mz - G.mz) > 0.6 * G.R) { this._gatherHeal(G.mx, G.mz, 2 * G.R, 0); G.mx = mx; G.mz = mz; }
+      G.on = true; G.R = Rc; G.lx = mx; G.lz = mz;
+      stamp(gx, gz, Rc, burn, 0, 0);
+      stamp(gx, gz, Math.min(GATHER_CLUMP, 0.75 * Rc), 0, burn / (1 - GATHER_FULL), 0);
+    } else if (G.on) { G.on = false; this._gatherHeal(G.lx, G.lz, 2 * G.R, GATHER_STAY); }
+    // the black hole swallows the clouds it winds in (within HOLE_CLOUDS of it: the body winds them in so far); the
+    // sky it emptied heals after it
+    const hole = scene.hole;
+    if (hole && hole[3] > 0) { stamp(hole[0], hole[2], HOLE_CLOUDS, 0.5 * hole[3], 0, 0); G.hole = true; G.hx = hole[0] + ed.ox; G.hz = hole[2] + ed.oz; }
+    else if (G.hole) { G.hole = false; this._gatherHeal(G.hx, G.hz, 2 * HOLE_CLOUDS, GATHER_STAY); }
+    const dtG = scene.world.dt || 1 / 30;
+    for (let i = 0; i < 4; i++) {
+      const m = G.heal[i]; if (m.left <= 0) continue;
+      if (m.wait > 0) { m.wait -= dtG; continue; }
+      m.left -= dtG; stamp(m.mx - ed.ox, m.mz - ed.oz, m.R, 0, 0, GATHER_HEAL);
+    }
     const fs = this.skyFx.storms;
     for (let i = 0; i < STORMS; i++) {
       const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (the Water's rain and a freeze's snow mark the clouds by their brush, above)
@@ -1008,6 +1045,13 @@ export class Engine {
     if (!ed.live) ed.has = false;
     this.device.queue.writeBuffer(this.editUBO, 0, d);
     return ed.live;
+  }
+
+  // A place the Gather or the black hole has left heals (see GATHER_REACH): x, z in the marks' own frame (window
+  // metres + ed.ox, ed.oz), the radius healed, and how long it waits first (s). Four at a time: the oldest gives way.
+  _gatherHeal(mx, mz, R, wait) {
+    const G = this._gath, m = G.heal[G.next]; G.next = (G.next + 1) % 4;
+    m.mx = mx; m.mz = mz; m.R = R; m.wait = wait; m.left = GATHER_MEND;
   }
 
   // One stamp of the powers' marks (see _cloudEdits): x, z window metres, R radius (m), burn, gather and heal per

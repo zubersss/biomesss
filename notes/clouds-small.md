@@ -83,7 +83,15 @@ prairie's flat ground they are overhead and apart.
 
 ## Steps B and C (waiting: the owner put the powers first, 2026-12-06 17:50)
 
-Designed and partly written, not in the game. What a later builder starts from:
+Designed and partly written, not in the game. What a later builder starts from is kept in
+`notes/clouds-small/steps-b-c/` (nothing there is read by the build or by the tests' loop):
+`cloudbodies.js` (the bodies and the thunderhead, for `src/gpu/`) with `cloud-bodies.test.mjs` (passes: run it with
+`CLOUD_ROOT=<a tree the two scripts were run on>/`), `cloudpush.js` (reads the powers' brushes into the bodies'
+forces, for `src/game/`), `cloudwisps.js` (the wisps' motion; their pipeline is not written), `cloud-push.js` (the
+browser test that casts each form at the clouds; never run), `apply_seeds.py` and `apply_rest.py` (put the bodies
+into `cloudseeds.js`, the seed map's and the body's shaders, `sim.js`, `engine.js`, `airaim.js` and `main.js`: run
+each with the repository's root; they fit the tree as of this commit), and `reactions-mechanism-build885.patch`
+(an earlier mechanism for step C's reactions, against build 885: for its ideas, it no longer applies).
 
 - **B, the clouds as bodies.** A seed a power takes hold of leaves the grid (its cell stands empty) and becomes one
   of up to 48 free bodies kept after the grid's seeds in the same buffer. The seed map's shader looks at them in one
@@ -108,3 +116,34 @@ Designed and partly written, not in the game. What a later builder starts from:
   jumps between near clouds; mist breeds new small clouds; bloom opens them for sun and a rainbow shower; time
   stops, slows, speeds and rewinds their motion; space sends one through a portal; the Sword cuts one in two halves
   that drift apart.
+
+## Step A2: the Gather no longer pulls the clouds all over the sky
+
+The owner (2026-12-06 17:50): "the clouds get pulled all over the sky by the gravity one rn fix that".
+
+Reproduced on step A's build before anything was changed (`tools/tests/cloud-gather.js`: the Gather held on the
+prairie's ground 120 m ahead through the real powers; `gather-before-0s-6s.jpg`): within a second of holding, cloud
+rises as towers over the whole near sky. It was not a wind. It was the engine's MARK for a gather
+(`engine._cloudEdits`): "a gather lifts the air too" stamped cloud GATHERED over 350 + 9 r metres round the point
+(710 m for the Gather's area of 40 m, 800 m at the most) at up to a fifth a second, and a full mark is cloud from the
+base to 840 m over it, standing for five minutes (the marks fade over 300 s). Under the big masses of build 885 that
+was one more mass; under small clouds it is a wall of towers 1.5 km wide over the player. The black hole did the
+like the other way: the body wound every cloud within 2400 m round it at up to 26 m/s (cells carried that fast
+smear) and its mark emptied the sky within 1600 m for five minutes.
+
+What it does now (no new mechanism: the same marks, a few stamps and a little state in the engine):
+
+| | before | now | where |
+|---|---|---|---|
+| the Gather's reach on the clouds | 350 + 9 r: 440 to 800 m, all of it filled with cloud | 260 m + 3.5 x the power's own reach on the ground (its area x 1.3, x 2.6 at full might), 300 to 800 m; cloud beyond it is not touched | `engine.js` GATHER_REACH |
+| the cloud within the reach | grows, to 840 m tall | goes from where it stands (a burn mark, 0.15 to 0.45 a second by the pull) | `_cloudEdits` |
+| over the point | the same as everywhere | ONE clump: a gather mark at most 320 m wide that settles at half a full mark (a heap some 350 m across and 500 m tall, grey under) | GATHER_CLUMP, GATHER_FULL |
+| the point moves | a trail of cloud | the clump follows it (the burn round it takes what it leaves); a place left by more than 0.6 of the reach heals at once | `_gatherHeal` |
+| let go | stands five minutes | the clump stays 8 s, then the place heals at a twenty-fifth a second for 100 s: half way back to the ordinary clouds half a minute after, all but gone after a minute and a half | GATHER_STAY, GATHER_HEAL, GATHER_MEND |
+| the Mist aimed at the sky (its sky brush is a gather's) | the wide mark | the same wide mark as before: it breeds cloud (`world.skyMist`, one line in `main.js`) | `_cloudEdits` |
+| the black hole's reach on the clouds | winds them in within 2400 m at 26 m/s round and 18 m/s in; mark 1600 m wide | within 900 m, at 16 and 14 m/s; the mark as wide; the sky it emptied heals the same way after it | `wgsl/cloudbody.js` HOLE_CLOUDS |
+
+Not changed, and of the same family (a mark hundreds of metres wide that stands five minutes): a Lift's gathered
+cloud (350 + 9 r), a Crush's and a Slam's cleared sky (400 + 10 r). They are step B's, with the bodies.
+
+A2_RESULT
