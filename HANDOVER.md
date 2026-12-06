@@ -24,6 +24,15 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   keep the main folder busy; `integration` was pushed onto `origin/ccr-d59877e4-vnyh0i`, so the main folder's local
   branch is BEHIND the remote until the workflow ends: then `git merge origin/ccr-d59877e4-vnyh0i` there (NOTES.md
   and HANDOVER.md may conflict: keep both sides), test, push, publish the reactions.
+- ALSO PUBLISHED (2026-12-06 ~06:20 UTC): the stronger Gather, merged on `integration` (fe2c7b9 = 320b777 of
+  `ccr-d59877e4-vnyh0i-gather` on top of the clouds and the grass; conflicts: NOTES.md, and the grass stage's lean
+  line in wgsl/sim.js, which is the far grass's shared text with the Gather's capped `pullLean`). Tested on the merged
+  tree: unit tests, prairie rehearsal "errors: none", bare device 0 errors, a picture of a Gather held in the prairie.
+  What the Gather now hands the cloud code (notes/gather.md): brush strength 4..74.8 (was 4..34), b[k*12+11] = might
+  0..1, powers.hole.reach 140 (was 46). The cloud builders work from the OLD numbers: after the final merge, picture
+  the Gather and the black hole under a cloud and retune the cloud funnel's reach if it is off.
+  Open: its cost on the phone (rig: a held gather is 13-16 % of a simulation step, was 6 %); a 50 m gather held to
+  the full strips grass out to about 100 m (raise 45 m/s2 at `dragged` in the FLOWERS stage if the owner minds).
 - Grass helper's open points: the picture pass's cost on the phone is not measured (Quick check 'pass: picture' and
   the Costs line 'flowers and grass squares' will say); +14 draw calls on the ground in tall grass; the painted
   ground near by is warmer and lighter in a low sun (it hides the join). Details: notes/grass-far.md.
