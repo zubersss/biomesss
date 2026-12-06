@@ -2335,6 +2335,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice
   if (tall <= 0.03) { grass[slot] = o; return; }
+  ${near ? '' : `// (none on a cliff: seen from afar, tufts standing out of a rock face were all one saw of it; the ground is
+  // painted as grass only up to the same steepness)
+  let steep = length(vec2f(bil(tH, q + vec2f(cs, 0.0)).r - h, bil(tH, q + vec2f(0.0, cs)).r - h)) / cs;
+  tall *= 1.0 - smoothstep(0.7, 1.3, steep);
+  if (tall <= 0.03) { grass[slot] = o; return; }`}
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
   var lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
