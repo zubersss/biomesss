@@ -14,43 +14,55 @@ var PLACES = [
   { id: "coast", name: "Tropical coast", line: "Surf, a waterfall, a lagoon, sudden rain", cls: "c-coast" },
   { id: "test", name: "Test ground", line: "Bare grey land for trying the physics", cls: "c-test" }
 ];
+var UA = navigator.userAgent || "";
+var IS_IOS = /iPhone|iPad|iPod/.test(UA) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+var media = (q) => {
+  try {
+    return matchMedia(q).matches;
+  } catch (e) {
+    return false;
+  }
+};
+var isStandalone = () => navigator.standalone === true || media("(display-mode: standalone)") || media("(display-mode: fullscreen)");
+var fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+var canFullscreen = () => {
+  const el = document.documentElement;
+  if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return false;
+  return (document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? true) !== false;
+};
+function screenMode() {
+  const mode = fsElement() ? "full screen" : isStandalone() ? "home-screen app" : canFullscreen() ? "browser page (full screen at the next tap)" : "browser page (no full screen here)";
+  let safe = "0 0 0 0";
+  try {
+    const c = getComputedStyle($("safe"));
+    safe = [c.paddingLeft, c.paddingTop, c.paddingRight, c.paddingBottom].map((v) => Math.round(parseFloat(v) || 0)).join(" ");
+  } catch (e) {
+  }
+  return `${mode}   safe area ${safe}`;
+}
 var Shell = class {
   constructor() {
     this.onChoose = null;
     this.onBenchmark = null;
     this.onMenu = null;
     const fsAsk = new URLSearchParams(location.search).get("fs");
-    let fsKept = null;
     try {
-      fsKept = localStorage.getItem("biomes.fs");
+      localStorage.removeItem("biomes.fs");
     } catch (e) {
     }
-    this.fullscreen = fsAsk !== null ? fsAsk !== "0" : fsKept !== null ? fsKept !== "0" : !navigator.webdriver;
+    this.fullscreen = fsAsk !== null ? fsAsk !== "0" : !navigator.webdriver;
     this.meterOn = false;
     this._toastTimer = 0;
     this._meterText = "";
     $("benchBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("full"));
     $("checkBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("check"));
     $("costsBtn").addEventListener("click", () => this.onBenchmark && this.onBenchmark("costs"));
-    $("fsBtn").textContent = "Full screen: " + (this.fullscreen ? "on" : "off");
-    $("fsBtn").addEventListener("click", () => {
-      this.fullscreen = !this.fullscreen;
-      $("fsBtn").textContent = "Full screen: " + (this.fullscreen ? "on" : "off");
-      try {
-        localStorage.setItem("biomes.fs", this.fullscreen ? "1" : "0");
-      } catch (e) {
-      }
-      if (this.fullscreen) this._goFull();
-      else if (document.fullscreenElement) {
-        try {
-          document.exitFullscreen();
-        } catch (e) {
-        }
-      }
-    });
-    document.addEventListener("pointerup", () => {
-      if (this.fullscreen && !document.fullscreenElement) this._goFull();
-    }, true);
+    const ask = () => {
+      if (this.fullscreen && !fsElement()) this._goFull();
+    };
+    for (const n of ["pointerup", "touchend", "click"]) document.addEventListener(n, ask, true);
+    this._fsTip();
+    for (const n of ["fullscreenchange", "webkitfullscreenchange", "resize"]) addEventListener(n, () => this._fsTip());
     $("menuBtn").addEventListener("click", () => this.openMenu(true));
     $("ver").addEventListener("click", () => this.setMeter(!this.meterOn));
     $("menu").addEventListener("click", (e) => {
@@ -173,6 +185,10 @@ var Shell = class {
       ta.focus();
       ta.select();
       try {
+        ta.setSelectionRange(0, text.length);
+      } catch (e3) {
+      }
+      try {
         document.execCommand("copy");
         $("reportNote").textContent = "Copied. Now paste it into the chat.";
       } catch (e2) {
@@ -181,19 +197,52 @@ var Shell = class {
     }
   }
   // Asks for the whole screen, on its side (only a tap may ask: a refusal is not an error).
-  async _goFull() {
+  _goFull() {
+    if (this._fsAsking) return this._fsAsking;
     const el = document.documentElement;
-    if (this._fsBusy || !el.requestFullscreen || document.fullscreenElement) return;
-    this._fsBusy = true;
-    try {
-      await el.requestFullscreen({ navigationUI: "hide" });
+    if (!canFullscreen() || fsElement()) return Promise.resolve();
+    const go = async () => {
       try {
-        await screen.orientation.lock("landscape");
+        if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+        else await new Promise((done, fail) => {
+          const end = (ok) => {
+            document.removeEventListener("webkitfullscreenchange", yes);
+            document.removeEventListener("webkitfullscreenerror", no);
+            clearTimeout(t);
+            ok ? done() : fail(new Error("refused"));
+          };
+          const yes = () => end(true), no = () => end(false), t = setTimeout(no, 1500);
+          document.addEventListener("webkitfullscreenchange", yes);
+          document.addEventListener("webkitfullscreenerror", no);
+          el.webkitRequestFullscreen();
+        });
+        try {
+          await screen.orientation.lock("landscape");
+        } catch (e) {
+        }
       } catch (e) {
       }
-    } catch (e) {
+      this._fsAsking = null;
+    };
+    return this._fsAsking = go();
+  }
+  // The iPhone's Safari cannot be asked for the whole screen: say, on the start screen, how to get it (once the game
+  // is opened from the home screen this never shows).
+  _fsTip() {
+    const el = $("fsTip");
+    if (!el) return;
+    const need = this.fullscreen && !canFullscreen() && !isStandalone();
+    if (need && !el.firstChild) {
+      el.innerHTML = IS_IOS ? "<b>For full screen on the iPhone:</b> tap Share (the square with the arrow; it may be under the <b>\xB7\xB7\xB7</b> button), choose <b>Add to Home Screen</b>, then open <b>Biomes</b> from its new icon and turn the phone sideways." : "<b>For full screen:</b> add this page to the home screen from the browser's menu, then open <b>Biomes</b> from its new icon.";
     }
-    this._fsBusy = false;
+    el.style.display = need ? "block" : "none";
+    if (IS_IOS) {
+      const r = $("rotate");
+      if (r && !r.dataset.ios) {
+        r.dataset.ios = "1";
+        r.innerHTML = 'Turn the phone sideways to play.<br><span style="font-size:13px;color:#b9b4a6">If the screen does not turn, switch off the rotation lock in Control Centre.</span>';
+      }
+    }
   }
   async enterPlay() {
     if (this.fullscreen) await this._goFull();
@@ -208,12 +257,6 @@ var Shell = class {
     } catch (e) {
     }
     this._wake = null;
-    if (!this.fullscreen && document.fullscreenElement) {
-      try {
-        document.exitFullscreen();
-      } catch (e) {
-      }
-    }
   }
   // The screen lock is dropped by the browser when the page is hidden; take it again on return.
   async rewake() {
@@ -4544,7 +4587,13 @@ var TouchControls = class {
     root.addEventListener("pointerup", (e) => this._up(e), opt);
     root.addEventListener("pointercancel", (e) => this._up(e), opt);
     root.addEventListener("contextmenu", (e) => e.preventDefault());
-    window.addEventListener("resize", () => this.layout());
+    const relay = () => {
+      this.layout();
+      clearTimeout(this._relayT);
+      this._relayT = setTimeout(() => this.layout(), 350);
+    };
+    window.addEventListener("resize", relay);
+    window.addEventListener("orientationchange", relay);
     window.addEventListener("blur", () => this.releaseAll());
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this.releaseAll();
@@ -4589,9 +4638,19 @@ var TouchControls = class {
     const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
     this.W = W;
     this.H = H;
-    const s = Math.min(1.25, Math.max(0.8, H / 330));
+    let iL = 0, iT = 0, iR = 0, iB = 0;
+    try {
+      const c = getComputedStyle(document.getElementById("safe")), px0 = (v, most) => Math.min(most, Math.max(0, parseFloat(v) || 0));
+      iL = px0(c.paddingLeft, W * 0.2);
+      iT = px0(c.paddingTop, H * 0.2);
+      iR = px0(c.paddingRight, W * 0.2);
+      iB = px0(c.paddingBottom, H * 0.2);
+    } catch (e2) {
+    }
+    this.safe = { l: iL, t: iT, r: iR, b: iB };
+    const s = Math.min(1.25, Math.max(0.8, (H - iT - iB) / 330));
     const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
-    const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
+    const px = W - iR - 20 * s - rPad, py = H - iB - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
       el.style.width = el.style.height = r * 2 + "px";
@@ -4614,14 +4673,14 @@ var TouchControls = class {
     }
     this.s = s;
     const jx = px - rPad - 16 * s - rJ;
-    place(this.elJump, jx, H - 16 * s - rJ, rJ, "jump");
-    place(this.elFly, jx - rJ - 12 * s - rF, H - 16 * s - rF, rF, "fly");
+    place(this.elJump, jx, H - iB - 16 * s - rJ, rJ, "jump");
+    place(this.elFly, jx - rJ - 12 * s - rF, H - iB - 16 * s - rF, rF, "fly");
     place(this.elPad, px, py, rPad, "pad");
     this.elMeter.style.left = px - 30 + "px";
     this.elMeter.style.top = py - rPad - 24 * s + "px";
     this.padR = rPad;
-    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
-    this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
+    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
+    this.size = { x: W - iR - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style;
     e.left = this.size.x + "px";
     e.top = this.size.y + "px";
@@ -4824,12 +4883,13 @@ var TouchControls = class {
   _swordTurn(now, dt) {
     const c = this.cast, k = dt / 52e-4;
     if (this._castSlot >= 0 && c.moved) {
-      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), W = this.W, H = this.H;
-      const right = Math.max(W - z, this._castX), bottom = Math.max(H - z, this._castY), left = Math.min(z, this._castX), top = Math.min(z, this._castY);
-      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, W - right)) * EDGE_TURN * k;
-      if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left)) * EDGE_TURN * k;
-      if (y > bottom) this.lookDY += Math.min(1, (y - bottom) / Math.max(1, H - bottom)) * EDGE_TURN * k;
-      if (y < top) this.lookDY -= Math.min(1, (top - y) / Math.max(1, top)) * EDGE_TURN * k;
+      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), q = this.safe;
+      const L3 = q.l, T = q.t, R = this.W - q.r, B2 = this.H - q.b;
+      const right = Math.max(R - z, this._castX), bottom = Math.max(B2 - z, this._castY), left = Math.min(L3 + z, this._castX), top = Math.min(T + z, this._castY);
+      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, R - right)) * EDGE_TURN * k;
+      if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left - L3)) * EDGE_TURN * k;
+      if (y > bottom) this.lookDY += Math.min(1, (y - bottom) / Math.max(1, B2 - bottom)) * EDGE_TURN * k;
+      if (y < top) this.lookDY -= Math.min(1, (top - y) / Math.max(1, top - T)) * EDGE_TURN * k;
     }
     const K = this._keys;
     if (K.size) {
@@ -5172,7 +5232,19 @@ var Pacer = class {
     const d = [];
     for (let i = 5; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
     d.sort((a, b) => a - b);
-    const m = d[d.length >> 1];
+    let m = d[d.length >> 1];
+    if (ts.length > 5 && ts.every((t) => Math.abs(t - Math.round(t)) < 1e-6)) {
+      let sum = 0, n = 0;
+      for (const v of d) if (Math.abs(v - m) <= Math.max(1.01, m * 0.2)) {
+        sum += v;
+        n++;
+      }
+      if (n) m = sum / n;
+      for (const hz of [30, 48, 60, 72, 80, 90, 120, 144]) if (Math.abs(m - 1e3 / hz) < 1e3 / hz * 0.03) {
+        m = 1e3 / hz;
+        break;
+      }
+    }
     if (m > 3 && m < 40) this.refresh = m;
     this.target = Math.max(1, Math.round(1e3 / 30 / this.refresh)) * this.refresh;
     return this.refresh;
@@ -7321,7 +7393,7 @@ var Problem = class extends Error {
 var WANTED = ["float32-filterable", "timestamp-query", "rg11b10ufloat-renderable", "float32-blendable"];
 async function initGPU(canvas2, opt = {}) {
   if (!navigator.gpu) {
-    throw new Problem("This browser has no WebGPU", "The game needs WebGPU, which this browser does not offer. On the phone, use an up-to-date Chrome.");
+    throw new Problem("This browser has no WebGPU", "The game needs WebGPU, which this browser does not offer. " + (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1 ? "On the iPhone: update iOS to the newest version (Settings, General, Software Update), then open the game in Safari or from its home-screen icon." : "On the phone, use an up-to-date Chrome."));
   }
   let adapter = null;
   try {
@@ -7330,9 +7402,11 @@ async function initGPU(canvas2, opt = {}) {
   }
   if (!adapter) throw new Problem("The graphics chip was not offered", "The browser has WebGPU but did not hand over the graphics chip. Closing other tabs and reloading sometimes helps.");
   const info = adapter.info || {};
-  const features = WANTED.filter((f) => adapter.features.has(f));
+  const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("");
+  const bare = q.has("bare"), without = (q.get("without") || "").split(",");
+  const features = bare ? [] : WANTED.filter((f) => adapter.features.has(f) && !without.includes(f));
   const lim = adapter.limits;
-  const tex16 = typeof location !== "undefined" && new URLSearchParams(location.search).has("tex16");
+  const tex16 = bare || q.has("tex16");
   const requiredLimits = {
     maxStorageTexturesPerShaderStage: Math.min(8, lim.maxStorageTexturesPerShaderStage),
     maxStorageBuffersPerShaderStage: Math.min(10, lim.maxStorageBuffersPerShaderStage),
@@ -7345,6 +7419,7 @@ async function initGPU(canvas2, opt = {}) {
     maxSampledTexturesPerShaderStage: Math.min(tex16 ? 16 : 24, lim.maxSampledTexturesPerShaderStage)
   };
   for (const k of Object.keys(requiredLimits)) if (!Number.isFinite(requiredLimits[k])) delete requiredLimits[k];
+  if (bare) for (const k of Object.keys(requiredLimits)) delete requiredLimits[k];
   let device;
   try {
     device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits });
@@ -28598,7 +28673,7 @@ var Sound = class {
   // Must be called from a tap (browsers only let sound start from a touch).
   start() {
     if (this.ctx) {
-      if (this.ctx.state === "suspended" && this.enabled) this.ctx.resume();
+      if (this.ctx.state !== "running" && this.enabled) this._run(true);
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -28681,16 +28756,29 @@ var Sound = class {
     this.sub = ring("sine", 46, 0);
     this.swordLoop = "";
   }
+  // (a refusal to start or stop is never an error: Safari refuses while a call or another app holds the sound)
+  _run(on) {
+    try {
+      const p = on ? this.ctx.resume() : this.ctx.suspend();
+      if (p && p.catch) p.catch(() => {
+      });
+    } catch (e) {
+    }
+  }
   setEnabled(on) {
     this.enabled = on;
     if (!this.ctx) return;
-    if (on) this.ctx.resume();
-    else this.ctx.suspend();
+    this._run(on);
   }
   pause(on) {
+    this.held = on;
     if (!this.ctx || !this.enabled) return;
-    if (on) this.ctx.suspend();
-    else this.ctx.resume();
+    this._run(!on);
+  }
+  // The iPhone stops a page's sound on its own (a call, the app switcher, the screen locked) and lets only a tap
+  // start it again: called at every tap, it does nothing unless the sound should be running and is not.
+  nudge() {
+    if (this.ctx && this.enabled && !this.held && this.ctx.state !== "running") this._run(true);
   }
   // The Sword's voices silenced at once, whatever the context's state (a Reset or a new place mid-hold): review core-02
   swordQuiet() {
@@ -35339,6 +35427,7 @@ async function startBenchmark(kind) {
       lines: [
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
+        `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`,
         folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
@@ -35415,6 +35504,7 @@ shell.onMenu = (act2) => {
     shell.showStart(AVAILABLE);
   }
 };
+for (const n of ["pointerup", "touchend"]) document.addEventListener(n, () => sound.nudge(), true);
 document.addEventListener("visibilitychange", () => {
   sound.pause(document.hidden || paused || !playing);
   if (document.hidden) {
