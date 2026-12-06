@@ -110,8 +110,10 @@ export class Sound {
     this._g('pFire', h[1] > 0 ? 0.08 + 0.14 * h[1] : 0, 0.08);
     this._g('pWater', h[2] > 0 ? 0.12 + 0.28 * h[2] : 0, 0.08); this._f('pWater', 600 + 500 * h[2]);
     const t = this.ctx.currentTime;
-    this.hum.gain.setTargetAtTime(h[3] > 0 ? 0.25 + 0.3 * h[3] : 0, t, 0.1);
-    const lift = s.forms[3] === 'Gather' ? 0.75 : 1 + 0.5 * h[3];
+    // (a gather hums low, and lower and louder the longer it is held: s.might 0..1; a great gather is a gather too)
+    const mt = s.might || 0, gather = (s.forms[3] || '').includes('ather');
+    this.hum.gain.setTargetAtTime(h[3] > 0 ? 0.25 + 0.3 * h[3] + 0.3 * mt : 0, t, 0.1);
+    const lift = gather ? 0.75 - 0.22 * mt : 1 + 0.5 * h[3];
     this.humOsc[0].frequency.setTargetAtTime(55 * lift, t, 0.2); this.humOsc[1].frequency.setTargetAtTime(57.4 * lift, t, 0.2); this.humOsc[2].frequency.setTargetAtTime(110.6 * lift, t, 0.2);
   }
 

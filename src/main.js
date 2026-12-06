@@ -517,7 +517,7 @@ function frame(t, interval) {
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
   // Sword's light pipeline, made at load, draws it, so nothing new is made)
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
-  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
+  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : 0);
   touch.swordBusy = sword.busy();
   // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
   if (sword.dash.on || dashWas) {
@@ -601,7 +601,9 @@ function frame(t, interval) {
     heard.fire = pr[48]; heard.water = pr[49]; heard.slide = pr[50]; heard.storm = pr[51]; heard.rain = pr[52]; heard.boil = pr[53];
     for (let i = 0; i < 4; i++) { heard.held[i] = powers.active === i && powers.charge > 0 ? Math.max(0.05, powers.charge) : 0; heard.forms[i] = powers.active === i ? powers.form : ''; }
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;          // ice: a thin hiss of cold air
-    if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; }
+    // (a gather that has built past its full strength hums louder and deeper: `might`; the black hole is its far end)
+    heard.might = powers.active === 3 ? powers.might : 0;
+    if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; heard.might = Math.max(heard.might, powers.hole.pull); }
     if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);
     if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));

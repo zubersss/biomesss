@@ -448,10 +448,12 @@ export class TouchControls {
     if (el._q !== -1) { el._q = -1; el.style.opacity = '0'; }
     if (this.elMeter.textContent !== text) this.elMeter.textContent = text;
   }
-  setCharge(v) {
+  // (more: how far a power has built past its full strength, 0..1: a gather held on. The ring is full by then; the
+  // number goes on up, to 220 %, the gather's pull at its fullest)
+  setCharge(v, more = 0) {
     const el = this.elPad.firstChild;
-    const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0;
-    if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5) + '%' : ''; }
+    const q = this.cast.down ? Math.max(1, Math.round(v * 40)) : 0, m = q ? Math.round(more * 24) : 0;
+    if (el._q !== q || el._m !== m) { el._q = q; el._m = m; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5 + m * 5) + '%' : ''; }
   }
 
   // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, [ and ] change the size,
