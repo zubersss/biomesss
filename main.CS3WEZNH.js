@@ -2884,7 +2884,7 @@ var LIMIT = 50;
 var WHOLE = 0.95;
 var WIDE = [true, false, true, false, true, true, true, true, true, false, false];
 var CRUSH_REACH = 50;
-var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7 };
+var HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7, steer: 6, slow: 0.5 };
 var GATHER = { build: 7, pull: 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
 function gatherReach(R, might = 0) {
   return R * (GATHER.reach + GATHER.more * clamp(might, 0, 1));
@@ -2916,7 +2916,11 @@ var NEWS = [
   [["tornado", "Whirl: keep holding past full for a tornado, then slide your thumb to send it walking"]],
   [],
   [],
-  [],
+  [
+    ["throw", "Gather: hold past full, then slide your thumb to throw what it holds"],
+    ["steer", "Black hole: keep holding and it follows your aim"],
+    ["moon", "Lift: let go at full and the ground there stays light for a while. Jump!"]
+  ],
   [],
   [],
   [],
@@ -2925,6 +2929,8 @@ var NEWS = [
   [],
   []
 ];
+var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3 };
+var MOON = { from: 0.9, life: 8, tail: 2, weight: 0.25 };
 var LASTING_MOST = 4;
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
@@ -2993,7 +2999,7 @@ var Powers = class {
     this.air = null;
     this.skyB = new Float32Array(12);
     this._sky = false;
-    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
+    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false, up: 4.5, held: false };
     this.shake = 0;
     this.bolts = new Float32Array(16);
     this.flash = 0;
@@ -4175,6 +4181,20 @@ var Powers = class {
       p.vz = dz * v;
       return true;
     }
+    if (i === GRAVITY && b[3] === 4 && b[7] === 2 && b[6] > 0 && !this.hole.on) {
+      for (const q of this.pulses) if (q.t > 0 && (q.tag === "throw" || q.tag === "throwWind")) q.t = 0;
+      const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
+      const p = this._pulse(THROW.life, b[0], b[1], b[2], 4, 0, 0, b[6], 2, b[10], b[11], void 0, void 0, 0, true, false, true);
+      p.tag = "throw";
+      p.vx = dx * v;
+      p.vz = dz * v;
+      const w = this._pulse(THROW.life, b[0], b[1], b[2] * THROW.wide, 1, dx, dz, v * THROW.wind, 0, b[10], 0.5, void 0, void 0, 0, true, false, true);
+      w.tag = "throwWind";
+      w.vx = p.vx;
+      w.vz = p.vz;
+      this._found("throw");
+      return true;
+    }
     return false;
   }
   // input: { sel: 0..9, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
@@ -4212,6 +4232,7 @@ var Powers = class {
     this.sky.rain = 0;
     this.shake = 0;
     hole.born = false;
+    hole.held = false;
     this.blink = null;
     this.thunder.length = 0;
     this.sword.tick(dt, player2, cam);
@@ -4282,7 +4303,23 @@ var Powers = class {
         }
       } else if (i === GRAVITY) {
         const s = ch;
-        if (hasDir) {
+        if (this.sent) {
+          this.form = "Throw";
+          this._clear(0);
+          const p = this._tagged("throw"), w = this._tagged("throwWind");
+          if (p && hasDir) {
+            const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
+            p.vx = dx * v;
+            p.vz = dz * v;
+            if (w) {
+              w.vx = p.vx;
+              w.vz = p.vz;
+              w.args[4] = dx;
+              w.args[5] = dz;
+              w.args[6] = v * THROW.wind;
+            }
+          }
+        } else if (hasDir) {
           const l = hyp2(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
@@ -4295,6 +4332,16 @@ var Powers = class {
         } else if (hole.on) {
           this.form = "Black hole";
           this._clear(0);
+          hole.held = true;
+          const hx = mx - hole.x, hz = mz - hole.z, hd = hyp2(hx, hz);
+          if (hd > 2) {
+            const st = Math.min(HOLE.steer * dt * this.timeAt(hole.x, hole.z).scale, hd - 2);
+            hole.x += hx / hd * st;
+            hole.z += hz / hd * st;
+            hole.y = this._height(hole.x, hole.z) + hole.up;
+            this.form = "Black hole: led";
+            this._found("steer");
+          }
         } else {
           this.form = "Gather";
           gathering = true;
@@ -4314,6 +4361,7 @@ var Powers = class {
               hole.x = mx;
               hole.z = mz;
               hole.y = ay + 4.5;
+              hole.up = hole.y - this._height(mx, mz);
               hole.charge = 0;
               this._clear(0);
             }
@@ -4547,6 +4595,12 @@ var Powers = class {
         this._pulse(R * 1.3 / RING_SPEED2 + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, void 0, void 0, RING_SPEED2);
         this.shake = Math.max(this.shake, clamp(1 - hyp2(mx - player2.x, mz - player2.z) / (gatherReach(R, mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
         hint = "Gather let go";
+      } else if (i === GRAVITY && this.form === "Lift" && this.charge >= MOON.from && !this._sky) {
+        const p = this._pulse(MOON.life, mx, mz, R, 4, 0, 0, 1 - MOON.weight, 0, ay, -1, void 0, void 0, 0, true, false, true);
+        p.tag = "moon";
+        p.tail = MOON.tail;
+        hint = "Moon patch";
+        this._found("moon");
       } else if (i === MIST && this._bank) {
         const p = this._bank;
         if (p.sent && !p.front) {
@@ -4594,6 +4648,7 @@ var Powers = class {
       } else this._letGo(st);
     }
     this._stormsStep(dt, player2, mapSize);
+    let landed = null;
     for (const p of this.pulses) {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? p.tail > 0 ? Math.min(1, p.t / p.tail) : 1 : Math.min(1, p.t / (p.T * 0.5));
@@ -4611,7 +4666,18 @@ var Powers = class {
         this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]);
         p.t -= sdt;
         if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? "Time stopped \xB7 whole map" : "Time stopped";
+        if (!hint && p.tag === "moon") hint = "Moon patch";
+        if (p.tag === "throw") {
+          if (!hint) hint = "Throw";
+          if (p.t <= 0) landed = p;
+        }
       } else this._clear(p.slot);
+    }
+    if (landed) {
+      const a = landed.args, mt = clamp(a[9], 0, 1);
+      this._clear(landed.slot);
+      this._pulse(a[2] * 1.3 / RING_SPEED2 + 0.25, a[0], a[1], a[2] * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, a[2] * 0.25, a[8], 0, void 0, void 0, RING_SPEED2);
+      this.shake = Math.max(this.shake, clamp(1 - hyp2(a[0] - player2.x, a[1] - player2.z) / (gatherReach(a[2], mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
     }
     const b = this.b;
     for (let k = 0; k < 8; k++) {
@@ -4646,7 +4712,7 @@ var Powers = class {
     }
     this._skyFall(dt);
     if (hole.on) {
-      hole.age += dt * this.timeAt(hole.x, hole.z).scale;
+      hole.age += dt * this.timeAt(hole.x, hole.z).scale * (hole.held ? HOLE.slow : 1);
       const a = hole.age, L3 = HOLE.life;
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L3 - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L3 - a) / 0.5, 0, 1);
@@ -36375,9 +36441,7 @@ var dashWas = false;
 var newsTold = /* @__PURE__ */ new Set();
 var newsSel = -1;
 function newsFor(sel) {
-  for (const [key, line] of NEWS[sel] || []) {
-    if (powers.found.has(key)) continue;
-    if (newsTold.has(key)) return "";
+  for (const [key, line] of NEWS[sel] || []) if (!powers.found.has(key) && !newsTold.has(key)) {
     newsTold.add(key);
     return line;
   }
@@ -37036,7 +37100,8 @@ function frame(t, interval) {
   turnWeather(dt * pace);
   updateWhirls(dt);
   if (powers.hole.born) {
-    shell.toast("Black hole", 1800);
+    if (powers.found.has("steer") || bench) shell.toast("Black hole", 1800);
+    else shell.toast("Black hole \u2014 keep holding and it follows your aim", 3600);
     events.mark("black hole");
   }
   const rt = powers.reticle, rv = scene.reticle;
@@ -37527,7 +37592,7 @@ window.__game = { play: (id) => {
   clock = fn;
 }, get bench() {
   return bench;
-}, powers, sound, heard, weather, get engine() {
+}, powers, sound, heard, weather, around, get engine() {
   return engine;
 }, pause(on) {
   paused = on;
