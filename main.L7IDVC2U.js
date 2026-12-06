@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.GB7HF6SI.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.AQFPNOLG.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6355,8 +6355,15 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   return governor2;
 }
 
+// src/world/noise.js
+var smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
 // src/world/region.js
 var WORLD = 21504;
+var HOME = 9216;
 var STEP = 384;
 var view = (x0, z0, n, cell) => ({ x0, z0, n, cell, size: n * cell });
 
@@ -6846,7 +6853,7 @@ var GameMap = class {
     return x >= margin && z >= margin && x <= this.size - margin && z <= this.size - margin;
   }
 };
-function loadMap(id, onProgress) {
+function loadMap(id, onProgress, corner = null) {
   const build = (msg, report) => new Promise((resolve, reject) => {
     const w = new Worker(new URL(define_WORKERS_default.mapgen, import.meta.url), { type: "module" });
     w.onmessage = (e) => {
@@ -6866,10 +6873,10 @@ function loadMap(id, onProgress) {
     };
     w.postMessage(msg);
   });
-  return Promise.all([build({ id }, onProgress), build({ id, coarse: true, view: { x0: 0, z0: 0, n: 1024, cell: WORLD / 1024 } })]).then(([d, c]) => {
+  return Promise.all([build(corner ? { id, view: { x0: corner[0], z0: corner[1], n: 1024, cell: 3 } } : { id }, onProgress), build({ id, coarse: true, view: { x0: 0, z0: 0, n: 1024, cell: WORLD / 1024 } })]).then(([d, c]) => {
     const map2 = new GameMap(d);
     if (!c.none) {
-      const h = d.meta.home || [0, 0];
+      const h = corner || d.meta.home || [0, 0];
       map2.world = { size: d.meta.world, x0: h[0], z0: h[1], coarse: packWorld(c) };
     }
     return map2;
@@ -11097,7 +11104,7 @@ fn main(@builtin(global_invocation_id) id : vec3u) {
 }
 `
 );
-var FOLK_POINTS = 384;
+var FOLK_POINTS = 448;
 var FOLK_OUT = 5;
 var FOLK_PROBE = (
   /* wgsl */
@@ -16222,7 +16229,7 @@ fn grassPatch(p : vec2f) -> vec3f {
 // src/gpu/noisetex.js
 function makeNoise(N3 = 256) {
   let seed = 12345;
-  const rnd3 = () => {
+  const rnd4 = () => {
     seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
     return seed / 4294967296;
   };
@@ -16232,7 +16239,7 @@ function makeNoise(N3 = 256) {
     let amp = 1, total = 0;
     for (const P of periods) {
       const g = new Float32Array(P * P);
-      for (let i = 0; i < g.length; i++) g[i] = rnd3();
+      for (let i = 0; i < g.length; i++) g[i] = rnd4();
       for (let y = 0; y < N3; y++) {
         const fy = y * P / N3, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
         for (let x = 0; x < N3; x++) {
@@ -21820,7 +21827,7 @@ var LIFT = 35;
 var N = 36;
 var PI = Math.PI;
 var clamp3 = (x, a, b) => x < a ? a : x > b ? b : x;
-var smooth = (a, b, x) => {
+var smooth2 = (a, b, x) => {
   const t = clamp3((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -21995,7 +22002,7 @@ function gait(P, o) {
   const ms = PI * beta, cyc = ph - ms;
   const walkDrop = 0.03 + 0.035 * (1 - Math.cos(2 * cyc)) / 2, runDrop = 0.07 + 0.05 * (1 + Math.cos(2 * cyc)) / 2;
   const wsh = Math.sin(t * 0.21 + seed * 17) + 0.6 * Math.sin(t * 0.13 + seed * 5);
-  const ws = smooth(-0.6, 0.6, wsh) * 2 - 1;
+  const ws = smooth2(-0.6, 0.6, wsh) * 2 - 1;
   const idle = 1 - mv;
   P[DROP] = mv * mix(walkDrop, runDrop, run) + idle * (0.012 + 6e-3 * Math.abs(ws));
   P[SWAY] = -mv * mix(0.028, 0.012, run) * Math.cos(cyc) + idle * 0.035 * ws;
@@ -22017,12 +22024,12 @@ function gait(P, o) {
     if (u < beta) {
       const k = u / beta;
       f = beta * L3 * (0.5 - k);
-      pitch = 0.22 * (1 - smooth(0, 0.18, k)) - 0.55 * smooth(0.55, 1, k) * mix(1, 0.6, run);
+      pitch = 0.22 * (1 - smooth2(0, 0.18, k)) - 0.55 * smooth2(0.55, 1, k) * mix(1, 0.6, run);
     } else {
       const s = (u - beta) / (1 - beta), e = s * s * (3 - 2 * s);
       f = beta * L3 * (e - 0.5) - run * 0.28 * Math.sin(PI * s) * (1 - s) * Math.min(1, spd / 4);
       y += lift * Math.pow(Math.sin(PI * s), 0.8);
-      pitch = -0.5 * (1 - smooth(0, 0.3, s)) + 0.15 * smooth(0.3, 0.8, s) + 0.1;
+      pitch = -0.5 * (1 - smooth2(0, 0.3, s)) + 0.15 * smooth2(0.3, 0.8, s) + 0.1;
     }
     const restF = 0.012 + 0.035 * (0.5 - 0.5 * side2 * ws) * (0.6 + 0.8 * hash(seed * 3 + side2));
     f = f * mv + restF * idle;
@@ -22098,7 +22105,7 @@ function act(P, a, o) {
       P[RA + 1] = 0.35 + 0.25 * Math.sin(f * 0.91 + 2);
       P[RA + 2] = 0.5 + 0.45 * Math.sin(f * 1.2 + 1);
       P[RA + 3] = 0.3;
-      const back = smooth(0.55, 0.85, Math.sin(t * 1.7 + seed * 11));
+      const back = smooth2(0.55, 0.85, Math.sin(t * 1.7 + seed * 11));
       P[HY] = (0.3 * Math.sin(t * 8 + seed * 7) + back * (seed > 0.5 ? 1.4 : -1.4)) * live;
       P[HP] = -0.2;
       P[LEAN] = P[LEAN] * 0.7 + 0.04;
@@ -22130,7 +22137,7 @@ function act(P, a, o) {
     }
     case 4: {
       const c = ((t / 5.2 + seed * 3) % 1 + 1) % 1;
-      const look = 1 - smooth(0.3, 0.4, c), scr = smooth(0.32, 0.42, c) * (1 - smooth(0.7, 0.78, c)), sh = smooth(0.76, 0.84, c) * (1 - smooth(0.95, 1, c));
+      const look = 1 - smooth2(0.3, 0.4, c), scr = smooth2(0.32, 0.42, c) * (1 - smooth2(0.7, 0.78, c)), sh = smooth2(0.76, 0.84, c) * (1 - smooth2(0.95, 1, c));
       P[HY] += look * 0.85 * Math.sin(t * 1.5 + seed * 30) * live - o.look * 0.5;
       P[HP] += -0.1 * look + 0.15 * scr - 0.05 * sh;
       P[HR] += 0.22 * scr + 0.18 * sh * (seed > 0.5 ? 1 : -1);
@@ -22170,7 +22177,7 @@ function attack(P, o) {
   P[PROLL] = 0;
   P[BEND] = 0;
   if (w === 2) {
-    const up = smooth(0, 0.16, at), down = smooth(0.84, 1, at);
+    const up = smooth2(0, 0.16, at), down = smooth2(0.84, 1, at);
     const side2 = up * (1 - down);
     P[PYAW] = -0.55 * side2;
     P[TWIST] = -0.5 * side2;
@@ -22188,7 +22195,7 @@ function attack(P, o) {
     const bowGrip = handPt(P, -1);
     const quiver = chestPt(P, [0.05, 1.62, 0.14]), cheek = headPt(P, [0.05, 1.575, -0.05]);
     const nock = add(bowGrip, [0.03, 0.02, 0.1]);
-    const k1 = smooth(0.1, 0.24, at), k2 = smooth(0.26, 0.36, at), k3 = smooth(0.38, 0.62, at), k4 = smooth(0.68, 0.73, at), k5 = smooth(0.78, 0.95, at);
+    const k1 = smooth2(0.1, 0.24, at), k2 = smooth2(0.26, 0.36, at), k3 = smooth2(0.38, 0.62, at), k4 = smooth2(0.68, 0.73, at), k5 = smooth2(0.78, 0.95, at);
     let rt = add(handPt(P, 1), [0, 0, 0]);
     rt = lerp3(rt, quiver, k1);
     rt = lerp3(rt, nock, k2);
@@ -22200,8 +22207,8 @@ function attack(P, o) {
     return;
   }
   if ((w === 1 || w === 3) && !o.throw) {
-    const k1 = smooth(0, 0.34, at), k2 = smooth(0.38, 0.52, at) * (1 - smooth(0.62, 0.92, at)), back = 1 - smooth(0.85, 1, at);
-    const ready = smooth(0, 0.12, at) * back;
+    const k1 = smooth2(0, 0.34, at), k2 = smooth2(0.38, 0.52, at) * (1 - smooth2(0.62, 0.92, at)), back = 1 - smooth2(0.85, 1, at);
+    const ready = smooth2(0, 0.12, at) * back;
     P[PYAW] = 0.3 * ready - 0.2 * k2;
     P[TWIST] = 0.25 * k1 * (1 - k2) - 0.3 * k2;
     P[LEAN] = 0.08 * ready + 0.3 * k2;
@@ -22215,15 +22222,15 @@ function attack(P, o) {
     let rh2 = lerp3([0.22, 1, -0.14], [0.17, 1.08, 0.16], k1 * ready);
     rh2 = lerp3(rh2, [0.08, 1.2, -0.62], k2);
     armIK(P, 1, rh2, [1, -0.5, 0.4]);
-    P[WR] = wristFor(P, 1, nrm(lerp3([0.02, 1, -0.1], dir, smooth(0, 0.6, ready))));
+    P[WR] = wristFor(P, 1, nrm(lerp3([0.02, 1, -0.1], dir, smooth2(0, 0.6, ready))));
     if (ready > 0.02) {
       const keep = P.slice(LA, LA + 4);
       armIK(P, -1, add(handPt(P, 1), mul3(dir, 0.42)), [-1, -0.7, 0.2]);
-      blendLimb(P, LA, keep, 1 - smooth(0, 0.5, ready));
+      blendLimb(P, LA, keep, 1 - smooth2(0, 0.5, ready));
     }
     return;
   }
-  const wind = smooth(0, 0.44, at), thr = smooth(0.45, 0.6, at), rec = smooth(0.66, 1, at);
+  const wind = smooth2(0, 0.44, at), thr = smooth2(0.45, 0.6, at), rec = smooth2(0.66, 1, at);
   const on = 1 - rec;
   P[PYAW] = (0.45 * wind * (1 - thr) - 0.35 * thr) * on;
   P[TWIST] = (0.4 * wind * (1 - thr) - 0.45 * thr) * on;
@@ -22232,12 +22239,12 @@ function attack(P, o) {
   P[HY] = -(P[PYAW] + P[TWIST]) * 0.85;
   P[HP] = -P[LEAN] * 0.5;
   P[OZ] = -0.15 * thr * on;
-  legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI * smooth(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth(0.3, 0.5, at)) * on - P[OZ]], 0);
+  legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI * smooth2(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth2(0.3, 0.5, at)) * on - P[OZ]], 0);
   legIK(P, 1, [0.13, 0.08, 0.2 * on - P[OZ]], 0);
   const behind = [0.24, 1.66, 0.32], over = [0.06, 1.62, -0.42], through = [-0.12, 0.98, -0.36];
   let rh = lerp3(handPt(P, 1), behind, wind);
-  rh = lerp3(rh, over, smooth(0.45, 0.53, at));
-  rh = lerp3(rh, through, smooth(0.53, 0.66, at));
+  rh = lerp3(rh, over, smooth2(0.45, 0.53, at));
+  rh = lerp3(rh, through, smooth2(0.53, 0.66, at));
   rh = lerp3(rh, [0.24, 0.86, -0.04], rec);
   armIK(P, 1, rh, [1, 0.2 + 0.6 * wind, 0.3]);
   const lh = lerp3(lerp3([-0.24, 0.86, -0.04], [-0.12, 1.45, -0.52], wind), [-0.3, 0.95, 0.1], thr);
@@ -22251,8 +22258,8 @@ function chore(P, o) {
   if (k === CHORE.HOE || k === CHORE.CHOP) {
     const per = k === CHORE.HOE ? 1.7 : 2;
     const c = ((t / per + seed * 7) % 1 + 1) % 1;
-    const lift = smooth(0, 0.42, c) * (1 - smooth(0.5, 0.66, c));
-    const hit = smooth(0.5, 0.66, c) * (1 - smooth(0.8, 1, c));
+    const lift = smooth2(0, 0.42, c) * (1 - smooth2(0.5, 0.66, c));
+    const hit = smooth2(0.5, 0.66, c) * (1 - smooth2(0.8, 1, c));
     P[LEAN] = 0.12 + 0.35 * hit - 0.06 * lift;
     P[DROP] = 0.03 + 0.08 * hit;
     P[TWIST] = 0.25 * lift - 0.05 * hit;
@@ -22279,7 +22286,7 @@ function chore(P, o) {
   }
   if (k === CHORE.GATHER) {
     const c = ((t / 3.4 + seed * 7) % 1 + 1) % 1;
-    const bend = smooth(0.05, 0.32, c) * (1 - smooth(0.5, 0.78, c));
+    const bend = smooth2(0.05, 0.32, c) * (1 - smooth2(0.5, 0.78, c));
     P[LEAN] = 0.02 + 1.05 * bend;
     P[DROP] = 0.02 + 0.3 * bend;
     P[HP] = 0.35 * bend;
@@ -22292,7 +22299,7 @@ function chore(P, o) {
     stance(P, 0.1, -0.08, 0.15);
     const reach = [0.08 + 0.03 * Math.sin(t * 6) * bend * live, 0.12, -0.42];
     const hold = [0.12, 1.05, -0.25];
-    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach, bend), hold, smooth(0.5, 0.8, c) * (1 - smooth(0.9, 1, c))), [1, 0, 0.5]);
+    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach, bend), hold, smooth2(0.5, 0.8, c) * (1 - smooth2(0.9, 1, c))), [1, 0, 0.5]);
     armIK(P, -1, lerp3([-0.23, 0.85, -0.03], [-0.12, 0.62, -0.35], bend), [-1, 0, 0.3]);
     return;
   }
@@ -22405,12 +22412,12 @@ function lying(P, o, k) {
   Q2[HY] = hash(s * 23) > 0.5 ? 0.7 : -0.7;
   Q2[HP] = -0.1;
   Q2[SHRUG] = 0.01 * Math.sin(o.t * 1.4 + s * 9);
-  const fall = smooth(0, 1, k), mid = Math.sin(PI * clamp3(k, 0, 1));
+  const fall = smooth2(0, 1, k), mid = Math.sin(PI * clamp3(k, 0, 1));
   Q2[WL] = P[WL];
   Q2[WR] = P[WR];
   const P02 = P.slice();
   P.set(Q2);
-  blendPose(P02, P, smooth(0.15, 0.95, k));
+  blendPose(P02, P, smooth2(0.15, 0.95, k));
   P[LA] += 1.2 * mid;
   P[RA] += 1.3 * mid;
   P[LL + 2] -= 0.5 * mid;
@@ -22438,7 +22445,7 @@ function rootPelvis(P, pitch, at) {
 }
 function getUp(P, o) {
   const g = clamp3(o.at, 0, 1), s = o.seed;
-  const a = smooth(0, 0.38, g), b = smooth(0.34, 0.66, g), c = smooth(0.62, 1, g);
+  const a = smooth2(0, 0.38, g), b = smooth2(0.34, 0.66, g), c = smooth2(0.62, 1, g);
   const Q2 = new Float32Array(N);
   lying(Q2, o, 1);
   const pitch = PI / 2 * (1 - a);
@@ -22639,7 +22646,7 @@ var PeoplePoser = class {
       dt = m.t0 < 0 ? 0 : clamp3(now - m.t0, 0, 0.2) * slow;
       m.t0 = now;
     }
-    const live = 1 - smooth(0.1, 0.6, frozen);
+    const live = 1 - smooth2(0.1, 0.6, frozen);
     if (m) m.time += dt * live;
     const t = m ? m.time + seed * 50 : now;
     const spdRaw = Math.max(row[r + 6], 0) / scale;
@@ -22661,11 +22668,11 @@ var PeoplePoser = class {
       m.lastTumble = tumble;
     }
     const turn = m ? m.turn : 0;
-    const mv = smooth(0.05, 0.6, spd), run = smooth(2.3, 3.6, spd);
+    const mv = smooth2(0.05, 0.6, spd), run = smooth2(2.3, 3.6, spd);
     let ph = row[r + 5];
     let mvx = mv;
     if (mv < 0.5 && Math.abs(turn) > 0.6) {
-      mvx = Math.max(mv, 0.35 * smooth(0.6, 2, Math.abs(turn)));
+      mvx = Math.max(mv, 0.35 * smooth2(0.6, 2, Math.abs(turn)));
       ph = t * 7;
     }
     const ctx = { t, seed, live, mv: mvx, run, ph, spd: Math.max(spd, mvx * 0.6), weapon, heat, at, look: row[r + 12], chore: extra, throw: a === 2 && extra === 1, prop: 0, puff: m ? m.puff : 0, spin: m ? m.spin : 0 };
@@ -22700,7 +22707,7 @@ var PeoplePoser = class {
           if (m.blend < 0.5 && c2.prop) ctx.prop = c2.prop;
         }
         act(P, a, ctx);
-        if (m.blend < 1) blendPose(B2, P, smooth(0, 1, m.blend));
+        if (m.blend < 1) blendPose(B2, P, smooth2(0, 1, m.blend));
       } else act(P, a, ctx);
       if (extra === 20 && a !== 5) swim(P, ctx);
       const hurt = clamp3(row[r + 18], 0, 1);
@@ -22711,7 +22718,7 @@ var PeoplePoser = class {
         P[RA] += 0.5 * hurt;
         P[SHRUG] += 0.04 * hurt;
       }
-      const air = smooth(0.3, 1.2, up);
+      const air = smooth2(0.3, 1.2, up);
       if (air > 0 && a !== 5) airborne(P, ctx, air * live);
       if (a !== 5 && tilt > 1e-3) lying(P, ctx, tilt);
       if (air > 0 || Math.abs(tumble) > 0.01) {
@@ -22778,7 +22785,7 @@ var hyp3 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp32 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 var MAX_CREATURES = 256;
 var CREATURE_FLOATS = 24;
-var MAX_HOUSES = 96;
+var MAX_HOUSES = 160;
 var HOUSE_FLOATS = 16;
 var MAX_SHOTS = 64;
 var SHOT_FLOATS = 8;
@@ -23274,11 +23281,11 @@ function blob(m, part, c, r, seg, rings, { axis = "y", w = 0, phase = 0, squash 
 }
 function octa(m, part, c, r, w = 0, jitter = 0, seed = 1) {
   let s = seed;
-  const rnd3 = () => {
+  const rnd4 = () => {
     s = s * 16807 % 2147483647;
     return s / 2147483647;
   };
-  const P = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((d) => add2(c, mul4(d, r * (1 - jitter + 2 * jitter * rnd3()))));
+  const P = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((d) => add2(c, mul4(d, r * (1 - jitter + 2 * jitter * rnd4()))));
   const F = [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
   for (const f of F) {
     const a = P[f[0]], b = P[f[1]], d = P[f[2]];
@@ -23286,65 +23293,106 @@ function octa(m, part, c, r, w = 0, jitter = 0, seed = 1) {
     m.tri(m.vert(a, nr, part, w), m.vert(b, nr, part, w), m.vert(d, nr, part, w));
   }
 }
-function buildPeople() {
+function buildPeople(fine = true) {
   const m = mesh();
-  tube(m, 0, [
-    { p: [0, 0.79, 0], r: 0, w: 0 },
-    { p: [0, 0.83, 0], r: [0.135, 0.095], w: 0 },
-    { p: [0, 0.93, 0], r: [0.158, 0.108], w: 0 },
-    { p: [0, 1.05, 0], r: [0.142, 0.098], w: 0.35 },
-    { p: [0, 1.18, 0], r: [0.158, 0.108], w: 0.8 },
-    { p: [0, 1.3, -5e-3], r: [0.182, 0.118], w: 1 },
-    { p: [0, 1.395, 0], r: [0.19, 0.108], w: 1 },
-    { p: [0, 1.45, 0], r: [0.12, 0.08], w: 1 },
-    { p: [0, 1.49, 0], r: [0.055, 0.052], w: 1 },
-    { p: [0, 1.56, 0], r: [0.05, 0.048], w: 1 },
-    { p: [0, 1.57, 0], r: 0, w: 1 }
-  ], 8, { ref: [1, 0, 0], phase: Math.PI / 8 });
-  blob(m, 1, [0, 1.628, -4e-3], [0.104, 0.124, 0.114], 8, 5, { phase: Math.PI / 2, squash: (al) => al < 0 ? 1 - 0.16 * al * al : 1 });
-  {
+  const S = (f, c) => fine ? f : c;
+  tube(
+    m,
+    0,
+    S(
+      [
+        { p: [0, 0.79, 0], r: 0, w: 0 },
+        { p: [0, 0.83, 0], r: [0.135, 0.095], w: 0 },
+        { p: [0, 0.93, 0], r: [0.158, 0.108], w: 0 },
+        { p: [0, 1.05, 0], r: [0.142, 0.098], w: 0.35 },
+        { p: [0, 1.18, 0], r: [0.158, 0.108], w: 0.8 },
+        { p: [0, 1.3, -5e-3], r: [0.182, 0.118], w: 1 },
+        { p: [0, 1.395, 0], r: [0.19, 0.108], w: 1 },
+        { p: [0, 1.45, 0], r: [0.12, 0.08], w: 1 },
+        { p: [0, 1.49, 0], r: [0.055, 0.052], w: 1 },
+        { p: [0, 1.56, 0], r: [0.05, 0.048], w: 1 },
+        { p: [0, 1.57, 0], r: 0, w: 1 }
+      ],
+      [
+        { p: [0, 0.79, 0], r: 0, w: 0 },
+        { p: [0, 0.88, 0], r: [0.156, 0.108], w: 0 },
+        { p: [0, 1.06, 0], r: [0.146, 0.1], w: 0.35 },
+        { p: [0, 1.36, 0], r: [0.192, 0.116], w: 1 },
+        { p: [0, 1.48, 0], r: [0.07, 0.06], w: 1 },
+        { p: [0, 1.57, 0], r: 0, w: 1 }
+      ]
+    ),
+    S(8, 5),
+    { ref: [1, 0, 0], phase: Math.PI / S(8, 5) }
+  );
+  blob(m, 1, [0, 1.628, -4e-3], [0.104, 0.124, 0.114], S(8, 5), S(5, 2), { phase: Math.PI / 2, squash: (al) => al < 0 ? 1 - 0.16 * al * al : 1 });
+  if (fine) {
     const tip = [0, 1.607, -0.142], b = [[-0.021, 1.632, -0.108], [0.021, 1.632, -0.108], [0, 1.592, -0.112]];
     m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 18), m.vert(b[1], [0.6, 0.3, -0.7], 18), m.vert(tip, [0, 0.4, -1], 18));
     m.tri(m.vert(b[1], [0.7, -0.3, -0.6], 18), m.vert(b[2], [0, -0.7, -0.6], 18), m.vert(tip, [0.3, -0.3, -1], 18));
     m.tri(m.vert(b[2], [0, -0.7, -0.6], 18), m.vert(b[0], [-0.7, -0.3, -0.6], 18), m.vert(tip, [-0.3, -0.3, -1], 18));
   }
-  for (const s of [-1, 1]) blob(m, 19, [0.104 * s, 1.622, 8e-3], [0.016, 0.034, 0.026], 4, 1, { phase: Math.PI / 4 });
-  tube(m, 17, [
-    { p: [0, 1.73, 0.03], r: 0, w: 0 },
-    { p: [0, 1.7, 0.075], r: [0.098, 0.06], w: 0 },
-    { p: [0, 1.58, 0.105], r: [0.104, 0.05], w: 0.5 },
-    { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 },
-    { p: [0, 1.36, 0.1], r: 0, w: 1 }
-  ], 6, { ref: [1, 0, 0] });
+  if (fine) for (const s of [-1, 1]) blob(m, 19, [0.104 * s, 1.622, 8e-3], [0.016, 0.034, 0.026], 4, 1, { phase: Math.PI / 4 });
+  tube(
+    m,
+    17,
+    S(
+      [
+        { p: [0, 1.73, 0.03], r: 0, w: 0 },
+        { p: [0, 1.7, 0.075], r: [0.098, 0.06], w: 0 },
+        { p: [0, 1.58, 0.105], r: [0.104, 0.05], w: 0.5 },
+        { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 },
+        { p: [0, 1.36, 0.1], r: 0, w: 1 }
+      ],
+      [{ p: [0, 1.73, 0.03], r: 0, w: 0 }, { p: [0, 1.66, 0.09], r: [0.102, 0.058], w: 0.2 }, { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 }, { p: [0, 1.36, 0.1], r: 0, w: 1 }]
+    ),
+    S(6, 4),
+    { ref: [1, 0, 0] }
+  );
   for (const [part, x] of [[2, -0.095], [3, 0.095]]) {
-    tube(m, part, [
-      { p: [x, 1, 0], r: 0.075, w: 0 },
-      { p: [x, 0.86, 0], r: 0.082, w: 0 },
-      { p: [x, 0.68, 0], r: 0.07, w: 0 },
-      { p: [x, 0.5, 0], r: 0.056, w: 0.5 },
-      { p: [x, 0.36, 8e-3], r: 0.057, w: 1 },
-      { p: [x, 0.17, 4e-3], r: 0.044, w: 1 },
-      { p: [x, 0.09, 0], r: 0.046, w: 1.5 }
-    ], 6, { ref: [1, 0, 0] });
-    tube(m, part, [
-      { p: [x, 0.05, 0.075], r: 0, w: 2 },
-      { p: [x, 0.05, 0.062], r: [0.045, 0.05], w: 2 },
-      { p: [x, 0.055, -0.02], r: [0.052, 0.055], w: 2 },
-      { p: [x, 0.04, -0.12], r: [0.048, 0.04], w: 2 },
-      { p: [x, 0.035, -0.165], r: 0, w: 2 }
-    ], 6, { ref: [1, 0, 0], phase: Math.PI / 6 });
+    tube(m, part, S(
+      [
+        { p: [x, 1, 0], r: 0.075, w: 0 },
+        { p: [x, 0.86, 0], r: 0.082, w: 0 },
+        { p: [x, 0.68, 0], r: 0.07, w: 0 },
+        { p: [x, 0.5, 0], r: 0.056, w: 0.5 },
+        { p: [x, 0.36, 8e-3], r: 0.057, w: 1 },
+        { p: [x, 0.17, 4e-3], r: 0.044, w: 1 },
+        { p: [x, 0.09, 0], r: 0.046, w: 1.5 }
+      ],
+      [{ p: [x, 1, 0], r: 0.08, w: 0 }, { p: [x, 0.5, 0], r: 0.062, w: 0.5 }, { p: [x, 0.09, 0], r: 0.05, w: 1.5 }]
+    ), S(6, 4), { ref: [1, 0, 0] });
+    tube(m, part, S(
+      [
+        { p: [x, 0.05, 0.075], r: 0, w: 2 },
+        { p: [x, 0.05, 0.062], r: [0.045, 0.05], w: 2 },
+        { p: [x, 0.055, -0.02], r: [0.052, 0.055], w: 2 },
+        { p: [x, 0.04, -0.12], r: [0.048, 0.04], w: 2 },
+        { p: [x, 0.035, -0.165], r: 0, w: 2 }
+      ],
+      [{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.055, -0.02], r: [0.054, 0.056], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }]
+    ), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 6 });
   }
   for (const [part, s] of [[4, -1], [5, 1]]) {
-    tube(m, part, [
-      { p: [0.205 * s, 1.465, 0], r: 0, w: 0 },
-      { p: [0.21 * s, 1.425, 0], r: 0.066, w: 0 },
-      { p: [0.21 * s, 1.3, 0], r: 0.058, w: 0 },
-      { p: [0.21 * s, 1.12, 0], r: 0.049, w: 0.5 },
-      { p: [0.21 * s, 1, -4e-3], r: 0.047, w: 1 },
-      { p: [0.21 * s, 0.875, 0], r: 0.036, w: 1 },
-      { p: [0.21 * s, 0.86, 0], r: 0, w: 1 }
-    ], 6, { ref: [1, 0, 0] });
-    blob(m, part, [0.21 * s, 0.825, -6e-3], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
+    tube(m, part, S(
+      [
+        { p: [0.205 * s, 1.465, 0], r: 0, w: 0 },
+        { p: [0.21 * s, 1.425, 0], r: 0.066, w: 0 },
+        { p: [0.21 * s, 1.3, 0], r: 0.058, w: 0 },
+        { p: [0.21 * s, 1.12, 0], r: 0.049, w: 0.5 },
+        { p: [0.21 * s, 1, -4e-3], r: 0.047, w: 1 },
+        { p: [0.21 * s, 0.875, 0], r: 0.036, w: 1 },
+        { p: [0.21 * s, 0.86, 0], r: 0, w: 1 }
+      ],
+      [
+        { p: [0.205 * s, 1.465, 0], r: 0, w: 0 },
+        { p: [0.21 * s, 1.4, 0], r: 0.068, w: 0 },
+        { p: [0.21 * s, 1.12, 0], r: 0.053, w: 0.5 },
+        { p: [0.21 * s, 0.84, 0], r: 0.044, w: 1 },
+        { p: [0.21 * s, 0.78, 0], r: 0, w: 1 }
+      ]
+    ), S(6, 3), { ref: [1, 0, 0] });
+    if (fine) blob(m, part, [0.21 * s, 0.825, -6e-3], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
   }
   tube(m, 6, [
     { p: [0, 1.705, 0], r: 0 },
@@ -23353,42 +23401,53 @@ function buildPeople() {
     { p: [0, 1.728, 0], r: 0.12 },
     { p: [0, 1.835, 0], r: 0.104 },
     { p: [0, 1.845, 0], r: 0 }
-  ], 8, { ref: [1, 0, 0] });
-  blob(m, 7, [0, 1.635, 4e-3], [0.128, 0.13, 0.136], 8, 4, { phase: Math.PI / 2 });
-  tube(m, 8, [{ p: [0, 1.04, 0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.1, 0], r: [0.27, 0.22], w: 1 }], 10, { ref: [1, 0, 0], phase: Math.PI / 10 });
-  tube(m, 9, [{ p: [0, 1.43, 0], r: [0.13, 0.095] }, { p: [0, 1.535, 0], r: [0.078, 0.072] }], 8, { ref: [1, 0, 0] });
-  tube(m, 10, [{ p: [0, -1, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }], 3);
-  {
-    const pts = [];
-    for (let k = -2; k <= 2; k++) pts.push({ p: [0, 0.68 * k / 2, 0.16 * (k / 2) ** 2], r: 0.018 - 4e-3 * Math.abs(k) });
-    tube(m, 11, pts, 3, { ref: [1, 0, 0] });
+  ].filter((q, i) => fine || i !== 2), S(8, 5), { ref: [1, 0, 0] });
+  blob(m, 7, [0, 1.635, 4e-3], [0.128, 0.13, 0.136], S(8, 5), S(4, 2), { phase: Math.PI / 2 });
+  tube(m, 8, [{ p: [0, 1.04, 0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.1, 0], r: [0.27, 0.22], w: 1 }], S(10, 6), { ref: [1, 0, 0], phase: Math.PI / S(10, 6) });
+  tube(m, 9, [{ p: [0, 1.43, 0], r: [0.13, 0.095] }, { p: [0, 1.535, 0], r: [0.078, 0.072] }], S(8, 5), { ref: [1, 0, 0] });
+  tube(m, 10, S(
+    [{ p: [0, -1, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }],
+    [{ p: [0, -1, 0], r: 0.022 }, { p: [0, 1.36, 0], r: 0.034 }, { p: [0, 1.64, 0], r: 0 }]
+  ), 3);
+  if (fine) {
+    {
+      const pts = [];
+      for (let k = -2; k <= 2; k++) pts.push({ p: [0, 0.68 * k / 2, 0.16 * (k / 2) ** 2], r: 0.018 - 4e-3 * Math.abs(k) });
+      tube(m, 11, pts, 3, { ref: [1, 0, 0] });
+    }
+    tube(m, 12, [{ p: [0, 0.68, 0.16], r: 5e-3, w: 0 }, { p: [0, 0, 0.16], r: 5e-3, w: 1 }, { p: [0, -0.68, 0.16], r: 5e-3, w: 0 }], 3, { ref: [1, 0, 0] });
+    tube(m, 13, [
+      { p: [0.1, 0.99, 0.15], r: 0 },
+      { p: [0.1, 1, 0.15], r: 0.05 },
+      { p: [-0.06, 1.385, 0.17], r: 0.055 },
+      { p: [-0.065, 1.405, 0.17], r: 0.072 },
+      { p: [-0.08, 1.5, 0.17], r: 0 }
+    ], 4);
+    tube(m, 14, [{ p: [0, -0.3, 0], r: 0 }, { p: [0, -0.28, 0], r: 0.017 }, { p: [0, 1, 0], r: 0.017 }], 3);
+    tube(m, 20, [{ p: [-0.1, 0.99, 0], r: 0.013 }, { p: [0.1, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
+    for (const x of [-0.09, 0, 0.09]) tube(m, 20, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.3, -0.01], r: 0 }], 3);
+    m.face([[-0.09, 1, 0], [0.09, 1, 0], [0.08, 0.99, 0.2], [-0.08, 0.99, 0.2]], [0, 1, 0], 21, 0, true);
+    m.face([[0, 0.92, 0], [0, 1.02, 0], [0, 0.99, 0.16], [0, 0.86, 0.16]], [1, 0, 0], 22, 0, true);
+    tube(m, 15, [{ p: [0, -0.06, 0], r: 0 }, { p: [0, -0.04, 0], r: 0.022 }, { p: [0, 0.3, 0], r: 0.033 }, { p: [0, 0.53, 0], r: 0.056 }, { p: [0, 0.63, 0], r: 0 }], 4);
+    octa(m, 16, [0, 0.035, 0], 0.045, 0, 0.25, 7);
   }
-  tube(m, 12, [{ p: [0, 0.68, 0.16], r: 5e-3, w: 0 }, { p: [0, 0, 0.16], r: 5e-3, w: 1 }, { p: [0, -0.68, 0.16], r: 5e-3, w: 0 }], 3, { ref: [1, 0, 0] });
-  tube(m, 13, [
-    { p: [0.1, 0.99, 0.15], r: 0 },
-    { p: [0.1, 1, 0.15], r: 0.05 },
-    { p: [-0.06, 1.385, 0.17], r: 0.055 },
-    { p: [-0.065, 1.405, 0.17], r: 0.072 },
-    { p: [-0.08, 1.5, 0.17], r: 0 }
-  ], 4);
-  tube(m, 14, [{ p: [0, -0.3, 0], r: 0 }, { p: [0, -0.28, 0], r: 0.017 }, { p: [0, 1, 0], r: 0.017 }], 3);
-  tube(m, 20, [{ p: [-0.1, 0.99, 0], r: 0.013 }, { p: [0.1, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
-  for (const x of [-0.09, 0, 0.09]) tube(m, 20, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.3, -0.01], r: 0 }], 3);
-  m.face([[-0.09, 1, 0], [0.09, 1, 0], [0.08, 0.99, 0.2], [-0.08, 0.99, 0.2]], [0, 1, 0], 21, 0, true);
-  m.face([[0, 0.92, 0], [0, 1.02, 0], [0, 0.99, 0.16], [0, 0.86, 0.16]], [1, 0, 0], 22, 0, true);
-  tube(m, 15, [{ p: [0, -0.06, 0], r: 0 }, { p: [0, -0.04, 0], r: 0.022 }, { p: [0, 0.3, 0], r: 0.033 }, { p: [0, 0.53, 0], r: 0.056 }, { p: [0, 0.63, 0], r: 0 }], 4);
-  octa(m, 16, [0, 0.035, 0], 0.045, 0, 0.25, 7);
-  tube(m, 23, [
-    { p: [0, 0, 0], r: 0 },
-    { p: [0, 0, 0], r: 0.075 },
-    { p: [0, 0.1, 0], r: 0.12 },
-    { p: [0, 0.22, 0], r: 0.1 },
-    { p: [0, 0.27, 0], r: 0.05 },
-    { p: [0, 0.31, 0], r: 0.06 },
-    { p: [0, 0.31, 0], r: 0 }
-  ], 7);
-  tube(m, 25, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.01, 0], r: 7e-3 }, { p: [0, 0.7, 0], r: 7e-3 }, { p: [0, 0.7, 0], r: 0.016 }, { p: [0, 0.76, 0], r: 0 }], 3);
-  for (const [y, z] of [[0, 0], [0.07, 0.03], [0.02, 0.075], [0.08, -0.04]]) tube(m, 24, [{ p: [-0.45, y, z], r: 0 }, { p: [-0.44, y, z], r: 0.038 }, { p: [0.42, y, z], r: 0.038 }, { p: [0.43, y, z], r: 0 }], 4, { ref: [0, 1, 0] });
+  tube(m, 23, S(
+    [
+      { p: [0, 0, 0], r: 0 },
+      { p: [0, 0, 0], r: 0.075 },
+      { p: [0, 0.1, 0], r: 0.12 },
+      { p: [0, 0.22, 0], r: 0.1 },
+      { p: [0, 0.27, 0], r: 0.05 },
+      { p: [0, 0.31, 0], r: 0.06 },
+      { p: [0, 0.31, 0], r: 0 }
+    ],
+    [{ p: [0, 0, 0], r: 0.08 }, { p: [0, 0.11, 0], r: 0.122 }, { p: [0, 0.28, 0], r: 0.058 }, { p: [0, 0.31, 0], r: 0 }]
+  ), S(7, 4));
+  if (fine) tube(m, 25, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.01, 0], r: 7e-3 }, { p: [0, 0.7, 0], r: 7e-3 }, { p: [0, 0.7, 0], r: 0.016 }, { p: [0, 0.76, 0], r: 0 }], 3);
+  for (const [y, z] of S([[0, 0], [0.07, 0.03], [0.02, 0.075], [0.08, -0.04]], [[0.01, 0.03], [0.075, -0.01]])) {
+    const r = S(0.038, 0.05);
+    tube(m, 24, [{ p: [-0.45, y, z], r: 0 }, { p: [-0.44, y, z], r }, { p: [0.42, y, z], r }, { p: [0.43, y, z], r: 0 }], S(4, 3), { ref: [0, 1, 0] });
+  }
   return m;
 }
 function buildBeasts(fine = true) {
@@ -23778,8 +23837,10 @@ var GROUND_FAR = [7e3, 4500, 3e3];
 var VILLAGES_FAR = [14e3, 8e3, 5e3];
 var easeTo = (a, b) => Math.abs(b - a) < 1 ? b : a + (b - a) * 0.1;
 var POSE_HALF = 150;
+var COARSE_PEOPLE = 45;
+var POSE_NEAR = 25;
 var familyOf = (k) => k >= 0 && k <= 3 ? FAMILY_PEOPLE : k === 16 || k === 18 ? FAMILY_SMALL : k >= 10 && k <= 19 ? FAMILY_BEASTS : -1;
-var smooth2 = (a, b, x) => {
+var smooth3 = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -23864,6 +23925,8 @@ var FolkDraw = class {
     this._posedFrame = new Int32Array(MAX_CREATURES + 1).fill(-100);
     this._fadeP = new Float32Array(MAX_CREATURES);
     this.posedNow = 0;
+    this.poseMost = 0;
+    this._nFine = 0;
     this.reachPeople = PEOPLE_FAR[0];
     this.reachAnimals = ANIMAL_FAR[0];
     this.reachHouses = HOUSES_FAR[0];
@@ -23917,12 +23980,13 @@ var FolkDraw = class {
       return { vb, ib, count: m.idx.length, format: iArr instanceof Uint32Array ? "uint32" : "uint16" };
     };
     this.mPeople = upload("folk people", buildPeople());
+    this.mPeopleFar = upload("folk people far off", buildPeople(false));
     this.mBeasts = upload("folk animals", buildBeasts(true));
     this.mBeastsFar = upload("folk animals far off", buildBeasts(false));
     this.mSmall = upload("folk birds and rabbits", buildSmall());
     this.mShots = upload("folk thrown things", buildShots());
     this.mHouses = upload("folk houses", buildHouses());
-    this.shown = [720, 760, 80, 130, 32, 240];
+    this.shown = [720, 760, 80, 130, 32, 240, 200];
     this._meshes = [this.mPeople, this.mBeasts, this.mSmall, this.mBeastsFar];
     const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.bCreatures = device.createBuffer({ label: "folk creatures", size: MAX_CREATURES * CREATURE_FLOATS * 4, usage: VB });
@@ -24042,6 +24106,7 @@ var FolkDraw = class {
     st.culledHouses = 0;
     st.culledShadows = 0;
     fam[0] = fam[1] = fam[2] = fam[3] = 0;
+    let nFine = 0;
     for (let i = 0; i < n; i++) {
       const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]);
       let f = familyOf(kind);
@@ -24054,7 +24119,7 @@ var FolkDraw = class {
         const sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, pxm = Math.sqrt(d2) * mpp;
         let R, top;
         if (f === FAMILY_PEOPLE) {
-          const gr = 1 + smooth2(0.06, 0.55, pxm) + 0.35 * smooth2(0.55, 1, pxm);
+          const gr = 1 + smooth3(0.06, 0.55, pxm) + 0.35 * smooth3(0.55, 1, pxm);
           R = 2 * sc * gr;
           top = 2 * sc * gr;
         } else if (f === FAMILY_SMALL) {
@@ -24076,6 +24141,7 @@ var FolkDraw = class {
       seen[i] = 1;
       if (f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE) f = FAMILY_BEASTS_FAR;
       fam[f]++;
+      if (f === FAMILY_PEOPLE && !(Cr[o + 4] - kind > 0.1 && d2 > COARSE_PEOPLE * COARSE_PEOPLE)) nFine++;
     }
     first[0] = 0;
     first[1] = fam[0];
@@ -24086,6 +24152,8 @@ var FolkDraw = class {
     at[1] = first[1];
     at[2] = first[2];
     at[3] = first[3];
+    this._nFine = nFine;
+    let atCoarse = nFine;
     let ns = 0, nm = 0;
     for (let i = 0; i < n; i++) {
       const vis = seen[i];
@@ -24094,9 +24162,10 @@ var FolkDraw = class {
       const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
       const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
       let slot = -1;
-      const R = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R * R ? Math.max(1e-3, 1 - smooth2(0.85 * R, R, Math.sqrt(d2))) : 1;
+      const R = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R * R ? Math.max(1e-3, 1 - smooth3(0.85 * R, R, Math.sqrt(d2))) : 1;
       if (vis === 1) {
-        slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++;
+        if (f === FAMILY_PEOPLE && Cr[o + 4] - kind > 0.1 && d2 > COARSE_PEOPLE * COARSE_PEOPLE) slot = atCoarse++;
+        else slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++;
         const r = slot * CREATURE_FLOATS;
         for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
         if (f === FAMILY_PEOPLE) this._fadeP[slot] = fade;
@@ -24107,7 +24176,7 @@ var FolkDraw = class {
       let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1, tall;
       if (f === FAMILY_PEOPLE) {
         const pxm = Math.sqrt(d2) * mpp;
-        gr = 1 + smooth2(0.06, 0.55, pxm) + 0.35 * smooth2(0.55, 1, pxm);
+        gr = 1 + smooth3(0.06, 0.55, pxm) + 0.35 * smooth3(0.55, 1, pxm);
         hl = (0.3 + 0.62 * tilt) * sc * gr;
         hw = (0.3 + 0.05 * tilt) * sc * gr;
         oz = 0.85 * tilt * sc * gr;
@@ -24125,7 +24194,7 @@ var FolkDraw = class {
         dark = 0.55;
         tall = this._bodyH[kind] * sc * grow;
       }
-      dark *= 1 - smooth2(0.2, kind === 18 ? 6 : 3.5, above);
+      dark *= 1 - smooth3(0.2, kind === 18 ? 6 : 3.5, above);
       tall *= 1 - 0.8 * tilt;
       if (dark > 0.02 && ns < SHADOW_MAX) {
         const sx = x - sn * oz, sz = z + cs * oz, gy = Cr[o + 22], cast = castK * tall, Rs = Math.max(hl, hw) + cast + 0.5;
@@ -24209,11 +24278,13 @@ var FolkDraw = class {
     if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
     if (fam[0]) {
       const now = this.engine.time || 0, fno = this.engine.frameNo || 0, odd = fno & 1, PF = this._posedFrame, P2 = this._people, PC = this._posed, PA = this._posedAt;
+      const most = this.poseMost | 0, every = most > 0 && fam[0] > most ? Math.min(8, Math.ceil(fam[0] / most)) : 1;
       let posed = 0;
       for (let i = 0; i < fam[0]; i++) {
         const r = i * CREATURE_FLOATS, o = i * PERSON_FLOATS, slot = Math.floor(rows[r + 23]);
-        const dx = rows[r] - cx, dy = rows[r + 1] - cy, dz = rows[r + 2] - cz;
-        const keep = slot > 0 && slot <= MAX_CREATURES && (slot & 1) !== odd && dx * dx + dy * dy + dz * dz > POSE_HALF * POSE_HALF && fno - PF[slot] <= 2 && PA[slot * 4] === rows[r + 7] && PA[slot * 4 + 1] === rows[r + 10] && PA[slot * 4 + 2] === rows[r + 15] && PA[slot * 4 + 3] === rows[r + 21];
+        const dx = rows[r] - cx, dy = rows[r + 1] - cy, dz = rows[r + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+        const rest = every > 1 && d2 > POSE_NEAR * POSE_NEAR ? (fno + slot) % every !== 0 && fno - PF[slot] <= every + 1 : (slot & 1) !== odd && d2 > POSE_HALF * POSE_HALF && fno - PF[slot] <= 2;
+        const keep = slot > 0 && slot <= MAX_CREATURES && rest && PA[slot * 4] === rows[r + 7] && PA[slot * 4 + 1] === rows[r + 10] && PA[slot * 4 + 2] === rows[r + 15] && PA[slot * 4 + 3] === rows[r + 21];
         if (keep) {
           const c = slot * PERSON_FLOATS;
           for (let k = 0; k < PERSON_FLOATS; k++) P2[o + k] = PC[c + k];
@@ -24493,7 +24564,25 @@ var FolkDraw = class {
       pass.setVertexBuffer(0, m.vb);
       pass.setVertexBuffer(1, f === FAMILY_PEOPLE ? this.bPeople : this.bCreatures);
       pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, fam[f], 0, 0, f === FAMILY_PEOPLE ? 0 : first[f]);
+      if (f === FAMILY_PEOPLE) {
+        const nf = this._nFine, nc = fam[0] - nf, mc = this.mPeopleFar;
+        if (nf) {
+          pass.drawIndexed(m.count, nf, 0, 0, 0);
+          c.draws++;
+          c.tris += this.shown[0] * nf;
+          this.stats.idxVerts += m.count * nf;
+        }
+        if (nc) {
+          pass.setVertexBuffer(0, mc.vb);
+          pass.setIndexBuffer(mc.ib, mc.format);
+          pass.drawIndexed(mc.count, nc, 0, 0, nf);
+          c.draws++;
+          c.tris += this.shown[6] * nc;
+          this.stats.idxVerts += mc.count * nc;
+        }
+        continue;
+      }
+      pass.drawIndexed(m.count, fam[f], 0, 0, first[f]);
       c.draws++;
       c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
       this.stats.idxVerts += m.count * fam[f];
@@ -24622,7 +24711,7 @@ var FolkDraw = class {
   }
   destroy() {
     for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
-    for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) {
+    for (const m of [this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) {
       m.vb.destroy();
       m.ib.destroy();
     }
@@ -32201,12 +32290,806 @@ var FolkCut = class {
   }
 };
 
-// src/game/folk.js
+// src/world/places/prairie-world.js
+var HC = HOME + 1536;
+var START = [HOME + 1536, HOME + 1560];
+var CREEK = [
+  [820, 1050],
+  [930, 1045],
+  [1040, 1030],
+  [1130, 1035],
+  [1210, 1070],
+  [1290, 1130],
+  [1360, 1200],
+  [1400, 1280],
+  [1395, 1380],
+  [1370, 1480],
+  [1360, 1580],
+  [1365, 1680],
+  [1415, 1735],
+  [1460, 1800],
+  [1480, 1900],
+  [1470, 1975],
+  [1420, 2050],
+  [1390, 2140],
+  [1385, 2230],
+  [1350, 2320],
+  [1310, 2420],
+  [1300, 2560],
+  [1295, 2700],
+  [1285, 2840],
+  [1265, 2960],
+  [1250, 3120]
+];
+var CREEKS = [
+  { home: true, pts: [...CREEK.map((p) => [p[0] + HOME, p[1] + HOME]), [10420, 12700], [10340, 13100], [10430, 13500], [10520, 13900], [10560, 14250]] },
+  { lake: 0, pts: [[9700, 5300], [9050, 5520], [8350, 6e3], [7700, 6750], [7050, 7500], [6500, 8300], [6e3, 9100], [5650, 9800]] },
+  { lake: 1, pts: [[16300, 9300], [16150, 10150], [15800, 11e3], [15500, 11900], [15350, 12800], [15300, 13700], [15350, 14500]] },
+  { lake: 2, pts: [[6500, 18200], [6750, 17400], [7100, 16600], [7350, 15800], [7650, 15100]] },
+  { lake: 4, pts: [[3e3, 14300], [3500, 13400], [4100, 12700], [4800, 12e3]] },
+  { pts: [[18900, 11200], [18600, 12300], [18300, 13400], [18050, 14500], [17800, 15600]] },
+  { pts: [[12300, 19300], [12500, 18400], [12700, 17400], [12850, 16400], [12950, 15500]] },
+  { pts: [[2100, 3900], [2350, 5e3], [2500, 6100], [2450, 6800]] }
+];
+var CITY = {
+  x: 10500,
+  z: 14900,
+  ux: 0.78,
+  uz: 0.62578,
+  arms: [[-212, 196, -60, 60], [-66, 66, -172, 172], [-26, 26, 172, 226], [12, 40, -270, -220], [143, 157, 92, 126]],
+  quay: [140, 236, 92],
+  belt: [440, 480],
+  beltTo: [182, 318],
+  bluff: [10646, 13603],
+  road: [
+    [10573, 11321],
+    [10542, 11490],
+    [10481, 11672],
+    [10473, 11854],
+    [10463, 12031],
+    [10437, 12209],
+    [10417, 12383],
+    [10420, 12583],
+    [10418, 12709],
+    [10410, 12889],
+    [10402, 13e3],
+    [10346, 13174],
+    [10320, 13302],
+    [10262, 13461],
+    [10250, 13616],
+    [10210, 13777],
+    [10290, 13958],
+    [10314, 14078],
+    [10330, 14430]
+  ]
+};
+var cityOut = [0, 0];
+function cityAt(x, z) {
+  const C2 = CITY, dx = x - C2.x, dz = z - C2.z;
+  if (dx * dx + dz * dz > 560 * 560) return null;
+  const a = dx * C2.ux + dz * C2.uz, b = dx * C2.uz - dz * C2.ux, ab = Math.abs(b);
+  let inside = -1e9;
+  for (const r of C2.arms) inside = Math.max(inside, Math.min(a - r[0], r[1] - a, b - r[2], r[3] - b));
+  let built = inside > -12 ? smooth(-3, 3, inside + 2.2 * Math.sin(x * 0.19 + z * 0.11) + 1.6 * Math.sin(z * 0.31 - x * 0.23)) : 0;
+  if (a > C2.quay[0] && ab < C2.quay[2]) built = Math.max(built, smooth(C2.quay[2], C2.quay[2] - 10, ab) * smooth(C2.quay[1], C2.quay[1] - 6, a));
+  const rho = Math.sqrt(a * a / (C2.belt[0] * C2.belt[0]) + b * b / (C2.belt[1] * C2.belt[1])) + 0.05 * Math.sin(x * 0.013 + z * 7e-3) + 0.04 * Math.sin(z * 0.021 - x * 0.011);
+  const belt = Math.max(built, smooth(1, 0.95, rho) * smooth(C2.beltTo[0], C2.beltTo[0] - 14, a) * smooth(C2.beltTo[1], C2.beltTo[1] - 20, b));
+  if (belt <= 0) return null;
+  cityOut[0] = built;
+  cityOut[1] = belt;
+  return cityOut;
+}
+
+// src/game/city.js
+var CITIES = { prairie: CITY };
+var QUARTERS = [
+  ["the Square", 0, 0],
+  ["the North-west homes", -100, -80],
+  ["the North-east homes", -100, 80],
+  ["the South-west homes", 100, -80],
+  ["the Stores and the quay", 120, 70],
+  ["the Craftsmen", 0, 150],
+  ["the Common", 0, -235]
+];
+var CHIMNEY2 = [-1.62, 2.55, 0.82];
+var CANON2 = [7, 5.5, 2.8];
+var yawTo2 = (dx, dz) => Math.atan2(dx, -dz);
+function planCity(site, seed) {
+  const r = rngOf((Math.imul(seed | 0, 7919) ^ 49530) >>> 0);
+  const ux = site.ux, uz = site.uz, wx = uz, wz = -ux;
+  const P = (a, b) => [site.x + a * ux + b * wx, site.z + a * uz + b * wz];
+  const toAB = (x, z) => [(x - site.x) * ux + (z - site.z) * uz, (x - site.x) * wx + (z - site.z) * wz];
+  const FACE = [[ux, uz], [wx, wz], [-ux, -uz], [-wx, -wz]];
+  const yawA = Math.atan2(uz, ux), yawB = Math.atan2(wz, wx);
+  const pieces = [], grounds = [], paths = [], taken = [];
+  const S = [];
+  const street = (a0, b0, a1, b1, w, busy = 1) => S.push({ a0, b0, a1, b1, w, busy });
+  street(-205, 0, 190, 0, 8, 3);
+  street(0, -165, 0, 165, 8, 3);
+  street(0, 165, 0, 222, 5, 1);
+  street(-150, -46, 190, -46, 4);
+  street(-150, 46, 190, 46, 4);
+  street(-52, -150, -52, 150, 4);
+  street(52, -150, 52, 150, 4);
+  street(190, -84, 190, 84, 6, 2);
+  const onStreet = (a, b, ea, eb, gap) => S.some((s) => {
+    const lo = Math.min(s.a0, s.a1), hi = Math.max(s.a0, s.a1), lob = Math.min(s.b0, s.b1), hib = Math.max(s.b0, s.b1), hw = s.w / 2 + gap;
+    return s.b0 === s.b1 ? a + ea > lo && a - ea < hi && Math.abs(b - s.b0) < hw + eb : b + eb > lob && b - eb < hib && Math.abs(a - s.a0) < hw + ea;
+  });
+  const piece = (style, a, b, face, w, d, hh, o = {}) => {
+    const ea = face & 1 ? w / 2 : d / 2, eb = face & 1 ? d / 2 : w / 2, gap = o.gap === void 0 ? 1.2 : o.gap;
+    for (const q of pieces) if (Math.abs(q.a - a) < q.ea + ea + gap && Math.abs(q.b - b) < q.eb + eb + gap) return null;
+    for (const t of taken) if (Math.abs(t.a - a) < t.ea + ea && Math.abs(t.b - b) < t.eb + eb) return null;
+    if (!o.onStreet && onStreet(a, b, ea, eb, 0.5)) return null;
+    const [x, z] = P(a, b), f = FACE[face];
+    const h = { x, z, yaw: yawTo2(f[0], f[1]), style, w, d, hh, seed: r(), rad: Math.max(w, d) / 2, smoke: null, a, b, ea, eb, face, what: o.what || "", long: Math.max(w, d) > 9 };
+    if (style === 2 && o.smoke !== false && (o.smoke || r() < 0.24)) {
+      const rf = Math.min(w / CANON2[0], d / CANON2[1]);
+      h.smoke = [CHIMNEY2[0] * w / CANON2[0], hh + CHIMNEY2[1] * rf, CHIMNEY2[2] * d / CANON2[1]];
+    }
+    pieces.push(h);
+    return h;
+  };
+  const ground = (a, b, hl, hw, kind, along = true, house = null) => {
+    const [x, z] = P(a, b), f = { x, z, yaw: along ? yawA : yawB, hl, hw, kind, seed: r(), a, b, ea: along ? hl : hw, eb: along ? hw : hl };
+    if (house) f.house = house;
+    grounds.push(f);
+    return f;
+  };
+  const path = (a0, b0, a1, b1, w) => {
+    const A = P(a0, b0), B2 = P(a1, b1);
+    paths.push({ ax: A[0], az: A[1], bx: B2[0], bz: B2[1], w, house: null });
+  };
+  piece(2, -38.5, -17, 0, 22, 11, 6.2, { what: "hall", smoke: true });
+  piece(2, -37.5, -33.4, 0, 5.6, 5.6, 15, { what: "tower", smoke: false });
+  piece(2, -36.5, 17, 0, 22, 8.5, 5, { what: "row" });
+  for (const sb of [-1, 1]) piece(2, 35.5, 17 * sb, 2, 22, 8.5, 4.4 + r() * 0.8, { what: "row" });
+  for (const sa of [-1, 1]) {
+    piece(2, 17 * sa, -35.5, 1, 22, 8.5, 4.4 + r() * 0.8, { what: "row" });
+    piece(2, 17 * sa, 35.5, 3, 22, 8.5, 4.4 + r() * 0.8, { what: "row" });
+  }
+  piece(4, 13, -17, 0, 2.3, 2.3, 1.05, { what: "well" });
+  for (const [sa, sb] of [[-1, 1], [1, 1], [-1, -1]]) for (const bb of [12, 21]) piece(5, 13 * sa, bb * sb, sb > 0 ? 3 : 1, 4.6, 4.6, 2.5, { what: "stall" });
+  ground(0, 0, 37, 37, F_YARD);
+  const rows = (alongA, from, to, side2) => {
+    let t = from;
+    while (t < to - 9) {
+      let w = 15 + r() * 7;
+      if (t + w > to) w = to - t;
+      if (to - (t + w) < 9) w = Math.min(22.5, to - t);
+      const d = 7.5 + r() * 1.5, off = side2 * (4 + 1.2 + d / 2), hh = 3.8 + r() * 1.6;
+      if (alongA) piece(2, t + w / 2, off, side2 > 0 ? 3 : 1, w, d, hh, { what: "row" });
+      else piece(2, off, t + w / 2, side2 > 0 ? 2 : 0, w, d, hh, { what: "row" });
+      t += w + 2.2;
+    }
+  };
+  for (const side2 of [-1, 1]) {
+    rows(true, -196, -58, side2);
+    rows(true, 58, 180, side2);
+    rows(false, -160, -52, side2);
+    rows(false, 52, 160, side2);
+  }
+  for (const b of [-66, -23, 23, 66]) piece(3, 177.5, b, 0, 11 + r() * 1.5, 15 + r() * 2, 5 + r() * 0.8, { what: "store" });
+  path(213, -92, 213, 92, 30);
+  piece(2, 150, 118, 3, 6.4, 6.4, 12, { what: "windmill", smoke: false });
+  piece(2, -14, 186, 0, 12, 8, 4.2, { what: "smithy", smoke: true });
+  piece(3, 12, 204, 2, 10.5, 15, 5.6, { what: "mill" });
+  path(0, 222, 26, 392, 2.2);
+  for (const sb of [-1, 1]) {
+    piece(2, -203, 8.2 * sb, 2, 3.4, 3.4, 5.6, { what: "gate", smoke: false });
+    piece(2, 8.2 * sb, -164, 3, 3.4, 3.4, 5.6, { what: "gate", smoke: false });
+  }
+  piece(4, -58, -58, 0, 2.3, 2.3, 1.05, { what: "well" });
+  piece(4, -58, 58, 0, 2.3, 2.3, 1.05, { what: "well" });
+  const homes = (alongA, lane, from, to, side2) => {
+    for (let t = from + r() * 4; t < to; t += 19 + r() * 5) {
+      const w = 6.5 + r() * 2, d = 5.2 + r() * 1.2, hh = 2.9 + r() * 0.8, off = lane + side2 * (2 + 1.6 + d / 2);
+      const h = alongA ? piece(2, t, off, side2 > 0 ? 3 : 1, w, d, hh, { what: "home" }) : piece(2, off, t, side2 > 0 ? 2 : 0, w, d, hh, { what: "home" });
+      if (!h) continue;
+      const g = off + side2 * (d / 2 + 6.5);
+      if (alongA) ground(t, g, 4.4, 3.6, F_GARDEN, true, h);
+      else ground(g, t, 4.4, 3.6, F_GARDEN, false, h);
+    }
+  };
+  homes(true, -46, -146, 172, -1);
+  homes(true, 46, -146, 172, 1);
+  homes(false, -52, -146, 146, -1);
+  homes(false, 52, -146, 146, 1);
+  path(0, -165, 0, -390, 3.4);
+  ground(-44, -250, 26, 26, F_YARD);
+  for (const [a, b] of [[-52, -240], [-38, -262], [-30, -243]]) piece(5, a, b, 0, 4.8, 4.8, 2.6, { what: "fair", onStreet: true });
+  taken.push({ a: -44, b: -250, ea: 30, eb: 30 });
+  piece(3, 26, -232, 2, 10, 13, 4.6, { what: "barn" });
+  piece(3, 26, -258, 2, 9.5, 12, 4.4, { what: "barn" });
+  const pasture = ground(62, -318, 30, 42, F_PASTURE);
+  taken.push({ a: 62, b: -318, ea: 34, eb: 46 }, { a: 26, b: -245, ea: 12, eb: 26 });
+  const gate = P(-205, 0), road = site.road.map((p) => [p[0], p[1]]);
+  road.push(gate);
+  const roadAB = [];
+  for (let i = 0; i + 1 < road.length; i++) for (let k = 0; k <= 8; k++) roadAB.push(toAB(road[i][0] + (road[i + 1][0] - road[i][0]) * k / 8, road[i][1] + (road[i + 1][1] - road[i][1]) * k / 8));
+  const laid = [];
+  const field = (ca, cb, hl, hw, empty) => {
+    for (const [pa, pb] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const [x, z] = P(ca + pa * hl, cb + pb * hw), m = cityAt(x, z);
+      if (!m || m[1] < 0.97 || m[0] > 0.02) return;
+    }
+    if (cb < 0 && Math.abs(ca) < hl + 3 || cb > 150 && Math.abs(ca - 13) < hl + 16) return;
+    const hits = (t) => Math.abs(t.a - ca) < t.ea + hl + 3 && Math.abs(t.b - cb) < t.eb + hw + 3;
+    if (taken.some(hits) || pieces.some(hits) || grounds.some((g) => g.kind === F_GARDEN && hits(g)) || laid.some(hits)) return;
+    if (roadAB.some((q) => Math.abs(q[0] - ca) < hl + 4 && Math.abs(q[1] - cb) < hw + 4)) return;
+    const k = r();
+    if (k < empty) return;
+    laid.push(ground(ca, cb, hl, hw, k < 0.45 ? F_WHEAT : k < 0.67 ? F_GREEN : k < 0.82 ? F_PLOUGH : F_PASTURE));
+  };
+  for (const sa of [-1, 1]) for (const sb of [-1, 1]) for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) field(sa * (112 + 56 * i), sb * (100 + 45 * j), 25, 19.5, 0);
+  const FA = 62, FB = 46;
+  for (let a = -434; a < 170; a += FA) for (let b = -460; b < 300; b += FB) field(a + FA / 2, b + FB / 2, FA / 2 - 2.5, FB / 2 - 2.5, 0.1);
+  const nodes = [], nodeAt = /* @__PURE__ */ new Map(), edges = [];
+  const node = (a, b) => {
+    const k = Math.round(a) + "," + Math.round(b);
+    let i = nodeAt.get(k);
+    if (i === void 0) {
+      i = nodes.length;
+      const [x, z] = P(a, b);
+      nodes.push({ a, b, x, z });
+      nodeAt.set(k, i);
+    }
+    return i;
+  };
+  const link = (i, j, w, busy) => {
+    if (i === j) return;
+    const A = nodes[i], B2 = nodes[j];
+    edges.push({ i, j, len: Math.hypot(B2.a - A.a, B2.b - A.b), w, busy });
+  };
+  for (const s of S) {
+    path(s.a0, s.b0, s.a1, s.b1, s.w);
+    const along = s.b0 === s.b1, e0 = along ? s.a0 : s.b0, e1 = along ? s.a1 : s.b1, fixed = along ? s.b0 : s.a0, cuts = [e0, e1];
+    for (const o of S) {
+      if (o === s || o.b0 === o.b1 === along) continue;
+      const at = along ? o.a0 : o.b0, lo = along ? Math.min(o.b0, o.b1) : Math.min(o.a0, o.a1), hi = along ? Math.max(o.b0, o.b1) : Math.max(o.a0, o.a1);
+      if (at > e0 + 0.5 && at < e1 - 0.5 && fixed >= lo - 0.5 && fixed <= hi + 0.5) cuts.push(at);
+    }
+    if (s.busy === 3) cuts.push(-27, 27);
+    cuts.sort((p, q) => p - q);
+    let prev = -1, was = NaN;
+    for (const t of cuts) {
+      if (t === was) continue;
+      const i = along ? node(t, fixed) : node(fixed, t);
+      if (prev >= 0) link(prev, i, s.w, s.busy);
+      prev = i;
+      was = t;
+    }
+  }
+  for (const sa of [-1, 1]) for (const sb of [-1, 1]) {
+    const c = node(27 * sa, 27 * sb);
+    link(c, node(27 * sa, 0), 5, 2);
+    link(c, node(0, 27 * sb), 5, 2);
+  }
+  {
+    const q0 = node(214, 0);
+    link(node(190, 0), q0, 6, 2);
+    for (const sb of [-1, 1]) {
+      const q = node(214, 62 * sb);
+      link(q0, q, 6, 2);
+      link(q, node(190, 84 * sb), 4, 1);
+    }
+  }
+  link(node(0, -165), node(0, -300), 3.4, 1);
+  {
+    let prev = node(-205, 0);
+    for (let i = road.length - 2; i >= 0 && i >= road.length - 4; i--) {
+      const [a, b] = toAB(road[i][0], road[i][1]), q = node(a, b);
+      link(prev, q, 4, 0.5);
+      prev = q;
+    }
+  }
+  const n = nodes.length, dist = new Float64Array(n * n).fill(1e9), next = new Uint8Array(n * n).fill(255);
+  for (let i = 0; i < n; i++) dist[i * n + i] = 0;
+  for (const e of edges) {
+    dist[e.i * n + e.j] = dist[e.j * n + e.i] = e.len;
+    next[e.i * n + e.j] = e.j;
+    next[e.j * n + e.i] = e.i;
+  }
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) {
+    const ik = dist[i * n + k];
+    if (ik >= 1e9) continue;
+    for (let j = 0; j < n; j++) {
+      const d = ik + dist[k * n + j];
+      if (d < dist[i * n + j]) {
+        dist[i * n + j] = d;
+        next[i * n + j] = next[i * n + k];
+      }
+    }
+  }
+  const edgeOf = new Int16Array(n * n).fill(-1);
+  let weight = 0;
+  edges.forEach((e, k) => {
+    edgeOf[e.i * n + e.j] = k;
+    edgeOf[e.j * n + e.i] = k;
+    const A = nodes[e.i], B2 = nodes[e.j];
+    e.ax = A.x;
+    e.az = A.z;
+    e.dx = (B2.x - A.x) / e.len;
+    e.dz = (B2.z - A.z) / e.len;
+    e.weight = e.len * (e.busy >= 3 ? 5 : e.busy >= 2 ? 3.5 : e.busy);
+    weight += e.weight;
+  });
+  const Q2 = QUARTERS.map(([name, a, b], i) => {
+    const [x, z] = P(a, b);
+    return {
+      id: "city" + i,
+      name,
+      x,
+      z,
+      a,
+      b,
+      seed: Math.imul(seed | 0, 131) + i * 7717 + 99991 >>> 0,
+      size: 2,
+      plan: "city",
+      dir: yawA,
+      quarter: i,
+      firm: true,
+      lay: { houses: [], fields: [], paths: [], fences: [], fenceAll: [], pasture: null }
+    };
+  });
+  const nearest = (a, b) => {
+    let best = Q2[0], bd = 1e9;
+    for (const q of Q2) {
+      const d = Math.hypot(q.a - a, q.b - b);
+      if (d < bd) {
+        bd = d;
+        best = q;
+      }
+    }
+    return best;
+  };
+  for (const h of pieces) {
+    const q = nearest(h.a, h.b);
+    h.x -= q.x;
+    h.z -= q.z;
+    q.lay.houses.push(h);
+  }
+  for (const f of grounds) {
+    const q = nearest(f.a, f.b);
+    f.x -= q.x;
+    f.z -= q.z;
+    if (f.kind === F_YARD) q.lay.fields.unshift(f);
+    else q.lay.fields.push(f);
+    if (f === pasture) q.lay.pasture = f;
+    if (f.kind === F_GARDEN || f === pasture) {
+      const c = Math.cos(f.yaw), s = Math.sin(f.yaw), C2 = [[-f.hl, -f.hw], [f.hl, -f.hw], [f.hl, f.hw], [-f.hl, f.hw]].map(([p, t]) => [f.x + c * p - s * t, f.z + s * p + c * t]);
+      for (let k = 0; k < 4; k++) {
+        const A = C2[k], B2 = C2[(k + 1) % 4], L3 = Math.hypot(B2[0] - A[0], B2[1] - A[1]), ns = Math.max(1, Math.round(L3 / 5.5));
+        for (let j = 0; j < ns; j++) {
+          if (k === 0 && j === ns >> 1 && f === pasture) continue;
+          q.lay.fenceAll.push({ ax: A[0] + (B2[0] - A[0]) * j / ns, az: A[1] + (B2[1] - A[1]) * j / ns, bx: A[0] + (B2[0] - A[0]) * (j + 1) / ns, bz: A[1] + (B2[1] - A[1]) * (j + 1) / ns, f });
+        }
+      }
+    }
+  }
+  for (const q of Q2) q.lay.fences = q.lay.fenceAll;
+  for (const p of paths) {
+    p.ax -= Q2[0].x;
+    p.az -= Q2[0].z;
+    p.bx -= Q2[0].x;
+    p.bz -= Q2[0].z;
+    Q2[0].lay.paths.push(p);
+  }
+  const hub = [];
+  nodes.forEach((p, i) => {
+    if (Math.abs(p.a) <= 30 && Math.abs(p.b) <= 30) hub.push(i);
+  });
+  return { site, x: site.x, z: site.z, ux, uz, wx, wz, quarters: Q2, pieces, nodes, edges, next, edgeOf, weight, hub, road, gate, square: P(0, 0), bluff: site.bluff, reach: 520 };
+}
+function cityStart(placeId, at, worldSize = 21504, step = 384, windowSize = 3072) {
+  const site = CITIES[placeId];
+  if (!site || at !== "city" && at !== "square") return null;
+  const x = at === "city" ? site.bluff[0] : site.x + 24 * site.ux, z = at === "city" ? site.bluff[1] : site.z + 24 * site.uz;
+  const tx = at === "city" ? site.x : site.x - 40 * site.ux, tz = at === "city" ? site.z : site.z - 40 * site.uz;
+  const corner = (p) => Math.max(0, Math.min(worldSize - windowSize, Math.round((p - windowSize / 2) / step) * step));
+  return { x, z, yaw: yawTo2(tx - x, tz - z), corner: [corner(x), corner(z)], start: null, home: null };
+}
+var LADDER3 = [[136, 48, 64], [86, 48, 64], [56, 48, 64], [16, 48, 64], [16, 32, 64], [16, 24, 64], [16, 24, 48], [16, 24, 32]];
+var OVER = 1.6;
+var UNDER = 0.9;
+var IN = 70;
+var OUT = 90;
+var CITY_ON = 1e3;
+var CITY_OFF = 1350;
 var hyp5 = (a, b) => Math.sqrt(a * a + b * b);
+var rnd2 = Math.random;
+var byDist = (p, q) => p.pd - q.pd;
+var CityLife = class {
+  constructor(folk2, plan) {
+    this.folk = folk2;
+    this.plan = plan;
+    this.on = false;
+    this.people = [];
+    this.level = 0;
+    this.capCrowd = LADDER3[0][0];
+    this.poses = LADDER3[0][1];
+    this.capAwake = LADDER3[0][2];
+    this.valve = true;
+    this.ms = 0;
+    this._hot = 0;
+    this._cool = 0;
+    this._t = 0;
+    this.ask = 0;
+    this.awake = 0;
+    this.crowd = 0;
+    this._timeOn = false;
+    this._frame = 0;
+    this._fresh = 0;
+    const n = plan.nodes.length;
+    this.nx = new Float32Array(n);
+    this.nz = new Float32Array(n);
+    this.place();
+  }
+  // the net's points in window m (again whenever the window moves)
+  place() {
+    const [ox, oz] = this.folk.origin, N3 = this.plan.nodes;
+    for (let i = 0; i < N3.length; i++) {
+      this.nx[i] = N3[i].x - ox;
+      this.nz[i] = N3[i].z - oz;
+    }
+  }
+  // whether a spot (window m) lies within r of the town's middle
+  near(x, z, r) {
+    const [ox, oz] = this.folk.origin;
+    return hyp5(this.plan.x - ox - x, this.plan.z - oz - z) < r;
+  }
+  clear() {
+    this.people.length = 0;
+    this.on = false;
+    this.awake = 0;
+    this.crowd = 0;
+  }
+  _set() {
+    const L3 = LADDER3[Math.max(this.level, this.ask)];
+    this.capCrowd = L3[0];
+    this.poses = L3[1];
+    this.capAwake = L3[2];
+  }
+  // the governor's far knob as it stands (0, 1 or 2 steps nearer)
+  asked(far) {
+    const a = far > 1.5 ? 2 : far > 0.5 ? 1 : 0;
+    if (a !== this.ask) {
+      this.ask = a;
+      this._set();
+    }
+  }
+  // the folk's step took `ms` this frame
+  clock(ms, dt) {
+    this.ms += (ms - this.ms) * 0.06;
+    if (!this.on) return;
+    if (!this.valve) {
+      if (this.level) {
+        this.level = 0;
+        this._set();
+      }
+      return;
+    }
+    if (this.ms > OVER) {
+      this._hot += dt;
+      this._cool = 0;
+    } else if (this.ms < UNDER) {
+      this._cool += dt;
+      this._hot = 0;
+    } else {
+      this._hot = 0;
+      this._cool = 0;
+    }
+    if (this._hot > 1.5 && this.level < LADDER3.length - 1) {
+      this.level++;
+      this._hot = 0;
+      this._set();
+    } else if (this._cool > 6 && this.level > 0) {
+      this.level--;
+      this._cool = 0;
+      this._set();
+    }
+  }
+  // ---- once a frame, before the creatures are stepped: the streets fill when the player comes within reach of the
+  // town and empty when they are far; four times a second, who is awake and who is crowd, and the crowd kept at its cap
+  update(ctx, dt) {
+    const f = this.folk, map2 = f.map, P = this.plan, pl = ctx.player, [ox, oz] = f.origin;
+    const cx = P.x - ox, cz = P.z - oz, d = hyp5(cx - pl.x, cz - pl.z);
+    this._frame++;
+    if (!this.on) {
+      if (d < CITY_ON && map2.inside(cx, cz, 300)) {
+        this.on = true;
+        this._t = 0;
+        this._fresh = 9;
+      } else return;
+    } else if (d > CITY_OFF || !map2.inside(cx, cz, 240)) {
+      for (const c of this.people) c.gone = true;
+      this.clear();
+      return;
+    }
+    {
+      const b = ctx.powers.b;
+      let on = false;
+      for (let k2 = 0; k2 < 8; k2++) if (b[k2 * 12 + 3] === 16 && b[k2 * 12 + 6] > 0) on = true;
+      this._timeOn = on;
+    }
+    this._t -= dt;
+    if (this._t > 0) return;
+    this._t = 0.25;
+    if (this._fresh > 0) this._fresh--;
+    const A = this.people;
+    let k = 0;
+    for (const c of A) if (!c.gone) {
+      c.pd = hyp5(c.x - pl.x, c.z - pl.z);
+      A[k++] = c;
+    }
+    A.length = k;
+    A.sort(byDist);
+    let awake = 0, crowd = 0;
+    for (const c of A) {
+      if (c.touchT > 0) c.touchT -= 0.25;
+      if (c.crowd) {
+        if (c.pd < IN && awake < this.capAwake && this.wake(c)) awake++;
+        else crowd++;
+        continue;
+      }
+      const calm = c.state === "calm" && !c.air && !c.hidden && c.heat <= 0 && c.frozen <= 0 && c.hp >= c.K.hp * 0.99 && !(c.touchT > 0);
+      if (!c.village.on || (c.pd > OUT || awake >= this.capAwake) && calm) {
+        this.rest(c);
+        crowd++;
+      } else awake++;
+    }
+    for (let i = A.length - 1; i >= 0 && crowd > this.capCrowd; i--) if (A[i].crowd) {
+      A[i].gone = true;
+      crowd--;
+    }
+    for (let i = 0; i < 24 && crowd < this.capCrowd && f.freeSlots.length > 28; i++) if (this.spawn(pl)) crowd++;
+    this.awake = awake;
+    this.crowd = crowd;
+    for (const q of P.quarters) if (q.on && q.people.length) {
+      let m = 0;
+      for (const c of q.people) if (!c.gone && (c.stock || !c.crowd && c.village === q)) q.people[m++] = c;
+      q.people.length = m;
+    }
+  }
+  // a new walker somewhere on the net (by how long and how busy each piece of street is), out of the player's way
+  spawn(pl) {
+    const f = this.folk, P = this.plan, E = P.edges;
+    let pick2 = rnd2() * P.weight, k = 0;
+    while (k < E.length - 1 && (pick2 -= E[k].weight) > 0) k++;
+    const e = E[k], t = rnd2() * e.len, dir = rnd2() < 0.5 ? 1 : -1, lane = rnd2() < 0.5 ? 0 : 1;
+    const x = this.nx[e.i] + e.dx * t, z = this.nz[e.i] + e.dz * t;
+    if (!f.map.inside(x, z, 60) || hyp5(x - pl.x, z - pl.z) < (this._fresh > 0 ? 9 : 45)) return false;
+    const u = rnd2(), kind = u < 0.74 ? 0 : u < 0.91 ? 1 : u < 0.97 ? 2 : 3;
+    const c = f._spawn(kind, x, z, { village: P.quarters[0] });
+    if (!c) return false;
+    c.crowd = true;
+    c.city = true;
+    c.touchT = 0;
+    c.chore = 0;
+    c.action = 0;
+    c.pd = 1e9;
+    c.walk = { e: k, t, dir, lane, sp: c.K.walk * (0.8 + rnd2() * 0.35), to: Math.floor(rnd2() * P.nodes.length), pause: 0, hurry: 0, carry: kind === 0 && rnd2() < 0.3 ? 5 : 0 };
+    c.chore = c.walk.carry;
+    this._lane(c.walk, e);
+    c.x = x + this._lx;
+    c.z = z + this._lz;
+    c.yaw = yawTo2(e.dx * dir, e.dz * dir);
+    this.people.push(c);
+    return true;
+  }
+  // where a walker's lane lies off the middle of its piece of street (to the right of the way it goes): _lx, _lz
+  _lane(w, e) {
+    const off = e.w > 5.5 ? w.lane ? 2.7 : 1.1 : e.w >= 5 ? w.lane ? 1.7 : 0.8 : 0.8;
+    this._lx = -e.dz * w.dir * off;
+    this._lz = e.dx * w.dir * off;
+  }
+  // ---- crowd to awake: a villager of the nearest quarter that is awake (none: it stays crowd)
+  wake(c, touched = false) {
+    let best = null, bd = 1e9;
+    for (const q of this.plan.quarters) if (q.on) {
+      const d = hyp5(q.lx - c.x, q.lz - c.z);
+      if (d < bd) {
+        bd = d;
+        best = q;
+      }
+    }
+    if (!best) return false;
+    c.crowd = false;
+    c.village = best;
+    c.t = 0;
+    c.knows = !!best.knows;
+    if (touched) c.touchT = 3;
+    if (best.people.indexOf(c) < 0) best.people.push(c);
+    return true;
+  }
+  // (touched by a power or by what the simulation does at its spot: awake if there is room; else it only hurries on)
+  touch(c) {
+    if (this.awake < this.capAwake + 40 && this.wake(c, true)) {
+      this.awake++;
+      return true;
+    }
+    c.walk.hurry = 8;
+    return false;
+  }
+  // ---- awake to crowd: back onto the nearest piece of street
+  rest(c) {
+    c.crowd = true;
+    c.action = 0;
+    c.chore = c.walk.carry;
+    c.look = 0;
+    c.mark = 0;
+    c.eye = 0;
+    this.join(c);
+  }
+  join(c) {
+    const E = this.plan.edges, w = c.walk;
+    let best = 0, bd = 1e9, bt = 0;
+    for (let k = 0; k < E.length; k++) {
+      const e2 = E[k], dx = c.x - this.nx[e2.i], dz = c.z - this.nz[e2.i];
+      let t = dx * e2.dx + dz * e2.dz;
+      t = t < 0 ? 0 : t > e2.len ? e2.len : t;
+      const d = hyp5(dx - e2.dx * t, dz - e2.dz * t);
+      if (d < bd) {
+        bd = d;
+        best = k;
+        bt = t;
+      }
+    }
+    const e = E[best];
+    w.e = best;
+    w.t = bt;
+    w.dir = Math.sin(c.yaw) * e.dx - Math.cos(c.yaw) * e.dz >= 0 ? 1 : -1;
+  }
+  // at the end of its piece of street: the next piece toward where it is going (somewhere new once it is there)
+  turn(c, w) {
+    const P = this.plan, n = P.nodes.length, e = P.edges[w.e], at = w.dir > 0 ? e.j : e.i, map2 = this.folk.map;
+    for (let tries = 0; tries < 6; tries++) {
+      if (w.to === at || P.next[at * n + w.to] === 255 || tries) {
+        w.to = rnd2() < 0.33 ? P.hub[Math.floor(rnd2() * P.hub.length) % P.hub.length] : Math.floor(rnd2() * n) % n;
+        if (w.to === at) continue;
+      }
+      const nx = P.next[at * n + w.to];
+      if (nx === 255) continue;
+      if (!map2.inside(this.nx[nx], this.nz[nx], 60)) continue;
+      const k = P.edgeOf[at * n + nx], e2 = P.edges[k];
+      w.e = k;
+      w.dir = e2.i === at ? 1 : -1;
+      w.t = w.dir > 0 ? 0 : e2.len;
+      return true;
+    }
+    w.dir = -w.dir;
+    w.t = w.dir > 0 ? 0 : e.len;
+    return false;
+  }
+  // ---- the crowd's step
+  walk(c, dt, ctx) {
+    const f = this.folk, w = c.walk, sim = ctx.sim, map2 = f.map;
+    if ((c.state !== "calm" || c.heat > 0 || c.air) && this.wake(c, true)) {
+      this.awake++;
+      f._creature(c, dt, ctx);
+      return;
+    }
+    const a = f._answer(c, sim);
+    if (a >= 0) {
+      const d = sim.folkData, ice = d[a + 2];
+      if (d[a + 3] > 0.12 || d[a + 1] > 0.3 || d[a + 13] > 0.2 || d[a + 4] > 60 || d[a + 4] < -20 || d[a + 8] > 1.8 || d[a + 8] < 0.5 || Math.abs(d[a + 6]) + Math.abs(d[a + 7]) > c.K.knock * 0.8 || Math.abs(d[a + 16]) + Math.abs(d[a + 17]) > 0.1 || Math.abs(d[a + 9]) + Math.abs(d[a + 10]) + Math.abs(d[a + 11]) > 5 || ice > 0.03 && ice > c.iceWas + 4e-4) {
+        c.iceWas = ice - 1e-3;
+        if (this.touch(c)) {
+          f._creature(c, dt, ctx);
+          return;
+        }
+      } else c.iceWas = ice;
+    }
+    if (this._timeOn && ctx.powers.timeAt(c.x, c.z).scale !== 1 && this.touch(c)) {
+      f._creature(c, dt, ctx);
+      return;
+    }
+    if (f._hole && hyp5(f._hole.x - c.x, f._hole.z - c.z) < 40 && this.touch(c)) {
+      f._creature(c, dt, ctx);
+      return;
+    }
+    const E = this.plan.edges;
+    let e = E[w.e];
+    let sp = 0;
+    if (w.pause > 0) w.pause -= dt;
+    else {
+      if (w.hurry > 0) w.hurry -= dt;
+      const v = w.sp * (w.hurry > 0 ? 2.4 : 1);
+      this._lane(w, e);
+      let tx = this.nx[e.i] + e.dx * w.t + this._lx, tz = this.nz[e.i] + e.dz * w.t + this._lz;
+      let dx = tx - c.x, dz = tz - c.z, dd = hyp5(dx, dz);
+      if (dd < 4) {
+        w.t += w.dir * v * dt;
+        if (w.t < 0 || w.t > e.len) {
+          const arrived = (w.dir > 0 ? e.j : e.i) === w.to;
+          this.turn(c, w);
+          e = E[w.e];
+          if (arrived && rnd2() < 0.5) {
+            w.pause = 3 + rnd2() * 9;
+            c.chore = rnd2() < 0.6 ? rnd2() < 0.5 ? 7 : 8 : w.carry;
+            c.action = c.chore === 7 || c.chore === 8 ? 6 : 0;
+          }
+        }
+        this._lane(w, e);
+        tx = this.nx[e.i] + e.dx * w.t + this._lx;
+        tz = this.nz[e.i] + e.dz * w.t + this._lz;
+        dx = tx - c.x;
+        dz = tz - c.z;
+        dd = hyp5(dx, dz);
+      }
+      if (dd > 1e-3) {
+        const step = Math.min(dd, v * 1.5 * dt);
+        c.x += dx / dd * step;
+        c.z += dz / dd * step;
+        sp = step / dt;
+        if (sp > 0.2) {
+          let da = yawTo2(dx, dz) - c.yaw;
+          while (da > Math.PI) da -= 2 * Math.PI;
+          while (da < -Math.PI) da += 2 * Math.PI;
+          c.yaw += da * Math.min(1, dt * 6);
+        }
+        c.vx = dx / dd * sp;
+        c.vz = dz / dd * sp;
+      }
+      if (w.pause <= 0 && c.action === 6) {
+        c.action = 0;
+        c.chore = w.carry;
+      }
+    }
+    if (w.pause > 0) {
+      c.vx = 0;
+      c.vz = 0;
+    }
+    c.speed = sp;
+    c.slow = 1;
+    if (sp > 0) c.phase += f._phase(c, sp) * dt;
+    if ((this._frame + c.slot & 3) === 0) {
+      if (!map2.inside(c.x, c.z, 34)) {
+        c.gone = true;
+        return;
+      }
+      c.y = map2.solidAt(c.x, c.z);
+    }
+  }
+  // ---- where an awake walker, calm, goes next (folk.js _think asks when it wants a new goal): some 20 m on along
+  // its piece of street, in its lane; now and then it stands a while instead
+  goal(c) {
+    const w = c.walk, E = this.plan.edges;
+    let e = E[w.e];
+    const dx = c.x - this.nx[e.i], dz = c.z - this.nz[e.i], t = dx * e.dx + dz * e.dz;
+    if (hyp5(dx - e.dx * t, dz - e.dz * t) > 12) {
+      this.join(c);
+      e = E[w.e];
+    } else w.t = t < 0 ? 0 : t > e.len ? e.len : t;
+    if (w.dir > 0 ? w.t > e.len - 2 : w.t < 2) {
+      this.turn(c, w);
+      e = E[w.e];
+    }
+    const on = Math.max(0, Math.min(e.len, w.t + w.dir * 20));
+    this._lane(w, e);
+    c.gx = this.nx[e.i] + e.dx * on + this._lx;
+    c.gz = this.nz[e.i] + e.dz * on + this._lz;
+    c.action = 0;
+    c.chore = w.carry;
+    c.t = 2 + rnd2() * 2;
+    w.pause = 0;
+    if (rnd2() < 0.07) {
+      c.gx = c.x;
+      c.gz = c.z;
+      c.chore = rnd2() < 0.5 ? 7 : 8;
+      c.action = 6;
+      c.t = 3 + rnd2() * 6;
+      w.pause = c.t;
+    }
+  }
+};
+
+// src/game/folk.js
+var hyp6 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp33 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 var MAX_CREATURES2 = 256;
 var CREATURE_FLOATS2 = 24;
-var MAX_HOUSES2 = 96;
+var MAX_HOUSES2 = 160;
 var HOUSE_FLOATS2 = 16;
 var MAX_SHOTS2 = 64;
 var SHOT_FLOATS2 = 8;
@@ -32333,17 +33216,37 @@ var rngOf2 = (seed) => {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 };
-var rnd2 = Math.random;
-var pick = (a, r = rnd2) => a[Math.floor(r() * a.length) % a.length];
+var rnd3 = Math.random;
+var pick = (a, r = rnd3) => a[Math.floor(r() * a.length) % a.length];
 var lerpA = (a, b, t) => {
   let d = b - a;
   while (d > Math.PI) d -= 2 * Math.PI;
   while (d < -Math.PI) d += 2 * Math.PI;
   return a + d * t;
 };
-var yawTo2 = (dx, dz) => Math.atan2(dx, -dz);
+var yawTo3 = (dx, dz) => Math.atan2(dx, -dz);
+var BOX = [0, 0];
+function boxOut(h, x, z, m) {
+  const cy = Math.cos(h.yaw), sy = Math.sin(h.yaw), dx = x - h.x, dz = z - h.z, lx = dx * cy + dz * sy, lz = -dx * sy + dz * cy;
+  const px = h.w / 2 + m - Math.abs(lx), pz = h.d / 2 + m - Math.abs(lz);
+  if (px <= 0 || pz <= 0) return false;
+  if (px < pz) {
+    const s = lx < 0 ? -px : px;
+    BOX[0] = cy * s;
+    BOX[1] = sy * s;
+  } else {
+    const s = lz < 0 ? -pz : pz;
+    BOX[0] = -sy * s;
+    BOX[1] = cy * s;
+  }
+  return true;
+}
 var Folk = class {
-  constructor(map2) {
+  // far: for a game that opens elsewhere in the world than its home (?at=city, see cityStart in city.js): the start in
+  // world m and the home village as it was planned on the home map (homeVillage), which this window does not hold
+  constructor(map2, far = null) {
+    this.far = far && far.start ? far : null;
+    this.city = null;
     this.map = map2;
     this.place = PLACES3[map2.meta.id] || null;
     this.creatures = [];
@@ -32392,16 +33295,35 @@ var Folk = class {
   // way the player first looks. Each has its size and plan; its layout follows from them when it is first needed.
   _plan() {
     const map2 = this.map, W = map2.world, seed = (map2.meta.seed || 7) | 0, id = map2.meta.id;
-    const [ox, oz] = this.origin, st = map2.meta.start || [map2.size / 2, map2.size / 2], yaw0 = map2.meta.startYaw || 0;
-    const spot = this._homeSpot(st[0], st[1], yaw0), keep = [{ x: st[0] + ox, z: st[1] + oz, r: 380 }];
+    const [ox, oz] = this.origin, st = map2.meta.start || [map2.size / 2, map2.size / 2], yaw0 = map2.meta.startYaw || 0, far = this.far;
+    const spot = far ? null : this._homeSpot(st[0], st[1], yaw0), keep = [far ? { x: far.start[0], z: far.start[1], r: 380 } : { x: st[0] + ox, z: st[1] + oz, r: 380 }];
     if (spot) {
       const v = { id: "home", x: spot[0] + ox, z: spot[1] + oz, seed: 1234567 + seed, home: true };
       settleHome(v, this._reader(), id, spot[0], spot[1]);
       this.villages.push(v);
       keep.push({ x: v.x, z: v.z, r: 900 });
+    } else if (far && far.home) {
+      this.villages.push(far.home);
+      keep.push({ x: far.home.x, z: far.home.z, r: 900 });
     }
+    const site = W ? CITIES[id] : null;
+    if (site) keep.push({ x: site.x, z: site.z, r: 900 });
     if (W) for (const v of planWorld(W, id, seed, keep)) this.villages.push(v);
     if (W) this.roads = planRoads(W, this.villages, seed);
+    if (site) {
+      this.city = new CityLife(this, planCity(site, seed));
+      for (const q of this.city.plan.quarters) this.villages.push(q);
+    }
+  }
+  // The home village as planned here, for a game of the same place that opens elsewhere (its window does not hold the
+  // home map the village's spot is found on): a fresh record with no layout or life in it; null if there is none
+  homeVillage() {
+    const v = this.villages[0];
+    if (!v || !v.home) return null;
+    return { id: v.id, x: v.x, z: v.z, seed: v.seed, home: true, size: v.size, plan: v.plan, dir: v.dir, water: v.water };
+  }
+  _phase(c, sp) {
+    return folkPhaseRate(c.kind, sp, c.scale);
   }
   // The map as built, read like the coarse world (window m)
   _reader() {
@@ -32531,16 +33453,17 @@ var Folk = class {
     this.hits.length = 0;
     this.news.length = 0;
     if (!this.enabled) return;
-    const { player: player2, sim } = ctx, dt = ctx.dt;
+    const { player: player2, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     if (sim.resetGen !== this._resetGen) {
       if (this._resetGen !== -1) this._clearAll(true);
       this._resetGen = sim.resetGen;
     }
     this.tick(dt);
     this._villages(player2, sim);
+    if (city) city.update(ctx, dt);
     this.herdClock -= dt;
     if (this.herdClock <= 0) {
-      this.herdClock = 2 + rnd2() * 2;
+      this.herdClock = 2 + rnd3() * 2;
       this._roam(player2);
     }
     if (this.fuelDue.length) {
@@ -32559,7 +33482,8 @@ var Folk = class {
         this._remove(c, i);
         continue;
       }
-      this._creature(c, dt, ctx);
+      if (c.crowd) city.walk(c, dt, ctx);
+      else this._creature(c, dt, ctx);
       if (c.gone) this._remove(c, i);
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
@@ -32577,6 +33501,7 @@ var Folk = class {
       this._sayT = WORD.apart;
     }
     this._ask(sim);
+    if (city) city.clock(performance.now() - t0, dt);
   }
   // ---- awareness (see the header)
   // The air this frame (how light it is, the mist, a called storm's rain) and where the player is
@@ -32701,6 +33626,7 @@ var Folk = class {
     const flying = P.flying && P.alt > PROOF.off, py = P.y + 1.2, big = flying ? SENSE.flyer : 1;
     const own = this._ownCast(ctx.powers), near2 = SENSE.near * SENSE.near, far2 = PROOF.far * PROOF.far;
     for (const c of this.creatures) {
+      if (c.crowd) continue;
       if (c.sawT < 999) c.sawT += dt;
       if (c.foeT > 0) c.foeT -= dt;
       const was = c.eye, dx = P.x - c.x, dz = P.z - c.z, d2 = dx * dx + dz * dz;
@@ -32747,7 +33673,7 @@ var Folk = class {
   }
   _atHand(x, z, r) {
     if (r > PROOF.widest) return false;
-    const d = hyp5(x - this._pl.x, z - this._pl.z);
+    const d = hyp6(x - this._pl.x, z - this._pl.z);
     return d <= PROOF.near || d - r <= PROOF.rim && d <= PROOF.most;
   }
   // A person has seen what the player is: it knows from now on, and for a moment it only stares
@@ -32758,7 +33684,7 @@ var Folk = class {
     const v = c.village;
     if (v && !v.why) v.why = why;
     if (c.state === "calm" || c.state === "confused") {
-      this._puzzle(c, 3 + rnd2() * 3);
+      this._puzzle(c, 3 + rnd3() * 3);
       c.threatX = this._pl.x;
       c.threatZ = this._pl.z;
     }
@@ -32775,7 +33701,7 @@ var Folk = class {
       if (!v.on) continue;
       const st = this.state.get(v.id);
       if (v.knows) {
-        if (!st.said && hyp5(v.lx - P.x, v.lz - P.z) < WORD.said) {
+        if (!st.said && hyp6(v.lx - P.x, v.lz - P.z) < WORD.said) {
           st.said = true;
           this._say("Word has gone round this village: they know what you are.");
         }
@@ -32816,7 +33742,7 @@ var Folk = class {
   _blames(c) {
     const v = c.village;
     if (c.K.person) return (c.knows || !!v && v.knows) && (c.sawT < BLAME.memory || !!v && v.seesT < BLAME.memory);
-    return c.foeT > BLAME.foe - 1 || c.eye > 0 && (c.foeT > 0 || hyp5(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close);
+    return c.foeT > BLAME.foe - 1 || c.eye > 0 && (c.foeT > 0 || hyp6(this._pl.x - c.x, this._pl.z - c.z) < BLAME.close);
   }
   // (whether a fire it catches now is the player's: its own judgement, or for livestock its village's)
   _blamesFire(c) {
@@ -32826,7 +33752,7 @@ var Folk = class {
   _unblamedFireNear(c) {
     const v = c.village;
     if (v) {
-      for (const h of v.houses) if (h.lit && !h.blamed && hyp5(h.x - c.x, h.z - c.z) < h.rad + 10) return true;
+      for (const h of v.houses) if (h.lit && !h.blamed && hyp6(h.x - c.x, h.z - c.z) < h.rad + 10) return true;
     }
     return false;
   }
@@ -32916,16 +33842,22 @@ var Folk = class {
         qx = e.x0 + sx * t;
         qz = e.z0 + sz * t;
       }
-      const dd = hyp5(qx - c.x, qz - c.z);
+      const dd = hyp6(qx - c.x, qz - c.z);
       if (e.strike && dd < 4.5 && c.slow >= 0.05) {
         this._hurt(c, 0.6, true);
-        if (rnd2() < 0.6) {
+        if (rnd3() < 0.6) {
           if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c);
           c.heat = 1;
         }
         this._knock(c, 0);
       }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
+      if (c.crowd) {
+        if (wide || dd > e.r + (e.harm > 0 ? 40 : 10) || !this.city.touch(c)) {
+          if (e.harm > 0 || e.rain) c.walk.hurry = wide ? 4 : 8;
+          continue;
+        }
+      }
       if (c.out > 0 || c.frozen > 0.6 || c.slow < 0.05) continue;
       const mine = c.hitBy === id, v = c.village;
       if (e.harm > 0) {
@@ -32986,7 +33918,7 @@ var Folk = class {
           continue;
         }
         if (c.state === "calm" || c.state === "confused" && c.t < 1) {
-          this._puzzle(c, 4 + rnd2() * 4);
+          this._puzzle(c, 4 + rnd3() * 4);
           c.threatX = qx;
           c.threatZ = qz;
         }
@@ -33056,7 +33988,7 @@ var Folk = class {
         e.rain = true;
       }
       if (e && dir) {
-        const l = hyp5(b[o + 4], b[o + 5]);
+        const l = hyp6(b[o + 4], b[o + 5]);
         e.dx = b[o + 4] / l;
         e.dz = b[o + 5] / l;
       }
@@ -33101,9 +34033,14 @@ var Folk = class {
   // ---- villages come to life near the player and are put away far from it
   _villages(player2, sim) {
     const [ox, oz] = this.origin, map2 = this.map;
+    let quarter = false;
     for (const v of this.villages) {
-      const x = v.x - ox, z = v.z - oz, d = hyp5(x - player2.x, z - player2.z);
+      const x = v.x - ox, z = v.z - oz, d = hyp6(x - player2.x, z - player2.z);
       if (!v.on && !v.none && d < NEAR && map2.inside(x, z, 90)) {
+        if (v.quarter !== void 0) {
+          if (quarter) continue;
+          quarter = true;
+        }
         if (!v.firm) {
           v.firm = true;
           if (!this._flatDry(x, z, 34, 6)) {
@@ -33176,7 +34113,9 @@ var Folk = class {
         ice: 0,
         snowRoof: P.snow,
         slot: this.houseSlots.pop(),
-        since: -1
+        since: -1,
+        long: !!L3.long,
+        reach: hyp6(L3.w, L3.d) / 2 + 0.5
       };
       h.since = this._seq;
       this.houses.push(h);
@@ -33188,7 +34127,8 @@ var Folk = class {
     }
     const n = v.houses.length;
     const nh = v.houses.filter((h) => h.style !== 4).length;
-    const want = st.pop !== null ? st.pop : Math.min(22, Math.round(nh * (1.6 + r() * 0.8)));
+    const cityQ = v.quarter !== void 0;
+    const want = cityQ ? 0 : st.pop !== null ? st.pop : Math.min(22, Math.round(nh * (1.6 + r() * 0.8)));
     const kinds = [];
     for (let i = 0; i < want; i++) {
       const k = i === 0 ? SPEAR : i === 1 && nh >= 3 ? ARCHER : i % 5 === 3 ? SPEAR : i % 7 === 5 ? ARCHER : i % 4 === 2 ? CHILD : VILLAGER;
@@ -33203,7 +34143,7 @@ var Folk = class {
       }
     }
     if (st.pop === null) st.pop = want;
-    const nStock = st.stock !== void 0 ? st.stock : 3 + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
+    const nStock = cityQ && !lay.pasture ? 0 : st.stock !== void 0 ? st.stock : (cityQ ? 6 : 3) + Math.floor(r() * 5), sk = pick(P.stock, r), pa = r() * 6.3, pr = 24 + n * 3;
     const pas = lay.pasture, px = pas ? x + pas.x : x + Math.cos(pa) * pr, pz = pas ? z + pas.z : z + Math.sin(pa) * pr, spread = pas ? Math.min(pas.hl, pas.hw) * 1.4 : 14;
     for (let i = 0; i < nStock; i++) {
       const c = this._spawn(i % 3 === 2 ? pick(P.stock, r) : sk, px + (r() - 0.5) * spread, pz + (r() - 0.5) * spread, { village: v, stock: true });
@@ -33247,6 +34187,7 @@ var Folk = class {
     this.fuelDue.length = 0;
     this._told.length = 0;
     this._cut.clear();
+    if (this.city) this.city.clear();
     if (forget) {
       this.state.clear();
       this.seen.fight = false;
@@ -33261,15 +34202,15 @@ var Folk = class {
     const P = this.place, map2 = this.map;
     for (let i = this.herds.length - 1; i >= 0; i--) {
       const g = this.herds[i];
-      if (hyp5(g.x - player2.x, g.z - player2.z) > HERD_FAR || g.members.every((c) => c.gone)) {
+      if (hyp6(g.x - player2.x, g.z - player2.z) > HERD_FAR || g.members.every((c) => c.gone)) {
         for (const c of g.members) c.gone = true;
         this.herds.splice(i, 1);
       }
     }
-    if (this.herds.length >= HERDS_MOST || this.creatures.length > MAX_CREATURES2 - 24) return;
+    if (this.herds.length >= (this.city && this.city.on ? 2 : HERDS_MOST) || this.creatures.length > MAX_CREATURES2 - 24) return;
     let tot = 0;
     for (const h of P.herds) tot += h[3];
-    let w = rnd2() * tot, H = P.herds[0];
+    let w = rnd3() * tot, H = P.herds[0];
     for (const h of P.herds) {
       w -= h[3];
       if (w <= 0) {
@@ -33278,14 +34219,14 @@ var Folk = class {
       }
     }
     for (let t = 0; t < 10; t++) {
-      const a = rnd2() * 6.283, r = HERD_NEAR[0] + rnd2() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player2.x + Math.sin(a) * r, z = player2.z - Math.cos(a) * r;
+      const a = rnd3() * 6.283, r = HERD_NEAR[0] + rnd3() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player2.x + Math.sin(a) * r, z = player2.z - Math.cos(a) * r;
       if (!this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
       if (H[0] === BIRD && !map2.inside(x, z, 120)) continue;
-      if (this.villages.some((v) => v.on && hyp5(v.lx - x, v.lz - z) < 90)) continue;
+      if (this.villages.some((v) => v.on && hyp6(v.lx - x, v.lz - z) < 90) || this.city && this.city.near(x, z, 430)) continue;
       const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
-      const n = H[1] + Math.floor(rnd2() * (H[2] - H[1] + 1));
+      const n = H[1] + Math.floor(rnd3() * (H[2] - H[1] + 1));
       for (let k = 0; k < n; k++) {
-        const c = this._spawn(H[0], x + (rnd2() - 0.5) * 16, z + (rnd2() - 0.5) * 16, { herd: g });
+        const c = this._spawn(H[0], x + (rnd3() - 0.5) * 16, z + (rnd3() - 0.5) * 16, { herd: g });
         if (c) g.members.push(c);
       }
       this.herds.push(g);
@@ -33303,23 +34244,23 @@ var Folk = class {
     g.x = mx / alive.length;
     g.z = mz / alive.length;
     if (g.kind === BIRD) {
-      g.perchT = (g.perchT ?? 15 + rnd2() * 25) - dt;
+      g.perchT = (g.perchT ?? 15 + rnd3() * 25) - dt;
       if (g.scared > 0) {
         if (g.perch) {
           g.perch = false;
-          g.perchT = 20 + rnd2() * 25;
+          g.perchT = 20 + rnd3() * 25;
         }
       } else if (g.perchT <= 0) {
         if (g.perch) {
           g.perch = false;
-          g.perchT = 25 + rnd2() * 45;
+          g.perchT = 25 + rnd3() * 45;
         } else {
-          const lx = g.x + (rnd2() - 0.5) * 40, lz = g.z + (rnd2() - 0.5) * 40;
+          const lx = g.x + (rnd3() - 0.5) * 40, lz = g.z + (rnd3() - 0.5) * 40;
           if (this.map.inside(lx, lz, 100) && this._water(lx, lz) < 0.02 && this._ice(lx, lz) < 0.1) {
             g.perch = true;
             g.lx = lx;
             g.lz = lz;
-            g.perchT = 15 + rnd2() * 20;
+            g.perchT = 15 + rnd3() * 20;
           } else g.perchT = 4;
         }
       }
@@ -33332,24 +34273,24 @@ var Folk = class {
     g.alertT = Math.max(0, (g.alertT || 0) - dt);
     if (g.kind !== BIRD && !g.mode) {
       g.mode = "graze";
-      g.t = 15 + rnd2() * 30;
+      g.t = 15 + rnd3() * 30;
     }
     if (g.mode === "travel") {
-      const dx = g.gx - g.x, dz = g.gz - g.z, d = hyp5(dx, dz) || 1;
+      const dx = g.gx - g.x, dz = g.gz - g.z, d = hyp6(dx, dz) || 1;
       g.dirX += (dx / d - g.dirX) * Math.min(1, dt * 0.5);
       g.dirZ += (dz / d - g.dirZ) * Math.min(1, dt * 0.5);
-      const l = hyp5(g.dirX, g.dirZ) || 1;
+      const l = hyp6(g.dirX, g.dirZ) || 1;
       g.dirX /= l;
       g.dirZ /= l;
       if (d < 8 || g.t <= 0 || g.scared > 0) {
         g.mode = "graze";
-        g.t = 25 + rnd2() * 45;
+        g.t = 25 + rnd3() * 45;
         g.gx = g.x;
         g.gz = g.z;
       }
-    } else if (g.t <= 0 || hyp5(g.gx - g.x, g.gz - g.z) < 4) {
+    } else if (g.t <= 0 || hyp6(g.gx - g.x, g.gz - g.z) < 4) {
       if (g.mode === "graze" && g.t <= 0 && g.scared <= 0) {
-        const a2 = rnd2() * 6.283, r2 = 60 + rnd2() * 110, gx = g.x + Math.cos(a2) * r2, gz = g.z + Math.sin(a2) * r2;
+        const a2 = rnd3() * 6.283, r2 = 60 + rnd3() * 110, gx = g.x + Math.cos(a2) * r2, gz = g.z + Math.sin(a2) * r2;
         if (this.map.inside(gx, gz, 100) && this._water(gx, gz) < 0.05 && this._water((gx + g.x) / 2, (gz + g.z) / 2) < 0.05) {
           g.mode = "travel";
           g.t = r2 / 0.8 + 20;
@@ -33358,12 +34299,12 @@ var Folk = class {
           g.dirX = Math.cos(a2);
           g.dirZ = Math.sin(a2);
           const K = KINDS[g.kind];
-          g.pace = K.walk * ((g.kind === HORSE || g.kind === DEER) && rnd2() < 0.35 ? 2.4 : 1.05);
+          g.pace = K.walk * ((g.kind === HORSE || g.kind === DEER) && rnd3() < 0.35 ? 2.4 : 1.05);
           return;
         }
       }
-      g.t = 12 + rnd2() * 20;
-      const a = rnd2() * 6.283, r = g.mode ? 4 + rnd2() * 10 : 20 + rnd2() * 50;
+      g.t = 12 + rnd3() * 20;
+      const a = rnd3() * 6.283, r = g.mode ? 4 + rnd3() * 10 : 20 + rnd3() * 50;
       g.gx = g.x + Math.cos(a) * r;
       g.gz = g.z + Math.sin(a) * r;
       if (!this.map.inside(g.gx, g.gz, 80) || this._water(g.gx, g.gz) > 0.05) {
@@ -33387,17 +34328,17 @@ var Folk = class {
       vx: 0,
       vy: 0,
       vz: 0,
-      yaw: rnd2() * 6.283,
-      phase: rnd2() * 6.283,
+      yaw: rnd3() * 6.283,
+      phase: rnd3() * 6.283,
       speed: 0,
-      seed: rnd2(),
-      scale: kind === CHILD ? 0.65 : 0.9 + rnd2() * 0.22,
+      seed: rnd3(),
+      scale: kind === CHILD ? 0.65 : 0.9 + rnd3() * 0.22,
       village: o.village || null,
       herd: o.herd || null,
       stock: !!o.stock,
       brave: !!o.brave,
       state: "calm",
-      t: rnd2() * 4,
+      t: rnd3() * 4,
       gx: x,
       gz: z,
       action: 0,
@@ -33419,7 +34360,7 @@ var Folk = class {
       inside: null,
       threatX: x,
       threatZ: z,
-      cool: 1 + rnd2() * 2,
+      cool: 1 + rnd3() * 2,
       slot: this.freeSlots.pop(),
       since: this._seq,
       fix: 0,
@@ -33434,7 +34375,7 @@ var Folk = class {
       alert: 0,
       startle: 0,
       actDur: 10,
-      fo: [(rnd2() - 0.5) * 2, (rnd2() - 0.5) * 2],
+      fo: [(rnd3() - 0.5) * 2, (rnd3() - 0.5) * 2],
       chore: 0,
       choreT: 0,
       greeted: false,
@@ -33459,14 +34400,14 @@ var Folk = class {
     };
     if (K.bird) {
       c.air = true;
-      c.y = y + 20 + rnd2() * 25;
-      c.orbit = rnd2() * 6.283;
-      c.orbitR = 18 + rnd2() * 26;
+      c.y = y + 20 + rnd3() * 25;
+      c.orbit = rnd3() * 6.283;
+      c.orbitR = 18 + rnd3() * 26;
     }
     if (K.person) {
       c.chore = this._chore(c);
       c.action = c.chore ? 6 : 0;
-      c.t += c.chore ? 3 + rnd2() * 6 : 0;
+      c.t += c.chore ? 3 + rnd3() * 6 : 0;
     }
     this.creatures.push(c);
     return c;
@@ -33544,7 +34485,7 @@ var Folk = class {
   _house(h, dt, ctx) {
     const a = this._answer(h, ctx.sim), d = ctx.sim.folkData, wasDamage = h.damage;
     if (a >= 0) {
-      const fire = d[a + 3], temp = d[a + 4], wind = hyp5(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp5(d[a + 16], d[a + 17]), fuel = d[a + 19];
+      const fire = d[a + 3], temp = d[a + 4], wind = hyp6(d[a + 6], d[a + 7]), g = d[a + 8], chr = d[a + 12], flat = d[a + 13], shock = hyp6(d[a + 16], d[a + 17]), fuel = d[a + 19];
       h.fire += (clamp(fire * 1.6, 0, 1) - h.fire) * Math.min(1, dt * 3);
       h.char = Math.max(h.char * 0.999, chr);
       if (h.char > 0.55 && fuel < 0.35 && HOUSE[h.style].fuel > 0) h.burnt = Math.max(h.burnt, h.char);
@@ -33553,7 +34494,7 @@ var Folk = class {
       if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       {
-        const pull = hyp5(d[a + 9], d[a + 11]);
+        const pull = hyp6(d[a + 9], d[a + 11]);
         if (pull > 30) h.damage = Math.min(1, h.damage + (pull - 30) / 45 * dt * 0.35);
       }
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
@@ -33561,7 +34502,7 @@ var Folk = class {
       h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
     }
     for (let k = 0; k < this._nEv; k++) {
-      const e = this._evs[k], dd = hyp5(e.x - h.x, e.z - h.z);
+      const e = this._evs[k], dd = hyp6(e.x - h.x, e.z - h.z);
       if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
     }
     if (a >= 0) {
@@ -33582,7 +34523,7 @@ var Folk = class {
       h.lit = true;
       h.blamed = this._villageBlames(h.v, h.x, h.z);
       if (h.blamed) {
-        for (const o of h.v.houses) if (o !== h && o.lit && !o.blamed && hyp5(o.x - h.x, o.z - h.z) < o.rad + h.rad + 12) {
+        for (const o of h.v.houses) if (o !== h && o.lit && !o.blamed && hyp6(o.x - h.x, o.z - h.z) < o.rad + h.rad + 12) {
           h.blamed = false;
           break;
         }
@@ -33599,7 +34540,7 @@ var Folk = class {
       let blow = false;
       if (burning) for (let k = 0; k < this._nEv; k++) {
         const e = this._evs[k];
-        if (e.harm > 0 && !e.bolt && e.kind !== 2 && hyp5(e.x - h.x, e.z - h.z) < e.r + h.rad) {
+        if (e.harm > 0 && !e.bolt && e.kind !== 2 && hyp6(e.x - h.x, e.z - h.z) < e.r + h.rad) {
           blow = true;
           break;
         }
@@ -33644,7 +34585,7 @@ var Folk = class {
       c.fix += (d[a] - map2.solidAt(c.qx, c.qz) - c.fix) * 0.3;
     }
     const ground = this._ground(c, c.x, c.z), surface = ground + (depth > 0.02 ? depth : 0);
-    const wind = hyp5(wx, wz), shock = hyp5(sx, sz);
+    const wind = hyp6(wx, wz), shock = hyp6(sx, sz);
     if (fire > 0.22 || temp > 75) {
       if (c.heat < 0.5) {
         c.burnBlamed = this._blamesFire(c) && !this._unblamedFireNear(c);
@@ -33675,7 +34616,7 @@ var Folk = class {
       c.frozen = Math.min(1, c.frozen + dt * 2);
     } else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
     if (this._hole) {
-      const h = this._hole, dd = hyp5(h.x - c.x, h.z - c.z);
+      const h = this._hole, dd = hyp6(h.x - c.x, h.z - c.z);
       if (dd < 3 + 2 * h.pull) {
         this._swallowed(c);
         return;
@@ -33714,7 +34655,7 @@ var Folk = class {
       if (!c.air && !frozenHard && (wind > K.knock * 1.5 || shock > 0.4 || lift > G4 * 0.55 || g < 0.3)) {
         c.air = true;
         c.vy = Math.max(c.vy, 2 + Math.max(0, lift) * 0.15 + shock * 4);
-        c.spin = (rnd2() - 0.5) * 8;
+        c.spin = (rnd3() - 0.5) * 8;
         this._alarm(c, c.x - wx, c.z - wz, 0.6);
       } else if (!c.air && (wind > K.knock || shock > 0.18) && c.state !== "down") {
         this._knock(c, 0.08 + shock * 0.4);
@@ -33757,10 +34698,10 @@ var Folk = class {
       c.x += this._sw.push[0];
       c.z += this._sw.push[1];
     }
-    const sp = hyp5(c.vx, c.vz);
+    const sp = hyp6(c.vx, c.vz);
     c.speed = c.air && !K.bird ? 0 : sp;
     if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
-    if (sp > 0.25 && !c.air && c.state !== "down" && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo2(c.vx, c.vz), Math.min(1, dt * 6));
+    if (sp > 0.25 && !c.air && c.state !== "down" && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo3(c.vx, c.vz), Math.min(1, dt * 6));
     const lying2 = c.state === "down" ? c.action === 5 ? 1 - smoothstep(0.15, 0.8, c.actionT) : 1 : 0;
     if (K.person && lying2 === 1 && c.tilt < 1) c.tilt = Math.min(1, c.tilt + dt * (0.9 + 2.6 * Math.sqrt(1 - Math.cos(c.tilt * 1.5708))));
     else c.tilt += (lying2 - c.tilt) * Math.min(1, dt * (lying2 ? 6 : 2));
@@ -33783,7 +34724,7 @@ var Folk = class {
     const h = c.inside;
     c.t -= dt;
     const bad = !h || h.damage > 0.5 || h.fire > 0.3;
-    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && c.village.seesT < BLAME.lost && hyp5(player2.x - c.x, player2.z - c.z) < 60;
+    const fight = (c.K.armed || c.brave) && c.village && c.village.angry > 0 && c.village.seesT < BLAME.lost && hyp6(player2.x - c.x, player2.z - c.z) < 60;
     if (fight) {
       c.hidden = false;
       c.inside = null;
@@ -33802,7 +34743,7 @@ var Folk = class {
       c.hidden = false;
       c.inside = null;
       if (h) {
-        const a = rnd2() * 6.283;
+        const a = rnd3() * 6.283;
         c.x = h.x + Math.cos(a) * (h.rad + 1);
         c.z = h.z + Math.sin(a) * (h.rad + 1);
         c.y = this.map.solidAt(c.x, c.z);
@@ -33824,13 +34765,13 @@ var Folk = class {
   // the armed (and the brave) of a village that is angry at the player turn on them
   _nearPlayer(c, player2) {
     const K = c.K, aware = c.eye > 0, v = c.village;
-    const pd = hyp5(player2.x - c.x, player2.z - c.z), onFoot = !player2.flying || player2.y - this.map.solidAt(player2.x, player2.z) < 3;
+    const pd = hyp6(player2.x - c.x, player2.z - c.z), onFoot = !player2.flying || player2.y - this.map.solidAt(player2.x, player2.z) < 3;
     if (aware && (c.state === "calm" || c.state === "confused")) {
       if (K.shy && pd < K.shy && onFoot) {
         this._alarm(c, player2.x, player2.z, 0.5);
         if (c.herd) c.herd.scared = 6;
-      } else if (!K.person && BEAST[c.kind].alert && c.state === "calm" && c.alert <= 0 && hyp5(pd, (player2.y - c.y) * 0.6) < K.shy * BEAST[c.kind].alert) {
-        c.alert = 2 + rnd2() * 2;
+      } else if (!K.person && BEAST[c.kind].alert && c.state === "calm" && c.alert <= 0 && hyp6(pd, (player2.y - c.y) * 0.6) < K.shy * BEAST[c.kind].alert) {
+        c.alert = 2 + rnd3() * 2;
         c.ax = player2.x;
         c.az = player2.z;
         if (c.herd) {
@@ -33863,7 +34804,7 @@ var Folk = class {
     }
     c.alert = 0;
     c.state = "flee";
-    c.t = Math.max(c.t, 6 + 6 * how + rnd2() * 4);
+    c.t = Math.max(c.t, 6 + 6 * how + rnd3() * 4);
     c.action = c.K.person ? 1 : c.startle > 0 ? 3 : 0;
   }
   _puzzle(c, secs) {
@@ -33884,7 +34825,7 @@ var Folk = class {
     }
     if (c.state !== "hostile") {
       c.markT = 3;
-      c.cool = Math.min(c.cool, 0.8 + rnd2());
+      c.cool = Math.min(c.cool, 0.8 + rnd3());
       c.action = 0;
       if (!this.seen.fight && c.K.person) {
         this.seen.fight = true;
@@ -33900,12 +34841,12 @@ var Folk = class {
       if (c.action === 5) {
         c.action = 0;
         c.actionT = 0;
-        c.t = 1.5 + rnd2() * 2;
+        c.t = 1.5 + rnd3() * 2;
       }
       return;
     }
     c.state = "down";
-    c.t = 1.5 + rnd2() * 2;
+    c.t = 1.5 + rnd3() * 2;
     c.action = 0;
     c.downBlamed = c.downBlamed || hurt > 0 && this._blames(c);
   }
@@ -33924,7 +34865,7 @@ var Folk = class {
       if (c.state !== "down") this._anger(c, c.K.react === "charge" ? 6 : 30);
     } else if (c.state !== "down") this._alarm(c, c.threatX, c.threatZ, 1);
     if (c.hp <= 0 && c.out <= 0) {
-      c.out = 25 + rnd2() * 15;
+      c.out = 25 + rnd3() * 15;
       c.state = "down";
       c.t = c.out;
       c.action = 0;
@@ -33955,7 +34896,7 @@ var Folk = class {
     c.y += c.vy * dt;
     c.z += c.vz * dt;
     c.tumble += c.spin * dt;
-    c.spin += (rnd2() - 0.5) * dt * 4;
+    c.spin += (rnd3() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
@@ -34028,10 +34969,10 @@ var Folk = class {
         c.vx += f.wx * dt;
         c.vz += f.wz * dt;
       }
-      flap = clamp(c.vy * 0.6 + 0.4 * Math.max(0, hyp5(ax, az) - 2) / 4, 0, 1);
+      flap = clamp(c.vy * 0.6 + 0.4 * Math.max(0, hyp6(ax, az) - 2) / 4, 0, 1);
       if (scared) flap = Math.max(flap, 0.7);
     } else if (c.bmode === "land") {
-      const sx = g.lx + c.fo[0] * 5, sz = g.lz + c.fo[1] * 5, dx = sx - c.x, dz = sz - c.z, d = hyp5(dx, dz) || 1;
+      const sx = g.lx + c.fo[0] * 5, sz = g.lz + c.fo[1] * 5, dx = sx - c.x, dz = sz - c.z, d = hyp6(dx, dz) || 1;
       const want = Math.min(9, 1 + d * 0.5), gy = this.map.solidAt(sx, sz);
       c.vx += (dx / d * want - c.vx) * Math.min(1, dt * 2);
       c.vz += (dz / d * want - c.vz) * Math.min(1, dt * 2);
@@ -34047,15 +34988,15 @@ var Folk = class {
       c.peck -= dt;
       c.actionT = (c.actionT + dt * 0.7) % 1;
       if (c.peck <= 0) {
-        const w = rnd2();
-        c.peck = 0.6 + rnd2() * 2;
+        const w = rnd3();
+        c.peck = 0.6 + rnd3() * 2;
         if (w < 0.5) {
           c.action = 1;
           c.hop = 0;
         } else if (w < 0.75) {
           c.action = 0;
           c.hop = 0.45;
-          c.yaw += (rnd2() - 0.5) * 2.5;
+          c.yaw += (rnd3() - 0.5) * 2.5;
         } else {
           c.action = 4;
           c.hop = 0;
@@ -34082,8 +35023,8 @@ var Folk = class {
     c.z += c.vz * dt;
     if (c.bmode === "ground") c.y = this.map.solidAt(c.x, c.z);
     else c.y = Math.max(this.map.solidAt(c.x, c.z) + (c.bmode === "fly" ? 3 : 0), c.y);
-    const sp = hyp5(c.vx, c.vz);
-    if (sp > 0.5 && c.bmode !== "ground") c.yaw = lerpA(c.yaw, yawTo2(c.vx, c.vz), Math.min(1, dt * 4));
+    const sp = hyp6(c.vx, c.vz);
+    if (sp > 0.5 && c.bmode !== "ground") c.yaw = lerpA(c.yaw, yawTo3(c.vx, c.vz), Math.min(1, dt * 4));
     if (c.bmode !== "ground") {
       const glide = c.bmode === "fly" ? clamp(c.soar + 0.8 * (1 - flap) - 0.4, 0, 1) * (1 - flap * 0.8) : c.bmode === "land" ? 1 - flare * 0.6 : 0;
       c.glide = (c.glide || 0) + (glide - (c.glide || 0)) * Math.min(1, dt * 2.5);
@@ -34106,7 +35047,7 @@ var Folk = class {
     c.cool -= dt;
     const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
     const toward = (x, z, v) => {
-      const dx = x - c.x, dz = z - c.z, d = hyp5(dx, dz);
+      const dx = x - c.x, dz = z - c.z, d = hyp6(dx, dz);
       return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v];
     };
     if (c.state === "down" || c.state === "frozen") return this._still(c, dt);
@@ -34119,9 +35060,9 @@ var Folk = class {
       c.action = K.person ? 1 : 0;
       c.actionT = (c.actionT + dt * 3) % 1;
       if (c.t <= 0) {
-        c.t = 0.6 + rnd2() * 0.8;
-        c.gx = c.x + (rnd2() - 0.5) * 30;
-        c.gz = c.z + (rnd2() - 0.5) * 30;
+        c.t = 0.6 + rnd3() * 0.8;
+        c.gx = c.x + (rnd3() - 0.5) * 30;
+        c.gz = c.z + (rnd3() - 0.5) * 30;
       }
       return toward(c.gx, c.gz, run);
     }
@@ -34132,19 +35073,19 @@ var Folk = class {
         c.actionT = (c.actionT + dt * 3) % 1;
         if (c.t <= 0) {
           c.state = "calm";
-          c.t = 2 + rnd2() * 3;
+          c.t = 2 + rnd3() * 3;
           c.action = 0;
           c.cowered = false;
           c.chore = 0;
           return [0, 0];
         }
-        const onMe = c.village && (c.village.shelter || hyp5(c.x - c.threatX, c.z - c.threatZ) < 2);
+        const onMe = c.village && (c.village.shelter || hyp6(c.x - c.threatX, c.z - c.threatZ) < 2);
         if (K.person && c.village && !c.hid) {
           let best = null, bd = 60;
           for (const h of c.village.houses) {
             if (h.style === 4 || h.damage > 0.4 || h.fire > 0.2) continue;
-            const dh = hyp5(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
-            if (dh < bd && (onMe || away > -0.2 * dh * hyp5(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) {
+            const dh = hyp6(h.x - c.x, h.z - c.z), away = (h.x - c.x) * (c.x - c.threatX) + (h.z - c.z) * (c.z - c.threatZ);
+            if (dh < bd && (onMe || away > -0.2 * dh * hyp6(c.x - c.threatX, c.z - c.threatZ) || dh < 12)) {
               best = h;
               bd = dh;
             }
@@ -34153,7 +35094,7 @@ var Folk = class {
             if (bd < best.rad + 1.2) {
               c.hidden = true;
               c.inside = best;
-              c.t = 14 + rnd2() * 14;
+              c.t = 14 + rnd3() * 14;
               c.vx = c.vz = 0;
               return [0, 0];
             }
@@ -34162,19 +35103,19 @@ var Folk = class {
           c.hid = true;
           if (onMe && !c.cowered) {
             c.cowered = true;
-            c.choreT = 4 + rnd2() * 3;
+            c.choreT = 4 + rnd3() * 3;
           }
         }
-        if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && hyp5(c.x - c.threatX, c.z - c.threatZ) < 16) {
+        if (K.person && !K.armed && c.hid && !c.cowered && c.heat < 0.3 && (c.kind === CHILD || c.seed < 0.3) && hyp6(c.x - c.threatX, c.z - c.threatZ) < 16) {
           c.cowered = true;
-          c.choreT = 2.5 + rnd2() * 2.5;
+          c.choreT = 2.5 + rnd3() * 2.5;
         }
         if (c.choreT > 0 && c.cowered) {
           c.choreT -= dt;
           c.action = c.choreT > 0 ? 3 : 1;
           if (c.choreT > 0) return [0, 0];
         }
-        let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp5(ax, az) || 1;
+        let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp6(ax, az) || 1;
         ax /= al;
         az /= al;
         for (let k = 0; k < 6; k++) {
@@ -34193,7 +35134,7 @@ var Folk = class {
           c.state = "calm";
           c.action = 0;
           c.look = 0;
-          c.t = 1 + rnd2() * 3;
+          c.t = 1 + rnd3() * 3;
           return [0, 0];
         }
         if (Math.sin(c.t * 1.3 + c.seed * 10) > 0.6) {
@@ -34222,13 +35163,13 @@ var Folk = class {
               return [-pdx / pd * walk, -pdz / pd * walk];
             }
           }
-          c.yaw = lerpA(c.yaw, yawTo2(pdx, pdz), Math.min(1, dt * 3));
+          c.yaw = lerpA(c.yaw, yawTo3(pdx, pdz), Math.min(1, dt * 3));
           return [0, 0];
         }
-        c.yaw = lerpA(c.yaw, yawTo2(pdx, pdz), Math.min(1, dt * 3));
+        c.yaw = lerpA(c.yaw, yawTo3(pdx, pdz), Math.min(1, dt * 3));
         if (!c.greeted) {
           c.greeted = true;
-          c.choreT = rnd2() < 0.6 ? 1.8 + rnd2() * 1.5 : 0;
+          c.choreT = rnd3() < 0.6 ? 1.8 + rnd3() * 1.5 : 0;
         }
         c.choreT -= dt;
         if (c.choreT > 0) {
@@ -34247,37 +35188,40 @@ var Folk = class {
       this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5);
       return [0, 0];
     }
-    if (c.t <= 0) {
-      c.t = 3 + rnd2() * 8;
+    if (c.walk) {
+      if (c.walk.pause > 0) c.walk.pause -= dt;
+      else if (c.t <= 0 || hyp6(c.gx - c.x, c.gz - c.z) < 2) this.city.goal(c);
+    } else if (c.t <= 0) {
+      c.t = 3 + rnd3() * 8;
       const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
-      const r = c.herd ? 10 : c.stock ? 18 : 32, a = rnd2() * 6.283;
-      if (rnd2() < (K.person ? 0.45 : 0.3)) {
+      const r = c.herd ? 10 : c.stock ? 18 : 32, a = rnd3() * 6.283;
+      if (rnd3() < (K.person ? 0.45 : 0.3)) {
         c.gx = c.x;
         c.gz = c.z;
         c.action = K.person ? 0 : 1;
         if (K.person) {
           c.chore = this._chore(c);
           c.action = c.chore ? 6 : 0;
-          if (c.chore) c.t += 4 + rnd2() * 6;
+          if (c.chore) c.t += 4 + rnd3() * 6;
         }
       } else {
-        c.gx = home[0] + Math.cos(a) * r * rnd2();
-        c.gz = home[1] + Math.sin(a) * r * rnd2();
+        c.gx = home[0] + Math.cos(a) * r * rnd3();
+        c.gz = home[1] + Math.sin(a) * r * rnd3();
         c.action = 0;
         if (c.stock && c.village) {
           c.gx += (c.x - c.village.lx) * 0.6;
           c.gz += (c.z - c.village.lz) * 0.6;
         }
-        if (K.person) c.chore = c.kind === VILLAGER && rnd2() < 0.35 ? (CHORES[this.map.meta.id] || CHORES.prairie).carry : 0;
+        if (K.person) c.chore = c.kind === VILLAGER && rnd3() < 0.35 ? (CHORES[this.map.meta.id] || CHORES.prairie).carry : 0;
       }
       if (this._water(c.gx, c.gz) > 0.1) {
         c.gx = c.x;
         c.gz = c.z;
       }
     }
-    const dd = hyp5(c.gx - c.x, c.gz - c.z);
+    const dd = hyp6(c.gx - c.x, c.gz - c.z);
     if (dd < 1) {
-      if (!K.person && c.action === 0 && rnd2() < dt * 0.3) c.action = 1;
+      if (!K.person && c.action === 0 && rnd3() < dt * 0.3) c.action = 1;
       return [0, 0];
     }
     return toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
@@ -34301,26 +35245,26 @@ var Folk = class {
       }
       if (c.t <= 0) {
         c.state = "calm";
-        c.t = 2 + rnd2() * 3;
+        c.t = 2 + rnd3() * 3;
         c.action = 0;
-        c.alert = 1.5 + rnd2() * 2;
+        c.alert = 1.5 + rnd3() * 2;
         c.ax = c.threatX;
         c.az = c.threatZ;
         return [0, 0];
       }
-      let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp5(ax, az) || 1;
+      let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp6(ax, az) || 1;
       ax /= al;
       az /= al;
       let sp = run * (0.93 + 0.12 * c.seed);
       if (g) {
-        const hx0 = g.x - (g.tx ?? c.threatX), hz0 = g.z - (g.tz ?? c.threatZ), hl = hyp5(hx0, hz0) || 1, hx = hx0 / hl, hz = hz0 / hl;
+        const hx0 = g.x - (g.tx ?? c.threatX), hz0 = g.z - (g.tz ?? c.threatZ), hl = hyp6(hx0, hz0) || 1, hx = hx0 / hl, hz = hz0 / hl;
         ax = ax * 0.35 + hx * 0.65;
         az = az * 0.35 + hz * 0.65;
-        const dx = g.x - c.x, dz = g.z - c.z, d = hyp5(dx, dz) || 1, pull = smoothstep(g.spread, g.spread * 2.5, d);
+        const dx = g.x - c.x, dz = g.z - c.z, d = hyp6(dx, dz) || 1, pull = smoothstep(g.spread, g.spread * 2.5, d);
         ax += dx / d * pull * 0.8;
         az += dz / d * pull * 0.8;
         sp *= clamp(1 - ((c.x - g.x) * hx + (c.z - g.z) * hz) / (g.spread * 4), 0.8, 1.15);
-        const l = hyp5(ax, az) || 1;
+        const l = hyp6(ax, az) || 1;
         ax /= l;
         az /= l;
       }
@@ -34335,8 +35279,8 @@ var Folk = class {
       return [ax * sp + px2, az * sp + pz2];
     }
     c.look *= Math.exp(-dt * 2);
-    if (g && g.alertT > 0 && c.alert <= 0 && rnd2() < dt * 2.5) {
-      c.alert = Math.min(g.alertT, 2 + rnd2() * 2);
+    if (g && g.alertT > 0 && c.alert <= 0 && rnd3() < dt * 2.5) {
+      c.alert = Math.min(g.alertT, 2 + rnd3() * 2);
       c.ax = g.ax;
       c.az = g.az;
     }
@@ -34344,11 +35288,11 @@ var Folk = class {
       c.alert -= dt;
       c.action = 4;
       c.actionT = 0.5;
-      if (hyp5(player2.x - c.x, player2.z - c.z) < 80) {
+      if (hyp6(player2.x - c.x, player2.z - c.z) < 80) {
         c.ax = player2.x;
         c.az = player2.z;
       }
-      let dy = yawTo2(c.ax - c.x, c.az - c.z) - c.yaw;
+      let dy = yawTo3(c.ax - c.x, c.az - c.z) - c.yaw;
       while (dy > Math.PI) dy -= 2 * Math.PI;
       while (dy < -Math.PI) dy += 2 * Math.PI;
       if (Math.abs(dy) > 1) c.yaw = lerpA(c.yaw, c.yaw + dy, Math.min(1, dt * 1.5));
@@ -34367,7 +35311,7 @@ var Folk = class {
       }
       const hx = g.dirX, hz = g.dirZ, sx = g.x + (c.fo[0] * -hz + c.fo[1] * hx) * g.spread, sz = g.z + (c.fo[0] * hx + c.fo[1] * hz) * g.spread;
       let vx = hx * g.pace + (sx - c.x) * 0.35, vz = hz * g.pace + (sz - c.z) * 0.35;
-      const v2 = hyp5(vx, vz), most = g.pace * 1.5;
+      const v2 = hyp6(vx, vz), most = g.pace * 1.5;
       if (v2 > most) {
         vx *= most / v2;
         vz *= most / v2;
@@ -34386,9 +35330,9 @@ var Folk = class {
       c.t = 0;
     }
     if (c.t <= 0) {
-      c.t = 3 + rnd2() * 8;
+      c.t = 3 + rnd3() * 8;
       const home = c.herd ? [c.herd.gx, c.herd.gz] : c.village ? [c.village.lx, c.village.lz] : [c.x, c.z];
-      const r = c.herd ? c.herd.spread || 10 : c.stock ? 18 : 32, a = rnd2() * 6.283, w = rnd2();
+      const r = c.herd ? c.herd.spread || 10 : c.stock ? 18 : 32, a = rnd3() * 6.283, w = rnd3();
       const pas = c.stock && c.village && !c.herd && c.village.lay ? c.village.lay.pasture : null;
       c.action = 0;
       c.actionT = 0;
@@ -34396,26 +35340,26 @@ var Folk = class {
         c.gx = c.x;
         c.gz = c.z;
         c.action = 1;
-        c.actDur = 8 + rnd2() * 16;
+        c.actDur = 8 + rnd3() * 16;
       } else if (w < 0.5 + B2.rest * 0.4) {
         c.gx = c.x;
         c.gz = c.z;
         c.action = 5;
-        c.actDur = 15 + rnd2() * 25;
+        c.actDur = 15 + rnd3() * 25;
       } else if (pas && pas.ok !== false) {
-        const ca = Math.cos(pas.yaw), sa = Math.sin(pas.yaw), u = (rnd2() * 2 - 1) * Math.max(0, pas.hl - 2), s = (rnd2() * 2 - 1) * Math.max(0, pas.hw - 2);
+        const ca = Math.cos(pas.yaw), sa = Math.sin(pas.yaw), u = (rnd3() * 2 - 1) * Math.max(0, pas.hl - 2), s = (rnd3() * 2 - 1) * Math.max(0, pas.hw - 2);
         c.gx = c.village.lx + pas.x + ca * u - sa * s;
         c.gz = c.village.lz + pas.z + sa * u + ca * s;
       } else {
-        c.gx = home[0] + Math.cos(a) * r * rnd2();
-        c.gz = home[1] + Math.sin(a) * r * rnd2();
+        c.gx = home[0] + Math.cos(a) * r * rnd3();
+        c.gz = home[1] + Math.sin(a) * r * rnd3();
       }
       if (this._water(c.gx, c.gz) > 0.1) {
         c.gx = c.x;
         c.gz = c.z;
       }
     }
-    const dd = hyp5(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
+    const dd = hyp6(c.gx - c.x, c.gz - c.z), [px, pz] = c.herd ? this._apart(c) : this._stockApart(c);
     if (dd < 1) return [px * 0.3, pz * 0.3];
     const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
     return [v[0] + px, v[1] + pz];
@@ -34528,7 +35472,7 @@ var Folk = class {
   // throw stones; a grazer charges once
   _fight(c, dt, player2, ground) {
     const K = c.K;
-    const dx = player2.x - c.x, dz = player2.z - c.z, d = hyp5(dx, dz) || 1, ux = dx / d, uz = dz / d;
+    const dx = player2.x - c.x, dz = player2.z - c.z, d = hyp6(dx, dz) || 1, ux = dx / d, uz = dz / d;
     const alt = player2.y - this.map.solidAt(player2.x, player2.z);
     if (d > 130 || c.t <= 0) {
       if (d > 60 || c.t <= -10) {
@@ -34546,7 +35490,7 @@ var Folk = class {
     }
     if (c.sawT > BLAME.lost && !(c.village && c.village.seesT < BLAME.memory)) {
       c.state = "confused";
-      c.t = 3 + rnd2() * 2;
+      c.t = 3 + rnd3() * 2;
       c.action = 4;
       c.actionT = 0;
       if (c.village) c.village.angry = Math.min(c.village.angry, 5);
@@ -34554,16 +35498,16 @@ var Folk = class {
     }
     if (c.eye === 0 && c.action !== 2) {
       const v = c.village, own = !v || v.lastX === void 0 || c.sawT <= v.seesT;
-      const lx = (own ? c.lastX : v.lastX) - c.x, lz = (own ? c.lastZ : v.lastZ) - c.z, ld = hyp5(lx, lz);
+      const lx = (own ? c.lastX : v.lastX) - c.x, lz = (own ? c.lastZ : v.lastZ) - c.z, ld = hyp6(lx, lz);
       if (ld < 2.5) {
         c.yaw += dt * 1.5;
         return [0, 0];
       }
-      c.yaw = lerpA(c.yaw, yawTo2(lx, lz), Math.min(1, dt * 8));
+      c.yaw = lerpA(c.yaw, yawTo3(lx, lz), Math.min(1, dt * 8));
       return [lx / ld * K.run * 0.8, lz / ld * K.run * 0.8];
     }
     c.t = Math.max(c.t, d < 70 ? 4 : c.t);
-    c.yaw = lerpA(c.yaw, yawTo2(dx, dz), Math.min(1, dt * 8));
+    c.yaw = lerpA(c.yaw, yawTo3(dx, dz), Math.min(1, dt * 8));
     if (c.action === 2) {
       const was = c.actionT;
       c.actionT += dt / (K.range ? 0.9 : c.kind === SPEAR ? 0.55 : 0.5);
@@ -34572,7 +35516,7 @@ var Folk = class {
       if (c.actionT >= 1) {
         c.action = 0;
         c.actionT = 0;
-        c.cool = K.range ? 1.6 + rnd2() * 1.2 : 1 + rnd2() * 0.8;
+        c.cool = K.range ? 1.6 + rnd3() * 1.2 : 1 + rnd3() * 0.8;
         if (K.react === "charge") {
           c.state = "calm";
           this._alarm(c, player2.x, player2.z, 0.3);
@@ -34616,9 +35560,9 @@ var Folk = class {
   _strike(c, player2, d, alt) {
     const K = c.K, chest = player2.y + 1.1;
     if (K.range || c.brave && c.kind !== SPEAR || c.throwNow) {
-      const kind = K.range ? rnd2() < 0.15 ? 3 : 0 : c.kind === SPEAR ? 1 : 2, speed = kind === 2 ? 15 : kind === 1 ? 21 : 34;
+      const kind = K.range ? rnd3() < 0.15 ? 3 : 0 : c.kind === SPEAR ? 1 : 2, speed = kind === 2 ? 15 : kind === 1 ? 21 : 34;
       const sx = c.x + Math.sin(c.yaw) * 0.4, sy = c.y + 1.45 * c.scale, sz = c.z - Math.cos(c.yaw) * 0.4;
-      const T = d / speed, tx = player2.x + player2.vx * T * 0.8 + (rnd2() - 0.5) * d * 0.04, tz = player2.z + player2.vz * T * 0.8 + (rnd2() - 0.5) * d * 0.04, ty = chest + (player2.flying ? player2.vy * T * 0.5 : 0);
+      const T = d / speed, tx = player2.x + player2.vx * T * 0.8 + (rnd3() - 0.5) * d * 0.04, tz = player2.z + player2.vz * T * 0.8 + (rnd3() - 0.5) * d * 0.04, ty = chest + (player2.flying ? player2.vy * T * 0.5 : 0);
       this._launch(kind, sx, sy, sz, tx, ty, tz, speed, c);
       return;
     }
@@ -34629,7 +35573,7 @@ var Folk = class {
   }
   _launch(kind, x, y, z, tx, ty, tz, v, by) {
     if (!this.shotSlots.length) return;
-    const dx = tx - x, dz = tz - z, dy = ty - y, dh = hyp5(dx, dz) || 1;
+    const dx = tx - x, dz = tz - z, dy = ty - y, dh = hyp6(dx, dz) || 1;
     const g = G4, v2 = v * v, disc2 = v2 * v2 - g * (g * dh * dh + 2 * dy * v2);
     const ang = disc2 >= 0 ? Math.atan((v2 - Math.sqrt(disc2)) / (g * dh)) : Math.PI / 4;
     const ch = Math.cos(ang) * v, s = { kind, x, y, z, vx: dx / dh * ch, vy: Math.sin(ang) * v, vz: dz / dh * ch, life: 0, stuck: 0, fade: 1, by, slot: this.shotSlots.pop(), since: this._seq, bounced: false };
@@ -34671,7 +35615,7 @@ var Folk = class {
     t = clamp(t, 0, 1);
     const qx = ox + sx * t, qy = oy + sy * t, qz = oz + sz * t, dd = hyp33(qx - bx, Math.max(0, qy - by1, by0 - qy), qz - bz);
     if (dd < 0.5 && s.life > 0.05) {
-      const sp = hyp5(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
+      const sp = hyp6(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
       this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ["arrow", "spear", "stone", "arrow"][s.kind], burn: s.kind === 3 });
       s.gone = true;
       return;
@@ -34694,8 +35638,16 @@ var Folk = class {
   // keeps creatures out of the houses (unless hiding in one) and inside the window
   _keepOut(c) {
     for (const h of this.houses) {
-      if (h.damage > 0.7) continue;
-      const dx = c.x - h.x, dz = c.z - h.z, d = hyp5(dx, dz), r = h.rad + 0.4;
+      const dx = c.x - h.x, dz = c.z - h.z, R = h.reach;
+      if (dx > R || dx < -R || dz > R || dz < -R || h.damage > 0.7) continue;
+      if (h.long) {
+        if (boxOut(h, c.x, c.z, 0.4)) {
+          c.x += BOX[0];
+          c.z += BOX[1];
+        }
+        continue;
+      }
+      const d = hyp6(dx, dz), r = h.rad + 0.4;
       if (d < r && d > 0.01) {
         c.x = h.x + dx / d * r;
         c.z = h.z + dz / d * r;
@@ -34713,7 +35665,14 @@ var Folk = class {
     let ox = 0, oz = 0;
     for (const h of this.houses) {
       if (h.damage > 0.7 || y > h.y + h.hh + 1.5) continue;
-      const dx = x - h.x, dz = z - h.z, d = hyp5(dx, dz), r = h.rad + 0.35;
+      if (h.long) {
+        if (boxOut(h, x, z, 0.35)) {
+          ox += BOX[0];
+          oz += BOX[1];
+        }
+        continue;
+      }
+      const dx = x - h.x, dz = z - h.z, d = hyp6(dx, dz), r = h.rad + 0.35;
       if (d < r && d > 0.01) {
         ox += dx / d * (r - d);
         oz += dz / d * (r - d);
@@ -34767,6 +35726,7 @@ var Folk = class {
     }
     this._pl.x -= dx;
     this._pl.z -= dz;
+    if (this.city) this.city.place();
   }
   // Ages the villages' moods (call once a frame)
   tick(dt) {
@@ -34785,14 +35745,14 @@ var Folk = class {
     const C2 = draw.creatures;
     if (this.enabled) for (const c of this.creatures) {
       if (c.hidden || n >= MAX_CREATURES2) continue;
-      if (hyp5(c.x - cam.x, c.z - cam.z) > (c.K.person ? DRAW_FAR : ANIMAL_FAR2)) continue;
+      if (hyp6(c.x - cam.x, c.z - cam.z) > (c.K.person ? DRAW_FAR : ANIMAL_FAR2)) continue;
       const o = n * CREATURE_FLOATS2;
       n++;
       C2[o] = c.x;
       C2[o + 1] = c.y;
       C2[o + 2] = c.z;
       C2[o + 3] = c.yaw;
-      C2[o + 4] = c.kind;
+      C2[o + 4] = c.city ? c.kind + 0.25 : c.kind;
       C2[o + 5] = c.phase;
       C2[o + 6] = c.speed;
       C2[o + 7] = c.seed;
@@ -34826,6 +35786,10 @@ var Folk = class {
       }
     }
     draw.nCreatures = n;
+    if (this.city) {
+      draw.poseMost = this.city.on ? this.city.poses : 0;
+      this.city.asked(draw.engine ? draw.engine.farFolk : 0);
+    } else draw.poseMost = 0;
     let m = 0;
     const H = draw.houses;
     if (this.enabled) for (const h of this.houses) {
@@ -34915,7 +35879,7 @@ var Folk = class {
     const reachV = draw.reachVillages || 14e3, reachG = draw.reachGround || 7e3, reachH = draw.reachHouses || 9e3;
     const edge = (d, R) => 1 - smoothstep(0.85 * R, R, d);
     const path = (ax, az, bx, bz, w, str) => {
-      const L3 = hyp5(bx - ax, bz - az);
+      const L3 = hyp6(bx - ax, bz - az);
       if (L3 < 0.5) return;
       const yaw = Math.atan2(bz - az, bx - ax), k = Math.max(1, Math.ceil(L3 / 160));
       for (let i = 0; i < k; i++) {
@@ -34934,7 +35898,7 @@ var Folk = class {
       }
       if (!fine && !W) continue;
       if (v.gy === void 0 || fine) v.gy = map2.solidAt(x, z);
-      const d = hyp5(x - cam.x, z - cam.z), R = lay.R;
+      const d = hyp6(x - cam.x, z - cam.z), R = lay.R;
       if (d - R > reachV || !seen(x, v.gy, z, R)) continue;
       const st = this.state.get(v.id);
       const fg = edge(d - R, reachG);
@@ -35004,11 +35968,26 @@ var Folk = class {
       for (let leg = 0; leg < 2; leg++) {
         const P = leg ? rd.m : rd.a, Q2 = leg ? rd.b : rd.m;
         const px = P[0] - ox, pz = P[1] - oz, qx = Q2[0] - ox, qz = Q2[1] - oz;
-        const mx = (px + qx) / 2, mz = (pz + qz) / 2, L3 = hyp5(qx - px, qz - pz);
-        const dm = hyp5(mx - cam.x, mz - cam.z) - L3 / 2;
+        const mx = (px + qx) / 2, mz = (pz + qz) / 2, L3 = hyp6(qx - px, qz - pz);
+        const dm = hyp6(mx - cam.x, mz - cam.z) - L3 / 2;
         if (dm > reachG) continue;
         const t0 = leg === 0 ? Math.min(0.4, 60 / L3) : 0, t1 = leg === 1 ? 1 - Math.min(0.4, 60 / L3) : 1;
         path(px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1, 3.2, 0.9 * edge(dm, reachG));
+      }
+    }
+    if (this.city) {
+      const rd = this.city.plan.road, hv = this.villages[0] && this.villages[0].home ? this.villages[0] : null;
+      for (let i = hv ? -1 : 0; i + 1 < rd.length; i++) {
+        let ax = (i < 0 ? hv.x : rd[i][0]) - ox, az = (i < 0 ? hv.z : rd[i][1]) - oz;
+        const bx = rd[i + 1][0] - ox, bz = rd[i + 1][1] - oz;
+        const L3 = hyp6(bx - ax, bz - az), dm = hyp6((ax + bx) / 2 - cam.x, (az + bz) / 2 - cam.z) - L3 / 2;
+        if (dm > reachG || L3 < 1) continue;
+        if (i < 0) {
+          const t0 = Math.min(0.4, 60 / L3);
+          ax += (bx - ax) * t0;
+          az += (bz - az) * t0;
+        }
+        path(ax, az, bx, bz, 4.2, 0.95 * edge(dm, reachG));
       }
     }
     draw.nFar = nf;
@@ -35025,6 +36004,13 @@ var Folk = class {
       o.states[c.state] = (o.states[c.state] || 0) + 1;
       if (c.knows) o.know++;
       if (c.eye > 0) o.see++;
+    }
+    if (this.city) {
+      o.city = { on: this.city.on, crowd: 0, awake: 0, level: this.city.level, ms: this.city.ms };
+      for (const c of this.creatures) if (c.city) {
+        if (c.crowd) o.city.crowd++;
+        else o.city.awake++;
+      }
     }
     return o;
   }
@@ -35210,6 +36196,7 @@ var EDGE = 150;
 var SKY2 = 1400;
 var pilot = null;
 var flown = false;
+var cityTold = false;
 var folk = null;
 var hurtSeen = 0;
 var devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
@@ -35507,6 +36494,12 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     governor = null;
     powers.setMap(null);
     map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
+    const far = map.world ? cityStart(placeId, params.get("at")) : null;
+    if (far) {
+      far.start = [map.meta.start[0] + map.world.x0, map.meta.start[1] + map.world.z0];
+      far.home = new Folk(map).homeVillage();
+      map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land at the city"), far.corner);
+    }
     powers.setMap(map);
     powers.reset();
     setPlace(map.meta);
@@ -35528,7 +36521,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase];
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
-    folk = params.has("nofolk") ? null : new Folk(map);
+    folk = params.has("nofolk") ? null : new Folk(map, far);
+    if (folk && folk.city) folk.city.valve = !params.has("nogov");
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total;
@@ -35561,7 +36555,11 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
-    player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (far) {
+      const sx = far.x - map.world.x0, sz = far.z - map.world.z0;
+      player.place(sx, map.solidAt(sx, sz), sz, far.yaw);
+      camera.yaw = far.yaw;
+    } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
     engine.sim.jumpTo(player.x, player.z);
     engine.sim.probeHold = 0;
@@ -35605,6 +36603,12 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     shell.inGame(true);
     touch.layout();
     if (!bench && !params.has("nogov")) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
+    if (!bench && folk && folk.city && !far && !cityTold) {
+      cityTold = true;
+      setTimeout(() => {
+        if (playing) shell.toast("A city lies 4 km down the creek, to the south", 7e3);
+      }, 9e3);
+    }
     if (engine.gpuNotes && engine.gpuNotes.length) {
       console.warn("gpu notes:", engine.gpuNotes);
       shell.toast("This phone refused some Sword graphics: " + engine.gpuNotes.join(" | ") + " \xB7 build " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"), 3e4);

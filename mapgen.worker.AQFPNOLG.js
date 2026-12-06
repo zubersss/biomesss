@@ -3418,6 +3418,54 @@ var MOUNTS = [
   { kind: "butte", x: 9650, z: 18250, r: 190, h: 125 },
   { kind: "butte", x: 14150, z: 12950, r: 300, h: 140 }
 ];
+var CITY = {
+  x: 10500,
+  z: 14900,
+  ux: 0.78,
+  uz: 0.62578,
+  arms: [[-212, 196, -60, 60], [-66, 66, -172, 172], [-26, 26, 172, 226], [12, 40, -270, -220], [143, 157, 92, 126]],
+  quay: [140, 236, 92],
+  belt: [440, 480],
+  beltTo: [182, 318],
+  bluff: [10646, 13603],
+  road: [
+    [10573, 11321],
+    [10542, 11490],
+    [10481, 11672],
+    [10473, 11854],
+    [10463, 12031],
+    [10437, 12209],
+    [10417, 12383],
+    [10420, 12583],
+    [10418, 12709],
+    [10410, 12889],
+    [10402, 13e3],
+    [10346, 13174],
+    [10320, 13302],
+    [10262, 13461],
+    [10250, 13616],
+    [10210, 13777],
+    [10290, 13958],
+    [10314, 14078],
+    [10330, 14430]
+  ]
+};
+var cityOut = [0, 0];
+function cityAt(x, z) {
+  const C2 = CITY, dx = x - C2.x, dz = z - C2.z;
+  if (dx * dx + dz * dz > 560 * 560) return null;
+  const a = dx * C2.ux + dz * C2.uz, b = dx * C2.uz - dz * C2.ux, ab = Math.abs(b);
+  let inside2 = -1e9;
+  for (const r of C2.arms) inside2 = Math.max(inside2, Math.min(a - r[0], r[1] - a, b - r[2], r[3] - b));
+  let built = inside2 > -12 ? smooth(-3, 3, inside2 + 2.2 * Math.sin(x * 0.19 + z * 0.11) + 1.6 * Math.sin(z * 0.31 - x * 0.23)) : 0;
+  if (a > C2.quay[0] && ab < C2.quay[2]) built = Math.max(built, smooth(C2.quay[2], C2.quay[2] - 10, ab) * smooth(C2.quay[1], C2.quay[1] - 6, a));
+  const rho = Math.sqrt(a * a / (C2.belt[0] * C2.belt[0]) + b * b / (C2.belt[1] * C2.belt[1])) + 0.05 * Math.sin(x * 0.013 + z * 7e-3) + 0.04 * Math.sin(z * 0.021 - x * 0.011);
+  const belt = Math.max(built, smooth(1, 0.95, rho) * smooth(C2.beltTo[0], C2.beltTo[0] - 14, a) * smooth(C2.beltTo[1], C2.beltTo[1] - 20, b));
+  if (belt <= 0) return null;
+  cityOut[0] = built;
+  cityOut[1] = belt;
+  return cityOut;
+}
 var cache4 = /* @__PURE__ */ new Map();
 function prairieWorld(seed) {
   let w = cache4.get(seed);
@@ -3428,7 +3476,7 @@ function prairieWorld(seed) {
   return w;
 }
 function build2(seed) {
-  const W2 = { seed };
+  const W2 = { seed, city: CITY, cityAt };
   const rnd = (i, j, k) => rand2(i, j, seed * 31 + k * 7919);
   const NZ = W2.noise = {
     big: (x, z) => fbm((x - HOME) / 850, (z - HOME) / 850, 3, seed + 3),
@@ -4757,6 +4805,7 @@ function generate5(v, seed, progress, info) {
   }
   const rs0 = coarse ? 0.3 : 0.5, rs1 = coarse ? 0.62 : 0.95;
   const lone = 0.07, oneOver = 1 / (2 * cell), GF = {}, GFL = [GF];
+  const cityNear = !!W2.city && x0v < W2.city.x + 580 && x1v > W2.city.x - 580 && z0v < W2.city.z + 580 && z1v > W2.city.z - 580;
   const paintCell = (i, j, z, jm, jp) => {
     const x = X0 + (i + 0.5) * cell, k = j * n + i, im = i > 0 ? i - 1 : i, ip = i < n - 1 ? i + 1 : i;
     const gx = (ground[j * n + ip] - ground[j * n + im]) * oneOver * 2 / (ip - im), gz = (ground[jp * n + i] - ground[jm * n + i]) * oneOver * 2 / (jp - jm);
@@ -4834,8 +4883,23 @@ function generate5(v, seed, progress, info) {
     if (rd < Infinity) reed = Math.max(reed, 0.4 * smooth(rh - 2.5, rh + 0.5, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - rbar) * smooth(0, 0.3, fbm(rq * R.step / 160, 9.1, 2, seed + 125)));
     if (marsh > 0) reed = Math.max(reed, marsh * 0.75 * smooth(0.25, -0.05, h - vlA[k] + 0.12) * (water > 0.4 ? 0 : 1));
     if (bankC > 0) reed = Math.max(reed, bankC * 0.45 * smooth(-0.15, 0.25, fbm(lx / 27, lz / 27, 2, seed + 115)));
-    const shrub = about > 0 ? about * smooth(0, 0.3, patch + 0.1) * off : 0;
-    const scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
+    let shrub = about > 0 ? about * smooth(0, 0.3, patch + 0.1) * off : 0;
+    let scrub = Math.max(about > 0 ? about * smooth(0.1, -0.2, patch) * off : 0, e > 0 && water <= 0 ? e * 0.3 * (1 - smooth(0.2, 0.5, rock)) : 0);
+    let cityBuilt = 0, cityKeep = 1;
+    if (cityNear) {
+      const cy = W2.cityAt(x, z);
+      if (cy) {
+        cityBuilt = cy[0];
+        cityKeep = 1 - cy[1];
+        grass *= (1 - 0.96 * cy[0]) * (1 - 0.3 * cy[1]);
+        thorn *= cityKeep;
+        pine *= cityKeep;
+        reed *= cityKeep;
+        shrub *= cityKeep;
+        scrub *= cityKeep;
+        if (water <= 0) gravel = Math.max(gravel, 0.08 * cityBuilt);
+      }
+    }
     let wet = water > 0 ? 1 : Math.max(
       0.05,
       h - pondL[k] < 1.2 ? 0.75 * smooth(1.2, 0.15, h - pondL[k]) : 0,
@@ -4849,7 +4913,7 @@ function generate5(v, seed, progress, info) {
     ) * (water > 0 ? 1 : 1 - 0.6 * e);
     grass *= 1 - inBed;
     gravel = Math.max(gravel, 0.75 * inBed);
-    let bl = bloomHere;
+    let bl = bloomHere * cityKeep;
     if (cd < Infinity) bl *= smooth(ckHalf - 0.2, ckHalf + 1.8, cd);
     let sand = shore * 0.12 * (1 - gravel);
     if (rd < Infinity && water <= 0) sand = Math.max(sand, 0.08 * smooth(rh - 1, rh + 2, rvE[k]) * smooth(rh + 9, rh + 3, rvE[k]) * (1 - smooth(0.15, 0.3, sl)), 0.16 * rbar * (1 - smooth(0.12, 0.25, sl)));
@@ -4874,7 +4938,8 @@ function generate5(v, seed, progress, info) {
     tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
     paint[k * 4] = Math.round(255 * Math.min(1, rock));
     paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
-    paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)));
+    if (cityBuilt > 0 && water <= 0) paint[k * 4 + 2] = Math.round(255 * 0.82 * cityBuilt);
+    paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)) * (1 - cityBuilt));
   };
   for (let j = 0; j < n; j++) {
     const z = Z0 + (j + 0.5) * cell, jm = j > 0 ? j - 1 : j, jp = j < n - 1 ? j + 1 : j;
