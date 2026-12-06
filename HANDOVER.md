@@ -2,7 +2,7 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-06): the iPhone 18 Pro, and full screen always (this build; development is back on `ccr-d59877e4-vnyh0i`)
+## NOW (2026-12-06): build 855 in the main link (269e924): the iPhone 18 Pro, and full screen always (development is back on `ccr-d59877e4-vnyh0i`)
 - The owner: "Optimize it also for the iPhone 18 pro as well and the Samsung don't ignore it and make it full screen
   always". The coordinator and child sessions of 12-04 are gone (get_session: not found). Their branch
   `ccr-b27f577a-uc4k9k` (build 851, b999411: air aim stages 1-2) is merged into `ccr-d59877e4-vnyh0i` (390d955) and work
