@@ -1,6 +1,6 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide, GATHER, gatherReach } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
@@ -78,6 +78,19 @@ r = hold(4, 1.0, 2600); check('ice over the whole map: about its middle, a glaze
 r = hold(4, areaFor(300, 4), 2600, [1, 0]); check('an ice wall at 300 m: 300 m long from the aim, 30 m thick, 12 m high, growing as fast as one of 50 m', r.form === 'Ice wall' && near(r.b.x, 800, 0.5) && Math.abs(r.b.z - 470) < 0.5 && near(r.b.r, 15, 0.01) && near(r.b.last, 12, 0.05) && near(brushes[8], 500, 1e-3) && near(r.b.s, hold(4, areaFor(LIMIT, 4), 2600, [1, 0]).b.s, 1e-3), r);
 r = hold(4, 1.0, 2600, [0, 1]); check('an ice wall over the whole map: 1500 m long, from the aim (not from the middle of the map)', r.form === 'Ice wall' && near(r.b.x, 500, 0.5) && near(r.b.z, 470 - 1500, 0.5) && near(r.b.r, 15, 0.01), r);
 r = hold(4, areaFor(LIMIT, 4), 2600, [1, 0]); check('an ice wall at 50 m is what it was: 50 m long, 15 m to each side', near(r.b.x, 550, 0.5) && near(r.b.r, 15, 0.05) && near(r.b.last, 12, 0.05), r);
+// the gather builds for as long as it is held (GATHER): harder, further, a growing mark; let go, a ring runs out
+r = hold(3, 0.2, 2600); check('a gather just come to its full strength: about 34 m/s2, hardly any might yet, the mark its area', near(r.b.s, 34, 2) && r.b.last < 0.05 && near(r.reticle.r, radiusOf(0.2, GRAVITY), 0.6) && near(gatherReach(r.b.r, r.b.last), 1.3 * r.b.r, 1), r);
+{ const a = hold(3, 0.2, 2400 + 3500), b = hold(3, 0.2, 2400 + 7500), R = radiusOf(0.2, GRAVITY);
+  check('held 3.5 s on: a great gather, half built: about 1.6 times as hard, the mark about 1.8 times as wide', a.form === 'Great gather' && near(a.b.last, 0.5, 0.06) && near(a.b.s, 34 * 1.6, 3) && near(a.reticle.r, R * 1.8, R * 0.1), a);
+  check('held 7.5 s on: full: 2.2 times as hard (75 m/s2), reaching 2.6 times its area, and the mark shows it', b.form === 'Great gather: full' && b.b.last === 1 && near(b.b.s, 74.8, 0.1) && near(gatherReach(b.b.r, b.b.last), 2.6 * R, 0.1) && near(b.reticle.r, 2.6 * R, 0.1), b);
+  const ring = [1, 2, 3, 4, 5, 6, 7].map(B).find(q => q.kind === 15);
+  check('... let go: a ring of force runs out from its middle, and the hint says so', !!ring && ring.x === 500 && ring.z === 470 && near(ring.s, 0.3, 0.02) && P.hint === 'Gather let go' && P.might === 0, { ring, hint: P.hint });
+  for (let i = 0; i < 60; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
+  const c = hold(3, 0.2, 2600); check('... the next gather starts from nothing again', c.form === 'Gather' && c.b.last < 0.05, c);
+  for (let i = 0; i < 60; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
+  check('a gather let go before it built anything sends no ring', ![1, 2, 3, 4, 5, 6, 7].map(B).some(q => q.kind === 15 && q.s > 0), [1, 2, 3, 4, 5, 6, 7].map(B)); }
+{ const full = hold(3, 1.0, 2400 + 7500); for (let i = 0; i < 60; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
+  check('the widest gather held to the full reaches 130 m; the black hole pulls from further still (140 m)', near(gatherReach(full.b.r, full.b.last), 130, 0.5) && P.hole.reach > 130, { r: full.b.r, last: full.b.last, hole: P.hole.reach }); }
 // the black hole: a gather held on the smallest area
 r = hold(3, 0.2, 4000); check('a gather at 15 m held 4 s stays a gather', r.form === 'Gather' && !P.hole.on, { form: r.form, hole: P.hole.on });
 {

@@ -806,8 +806,11 @@ export class Sim {
     }
     for (let i = ns; i < 4; i++) st[i * 8 + 3] = 0;
     // (a power is changing gravity somewhere: any gravity brush, or the black hole)
-    let gravOn = world.hole && world.hole[3] > 0 ? 1 : 0; for (let i = 0; i < MAX_BRUSHES; i++) if (b[i * 12 + 3] === 4 && b[i * 12 + 6] > 0) gravOn = 1;
-    u[15] = gravOn;
+    // (2 while a gather is among them: its inward wind, its lifted middle and its drag on what grows are looked
+    // for only then; `drag`: one pulls hard enough to loosen plants, so the marks must be awake)
+    let gravOn = world.hole && world.hole[3] > 0 ? 1 : 0, gather = 0, drag = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) if (b[i * 12 + 3] === 4 && b[i * 12 + 6] > 0) { gravOn = 1; if (b[i * 12 + 7] > 1.5 && b[i * 12 + 7] < 2.5) { gather = 1; if (b[i * 12 + 6] > 25) drag = 1; } }
+    u[15] = gather ? 2 : gravOn;
     // flags, so that the stages need not look for what is not there
     let light = 0; for (let i = 0; i < MAX_BRUSHES; i++) if (b[i * 12 + 3] === 4 && b[i * 12 + 7] > 2.5 && b[i * 12 + 11] < 0 && b[i * 12 + 6] > 0) light = 1;
     const wl = world.whirls;
@@ -857,7 +860,7 @@ export class Sim {
     let anyWater = 0, anyIce = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) { if (b[i * 12 + 3] === 3) anyWater = 1; else if (b[i * 12 + 3] === 5) anyIce = 2; }
     const calm = !mTime && !mStrike && !light && !(u[SIM_PORTAL + 3] > 0);
-    const marks = heavy || light || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1;
+    const marks = heavy || light || drag || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1;
     this._marksNow = marks;
     u[SIM_REST] = restOk && calm && this.wakeRuns['water depth'] === 0 ? 1 : 0;
     u[SIM_REST + 1] = restOk && this.wakeRuns['water flux'] === 0 ? 1 : 0;

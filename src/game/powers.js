@@ -34,6 +34,11 @@
 //   at once at most (see STORM); one more takes the place of the one nearest its end. Held where one already
 //   stands, the power takes hold of that one again and builds it up. Over the whole map there is one storm.
 // - Crushing reaches 50 m at most.
+// - A gather goes on building for as long as it is held (see GATHER): it pulls harder and from further off (the mark
+//   on the ground grows with it), the air rushes in and turns about its middle, carrying dust, snow and leaves; what
+//   is loose streams in and heaps up, water is drawn up into the air over the middle with what else hangs there;
+//   grass and flowers are laid over toward it and then torn out, trees lean, come loose and at the full are torn out.
+//   Let go, what hung there falls and a ring of force runs out.
 // - A gather held on the smallest area (under 5 m) for a couple of seconds collapses into a black hole: for some
 //   seconds it draws in everything in a wide reach and swallows it, then it is gone and a wide hole is left.
 // How the powers meet here (the rest is up to the simulation):
@@ -55,8 +60,8 @@
 //   a wind let go runs its course slowly, the black hole lives longer, and the portals stay open longer.
 // A brush is 12 numbers: x, z, radius, kind (1 wind, 2 fire, 3 water, 4 gravity, 5 ice, 6 a lightning strike,
 // 7 rain from the sky (strength: m of water a second), 9 bloom, 15 a ring of force, 16 time) | dir x, dir z, strength, mode | start x, z (of a stroke), height, and a
-// last one: how strongly the power shows itself 0..1 (gravity sent one way: up -1 .. down +1; ice: how high it may
-// grow, m; a ring of force: 0, a full ring). A ring of force's mode is the radius its ring has reached (m).
+// last one: how strongly the power shows itself 0..1 (gravity sent one way: up -1 .. down +1; a gather: how far it
+// has built past its full strength, 0..1 (`might`); ice: how high it may grow, m; a ring of force: 0, a full ring). A ring of force's mode is the radius its ring has reached (m).
 // A wind's mode: 0 a stream, 1 a whirl, GUST (0.25) a storm's gusts: a stream like any other to the simulation,
 // which the sky does not let push the clouds along (engine._skyPowers).
 // Time: the strength is how much time is changed (slow: 1 - the share of normal speed; fast forward: how many times
@@ -79,7 +84,18 @@ export const WHOLE = 0.95;   // from here up on the size slider: the whole map (
 // the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
 export const WIDE = [true, false, true, false, true, true, true, true, true, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
-const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 46, deep: 7 };   // the black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep)
+// The black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep). It is the far end
+// of the gather: it pulls from further than the widest gather held to the full (140 m against 130 m), and harder at
+// every distance (see gravityWant in gpu/wgsl/sim.js). The hole it leaves is as wide as it always was.
+const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7 };
+// The gather builds for as long as it is held. Over the first couple of seconds it comes to its full strength, as
+// every power does (`charge`); held on, it goes on building for `build` seconds more (`might`, 0..1): it pulls up
+// to 1 + `pull` times as hard, and from further off: `reach` times its area at first (as it always did), `reach` +
+// `more` times at the full. From `great` on it is called a great gather. Let go with at least `burst` of its might,
+// what it held up comes down and a ring of force runs out from its middle.
+export const GATHER = { build: 7, pull: 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
+// How far a gather on an area of radius R pulls from, m (the simulation's gatherReach is the same rule).
+export function gatherReach(R, might = 0) { return R * (GATHER.reach + GATHER.more * clamp(might, 0, 1)); }
 // Water: how much falls on each square metre, as a share of what a pour of 10 m and under gives. Up to 50 m it
 // thins fast with the size, as it always did (a pour). Beyond 50 m it is rain from the sky, and eases off slowly:
 // at full about 25 mm a second over 300 m and 6 mm a second over 1500 m and the whole map, a cloudburst that fills
@@ -185,6 +201,7 @@ export class Powers {
     this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, args: new Float32Array(12) }));
     this.active = -1;                         // the power being held, or -1
     this.charge = 0;                          // how much of it is used, 0..1
+    this.might = 0;                           // a gather held on past its full strength: how far it has built, 0..1 (see GATHER)
     this.tapped = -1;                         // a power tapped this frame, or -1
     this.form = ''; this.hint = '';
     this.casts = 0;
@@ -258,7 +275,7 @@ export class Powers {
     this.sword.shift(dx, dz);
   }
   reset() {
-    this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
+    this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
@@ -416,7 +433,8 @@ export class Powers {
     const b = this.b;
     for (let k = 0; k < 8; k++) {
       const o = k * 12;
-      if (b[o + 3] === 4 && b[o + 7] === 2 && b[o + 6] > 0 && hyp(b[o] - bx, b[o + 1] - bz) < DRAWN) { bx = b[o]; bz = b[o + 1]; break; }
+      // (from DRAWN m, or from as far as it pulls if that is further)
+      if (b[o + 3] === 4 && b[o + 7] === 2 && b[o + 6] > 0 && hyp(b[o] - bx, b[o + 1] - bz) < Math.max(DRAWN, gatherReach(b[o + 2], b[o + 11]))) { bx = b[o]; bz = b[o + 1]; break; }
     }
     const hole = this.hole;
     if (hole.on && hyp(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
@@ -788,7 +806,7 @@ export class Powers {
         const ox = p.x - b[o], oz = p.z - b[o + 1], d = hyp(ox, oz);
         const at = areaOf(d, b[o + 2]);                       // the power where the puff's middle is
         const over = areaOf(d, b[o + 2] + 0.5 * p.r);         // how much the power and the puff overlap
-        if (over <= 0) continue;
+        if (over <= 0 && !(kind === 4 && b[o + 7] === 2)) continue;        // (a gather reaches past its area: see below)
         if (kind === 1) {
           if (b[o + 7] < 0.5) { wx += b[o + 4] * s * at; wz += b[o + 5] * s * at; }
           else if (at > 0) {
@@ -805,7 +823,8 @@ export class Powers {
           if (s > 200) thin += 1.5 * over;                                                   // strong heat burns it off
         } else if (kind === 4) {
           const mode = b[o + 7], up = b[o + 11];
-          if (mode === 2) { if (d > 0.01) { gx -= ox / d * 6 * over; gz -= oz / d * 6 * over; } }   // a gather draws it in
+          // a gather draws it in, from as far as it pulls, and faster the longer it has been held (6 to 15 m/s)
+          if (mode === 2) { const g = areaOf(d, gatherReach(b[o + 2], up) + 0.5 * p.r) * (6 + 9 * clamp(up, 0, 1)); if (d > 0.01) { gx -= ox / d * g; gz -= oz / d * g; } }
           else if (mode === 1) press += 6 * s * over;                                                  // a slam presses it down
           else if (mode > 2.5) {
             if (up < 0) { lift += 4 * s * Math.min(1, -up) * over; thin += 0.1 * over; }               // a lift raises it
@@ -932,7 +951,7 @@ export class Powers {
     this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
 
-    if (c.pressed) { this.active = sel; this.charge = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
+    if (c.pressed) { this.active = sel; this.charge = 0; this.might = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
     this._mid = mapSize / 2;
     const i = this.active;
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
@@ -974,7 +993,15 @@ export class Powers {
           this.form = 'Black hole'; this._clear(0);
         } else {
           this.form = 'Gather'; gathering = true;
-          this._set(0, mx, mz, R, 4, 0, 0, 4 + 30 * ch, 2, mx, mz, ay, 0);
+          // held on past its full strength it goes on building: harder, and from further off (the smallest, which
+          // collapses, has no time to)
+          if (ch > 0.95 && R > HOLE.under) this.might = Math.min(1, this.might + dt / GATHER.build);
+          const mt = this.might, reach = gatherReach(R, mt);
+          if (mt >= GATHER.great) this.form = mt >= 1 ? 'Great gather: full' : 'Great gather';
+          this._set(0, mx, mz, R, 4, 0, 0, (4 + 30 * ch) * (1 + GATHER.pull * mt), 2, mx, mz, ay, mt);
+          // the mark on the ground grows with its reach, and the ground near it trembles, harder as it builds
+          ringR = R * (1 + (GATHER.reach + GATHER.more - 1) * mt);
+          this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (reach + 30), 0, 1) * ch * (0.1 + 0.5 * mt);
           // held on the smallest area it falls in on itself
           if (R <= HOLE.under) {
             hole.charge += dt;
@@ -1164,6 +1191,13 @@ export class Powers {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
         if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
         else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
+      } else if (i === GRAVITY && this.might >= GATHER.burst && this.form.includes('ather') && !this._sky) {
+        // a gather that had built up, let go: what it held over its middle falls (the simulation's doing), and a
+        // ring of force runs out from the heap to the rim of its area, harder the more it had built
+        const mt = this.might;
+        this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, undefined, undefined, RING_SPEED);
+        this.shake = Math.max(this.shake, clamp(1 - hyp(mx - player.x, mz - player.z) / (gatherReach(R, mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
+        hint = 'Gather let go';
       } else if (i === MIST && this._bank) {
         // a bank let go lies half a minute more; one that was sent rolls on the way it was going
         const p = this._bank;
@@ -1180,7 +1214,7 @@ export class Powers {
         // a rewind let go eases off over half a second (over a wide area its look would otherwise be gone at a blow)
         this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       }
-      this.active = -1; this.charge = 0; this._bank = null;
+      this.active = -1; this.charge = 0; this.might = 0; this._bank = null;
     }
     // a storm no longer held (the thumb lifted, or slid, or another power is being cast) lives on by itself; one
     // that had only just begun when the thumb slid was the start of a slide, and is gone
@@ -1239,7 +1273,7 @@ export class Powers {
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
       hole.eventR = 0.6 + 1.9 * clamp(a / 2.5, 0, 1);
-      this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.5), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
+      this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.2), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';
     }
