@@ -6,7 +6,8 @@ let ok = true;
 const check = (name, cond, info) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (info !== undefined ? ' ' + JSON.stringify(info) : '')); if (!cond) ok = false; };
 // one cloud: seed (2, 1) at frame (1500, 900), radius 300, 200 m thick at its middle, a heap, fully standing; base 0
 const seeds = { data: new Float32Array(SEED_COUNT * SEED_FLOATS) };
-const put = (i, j, x, z, r, h, s, base = 0, flat = 0) => { const o = (j * SEED_GRID + i) * SEED_FLOATS; seeds.data.set([x, z, r, h, s, base, flat, 0], o); };
+// (a seed lives in the cell its middle lies in, whatever the grid's size: the i, j given are the cells of the 672 m grid the test was written on)
+const put = (i0, j0, x, z, r, h, s, base = 0, flat = 0, at = null) => { const i = at ? at[0] : Math.floor(x / SEED_CELL), j = at ? at[1] : Math.floor(z / SEED_CELL); const o = (j * SEED_GRID + i) * SEED_FLOATS; seeds.data.set([x, z, r, h, s, base, flat, 0], o); };
 put(2, 1, 1500, 900, 300, 200, 1);
 const base = 800, band = [780, 1060], out = {};
 check('inside its middle', inCloud(seeds, base, 0, 0, 1500, 900, 900));
@@ -59,7 +60,7 @@ check('open sky 10 m under the base, looking up: nothing in the air', !a.on, a);
   let inN = 0, n = 0; for (let a2 = 0; a2 < 6.283; a2 += 0.05) { n++; if (inCloud(seeds, base, 0, 0, 3700 + 430 * Math.cos(a2), 840, 3700 + 430 * Math.sin(a2))) inN++; }
   check('a deck: cloud at its middle', inCloud(seeds, base, 0, 0, 3700, 840, 3700));
   check('a deck 0.86 r out: holes between its domes (some of the ring is cloud, not all)', inN > 0 && inN < 0.9 * n, { share: +(inN / n).toFixed(2) });
-  put(5, 5, 0, 0, 0, 0, 0); }
+  put(5, 5, 0, 0, 0, 0, 0, 0, 0, [Math.floor(3700 / SEED_CELL), Math.floor(3700 / SEED_CELL)]); }
 // no garbage: the same object back, many calls
 let same = true; for (let k = 0; k < 1000; k++) same = same && airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, 1, 0, Infinity, false, out) === out;
 check('one object, rewritten', same);

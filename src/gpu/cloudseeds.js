@@ -24,7 +24,11 @@
 // (engine.skyFx.storms, notes/storm.md "Interface for the clouds"). A storm gathers the seeds under it, stacks them and
 // makes them heavy (in the list above).
 // Everything follows the weather's clock and the powers alone: the same play gives the same sky.
-export const SEED_GRID = 32, SEED_CELL = 672, SEED_PERIOD = SEED_GRID * SEED_CELL;     // 21504 m: the world's width
+// (96 cells of 224 m since 2026-12-06, the owner on build 885: "the clouds are too large and massive": small clouds
+// need more of them, 9216 for the 1024 there were at 32 cells of 672 m; nothing dearer on the GPU, whose seed map
+// looks at the 3 x 3 cells round a spot whatever their size, and as many worked out afresh a step as before: all
+// of them in 72 steps, a second or two, were 8)
+export const SEED_GRID = 96, SEED_CELL = 224, SEED_PERIOD = SEED_GRID * SEED_CELL;     // 21504 m: the world's width
 export const SEED_FLOATS = 8, SEED_COUNT = SEED_GRID * SEED_GRID;
 export const STORM_MAX = 4, STORM_FLOATS = 8;
 // (the storm power's list: slots of LIST_FLOATS numbers: x, z (world m), radius (1e5: the whole map), strength, grown, ...)
@@ -82,8 +86,20 @@ export class CloudSeeds {
     //   to [0] + [1] m) and deckWide[0] to [0] + [1] of a cell in radius: a broken ceiling over the heaps. All at one height, the sky from under it was one flat grey
     //   lid and a flyer 60 m up sat in fog most of the time; now they fly in clear air under the deck, between the
     //   heaps, and from the ground the heaps hang in front of the deck: near, middle and far cloud.
-    this.heapMax = 0.97; this.least = 0.80; this.fill = 0.2; this.deckShare = [0.2, 1.0]; this.wide = [1.1, 0.1]; this.swing = 0.35;
-    this.deckUp = 110; this.deckThick = [60, 60]; this.deckWide = [0.84, 0.2]; this.highShare = 0.5;
+    // (2026-12-06, the owner on build 885, flying low over the desert under one flat beige-grey sheet from the horizon
+    // to the top of the screen: "the clouds are too large and massive now just make them fly 80 meters to 60 meters
+    // off the ground make them slow down and make them denser". The play camera never sees the sky overhead: it sees
+    // the clouds 200 m to 3 km off from the side, and from the side a cloud's HEIGHT hides the gap behind it. With
+    // bodies kilometres wide, hundreds of metres tall and a second level over them, every sight line ended in cloud.
+    // So now: ONE level, no decks; a small cloud of its own in some seven cells of ten whatever the weather (a cloudy
+    // place or hour holds a few more: with nine in ten the prairie's merged into masses again), of two sorts mixed (puffs: the
+    // share that are small puffs; small, big: a puff's and a heap's radius, least + spread x its own number, m; low:
+    // how thick either may be, m, least and most), each solid, with blue between it and the next and over it: a sky
+    // full of small clouds all round, two or three of them within 600 m of the eye whichever way it looks. The
+    // figures of the two-level sky stay as fields, set to nothing: deckShare under any pick, highShare 0.)
+    this.heapMax = 0.75; this.least = 0.65; this.fill = 0.1; this.deckShare = [-1, 0]; this.wide = [1.1, 0.1]; this.swing = 0.35;
+    this.deckUp = 110; this.deckThick = [60, 60]; this.deckWide = [0.84, 0.2]; this.highShare = 0;
+    this.puffs = 0.45; this.small = [80, 20]; this.big = [110, 60]; this.low = [60, 130];
     // breakAt, breakCov, openShare: the BREAKS. Cloud in every cell alike is an overcast from under it, however many
     //   small holes it has: a hole shows its blue only to who stands near it. So the sky is laid out in masses and
     //   breaks (a field of its own, breaks(): streets of cloud with lanes between): in a mass every cell holds cloud;
@@ -106,8 +122,10 @@ export class CloudSeeds {
     //   cover. laneVar is how much a second slow noise (slowL[1] cells across the world) widens and pinches the
     //   lanes: at 0.6 they swell to pools of blue and shut in places, so the sunlit land is patches some kilometres
     //   long that travel with the wind, not rulers' lines from horizon to horizon.
-    this.breakAt = 0.11; this.breakCov = 0.05; this.openShare = 0.12; this.street = [7, 4]; this.bend = 1.8; this.streetN = [52, 80];
-    this.laneVar = 0.6; this.laneOver = 130; this.laneLow = [600, 0.3]; this.slowL = [4, 12];
+    // (With small heaps apart there are no masses to break: openShare 1 fills the lanes as the streets, laneOver past
+    // any reach pushes no heap back, laneLow[1] = 1 lowers none. The field still says where a lane would lie: edgeAt.)
+    this.breakAt = 0.11; this.breakCov = 0.05; this.openShare = 1; this.street = [7, 4]; this.bend = 1.8; this.streetN = [52, 80];
+    this.laneVar = 0.6; this.laneOver = 1e9; this.laneLow = [600, 1]; this.slowL = [4, 12];
     this.all();
   }
 
@@ -170,7 +188,9 @@ export class CloudSeeds {
     // its life: born, grown, dying, over 7 to 15 minutes; each life at another spot of its cell, of another size
     const T = 420 + 480 * seedHash(i, j, 0, 1), ph = this.clock / T + seedHash(i, j, 0, 2), gen = Math.floor(ph), l = ph - gen;
     const life = ss(0, 0.12, l) * (1 - ss(0.86, 1, l));
-    let jx = 0.22 + 0.56 * seedHash(i, j, gen, 3), jz = 0.22 + 0.56 * seedHash(i, j, gen, 4);
+    // (anywhere in its cell but the outer seventh: neighbours come close in twos and threes and leave gaps elsewhere,
+    // loose clumps, not a ruled grid)
+    let jx = 0.14 + 0.72 * seedHash(i, j, gen, 3), jz = 0.14 + 0.72 * seedHash(i, j, gen, 4);
     const size = seedHash(i, j, gen, 5), rank = seedHash(i, j, gen, 6), lump = seedHash(i, j, gen, 9);
     // the weather over it: how cloudy (the place's own cover, the day's cloudiness, the system it lies in), what kind
     const cx = (i + 0.5) * C, cz = (j + 0.5) * C, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
@@ -201,14 +221,15 @@ export class CloudSeeds {
     const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
     // (a deck's seeds stand nearer the middles of their cells and reach into each other: one sheet with a few holes)
     jx += (0.5 - jx) * 0.6 * deck; jz += (0.5 - jz) * 0.6 * deck;
-    const thick = (P.thick || 500);
     // (sizes far apart: small heaps, and big ones that reach into their neighbours, bigger in the cloudier systems;
     // heights of their own, from under half as tall as wide to as tall, taller where the air builds; every third or so
     // of the tall ones a tower)
-    const sz = size * Math.sqrt(size) * (0.55 + 0.45 * mass), wide = this.wide[0] + this.wide[1] * Math.min(cov, 1);
-    const rHeap = C * (0.34 + wide * sz), hHeap = Math.min(thick * (0.22 + 0.5 * sz) * (0.6 + 0.4 * build), rHeap * (0.4 + 0.5 * tall + 0.4 * build));
-    const hTower = 380 + 300 * size * tall;
-    let r = rHeap + (C * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers * (tall > 0.55 ? 1 : 0.35);
+    // (puffs 160 to 200 m across on the map and heaps 220 to 340 m, of which the solid body is the middle two thirds;
+    // from under half as thick as that radius to as thick as it, thicker where the air builds, within `low`: tops
+    // under 200 m over the land. No towers in fair weather: a storm stacks its own, below.)
+    const sort = seedHash(i, j, gen, 14) < this.puffs ? this.small : this.big;
+    const rHeap = sort[0] + sort[1] * size, hHeap = clamp(rHeap * (0.55 + 0.3 * tall + 0.2 * build), this.low[0], this.low[1]);
+    let r = rHeap + (C * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap;
     h = h + (this.deckThick[0] + this.deckThick[1] * size - h) * deck;
     // (beside a lane: pushed back from it across the streets, no further into it than laneOver, and low: see laneVar)
     if (edge < r - this.laneOver && this.laneOver < 1e8) {
@@ -233,9 +254,11 @@ export class CloudSeeds {
       if ((this.burn[q] > 0 || this.gather[q] > 0) && b <= 0 && g <= 0) this.marked--;
       this.burn[q] = b; this.gather[q] = g;
     }
-    let s = on * life;
+    // (a cloud being born or dying is a smaller solid one, not a faint big one: dense at every age)
+    let s = on * ss(0, 0.3, life);
+    r *= 0.6 + 0.4 * life; h *= 0.65 + 0.35 * life;
     s = (s + g * (1 - s)) * (1 - b);                       // gathered cloud stands where the weather had none; what is burnt goes
-    if (g > 0) { h = Math.max(h, 260 + 420 * g); r = Math.max(r, C * (0.34 + 0.2 * g)); }
+    if (g > 0) { h = Math.max(h, 260 + 420 * g); r = Math.max(r, C * (0.75 + 0.4 * g)); }
     s *= 1 + storm;                                        // (heavy: over 1)
     d[o] = (i + clamp(jx + px / C, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C, 0.02, 0.98)) * C;
     d[o + 2] = r; d[o + 3] = h; d[o + 4] = s;
@@ -255,7 +278,8 @@ export class CloudSeeds {
       d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));      // (a storm's own cloud stands anywhere)
     }
     const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
-    d[o + 5] = -(reg - 0.5) * 12 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 10 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
+    // (with the layer's base 70 m over the land, CLOUD_BASE: each cloud's own base 60 to 80 m over its own land)
+    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 12 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
   }
 
   // All of them at once (at the start, after Reset, and when the place's figures change).

@@ -333,7 +333,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let sig = sigC + sigS + sigR;
   if (sig < 1e-6) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
-  let up = exp(-0.35 * odK);
+  // (0.35 until build 885: the small heaps, 60 to 130 m thick, hold a fifth of the depth the masses had, and their
+  // bases came out as white as their tops; counted 1.2, a heap 100 m thick has a grey base and a white crown)
+  let up = exp(-1.2 * odK);
   let Ts = exp(-sig * ds);
   // (the side light goes to what the ray meets first: the mean over this step of what is left of the ray. A skin
   // found from the sample's own water was a layer one cell thick that a step either hit or missed: grain that
@@ -465,7 +467,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     g = carved(f, odK, n, ds, nearEye).x;
     if (cut) { g *= lanes(p.xz); }
     let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    d = smoothstep(0.12 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
+    // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
+    d = smoothstep(0.22 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
     cs = smoothstep(0.0, 0.5, er) * 0.5;
   }

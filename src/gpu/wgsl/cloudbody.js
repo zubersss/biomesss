@@ -1,4 +1,5 @@
 import { SIM_COMMON } from './sim.js';
+import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 // The cloud body: the clouds the player sees ARE this volume (round 5, clouds-new; notes/clouds-new.md).
 //
 // CV, the volume: rgba8unorm 3D, VOL_N x VOL_N x VOL_L cells of VOL_CELL m across (6144 m: the air box's span), laid
@@ -34,11 +35,14 @@ export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
 // ground". At 40 m the tops of tall trees and of low hills brush them, a short climb puts a flyer among them, and from
 // the ground they hang over one's head. Each cloud's own base is a few metres off this and follows its own land:
 // cloudseeds.js.)
-export const CLOUD_BASE = 40;
+// (40 until build 885: "too large and massive ... make them fly 80 meters to 60 meters off the ground": 70 again, and
+// each cloud's own base within 10 m of it.)
+export const CLOUD_BASE = 70;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
 // see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside; 0.10 since
 // build 860 (denser again: a rim 30 m deep is already solid). The body's light toward the sun and the march both use it.
-export const CLOUD_EXT = 0.10;
+// (0.16 since build 885: "make them denser": the small heaps are solid a few metres inside their skin.)
+export const CLOUD_EXT = 0.16;
 // The light goes deeper into a cloud than the eye sees into it: it is scattered forward again and again, so a body is
 // lit some 70 m in from its sun side and grey, not black, a few hundred metres in. The stored depths (toward the sun,
 // from above) are counted with this share of the extinction. Counted with all of it they were full (OD_MAX) within one
@@ -53,7 +57,9 @@ export const CLOUD_NEAR = 0.5;
 // The heaps' lumps (see the body): how far a lump moves the cloud's outline at most (m: the offset is this times a
 // number within +-0.5, mostly within +-0.25), and how much it raises or lowers the top (a share of its height, times
 // the difference of two such numbers; never over +22 %, which the engine adds to the band it marches: LUMP_HIGH).
-export const LUMP_WARP = 260, LUMP_TOP = '0.9', LUMP_HIGH = 1.22;
+// (260 m until build 885, when the heaps were kilometres wide: on heaps 200 to 300 m across that much joined each
+// to its neighbours, long banks again; 80 m keeps each its own body, lumpy all the same)
+export const LUMP_WARP = 80, LUMP_TOP = '0.9', LUMP_HIGH = 1.22;
 
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
@@ -78,7 +84,7 @@ ${CP_STRUCT}
 @group(1) @binding(0) var oM : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(1) var<storage, read_write> seeds : array<vec4f>;
 @group(1) @binding(2) var<storage, read_write> CP : CloudP;
-const SG = 32; const SC = 672.0; const SP = 21504.0;
+const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let N = i32(textureDimensions(oM).x);
   // (a quarter of its rows each frame: the work spread evenly)
@@ -242,7 +248,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
   let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y;
-  var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y)) * (1.0 - ed.x);
+  // (a firm base and a firm top: a small heap 70 to 130 m thick that faded over 34 m below and 50 m above was a haze)
+  var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 12.0, y) * (1.0 - smoothstep(top - 26.0, top + 4.0, y)) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);

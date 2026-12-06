@@ -1,0 +1,110 @@
+# Clouds: small, separate, dense, 60 to 80 m up, slow (2026-12-06)
+
+The owner on build 885 (a phone screenshot of the desert, flying low, the whole sky one beige-grey sheet): "The clouds
+are too large and massive now just make them fly 80 meters to 60 meters off the ground make them slow down and make
+them denser with a lot more particle physics like 10x I want them to interact with the wind if pushed against or
+pulled with I want gravity to gather them and turn them into a dark thunder cloud and all the other powers to interact
+with them in some way".
+
+Three steps, each its own commit. This file is the record of all three; NOTES.md has the dated section.
+
+## Step A: the look
+
+Pictures (all at `&clouds=3`, the phone's lowest cloud level), in `notes/clouds-small/`:
+- `desert-f60-before-after.jpg`: the owner's screenshot reproduced on build 885 (flying 60 m over where the desert
+  opens: inside the lid, all white) and the same view now.
+- `desert-play-before-after.jpg`: the play camera on the ground there.
+- `desert-f150-before-after.jpg`: flying 150 m up, level camera.
+- `desert-under-turning.jpg`: from directly under a cloud, and flying at 60 m with the camera turning.
+- `desert-views.jpg`, `prairie-views.jpg`, `snow-views.jpg`: the play camera on the ground and flying at 30, 60 and
+  100 m in each place (the snow's four were taken a minute before the last change of the count, which changes the
+  snow's count by under a twentieth).
+
+Why build 885 was a lid (the coordinator's reckoning, checked with the pictures): the play camera looks 0.22 rad
+down and shows only the lowest 18 degrees of the sky (a level camera 30), so the clouds seen are those 200 m to 3 km
+away, from the side. Bodies kilometres wide and hundreds of metres tall on two levels, bases 25 to 50 m up, covered
+every such sight line whatever the lanes did, and from under a body its base reached from edge to edge.
+
+What changed, and where:
+
+| what | build 885 | now | where |
+|---|---|---|---|
+| seeds over the world's wrap | 32 x 32, cells of 672 m | 96 x 96, cells of 224 m | `gpu/cloudseeds.js` SEED_GRID, SEED_CELL |
+| a cloud's radius on the map | 230 to about 1000 m | two sorts mixed: puffs 80 to 100 m (45 % of them), heaps 110 to 170 m; the solid body is the middle two thirds (110 to 240 m across) | `puffs`, `small`, `big` |
+| its thickness | up to 360 m, towers 380 to 680 m, and a second level of decks 80 to 140 m higher | 60 to 130 m, one level, no decks, no towers in fair weather | `low`, `deckShare`, `highShare` |
+| cells that hold a cloud | 0.8 + 0.2 x cover in the streets, 0.12 of that in the lanes | 0.65 + 0.1 x cover, at most 0.75: about seven in ten in every place (0.45 + 0.4 x cover gave the prairie nine in ten: 48 % of its sky covered, the clouds joined into masses) | `least`, `fill`, `heapMax` |
+| where in its cell | the middle 56 % each way | anywhere but the outer seventh (loose clumps of two to four, gaps elsewhere) | `one()` |
+| the layer's base over the land | 40 m (each cloud 25 to 50), the desert's 10 m higher, the snow's 8 m lower | 70 m in every place (each cloud's own 60 to 80 over its own land) | `wgsl/cloudbody.js` CLOUD_BASE, `engine._cloudBody` |
+| extinction per metre | 0.10 | 0.16 (solid a few metres inside the skin) | CLOUD_EXT |
+| the lumps' reach | 260 m | 80 m (260 m joined clouds this small into banks) | LUMP_WARP |
+| the body's base and top | fade over 34 m and 50 m | over 20 m and 30 m (firm) | CLOUD_BODY's target |
+| the veil outside a body's skin | density from a fill of 0.12 | from 0.22 (a firmer outline) | `wgsl/clouds.js` bandStep |
+| light from above inside a body | exp(-0.35 depth) | exp(-1.2 depth): a cloud 100 m thick has a grey base | `wgsl/clouds.js` shadeR `up` |
+| drift | wind x 1.6 + 1.5 m/s | three tenths of that | `gpu/engine.js` CLOUD_DRIFT |
+
+The seed map's column formula is unchanged (the air aim's mirror in `game/airaim.js` reads the grid's size from
+`cloudseeds.js`, as the seed map's shader now does). The work per step of the simulation is the same: 128 seeds
+worked out afresh a step (ROUND), so a round of all 9216 takes 72 steps, was 8; the seed map still looks at 9 cells
+a texel. `all()` (at the start, at Reset) takes 7 to 40 ms for 9216 seeds, was about a ninth of that.
+
+Left of the old sky and inert now: the streets and lanes (`breakAt`, `street`, `laneOver`, `laneLow`; `edgeAt` still
+answers), the decks (`deckShare` under 0), the upper level (`highShare` 0). The place's own figures in `main.js`
+(cover, type, follow, clock0) are as they were; its `base` is no longer read.
+
+Figures (one run each on the shared rig at `&clouds=3`, `tools/tests/cloud-sweep.js`; "covered" is the share of the
+columns of the near sky that hold cloud, "sun" the mean share of the sun's light on the ground there):
+
+| | build 885 | now |
+|---|---|---|
+| desert: covered, sun | 48.4 %, 0.46 | 33.1 %, 0.44 |
+| prairie: covered, sun | (not taken) | 41.3 %, 0.40 |
+| snow: covered, sun | (not taken) | 20.7 %, 0.69 (no cloud stands over its mountains) |
+| drift in the desert's wind of 6.7 m/s | 12.2 m/s | 3.7 m/s |
+| drift in the prairie's wind of 6.0 m/s, the snow's of 5.0 m/s | 11.1, 9.4 m/s | 3.3, 2.8 m/s |
+| desert, play camera: march / seed map / body / history, ms on the software GPU | 45.5 / 6.0 / 80.7 / 26.6 | 48.0 / 5.3 / 84.1 / 32.6 |
+| desert, flying at 60 m | 68.6 / 8.2 / 118.7 / 40.2 | 34.5 / 3.1 / 44.0 / 14.9 |
+| desert, flying at 150 m | 118.6 / 9.9 / 134.7 / 43.8 | 39.2 / 3.0 / 42.9 / 16.3 |
+
+(The cost figures are one run each with other builders' runs on the same four processors, so they are no finer
+than a third either way; the stages are the same code with the same steps a ray, and nothing was added to a frame.
+Inside build 885's lid a flyer's rays marched cloud all the way, which is why its flying figures are the dearer.)
+Checks at this commit: every unit test passes (the air aim's mirror among them); the bare device (WebGPU's
+guaranteed minimums) reports 0 errors. Not run for this commit by its builder: `tools/tests/storm.js`, the
+benchmark's three rehearsals (the coordinator runs them on the merged build).
+
+What it is not: a cloud is still a soft thing at arm's length (the volume's cells are 48 m, the seed map's texels
+84 m: a body under 200 m across has few of them; a puff under 150 m across would be a faint blot, so there are
+none). Toward the horizon the clouds stand behind one another and read as a band with a lumpy top: with bases at
+70 m that is what a field of them looks like from the ground. A flyer at 60 to 80 m is at the bases' height and
+sees them edge on; one that flies right under a base sees a wide soft belly. And each cloud stands 60 to 80 m over
+ITS OWN land: from a high standpoint (the plateau the desert opens on, some tens of metres over the oasis) the
+clouds over the low ground ahead are at eye level and stand behind one another as a bank, with blue above; from the
+prairie's flat ground they are overhead and apart.
+
+## Steps B and C (waiting: the owner put the powers first, 2026-12-06 17:50)
+
+Designed and partly written, not in the game. What a later builder starts from:
+
+- **B, the clouds as bodies.** A seed a power takes hold of leaves the grid (its cell stands empty) and becomes one
+  of up to 48 free bodies kept after the grid's seeds in the same buffer. The seed map's shader looks at them in one
+  more loop whose count is a uniform (the free float `cp[39]`: no turn of the loop while there are none, so an idle
+  frame costs what it does now), and the body volume follows its target within 0.6 s while any body moves (the same
+  float's half) where it otherwise takes 18 s to grow and a minute to fade: that is what lets a cloud be seen to
+  move. The bodies are stepped on the CPU from a short list of forces read off the powers' brushes (kind, mode,
+  strength, place: a stream of wind, a whirl, the Gather, the hole, a Slam's burst, a Crush, a Lift): pushed and
+  pulled, wound into a ring by a whirl and down a tornado's rope, drawn in from a kilometre by a Gather at the full,
+  swallowed by the hole. Let go, a body coasts two seconds, comes to rest, stands 75 s, thins and its seed returns.
+  The Gather's bodies merge at the point into ONE thunderhead (wider, taller and heavier with every cloud taken:
+  radius 110 + 58 sqrt(n) to 430 m, height 90 + 24 n to 800 m), which lives 30 to 110 s after the hold; its rain
+  goes through the powers' wide-weather slot and its bolts are the powers' own strikes.
+- **B, cloud stuff as particles** (the owner's "a lot more particle physics like 10x" means the game's visible
+  particles). The game's particle stage cannot carry a cloud kind cheaply: its particles are born within some 64 m
+  of the eye from what the ground's fields hold there and are centimetres across; cloud stuff is born at clouds 70 m
+  up and a kilometre off and is ten metres across. So: wisps of their own, stepped on the CPU with the bodies' forces
+  (up to 1400, 1000, 700, 450 by the cloud level), drawn as soft cards by one small pipeline after the game's
+  particles; none while no cloud is being moved.
+- **C, one clear thing for every other power**, on the brushes and pulses, most used first: fire burns a cloud away
+  from the hit outward with a glowing rim; water swells one dark until it rains; ice makes a snow cloud; lightning
+  jumps between near clouds; mist breeds new small clouds; bloom opens them for sun and a rainbow shower; time
+  stops, slows, speeds and rewinds their motion; space sends one through a portal; the Sword cuts one in two halves
+  that drift apart.

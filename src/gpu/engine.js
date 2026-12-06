@@ -42,6 +42,7 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // (FAR_STEPS 6, 5, 4, 3 for 8, 6, 5, 4: the far sky is columns of the seed map, lit as a whole, and with cloud in
 // nearly every column a ray is used up in its first far step or two.)
 export const VOL_STEPS = [15, 12, 10, 8], FAR_STEPS = [6, 5, 4, 3];
+const CLOUD_DRIFT = 0.3;   // (the clouds' drift against the pace it had until build 885: see _skyPowers)
 const VOL_FRESH = 20;      // (steps of the simulation the body is set afresh for, see _cloudBody)
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
@@ -849,11 +850,12 @@ export class Engine {
       if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
       sd.dirty0 = sd.dirty1 = 0;
     }
-    // (the place's own figure moves its base a little: the desert's higher, the snow's lower)
+    // (the place's own figure moved its base a little until build 885, the desert's 10 m higher, the snow's 8 m
+    // lower: "80 meters to 60 meters off the ground" is for every place, so the layer's base is CLOUD_BASE in all)
     // (the volume's floor: under the clouds' ground by as much as the place's low land needs, so that the clouds that
     // follow its valleys down have layers to stand in)
     const under = cl.under || VOL_UNDER;
-    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - under;
+    const gm = this.groundMean, base = gm + this.cloudBaseM, y0 = gm - under;
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
     cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this.sim.steps < this._volFresh ? 1 : 0;
@@ -1060,10 +1062,12 @@ export class Engine {
   // left s, held, whole map, rain, kind). fx.storm (frame uniforms 400..403) is the one that counts most for the eye
   // (the whole map's; else the one being held; else the strongest and nearest), or the sky's one rain call: x, z world
   // m, the radius of its cloud, how far grown 0..1 (the readers of the clouds' shadow dip the band's floor under it).
+  // (CLOUD_DRIFT: the clouds drift at three tenths of the pace they had until build 885, "make them slow down": in
+  // a wind of 5 m/s at 2.9 m/s, was 9.5)
   _skyPowers(world) {
     const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm, dt = world.dt || 1 / 30;
     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
-    const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5;
+    const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = (Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5) * CLOUD_DRIFT;
     const dr = this.cloudDrift;
     // (kept whole, in doubles: each noise that reads it gets it reduced by its own tile, see _skyUniforms; wrapped at
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)
