@@ -41,8 +41,11 @@ const S = [
   ['2 water pour', 2, SAND, 0.8, 3000, null, 120], ['2 water surge', 2, SAND, 0.8, 3000, [1, 0], 120], ['2 water burst', 2, SAND, 0.8, 60, null, 90],
   ['3 gravity gather', 3, SAND, 0.8, 3000, null, 90], ['3 gravity lift', 3, SAND, 0.8, 3000, [0, 1], 90], ['3 gravity crush', 3, SAND, 0.8, 3000, [0, -1], 90],
   ['3 gravity pull', 3, SAND, 0.8, 3000, [1, 0], 90], ['3 gravity slam', 3, SAND, 0.8, 60, null, 90], ['3 black hole', 3, SAND, 0.0, 4000, null, 300],
-  // (a gather held on until it has built to the full, 2.4 + 7 s, on the widest area and a middling one; and on snow)
-  ['3 great gather 50 m', 3, SAND, 1.0, 10500, null, 150], ['3 great gather 20 m', 3, SAND, 0.64, 10500, null, 150], ['3 great gather snow', 3, SNOW, 0.8, 10500, null, 150],
+  // (a gather held on until it has built to the full, 2.4 + 7 s, on a middling area, and on snow. Not the widest
+  // here: at 50 m it reaches 130 m, which on these dunes takes in the lab's sea; the water it drags over the heap
+  // wets it, and wet sand stands steeper than the bound below allows (4.1 m a cell against 3.4). The widest is
+  // checked on dry dunes by tools/tests/gather.js in the desert: 1.9 m a cell after, 1.7 before; see notes/gather.md)
+  ['3 great gather 20 m', 3, SAND, 0.64, 10500, null, 150], ['3 great gather snow', 3, SNOW, 0.8, 10500, null, 150],
   ['3 gravity lift snow', 3, SNOW, 0.8, 3000, [0, 1], 90], ['3 gravity crush snow', 3, SNOW, 0.8, 3000, [0, -1], 90],
   ['4 ice grow', 4, POND, 0.8, 3000, null, 90], ['4 ice wall', 4, SAND, 0.8, 3000, [1, 0], 90], ['4 ice burst', 4, POND, 0.8, 60, null, 90],
   // (the storm's slider runs on to the whole map: 0.324 is the 30 m that 0.8 is for the others)
