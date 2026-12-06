@@ -30,8 +30,14 @@ var canFullscreen = () => {
   if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return false;
   return (document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? true) !== false;
 };
+var swipeMode = () => document.documentElement.classList.contains("swipe");
+function barsShowing() {
+  if (!swipeMode()) return false;
+  const tall = ($("lvh") || {}).offsetHeight || 0;
+  return (window.scrollY || 0) < 4 || tall > 0 && tall - innerHeight > 8;
+}
 function screenMode() {
-  const mode = fsElement() ? "full screen" : isStandalone() ? "home-screen app" : canFullscreen() ? "browser page (full screen at the next tap)" : "browser page (no full screen here)";
+  const mode = fsElement() ? "full screen" : isStandalone() ? "home-screen app" : canFullscreen() ? "browser page (full screen at the next tap)" : swipeMode() ? "Safari page, its bars " + (barsShowing() ? "showing" : "away") : "browser page (no full screen here)";
   let safe = "0 0 0 0";
   try {
     const c = getComputedStyle($("safe"));
@@ -62,7 +68,7 @@ var Shell = class {
     };
     for (const n of ["pointerup", "touchend", "click"]) document.addEventListener(n, ask, true);
     this._fsTip();
-    for (const n of ["fullscreenchange", "webkitfullscreenchange", "resize"]) addEventListener(n, () => this._fsTip());
+    for (const n of ["fullscreenchange", "webkitfullscreenchange", "resize", "scroll", "orientationchange"]) addEventListener(n, () => this._fsTip(), { passive: true });
     $("menuBtn").addEventListener("click", () => this.openMenu(true));
     $("ver").addEventListener("click", () => this.setMeter(!this.meterOn));
     $("menu").addEventListener("click", (e) => {
@@ -226,16 +232,16 @@ var Shell = class {
     };
     return this._fsAsking = go();
   }
-  // The iPhone's Safari cannot be asked for the whole screen: say, on the start screen, how to get it (once the game
-  // is opened from the home screen this never shows).
+  // The iPhone's Safari cannot be asked for the whole screen: while its bars are showing, the start screen and the
+  // pause menu say the one thing that puts them away.
   _fsTip() {
-    const el = $("fsTip");
-    if (!el) return;
-    const need = this.fullscreen && !canFullscreen() && !isStandalone();
-    if (need && !el.firstChild) {
-      el.innerHTML = IS_IOS ? "<b>For full screen on the iPhone:</b> tap Share (the square with the arrow; it may be under the <b>\xB7\xB7\xB7</b> button), choose <b>Add to Home Screen</b>, then open <b>Biomes</b> from its new icon and turn the phone sideways." : "<b>For full screen:</b> add this page to the home screen from the browser's menu, then open <b>Biomes</b> from its new icon.";
+    const need = this.fullscreen && barsShowing();
+    for (const id of ["fsTip", "menuTip"]) {
+      const el = $(id);
+      if (!el) continue;
+      if (need && !el.firstChild) el.textContent = "\u2191 Swipe up for full screen";
+      el.style.display = need ? "block" : "none";
     }
-    el.style.display = need ? "block" : "none";
     if (IS_IOS) {
       const r = $("rotate");
       if (r && !r.dataset.ios) {
@@ -4648,7 +4654,7 @@ var TouchControls = class {
     } catch (e2) {
     }
     this.safe = { l: iL, t: iT, r: iR, b: iB };
-    const s = Math.min(1.25, Math.max(0.8, (H - iT - iB) / 330));
+    const s = Math.min(1.25, Math.max(0.8, (H - iB) / 330));
     const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
     const px = W - iR - 20 * s - rPad, py = H - iB - 16 * s - rPad;
     this.buttons.length = 0;
