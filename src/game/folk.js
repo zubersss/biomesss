@@ -737,9 +737,13 @@ export class Folk {
   // ---- villages come to life near the player and are put away far from it
   _villages(player, sim) {
     const [ox, oz] = this.origin, map = this.map;
+    let quarter = false;
     for (const v of this.villages) {
       const x = v.x - ox, z = v.z - oz, d = hyp(x - player.x, z - player.z);
       if (!v.on && !v.none && d < NEAR && map.inside(x, z, 90)) {
+        // (the city's quarters come into reach all but together: one wakes a frame, so that its hundred and more
+        // houses are not all stood up in the same one)
+        if (v.quarter !== undefined) { if (quarter) continue; quarter = true; }
         // (the coarse world cannot tell a frozen lake from snow on the land: a village found standing on lake ice
         // moves to firm ground near by, once, the same way each time; with none near, there is no village there)
         if (!v.firm) {
@@ -1726,7 +1730,9 @@ export class Folk {
       }
     }
     draw.nCreatures = n;
-    draw.poseMost = this.city && this.city.on ? this.city.poses : 0;      // (how many figures may be posed afresh in a frame: the city's valve; 0: as many as there are)
+    // (the city: how many figures may be posed afresh in a frame, 0: as many as there are; and the governor's far knob,
+    // which draws people less far when the phone is short of time, takes the crowd down as many rungs)
+    if (this.city) { draw.poseMost = this.city.on ? this.city.poses : 0; this.city.asked(draw.engine ? draw.engine.farFolk : 0); } else draw.poseMost = 0;
     let m = 0; const H = draw.houses;
     if (this.enabled) for (const h of this.houses) {
       if (m >= MAX_HOUSES) break;

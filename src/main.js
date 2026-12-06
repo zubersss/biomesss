@@ -51,7 +51,7 @@ const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pul
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const SKY = 1400;                 // a flyer goes no higher than this over the sea (or over 0 m on a map without one)
-let pilot = null, flown = false;
+let pilot = null, flown = false, cityTold = false;      // (cityTold: the word about the city has been said, once a visit to the page)
 let folk = null, hurtSeen = 0;          // the people, animals and villages; how red the screen's rim is from a blow  // the quick check's flight flies itself; whether the player has flown yet
 const devils = [{ life: 0, wait: 5, x: 0, z: 0, s: 0, T: 1, wob: 0 }, { life: 0, wait: 16, x: 0, z: 0, s: 0, T: 1, wob: 0 }];
 // The weather turns: over minutes the wind strengthens and slackens and veers a little, and every five minutes or so
@@ -348,7 +348,7 @@ async function play(placeId) {
     shell.loaded(); shell.inGame(true); touch.layout();
     if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
     // (once, as play starts where there is a city: that it is there, and which way)
-    if (!bench && folk && folk.city && !far) setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000);
+    if (!bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
     if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 30000); }
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);

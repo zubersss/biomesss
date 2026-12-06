@@ -416,7 +416,9 @@ export function generate(v, seed, progress, info) {
       tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
       paint[k * 4] = Math.round(255 * Math.min(1, rock)); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
       if (cityBuilt > 0 && water <= 0) paint[k * 4 + 2] = Math.round(255 * 0.82 * cityBuilt);
-      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)));
+      // (the built ground is not green at all: a house's timber is fuel in the soil where it stands, and the ground
+      // draws fuel as turf, green by this paint. A village's trodden yard hides that; a town's rows have none.)
+      paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, giant * 0.95)) * (1 - cityBuilt));
   };
   for (let j = 0; j < n; j++) {
     const z = Z0 + (j + 0.5) * cell, jm = j > 0 ? j - 1 : j, jp = j < n - 1 ? j + 1 : j;

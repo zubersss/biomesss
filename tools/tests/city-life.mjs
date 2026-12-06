@@ -157,6 +157,9 @@ run(300);
 const c3 = F.count().city;
 console.log(`a minute under budget: rung ${L3}, crowd ${c3.crowd} (with ${c3.awake} fully awake; ${F.creatures.length} creatures in all, ${F.freeSlots.length} slots free)`);
 check(L3 === 0 && c3.crowd + c3.awake >= 170, 'under budget the streets fill again (after the fire and the gale more of them are awake: the town is alarmed)');
+// (and the governor's far knob: two steps nearer, the crowd two rungs down)
+C.asked(2); const capFar = C.capCrowd; C.asked(0);
+check(capFar === 56 && C.capCrowd === 136, 'the governor\'s far knob takes the crowd down with it (' + capFar + ', then ' + C.capCrowd + ')');
 
 // ---- away: the city sleeps and frees its slots (its quarters sleep as villages do, 1500 m from the player)
 put(...at(-1800, 0)); run(120);

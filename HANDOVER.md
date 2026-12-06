@@ -2,6 +2,15 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## NOW (2026-12-06, the city): step 1 of four stands; steps 2 to 4 are to do
+- The owner: "add a city with a lot more people in it deeper in the map make sure you plan out the city and the
+  interactive nature of it make it seem alive". The plan is `notes/city-plan.md`, the record `notes/city.md` (and
+  NOTES.md's last section). Step 1 (the city stands: the site, 126 pieces in village shapes, streets, fields, a road
+  from the start, up to about 200 people, most of them a cheap crowd) is built; open `?place=prairie&at=city` (the
+  bluff above it) or `&at=square`. Its code is `src/game/city.js`; each quarter is a village to the folk's code.
+- Next: step 2 (it lives: clock, jobs, scenes, sound), 3 (it answers the powers as a town), 4 (its own buildings: the
+  one new shader, last). Nothing of it has run on the phone yet: the crowd's size is the valve (`CityLife`'s ladder).
+
 ## IN FLIGHT (2026-12-06 ~02:50 UTC): clouds here, grass and Gather in two helper sessions
 - The owner: "Keep working on the grass there's a tuft of grass that follows you around ... visible ... up to 200
   meters ... work on the gather it should gather more things ... pull down and gather clouds as well ... keep working

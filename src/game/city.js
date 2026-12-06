@@ -121,8 +121,9 @@ export function planCity(site, seed) {
   // ---- the common, west of the West Gate: the fairground (tents on trodden ground), barns, the flock's pasture; the
   // way out west goes through it
   path(0, -165, 0, -390, 3.4);
-  ground(-44, -250, 26, 26, F_YARD); taken.push({ a: -44, b: -250, ea: 30, eb: 30 });
+  ground(-44, -250, 26, 26, F_YARD);
   for (const [a, b] of [[-52, -240], [-38, -262], [-30, -243]]) piece(5, a, b, 0, 4.8, 4.8, 2.6, { what: 'fair', onStreet: true });
+  taken.push({ a: -44, b: -250, ea: 30, eb: 30 });                    // (after its tents: `taken` keeps pieces off as well as fields)
   piece(3, 26, -232, 2, 10, 13, 4.6, { what: 'barn' }); piece(3, 26, -258, 2, 9.5, 12, 4.4, { what: 'barn' });
   const pasture = ground(62, -318, 30, 42, F_PASTURE); taken.push({ a: 62, b: -318, ea: 34, eb: 46 }, { a: 26, b: -245, ea: 12, eb: 26 });
 
@@ -181,9 +182,10 @@ export function planCity(site, seed) {
   const edgeOf = new Int16Array(n * n).fill(-1);
   let weight = 0;
   edges.forEach((e, k) => { edgeOf[e.i * n + e.j] = k; edgeOf[e.j * n + e.i] = k; const A = nodes[e.i], B = nodes[e.j]; e.ax = A.x; e.az = A.z; e.dx = (B.x - A.x) / e.len; e.dz = (B.z - A.z) / e.len; e.weight = e.len * (e.busy >= 3 ? 5 : e.busy >= 2 ? 3.5 : e.busy); weight += e.weight; });
-
+  // ---- each quarter's share, in metres from its middle (firm: it stands where it is planned; a village may be moved
+  // to firm ground as it first wakes, see folk.js, and a quarter moved alone would tear the streets)
   // ---- each quarter's share, in metres from its middle
-  const Q = QUARTERS.map(([name, a, b], i) => { const [x, z] = P(a, b); return { id: 'city' + i, name, x, z, a, b, seed: (Math.imul(seed | 0, 131) + i * 7717 + 99991) >>> 0, size: 2, plan: 'city', dir: yawA, quarter: i,
+  const Q = QUARTERS.map(([name, a, b], i) => { const [x, z] = P(a, b); return { id: 'city' + i, name, x, z, a, b, seed: (Math.imul(seed | 0, 131) + i * 7717 + 99991) >>> 0, size: 2, plan: 'city', dir: yawA, quarter: i, firm: true,
     lay: { houses: [], fields: [], paths: [], fences: [], fenceAll: [], pasture: null } }; });
   const nearest = (a, b) => { let best = Q[0], bd = 1e9; for (const q of Q) { const d = Math.hypot(q.a - a, q.b - b); if (d < bd) { bd = d; best = q; } } return best; };
   for (const h of pieces) { const q = nearest(h.a, h.b); h.x -= q.x; h.z -= q.z; q.lay.houses.push(h); }
@@ -235,7 +237,9 @@ export function cityStart(placeId, at, worldSize = 21504, step = 384, windowSize
 //
 // The valve: the city's risk on a phone is the page's own time, which the governor does not steer on. The folk's
 // step is timed here; when it runs over its share the caps step down a rung (the crowd 136, 86, 56, 16; then the
-// figures posed in a frame 48, 32, 24; last the awake 64, 48, 32), and up again when there is room.
+// figures posed in a frame 48, 32, 24; last the awake 64, 48, 32), and up again when there is room. And when the
+// governor has drawn people less far for want of the graphics chip's time (its far knob, 0 to 2), the crowd is at
+// least that many rungs down: the people it would have drawn are not there to be stepped either.
 const LADDER = [[136, 48, 64], [86, 48, 64], [56, 48, 64], [16, 48, 64], [16, 32, 64], [16, 24, 64], [16, 24, 48], [16, 24, 32]];
 const OVER = 1.6, UNDER = 0.9;             // ms of the folk's step: over this for a while, a rung down; under, up
 const IN = 70, OUT = 90;                   // m from the player: nearer, a walker wakes; further, it is crowd again
@@ -249,8 +253,8 @@ export class CityLife {
     this.folk = folk; this.plan = plan; this.on = false;
     this.people = [];                              // its creatures, awake and crowd
     this.level = 0; this.capCrowd = LADDER[0][0]; this.poses = LADDER[0][1]; this.capAwake = LADDER[0][2];
-    this.valve = true; this.ms = 0; this._hot = 0; this._cool = 0; this._t = 0;
-    this.awake = 0; this.crowd = 0; this._timeOn = false; this._frame = 0;
+    this.valve = true; this.ms = 0; this._hot = 0; this._cool = 0; this._t = 0; this.ask = 0;
+    this.awake = 0; this.crowd = 0; this._timeOn = false; this._frame = 0; this._fresh = 0;
     const n = plan.nodes.length; this.nx = new Float32Array(n); this.nz = new Float32Array(n);
     this.place();
   }
@@ -259,7 +263,9 @@ export class CityLife {
   // whether a spot (window m) lies within r of the town's middle
   near(x, z, r) { const [ox, oz] = this.folk.origin; return hyp(this.plan.x - ox - x, this.plan.z - oz - z) < r; }
   clear() { this.people.length = 0; this.on = false; this.awake = 0; this.crowd = 0; }
-  _set() { const L = LADDER[this.level]; this.capCrowd = L[0]; this.poses = L[1]; this.capAwake = L[2]; }
+  _set() { const L = LADDER[Math.max(this.level, this.ask)]; this.capCrowd = L[0]; this.poses = L[1]; this.capAwake = L[2]; }
+  // the governor's far knob as it stands (0, 1 or 2 steps nearer)
+  asked(far) { const a = far > 1.5 ? 2 : far > 0.5 ? 1 : 0; if (a !== this.ask) { this.ask = a; this._set(); } }
   // the folk's step took `ms` this frame
   clock(ms, dt) {
     this.ms += (ms - this.ms) * 0.06;
@@ -276,12 +282,12 @@ export class CityLife {
     const f = this.folk, map = f.map, P = this.plan, pl = ctx.player, [ox, oz] = f.origin;
     const cx = P.x - ox, cz = P.z - oz, d = hyp(cx - pl.x, cz - pl.z);
     this._frame++;
-    if (!this.on) { if (d < CITY_ON && map.inside(cx, cz, 300)) { this.on = true; this._t = 0; } else return; }
+    if (!this.on) { if (d < CITY_ON && map.inside(cx, cz, 300)) { this.on = true; this._t = 0; this._fresh = 9; } else return; }
     else if (d > CITY_OFF || !map.inside(cx, cz, 240)) { for (const c of this.people) c.gone = true; this.clear(); return; }
     // (is time bent anywhere: only then is each walker asked how time runs where it stands)
     { const b = ctx.powers.b; let on = false; for (let k = 0; k < 8; k++) if (b[k * 12 + 3] === 16 && b[k * 12 + 6] > 0) on = true; this._timeOn = on; }
     this._t -= dt; if (this._t > 0) return;
-    this._t = 0.25;
+    this._t = 0.25; if (this._fresh > 0) this._fresh--;
     const A = this.people; let k = 0;
     for (const c of A) if (!c.gone) { c.pd = hyp(c.x - pl.x, c.z - pl.z); A[k++] = c; }
     A.length = k;
@@ -308,7 +314,9 @@ export class CityLife {
     let pick = rnd() * P.weight, k = 0; while (k < E.length - 1 && (pick -= E[k].weight) > 0) k++;
     const e = E[k], t = rnd() * e.len, dir = rnd() < 0.5 ? 1 : -1, lane = rnd() < 0.5 ? 0 : 1;
     const x = this.nx[e.i] + e.dx * t, z = this.nz[e.i] + e.dz * t;
-    if (!f.map.inside(x, z, 60) || hyp(x - pl.x, z - pl.z) < 45) return false;
+    // (not under the player's eyes: 45 m off at the least; but as the town first fills, its people were there already, so
+    // then anywhere but on top of the player, or a game opened on the square would stand in an empty ring)
+    if (!f.map.inside(x, z, 60) || hyp(x - pl.x, z - pl.z) < (this._fresh > 0 ? 9 : 45)) return false;
     const u = rnd(), kind = u < 0.74 ? 0 : u < 0.91 ? 1 : u < 0.97 ? 2 : 3;          // a villager, a child, a guard with a spear, an archer
     const c = f._spawn(kind, x, z, { village: P.quarters[0] });
     if (!c) return false;

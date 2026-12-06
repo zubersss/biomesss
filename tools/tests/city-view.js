@@ -65,7 +65,8 @@ if (near.length) {
   out.awake = F.villages.filter(v => v.quarter !== undefined && v.on).length;
   if (only.includes('up300')) await pic('up300', ...at(-430, -120), ...sq, 0.62, 300, 12, 6);
   if (only.includes('up120')) await pic('up120', ...at(-210, 60), ...sq, 0.5, 120, 12, 6);
-  if (only.includes('square')) await pic('square', ...at(-30, 4), ...at(40, -4), 0.06, 0, 5, 30);
+  // (from the square's south-east corner, between the stalls, toward the hall and its tower)
+  if (only.includes('square')) await pic('square', ...at(24, 3), ...at(-38, -24), 0.05, 0, 5, 30);
   if (only.includes('street')) await pic('street', ...at(-150, 2), ...at(0, 0), 0.05, 0, 5, 30);
   if (only.includes('lane')) await pic('lane', ...at(-100, -46), ...at(60, -46), 0.07, 0, 5, 30);
   if (only.includes('quay')) await pic('quay', ...at(150, 30), ...at(215, -30), 0.07, 0, 5, 30);
