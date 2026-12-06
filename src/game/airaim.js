@@ -10,6 +10,11 @@
 import { SEED_GRID, SEED_CELL, SEED_PERIOD, SEED_FLOATS } from '../gpu/cloudseeds.js';
 
 export const AIR_REACH = 2500;       // m along the ray: how far an aim in the air may be
+// An aim in the air nearer than this is none (m), and the eye inside a seed's cloud aims at no cloud at all. The seeds
+// know nothing of the land, and their domes are wider than the cloud the body grows in them: standing on high ground
+// or flying low among the clouds (they stand 70 m over the land now), the eye is "in a cloud" where none shows, the
+// point came out on the eye itself, and the held powers then went to the sky alone and no longer reached the ground.
+export const AIR_NEAR = 40;
 const MIN_S = 0.1, STEP = 30;        // a seed counts as cloud where this much of it stands; the march's step (m)
 const mod = (a, m) => a - Math.floor(a / m) * m;
 
@@ -46,7 +51,8 @@ export function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit,
     const a = (band[0] - ey) / dy, b = (band[1] - ey) / dy;
     t0 = Math.max(0, Math.min(a, b)); t1 = Math.min(lim, Math.max(a, b));
   }
-  if (t1 > t0) {
+  if (t0 < AIR_NEAR) t0 = AIR_NEAR;
+  if (t1 > t0 && !inCloud(seeds, base, ox, oz, ex, ey, ez)) {
     let prev = t0, hit = -1;
     for (let t = t0; t <= t1; t += STEP) {
       if (inCloud(seeds, base, ox, oz, ex + dx * t, ey + dy * t, ez + dz * t)) { hit = t; break; }
@@ -62,7 +68,7 @@ export function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit,
   // open sky above: where the ray meets the clouds' base
   if (!groundHit && dy > 0.02) {
     const t = (base - ey) / dy;
-    if (t > 0 && t <= AIR_REACH) { out.on = true; out.dist = t; out.x = ex + dx * t; out.y = base; out.z = ez + dz * t; }
+    if (t >= AIR_NEAR && t <= AIR_REACH) { out.on = true; out.dist = t; out.x = ex + dx * t; out.y = base; out.z = ez + dz * t; }
   }
   return out;
 }

@@ -22,20 +22,28 @@ import { SIM_COMMON } from './sim.js';
 //   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); the window's last
 //      move x, z (m) for the 4 frames after it (0 otherwise)
 //   cut[2 k], cut[2 k + 1], cutK[k]: the Sword's cuts (Engine.cloudCut): a segment x0, z0 | x1, z1 (window m) | its half
-//      width (m), how hard it burns now (per second; 0: none), -, -
+//      width (m), how hard it burns now (per second; 0: none), -, - (cutK[0].w: the top of the tallest heap, window y:
+//      no lumps are worked out above it)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m). (190 until build 810:
-// the owner asked for the clouds closer to the ground, "just lower on the map")
-export const CLOUD_BASE = 110;
+// the owner asked for the clouds closer to the ground, "just lower on the map"; 110 until build 859: "increase the
+// density of the clouds and lower them". At 70 m a cloud a few hundred metres off fills the top of the picture as play
+// starts, looking a little down; the seeds' own offsets (cloudseeds.js) bring the lowest bases to about 35 m.)
+export const CLOUD_BASE = 70;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
-// see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside. The body's
-// light toward the sun and the march both use it.
-export const CLOUD_EXT = 0.07;
+// see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside; 0.10 since
+// build 860 (denser again: a rim 30 m deep is already solid). The body's light toward the sun and the march both use it.
+export const CLOUD_EXT = 0.10;
 // How solid a cloud stays round the eye when one flies into it (0..1): 0 thins the near few hundred metres to a see-through
 // ghost (as until build 810), 0.5 lets twice as much through the cap, 1 leaves the cloud its full density (a grey
 // screen). The owner found the clouds see-through.
 export const CLOUD_NEAR = 0.5;
+
+// The heaps' lumps (see the body): how far a lump moves the cloud's outline at most (m: the offset is this times a
+// number within +-0.5, mostly within +-0.25), and how much it raises or lowers the top (a share of its height, times
+// the difference of two such numbers; never over +22 %, which the engine adds to the band it marches: LUMP_HIGH).
+export const LUMP_WARP = 260, LUMP_TOP = '0.9', LUMP_HIGH = 1.22;
 
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
@@ -167,6 +175,21 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   h = (h ^ (h >> 16u)) * 2246822519u; h = h ^ (h >> 13u);
   return f32(h & 0xffffu) / 65536.0;
 }
+// Two numbers 0..1 that change smoothly from spot to spot (q: lattice cells; x and z repeat every 96 cells, which with
+// cells of 224 m is the seeds' period), for the lumps of the heaps: worked out, not read, so the stage binds nothing new.
+fn lumpAt(q : vec3f) -> vec2f {
+  let i = vec3i(floor(q)); let f = q - floor(q); let u = f * f * (3.0 - 2.0 * f);
+  var s = vec2f(0.0);
+  for (var c = 0; c < 8; c++) {
+    let o = vec3i(c & 1, (c >> 1) & 1, c >> 2);
+    let j = i + o;
+    let w = mix(1.0 - u.x, u.x, f32(o.x)) * mix(1.0 - u.y, u.y, f32(o.y)) * mix(1.0 - u.z, u.z, f32(o.z));
+    var h = (u32(((j.x % 96) + 96) % 96) * 73856093u) ^ (u32(((j.y % 96) + 96) % 96) * 19349663u) ^ (u32(j.z) * 83492791u);
+    h = (h ^ (h >> 16u)) * 2246822519u; h = (h ^ (h >> 13u)) * 3266489917u; h = h ^ (h >> 16u);
+    s += w * vec2f(f32(h & 0xffffu), f32(h >> 16u));
+  }
+  return s / 65536.0;
+}
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
   let cell = vec3i(id) + vec3i(0, quarter * (i32(VOL_N) / 4), 0);
@@ -188,11 +211,22 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   let tm = cloudTimeAt(p); TS = tm.x;
   let dt = stepDt();
   // what the weather wants here
-  let m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
+  // (the heaps are lumpy: each spot asks the seed map a little to one side, a different way from lump to lump (some
+  // 220 m across, 150 m high, standing still in the drifting frame), so a seed's smooth dome comes out with bulges,
+  // bays and overhangs, and its top is taller or lower from lump to lump. Without them a dense cloud is one smooth
+  // mound. Faded out toward the rim of the box, where the cloud must be what the far sky draws from the same seeds.)
+  // (Only where a seed's cloud is near, between the layer's base and the tallest heap's top (CP.cutK[0].w): elsewhere
+  // nothing is wanted whatever the lump, and the cell skips the work.)
+  var m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
+  var lump = vec2f(0.0);
+  if (m.x > 0.0 && y > CP.b.y - 60.0 && y < CP.cutK[0].w) {
+    lump = (lumpAt(vec3f((p + CP.a.zw) / 224.0, (y - CP.b.y) / 150.0)) - 0.5) * (1.0 - smoothstep(1700.0, 2500.0, max(abs(rel.x), abs(rel.y))));
+    m = textureSampleLevel(tM, sRep, (p + CP.a.zw + lump * ${LUMP_WARP}.0) / SP, 0.0);
+  }
   // the powers' marks: cloud burnt or cleared away, and cloud gathered (rising air: what stands heaps up taller, and
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
-  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) + 620.0 * ed.y;
+  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y;
   var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y)) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
@@ -201,7 +235,11 @@ fn hashC(p : vec3i, n : u32) -> f32 {
   // the cells move by what differs from the drifting frame's own motion (CP.c.yz)
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
-  let aloft = smoothstep(150.0, 900.0, hag);
+  // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
+  // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
+  // sampled afresh every round, which smeared it into a soft lens)
+  let hb = max(CP.b.y - (CP.b.x + ${VOL_UNDER}.0), 40.0);
+  let aloft = smoothstep(0.35 * hb, 1.2 * hb, hag);
   // (aloft: the drifting frame's own motion, so the clouds up there are carried by the frame alone, not resampled)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);

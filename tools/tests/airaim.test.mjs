@@ -1,6 +1,6 @@
 // The aim in the air (game/airaim.js): the eye's middle ray against the clouds' seeds, and open sky.
 // node tools/tests/airaim.test.mjs
-import { airAim, inCloud, AIR_REACH } from '../../src/game/airaim.js';
+import { airAim, inCloud, AIR_REACH, AIR_NEAR } from '../../src/game/airaim.js';
 import { SEED_GRID, SEED_CELL, SEED_FLOATS, SEED_COUNT } from '../../src/gpu/cloudseeds.js';
 let ok = true;
 const check = (name, cond, info) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (info !== undefined ? ' ' + JSON.stringify(info) : '')); if (!cond) ok = false; };
@@ -32,6 +32,18 @@ check('looking down at the ground: nothing in the air', !a.on, a);
 // a flyer in the band, the cloud nearer than the ground far below
 a = airAim(seeds, band, base, 0, 0, 1000, 900, 900, 1, 0, 0, 3000, true, out);
 check('a flyer beside it 100 m over the base, looking at it: the dome\'s side, 260 m from its middle', a.on && a.cloud && Math.abs(a.x - 1240) < 2, a);
+// the eye itself inside a seed's cloud (on high ground, or flying low among the clouds): no cloud is aimed at, so the
+// powers still reach the ground (2026-12-06: the point used to come out on the eye, 0 m off)
+a = airAim(seeds, band, base, 0, 0, 1500, 900, 900, 1, 0, 0, Infinity, false, out);
+check('the eye inside the cloud: nothing in the air', !a.on, a);
+a = airAim(seeds, band, base, 0, 0, 1500, 900, 900, 0.8, -0.6, 0, 500, true, out);
+check('the eye inside the cloud, looking down at the ground: the ground wins', !a.on, a);
+// a cloud whose rim is nearer than AIR_NEAR: the aim is no nearer than that (a point on the eye is no aim)
+a = airAim(seeds, band, base, 0, 0, 1190, 850, 900, 1, 0, 0, Infinity, false, out);
+check('a cloud 10 m ahead: the point is ' + AIR_NEAR + ' m off, not on the eye', a.on && a.cloud && a.dist >= AIR_NEAR - 1e-6, { dist: a.dist });
+// just under the base, looking up at open sky: the base plane a few metres off is no aim
+a = airAim(seeds, band, base, 0, 0, 5000, 790, 5000, 0, 1, 0, Infinity, false, out);
+check('open sky 10 m under the base, looking up: nothing in the air', !a.on, a);
 // no garbage: the same object back, many calls
 let same = true; for (let k = 0; k < 1000; k++) same = same && airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, 1, 0, Infinity, false, out) === out;
 check('one object, rewritten', same);

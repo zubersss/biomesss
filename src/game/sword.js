@@ -749,7 +749,9 @@ export class Sword {
         const pr = Math.min(fr, 40), ps = Math.sign(sw) * Math.min(Math.abs(sw), Math.PI / 2);
         this._phantom(d.px + Math.cos(a0) * pr, y, d.pz + Math.sin(a0) * pr, d.px + Math.cos(a0 + ps) * pr, y, d.pz + Math.sin(a0 + ps) * pr);
         // a Leveller at cloud height burns its disc (8.6)
-        if (y >= this.cloudBase - 280) this._stampDisc(d.px, d.pz, R, a0, sw, player);
+        // (within 40 m under the base: it was 280 m while the base stood 370 m and more over the land; with the base
+        // 70 m up that would be every Leveller swung on the ground)
+        if (y >= this.cloudBase - 40) this._stampDisc(d.px, d.pz, R, a0, sw, player);
       } else this._say('cut', 0.8);
       this._blow(SWING_SWEEP, 0.45);
     } else if (ab === 2) {                             // ---- the taps: Piercing Bore, Sky Piercer

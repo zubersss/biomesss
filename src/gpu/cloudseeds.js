@@ -60,6 +60,14 @@ export class CloudSeeds {
     this.dirty0 = 0; this.dirty1 = 0;            // the seeds changed by the last step: [dirty0, dirty1) (may pass SEED_COUNT: wraps)
     this.env = { cloudiness: 0.5, squall: 0 };
     this.lowest = 0; this.highest = 0;
+    // How the sky fills as it grows cloudier (2026-12-06, the owner: "increase the density of the clouds and lower
+    // them"; plain fields so that tools/tests/cloud-sweep.js can try others, then all()):
+    // heapMax: the most of the cells that hold a standing heap, however cloudy (0.68 until build 859: at 0.84 the big
+    //   heaps reach into each other and the sky is masses with gaps of blue, not heaps far apart);
+    // deck: the cover from which the heaps give way to a flat deck, and where it is all deck (0.58, 0.88 before: moved
+    //   up with the places' cover, main.js CLOUDS, so that the added cloud is heaps and the decks are no commoner);
+    // swing: how far the weather's systems move the cover either way from the place's own (x 0.5).
+    this.heapMax = 0.84; this.deck = [0.76, 1.06]; this.swing = 1.15;
     this.all();
   }
 
@@ -84,7 +92,7 @@ export class CloudSeeds {
     const size = seedHash(i, j, gen, 5), rank = seedHash(i, j, gen, 6), lump = seedHash(i, j, gen, 9);
     // the weather over it: how cloudy (the place's own cover, the day's cloudiness, the system it lies in), what kind
     const cx = (i + 0.5) * C, cz = (j + 0.5) * C, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
-    let cov = clamp((P.cover === undefined ? 0.1 : P.cover) + env.cloudiness * (P.coverK || 0.8) + (reg - 0.5) * 1.15, 0, 1);
+    let cov = clamp((P.cover === undefined ? 0.1 : P.cover) + env.cloudiness * (P.coverK || 0.8) + (reg - 0.5) * this.swing, 0, 1.2);
     let kind = clamp((P.type === undefined ? 0.5 : P.type) + 0.45 * env.squall + (kreg - 0.5) * 0.8, 0, 1);
     // the storms: under one the sky clouds over, the seeds are drawn toward its middle, stacked and made heavy
     let storm = 0, px = 0, pz = 0;
@@ -98,9 +106,9 @@ export class CloudSeeds {
     }
     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
     // decks lie where it is cloudiest and the air is not building towers; heaps stay apart however cloudy it is
-    const deck = ss(0.58, 0.88, cov) * (1 - ss(0.55, 0.85, kind)) * (1 - storm);
+    const deck = ss(this.deck[0], this.deck[1], cov) * (1 - ss(0.55, 0.85, kind)) * (1 - storm);
     const towers = ss(0.55, 1.0, kind);
-    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(cov, 0.68)), deck, Math.min(1, storm * 2));
+    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(cov, this.heapMax)), deck, Math.min(1, storm * 2));
     // (a deck's seeds stand nearer the middles of their cells and reach into each other: one sheet with a few holes)
     jx += (0.5 - jx) * 0.6 * deck; jz += (0.5 - jz) * 0.6 * deck;
     const thick = (P.thick || 500);
@@ -129,7 +137,10 @@ export class CloudSeeds {
     s *= 1 + storm;                                        // (heavy: over 1)
     d[o] = (i + clamp(jx + px / C, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C, 0.02, 0.98)) * C;
     d[o + 2] = r; d[o + 3] = h; d[o + 4] = s;
-    d[o + 5] = -(reg - 0.5) * 70 - 35 * deck - 50 * storm; d[o + 6] = deck; d[o + 7] = lump;
+    // (its own base against the layer's: lower in the cloudier systems, under a deck and under a storm. With the layer's
+    // base 70 m over the ground (CLOUD_BASE) these are small, so the lowest base, a storm's, still has some 35 m of
+    // air under it: they were 70, 35 and 50 m when the base stood at 190 m)
+    d[o + 5] = -(reg - 0.5) * 30 - 12 * deck - 20 * storm; d[o + 6] = deck; d[o + 7] = lump;
   }
 
   // All of them at once (at the start, after Reset, and when the place's figures change).

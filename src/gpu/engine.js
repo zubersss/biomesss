@@ -23,7 +23,7 @@ import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
-import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR } from './wgsl/cloudbody.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -769,7 +769,7 @@ export class Engine {
     // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
     r[20] = shiftX; r[21] = shiftZ; r[22] = 0.1; r[23] = fresh ? 0 : 1;
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
-    r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = 0;
+    r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = cl.bounce === undefined ? 0.3 : cl.bounce;
     // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the
     // half-size picture's own size
     const sub = SUB_ORDER[this.frameNo & 3];
@@ -852,13 +852,15 @@ export class Engine {
       cp[16 + k * 8] = cuts[o] - wx; cp[17 + k * 8] = cuts[o + 1] - wz; cp[20 + k * 8] = cuts[o + 2] - wx; cp[21 + k * 8] = cuts[o + 3] - wz;
       cp[32 + k * 4] = cuts[o + 4]; cp[33 + k * 4] = cuts[o + 6] > 0 && cuts[o + 6] > cuts[o + 7] - 3 ? cuts[o + 5] : 0; }
     this.cloudBase = base;          // (the clouds' base, window y; main.js gives it to the Sword)
+    cp[35] = base + sd.highest * LUMP_HIGH + 60;      // (the top of the tallest heap with its lumps: the body works no lumps out above it)
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     // (the band's top: the seeds' highest, or the most a gathering mark heaps up (see the body), or the whole volume
     // while a storm or called rain loads the air with cloud up high)
     let stormy = (wsky.rainCall || 0) > 0 || fx.storm[3] > 0.01;
     if (fx.storms) for (let i = 3; i < fx.storms.length; i += 12) if (fx.storms[i] > 0) stormy = true;
     this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40);
-    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 : 0) + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    // (the heaps' lumps stand up to LUMP_HIGH times as high as their seeds)
+    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
   }
 
   // A cut through the clouds (the Sword, notes/sword-show.md "Interface for the clouds"): a straight lane along the

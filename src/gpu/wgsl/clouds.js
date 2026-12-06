@@ -19,7 +19,8 @@ import { VOL_COMMON } from './cloudbody.js';
 // The clouds' own uniforms (the history's, shared by the march, the history and the shadow):
 // prevViewProj, prevCU: last frame's camera and the part of its history in use; shift: the window's move since the
 // last frame (x, z, m), how much of the new march to take at least, 1 if there is a history; size: the history's size
-// (w, h), the march's (w, h); shadow: the shadow map's corner (world x, z), metres per texel; sub: which of the four
+// (w, h), the march's (w, h); shadow: the shadow map's corner (world x, z), metres per texel, how brightly the land
+// lights the clouds' undersides (the place's bounce); sub: which of the four
 // half-size pixels the march took this frame (x, y), the half-size picture's size (w, h); slab: steps through the far
 // sky, how solid a cloud stays round the eye (CLOUD_NEAR), -, 1 if any bolt
 // is in flight; drA, drB, drC: how far the clouds have drifted, reduced in turn by the tile of each noise that reads
@@ -51,7 +52,7 @@ const MARCH_HELPERS = /* wgsl */`
 // smoke, how much the "powder" darkening counts, the sky's light at the tops and under the base). dyn: how much of
 // what it found was lit by lightning (which changes from frame to frame: the history follows it faster).
 struct Ray { o : vec3f, d : vec3f, C : vec3f, T : f32, d0 : f32, dsum : f32, wsum : f32, air : vec3f, cosT : f32, pix : f32,
-  ph : vec3f, smokePh : f32, powderK : f32, ambTop : vec3f, ambLow : vec3f, dyn : f32 }
+  ph : vec3f, smokePh : f32, powderK : f32, ambTop : vec3f, ambLow : vec3f, ambSide : vec3f, dyn : f32 }
 fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }   // (x 4 pi: 1 = the same every way)
 fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80 * k), 0.55); }
 fn lum3(c : vec3f) -> f32 { return dot(c, vec3f(0.30, 0.59, 0.11)); }
@@ -298,6 +299,9 @@ ${MARCH_HELPERS}
 ${HIGH_LAYERS}
 var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
 var<private> eyeK : f32 = 0.0;       // (eyeIn, less the share of the near thinning taken back: R.slab.y, see CLOUD_NEAR)
+// How much of the sky a sample sees sideways, 0..1: the skin of a heap's flank, under however much cloud, is lit by
+// the sky beside it (set by each step before it shades; the stored depth knows only what is straight above).
+var<private> skyOpen : f32 = 0.0;
 // Light a sample of cloud (density sigC per m, optical depths odS toward the sun and odK from above, its height in the
 // cloud h) and of murk (sigS), over a step ds at distance t, into the ray.
 fn shade(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS : f32, odS : f32, odK : f32) { shadeR(r, p, t, ds, sigC, sigS, 0.0, odS, odK); }
@@ -311,12 +315,15 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // (the stored depths stop at OD_MAX: deep enough that the sun's own light is gone; the many-times-scattered part
   // fades over the whole of it, so a body is lit on its sun side and grey in its depths)
   var sunS = exp(-odS) * (*r).ph.x + 0.4 * exp(-odS * 0.5) * (*r).ph.y + 0.16 * exp(-odS * 0.25) * (*r).ph.z;
-  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * up);
+  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, skyOpen));
   let powder = 1.0 - exp(-sigC * 260.0);
   sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
   // the sky's light: blue-white at the tops, a dark grey under a deep body
   // (a deep body's underside darker: the flat grey base that shows a cloud floats)
-  let amb = mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) * (0.62 + 0.38 * exp(-sigC * 40.0));
+  // (a flank's skin takes the light of the sky beside it: without it a dense heap's shaded side had only the sun's
+  // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
+  // from above is past what a fair heap can reach, is darker below)
+  let amb = (mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) + (*r).ambSide * (skyOpen * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
   var Lc = (sunL * sunS + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
@@ -326,7 +333,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
       if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
       let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
       let dxz = distance(p.xz, bo.xz);
-      Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, bo.y + 300.0, p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
+      // (full from just under the layer's base: it grew over the 300 m above the strike while the base stood that
+      // high; with the base 70 m up a storm's belly, 35 to 150 m over the strike, would get a tenth of the flash)
+      Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
     Lc += Lb;
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
@@ -367,13 +376,15 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   var d = 0.0;
   if (f >= 0.01) {
     // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
-    let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odK));
+    // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
+    let odE = odK * (0.07 / max(R.vol.w, 0.01));
+    let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
     // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
     // so that flying through one passes lumps and gaps
     // (more at the tops, where the light from above is least dimmed: cauliflower)
     // (and faded to nothing where a step is far longer than the lumps: carved by a few far-apart samples, a rim would
     // only sparkle from frame to frame; prefiltered there instead, below)
-    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odK)) * (1.0 - smoothstep(90.0, 420.0, ds));
+    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds));
     let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
     var n = 0.5;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
@@ -398,6 +409,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (CLOUD_NEAR, R.slab.y, raises that cap: 0 the old ghost, 0.5 twice as dense, 1 none)
   let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.004 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
+  // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
+  skyOpen = 0.55 * (1.0 - smoothstep(0.25, 0.9, f)) * smoothstep(20.0, 90.0, p.y - R.vol2.z);
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
 // One step of the far sky: the seed map's column.
@@ -411,6 +424,8 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
   let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
+  // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
+  skyOpen = 0.35 * smoothstep(0.05, 0.3, c.w);
   shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y + 4.0 * heavy, c.z + 6.0 * heavy);
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -453,6 +468,7 @@ fn rainShafts(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
     let n = textureSampleLevel(tDetail, sRep, rp, log2(max(t * (*r).pix, 2.8) / 2.8));
     let rk = rs.w * (1.0 - smoothstep(0.35, 0.8, dc / max(rs.z, 1.0)));
     let sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014;
+    skyOpen = 0.0;
     shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);
   }
 }
@@ -469,6 +485,7 @@ fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd
         let p = ro + rd * t;
         let vv = volAt(p);
         let f = vv.r * 2.0;
+        skyOpen = 0.0;
         shade(r, p, t, ds, smoothstep(0.12, 0.42, f) * R.vol.w * 0.6 * nearThin(t), vv.g * vv.g * 0.03, vv.b * OD_MAX, vv.a * OD_MAX);
         prev = tn;
       }
@@ -488,6 +505,10 @@ const MAXD = 46000.0;
   r.powderK = 0.75 * (0.5 - 0.5 * r.cosT);
   r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
   r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), 0.7) * 0.42 + F.fog.rgb * 0.05;
+  // (the land's own light on the undersides, more the brighter the land: R.shadow.w, the place's figure (bounce in
+  // main.js CLOUDS). The clouds stand 70 m over it now: over snow their bellies are pale, over grass grey.)
+  r.ambLow += (F.sunColor.rgb * (F.sunColor.a * 0.5 * max(F.sunDir.y, 0.0)) + F.skyMid.rgb * 0.4) * R.shadow.w;
+  r.ambSide = (F.skyHorizon.rgb + F.skyMid.rgb) * 0.5;
   let bq = vec2i(floor(v.pos.xy)) & vec2i(63);
   let si = u32(R.sub.x + 2.0 * R.sub.y);
   let strat = select(select(0.75, 0.5, si == 3u), select(0.0, 0.25, si == 1u), si < 2u);

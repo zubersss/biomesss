@@ -1227,7 +1227,7 @@ fn grassPatch(p : vec2f) -> vec3f {
     let ry = length(vec2f(max(rdir.y, 0.0), 1.0 * sig));
     let rd = normalize(vec3f(rdir.x, max(ry, 0.004), rdir.z));
     var refl = skyBase(rd);
-    let base = F.sky[3].x - ${CLOUD_DIP}.0 + 90.0;      // (the band's floor + 90 m: about the clouds' bases)
+    let base = F.sky[3].x - ${CLOUD_DIP}.0 + 60.0;      // (the band's floor + 60 m: about the clouds' bases; 90 while their own offsets reached 50 m lower)
     let reach = min(max(base - v.world.y, 50.0) / rd.y, 9000.0);
     // (the ripples break up the clouds' rims in it, as they break the sky's in a real lake)
     let hit = xz + rd.xz * reach + (w1 + w2 * 0.6) * reach * 0.10;

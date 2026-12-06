@@ -117,12 +117,16 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // The clouds of each place (a place may name its own as meta.clouds): how much of the sky they cover with no
 // weather at all and how much more the weather's cloudiness adds; what kind (0 flat layers, 0.5 heaped fair-weather
 // cumulus, 1 towers); the base over the land's mean height and how thick heaped ones grow (m); how dense.
+// (2026-12-06, the owner: "increase the density of the clouds": every place's cover is up, the prairie's by 0.18;
+// ?cloudcover=x adds x more to all of them, for tools/tests/cloud-sweep.js)
+// bounce: how brightly the land lights the clouds' undersides (its own brightness: grass, sand, snow).
 const CLOUDS = {
-  desert: { cover: -0.02, coverK: 0.9, type: 0.42, base: 1750, thick: 650 },
-  prairie: { cover: 0.06, coverK: 0.9, type: 0.58, base: 1150, thick: 1250 },
-  snow: { cover: 0.10, coverK: 0.9, type: 0.30, base: 1050, thick: 750 },
-  plain: { cover: 0.06, coverK: 0.9, type: 0.5, base: 950, thick: 900 },
+  desert: { cover: 0.08, coverK: 0.9, type: 0.42, base: 1750, thick: 650, bounce: 0.45 },
+  prairie: { cover: 0.24, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, bounce: 0.3 },
+  snow: { cover: 0.22, coverK: 0.9, type: 0.30, base: 1050, thick: 750, bounce: 0.75 },
+  plain: { cover: 0.20, coverK: 0.9, type: 0.5, base: 950, thick: 900, bounce: 0.3 },
 };
+{ const add = +params.get('cloudcover') || 0; if (add) for (const k in CLOUDS) CLOUDS[k].cover += add; }
 function setPlace(meta) {
   const s = meta.sky || PLAIN_SKY, w = meta.weather || PLAIN_WEATHER;
   const mid = s.skyMid || [0, 1, 2].map(i => s.skyHorizon[i] * 0.5 + s.skyTop[i] * 0.5);
@@ -764,7 +768,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
+window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');
