@@ -116,6 +116,25 @@ export function eventPlane(ev, k, x, y, z, seed, out) {
 }
 // ---- end of the shared head
 
+// ---- A blade's cut, not a box (2026-12-06). A LINE (and a rift) is widest and deepest along its middle and runs out
+// to a point at each end that is neither joined to another record nor open (a whole line, a ray): the blade went in,
+// bit deepest and came out. taperAt is how much of its half-width and of its depth a line has at u m from A (0..1):
+// nothing at the point, all of it from T m in, where T is a quarter of the length, at least eight half-widths (so the
+// point is always sharp), at most half the length (a short cut is one lens). In section the cut is a V: its two faces
+// run from the rims down to one bottom line under the middle. The same sums are in gpu/wgsl/cuts.js (the carve and the
+// faces), so what is drawn, what is carved and what a body falls into agree.
+export function taperAt(u, L, half, flags) {
+  const T = Math.min(0.5 * L, Math.max(0.25 * L, 8 * half)), f = flags | 0;
+  let s = 1;
+  if (!(f & (F_JOIN_A | F_INFINITE))) s = Math.min(s, u / T);
+  if (!(f & (F_JOIN_B | F_INFINITE | F_RAY))) s = Math.min(s, (L - u) / T);
+  s = s < 0 ? 0 : s > 1 ? 1 : s;
+  return s * (2 - s);
+}
+// A line is carved into the ground's own fields only where it is at least this wide (half-width, m), and there only
+// 4.25 m inside each rim (the fields' cells are 3 m: nearer the rim their steps would show past the drawn faces)
+export const CARVE_HALF = 6.5, CORE_IN = 4.25;
+
 // ---- The Sword (the Dao of the Sword): its brain and its hands (sword-core). It keeps the exact cut records, publishes
 // each frame's cut events, reads the gesture and makes the ten abilities' strokes, and cuts what lives on the CPU
 // (mist, bolts, the black hole, portals). The ground, the show and the things draw and carve what it publishes.
@@ -124,7 +143,9 @@ import { smoothstep } from '../core/math.js';
 
 const TAP_MS = 240;                        // as powers.js: released sooner, a tap
 const REACH1 = 150;                        // realm I: both ends within this of the player, along the ground (m)
-const HOLD = [3, 20];                      // how long loose faces stand, realm I and II (s)
+// (1 s in both realms: it was 3 and 20. The place has to answer a cut while the player still looks at it: a second
+// after the strike the sand and snow at a cut's lips give way and what runs into it shows in its bottom)
+const HOLD = [1, 1];                       // from the strike to the release, realm I and II (s)
 const INTENT = 0.3, SPLIT_HOLD = 0.4;      // the realm-II intent before a strike; Heaven Splitter's stopped time (s)
 const VOID_LIFE = 6, STOP_LIFE = 8, REWIND_LIFE = 3, STAMP_LIFE = 2, DIVE_T = 0.3;
 const RING_SPEED = 42;                     // as powers.js
@@ -1198,18 +1219,21 @@ export class Sword {
   // the slot, 2 in its carved core
   _inSlot(i, x, z) {
     const r = this.records, o = i * REC, k = r[o + R_KIND], half = r[o + R_HALF];
+    this._tp = 1; this._hw = half; this._av = 0;
     if (k === K_SHAFT) { const d = hyp(x - r[o + R_X0], z - r[o + R_Z0]); if (d > half) return 0; return half >= 6.5 && d <= half - 4.25 ? 2 : 1; }
     const ax = r[o + R_X0], az = r[o + R_Z0], dx = r[o + R_X1] - ax, dz = r[o + R_Z1] - az, L = hyp(dx, dz) || 1e-6;
     const u = ((x - ax) * dx + (z - az) * dz) / L, v = (-(x - ax) * dz + (z - az) * dx) / L, f = r[o + R_FLAGS] | 0;
-    if (Math.abs(v) > half) return 0;
+    // (a blade's cut: as wide here as its taper leaves it; this._tp, _hw and _av are kept for the floor and the push)
+    const tp = taperAt(u, L, half, f), hw = half * tp, av = Math.abs(v);
+    this._tp = tp; this._hw = hw; this._av = av;
+    if (av > hw) return 0;
     const openA = !!(f & F_INFINITE), openB = !!(f & (F_INFINITE | F_RAY));
     if (u < 0 && !openA) { if (!(f & F_JOIN_A) || hyp(x - ax, z - az) > half) return 0; }
     if (u > L && !openB) { if (!(f & F_JOIN_B) || hyp(x - ax - dx, z - az - dz) > half) return 0; }
-    if (half < 6.5 || Math.abs(v) > half - 4.25) return 1;
-    if (!openA && !(f & F_JOIN_A) && u < 4.25) return 1;
-    if (!openB && !(f & F_JOIN_B) && u > L - 4.25) return 1;
+    if (hw < CARVE_HALF || av > hw - CORE_IN) return 1;
     return 2;
   }
+
   _floorOf(i, x, z, ground, all, y) {
     const r = this.records, o = i * REC, k = r[o + R_KIND], f = r[o + R_FLAGS] | 0;
     if (f & (F_FOLDED | F_PENDING)) return y;
@@ -1228,7 +1252,16 @@ export class Sword {
     if (at === 2 && !all && this.clock - r[o + R_BORN] > 2 && k !== K_VOID) return ground < y ? ground : y;
     let fl;
     if (k === K_VOID) fl = ground - 1e4;
-    else fl = Math.min(this._ground(x, z) - r[o + R_DEPTH], r[o + R_A0]);
+    else if (k === K_SHAFT) fl = Math.min(this._ground(x, z) - r[o + R_DEPTH], r[o + R_A0]);
+    else {
+      // a line is a V: its bottom line lies `depth` under the rim (or down to its cap, R_A0), less toward a pointed end.
+      // For the eye, the aim and whatever asks with `all`, the V's own face here; a body's floor (all false) is the
+      // bottom line across the whole width, and pushOut keeps the body between the faces at its own height: so it
+      // slides down a face to the bottom and can walk out along the cut, where the bottom rises to the point.
+      const rim = this._ground(x, z), deep = Math.max(r[o + R_DEPTH], rim - r[o + R_A0]) * this._tp;
+      fl = rim - deep;
+      if (all && this._hw > 1e-3) fl += deep * Math.min(1, this._av / this._hw);
+    }
     const g = Math.min(ground, fl), v = ground - (ground - g) * (1 - r[o + R_HEAL]);
     return v < y ? v : y;
   }
@@ -1256,11 +1289,13 @@ export class Sword {
         if (d > half - r && d > 1e-4) { const m = d - (half - r); this.push[0] -= dx / d * m; this.push[1] -= dz / d * m; pushed = 1; }
       } else {
         const ax = rec[o + R_X0], az = rec[o + R_Z0], dx = rec[o + R_X1] - ax, dz = rec[o + R_Z1] - az, L = hyp(dx, dz) || 1;
-        const tx = dx / L, tz = dz / L, u = (x - ax) * tx + (z - az) * tz, v = -(x - ax) * tz + (z - az) * tx, lim = half - r;
+        const tx = dx / L, tz = dz / L, v = -(x - ax) * tz + (z - az) * tx;
+        // between the V's two faces at the body's own height (this._tp and _hw are this record's, from _inSlot above):
+        // the cut is as wide there as the body is high above the bottom line; at the bottom, on the line itself.
+        // (no end walls: the bottom rises to the rim at a pointed end, and a body walks out there)
+        const deep = Math.max(rec[o + R_DEPTH], g - rec[o + R_A0]) * this._tp, up = deep > 1e-3 ? Math.min(1, Math.max(0, (y - (g - deep)) / deep)) : 1;
+        const lim = rec[o + R_KIND] === K_VOID ? Math.max(0, this._hw - r) : Math.max(0, this._hw * up - r);
         if (Math.abs(v) > lim) { const m = Math.abs(v) - lim, s = v > 0 ? -1 : 1; this.push[0] += -tz * s * m; this.push[1] += tx * s * m; pushed = 1; }
-        // the closed ends (not joined, not open): kept r short of them
-        if (!(f & (F_INFINITE | F_JOIN_A)) && u < r) { const m = Math.min(r, L / 2) - u; this.push[0] += tx * m; this.push[1] += tz * m; pushed = 1; }
-        if (!(f & (F_INFINITE | F_RAY | F_JOIN_B)) && u > L - r) { const m = u - Math.max(L - r, L / 2); this.push[0] -= tx * m; this.push[1] -= tz * m; pushed = 1; }
       }
     }
     if (inside) return pushed;
@@ -1282,14 +1317,17 @@ export class Sword {
       } else {
         const ax = rec[o + R_X0], az = rec[o + R_Z0], dx = rec[o + R_X1] - ax, dz = rec[o + R_Z1] - az, L = hyp(dx, dz) || 1;
         const tx = dx / L, tz = dz / L;
-        let u = (x - ax) * tx + (z - az) * tz, v = -(x - ax) * tz + (z - az) * tx;
-        const lo = f & F_INFINITE ? -Infinity : f & F_JOIN_A ? 0 : Math.min(r, L / 2), hi = f & (F_INFINITE | F_RAY) ? Infinity : f & F_JOIN_B ? L : Math.max(L - r, L / 2), lim = half - r;
-        u = u < lo ? lo : u > hi ? hi : u; v = v < -lim ? -lim : v > lim ? lim : v;
+        let u = (x - ax) * tx + (z - az) * tz, v = 0;
+        // (onto the V's bottom line: the one place inside it at every height)
+        const lo = f & F_INFINITE ? -Infinity : f & F_JOIN_A ? 0 : Math.min(r, L / 2), hi = f & (F_INFINITE | F_RAY) ? Infinity : f & F_JOIN_B ? L : Math.max(L - r, L / 2);
+        u = u < lo ? lo : u > hi ? hi : u; v = 0;
         wx = ax + tx * u - tz * v; wz = az + tz * u + tx * v;
       }
       const m = (wx - x) * (wx - x) + (wz - z) * (wz - z);
       // (only a body down at this kerf's depth came out of it: one in a hollow the other powers made is left alone)
-      if (m < best && y <= this._floorOf(i, wx, wz, this._ground(wx, wz), true, Infinity) + 1) { best = m; px = wx - x; pz = wz - z; }
+      // (nor into a cut's shallow point: only where its bottom lies well under the ground)
+      const gw = this._ground(wx, wz), fw = this._floorOf(i, wx, wz, gw, true, Infinity);
+      if (m < best && y <= fw + 1 && fw < gw - 1.5) { best = m; px = wx - x; pz = wz - z; }
      }
      if (wide) { j = B_N; break; }                  // (every record seen once already)
     }

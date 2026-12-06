@@ -10,7 +10,7 @@ import { Sim } from './sim.js';
 import { CUT_GROUND, CUT_STATE, facesCode, FACE_VERTS, LID_VERTS } from './wgsl/cuts.js';
 import { REC, MAX_RECORDS, EV, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_INFINITE, F_RAY, F_PENDING, F_FOLDED, F_RELEASED, F_SEAM, F_JOIN_A, F_JOIN_B,
   E_CUT, E_RELEASE, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN, R_HOLD, R_A0, R_A1, R_ID,
-  V_TYPE, V_REC, V_KIND, V_REALM, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_A0, V_A1, V_FLAGS } from '../game/sword.js';
+  V_TYPE, V_REC, V_KIND, V_REALM, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_A0, V_A1, V_FLAGS, taperAt } from '../game/sword.js';
 
 export const MAX_RULES = 64, MAX_TILES = 4096, MAX_PIECES = 4096;
 const CARVE_HALF = 6.5, CORE_IN = 4.25, BAND = 1.6, LEVEL_PAD = 2.2;
@@ -226,7 +226,8 @@ export class Cuts {
       const half = ev[o + V_HALF], depth = ev[o + V_DEPTH];
       const mode = type === E_CUT ? 0 : 1;
       const push = mode === 0 && kind !== K_LEVEL ? (ev[o + V_REALM] >= 2 ? 8 : 4) : 0;
-      const trough = mode === 1 && half < CARVE_HALF ? Math.min(2, half * depth / Math.max(half, BAND)) : 0;
+      // (the measure of the groove loose ground slumps into at the release: every line, and a thin shaft)
+      const trough = mode === 1 && (half < CARVE_HALF || kind === K_LINE) ? Math.min(2, half * depth / Math.max(half, BAND)) : 0;
       this._enqueue(ev[o + V_X0], ev[o + V_Z0], ev[o + V_X1], ev[o + V_Z1], half, depth, ev[o + V_Y], kind, ev[o + V_A0], ev[o + V_A1], flags, mode, push, trough, null);
     }
   }
@@ -277,7 +278,7 @@ export class Cuts {
         }
       }
       if (nc) this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], r[o + R_HALF], r[o + R_DEPTH], r[o + R_Y], kind, r[o + R_A0], r[o + R_A1], f, 2, 0, 0, clip, nc);
-      if (nc2) { const hf = r[o + R_HALF], tr = hf < CARVE_HALF ? Math.min(2, hf * r[o + R_DEPTH] / Math.max(hf, BAND)) : 0;
+      if (nc2) { const hf = r[o + R_HALF], tr = hf < CARVE_HALF || kind === K_LINE ? Math.min(2, hf * r[o + R_DEPTH] / Math.max(hf, BAND)) : 0;
         this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], hf, r[o + R_DEPTH], r[o + R_Y], kind, r[o + R_A0], r[o + R_A1], f, 1, 0, tr, clip2, nc2); }
     }
     this.nStrips = 0; this.nKept = 0;
@@ -612,14 +613,19 @@ export class Cuts {
       // the eye, so that the land's coarse pieces that bridge the cleft below the eye fail there (from below, those
       // above the eye face away and are culled)
       const ue = (cam.x - ax) * tx + (cam.z - az) * tz;
-      const raise = carved && Math.abs(lx) < half && ue >= lo - 1 && ue <= hi + 1 && cam.y < this._ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
+      // (a line tapers to a point at each closed end: its half-width at u m along it, as the faces draw it)
+      const Lrec = Math.hypot(dx, dz), hAt = u => half * taperAt(u, Lrec, half, f);
+      const raise = carved && Math.abs(lx) < hAt(ue) && ue >= lo - 1 && ue <= hi + 1 && cam.y < this._ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
       let u = lo;
       while (u < hi - 1e-3) {
         const px = ax + tx * u, pz = az + tz * u, gy = this._ground(px, pz);
         const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
         let len = Math.min(24, Math.max(1.5, dist * k));
         const far = det >= 2 && dist > 1200;
-        const hair = pend || far || dist > this._hairBeyond || 2 * half < 2 * pxAt1m * dist;
+        // (a hairline where the cut is under two pixels wide here: its thin ends, and all of it from far away. Judged
+        // at the wider end of a normal piece, so a piece that opens from the point is drawn as faces as soon as it shows)
+        const hl = Math.max(hAt(u), hAt(Math.min(hi, u + len)));
+        const hair = pend || far || dist > this._hairBeyond || 2 * hl < 2 * pxAt1m * dist;
         if (hair) len *= 4;
         const u2 = Math.min(hi, u + len), qx = ax + tx * u2, qz = az + tz * u2;
         const pad = Math.max(half, 1) + 2;
@@ -628,7 +634,7 @@ export class Cuts {
         const gq = this._ground(qx, qz), gl = Math.min(gy, gq), y0 = kind === K_VOID ? gl - 400 : Math.min(gl - Math.max(depth, 0), a0f) - 60;
         if (this._seen(Math.min(px, qx) - pad, y0, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, gq) + 40, Math.max(pz, qz) + pad)) {
           let liner = 0;
-          if (carved && cam.y < gy && Math.abs(lx) > half - CORE_IN && Math.abs(lx) < half) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, half - 0.05);
+          if (carved && hl >= CARVE_HALF && cam.y < gy && Math.abs(lx) > hl - CORE_IN && Math.abs(lx) < hl) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, hl - 0.05);
           // (the raised floor liner only near the eye, and never above this piece's own ground: a cleft running on
           // downhill would otherwise float a depth-only plane over the land and the sky)
           // (and only on pieces beyond the eye's finest land, 28 m and more along: near pieces keep the floor's liner, so
