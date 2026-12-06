@@ -103,4 +103,26 @@ if (which.includes('gravity')) {
   out.pass = { thrown: out.thrown.sent === true, pondLowered: out.after.pond_m3 < out.before.pond_m3 * 0.97, waterLanded: out.after.land_m3 > out.before.land_m3 + 3,
     moonPatch: !!out.moon.b.find(q => q.kind === 4 && q.mode === 0), moonLight: out.moon.weight < 0.6 };
 }
+if (which.includes('fire')) {
+  // Heat held on grass sets it alight; held on past full, a firestorm rises out of the fire: a whirl the simulation
+  // draws as a fire whirl. Let go, it lives on what burns under it. Then heat held on a pond: steam, puffs of fog.
+  const [sx, sz] = g.map.meta.start;
+  await stand(sx, sz, 0, 0.2, 9); const fx = sx, fz = sz - 28; aimAt(fx, fz);
+  choose(1, 0.45); press(); await play(2); held(3); await play(36);
+  out.heat = { hint: P.hint, fireAtAim: +P.aimIs.fire.toFixed(2), over: +P.over.toFixed(2), s: took() };
+  P.over = Math.max(P.over, 0.9); await play(14);
+  out.firestorm = { hint: P.hint, over: +P.over.toFixed(2), b: brushesNow(), watch: { ...P.watch }, whirlOn: Array.from(g.scene.whirlOn), whirls: Array.from(g.world.whirls).map(v => +v.toFixed(1)) };
+  await shot('fire-1-firestorm');
+  lift(); await play(60);
+  out.alone = { hint: P.hint, b: brushesNow(), watch: { ...P.watch }, whirlOn: Array.from(g.scene.whirlOn), s: took() };
+  await shot('fire-2-by-itself');
+  const pd = pond();
+  await stand(pd.x, pd.z + 45, 0, 0.2, 9); aimAt(pd.x, pd.z);
+  choose(1, 0.3); press(); await play(2); held(3); await play(40);
+  out.steam = { hint: P.hint, waterAtAim: +P.aimIs.water.toFixed(2), fogs: Array.from(P.fogs).filter((v, k) => k % 4 === 3 && v > 0).length, s: took() };
+  await shot('fire-3-steam');
+  lift(); await play(2);
+  out.pass = { caught: out.heat.fireAtAim >= 0.15 || out.firestorm.watch.fire >= 0.15, firestorm: /Firestorm/.test(out.firestorm.hint), fireWhirl: out.firestorm.whirlOn.includes(2),
+    livesOn: !!out.alone.b.find(q => q.kind === 1 && q.mode === 1 && q.s > 20), steam: out.steam.hint === 'Heat: steam' && out.steam.fogs >= 2 };
+}
 return out;

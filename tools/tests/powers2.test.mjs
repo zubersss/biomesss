@@ -1,6 +1,6 @@
 // The powers' new things (batch 2, notes/powers-new.md), without the game: thumbs in, brushes out.
 // Run: node tools/tests/powers2.test.mjs
-import { Powers, radiusOf, areaFor, NAMES, NEWS, OVER, THROW, MOON, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, NAMES, NEWS, OVER, THROW, MOON, FIRESTORM, STEAM, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, y: 3, z: 500, inWater: 0 }, aim = { x: 500, y: 3, z: 470, hit: true }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -25,7 +25,8 @@ function keep(ms, dir, mag = 1) {
 }
 function letGo() { const c = input.cast; c.down = false; c.released = true; step(); c.hasDir = false; }
 function tap(sel, area = 0.2) { input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; step(); c.heldMs = 120; c.down = false; c.released = true; step(); }
-const fresh = () => { P.reset(); brushes.fill(0); player.x = 500; player.z = 500; aim.x = 500; aim.z = 470; idle(2); };
+const fresh = () => { P.reset(); brushes.fill(0); player.x = 500; player.z = 500; aim.x = 500; aim.z = 470; P.aimIs.fire = P.aimIs.water = P.aimIs.heat = 0; P.watch.fire = P.watch.water = 0; idle(2); };
+const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) if (P.fogs[k * 4 + 3] > 0) o.push({ x: P.fogs[k * 4], z: P.fogs[k * 4 + 1], r: P.fogs[k * 4 + 2], d: P.fogs[k * 4 + 3] }); return o; };
 
 // ---- the slot rule (Powers._pulse): seven slots; a tap or a ring always gets one; lasting things hold four at most
 { fresh();
@@ -146,6 +147,40 @@ const fresh = () => { P.reset(); brushes.fill(0); player.x = 500; player.z = 500
   idle(300); check('... and is gone in its time', !P.hole.on, P.hole);
   check('the tips for gravity: the throw, the black hole led, the moon patch', NEWS[GRAVITY].map(q => q[0]).join() === 'throw,steer,moon', NEWS[GRAVITY]);
   aim.x = 500; fresh(); }
+
+// ---- FIRE: the firestorm (heat held past full where the ground burns), steam (heat held on water)
+{ fresh(); const R = radiusOf(0.5, FIRE), whirl = () => pulses().find(b => b.kind === 1 && b.mode === 1);
+  press(FIRE, 0.5, 2600); keep(3000);
+  check('heat held past full on ground that does not burn: heat, as ever', hint === 'Heat' && P.over === 0 && pulses().length === 0 && B(0).kind === 2, { hint, over: P.over, p: pulses() });
+  P.aimIs.fire = 0.6; keep(1000);
+  check('... the ground catches fire: a firestorm begins, a whirl at the aim beside the heat', hint === 'Firestorm' && whirl() && near(whirl().x, 500, 3) && near(whirl().z, 470, 3) && B(0).kind === 2 && P.found.has('firestorm'), { hint, w: whirl(), b: B(0) });
+  keep(2500);
+  check('... full three seconds on: 36 m/s, and 1.6 times as wide as it began', hint === 'Firestorm: full' && near(whirl().s, 36, 0.5) && near(whirl().r, Math.max(FIRESTORM.wide * R, FIRESTORM.least) * 1.6, 0.3), { hint, w: whirl() });
+  check('the powers ask the simulation what the firestorm stands on', P.watch.on && P.watch.tag === 'firestorm' && near(P.watch.x, whirl().x, 0.1), P.watch);
+  P.watch.fire = 0.6; letGo(); P.aimIs.fire = 0;
+  check('let go: the heat is gone, the firestorm stays', B(0).s === 0 && whirl() && P.active === -1, { b: B(0), w: whirl() });
+  idle(30 * 10);
+  check('... ten seconds on, fire still under it: it turns as it did (it lives on what burns)', whirl() && near(whirl().s, 36, 1), whirl());
+  P.watch.fire = 0; idle(30 * 3);
+  check('... the fire under it out: it fades', whirl() && whirl().s < 30 && whirl().s > 3, whirl());
+  idle(30 * 3);
+  check('... and is gone within five seconds', !whirl(), pulses());
+  fresh(); P.aimIs.fire = 0.6; P.watch.fire = 0.6; press(FIRE, 0.5, 2600); keep(4000); letGo(); idle(30 * 23);
+  check('fed without end, it still turns at 23 s ...', !!whirl(), pulses());
+  idle(30 * 9);
+  check('... and is gone by 32 s (25 s is its longest)', !whirl(), pulses());
+  fresh(); P.aimIs.fire = 0.6; press(FIRE, 0.5, 2600); keep(2000); keep(600, [1, 0], 1);
+  check('a firestorm, then the thumb slid: driven fire as ever, and the firestorm is left to itself', hint === 'Driven fire' && !P.sent && whirl() && B(0).kind === 2 && B(0).dx > 0.99, { hint, w: whirl(), b: B(0) });
+  letGo(); idle(300);
+  fresh(); P.aimIs.water = 0.5; press(FIRE, 0.5, 2600);
+  { const f = fogs();
+    check('heat held on water: steam, puffs of fog just outside the heated area', hint === 'Heat: steam' && f.length >= 2 && f.every(q => Math.hypot(q.x - 500, q.z - 470) > R) && P.found.has('steam'), { hint, f }); }
+  letGo(); idle(60);
+  fresh(); P.aimIs.water = 0.5; press(FIRE, 0.5, 600); keep(1500, [1, 0], 0.3);
+  check('weak or driven heat on water makes no steam', fogs().length === 0, fogs());
+  letGo(); idle(60);
+  check('the tips for fire: the firestorm, steam', NEWS[FIRE].map(q => q[0]).join() === 'firestorm,steam', NEWS[FIRE]);
+  fresh(); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

@@ -44,6 +44,8 @@ brush numbers; slid at once against slid after building). In the world: `tools/t
 - Gravity: "Gather: hold past full, then slide your thumb to throw what it holds"
 - Gravity: "Black hole: keep holding and it follows your aim" (also said as the black hole forms, until one has been led)
 - Gravity: "Lift: let go at full and the ground there stays light for a while. Jump!"
+- Fire: "Heat: keep holding on burning ground and a firestorm rises out of the fire"
+- Fire: "Heat held on water boils off steam: a fog of your own to hide in"
 
 ## Wind: the tornado, and sending it
 
@@ -111,3 +113,28 @@ by its strength.
 **To test**: `node tools/tests/powers2.test.mjs` (the GRAVITY block); in the world
 `node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=gravity" --out shot.png --w 1204 --h 540`
 (a gather over a pond thrown east: the pond lowered, water landed 78 m off; then a lift let go: the player's weight).
+
+## Fire: the firestorm, steam
+
+**The lines**: "Heat: keep holding on burning ground and a firestorm rises out of the fire" · "Heat held on water
+boils off steam: a fog of your own to hide in".
+
+**The firestorm.** Hold heat (thumb still) on something that burns. Once it is at full and the ground under the aim
+is burning, it builds for three seconds ("Firestorm", then "Firestorm: full"; the meter runs past 100 %): a whirl of
+wind rises out of the fire at the aim, 14 to 36 m/s, 1.2 to 1.9 times the heated area across, and the simulation
+draws a whirl that stands on fire as a fire whirl: a turning column of flame that throws sparks and carries the fire
+outward. It stays at the aim while the heat is held. Let go, it lives on by itself for as long as there is fire
+under it (25 s at the longest), drifting with the wind, and can be blown along by a wind sent through it; with no
+fire under it, it dies within five seconds. On bare rock or sand nothing burns and heat stays heat. What it leaves:
+a wider burn than the heat alone, in the shape of where it wandered. One at a time.
+In the code: `FIRESTORM`; a pulse tagged 'firestorm' (a wind brush of mode 1, a whirl like any other) kept up by the
+cast while it is held (`Powers._mine`), then fed by `Powers.watch.fire` (the simulation's report at the walking
+whirl; `watch.tag` says which whirl is watched).
+
+**Steam.** Heat at half strength or more held on water 10 cm deep or more makes puffs of fog, one every 0.7 s, just
+outside the heated area (inside it the heat burns mist off), drifting outward: "Heat: steam". They are fog like the
+Mist power's: the folk see and hear a fraction as far through them, the ground under them is wetted and cooled.
+In the code: `STEAM`; `Powers._puff`, by `Powers.aimIs.water`.
+
+**To test**: `node tools/tests/powers2.test.mjs` (the FIRE block); in the world
+`node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=fire" --out shot.png --w 1204 --h 540`

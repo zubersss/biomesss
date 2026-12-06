@@ -148,7 +148,9 @@ export const TORNADO = { build: 4, speed: 20, wide: 0.6, walk: [5, 14], life: 12
 // thing before it has been done: Powers.found holds the keys done).
 export const NEWS = [
   [['tornado', 'Whirl: keep holding past full for a tornado, then slide your thumb to send it walking']],
-  [], [],
+  [['firestorm', 'Heat: keep holding on burning ground and a firestorm rises out of the fire'],
+    ['steam', 'Heat held on water boils off steam: a fog of your own to hide in']],
+  [],
   [['throw', 'Gather: hold past full, then slide your thumb to throw what it holds'],
     ['steer', 'Black hole: keep holding and it follows your aim'],
     ['moon', 'Lift: let go at full and the ground there stays light for a while. Jump!']],
@@ -164,6 +166,17 @@ export const THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3 };
 // high. (Never weightless: notes/gather.md. It is a gravity brush of mode 0, "lighter", which nothing else uses:
 // no heave of the ground, no cracks.)
 export const MOON = { from: 0.9, life: 8, tail: 2, weight: 0.25 };
+// The firestorm: heat held on past full over ground that is burning (the simulation's report at the aim: fire of
+// `fire` or more) builds for `build` s: a whirl of wind rises out of the fire where it is aimed (the simulation
+// draws a whirl that stands on fire as a fire whirl), turning at `speed` m/s by how far it has built, `wide` times
+// the heat's area across (never under `least` m), and up to `more` wider, and so taller, as it builds. Let go, it
+// lives on by itself for as long as there is fire under it (`most` s at the longest), drifting with the wind and
+// carried off by a wind blown through it; with no fire under it, it dies within `life` s (fading over `tail`).
+export const FIRESTORM = { fire: 0.15, build: 3, speed: [14, 36], wide: 1.2, more: 0.6, least: 10, life: 5, tail: 3, most: 25 };
+// Steam: strong heat (`from` of the power or more) held on water (`water` m deep or more at the aim) boils fog off
+// it: a puff every `every` s just outside the heated area (inside it the heat burns mist off), drifting outward at
+// `drift` m/s, up to `thick` thick, lasting `life` s. Fog like any other: it hides, wets and chills.
+export const STEAM = { from: 0.5, water: 0.1, every: 0.7, drift: 1.5, thick: 0.75, life: 14 };
 // Of the seven pulse slots, at most this many hold things that last (a storm's gusts, and what lingers by itself: a
 // wind let go, a walking tornado, ...): the rest are always there for taps, strikes and rings. See _pulse.
 const LASTING_MOST = 4;
@@ -243,7 +256,8 @@ export class Powers {
     // (linger: it lives on by itself for seconds and gives way to a newer one when the slots are short; gust: a
     // storm's gusts; no: the order they were made in; tag: what it is, for the power that made it to find it again;
     // tail: one that does not fade over its second half fades over its last `tail` s instead)
-    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, args: new Float32Array(12) }));
+    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, age: 0, held: false, args: new Float32Array(12) }));
+    this._mine = null;                        // (the lasting thing this cast keeps up while it is held: the firestorm)
     this._no = 0;
     this.active = -1;                         // the power being held, or -1
     this.charge = 0;                          // how much of it is used, 0..1
@@ -302,7 +316,7 @@ export class Powers {
     // by itself): water (m deep), fire 0..1, heat (degrees). The game fills them from the simulation's report, a few
     // frames old (main.js: the aim's probe, and the third, which was free); in a test without the game they stay 0.
     this.aimIs = { water: 0, fire: 0, heat: 0 };
-    this.watch = { on: false, x: 0, z: 0, water: 0, fire: 0, heat: 0 };
+    this.watch = { on: false, x: 0, z: 0, water: 0, fire: 0, heat: 0, tag: '' };      // (tag: which whirl it is at)
     this.sword = new Sword(this);             // the Sword (game/sword.js): its records, events and abilities
     this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
     this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
@@ -374,7 +388,7 @@ export class Powers {
     else p = free || (soon && soon.t < 0.5 ? soon : oldest) || soon;
     if (!p) { p = L[0]; for (const q of L) if (q.t < p.t) p = q; }      // (every slot a storm's gusts: cannot be, there are three storms at most)
     p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep; p.vx = 0; p.vz = 0; p.wob = rnd() * 6.2832;
-    p.linger = linger; p.gust = high; p.no = ++this._no; p.tag = ''; p.tail = 0;
+    p.linger = linger; p.gust = high; p.no = ++this._no; p.tag = ''; p.tail = 0; p.age = 0; p.held = false;
     const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
     return p;
@@ -1073,7 +1087,7 @@ export class Powers {
     this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
 
-    if (c.pressed) { this.active = sel; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
+    if (c.pressed) { this.active = sel; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this._mine = null; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
     this._mid = mapSize / 2;
     const i = this.active;
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
@@ -1109,6 +1123,36 @@ export class Powers {
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? 'Driven fire' : 'Heat';
         this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show);
+        if (!hasDir && !this._sky) {
+          const on = this.aimIs;
+          // on water it boils steam off (see STEAM)
+          if (ch >= STEAM.from && on.water >= STEAM.water) {
+            this.form = 'Heat: steam'; this._next -= dt;
+            if (this._next <= 0) {
+              const a = rnd() * 6.2832, pr = Math.max(4, R * 0.5), d = R + 0.5 * pr + 1;
+              this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pr, STEAM.thick * ch, STEAM.life, Math.cos(a) * STEAM.drift, Math.sin(a) * STEAM.drift);
+              this._next = STEAM.every; this._found('steam');
+            }
+          }
+          // held on past full where the ground burns, a firestorm rises (see FIRESTORM): a whirl of its own, kept up
+          // at the aim for as long as the heat is held
+          if (ch > 0.95 && on.fire >= FIRESTORM.fire) this.over = Math.min(1, this.over + dt / FIRESTORM.build);
+          const ov = this.over;
+          if (ov >= OVER.from) {
+            let p = this._mine && this._mine.t > 0 && this._mine.tag === 'firestorm' ? this._mine : null;
+            if (!p) {
+              const old = this._tagged('firestorm'); if (old) old.t = 0;         // (one at a time)
+              p = this._mine = this._pulse(FIRESTORM.life, mx, mz, 1, 1, 0, 0, 1, 1, ay, 0.7, undefined, undefined, 0, true, false, true);
+              p.tag = 'firestorm'; p.tail = FIRESTORM.tail;
+            }
+            const a = p.args, e = Math.min(1, dt * 3);
+            a[0] += (mx - a[0]) * e; a[1] += (mz - a[1]) * e; a[8] = ay;
+            a[2] = Math.max(FIRESTORM.wide * R, FIRESTORM.least) * (1 + FIRESTORM.more * ov);
+            a[6] = FIRESTORM.speed[0] + (FIRESTORM.speed[1] - FIRESTORM.speed[0]) * ov;
+            p.t = p.T; p.held = true;
+            this.form = ov >= 1 ? 'Firestorm: full' : 'Firestorm'; this._found('firestorm');
+          }
+        }
       } else if (i === WATER) {
         const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * fallOf(Rs);
         if (hasDir) {
@@ -1413,6 +1457,13 @@ export class Powers {
         this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]); p.t -= sdt;
         if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? 'Time stopped · whole map' : 'Time stopped';
         if (!hint && p.tag === 'moon') hint = 'Moon patch';
+        if (p.tag === 'firestorm') {
+          // (held: the heat that keeps it up says so afresh each frame. By itself it lives while the simulation
+          // reports fire under it, up to its longest; with none it runs down)
+          if (p.held) p.held = false;
+          else { p.age += dt; const w = this.watch; if (w.on && w.tag === 'firestorm' && w.fire >= FIRESTORM.fire && p.age < FIRESTORM.most) p.t = Math.min(p.T, p.t + 2 * sdt); }
+          if (!hint) hint = 'Firestorm';
+        }
         if (p.tag === 'throw') { if (!hint) hint = 'Throw'; if (p.t <= 0) landed = p; }
       } else this._clear(p.slot);
     }
@@ -1442,8 +1493,9 @@ export class Powers {
       const p = this.pulses.find(q => q.slot === k); if (p && p.t > 0) { p.args[0] += wx * dt * 0.6; p.args[1] += wz * dt * 0.6; }
     }
     // the whirl that walks by itself (a tornado sent, a whirl let go): the simulation is asked what it stands on
-    { const w = this.watch; w.on = false;
-      for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5) { w.on = true; w.x = p.args[0]; w.z = p.args[1]; break; } }
+    // (if two walk, the firestorm, whose life hangs on the answer)
+    { const w = this.watch; w.on = false; w.tag = '';
+      for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5 && (!w.on || p.tag === 'firestorm')) { w.on = true; w.x = p.args[0]; w.z = p.args[1]; w.tag = p.tag; } }
     this._skyFall(dt);
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
     // (at the pace time runs where it is: slowed, it lasts longer)
