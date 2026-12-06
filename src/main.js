@@ -10,7 +10,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, sizeLabel, benchArea, SWORD } from './game/powers.js';
+import { Powers, NAMES, NEWS, sizeLabel, benchArea, SWORD } from './game/powers.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
@@ -84,6 +84,14 @@ const sword = powers.sword;
 // the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
 const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
 let dashWas = false;
+// What a power can newly do, in one line (game/powers.js NEWS), said when the power is chosen or first cast: each line
+// once a visit to the page, a power's next line only once the thing before it has been done (powers.found), and
+// never during a benchmark. '' if there is nothing to say now.
+const newsTold = new Set(); let newsSel = -1;
+function newsFor(sel) {
+  for (const [key, line] of NEWS[sel] || []) { if (powers.found.has(key)) continue; if (newsTold.has(key)) return ''; newsTold.add(key); return line; }
+  return '';
+}
 camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
@@ -536,7 +544,8 @@ function frame(t, interval) {
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
   // Sword's light pipeline, made at load, draws it, so nothing new is made)
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
-  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : 0);
+  // (the meter runs on past 100 % for a power held past its full strength: the gather's might, any other's `over`)
+  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : powers.over);
   touch.swordBusy = sword.busy();
   // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
   if (sword.dash.on || dashWas) {
@@ -565,8 +574,15 @@ function frame(t, interval) {
     if (input.sel === SWORD) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
       shell.toast('Sword · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
-    } else shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel), 1100);
+    } else {
+      // (a power just chosen says in one line what it can newly do: see newsFor)
+      const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : '';
+      shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
+    }
+    newsSel = input.sel;
   }
+  // (and a power cast without having been chosen in this visit, as the one the game opens with: at its first press)
+  else if (input.cast.pressed && input.sel !== SWORD && !bench) { const tip = newsFor(input.sel); if (tip) shell.toast(NAMES[input.sel] + ' — ' + tip, 5200); }
   if (hint !== lastHint) { lastHint = hint; shell.hint(hint); if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
   // space: a blink carries the player to where they aimed; walking (or falling) into the way in brings them out of

@@ -25,6 +25,12 @@
 //            in at the front of one, out of the      way (walk straight in, walk straight on out)
 //            front of the other)
 //
+// Batch 2 (2026-12-06, notes/powers-new.md): each power has one thing more, found by the same few rules, and no new button:
+//   held on past its full strength it overdoes it (`over`, as the gather's `might`): a whirl becomes a tornado,
+//   heat on burning ground a firestorm, mist rains itself out, a portal stands for minutes;
+//   held past full and THEN slid, what was built is sent (`sent`): the tornado walks off, the gather is thrown;
+//   held on the smallest size, the lasting thing: water opens a spring (as the gather becomes the black hole);
+//   aimed at your own feet, the power acts on you: ice raises a tower under you, mist cloaks you.
 // How much of the power is used: slid, it is how far the thumb has slid (just past the still zone: so little that
 // things barely stir, fire only smokes, water trickles; at the rim: all of it). Not slid, it builds up while held,
 // over a couple of seconds. The meter round the pad shows it. On the pad, up is away from the eye; for gravity up is up.
@@ -125,6 +131,23 @@ export function areaFor(r, power = 0) { const t = Math.log(Math.max(r, R_MIN) / 
 // check goes on measuring the same casts as the builds before it.
 export function benchArea(area, power = 0) { return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power); }
 
+// Held on past its full strength a power goes on building (`over`, 0..1, as the gather's `might`), and slid after
+// that, what was built is sent (rule 2: "hold, then slide"; a thumb that slides at once gives the slid form as ever).
+// from: how far it must have built before a slide sends it, and before the form takes its new name.
+export const OVER = { from: 0.15 };
+// The tornado: a whirl held on past full builds for `build` s: it turns up to `speed` m/s faster (70 at the full)
+// and stands `wide` times wider, and so as much taller (the column and what it lifts go by its width). Slid then, it
+// leaves the hand and walks that way at `walk` m/s (by how far the thumb is slid; steered for as long as the thumb
+// stays down) for `life` s, fading over its last `tail` s. Let go where it stands, it lives up to `still` s longer
+// than a whirl's six.
+export const TORNADO = { build: 4, speed: 20, wide: 0.6, walk: [5, 14], life: 12, tail: 3, still: 6 };
+// The one-line tips: what each power can newly do and how, in the order of NAMES; each a list of [key, line]. The
+// game shows a power's next line when the power is chosen (main.js: each line once a visit, the next one only once the
+// thing before it has been done: Powers.found holds the keys done).
+export const NEWS = [[], [], [], [], [], [], [], [], [], [], []];
+// Of the seven pulse slots, at most this many hold things that last (a storm's gusts, and what lingers by itself: a
+// wind let go, a walking tornado, ...): the rest are always there for taps, strikes and rings. See _pulse.
+const LASTING_MOST = 4;
 const PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];      // brush slots for taps, strikes, rings and winds let go (slot 0 is the held power)
 const STRIKE_S = 0.2;                            // how long a lightning strike heats the ground, s
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
@@ -198,10 +221,17 @@ export class Powers {
     this.b = brushes;                         // Float32Array(8 * 12), read by the simulation
     // brush slots 1..7: taps, strikes, rings and winds let go, ringing on. args: x, z, r, kind, dx, dz, s, mode, y, last, x0, z0
     // (vx, vz: how fast it travels, m/s, as a gust does; wob: where a whirl let go is in its wandering)
-    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, args: new Float32Array(12) }));
+    // (linger: it lives on by itself for seconds and gives way to a newer one when the slots are short; gust: a
+    // storm's gusts; no: the order they were made in; tag: what it is, for the power that made it to find it again;
+    // tail: one that does not fade over its second half fades over its last `tail` s instead)
+    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, args: new Float32Array(12) }));
+    this._no = 0;
     this.active = -1;                         // the power being held, or -1
     this.charge = 0;                          // how much of it is used, 0..1
     this.might = 0;                           // a gather held on past its full strength: how far it has built, 0..1 (see GATHER)
+    this.over = 0;                            // any other power held on past its full strength: how far it has built, 0..1 (see OVER)
+    this.sent = false;                        // this cast was built past full and then slid: what was built has been sent (rule 2)
+    this.found = new Set();                   // the new things the player has done (keys of NEWS), for the game's one-line tips
     this.tapped = -1;                         // a power tapped this frame, or -1
     this.form = ''; this.hint = '';
     this.casts = 0;
@@ -275,7 +305,7 @@ export class Powers {
     this.sword.shift(dx, dz);
   }
   reset() {
-    this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
+    this.b.fill(0); for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
@@ -296,17 +326,38 @@ export class Powers {
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
   // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
-  // (high: of the free slots, the last one: a storm's gusts, which hold theirs for minutes, so that the driven winds
-  // let go before them keep their order, which the sky's push on the clouds follows)
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false) {
-    const L = this.pulses; let p = L[high ? L.length - 1 : 0];
-    if (high) { let free = null; for (let i = L.length - 1; i >= 0 && !free; i--) if (L[i].t <= 0) free = L[i]; if (free) p = free; else for (const q of L) if (q.t < p.t) p = q; }
-    else for (const q of L) if (q.t < p.t) p = q;
+  // Which of the seven slots it gets (the one rule, written once):
+  // - a tap, a strike or a ring always gets one: a free slot; with none free, the place of a tap or ring in its last
+  //   half second (it has all but faded); failing that the oldest lingering thing gives way to it; failing that the
+  //   one nearest its end, as it always was;
+  // - a thing that lasts (linger: a wind let go, a walking tornado, a moon patch ...; high: a storm's gusts, which
+  //   hold theirs for minutes) takes a free slot only while fewer than LASTING_MOST of the seven hold lasting things;
+  //   beyond that the oldest lingering thing gives way to it (never a storm's gusts), so three slots are always
+  //   left to the taps and rings.
+  // (high: of the free slots, the last one, so that the driven winds let go before the gusts keep their order,
+  // which the sky's push on the clouds follows)
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false, linger = false) {
+    const L = this.pulses; let free = null, soon = null, oldest = null, lasting = 0;
+    for (let i = 0; i < L.length; i++) {
+      const q = L[i];
+      if (q.t <= 0) { if (!free || high || q.t < free.t) free = q; continue; }
+      if (q.gust || q.linger) { lasting++; if (q.linger && (!oldest || q.no < oldest.no)) oldest = q; }
+      else if (!soon || q.t < soon.t) soon = q;
+    }
+    let p;
+    if (high || linger) p = lasting >= LASTING_MOST && oldest ? oldest : free || soon || oldest;
+    else p = free || (soon && soon.t < 0.5 ? soon : oldest) || soon;
+    if (!p) { p = L[0]; for (const q of L) if (q.t < p.t) p = q; }      // (every slot a storm's gusts: cannot be, there are three storms at most)
     p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep; p.vx = 0; p.vz = 0; p.wob = rnd() * 6.2832;
+    p.linger = linger; p.gust = high; p.no = ++this._no; p.tag = ''; p.tail = 0;
     const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
     return p;
   }
+  // The lingering thing with this tag that is still running (the walking tornado, the moon patch ...), or none.
+  _tagged(tag) { for (const p of this.pulses) if (p.t > 0 && p.tag === tag) return p; return null; }
+  // A new thing has been done (a key of NEWS): the game stops telling of it.
+  _found(key) { if (!this.found.has(key)) this.found.add(key); }
   // The sideways pull of the gathers being held and of the black hole at a spot, m/s2 (x, z into out), as the
   // simulation works it out (gravityWant in gpu/wgsl/sim.js; without the turning): for what the simulation does not
   // carry, the pieces the Sword has cut.
@@ -932,6 +983,12 @@ export class Powers {
     this.portalCells[0] = linked ? b.di : 0; this.portalCells[1] = linked ? b.dj : 0;
   }
 
+  // Rule 2: the power held past its full strength is slid: what it built leaves the hand, the way the thumb went
+  // (dx, dz). Returns whether this power, in the form it was held in, has anything to send.
+  _send(i, dx, dz, c, mapSize) {
+    return false;
+  }
+
   // input: { sel: 0..9, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
   update(dt, input, player, aim, camYaw, mapSize, cam) {
@@ -968,11 +1025,16 @@ export class Powers {
     this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
 
-    if (c.pressed) { this.active = sel; this.charge = 0; this.might = 0; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
+    if (c.pressed) { this.active = sel; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.casts++; this._next = 0.15; this._hold = null; this.form = ''; this._rang = false; this._bank = null; }
     this._mid = mapSize / 2;
     const i = this.active;
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
-      const want = hasDir ? clamp(c.mag === undefined ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
+      // Rule 2, "hold, then slide": a power that had built past its full strength before the thumb slid sends what
+      // it built (_send says which powers have such a form); slid at once, or before it had built that far, it is the
+      // slid form as it always was, and a slid form builds nothing past full.
+      if (hasDir && !this.sent) { if ((i === GRAVITY ? this.might : this.over) >= OVER.from && this._send(i, dx, dz, c, mapSize)) this.sent = true; else this.over = 0; }
+      // (what was sent keeps the strength it was built to: the meter stays full while the thumb steers it)
+      const want = this.sent ? 1 : hasDir ? clamp(c.mag === undefined ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
       if (i === WIND) {
@@ -1206,8 +1268,8 @@ export class Powers {
         this.tapped = i;
       } else if (i === WIND && this.charge > 0.15) {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
-        if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
-        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
+        if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, undefined, undefined, 0, false, false, true);
+        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, undefined, undefined, 0, false, false, true);
       } else if (i === GRAVITY && this.might >= GATHER.burst && this.form.includes('ather') && !this._sky) {
         // a gather that had built up, let go: what it held over its middle falls (the simulation's doing), and a
         // ring of force runs out from the heap to the rim of its area, harder the more it had built
@@ -1231,7 +1293,7 @@ export class Powers {
         // a rewind let go eases off over half a second (over a wide area its look would otherwise be gone at a blow)
         this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       }
-      this.active = -1; this.charge = 0; this.might = 0; this._bank = null;
+      this.active = -1; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this._bank = null;
     }
     // a storm no longer held (the thumb lifted, or slid, or another power is being cast) lives on by itself; one
     // that had only just begun when the thumb slid was the start of a slide, and is gone
@@ -1251,7 +1313,7 @@ export class Powers {
     // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
     for (const p of this.pulses) {
       if (p.t > 0) {
-        const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
+        const a = p.args, env = p.keep ? (p.tail > 0 ? Math.min(1, p.t / p.tail) : 1) : Math.min(1, p.t / (p.T * 0.5));
         const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
         if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
         if (a[3] === 1 && a[7] >= 0.5) {
