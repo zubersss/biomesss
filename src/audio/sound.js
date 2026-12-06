@@ -33,7 +33,7 @@ export class Sound {
 
   // Must be called from a tap (browsers only let sound start from a touch).
   start() {
-    if (this.ctx) { if (this.ctx.state === 'suspended' && this.enabled) this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running' && this.enabled) this._run(true); return; }
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     const ctx = this.ctx = new AC({ latencyHint: 'interactive' });
     const out = ctx.createDynamicsCompressor(); out.threshold.value = -14; out.ratio.value = 6; out.attack.value = 0.005; out.release.value = 0.25;
@@ -76,8 +76,13 @@ export class Sound {
     this.sub = ring('sine', 46, 0);
     this.swordLoop = '';
   }
-  setEnabled(on) { this.enabled = on; if (!this.ctx) return; if (on) this.ctx.resume(); else this.ctx.suspend(); }
-  pause(on) { if (!this.ctx || !this.enabled) return; if (on) this.ctx.suspend(); else this.ctx.resume(); }
+  // (a refusal to start or stop is never an error: Safari refuses while a call or another app holds the sound)
+  _run(on) { try { const p = on ? this.ctx.resume() : this.ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+  setEnabled(on) { this.enabled = on; if (!this.ctx) return; this._run(on); }
+  pause(on) { this.held = on; if (!this.ctx || !this.enabled) return; this._run(!on); }
+  // The iPhone stops a page's sound on its own (a call, the app switcher, the screen locked) and lets only a tap
+  // start it again: called at every tap, it does nothing unless the sound should be running and is not.
+  nudge() { if (this.ctx && this.enabled && !this.held && this.ctx.state !== 'running') this._run(true); }
   // The Sword's voices silenced at once, whatever the context's state (a Reset or a new place mid-hold): review core-02
   swordQuiet() {
     if (!this.bell) return;

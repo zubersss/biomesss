@@ -11,18 +11,41 @@ export const PLACES = [
   { id: 'test', name: 'Test ground', line: 'Bare grey land for trying the physics', cls: 'c-test' },
 ];
 
+// Which kind of phone this is, for the few things that differ. The iPhone (and the iPad, which calls itself a Mac)
+// gives a page no way to take the whole screen: there the game gets it by being opened from the home screen
+// ("standalone"), which is also how an installed copy starts on the Samsung.
+const UA = navigator.userAgent || '';
+export const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const media = q => { try { return matchMedia(q).matches; } catch (e) { return false; } };
+export const isStandalone = () => navigator.standalone === true || media('(display-mode: standalone)') || media('(display-mode: fullscreen)');
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+// (the iPhone has the function only for videos, and says so: fullscreenEnabled is false or missing there)
+export const canFullscreen = () => {
+  const el = document.documentElement;
+  if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return false;
+  return (document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? true) !== false;
+};
+// For the report: how the page holds the screen, and the safe area the controls keep clear of (left top right bottom).
+export function screenMode() {
+  const mode = fsElement() ? 'full screen' : isStandalone() ? 'home-screen app' : canFullscreen() ? 'browser page (full screen at the next tap)' : 'browser page (no full screen here)';
+  let safe = '0 0 0 0';
+  try { const c = getComputedStyle($('safe')); safe = [c.paddingLeft, c.paddingTop, c.paddingRight, c.paddingBottom].map(v => Math.round(parseFloat(v) || 0)).join(' '); } catch (e) {}
+  return `${mode}   safe area ${safe}`;
+}
+
 export class Shell {
   constructor() {
     this.onChoose = null;      // (placeId) => void
     this.onBenchmark = null;   // (kind: 'full' | 'check' | 'costs') => void
     this.onMenu = null;        // (action) => void   'resume' | 'reset' | 'meter' | 'quit'
-    // Full screen: on unless the owner turned it off here (remembered), the address says ?fs=0, or a test rig drives
-    // the page. A page may only go full screen from a tap, so it is asked for at the first tap anywhere, and again at
-    // the next tap whenever the page has dropped out of it; opened from the home screen it starts that way (see
-    // site/manifest.webmanifest).
+    // Full screen: always (the owner's rule; there is no switch for it any more, and an old "off" kept by the phone is
+    // forgotten). Only the address ?fs=0 or a test rig driving the page leaves it off. A page may only go full screen
+    // from a tap, so it is asked for at the first tap anywhere, and again at the next tap whenever the page has
+    // dropped out of it; opened from the home screen it starts that way (see site/manifest.webmanifest), and on the
+    // iPhone that is the only way, so the start screen says how (_fsTip).
     const fsAsk = new URLSearchParams(location.search).get('fs');
-    let fsKept = null; try { fsKept = localStorage.getItem('biomes.fs'); } catch (e) {}
-    this.fullscreen = fsAsk !== null ? fsAsk !== '0' : fsKept !== null ? fsKept !== '0' : !navigator.webdriver;
+    try { localStorage.removeItem('biomes.fs'); } catch (e) {}
+    this.fullscreen = fsAsk !== null ? fsAsk !== '0' : !navigator.webdriver;
     this.meterOn = false;
     this._toastTimer = 0;
     this._meterText = '';
@@ -30,13 +53,11 @@ export class Shell {
     $('benchBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('full'));
     $('checkBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('check'));
     $('costsBtn').addEventListener('click', () => this.onBenchmark && this.onBenchmark('costs'));
-    $('fsBtn').textContent = 'Full screen: ' + (this.fullscreen ? 'on' : 'off');
-    $('fsBtn').addEventListener('click', () => {
-      this.fullscreen = !this.fullscreen; $('fsBtn').textContent = 'Full screen: ' + (this.fullscreen ? 'on' : 'off');
-      try { localStorage.setItem('biomes.fs', this.fullscreen ? '1' : '0'); } catch (e) {}
-      if (this.fullscreen) this._goFull(); else if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
-    });
-    document.addEventListener('pointerup', () => { if (this.fullscreen && !document.fullscreenElement) this._goFull(); }, true);
+    // (every kind of tap asks: which of them a browser counts as "the user's own" differs between Chrome and Safari)
+    const ask = () => { if (this.fullscreen && !fsElement()) this._goFull(); };
+    for (const n of ['pointerup', 'touchend', 'click']) document.addEventListener(n, ask, true);
+    this._fsTip();
+    for (const n of ['fullscreenchange', 'webkitfullscreenchange', 'resize']) addEventListener(n, () => this._fsTip());
     $('menuBtn').addEventListener('click', () => this.openMenu(true));
     $('ver').addEventListener('click', () => this.setMeter(!this.meterOn));
     $('menu').addEventListener('click', e => {
@@ -107,18 +128,44 @@ export class Shell {
     try { await navigator.clipboard.writeText(text); $('reportNote').textContent = 'Copied. Now paste it into the chat.'; }
     catch (e) {
       const ta = $('reportText'); ta.focus(); ta.select();
+      try { ta.setSelectionRange(0, text.length); } catch (e3) {}      // (the iPhone: select() alone marks nothing in a read-only box)
       try { document.execCommand('copy'); $('reportNote').textContent = 'Copied. Now paste it into the chat.'; }
       catch (e2) { $('reportNote').textContent = 'Press and hold the text, choose Select all, then Copy.'; }
     }
   }
 
   // Asks for the whole screen, on its side (only a tap may ask: a refusal is not an error).
-  async _goFull() {
+  _goFull() {
+    if (this._fsAsking) return this._fsAsking;                 // (one ask at a time; whoever waits, waits for that one)
     const el = document.documentElement;
-    if (this._fsBusy || !el.requestFullscreen || document.fullscreenElement) return;
-    this._fsBusy = true;
-    try { await el.requestFullscreen({ navigationUI: 'hide' }); try { await screen.orientation.lock('landscape'); } catch (e) {} } catch (e) {}
-    this._fsBusy = false;
+    if (!canFullscreen() || fsElement()) return Promise.resolve();
+    const go = async () => {
+      try {
+        if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
+        else await new Promise((done, fail) => {               // (the older Safari form: no promise, two events)
+          const end = ok => { document.removeEventListener('webkitfullscreenchange', yes); document.removeEventListener('webkitfullscreenerror', no); clearTimeout(t); ok ? done() : fail(new Error('refused')); };
+          const yes = () => end(true), no = () => end(false), t = setTimeout(no, 1500);
+          document.addEventListener('webkitfullscreenchange', yes); document.addEventListener('webkitfullscreenerror', no);
+          el.webkitRequestFullscreen();
+        });
+        try { await screen.orientation.lock('landscape'); } catch (e) {}
+      } catch (e) {}
+      this._fsAsking = null;
+    };
+    return (this._fsAsking = go());
+  }
+  // The iPhone's Safari cannot be asked for the whole screen: say, on the start screen, how to get it (once the game
+  // is opened from the home screen this never shows).
+  _fsTip() {
+    const el = $('fsTip'); if (!el) return;
+    const need = this.fullscreen && !canFullscreen() && !isStandalone();
+    if (need && !el.firstChild) {
+      el.innerHTML = IS_IOS
+        ? '<b>For full screen on the iPhone:</b> tap Share (the square with the arrow; it may be under the <b>···</b> button), choose <b>Add to Home Screen</b>, then open <b>Biomes</b> from its new icon and turn the phone sideways.'
+        : '<b>For full screen:</b> add this page to the home screen from the browser\'s menu, then open <b>Biomes</b> from its new icon.';
+    }
+    el.style.display = need ? 'block' : 'none';
+    if (IS_IOS) { const r = $('rotate'); if (r && !r.dataset.ios) { r.dataset.ios = '1'; r.innerHTML = 'Turn the phone sideways to play.<br><span style="font-size:13px;color:#b9b4a6">If the screen does not turn, switch off the rotation lock in Control Centre.</span>'; } }
   }
   async enterPlay() {
     if (this.fullscreen) await this._goFull();
@@ -126,8 +173,7 @@ export class Shell {
   }
   leavePlay() {
     try { this._wake?.release(); } catch (e) {} this._wake = null;
-    // (with full screen on, the start screen keeps the whole screen too)
-    if (!this.fullscreen && document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} }
+    // (the start screen keeps the whole screen too)
   }
   // The screen lock is dropped by the browser when the page is hidden; take it again on return.
   async rewake() { if (this._wake !== undefined && this._wake !== null && document.visibilityState === 'visible') { try { this._wake = await navigator.wakeLock?.request('screen'); } catch (e) {} } }

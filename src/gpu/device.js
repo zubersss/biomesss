@@ -14,15 +14,22 @@ const WANTED = ['float32-filterable', 'timestamp-query', 'rg11b10ufloat-renderab
 
 export async function initGPU(canvas, opt = {}) {
   if (!navigator.gpu) {
-    throw new Problem('This browser has no WebGPU', 'The game needs WebGPU, which this browser does not offer. On the phone, use an up-to-date Chrome.');
+    throw new Problem('This browser has no WebGPU', 'The game needs WebGPU, which this browser does not offer. ' + (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+      ? 'On the iPhone: update iOS to the newest version (Settings, General, Software Update), then open the game in Safari or from its home-screen icon.'
+      : 'On the phone, use an up-to-date Chrome.'));
   }
   let adapter = null;
   try { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (e) {}
   if (!adapter) throw new Problem('The graphics chip was not offered', 'The browser has WebGPU but did not hand over the graphics chip. Closing other tabs and reloading sometimes helps.');
   const info = adapter.info || {};
-  const features = WANTED.filter(f => adapter.features.has(f));
+  // (?bare: a device with none of the optional features and only WebGPU's guaranteed limits, the least any phone may
+  // offer. Many iPhones lack 'float32-filterable', and Safari may lack the stopwatch: the tests run the game this way
+  // to prove it needs none of them. ?without=a,b drops just those features.)
+  const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams('');
+  const bare = q.has('bare'), without = (q.get('without') || '').split(',');
+  const features = bare ? [] : WANTED.filter(f => adapter.features.has(f) && !without.includes(f));
   const lim = adapter.limits;
-  const tex16 = typeof location !== 'undefined' && new URLSearchParams(location.search).has('tex16');
+  const tex16 = bare || q.has('tex16');
   const requiredLimits = {
     maxStorageTexturesPerShaderStage: Math.min(8, lim.maxStorageTexturesPerShaderStage),
     maxStorageBuffersPerShaderStage: Math.min(10, lim.maxStorageBuffersPerShaderStage),
@@ -35,6 +42,7 @@ export async function initGPU(canvas, opt = {}) {
     maxSampledTexturesPerShaderStage: Math.min(tex16 ? 16 : 24, lim.maxSampledTexturesPerShaderStage),
   };
   for (const k of Object.keys(requiredLimits)) if (!Number.isFinite(requiredLimits[k])) delete requiredLimits[k];   // a limit this browser does not know
+  if (bare) for (const k of Object.keys(requiredLimits)) delete requiredLimits[k];
   let device;
   try { device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits }); }
   catch (e) { throw new Problem('The graphics chip refused to start', 'WebGPU would not start on this device.', String(e && e.message || e)); }

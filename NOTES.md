@@ -3544,3 +3544,23 @@ default branch, no commit pinned); no third-party code was cloned, installed, bu
 - The camera and the aim use the ground as built plus what lies on it as read back twice a second on a 12 m
   grid, so they lag big changes by half a second and smooth small ones. The player stands on the true surface.
 - Heights for drawing are faceted (normals from triangle shape). Fine for the plain look; not for the real one.
+
+## Two phones: the iPhone 18 Pro beside the Samsung, and full screen always (2026-12-06, owner: "Optimize it also for the iPhone 18 pro as well and the Samsung don't ignore it and make it full screen always")
+- The rule: whatever is done for the iPhone must leave the Samsung exactly as it was unless it is a plain gain for both.
+  So the safe area applies only under `html.ios`, the pacer's coarse-clock path only when every animation-frame time is
+  a whole millisecond, and the touchstart guard only under `html.ios`.
+- Facts used (looked up, not measured): iPhone 18 Pro 6.3 in, 2622 x 1206, page about 874 x 402 at dpr 3 (3.16 MP; the
+  canvas cap of 3.0 MP gives about 2554 x 1175), A20 Pro. Safari has WebGPU from iOS 26. Safari gives animation frames
+  at 60 a second by default even on the 120 Hz screen (30 in Low Power Mode), with a 1 ms clock. A page on an iPhone
+  cannot ask for full screen (only a video can): the home-screen app is the way. Held sideways the safe area is about
+  59-62 px at both sides (the island's side and its mirror) and about 21 px at the bottom. 'float32-filterable' is
+  missing on roughly half of the iPhones surveyed; the stopwatch ('timestamp-query') may be missing too.
+- What the game needs of a device: nothing optional. ?bare proves it (no features, guaranteed limits): the simulation
+  reads its 32-bit fields with textureLoad (unfilterable), the picture falls back to rgba16float, the governor steers
+  on the finish time without the stopwatch. Keep it so: a new shader that samples a 32-bit float texture with a
+  filtering sampler would pass on the Samsung and fail on such an iPhone; run the ?bare checks before publishing.
+- Not known until an iPhone runs it: whether Safari's shader compiler takes every shader (Chrome's and Safari's
+  compilers are different programs; the Samsung's own driver already refused some of the Sword's shaders once), the
+  memory an iPhone tab may hold, how the governor settles there.
+- Sound on the iPhone follows the ring/silent switch (a page's sound is "ambient" there): silent mode = no game sound.
+  Left so on purpose; `navigator.audioSession.type = 'playback'` would override it if the owner asks.

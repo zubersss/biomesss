@@ -1,5 +1,5 @@
 // Start-up and the frame loop.
-import { Shell } from './ui/shell.js';
+import { Shell, screenMode } from './ui/shell.js';
 import { TouchControls } from './ui/touch.js';
 import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
@@ -723,6 +723,7 @@ async function startBenchmark(kind) {
       lines: [
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
+        `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,
         `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`,
         folk ? (c => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + ' creatures, ' + engine.folk.nHouses + ' houses' : '-'}`)(folk.count()) : 'folk: off',
       ],
@@ -755,6 +756,8 @@ shell.onMenu = act => {
   else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
+// (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)
+for (const n of ['pointerup', 'touchend']) document.addEventListener(n, () => sound.nudge(), true);
 document.addEventListener('visibilitychange', () => {
   sound.pause(document.hidden || paused || !playing);
   if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) { if (bench.costs) bench.interrupted('the page was hidden'); else bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }

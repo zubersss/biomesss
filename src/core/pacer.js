@@ -18,7 +18,16 @@ export class Pacer {
     const d = [];
     for (let i = 5; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
     d.sort((a, b) => a - b);
-    const m = d[d.length >> 1];
+    let m = d[d.length >> 1];
+    // Safari's clock ticks in whole milliseconds, so every interval there reads 16 or 17 (8 or 9 on a fast screen) and
+    // the middle one is off by up to half a millisecond. There the mean of the intervals near the middle one is taken
+    // instead (the rounding averages out), and a result within 3% of a usual screen rate is taken to be that rate.
+    // (Chrome's finer clock, the Samsung's, is left exactly as measured.)
+    if (ts.length > 5 && ts.every(t => Math.abs(t - Math.round(t)) < 1e-6)) {
+      let sum = 0, n = 0; for (const v of d) if (Math.abs(v - m) <= Math.max(1.01, m * 0.2)) { sum += v; n++; }
+      if (n) m = sum / n;
+      for (const hz of [30, 48, 60, 72, 80, 90, 120, 144]) if (Math.abs(m - 1000 / hz) < (1000 / hz) * 0.03) { m = 1000 / hz; break; }
+    }
     if (m > 3 && m < 40) this.refresh = m;
     // Draw on a whole number of refreshes, as close to 30 a second as the screen allows.
     this.target = Math.max(1, Math.round((1000 / 30) / this.refresh)) * this.refresh;

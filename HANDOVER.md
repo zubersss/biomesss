@@ -2,7 +2,51 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-04 ~21:45 UTC): build 847 in the main link (b908778; deployment 8299626423 success): air aim stage 1
+## NOW (2026-12-06): the iPhone 18 Pro, and full screen always (this build; development is back on `ccr-d59877e4-vnyh0i`)
+- The owner: "Optimize it also for the iPhone 18 pro as well and the Samsung don't ignore it and make it full screen
+  always". The coordinator and child sessions of 12-04 are gone (get_session: not found). Their branch
+  `ccr-b27f577a-uc4k9k` (build 851, b999411: air aim stages 1-2) is merged into `ccr-d59877e4-vnyh0i` (390d955) and work
+  continues here. Air-aim stage 3 is still unmerged on `origin/ccr-b27f577a-uc4k9k-air-aim` (7 commits, last b536ddd,
+  stopped mid-test); water-look is still WIP as described below.
+- **Nothing here was run on an iPhone or in Safari** (this container has Chromium only, and no WebKit build with WebGPU
+  exists for Linux). What was proved is in "checks" below; the rest is reasoning. The first iPhone report decides.
+- Full screen always (ui/shell.js): the "Full screen: on/off" pill is gone and an old kept "off" (localStorage
+  biomes.fs) is removed at start. Every tap (pointerup, touchend, click) asks again when the page is not full screen;
+  enterPlay waits for the ask already in flight. Off only for ?fs=0 and navigator.webdriver (the test rigs).
+  Prefixed Safari forms are used where they exist (webkitRequestFullscreen, webkitFullscreenElement).
+- The iPhone cannot be asked for full screen by a page (canFullscreen() false: fullscreenEnabled is false or missing).
+  There the whole screen comes from the home-screen app: apple-mobile-web-app-capable, black-translucent status bar,
+  apple-touch-icon (site/icon-180.png), and a tip on the start screen (#fsTip, only when it is needed) saying how to add
+  it. The "turn the phone sideways" card names the rotation lock on the iPhone.
+- Safe area (index.html): `html.ios` (set by the first script in body, from the user agent; iPad counts) turns
+  --sal/--sat/--sar/--sab into env(safe-area-inset-*); elsewhere they are 0, so the Samsung's layout is exactly as
+  before (proved: phone-layout.cjs samsung equals the old formula). #start, #loading, #message, #report pad by them;
+  #menuBtn, #ver, #meter, #toast shift by them. ui/touch.js layout() reads the #safe probe's padding (touch.safe) and
+  keeps the pad, the arc, jump, fly and the size slider inside it; the Sword's edge-turn zones use the safe edges.
+  Laid out again on resize and orientationchange (and 350 ms later: Safari reports the new safe area late).
+- The iPhone's own gestures (index.html): gesturestart/change/end and dblclick swallowed; touchmove swallowed except in
+  #start, #reportText, #msgDetail (the things that scroll); on html.ios a touchstart on #touch is swallowed (the "back"
+  swipe from the left edge). html and body are position: fixed (no rubber band).
+- Pacing (core/pacer.js): with a whole-millisecond clock (Safari) the refresh is the mean of the intervals near the
+  median, snapped to a usual rate within 3 %; Chrome's fine clock is untouched (bit-identical path).
+- Sound (audio/sound.js): resume/suspend never leave an unhandled refusal (_run); sound.nudge() at every tap restarts
+  a context the iPhone stopped (held = the game's own pause).
+- gpu/device.js: ?bare (no optional features, only the guaranteed limits) and ?without=a,b for tests; the no-WebGPU
+  message says what to do on an iPhone. The report's header has a new line: "screen: <full screen | home-screen app |
+  browser page ...>   safe area l t r b; GPU stopwatch yes/no". The error screen has a "Copy this text" button.
+- Checks run: unit tests all pass; rehearsals (check) prairie, desert, snow "errors: none"; the same on ?bare for
+  prairie and snow "errors: none", and a drawn prairie on ?bare with 0 GPU errors (so the game needs neither
+  float32-filterable, which many iPhones lack, nor the stopwatch, nor rg11b10ufloat); tools/tests/phone-layout.cjs at
+  874x402 with safe area 62,0,62,21 (pictures looked at) and at 823x384; tools/tests/fullscreen.cjs (tap -> full
+  screen, left, next tap -> full screen again); the pacer at 30/60/90/120 Hz with a coarse clock.
+- NOT checkable here: Safari's shader compiler on the game's WGSL (the likeliest place for a first failure: the message
+  names the shader and the line), the bgra8unorm canvas (the straight-to-canvas path dies on the software GPU; the
+  post pass uses gpu.format), memory on iOS, the governor on Safari's clock, sound after an interruption.
+- Waiting on the owner: an iPhone Quick check (or the error text / the Phone probe's text if it does not start), and
+  that the Samsung is as before. Still open from before: air-aim stage 3, water-look, the skipped long checks for
+  builds 674-851, the Sword's forms on the phone, cloud height/density.
+
+## EARLIER (2026-12-04 ~21:45 UTC): build 847 in the main link (b908778; deployment 8299626423 success): air aim stage 1
 - The owner: "Give me better control of where i am my abilities even in the air ... use it on the clouds as well or just
   in the air", then "Merge what you have now and give me a link skip everything tests and all". Merged air-aim 48907f6
   (stage 1: game/airaim.js, the centre ray against the clouds' seeds, else the cloud base plane; the flyer keeps an air

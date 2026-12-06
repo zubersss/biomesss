@@ -110,7 +110,11 @@ export class TouchControls {
     root.addEventListener('pointerup', e => this._up(e), opt);
     root.addEventListener('pointercancel', e => this._up(e), opt);
     root.addEventListener('contextmenu', e => e.preventDefault());
-    window.addEventListener('resize', () => this.layout());
+    // (the page's shape, and on the iPhone which side the camera island is on: laid out again, and once more a moment
+    // later, since Safari reports the new safe area a little after the turn)
+    const relay = () => { this.layout(); clearTimeout(this._relayT); this._relayT = setTimeout(() => this.layout(), 350); };
+    window.addEventListener('resize', relay);
+    window.addEventListener('orientationchange', relay);
     window.addEventListener('blur', () => this.releaseAll());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseAll(); });
     // Keyboard and mouse stand-ins, for testing away from the phone.
@@ -144,9 +148,18 @@ export class TouchControls {
   layout() {
     const W = this.root.clientWidth || innerWidth, H = this.root.clientHeight || innerHeight;
     this.W = W; this.H = H;
-    const s = Math.min(1.25, Math.max(0.8, H / 330));       // scale with the height of the page
+    // The safe area (CSS pixels in from the left, top, right and bottom edges; all 0 on the Samsung): on an iPhone held
+    // sideways, the camera island's side, the rounded corners and the home bar. Everything pressed keeps inside it.
+    // (read from the #safe probe in index.html, whose padding is the safe area; never more than a fifth of the page)
+    let iL = 0, iT = 0, iR = 0, iB = 0;
+    try {
+      const c = getComputedStyle(document.getElementById('safe')), px0 = (v, most) => Math.min(most, Math.max(0, parseFloat(v) || 0));
+      iL = px0(c.paddingLeft, W * 0.2); iT = px0(c.paddingTop, H * 0.2); iR = px0(c.paddingRight, W * 0.2); iB = px0(c.paddingBottom, H * 0.2);
+    } catch (e) {}
+    this.safe = { l: iL, t: iT, r: iR, b: iB };
+    const s = Math.min(1.25, Math.max(0.8, (H - iT - iB) / 330));       // scale with the height of the page
     const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
-    const px = W - 20 * s - rPad, py = H - 16 * s - rPad;
+    const px = W - iR - 20 * s - rPad, py = H - iB - 16 * s - rPad;
     this.buttons.length = 0;
     const place = (el, cx, cy, r, kind) => {
       el.style.width = el.style.height = (r * 2) + 'px';
@@ -162,15 +175,15 @@ export class TouchControls {
     { const a = 214 * Math.PI / 180, rr = 142 * s; place(this.elSword, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 15 * s, 'sword'); }
     this.s = s;
     const jx = px - rPad - 16 * s - rJ;
-    place(this.elJump, jx, H - 16 * s - rJ, rJ, 'jump');
+    place(this.elJump, jx, H - iB - 16 * s - rJ, rJ, 'jump');
     // the fly button: on the same line, left of the jump button
-    place(this.elFly, jx - rJ - 12 * s - rF, H - 16 * s - rF, rF, 'fly');
+    place(this.elFly, jx - rJ - 12 * s - rF, H - iB - 16 * s - rF, rF, 'fly');
     place(this.elPad, px, py, rPad, 'pad');
     this.elMeter.style.left = (px - 30) + 'px'; this.elMeter.style.top = (py - rPad - 24 * s) + 'px';
     this.padR = rPad;
     // the size slider: upright at the right edge, above the powers
-    const sw = 30 * s, top = 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
-    this.size = { x: W - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
+    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
+    this.size = { x: W - iR - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style; e.left = this.size.x + 'px'; e.top = this.size.y + 'px'; e.width = this.size.w + 'px'; e.height = this.size.h + 'px';
     this.stickR = 58 * s;
     this.elStick.style.width = this.elStick.style.height = (this.stickR * 2) + 'px';
@@ -271,13 +284,15 @@ export class TouchControls {
   _swordTurn(now, dt) {
     const c = this.cast, k = dt / 0.0052;                   // (radians a second into the camera's pixels this frame)
     if (this._castSlot >= 0 && c.moved) {
-      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), W = this.W, H = this.H;
+      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), q = this.safe;
       // each edge's zone: 32 s px deep, its inner side the press point when that is nearer the edge
-      const right = Math.max(W - z, this._castX), bottom = Math.max(H - z, this._castY), left = Math.min(z, this._castX), top = Math.min(z, this._castY);
-      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, W - right)) * EDGE_TURN * k;
-      if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left)) * EDGE_TURN * k;
-      if (y > bottom) this.lookDY += Math.min(1, (y - bottom) / Math.max(1, H - bottom)) * EDGE_TURN * k;
-      if (y < top) this.lookDY -= Math.min(1, (top - y) / Math.max(1, top)) * EDGE_TURN * k;
+      // (the edges of the safe area: the page's own edges on the Samsung, inside the island and the home bar on the iPhone)
+      const L = q.l, T = q.t, R = this.W - q.r, B = this.H - q.b;
+      const right = Math.max(R - z, this._castX), bottom = Math.max(B - z, this._castY), left = Math.min(L + z, this._castX), top = Math.min(T + z, this._castY);
+      if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, R - right)) * EDGE_TURN * k;
+      if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left - L)) * EDGE_TURN * k;
+      if (y > bottom) this.lookDY += Math.min(1, (y - bottom) / Math.max(1, B - bottom)) * EDGE_TURN * k;
+      if (y < top) this.lookDY -= Math.min(1, (top - y) / Math.max(1, top - T)) * EDGE_TURN * k;
     }
     const K = this._keys;
     if (K.size) {
