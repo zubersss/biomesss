@@ -3727,3 +3727,35 @@ high up. So this was not a step of the old figures but another sky. Three parts,
   14 minutes without an answer: whether it is only slow on the loaded rig or stuck on this sky is not known), the
   Sword's slit in a picture (its code was not touched; its cloud height is now the base over the land where the
   player stands, `engine.cloudBaseHere`), the water's reflection in a picture. Run these before publishing.
+
+## The Sword's cuts: a blade's cut, and the cut place reacts (2026-12-06, owner: "the sword cuts are a square make it realistic to a cut and also make the area being cut react better to the environment look wise and physics wise")
+The record, the costs and what is left: `notes/sword-cut.md`; pictures in `notes/sword-cut/`; the test that takes
+them, `tools/tests/sword-cut-look.js` (a real cast through the touch pad, pictured from the ground and from 30 m up).
+- **What was square**: the Heaven Splitter (the one ability left that cuts the ground) drew a box, 15 m wide, 60 m
+  deep, with upright walls, a flat floor and a blunt wall across each end; and the marks beside it were bands with a
+  hard edge on the 3 m grid, which the picture reads smoothly: toothed grey patches along every cut at an angle.
+- **The shape**: one sum, `taperAt`, in `game/sword.js`, the carve and the faces (`gpu/wgsl/cuts.js`). In plan a lens:
+  full width along the middle, a point at each closed end (joined and open ends keep their width). In section a V:
+  each face leans from its rim to a bottom line under the middle, which rises to the surface at the points; no end
+  walls, no floor (the third quad is the surface of what stands in the V). The ground is carved only where the lens is
+  13 m wide; a body slides to the bottom line and walks out at a point. The verge (grass laid, taken, mown, nothing
+  to burn) is written as slopes of the distance, so it runs clean across the grid.
+- **The place answers**, through what already ran (no stage added): the blade's wake (`Sword._wake`, a travelling
+  gust of the Wind's kind along the cut: grass bows, petals, sand and snow fly, fire and mist lean); loose ground is
+  cut at the strike and its lips bevelled a second later (the release was 3 s and 20 s; it is 1 s), so a dune's
+  shoulders run in while one looks; water closes over the thin ends in 1 to 1.5 s; a fresh cut glows for 1.5 s.
+- **Lessons**: (1) faces that fade where the ground is loose leave the carved cells to show, and a carved cell is a
+  3 m square: in the dunes the old release (and my first version of a quicker one) ended as a toothed pit and a flat
+  slab. Faces now stand in any ground and follow the lips down. (2) A depth-only lid closes its pixels to the sky as
+  well as to the land: wherever a line of sight leaves the opening again (the brow of a hill) something must be drawn
+  there, or it is black; it was so before this work too. (3) Read a floor from the nearest cell under the middle line,
+  never smoothly: beside a carved cell stand whole ones 60 m higher. And where the cut has only just grown wide
+  enough to carve, that cell may still be whole: test that it is cut before drawing what stands in it. (4) A wake's
+  dust is the particles' birth square again (see the Gather): a gust of the Wind's kind bears dust at a chance of one
+  in two a step (its brush's last value, 1), and under a wake that was one flat pale sheet over the dunes, wider
+  than the cut and hiding it from the ground. The wake's gust is 25 m wide (42 at first) and passes 0.12: as much
+  wind, an eighth of the dust. (Taking its fan of force out changed nothing: look at which brush bears the dust
+  before blaming one.) A pale patch is still there over deep sand, from the sand a 40 m/s wind lifts by itself.
+- **Not done**: see the end of `notes/sword-cut.md` (the wake's pale patch over deep sand, the weakest part; a
+  dune's crest showing through a cut in its first second; the Iaido Dash leaves no mark on the ground; cut trees,
+  houses and people's pieces are not changed and their look is not checked; the phone).

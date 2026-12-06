@@ -44,10 +44,12 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     let head = mix(P0.xyz, P1.xyz, min(1.0, age / 0.12));
     let p = mix(P0.xyz, head, t); let tang = normalize(P1.xyz - P0.xyz + vec3f(1e-4, 0.0, 0.0));
     let core = max(width * 0.5, 0.02);
-    let hw = max(core * 6.0, widthAt(p, 0.0, 7.0));
-    w = facing(p, tang, side, hw, 7.0);
-    o.q.w = clamp(widthAt(p, core, 1.3) / hw, 0.02, 1.0);
-    light = pow(1.0 - age, 1.5) * smoothstep(0.0, 0.02, t) * (1.0 - smoothstep(0.98, 1.0, t) * step(0.12, age));
+    // (a blade's stroke, not a band: thickest along its middle and run out to a point at each end of what is drawn)
+    let lens = max(sqrt(clamp(4.0 * t * (1.0 - t), 0.0, 1.0)), 0.04);
+    let hw0 = max(core * 6.0, widthAt(p, 0.0, 7.0));
+    w = facing(p, tang, side, hw0 * lens, 7.0 * lens);
+    o.q.w = clamp(widthAt(p, core, 1.3) / hw0, 0.02, 1.0);
+    light = pow(1.0 - age, 1.5) * smoothstep(0.0, 0.02, t) * (1.0 - smoothstep(0.98, 1.0, t) * step(0.12, age)) * mix(0.35, 1.0, lens);
   } else if (kind == 1u) {
     // the phantom blade: a great blade standing in the plane of the cut, coming down onto it over the first half of
     // its age; three afterimages above it (8 segments each), off at the knob's level 1

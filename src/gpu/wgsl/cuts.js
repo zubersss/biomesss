@@ -25,14 +25,25 @@ const CARVE_BODY = /* wgsl */`
 @group(0) @binding(11) var tGround : texture_2d<f32>;
 
 const F_INFINITE = 8u; const F_JOIN_A = 32u; const F_JOIN_B = 64u; const F_RAY = 256u;
-const CORE_IN = 4.25; const CARVE_HALF = 6.5; const BAND = 1.6; const LEVEL_PAD = 2.2;
+const CORE_IN = 4.25; const CARVE_HALF = 6.5; const BAND = 1.6; const LEVEL_PAD = 2.2; const VERGE = 4.5;
 
 struct Cell { h : f32, g : f32, e : vec4f, l : vec4f, v : vec4f, s : vec4f, x : vec4f, f : vec4f }
+// A blade's cut runs out to a point: how much of its half-width and depth a line has at u m along it (game/sword.js
+// taperAt, the same sum; the faces below have it too).
+fn taperAt(u : f32, L : f32, half : f32, flags : u32) -> f32 {
+  let T = min(0.5 * L, max(0.25 * L, 8.0 * half));
+  var s = 1.0;
+  if ((flags & (F_JOIN_A | F_INFINITE)) == 0u) { s = min(s, u / T); }
+  if ((flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u) { s = min(s, (L - u) / T); }
+  s = clamp(s, 0.0, 1.0);
+  return s * (2.0 - s);
+}
 
 fn hAt(q : vec2f) -> f32 {
   let n = i32(rules[256].y);
   return textureLoad(tH, clamp(vec2i(floor(q / rules[256].x)), vec2i(0), vec2i(n - 1)), 0).r;
 }
+// Loose ground: dry sand or snow lying on it.
 fn loose(c : Cell) -> bool { return c.l.x + c.l.y > 0.3 && c.s.x < 0.25 && c.x.z < 0.5; }
 
 // One line-like rule (LINE, VOID, SHAFT) on a cell at q.
@@ -41,11 +52,11 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
   let half = r1.x; let depth = r1.y; let kind = i32(r1.w + 0.5); let flags = u32(r2.z + 0.5); let mode = i32(r2.w + 0.5);
   let A = r0.xy;
   var d = 0.0; var out = vec2f(0.0); var core = false; var nearest = A; var nrm = vec2f(0.0);
-  let band = max(half, BAND);
+  var hv = half; var tp = 1.0;                       // the half-width and the share of the depth here (a line tapers)
   if (kind == 2) {                                   // SHAFT: round about A
     let o = q - A; d = length(o); out = select(vec2f(0.0), o / max(d, 1e-4), d > 1e-3);
-    if (d > band) { return; }                        // (most of a rect lies out of reach: nothing more is read)
-    core = d <= half - CORE_IN;
+    if (d > max(half, BAND) + VERGE) { return; }     // (most of a rect lies out of reach: nothing more is read)
+    core = half >= CARVE_HALF && d <= half - CORE_IN;
   } else {
     let ab = r0.zw - A; let L = max(length(ab), 1e-4); let t = ab / L; nrm = vec2f(-t.y, t.x);
     let u = dot(q - A, t); let v = dot(q - A, nrm);
@@ -54,21 +65,25 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
     if (!inf) { uc = max(uc, 0.0); if (!ray) { uc = min(uc, L); } }
     nearest = A + t * uc;
     let o = q - nearest; d = length(o); out = select(vec2f(0.0), o / max(d, 1e-4), d > 1e-3);
-    if (d > band) { return; }
-    // the core: a box |v| <= half - 4.25, 4.25 in from each end that has a cap; round past a joined end
-    let ci = half - CORE_IN;
-    let capA = !inf && (flags & F_JOIN_A) == 0u; let capB = !inf && !ray && (flags & F_JOIN_B) == 0u;
-    if (u < 0.0 && !inf) { core = (flags & F_JOIN_A) != 0u && d <= ci; }
-    else if (u > L && !inf && !ray) { core = (flags & F_JOIN_B) != 0u && d <= ci; }
-    else { core = abs(v) <= ci && (!capA || u >= CORE_IN) && (!capB || u <= L - CORE_IN); }
+    tp = taperAt(uc, L, half, flags); hv = half * tp;
+    if (d > max(hv, BAND) + VERGE) { return; }
+    // the core: where the cut is at least 13 m wide, 4.25 m inside each rim (round past a joined end)
+    let ci = hv - CORE_IN;
+    if (hv >= CARVE_HALF) {
+      if (u < 0.0 && !inf) { core = (flags & F_JOIN_A) != 0u && d <= ci; }
+      else if (u > L && !inf && !ray) { core = (flags & F_JOIN_B) != 0u && d <= ci; }
+      else { core = abs(v) <= ci; }
+    }
   }
-  // the rim and the floor, read only where a carve or a fold needs them
+  let band = max(hv, BAND);
+  // the rim and the bottom, read only where a carve or a fold needs them
+  // (the bottom lies the depth under the lower rim, or down to its cap r2.x: the share of that the taper leaves here)
   var floorY = 0.0; var rim = 0.0;
-  if ((half >= CARVE_HALF && core) || (mode == 3 && d <= 1.5)) {
-    let rr = half + 1.5;
+  if (core || (mode == 3 && d <= 1.5)) {
+    let rr = hv + 1.5;
     if (kind == 2) { rim = min(min(hAt(A + vec2f(rr, 0.0)), hAt(A - vec2f(rr, 0.0))), min(hAt(A + vec2f(0.0, rr)), hAt(A - vec2f(0.0, rr)))); }
     else { rim = min(hAt(nearest + nrm * rr), hAt(nearest - nrm * rr)); }
-    floorY = min(rim - depth, r2.x);
+    floorY = rim - max(depth, rim - r2.x) * tp;
   }
   if (mode == 3) {                                   // a fold: a groove up to 6 m deep, then the scar
     if (d <= 1.5) {
@@ -78,24 +93,41 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
       (*c).e.y = ey;
     }
   }
-  if (d <= band) {                                   // the scar band: marker, laid grass, firebreak, the water's push
-    (*c).e.y = max((*c).e.y, 0.016); (*c).e.z = max((*c).e.z, 0.45); (*c).s.z = 0.0; (*c).s.w = 0.0;
+  if (d <= band) {                                   // the scar band: marker, firebreak, the water's push
+    (*c).e.y = max((*c).e.y, 0.016); (*c).s.w = 0.0;
     if (mode == 0 && d0 > 0.05 && r3.x > 0.0) {
       let p = r3.x * min(d0, 1.5) * rules[256].x;
       (*c).f += p * vec4f(max(-out.x, 0.0), max(out.x, 0.0), max(-out.y, 0.0), max(out.y, 0.0));
     }
   }
-  if (d <= half && half >= 0.6) {                    // the kerf: grass taken; crowns cleared from 1.2 m
-    (*c).e.w = 1.0;
-    if (half >= 1.2) { (*c).x.y = 0.0; }
-  }
-  if (half >= CARVE_HALF && core && mode != 3 && (mode == 1 || !loose(*c))) {   // the carved core
+  // the verge. What grows beside the cut is laid down and mown, most at the lip, less and less out to 4.5 m from it:
+  // written as slopes of the distance, not as a band with an edge, because the picture reads these fields smoothly
+  // between the 3 m cells: an edge came out as a row of square teeth along any cut that crossed the grid at an angle,
+  // a slope comes out as a clean line beside it. Laid grass out to 4.5 m. From 0.6 m wide the grass is taken inside
+  // the cut and for up to 1.5 m beside its lip (bare earth: a blade standing at the lip would lean in over the
+  // opening), then mown shorter and shorter back to the meadow 3 m further out; and nothing to burn where it is bare
+  // (a firebreak).
+  // (and less toward the cut's point, where the blade only touched: no bald round spot at the tip)
+  let vs = clamp(hv / 0.75, 0.0, 1.0); let bare = hv + min(hv, 1.5);
+  (*c).e.z = max((*c).e.z, 0.45 * vs * clamp((hv + VERGE - d) / VERGE, 0.0, 1.0));
+  (*c).s.z = min((*c).s.z, mix(1.0, clamp((d - bare + 1.5) / 3.0, 0.0, 1.0), vs));
+  if (half >= 0.6) { (*c).e.w = max((*c).e.w, vs * clamp((bare + 3.0 - d) / 3.0, 0.0, 1.0)); }
+  if (d <= hv && half >= 1.2) { (*c).x.y = 0.0; }    // crowns cleared inside a cut from 1.2 m
+  // the carved core: the ground cut to the bottom line at the strike, with whatever lies loose on it. (Sand and snow
+  // beside it then run in by the simulation's own slipping, from the first step: a dune's shoulders sink toward the
+  // cut while one looks, and what has run in stands in the bottom of the V.)
+  if (core && mode != 3) {
     let ey = max((*c).e.y, tg - floorY);
     (*c).e.y = ey; (*c).g = tg - ey; (*c).l = vec4f(0.0); (*c).v.z = 0.0; (*c).h = (*c).g;
     (*c).s.z = 0.0; (*c).s.w = 0.0;
   }
-  if (mode == 1 && half < CARVE_HALF && kind != 3 && d <= band && loose(*c)) {   // the trough of a drawn-only cut
-    var take = min((*c).l.x + (*c).l.y, r3.y);
+  // the release, in loose ground: the lips give way. What lies loose within the cut and up to 2 m beyond its lips
+  // slides in: the cover is taken down a slope of 0.6 toward the middle line (near the slope sand comes to rest at, so
+  // the simulation's own slipping takes it from there), no deeper than the cover nor than three times the rule's
+  // measure r3.y, and written as a slope of the distance so that it runs clean across the grid: a bevelled shoulder
+  // of sand or snow along each lip, a second after the cut.
+  if (mode == 1 && kind != 3 && r3.y > 0.0 && loose(*c)) {
+    var take = min(min((*c).l.x + (*c).l.y, 3.0 * r3.y), 0.6 * max(hv + min(hv, 2.0) - d, 0.0) * vs);
     let sn = min((*c).l.y, take); (*c).l.y -= sn; take -= sn;
     let sa = min((*c).l.x, take); (*c).l.x -= sa;
     (*c).h -= sn + sa;
@@ -207,8 +239,9 @@ struct Piece { a : vec4f, b : vec4f }      // record, t0, t1, kind | mitre at th
 const F_RELEASED = 2u; const F_REALM2 = 4u; const F_INFINITE = 8u; const F_PENDING = 16u; const F_JOIN_A = 32u; const F_JOIN_B = 64u;
 const F_SEAM = 128u; const F_RAY = 256u;
 const P_LINE = 0; const P_SHAFT = 1; const P_CAP = 2; const P_ARC = 3; const P_EDGE = 4; const P_WARM = 7;
-// what a fragment is: walls, the floor, end caps, a level cap, a level wall, a hairline; and depth only: the lid, a liner
-const W_WALL = 0; const W_FLOOR = 1; const W_END = 2; const W_CAP = 3; const W_LWALL = 4; const W_HAIR = 5; const W_LID = 6; const W_LINER = 7; const W_NONE = 9;
+// what a fragment is: walls, the floor, end caps, a level cap, a level wall, a hairline, the sky seen out of a line's
+// opening from below; and depth only: the lid, a liner
+const W_WALL = 0; const W_FLOOR = 1; const W_END = 2; const W_CAP = 3; const W_LWALL = 4; const W_HAIR = 5; const W_LID = 6; const W_LINER = 7; const W_SKY = 8; const W_NONE = 9;
 
 struct VOut {
   @builtin(position) pos : vec4f,
@@ -238,7 +271,9 @@ fn cornerOf(c : u32, flip : bool) -> vec2f {
 // does an upright face from a to b (seen in the ground plane) turn its front toward n? A level one with edges e1, e2 toward n.y?
 fn flipUp(a : vec2f, b : vec2f, n : vec3f) -> bool { let d = b - a; return dot(vec2f(-d.y, d.x), n.xz) < 0.0; }
 fn flipFlat(e1 : vec2f, e2 : vec2f, n : vec3f) -> bool { return (e1.y * e2.x - e1.x * e2.y) * n.y < 0.0; }
-fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.004 * L); }
+// (toward the eye by 0.3 m and 1.2 % of the distance: a lid is flat between its corners, and the swell of a dune or a
+// hill's brow within one piece of a cut must not come up through it)
+fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.012 * L); }
 fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }
 const NOWHERE = vec4f(0.0, 0.0, 2.0, 1.0);          // (all three corners here: a point, clipped)
 
@@ -252,14 +287,16 @@ fn lineOf(i : i32) -> Line {
   return o;
 }
 fn P(o : Line, u : f32, w : f32) -> vec2f { return o.A + o.t * u + o.l * w; }
-// the floor at u: carved, the field's own (H at the middle line); drawn only, min(lower rim - depth, the cap); a
-// rift, 400 m under its rim
-fn floorAt(o : Line, u : f32, rm : f32, rp : f32) -> f32 {
-  if (o.void_) { return min(rm, rp) - 400.0; }
-  // (carved: the field's own floor; but before the release its loose cells, dry sand and snow, are not carved yet and
-  // its walls stand: never above the floor it is cut to)
-  if (o.carved) { let h = fieldBilinear(tH, P(o, u, 0.0)).r; return select(min(h, min(min(rm, rp) - o.depth, o.a0)), h, (o.flags & F_RELEASED) != 0u); }
-  return min(min(rm, rp) - o.depth, o.a0);
+// A blade's cut runs out to a point: how much of its half-width and depth a line has at u m along it (game/sword.js
+// taperAt and the carve above: the same sum). Full along the middle; at an end that is neither joined to another cut
+// nor open, it falls to nothing over a quarter of the length (at least 8 half-widths, at most half the length), eased.
+fn taperAt(u : f32, L : f32, half : f32, flags : u32) -> f32 {
+  let T = min(0.5 * L, max(0.25 * L, 8.0 * half));
+  var s = 1.0;
+  if ((flags & (F_JOIN_A | F_INFINITE)) == 0u) { s = min(s, u / T); }
+  if ((flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u) { s = min(s, (L - u) / T); }
+  s = clamp(s, 0.0, 1.0);
+  return s * (2.0 - s);
 }
 // A liner's top: at its rim, but never above the line from the eye to the wall's rim (a liner nearer the eye than
 // the wall would hide the sky over the wall's rim): the eye's across position e, the liner's l and the wall's h.
@@ -270,20 +307,10 @@ fn linerTop(rim : f32, e : f32, l : f32, h : f32) -> f32 {
 }
 // (the lines' vertex stage without struct Line, for the phones that refuse it: see facesCode's line forms)
 fn Pl(A : vec2f, t : vec2f, l : vec2f, u : f32, w : f32) -> vec2f { return A + t * u + l * w; }
-fn floorAtL(at : vec2f, isVoid : u32, carved : u32, flags : u32, depth : f32, a0 : f32, rm : f32, rp : f32) -> f32 {
-  if (isVoid != 0u) { return min(rm, rp) - 400.0; }
-  if (carved != 0u) { let h = fieldBilinear(tH, at).r; return select(min(h, min(min(rm, rp) - depth, a0)), h, (flags & F_RELEASED) != 0u); }
-  return min(min(rm, rp) - depth, a0);
-}
 fn surfN(xz : vec2f) -> f32 { let c = cellOf(xz); return textureLoad(tH, c, 0).r + textureLoad(tD, c, 0).r; }
-fn floorAtN(at : vec2f, isVoid : u32, carved : u32, flags : u32, depth : f32, a0 : f32, rm : f32, rp : f32) -> f32 {
-  if (isVoid != 0u) { return min(rm, rp) - 400.0; }
-  if (carved != 0u) { let h = textureLoad(tH, cellOf(at), 0).r; return select(min(h, min(min(rm, rp) - depth, a0)), h, (flags & F_RELEASED) != 0u); }
-  return min(min(rm, rp) - depth, a0);
-}
 // the lid's height at (u, w): the slanted line between the two rims, raised by any bulge of the field over the slot
 fn lidAt(rm : f32, rp : f32, hc : f32, w : f32, half : f32) -> f32 {
-  return mix(rm, rp, clamp((w + half) / (2.0 * half), 0.0, 1.0)) + max(0.0, hc - 0.5 * (rm + rp));
+  return mix(rm, rp, clamp((w + half) / max(2.0 * half, 1e-3), 0.0, 1.0)) + max(0.0, hc - 0.5 * (rm + rp));
 }
 `;
 
@@ -300,48 +327,41 @@ const FACES_VS = lid => /* wgsl */`
   let px1 = F.misc.w;                                 // metres a pixel spans at one metre away
   /*<L*/
   if (kind == P_LINE) {
+    // A line is a blade's cut: in plan a lens (its half-width o.half x taperAt, to a point at each closed end), in
+    // section a V (each wall runs from its rim down to the bottom line under the middle, which rises to the surface at
+    // the points). So it has no end walls and no floor of its own: the third quad is the surface of what stands in it
+    // (water, or what slid in), as wide as the V is at that height. A rift keeps upright walls.
     let o = lineOf(ri);
     let u0 = pc.a.y; let u1 = pc.a.z;
-    let mid = P(o, 0.5 * (u0 + u1), 0.0);
+    let um = 0.5 * (u0 + u1);
+    let mid = P(o, um, 0.0);
     let dist = max(distance(F.cam.xyz, vec3f(mid.x, surf(mid), mid.y)), 1.0);
-    var hd = o.half;
-    if (hair) { hd = max(o.half, 0.5 * FU[0].z * px1 * dist); }
-    vo.id.w = hd;
-    // which quad, and its corners in the ground plane
-    var w0 = 0.0; var w1 = 0.0; var ua = u0; var ub = u1; var vertical = true; var face = W_NONE; var n = vec3f(0.0, 1.0, 0.0);
+    var hmin = 0.0;                                   // (a hairline is never thinner than its pixels)
+    if (hair) { hmin = 0.5 * FU[0].z * px1 * dist; }
+    vo.id.w = max(max(o.half * taperAt(um, o.L, o.half, o.flags), hmin), 0.05);
+    // which quad, and which rims it runs between (-1, +1: times the half-width at each corner below)
+    var w0 = 0.0; var w1 = 0.0; let ua = u0; let ub = u1; var vertical = true; var face = W_NONE; var n = vec3f(0.0, 1.0, 0.0);
     var side = 0.0;                                   // which rim's fields colour it: -1, +1, 0 the nearer
-    let capA = (o.flags & (F_JOIN_A | F_INFINITE)) == 0u && u0 <= 1e-3;
-    let capB = (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u && u1 >= o.L - 1e-3;
-    let li = hd - 4.25;
     ${lid ? `
-    if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; } }
-    else if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; }
+    if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -1.0; w1 = 1.0; } }
+    else if (q == 0) { face = W_LID; vertical = false; w0 = -1.0; w1 = 1.0; }
     /*<N*/
     else if (o.carved && q <= 4) {
-      // the long liners, back to back, at |w| = half - 4.25 (or just past the eye where it stands in the band)
+      // the long liners, back to back, 4.25 m inside each rim (or just past the eye where it stands in the band)
       let s = select(-1.0, 1.0, q <= 2);
-      var lw = li;
-      if (pc.b.z * s > 0.0) { lw = abs(pc.b.z); }      // (s is exactly -1 or +1: no sign(), no bool compare)
-      w0 = s * lw; w1 = w0; face = W_LINER; side = s;
-      ua = select(u0, max(u0, 4.25), (o.flags & (F_JOIN_A | F_INFINITE)) == 0u);
-      ub = select(u1, min(u1, o.L - 4.25), (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u);
+      w0 = s; w1 = s; face = W_LINER; side = s;
       n = vec3f(o.l.x, 0.0, o.l.y) * select(-1.0, 1.0, (q & 1) == 0);
-      if (ub <= ua) { face = W_NONE; }
-    } else if (o.carved && q <= 8) {
-      // the end liners, 4.25 m in from each end that has a cap
-      let atA = q <= 6; let ue = select(o.L - 4.25, 4.25, atA);
-      let capMask = select(F_JOIN_B | F_INFINITE | F_RAY, F_JOIN_A | F_INFINITE, atA);      // (a u32 select, not a bool one)
-      let has = (o.flags & capMask) == 0u && ue >= u0 && ue < u1;
-      if (has) { face = W_LINER; ua = ue; ub = ue; w0 = li; w1 = -li; n = vec3f(o.t.x, 0.0, o.t.y) * select(-1.0, 1.0, (q & 1) == 0); }
-    } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; if (pc.b.w != 0.0) { w0 = -hd + 0.05; w1 = hd - 0.05; } }
+    } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -1.0; w1 = 1.0; }
     /*N>*/
     ` : `
-    if (hair) { if (q == 0) { face = W_HAIR; vertical = false; w0 = -hd; w1 = hd; } }
-    else if (q == 0) { face = W_WALL; w0 = hd; w1 = hd; n = -vec3f(o.l.x, 0.0, o.l.y); side = 1.0; }
-    else if (q == 1) { face = W_WALL; w0 = -hd; w1 = -hd; n = vec3f(o.l.x, 0.0, o.l.y); side = -1.0; }
-    else if (q == 2) { face = W_FLOOR; vertical = false; w0 = -hd; w1 = hd; }
-    else if (q == 3 && capA) { face = W_END; ua = 0.0; ub = 0.0; w0 = hd; w1 = -hd; n = vec3f(o.t.x, 0.0, o.t.y); }
-    else if (q == 4 && capB) { face = W_END; ua = o.L; ub = o.L; w0 = -hd; w1 = hd; n = -vec3f(o.t.x, 0.0, o.t.y); }
+    if (hair) { if (q == 0) { face = W_HAIR; vertical = false; w0 = -1.0; w1 = 1.0; } }
+    else if (q == 0) { face = W_WALL; w0 = 1.0; w1 = 1.0; n = -vec3f(o.l.x, 0.0, o.l.y); side = 1.0; }
+    else if (q == 1) { face = W_WALL; w0 = -1.0; w1 = -1.0; n = vec3f(o.l.x, 0.0, o.l.y); side = -1.0; }
+    else if (q == 2) { face = W_FLOOR; vertical = false; w0 = -1.0; w1 = 1.0; }
+    // (the opening seen from below: a line of sight that goes in through the opening and, meeting no face, comes out
+    // of it again further on, as over the brow of a hill, would show nothing at all: the lid has closed those pixels
+    // to the land and the sky. It shows the sky's colour that way.)
+    else if (q == 3) { face = W_SKY; vertical = false; w0 = -1.0; w1 = 1.0; n = vec3f(0.0, -1.0, 0.0); }
     `}
     if (face == W_NONE) { return vo; }
     // the corners: upright quads run (ua, w0) -> (ub, w1) from bottom to top; level ones (ua..ub) x (w0..w1)
@@ -349,41 +369,65 @@ const FACES_VS = lid => /* wgsl */`
     if (vertical) { flip = flipUp(P(o, ua, w0), P(o, ub, w1), n); }
     else { flip = flipFlat(P(o, ub, w0) - P(o, ua, w0), P(o, ua, w1) - P(o, ua, w0), n); }
     let k = cornerOf(c, flip);
-    var u = mix(ua, ub, k.x); var w = select(mix(w0, w1, k.x), mix(w0, w1, k.y), !vertical);
+    var u = mix(ua, ub, k.x); let ws = select(mix(w0, w1, k.x), mix(w0, w1, k.y), !vertical);
+    let tp = taperAt(u, o.L, o.half, o.flags);
+    let hv = max(o.half * tp, hmin);                  // the half-width at this corner
+    var w = ws * hv;
     /*<M*/
     // mitres: a joined end lies on the bisector
-    if (face == W_WALL || face == W_FLOOR || face == W_LID || face == W_HAIR || (face == W_LINER && vertical && ua != ub) || (face == W_LINER && !vertical)) {
+    if (face == W_WALL || face == W_FLOOR || face == W_LID || face == W_HAIR || face == W_LINER || face == W_SKY) {
       if (k.x < 0.5 && pc.b.x != 0.0) { u += pc.b.x * w; }
       if (k.x > 0.5 && pc.b.y != 0.0) { u -= pc.b.y * w; }
     }
     /*M>*/
-    let xz = P(o, u, w);
-    let rm = surf(P(o, u, -hd)); let rp = surf(P(o, u, hd));
-    let fl = floorAt(o, u, rm, rp);
+    let rm = surf(P(o, u, -hv)); let rp = surf(P(o, u, hv));
     let hc = surf(P(o, u, 0.0));
-    let lidY = lidAt(rm, rp, hc, w, hd);
-    var y = 0.0;
-    if (face == W_WALL) { y = select(fl, select(rm, rp, side > 0.0), k.y > 0.5); vo.top = select(rm, rp, side > 0.0); }
-    else if (face == W_END) { y = select(fl, lidY, k.y > 0.5); vo.top = lidY; }
+    let lidY = lidAt(rm, rp, hc, w, hv);
+    let lo = min(rm, rp);
+    let rimS = select(rm, rp, side > 0.0);
+    // the bottom line: the taper's share of the depth under the lower rim (of the way down to the cut's cap, where
+    // that is deeper); a rift, 400 m down. Where the cut is wide enough to be carved into the ground (13 m), the
+    // ground's own floor under the middle line if that is lower (the nearest cell: always one of the carved ones).
+    var ap = lo - max(o.depth, lo - o.a0) * tp;
+    if (o.void_) { ap = lo - 400.0; }
+    // what stands in a carved V, at its surface: water, however deep, and the sand or snow that has run in. Only
+    // where the ground under the middle line is really cut (its cell at least a quarter of the way down: right where
+    // the cut grows wide enough to carve, the cell may still be whole, and would read as a V full to the brim).
+    var yf = ap;
+    if (o.carved && hv >= 6.5) {
+      let cc = cellOf(P(o, u, 0.0));
+      let hN = textureLoad(tH, cc, 0).r; let dN = textureLoad(tD, cc, 0).r;
+      if (hN < lo - 0.25 * (lo - ap)) { ap = min(ap, hN); yf = max(ap, hN + dN); }
+    }
+    var y = lidY;                                     // (the lid, a hairline, the opening from below)
+    if (face == W_WALL) {
+      vo.top = rimS; y = rimS;
+      if (k.y < 0.5) { y = ap; if (!o.void_) { w = 0.0; } }
+      // (the face leans: its normal tips up by the half-width over the depth)
+      if (!o.void_) { n = normalize(vec3f(n.x * (rimS - ap), hv, n.z * (rimS - ap)) + vec3f(0.0, 1e-4, 0.0)); }
+    }
     else if (face == W_FLOOR) {
-      // (carved: the water standing in it is drawn at its surface, however deep; a dry loose core before the release
-      // keeps the cut floor)
-      let dc = fieldBilinear(tD, P(o, u, 0.0)).r;
-      y = select(fl, max(fl, hc), o.carved && (fl >= hc - 1.0 || dc > 0.05)); vo.top = lidY;
+      y = yf; vo.top = lidY;
+      if (!o.void_) { w = ws * hv * clamp((yf - ap) / max(lo - ap, 0.01), 0.0, 1.0); }
     }
     else if (face == W_LINER) {
-      let eu = dot(F.cam.xz - o.A, o.t); let ew = dot(F.cam.xz - o.A, o.l);
-      if (!vertical) { y = max(fl + 0.05, pc.b.w); }
-      else if (ua == ub) { y = select(fl - 1.0, linerTop(lidY, eu, ua, select(o.L, 0.0, ua < 0.5 * o.L)), k.y > 0.5); }
-      else { y = select(fl - 1.0, linerTop(select(rm, rp, side > 0.0), ew, w, side * hd), k.y > 0.5); }
+      let ew = dot(F.cam.xz - o.A, o.l);
+      let li = max(hv - 4.25, 0.0);
+      if (!vertical) { y = max(ap + 0.05, pc.b.w); w = ws * li; if (pc.b.w != 0.0) { w = ws * max(hv - 0.05, 0.0); } }
+      else {
+        var lw = li;
+        if (pc.b.z * side > 0.0) { lw = min(abs(pc.b.z), hv); }      // (side is exactly -1 or +1: no sign(), no bool compare)
+        w = side * lw;
+        y = select(ap - 1.0, linerTop(rimS, ew, w, side * hv), k.y > 0.5);
+      }
     }
-    else { y = lidY; }                                // the lid, a hairline
+    let xz = P(o, u, w);
     var p = vec3f(xz.x, y, xz.y);
     if (face == W_LID || face == W_HAIR) { p = pullToEye(p); }
     vo.nrm = n; vo.id.y = f32(face);
     vo.axis = P(o, u, 0.0);
-    let sd = select(select(-1.0, 1.0, w > 0.0), side, side != 0.0);
-    vo.lip = P(o, u, sd * (hd + 0.75));
+    let sd = select(select(-1.0, 1.0, ws > 0.0), side, side != 0.0);
+    vo.lip = P(o, u, sd * (hv + 0.75));
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
@@ -508,7 +552,6 @@ fn dither(p : vec2f) -> f32 {
   let q = p + vec2f(5.588238 * f);
   return fract(52.9829189 * fract(dot(q, vec2f(0.06711056, 0.00583715))));
 }
-fn looseAt(c : vec2i) -> bool { let l = textureLoad(tL, c, 0); return l.x + l.y > 0.3 && textureLoad(tS, c, 0).x < 0.25 && textureLoad(tX, c, 0).z < 0.5; }
 fn standing(v : VOut) -> f32 {
   let ri = i32(v.id.x + 0.5); let what = i32(v.id.y + 0.5); let kind = i32(v.id.z + 0.5);
   if (what == W_NONE) { return 0.0; }
@@ -538,21 +581,22 @@ fn standing(v : VOut) -> f32 {
   let e = max(max(textureLoad(tE, clamp(c0, vec2i(0), m), 0).y, textureLoad(tE, clamp(c0 + vec2i(1, 0), vec2i(0), m), 0).y),
               max(textureLoad(tE, clamp(c0 + vec2i(0, 1), vec2i(0), m), 0).y, textureLoad(tE, clamp(c0 + vec2i(1, 1), vec2i(0), m), 0).y));
   var a = smoothstep(0.002, 0.012, e);
-  let carved = r1.x >= 6.5;
+  // (carved into the ground only where the cut is 13 m wide here: v.id.w is its half-width at this piece)
+  let carved = r1.x >= 6.5 && v.id.w >= 6.5;
   let ca = cellOf(v.axis);
   if (!carved) {
-    // water closes over a drawn slot after 1.5 s (realm I) or 4 s (realm II), over 1 s
-    let hw = select(1.5, 4.0, (flags & F_REALM2) != 0u);
+    // water closes over a drawn slot after 1 s (realm I) or 1.5 s (realm II), over 1 s: it runs in while one looks
+    let hw = select(1.0, 1.5, (flags & F_REALM2) != 0u);
     if (textureLoad(tD, ca, 0).r > 0.05) { a = min(a, 1.0 - clamp(age - hw, 0.0, 1.0)); }
     // filled: sand, snow or a heave piled into it above the higher rim
     if (kind == P_LINE) {
       let o = lineOf(ri);
-      let rimHi = max(textureLoad(tH, cellOf(v.axis + o.l * (o.half + 1.5)), 0).r, textureLoad(tH, cellOf(v.axis - o.l * (o.half + 1.5)), 0).r);
+      let rimHi = max(textureLoad(tH, cellOf(v.axis + o.l * (v.id.w + 1.5)), 0).r, textureLoad(tH, cellOf(v.axis - o.l * (v.id.w + 1.5)), 0).r);
       if (textureLoad(tH, ca, 0).r > rimHi + 0.2) { a = 0.0; }
     }
   }
-  // loose walls pour in after the hold, over 2.5 s
-  if (age > r2.z && looseAt(cellOf(v.lip))) { a = min(a, 1.0 - clamp((age - r2.z) / 2.5, 0.0, 1.0)); }
+  // (faces in loose ground stand like any others: the sand and snow at their lips slump by the carve and the
+  // simulation, and the faces follow the lips down, since their tops are read from the ground)
   return a;
 }
 `;
@@ -586,15 +630,14 @@ export function facesCode(lid, { kinds = 'LSCA', u32 = false, local = false, lin
     let oA = r0l.xy; let od = r0l.zw - r0l.xy; let oL = max(length(od), 1e-4); let ot = od / oL; let ol = vec2f(ot.y, -ot.x);
     let ohalf = r1l.x; let odepth = r1l.y; let oa0 = r2l.w; let oflags = u32(r2l.x + 0.5);
     let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`, 'lineOf');
-    b = all(b, /floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m0, u, a1, c1) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a1}, ${c1})`, 'floorAt');
     b = all(b, /\bP\(o, /g, 'Pl(oA, ot, ol, ', 'P(o');
     b = all(b, /\bo\.carved\b/g, '(ocarved != 0u)', 'o.carved');
+    b = all(b, /!o\.void_\b/g, '(ovoid == 0u)', '!o.void_');
+    b = all(b, /\bo\.void_\b/g, '(ovoid != 0u)', 'o.void_');
     b = all(b, /\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, 'o$1', 'o.fields');
     if (/\bo\.\w/.test(b) || /\blineOf\(/.test(b)) throw new Error('facesCode: struct Line still used in a line form');
     if (line >= 2) {
       b = all(b, /\bsurf\(/g, 'surfN(', 'surf');
-      b = all(b, /floorAtL\(/g, 'floorAtN(', 'floorAtL');
-      b = all(b, /fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m0, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`, 'fieldBilinear');
     }
     if (line >= 3) { b = one(b, region('M'), '', 'mitres'); if (lid) b = one(b, region('N'), '', 'liners'); }
     s = s.replace(m[0], () => b);
@@ -603,7 +646,10 @@ export function facesCode(lid, { kinds = 'LSCA', u32 = false, local = false, lin
     s = one(s, 'carved : bool, void_ : bool }', 'carved : u32, void_ : u32 }', 'Line bools');
     s = one(s, 'o.void_ = i32(r1.w + 0.5) == 3; o.carved = r1.x >= 6.5 && !o.void_;',
       'o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);', 'Line flags set');
-    s = all(s, /o\.(carved|void_)(?!\s*=[^=])/g, '(o.$1 != 0u)', 'Line flags used');
+    // (the flags are read only in the lines' branch: a form without it, or with a plainer line form, has none to edit)
+    s = s.replace(/!o\.void_\b/g, '(o.void_ == 0u)');
+    s = s.replace(/\bo\.(carved|void_)(?!\s*=[^=])(?!\s*== 0u)/g, '(o.$1 != 0u)');
+    if (/[!&|(]\s*o\.(carved|void_)\s*[)&|]/.test(s)) throw new Error('facesCode: a Line flag still read as a bool');
   }
   if (local) {
     s = one(s, 'var<private> vo : VOut;\n', '', 'private vo');
@@ -637,13 +683,16 @@ fn rockAt(y : f32) -> vec3f {
 }
 // what a face shows at height y, from the rim's fields down: water, snow, sand, ice, glass, soil, rock
 fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
+  // (the loose layers and the built ground read smoothly between the cells: their lines run clean along a face, not
+  // in 3 m steps)
   let c = cellOf(lip);
-  let D = textureLoad(tD, c, 0).r; let Lr = textureLoad(tL, c, 0); let Vr = textureLoad(tV, c, 0); let Xr = textureLoad(tX, c, 0);
-  let g = textureLoad(tGround, c, 0).r;
+  let D = textureLoad(tD, c, 0).r; let Lr = fieldBilinear(tL, lip); let Vr = textureLoad(tV, c, 0); let Xr = textureLoad(tX, c, 0);
+  let g = fieldBilinear(tGround, lip).r;
   var d = top - y;
   if (d < D) { return mix(vec3f(0.05, 0.20, 0.22), vec3f(0.02, 0.07, 0.10), clamp(d / 3.0, 0.0, 1.0)); }
   d -= D;
-  if (d < Lr.y) { return vec3f(0.90, 0.93, 0.97); }
+  // (cut snow: white at its surface, the packed snow under it blue, as a fresh face of it is)
+  if (d < Lr.y) { return mix(vec3f(0.90, 0.93, 0.97), vec3f(0.50, 0.70, 0.94), smoothstep(0.1, 1.4, d)); }
   d -= Lr.y;
   if (d < Lr.x) { return mix(F.pal[6].rgb, F.pal[5].rgb, clamp(d / max(Lr.x, 0.1), 0.0, 1.0)); }
   d -= Lr.x;
@@ -673,8 +722,10 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
     if ((flags & F_SEAM) != 0u) { hc = FU[1].rgb; }
     return vec4f(hazeOver(hc, v.world, view, dist), 1.0);
   }
+  if (what == W_SKY) { return vec4f(skyBase(-view), 1.0); }
   let isVoid = i32(r1.w + 0.5) == 3 && i32(v.id.z + 0.5) == P_LINE;
   var n = normalize(v.nrm);
+  var lit = 1.0; var bounce = 0.0;                    // the sun reaches it; light thrown back by the face opposite
   var c = vec3f(0.0);
   let half = v.id.w;
   if (what == W_CAP) {
@@ -698,7 +749,7 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
     let fl = v.world.y;
     if (what == W_FLOOR) {
       let ca = cellOf(v.axis); let Dc = textureLoad(tD, ca, 0).r; let Lc = textureLoad(tL, ca, 0);
-      if (r1.x >= 6.5 && Dc > 0.05) { c = vec3f(0.04, 0.16, 0.19); }
+      if (Dc > 0.05) { c = vec3f(0.04, 0.16, 0.19); }
       else if (Lc.y > 0.05) { c = vec3f(0.90, 0.93, 0.97); } else if (Lc.x > 0.05) { c = F.pal[6].rgb; }
       else { c = rockAt(fl); }
       c *= exp(-max(v.top - fl, 0.0) / (4.0 * half + 2.0));
@@ -709,10 +760,13 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
       let cb = dot(s.xz / max(sh, 1e-3), n.xz);
       if (what == W_WALL && cb > 0.0) {
         let h = v.top - v.world.y;
-        if (h > (2.0 * half) * (s.y / max(sh, 1e-3)) / max(cb, 0.05)) { n = vec3f(0.0, -1.0, 0.0); }
+        if (h > (2.0 * half) * (s.y / max(sh, 1e-3)) / max(cb, 0.05)) { lit = 0.0; }
       }
-      // deeper is darker
-      c *= mix(0.55, 1.0, exp(-max(v.top - v.world.y, 0.0) / (6.0 * half + 6.0)));
+      // deeper is darker; and a face in the shade is still seen by the light off the face opposite, less the deeper
+      // (so that a fresh face shows what it is cut through, not a black slot)
+      let open = exp(-max(v.top - v.world.y, 0.0) / (6.0 * half + 6.0));
+      c *= mix(0.55, 1.0, open);
+      bounce = 0.16 * open * max(s.y, 0.0);
       // the rim: the top pixel of each wall
       let px = pxY;
       if ((what == W_WALL || what == W_END || what == W_LWALL) && v.top - v.world.y < px * 1.2) { c = rimCol * 1.4; n = vec3f(0.0, 1.0, 0.0); }
@@ -721,7 +775,13 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
   let sun = max(dot(n, F.sunDir.xyz), 0.0);
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
-  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  var col = c * (F.sunColor.rgb * (sun * lit + bounce) * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  // a fresh cut glows where the blade went through and cools: its faces in the blade's own light (gold in realm II),
+  // most at the lips, gone in a second and a half. (Only while it is that young: nothing is worked out later.)
+  if (age < 1.5 && (what == W_WALL || what == W_FLOOR)) {
+    let hot = 1.0 - age / 1.5;
+    col += rimCol * hot * hot * (0.12 + 1.1 * exp(-max(v.top - v.world.y, 0.0) / max(0.5 * half, 0.4)));
+  }
   if (isVoid) { col = vec3f(0.0); }
   col = airBetween(col, v.world, view, dist);
   return vec4f(col, 1.0);

@@ -14,7 +14,7 @@ import {
   F_SEAM, F_RAY, F_FOLDED, E_CUT, E_RELEASE, E_SEAL, E_THING, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN,
   R_HOLD, R_A0, R_A1, R_GOLD, R_HEAL, R_ID, V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_REACH, V_PX, V_PY, V_PZ,
   V_DELAY, V_NX, V_NY, V_NZ, V_A0, V_A1, V_FLAGS, SWORD_WHOLE, swordSlider, swordAreaFor, endsOf, eventHits, eventPlane, ABILITY_NAMES,
-} from '../../src/game/sword.js';
+  taperAt } from '../../src/game/sword.js';
 
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -91,14 +91,14 @@ check('endsOf: segment, whole line, ray', endsOf(0) === 0 && endsOf(F_INFINITE) 
 fresh();
 { const A = [1003.37, 968.21], B = [1041.05, 951.77];
   stroke(1, 0, 0.5, A, B); const r = rec(0);
-  check('One Line: a press-turn-release makes one LINE exactly A -> B (1 cm)', S.count === 1 && r.kind === K_LINE && near(r.x0, A[0]) && near(r.z0, A[1]) && near(r.x1, B[0]) && near(r.z1, B[1]) && near(r.half, 0.15) && near(r.depth, swordSlider(1, 0, 0.5).value, 0.01) && r.hold === 3 && r.a0 === 1e4 && !(r.flags & F_CARVED), r);
+  check('One Line: a press-turn-release makes one LINE exactly A -> B (1 cm)', S.count === 1 && r.kind === K_LINE && near(r.x0, A[0]) && near(r.z0, A[1]) && near(r.x1, B[0]) && near(r.z1, B[1]) && near(r.half, 0.15) && near(r.depth, swordSlider(1, 0, 0.5).value, 0.01) && r.hold === 1 && r.a0 === 1e4 && !(r.flags & F_CARVED), r);
   fresh(); stroke(1, 0, 0.5, A, [A[0] + 1, A[1]], 600);
   check('bringing the aim back within 1.5 m of A cancels', S.count === 0, S.count);
   fresh(); stroke(1, 0, 0.5, A, B, 600, true);
   check('a cancelled release never cuts', S.count === 0, S.count);
   fresh(); stroke(2, 0, 0.6, A, [1400.4, 700.9]); idle(15); const h = rec(0), L = Math.hypot(1400.4 - A[0], 700.9 - A[1]);
-  check('Heaven Splitter: exactly A -> B, no stretch, kerf |AB| / 10, floor cap the lowest ground - 20 m, gold, realm II, 20 s hold', S.count === 1 && near(h.x0, A[0]) && near(h.z0, A[1]) && near(h.x1, 1400.4) && near(h.z1, 700.9) &&
-    near(h.half, Math.min(15, L / 10) / 2) && h.depth === 60 && h.y === 1e4 && h.gold === 1 && (h.flags & F_REALM2) && h.hold === 20 && near(h.a0, map.solidAt(A[0], A[1]) - 20, 0.6) && !(h.flags & (F_INFINITE | F_RAY)), h);
+  check('Heaven Splitter: exactly A -> B, no stretch, kerf |AB| / 10, floor cap the lowest ground - 20 m, gold, realm II, 1 s hold', S.count === 1 && near(h.x0, A[0]) && near(h.z0, A[1]) && near(h.x1, 1400.4) && near(h.z1, 700.9) &&
+    near(h.half, Math.min(15, L / 10) / 2) && h.depth === 60 && h.y === 1e4 && h.gold === 1 && (h.flags & F_REALM2) && h.hold === 1 && near(h.a0, map.solidAt(A[0], A[1]) - 20, 0.6) && !(h.flags & (F_INFINITE | F_RAY)), h);
   fresh(); stroke(2, 3, 0.5, A, B); idle(15); const v = rec(0);
   check('Space Cut: a VOID exactly A -> B, half 2.5, bottomless, after its intent', S.count === 1 && v.kind === K_VOID && near(v.x0, A[0]) && near(v.z0, A[1]) && near(v.x1, B[0]) && near(v.z1, B[1]) && v.half === 2.5 && v.depth === 1e4, v);
   check('... its two ends become the portal pair', P._ends.length === 2 && near(P._ends[0].x, A[0]) && P._plife > 5, P._ends);
@@ -154,8 +154,17 @@ fresh();
   check('a slot narrower than 1.2 m is never counted', S.floorAt(510, 600, g(510), true) === g(510), null);
   check('a shaft: its floor inside its radius', near(S.floorAt(801, 800, g(801), true), g(801) - 20) && S.floorAt(804, 800, g(804), true) === g(804), null);
   check('a level: y in its sector when all, not in the other half, and with the probe after 2 s no longer', near(S.floorAt(1210, 1210, 9, true), 1.5) && S.floorAt(1210, 1190, 9, true) === 9 && S.floorAt(1210, 1210, 9, false) === 9, null);
+  // the blade's shape: in section a V (the face halfway out lies at half the depth; a body's own floor is the bottom
+  // line all the way across), in plan a lens (15 m from a closed end of this 200 m cut the taper leaves 0.4375 of the
+  // width and of the depth; nothing past the point)
+  check('a line is a V in section: halfway out to the rim its face lies at half the depth; a body\'s floor is the bottom line', near(S.floorAt(600, 503.75, g(600), true), g(600) - 15, 0.01) && near(S.floorAt(600, 503.75, g(600), false), g(600) - 30, 0.01), [S.floorAt(600, 503.75, g(600), true) - g(600)]);
+  check('a line runs to a point: 15 m from its end 0.4375 of the depth and of the width; its rim there is the ground', near(taperAt(15, 200, 7.5, 0), 0.4375, 1e-6) && near(S.floorAt(515, 500, g(515), true), g(515) - 30 * 0.4375, 0.01) && S.floorAt(515, 500 + 7.5 * 0.4375 + 0.05, g(515), true) === g(515) && S.floorAt(515, 500 + 7.5 * 0.4375 - 0.05, g(515), true) < g(515), [S.floorAt(515, 500, g(515), true) - g(515)]);
+  check('the taper: nothing at a closed end, all of it along the middle; a joined end, an open end and an endless line keep their width',
+    taperAt(0, 600, 7.5, 0) === 0 && taperAt(600, 600, 7.5, 0) === 0 && taperAt(150, 600, 7.5, 0) === 1 && taperAt(300, 600, 7.5, 0) === 1 && near(taperAt(75, 600, 7.5, 0), 0.75, 1e-6) &&
+    taperAt(0, 600, 7.5, F_JOIN_A) === 1 && taperAt(600, 600, 7.5, F_JOIN_A) === 0 && taperAt(600, 600, 7.5, F_JOIN_B) === 1 && taperAt(0, 600, 7.5, F_INFINITE) === 1 && taperAt(600, 600, 7.5, F_RAY) === 1 && taperAt(0, 600, 7.5, F_RAY) === 0 &&
+    near(taperAt(1, 4, 0.75, 0), 0.75, 1e-6) && taperAt(2, 4, 0.75, 0) === 1, null);
   S.records[iL * REC + R_HEAL] = 0.5; S.gen++;
-  check('healed halfway: halfway back to the ground', near(S.floorAt(600, 506, g(600), true), g(600) - 15), S.floorAt(600, 506, g(600), true));
+  check('healed halfway: halfway back to the ground', near(S.floorAt(600, 500, g(600), true), g(600) - 15), S.floorAt(600, 500, g(600), true));
   S.records[iL * REC + R_HEAL] = 0; S.gen++;
   // random records, random points: the buckets agree with the plain loop
   let rs = 12345; const rnd = () => (rs = (rs * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -165,14 +174,15 @@ fresh();
   check('the buckets give the plain loop\'s answers on 10000 random points', bad === 0, bad);
   fresh(); mk(K_LINE, 500, 500, 700, 500, 7.5, 30, 1e4, F_CARVED);
   const pushed = S.pushOut(600, 506.5, g(600) - 5, 1.5), py = S.push[1];
-  check('pushOut keeps a body r inside a kerf\'s walls, below the rim', pushed === 1 && near(py, -0.5, 0.01) && S.pushOut(600, 506.5, g(600) + 1, 1.5) === 0, { pushed, py }); }
+  // (5 m under the rim of a 30 m V the faces stand 7.5 x 25 / 30 = 6.25 m from the middle: a body of 1.5 m is kept 4.75 m out)
+  check('pushOut keeps a body r inside a cut\'s leaning faces at its height, below the rim', pushed === 1 && near(py, -(6.5 - (7.5 * 25 / 30 - 1.5)), 0.01) && S.pushOut(600, 506.5, g(600) + 1, 1.5) === 0, { pushed, py }); }
 
 // ---- tick runs without the Sword chosen
 fresh();
 { stroke(1, 0, 0.5, [1000, 990], [1020, 970]); input.sel = FIRE; sawEvents.length = 0;
   let first = -1, rel = -1; const born = rec(0).born;
   for (let f = 0; f < 120; f++) { frame(); collect(); if (f === 0) first = S.nEvents; for (let k = 0; k < S.nEvents; k++) if (S.events[k * EV + V_TYPE] === E_RELEASE && rel < 0) rel = S.clock; }
-  check('tick runs while another power is chosen: no events left over, the release arrives at born + hold', first === 0 && near(rel - born, 3, 0.05) && (rec(0).flags & F_RELEASED), { first, rel, born }); }
+  check('tick runs while another power is chosen: no events left over, the release arrives at born + hold', first === 0 && near(rel - born, 1, 0.05) && (rec(0).flags & F_RELEASED), { first, rel, born }); }
 
 // ---- the Time Cut
 fresh();
@@ -269,18 +279,23 @@ fresh();
   const lines = Array.from({ length: S.count }, (_, i) => rec(i)).filter(r => r.kind === K_LINE && near(r.half, 0.3));
   const rel = lines.filter(r => r.flags & F_RELEASED), freshL = lines.filter(r => !(r.flags & F_RELEASED));
   check('core-10: a released record does not swallow a fresh one in line; fresh ones merge, at the higher top', rel.length === 1 && near(rel[0].x1, 104) && freshL.length === 1 && near(freshL[0].x0, 104) && near(freshL[0].x1, 112) && near(freshL[0].y, 70), lines.map(r => [r.x0, r.x1, r.flags, r.y])); }
-// core-05: a body walking along a drawn cleft's floor toward its closed end stays inside, at any speed
+// core-05: a body walking along a cleft's bottom line toward its points stays between its faces while it is under
+// the rim, is never lifted faster than the bottom line rises (no pop up to the rim), and walks out at the point
 for (const [half, flags, speed] of [[4, 0, 5], [4, 0, 20], [4, 0, 60], [8, F_CARVED, 5], [8, F_CARVED, 25]]) {
   fresh(); S._add(K_LINE, 1000, 1500, 1080, 1500, half, 60, 1e4, flags, 3, 1e4, 0, 0, 0, 0);
-  let x = 1000 + Math.min(40, speed), z = 1500 + half * 0.3, y = S.floorAt(x, z, map.solidAt(x, z), true), worst = Infinity, out = 0;
+  const T = Math.min(40, Math.max(20, 8 * half)), steep = 2 * 60 / T;      // (the bottom line's steepest rise, at the point)
+  let x = 1040, z = 1500 + half * 0.3, y = S.floorAt(x, z, map.solidAt(x, z), false), wide = 0, jump = 0, deep = 0, ends = 0;
   for (let k = 0; k < 120; k++) {
-    y = Math.min(y, S.floorAt(x, z, map.solidAt(x, z), true));         // (the player's floor where it stands)
-    const fl = S.floorAt(x, z, map.solidAt(x, z), true); if (y < fl) y = fl;
-    x += (k < 60 ? -speed : speed) / 30;                                    // toward A (reached in 1 s), then toward B
+    const x0 = x;
+    x += (k < 60 ? -speed : speed) / 30;                                    // toward A for 1 s, then toward B
     if (S.pushOut(x, z, y, 0.35)) { x += S.push[0]; z += S.push[1]; }
-    const f2 = S.floorAt(x, z, map.solidAt(x, z), true); worst = Math.min(worst, map.solidAt(x, z) - f2); if (x < 1000 || x > 1080) out++;
+    const g2 = map.solidAt(x, z), fl = S.floorAt(x, z, g2, false), u = x - 1000;
+    if (y < g2 - 0.5 && u > 0 && u < 80) wide = Math.max(wide, Math.abs(z - 1500) - half * taperAt(u, 80, half, 0));
+    jump = Math.max(jump, fl - y - steep * Math.abs(x - x0));
+    y = fl;                                                                  // (a body's floor where it stands: the bottom line)
+    deep = Math.max(deep, g2 - y); if ((u <= 0 || u >= 80) && y >= g2 - 1e-6) ends++;
   }
-  check('core-05: walking at ' + speed + ' m/s along a ' + (flags ? 'carved' : 'drawn') + ' cleft into its closed ends never leaves it nor pops up to the rim', out === 0 && worst > 50, { half, speed, out, worst: +worst.toFixed(1), x: +x.toFixed(2) });
+  check('core-05: walking at ' + speed + ' m/s along a ' + (flags ? 'carved' : 'drawn') + ' cleft into its points: between its faces, up its bottom line, never popped to the rim', wide < 1e-3 && jump < 0.02 && deep > 50 && (speed < 40 || ends > 0), { half, speed, wide: +wide.toFixed(3), jump: +jump.toFixed(3), deep: +deep.toFixed(1), ends });
 }
 // core-05: a body in a hollow beside a cleft (not at its depth) is left alone
 fresh(); S._add(K_LINE, 1000, 1500, 1080, 1500, 4, 60, 1e4, 0, 3, 1e4, 0, 0, 0, 0);
