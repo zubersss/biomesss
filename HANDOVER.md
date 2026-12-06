@@ -16,6 +16,19 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - A stronger Gather (everything but the clouds): session_01XG1DZ4nP1M94uEL5FSbJeW, branch
   `ccr-d59877e4-vnyh0i-gather`. Told to keep out of the cloud files and to keep what powers.js hands over.
 - Both report to the coordinator by message when done; merge each after the clouds are published, test, publish.
+- PUBLISHED SO FAR (2026-12-06 ~05:50 UTC), both while the workflow's builders 2 and 3 still work in the main folder:
+  build 860 (c81d4da): the clouds denser and lower (step 1 of the workflow: base 70 m, extinction 0.10, more cover);
+  build 865 (dbf2628, live, version.json checked): that plus the grass branch merged (8a23a1f: two rings of tufts out
+  to about 200 m). Both were built, tested (unit tests, prairie rehearsal "errors: none", bare device 0 errors,
+  pictures) and published from a SIDE WORKTREE (scratchpad/side, local branch `integration`), because the builders
+  keep the main folder busy; `integration` was pushed onto `origin/ccr-d59877e4-vnyh0i`, so the main folder's local
+  branch is BEHIND the remote until the workflow ends: then `git merge origin/ccr-d59877e4-vnyh0i` there (NOTES.md
+  and HANDOVER.md may conflict: keep both sides), test, push, publish the reactions.
+- Grass helper's open points: the picture pass's cost on the phone is not measured (Quick check 'pass: picture' and
+  the Costs line 'flowers and grass squares' will say); +14 draw calls on the ground in tall grass; the painted
+  ground near by is warmer and lighter in a low sun (it hides the join). Details: notes/grass-far.md.
+- Desert: after step 1 only about 4 % of the near sky holds cloud there (prairie 23 %): raise its cover if the owner
+  wants cloud everywhere (CLOUDS table in main.js).
 
 ## NOW (2026-12-06, later): the iPhone without "the share thing": one swipe up (build 857 in the main link, f4c1ca4)
 - The owner, on build 855: "Your doing too much for the iPhone just make it full screen without the share thing".
