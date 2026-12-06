@@ -12,7 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND } from './wgsl/sim.js';
+import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND, GRASS_FAR } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
@@ -21,10 +21,24 @@ const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15,
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 // The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
 const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
-for (const q of [SMALL, GIANT, GRASS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
-// (per sort of square, 0 small flowers, 1 giants, 2 tall grass: its first and last kind, and the bits of its kinds)
-const AIR_SETS = [SMALL, GIANT, GRASS];
-const SORT_FIRST = [0, 1, GRASS_KIND], SORT_LAST = [0, 3, GRASS_KIND], SORT_BITS = [1, 14, 1 << GRASS_KIND];
+// The grass further off (the owner: "the grass should be visible from the whole map or whatever can render in your
+// visual field up to 200 meters"): two rings of bigger cells beyond the near square, a broad tuft to each cell that
+// stands for all the clumps the cell would hold. Each ring is a square like the others, placed ahead of the eye; its
+// tufts grow in where the finer grass inside it shrinks away and shrink away at its own rim (wgsl/sim.js grassStage).
+//   reach: the radius it fades out within, at most (m)   mesh: its tuft, as an index into BUILD
+//   up0, up1: the eye's height over the ground between which the ring shrinks away (from high up the ground is painted)
+const RINGS = [
+  { ...GRASS_FAR[0], ahead: 16, back: 12, reach: 46, mesh: 5, up0: 30, up1: 70 },
+  { ...GRASS_FAR[1], ahead: 40, back: 30, reach: 180, mesh: 6, up0: 70, up1: 150 },
+];
+for (const q of [SMALL, GIANT, GRASS, ...RINGS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
+// (per sort of square, 0 small flowers, 1 giants, 2 tall grass, 3 and 4 the grass's two rings: its first and last
+// kind, and the bits of its kinds)
+const AIR_SETS = [SMALL, GIANT, GRASS, ...RINGS];
+const SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND], SORT_LAST = [0, 3, GRASS_KIND, GRASS_KIND, GRASS_KIND], SORT_BITS = [1, 14, 1 << GRASS_KIND, 1 << GRASS_KIND, 1 << GRASS_KIND];
+// How the plants knob (engine.plantReach 1 | 0.72 | 0.5 | 0.36) thins the rings: never their distance. Fewer tufts,
+// each drawn as much wider (wide: 1 / wide^2 of them are kept), and the plainer of each tuft's two meshes sooner.
+function ringWide(reach) { return reach >= 0.9 ? 1 : reach >= 0.6 ? 1.1 : reach >= 0.42 ? 1.2 : 1.3; }
 
 function builder(kind) {
   const v = [], idx = [];
@@ -176,7 +190,24 @@ function grassClump(detail) {
   }
   return m;
 }
-const BUILD = [small, dandelion, daisy, sunflower, grassClump];
+// ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3 m): broad blades spread over the cell,
+// since far off breadth stands in for number (a blade narrower than a pixel only flickers). Full: more blades;
+// plain: fewer and broader. The third is the same as the plain one (every kind has three meshes).
+function tuft(span, wide, counts) {
+  return detail => {
+    const m = builder(GRASS_KIND), blades = counts[Math.min(detail, 1)], w = wide * (detail ? 1.35 : 1);
+    for (let b = 0; b < blades; b++) {
+      // (feet spread over the cell on a golden-angle spiral, every blade leaning out its own way and a little)
+      const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
+      const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len = 0.74 + ((b * 3) % 5) * 0.065;
+      const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.10 + ((b * 5) % 4) * 0.05;
+      const a = m.vert(bx - sx * w, 0, bz - sz * w, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 0, 0, 0, 0, 0, b, 0);
+      m.tri(a, c, m.vert(bx - sz * out, len, bz + sx * out, 0, 0, 0, 0, 0, b, 1));
+    }
+    return m;
+  };
+}
+const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.07, [7, 5]), tuft(RINGS[1].cell, 0.2, [7, 5])];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -203,7 +234,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   var foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
-  if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
+  // (a tuft of the far rings kept while its neighbours were thinned away is drawn as much wider: i2.x)
+  if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale * max(i2.x, 1.0); }
   var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
@@ -372,6 +404,8 @@ export class Flowers {
     this.mid = [0, 0]; this.fade = SMALL.half;            // the small flowers' square: its middle, and half the width it fades within
     this.mid2 = [0, 0]; this.fade2 = GIANT.half;          // the giants'
     this.mid3 = [0, 0]; this.fade3 = GRASS.half; this.count3 = 0;       // the tall grass's
+    // the grass's two rings further off: tiles listed, middle, the radius each fades out within; farOff: none (tests)
+    this.countF = [0, 0]; this.midF = [[0, 0], [0, 0]]; this.fadeF = [0, 0]; this.farOff = false; this._hole = [0, 0, 0, 0];
   }
 
   async load(map, hdrFormat, depthState) {
@@ -406,19 +440,20 @@ export class Flowers {
     this.pAir = await computePipeline(device, 'flowers air', [this.lAirFrame, this.lAir], FLOWER_AIR);
     this.bgAirFrame = cloudHist.map((t, i) => bindGroup(device, 'flowers air frame ' + i, this.lAirFrame, [frameUBO, t.view, sCloudPic]));
     // (the tiles of each set at its own 256-byte-aligned part of one small buffer, uploaded once a frame)
-    const qs = [SMALL, GIANT, GRASS];
+    const qs = AIR_SETS;
     this.airPart = qs.map(q => Math.ceil(q.tiles * q.tiles * 4 / 256) * 256);
-    this.airBase = [0, this.airPart[0], this.airPart[0] + this.airPart[1]];
-    this.airTiles = new Uint32Array((this.airBase[2] + this.airPart[2]) / 4);
+    this.airBase = []; let airAll = 0; for (const part of this.airPart) { this.airBase.push(airAll); airAll += part; }
+    this.airTiles = new Uint32Array(airAll / 4);
     this.airTileBuf = device.createBuffer({ label: 'flowers air tiles', size: this.airTiles.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.airN = [0, 0, 0]; this._seenTile = new Uint8Array(Math.max(...qs.map(q => q.tiles * q.tiles)));
-    const ins = [sim.flowerBuf, sim.giantBuf, sim.grassBuf];
+    this.airN = qs.map(() => 0); this._seenTile = new Uint8Array(Math.max(...qs.map(q => q.tiles * q.tiles)));
+    const ins = [sim.flowerBuf, sim.giantBuf, sim.grassBuf, ...sim.farBuf];
     this.airBuf = qs.map((q, k) => device.createBuffer({ label: 'flowers air ' + k, size: q.grid * q.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
     this.bgAir = qs.map((q, k) => bindGroup(device, 'flowers air ' + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
     // per tile to draw: first entry in the buffer, which mesh (the giants' tiles may be listed once per kind in them)
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2); this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
-    const most = Math.max(this.list.length, this.list2.length, this.list3.length);
+    this.listF = RINGS.map(q => new Int32Array(q.tiles * q.tiles * 2));
+    const most = Math.max(this.list.length, this.list2.length, this.list3.length, ...this.listF.map(l => l.length));
     this._key = new Float64Array(most / 2); this._tmp = new Int32Array(most);
     return true;
   }
@@ -506,7 +541,9 @@ export class Flowers {
   clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; this._all = false; }
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
-  _square(q, list, sort, cam, look, planes, fade, mid, simArr) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass
+  // (hole: for a ring, the finer grass inside it: [x, z of its middle, the radius it fades out within]; tiles wholly
+  // inside that, where the ring has no tufts, are left out. plain: a ring's tufts beyond this distance are the plain mesh)
+  _square(q, list, sort, cam, look, planes, fade, mid, simArr, hole, plain) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass, 3 and 4 its rings
     const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
     const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
     // (drawn smaller, the round field comes back toward the eye so that it still starts a little behind it: kept at its
@@ -523,12 +560,17 @@ export class Flowers {
       // (round: the clumps and flowers fade out within a circle of radius `fade` round the middle, see wgsl/sim.js)
       const ex = Math.max(Math.abs(cx - mx) - q.tileM / 2, 0), ez = Math.max(Math.abs(cz - mz) - q.tileM / 2, 0);
       if (ex * ex + ez * ez > fade * fade) continue;
+      if (hole && hole[2] > 0) {
+        // (the tile's corner furthest from the finer grass's middle: within where no tuft of the ring is left)
+        const hx = Math.abs(cx - hole[0]) + q.tileM / 2, hz = Math.abs(cz - hole[1]) + q.tileM / 2, hr = hole[2] - hole[3];
+        if (hr > 0 && hx * hx + hz * hz < hr * hr) continue;
+      }
       const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
-      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = far < q.near ? 0 : far < q.mid ? 1 : 2;
-      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { const off = (j * q.tiles + i) * q.tile * q.tile; this._key[k / 2] = detail * 1e6 + kind * 1e5 + off; list[k++] = off; list[k++] = kind * 3 + detail; }
+      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = hole ? (far < plain ? 0 : 1) : far < q.near ? 0 : far < q.mid ? 1 : 2;
+      for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { const off = (j * q.tiles + i) * q.tile * q.tile; this._key[k / 2] = detail * 1e6 + kind * 1e5 + off; list[k++] = off; list[k++] = (hole ? q.mesh : kind) * 3 + detail; }
     }
     // the nearest band first (what is near hides what is behind it, and the GPU then skips drawing what is hidden),
     // and within a band by kind and place, so that neighbouring tiles of one mesh are drawn as one (see draw)
@@ -549,19 +591,52 @@ export class Flowers {
   prepare(cam, look, planes, reach = 1) {
     this.count = 0; this.count2 = 0; this.count3 = 0; this.draws = 0; this.tris = 0;
     const sim = this.engine.sim;
+    this.countF[0] = 0; this.countF[1] = 0; this.fadeF[0] = 0; this.fadeF[1] = 0; sim.farOn[0] = false; sim.farOn[1] = false;
     if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; return; }
     // (flowers and grass are drawn one by one only near the eye: from high up they are painted on the ground instead,
     // where tiny ones in rows would only flicker into stripes)
     const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 8) / 14));
     // (none drawn one by one: the painting must not leave room for them either)
-    if (low <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; return; }
-    reach *= low;
+    if (low <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; }
+    else this._near(cam, look, planes, reach * low);
+    this._rings(cam, look, planes, reach, above);
+  }
+  _near(cam, look, planes, reach) {
+    const sim = this.engine.sim;
     this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach); this.fade3 = GRASS.half * reach;
     if (this.map.bloom || this.anyGrown) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (this.map.tall || this.anyGrown) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
+  // The grass's two rings beyond the near square. The plants knob never shortens them (the owner's complaint was the
+  // small circle of grass at the knob's low levels): it thins them (ringWide). Only the eye's height does: from high
+  // up single tufts are specks, and the painted ground is the grass.
+  _rings(cam, look, planes, reach, above) {
+    const sim = this.engine.sim, f4 = sim.flora4;
+    this._f4 = this._f4 || [f4.subarray(0, 4), f4.subarray(8, 12)];          // (made once: no garbage a frame)
+    if (this.farOff || !(this.map.tall || this.anyGrown)) { f4[3] = 0; f4[11] = 0; return; }
+    const wide = ringWide(reach);
+    // (what lies inside the first ring: the near grass, if it is drawn at all)
+    let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
+    for (let k = 0; k < RINGS.length; k++) {
+      const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
+      const fade = q.reach * up, o = k * 8;
+      this.fadeF[k] = fade;
+      f4[o + 4] = hx; f4[o + 5] = hz; f4[o + 6] = hr; f4[o + 7] = wide;
+      if (up > 0) {
+        this._hole[0] = hx; this._hole[1] = hz; this._hole[2] = hr; this._hole[3] = k ? 22 : 9;
+        this.countF[k] = this._square(q, this.listF[k], 3 + k, cam, look, planes, fade, this.midF[k], this._f4[k], this._hole, q.reach * (0.25 + 0.5 * reach));
+        sim.farOn[k] = this.countF[k] > 0;
+        hx = this.midF[k][0]; hz = this.midF[k][1]; hr = fade;
+      } else { f4[o + 3] = 0; }
+    }
+  }
+  // Nothing of the rings this frame (the plants are switched off).
+  noRings() { this.countF[0] = 0; this.countF[1] = 0; this.fadeF[0] = 0; this.fadeF[1] = 0; const sim = this.engine.sim; sim.farOn[0] = false; sim.farOn[1] = false; }
+  get farCount() { return this.countF[0] + this.countF[1]; }
+  // (for the tests: what the rings cost this frame)
+  farStats() { return { tiles: [this.countF[0], this.countF[1]], fade: [this.fadeF[0], this.fadeF[1]], tris: this.trisFar || 0 }; }
 
   // The air in front of every flower and clump that will be drawn this frame (FLOWER_AIR), over the tiles listed in
   // prepare and only for the sets draw will draw. cur: the cloud history picture made current this frame; desc: the
@@ -570,10 +645,10 @@ export class Flowers {
   encodeAir(enc, cur, show = { flowers: true, grass: true }, desc) {
     if (!this.pAir) return;
     const seen = this._seenTile, tiles = this.airTiles; let any = false;
-    for (let s = 0; s < 3; s++) {
-      const count = s === 0 ? this.count : s === 1 ? this.count2 : this.count3, list = s === 0 ? this.list : s === 1 ? this.list2 : this.list3, q = AIR_SETS[s];
+    for (let s = 0; s < AIR_SETS.length; s++) {
+      const count = s === 0 ? this.count : s === 1 ? this.count2 : s === 2 ? this.count3 : this.countF[s - 3], list = s === 0 ? this.list : s === 1 ? this.list2 : s === 2 ? this.list3 : this.listF[s - 3], q = AIR_SETS[s];
       this.airN[s] = 0;
-      if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
+      if (!count || !(s >= 2 ? show.grass : show.flowers)) continue;
       // (a giants' tile is listed once per kind in it: its instances are done once)
       const per = q.tile * q.tile, base = this.airBase[s] / 4; let n = 0;
       seen.fill(0, 0, q.tiles * q.tiles);
@@ -584,7 +659,7 @@ export class Flowers {
     this.engine.device.queue.writeBuffer(this.airTileBuf, 0, tiles);
     const cp = enc.beginComputePass(typeof desc === 'function' ? desc() : desc);
     cp.setPipeline(this.pAir); cp.setBindGroup(0, this.bgAirFrame[cur]);
-    for (let s = 0; s < 3; s++) {
+    for (let s = 0; s < AIR_SETS.length; s++) {
       if (!this.airN[s]) continue;
       const q = AIR_SETS[s];
       cp.setBindGroup(1, this.bgAir[s]); cp.dispatchWorkgroups(q.tile * q.tile / 64, this.airN[s]);
@@ -595,13 +670,15 @@ export class Flowers {
   // show: { flowers, grass }: which sets to draw (the benchmark switches them off one at a time to see what each costs)
   draw(pass, show = { flowers: true, grass: true }) {
     this.draws = 0; this.tris = 0;
-    if (!this.count && !this.count2 && !this.count3) return;
+    if (!this.count && !this.count2 && !this.count3 && !this.countF[0] && !this.countF[1]) return;
     pass.setPipeline(this.pipeline);
     pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, 'uint16');
     const sim = this.engine.sim;
-    const sets = [[this.count, this.list, sim.flowerBuf, SMALL, 0], [this.count2, this.list2, sim.giantBuf, GIANT, 1], [this.count3, this.list3, sim.grassBuf, GRASS, 2]];
+    const sets = this._sets || (this._sets = [[0, this.list, sim.flowerBuf, SMALL, 0], [0, this.list2, sim.giantBuf, GIANT, 1], [0, this.list3, sim.grassBuf, GRASS, 2], [0, this.listF[0], sim.farBuf[0], RINGS[0], 3], [0, this.listF[1], sim.farBuf[1], RINGS[1], 4]]);
+    sets[0][0] = this.count; sets[1][0] = this.count2; sets[2][0] = this.count3; sets[3][0] = this.countF[0]; sets[4][0] = this.countF[1];
+    this.trisFar = 0;
     for (const [count, list, buf, q, s] of sets) {
-      if (!count || !(q === GRASS ? show.grass : show.flowers)) continue;
+      if (!count || !(s >= 2 ? show.grass : show.flowers)) continue;
       const per = q.tile * q.tile;
       pass.setVertexBuffer(1, buf); pass.setVertexBuffer(2, this.airBuf[s]);
       // (neighbouring tiles of one mesh, next to each other in the buffer, are drawn as one)
@@ -610,7 +687,7 @@ export class Flowers {
         const m = this.mesh[list[k * 2 + 1]], off = list[k * 2];
         if (n && m === run && off === first + n) n += per;
         else { if (n) { pass.drawIndexed(run.count, n, run.first, run.base, first); this.draws++; } run = m; first = off; n = per; }
-        this.tris += m.count / 3 * per;
+        this.tris += m.count / 3 * per; if (s >= 3) this.trisFar += m.count / 3 * per;
       }
       if (n) { pass.drawIndexed(run.count, n, run.first, run.base, first); this.draws++; }
     }
