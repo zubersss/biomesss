@@ -598,9 +598,19 @@ function eventPlane(ev, k, x, y, z, seed, out) {
   out[3] = -(nx * px + ny * py + nz * pz);
   return out;
 }
+function taperAt(u, L3, half, flags) {
+  const T = Math.min(0.5 * L3, Math.max(0.25 * L3, 8 * half)), f = flags | 0;
+  let s = 1;
+  if (!(f & (F_JOIN_A | F_INFINITE))) s = Math.min(s, u / T);
+  if (!(f & (F_JOIN_B | F_INFINITE | F_RAY))) s = Math.min(s, (L3 - u) / T);
+  s = s < 0 ? 0 : s > 1 ? 1 : s;
+  return s * (2 - s);
+}
+var CARVE_HALF = 6.5;
+var CORE_IN = 4.25;
 var TAP_MS = 240;
 var REACH1 = 150;
-var HOLD = [3, 20];
+var HOLD = [1, 1];
 var INTENT = 0.3;
 var SPLIT_HOLD = 0.4;
 var VOID_LIFE = 6;
@@ -1735,6 +1745,10 @@ var Sword = class {
       D.x1 = d.bx;
       D.z1 = d.bz;
       this._fxAdd(FX_SLASH, 0.6, 1, 0.08, d.ax, this._ground(d.ax, d.az) + 1.1, d.az, d.bx, this._ground(d.bx, d.bz) + 1.1, d.bz);
+      {
+        const wl = hyp(d.bx - d.ax, d.bz - d.az);
+        if (wl > 10) this._wake(d.ax, d.az, d.bx - (d.bx - d.ax) / wl * 6, d.bz - (d.bz - d.az) / wl * 6, 5, 30);
+      }
       this._sheath = 0.6;
       this._say("whoosh", 1);
       this._blow(SWING_DASH, 0.15);
@@ -1880,6 +1894,28 @@ var Sword = class {
     this._fxAdd(FX_SLASH, 0.35, 2, 3, x0, gy + 1.5, z0, x1, gy + 1.5, z1, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
     this._stampLine(ax, az, bx, bz, ends);
     this._blow(SWING_CHOP, 0.45);
+    const wr = half + 5, wl = hyp(x1 - x0, z1 - z0);
+    if (wl > wr + 8) this._wake(x0 + (x1 - x0) / wl * (wr + 3), z0 + (z1 - z0) / wl * (wr + 3), x1, z1, wr, 40);
+  }
+  // The blade's wake: the air it parted rushes along the cut after it, from the near end toward the far one. It is a
+  // gust of the Wind's own kind (a body of wind that travels, with a small fan of force where it sets out), so
+  // everything the wind already moves answers a cut: the grass bows along it and torn blades and petals fly, dust and
+  // snow rise along the stroke, flames, embers, smoke and mist lean and stream that way, water is ruffled. It runs at
+  // 80 m/s for at most 220 m (under three seconds), and leaves nothing behind.
+  // (DUST: a wind brush's last value is how thickly dust is born under it. The Wind's gust passes 1, a chance of one
+  // in two a step, and under a wake that laid one pale sheet over the dunes, wider than the cut and hiding it. An
+  // eighth of that: streaks along the lips.)
+  _wake(ax, az, bx, bz, r, s) {
+    const P = this.powers;
+    if (!P || !P._pulse) return;
+    const L3 = hyp(bx - ax, bz - az);
+    if (L3 < 2) return;
+    const tx = (bx - ax) / L3, tz = (bz - az) / L3, sp = 80, run = Math.min(L3, 220), y = this._ground(ax, az);
+    const p = P._pulse(0.4 + run / sp, ax, az, r, 1, tx, tz, s, 0, y, 0.12);
+    p.vx = tx * sp;
+    p.vz = tz * sp;
+    const fr = Math.min(r * 1.5, run + 40);
+    P._pulse(fr / RING_SPEED + 0.25, ax, az, fr, 15, tx, tz, 0.25, 0, y, 0.55, void 0, void 0, RING_SPEED);
   }
   // II-4 Space Cut (6.1)
   _tear(d, ox, oz) {
@@ -2494,6 +2530,9 @@ var Sword = class {
   // the slot, 2 in its carved core
   _inSlot(i, x, z) {
     const r = this.records, o = i * REC, k = r[o + R_KIND], half = r[o + R_HALF];
+    this._tp = 1;
+    this._hw = half;
+    this._av = 0;
     if (k === K_SHAFT) {
       const d = hyp(x - r[o + R_X0], z - r[o + R_Z0]);
       if (d > half) return 0;
@@ -2501,7 +2540,11 @@ var Sword = class {
     }
     const ax = r[o + R_X0], az = r[o + R_Z0], dx = r[o + R_X1] - ax, dz = r[o + R_Z1] - az, L3 = hyp(dx, dz) || 1e-6;
     const u = ((x - ax) * dx + (z - az) * dz) / L3, v = (-(x - ax) * dz + (z - az) * dx) / L3, f = r[o + R_FLAGS] | 0;
-    if (Math.abs(v) > half) return 0;
+    const tp = taperAt(u, L3, half, f), hw = half * tp, av = Math.abs(v);
+    this._tp = tp;
+    this._hw = hw;
+    this._av = av;
+    if (av > hw) return 0;
     const openA = !!(f & F_INFINITE), openB = !!(f & (F_INFINITE | F_RAY));
     if (u < 0 && !openA) {
       if (!(f & F_JOIN_A) || hyp(x - ax, z - az) > half) return 0;
@@ -2509,9 +2552,7 @@ var Sword = class {
     if (u > L3 && !openB) {
       if (!(f & F_JOIN_B) || hyp(x - ax - dx, z - az - dz) > half) return 0;
     }
-    if (half < 6.5 || Math.abs(v) > half - 4.25) return 1;
-    if (!openA && !(f & F_JOIN_A) && u < 4.25) return 1;
-    if (!openB && !(f & F_JOIN_B) && u > L3 - 4.25) return 1;
+    if (hw < CARVE_HALF || av > hw - CORE_IN) return 1;
     return 2;
   }
   _floorOf(i, x, z, ground, all2, y) {
@@ -2537,7 +2578,12 @@ var Sword = class {
     if (at === 2 && !all2 && this.clock - r[o + R_BORN] > 2 && k !== K_VOID) return ground < y ? ground : y;
     let fl;
     if (k === K_VOID) fl = ground - 1e4;
-    else fl = Math.min(this._ground(x, z) - r[o + R_DEPTH], r[o + R_A0]);
+    else if (k === K_SHAFT) fl = Math.min(this._ground(x, z) - r[o + R_DEPTH], r[o + R_A0]);
+    else {
+      const rim = this._ground(x, z), deep = Math.max(r[o + R_DEPTH], rim - r[o + R_A0]) * this._tp;
+      fl = rim - deep;
+      if (all2 && this._hw > 1e-3) fl += deep * Math.min(1, this._av / this._hw);
+    }
     const g = Math.min(ground, fl), v = ground - (ground - g) * (1 - r[o + R_HEAL]);
     return v < y ? v : y;
   }
@@ -2571,23 +2617,13 @@ var Sword = class {
         }
       } else {
         const ax = rec[o + R_X0], az = rec[o + R_Z0], dx = rec[o + R_X1] - ax, dz = rec[o + R_Z1] - az, L3 = hyp(dx, dz) || 1;
-        const tx = dx / L3, tz = dz / L3, u = (x - ax) * tx + (z - az) * tz, v = -(x - ax) * tz + (z - az) * tx, lim = half - r;
+        const tx = dx / L3, tz = dz / L3, v = -(x - ax) * tz + (z - az) * tx;
+        const deep = Math.max(rec[o + R_DEPTH], g - rec[o + R_A0]) * this._tp, up = deep > 1e-3 ? Math.min(1, Math.max(0, (y - (g - deep)) / deep)) : 1;
+        const lim = rec[o + R_KIND] === K_VOID ? Math.max(0, this._hw - r) : Math.max(0, this._hw * up - r);
         if (Math.abs(v) > lim) {
           const m = Math.abs(v) - lim, s = v > 0 ? -1 : 1;
           this.push[0] += -tz * s * m;
           this.push[1] += tx * s * m;
-          pushed = 1;
-        }
-        if (!(f & (F_INFINITE | F_JOIN_A)) && u < r) {
-          const m = Math.min(r, L3 / 2) - u;
-          this.push[0] += tx * m;
-          this.push[1] += tz * m;
-          pushed = 1;
-        }
-        if (!(f & (F_INFINITE | F_RAY | F_JOIN_B)) && u > L3 - r) {
-          const m = u - Math.max(L3 - r, L3 / 2);
-          this.push[0] -= tx * m;
-          this.push[1] -= tz * m;
           pushed = 1;
         }
       }
@@ -2610,15 +2646,16 @@ var Sword = class {
         } else {
           const ax = rec[o + R_X0], az = rec[o + R_Z0], dx = rec[o + R_X1] - ax, dz = rec[o + R_Z1] - az, L3 = hyp(dx, dz) || 1;
           const tx = dx / L3, tz = dz / L3;
-          let u = (x - ax) * tx + (z - az) * tz, v = -(x - ax) * tz + (z - az) * tx;
-          const lo = f & F_INFINITE ? -Infinity : f & F_JOIN_A ? 0 : Math.min(r, L3 / 2), hi = f & (F_INFINITE | F_RAY) ? Infinity : f & F_JOIN_B ? L3 : Math.max(L3 - r, L3 / 2), lim = half - r;
+          let u = (x - ax) * tx + (z - az) * tz, v = 0;
+          const lo = f & F_INFINITE ? -Infinity : f & F_JOIN_A ? 0 : Math.min(r, L3 / 2), hi = f & (F_INFINITE | F_RAY) ? Infinity : f & F_JOIN_B ? L3 : Math.max(L3 - r, L3 / 2);
           u = u < lo ? lo : u > hi ? hi : u;
-          v = v < -lim ? -lim : v > lim ? lim : v;
+          v = 0;
           wx = ax + tx * u - tz * v;
           wz = az + tz * u + tx * v;
         }
         const m = (wx - x) * (wx - x) + (wz - z) * (wz - z);
-        if (m < best && y <= this._floorOf(i, wx, wz, this._ground(wx, wz), true, Infinity) + 1) {
+        const gw = this._ground(wx, wz), fw = this._floorOf(i, wx, wz, gw, true, Infinity);
+        if (m < best && y <= fw + 1 && fw < gw - 1.5) {
           best = m;
           px = wx - x;
           pz = wz - z;
@@ -11149,8 +11186,9 @@ var VOL_UNDER = 120;
 var SEEDMAP_N = 256;
 var OD_MAX = 8;
 var CP_FLOATS = 40;
-var CLOUD_BASE = 70;
+var CLOUD_BASE = 40;
 var CLOUD_EXT = 0.1;
+var LIGHT_THIN = 0.15;
 var CLOUD_NEAR = 0.5;
 var LUMP_WARP = 260;
 var LUMP_TOP = "0.9";
@@ -11214,7 +11252,7 @@ const SG = 32; const SC = 672.0; const SP = 21504.0;
       // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
       // between them)
       let tp = mix(s0.w * dome, s0.w * (0.55 + 0.45 * min(dome * 1.4, 1.0)) * (1.0 - 0.3 * d * d * d * d), s1.z);
-      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.55, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
+      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.7, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
       S = max(S, w); top = max(top, tp * smoothstep(0.0, 0.08, w));
       wsum += w; base += w * s1.y; flat += w * s1.z;
     }
@@ -11285,18 +11323,22 @@ fn hashC(p : vec3i, n : u32) -> f32 {
 }
 // Two numbers 0..1 that change smoothly from spot to spot (q: lattice cells; x and z repeat every 96 cells, which with
 // cells of 224 m is the seeds' period), for the lumps of the heaps: worked out, not read, so the stage binds nothing new.
+fn lumpMix(h0 : u32) -> vec2f {
+  var h = (h0 ^ (h0 >> 16u)) * 2246822519u; h = (h ^ (h >> 13u)) * 3266489917u; h = h ^ (h >> 16u);
+  return vec2f(f32(h & 0xffffu), f32(h >> 16u));
+}
 fn lumpAt(q : vec3f) -> vec2f {
-  let i = vec3i(floor(q)); let f = q - floor(q); let u = f * f * (3.0 - 2.0 * f);
-  var s = vec2f(0.0);
-  for (var c = 0; c < 8; c++) {
-    let o = vec3i(c & 1, (c >> 1) & 1, c >> 2);
-    let j = i + o;
-    let w = mix(1.0 - u.x, u.x, f32(o.x)) * mix(1.0 - u.y, u.y, f32(o.y)) * mix(1.0 - u.z, u.z, f32(o.z));
-    var h = (u32(((j.x % 96) + 96) % 96) * 73856093u) ^ (u32(((j.y % 96) + 96) % 96) * 19349663u) ^ (u32(j.z) * 83492791u);
-    h = (h ^ (h >> 16u)) * 2246822519u; h = (h ^ (h >> 13u)) * 3266489917u; h = h ^ (h >> 16u);
-    s += w * vec2f(f32(h & 0xffffu), f32(h >> 16u));
-  }
-  return s / 65536.0;
+  let fl = floor(q); let i = vec3i(fl); let f = q - fl; let u = f * f * (3.0 - 2.0 * f);
+  // (the lattice cell's eight corners from six part sums, x and z wrapped once for both sides: a remainder a corner
+  // and coordinate, 32 of them, was most of what the lumps cost the stage)
+  let x0 = ((i.x % 96) + 96) % 96; let x1 = select(x0 + 1, 0, x0 == 95);
+  let z0 = ((i.y % 96) + 96) % 96; let z1 = select(z0 + 1, 0, z0 == 95);
+  let ax = u32(x0) * 73856093u; let bx = u32(x1) * 73856093u;
+  let az = u32(z0) * 19349663u; let bz = u32(z1) * 19349663u;
+  let ah = u32(i.z) * 83492791u; let bh = u32(i.z + 1) * 83492791u;
+  let lo = mix(mix(lumpMix(ax ^ az ^ ah), lumpMix(bx ^ az ^ ah), u.x), mix(lumpMix(ax ^ bz ^ ah), lumpMix(bx ^ bz ^ ah), u.x), u.y);
+  let hi = mix(mix(lumpMix(ax ^ az ^ bh), lumpMix(bx ^ az ^ bh), u.x), mix(lumpMix(ax ^ bz ^ bh), lumpMix(bx ^ bz ^ bh), u.x), u.y);
+  return mix(lo, hi, u.z) / 65536.0;
 }
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
@@ -11323,14 +11365,15 @@ fn lumpAt(q : vec3f) -> vec2f {
   // 220 m across, 150 m high, standing still in the drifting frame), so a seed's smooth dome comes out with bulges,
   // bays and overhangs, and its top is taller or lower from lump to lump. Without them a dense cloud is one smooth
   // mound. Faded out toward the rim of the box, where the cloud must be what the far sky draws from the same seeds.)
-  // (Only where a seed's cloud is near, between the layer's base and the tallest heap's top (CP.cutK[0].w): elsewhere
-  // nothing is wanted whatever the lump, and the cell skips the work.)
-  var m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
+  // (Only between the layer's base and the tallest heap's top (CP.cutK[0].w), and inside the stretch of the box that
+  // has lumps at all: elsewhere nothing is wanted whatever the lump, and the cell skips the sums. The seed map is
+  // read once either way, at the spot the lump points to: a second read of it was the dearer half of the lumps.)
   var lump = vec2f(0.0);
-  if (m.x > 0.0 && y > CP.b.y - 60.0 && y < CP.cutK[0].w) {
-    lump = (lumpAt(vec3f((p + CP.a.zw) / 224.0, (y - CP.b.y) / 150.0)) - 0.5) * (1.0 - smoothstep(1700.0, 2500.0, max(abs(rel.x), abs(rel.y))));
-    m = textureSampleLevel(tM, sRep, (p + CP.a.zw + lump * ${LUMP_WARP}.0) / SP, 0.0);
+  let offMid = max(abs(rel.x), abs(rel.y));
+  if (offMid < 2500.0 && y > CP.cutK[0].z && y < CP.cutK[0].w) {
+    lump = (lumpAt(vec3f((p + CP.a.zw) / 224.0, (y - CP.b.y) / 150.0)) - 0.5) * (1.0 - smoothstep(1700.0, 2500.0, offMid));
   }
+  let m = textureSampleLevel(tM, sRep, (p + CP.a.zw + lump * ${LUMP_WARP}.0) / SP, 0.0);
   // the powers' marks: cloud burnt or cleared away, and cloud gathered (rising air: what stands heaps up taller, and
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
@@ -11346,7 +11389,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
-  let hb = max(CP.b.y - (CP.b.x + ${VOL_UNDER}.0), 40.0);
+  let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
   let aloft = smoothstep(0.35 * hb, 1.2 * hb, hag);
   // (aloft: the drifting frame's own motion, so the clouds up there are carried by the frame alone, not resampled)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
@@ -11449,7 +11492,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   f = clamp(f, 0.0, 2.0);
   let fS = clamp(min(fL, f), 0.0, 2.0);
   // the light: from the copy before (the cell's own share from its cloud less the box's: fS)
-  let sig = CP.c.x;
+  let sig = CP.c.x * ${LIGHT_THIN};
   let u1 = ldV(cell + vec3i(0, 0, 1)); let u2 = ldV(cell + vec3i(0, 0, 2)); let u3 = ldV(cell + vec3i(0, 0, 3));
   let dz1 = volDz(w + 1.0 / VOL_L); let dz2 = volDz(w + 2.0 / VOL_L); let dz3 = volDz(w + 3.0 / VOL_L);
   let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * fS * sig * dz + 0.6 * sig * (murk * dz + u1.g * dz1 + u2.g * dz2), OD_MAX);
@@ -11483,6 +11526,7 @@ fn lumpAt(q : vec3f) -> vec2f {
 // src/gpu/wgsl/clouds.js
 var SHADOW_N = 256;
 var SHADOW_TEXEL = 90;
+var SHADE_FLOOR = 0.34;
 var EDIT_N = 512;
 var EDIT_TEXEL = 64;
 var EDIT_STAMPS = 12;
@@ -11518,46 +11562,37 @@ fn lum3(c : vec3f) -> f32 { return dot(c, vec3f(0.30, 0.59, 0.11)); }
 var HIGH_LAYERS = (
   /* wgsl */
   `
-// The high layers, thin sheets far over the heaped clouds, laid behind everything else (two reads each, once per
-// ray): altocumulus in flocks some 3 km over the heaped clouds' base, cirrus in streaks along the wind at 7 km.
-// Both are thicker in the cloudier weather systems and drift faster than the clouds below (each read moved by the
-// drift reduced by its own tile, R.drA..drC, so that none jumps when the drift is wrapped).
+// The high layer, far over the heaped clouds and laid behind everything else: cirrus in long soft streaks along the
+// wind at 7 km (two reads, once per ray that reaches the sky), thicker in the cloudier weather systems, drifting
+// faster than the clouds below (each read moved by the drift reduced by its own tile, R.drB, R.drC, so that none jumps
+// when the drift is wrapped). (Until build 875 there were altocumulus flocks at 3 km too, and the cirrus was finer:
+// at the phone's size both came out as flecks, which the owner saw as crumbs in the blue. Now a soft veil or nothing.)
 fn highLayers(r : ptr<function, Ray>) {
   let ro = (*r).o; let rd = (*r).d;
   if (rd.y <= 0.004) { return; }
+  let H = F.sky[3].x + 6800.0;
+  if (ro.y >= H) { return; }
+  let t = (H - ro.y) / rd.y;
+  if (t > 70000.0) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
   let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
-  for (var k = 0; k < 2; k++) {
-    let H = F.sky[3].x + select(3200.0, 6800.0, k == 1);
-    if (ro.y >= H) { continue; }
-    let t = (H - ro.y) / rd.y;
-    if (t > 70000.0) { continue; }
-    let P = ro.xz + rd.xz * t + F.world.xy;
-    let lod = log2(max(t * (*r).pix / 48.0, 1.0));
-    let wm = textureSampleLevel(tWeather, sRep, (P - select(R.drA.zw, R.drB.zw, k == 1)) / (WTILE * 1.3) + vec2f(0.37, 0.61) * f32(k + 1), 1.0 + lod * 0.5);
-    var a = 0.0;
-    if (k == 0) {
-      let cov = clamp(F.sky[2].z * 0.6 + (wm.b - 0.5) * 1.3 + (wm.g - 0.5) * 0.5 - 0.12, 0.0, 1.0);
-      let wp = P - R.drB.xy;
-      let s = textureSampleLevel(tShape, sRep, vec3f(wp.x / 2600.0, 0.5, wp.y / 2600.0), lod);
-      a = remap01(s.r * (0.55 + 0.45 * s.b), 1.0 - cov * 0.8, 1.0) * 0.9;
-    } else {
-      let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
-      let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
-      let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 1500.0, 0.3), lod);
-      a = smoothstep(1.0 - cov, 1.05, n.a * 0.65 + n.r * 0.35) * 0.5;
-    }
-    // (seen edge on near the horizon a thin sheet is all haze)
-    a *= smoothstep(0.004, 0.05, rd.y);
-    if (a < 0.002) { continue; }
-    let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * select(0.75, 0.6, k == 1) + (*r).ambTop * 0.9;
-    let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
-    let dA = (*r).T * a;
-    (*r).C += dA * mix(L, (*r).air, amt);
-    if ((*r).d0 < 0.0) { (*r).d0 = t; }
-    (*r).dsum += t * dA; (*r).wsum += dA;
-    (*r).T *= 1.0 - a;
-  }
+  let P = ro.xz + rd.xz * t + F.world.xy;
+  // (read two sizes coarser than the picture could hold: streaks, no flecks)
+  let lod = log2(max(t * (*r).pix / 48.0, 1.0)) + 2.0;
+  let wm = textureSampleLevel(tWeather, sRep, (P - R.drB.zw) / (WTILE * 1.3) + vec2f(0.74, 1.22), 2.0 + lod * 0.5);
+  let cov = clamp((wm.g - 0.38) * 1.6 + F.sky[2].z * 0.25, 0.0, 1.0);
+  let along = dot(P, wd) - R.drC.x; let across = dot(P, vec2f(-wd.y, wd.x)) - R.drC.y;
+  let n = textureSampleLevel(tDetail, sRep, vec3f(along / 16000.0, across / 3000.0, 0.3), lod);
+  // (seen edge on near the horizon a thin sheet is all haze)
+  let a = smoothstep(1.0 - cov, 1.25, n.a * 0.65 + n.r * 0.35) * 0.4 * smoothstep(0.004, 0.05, rd.y);
+  if (a < 0.002) { return; }
+  let L = sunL * (0.30 + 0.55 * hg4((*r).cosT, 0.40)) * 0.6 + (*r).ambTop * 0.9;
+  let amt = max(airAmt(H, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+  let dA = (*r).T * a;
+  (*r).C += dA * mix(L, (*r).air, amt);
+  if ((*r).d0 < 0.0) { (*r).d0 = t; }
+  (*r).dsum += t * dA; (*r).wsum += dA;
+  (*r).T *= 1.0 - a;
 }
 
 `
@@ -11579,33 +11614,49 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) a : vec4f, @location(
 struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
 @fragment fn fs(v : SOut) -> ROut {
   let hp = vec2i(v.pos.xy);
-  let qp = hp / 2;
   let mx = vec2i(R.size.zw) - 1;
-  let own = all(hp - qp * 2 == vec2i(R.sub.xy));
-  // the march read smoothly at this pixel from its four nearest samples (which stand at 2 q + sub + 0.5 in half-size
-  // pixels), and the range they span: the history is held within it (a little widened), so that the bounds change
-  // smoothly from pixel to pixel and do not show the march's own squares
-  // (for the pixel the march took this frame the smooth read is exactly its own sample: f falls on it)
+  // the march's four nearest samples round this pixel (they stand at 2 q + sub + 0.5 in half-size pixels: f is the
+  // pixel's place among them)
   let f = (vec2f(hp) - R.sub.xy) * 0.5;
   let q0 = vec2i(floor(f)); let w = f - floor(f);
   let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
   let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
   let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
   let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
-  let cur = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
+  var o : ROut;
   let msz = vec2f(textureDimensions(tMarch).xy);
-  let curD = textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0);
-  var o : ROut; o.light = cur; o.depth = vec4f(curD.xyz, select(0.0, 1.0, own));
-  if (R.shift.w < 0.5) { return o; }
-  // (the box the history is held in: the least and greatest of the nine march samples round the pixel (the four
-  // nearest and the ring beyond them on the far side), a plain box: a rim's history no longer collapses onto one
-  // frame's grain when its few nearest samples happen to agree)
+  if (R.shift.w < 0.5) {
+    // (no history yet: the march alone, read smoothly between its four nearest samples)
+    o.light = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
+    o.depth = vec4f(textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0).xyz, 1.0);
+    return o;
+  }
+  // the ring beyond the four nearest samples on the side the pixel is nearer to: nine samples in all, three by three
   let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
   let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
   let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
   let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
   let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
   let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  // What this frame's march gives the pixel: the nine samples under a small blur (each way: a half for a sample within
+  // half a march pixel, falling to nothing at one and a half), not the nearest four alone. A march of few steps is
+  // grainy from one pixel to the next (each ray starts at another point of its first step), and the grain is all in
+  // the finest pattern the march can hold, which this blur takes out; the history then has little left to settle, so
+  // a turning or flying view is as smooth as a still one. The clouds come out a march pixel softer; the land's
+  // outline against them stays sharp, since every point of the picture is laid in front of or behind the cloud by its
+  // own distance (cloudsBetween).
+  let wx = vec3f(min(0.5, 0.75 - 0.5 * w.x), min(0.5, 0.25 + 0.5 * w.x), 0.5 * abs(w.x - 0.5));
+  let wy = vec3f(min(0.5, 0.75 - 0.5 * w.y), min(0.5, 0.25 + 0.5 * w.y), 0.5 * abs(w.y - 0.5));
+  let cur = (a00 * wx.x + a10 * wx.y + b0 * wx.z) * wy.x + (a01 * wx.x + a11 * wx.y + b1 * wx.z) * wy.y + (b2 * wx.x + b3 * wx.y + b4 * wx.z) * wy.z;
+  // (the distances under the same blur: four smooth reads half a march pixel to each side)
+  let fc = f + 0.5; let cLo = vec2f(0.5); let cHi = R.size.zw - 0.5;
+  let curD = 0.25 * (textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
+                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
+                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, 0.5), cLo, cHi) / msz, 1, 0.0)
+                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, 0.5), cLo, cHi) / msz, 1, 0.0));
+  o.light = cur; o.depth = vec4f(curD.xyz, 1.0);
+  // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
+  // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
   let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
   let pad = (hi - lo) * 0.2 + 0.004;
@@ -11624,15 +11675,15 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
   let h = clamp(h0, lo - pad, hi + pad);
-  // (the marches the history holds)
+  // (the frames the history holds, up to 16: a pixel with few takes the new one at 1/(n+1), a plain mean, so that
+  // after a turn or a jump the clouds are settled in a few frames)
   let n = hd.w;
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   let dyn = curD.z;
-  let kOwn = max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn);
-  let k = clamp(select(mix(0.03, 0.35, dyn), kOwn, own) + moved * 0.02, 0.0, 1.0);
+  let k = clamp(max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn) + moved * 0.02, 0.0, 1.0);
   o.light = mix(h, cur, k);
-  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), select(n, min(n + 1.0, 16.0), own));
+  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
   return o;
 }
 `
@@ -11698,7 +11749,7 @@ fn farAt(p : vec3f) -> vec4f {
   let base = R.vol2.z + m.y; let top = base + m.z;
   if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
   let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
-  let above = (top - p.y) * min(m.x, 2.0) * R.vol.w;
+  let above = (top - p.y) * min(m.x, 2.0) * R.vol.w * ${LIGHT_THIN};
   // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
   return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
 }
@@ -11722,10 +11773,17 @@ ${CLOUD_RU}
 const WTILE = 32768.0;
 fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
 ${VOL_FIELD}
-struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
+// (eye: how deep in cloud the eye is 0..1, the same at the three corners. The cloud at the eye itself, or cloud on
+// most sides of it 90 m off: a flyer parts the cloud round them (the body), and hung in that bubble inside a body
+// they saw its wall 50 m off all round, a white cave. Counted as inside, the cloud round them is thinned as for an eye
+// in cloud: some hundreds of metres of mist with the land below and the lanes ahead showing through.)
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f, @location(1) @interpolate(flat) eye : f32 }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
-  return SOut(vec4f(p, 0.0, 1.0), p);
+  let e = F.cam.xyz;
+  let ring = 0.5 * (volAt(e + vec3f(90.0, 0.0, 0.0)).r + volAt(e - vec3f(90.0, 0.0, 0.0)).r + volAt(e + vec3f(0.0, 0.0, 90.0)).r + volAt(e - vec3f(0.0, 0.0, 90.0)).r);
+  let inside = max(smoothstep(0.1, 0.6, volAt(e).r * 2.0), smoothstep(0.55, 0.9, ring)) * (1.0 - boxFar(e.xz));
+  return SOut(vec4f(p, 0.0, 1.0), p, inside);
 }
 struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
 ${MARCH_HELPERS}
@@ -11743,21 +11801,35 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   if (sig < 1e-6) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
   let up = exp(-0.35 * odK);
+  let Ts = exp(-sig * ds);
+  // (the side light goes to what the ray meets first: the mean over this step of what is left of the ray. A skin
+  // found from the sample's own water was a layer one cell thick that a step either hit or missed: grain that
+  // crawled at the phone's few steps. This sum comes out the same wherever the steps fall.)
+  let side = skyOpen * 0.5 * (*r).T * (1.0 + Ts);
   // light scattered once and many times inside cloud: weaker and less forward each time, but deeper in; and the grey
   // that diffuses through a thick body (a deck seen from under it is grey, not black)
   // (the stored depths stop at OD_MAX: deep enough that the sun's own light is gone; the many-times-scattered part
   // fades over the whole of it, so a body is lit on its sun side and grey in its depths)
-  var sunS = exp(-odS) * (*r).ph.x + 0.4 * exp(-odS * 0.5) * (*r).ph.y + 0.16 * exp(-odS * 0.25) * (*r).ph.z;
-  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, skyOpen));
+  // (one exp for the three: the half and the whole depth are its square and fourth power)
+  // (the light scattered many times, deep in, has lost the sun's colour: half white. A cloud's half-lit parts were
+  // beige in a warm sun, dirty against the blue.)
+  let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
+  var sunS = e2 * e2 * (*r).ph.x + 0.4 * e2 * (*r).ph.y;
+  var sunD = 0.16 * e4 * (*r).ph.z + 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, side));
+  // (and the sun's light that comes DOWN through the cloud, scattered on its way: by how much cloud stands above, not
+  // by the long slant toward a low sun. A thin deck's underside glows white, a thick heap's base is dark: under a
+  // sky that is mostly cloud the undersides are most of what one sees, and all of one grey they were a lid)
+  sunD += 0.4 * max(up, 0.22) * exp(-odS * 0.1);
   let powder = 1.0 - exp(-sigC * 260.0);
-  sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
+  let pw = mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
+  sunS *= pw; sunD *= pw;
   // the sky's light: blue-white at the tops, a dark grey under a deep body
   // (a deep body's underside darker: the flat grey base that shows a cloud floats)
   // (a flank's skin takes the light of the sky beside it: without it a dense heap's shaded side had only the sun's
   // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
   // from above is past what a fair heap can reach, is darker below)
-  let amb = (mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) + (*r).ambSide * (skyOpen * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
-  var Lc = (sunL * sunS + amb) * 0.95;
+  let amb = (mix((*r).ambLow * 0.8, (*r).ambTop * 0.62, up) + (*r).ambSide * (1.2 * side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
+  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit);
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
@@ -11773,11 +11845,11 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     Lc += Lb;
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
   }
-  let Ls = (sunL * 0.35 * exp(-odS * 0.5) * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
+  let Ls = (sunL * 0.35 * e2 * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
   let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
-  let Ts = exp(-sig * ds);
-  let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+  let tf = t / 50000.0;
+  let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
   let dA = (*r).T * (1.0 - Ts);
   (*r).C += dA * mix(Lin, (*r).air, amt);
   if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
@@ -11793,58 +11865,139 @@ fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
   let ab = s.zw - s.xy; let tt = clamp(dot(q - s.xy, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
   return 1.0 - k.y * (1.0 - smoothstep(k.x, k.x + 6.0, distance(q, s.xy + ab * tt)));
 }
-// One step in the band: the volume, carved at its rims.
-fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+// A solid body is drawn by its skin. The eye sees only the first ten or twenty metres of a dense cloud, and the light
+// there falls off fast with depth; a step's one sample fell anywhere in the step, mostly deep inside, where the body is
+// dark: so each pixel took the light of another depth and the body's face was sand (worst at the phone's 10 steps, and
+// the history hides it only while the view holds still). So, where a sample finds itself inside a body (its carved
+// field over SKIN), the place where the ray went in is found between the sample before and this one (the stretch
+// halved up to three times, one read of the volume each, then the crossing taken on the straight line between its
+// ends), and the body is lit as it is THERE, whatever the sample's own depth: the same light in every frame and from
+// pixel to pixel. Thin cloud (under SKIN: a rim, a wisp) is still summed along the ray, but one sample of it stands for
+// no more than RIM_LEN of the ray (a long step used to make a faint fringe solid).
+const SKIN = 0.36; const RIM_LEN = 90.0;
+// (what the band's last sample found: where along the ray (under 0: nothing known), its carved field, its depths
+// toward the sun and from above)
+var<private> pT : f32 = -1.0;
+var<private> pG : f32 = 0.0;
+var<private> pF : f32 = 0.0;          // (and its cloud water, uncarved)
+var<private> pOd : vec2f = vec2f(0.0);
+// How brightly the fine lumps of a body's surface take the light where the ray met it (1: plainly; set by bandStep
+// for the skin it lights, kept for what is left of the ray, 1 again for thin cloud).
+var<private> skinLit : f32 = 1.0;
+var<private> pLit : f32 = 1.0;
+// The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
+// of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
+// flying through one passes lumps and gaps. Faded to nothing where a step (ds) is far longer than the lumps: carved by
+// a few far-apart samples, a rim would only sparkle from frame to frame. y: how much is carved there.
+fn carved(f : f32, odK : f32, n : f32, ds : f32, nearEye : f32) -> vec2f {
+  // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
+  // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
+  let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
+  let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
+  // (more at the tops, where the light from above is least dimmed: cauliflower)
+  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds));
+  return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - er * (1.0 - n), er);
+}
+fn lanes(q : vec2f) -> f32 { return cutLane(q, R.cut[0], R.shd.xy) * cutLane(q, R.cut[1], R.shd.zw); }
+// One step in the band: the volume, carved at its rims. (tStart: where along the ray the step began, m)
+fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let p = (*r).o + (*r).d * t;
   let near = 1.0 - boxFar(p.xz);
-  if (near <= 0.0) { return; }
+  if (near <= 0.0) { pT = -1.0; return; }
   let v = volAt(p);
   let f = v.r * 2.0; let murk = v.g;
-  if (f < 0.01 && murk < 0.004) { return; }
-  var odS = v.b * OD_MAX; var odK = v.a * OD_MAX;
+  if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
   // dark grey through, its base near black)
   let heavy = smoothstep(1.05, 1.8, f);
-  odS += 4.0 * heavy; odK += 6.0 * heavy;
-  var d = 0.0;
+  var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
+  var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
+  let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
+  // (the Sword's cuts: a clean slit along each, while it lives)
+  let cut = R.shd.y + R.shd.w > 0.0;
   if (f >= 0.01) {
-    // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
-    // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
-    let odE = odK * (0.07 / max(R.vol.w, 0.01));
-    let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
-    // the noise eats the rim: much at the tops and sides, nothing deep inside or along the base; round the eye more,
-    // so that flying through one passes lumps and gaps
-    // (more at the tops, where the light from above is least dimmed: cauliflower)
-    // (and faded to nothing where a step is far longer than the lumps: carved by a few far-apart samples, a rim would
-    // only sparkle from frame to frame; prefiltered there instead, below)
-    let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds));
-    let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
-    var n = 0.5;
+    let er = carved(f, odK, 0.5, ds, 0.0).y;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
       let foot = max(ds, t * (*r).pix);
-      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)));
+      // (round an eye inside a cloud the lumps are big and soft: fine ones, met by a few samples, were a wall of dots)
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)) + 1.5 * nearEye);
       n = dn.r * 0.6 + dn.g * 0.4;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
-    let carve = er * (1.0 - n);
+    g = carved(f, odK, n, ds, nearEye).x;
+    if (cut) { g *= lanes(p.xz); }
     let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    d = smoothstep(0.12 - wd, 0.42 + wd, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
+    d = smoothstep(0.12 - wd, 0.42 + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
-    let cs = smoothstep(0.0, 0.5, er) * 0.5;
-    odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
+    cs = smoothstep(0.0, 0.5, er) * 0.5;
   }
-  // (the Sword's cuts: a clean slit along each, while it lives)
-  if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
   // (CLOUD_NEAR, R.slab.y, raises that cap: 0 the old ghost, 0.5 twice as dense, 1 none)
-  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.004 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
+  let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.0025 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
+  var tS = t; var dsS = ds;
+  let rawOd = vec2f(odS, odK);
+  if (g >= SKIN && sigC * ds > 1.2) {
+    // a solid body: lit at its skin (see SKIN)
+    if (pG >= SKIN && pT >= 0.0) {
+      // (the sample before was inside it already: what is left of the ray takes the same skin's light)
+      tS = pT; odS = pOd.x; odK = pOd.y; skinLit = pLit;
+    } else if ((*r).T > 0.08) {
+      var tA = pT; var gA = pG; var odA = pOd; var fA = pF; var known = pT >= 0.0;
+      if (!known) { tA = tStart; gA = 0.0; }
+      var tB = t; var gB = g; var odB = rawOd; var fB = f;
+      for (var k = 0; k < 3; k++) {
+        if (known && tB - tA < 56.0) { break; }
+        let tm = 0.5 * (tA + tB);
+        let pm = (*r).o + (*r).d * tm;
+        let vm = volAt(pm);
+        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);
+        let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+        var gm = carved(fm, om.y, n, ds, nearEye).x;
+        if (cut) { gm *= lanes(pm.xz); }
+        if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
+      }
+      let sk = select(1.0, clamp((SKIN - gA) / max(gB - gA, 1e-3), 0.0, 1.0), known);
+      tS = mix(tA, tB, sk);
+      let od = mix(select(odB, odA, known), odB, sk);
+      // The depths a cell stores count its own cloud (half its hop of 72 m toward the sun, half its layer from above):
+      // at the skin that cloud lies BEHIND the surface the eye sees. Taken off, a face turned to the sun is lit in
+      // full and one turned to the sky is open to it, while a face turned away keeps the depth of the body beyond it.
+      let fK = min(mix(select(fB, fA, known), fB, sk), 1.0);
+      let sL = R.vol.w * ${LIGHT_THIN};
+      odS = max(od.x - 0.45 * sL * 72.0 * fK, 0.0); odK = max(od.y - 0.5 * sL * 34.0 * fK, 0.0);
+      // the fine lumps of the surface: one read of the noise where the ray met the skin, as fine as the picture
+      // holds (the march's few steps cannot carve lumps this small, but the skin's place is known to a few metres, so
+      // they can be drawn on it): the hollows between them lie deeper in shade
+      let ps = (*r).o + (*r).d * tS;
+      let wq = ps.xz + R.vol.xy;      // (the drifting frame: the lumps travel with the cloud; their tile, 384 m, divides its wrap)
+      // (never finer than its third level: the skin's place shifts a few metres from frame to frame with the samples
+      // that found it, and finer lumps than that changed with it: a stipple on a near body while the camera turned)
+      let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, ps.y * 1.2, wq.y) / 384.0, max(log2(max(tS * (*r).pix / 12.0, 1.0)) + 0.7, 2.0));
+      let bump = smoothstep(0.2, 0.85, bn.r * 0.6 + bn.g * 0.4);
+      skinLit = mix(0.74, 1.07, bump);
+      odS += (1.0 - bump) * 1.3; odK += (1.0 - bump) * 0.5;
+    }
+    pT = tS; pG = SKIN; pOd = vec2f(odS, odK); pLit = skinLit;
+    dsS = max(ds, 60.0);
+  } else {
+    pT = t; pG = g; pF = f; pOd = rawOd;
+    if (g < SKIN) { dsS = min(ds, RIM_LEN); }
+    // (the thinned cloud round an eye inside one lets the light in: white-grey mist, not the dark of a deep body)
+    // (and so does a wisp at a body's rim: it took the depth of the body behind it, and stood as a dark crumb on the
+    // outline of a heap seen against the sky)
+    let thin = max(0.8 * eyeIn * (1.0 - smoothstep(250.0, 900.0, t)), 0.6 * (1.0 - smoothstep(0.15, 0.6, d)));
+    odS *= 1.0 - thin; odK *= 1.0 - thin;
+  }
+  odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
+  let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
-  skyOpen = 0.55 * (1.0 - smoothstep(0.25, 0.9, f)) * smoothstep(20.0, 90.0, p.y - R.vol2.z);
-  shade(r, p, t, ds, sigC, sigS, odS, odK);
+  skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
+  shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
+  skinLit = 1.0;
 }
 // One step of the far sky: the seed map's column.
 fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
@@ -11858,8 +12011,11 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
   let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
   // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
-  skyOpen = 0.35 * smoothstep(0.05, 0.3, c.w);
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y + 4.0 * heavy, c.z + 6.0 * heavy);
+  skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
+  // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded
+  // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
+  let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 4.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -11947,7 +12103,7 @@ const MAXD = 46000.0;
   let strat = select(select(0.75, 0.5, si == 3u), select(0.0, 0.25, si == 1u), si < 2u);
   let jit = fract(textureLoad(tBlue, bq, 0).r + strat + f32(((u32(F.misc.x) >> 2u) * 2654435769u) >> 8u) / 16777216.0);
   let ro = r.o;
-  eyeIn = smoothstep(0.1, 0.6, volAt(ro).r * 2.0) * (1.0 - boxFar(ro.xz));
+  eyeIn = v.eye;
   eyeK = eyeIn * (1.0 - clamp(R.slab.y, 0.0, 1.0));
   let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
   let lo = R.band.x; let hi = R.band.y;
@@ -11969,11 +12125,12 @@ const MAXD = 46000.0;
     if (len > 1.0 && r.T > 0.01) {
       let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
       var prev = t0;
+      pT = -1.0;
       for (var i = 0; i < N; i++) {
         let xf = (f32(i) + 1.0) / f32(N);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
-        bandStep(&r, prev + ds * jit, ds);
+        bandStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
         if (r.T < 0.01) { break; }
       }
@@ -11983,7 +12140,9 @@ const MAXD = 46000.0;
   if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
   // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
   {
-    let t0 = max(band.x, farStart); let t1 = band.y;
+    // (through the band of every seed in the sky: their bases follow the land, higher and lower than near the window)
+    let fb = slabT(ro, rd, R.slab.z, R.drC.w, maxd);
+    let t0 = max(fb.x, farStart); let t1 = fb.y;
     let len = t1 - t0;
     if (len > 1.0 && r.T > 0.01) {
       let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
@@ -12044,7 +12203,10 @@ struct ShOut { @location(2) shade : vec4f }
     let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
     od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
   }
-  let T = exp(-od);
+  // (a cloud lets a share of the light through, scattered: under a sky that is mostly cloud the land in shade keeps a
+  // soft light with a direction to it, and the patches of sun move over it; black shade made the whole land flat grey)
+  // (the stored depth is the light's own, thinner than the cloud looks: see LIGHT_THIN)
+  let T = mix(${SHADE_FLOOR}, 1.0, exp(-1.4 * od));
   o.shade = vec4f(T, T, T, 1.0);
   return o;
 }
@@ -12328,6 +12490,7 @@ var LIST_FLOATS = 12;
 var MARK_TAU = 240;
 var REGION_T = 900;
 var REGION_L = 4;
+var BREAK_T = 1200;
 var ROUND = 128;
 var clamp2 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ss = (a, b, x) => {
@@ -12351,7 +12514,7 @@ var CloudSeeds = class {
     this.data = new Float32Array(SEED_COUNT * SEED_FLOATS);
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS3);
     this.drift = [0, 0];
-    this.clock = 0;
+    this.clock = place.clock0 || 0;
     this.burn = new Float32Array(SEED_COUNT);
     this.gather = new Float32Array(SEED_COUNT);
     this.marked = 0;
@@ -12362,9 +12525,26 @@ var CloudSeeds = class {
     this.env = { cloudiness: 0.5, squall: 0 };
     this.lowest = 0;
     this.highest = 0;
-    this.heapMax = 0.84;
-    this.deck = [0.76, 1.06];
-    this.swing = 1.15;
+    this.landAt = null;
+    this.land0 = 0;
+    this.follow = [0, 0];
+    this.liftHere = 0;
+    this.heapMax = 0.97;
+    this.least = 0.8;
+    this.fill = 0.2;
+    this.deckShare = [0.2, 1];
+    this.wide = [0.7, 0.2];
+    this.swing = 0.35;
+    this.deckUp = 110;
+    this.deckThick = [60, 60];
+    this.deckWide = [0.84, 0.2];
+    this.highShare = 0.5;
+    this.breakAt = 0.14;
+    this.breakCov = 0.2;
+    this.openShare = 0.4;
+    this.street = [7, 4];
+    this.bend = 3.5;
+    this.streetN = [52, 80];
     this.all();
   }
   // The slow weather over a spot of the drifting frame: 0..1, systems some kilometres across that change over a
@@ -12379,6 +12559,49 @@ var CloudSeeds = class {
     w = w * w * (3 - 2 * w);
     return (this._at2(i, j, n, w, k) * (1 - u) + this._at2(i + 1, j, n, w, k) * u) * (1 - v) + (this._at2(i, j + 1, n, w, k) * (1 - u) + this._at2(i + 1, j + 1, n, w, k) * u) * v;
   }
+  // The field of the masses and the breaks over a spot of the drifting frame, 0..1 (low: a break). The breaks are
+  // LANES between streets of cloud some 2.7 km apart (as cumulus lines up in a steady wind), bent and pinched shut
+  // here and there by a slow noise: laid out by chance alone, the breaks left one six-kilometre stretch of sky half
+  // empty and the next overcast; lanes give every stretch its share of both, and blue to the horizon along them.
+  breaks(x, z) {
+    const n1 = this._slow(x, z, 8, 21), n2 = this._slow(x, z, 16, 22);
+    return 0.5 + 0.5 * Math.cos(6.2832 * (this.street[0] * x + this.street[1] * z) / SEED_PERIOD + this.bend * (n1 - 0.5)) + 0.5 * (n2 - 0.5);
+  }
+  // The lanes laid along the sun's own bearing (its direction on the map: x, z). With the sun low (23 degrees in the
+  // prairie) a heap 250 m tall shades 600 m of ground beside it: lanes lying across the light were in shade from
+  // side to side and 3 % of the land had sun. Along the light the sun shines down each lane: strips of sunlit land
+  // that travel with the wind, and shafts of light between the streets. (The streets' count across the world is a
+  // whole number each way, so that the pattern closes on itself: the pair nearest the sun's bearing with lanes some
+  // 2.7 km apart.)
+  setSun(x, z) {
+    const l = Math.hypot(x, z);
+    if (!(l > 1e-3)) return;
+    let best = this.street, bd = 1e9;
+    for (let a = -9; a <= 9; a++) for (let b = 0; b <= 9; b++) {
+      const n = a * a + b * b;
+      if (n < this.streetN[0] || n > this.streetN[1]) continue;
+      const off = Math.abs(a * x + b * z) / (l * Math.sqrt(n));
+      if (off < bd) {
+        bd = off;
+        best = [a, b];
+      }
+    }
+    this.street = best;
+  }
+  // (a slow noise 0..1 over the drifting frame: L cells across the world, changing over twenty minutes)
+  _slow(x, z, L3, k) {
+    const c = SEED_PERIOD / L3, fx2 = x / c, fz = z / c, i = Math.floor(fx2), j = Math.floor(fz);
+    let u = fx2 - i, v = fz - j;
+    u = u * u * (3 - 2 * u);
+    v = v * v * (3 - 2 * v);
+    const tt = this.clock / BREAK_T + 0.37, n = Math.floor(tt);
+    let w = tt - n;
+    w = w * w * (3 - 2 * w);
+    const p0 = mod(i, L3), p1 = mod(i + 1, L3), q0 = mod(j, L3), q1 = mod(j + 1, L3);
+    const a = seedHash(p0, q0, n, k) * (1 - w) + seedHash(p0, q0, n + 1, k) * w, b = seedHash(p1, q0, n, k) * (1 - w) + seedHash(p1, q0, n + 1, k) * w;
+    const c2 = seedHash(p0, q1, n, k) * (1 - w) + seedHash(p0, q1, n + 1, k) * w, d = seedHash(p1, q1, n, k) * (1 - w) + seedHash(p1, q1, n + 1, k) * w;
+    return (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v;
+  }
   // (a corner of the slow noise, eased between two of its steps; a method, not a closure: no garbage each frame)
   _at2(a, b, n, w, k) {
     const L3 = REGION_L, p = mod(a, L3), q = mod(b, L3);
@@ -12388,7 +12611,7 @@ var CloudSeeds = class {
   one(q) {
     const G5 = SEED_GRID, C2 = SEED_CELL, i = q % G5, j = q / G5 | 0, d = this.data, o = q * SEED_FLOATS, P = this.place, env = this.env;
     const T = 420 + 480 * seedHash(i, j, 0, 1), ph = this.clock / T + seedHash(i, j, 0, 2), gen = Math.floor(ph), l = ph - gen;
-    const life = ss(0, 0.18, l) * (1 - ss(0.78, 1, l));
+    const life = ss(0, 0.12, l) * (1 - ss(0.86, 1, l));
     let jx = 0.22 + 0.56 * seedHash(i, j, gen, 3), jz = 0.22 + 0.56 * seedHash(i, j, gen, 4);
     const size = seedHash(i, j, gen, 5), rank = seedHash(i, j, gen, 6), lump = seedHash(i, j, gen, 9);
     const cx = (i + 0.5) * C2, cz = (j + 0.5) * C2, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
@@ -12411,17 +12634,20 @@ var CloudSeeds = class {
       }
     }
     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
-    const deck = ss(this.deck[0], this.deck[1], cov) * (1 - ss(0.55, 0.85, kind)) * (1 - storm);
+    const pick2 = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
+    const build = ss(0.35, 0.85, kind);
+    const mass = Math.max(ss(this.breakAt - 0.06, this.breakAt + 0.06, this.breaks(cx, cz) + this.breakCov * (reg - 0.5)), Math.min(1, storm * 2));
+    const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick2) * (1 - ss(0.5, 0.9, storm)) * mass;
     const towers = ss(0.55, 1, kind);
-    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(cov, this.heapMax)), deck, Math.min(1, storm * 2));
+    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
     jx += (0.5 - jx) * 0.6 * deck;
     jz += (0.5 - jz) * 0.6 * deck;
     const thick = P.thick || 500;
-    const sz = size * size, tall = seedHash(i, j, gen, 10);
-    const rHeap = C2 * (0.18 + 0.72 * sz), hHeap = Math.min(thick * (0.3 + 0.7 * sz) * (0.55 + 0.45 * ss(0.3, 0.7, kind)), rHeap * (0.35 + 0.75 * tall + 0.6 * ss(0.4, 0.9, kind)));
-    const hTower = 420 + 380 * size * tall;
-    let r = rHeap + (C2 * 0.8 - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers;
-    h = h + (150 + 110 * size - h) * deck;
+    const sz = size * Math.sqrt(size) * (0.55 + 0.45 * mass), wide = this.wide[0] + this.wide[1] * Math.min(cov, 1);
+    const rHeap = C2 * (0.34 + wide * sz), hHeap = Math.min(thick * (0.22 + 0.5 * sz) * (0.6 + 0.4 * build), rHeap * (0.4 + 0.5 * tall + 0.4 * build));
+    const hTower = 380 + 300 * size * tall;
+    let r = rHeap + (C2 * (this.deckWide[0] + this.deckWide[1] * size) - rHeap) * deck, h = hHeap + (hTower - hHeap) * towers * (tall > 0.55 ? 1 : 0.35);
+    h = h + (this.deckThick[0] + this.deckThick[1] * size - h) * deck;
     r = r + (C2 * 0.95 - r) * Math.min(1, storm * 1.3);
     h = h + (820 - h) * Math.min(1, storm * 1.2);
     const dtm = this.clock - this._at[q];
@@ -12447,7 +12673,14 @@ var CloudSeeds = class {
     d[o + 2] = r;
     d[o + 3] = h;
     d[o + 4] = s;
-    d[o + 5] = -(reg - 0.5) * 30 - 12 * deck - 20 * storm;
+    let lift = 0;
+    if (this.landAt) {
+      const over = this.landAt(mod(d[o] + this.drift[0], SEED_PERIOD), mod(d[o + 1] + this.drift[1], SEED_PERIOD)) - this.land0;
+      lift = clamp2(over, -this.follow[0], this.follow[1]);
+      d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));
+    }
+    const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
+    d[o + 5] = -(reg - 0.5) * 12 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 10 * (lump - 0.5) + lift;
     d[o + 6] = deck;
     d[o + 7] = lump;
   }
@@ -12486,6 +12719,24 @@ var CloudSeeds = class {
     }
     this.lowest = lo;
     this.highest = hi;
+  }
+  // The band of the clouds near a spot (x, z in the drifting frame, within R metres), against the layer's base, into
+  // out = [lowest base, highest top]: what the march steps through near the eye. (With the bases following the land
+  // the whole sky's band is as deep as the world's relief; the near one is not.)
+  bandNear(x, z, R, out) {
+    const d = this.data, G5 = SEED_GRID, C2 = SEED_CELL;
+    let lo = 0, hi = 0;
+    const i0 = Math.floor((x - R) / C2), i1 = Math.floor((x + R) / C2), j0 = Math.floor((z - R) / C2), j1 = Math.floor((z + R) / C2);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const o = (mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS;
+      if (d[o + 4] > 4e-3) {
+        lo = Math.min(lo, d[o + 5]);
+        hi = Math.max(hi, d[o + 5] + d[o + 3]);
+      }
+    }
+    out[0] = lo;
+    out[1] = hi;
+    return out;
   }
   // The storms from the storm power's list (engine.skyFx.storms: STORM_MAX slots of LIST_FLOATS, world metres), or,
   // without one, from the one tower the sky draws (engine.skyFx.storm: x, z, radius, grown).
@@ -19202,10 +19453,12 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
     let head = mix(P0.xyz, P1.xyz, min(1.0, age / 0.12));
     let p = mix(P0.xyz, head, t); let tang = normalize(P1.xyz - P0.xyz + vec3f(1e-4, 0.0, 0.0));
     let core = max(width * 0.5, 0.02);
-    let hw = max(core * 6.0, widthAt(p, 0.0, 7.0));
-    w = facing(p, tang, side, hw, 7.0);
-    o.q.w = clamp(widthAt(p, core, 1.3) / hw, 0.02, 1.0);
-    light = pow(1.0 - age, 1.5) * smoothstep(0.0, 0.02, t) * (1.0 - smoothstep(0.98, 1.0, t) * step(0.12, age));
+    // (a blade's stroke, not a band: thickest along its middle and run out to a point at each end of what is drawn)
+    let lens = max(sqrt(clamp(4.0 * t * (1.0 - t), 0.0, 1.0)), 0.04);
+    let hw0 = max(core * 6.0, widthAt(p, 0.0, 7.0));
+    w = facing(p, tang, side, hw0 * lens, 7.0 * lens);
+    o.q.w = clamp(widthAt(p, core, 1.3) / hw0, 0.02, 1.0);
+    light = pow(1.0 - age, 1.5) * smoothstep(0.0, 0.02, t) * (1.0 - smoothstep(0.98, 1.0, t) * step(0.12, age)) * mix(0.35, 1.0, lens);
   } else if (kind == 1u) {
     // the phantom blade: a great blade standing in the plane of the cut, coming down onto it over the first half of
     // its age; three afterimages above it (8 segments each), off at the knob's level 1
@@ -24644,7 +24897,7 @@ var B = 64;
 var WIDE_R = 12e3;
 var WIDE_K = 0.4;
 function makeCloudGround(W, meta, windowMean) {
-  if (!W || !W.coarse) return { fixed: true, at: () => windowMean, k: 0 };
+  if (!W || !W.coarse) return { fixed: true, at: () => windowMean, k: 0, landAt: null };
   const WIN = meta.size || 3072;
   const n = W.coarse.n, f = new Float32Array(W.coarse.data.buffer, W.coarse.data.byteOffset, n * n * 4), size = W.size;
   const sea = meta.seaLevel || 0, bs = n / B, bm = size / B;
@@ -24687,7 +24940,15 @@ function makeCloudGround(W, meta, windowMean) {
   const sx = home[0] + hw2, sz = home[1] + hw2;
   if (W.cloudG0 === void 0) W.cloudG0 = W.x0 === home[0] && W.z0 === home[1] ? windowMean : box2(sx, sz);
   const g0 = W.cloudG0, w0 = wide(sx, sz);
-  return { fixed: k === 0, k, spread, g0, at: k === 0 ? () => g0 : (cx, cz) => g0 + k * (wide(cx, cz) - w0) };
+  const soft = new Float32Array(B * B), wr = (v) => (v % B + B) % B;
+  for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
+    soft[j * B + i] = 0.5 * blk[j * B + i] + 0.125 * (blk[j * B + wr(i - 1)] + blk[j * B + wr(i + 1)] + blk[wr(j - 1) * B + i] + blk[wr(j + 1) * B + i]);
+  }
+  const landAt = (x, z) => {
+    const fx2 = x / bm - 0.5, fz = z / bm - 0.5, i = Math.floor(fx2), j = Math.floor(fz), u = fx2 - i, v = fz - j;
+    return (soft[wr(j) * B + wr(i)] * (1 - u) + soft[wr(j) * B + wr(i + 1)] * u) * (1 - v) + (soft[wr(j + 1) * B + wr(i)] * (1 - u) + soft[wr(j + 1) * B + wr(i + 1)] * u) * v;
+  };
+  return { fixed: k === 0, k, spread, g0, landAt, at: k === 0 ? () => g0 : (cx, cz) => g0 + k * (wide(cx, cz) - w0) };
 }
 
 // src/gpu/timer.js
@@ -24838,14 +25099,25 @@ var CARVE_BODY = (
 @group(0) @binding(11) var tGround : texture_2d<f32>;
 
 const F_INFINITE = 8u; const F_JOIN_A = 32u; const F_JOIN_B = 64u; const F_RAY = 256u;
-const CORE_IN = 4.25; const CARVE_HALF = 6.5; const BAND = 1.6; const LEVEL_PAD = 2.2;
+const CORE_IN = 4.25; const CARVE_HALF = 6.5; const BAND = 1.6; const LEVEL_PAD = 2.2; const VERGE = 4.5;
 
 struct Cell { h : f32, g : f32, e : vec4f, l : vec4f, v : vec4f, s : vec4f, x : vec4f, f : vec4f }
+// A blade's cut runs out to a point: how much of its half-width and depth a line has at u m along it (game/sword.js
+// taperAt, the same sum; the faces below have it too).
+fn taperAt(u : f32, L : f32, half : f32, flags : u32) -> f32 {
+  let T = min(0.5 * L, max(0.25 * L, 8.0 * half));
+  var s = 1.0;
+  if ((flags & (F_JOIN_A | F_INFINITE)) == 0u) { s = min(s, u / T); }
+  if ((flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u) { s = min(s, (L - u) / T); }
+  s = clamp(s, 0.0, 1.0);
+  return s * (2.0 - s);
+}
 
 fn hAt(q : vec2f) -> f32 {
   let n = i32(rules[256].y);
   return textureLoad(tH, clamp(vec2i(floor(q / rules[256].x)), vec2i(0), vec2i(n - 1)), 0).r;
 }
+// Loose ground: dry sand or snow lying on it.
 fn loose(c : Cell) -> bool { return c.l.x + c.l.y > 0.3 && c.s.x < 0.25 && c.x.z < 0.5; }
 
 // One line-like rule (LINE, VOID, SHAFT) on a cell at q.
@@ -24854,11 +25126,11 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
   let half = r1.x; let depth = r1.y; let kind = i32(r1.w + 0.5); let flags = u32(r2.z + 0.5); let mode = i32(r2.w + 0.5);
   let A = r0.xy;
   var d = 0.0; var out = vec2f(0.0); var core = false; var nearest = A; var nrm = vec2f(0.0);
-  let band = max(half, BAND);
+  var hv = half; var tp = 1.0;                       // the half-width and the share of the depth here (a line tapers)
   if (kind == 2) {                                   // SHAFT: round about A
     let o = q - A; d = length(o); out = select(vec2f(0.0), o / max(d, 1e-4), d > 1e-3);
-    if (d > band) { return; }                        // (most of a rect lies out of reach: nothing more is read)
-    core = d <= half - CORE_IN;
+    if (d > max(half, BAND) + VERGE) { return; }     // (most of a rect lies out of reach: nothing more is read)
+    core = half >= CARVE_HALF && d <= half - CORE_IN;
   } else {
     let ab = r0.zw - A; let L = max(length(ab), 1e-4); let t = ab / L; nrm = vec2f(-t.y, t.x);
     let u = dot(q - A, t); let v = dot(q - A, nrm);
@@ -24867,21 +25139,25 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
     if (!inf) { uc = max(uc, 0.0); if (!ray) { uc = min(uc, L); } }
     nearest = A + t * uc;
     let o = q - nearest; d = length(o); out = select(vec2f(0.0), o / max(d, 1e-4), d > 1e-3);
-    if (d > band) { return; }
-    // the core: a box |v| <= half - 4.25, 4.25 in from each end that has a cap; round past a joined end
-    let ci = half - CORE_IN;
-    let capA = !inf && (flags & F_JOIN_A) == 0u; let capB = !inf && !ray && (flags & F_JOIN_B) == 0u;
-    if (u < 0.0 && !inf) { core = (flags & F_JOIN_A) != 0u && d <= ci; }
-    else if (u > L && !inf && !ray) { core = (flags & F_JOIN_B) != 0u && d <= ci; }
-    else { core = abs(v) <= ci && (!capA || u >= CORE_IN) && (!capB || u <= L - CORE_IN); }
+    tp = taperAt(uc, L, half, flags); hv = half * tp;
+    if (d > max(hv, BAND) + VERGE) { return; }
+    // the core: where the cut is at least 13 m wide, 4.25 m inside each rim (round past a joined end)
+    let ci = hv - CORE_IN;
+    if (hv >= CARVE_HALF) {
+      if (u < 0.0 && !inf) { core = (flags & F_JOIN_A) != 0u && d <= ci; }
+      else if (u > L && !inf && !ray) { core = (flags & F_JOIN_B) != 0u && d <= ci; }
+      else { core = abs(v) <= ci; }
+    }
   }
-  // the rim and the floor, read only where a carve or a fold needs them
+  let band = max(hv, BAND);
+  // the rim and the bottom, read only where a carve or a fold needs them
+  // (the bottom lies the depth under the lower rim, or down to its cap r2.x: the share of that the taper leaves here)
   var floorY = 0.0; var rim = 0.0;
-  if ((half >= CARVE_HALF && core) || (mode == 3 && d <= 1.5)) {
-    let rr = half + 1.5;
+  if (core || (mode == 3 && d <= 1.5)) {
+    let rr = hv + 1.5;
     if (kind == 2) { rim = min(min(hAt(A + vec2f(rr, 0.0)), hAt(A - vec2f(rr, 0.0))), min(hAt(A + vec2f(0.0, rr)), hAt(A - vec2f(0.0, rr)))); }
     else { rim = min(hAt(nearest + nrm * rr), hAt(nearest - nrm * rr)); }
-    floorY = min(rim - depth, r2.x);
+    floorY = rim - max(depth, rim - r2.x) * tp;
   }
   if (mode == 3) {                                   // a fold: a groove up to 6 m deep, then the scar
     if (d <= 1.5) {
@@ -24891,24 +25167,41 @@ fn lineRule(c : ptr<function, Cell>, q : vec2f, k : i32, tg : f32, d0 : f32) {
       (*c).e.y = ey;
     }
   }
-  if (d <= band) {                                   // the scar band: marker, laid grass, firebreak, the water's push
-    (*c).e.y = max((*c).e.y, 0.016); (*c).e.z = max((*c).e.z, 0.45); (*c).s.z = 0.0; (*c).s.w = 0.0;
+  if (d <= band) {                                   // the scar band: marker, firebreak, the water's push
+    (*c).e.y = max((*c).e.y, 0.016); (*c).s.w = 0.0;
     if (mode == 0 && d0 > 0.05 && r3.x > 0.0) {
       let p = r3.x * min(d0, 1.5) * rules[256].x;
       (*c).f += p * vec4f(max(-out.x, 0.0), max(out.x, 0.0), max(-out.y, 0.0), max(out.y, 0.0));
     }
   }
-  if (d <= half && half >= 0.6) {                    // the kerf: grass taken; crowns cleared from 1.2 m
-    (*c).e.w = 1.0;
-    if (half >= 1.2) { (*c).x.y = 0.0; }
-  }
-  if (half >= CARVE_HALF && core && mode != 3 && (mode == 1 || !loose(*c))) {   // the carved core
+  // the verge. What grows beside the cut is laid down and mown, most at the lip, less and less out to 4.5 m from it:
+  // written as slopes of the distance, not as a band with an edge, because the picture reads these fields smoothly
+  // between the 3 m cells: an edge came out as a row of square teeth along any cut that crossed the grid at an angle,
+  // a slope comes out as a clean line beside it. Laid grass out to 4.5 m. From 0.6 m wide the grass is taken inside
+  // the cut and for up to 1.5 m beside its lip (bare earth: a blade standing at the lip would lean in over the
+  // opening), then mown shorter and shorter back to the meadow 3 m further out; and nothing to burn where it is bare
+  // (a firebreak).
+  // (and less toward the cut's point, where the blade only touched: no bald round spot at the tip)
+  let vs = clamp(hv / 0.75, 0.0, 1.0); let bare = hv + min(hv, 1.5);
+  (*c).e.z = max((*c).e.z, 0.45 * vs * clamp((hv + VERGE - d) / VERGE, 0.0, 1.0));
+  (*c).s.z = min((*c).s.z, mix(1.0, clamp((d - bare + 1.5) / 3.0, 0.0, 1.0), vs));
+  if (half >= 0.6) { (*c).e.w = max((*c).e.w, vs * clamp((bare + 3.0 - d) / 3.0, 0.0, 1.0)); }
+  if (d <= hv && half >= 1.2) { (*c).x.y = 0.0; }    // crowns cleared inside a cut from 1.2 m
+  // the carved core: the ground cut to the bottom line at the strike, with whatever lies loose on it. (Sand and snow
+  // beside it then run in by the simulation's own slipping, from the first step: a dune's shoulders sink toward the
+  // cut while one looks, and what has run in stands in the bottom of the V.)
+  if (core && mode != 3) {
     let ey = max((*c).e.y, tg - floorY);
     (*c).e.y = ey; (*c).g = tg - ey; (*c).l = vec4f(0.0); (*c).v.z = 0.0; (*c).h = (*c).g;
     (*c).s.z = 0.0; (*c).s.w = 0.0;
   }
-  if (mode == 1 && half < CARVE_HALF && kind != 3 && d <= band && loose(*c)) {   // the trough of a drawn-only cut
-    var take = min((*c).l.x + (*c).l.y, r3.y);
+  // the release, in loose ground: the lips give way. What lies loose within the cut and up to 2 m beyond its lips
+  // slides in: the cover is taken down a slope of 0.6 toward the middle line (near the slope sand comes to rest at, so
+  // the simulation's own slipping takes it from there), no deeper than the cover nor than three times the rule's
+  // measure r3.y, and written as a slope of the distance so that it runs clean across the grid: a bevelled shoulder
+  // of sand or snow along each lip, a second after the cut.
+  if (mode == 1 && kind != 3 && r3.y > 0.0 && loose(*c)) {
+    var take = min(min((*c).l.x + (*c).l.y, 3.0 * r3.y), 0.6 * max(hv + min(hv, 2.0) - d, 0.0) * vs);
     let sn = min((*c).l.y, take); (*c).l.y -= sn; take -= sn;
     let sa = min((*c).l.x, take); (*c).l.x -= sa;
     (*c).h -= sn + sa;
@@ -25023,8 +25316,9 @@ struct Piece { a : vec4f, b : vec4f }      // record, t0, t1, kind | mitre at th
 const F_RELEASED = 2u; const F_REALM2 = 4u; const F_INFINITE = 8u; const F_PENDING = 16u; const F_JOIN_A = 32u; const F_JOIN_B = 64u;
 const F_SEAM = 128u; const F_RAY = 256u;
 const P_LINE = 0; const P_SHAFT = 1; const P_CAP = 2; const P_ARC = 3; const P_EDGE = 4; const P_WARM = 7;
-// what a fragment is: walls, the floor, end caps, a level cap, a level wall, a hairline; and depth only: the lid, a liner
-const W_WALL = 0; const W_FLOOR = 1; const W_END = 2; const W_CAP = 3; const W_LWALL = 4; const W_HAIR = 5; const W_LID = 6; const W_LINER = 7; const W_NONE = 9;
+// what a fragment is: walls, the floor, end caps, a level cap, a level wall, a hairline, the sky seen out of a line's
+// opening from below; and depth only: the lid, a liner
+const W_WALL = 0; const W_FLOOR = 1; const W_END = 2; const W_CAP = 3; const W_LWALL = 4; const W_HAIR = 5; const W_LID = 6; const W_LINER = 7; const W_SKY = 8; const W_NONE = 9;
 
 struct VOut {
   @builtin(position) pos : vec4f,
@@ -25054,7 +25348,9 @@ fn cornerOf(c : u32, flip : bool) -> vec2f {
 // does an upright face from a to b (seen in the ground plane) turn its front toward n? A level one with edges e1, e2 toward n.y?
 fn flipUp(a : vec2f, b : vec2f, n : vec3f) -> bool { let d = b - a; return dot(vec2f(-d.y, d.x), n.xz) < 0.0; }
 fn flipFlat(e1 : vec2f, e2 : vec2f, n : vec3f) -> bool { return (e1.y * e2.x - e1.x * e2.y) * n.y < 0.0; }
-fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.004 * L); }
+// (toward the eye by 0.3 m and 1.2 % of the distance: a lid is flat between its corners, and the swell of a dune or a
+// hill's brow within one piece of a cut must not come up through it)
+fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.012 * L); }
 fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }
 const NOWHERE = vec4f(0.0, 0.0, 2.0, 1.0);          // (all three corners here: a point, clipped)
 
@@ -25068,14 +25364,16 @@ fn lineOf(i : i32) -> Line {
   return o;
 }
 fn P(o : Line, u : f32, w : f32) -> vec2f { return o.A + o.t * u + o.l * w; }
-// the floor at u: carved, the field's own (H at the middle line); drawn only, min(lower rim - depth, the cap); a
-// rift, 400 m under its rim
-fn floorAt(o : Line, u : f32, rm : f32, rp : f32) -> f32 {
-  if (o.void_) { return min(rm, rp) - 400.0; }
-  // (carved: the field's own floor; but before the release its loose cells, dry sand and snow, are not carved yet and
-  // its walls stand: never above the floor it is cut to)
-  if (o.carved) { let h = fieldBilinear(tH, P(o, u, 0.0)).r; return select(min(h, min(min(rm, rp) - o.depth, o.a0)), h, (o.flags & F_RELEASED) != 0u); }
-  return min(min(rm, rp) - o.depth, o.a0);
+// A blade's cut runs out to a point: how much of its half-width and depth a line has at u m along it (game/sword.js
+// taperAt and the carve above: the same sum). Full along the middle; at an end that is neither joined to another cut
+// nor open, it falls to nothing over a quarter of the length (at least 8 half-widths, at most half the length), eased.
+fn taperAt(u : f32, L : f32, half : f32, flags : u32) -> f32 {
+  let T = min(0.5 * L, max(0.25 * L, 8.0 * half));
+  var s = 1.0;
+  if ((flags & (F_JOIN_A | F_INFINITE)) == 0u) { s = min(s, u / T); }
+  if ((flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u) { s = min(s, (L - u) / T); }
+  s = clamp(s, 0.0, 1.0);
+  return s * (2.0 - s);
 }
 // A liner's top: at its rim, but never above the line from the eye to the wall's rim (a liner nearer the eye than
 // the wall would hide the sky over the wall's rim): the eye's across position e, the liner's l and the wall's h.
@@ -25086,20 +25384,10 @@ fn linerTop(rim : f32, e : f32, l : f32, h : f32) -> f32 {
 }
 // (the lines' vertex stage without struct Line, for the phones that refuse it: see facesCode's line forms)
 fn Pl(A : vec2f, t : vec2f, l : vec2f, u : f32, w : f32) -> vec2f { return A + t * u + l * w; }
-fn floorAtL(at : vec2f, isVoid : u32, carved : u32, flags : u32, depth : f32, a0 : f32, rm : f32, rp : f32) -> f32 {
-  if (isVoid != 0u) { return min(rm, rp) - 400.0; }
-  if (carved != 0u) { let h = fieldBilinear(tH, at).r; return select(min(h, min(min(rm, rp) - depth, a0)), h, (flags & F_RELEASED) != 0u); }
-  return min(min(rm, rp) - depth, a0);
-}
 fn surfN(xz : vec2f) -> f32 { let c = cellOf(xz); return textureLoad(tH, c, 0).r + textureLoad(tD, c, 0).r; }
-fn floorAtN(at : vec2f, isVoid : u32, carved : u32, flags : u32, depth : f32, a0 : f32, rm : f32, rp : f32) -> f32 {
-  if (isVoid != 0u) { return min(rm, rp) - 400.0; }
-  if (carved != 0u) { let h = textureLoad(tH, cellOf(at), 0).r; return select(min(h, min(min(rm, rp) - depth, a0)), h, (flags & F_RELEASED) != 0u); }
-  return min(min(rm, rp) - depth, a0);
-}
 // the lid's height at (u, w): the slanted line between the two rims, raised by any bulge of the field over the slot
 fn lidAt(rm : f32, rp : f32, hc : f32, w : f32, half : f32) -> f32 {
-  return mix(rm, rp, clamp((w + half) / (2.0 * half), 0.0, 1.0)) + max(0.0, hc - 0.5 * (rm + rp));
+  return mix(rm, rp, clamp((w + half) / max(2.0 * half, 1e-3), 0.0, 1.0)) + max(0.0, hc - 0.5 * (rm + rp));
 }
 `
 );
@@ -25117,48 +25405,41 @@ var FACES_VS = (lid) => (
   let px1 = F.misc.w;                                 // metres a pixel spans at one metre away
   /*<L*/
   if (kind == P_LINE) {
+    // A line is a blade's cut: in plan a lens (its half-width o.half x taperAt, to a point at each closed end), in
+    // section a V (each wall runs from its rim down to the bottom line under the middle, which rises to the surface at
+    // the points). So it has no end walls and no floor of its own: the third quad is the surface of what stands in it
+    // (water, or what slid in), as wide as the V is at that height. A rift keeps upright walls.
     let o = lineOf(ri);
     let u0 = pc.a.y; let u1 = pc.a.z;
-    let mid = P(o, 0.5 * (u0 + u1), 0.0);
+    let um = 0.5 * (u0 + u1);
+    let mid = P(o, um, 0.0);
     let dist = max(distance(F.cam.xyz, vec3f(mid.x, surf(mid), mid.y)), 1.0);
-    var hd = o.half;
-    if (hair) { hd = max(o.half, 0.5 * FU[0].z * px1 * dist); }
-    vo.id.w = hd;
-    // which quad, and its corners in the ground plane
-    var w0 = 0.0; var w1 = 0.0; var ua = u0; var ub = u1; var vertical = true; var face = W_NONE; var n = vec3f(0.0, 1.0, 0.0);
+    var hmin = 0.0;                                   // (a hairline is never thinner than its pixels)
+    if (hair) { hmin = 0.5 * FU[0].z * px1 * dist; }
+    vo.id.w = max(max(o.half * taperAt(um, o.L, o.half, o.flags), hmin), 0.05);
+    // which quad, and which rims it runs between (-1, +1: times the half-width at each corner below)
+    var w0 = 0.0; var w1 = 0.0; let ua = u0; let ub = u1; var vertical = true; var face = W_NONE; var n = vec3f(0.0, 1.0, 0.0);
     var side = 0.0;                                   // which rim's fields colour it: -1, +1, 0 the nearer
-    let capA = (o.flags & (F_JOIN_A | F_INFINITE)) == 0u && u0 <= 1e-3;
-    let capB = (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u && u1 >= o.L - 1e-3;
-    let li = hd - 4.25;
     ${lid ? `
-    if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; } }
-    else if (q == 0) { face = W_LID; vertical = false; w0 = -hd; w1 = hd; }
+    if (hair) { if (q == 0) { face = W_LID; vertical = false; w0 = -1.0; w1 = 1.0; } }
+    else if (q == 0) { face = W_LID; vertical = false; w0 = -1.0; w1 = 1.0; }
     /*<N*/
     else if (o.carved && q <= 4) {
-      // the long liners, back to back, at |w| = half - 4.25 (or just past the eye where it stands in the band)
+      // the long liners, back to back, 4.25 m inside each rim (or just past the eye where it stands in the band)
       let s = select(-1.0, 1.0, q <= 2);
-      var lw = li;
-      if (pc.b.z * s > 0.0) { lw = abs(pc.b.z); }      // (s is exactly -1 or +1: no sign(), no bool compare)
-      w0 = s * lw; w1 = w0; face = W_LINER; side = s;
-      ua = select(u0, max(u0, 4.25), (o.flags & (F_JOIN_A | F_INFINITE)) == 0u);
-      ub = select(u1, min(u1, o.L - 4.25), (o.flags & (F_JOIN_B | F_INFINITE | F_RAY)) == 0u);
+      w0 = s; w1 = s; face = W_LINER; side = s;
       n = vec3f(o.l.x, 0.0, o.l.y) * select(-1.0, 1.0, (q & 1) == 0);
-      if (ub <= ua) { face = W_NONE; }
-    } else if (o.carved && q <= 8) {
-      // the end liners, 4.25 m in from each end that has a cap
-      let atA = q <= 6; let ue = select(o.L - 4.25, 4.25, atA);
-      let capMask = select(F_JOIN_B | F_INFINITE | F_RAY, F_JOIN_A | F_INFINITE, atA);      // (a u32 select, not a bool one)
-      let has = (o.flags & capMask) == 0u && ue >= u0 && ue < u1;
-      if (has) { face = W_LINER; ua = ue; ub = ue; w0 = li; w1 = -li; n = vec3f(o.t.x, 0.0, o.t.y) * select(-1.0, 1.0, (q & 1) == 0); }
-    } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -li; w1 = li; if (pc.b.w != 0.0) { w0 = -hd + 0.05; w1 = hd - 0.05; } }
+    } else if (o.carved && q == 9) { face = W_LINER; vertical = false; w0 = -1.0; w1 = 1.0; }
     /*N>*/
     ` : `
-    if (hair) { if (q == 0) { face = W_HAIR; vertical = false; w0 = -hd; w1 = hd; } }
-    else if (q == 0) { face = W_WALL; w0 = hd; w1 = hd; n = -vec3f(o.l.x, 0.0, o.l.y); side = 1.0; }
-    else if (q == 1) { face = W_WALL; w0 = -hd; w1 = -hd; n = vec3f(o.l.x, 0.0, o.l.y); side = -1.0; }
-    else if (q == 2) { face = W_FLOOR; vertical = false; w0 = -hd; w1 = hd; }
-    else if (q == 3 && capA) { face = W_END; ua = 0.0; ub = 0.0; w0 = hd; w1 = -hd; n = vec3f(o.t.x, 0.0, o.t.y); }
-    else if (q == 4 && capB) { face = W_END; ua = o.L; ub = o.L; w0 = -hd; w1 = hd; n = -vec3f(o.t.x, 0.0, o.t.y); }
+    if (hair) { if (q == 0) { face = W_HAIR; vertical = false; w0 = -1.0; w1 = 1.0; } }
+    else if (q == 0) { face = W_WALL; w0 = 1.0; w1 = 1.0; n = -vec3f(o.l.x, 0.0, o.l.y); side = 1.0; }
+    else if (q == 1) { face = W_WALL; w0 = -1.0; w1 = -1.0; n = vec3f(o.l.x, 0.0, o.l.y); side = -1.0; }
+    else if (q == 2) { face = W_FLOOR; vertical = false; w0 = -1.0; w1 = 1.0; }
+    // (the opening seen from below: a line of sight that goes in through the opening and, meeting no face, comes out
+    // of it again further on, as over the brow of a hill, would show nothing at all: the lid has closed those pixels
+    // to the land and the sky. It shows the sky's colour that way.)
+    else if (q == 3) { face = W_SKY; vertical = false; w0 = -1.0; w1 = 1.0; n = vec3f(0.0, -1.0, 0.0); }
     `}
     if (face == W_NONE) { return vo; }
     // the corners: upright quads run (ua, w0) -> (ub, w1) from bottom to top; level ones (ua..ub) x (w0..w1)
@@ -25166,41 +25447,65 @@ var FACES_VS = (lid) => (
     if (vertical) { flip = flipUp(P(o, ua, w0), P(o, ub, w1), n); }
     else { flip = flipFlat(P(o, ub, w0) - P(o, ua, w0), P(o, ua, w1) - P(o, ua, w0), n); }
     let k = cornerOf(c, flip);
-    var u = mix(ua, ub, k.x); var w = select(mix(w0, w1, k.x), mix(w0, w1, k.y), !vertical);
+    var u = mix(ua, ub, k.x); let ws = select(mix(w0, w1, k.x), mix(w0, w1, k.y), !vertical);
+    let tp = taperAt(u, o.L, o.half, o.flags);
+    let hv = max(o.half * tp, hmin);                  // the half-width at this corner
+    var w = ws * hv;
     /*<M*/
     // mitres: a joined end lies on the bisector
-    if (face == W_WALL || face == W_FLOOR || face == W_LID || face == W_HAIR || (face == W_LINER && vertical && ua != ub) || (face == W_LINER && !vertical)) {
+    if (face == W_WALL || face == W_FLOOR || face == W_LID || face == W_HAIR || face == W_LINER || face == W_SKY) {
       if (k.x < 0.5 && pc.b.x != 0.0) { u += pc.b.x * w; }
       if (k.x > 0.5 && pc.b.y != 0.0) { u -= pc.b.y * w; }
     }
     /*M>*/
-    let xz = P(o, u, w);
-    let rm = surf(P(o, u, -hd)); let rp = surf(P(o, u, hd));
-    let fl = floorAt(o, u, rm, rp);
+    let rm = surf(P(o, u, -hv)); let rp = surf(P(o, u, hv));
     let hc = surf(P(o, u, 0.0));
-    let lidY = lidAt(rm, rp, hc, w, hd);
-    var y = 0.0;
-    if (face == W_WALL) { y = select(fl, select(rm, rp, side > 0.0), k.y > 0.5); vo.top = select(rm, rp, side > 0.0); }
-    else if (face == W_END) { y = select(fl, lidY, k.y > 0.5); vo.top = lidY; }
+    let lidY = lidAt(rm, rp, hc, w, hv);
+    let lo = min(rm, rp);
+    let rimS = select(rm, rp, side > 0.0);
+    // the bottom line: the taper's share of the depth under the lower rim (of the way down to the cut's cap, where
+    // that is deeper); a rift, 400 m down. Where the cut is wide enough to be carved into the ground (13 m), the
+    // ground's own floor under the middle line if that is lower (the nearest cell: always one of the carved ones).
+    var ap = lo - max(o.depth, lo - o.a0) * tp;
+    if (o.void_) { ap = lo - 400.0; }
+    // what stands in a carved V, at its surface: water, however deep, and the sand or snow that has run in. Only
+    // where the ground under the middle line is really cut (its cell at least a quarter of the way down: right where
+    // the cut grows wide enough to carve, the cell may still be whole, and would read as a V full to the brim).
+    var yf = ap;
+    if (o.carved && hv >= 6.5) {
+      let cc = cellOf(P(o, u, 0.0));
+      let hN = textureLoad(tH, cc, 0).r; let dN = textureLoad(tD, cc, 0).r;
+      if (hN < lo - 0.25 * (lo - ap)) { ap = min(ap, hN); yf = max(ap, hN + dN); }
+    }
+    var y = lidY;                                     // (the lid, a hairline, the opening from below)
+    if (face == W_WALL) {
+      vo.top = rimS; y = rimS;
+      if (k.y < 0.5) { y = ap; if (!o.void_) { w = 0.0; } }
+      // (the face leans: its normal tips up by the half-width over the depth)
+      if (!o.void_) { n = normalize(vec3f(n.x * (rimS - ap), hv, n.z * (rimS - ap)) + vec3f(0.0, 1e-4, 0.0)); }
+    }
     else if (face == W_FLOOR) {
-      // (carved: the water standing in it is drawn at its surface, however deep; a dry loose core before the release
-      // keeps the cut floor)
-      let dc = fieldBilinear(tD, P(o, u, 0.0)).r;
-      y = select(fl, max(fl, hc), o.carved && (fl >= hc - 1.0 || dc > 0.05)); vo.top = lidY;
+      y = yf; vo.top = lidY;
+      if (!o.void_) { w = ws * hv * clamp((yf - ap) / max(lo - ap, 0.01), 0.0, 1.0); }
     }
     else if (face == W_LINER) {
-      let eu = dot(F.cam.xz - o.A, o.t); let ew = dot(F.cam.xz - o.A, o.l);
-      if (!vertical) { y = max(fl + 0.05, pc.b.w); }
-      else if (ua == ub) { y = select(fl - 1.0, linerTop(lidY, eu, ua, select(o.L, 0.0, ua < 0.5 * o.L)), k.y > 0.5); }
-      else { y = select(fl - 1.0, linerTop(select(rm, rp, side > 0.0), ew, w, side * hd), k.y > 0.5); }
+      let ew = dot(F.cam.xz - o.A, o.l);
+      let li = max(hv - 4.25, 0.0);
+      if (!vertical) { y = max(ap + 0.05, pc.b.w); w = ws * li; if (pc.b.w != 0.0) { w = ws * max(hv - 0.05, 0.0); } }
+      else {
+        var lw = li;
+        if (pc.b.z * side > 0.0) { lw = min(abs(pc.b.z), hv); }      // (side is exactly -1 or +1: no sign(), no bool compare)
+        w = side * lw;
+        y = select(ap - 1.0, linerTop(rimS, ew, w, side * hv), k.y > 0.5);
+      }
     }
-    else { y = lidY; }                                // the lid, a hairline
+    let xz = P(o, u, w);
     var p = vec3f(xz.x, y, xz.y);
     if (face == W_LID || face == W_HAIR) { p = pullToEye(p); }
     vo.nrm = n; vo.id.y = f32(face);
     vo.axis = P(o, u, 0.0);
-    let sd = select(select(-1.0, 1.0, w > 0.0), side, side != 0.0);
-    vo.lip = P(o, u, sd * (hd + 0.75));
+    let sd = select(select(-1.0, 1.0, ws > 0.0), side, side != 0.0);
+    vo.lip = P(o, u, sd * (hv + 0.75));
     vo.pos = emit(p); vo.world = p;
     return vo;
   }
@@ -25325,7 +25630,6 @@ fn dither(p : vec2f) -> f32 {
   let q = p + vec2f(5.588238 * f);
   return fract(52.9829189 * fract(dot(q, vec2f(0.06711056, 0.00583715))));
 }
-fn looseAt(c : vec2i) -> bool { let l = textureLoad(tL, c, 0); return l.x + l.y > 0.3 && textureLoad(tS, c, 0).x < 0.25 && textureLoad(tX, c, 0).z < 0.5; }
 fn standing(v : VOut) -> f32 {
   let ri = i32(v.id.x + 0.5); let what = i32(v.id.y + 0.5); let kind = i32(v.id.z + 0.5);
   if (what == W_NONE) { return 0.0; }
@@ -25355,21 +25659,22 @@ fn standing(v : VOut) -> f32 {
   let e = max(max(textureLoad(tE, clamp(c0, vec2i(0), m), 0).y, textureLoad(tE, clamp(c0 + vec2i(1, 0), vec2i(0), m), 0).y),
               max(textureLoad(tE, clamp(c0 + vec2i(0, 1), vec2i(0), m), 0).y, textureLoad(tE, clamp(c0 + vec2i(1, 1), vec2i(0), m), 0).y));
   var a = smoothstep(0.002, 0.012, e);
-  let carved = r1.x >= 6.5;
+  // (carved into the ground only where the cut is 13 m wide here: v.id.w is its half-width at this piece)
+  let carved = r1.x >= 6.5 && v.id.w >= 6.5;
   let ca = cellOf(v.axis);
   if (!carved) {
-    // water closes over a drawn slot after 1.5 s (realm I) or 4 s (realm II), over 1 s
-    let hw = select(1.5, 4.0, (flags & F_REALM2) != 0u);
+    // water closes over a drawn slot after 1 s (realm I) or 1.5 s (realm II), over 1 s: it runs in while one looks
+    let hw = select(1.0, 1.5, (flags & F_REALM2) != 0u);
     if (textureLoad(tD, ca, 0).r > 0.05) { a = min(a, 1.0 - clamp(age - hw, 0.0, 1.0)); }
     // filled: sand, snow or a heave piled into it above the higher rim
     if (kind == P_LINE) {
       let o = lineOf(ri);
-      let rimHi = max(textureLoad(tH, cellOf(v.axis + o.l * (o.half + 1.5)), 0).r, textureLoad(tH, cellOf(v.axis - o.l * (o.half + 1.5)), 0).r);
+      let rimHi = max(textureLoad(tH, cellOf(v.axis + o.l * (v.id.w + 1.5)), 0).r, textureLoad(tH, cellOf(v.axis - o.l * (v.id.w + 1.5)), 0).r);
       if (textureLoad(tH, ca, 0).r > rimHi + 0.2) { a = 0.0; }
     }
   }
-  // loose walls pour in after the hold, over 2.5 s
-  if (age > r2.z && looseAt(cellOf(v.lip))) { a = min(a, 1.0 - clamp((age - r2.z) / 2.5, 0.0, 1.0)); }
+  // (faces in loose ground stand like any others: the sand and snow at their lips slump by the carve and the
+  // simulation, and the faces follow the lips down, since their tops are read from the ground)
   return a;
 }
 `
@@ -25396,15 +25701,14 @@ function facesCode(lid, { kinds = "LSCA", u32 = false, local = false, line = 0 }
     let oA = r0l.xy; let od = r0l.zw - r0l.xy; let oL = max(length(od), 1e-4); let ot = od / oL; let ol = vec2f(ot.y, -ot.x);
     let ohalf = r1l.x; let odepth = r1l.y; let oa0 = r2l.w; let oflags = u32(r2l.x + 0.5);
     let ovoid = select(0u, 1u, i32(r1l.w + 0.5) == 3); let ocarved = select(0u, 1u, r1l.x >= 6.5 && i32(r1l.w + 0.5) != 3);`, "lineOf");
-    b = all(b, /floorAt\(o, ([^,]+), ([^,]+), ([^)]+)\)/g, (m0, u, a1, c1) => `floorAtL(Pl(oA, ot, ol, ${u}, 0.0), ovoid, ocarved, oflags, odepth, oa0, ${a1}, ${c1})`, "floorAt");
     b = all(b, /\bP\(o, /g, "Pl(oA, ot, ol, ", "P(o");
     b = all(b, /\bo\.carved\b/g, "(ocarved != 0u)", "o.carved");
+    b = all(b, /!o\.void_\b/g, "(ovoid == 0u)", "!o.void_");
+    b = all(b, /\bo\.void_\b/g, "(ovoid != 0u)", "o.void_");
     b = all(b, /\bo\.(A|t|l|L|half|depth|a0|flags)\b/g, "o$1", "o.fields");
     if (/\bo\.\w/.test(b) || /\blineOf\(/.test(b)) throw new Error("facesCode: struct Line still used in a line form");
     if (line >= 2) {
       b = all(b, /\bsurf\(/g, "surfN(", "surf");
-      b = all(b, /floorAtL\(/g, "floorAtN(", "floorAtL");
-      b = all(b, /fieldBilinear\((tH|tD), ([^;]*?)\)\.r/g, (m0, t, at) => `textureLoad(${t}, cellOf(${at}), 0).r`, "fieldBilinear");
     }
     if (line >= 3) {
       b = one(b, region("M"), "", "mitres");
@@ -25420,7 +25724,9 @@ function facesCode(lid, { kinds = "LSCA", u32 = false, local = false, line = 0 }
       "o.void_ = select(0u, 1u, i32(r1.w + 0.5) == 3); o.carved = select(0u, 1u, r1.x >= 6.5 && i32(r1.w + 0.5) != 3);",
       "Line flags set"
     );
-    s = all(s, /o\.(carved|void_)(?!\s*=[^=])/g, "(o.$1 != 0u)", "Line flags used");
+    s = s.replace(/!o\.void_\b/g, "(o.void_ == 0u)");
+    s = s.replace(/\bo\.(carved|void_)(?!\s*=[^=])(?!\s*== 0u)/g, "(o.$1 != 0u)");
+    if (/[!&|(]\s*o\.(carved|void_)\s*[)&|]/.test(s)) throw new Error("facesCode: a Line flag still read as a bool");
   }
   if (local) {
     s = one(s, "var<private> vo : VOut;\n", "", "private vo");
@@ -25457,13 +25763,16 @@ fn rockAt(y : f32) -> vec3f {
 }
 // what a face shows at height y, from the rim's fields down: water, snow, sand, ice, glass, soil, rock
 fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
+  // (the loose layers and the built ground read smoothly between the cells: their lines run clean along a face, not
+  // in 3 m steps)
   let c = cellOf(lip);
-  let D = textureLoad(tD, c, 0).r; let Lr = textureLoad(tL, c, 0); let Vr = textureLoad(tV, c, 0); let Xr = textureLoad(tX, c, 0);
-  let g = textureLoad(tGround, c, 0).r;
+  let D = textureLoad(tD, c, 0).r; let Lr = fieldBilinear(tL, lip); let Vr = textureLoad(tV, c, 0); let Xr = textureLoad(tX, c, 0);
+  let g = fieldBilinear(tGround, lip).r;
   var d = top - y;
   if (d < D) { return mix(vec3f(0.05, 0.20, 0.22), vec3f(0.02, 0.07, 0.10), clamp(d / 3.0, 0.0, 1.0)); }
   d -= D;
-  if (d < Lr.y) { return vec3f(0.90, 0.93, 0.97); }
+  // (cut snow: white at its surface, the packed snow under it blue, as a fresh face of it is)
+  if (d < Lr.y) { return mix(vec3f(0.90, 0.93, 0.97), vec3f(0.50, 0.70, 0.94), smoothstep(0.1, 1.4, d)); }
   d -= Lr.y;
   if (d < Lr.x) { return mix(F.pal[6].rgb, F.pal[5].rgb, clamp(d / max(Lr.x, 0.1), 0.0, 1.0)); }
   d -= Lr.x;
@@ -25493,8 +25802,10 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
     if ((flags & F_SEAM) != 0u) { hc = FU[1].rgb; }
     return vec4f(hazeOver(hc, v.world, view, dist), 1.0);
   }
+  if (what == W_SKY) { return vec4f(skyBase(-view), 1.0); }
   let isVoid = i32(r1.w + 0.5) == 3 && i32(v.id.z + 0.5) == P_LINE;
   var n = normalize(v.nrm);
+  var lit = 1.0; var bounce = 0.0;                    // the sun reaches it; light thrown back by the face opposite
   var c = vec3f(0.0);
   let half = v.id.w;
   if (what == W_CAP) {
@@ -25518,7 +25829,7 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
     let fl = v.world.y;
     if (what == W_FLOOR) {
       let ca = cellOf(v.axis); let Dc = textureLoad(tD, ca, 0).r; let Lc = textureLoad(tL, ca, 0);
-      if (r1.x >= 6.5 && Dc > 0.05) { c = vec3f(0.04, 0.16, 0.19); }
+      if (Dc > 0.05) { c = vec3f(0.04, 0.16, 0.19); }
       else if (Lc.y > 0.05) { c = vec3f(0.90, 0.93, 0.97); } else if (Lc.x > 0.05) { c = F.pal[6].rgb; }
       else { c = rockAt(fl); }
       c *= exp(-max(v.top - fl, 0.0) / (4.0 * half + 2.0));
@@ -25529,10 +25840,13 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
       let cb = dot(s.xz / max(sh, 1e-3), n.xz);
       if (what == W_WALL && cb > 0.0) {
         let h = v.top - v.world.y;
-        if (h > (2.0 * half) * (s.y / max(sh, 1e-3)) / max(cb, 0.05)) { n = vec3f(0.0, -1.0, 0.0); }
+        if (h > (2.0 * half) * (s.y / max(sh, 1e-3)) / max(cb, 0.05)) { lit = 0.0; }
       }
-      // deeper is darker
-      c *= mix(0.55, 1.0, exp(-max(v.top - v.world.y, 0.0) / (6.0 * half + 6.0)));
+      // deeper is darker; and a face in the shade is still seen by the light off the face opposite, less the deeper
+      // (so that a fresh face shows what it is cut through, not a black slot)
+      let open = exp(-max(v.top - v.world.y, 0.0) / (6.0 * half + 6.0));
+      c *= mix(0.55, 1.0, open);
+      bounce = 0.16 * open * max(s.y, 0.0);
       // the rim: the top pixel of each wall
       let px = pxY;
       if ((what == W_WALL || what == W_END || what == W_LWALL) && v.top - v.world.y < px * 1.2) { c = rimCol * 1.4; n = vec3f(0.0, 1.0, 0.0); }
@@ -25541,7 +25855,13 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
   let sun = max(dot(n, F.sunDir.xyz), 0.0);
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
-  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  var col = c * (F.sunColor.rgb * (sun * lit + bounce) * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  // a fresh cut glows where the blade went through and cools: its faces in the blade's own light (gold in realm II),
+  // most at the lips, gone in a second and a half. (Only while it is that young: nothing is worked out later.)
+  if (age < 1.5 && (what == W_WALL || what == W_FLOOR)) {
+    let hot = 1.0 - age / 1.5;
+    col += rimCol * hot * hot * (0.12 + 1.1 * exp(-max(v.top - v.world.y, 0.0) / max(0.5 * half, 0.4)));
+  }
   if (isVoid) { col = vec3f(0.0); }
   col = airBetween(col, v.world, view, dist);
   return vec4f(col, 1.0);
@@ -25553,8 +25873,8 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
 var MAX_RULES = 64;
 var MAX_TILES = 4096;
 var MAX_PIECES = 4096;
-var CARVE_HALF = 6.5;
-var CORE_IN = 4.25;
+var CARVE_HALF2 = 6.5;
+var CORE_IN2 = 4.25;
 var BAND = 1.6;
 var LEVEL_PAD = 2.2;
 var PIECE_MAX_M = 192;
@@ -25860,7 +26180,7 @@ var Cuts = class {
       const half = ev[o + V_HALF], depth = ev[o + V_DEPTH];
       const mode = type === E_CUT ? 0 : 1;
       const push = mode === 0 && kind !== K_LEVEL ? ev[o + V_REALM] >= 2 ? 8 : 4 : 0;
-      const trough = mode === 1 && half < CARVE_HALF ? Math.min(2, half * depth / Math.max(half, BAND)) : 0;
+      const trough = mode === 1 && (half < CARVE_HALF2 || kind === K_LINE) ? Math.min(2, half * depth / Math.max(half, BAND)) : 0;
       this._enqueue(ev[o + V_X0], ev[o + V_Z0], ev[o + V_X1], ev[o + V_Z1], half, depth, ev[o + V_Y], kind, ev[o + V_A0], ev[o + V_A1], flags, mode, push, trough, null);
     }
   }
@@ -25922,7 +26242,7 @@ var Cuts = class {
       }
       if (nc) this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], r[o + R_HALF], r[o + R_DEPTH], r[o + R_Y], kind, r[o + R_A0], r[o + R_A1], f, 2, 0, 0, clip, nc);
       if (nc2) {
-        const hf = r[o + R_HALF], tr = hf < CARVE_HALF ? Math.min(2, hf * r[o + R_DEPTH] / Math.max(hf, BAND)) : 0;
+        const hf = r[o + R_HALF], tr = hf < CARVE_HALF2 || kind === K_LINE ? Math.min(2, hf * r[o + R_DEPTH] / Math.max(hf, BAND)) : 0;
         this._enqueue(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], hf, r[o + R_DEPTH], r[o + R_Y], kind, r[o + R_A0], r[o + R_A1], f, 1, 0, tr, clip2, nc2);
       }
     }
@@ -26193,7 +26513,7 @@ var Cuts = class {
       for (let i = 0; i < sw.count; i++) {
         const o = i * REC, f = r[o + R_FLAGS] | 0, kind = r[o + R_KIND] | 0, half = r[o + R_HALF];
         if (f & (F_PENDING | F_FOLDED)) continue;
-        if (kind === K_LINE && half >= CARVE_HALF || kind === K_SHAFT && half >= CARVE_HALF) {
+        if (kind === K_LINE && half >= CARVE_HALF2 || kind === K_SHAFT && half >= CARVE_HALF2) {
           if (kind === K_SHAFT) this._lodAdd(r[o + R_X0], r[o + R_Z0], r[o + R_X0], r[o + R_Z0], half, 0);
           else if (this._segClip(r[o + R_X0], r[o + R_Z0], r[o + R_X1], r[o + R_Z1], f, seg)) this._lodAdd(seg[0], seg[1], seg[2], seg[3], half, 0);
         } else if (kind === K_LEVEL) {
@@ -26435,25 +26755,27 @@ var Cuts = class {
       const u0 = (seg[0] - ax) * tx + (seg[1] - az) * tz, u1 = (seg[2] - ax) * tx + (seg[3] - az) * tz;
       const lo = Math.min(u0, u1), hi = Math.max(u0, u1);
       const mA = sw.mitre ? sw.mitre[i * 2] : 0, mB = sw.mitre ? sw.mitre[i * 2 + 1] : 0;
-      const pend = (f & F_PENDING) !== 0, carved = half >= CARVE_HALF && kind === K_LINE;
+      const pend = (f & F_PENDING) !== 0, carved = half >= CARVE_HALF2 && kind === K_LINE;
       const a0f = r[o + R_A0];
       const lx = (cam.x - ax) * tz - (cam.z - az) * tx;
       const ue = (cam.x - ax) * tx + (cam.z - az) * tz;
-      const raise = carved && Math.abs(lx) < half && ue >= lo - 1 && ue <= hi + 1 && cam.y < this._ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
+      const Lrec = Math.hypot(dx, dz), hAt = (u2) => half * taperAt(u2, Lrec, half, f);
+      const raise = carved && Math.abs(lx) < hAt(ue) && ue >= lo - 1 && ue <= hi + 1 && cam.y < this._ground(cam.x, cam.z) - 0.3 ? cam.y - 0.3 : 0;
       let u = lo;
       while (u < hi - 1e-3) {
         const px = ax + tx * u, pz = az + tz * u, gy = this._ground(px, pz);
         const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
-        let len2 = Math.min(24, Math.max(1.5, dist * k));
+        let len2 = Math.min(16, Math.max(1.5, dist * k));
         const far = det >= 2 && dist > 1200;
-        const hair = pend || far || dist > this._hairBeyond || 2 * half < 2 * pxAt1m * dist;
+        const hl = Math.max(hAt(u), hAt(Math.min(hi, u + len2)));
+        const hair = pend || far || dist > this._hairBeyond || 2 * hl < 2 * pxAt1m * dist;
         if (hair) len2 *= 4;
         const u2 = Math.min(hi, u + len2), qx = ax + tx * u2, qz = az + tz * u2;
         const pad = Math.max(half, 1) + 2;
         const gq = this._ground(qx, qz), gl = Math.min(gy, gq), y0 = kind === K_VOID ? gl - 400 : Math.min(gl - Math.max(depth, 0), a0f) - 60;
         if (this._seen(Math.min(px, qx) - pad, y0, Math.min(pz, qz) - pad, Math.max(px, qx) + pad, Math.max(gy, gq) + 40, Math.max(pz, qz) + pad)) {
           let liner = 0;
-          if (carved && cam.y < gy && Math.abs(lx) > half - CORE_IN && Math.abs(lx) < half) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, half - 0.05);
+          if (carved && hl >= CARVE_HALF2 && cam.y < gy && Math.abs(lx) > hl - CORE_IN2 && Math.abs(lx) < hl) liner = Math.sign(lx) * Math.min(Math.abs(lx) + 0.3, hl - 0.05);
           const near = u2 > ue - 28 && u < ue + 28;
           const rz = raise && !near && u2 > ue - 80 && u < ue + 80 ? Math.min(raise, gl - 0.3) : 0;
           this._push(i, u, u2, (hair ? P_HAIR : 0) | P_LINE, u <= 1e-4 && f & F_JOIN_A ? mA : 0, u2 >= Lr - 1e-3 && f & F_JOIN_B ? mB : 0, liner, rz);
@@ -26534,7 +26856,7 @@ var Cuts = class {
 
 // src/gpu/engine.js
 var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
-var VOL_STEPS = [18, 14, 12, 10];
+var VOL_STEPS = [15, 12, 10, 8];
 var FAR_STEPS = [8, 6, 5, 4];
 var VOL_FRESH = 20;
 var SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
@@ -26887,9 +27209,9 @@ var Engine = class {
     this.cloudUBO = uniformBuffer(device, "cloud history", CLOUD_RU_FLOATS);
     this.lResolve = layout(device, "cloud history", [L.tex(0, "f", "float", "2d-array"), L.ubo(1, "f")]);
     this.bgResolve = bindGroup(device, "cloud history", this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
-    this.lMarchSub = layout(device, "cloud march sub", [L.ubo(0, "f")]);
+    this.lMarchSub = layout(device, "cloud march sub", [L.ubo(0, "vf")]);
     this.bgMarchSub = bindGroup(device, "cloud march sub", this.lMarchSub, [this.cloudUBO]);
-    this.lVol = layout(device, "cloud body march", [L.tex(0, "f", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "f"), L.tex(6, "f"), L.tex(7, "f", "float", "3d")]);
+    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d")]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view]));
@@ -27669,7 +27991,7 @@ var Engine = class {
     r[35] = hhv;
     r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0];
     r[37] = this.cloudNear;
-    r[38] = 0;
+    r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
     let bolt = 0;
     for (let i = 0; i < 4; i++) {
       const w = u[264 + i * 4 + 3];
@@ -27689,7 +28011,8 @@ var Engine = class {
     r[48] = mod2(d24x * wdx + d24z * wdz, 16e3);
     r[49] = mod2(-d24x * wdz + d24z * wdx, 1500);
     r[50] = this._cloudPix || 1;
-    r[51] = this._cloudEdits(scene2, u, wx, wz) ? 1 : 0;
+    this._cloudEdits(scene2, u, wx, wz);
+    r[51] = this.cloudBandFar ? this.cloudBandFar[1] : this.cloudBand[1];
     r[52] = r[53] = r[54] = r[55] = 0;
     const cp = this._cpData;
     r[56] = cp[0];
@@ -27754,6 +28077,12 @@ var Engine = class {
     const cloudy = wsky.cloudiness === void 0 ? 0.5 : wsky.cloudiness, squall = wsky.squall || 0;
     if (!sd || sd.place !== cl || Math.abs(cloudy - sd.env.cloudiness) > 0.05 || Math.abs(squall - sd.env.squall) > 0.1) {
       if (!sd || sd.place !== cl) sd = this.cloudSeeds = new CloudSeeds(cl);
+      sd.landAt = this.cloudGround.landAt || null;
+      sd.land0 = this.groundMean;
+      sd.follow = cl.follow || [0, 0];
+      if (scene2.sky && scene2.sky.sunDir) sd.setSun(scene2.sky.sunDir[0], scene2.sky.sunDir[2]);
+      sd.drift[0] = mod2(this.cloudDrift[0], SEED_PERIOD);
+      sd.drift[1] = mod2(this.cloudDrift[1], SEED_PERIOD);
       sd.env.cloudiness = cloudy;
       sd.env.squall = squall;
       sd.all();
@@ -27762,6 +28091,7 @@ var Engine = class {
     const dr = this.cloudDrift, fx2 = this.skyFx;
     sd.env.cloudiness = cloudy;
     sd.env.squall = squall;
+    sd.land0 = this.groundMean;
     sd.setStorms(fx2.storms, fx2.storm);
     sd.step(scene2.dt || 1 / 30, dr[0], dr[1]);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
@@ -27771,7 +28101,8 @@ var Engine = class {
       if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
       sd.dirty0 = sd.dirty1 = 0;
     }
-    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
+    const under = cl.under || VOL_UNDER;
+    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - under;
     const cp = this._cpData;
     cp[0] = mod2(wx - dr[0], VOL_SPAN);
     cp[1] = mod2(wz - dr[1], VOL_SPAN);
@@ -27802,14 +28133,23 @@ var Engine = class {
       cp[33 + k * 4] = cuts[o + 6] > 0 && cuts[o + 6] > cuts[o + 7] - 3 ? cuts[o + 5] : 0;
     }
     this.cloudBase = base;
-    cp[35] = base + sd.highest * LUMP_HIGH + 60;
+    const half = this.map.size / 2, nb = sd.bandNear(mod2(wx + half - dr[0], SEED_PERIOD), mod2(wz + half - dr[1], SEED_PERIOD), VOL_SPAN / 2 + 700, this._bandNear ??= [0, 0]);
+    const cam = scene2.camera;
+    sd.liftHere = sd.landAt && cam ? Math.min(sd.follow[1], Math.max(-sd.follow[0], sd.landAt(mod2(cam.x + wx, SEED_PERIOD), mod2(cam.z + wz, SEED_PERIOD)) - gm)) : 0;
+    this.cloudBaseHere = base + sd.liftHere;
+    cp[38] = under;
+    cp[34] = base + nb[0] - 60;
+    cp[35] = base + nb[1] * LUMP_HIGH + 60;
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     let stormy = (wsky.rainCall || 0) > 0 || fx2.storm[3] > 0.01;
     if (fx2.storms) {
       for (let i = 3; i < fx2.storms.length; i += 12) if (fx2.storms[i] > 0) stormy = true;
     }
-    this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40);
-    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    this.cloudBand[0] = Math.max(y0 + 10, base + nb[0] - 40);
+    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(nb[1], this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    this.cloudBandFar ??= [0, 0];
+    this.cloudBandFar[0] = Math.min(this.cloudBand[0], base + sd.lowest - 40);
+    this.cloudBandFar[1] = Math.max(this.cloudBand[1], base + sd.highest + 60);
   }
   // A cut through the clouds (the Sword, notes/sword-show.md "Interface for the clouds"): a straight lane along the
   // segment x0, z0 - x1, z1 (window metres at the call) of half width hw (m), burnt at `burn` a second over its first
@@ -34671,7 +35011,20 @@ var AIR_REACH = 2500;
 var AIR_NEAR = 40;
 var MIN_S = 0.1;
 var STEP2 = 30;
+var DECK_MIN = 0.45;
+var MIN_TH = 25;
+var RIM2 = 0.85;
 var mod3 = (a, m) => a - Math.floor(a / m) * m;
+function shoulders(ux, uz, lump) {
+  let top = 0;
+  for (let k = 0; k < 3; k++) {
+    const hk = (lump * 7.31 + k * 0.37) % 1, an = lump * 6.2832 + k * 2.0944 + 0.6 * Math.sin(lump * 17 + k * 3.1);
+    const c = 0.42 + 0.12 * hk, rk = 0.5 + 0.12 * hk, ax = ux + Math.cos(an) * c, az = uz + Math.sin(an) * c;
+    const dk = (ax * ax + az * az) / (rk * rk);
+    if (dk < 1) top = Math.max(top, (0.5 + 0.3 * hk) * Math.sqrt(1 - dk));
+  }
+  return top;
+}
 function inCloud(seeds, base, ox, oz, x, y, z) {
   const d = seeds.data, fx2 = mod3(x - ox, SEED_PERIOD), fz = mod3(z - oz, SEED_PERIOD);
   const ci = Math.floor(fx2 / SEED_CELL), cj = Math.floor(fz / SEED_CELL);
@@ -34682,9 +35035,17 @@ function inCloud(seeds, base, ox, oz, x, y, z) {
     dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
     dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
     const r = d[o + 2], q = (dx * dx + dz * dz) / (r * r);
-    if (q >= 1) continue;
-    const y0 = base + d[o + 5], th = d[o + 3] * (d[o + 6] + (1 - d[o + 6]) * Math.sqrt(1 - q));
-    if (y >= y0 && y <= y0 + th) return true;
+    if (q >= RIM2) continue;
+    const y0 = base + d[o + 5], h = d[o + 3], fl = d[o + 6];
+    if (y < y0 || y > y0 + h) continue;
+    let dome = q < 0.5 ? Math.sqrt(1 - 2 * q) : 0;
+    if (fl > 0.5 || y > y0 + h * dome) dome = Math.max(dome, shoulders(dx / r, dz / r, d[o + 7]));
+    if (fl > 0.5) {
+      const dd = Math.sqrt(q), e = Math.min(1, Math.max(0, (dd - 0.7) / 0.3)), u = Math.min(1, Math.max(0, (dome - 0.05) / 0.35));
+      if (d[o + 4] * (1 - e * e * (3 - 2 * e)) * (0.35 + 0.65 * u * u * (3 - 2 * u)) < DECK_MIN) continue;
+    }
+    const th = h * ((1 - fl) * dome + fl * (0.55 + 0.45 * Math.min(dome * 1.4, 1)) * (1 - 0.3 * q * q));
+    if (th >= MIN_TH && y <= y0 + th) return true;
   }
   return false;
 }
@@ -34728,12 +35089,12 @@ function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit, ground
     }
   }
   if (!groundHit && dy > 0.02) {
-    const t = (base - ey) / dy;
+    const by = base + (seeds.liftHere || 0), t = (by - ey) / dy;
     if (t >= AIR_NEAR && t <= AIR_REACH) {
       out.on = true;
       out.dist = t;
       out.x = ex + dx * t;
-      out.y = base;
+      out.y = by;
       out.z = ez + dz * t;
     }
   }
@@ -34897,10 +35258,10 @@ var scene = {
 var PLAIN_SKY = { sunDir: [0.55, 0.42, 0.42], sunColor: [1, 0.93, 0.8, 1.55], skyTop: [0.2, 0.38, 0.72], skyHorizon: [0.62, 0.72, 0.82], fog: [0.62, 0.72, 0.84, 11e-5] };
 var PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 var CLOUDS2 = {
-  desert: { cover: 0.08, coverK: 0.9, type: 0.42, base: 1750, thick: 650, bounce: 0.45 },
-  prairie: { cover: 0.24, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, bounce: 0.3 },
-  snow: { cover: 0.22, coverK: 0.9, type: 0.3, base: 1050, thick: 750, bounce: 0.75 },
-  plain: { cover: 0.2, coverK: 0.9, type: 0.5, base: 950, thick: 900, bounce: 0.3 }
+  desert: { cover: 0.34, coverK: 0.9, type: 0.42, base: 1275, thick: 650, bounce: 0.45, follow: [80, 300] },
+  prairie: { cover: 0.44, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, bounce: 0.3, follow: [80, 300], clock0: 1050 },
+  snow: { cover: 0.42, coverK: 0.9, type: 0.3, base: 1050, thick: 750, bounce: 0.75, follow: [300, 150], under: 340 },
+  plain: { cover: 0.36, coverK: 0.9, type: 0.5, base: 1150, thick: 900, bounce: 0.3, follow: [0, 0] }
 };
 {
   const add3 = +params.get("cloudcover") || 0;
@@ -35452,7 +35813,7 @@ function frame(t, interval) {
     );
   }
   const swordOn = input.sel === SWORD || sword.held;
-  sword.cloudBase = engine.cloudBase ?? Infinity;
+  sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
