@@ -1,6 +1,8 @@
 // The powers' new things (batch 2, notes/powers-new.md), without the game: thumbs in, brushes out.
 // Run: node tools/tests/powers2.test.mjs
-import { Powers, radiusOf, areaFor, NAMES, ABILITIES, newsLine, TORNADO, THROW, MOON, STEAM, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
+// Every ability is reached from the one pad by its gesture (game/powers.js ABILITIES, `on`): 'send' = held still
+// SEND_MS then slid; 'double' = a tap and the thumb back down at once; 'small' = the smallest size, held.
+import { Powers, radiusOf, areaFor, NAMES, ABILITIES, SEND_MS, DOUBLE_S, abilityOn, newsLine, TORNADO, THROW, FIELD, fieldLevel, STEAM, FIREBALL, FIREOUT, HOT, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, y: 3, z: 500, inWater: 0 }, aim = { x: 500, y: 3, z: 470, hit: true }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -12,9 +14,18 @@ const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ?
 const near = (a, b, e) => Math.abs(a - b) <= e;
 const step = () => { hint = P.update(1 / 30, input, player, aim, yaw, SIZE) || ''; input.cast.pressed = false; input.cast.released = false; return hint; };
 const idle = n => { for (let i = 0; i < n; i++) step(); };
-// the thumb comes down (not slid), stays `ms`, and is still down afterwards
+const on = (sel, sub) => sub ? ABILITIES[sel][sub].on : '';
+// one plain tap (two frames)
+function tap1(sel, area) { input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; step(); c.heldMs = 120; c.down = false; c.released = true; step(); }
+// the thumb comes down (not slid), stays `ms`, and is still down afterwards; `sub` is the ability wanted, by its
+// gesture: a double tap's first tap goes first; the smallest size is taken; a send needs SEND_MS still before the
+// slide that keep() then gives
 function press(sel, area, ms, sub = 0) {
-  input.sel = sel; input.area = area; input.sub = sub; const c = input.cast;
+  const g = on(sel, sub);
+  if (g === 'double') tap1(sel, area);
+  if (g === 'small') area = 0;
+  if (g === 'send') ms = Math.max(ms, SEND_MS + 50);
+  input.sel = sel; input.area = area; const c = input.cast;
   c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.dx = 0; c.dy = 0; c.mag = c.peak = 0;
   for (let t = 0; t <= ms; t += 33.3) { c.heldMs = t; step(); }
 }
@@ -24,8 +35,12 @@ function keep(ms, dir, mag = 1) {
   for (let t = 33.3; t <= ms; t += 33.3) { c.heldMs = t0 + t; step(); }
 }
 function letGo() { const c = input.cast; c.down = false; c.released = true; step(); c.hasDir = false; }
-function tap(sel, area = 0.2, sub = 0) { input.sel = sel; input.area = area; input.sub = sub; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; step(); c.heldMs = 120; c.down = false; c.released = true; step(); }
-const fresh = () => { P.reset(); brushes.fill(0); player.x = 500; player.z = 500; aim.x = 500; aim.z = 470; P.aimIs.fire = P.aimIs.water = P.aimIs.heat = 0; P.watch.fire = P.watch.water = 0; idle(2); };
+// a tap; for a 'double' ability, a double tap let go at once (that ability's quick form)
+function tap(sel, area = 0.2, sub = 0) { if (on(sel, sub) === 'double') tap1(sel, area); tap1(sel, area); }
+// a fireball: heat held still, then slid north (away from the eye) `mag` of the way and let go: it lands
+// 15 + 95 mag m beyond the hand (0.16: 30 m; 0.47: 60 m; 1: 110 m)
+function throwBall(mag, area = 0.2) { press(FIRE, area, SEND_MS + 50); keep(66, [0, 1], mag); letGo(); }
+const fresh = () => { P.reset(); brushes.fill(0); player.x = 500; player.z = 500; aim.x = 500; aim.z = 470; P.aimIs.fire = P.aimIs.water = P.aimIs.heat = 0; P.watch.fire = P.watch.water = 0; idle(20); };
 const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) if (P.fogs[k * 4 + 3] > 0) o.push({ x: P.fogs[k * 4], z: P.fogs[k * 4 + 1], r: P.fogs[k * 4 + 2], d: P.fogs[k * 4 + 3] }); return o; };
 
 // ---- the slot rule (Powers._pulse): seven slots; a tap or a ring always gets one; lasting things hold four at most
@@ -54,36 +69,43 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   check('a storm\'s gusts took the last slots, a tap the first free one', P.pulses[6].args[0] === 50 && P.pulses[5].args[0] === 51, P.pulses.map(p => p.args[0]));
   fresh(); }
 
-// ---- the abilities: every power has its own self first; nothing is reached by holding past full
-{ check('every power, and the Sword, has its own self as its first ability, and five sub-abilities at most (the arc has five places), each named in one word', ABILITIES.length === 11 && ABILITIES.every(a => a.length >= 1 && a.length <= 6 && a[0].key === '' && a.every(q => q.name && /^[A-Z][a-z]+$/.test(q.name))), ABILITIES);
-  check('the keys of a power\'s abilities differ', ABILITIES.every(a => new Set(a.map(q => q.key)).size === a.length), ABILITIES);
-  check('what is new, in one line: "New for Wind: Tornado"', newsLine(WIND) === 'New for Wind: Tornado (the + button)' && newsLine(GRAVITY) === 'New for Gravity: Throw, Hole, Moon (the + button)' && newsLine(BLOOM) === '', [newsLine(WIND), newsLine(GRAVITY), newsLine(BLOOM)]);
+// ---- the abilities and the pad's grammar: every power has its own self first; nothing is reached by holding past full
+{ check('every power, and the Sword, has its own self first, and each ability a name, a gesture and a tip', ABILITIES.length === 11 && ABILITIES.every(a => a.length >= 1 && a[0].key === '' && a.slice(1).every(q => q.name && q.tip && ['send', 'double', 'small'].includes(q.on))), ABILITIES);
+  check('the keys of a power\'s abilities differ, and no two of them share a gesture', ABILITIES.every(a => new Set(a.map(q => q.key)).size === a.length && new Set(a.slice(1).map(q => q.on)).size === a.length - 1), ABILITIES);
+  check('what is new, in one line, says how', newsLine(WIND) === 'hold, then slide: a tornado walks off' && newsLine(BLOOM) === '' && /double tap and hold: gravity fields/.test(newsLine(GRAVITY)), [newsLine(WIND), newsLine(GRAVITY), newsLine(BLOOM)]);
   fresh(); press(WIND, 0.5, 2600); keep(8000);
   check('a whirl held ten seconds is the whirl it was at two: 50 m/s, the area chosen, nothing built past full', hint === 'Whirl' && P.over === 0 && near(B(0).s, 50, 0.5) && near(B(0).r, radiusOf(0.5, WIND), 0.1) && P.sub === 0 && P.ability === '', { hint, b: B(0), over: P.over });
-  keep(600, [1, 0], 1);
-  check('... slid then: a wind, as ever (nothing is sent)', hint === 'Wind' && !P.sent && pulses().length === 0, { hint, p: pulses() });
   letGo(); idle(300);
-  fresh(); P.aimIs.fire = 0.8; press(FIRE, 0.5, 2600); keep(6000);
-  check('heat held eight seconds on burning ground: heat, and no whirl of its own', hint === 'Heat' && P.over === 0 && pulses().length === 0 && B(0).kind === 2, { hint, p: pulses() });
+  fresh(); press(WIND, 0.5, SEND_MS - 200); keep(600, [1, 0], 1);
+  check('slid at once (before SEND_MS): the power\'s own slid form, a wind, as ever; nothing is sent', hint === 'Wind' && !P.sent && P.ability === '' && pulses().length === 0, { hint, a: P.ability, p: pulses() });
   letGo(); idle(60);
-  fresh(); input.sub = 0; press(GRAVITY, 0.6, 2600); keep(1500, [0, 1], 1); letGo();
-  check('a lift let go leaves nothing behind (the moon is its own button)', pulses().length === 0, pulses());
+  fresh(); P.aimIs.fire = 0.8; press(FIRE, 0.5, 2600); keep(6000);
+  check('heat held eight seconds on burning ground: heat, and no whirl of its own', /^Heat/.test(hint) && P.over === 0 && pulses().length === 0 && B(0).kind === 2, { hint, p: pulses() });
+  letGo(); idle(60);
+  fresh(); press(GRAVITY, 0.6, 100); keep(1500, [0, 1], 1); letGo();
+  check('a lift (slid at once) let go leaves nothing behind', pulses().length === 0, pulses());
   idle(30);
-  press(GRAVITY, 0.6, 2600); keep(3000); keep(600, [1, 0], 1);
-  check('a gather built up and then slid is a pull, as ever (the throw is its own button)', hint === 'Pull' && !P.sent && pulses().length === 0, { hint, p: pulses() });
-  letGo(); idle(300);
-  press(WIND, 0.5, 600, 9);
-  check('an ability the power has not: its last one', P.sub === ABILITIES[WIND].length - 1, P.sub);
-  letGo(); idle(400); input.sub = 0;
+  fresh(); tap(GRAVITY, 0.6); idle(15); press(GRAVITY, 0.6, 400);
+  check('two taps half a second apart: two taps, not a double tap', P.ability === '' && /Gather/.test(hint), { hint, a: P.ability });
+  letGo(); idle(60);
+  fresh(); tap(FIRE, 0.6); press(GRAVITY, 0.6, 400);
+  check('a tap of one power and a press of another at once: not a double tap', P.ability === '' && /Gather/.test(hint), { hint, a: P.ability });
+  letGo(); idle(60);
+  fresh(); tap1(GRAVITY, 0.6); press(GRAVITY, 0.6, 400);
+  check('a tap and the thumb back down at once, held: the power\'s other ability (a gravity field)', P.ability === 'fields' && P.sub === abilityOn(GRAVITY, 'double') && /^Field/.test(hint), { hint, a: P.ability });
+  check('... and the first tap is taken back: no slam is left', !pulses().some(b => b.kind === 4 && b.s >= 5), pulses());
+  letGo(); idle(60);
+  fresh(); tap1(GRAVITY, 0.6); tap1(GRAVITY, 0.6); tap1(GRAVITY, 0.6); idle(2);
+  check('three quick taps: a tap, a double tap (a field), and a tap again (not a second double)', pulses().filter(b => b.kind === 4 && b.mode < 1.5 && b.s < 5).length === 1, pulses());
+  idle(30 * 31);
   fresh(); }
 
-// ---- WIND, the Tornado (its second button)
+// ---- WIND, the Tornado: a whirl held still, then slid
 { fresh(); const R = radiusOf(0.5, WIND), Rt = Math.min(R, TORNADO.most) * TORNADO.wide, whirl = () => pulses().find(b => b.kind === 1 && b.mode === 1);
-  press(WIND, 0.5, 2600, 1);
-  check('held: a tornado spins up where it is aimed, to 70 m/s, about as wide as the area chosen', hint === 'Tornado' && P.ability === 'tornado' && P.sub === 1 && B(0).kind === 1 && B(0).mode === 1 && near(B(0).s, 70, 1) && near(B(0).r, Rt, 0.1) && Rt <= 36, { hint, b: B(0), Rt });
-  check('the ring stops at full: nothing builds past it', P.over === 0 && near(P.charge, 1, 0.02), { over: P.over, ch: P.charge });
+  press(WIND, 0.5, 2600);
+  check('held still: the whirl, as ever, the ring full and no further', hint === 'Whirl' && P.ability === '' && P.over === 0 && near(P.charge, 1, 0.02), { hint, over: P.over, ch: P.charge });
   keep(600, [1, 0], 1);
-  check('slid: it leaves the hand and walks that way (east), the hand empty', hint === 'Tornado: walking' && P.sent && B(0).s === 0 && whirl() && whirl().x > 505 && near(whirl().s, 70, 1), { hint, w: whirl(), b: B(0) });
+  check('then slid: the whirl becomes a tornado, leaves the hand where it stood and walks that way (east), the hand empty', hint === 'Tornado: walking' && P.ability === 'tornado' && P.sub === 1 && P.sent && B(0).s === 0 && whirl() && whirl().x > 505 && near(whirl().s, 70, 1) && near(whirl().r, Rt, 0.1) && Rt <= 36, { hint, w: whirl(), b: B(0), Rt });
   const x1 = whirl().x; keep(1000, [0, 1], 1);
   check('... steered while the thumb stays down (north now)', whirl().z < 470 - 8 && whirl().x - x1 < 4, whirl());
   letGo(); const z1 = whirl().z; idle(60);
@@ -91,88 +113,162 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   check('the powers ask the simulation what it stands on', P.watch.on && P.watch.tag === 'tornado' && near(P.watch.x, whirl().x, 0.1), P.watch);
   idle(30 * 12);
   check('... and is gone after twelve seconds', !whirl(), pulses());
-  fresh(); press(WIND, 0.5, 300, 1); keep(300, [1, 0], 1);
-  check('slid at once: a tornado all the same, walking from the aim', hint === 'Tornado: walking' && whirl() && near(whirl().s, 70, 1), { hint, w: whirl() });
-  letGo(); idle(30 * 13);
-  fresh(); press(WIND, 0.5, 2600, 1); letGo();
-  check('let go where it stands: it stays, a thing by itself', whirl() && near(whirl().x, 500, 3) && near(whirl().s, 70, 2), whirl());
-  idle(30 * 13);
-  fresh(); tap(WIND, 0.5, 1); idle(30);
-  check('tapped: a tornado at once, walking away from the eye', whirl() && whirl().z < 470 - 3 && near(whirl().s, 70, 1) && P.tapped === -1, whirl());
-  press(WIND, 0.5, 300, 1); keep(300, [1, 0], 1);
+  fresh(); press(WIND, 0.5, 600); keep(300, [1, 0], 1); letGo(); press(WIND, 0.5, 600); keep(300, [1, 0], 1);
   check('one walks at a time', pulses().filter(b => b.kind === 1 && b.mode === 1).length === 1, pulses());
   letGo(); idle(30 * 13);
-  fresh(); press(WIND, 1, 2600, 1);
-  check('on the whole-map size it is still a tornado of its own width', B(0).r <= TORNADO.most * TORNADO.wide + 0.1 && near(B(0).x, 500, 1), B(0));
+  fresh(); press(WIND, 1, 2600); keep(200, [1, 0], 1);
+  check('on the whole-map size it is still a tornado of its own width, and starts where it is aimed', whirl() && whirl().r <= TORNADO.most * TORNADO.wide + 0.1 && near(whirl().z, 470, 3) && near(whirl().x, 500, 12), whirl());
   letGo(); idle(30 * 13);
   fresh(); }
 
-// ---- GRAVITY: the Throw, the Hole, the Moon (its buttons)
+// ---- GRAVITY: the Throw (held, then slid), the Black hole (smallest size, held), the Fields (double tap and hold)
 { fresh(); const thrown = () => pulses().find(b => b.kind === 4 && b.mode === 2), wind = () => pulses().find(b => b.kind === 1 && b.mode === 0);
-  press(GRAVITY, 0.6, 2600, 1);
-  check('Throw armed and held: a gather, and the line says how', hint === 'Gather: slide to throw' && B(0).kind === 4 && B(0).mode === 2 && P.ability === 'throw', { hint, b: B(0) });
+  press(GRAVITY, 0.6, 2600);
+  check('held still: a gather, as ever', /Gather/.test(hint) && B(0).kind === 4 && B(0).mode === 2 && P.ability === '', { hint, b: B(0) });
   keep(2000); const mt = P.might, s0 = B(0).s;
   check('... it builds as a gather does (its own might)', mt > 0.3, mt);
   keep(400, [1, 0], 1);
-  check('slid: the gather leaves the hand as it was built and flies that way, a wind of its own with it', hint === 'Throw' && P.sent && B(0).s === 0 && thrown() && near(thrown().s, s0, 3) && thrown().last >= mt - 0.01 && wind() && near(wind().s, 40, 0.5) && wind().dx > 0.99, { hint, t: thrown(), w: wind() });
+  check('then slid: the Throw: the gather leaves the hand as it was built and flies that way, a wind of its own with it', hint === 'Throw' && P.ability === 'throw' && P.sent && B(0).s === 0 && thrown() && near(thrown().s, s0, 3) && thrown().last >= mt - 0.01 && wind() && near(wind().s, 40, 0.5) && wind().dx > 0.99, { hint, t: thrown(), w: wind() });
   const x0 = thrown().x; keep(500, [1, 0], 1);
   check('... at 40 m/s', near((thrown().x - x0) / 0.5, 40, 4), thrown().x - x0);
   letGo(); idle(30 * 2);
   check('it lands: a ring of force, and nothing flies on', !thrown() && !wind() && pulses().some(b => b.kind === 15), pulses());
   idle(120);
-  fresh(); press(GRAVITY, 0.6, 300, 1); keep(300, [0, 1], 1);
-  check('slid at once: what is there is grabbed and thrown (away from the eye)', hint === 'Throw' && thrown() && thrown().last >= THROW.least - 0.01 && thrown().z < 470, { hint, t: thrown() });
-  letGo(); idle(30 * 4);
-  fresh(); tap(GRAVITY, 0.6, 1); idle(3);
-  check('tapped: the same, at once', !!thrown() && !!wind() && P.tapped === -1, pulses());
-  idle(30 * 4);
-  fresh(); press(GRAVITY, 0.05, 4000, 1);
-  check('Throw on the smallest size does not fall in on itself', !P.hole.on && hint === 'Gather: slide to throw', { hint, hole: P.hole.on });
+  fresh(); press(GRAVITY, 0.6, 100); keep(300, [0, 1], 1);
+  check('slid at once: a lift, as ever (no throw)', hint === 'Lift' && !thrown() && P.ability === '', { hint, t: thrown() });
   letGo(); idle(60);
-  // the Hole
-  fresh(); press(GRAVITY, 0.6, 400, 2);
-  check('Hole armed and held: a black hole opens where it is aimed at once, whatever the size', P.hole.on && near(P.hole.x, 500, 0.1) && near(P.hole.z, 470, 0.1) && /^Black hole/.test(hint) && B(0).s === 0, { hint, hole: { ...P.hole } });
+  fresh(); tap(GRAVITY, 0.6); idle(3);
+  check('tapped: the slam, as ever (no throw)', !thrown() && pulses().some(b => b.kind === 4 && b.mode === 1), pulses());
+  idle(60);
+  // the Black hole
+  fresh(); press(GRAVITY, 0, 400);
+  check('the smallest size, held: a black hole opens where it is aimed, at once', P.hole.on && P.ability === 'hole' && near(P.hole.x, 500, 0.1) && near(P.hole.z, 470, 0.1) && /^Black hole/.test(hint) && B(0).s === 0, { hint, a: P.ability, hole: { ...P.hole } });
   aim.x = 540; keep(2000);
-  check('... and follows the aim while the pad is held (6 m/s)', hint === 'Black hole: led' && near(P.hole.x, 512, 1.5) && P.hole.held, { hint, x: P.hole.x });
+  check('... and follows the aim while the pad is held (9 m/s)', hint === 'Black hole: led' && near(P.hole.x, 518, 1.5) && P.hole.held, { hint, x: P.hole.x });
   letGo(); const hx = P.hole.x; idle(60);
   check('let go: it stays where it is', P.hole.on && near(P.hole.x, hx, 0.01), P.hole.x);
+  idle(30 * 7);
+  check('... it lives fourteen seconds (it lived seven and a half), its heart growing to 6.5 m (it was 2.5), pulling from 320 m (it was 140)', P.hole.on && near(P.hole.eventR, 6.5, 0.01) && P.hole.reach === 320 && P.hole.deep === 20 && P.hole.life === 14, { ...P.hole });
+  { const g = P.pullAt(P.hole.x + 250, P.hole.z, [0, 0]); check('... 250 m away it pulls, hard (33 m/s2)', near(Math.hypot(g[0], g[1]), 150 * (1 - 250 / 320), 1), g); }
   idle(30 * 9);
   check('... and is gone when its time is up', !P.hole.on, P.hole);
   aim.x = 500;
-  fresh(); tap(GRAVITY, 0.6, 2);
-  check('tapped: it opens at once', P.hole.on && near(P.hole.z, 470, 0.1), { ...P.hole });
-  idle(30 * 9);
-  fresh(); input.sub = 0; press(GRAVITY, 0.05, 3000);
-  check('the gather\'s own collapse on the smallest size is as it was', P.hole.on, P.hole.on);
-  letGo(); idle(30 * 9);
-  // the Moon
-  fresh(); const moon = () => pulses().find(b => b.kind === 4 && b.mode === 0);
+  fresh(); tap(GRAVITY, 0); idle(3);
+  check('the smallest size tapped: a slam, as ever (no hole)', !P.hole.on && pulses().some(b => b.kind === 4 && b.mode === 1), { hole: P.hole.on, p: pulses() });
+  idle(60);
+  // the Fields
+  fresh(); const fields = () => pulses().filter(b => b.kind === 4 && b.mode < 1.5).sort((a, b) => a.x - b.x), fld = () => fields()[0];
+  check('the thumb chooses the level: still Light; up Light then Weightless; down Heavy then Crushing', [fieldLevel(false, 0, 0), fieldLevel(true, 1, 0.3), fieldLevel(true, 1, 0.9), fieldLevel(true, -1, 0.3), fieldLevel(true, -1, 0.9)].join() === '1,1,0,2,3', 0);
   press(GRAVITY, 0.6, 600, 3);
-  check('Moon armed and held: a patch of low gravity where it is aimed, the area chosen wide', hint === 'Moon' && moon() && near(moon().x, 500, 0.1) && near(moon().r, radiusOf(0.6, GRAVITY), 0.1) && near(moon().s, 0.75, 0.01) && moon().last === -1 && B(0).s === 0, { hint, m: moon() });
+  check('double tap and hold, still: a light field where it is aimed, the area chosen wide (the moon patch that was)', hint === 'Field: light' && fields().length === 1 && near(fld().x, 500, 0.1) && near(fld().r, radiusOf(0.6, GRAVITY), 0.1) && near(fld().s, 0.75, 0.01) && fld().mode === 0 && fld().last === -1 && B(0).s === 0, { hint, m: fields() });
+  check('... things weigh a quarter there, and their own weight beside it', near(P.weightAt(500, 470), 0.25, 0.01) && P.weightAt(500, 470 + 3 * radiusOf(0.6, GRAVITY)) === 1, P.weightAt(500, 470));
   aim.x = 520; keep(300);
-  check('... it follows the aim while held', near(moon().x, 520, 0.1), moon());
-  letGo(); idle(30 * 5);
-  check('let go: it lies there', moon() && near(moon().s, 0.75, 0.01) && hint === 'Moon', { hint, m: moon() });
-  idle(30 * 4);
-  check('... eight seconds, fading at the end', !moon(), pulses());
+  check('... it follows the aim while held', near(fld().x, 520, 0.1), fld());
+  keep(300, [0, 1], 0.9);
+  check('slid far up: weightless (a little less than nothing: what is there drifts up)', hint === 'Field: weightless' && fld().mode === 0 && near(fld().s, 1.1, 0.01) && P.weightAt(520, 470) < 0, { hint, m: fld() });
+  keep(300, [0, -1], 0.3);
+  check('slid down: heavy, twice the weight', hint === 'Field: heavy' && fld().mode === 1 && near(fld().s, 1, 0.01) && near(P.weightAt(520, 470), 2, 0.01), { hint, m: fld() });
+  keep(300, [0, -1], 0.95);
+  check('slid far down: crushing, five times', hint === 'Field: crushing' && fld().mode === 1 && near(fld().s, 4, 0.01) && near(P.weightAt(520, 470), 5, 0.01) && P.shake > 0, { hint, m: fld(), shake: P.shake });
+  letGo(); idle(30 * 20);
+  check('let go: it lies there, at the level it had, and the line under the aim is free again', fld() && near(fld().s, 4, 0.01) && hint === '', { hint, m: fld() });
+  idle(30 * 11);
+  check('... thirty seconds, fading at the end', !fld(), pulses());
   aim.x = 500;
-  fresh(); tap(GRAVITY, 0.6, 3); idle(3);
-  check('tapped: there at once', !!moon(), pulses());
-  tap(GRAVITY, 0.6, 3); idle(3);
-  check('one lies at a time', pulses().filter(b => b.kind === 4 && b.mode === 0).length === 1, pulses());
+  fresh(); tap(GRAVITY, 0.3, 3); idle(3);
+  check('a double tap let go at once: a light field at once', fields().length === 1 && near(fld().s, 0.75, 0.01), pulses());
+  aim.x = 560; press(GRAVITY, 0.3, 300, 3); keep(200, [0, -1], 0.3); letGo();
+  aim.x = 620; press(GRAVITY, 0.3, 300, 3); keep(200, [0, 1], 0.9); letGo(); idle(3);
+  check('three fields of three levels stand at once, each where it was laid', fields().length === 3 && fields().map(f => f.mode + ':' + f.s.toFixed(2)).join() === '0:0.75,1:1.00,0:1.10' && near(P.weightAt(500, 470), 0.25, 0.01) && near(P.weightAt(560, 470), 2, 0.01) && near(P.weightAt(620, 470), -0.1, 0.01), fields());
+  aim.x = 680; tap(GRAVITY, 0.3, 3); idle(3);
+  check('a fourth: the oldest gives way', fields().length === 3 && fields()[0].x === 560, fields());
+  aim.x = 562; tap(GRAVITY, 0.3, 3); idle(3);
+  check('one laid in another takes its place', fields().length === 3 && near(fields()[0].x, 562, 0.1) && fields()[0].mode === 0, fields());
+  // a whirl that goes by itself, under a field
+  fresh(); aim.x = 500; press(WIND, 0.5, 2600, 1); keep(300, [0, 1], 1); letGo(); idle(5);
+  const tw = () => pulses().find(b => b.kind === 1 && b.mode >= 0.5), tws = tw().s;
+  aim.x = tw().x; aim.z = tw().z - 2; press(GRAVITY, 0.6, 200, 3); keep(200, [0, -1], 0.95); letGo(); idle(2);
+  check('a walking tornado under a crushing field is pressed flat: it turns a fifth as fast', tw() && tw().s < tws * 0.35 && tw().s > tws * 0.1, { tws, now: tw() });
+  aim.x = 500; aim.z = 470;
   idle(30 * 9);
   fresh(); }
 
-// ---- FIRE: steam (heat held on water); it is heat meeting water, not a thing of its own button
+// ---- FIRE: steam (heat held on water); it is heat meeting water, not an ability of its own
 { fresh(); const R = radiusOf(0.5, FIRE);
   P.aimIs.water = 0.5; press(FIRE, 0.5, 2600);
   { const f = fogs();
     check('heat held on water: steam, puffs of fog just outside the heated area', hint === 'Heat: steam' && f.length >= 2 && f.every(q => Math.hypot(q.x - 500, q.z - 470) > R), { hint, f }); }
   letGo(); idle(60);
-  fresh(); P.aimIs.water = 0.5; press(FIRE, 0.5, 600); keep(1500, [1, 0], 0.3);
+  fresh(); P.aimIs.water = 0.5; press(FIRE, 0.5, 100); keep(1500, [1, 0], 0.3);
   check('weak or driven heat on water makes no steam', fogs().length === 0, fogs());
   letGo(); idle(60);
   fresh(); }
+
+// ---- FIRE: the Fireball (heat held, then slid and let go) and Fire out (double tap and hold); white heat
+{ fresh();
+  const ball = () => P.balls[0], fb = () => pulses().find(b => b.kind === 2 && b.mode === 2), bursts = () => pulses().filter(b => b.kind === 2 && b.mode === 1);
+  const fly = (most = 400) => { let top = 0, n = 0; while (P.balls.length && n++ < most) { step(); if (P.balls.length) top = Math.max(top, ball().y); } return top; };
+  check('what is new for Fire, in one line', newsLine(FIRE) === 'hold, then slide and let go: a fireball · double tap and hold: fire out', newsLine(FIRE));
+  press(FIRE, 0.5, 600); keep(100, [0, 1], 0.16);
+  check('heat held, then slid: a ball of fire at the hand; nothing on the ground is heated', hint === 'Fireball' && P.ability === 'fireball' && P.balls.length === 1 && ball().inHand && near(ball().y, 4.5, 0.01) && fb() && near(fb().s, 1, 0.01) && B(0).s === 0, { hint, a: P.ability, ball: ball(), fb: fb() });
+  const r0 = ball().burstR; keep(1500, [0, 1], 0.16);
+  check('... it stays the size the hold made it while the thumb aims', near(ball().burstR, r0, 0.01), [r0, ball().burstR]);
+  letGo();
+  check('let go: it leaves the hand, rising, the way the thumb went (north)', !ball().inHand && ball().vy > 0 && ball().vz < 0 && Math.abs(ball().vx) < 0.01, { ...ball(), p: null });
+  { const top = fly(); idle(1);
+    check('... in an arc, and bursts 30 m off (slid a sixth of the way): a burning patch there, a ring of force, a flash of heat', P.lastBurst && near(P.lastBurst.x, 500, 1) && near(P.lastBurst.z, 470, 2) && top > 5 && bursts().length === 1 && near(bursts()[0].z, P.lastBurst.z, 0.1) && bursts()[0].s > 1000 && pulses().some(b => b.kind === 15) && pulses().some(b => b.kind === 6) && !fb(), { last: P.lastBurst, top, p: pulses() }); }
+  idle(30 * 3);
+  check('... the patch burns two and a half seconds', bursts().length === 0, pulses());
+  fresh(); press(FIRE, 0.5, 2600); keep(100, [0, 1], 0.16);
+  check('heat held longer before the slide: a bigger ball', ball().burstR > r0 * 1.15 && ball().r <= FIREBALL.size[1], [r0, ball().burstR, ball().r]);
+  letGo(); fly(); idle(30 * 3);
+  fresh(); press(FIRE, 0.3, 600, 1); keep(300, [1, 0], 1); letGo(); fly();
+  check('slid to the rim: thrown the way the thumb went, as far as it goes (110 m)', P.lastBurst && near(P.lastBurst.x, 500.9 + FIREBALL.range[1], 3) && near(P.lastBurst.z, 500, 1), P.lastBurst);
+  fresh(); tap(FIRE, 0.2); idle(1);
+  check('tapped: the flame, as ever (no fireball)', P.balls.length === 0 && P.ability === '', { n: P.balls.length });
+  idle(60);
+  fresh(); throwBall(1); throwBall(1); const first = P.balls[0].no; throwBall(1); throwBall(1);
+  check('three in the air at most: a fourth makes the oldest burst where it is', P.balls.length === 3 && P.balls.every(q => q.no !== first), P.balls.map(q => q.no));
+  // what the other powers do to one in the air
+  const landing = setup => { fresh(); if (setup) setup(); throwBall(0.474); const top = fly(); return { z: P.lastBurst ? P.lastBurst.z : null, top, last: P.lastBurst }; };
+  const plain = landing(), light = landing(() => P._field(500, 470, 14, 0, 0)), heavy = landing(() => P._field(500, 470, 14, 0, 3));
+  check('thrown 60 m over plain ground: it lands there', near(plain.z, 440, 2.5), plain);
+  check('... through a weightless field on the way: it does not fall there, rises, and comes down far beyond', light.z !== null && light.z < plain.z - 6 && light.top > plain.top + 1, { plain, light });
+  check('... through a crushing field: it is dragged down, short of the mark', heavy.z !== null && heavy.z > plain.z + 8, { plain, heavy });
+  fresh(); throwBall(0.474); press(GRAVITY, 0.6, 2400);
+  check('a gather held in its way catches it: it hangs in the gather\'s still middle, burning', P.balls.length === 1 && ball().caught > 0.5 && near(ball().x, 500, 0.5) && near(ball().z, 470, 0.5) && ball().y > 2, { ...ball(), p: null });
+  letGo(); fly();
+  check('... and let go there it falls and bursts under where it hung', P.lastBurst && near(P.lastBurst.z, 470, 1.5), P.lastBurst);
+  fresh(); throwBall(0.474); press(WIND, 0.5, 1500);
+  check('a whirl held in its way takes it in: the fire is the whirl\'s (a burning patch under it, no ball)', hint === 'Whirl' && P.balls.length === 0 && P.lastBurst && P.lastBurst.whirl && bursts().length === 1 && near(bursts()[0].z, 470, 0.5), { hint, last: P.lastBurst, p: pulses() });
+  keep(300, [1, 0], 1); letGo(); idle(60);
+  { const tw = pulses().find(b => b.kind === 1 && b.mode >= 0.5), f = bursts()[0];
+    check('... then slid, the whirl walks off as a tornado and takes its fire along: a fire whirl', hint === 'Fire whirl' && tw && f && tw.x > 505 && near(f.x, tw.x, 0.6) && near(f.z, tw.z, 0.6), { hint, tw, f }); }
+  idle(30 * 9);
+  check('... for eight seconds', bursts().length === 0, pulses());
+  fresh(); P._open(500, 470, 0); throwBall(0.474); fly();
+  check('a black hole in its way swallows it: no burst', P.balls.length === 0 && P.lastBurst === null && bursts().length === 0, { last: P.lastBurst, p: pulses() });
+  fresh(); P.waterAt = () => 0.6; throwBall(0.16, 0.4); fly();
+  check('on water it bursts into steam: puffs of fog round where it came down', P.lastBurst && P.lastBurst.water && fogs().length >= 3, { last: P.lastBurst, f: fogs() });
+  P.waterAt = () => 0;
+  // Fire out
+  fresh(); throwBall(0.16, 0.3); fly();
+  throwBall(0.474, 0.3); idle(8);
+  check('(a patch burning at 470, a ball in the air on its way to 440)', bursts().length === 1 && P.balls.length === 1 && ball().z < 500 && ball().z > 455, { p: pulses(), b: P.balls.map(q => q.z) });
+  aim.z = 475; press(FIRE, 0.5, 300, 2);
+  check('double tap and hold: Fire out, its own kind of brush, twice the area chosen', hint === 'Fire out' && P.ability === 'out' && B(0).kind === 2 && B(0).mode === 3 && near(B(0).r, FIREOUT.wide * radiusOf(0.5, FIRE), 0.2) && B(0).s > 0, { hint, b: B(0) });
+  check('... the ball in the air there is gone with no burst, the patch has stopped burning, and the double tap\'s first tap lit nothing', P.balls.length === 0 && bursts().length === 0 && !fb() && !pulses().some(b => b.kind === 2 && b.mode !== 3), { p: pulses(), n: P.balls.length });
+  letGo();
+  { const o = pulses().filter(b => b.kind === 2 && b.mode === 3);
+    check('let go: it lies there four seconds more, so that nothing lights again from the embers', o.length === 1 && near(o[0].z, 475, 0.1), pulses());
+    idle(30 * 5);
+    check('... and is gone', pulses().filter(b => b.kind === 2).length === 0, pulses()); }
+  fresh(); aim.z = 470; tap(FIRE, 0.3, 2); idle(2);
+  check('a double tap let go at once: the same, at once', pulses().filter(b => b.kind === 2 && b.mode === 3).length === 1, pulses());
+  // white heat
+  fresh(); P.aimIs.heat = HOT.white + 500; press(FIRE, 0.2, 2600);
+  check('the plain heat on ground past three thousand degrees: "Heat: white hot" (the brush is the heat it always was)', hint === 'Heat: white hot' && B(0).kind === 2 && B(0).mode === 1 && P.sub === 0, { hint, b: B(0) });
+  letGo(); idle(30); fresh(); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

@@ -97,11 +97,11 @@ r = hold(3, 0.2, 4000); check('a gather at 15 m held 4 s stays a gather', r.form
   input.sel = 3; input.area = 0; const c = input.cast; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false;
   let born = -1, forms = new Set();
   for (let t = 0; t <= 3600; t += 33.3) { c.heldMs = t; forms.add(P.update(1 / 30, input, player, aim, yaw, 3072)); c.pressed = false; if (P.hole.born) born = t; }
-  check('a gather at 4 m held: a black hole after about two and a half seconds', born > 2200 && born < 2900 && P.hole.on && P.hole.x === 500 && P.hole.z === 470, { born, forms: [...forms] });
+  check('a gather at 4 m held: a black hole at once (the smallest size held is the Black hole: powers2.test.mjs)', born > 200 && born < 400 && P.hole.on && P.hole.x === 500 && P.hole.z === 470, { born, forms: [...forms] });
   c.down = false; c.released = true; P.update(1 / 30, input, player, aim, yaw, 3072); c.released = false;
   let maxPull = 0, flashed = 0, lasted = 0;
-  for (let i = 0; i < 300 && P.hole.on; i++) { P.update(1 / 30, input, player, aim, yaw, 3072); maxPull = Math.max(maxPull, P.hole.pull); flashed = Math.max(flashed, P.hole.flash); lasted++; }
-  check('... it runs its course by itself, flashes and is gone', maxPull > 0.99 && flashed > 0.9 && !P.hole.on && lasted > 150 && lasted < 260 && P.hole.pull === 0, { maxPull, flashed, lasted });
+  for (let i = 0; i < 600 && P.hole.on; i++) { P.update(1 / 30, input, player, aim, yaw, 3072); maxPull = Math.max(maxPull, P.hole.pull); flashed = Math.max(flashed, P.hole.flash); lasted++; }
+  check('... it runs its course by itself, flashes and is gone', maxPull > 0.99 && flashed > 0.9 && !P.hole.on && lasted > 350 && lasted < 480 && P.hole.pull === 0, { maxPull, flashed, lasted });
 }
 // the meter: how far the thumb has slid is how much of the power is used
 r = hold(0, 0.2, 1500, [0, 1], 0.05); check('wind, slid a hair: a breath (under 6 m/s)', r.form === 'Wind' && r.b.s > 3 && r.b.s < 6, r);

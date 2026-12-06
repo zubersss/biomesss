@@ -117,6 +117,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   // fire glows
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
+  col += vec3f(2.6, 2.0, 1.1) * smoothstep(2500.0, 9000.0, S.y);         // white-hot ground (the fire power held at full: sim.js, the heat's ceiling)
 
   // air in between, and the clouds
   let dist = distance(F.cam.xyz, v.world);

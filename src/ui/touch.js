@@ -6,16 +6,12 @@
 //                bottom to 50 m at the top (the wind's and the storm's go up to the whole map); the big pad casts it. Tap the pad
 //                for the quick form, hold for the form that grows, and slide the thumb while holding to send it
 //                that way (up is away from you; for gravity up is up; time slid toward you runs backward).
-//   Abilities  : every power is used from its one button, as ever. One more round button sits over the powers'
-//                arc: the SUB-ABILITIES button of what is chosen (its colour, a plus; dim for a power that has none
-//                yet: game/powers.js ABILITIES). Pressed, the power buttons give their places to THAT power's
-//                sub-abilities (a picture and a one-word name each) and the first is armed; tap another to arm it;
-//                the same pad casts whichever is armed. The button itself now reads "Regular": pressing it is the
-//                one way back to the power buttons, with the same power chosen as its plain self (the page and
-//                Sword buttons are away meanwhile). The owner: "once you click sub abilities it should replace the
-//                regular powers with the sub abilities while still using the singular pad ... to go back to
-//                regular you just click regular". The Sword's sub-abilities hang on the same button (its row of
-//                ABILITIES; `sub` is what its code reads).
+//   Abilities  : every power is used from its one button, and EVERY ability of it from the one pad, by how the
+//                pad is used (game/powers.js ABILITIES and GESTURES: hold still then slide, double tap and hold,
+//                the smallest size held). The owner, 2026-12-06: "just keep it how it was before hand with the
+//                master control being the one that does all the abilities". (A sub-abilities button that swapped
+//                the power buttons for a power's abilities was built and published in build 894, then withdrawn:
+//                its element is kept hidden and `sub` stays 0, so nothing that reads them changes.)
 //   Jump       : its own button beside the pad.
 //   Fly        : the round button beside the jump button: tap to take off, tap again to stop flying (it is lit
 //                while flying). In flight the stick flies where the camera looks and the jump button held rises.
@@ -56,7 +52,9 @@ const ICONS = {
   tornado: '<path d="M3 4.500h18M5 8.500h14M7.500 12.500h10M10 16.500h6M12 20.500h3" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round"/>',
   throw: '<circle cx="7.500" cy="16.500" r="4.200" fill="currentColor"/><path d="M13 11l7.500-7M20.500 4h-5.500M20.500 4v5.500" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/>',
   hole: '<circle cx="12" cy="12" r="4.600" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="3.800" transform="rotate(-22 12 12)" fill="none" stroke="currentColor" stroke-width="1.900"/>',
-  moon: '<path d="M15.500 2.800a9.400 9.400 0 1 0 5.700 14.400A8 8 0 0 1 15.500 2.800z" fill="currentColor"/>',
+  fireball: '<circle cx="15.500" cy="8.500" r="5" fill="currentColor"/><path d="M11 13L4 20M8.500 9.500L3 15M14.500 15.500L9.500 20.500" fill="none" stroke="currentColor" stroke-width="2.100" stroke-linecap="round"/>',
+  out: '<path d="M12 3.500c0.800 3.200 4.800 5 4.800 9.500a4.800 4.800 0 0 1-9.600 0c0-2.300 1.500-3.100 2-5C10.600 9.700 11.600 6.500 12 3.500z" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linejoin="round"/><path d="M4.500 4.500l15 15" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round"/>',
+  fields: '<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.700" stroke-dasharray="3.200 2.400"/><path d="M12 5.500v13M8.300 9l3.700-3.700L15.700 9M8.300 15l3.700 3.700 3.700-3.700" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>',
   // the Sword: a straight blade at 45 degrees with a guard
   sword: '<path d="M20 4L9.500 14.500M20 4l-1 4.200M20 4l-4.200 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6.500 12.500l5 5M8.300 15.700L4 20" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
   // its abilities: one line (a blade over a single straight cut), crescent (a level arc with a blade), flying sword (a
@@ -201,7 +199,8 @@ export class TouchControls {
     // the sub-abilities button: over the top of the arc, between the page button and the slider (clear of the arc's
     // buttons by 10 px and more at the smallest scale, and of the slider's touch strip): the thumb finds it where the
     // arc ends, and a thumb casting on the pad is nowhere near it
-    { const a = 260 * Math.PI / 180, rr = 147 * s; place(this.elMore, px + Math.cos(a) * rr, py + Math.sin(a) * rr, 18 * s, 'more'); }
+    // (withdrawn: see Abilities at the top. It is not placed, so it can never be touched, and is hidden.)
+    if (this.elMore.style) this.elMore.style.display = 'none';
     // (the one-word names on the sub-abilities' buttons and on "Regular": sized with the buttons)
     if (this.root.style && this.root.style.setProperty) this.root.style.setProperty('--subfont', (5.8 * s).toFixed(1) + 'px');
     const jx = px - rPad - 16 * s - rJ;
@@ -235,6 +234,7 @@ export class TouchControls {
   // power chosen as its plain self. Refused while a cast is held, and for an ability the power has not.
   setSub(k) {
     const list = ABILITIES[this.sel];
+    if (k > 0) return false;                 // (the button is withdrawn: the pad reaches every ability; see Abilities at the top)
     if (this.cast.down || !list || k < 0 || k >= list.length) return false;
     if (k === this.sub) return true;
     if ((k > 0) !== (this.sub > 0)) this._swapped();
@@ -562,7 +562,6 @@ export class TouchControls {
     if ('wasd'.includes(k) || k === 'shift' || k === 'c') this._keyMoves();
     else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
     else if (k === 'g') { if (down && !this.sub) this.setSword(!this.sword); }
-    else if (k === 'q') { if (down) this.toggleSubs(); }
     else if (k >= '1' && k <= '5') { if (down) { if (this.sub) this.setSub(+k); else if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
     else if (k === 'tab' || k === 'p') { if (down && !this.sub) { if (this.sword) this.setAbility(SWORD_KEPT.findIndex(q => q[0] !== this.realm || q[1] !== this.ability)); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }

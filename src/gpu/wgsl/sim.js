@@ -1066,6 +1066,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 22.0)); }
   // a whirl carries what is in its air up its column
   if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
+  // (gravity made heavy presses it down, a whirl's column too: under twice the weight nothing hangs higher than
+  // 6 m, under five times 1 m)
+  if (g0 > 1.5) { loft = min(loft, 24.0 / (g0 * g0)); }
   // the middle of a gather held a while bears up what is in its air (dust, snow, leaves, the water it draws up);
   // let go, it all comes down where it hung
   let gc = gatherCore(cellPos(p));
@@ -1317,7 +1320,31 @@ fn groundCell(id : vec3u) -> u32 {
     let b = U.brushes[i];
     // (the water power's pour or surge near by: for the water that wears bare ground away, below)
     if (b.p.w == 3.0) { pourNear = max(pourNear, areaOf(strokeDist(b, q), min(b.p.z, 300.0) + 90.0)); }
-    if (b.p.w == 2.0) { let f = areaOf(strokeDist(b, q), b.p.z); T += b.d.z * dt * f; char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0); }
+    if (b.p.w == 2.0) {
+      let d2 = strokeDist(b, q);
+      if (b.d.w > 2.5) {
+        // FIRE OUT (powers.js FIREOUT, mode 3): every flame under it goes out at once, and every hot spot cools
+        let f = areaOf(d2, b.p.z);
+        fire = max(fire - fire * f * min(dt * 14.0, 1.0), 0.0);
+        T = mix(T, min(T, Tamb + 25.0), f * min(dt * 7.0, 1.0));
+      } else if (b.d.w > 1.5) {
+        // a FIREBALL in the air (powers.js FIREBALL, mode 2): it heats the ground only where it skims it (its
+        // strength above 1 says how much)
+        T += max(b.d.z - 1.0, 0.0) * dt * areaOf(d2, b.p.z * 2.0);
+      } else if (b.d.w > 0.5) {
+        // the heat that is HELD (and the patch a fireball leaves burning): it may go on up to the new ceiling, and
+        // past the old one it takes better (ground that glows soaks it up), so that held at the full on a small area
+        // it gets to the top in six or seven seconds, against the cooling
+        let f = areaOf(d2, b.p.z); T += b.d.z * dt * f * (1.0 + 0.6 * smoothstep(1200.0, 3000.0, T)); char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0);
+        // WHITE HEAT is felt from afar: heat held hard on a small area (more than 1200 degrees a second) warms what
+        // stands round it out to three times as far: at the full, enough to set dry grass, trees and houses
+        // alight two areas away
+        T += max(b.d.z - 1200.0, 0.0) * 0.1 * dt * areaOf(d2, b.p.z * 3.0) * (1.0 - covered);
+      } else {
+        // a tapped flame: as hot as it ever got, no hotter (the old ceiling is its own now)
+        let f = areaOf(d2, b.p.z); T = max(T, min(T + b.d.z * dt * f, 1600.0)); char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0);
+      }
+    }
     // the ice power: deep cold over its area, and no fire lives in it
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
@@ -1340,7 +1367,8 @@ fn groundCell(id : vec3u) -> u32 {
   if (newer > 0.0) {
     // a bolt of lightning: a few thousand degrees for a moment (it sets alight, fuses sand to glass, boils water)
     let st = strikeAt(q);
-    T += st * 26000.0 * dt; char = min(char + st * dt * 3.0 * (1.0 - covered), 1.0);
+    // (as far as the old ceiling of 1600 degrees and no further: the new one is the fire power's)
+    T = max(T, min(T + st * 26000.0 * dt, 1600.0)); char = min(char + st * dt * 3.0 * (1.0 - covered), 1.0);
     if (st > 0.0) {
       fire = max(fire, min(st, 1.0) * smoothstep(0.1, 0.4, canopy) * (1.0 - covered));
       canopy = max(canopy - canopy * min(st * dt * 3.0, 1.0), 0.0);
@@ -1374,7 +1402,11 @@ fn groundCell(id : vec3u) -> u32 {
       if (kin > 0.0) { let sx = textureLoad(tS, clamp(pout, vec2i(0), m), 0); T = mix(T, sx.y, 0.5 * kin); }
     }
   }
-  T = clamp(T, -60.0, 1600.0);
+  // (the owner: "make it get 10x hotter": the ground may reach 16 000 degrees; it could reach 1600. The fire power
+  // held at full on a small area gets there in some ten seconds; a bolt of lightning and a tapped flame stop at
+  // 1600 as before. Ground that hot is dry at once, any sand on it is glass, it glows white (the terrain's shader),
+  // drives the air up hard (the wind's stage) and takes a quarter of a minute to stop glowing.)
+  T = clamp(T, -60.0, 16000.0);
   // sand that gets hot enough while dry fuses to glass
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
 
@@ -1441,7 +1473,7 @@ fn groundCell(id : vec3u) -> u32 {
     let rip = holeRip(q) * dt * 1.1;
     taken = min(taken + rip, 1.0);
     canopy = max(canopy - rip, 0.0); fuel = max(fuel - rip * 0.7, 0.0); fire = max(fire - rip * 2.0, 0.0);
-    let bowl = 1.0 - smoothstep(0.0, 25.3, dh);          // (the hole it leaves is some 25 m across at the top, however far it pulled from)
+    let bowl = 1.0 - smoothstep(0.0, 45.0, dh);          // (the hole it leaves is some 45 m across at the top, however far it pulled from)
     down = max(down, U.extra[1].w * bowl * bowl * U.extra[1].z);
   }
   // growth stands flattened plants up again and brings back trees the black hole tore out; cracks close over
@@ -1559,7 +1591,8 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let gT = vec2f(textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0).y,
                  textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
-  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0), 0.2);
+  // (over white-hot ground harder still: up to 26 m/s)
+  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2);
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
@@ -1773,6 +1806,49 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   return o;
 }
 
+// What a gather does to what flies, beyond what it does to the ground and the air: over TWICE its reach (the
+// ground's: gatherReach) the particles are drawn toward its middle, faster the nearer, turning as they come.
+// xy: that velocity, m/s; z: how hard it draws here (nought at the edge of that reach, about 1 near the middle of one
+// at first strength, 2.2 for one held to the full): how thickly they are born; w: in its still middle, how high (m)
+// what arrives hangs: a ball that turns over the heap. (The owner: "I want the gather to gather more particles to
+// have a stronger pull so have it effect more particles around it".) Only the particles read this: the sand, the
+// water and the air are drawn as before (their bounds are the glitch-mountain guards, notes/gather.md).
+// A black hole draws them likewise over three quarters of its own reach, and harder (z up to 2.6; no ball).
+fn gatherDraw(q : vec2f) -> vec4f {
+  var o = vec4f(0.0);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+    let r = b.p.xy - q; let d = length(r); let far = gatherReach(b) * 2.0;
+    if (d >= far) { continue; }
+    let m = clamp(b.e.w, 0.0, 1.0); let rn = r / max(d, 0.5); let k = 1.0 - d / far;
+    let s = clamp(b.d.z / 34.0, 0.0, 2.2);
+    let mid = 1.0 - smoothstep(0.1, 0.5, d / max(b.p.z, 0.5));       // (the still middle, as gatherCore has it)
+    let turn = vec2f(rn.y, -rn.x) * (0.5 + 0.2 * m) * (1.0 - 0.5 * mid);
+    o = vec4f(o.xy + (rn * (1.0 - mid) + turn) * (8.0 + 24.0 * k * k) * s, max(o.z, s * (0.3 + 0.7 * k)), max(o.w, mid * clamp(b.p.z * 0.5, 3.0, 16.0)));
+  }
+  let bh = U.extra[0];
+  if (bh.w > 0.0) {
+    let r = bh.xy - q; let d = length(r); let far = bh.z * 0.75;
+    if (d < far) {
+      let rn = r / max(d, 0.5); let k = 1.0 - d / far;
+      o = vec4f(o.xy + (rn + vec2f(rn.y, -rn.x) * 0.6) * (10.0 + 30.0 * k * k) * bh.w, max(o.z, 2.6 * bh.w * (0.3 + 0.7 * k)), o.w);
+    }
+  }
+  return o;
+}
+// A gravity FIELD's doing on what flies (powers.js FIELD; a slam's too, for its second): how much heavier (above
+// nought) or lighter (below) the brushes of gravity made heavier or lighter make this spot, in g.
+fn fieldAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w > 1.5 || b.d.z <= 0.0) { continue; }
+    o += select(-b.d.z, b.d.z, b.d.w > 0.5) * areaOf(distance(q, b.p.xy), b.p.z);
+  }
+  return o;
+}
+
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }
@@ -1789,8 +1865,46 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     var centre = cam.xz + U.camDir.xz * 26.0; var radius = 64.0;
     if (nearby) { centre = cam.xz + U.camDir.xz * 6.0; radius = 26.0; }
     let ang = r1 * 6.2832;
-    let q = centre + vec2f(cos(ang), sin(ang)) * sqrt(r2) * radius;
+    var q = centre + vec2f(cos(ang), sin(ang)) * sqrt(r2) * radius;
+    // While a gather is held (or flies, thrown) or a black hole is open, most of the dead small particles look for
+    // their place round IT and not round the eye: anywhere within twice a gather's reach (three quarters of a
+    // black hole's), thicker toward its middle. (Before, they drew only what was born in the eye's own circle, and
+    // thinly: see the cap below.) gAt: such a look; gMid: its middle.
+    var gAt = false; var gMid = vec2f(0.0); var gFar = 0.0;
+    if (i >= ${BIG_POOL}u && r6 >= 0.3) {
+      if (U.extra[0].w > 0.0) { gMid = U.extra[0].xy; gFar = U.extra[0].z * 0.75; gAt = true; }
+      else if (U.sun.w > 1.5) {
+        for (var k = 0; k < 8; k++) {
+          let b = U.brushes[k];
+          if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+          gMid = b.p.xy; gFar = gatherReach(b) * 2.0; gAt = true; break;
+        }
+      }
+      if (gAt) { q = gMid + vec2f(cos(ang), sin(ang)) * (0.04 + 0.96 * r2) * gFar; }
+    }
     pt.life = 0.0; pt.kind = 0.0;
+    // A FIREBALL (powers.js FIREBALL: a heat brush of mode 2 whose height is the ball's): a few of the dead small
+    // particles are born IN it, as flames, and one in eight as a spark it sheds. It flies on and they stay behind
+    // for their moment, so it draws a tail of fire; the bigger the ball, the more of them.
+    if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.3 && r6 < 0.32) {
+      let k0 = i32(r5 * 8.0);
+      for (var kk = 0; kk < 8; kk++) {
+        let b = U.brushes[(k0 + kk) % 8];
+        if (b.p.w != 2.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+        if (r3 < (0.03 + 0.022 * b.p.z * b.p.z) * U.rainAt.z) {
+          let az = r1 * 6.2832; let cz = r2 * 2.0 - 1.0; let sz = sqrt(max(1.0 - cz * cz, 0.0));
+          let dir3 = vec3f(cos(az) * sz, cz, sin(az) * sz);
+          let spark = (r6 - 0.3) < 0.0025;
+          pt.pos = vec3f(b.p.x, b.e.z, b.p.y) + dir3 * b.p.z * sqrt(r4);
+          pt.vel = dir3 * select(1.2, 5.0, spark) + vec3f(0.0, select(0.8, 2.0, spark), 0.0);
+          pt.life = select(0.45 + 0.55 * r5, 1.2 + 1.6 * r5, spark);
+          pt.kind = select(8.0, 5.0, spark) + r5 * 0.98;
+          parts[i] = pt;
+          return;
+        }
+        break;
+      }
+    }
     if (q.x > 0.0 && q.y > 0.0 && q.x < size && q.y < size) {
       let uv = q / size;
       let a = textureSampleLevel(tA, sLin, uv, 0.0);
@@ -1807,7 +1921,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
       var windy = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
-      var sparks = 0.0; var dusty = 0.0; var motes = 0.0; var glints = 0.0;
+      var sparks = 0.0; var dusty = 0.0; var motes = 0.0; var glints = 0.0; var snuff = 0.0;
       // heavy gravity throws up dust (most at its rim); the black hole tears loose whatever is round it
       let hvy = heavyAt(q);
       let bh = U.extra[0];
@@ -1825,7 +1939,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
-        else if (b.p.w == 2.0) { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; }      // (a touch of heat makes no flames: it only warms)
+        // (Fire out makes no flames: it ends them; and a fireball's are its own, born in the air: see above)
+        else if (b.p.w == 2.0) { if (b.d.w > 2.5) { snuff += f; } else { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; } }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
         else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
@@ -1843,13 +1958,15 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
       let blades = grassHere * (max(length(wnd.xy) - 15.0, 0.0) * 0.06 + max(dragP - 45.0, 0.0) * 0.03);
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
+      var gd = vec4f(0.0); if (gAt) { gd = gatherDraw(q); }
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
         let gale = smoothstep(13.0, 30.0, length(wnd.xy));
         w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; 
         // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
-        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07) * gate;
+        // (and from what Fire out has just put out: the charred ground under it smokes while it lies there)
+        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07 + snuff * smoothstep(0.03, 0.3, xx.x) * 0.5) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
         w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
       } else {
@@ -1863,6 +1980,18 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
         // hidden under one pale sheet: there, a mote of dust or powder is born at most once in some eighty steps,
         // and they are seen as streaks running in. Not in the still middle, where the ball of it hangs.)
         if (dragP > 1.0) { w[1] = min(w[1], 0.012); w[2] = min(w[2], 0.02); }
+        // ... but the looks a gather (or a black hole) called for are born far more thickly, and along three arms
+        // that turn about its middle and wind in, so that they are seen as streams running in from all round and not
+        // as a sheet: dust off dry ground, powder off cold ground, leaves from under trees and out of the air
+        if (gAt) {
+          let rel = q - gMid;
+          let arm = smoothstep(0.2, 0.9, sin(atan2(rel.y, rel.x) * 3.0 + length(rel) * 0.07 - time * 1.4));
+          let g = gd.z * (0.04 + 0.96 * arm) * few;
+          w[1] = max(w[1], g * 0.014 * (1.0 - onWater) * (1.0 - cold)); w[2] = max(w[2], g * 0.014 * (1.0 - onWater) * cold);
+          w[3] += g * 0.008 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
+          // (blades off the grass, where it stands)
+          if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
+        }
         w[12] = (sparks + motes + glints) * few;
         if (i >= 20000u) { w[15] = blades * few; }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
@@ -1883,7 +2012,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
             w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
         }
-        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3) * onWater) * few; }
+        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few; }
       }
       var total = 0.0;
       for (var k = 1; k < 16; k++) { total += w[k]; }
@@ -1918,6 +2047,8 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
           default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
+        // (born of a gather or a black hole: already on its way in, a little off the ground, and living long enough to arrive)
+        if (gAt && gd.z > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 15)) { hgt += r4 * r4 * 4.0; life = max(life, 2.6 + 2.4 * r1); v = vec3f(gd.x, 0.8 + 2.5 * r5, gd.y); }
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
@@ -1983,7 +2114,13 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   // embers and light things are drawn up it, and it bends over down wind as it climbs
   if (kind == 5 || kind == 8 || kind == 9 || kind == 10 || kind == 3 || kind == 11 || kind == 15) {
     let Tg = textureSampleLevel(tS, sLin, uv, 0.0).y;
-    if (Tg > 90.0) { want.y += clamp((Tg - 90.0) * select(0.012, 0.005, kind == 8), 0.0, select(11.0, 4.0, kind == 8)) * exp(-max(hag, 0.0) / 30.0); }
+    // (over white-hot ground the plume is twice as strong)
+    if (Tg > 90.0) { want.y += (clamp((Tg - 90.0) * select(0.012, 0.005, kind == 8), 0.0, select(11.0, 4.0, kind == 8)) + clamp((Tg - 2500.0) * 0.002, 0.0, 12.0)) * exp(-max(hag, 0.0) / 30.0); }
+  }
+  // FIRE OUT: no flame and no ember lives in it
+  var snuffed = false;
+  if (kind == 5 || kind == 8) {
+    for (var k = 0; k < 8; k++) { let b = U.brushes[k]; if (b.p.w == 2.0 && b.d.w > 2.5 && b.d.z > 0.0 && distance(q, b.p.xy) < b.p.z * 0.9) { snuffed = true; } }
   }
   // a ring of force throws what flies outward and up
   if (U.more.y > 0.0) { let sk = shockAt(q); want += vec3f(sk.x * 16.0, length(sk.xy) * 2.5, sk.y * 16.0); }
@@ -1991,7 +2128,18 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   want += vec3f(gr.y, 0.0, gr.w) * 0.45;
   // in the middle of a gather that has been held a while, what flies is borne up to where the gathered mass hangs
   // (and sinks back to it from above): a ball of dust, leaves and spray over the heap
-  if (U.sun.w > 1.5) { let gc = gatherCore(q); if (gc.y > 0.0) { want.y += clamp((gc.y * (0.5 + 0.5 * own) - hag) * 1.5, -3.0, 7.0) + pullDown; } }
+  // (and it draws what flies in from twice as far as it draws the ground, turning as it comes: gatherDraw; in the
+  // middle what arrives hangs from the first, as a ball of its own, and ages a third as fast: the ball grows dense)
+  var age = 1.0;
+  if (U.sun.w > 1.5) {
+    let gd = gatherDraw(q); let gc = gatherCore(q);
+    want += vec3f(gd.x, 0.0, gd.y);
+    let hang = max(gc.y * (0.5 + 0.5 * own), gd.w * (0.3 + 0.7 * own));
+    if (hang > 0.0) { want.y += clamp((hang - hag) * 1.5, -3.0, 7.0) + pullDown; age = 0.34; }
+  }
+  // a gravity field: made heavy, what flies is dragged down out of the air (twice the weight: 7 m/s; five times:
+  // 28); made light, it rises a little and hangs
+  if (U.sun.w > 0.5) { let fl = fieldAt(q); want.y -= select(fl * 1.8, fl * 7.0, fl > 0.0); }
   if (wh.w > 0.0) { drag = max(drag, 5.0); }
   // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
   var gone = false;
@@ -2017,7 +2165,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
   if (kind == 11 || kind == 3) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < select(6.0, 14.0, kind == 3); }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dtp - G0 * max(gr.x, 0.0) * dtp * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dtp;
-  var life = pt.life - dtp;
+  var life = pt.life - dtp * age;
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
   if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
@@ -2027,7 +2175,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     let pa = portalPass(pt.pos, pos, v, 0.0); let pb = portalPass(pt.pos, pos, v, 1.0);
     if (pa.w > 0.5) { pos = pa.xyz; v = portalTurn(v, 0.0); } else if (pb.w > 0.5) { pos = pb.xyz; v = portalTurn(v, 1.0); }
   }
-  if (gone) { life = 0.0; }
+  if (gone || snuffed) { life = 0.0; }
   if (burntUp) { life = min(life, 0.25); }
   if (pos.y < sf.x + 0.02) {
     if (kind == 3 || kind == 11 || kind == 15) {      // a leaf, a petal or a blade lies where it lands, drifts on water, and is picked up again by a strong wind

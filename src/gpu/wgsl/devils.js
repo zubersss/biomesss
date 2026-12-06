@@ -72,7 +72,7 @@ const SPAN = 7.0;                              // the card is this many radii of
   // what falls in: streaks that wind inward, faster nearer
   let n = textureSample(tNoise, sTri, vec2f(ang * 0.4775 + t * 0.35 + 1.4 / max(r, 0.3), log(max(r, 0.2)) * 0.55 - t * 0.5));
   let disc = (1.0 - smoothstep(1.05, 4.6, r)) * smoothstep(1.0, 1.25, r);
-  let glow = disc * (0.25 + 1.6 * n.r * n.g) * pull;
+  let glow = disc * (0.4 + 2.6 * n.r * n.g) * pull;
   let ring = exp(-pow((r - 1.12) / 0.07, 2.0)) * pull;
   var col = vec3f(4.2, 2.0, 0.7) * glow * (1.0 - smoothstep(1.2, 4.0, r) * 0.6) + vec3f(1.0, 0.5, 1.6) * glow * smoothstep(1.6, 4.4, r) + vec3f(9.0, 7.5, 6.0) * ring;
   col += vec3f(10.0, 9.0, 12.0) * flash * exp(-r * 0.6);

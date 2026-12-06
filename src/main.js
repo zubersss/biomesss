@@ -84,10 +84,10 @@ const sword = powers.sword;
 // the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
 const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
 let dashWas = false;
-// What is new for a power, in one line (game/powers.js newsLine: the names on its buttons, "New for Wind: Tornado"),
+// What is new for a power, in one line (game/powers.js newsLine: how the pad reaches each ability, "hold, then slide: a tornado walks off"),
 // said the first time the power is chosen or cast in a visit to the page, and never during a benchmark. '' if there
 // is nothing to say now.
-const newsTold = new Set(); let newsSel = -1, newsSub = 0;
+const newsTold = new Set(); let newsSel = -1;
 function newsFor(sel) {
   if (newsTold.has(sel)) return '';
   newsTold.add(sel); return newsLine(sel);
@@ -100,6 +100,13 @@ const sound = new Sound();
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
 powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out); out[0] = world.wind[0]; out[1] = world.wind[1]; return out; };
+// (and the water standing at a spot, m, as the simulation last reported it, coarsely: for what the powers carry
+// through the air and bring down somewhere: a fireball on a pond bursts into steam)
+powers.waterAt = (x, z) => {
+  const s = engine && engine.sim; if (!s || !s.coverWater || !s.map) return 0;
+  const nw = s.coverN, c = s.map.cell * (s.n / nw);
+  return s.coverWater[Math.max(0, Math.min(nw - 1, Math.floor(z / c))) * nw + Math.max(0, Math.min(nw - 1, Math.floor(x / c)))] || 0;
+};
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
 let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
@@ -426,7 +433,7 @@ function updateWhirls(dt) {
   // the black hole, for the simulation (x, z, reach, pull | radius of no return, height, how far through, depth it leaves)
   // and for the picture (x, y, z, pull | radius of no return, reach, how far through, its last flash)
   const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
-  wh[0] = h.x; wh[1] = h.z; wh[2] = h.reach; wh[3] = h.pull; wh[4] = h.eventR; wh[5] = h.y; wh[6] = Math.min(1, h.age / 7.5); wh[7] = h.deep;
+  wh[0] = h.x; wh[1] = h.z; wh[2] = h.reach; wh[3] = h.pull; wh[4] = h.eventR; wh[5] = h.y; wh[6] = Math.min(1, h.age / (h.life || 7.5)); wh[7] = h.deep;
   sh[0] = h.x; sh[1] = h.y; sh[2] = h.z; sh[3] = h.pull; sh[4] = h.eventR; sh[5] = h.reach; sh[6] = wh[6]; sh[7] = h.flash;
 }
 
@@ -583,20 +590,16 @@ function frame(t, interval) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
       shell.toast('Sword · ' + ABILITY_NAMES[R - 1][A] + ' · ' + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? ' — ' + SWORD_HINTS[R - 1][A] : ''), swordHints[u] < 3 ? 4200 : 1400);
     } else {
-      // (a power just chosen says in one line what is new for it: see newsFor; an ability just armed, how it is cast)
-      const sub = input.sub | 0, ab = (ABILITIES[input.sel] || [])[sub], armed = sub > 0 && ab && (input.sel !== newsSel || sub !== newsSub);
+      // (a power just chosen says in one line what is new for it, and how the pad reaches it: see newsFor)
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : '';
-      if (armed && !bench) shell.toast(NAMES[input.sel] + ' · ' + ab.name + ' — ' + ab.how, 4200);
-      else shell.toast(NAMES[input.sel] + (sub > 0 && ab ? ' · ' + ab.name : '') + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
-      newsSub = sub;
+      shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
     }
     newsSel = input.sel;
   }
   // (and a power cast without having been chosen in this visit, as the one the game opens with: at its first press)
   else if (input.cast.pressed && input.sel !== SWORD && !bench) { const tip = newsFor(input.sel); if (tip) shell.toast(NAMES[input.sel] + ' — ' + tip, 5200); }
-  // (the line under the aim: what is being cast; with nothing cast, the sub-ability that is armed)
-  const armedNow = !hint && input.sel !== SWORD && (input.sub | 0) > 0 && !bench ? (ABILITIES[input.sel] || [])[input.sub | 0] : null;
-  const said = armedNow ? armedNow.name : hint;
+  // (the line under the aim: what is being cast, the ability a gesture reached by its own name)
+  const said = hint;
   if (said !== lastSaid) { lastSaid = said; shell.hint(said); }
   if (hint !== lastHint) { lastHint = hint; if (hint && !seenForms.has(hint)) { seenForms.add(hint); events.mark('first use: ' + hint); } }
   world.sky.rainCall = powers.sky.rain; world.sky.rainX = powers.sky.rainX; world.sky.rainZ = powers.sky.rainZ; world.sky.rainRadius = powers.sky.radius || 90;
