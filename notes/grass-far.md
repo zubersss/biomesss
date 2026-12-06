@@ -110,7 +110,7 @@ it in 'pass: picture' and in the "Costs" benchmark's 'flowers and grass squares'
 - ground-lowest-knob-before-after.jpg, ground-full-knob-before-after.jpg: from the ground (build 575 above, now below).
 - 12m-lowest-knob-before-after.jpg, 40m-lowest-knob-before-after.jpg: low flights.
 - burnt-and-mown-from-14m.jpg, gale-from-14m.jpg: a fire's patch and a mown one (right of it) stand bare; a gale.
-- pond-ground.jpg (none in the water), desert-bloom.jpg (where Bloom grew it, before the cliff rule),
+- pond-ground.jpg (none in the water), desert-bloom.jpg (where Bloom grew it; the mesa's face kept clear),
   village-60m.jpg (fields and yards kept clear).
 
 ## Not proven on the phone
