@@ -106,7 +106,9 @@ export class Sound {
     this._g('steam', Math.min(0.3, s.boil * 0.8));
     // the powers while held
     const h = s.held;
-    this._g('pWind', h[0] > 0 ? 0.15 + 0.35 * h[0] : 0, 0.08); this._f('pWind', 500 + 900 * h[0]);
+    // (s.over 0..1: a whirl held on into a tornado: its roar drops in pitch and swells)
+    const ov = s.over || 0;
+    this._g('pWind', h[0] > 0 ? 0.15 + 0.35 * h[0] + 0.25 * ov : 0, 0.08); this._f('pWind', (500 + 900 * h[0]) * (1 - 0.55 * ov));
     this._g('pFire', h[1] > 0 ? 0.08 + 0.14 * h[1] : 0, 0.08);
     this._g('pWater', h[2] > 0 ? 0.12 + 0.28 * h[2] : 0, 0.08); this._f('pWater', 600 + 500 * h[2]);
     const t = this.ctx.currentTime;

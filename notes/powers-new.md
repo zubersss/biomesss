@@ -37,3 +37,36 @@ brush numbers; slid at once against slid after building). In the world: `tools/t
 
 ## The lines the player is shown (copy these to the owner)
 
+- Wind: "Whirl: keep holding past full for a tornado, then slide your thumb to send it walking"
+
+## Wind: the tornado, and sending it
+
+**The line**: "Whirl: keep holding past full for a tornado, then slide your thumb to send it walking".
+
+**How**: choose Wind, hold the thumb still (a whirl, as ever). Keep holding once the meter is full: over four
+seconds more it builds into a tornado (the meter runs on to 220 %, the line under the aim says "Tornado", then
+"Tornado: full"). Then slide the thumb: it leaves the hand and walks the way the thumb went ("Tornado: sent"), slow
+if the thumb is barely slid (5 m/s), fast at the rim (14 m/s), and it turns with the thumb for as long as the thumb
+stays down. Lift the thumb and it walks on by itself. Not over the whole map (a whirl there is a storm already), and
+not for a whirl aimed at the clouds.
+
+**What is seen**: the whirl's column grows 1.6 times as wide and as tall (a 26 m whirl's funnel goes from 68 m to
+108 m) and turns at up to 70 m/s instead of 50: it tears up more grass and leaves, lifts more sand and water, lays
+trees over further; its roar drops in pitch and swells. Sent, it crosses the land for twelve seconds (some 170 m at
+the full pace), fading over its last three. Over water it is a waterspout, over fire a fire whirl, wherever it
+walks (the simulation is now asked what the walking whirl stands on; before, only what lay at the aim was known).
+
+**What it leaves**: what a whirl leaves, along a path: flattened and torn grass, sand and snow moved, a pond it
+crossed lowered and the ground down its path wet where the spout rained out, fire carried along. One walks at a
+time (a second one sent ends the first). Let go where it stands instead of sent, a tornado lasts up to twelve
+seconds (a whirl: six) and drifts with the wind as a whirl does.
+
+**In the code**: `TORNADO` and `Powers._send` in src/game/powers.js (the sent tornado is a pulse tagged 'tornado',
+a wind brush of mode 1 like any whirl: kind 1, strength up to 70, radius up to 1.6 times the area); `Powers.watch`
+and `Powers.aimIs` (what the simulation reports at the walking whirl and at the aim), filled in src/main.js from the
+probe's third spot, which was free; `heard.over` for the sound.
+
+**To test**: `node tools/tests/powers2.test.mjs` (the WIND block); in the world
+`node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=wind" --out shot.png --w 1204 --h 540`
+(a tornado sent across a pond: the pond is lowered, the ground beyond it wetted).
+

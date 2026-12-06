@@ -97,7 +97,7 @@ camera.portals = powers.portals;     // (the camera keeps in front of a doorway 
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
 const sound = new Sound();
-const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
+const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
 powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out); out[0] = world.wind[0]; out[1] = world.wind[1]; return out; };
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
@@ -399,24 +399,30 @@ function updateWhirls(dt) {
     sd[k] = v.x; sd[k + 1] = v.z; sd[k + 2] = 9; sd[k + 3] = s * 17; vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
   }
   // the wind power's whirls: the one being held, and one let go that is still dying away (from the brushes)
+  // (held0, held1: whether each is the one being held, at the aim, or one that goes by itself: a tornado sent)
   sd[3] = 0; sd[15] = 0;
-  let slot = 0;
+  let slot = 0, held0 = true, held1 = false;
   for (let i = 0; i < 8 && slot < 2; i++) {
     const k = i * 12;
     if (brushes[k + 3] === 1 && brushes[k + 7] > 0.5 && brushes[k + 6] > 0) {
       const o = slot === 0 ? 0 : 12;
       sd[o] = brushes[k]; sd[o + 1] = brushes[k + 1]; sd[o + 2] = brushes[k + 2]; sd[o + 3] = brushes[k + 6]; vy[slot === 0 ? 0 : 3] = map.solidAt(brushes[k], brushes[k + 1]);
+      if (slot === 0) held0 = i === 0; else held1 = i === 0;
       slot++;
     }
   }
-  if (forced.whirl) { const w = forced.whirl; sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = map.solidAt(w.x, w.z); }     // (tests may hold a whirl in place)
-  // what the power's whirl stands on, from what the simulation reports at the aim: water, fire, or dry ground
+  if (forced.whirl) { const w = forced.whirl; sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = map.solidAt(w.x, w.z); held0 = true; }     // (tests may hold a whirl in place)
+  // what each whirl stands on: water, fire, or dry ground. The one held: from what the simulation reports at the aim;
+  // one that walks by itself: from what it reports at that whirl (powers.watch, the third spot asked about)
   const pr = engine.sim.probe;
-  if (engine.sim.probeReady) scene.whirlOn[0] = scene.whirlOn[3] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
+  if (engine.sim.probeReady) {
+    const onAim = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0, onWatch = pr[43] > 0.15 || pr[35] > 300 ? 2 : pr[33] > 0.05 ? 1 : 0;
+    scene.whirlOn[0] = held0 ? onAim : onWatch; scene.whirlOn[3] = held1 ? onAim : onWatch;
+  }
   // a whirl standing on a fire draws the flames into itself and becomes a fire whirl: tighter and faster (from the
   // brush's own size and speed, set afresh above each frame, so it does not grow frame on frame; a whirl as wide as a
-  // storm is not drawn into one fire)
-  if (!forced.whirl && scene.whirlOn[0] === 2 && sd[3] > 0 && sd[2] < 100) { sd[2] *= 0.75; sd[3] = Math.min(sd[3] * 1.35, 60); }
+  // storm is not drawn into one fire; a tornado already faster than a fire whirl's 60 m/s keeps its speed)
+  if (!forced.whirl) for (let q = 0; q < 2; q++) { const o = q * 12; if (scene.whirlOn[q * 3] === 2 && sd[o + 3] > 0 && sd[o + 2] < 100) { sd[o + 2] *= 0.75; sd[o + 3] = Math.min(sd[o + 3] * 1.35, Math.max(60, sd[o + 3])); } }
   // the black hole, for the simulation (x, z, reach, pull | radius of no return, height, how far through, depth it leaves)
   // and for the picture (x, y, z, pull | radius of no return, reach, how far through, its last flash)
   const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
@@ -638,6 +644,7 @@ function frame(t, interval) {
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;          // ice: a thin hiss of cold air
     // (a gather that has built past its full strength hums louder and deeper: `might`; the black hole is its far end)
     heard.might = powers.active === 3 ? powers.might : 0;
+    heard.over = powers.active === 0 ? powers.over : 0;          // (a whirl built into a tornado roars lower)
     if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; heard.might = Math.max(heard.might, powers.hole.pull); }
     if (powers.tapped >= 0) sound.tap(powers.tapped);
     sound.update(heard);
@@ -646,6 +653,10 @@ function frame(t, interval) {
   input.take(t0);
   if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
+  // (the third spot the simulation is asked about: the one the powers watch, a whirl walking by itself; and what it
+  // says of the aim and of that spot, for the powers: water, heat, fire)
+  { const w = powers.watch, a = powers.aimIs; sim.probePoints[4] = w.on ? w.x : player.x; sim.probePoints[5] = w.on ? w.z : player.z;
+    if (sim.probeReady) { a.water = pr[17]; a.heat = pr[19]; a.fire = pr[27]; w.water = pr[33]; w.heat = pr[35]; w.fire = pr[43]; } }
 
   // the people and animals: they feel the powers, perceive what the player does (their flight and their casts from
   // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back

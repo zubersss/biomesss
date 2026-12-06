@@ -144,7 +144,9 @@ export const TORNADO = { build: 4, speed: 20, wide: 0.6, walk: [5, 14], life: 12
 // The one-line tips: what each power can newly do and how, in the order of NAMES; each a list of [key, line]. The
 // game shows a power's next line when the power is chosen (main.js: each line once a visit, the next one only once the
 // thing before it has been done: Powers.found holds the keys done).
-export const NEWS = [[], [], [], [], [], [], [], [], [], [], []];
+export const NEWS = [
+  [['tornado', 'Whirl: keep holding past full for a tornado, then slide your thumb to send it walking']],
+  [], [], [], [], [], [], [], [], [], []];
 // Of the seven pulse slots, at most this many hold things that last (a storm's gusts, and what lingers by itself: a
 // wind let go, a walking tornado, ...): the rest are always there for taps, strikes and rings. See _pulse.
 const LASTING_MOST = 4;
@@ -278,6 +280,11 @@ export class Powers {
     this._rang = false;                       // a crush being held has sent its ring of force
     this._chain = null;                       // bolts striking one after another along a line
     this.map = null;                          // the map, for where a bolt strikes (the highest thing near) and its cells
+    // What lies at the aim, and at one more spot the powers ask the simulation about (`watch`: the whirl that walks
+    // by itself): water (m deep), fire 0..1, heat (degrees). The game fills them from the simulation's report, a few
+    // frames old (main.js: the aim's probe, and the third, which was free); in a test without the game they stay 0.
+    this.aimIs = { water: 0, fire: 0, heat: 0 };
+    this.watch = { on: false, x: 0, z: 0, water: 0, fire: 0, heat: 0 };
     this.sword = new Sword(this);             // the Sword (game/sword.js): its records, events and abilities
     this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
     this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
@@ -290,7 +297,7 @@ export class Powers {
     for (let i = 0; i < 8; i++) { const k = i * 12; b[k] -= dx; b[k + 1] -= dz; b[k + 8] -= dx; b[k + 9] -= dz; }
     for (const p of this.pulses) { p.args[0] -= dx; p.args[1] -= dz; p.args[10] -= dx; p.args[11] -= dz; }
     this.sky.rainX -= dx; this.sky.rainZ -= dz; this.reticle.x -= dx; this.reticle.z -= dz;
-    this.hole.x -= dx; this.hole.z -= dz;
+    this.hole.x -= dx; this.hole.z -= dz; this.watch.x -= dx; this.watch.z -= dz;
     for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; }
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
@@ -986,6 +993,17 @@ export class Powers {
   // Rule 2: the power held past its full strength is slid: what it built leaves the hand, the way the thumb went
   // (dx, dz). Returns whether this power, in the form it was held in, has anything to send.
   _send(i, dx, dz, c, mapSize) {
+    const b = this.b, mag = clamp(c.mag === undefined ? 1 : c.mag, 0, 1);
+    if (i === WIND && b[3] === 1 && b[7] >= 0.5 && b[6] > 0) {
+      // The tornado leaves the hand: the whirl as it was built, where it stood, now a thing that lasts by itself and
+      // walks the way the thumb went (the update steers it for as long as the thumb stays down).
+      // (one walks at a time: the simulation turns two whirls of the wind's at most, the one held and one let go)
+      const old = this._tagged('tornado'); if (old) old.t = 0;
+      const p = this._pulse(TORNADO.life, b[0], b[1], b[2], 1, 0, 0, b[6], 1, b[10], 0.7, undefined, undefined, 0, true, false, true);
+      const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * mag;
+      p.tag = 'tornado'; p.tail = TORNADO.tail; p.vx = dx * v; p.vz = dz * v;
+      return true;
+    }
     return false;
   }
 
@@ -1038,9 +1056,24 @@ export class Powers {
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
       if (i === WIND) {
-        if (hasDir) { this.form = 'Wind'; this._set(0, mx, mz, R, 1, dx, dz, 3 + 42 * ch, 0, mx, mz, ay, show); }
-        // (a whirl over the whole map is one great storm turning round its middle)
-        else { this.form = 'Whirl'; this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 6 + 44 * ch, 1, mx, mz, ay, show); }
+        if (this.sent) {
+          // the tornado has left the hand and walks by itself; the thumb, while it stays down and slid, steers it
+          this._clear(0); this.form = 'Tornado: sent';
+          const p = this._tagged('tornado');
+          if (p && hasDir) { const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * clamp(c.mag === undefined ? 1 : c.mag, 0, 1); p.vx = dx * v; p.vz = dz * v; }
+        }
+        else if (hasDir) { this.form = 'Wind'; this._set(0, mx, mz, R, 1, dx, dz, 3 + 42 * ch, 0, mx, mz, ay, show); }
+        else {
+          // (a whirl over the whole map is one great storm turning round its middle)
+          // Held on past its full strength a whirl becomes a tornado (see TORNADO): faster, and wider and so taller
+          // (not over the whole map, where it is a storm already, nor one aimed at the clouds)
+          this.form = 'Whirl';
+          if (ch > 0.95 && !whole && !this._sky) this.over = Math.min(1, this.over + dt / TORNADO.build);
+          const ov = this.over, Rt = whole ? mapSize * 0.6 : R * (1 + TORNADO.wide * ov);
+          if (ov >= OVER.from) { this.form = ov >= 1 ? 'Tornado: full' : 'Tornado'; this._found('tornado'); }
+          this._set(0, mx, mz, Rt, 1, 0, 0, 6 + 44 * ch + TORNADO.speed * ov, 1, mx, mz, ay, show);
+          if (!whole) ringR = Rt;
+        }
       } else if (i === FIRE) {
         // (at the low end the ground only warms and what can burn only smokes; it takes about a tenth to set light to it)
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
@@ -1266,10 +1299,12 @@ export class Powers {
           this._pulse(6 / RING_SPEED + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, undefined, undefined, RING_SPEED); hint = 'Blink';
         }
         this.tapped = i;
-      } else if (i === WIND && this.charge > 0.15) {
+      } else if (i === WIND && this.charge > 0.15 && !this.sent) {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
+        // (a tornado let go where it stands: as it was built, and the longer the further it had built)
+        const ov = this.over;
         if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, undefined, undefined, 0, false, false, true);
-        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, undefined, undefined, 0, false, false, true);
+        else this._pulse(6.0 + TORNADO.still * ov, mx, mz, whole ? mapSize * 0.6 : R * (1 + TORNADO.wide * ov), 1, 0, 0, (6 + 44 * this.charge + TORNADO.speed * ov) * 0.9, 1, ay, 0.7, undefined, undefined, 0, false, false, true);
       } else if (i === GRAVITY && this.might >= GATHER.burst && this.form.includes('ather') && !this._sky) {
         // a gather that had built up, let go: what it held over its middle falls (the simulation's doing), and a
         // ring of force runs out from the heap to the rim of its area, harder the more it had built
@@ -1343,6 +1378,9 @@ export class Powers {
       b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
       const p = this.pulses.find(q => q.slot === k); if (p && p.t > 0) { p.args[0] += wx * dt * 0.6; p.args[1] += wz * dt * 0.6; }
     }
+    // the whirl that walks by itself (a tornado sent, a whirl let go): the simulation is asked what it stands on
+    { const w = this.watch; w.on = false;
+      for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5) { w.on = true; w.x = p.args[0]; w.z = p.args[1]; break; } }
     this._skyFall(dt);
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
     // (at the pace time runs where it is: slowed, it lasts longer)
