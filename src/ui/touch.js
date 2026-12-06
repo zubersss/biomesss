@@ -157,7 +157,7 @@ export class TouchControls {
       iL = px0(c.paddingLeft, W * 0.2); iT = px0(c.paddingTop, H * 0.2); iR = px0(c.paddingRight, W * 0.2); iB = px0(c.paddingBottom, H * 0.2);
     } catch (e) {}
     this.safe = { l: iL, t: iT, r: iR, b: iB };
-    const s = Math.min(1.25, Math.max(0.8, (H - iT - iB) / 330));       // scale with the height of the page
+    const s = Math.min(1.25, Math.max(0.8, (H - iB) / 330));       // scale with the height of the page (less the home bar's strip)
     const rPad = 46 * s, rJ = 29 * s, rS = 19 * s, rF = 26 * s;
     const px = W - iR - 20 * s - rPad, py = H - iB - 16 * s - rPad;
     this.buttons.length = 0;

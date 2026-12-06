@@ -3562,5 +3562,9 @@ default branch, no commit pinned); no third-party code was cloned, installed, bu
 - Not known until an iPhone runs it: whether Safari's shader compiler takes every shader (Chrome's and Safari's
   compilers are different programs; the Samsung's own driver already refused some of the Sword's shaders once), the
   memory an iPhone tab may hold, how the governor settles there.
+- Full screen on the iPhone, as far as Apple lets a page go: no page there can ask for the whole screen, and the owner
+  does not want the home-screen (Share) route. What is left is Safari's own habit of putting its bars away when the
+  page scrolls: `html.swipe` leaves the page free to scroll under the fixed game layers, and one swipe up does it.
+  A page pinned in place (position: fixed, as the Samsung's is) never loses Safari's bars.
 - Sound on the iPhone follows the ring/silent switch (a page's sound is "ambient" there): silent mode = no game sound.
   Left so on purpose; `navigator.audioSession.type = 'playback'` would override it if the owner asks.

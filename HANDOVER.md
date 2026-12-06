@@ -2,7 +2,25 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## NOW (2026-12-06): build 855 in the main link (269e924): the iPhone 18 Pro, and full screen always (development is back on `ccr-d59877e4-vnyh0i`)
+## NOW (2026-12-06, later): the iPhone without "the share thing": one swipe up (this build)
+- The owner, on build 855: "Your doing too much for the iPhone just make it full screen without the share thing".
+  Keep iPhone work small and say little about it. The Share / Add to Home Screen tip is gone (the home-screen meta tags
+  stay, silently: opened from an icon it is still truly full screen).
+- Checked again (2026-12-06): an iPhone page still cannot ask for full screen (WebKit bug 206854 open; iOS 26 probes
+  show requestFullscreen undefined on elements). The only other lever is that Safari puts its bars away when the page
+  scrolls. So `html.swipe` (index.html's first script: iOS, no Fullscreen API, not opened from the home screen): html
+  and body are not pinned, the body is 260 px taller than the tallest viewport, touch-action pan-y; every game layer
+  is position: fixed so nothing moves. A swipe up on the start screen or the pause menu scrolls the page and Safari's
+  bars go. "↑ Swipe up for full screen" shows there (#fsTip, #menuTip) while shell.barsShowing() (page not
+  scrolled yet, or shorter than 100lvh). In play nothing scrolls (#touch swallows touchstart and touchmove).
+  In this mode the top 36 px hold nothing to press (--sat at least 36 px: a tap at the top edge brings Safari's bar
+  back), and the controls' scale no longer shrinks with the top inset (touch.js: (H - iB) / 330).
+- Checked here (Chromium playing an iPhone): the page can scroll 260 px, the tip shows and goes after a scroll, the
+  layers stay put; the Samsung run has no swipe class, html still fixed, the same button positions as before.
+  NOT checked on an iPhone: whether today's Safari puts its bars fully away in landscape after the swipe, and whether
+  they stay away during play.
+
+## EARLIER (2026-12-06): build 855 in the main link (269e924): the iPhone 18 Pro, and full screen always (development is back on `ccr-d59877e4-vnyh0i`)
 - The owner: "Optimize it also for the iPhone 18 pro as well and the Samsung don't ignore it and make it full screen
   always". The coordinator and child sessions of 12-04 are gone (get_session: not found). Their branch
   `ccr-b27f577a-uc4k9k` (build 851, b999411: air aim stages 1-2) is merged into `ccr-d59877e4-vnyh0i` (390d955) and work

@@ -29,6 +29,15 @@
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none; touch-action: none; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #20242b; }
+  /* The iPhone's Safari (html.swipe, set by the first script below): a page there cannot ask for the whole screen, and
+     Safari puts its own bars away only when the page under the finger scrolls. So the page is made taller than the
+     screen and left free to scroll: one swipe up on the start screen (or the pause menu) and the bars are gone. All the
+     game's layers are fixed to the screen, so nothing of the game moves. The top 36 px are kept clear of things to
+     press: a tap at the very top edge brings Safari's bar back. */
+  html.swipe, html.swipe body { position: static; inset: auto; width: auto; height: auto; overflow: visible; touch-action: pan-y; }
+  html.swipe body { min-height: 160vh; min-height: calc(100lvh + 260px); }
+  :root.ios.swipe { --sat: max(env(safe-area-inset-top, 0px), 36px); }
+  #lvh { position: fixed; left: 0; top: 0; width: 0; height: 100lvh; visibility: hidden; pointer-events: none; }
   .layer { position: fixed; inset: 0; }
   /* read by the controls' layout (ui/touch.js safeInsets): its padding is the safe area in CSS pixels */
   #safe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; padding: var(--sat) var(--sar) var(--sab) var(--sal); }
@@ -59,8 +68,7 @@
   .pill.gold { background: var(--gold); color: #1b1407; }
   .pill:active { background: #ffffff33; }
   #startVer { margin-left: auto; color: #8c9098; font-size: 12px; }
-  #fsTip { display: none; flex-basis: 100%; color: #f3dca8; font-size: 13px; background: #e9a23b22; border: 1px solid #e9a23b66; border-radius: 12px; padding: 8px 12px; }
-  #fsTip b { color: #ffe9b8; }
+  #fsTip, #menuTip { display: none; flex-basis: 100%; text-align: center; color: #ffe9b8; font-size: 14px; font-weight: 600; padding: 4px 0; }
 
   /* ---- loading, messages, errors */
   #loading, #message { display: none; align-items: center; justify-content: center; flex-direction: column; background: #101216f2; text-align: center;
@@ -154,10 +162,20 @@
 <body>
 <script>
 // The iPhone and the iPad (which calls itself a Mac): marked before anything is drawn, for the safe area above.
-if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) document.documentElement.classList.add('ios');
+// html.swipe: Safari on an iPhone, where a page cannot ask for the whole screen and is not opened from the home screen
+// (see the style sheet: one swipe up puts Safari's bars away).
+(function () {
+  var d = document.documentElement;
+  if (!(/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) return;
+  d.classList.add('ios');
+  var can = !!(d.requestFullscreen || d.webkitRequestFullscreen), on = document.fullscreenEnabled; if (on === undefined) on = document.webkitFullscreenEnabled;
+  if (on === false) can = false;
+  var alone = navigator.standalone === true; try { alone = alone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; } catch (e) {}
+  if (!can && !alone) { d.classList.add('swipe'); try { history.scrollRestoration = 'manual'; } catch (e) {} }
+})();
 </script>
 <canvas id="view"></canvas>
-<div id="safe"></div>
+<div id="safe"></div><div id="lvh"></div>
 
 <div id="touch" class="layer"></div>
 <div id="hud" class="layer">
@@ -176,6 +194,7 @@ if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'Mac
     <button class="pill" data-act="meter">Show frame meter</button>
     <button class="pill" data-act="sound">Sound: on</button>
     <button class="pill" data-act="quit">Choose another place</button>
+    <div id="menuTip"></div>
   </div>
 </div>
 
@@ -238,7 +257,7 @@ window.addEventListener('unhandledrejection', function (e) {
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false }); });
 document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
 document.addEventListener('touchmove', function (e) {
-  var t = e.target; if (t && t.closest && t.closest('#start, #reportText, #msgDetail')) return;
+  var t = e.target; if (t && t.closest && t.closest(document.documentElement.classList.contains('swipe') ? '#start, #menu, #reportText, #msgDetail' : '#start, #reportText, #msgDetail')) return;
   if (e.cancelable) e.preventDefault();
 }, { passive: false });
 // (the iPhone's Safari: a thumb landing at the left edge would otherwise start its "go back a page" swipe)

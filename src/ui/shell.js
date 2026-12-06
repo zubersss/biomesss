@@ -25,9 +25,18 @@ export const canFullscreen = () => {
   if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return false;
   return (document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? true) !== false;
 };
+// The iPhone's Safari (html.swipe, index.html): are Safari's own bars over the page? They go away when the page is
+// swiped up. Told by the page not yet being scrolled, or by the page being shorter than it is with the bars away.
+const swipeMode = () => document.documentElement.classList.contains('swipe');
+export function barsShowing() {
+  if (!swipeMode()) return false;
+  const tall = ($('lvh') || {}).offsetHeight || 0;
+  return (window.scrollY || 0) < 4 || (tall > 0 && tall - innerHeight > 8);
+}
 // For the report: how the page holds the screen, and the safe area the controls keep clear of (left top right bottom).
 export function screenMode() {
-  const mode = fsElement() ? 'full screen' : isStandalone() ? 'home-screen app' : canFullscreen() ? 'browser page (full screen at the next tap)' : 'browser page (no full screen here)';
+  const mode = fsElement() ? 'full screen' : isStandalone() ? 'home-screen app' : canFullscreen() ? 'browser page (full screen at the next tap)'
+    : swipeMode() ? 'Safari page, its bars ' + (barsShowing() ? 'showing' : 'away') : 'browser page (no full screen here)';
   let safe = '0 0 0 0';
   try { const c = getComputedStyle($('safe')); safe = [c.paddingLeft, c.paddingTop, c.paddingRight, c.paddingBottom].map(v => Math.round(parseFloat(v) || 0)).join(' '); } catch (e) {}
   return `${mode}   safe area ${safe}`;
@@ -41,8 +50,9 @@ export class Shell {
     // Full screen: always (the owner's rule; there is no switch for it any more, and an old "off" kept by the phone is
     // forgotten). Only the address ?fs=0 or a test rig driving the page leaves it off. A page may only go full screen
     // from a tap, so it is asked for at the first tap anywhere, and again at the next tap whenever the page has
-    // dropped out of it; opened from the home screen it starts that way (see site/manifest.webmanifest), and on the
-    // iPhone that is the only way, so the start screen says how (_fsTip).
+    // dropped out of it; opened from the home screen it starts that way (see site/manifest.webmanifest). The iPhone's
+    // Safari cannot be asked at all: there one swipe up puts its bars away (html.swipe in index.html; _fsTip says so
+    // on the start screen and in the pause menu while the bars are showing).
     const fsAsk = new URLSearchParams(location.search).get('fs');
     try { localStorage.removeItem('biomes.fs'); } catch (e) {}
     this.fullscreen = fsAsk !== null ? fsAsk !== '0' : !navigator.webdriver;
@@ -57,7 +67,7 @@ export class Shell {
     const ask = () => { if (this.fullscreen && !fsElement()) this._goFull(); };
     for (const n of ['pointerup', 'touchend', 'click']) document.addEventListener(n, ask, true);
     this._fsTip();
-    for (const n of ['fullscreenchange', 'webkitfullscreenchange', 'resize']) addEventListener(n, () => this._fsTip());
+    for (const n of ['fullscreenchange', 'webkitfullscreenchange', 'resize', 'scroll', 'orientationchange']) addEventListener(n, () => this._fsTip(), { passive: true });
     $('menuBtn').addEventListener('click', () => this.openMenu(true));
     $('ver').addEventListener('click', () => this.setMeter(!this.meterOn));
     $('menu').addEventListener('click', e => {
@@ -154,17 +164,15 @@ export class Shell {
     };
     return (this._fsAsking = go());
   }
-  // The iPhone's Safari cannot be asked for the whole screen: say, on the start screen, how to get it (once the game
-  // is opened from the home screen this never shows).
+  // The iPhone's Safari cannot be asked for the whole screen: while its bars are showing, the start screen and the
+  // pause menu say the one thing that puts them away.
   _fsTip() {
-    const el = $('fsTip'); if (!el) return;
-    const need = this.fullscreen && !canFullscreen() && !isStandalone();
-    if (need && !el.firstChild) {
-      el.innerHTML = IS_IOS
-        ? '<b>For full screen on the iPhone:</b> tap Share (the square with the arrow; it may be under the <b>···</b> button), choose <b>Add to Home Screen</b>, then open <b>Biomes</b> from its new icon and turn the phone sideways.'
-        : '<b>For full screen:</b> add this page to the home screen from the browser\'s menu, then open <b>Biomes</b> from its new icon.';
+    const need = this.fullscreen && barsShowing();
+    for (const id of ['fsTip', 'menuTip']) {
+      const el = $(id); if (!el) continue;
+      if (need && !el.firstChild) el.textContent = '\u2191 Swipe up for full screen';
+      el.style.display = need ? 'block' : 'none';
     }
-    el.style.display = need ? 'block' : 'none';
     if (IS_IOS) { const r = $('rotate'); if (r && !r.dataset.ios) { r.dataset.ios = '1'; r.innerHTML = 'Turn the phone sideways to play.<br><span style="font-size:13px;color:#b9b4a6">If the screen does not turn, switch off the rotation lock in Control Centre.</span>'; } }
   }
   async enterPlay() {

@@ -22,6 +22,15 @@ const UA_IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebK
   const out = `${process.env.OUT || '/tmp'}/${name}`;
   await p.screenshot({ path: out + '-start.png' });
   const start = await p.evaluate(() => { const c = getComputedStyle(document.getElementById('safe')); const tip = document.getElementById('fsTip'); return { ios: document.documentElement.classList.contains('ios'), safe: [c.paddingLeft, c.paddingTop, c.paddingRight, c.paddingBottom].join(' '), tip: tip.style.display, tipText: tip.textContent.slice(0, 80), startPad: getComputedStyle(document.getElementById('start')).padding, scrollable: (e => e.scrollHeight - e.clientHeight)(document.getElementById('start')) }; });
+  // the iPhone's Safari (html.swipe): the page scrolls a little, the tip shows until it has been swiped up, and the game's layers stay put
+  const swipe = await p.evaluate(async () => {
+    const d = document.documentElement, tip = () => document.getElementById('fsTip').style.display + ' "' + document.getElementById('fsTip').textContent + '"';
+    const o = { swipe: d.classList.contains('swipe'), canScroll: d.scrollHeight - innerHeight, htmlPosition: getComputedStyle(d).position, tipBefore: tip() };
+    window.scrollTo(0, 150); await new Promise(r => setTimeout(r, 300));
+    o.scrolledTo = Math.round(scrollY); o.tipAfter = tip(); o.startTop = Math.round(document.getElementById('start').getBoundingClientRect().top);
+    return o;
+  });
+  await p.screenshot({ path: out + '-swiped.png' });
   await p.evaluate(() => window.__game.play('prairie'));
   await p.waitForFunction(() => { const g = window.__game; return g && g.gpu && (g.gpu.framesShown || 0) >= 1; }, null, { timeout: 180000 });
   await p.evaluate(() => { window.__game.pause(false); window.dispatchEvent(new Event('resize')); });
@@ -29,7 +38,7 @@ const UA_IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebK
   await p.screenshot({ path: out + '-game.png' });
   const game = await p.evaluate(() => { const g = window.__game, T = g.touch; const r = id => { const e = document.getElementById(id).getBoundingClientRect(); return [Math.round(e.left), Math.round(e.top), Math.round(e.right), Math.round(e.bottom)]; };
     return { W: innerWidth, H: innerHeight, safe: T && T.safe, s: T && +T.s.toFixed(3), buttons: T && T.buttons.map(q => q.kind + ':' + Math.round(q.cx - q.r) + ',' + Math.round(q.cy - q.r) + '-' + Math.round(q.cx + q.r) + ',' + Math.round(q.cy + q.r)).join('  '), size: T && Object.values(T.size).map(Math.round).join(','), menuBtn: r('menuBtn'), ver: r('ver'), canvas: g.engine.cw + 'x' + g.engine.ch, errors: g.gpu.errors }; });
-  console.log(JSON.stringify({ name, how, start, game }, null, 1));
+  console.log(JSON.stringify({ name, how, start, swipe, game }, null, 1));
   const bad = logs.filter(x => /error/i.test(x)); if (bad.length) console.log(bad.slice(0, 10).join('\n'));
   await b.close();
 })();
