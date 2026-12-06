@@ -2910,6 +2910,22 @@ function areaFor(r, power = 0) {
 function benchArea(area, power = 0) {
   return power === WIND || !WIDE[power] ? area : areaFor(R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1)), power);
 }
+var OVER = { from: 0.15 };
+var TORNADO = { build: 4, speed: 20, wide: 0.6, walk: [5, 14], life: 12, tail: 3, still: 6 };
+var NEWS = [
+  [["tornado", "Whirl: keep holding past full for a tornado, then slide your thumb to send it walking"]],
+  [],
+  [],
+  [],
+  [],
+  [],
+  [],
+  [],
+  [],
+  [],
+  []
+];
+var LASTING_MOST = 4;
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
 var RING_SPEED2 = 42;
@@ -2960,10 +2976,14 @@ function timeShown(s, mode, r, last) {
 var Powers = class {
   constructor(brushes2) {
     this.b = brushes2;
-    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, args: new Float32Array(12) }));
+    this.pulses = PULSE_SLOTS.map((slot) => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: "", tail: 0, args: new Float32Array(12) }));
+    this._no = 0;
     this.active = -1;
     this.charge = 0;
     this.might = 0;
+    this.over = 0;
+    this.sent = false;
+    this.found = /* @__PURE__ */ new Set();
     this.tapped = -1;
     this.form = "";
     this.hint = "";
@@ -3018,6 +3038,8 @@ var Powers = class {
     this._rang = false;
     this._chain = null;
     this.map = null;
+    this.aimIs = { water: 0, fire: 0, heat: 0 };
+    this.watch = { on: false, x: 0, z: 0, water: 0, fire: 0, heat: 0 };
     this.sword = new Sword(this);
     this.clock = { pace: 1, look: 0 };
     this.bankNo = 0;
@@ -3049,6 +3071,8 @@ var Powers = class {
     this.reticle.z -= dz;
     this.hole.x -= dx;
     this.hole.z -= dz;
+    this.watch.x -= dx;
+    this.watch.z -= dz;
     for (let i = 0; i < 4; i++) {
       this.bolts[i * 4] -= dx;
       this.bolts[i * 4 + 2] -= dz;
@@ -3105,6 +3129,8 @@ var Powers = class {
     this._rang = false;
     this.charge = 0;
     this.might = 0;
+    this.over = 0;
+    this.sent = false;
     this.hole.on = false;
     this.hole.charge = 0;
     this.hole.pull = 0;
@@ -3184,17 +3210,37 @@ var Powers = class {
   // A pulse rings on for `seconds`, its strength fading over the second half (keep: it does not fade); grow: its
   // mode grows this much a second (a ring's radius). x0, z0: where a stroke starts (none: a round area).
   // It stays where it is put unless it is given a speed (p.vx, p.vz, m/s) after.
-  // (high: of the free slots, the last one: a storm's gusts, which hold theirs for minutes, so that the driven winds
-  // let go before them keep their order, which the sky's push on the clouds follows)
-  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false) {
+  // Which of the seven slots it gets (the one rule, written once):
+  // - a tap, a strike or a ring always gets one: a free slot; with none free, the place of a tap or ring in its last
+  //   half second (it has all but faded); failing that the oldest lingering thing gives way to it; failing that the
+  //   one nearest its end, as it always was;
+  // - a thing that lasts (linger: a wind let go, a walking tornado, a moon patch ...; high: a storm's gusts, which
+  //   hold theirs for minutes) takes a free slot only while fewer than LASTING_MOST of the seven hold lasting things;
+  //   beyond that the oldest lingering thing gives way to it (never a storm's gusts), so three slots are always
+  //   left to the taps and rings.
+  // (high: of the free slots, the last one, so that the driven winds let go before the gusts keep their order,
+  // which the sky's push on the clouds follows)
+  _pulse(seconds, x, z, r, kind, dx, dz, s, mode, y, last, x0, z0, grow = 0, keep = false, high = false, linger = false) {
     const L3 = this.pulses;
-    let p = L3[high ? L3.length - 1 : 0];
-    if (high) {
-      let free = null;
-      for (let i = L3.length - 1; i >= 0 && !free; i--) if (L3[i].t <= 0) free = L3[i];
-      if (free) p = free;
-      else for (const q of L3) if (q.t < p.t) p = q;
-    } else for (const q of L3) if (q.t < p.t) p = q;
+    let free = null, soon = null, oldest = null, lasting = 0;
+    for (let i = 0; i < L3.length; i++) {
+      const q = L3[i];
+      if (q.t <= 0) {
+        if (!free || high || q.t < free.t) free = q;
+        continue;
+      }
+      if (q.gust || q.linger) {
+        lasting++;
+        if (q.linger && (!oldest || q.no < oldest.no)) oldest = q;
+      } else if (!soon || q.t < soon.t) soon = q;
+    }
+    let p;
+    if (high || linger) p = lasting >= LASTING_MOST && oldest ? oldest : free || soon || oldest;
+    else p = free || (soon && soon.t < 0.5 ? soon : oldest) || soon;
+    if (!p) {
+      p = L3[0];
+      for (const q of L3) if (q.t < p.t) p = q;
+    }
     p.t = seconds;
     p.T = seconds;
     p.grow = grow;
@@ -3202,6 +3248,11 @@ var Powers = class {
     p.vx = 0;
     p.vz = 0;
     p.wob = rnd() * 6.2832;
+    p.linger = linger;
+    p.gust = high;
+    p.no = ++this._no;
+    p.tag = "";
+    p.tail = 0;
     const a = p.args;
     a[0] = x;
     a[1] = z;
@@ -3216,6 +3267,15 @@ var Powers = class {
     a[10] = x0 === void 0 ? x : x0;
     a[11] = z0 === void 0 ? z : z0;
     return p;
+  }
+  // The lingering thing with this tag that is still running (the walking tornado, the moon patch ...), or none.
+  _tagged(tag) {
+    for (const p of this.pulses) if (p.t > 0 && p.tag === tag) return p;
+    return null;
+  }
+  // A new thing has been done (a key of NEWS): the game stops telling of it.
+  _found(key) {
+    if (!this.found.has(key)) this.found.add(key);
   }
   // The sideways pull of the gathers being held and of the black hole at a spot, m/s2 (x, z into out), as the
   // simulation works it out (gravityWant in gpu/wgsl/sim.js; without the turning): for what the simulation does not
@@ -4100,6 +4160,23 @@ var Powers = class {
     this.portalCells[0] = linked ? b.di : 0;
     this.portalCells[1] = linked ? b.dj : 0;
   }
+  // Rule 2: the power held past its full strength is slid: what it built leaves the hand, the way the thumb went
+  // (dx, dz). Returns whether this power, in the form it was held in, has anything to send.
+  _send(i, dx, dz, c, mapSize) {
+    const b = this.b, mag = clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
+    if (i === WIND && b[3] === 1 && b[7] >= 0.5 && b[6] > 0) {
+      const old = this._tagged("tornado");
+      if (old) old.t = 0;
+      const p = this._pulse(TORNADO.life, b[0], b[1], b[2], 1, 0, 0, b[6], 1, b[10], 0.7, void 0, void 0, 0, true, false, true);
+      const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * mag;
+      p.tag = "tornado";
+      p.tail = TORNADO.tail;
+      p.vx = dx * v;
+      p.vz = dz * v;
+      return true;
+    }
+    return false;
+  }
   // input: { sel: 0..9, area: 0..1, cast: { down, pressed, released, heldMs, dx, dy, hasDir, mag, peak } }   (dx right, dy up on the pad)
   // aim: { x, y, z } where the middle of the picture meets the ground. camYaw: the way the camera looks.
   update(dt, input, player2, aim, camYaw, mapSize, cam) {
@@ -4143,6 +4220,8 @@ var Powers = class {
       this.active = sel;
       this.charge = 0;
       this.might = 0;
+      this.over = 0;
+      this.sent = false;
       this.casts++;
       this._next = 0.15;
       this._hold = null;
@@ -4153,16 +4232,36 @@ var Powers = class {
     this._mid = mapSize / 2;
     const i = this.active;
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS2) {
-      const want = hasDir ? clamp(c.mag === void 0 ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
+      if (hasDir && !this.sent) {
+        if ((i === GRAVITY ? this.might : this.over) >= OVER.from && this._send(i, dx, dz, c, mapSize)) this.sent = true;
+        else this.over = 0;
+      }
+      const want = this.sent ? 1 : hasDir ? clamp(c.mag === void 0 ? 1 : c.mag, 0, 1) : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show2 = ch;
       if (i === WIND) {
-        if (hasDir) {
+        if (this.sent) {
+          this._clear(0);
+          this.form = "Tornado: sent";
+          const p = this._tagged("tornado");
+          if (p && hasDir) {
+            const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
+            p.vx = dx * v;
+            p.vz = dz * v;
+          }
+        } else if (hasDir) {
           this.form = "Wind";
           this._set(0, mx, mz, R, 1, dx, dz, 3 + 42 * ch, 0, mx, mz, ay, show2);
         } else {
           this.form = "Whirl";
-          this._set(0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, 6 + 44 * ch, 1, mx, mz, ay, show2);
+          if (ch > 0.95 && !whole && !this._sky) this.over = Math.min(1, this.over + dt / TORNADO.build);
+          const ov = this.over, Rt = whole ? mapSize * 0.6 : R * (1 + TORNADO.wide * ov);
+          if (ov >= OVER.from) {
+            this.form = ov >= 1 ? "Tornado: full" : "Tornado";
+            this._found("tornado");
+          }
+          this._set(0, mx, mz, Rt, 1, 0, 0, 6 + 44 * ch + TORNADO.speed * ov, 1, mx, mz, ay, show2);
+          if (!whole) ringR = Rt;
         }
       } else if (i === FIRE) {
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
@@ -4439,9 +4538,10 @@ var Powers = class {
           hint = "Blink";
         }
         this.tapped = i;
-      } else if (i === WIND && this.charge > 0.15) {
-        if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7);
-        else this._pulse(6, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7);
+      } else if (i === WIND && this.charge > 0.15 && !this.sent) {
+        const ov = this.over;
+        if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, void 0, void 0, 0, false, false, true);
+        else this._pulse(6 + TORNADO.still * ov, mx, mz, whole ? mapSize * 0.6 : R * (1 + TORNADO.wide * ov), 1, 0, 0, (6 + 44 * this.charge + TORNADO.speed * ov) * 0.9, 1, ay, 0.7, void 0, void 0, 0, false, false, true);
       } else if (i === GRAVITY && this.might >= GATHER.burst && this.form.includes("ather") && !this._sky) {
         const mt = this.might;
         this._pulse(R * 1.3 / RING_SPEED2 + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, void 0, void 0, RING_SPEED2);
@@ -4466,6 +4566,8 @@ var Powers = class {
       this.active = -1;
       this.charge = 0;
       this.might = 0;
+      this.over = 0;
+      this.sent = false;
       this._bank = null;
     }
     if (this._held && !storming) {
@@ -4494,7 +4596,7 @@ var Powers = class {
     this._stormsStep(dt, player2, mapSize);
     for (const p of this.pulses) {
       if (p.t > 0) {
-        const a = p.args, env = p.keep ? 1 : Math.min(1, p.t / (p.T * 0.5));
+        const a = p.args, env = p.keep ? p.tail > 0 ? Math.min(1, p.t / p.tail) : 1 : Math.min(1, p.t / (p.T * 0.5));
         const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
         if (p.vx || p.vz) {
           a[0] += p.vx * sdt;
@@ -4530,6 +4632,16 @@ var Powers = class {
       if (p && p.t > 0) {
         p.args[0] += wx * dt * 0.6;
         p.args[1] += wz * dt * 0.6;
+      }
+    }
+    {
+      const w = this.watch;
+      w.on = false;
+      for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5) {
+        w.on = true;
+        w.x = p.args[0];
+        w.z = p.args[1];
+        break;
       }
     }
     this._skyFall(dt);
@@ -29677,8 +29789,9 @@ var Sound = class {
     this._g("slide", Math.min(0.9, s.slide * 0.5));
     this._g("steam", Math.min(0.3, s.boil * 0.8));
     const h = s.held;
-    this._g("pWind", h[0] > 0 ? 0.15 + 0.35 * h[0] : 0, 0.08);
-    this._f("pWind", 500 + 900 * h[0]);
+    const ov = s.over || 0;
+    this._g("pWind", h[0] > 0 ? 0.15 + 0.35 * h[0] + 0.25 * ov : 0, 0.08);
+    this._f("pWind", (500 + 900 * h[0]) * (1 - 0.55 * ov));
     this._g("pFire", h[1] > 0 ? 0.08 + 0.14 * h[1] : 0, 0.08);
     this._g("pWater", h[2] > 0 ? 0.12 + 0.28 * h[2] : 0, 0.08);
     this._f("pWater", 600 + 500 * h[2]);
@@ -32690,7 +32803,7 @@ function cityStart(placeId, at, worldSize = 21504, step = 384, windowSize = 3072
   return { x, z, yaw: yawTo2(tx - x, tz - z), corner: [corner(x), corner(z)], start: null, home: null };
 }
 var LADDER3 = [[136, 48, 64], [86, 48, 64], [56, 48, 64], [16, 48, 64], [16, 32, 64], [16, 24, 64], [16, 24, 48], [16, 24, 32]];
-var OVER = 1.6;
+var OVER2 = 1.6;
 var UNDER = 0.9;
 var IN = 70;
 var OUT = 90;
@@ -32769,7 +32882,7 @@ var CityLife = class {
       }
       return;
     }
-    if (this.ms > OVER) {
+    if (this.ms > OVER2) {
       this._hot += dt;
       this._cool = 0;
     } else if (this.ms < UNDER) {
@@ -36259,12 +36372,23 @@ var swordHints = (() => {
   }
 })();
 var dashWas = false;
+var newsTold = /* @__PURE__ */ new Set();
+var newsSel = -1;
+function newsFor(sel) {
+  for (const [key, line] of NEWS[sel] || []) {
+    if (powers.found.has(key)) continue;
+    if (newsTold.has(key)) return "";
+    newsTold.add(key);
+    return line;
+  }
+  return "";
+}
 camera.portals = powers.portals;
 world.sky.storms = powers.storms;
 world.sky.falls = powers.falls;
 powers.skyWind = () => world.wind;
 var sound = new Sound();
-var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
+var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
 powers.windAt = (x, z, out = [0, 0]) => {
   if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out);
   out[0] = world.wind[0];
@@ -36666,7 +36790,7 @@ function updateWhirls(dt) {
   }
   sd[3] = 0;
   sd[15] = 0;
-  let slot = 0;
+  let slot = 0, held0 = true, held1 = false;
   for (let i = 0; i < 8 && slot < 2; i++) {
     const k = i * 12;
     if (brushes[k + 3] === 1 && brushes[k + 7] > 0.5 && brushes[k + 6] > 0) {
@@ -36676,6 +36800,8 @@ function updateWhirls(dt) {
       sd[o + 2] = brushes[k + 2];
       sd[o + 3] = brushes[k + 6];
       vy[slot === 0 ? 0 : 3] = map.solidAt(brushes[k], brushes[k + 1]);
+      if (slot === 0) held0 = i === 0;
+      else held1 = i === 0;
       slot++;
     }
   }
@@ -36686,12 +36812,20 @@ function updateWhirls(dt) {
     sd[2] = w.r;
     sd[3] = w.speed;
     vy[0] = map.solidAt(w.x, w.z);
+    held0 = true;
   }
   const pr = engine.sim.probe;
-  if (engine.sim.probeReady) scene.whirlOn[0] = scene.whirlOn[3] = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0;
-  if (!forced.whirl && scene.whirlOn[0] === 2 && sd[3] > 0 && sd[2] < 100) {
-    sd[2] *= 0.75;
-    sd[3] = Math.min(sd[3] * 1.35, 60);
+  if (engine.sim.probeReady) {
+    const onAim = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0, onWatch = pr[43] > 0.15 || pr[35] > 300 ? 2 : pr[33] > 0.05 ? 1 : 0;
+    scene.whirlOn[0] = held0 ? onAim : onWatch;
+    scene.whirlOn[3] = held1 ? onAim : onWatch;
+  }
+  if (!forced.whirl) for (let q = 0; q < 2; q++) {
+    const o = q * 12;
+    if (scene.whirlOn[q * 3] === 2 && sd[o + 3] > 0 && sd[o + 2] < 100) {
+      sd[o + 2] *= 0.75;
+      sd[o + 3] = Math.min(sd[o + 3] * 1.35, Math.max(60, sd[o + 3]));
+    }
   }
   const h = forced.hole || powers.hole, wh = world.hole, sh = scene.hole;
   wh[0] = h.x;
@@ -36878,7 +37012,7 @@ function frame(t, interval) {
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
-  else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : 0);
+  else touch.setCharge(powers.charge, powers.active === 3 ? powers.might : powers.over);
   touch.swordBusy = sword.busy();
   if (sword.dash.on || dashWas) {
     const D = sword.dash, k = sword.dash.on ? Math.min(1, D.t / D.T) : 1, x = D.x0 + (D.x1 - D.x0) * k, z = D.z0 + (D.z1 - D.z0) * k;
@@ -36919,7 +37053,14 @@ function frame(t, interval) {
     if (input.sel === SWORD) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
       shell.toast("Sword \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
-    } else shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel), 1100);
+    } else {
+      const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : "";
+      shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
+    }
+    newsSel = input.sel;
+  } else if (input.cast.pressed && input.sel !== SWORD && !bench) {
+    const tip = newsFor(input.sel);
+    if (tip) shell.toast(NAMES[input.sel] + " \u2014 " + tip, 5200);
   }
   if (hint !== lastHint) {
     lastHint = hint;
@@ -37041,6 +37182,7 @@ function frame(t, interval) {
     }
     if (powers.active === 4 && powers.charge > 0) heard.held[0] = 0.4 * powers.charge;
     heard.might = powers.active === 3 ? powers.might : 0;
+    heard.over = powers.active === 0 ? powers.over : 0;
     if (powers.hole.on) {
       heard.held[3] = Math.max(heard.held[3], powers.hole.pull);
       heard.forms[3] = "Gather";
@@ -37056,6 +37198,19 @@ function frame(t, interval) {
   sim.probePoints[1] = player.z;
   sim.probePoints[2] = camera.aim.x;
   sim.probePoints[3] = camera.aim.z;
+  {
+    const w = powers.watch, a = powers.aimIs;
+    sim.probePoints[4] = w.on ? w.x : player.x;
+    sim.probePoints[5] = w.on ? w.z : player.z;
+    if (sim.probeReady) {
+      a.water = pr[17];
+      a.heat = pr[19];
+      a.fire = pr[27];
+      w.water = pr[33];
+      w.heat = pr[35];
+      w.fire = pr[43];
+    }
+  }
   if (folk) {
     const tFolk = performance.now();
     folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap });
