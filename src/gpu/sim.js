@@ -9,7 +9,7 @@ import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, t
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS } from './wgsl/cloudbody.js';
 import { SEED_COUNT, SEED_FLOATS } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -229,6 +229,11 @@ export class Sim {
     // the tall grass has the finest square of all; how tall it grows where is the second number of the kinds picture
     this.hasGrass = true; this.grassOn = false; this.flora3 = new Float32Array(4);
     this.grassBuf = device.createBuffer({ label: 'grass near', size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
+    // and further off two rings of bigger cells, a tuft each (GRASS_FAR): out to some 200 m. flora4: where they are
+    // (two lanes a ring, see the struct in wgsl/sim.js); farOn: which of them has anything to work out this frame
+    this.flora4 = new Float32Array(16); this.farOn = [false, false];
+    this.farBuf = GRASS_FAR.map((q, k) => device.createBuffer({ label: 'grass ring ' + k, size: q.grid * q.grid * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC }));
+    this.farBuf0 = this.farBuf[0]; this.farBuf1 = this.farBuf[1];       // (by name too: destroy() sweeps the fields of this, not lists)
     const kn = n;
     // r: which kind of flower grows here; g: how tall the grass grew; b: how damp the ground is kept by the water
     // under it (a water table: the ground never dries below it); a: -
@@ -297,6 +302,7 @@ export class Sim {
     this.declare('flowers near', FLOWERS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.flowerBuf, this.villageRows] });
     this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
     this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
+    for (let k = 0; k < GRASS_FAR.length; k++) this.declare('grass ring ' + k, GRASS_RING[k], [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
     this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
@@ -813,7 +819,7 @@ export class Sim {
     const wl = world.whirls;
     u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
-    u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4); u.set(this.flora3, SIM_FLORA + 8);
+    u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4); u.set(this.flora3, SIM_FLORA + 8); u.set(this.flora4, SIM_FAR);
     // the mist: up to eight puffs (x, z, radius, how thick); a puff the lift has carried up no longer touches the ground
     const fg = world.fogs, fr = world.fogRise; let anyFog = 0;
     for (let i = 0; i < 8; i++) {
@@ -885,7 +891,7 @@ export class Sim {
       const st = this.stages[i];
       if (!st.slabs && s % st.period !== st.phase) continue;
       // flowers: nothing to do on a map that grows none, nor one by one when none are near
-      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn)) || (st.name === 'giants near' && !(this.hasFlowers && this.giantsOn)) || (st.name === 'grass near' && !(this.hasGrass && this.grassOn)) || (st.name === 'folk probe' && !this.folkN)) continue;
+      if ((st.name === 'flowers' && !this.hasFlowers) || (st.name === 'flowers near' && !(this.hasFlowers && this.floraOn)) || (st.name === 'giants near' && !(this.hasFlowers && this.giantsOn)) || (st.name === 'grass near' && !(this.hasGrass && this.grassOn)) || (st.name === 'grass ring 0' && !(this.hasGrass && this.farOn[0])) || (st.name === 'grass ring 1' && !(this.hasGrass && this.farOn[1])) || (st.name === 'folk probe' && !this.folkN)) continue;
       if (this.off.has(st.name)) {
         // A stage that is switched off still has to hand its fields on unchanged, or they would flicker between copies.
         for (const o of st.outputs) enc.copyTextureToTexture({ texture: o.old(s, k) }, { texture: o.target(s, k) }, o.dims);
@@ -906,6 +912,8 @@ export class Sim {
       else if (st.name === 'flowers near') pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === 'giants near') pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
       else if (st.name === 'grass near') pass.dispatchWorkgroups(GRASS_GRID / 8, GRASS_GRID / 8, 1);
+      else if (st.name === 'grass ring 0') pass.dispatchWorkgroups(GRASS_FAR[0].grid / 8, GRASS_FAR[0].grid / 8, 1);
+      else if (st.name === 'grass ring 1') pass.dispatchWorkgroups(GRASS_FAR[1].grid / 8, GRASS_FAR[1].grid / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end(); n++;
     }
@@ -1031,10 +1039,14 @@ export class Sim {
   // (No garbage: the pick and the upload use arrays made once; the rows are uploaded only when they differ from the
   // last upload, so an unchanged list, empty or not, costs no writeBuffer.)
   // (VROWS is V_ROWS in wgsl/sim.js; VROW_REACH covers the grass's square, which reaches about 72 m ahead of the eye)
+  // While the grass's far rings are drawn the rows are taken from as far as those reach (VROW_FAR), still the nearest
+  // 64 and nearest first; the header's first number is then how many lie within VROW_REACH (all that the stages near
+  // the eye go through, as before), its second how many there are in all (for the rings).
   static VROWS = 64;
   static VROW_REACH = 75;
+  static VROW_FAR = 225;
   setVillageRows(rows, n, camX, camZ, on) {
-    const VROWS = Sim.VROWS, VROW_REACH = Sim.VROW_REACH, pick = this._vrPick, dist = this._vrDist, out = this._vr;
+    const VROWS = Sim.VROWS, NEAR2 = Sim.VROW_REACH * Sim.VROW_REACH, VROW_REACH = this.farOn[0] || this.farOn[1] ? Sim.VROW_FAR : Sim.VROW_REACH, pick = this._vrPick, dist = this._vrDist, out = this._vr;
     let k = 0;
     if (on && rows) for (let i = 0, m = Math.min(n | 0, (rows.length / 8) | 0); i < m; i++) {
       const o = i * 8, dx = camX - rows[o], dz = camZ - rows[o + 1], far = VROW_REACH + rows[o + 4] + rows[o + 5];
@@ -1049,7 +1061,8 @@ export class Sim {
       dist[j] = d; pick[j] = i;
     }
     if (k === 0 && this.villageRowsN === 0) return;
-    out[0] = k; out[1] = 0; out[2] = 0; out[3] = 0;
+    let kNear = 0; while (kNear < k && dist[kNear] <= NEAR2) kNear++;
+    out[0] = kNear; out[1] = k; out[2] = 0; out[3] = 0;
     for (let j = 0; j < k; j++) { const o = pick[j] * 8; for (let f = 0; f < 8; f++) out[4 + j * 8 + f] = rows[o + f]; }
     // (the rows change only when the window moves, villages come and go or fade: upload only then)
     const last = this._vrLast, len = 4 + k * 8;

@@ -3568,3 +3568,30 @@ default branch, no commit pinned); no third-party code was cloned, installed, bu
   A page pinned in place (position: fixed, as the Samsung's is) never loses Safari's bars.
 - Sound on the iPhone follows the ring/silent switch (a page's sound is "ambient" there): silent mode = no game sound.
   Left so on purpose; `navigator.audioSession.type = 'playback'` would override it if the owner asks.
+
+## The grass out to 200 m (2026-12-06, owner: "there's a tuft of grass that follows you around instead of being on the whole map the grass should be visible from the whole map or whatever can render in your visual field up to 200 meters if you can manage")
+Details, numbers and pictures: notes/grass-far.md, notes/grass-far/.
+- **Why it was a tuft.** Blades were drawn only in one round field round the eye, 14 to 39 m by the plants knob (the
+  phone often sits low) and none from 22 m up; beyond, the painted ground was lit as level ground while blades catch
+  the low sun, so the field was a pale island on a darker lawn. And its middle moved a tile (7 m) at a time.
+- **Two rings beyond the near clumps** (flowers.js `RINGS`, wgsl/sim.js `GRASS_FAR`, `grassStage`): a tuft every
+  1.2 m to 46 m, then every 3.84 m to about 200 m ahead (185 m sideways). A tuft is a few broad blades standing for
+  all the clumps of its cell (far off, breadth stands in for number: a blade under a pixel wide only flickers);
+  where it stands is a hash of its world cell. Rings cross-fade into each other by height (no line), and ring 1
+  shrinks away over its last 50 m into the painted ground.
+- **Same stage, same form, same pipeline.** The rings are the near stage's own text with bigger cells, so a tuft
+  is gone where fire burnt or wind mowed (Gr), under water and ice, bends in a gale, takes the land's and clouds'
+  shadows and the haze, and keeps off village yards and fields. No new render pipeline; two more compute stages.
+- **The plants knob never shortens the rings** (the complaint was exactly its low levels): it picks tufts of fewer,
+  broader blades. Only the eye's height takes them away (ring 0 from 30 to 70 m up, ring 1 from 70 to 150 m).
+- **The painted ground agrees** (painted.js `canopy`): where it is tall grass it takes the blades' light (more sun
+  when the sun is low, the glow against the sun, less sky), fading out 300 to 900 m off. The prairie is warmer and
+  lighter near by in a low sun: a change of look, done so that the join cannot show.
+- **Nothing jumps**: every grass field's middle goes smoothly with the eye; the tiles under it step unseen
+  (tools/tests/grass-far-steady.js: no clump or tuft changes by more than 0.29 m of height per metre walked).
+- **Cost**: 30,000 to 47,000 triangles more (the picture is about 400,000), 4 to 14 draw calls, and compute about
+  three quarters of the near grass's. The picture pass could not be timed on the test GPU: the phone's Quick check
+  must say ('pass: picture'; the Costs benchmark's 'flowers and grass squares').
+- Rules for whoever changes it: a ring's cell must divide 384 m; its radius must stay half a tile under its square's
+  half width (the middle floats within the middle tile); thinning by leaving instances out saves nothing (they are
+  still handed to the GPU): give up blades instead; the Sim uniforms now end with `flora4` (storm.test.mjs).

@@ -442,8 +442,8 @@ export class Engine {
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene.world.brushes);
     if (!(this.parts.plants && nInst)) { this.flowers.fade = 0; this.flowers.fade2 = 0; this.flowers.fade3 = 0; }
-    if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; }
-    this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn) && (this.plantReach ?? 1) > 0.36);   // (village yards, paths and crops for the grass: look-5; off at the plants knob's lowest level)
+    if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; this.flowers.noRings(); }
+    this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn || this.flowers.farCount > 0) && (this.plantReach ?? 1) > 0.36);   // (village yards, paths and crops for the grass: look-5; off at the plants knob's lowest level)
     const u = this.frameUBO.data, sky = scene.sky;
     u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
     u[32] = cam.x; u[33] = cam.y; u[34] = cam.z; u[35] = this.shown;
@@ -572,7 +572,7 @@ export class Engine {
     }
     this.bgFrame = this.bgFrames[cur]; this.cloudCur = prev;
     // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
-    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
+    if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
 
     // ---- the view through a doorway of space (from the eye carried through it), before the picture that shows it
     this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
@@ -588,7 +588,7 @@ export class Engine {
     if (this.parts.plants && this.plants.count && nInst) {
       this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), this.parts); c.draws += this.plants.draws; c.tris += this.plants.tris;
     }
-    if (this.flowers.count || this.flowers.count2 || this.flowers.count3) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
+    if (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)

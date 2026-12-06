@@ -18,7 +18,9 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
 
 export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
-export const SIM_FLOATS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
+// (the far grass's four lanes, `flora4`, come last: SIM_FAR is where they start)
+export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
+export const SIM_FLOATS = SIM_FAR + 16;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -84,6 +86,11 @@ struct Sim {
                                  // the rain it calls down 0..1 (0: none). Read by the air's two stages only
   falls : vec4f,                 // what falls straight down in each of those four besides (m of water a second, over the
                                  // inner half of its rain radius: the Water's rain, a wide freeze's snow). SKY2D only
+  flora4 : array<vec4f, 4>,      // the grass further off, in two rings of bigger cells (GRASS_FAR), two lanes each: first cell of
+                                 // the ring's square x, z (in its cells), the middle of the round field it fades out within
+                                 // x, z (m) | the middle of the finer grass inside it x, z (m), the radius that one fades out
+                                 // within (0: none inside), the radius the ring itself fades out within (m).
+                                 // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -441,6 +448,13 @@ export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72]
 // Tall grass (the prairie's): a clump to every cell of 0.3 m in a square round the eye; how tall it grows where
 // comes from the map (`tall`), in the same never-changing picture as the kinds of flower (its second number).
 export const GRASS_GRID = 176, GRASS_TILE = 16, GRASS_CELL = 384 / 872, GRASS_KIND = 4;
+// The grass further off: two rings of bigger cells round the near square, a tuft to each cell that stands for all the
+// clumps the cell would hold. (Cell sizes divide 384 m, as every lattice that must stay put in the world.)
+//   in, out: over how many metres a ring's tufts grow in (as the finer grass inside shrinks away) and shrink away
+export const GRASS_FAR = [
+  { grid: 96, tile: 8, cell: 384 / 320, lift: 1.05 },      // to about 45 m: a tuft every 1.2 m
+  { grid: 104, tile: 8, cell: 384 / 100, lift: 1.12 },     // to about 200 m: a tuft every 3.84 m
+];
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -2094,7 +2108,8 @@ ${FLORA}
 // number, how strongly 0..1 (Sim.setVillageRows picks at most 64, the nearest first; count 0 when the test is off).
 // villageAt(q) -> x: bare 0..1 (a yard, a path or a crop: nothing grows), y: wheat 0..1, z: pasture 0..1.
 // (vHash, vNoise and the mott are copies of FIELDS' own, so the grass's edge follows the painted one.)
-const VILLAGE_ROWS = binding => /* wgsl */`
+// (all: every row uploaded, for the grass's far rings; otherwise only those near the eye, which come first)
+const VILLAGE_ROWS = (binding, all = false) => /* wgsl */`
 @group(1) @binding(${binding}) var<storage, read_write> vRows : array<vec4f>;
 const V_ROWS = 64u;
 fn vHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
@@ -2104,7 +2119,7 @@ fn vNoise(p : vec2f) -> f32 {
 }
 fn villageAt(q : vec2f) -> vec3f {
   var r = vec3f(0.0);
-  let n = min(u32(max(vRows[0].x, 0.0)), V_ROWS);
+  let n = min(u32(max(vRows[0].${all ? 'y' : 'x'}, 0.0)), V_ROWS);
   var mott = -1.0;
   for (var i = 0u; i < n; i++) {
     let g0 = vRows[1u + 2u * i]; let g1 = vRows[2u + 2u * i];
@@ -2238,7 +2253,10 @@ export const FLOWERS_NEAR = flowersNear(false), GIANTS_NEAR = flowersNear(true);
 // passing over in waves (the same waves the flowers lean in), and round the player's feet it is pushed aside.
 //   a: x, y, z of its foot; height in m (0: none)       b: lean x, z (share of its height); flattened 0..1; in the light 0..1
 //   c: -, charred 0..1, -, on fire                      d: how dry (straw) or green 0..1; -; 4 + its own number; how weightless
-export const GRASS_NEAR = /* wgsl */`
+// (far: undefined for the clumps near the eye, or 0, 1: which ring of GRASS_FAR)
+function grassStage(far) {
+  const near = far === undefined, R = near ? null : GRASS_FAR[far];
+  return /* wgsl */`
 ${SIM_COMMON}
 ${FLORA}
 struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
@@ -2253,12 +2271,12 @@ struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(8) var tV : texture_2d<f32>;
 @group(1) @binding(9) var tKind : texture_2d<f32>;       // x: kind of flower; y: how tall grass grows here 0..1 (from the map)
 @group(1) @binding(10) var tGr : texture_2d<f32>;        // grass: how tall it stands now 0..1 (it grows, is mowed and burnt)
-@group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside
-@group(1) @binding(12) var sLin : sampler;
-@group(1) @binding(13) var<storage, read_write> grass : array<Flower>;
-${VILLAGE_ROWS(14)}
-const GRID = ${GRASS_GRID};
-const TILE = ${GRASS_TILE};
+${near ? '@group(1) @binding(11) var tFi : texture_2d<f32>;        // the fine window round the player: w where the grass has been brushed aside' : ''}
+@group(1) @binding(${near ? 12 : 11}) var sLin : sampler;
+@group(1) @binding(${near ? 13 : 12}) var<storage, read_write> grass : array<Flower>;
+${VILLAGE_ROWS(near ? 14 : 13, !near)}
+const GRID = ${near ? GRASS_GRID : R.grid};
+const TILE = ${near ? GRASS_TILE : R.tile};
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -2271,14 +2289,18 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   if (c.x >= GRID || c.y >= GRID) { return; }
   let slot = ((c.y / TILE) * (GRID / TILE) + c.x / TILE) * TILE * TILE + (c.y % TILE) * TILE + (c.x % TILE);
   var o : Flower; o.a = vec4f(0.0); o.b = vec4f(0.0); o.c = vec4f(0.0); o.d = vec4f(0.0);
-  let sq = U.flora3;
+  let sq = ${near ? 'U.flora3' : `vec4f(U.flora4[${far * 2}].xy, ${R.cell}, U.flora4[${far * 2 + 1}].w)`};
   let g = vec2i(i32(sq.x), i32(sq.y)) + c;
   let cs = sq.z; let size = U.a.z * U.a.w;
   let gw = g + vec2i(round(U.world.xy / cs));
-  let r1 = flHash(gw, 51u); let r2 = flHash(gw, 52u); let r3 = flHash(gw, 53u); let r4 = flHash(gw, 54u);
+  ${near ? 'let r1 = flHash(gw, 51u); let r2 = flHash(gw, 52u); let r3 = flHash(gw, 53u); let r4 = flHash(gw, 54u);'
+    : `let k0 = ${71 + far * 8}u; let r1 = flHash(gw, k0); let r2 = flHash(gw, k0 + 1u); let r3 = flHash(gw, k0 + 2u); let r4 = flHash(gw, k0 + 3u);
+  let hole = U.flora4[${far * 2 + 1}];`}
   let q = (vec2f(g) + vec2f(r1, r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { grass[slot] = o; return; }
+  ${near ? '' : `// (well inside the finer grass, or past this ring's own rim: none, and nothing is read)
+  if (hole.z - distance(q, hole.xy) >= ${far ? '22.0' : '9.0'} || distance(q, U.flora4[${far * 2}].zw) >= sq.w) { grass[slot] = o; return; }`}
   // a village's yards, paths and crops have none; its wheat stands in every cell, even and straw-coloured, and its
   // pastures are grazed short
   let vil = villageAt(q);
@@ -2297,20 +2319,31 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let mm = textureSampleLevel(tM, sLin, uv, 0.0);
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
-  let mid = (vec2f(f32(sq.x), f32(sq.y)) + f32(GRID) * 0.5) * cs;
-  // (a round rim, not the square's: a square edge of tall clumps showed as a patch that moved with the eye)
+  // (a round rim, not the square's: a square edge of tall clumps showed as a patch that moved with the eye; and its
+  // middle goes smoothly with the eye, not in steps with the square's tiles: a step made the whole rim jump)
+  let mid = ${near ? 'U.flora4[1].xy' : `U.flora4[${far * 2}].zw`};
   let rim = sq.w - distance(q, mid);
+  ${near ? 'let grow = smoothstep(0.3, 9.0, rim);'
+    : `// (a ring: its tufts grow in where the finer grass inside it shrinks away, and shrink away at its own rim, so that
+  // nowhere is there a line where one gives way to the other)
+  let rimIn = hole.z - distance(q, hole.xy);
+  let grow = smoothstep(0.5, ${far ? '50.0' : '22.0'}, rim) * (1.0 - smoothstep(${far ? '4.0, 22.0' : '2.0, 9.0'}, rimIn)) * ${R.lift};`}
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
-  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * smoothstep(0.3, 9.0, rim);
+  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * grow;
   tall *= (1.0 - vil.x) * (1.0 - 0.85 * vil.z);
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice
   if (tall <= 0.03) { grass[slot] = o; return; }
+  ${near ? '' : `// (none on a cliff: seen from afar, tufts standing out of a rock face were all one saw of it; the ground is
+  // painted as grass only up to the same steepness)
+  let steep = length(vec2f(bil(tH, q + vec2f(cs, 0.0)).r - h, bil(tH, q + vec2f(0.0, cs)).r - h)) / cs;
+  tall *= 1.0 - smoothstep(0.7, 1.3, steep);
+  if (tall <= 0.03) { grass[slot] = o; return; }`}
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
   var flat = clamp(e.z + heavyAt(q).x * 0.7, 0.0, 1.0);
   var lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * 0.9 + vec2f(gr.y, gr.w) * 0.02;
-  // round the player's feet it is pushed aside and trodden down a little
+${near ? `  // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
   if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
   // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
@@ -2331,6 +2364,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
       lean -= sl / max(sll, 0.001) * (smoothstep(0.02, 0.15, sll) * tr * 0.8 * smoothstep(0.9, 1.25, da));
     }
   }
+` : ''}
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + 0.5))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   // broad swathes of greener and of drier, straw-coloured grass
@@ -2345,6 +2379,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   grass[slot] = o;
 }
 `;
+}
+export const GRASS_NEAR = grassStage();
+export const GRASS_RING = [grassStage(0), grassStage(1)];
 
 // ---------------------------------------------------------------------------------------------------------
 // The air above: a box of cells holding water vapour, cloud water, smoke, and how much sunlight reaches each cell.
