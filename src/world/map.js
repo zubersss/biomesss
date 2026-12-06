@@ -49,8 +49,9 @@ export class GameMap {
 }
 
 // Builds a place in workers: its map (for a world, the window round its home), and for a world, the whole of it
-// coarsely, side by side.
-export function loadMap(id, onProgress) {
+// coarsely, side by side. corner: for a game that opens elsewhere in a world than at its home (?at=city), the corner
+// of the window to build instead, in world m, on the grid the window moves by.
+export function loadMap(id, onProgress, corner = null) {
   const build = (msg, report) => new Promise((resolve, reject) => {
     const w = new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' });
     w.onmessage = e => {
@@ -62,9 +63,9 @@ export function loadMap(id, onProgress) {
     w.onerror = e => { w.terminate(); reject(new Error('map builder failed: ' + (e.message || 'unknown'))); };
     w.postMessage(msg);
   });
-  return Promise.all([build({ id }, onProgress), build({ id, coarse: true, view: { x0: 0, z0: 0, n: 1024, cell: WORLD / 1024 } })]).then(([d, c]) => {
+  return Promise.all([build(corner ? { id, view: { x0: corner[0], z0: corner[1], n: 1024, cell: 3 } } : { id }, onProgress), build({ id, coarse: true, view: { x0: 0, z0: 0, n: 1024, cell: WORLD / 1024 } })]).then(([d, c]) => {
     const map = new GameMap(d);
-    if (!c.none) { const h = d.meta.home || [0, 0]; map.world = { size: d.meta.world, x0: h[0], z0: h[1], coarse: packWorld(c) }; }
+    if (!c.none) { const h = corner || d.meta.home || [0, 0]; map.world = { size: d.meta.world, x0: h[0], z0: h[1], coarse: packWorld(c) }; }
     return map;
   });
 }

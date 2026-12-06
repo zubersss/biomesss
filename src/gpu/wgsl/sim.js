@@ -2830,7 +2830,7 @@ fn main(@builtin(global_invocation_id) id : vec3u) {
 //   2: gravity (1 as usual), pull x, pull up (with a whirl's updraft), pull z
 //   3: char (most), flattened (most), water's flow x, z
 //   4: a ring of force's push x, z, snow depth, fuel (least: a house burnt out has none left)
-export const FOLK_POINTS = 384, FOLK_OUT = 5;
+export const FOLK_POINTS = 448, FOLK_OUT = 5;
 export const FOLK_PROBE = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tH : texture_2d<f32>;

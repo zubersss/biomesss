@@ -2,7 +2,30 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## THE PLAN NOW (2026-12-06 ~12:00 UTC, after the owner's verdict on build 872)
+## THE PLAN NOW (2026-12-06 ~15:40 UTC, after the owner's verdict on build 885): THE POWERS AND THE NEW CLOUDS FIRST
+- The owner on build 885, with a screenshot (the desert, flying low, camera level: the whole sky one flat beige-grey
+  sheet from the horizon to the top of the screen): "The clouds are too large and massive now just make them fly 80
+  meters to 60 meters off the ground make them slow down and make them denser with a lot more particle physics like
+  10x I want them to interact with the wind if pushed against or pulled with I want gravity to gather them and turn
+  them into a dark thunder cloud and all the other powers to interact with them in some way and did you change up the
+  powers yet ... put the powers and the new clouds published first".
+- So the order is now: (1) THE CLOUDS, in the main folder, one builder, three steps each published on its own:
+  A the look (small separate dense bodies, bases 60-80 m over their own land, one level, low tops, blue between,
+  drift a third of before), B clouds as physical bodies (the wind pushes and pulls them, the Gather pulls them down
+  into one dark thundercloud with lightning and rain, the black hole, Slam, Crush, Lift), C every other power does
+  one clear thing of its own to a cloud. Brief: the coordinator's scratchpad, clouds/brief-clouds-3.md over
+  brief-react.md. (2) THE POWERS, in a worktree: the design's batch 2 (a new thing for every power, no shader
+  touched, one power a commit, published in parts), then the Bloom (batch 1a, 1b). Design: scratchpad
+  powers/design.md (to be copied to notes/powers-design.md by that builder). (3) After those: the city's steps 2 to 4
+  (step 1 is built and merged: its section below), grass as far as the eye can see.
+- Why the last look failed, for whoever touches the clouds: the play camera (pitch +0.22 looks DOWN, 62 degrees) shows
+  only the lowest 18 degrees of sky, so the owner sees clouds 200 m to 3 km off from the SIDE; tall wide bodies on
+  two levels with low bases close every sight line whatever the cover's lanes do. Judge every sky at that camera and
+  flying low with a level camera, at `&clouds=3`.
+- Integration: the coordinator merges in a worktree on branch `integ` (the main folder is the cloud builder's and is
+  mostly mid-edit), publishes from there with `tools/publish.sh`, and pushes to `ccr-d59877e4-vnyh0i`.
+
+## THE PLAN BEFORE THAT (2026-12-06 ~12:00 UTC, after the owner's verdict on build 872)
 - The owner on build 872, with a screenshot (flying in the prairie: an empty blue sky overhead, a row of grainy
   heaps on the horizon): "The clouds still look horrible make them denser and closer to the ground and make them more
   interactive with the powers by a lot change up the clouds if you have to ... the sword cuts are a square make it
@@ -76,6 +99,16 @@ Read this first, then NOTES.md (the full design record). This file says what is 
   the phone (see the note's last part).
 - The Sword's release now comes 1 s after the strike (R_HOLD; it was 3 s and 20 s): whatever reads the Sword's events
   for the clouds' slit gets its E_RELEASE that much sooner; records and E_CUT are as before.
+
+
+## NOW (2026-12-06, the city): step 1 of four stands; steps 2 to 4 are to do
+- The owner: "add a city with a lot more people in it deeper in the map make sure you plan out the city and the
+  interactive nature of it make it seem alive". The plan is `notes/city-plan.md`, the record `notes/city.md` (and
+  NOTES.md's last section). Step 1 (the city stands: the site, 126 pieces in village shapes, streets, fields, a road
+  from the start, up to about 200 people, most of them a cheap crowd) is built; open `?place=prairie&at=city` (the
+  bluff above it) or `&at=square`. Its code is `src/game/city.js`; each quarter is a village to the folk's code.
+- Next: step 2 (it lives: clock, jobs, scenes, sound), 3 (it answers the powers as a town), 4 (its own buildings: the
+  one new shader, last). Nothing of it has run on the phone yet: the crowd's size is the valve (`CityLife`'s ladder).
 
 ## HISTORY (2026-12-06 ~02:50 UTC, done and published as builds 860, 865, 872): clouds here, grass and Gather in two helper sessions
 - The owner: "Keep working on the grass there's a tuft of grass that follows you around ... visible ... up to 200

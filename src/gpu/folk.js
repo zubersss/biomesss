@@ -12,7 +12,7 @@ import { PeoplePoser, PERSON_FLOATS } from './folkpose.js';
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24;
-export const MAX_HOUSES = 96, HOUSE_FLOATS = 16;
+export const MAX_HOUSES = 160, HOUSE_FLOATS = 16;
 export const MAX_SHOTS = 64, SHOT_FLOATS = 8;
 // The halves of what the Sword cut (written by src/game/folkcut.js each frame; its header has the rows): creature
 // halves, house halves, shot pieces; drawn by the cut twins (drawCut)
@@ -310,73 +310,94 @@ function octa(m, part, c, r, w = 0, jitter = 0, seed = 1) {
 // build, the head a little large, so that a figure still reads as a person when it is only a few pixels tall.
 // Weights: torso 0 moves with the pelvis .. 1 with the chest; legs 0 thigh, 0.5 knee, 1 shin, 2 foot; arms 0 upper,
 // 0.5 elbow, 1 forearm and hand; skirt 0 waist .. 1 hem; the bowstring 1 at its middle.
-function buildPeople() {
+// Two of them, as of the animals: the fine one, and a coarse one (about a quarter of the triangles) for a city's
+// people seen from further off than COARSE_PEOPLE, where a street holds a hundred of them a few pixels tall. The
+// coarse one has the same parts and weights, so the same poses and the same shader move it; it leaves out what does
+// not show at that size (nose, ears, fists, the bow and its quiver, tools, club, stone).
+function buildPeople(fine = true) {
   const m = mesh();
+  const S = (f, c) => fine ? f : c;
   // 0 torso: hips, waist, chest, shoulders, neck
-  tube(m, 0, [{ p: [0, 0.79, 0.0], r: 0, w: 0 }, { p: [0, 0.83, 0.0], r: [0.135, 0.095], w: 0 }, { p: [0, 0.93, 0.0], r: [0.158, 0.108], w: 0 },
+  tube(m, 0, S([{ p: [0, 0.79, 0.0], r: 0, w: 0 }, { p: [0, 0.83, 0.0], r: [0.135, 0.095], w: 0 }, { p: [0, 0.93, 0.0], r: [0.158, 0.108], w: 0 },
     { p: [0, 1.05, 0.0], r: [0.142, 0.098], w: 0.35 }, { p: [0, 1.18, 0.0], r: [0.158, 0.108], w: 0.8 }, { p: [0, 1.30, -0.005], r: [0.182, 0.118], w: 1 },
     { p: [0, 1.395, 0.0], r: [0.19, 0.108], w: 1 }, { p: [0, 1.45, 0.0], r: [0.12, 0.08], w: 1 }, { p: [0, 1.49, 0.0], r: [0.055, 0.052], w: 1 },
-    { p: [0, 1.56, 0.0], r: [0.05, 0.048], w: 1 }, { p: [0, 1.57, 0.0], r: 0, w: 1 }], 8, { ref: [1, 0, 0], phase: Math.PI / 8 });
+    { p: [0, 1.56, 0.0], r: [0.05, 0.048], w: 1 }, { p: [0, 1.57, 0.0], r: 0, w: 1 }],
+    [{ p: [0, 0.79, 0.0], r: 0, w: 0 }, { p: [0, 0.88, 0.0], r: [0.156, 0.108], w: 0 }, { p: [0, 1.06, 0.0], r: [0.146, 0.1], w: 0.35 },
+      { p: [0, 1.36, 0.0], r: [0.192, 0.116], w: 1 }, { p: [0, 1.48, 0.0], r: [0.07, 0.06], w: 1 }, { p: [0, 1.57, 0.0], r: 0, w: 1 }]),
+    S(8, 5), { ref: [1, 0, 0], phase: Math.PI / S(8, 5) });
   // 1 head: round, the jaw a little narrower, the chin forward
-  blob(m, 1, [0, 1.628, -0.004], [0.104, 0.124, 0.114], 8, 5, { phase: Math.PI / 2, squash: al => al < 0 ? 1 - 0.16 * al * al : 1 });
+  blob(m, 1, [0, 1.628, -0.004], [0.104, 0.124, 0.114], S(8, 5), S(5, 2), { phase: Math.PI / 2, squash: al => al < 0 ? 1 - 0.16 * al * al : 1 });
   // 18 nose: a small wedge
-  { const tip = [0, 1.607, -0.142], b = [[-0.021, 1.632, -0.108], [0.021, 1.632, -0.108], [0, 1.592, -0.112]];
+  if (fine) { const tip = [0, 1.607, -0.142], b = [[-0.021, 1.632, -0.108], [0.021, 1.632, -0.108], [0, 1.592, -0.112]];
     m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 18), m.vert(b[1], [0.6, 0.3, -0.7], 18), m.vert(tip, [0, 0.4, -1], 18));
     m.tri(m.vert(b[1], [0.7, -0.3, -0.6], 18), m.vert(b[2], [0, -0.7, -0.6], 18), m.vert(tip, [0.3, -0.3, -1], 18));
     m.tri(m.vert(b[2], [0, -0.7, -0.6], 18), m.vert(b[0], [-0.7, -0.3, -0.6], 18), m.vert(tip, [-0.3, -0.3, -1], 18)); }
   // 19 ears
-  for (const s of [-1, 1]) blob(m, 19, [0.104 * s, 1.622, 0.008], [0.016, 0.034, 0.026], 4, 1, { phase: Math.PI / 4 });
+  if (fine) for (const s of [-1, 1]) blob(m, 19, [0.104 * s, 1.622, 0.008], [0.016, 0.034, 0.026], 4, 1, { phase: Math.PI / 4 });
   // 17 hair down the back (reshaped in the shader: long, a bun, a braid, or none)
-  tube(m, 17, [{ p: [0, 1.73, 0.03], r: 0, w: 0 }, { p: [0, 1.70, 0.075], r: [0.098, 0.06], w: 0 }, { p: [0, 1.58, 0.105], r: [0.104, 0.05], w: 0.5 },
-    { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 }, { p: [0, 1.36, 0.1], r: 0, w: 1 }], 6, { ref: [1, 0, 0] });
+  tube(m, 17, S([{ p: [0, 1.73, 0.03], r: 0, w: 0 }, { p: [0, 1.70, 0.075], r: [0.098, 0.06], w: 0 }, { p: [0, 1.58, 0.105], r: [0.104, 0.05], w: 0.5 },
+    { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 }, { p: [0, 1.36, 0.1], r: 0, w: 1 }],
+    [{ p: [0, 1.73, 0.03], r: 0, w: 0 }, { p: [0, 1.66, 0.09], r: [0.102, 0.058], w: 0.2 }, { p: [0, 1.44, 0.105], r: [0.09, 0.04], w: 1 }, { p: [0, 1.36, 0.1], r: 0, w: 1 }]),
+    S(6, 4), { ref: [1, 0, 0] });
   // 2, 3 legs: thigh, knee, calf, ankle; then the foot (a shoe) along the ground
   for (const [part, x] of [[2, -0.095], [3, 0.095]]) {
-    tube(m, part, [{ p: [x, 1.0, 0], r: 0.075, w: 0 }, { p: [x, 0.86, 0], r: 0.082, w: 0 }, { p: [x, 0.68, 0.0], r: 0.07, w: 0 },
+    tube(m, part, S([{ p: [x, 1.0, 0], r: 0.075, w: 0 }, { p: [x, 0.86, 0], r: 0.082, w: 0 }, { p: [x, 0.68, 0.0], r: 0.07, w: 0 },
       { p: [x, 0.50, 0.0], r: 0.056, w: 0.5 }, { p: [x, 0.36, 0.008], r: 0.057, w: 1 }, { p: [x, 0.17, 0.004], r: 0.044, w: 1 },
-      { p: [x, 0.09, 0.0], r: 0.046, w: 1.5 }], 6, { ref: [1, 0, 0] });
-    tube(m, part, [{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.05, 0.062], r: [0.045, 0.05], w: 2 }, { p: [x, 0.055, -0.02], r: [0.052, 0.055], w: 2 },
-      { p: [x, 0.04, -0.12], r: [0.048, 0.04], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }], 6, { ref: [1, 0, 0], phase: Math.PI / 6 });
+      { p: [x, 0.09, 0.0], r: 0.046, w: 1.5 }],
+      [{ p: [x, 1.0, 0], r: 0.08, w: 0 }, { p: [x, 0.50, 0.0], r: 0.062, w: 0.5 }, { p: [x, 0.09, 0.0], r: 0.05, w: 1.5 }]), S(6, 4), { ref: [1, 0, 0] });
+    tube(m, part, S([{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.05, 0.062], r: [0.045, 0.05], w: 2 }, { p: [x, 0.055, -0.02], r: [0.052, 0.055], w: 2 },
+      { p: [x, 0.04, -0.12], r: [0.048, 0.04], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }],
+      [{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.055, -0.02], r: [0.054, 0.056], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }]), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 6 });
   }
   // 4, 5 arms: shoulder, upper arm, elbow, forearm; then a fist
   for (const [part, s] of [[4, -1], [5, 1]]) {
-    tube(m, part, [{ p: [0.205 * s, 1.465, 0], r: 0, w: 0 }, { p: [0.21 * s, 1.425, 0], r: 0.066, w: 0 }, { p: [0.21 * s, 1.30, 0], r: 0.058, w: 0 },
+    tube(m, part, S([{ p: [0.205 * s, 1.465, 0], r: 0, w: 0 }, { p: [0.21 * s, 1.425, 0], r: 0.066, w: 0 }, { p: [0.21 * s, 1.30, 0], r: 0.058, w: 0 },
       { p: [0.21 * s, 1.12, 0], r: 0.049, w: 0.5 }, { p: [0.21 * s, 1.0, -0.004], r: 0.047, w: 1 }, { p: [0.21 * s, 0.875, 0], r: 0.036, w: 1 },
-      { p: [0.21 * s, 0.86, 0], r: 0, w: 1 }], 6, { ref: [1, 0, 0] });
-    blob(m, part, [0.21 * s, 0.825, -0.006], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
+      { p: [0.21 * s, 0.86, 0], r: 0, w: 1 }],
+      [{ p: [0.205 * s, 1.465, 0], r: 0, w: 0 }, { p: [0.21 * s, 1.40, 0], r: 0.068, w: 0 }, { p: [0.21 * s, 1.12, 0], r: 0.053, w: 0.5 },
+        { p: [0.21 * s, 0.84, 0], r: 0.044, w: 1 }, { p: [0.21 * s, 0.78, 0], r: 0, w: 1 }]), S(6, 3), { ref: [1, 0, 0] });
+    if (fine) blob(m, part, [0.21 * s, 0.825, -0.006], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
   }
   // 6 a brimmed hat (straw or felt)
   tube(m, 6, [{ p: [0, 1.705, 0.0], r: 0 }, { p: [0, 1.705, 0.0], r: 0.215 }, { p: [0, 1.722, 0.0], r: 0.212 }, { p: [0, 1.728, 0.0], r: 0.12 },
-    { p: [0, 1.835, 0.0], r: 0.104 }, { p: [0, 1.845, 0.0], r: 0 }], 8, { ref: [1, 0, 0] });
+    { p: [0, 1.835, 0.0], r: 0.104 }, { p: [0, 1.845, 0.0], r: 0 }].filter((q, i) => fine || i !== 2), S(8, 5), { ref: [1, 0, 0] });
   // 7 a cover over the head (reshaped in the shader: head cloth, fur hat, helmet, hood, bonnet, turban)
-  blob(m, 7, [0, 1.635, 0.004], [0.128, 0.13, 0.136], 8, 4, { phase: Math.PI / 2 });
+  blob(m, 7, [0, 1.635, 0.004], [0.128, 0.13, 0.136], S(8, 5), S(4, 2), { phase: Math.PI / 2 });
   // 8 skirt, robe or coat below the waist (its hem set in the shader)
-  tube(m, 8, [{ p: [0, 1.04, 0.0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0.0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.10, 0.0], r: [0.27, 0.22], w: 1 }], 10, { ref: [1, 0, 0], phase: Math.PI / 10 });
+  tube(m, 8, [{ p: [0, 1.04, 0.0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0.0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.10, 0.0], r: [0.27, 0.22], w: 1 }], S(10, 6), { ref: [1, 0, 0], phase: Math.PI / S(10, 6) });
   // 9 scarf (or a collar)
-  tube(m, 9, [{ p: [0, 1.43, 0.0], r: [0.13, 0.095] }, { p: [0, 1.535, 0.0], r: [0.078, 0.072] }], 8, { ref: [1, 0, 0] });
+  tube(m, 9, [{ p: [0, 1.43, 0.0], r: [0.13, 0.095] }, { p: [0, 1.535, 0.0], r: [0.078, 0.072] }], S(8, 5), { ref: [1, 0, 0] });
   // 10 spear (in its own frame: y along it, the hand at 0)
-  tube(m, 10, [{ p: [0, -1.0, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }], 3);
-  // 11 bow, 12 its string (the middle follows the drawing hand), 13 quiver on the back
-  { const pts = []; for (let k = -2; k <= 2; k++) pts.push({ p: [0, 0.68 * k / 2, 0.16 * (k / 2) ** 2], r: 0.018 - 0.004 * Math.abs(k) });
-    tube(m, 11, pts, 3, { ref: [1, 0, 0] }); }
-  tube(m, 12, [{ p: [0, 0.68, 0.16], r: 0.005, w: 0 }, { p: [0, 0, 0.16], r: 0.005, w: 1 }, { p: [0, -0.68, 0.16], r: 0.005, w: 0 }], 3, { ref: [1, 0, 0] });
-  tube(m, 13, [{ p: [0.10, 0.99, 0.15], r: 0 }, { p: [0.10, 1.0, 0.15], r: 0.050 }, { p: [-0.06, 1.385, 0.17], r: 0.055 }, { p: [-0.065, 1.405, 0.17], r: 0.072 },
-    { p: [-0.08, 1.50, 0.17], r: 0 }], 4);
-  // 14 a tool's shaft (pitchfork, hoe, axe), 20 fork tines, 21 hoe blade, 22 axe head (in the tool's frame)
-  tube(m, 14, [{ p: [0, -0.3, 0], r: 0 }, { p: [0, -0.28, 0], r: 0.017 }, { p: [0, 1.0, 0], r: 0.017 }], 3);
-  tube(m, 20, [{ p: [-0.10, 0.99, 0], r: 0.013 }, { p: [0.10, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
-  for (const x of [-0.09, 0, 0.09]) tube(m, 20, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.30, -0.01], r: 0 }], 3);
-  m.face([[-0.09, 1.0, 0.0], [0.09, 1.0, 0.0], [0.08, 0.99, 0.2], [-0.08, 0.99, 0.2]], [0, 1, 0], 21, 0, true);
-  m.face([[0, 0.92, 0.0], [0, 1.02, 0.0], [0, 0.99, 0.16], [0, 0.86, 0.16]], [1, 0, 0], 22, 0, true);
-  // 15 club (hanging from the hand), 16 a stone in the hand
-  tube(m, 15, [{ p: [0, -0.06, 0], r: 0 }, { p: [0, -0.04, 0], r: 0.022 }, { p: [0, 0.30, 0], r: 0.033 }, { p: [0, 0.53, 0], r: 0.056 }, { p: [0, 0.63, 0], r: 0 }], 4);
-  octa(m, 16, [0, 0.035, 0], 0.045, 0, 0.25, 7);
+  tube(m, 10, S([{ p: [0, -1.0, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }],
+    [{ p: [0, -1.0, 0], r: 0.022 }, { p: [0, 1.36, 0], r: 0.034 }, { p: [0, 1.64, 0], r: 0 }]), 3);
+  if (fine) {
+    // 11 bow, 12 its string (the middle follows the drawing hand), 13 quiver on the back
+    { const pts = []; for (let k = -2; k <= 2; k++) pts.push({ p: [0, 0.68 * k / 2, 0.16 * (k / 2) ** 2], r: 0.018 - 0.004 * Math.abs(k) });
+      tube(m, 11, pts, 3, { ref: [1, 0, 0] }); }
+    tube(m, 12, [{ p: [0, 0.68, 0.16], r: 0.005, w: 0 }, { p: [0, 0, 0.16], r: 0.005, w: 1 }, { p: [0, -0.68, 0.16], r: 0.005, w: 0 }], 3, { ref: [1, 0, 0] });
+    tube(m, 13, [{ p: [0.10, 0.99, 0.15], r: 0 }, { p: [0.10, 1.0, 0.15], r: 0.050 }, { p: [-0.06, 1.385, 0.17], r: 0.055 }, { p: [-0.065, 1.405, 0.17], r: 0.072 },
+      { p: [-0.08, 1.50, 0.17], r: 0 }], 4);
+    // 14 a tool's shaft (pitchfork, hoe, axe), 20 fork tines, 21 hoe blade, 22 axe head (in the tool's frame)
+    tube(m, 14, [{ p: [0, -0.3, 0], r: 0 }, { p: [0, -0.28, 0], r: 0.017 }, { p: [0, 1.0, 0], r: 0.017 }], 3);
+    tube(m, 20, [{ p: [-0.10, 0.99, 0], r: 0.013 }, { p: [0.10, 0.99, 0], r: 0.013 }], 3, { ref: [0, 0, 1] });
+    for (const x of [-0.09, 0, 0.09]) tube(m, 20, [{ p: [x, 0.99, 0], r: 0.011 }, { p: [x * 1.1, 1.30, -0.01], r: 0 }], 3);
+    m.face([[-0.09, 1.0, 0.0], [0.09, 1.0, 0.0], [0.08, 0.99, 0.2], [-0.08, 0.99, 0.2]], [0, 1, 0], 21, 0, true);
+    m.face([[0, 0.92, 0.0], [0, 1.02, 0.0], [0, 0.99, 0.16], [0, 0.86, 0.16]], [1, 0, 0], 22, 0, true);
+    // 15 club (hanging from the hand), 16 a stone in the hand
+    tube(m, 15, [{ p: [0, -0.06, 0], r: 0 }, { p: [0, -0.04, 0], r: 0.022 }, { p: [0, 0.30, 0], r: 0.033 }, { p: [0, 0.53, 0], r: 0.056 }, { p: [0, 0.63, 0], r: 0 }], 4);
+    octa(m, 16, [0, 0.035, 0], 0.045, 0, 0.25, 7);
+  }
   // 23 a jar (on the head) or a bucket (in the hand): its own frame, the base at 0
-  tube(m, 23, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.0, 0], r: 0.075 }, { p: [0, 0.10, 0], r: 0.12 }, { p: [0, 0.22, 0], r: 0.1 }, { p: [0, 0.27, 0], r: 0.05 },
-    { p: [0, 0.31, 0], r: 0.06 }, { p: [0, 0.31, 0], r: 0 }], 7);
+  tube(m, 23, S([{ p: [0, 0, 0], r: 0 }, { p: [0, 0.0, 0], r: 0.075 }, { p: [0, 0.10, 0], r: 0.12 }, { p: [0, 0.22, 0], r: 0.1 }, { p: [0, 0.27, 0], r: 0.05 },
+    { p: [0, 0.31, 0], r: 0.06 }, { p: [0, 0.31, 0], r: 0 }],
+    [{ p: [0, 0.0, 0], r: 0.08 }, { p: [0, 0.11, 0], r: 0.122 }, { p: [0, 0.28, 0], r: 0.058 }, { p: [0, 0.31, 0], r: 0 }]), S(7, 4));
   // 25 an arrow on the string (y along it from the nock)
-  tube(m, 25, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.01, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.016 }, { p: [0, 0.76, 0], r: 0 }], 3);
+  if (fine) tube(m, 25, [{ p: [0, 0, 0], r: 0 }, { p: [0, 0.01, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.007 }, { p: [0, 0.70, 0], r: 0.016 }, { p: [0, 0.76, 0], r: 0 }], 3);
   // 24 a bundle of firewood (on the shoulder, along x)
-  for (const [y, z] of [[0, 0], [0.07, 0.03], [0.02, 0.075], [0.08, -0.04]]) tube(m, 24, [{ p: [-0.45, y, z], r: 0 }, { p: [-0.44, y, z], r: 0.038 }, { p: [0.42, y, z], r: 0.038 }, { p: [0.43, y, z], r: 0 }], 4, { ref: [0, 1, 0] });
+  for (const [y, z] of S([[0, 0], [0.07, 0.03], [0.02, 0.075], [0.08, -0.04]], [[0.01, 0.03], [0.075, -0.01]])) {
+    const r = S(0.038, 0.05);
+    tube(m, 24, [{ p: [-0.45, y, z], r: 0 }, { p: [-0.44, y, z], r }, { p: [0.42, y, z], r }, { p: [0.43, y, z], r: 0 }], S(4, 3), { ref: [0, 1, 0] });
+  }
   return m;
 }
 
@@ -697,6 +718,10 @@ const ANIMAL_FAR = [1300, 900, 600], PEOPLE_FAR = [600, 450, 300];
 const HOUSES_FAR = [9000, 5000, 3000], GROUND_FAR = [7000, 4500, 3000], VILLAGES_FAR = [14000, 8000, 5000];
 const easeTo = (a, b) => Math.abs(b - a) < 1 ? b : a + (b - a) * 0.1;
 const POSE_HALF = 150;                     // (m: people further off than this are posed every other frame)
+// A city's people (the game marks them: their kind + 0.25) are drawn with the coarse figure from COARSE_PEOPLE m off;
+// and while more people are in view than the game's poseMost (a city's valve: 0 none), those further off than
+// POSE_NEAR take turns at being posed afresh, that many a frame, and keep their last pose in between as the far do.
+const COARSE_PEOPLE = 45, POSE_NEAR = 25;
 const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 19) ? FAMILY_BEASTS : -1;
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
@@ -764,6 +789,7 @@ export class FolkDraw {
     this._posed = new Float32Array((MAX_CREATURES + 1) * PERSON_FLOATS); this._posedAt = new Float32Array((MAX_CREATURES + 1) * 4).fill(-1);
     this._posedFrame = new Int32Array(MAX_CREATURES + 1).fill(-100);   // (the frame each slot was last posed: a cache older than 2 frames is not used)
     this._fadeP = new Float32Array(MAX_CREATURES); this.posedNow = 0;
+    this.poseMost = 0; this._nFine = 0;      // (the most people posed afresh a frame, 0: no limit; how many of the people in view are drawn fine)
     // the reaches now (m), eased toward the far knob's step
     this.reachPeople = PEOPLE_FAR[0]; this.reachAnimals = ANIMAL_FAR[0];
     this.reachHouses = HOUSES_FAR[0]; this.reachGround = GROUND_FAR[0]; this.reachVillages = VILLAGES_FAR[0];
@@ -808,13 +834,15 @@ export class FolkDraw {
       return { vb, ib, count: m.idx.length, format: iArr instanceof Uint32Array ? 'uint32' : 'uint16' };
     };
     this.mPeople = upload('folk people', buildPeople());
+    this.mPeopleFar = upload('folk people far off', buildPeople(false));
     this.mBeasts = upload('folk animals', buildBeasts(true));
     this.mBeastsFar = upload('folk animals far off', buildBeasts(false));
     this.mSmall = upload('folk birds and rabbits', buildSmall());
     this.mShots = upload('folk thrown things', buildShots());
     this.mHouses = upload('folk houses', buildHouses());
     // (triangles a member shows, at most, for the counts: the rest of its mesh is other kinds' parts, folded away)
-    this.shown = [720, 760, 80, 130, 32, 240];
+    // (the last: a person drawn coarse)
+    this.shown = [720, 760, 80, 130, 32, 240, 200];
     this._meshes = [this.mPeople, this.mBeasts, this.mSmall, this.mBeastsFar];
     const VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.bCreatures = device.createBuffer({ label: 'folk creatures', size: MAX_CREATURES * CREATURE_FLOATS * 4, usage: VB });
@@ -911,6 +939,7 @@ export class FolkDraw {
     const castK = Math.min(3, sunXZ / Math.max(sunY, 0.25)) * (sunY > 0.05 ? 1 : 0);
     st.culledCreatures = 0; st.culledHouses = 0; st.culledShadows = 0;
     fam[0] = fam[1] = fam[2] = fam[3] = 0;
+    let nFine = 0;
     for (let i = 0; i < n; i++) {
       const o = i * CREATURE_FLOATS, kind = Math.round(Cr[o + 4]); let f = familyOf(kind);
       seen[i] = 0;
@@ -933,9 +962,13 @@ export class FolkDraw {
       seen[i] = 1;
       if (f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE) f = FAMILY_BEASTS_FAR;
       fam[f]++;
+      // (a person drawn fine: all but a city's from COARSE_PEOPLE off)
+      if (f === FAMILY_PEOPLE && !(Cr[o + 4] - kind > 0.1 && d2 > COARSE_PEOPLE * COARSE_PEOPLE)) nFine++;
     }
     first[0] = 0; first[1] = fam[0]; first[2] = fam[0] + fam[1]; first[3] = first[2] + fam[2];
     const at = this._at; at[0] = first[0]; at[1] = first[1]; at[2] = first[2]; at[3] = first[3];
+    // (among the people's rows the fine come first, then the coarse: one buffer of poses, a draw for each figure)
+    this._nFine = nFine; let atCoarse = nFine;
     let ns = 0, nm = 0;
     for (let i = 0; i < n; i++) {
       // (1 in view; 2 out of view, though its shadow may reach into it)
@@ -947,7 +980,9 @@ export class FolkDraw {
       // (shrinking away over the last of the reach: people's poses take it after posing, the rest their size here)
       const R = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R * R ? Math.max(1e-3, 1 - smooth(0.85 * R, R, Math.sqrt(d2))) : 1;
       if (vis === 1) {
-        slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++; const r = slot * CREATURE_FLOATS;
+        if (f === FAMILY_PEOPLE && Cr[o + 4] - kind > 0.1 && d2 > COARSE_PEOPLE * COARSE_PEOPLE) slot = atCoarse++;
+        else slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++;
+        const r = slot * CREATURE_FLOATS;
         for (let k = 0; k < CREATURE_FLOATS; k++) rows[r + k] = Cr[o + k];
         if (f === FAMILY_PEOPLE) this._fadeP[slot] = fade; else if (fade < 1) rows[r + 20] = (Cr[o + 20] > 0 ? Cr[o + 20] : 1) * fade;
       }
@@ -1023,11 +1058,15 @@ export class FolkDraw {
     // between keep their pose where they now stand; always afresh when what they are at changes)
     if (fam[0]) {
       const now = this.engine.time || 0, fno = this.engine.frameNo || 0, odd = fno & 1, PF = this._posedFrame, P = this._people, PC = this._posed, PA = this._posedAt;
+      // (a city's valve: with more people in view than poseMost, those beyond POSE_NEAR are posed one frame in `every`)
+      const most = this.poseMost | 0, every = most > 0 && fam[0] > most ? Math.min(8, Math.ceil(fam[0] / most)) : 1;
       let posed = 0;
       for (let i = 0; i < fam[0]; i++) {
         const r = i * CREATURE_FLOATS, o = i * PERSON_FLOATS, slot = Math.floor(rows[r + 23]);
-        const dx = rows[r] - cx, dy = rows[r + 1] - cy, dz = rows[r + 2] - cz;
-        const keep = slot > 0 && slot <= MAX_CREATURES && (slot & 1) !== odd && dx * dx + dy * dy + dz * dz > POSE_HALF * POSE_HALF && fno - PF[slot] <= 2 &&
+        const dx = rows[r] - cx, dy = rows[r + 1] - cy, dz = rows[r + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+        const rest = every > 1 && d2 > POSE_NEAR * POSE_NEAR ? (fno + slot) % every !== 0 && fno - PF[slot] <= every + 1
+          : (slot & 1) !== odd && d2 > POSE_HALF * POSE_HALF && fno - PF[slot] <= 2;
+        const keep = slot > 0 && slot <= MAX_CREATURES && rest &&
           PA[slot * 4] === rows[r + 7] && PA[slot * 4 + 1] === rows[r + 10] && PA[slot * 4 + 2] === rows[r + 15] && PA[slot * 4 + 3] === rows[r + 21];
         if (keep) {
           const c = slot * PERSON_FLOATS;
@@ -1213,7 +1252,14 @@ export class FolkDraw {
       if (!fam[f]) continue;
       const m = meshes[f];
       pass.setPipeline(pipes[f]); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, f === FAMILY_PEOPLE ? this.bPeople : this.bCreatures); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, fam[f], 0, 0, f === FAMILY_PEOPLE ? 0 : first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f]; this.stats.idxVerts += m.count * fam[f];
+      if (f === FAMILY_PEOPLE) {
+        // (the fine figures, then a city's coarse ones: the same shader and poses, another mesh)
+        const nf = this._nFine, nc = fam[0] - nf, mc = this.mPeopleFar;
+        if (nf) { pass.drawIndexed(m.count, nf, 0, 0, 0); c.draws++; c.tris += this.shown[0] * nf; this.stats.idxVerts += m.count * nf; }
+        if (nc) { pass.setVertexBuffer(0, mc.vb); pass.setIndexBuffer(mc.ib, mc.format); pass.drawIndexed(mc.count, nc, 0, 0, nf); c.draws++; c.tris += this.shown[6] * nc; this.stats.idxVerts += mc.count * nc; }
+        continue;
+      }
+      pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f]; this.stats.idxVerts += m.count * fam[f];
     }
     if (this._nHouses) {
       const m = this.mHouses;
@@ -1286,7 +1332,7 @@ export class FolkDraw {
 
   destroy() {
     for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
-    for (const m of [this.mPeople, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
+    for (const m of [this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
     for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople, this.bCutPeople, this.bCutBeasts, this.bCutHouses, this.bCutShots]) b?.destroy();
   }
 }

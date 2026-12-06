@@ -3843,3 +3843,55 @@ them, `tools/tests/sword-cut-look.js` (a real cast through the touch pad, pictur
 - **Not done**: see the end of `notes/sword-cut.md` (the wake's pale patch over deep sand, the weakest part; a
   dune's crest showing through a cut in its first second; the Iaido Dash leaves no mark on the ground; cut trees,
   houses and people's pieces are not changed and their look is not checked; the phone).
+
+## The city, step 1: it stands (2026-12-06, owner: "add a city with a lot more people in it deeper in the map make sure you plan out the city and the interactive nature of it make it seem alive")
+The plan (four steps) is `notes/city-plan.md`; the record of what stands, with the numbers and what differed from the
+plan, is `notes/city.md`; pictures in `notes/city/`. This is step 1 only: the town stands and its streets are full of
+walking people. Steps 2 (it lives), 3 (it answers the powers as a town) and 4 (its own buildings) are to do.
+- **Where and what**: a river market town on the prairie, 4.1 km south of the start where the start's creek meets
+  the river, below the bluffs (it cannot be seen from the start). 126 building pieces in today's village shapes (a
+  row of shops is one stretched timber house) along a High Street and a Cross Street that cross on a market square,
+  back lanes with 45 homes and their gardens, a quay, stores, a mill, a smithy, a windmill's tower, about 40 fields,
+  a common with a flock, and a 3.5 km road from the home village. No new shader, pipeline, texture or binding.
+  `?place=prairie&at=city` opens the game on the bluff above it, `&at=square` on its square; play in the prairie
+  says once where it is.
+- **Each quarter is a village to the code** (seven of them, in the folk's list of villages with `quarter` set and
+  their layout given, `src/game/city.js` `planCity`): so they wake, sleep, are drawn from afar, burn, break, flood
+  and keep their damage exactly as villages do, and the Sword cuts their houses. The site is `CITY` and `cityAt` in
+  `prairie-world.js`; `prairie.js` clears the built ground and the belt of fields in both the fine window and the
+  coarse world. No height is changed, and the home map is byte for byte what it was.
+- **The people**: up to about 200. One record each (a creature of the folk's), stepped one of two ways: within 70 m
+  of the player a full villager (64 at most), further off one of the streets' crowd, which only walks the net of
+  streets (`CityLife.walk`: a few sums). A crowd walker reads the simulation's answer at its own spot, which is asked
+  for every creature anyway: burnt, flooded, blown, pulled, struck or frozen it becomes a villager on the spot. In
+  the real game a fire on a row of shops 120 m up the High Street set the row alight and turned the 5 crowd walkers
+  by it into 8 alarmed villagers (`tools/tests/city-powers.js`).
+- **The valve** is the crowd's size: the folk's step is timed, and over 1.6 ms it steps down (crowd 136, 86, 56, 16;
+  then poses a frame 48, 32, 24; then the awake 64, 48, 32), under 0.9 ms back up; the governor's far knob takes it
+  down one and two rungs as well. Its streets fill within 1000 m of the square and empty beyond 1350 m; its
+  quarters sleep beyond 1500 m as villages do. Further off it costs a frame what any sleeping village does: its
+  houses in the far stand-in, its smoke, nothing stepped.
+- **Drawing**: city people beyond 45 m are a coarse figure (about 200 triangles for 720), one more draw call while
+  any are in view; with more people in view than the cap, those beyond 25 m are posed in turns.
+- **Pools**: houses 96 to 160; the simulation's probe 384 to 448 points (`FOLK_POINTS` in `wgsl/sim.js`: it had
+  held 384 for 416 slots, so the last 32 shots were never answered).
+- **Lessons**: (1) a town cannot stand on grass the way a village does: the grass stage reads only the 64 ground
+  rows nearest the eye, so under a town the grass has to be gone from the map. (2) A house's timber is fuel in the
+  soil in a square about it, and the ground draws fuel as green turf: a village's yard hides it, a town's rows had
+  a green skirt until the built ground's "how green" paint was set to nought. (3) A round keep-out for a 22 m row
+  closes half the street: long houses keep people out by their rectangle. (4) Bare ground laid as one oval read
+  from the air as a grey disc with a town drawn on it: the built ground is blocks along the streets and the fields
+  come up into the angles. (5) A village's rule for smoke (most houses) made a town a fog bank: one house in four.
+  (6) `_villages` moves or drops a village that is not on flat dry ground when it first wakes: quarters are
+  `firm`. (7) One quarter is woken a frame, not seven at once. (8) The clouds' base is now about 70 m over the
+  land: from 150 m up over the high prairie the eye is in them, and the town is found from under them.
+- **Numbers** (the rig; see `notes/city.md`): on the square a frame is 55 draw calls and 464 k triangles with 95
+  people in view (21 fine, 74 coarse; 45 posed that frame); in the High Street 47 and 425 k with 136 in view; the
+  open prairie is 52 and 600 k (no grass stands in a street). The folk's step in node: the city awake 0.31 ms, a
+  calm village 0.06 ms, a village under the powers 0.26 ms. In the game on the square the folk's step, their rows
+  and the drawing's preparing came to 2.5 ms on the shared rig, a village's to 3.1 ms at a busier moment: of one
+  size. No pipeline, shader module or layout is made after loading with the city in view
+  (`tools/tests/city-no-compile.js`); `?bare` at the city: 0 errors; the home map's hash is unchanged.
+- **Not proven on the phone**: all of it. Above all the page's time with the streets full (the valve is there for
+  it, and has only run in the node test), the hitch as the quarters wake on the way in, and whether the coarse
+  figures at 45 m read as people at the phone's sharpness.

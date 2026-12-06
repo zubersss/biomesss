@@ -105,6 +105,50 @@ export const MOUNTS = [
   { kind: 'butte', x: 14150, z: 12950, r: 300, h: 140 },
 ];
 
+// The city: a river market town on the floodplain in the angle between the home creek and the river, 4.1 km south of
+// the start (the creek that runs past the start runs to it). Placed by hand, as the landmarks are: the land there is
+// level to within half a metre for 400 m round, dry, and on the start's side of the river, so nothing is flattened and
+// only what grows there changes (prairie.js). Everything about it is laid out in its own frame:
+//   x, z   : the market square, in world metres
+//   ux, uz : the way the High Street runs, from the North Gate down to the quay: straight at the river's nearest
+//            bank (its middle is 248 m off that way, the bank about 228 m). Cross Street runs square to it (toward
+//            the creek, which is some 400 m off on that side)
+//   arms   : the built part, as blocks along its streets ([from, to] along the High Street, [from, to] along Cross
+//            Street, m from the square): the High Street's block with its back lanes and homes, Cross Street's, Mill
+//            Lane's, the barns on the common, the windmill's foot. A cross, not a disc: the fields come up into its
+//            angles to the garden fences
+//   quay   : the cleared river front: from how far down the High Street, to the bank, and half its width
+//   belt   : half the lengths of the oval of fields and common round it; `beltTo`: how far it may come toward the
+//            river and toward the creek (their trees stay)
+//   bluff  : the edge of the bluffs to the north from which the whole town is seen below (80 m up, 1.3 km off)
+//   road   : the road from the start's side down the creek's valley to the North Gate (world m): it leaves the
+//            creek's ford below the home village, keeps some 40 m off the creek's west bank (fording it where the
+//            creek swings across its way), and crosses the plain to the gate
+export const CITY = { x: 10500, z: 14900, ux: 0.78, uz: 0.62578, arms: [[-212, 196, -60, 60], [-66, 66, -172, 172], [-26, 26, 172, 226], [12, 40, -270, -220], [143, 157, 92, 126]], quay: [140, 236, 92], belt: [440, 480], beltTo: [182, 318],
+  bluff: [10646, 13603],
+  road: [[10573, 11321], [10542, 11490], [10481, 11672], [10473, 11854], [10463, 12031], [10437, 12209], [10417, 12383], [10420, 12583], [10418, 12709],
+    [10410, 12889], [10402, 13000], [10346, 13174], [10320, 13302], [10262, 13461], [10250, 13616], [10210, 13777], [10290, 13958], [10314, 14078], [10330, 14430]] };
+// How much of the city lies over a spot: [built, belt], each 0 to 1 (built: streets, yards, the quay; belt: the
+// fields and the common, which holds the built part too), or null well clear of it. A pure function of the spot, so
+// every view of the land (the window's fine cells, the far land's coarse ones) agrees about it.
+const cityOut = [0, 0];
+export function cityAt(x, z) {
+  const C = CITY, dx = x - C.x, dz = z - C.z;
+  if (dx * dx + dz * dz > 560 * 560) return null;
+  const a = dx * C.ux + dz * C.uz, b = dx * C.uz - dz * C.ux, ab = Math.abs(b);
+  // (how far inside the nearest block, m; its edge wanders by a couple of metres, so that it is not ruled)
+  let inside = -1e9;
+  for (const r of C.arms) inside = Math.max(inside, Math.min(a - r[0], r[1] - a, b - r[2], r[3] - b));
+  let built = inside > -12 ? smooth(-3, 3, inside + 2.2 * Math.sin(x * 0.19 + z * 0.11) + 1.6 * Math.sin(z * 0.31 - x * 0.23)) : 0;
+  if (a > C.quay[0] && ab < C.quay[2]) built = Math.max(built, smooth(C.quay[2], C.quay[2] - 10, ab) * smooth(C.quay[1], C.quay[1] - 6, a));
+  // (the belt's rim wanders by a few tens of metres: an even oval reads from the air as a disc laid on the grass)
+  const rho = Math.sqrt(a * a / (C.belt[0] * C.belt[0]) + b * b / (C.belt[1] * C.belt[1])) + 0.05 * Math.sin(x * 0.013 + z * 0.007) + 0.04 * Math.sin(z * 0.021 - x * 0.011);
+  const belt = Math.max(built, smooth(1.0, 0.95, rho) * smooth(C.beltTo[0], C.beltTo[0] - 14, a) * smooth(C.beltTo[1], C.beltTo[1] - 20, b));
+  if (belt <= 0) return null;
+  cityOut[0] = built; cityOut[1] = belt;
+  return cityOut;
+}
+
 const cache = new Map();
 export function prairieWorld(seed) {
   let w = cache.get(seed);
@@ -113,7 +157,7 @@ export function prairieWorld(seed) {
 }
 
 function build(seed) {
-  const W = { seed };
+  const W = { seed, city: CITY, cityAt };
   const rnd = (i, j, k) => rand2(i, j, seed * 31 + k * 7919);
   // ---- the noises, exactly (a view works them out on lattices anchored to the world; see prairie.js)
   const NZ = W.noise = {
