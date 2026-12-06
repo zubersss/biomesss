@@ -11,8 +11,11 @@ thing is the CPU writing the brushes the simulation already reads.
 - The line under the aim names a form the moment it begins ("Tornado", "Throw", "Spring: opening" ...).
 - When a power is chosen (or first cast in a visit, for the one the game opens with) the small message at the top
   says in one line what is new and how: "Wind · 15 m — Whirl: keep holding past full for a tornado ...". Each line
-  shows once a visit; a power's second line only after its first thing has been done (src/main.js `newsFor`,
-  src/game/powers.js `NEWS` and `Powers.found`). Never during a benchmark.
+  shows once a visit; a power with two or three new things shows one more of its lines each time it is chosen,
+  and never one for a thing the player has already done (src/main.js `newsFor`, src/game/powers.js `NEWS` and
+  `Powers.found`). Never during a benchmark.
+- A few things say so as they happen, once: the black hole as it forms ("keep holding and it follows your aim"),
+  the spring as it opens, stopped water the first time it bears the player.
 - The meter round the pad runs on past 100 % for every power that builds past full, as the Gather's did.
 
 ## The two shared rules
@@ -38,6 +41,9 @@ brush numbers; slid at once against slid after building). In the world: `tools/t
 ## The lines the player is shown (copy these to the owner)
 
 - Wind: "Whirl: keep holding past full for a tornado, then slide your thumb to send it walking"
+- Gravity: "Gather: hold past full, then slide your thumb to throw what it holds"
+- Gravity: "Black hole: keep holding and it follows your aim" (also said as the black hole forms, until one has been led)
+- Gravity: "Lift: let go at full and the ground there stays light for a while. Jump!"
 
 ## Wind: the tornado, and sending it
 
@@ -70,3 +76,38 @@ probe's third spot, which was free; `heard.over` for the sound.
 `node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=wind" --out shot.png --w 1204 --h 540`
 (a tornado sent across a pond: the pond is lowered, the ground beyond it wetted).
 
+
+## Gravity: the throw, leading the black hole, the moon patch
+
+**The lines**: "Gather: hold past full, then slide your thumb to throw what it holds" · "Black hole: keep holding
+and it follows your aim" · "Lift: let go at full and the ground there stays light for a while. Jump!"
+
+**The throw.** Hold a gather (thumb still) past full until it has built a little (from 15 % of its might, about a
+second past full; the longer, the more it holds), then slide the thumb: the gather leaves the hand with what hangs
+in its middle and flies the way the thumb went, 20 m/s with the thumb barely slid, 40 m/s at the rim, for 2.6
+seconds (50 to 100 m), steered while the thumb stays down. Where it stops, what it held comes down and a ring of
+force runs out, as from a gather let go. The line under the aim says "Throw". What is seen: the heap of water, sand,
+snow and leaves that hung over the gather crosses the land as one body and falls as a mound; what it passes over is
+dragged after it. What it leaves: the pond it was gathered from lowered, a wet heap where it landed, a trail between.
+In the code: `THROW`; the flying gather is a pulse tagged 'throw' (a gravity brush of mode 2, as built, its might in
+its last number) and a second tagged 'throwWind' (a wind stream of the throw's own speed over 1.3 times its area):
+what hangs in the air drifts with the wind, not with the gather, so without that wind the gather flew on and left its
+load behind (the design did not know this).
+
+**Leading the black hole.** Once the smallest gather has collapsed, keep the thumb down: the hole creeps toward the
+aim at 6 m/s, at the height over the ground it formed at, and lives at half its pace while it is led (up to 15 s
+instead of 7.5, some 80 m of travel). "Black hole: led" under the aim. What it leaves: a trench of swallowed ground
+along its path instead of one pit. In the code: `HOLE.steer`, `HOLE.slow`, `Powers.hole.held` and `.up`; `hole.x, y, z`
+move, nothing else about the hole changed.
+
+**The moon patch.** A lift (thumb slid up) let go at nine tenths of its strength or more leaves the area light for
+eight seconds (fading over the last two): a quarter of its weight. What was lifted comes down slowly; a jump there
+goes four times as high; animals in it hop and drift down unhurt. "Moon patch" under the aim. No heave of the ground
+and no cracks, as the lift itself makes. In the code: `MOON`; a pulse tagged 'moon', a gravity brush of mode 0
+("lighter", which the simulation always had and nothing used), strength 0.75, last -1. The design asked for a weak
+lift (mode 3): that would have heaved and cracked the ground for eight seconds, since the lift's heave does not go
+by its strength.
+
+**To test**: `node tools/tests/powers2.test.mjs` (the GRAVITY block); in the world
+`node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=gravity" --out shot.png --w 1204 --h 540`
+(a gather over a pond thrown east: the pond lowered, water landed 78 m off; then a lift let go: the player's weight).

@@ -75,4 +75,32 @@ if (which.includes('wind')) {
   out.pass = { becameTornado: out.tornado.hint === 'Tornado: full', sent: out.sent.sent === true, walked: !!out.beyond.b.find(q => q.kind === 1 && q.x > pd.x + 15), pondLowered: out.after.pond_m3 < out.before.pond_m3 * 0.97, wetterDownWind: out.after.wetEast > out.before.wetEast * 1.05 };
   await shot('wind-3-after');
 }
+if (which.includes('gravity')) {
+  // A gather held over a pond draws its water up; slid, it is thrown: the water flies east with it and comes down
+  // some 80 m off. Then a lift let go at full leaves the ground light: the player's weight there is a quarter.
+  const pd = pond(); out.pond = pd;
+  await stand(pd.x + 30, pd.z + 75, 0, 0.2, 9); aimAt(pd.x, pd.z);
+  const land = { x: pd.x + 78, z: pd.z };
+  const D0 = await h.read('D');
+  out.before = { pond_m3: Math.round(sumIn(D0, 1, 0, pd.x, pd.z, 30)), land_m3: Math.round(sumIn(D0, 1, 0, land.x, land.z, 35)) };
+  choose(3, 0.55); press(); await play(2); held(3); await play(10); P.might = 0.6; await play(45);
+  out.gather = { hint: P.hint, might: +P.might.toFixed(2), b: brushesNow()[0], s: took() };
+  slide(1, 0, 0.5); await play(20);
+  out.thrown = { hint: P.hint, sent: P.sent, b: brushesNow() };
+  await shot('gravity-1-thrown');
+  await play(30); lift(); await play(30);
+  out.landing = { hint: P.hint, b: brushesNow(), s: took() };
+  await play(30);
+  await shot('gravity-2-landed');
+  const D1 = await h.read('D');
+  out.after = { pond_m3: Math.round(sumIn(D1, 1, 0, pd.x, pd.z, 30)), land_m3: Math.round(sumIn(D1, 1, 0, land.x, land.z, 35)) };
+  // the moon patch: where the player stands
+  aimAt(pl.x, pl.z);
+  choose(3, 0.4); press(); await play(2); slide(0, 1, 1); held(1); await play(12);
+  out.lift = { hint: P.hint, charge: +P.charge.toFixed(2) };
+  lift(); await play(20);
+  out.moon = { hint: P.hint, b: brushesNow(), weight: +g.around.gravity.toFixed(2), up: +(pl.y - g.map.solidAt(pl.x, pl.z)).toFixed(1), s: took() };
+  out.pass = { thrown: out.thrown.sent === true, pondLowered: out.after.pond_m3 < out.before.pond_m3 * 0.97, waterLanded: out.after.land_m3 > out.before.land_m3 + 3,
+    moonPatch: !!out.moon.b.find(q => q.kind === 4 && q.mode === 0), moonLight: out.moon.weight < 0.6 };
+}
 return out;

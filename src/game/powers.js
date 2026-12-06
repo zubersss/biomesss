@@ -93,7 +93,9 @@ export const CRUSH_REACH = 50;        // crushing does nothing further out than 
 // The black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep). It is the far end
 // of the gather: it pulls from further than the widest gather held to the full (140 m against 130 m), and harder at
 // every distance (see gravityWant in gpu/wgsl/sim.js). The hole it leaves is as wide as it always was.
-const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7 };
+// steer, slow: held on while it lives, it creeps toward the aim at `steer` m/s and ages at `slow` of its pace (so a
+// steered one lasts up to twice as long, and can be walked some 80 m).
+const HOLE = { under: 5.2, after: 2.2, life: 7.5, reach: 140, deep: 7, steer: 6, slow: 0.5 };
 // The gather builds for as long as it is held. Over the first couple of seconds it comes to its full strength, as
 // every power does (`charge`); held on, it goes on building for `build` seconds more (`might`, 0..1): it pulls up
 // to 1 + `pull` times as hard, and from further off: `reach` times its area at first (as it always did), `reach` +
@@ -146,7 +148,22 @@ export const TORNADO = { build: 4, speed: 20, wide: 0.6, walk: [5, 14], life: 12
 // thing before it has been done: Powers.found holds the keys done).
 export const NEWS = [
   [['tornado', 'Whirl: keep holding past full for a tornado, then slide your thumb to send it walking']],
-  [], [], [], [], [], [], [], [], [], []];
+  [], [],
+  [['throw', 'Gather: hold past full, then slide your thumb to throw what it holds'],
+    ['steer', 'Black hole: keep holding and it follows your aim'],
+    ['moon', 'Lift: let go at full and the ground there stays light for a while. Jump!']],
+  [], [], [], [], [], [], []];
+// The throw: a gather held past full and then slid (rule 2) leaves the hand: the gather itself, with what hangs in
+// its middle, flies the way the thumb went at `speed` m/s (by how far the thumb is slid; steered while the thumb
+// stays down) for `life` s, and where it stops everything comes down and a ring runs out, as from a gather let go.
+// What hangs in the air drifts with the wind, so a wind of the throw's own speed goes with it (`wind` times it, over
+// `wide` times its area): without it the gather would fly on and leave what it held behind.
+export const THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3 };
+// A lift let go at `from` of its strength or more leaves a moon patch: for `life` s (fading over the last `tail`)
+// the area keeps `weight` of its weight: what was lifted comes down slowly, and a jump there goes four times as
+// high. (Never weightless: notes/gather.md. It is a gravity brush of mode 0, "lighter", which nothing else uses:
+// no heave of the ground, no cracks.)
+export const MOON = { from: 0.9, life: 8, tail: 2, weight: 0.25 };
 // Of the seven pulse slots, at most this many hold things that last (a storm's gusts, and what lingers by itself: a
 // wind let go, a walking tornado, ...): the rest are always there for taps, strikes and rings. See _pulse.
 const LASTING_MOST = 4;
@@ -243,7 +260,8 @@ export class Powers {
     // the black hole: its place, how long it has lived; `pull` 0..1 is how hard it draws, `flash` its last moment
     this.air = null;                          // the aim in the air (main.js: game/airaim.js's point), or none
     this.skyB = new Float32Array(12); this._sky = false;     // the sky brush: the held power aimed at the clouds (as a brush; read by engine _cloudEdits only)
-    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false };
+    // (up: how high over the ground it hangs; held: it is being steered this frame)
+    this.hole = { on: false, x: 0, y: 0, z: 0, age: 0, charge: 0, pull: 0, flash: 0, eventR: 0, reach: HOLE.reach, deep: HOLE.deep, born: false, up: 4.5, held: false };
     this.shake = 0;                           // how hard the ground is being shaken near the player, 0..1
     // bolts as drawn (x, y, z, age 0..1; age 0: none), and the flash of the last bolt 0..1
     this.bolts = new Float32Array(16); this.flash = 0; this._bolts = [];
@@ -1004,6 +1022,18 @@ export class Powers {
       p.tag = 'tornado'; p.tail = TORNADO.tail; p.vx = dx * v; p.vz = dz * v;
       return true;
     }
+    if (i === GRAVITY && b[3] === 4 && b[7] === 2 && b[6] > 0 && !this.hole.on) {
+      // The throw: the gather as it was built (its might is its last number: it goes on bearing up what hangs in
+      // it), now flying, and the wind that carries what it holds along with it (see THROW). One flies at a time.
+      for (const q of this.pulses) if (q.t > 0 && (q.tag === 'throw' || q.tag === 'throwWind')) q.t = 0;
+      const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
+      const p = this._pulse(THROW.life, b[0], b[1], b[2], 4, 0, 0, b[6], 2, b[10], b[11], undefined, undefined, 0, true, false, true);
+      p.tag = 'throw'; p.vx = dx * v; p.vz = dz * v;
+      const w = this._pulse(THROW.life, b[0], b[1], b[2] * THROW.wide, 1, dx, dz, v * THROW.wind, 0, b[10], 0.5, undefined, undefined, 0, true, false, true);
+      w.tag = 'throwWind'; w.vx = p.vx; w.vz = p.vz;
+      this._found('throw');
+      return true;
+    }
     return false;
   }
 
@@ -1038,7 +1068,7 @@ export class Powers {
     if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = hyp(wx, wz) || 1; dx = wx / l; dz = wz / l; }
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
-    this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; this.blink = null;
+    this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; hole.held = false; this.blink = null;
     this.thunder.length = 0;
     this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
@@ -1092,7 +1122,17 @@ export class Powers {
         } else { this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show); }
       } else if (i === GRAVITY) {
         const s = ch;
-        if (hasDir) {
+        if (this.sent) {
+          // the gather has been thrown and flies by itself (two pulses: itself and its wind); the thumb, while it
+          // stays down and slid, steers it
+          this.form = 'Throw'; this._clear(0);
+          const p = this._tagged('throw'), w = this._tagged('throwWind');
+          if (p && hasDir) {
+            const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * clamp(c.mag === undefined ? 1 : c.mag, 0, 1);
+            p.vx = dx * v; p.vz = dz * v;
+            if (w) { w.vx = p.vx; w.vz = p.vz; w.args[4] = dx; w.args[5] = dz; w.args[6] = v * THROW.wind; }
+          }
+        } else if (hasDir) {
           // up and down on the pad are up and down; left and right pull sideways as the camera sees it
           const l = hyp(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
@@ -1102,7 +1142,15 @@ export class Powers {
           // a crush coming down hard sends a ring of force out over the ground from its rim, once
           if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED); }
         } else if (hole.on) {
-          this.form = 'Black hole'; this._clear(0);
+          // held while the black hole lives: it creeps toward the aim, over the ground as high as it hung, and
+          // lives on at a slower pace while it is led (see HOLE)
+          this.form = 'Black hole'; this._clear(0); hole.held = true;
+          const hx = mx - hole.x, hz = mz - hole.z, hd = hyp(hx, hz);
+          if (hd > 2) {
+            const st = Math.min(HOLE.steer * dt * this.timeAt(hole.x, hole.z).scale, hd - 2);
+            hole.x += hx / hd * st; hole.z += hz / hd * st; hole.y = this._height(hole.x, hole.z) + hole.up;
+            this.form = 'Black hole: led'; this._found('steer');
+          }
         } else {
           this.form = 'Gather'; gathering = true;
           // held on past its full strength it goes on building: harder, and from further off (the smallest, which
@@ -1118,7 +1166,7 @@ export class Powers {
           if (R <= HOLE.under) {
             hole.charge += dt;
             if (hole.charge > HOLE.after * 0.4) this.form = 'Gather: collapsing';
-            if (hole.charge >= HOLE.after) { hole.on = true; hole.born = true; hole.age = 0; hole.x = mx; hole.z = mz; hole.y = ay + 4.5; hole.charge = 0; this._clear(0); }
+            if (hole.charge >= HOLE.after) { hole.on = true; hole.born = true; hole.age = 0; hole.x = mx; hole.z = mz; hole.y = ay + 4.5; hole.up = hole.y - this._height(mx, mz); hole.charge = 0; this._clear(0); }
           }
         }
       } else if (i === ICE) {
@@ -1312,6 +1360,10 @@ export class Powers {
         this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, undefined, undefined, RING_SPEED);
         this.shake = Math.max(this.shake, clamp(1 - hyp(mx - player.x, mz - player.z) / (gatherReach(R, mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
         hint = 'Gather let go';
+      } else if (i === GRAVITY && this.form === 'Lift' && this.charge >= MOON.from && !this._sky) {
+        // a lift let go at full leaves a moon patch (see MOON): the area stays light for some seconds
+        const p = this._pulse(MOON.life, mx, mz, R, 4, 0, 0, 1 - MOON.weight, 0, ay, -1, undefined, undefined, 0, true, false, true);
+        p.tag = 'moon'; p.tail = MOON.tail; hint = 'Moon patch'; this._found('moon');
       } else if (i === MIST && this._bank) {
         // a bank let go lies half a minute more; one that was sent rolls on the way it was going
         const p = this._bank;
@@ -1346,6 +1398,7 @@ export class Powers {
     // taps, strikes, rings and winds let go ring on and fade, at the pace time runs where each is (a stop of time
     // itself always runs its three seconds). A gust travels (its start, x0 z0, stays where it set out); a whirl let
     // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
+    let landed = null;
     for (const p of this.pulses) {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? (p.tail > 0 ? Math.min(1, p.t / p.tail) : 1) : Math.min(1, p.t / (p.T * 0.5));
@@ -1359,7 +1412,17 @@ export class Powers {
         // (time stopped shows less and less over its last moments: it is about to run again)
         this._set(p.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6] * env, a[7], a[10], a[11], a[8], a[3] === 16 && p.keep ? a[9] * Math.min(1, p.t / 0.4) : a[9]); p.t -= sdt;
         if (!hint && a[3] === 16 && p.keep) hint = a[2] > 5e4 ? 'Time stopped · whole map' : 'Time stopped';
+        if (!hint && p.tag === 'moon') hint = 'Moon patch';
+        if (p.tag === 'throw') { if (!hint) hint = 'Throw'; if (p.t <= 0) landed = p; }
       } else this._clear(p.slot);
+    }
+    // a throw that has flown its course: what it held comes down there (the simulation's doing, as when a gather is
+    // let go), a ring of force runs out from the heap and the ground shakes, by how far it had built
+    if (landed) {
+      const a = landed.args, mt = clamp(a[9], 0, 1);
+      this._clear(landed.slot);
+      this._pulse(a[2] * 1.3 / RING_SPEED + 0.25, a[0], a[1], a[2] * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, a[2] * 0.25, a[8], 0, undefined, undefined, RING_SPEED);
+      this.shake = Math.max(this.shake, clamp(1 - hyp(a[0] - player.x, a[1] - player.z) / (gatherReach(a[2], mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
     }
     // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off
     const b = this.b;
@@ -1385,7 +1448,7 @@ export class Powers {
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash
     // (at the pace time runs where it is: slowed, it lasts longer)
     if (hole.on) {
-      hole.age += dt * this.timeAt(hole.x, hole.z).scale;
+      hole.age += dt * this.timeAt(hole.x, hole.z).scale * (hole.held ? HOLE.slow : 1);
       const a = hole.age, L = HOLE.life;
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);

@@ -1,6 +1,6 @@
 // The powers' new things (batch 2, notes/powers-new.md), without the game: thumbs in, brushes out.
 // Run: node tools/tests/powers2.test.mjs
-import { Powers, radiusOf, areaFor, NAMES, NEWS, OVER, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, NAMES, NEWS, OVER, THROW, MOON, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, y: 3, z: 500, inWater: 0 }, aim = { x: 500, y: 3, z: 470, hit: true }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -93,6 +93,59 @@ const fresh = () => { P.reset(); brushes.fill(0); player.x = 500; player.z = 500
   letGo(); idle(400);
   check('the tip for the wind names the tornado', NEWS[WIND].length === 1 && NEWS[WIND][0][0] === 'tornado' && /tornado/.test(NEWS[WIND][0][1]), NEWS[WIND]);
   fresh(); }
+
+// ---- GRAVITY: the throw (a gather held past full, then slid), leading the black hole, the moon patch
+{ fresh(); const R = radiusOf(0.5, GRAVITY);
+  press(GRAVITY, 0.5, 2600); keep(2000);
+  const g0 = B(0);
+  check('a gather held two seconds past full has begun to build', hint === 'Great gather' && P.might > 0.3 && g0.kind === 4 && g0.mode === 2 && near(g0.last, P.might, 0.01), { hint, g0, might: P.might });
+  keep(300, [1, 0], 1);
+  { const t = pulses().find(b => b.kind === 4 && b.mode === 2), w = pulses().find(b => b.kind === 1 && b.mode === 0);
+    check('... then slid east: thrown. The held brush is empty; the gather flies as it was built, a wind of its own speed with it',
+      hint === 'Throw' && P.sent && B(0).s === 0 && t && near(t.s, g0.s, 0.5) && near(t.last, g0.last, 0.02) && near(t.r, R, 0.1) && w && near(w.s, 40, 0.5) && w.dx > 0.99 && near(w.r, THROW.wide * R, 0.2) && P.found.has('throw'), { hint, t, w });
+    keep(1000, [1, 0], 1);
+    const t1 = pulses().find(b => b.kind === 4 && b.mode === 2), w1 = pulses().find(b => b.kind === 1 && b.mode === 0);
+    check('... it flies east at 40 m/s, its wind with it', t1 && near(t1.x - t.x, 40, 3) && w1 && near(w1.x, t1.x, 0.5), { t, t1, w1 });
+    keep(500, [0, 1], 0);
+    const t2 = pulses().find(b => b.kind === 4 && b.mode === 2), w2 = pulses().find(b => b.kind === 1 && b.mode === 0);
+    check('... the thumb turned up, barely slid: it turns north at 20 m/s, and its wind blows north', t2 && near(t1.z - t2.z, 10, 2) && near(t2.x, t1.x, 2) && w2 && w2.dz < -0.99 && near(w2.s, 20, 0.5), { t1, t2, w2 }); }
+  letGo();
+  check('... the thumb lifted: it flies on, and nothing bursts yet', pulses().some(b => b.kind === 4 && b.mode === 2) && !pulses().some(b => b.kind === 15) && P.active === -1, pulses());
+  idle(20);
+  check('... still flying at 2.5 s', pulses().some(b => b.kind === 4 && b.mode === 2), pulses());
+  idle(6);
+  check('... at 2.6 s it has flown its course: the gather is gone and a ring of force runs out where it stopped', !pulses().some(b => b.kind === 4) && pulses().some(b => b.kind === 15), pulses());
+  idle(60);
+  check('... and nothing of it is left', pulses().length === 0, pulses());
+  fresh(); press(GRAVITY, 0.5, 2600); keep(500); keep(600, [1, 0], 1);
+  check('a gather hardly past full, then slid: a pull sideways, as ever (nothing thrown)', hint === 'Pull' && !P.sent && pulses().length === 0, { hint, p: pulses() });
+  letGo(); idle(60);
+  // the moon patch
+  fresh(); press(GRAVITY, 0.5, 300); keep(2500, [0, 1], 1);
+  check('a lift held at the rim: full', hint === 'Lift' && P.charge > 0.95 && B(0).mode === 3 && B(0).last === -1, { hint, b: B(0) });
+  letGo();
+  { const m = pulses().find(b => b.kind === 4);
+    check('... let go at full: a moon patch is left: a quarter of the weight over the area (gravity mode 0, last -1)', m && m.mode === 0 && near(m.s, 1 - MOON.weight, 0.01) && m.last === -1 && near(m.r, R, 0.1) && P.found.has('moon'), m);
+    idle(30 * 5); const m1 = pulses().find(b => b.kind === 4);
+    check('... still there five seconds on, as light', m1 && near(m1.s, 0.75, 0.01), m1);
+    idle(30 * 2); const m2 = pulses().find(b => b.kind === 4);
+    check('... fading at seven', m2 && m2.s < 0.45 && m2.s > 0.2, m2);
+    idle(40); check('... gone after eight', !pulses().some(b => b.kind === 4), pulses()); }
+  fresh(); press(GRAVITY, 0.5, 300); keep(2500, [0, 1], 0.5); letGo();
+  check('a lift at half strength let go: no moon patch', !pulses().some(b => b.kind === 4), pulses());
+  // the black hole led
+  fresh(); press(GRAVITY, 0, 2600);
+  check('a gather on the smallest area collapses into a black hole at the aim', P.hole.on && near(P.hole.x, 500, 0.1) && near(P.hole.z, 470, 0.1), P.hole);
+  aim.x = 560; keep(2000);
+  check('... held on, the aim moved 60 m east: it is led that way at 6 m/s', hint === 'Black hole: led' && near(P.hole.x - 500, 12, 1.5) && near(P.hole.z, 470, 0.5) && P.found.has('steer'), { hint, x: P.hole.x, z: P.hole.z });
+  { const age = P.hole.age; keep(2000);
+    check('... and lives at half its pace while it is led', near(P.hole.age - age, 1, 0.1), { age, now: P.hole.age }); }
+  letGo();
+  { const x = P.hole.x, age = P.hole.age; idle(60);
+    check('... let go: it stays where it is and runs its course at its own pace', P.hole.on && near(P.hole.x, x, 0.01) && near(P.hole.age - age, 2, 0.1), { x, now: P.hole.x, age, a: P.hole.age }); }
+  idle(300); check('... and is gone in its time', !P.hole.on, P.hole);
+  check('the tips for gravity: the throw, the black hole led, the moon patch', NEWS[GRAVITY].map(q => q[0]).join() === 'throw,steer,moon', NEWS[GRAVITY]);
+  aim.x = 500; fresh(); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

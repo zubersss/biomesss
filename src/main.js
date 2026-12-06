@@ -85,11 +85,11 @@ const sword = powers.sword;
 const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
 let dashWas = false;
 // What a power can newly do, in one line (game/powers.js NEWS), said when the power is chosen or first cast: each line
-// once a visit to the page, a power's next line only once the thing before it has been done (powers.found), and
-// never during a benchmark. '' if there is nothing to say now.
+// once a visit to the page, a power with several one more each time it is chosen, never one whose thing has already
+// been done (powers.found), and never during a benchmark. '' if there is nothing to say now.
 const newsTold = new Set(); let newsSel = -1;
 function newsFor(sel) {
-  for (const [key, line] of NEWS[sel] || []) { if (powers.found.has(key)) continue; if (newsTold.has(key)) return ''; newsTold.add(key); return line; }
+  for (const [key, line] of NEWS[sel] || []) if (!powers.found.has(key) && !newsTold.has(key)) { newsTold.add(key); return line; }
   return '';
 }
 camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
@@ -569,7 +569,8 @@ function frame(t, interval) {
   const pace = powers.clock.pace, shownPace = Math.max(-1.5, Math.min(3, pace)); world.pace = pace; scene.pace = shownPace;
   turnWeather(dt * pace);
   updateWhirls(dt);
-  if (powers.hole.born) { shell.toast('Black hole', 1800); events.mark('black hole'); }
+  // (the black hole says how it is led, until the player has led one)
+  if (powers.hole.born) { if (powers.found.has('steer') || bench) shell.toast('Black hole', 1800); else shell.toast('Black hole — keep holding and it follows your aim', 3600); events.mark('black hole'); }
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
   const rt = powers.reticle, rv = scene.reticle;
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
@@ -816,7 +817,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // For automated checks during development.
-window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
+window.__game = { play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench')) startBenchmark(params.get('bench') || 'full');
