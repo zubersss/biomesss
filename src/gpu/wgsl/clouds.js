@@ -310,12 +310,19 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   if (sig < 1e-6) { return; }
   let sunL = F.sunColor.rgb * F.sunColor.a;
   let up = exp(-0.35 * odK);
+  let Ts = exp(-sig * ds);
+  // (the side light goes to what the ray meets first: the mean over this step of what is left of the ray. A skin
+  // found from the sample's own water was a layer one cell thick that a step either hit or missed: grain that
+  // crawled at the phone's few steps. This sum comes out the same wherever the steps fall.)
+  let side = skyOpen * 0.5 * (*r).T * (1.0 + Ts);
   // light scattered once and many times inside cloud: weaker and less forward each time, but deeper in; and the grey
   // that diffuses through a thick body (a deck seen from under it is grey, not black)
   // (the stored depths stop at OD_MAX: deep enough that the sun's own light is gone; the many-times-scattered part
   // fades over the whole of it, so a body is lit on its sun side and grey in its depths)
-  var sunS = exp(-odS) * (*r).ph.x + 0.4 * exp(-odS * 0.5) * (*r).ph.y + 0.16 * exp(-odS * 0.25) * (*r).ph.z;
-  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, skyOpen));
+  // (one exp for the three: the half and the whole depth are its square and fourth power)
+  let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
+  var sunS = e2 * e2 * (*r).ph.x + 0.4 * e2 * (*r).ph.y + 0.16 * e4 * (*r).ph.z;
+  sunS += 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, side));
   let powder = 1.0 - exp(-sigC * 260.0);
   sunS *= mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
   // the sky's light: blue-white at the tops, a dark grey under a deep body
@@ -323,7 +330,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // (a flank's skin takes the light of the sky beside it: without it a dense heap's shaded side had only the sun's
   // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
   // from above is past what a fair heap can reach, is darker below)
-  let amb = (mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) + (*r).ambSide * (skyOpen * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
+  let amb = (mix((*r).ambLow * 0.6, (*r).ambTop * 0.62, up) + (*r).ambSide * (side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK));
   var Lc = (sunL * sunS + amb) * 0.95;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
@@ -343,8 +350,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let Ls = (sunL * 0.35 * exp(-odS * 0.5) * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
   let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
-  let Ts = exp(-sig * ds);
-  let amt = max(airAmt(p.y, t), 1.0 - exp(-pow(t / 50000.0, 1.5)));
+  let tf = t / 50000.0;
+  let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
   let dA = (*r).T * (1.0 - Ts);
   (*r).C += dA * mix(Lin, (*r).air, amt);
   if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
@@ -360,8 +367,8 @@ fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
   let ab = s.zw - s.xy; let tt = clamp(dot(q - s.xy, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
   return 1.0 - k.y * (1.0 - smoothstep(k.x, k.x + 6.0, distance(q, s.xy + ab * tt)));
 }
-// One step in the band: the volume, carved at its rims.
-fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
+// One step in the band: the volume, carved at its rims. (back: how far behind the sample the step began, m)
+fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, back : f32) {
   let p = (*r).o + (*r).d * t;
   let near = 1.0 - boxFar(p.xz);
   if (near <= 0.0) { return; }
@@ -373,7 +380,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // dark grey through, its base near black)
   let heavy = smoothstep(1.05, 1.8, f);
   odS += 4.0 * heavy; odK += 6.0 * heavy;
-  var d = 0.0;
+  var d = 0.0; var cs = 0.0;
   if (f >= 0.01) {
     // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
     // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
@@ -399,8 +406,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
     let wd = clamp(ds / 1600.0, 0.0, 0.22);
     d = smoothstep(0.12 - wd, 0.42 + wd, f * (1.0 - 0.7 * nearEye * (1.0 - n)) - carve) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
-    let cs = smoothstep(0.0, 0.5, er) * 0.5;
-    odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
+    cs = smoothstep(0.0, 0.5, er) * 0.5;
   }
   // (the Sword's cuts: a clean slit along each, while it lives)
   if (R.shd.y + R.shd.w > 0.0) { d *= cutLane(p.xz, R.cut[0], R.shd.xy) * cutLane(p.xz, R.cut[1], R.shd.zw); }
@@ -409,8 +415,24 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (CLOUD_NEAR, R.slab.y, raises that cap: 0 the old ghost, 0.5 twice as dense, 1 none)
   let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.004 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
+  // A long step that meets a solid body, with most of the ray still unspent: the picture gets this one sample's
+  // light, and the sample fell anywhere in the step, mostly deep inside where the body is dark. What the eye sees of
+  // such a body is its skin, where the ray goes in. So the light is taken from nearer there: the stretch back to the
+  // step's start is halved once or twice toward the body's edge (one read of the volume each), and the depths of the
+  // innermost spot known to be inside are used. Without it a dense body was dimmer the fewer the steps, and its face
+  // was grain that crawled (the phone marches 10 to 12 steps); the body's shape and how solid it is are not touched.
+  if (back > 40.0 && sigC * ds > 0.9 && (*r).T > 0.3) {
+    var bIn = 0.0; var bOut = back;
+    let nb = select(1, 2, back > 120.0);
+    for (var k = 0; k < nb; k++) {
+      let bm = 0.5 * (bIn + bOut);
+      let vm = volAt(p - (*r).d * bm);
+      if (vm.r > 0.15) { bIn = bm; odS = vm.b * OD_MAX + 4.0 * heavy; odK = vm.a * OD_MAX + 6.0 * heavy; } else { bOut = bm; }
+    }
+  }
+  odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
-  skyOpen = 0.55 * (1.0 - smoothstep(0.25, 0.9, f)) * smoothstep(20.0, 90.0, p.y - R.vol2.z);
+  skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, p.y - R.vol2.z);
   shade(r, p, t, ds, sigC, sigS, odS, odK);
 }
 // One step of the far sky: the seed map's column.
@@ -425,7 +447,7 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
   let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
   // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
-  skyOpen = 0.35 * smoothstep(0.05, 0.3, c.w);
+  skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
   shade(r, p, t, ds, d * R.vol.w * k, 0.0, c.y + 4.0 * heavy, c.z + 6.0 * heavy);
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -540,7 +562,7 @@ const MAXD = 46000.0;
         let xf = (f32(i) + 1.0) / f32(N);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
-        bandStep(&r, prev + ds * jit, ds);
+        bandStep(&r, prev + ds * jit, ds, ds * jit);
         prev = tn;
         if (r.T < 0.01) { break; }
       }

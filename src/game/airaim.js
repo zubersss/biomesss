@@ -3,9 +3,12 @@
 // finds. CPU only, from the clouds' seeds (gpu/cloudseeds.js: the same seeds the cloud body grows its cloud in), no
 // read-back, no garbage.
 //
-// A seed's cloud is taken as a dome over its base: radius r on the map, thickness h at its middle (a deck: the same
-// thickness out to its rim), standing where s > MIN_S. Its base is the layer's (engine.cloudBase, window y) plus the
-// seed's own offset. Seeds live in a frame that drifts with the wind aloft: a seed at x in that frame is at
+// A seed's cloud is taken as the seed map paints it (gpu/wgsl/cloudbody.js CLOUD_SEEDS): over its base a cluster of
+// domes, a tall one in the middle (thickness h there, out to 0.71 of the radius r) and three lower shoulders round it
+// (a deck: nearly the same thickness out to its rim), standing where s > MIN_S. Its base is the layer's
+// (engine.cloudBase, window y) plus the seed's own offset. (Until 2026-12-06 it was one dome as wide as r: with the
+// sky fuller of seeds those domes reach into each other, and a flyer in clear air between two heaps counted as inside
+// a cloud.) Seeds live in a frame that drifts with the wind aloft: a seed at x in that frame is at
 // x + drift - corner in the window (corner: where the window lies in the world), wrapped at the seeds' period.
 import { SEED_GRID, SEED_CELL, SEED_PERIOD, SEED_FLOATS } from '../gpu/cloudseeds.js';
 
@@ -16,7 +19,20 @@ export const AIR_REACH = 2500;       // m along the ray: how far an aim in the a
 // point came out on the eye itself, and the held powers then went to the sky alone and no longer reached the ground.
 export const AIR_NEAR = 40;
 const MIN_S = 0.1, STEP = 30;        // a seed counts as cloud where this much of it stands; the march's step (m)
+const MIN_TH = 25, RIM = 0.85;       // a seed's cloud thinner than this (m) is none; nor beyond this share of r squared (its rim fades out there)
 const mod = (a, m) => a - Math.floor(a / m) * m;
+// The three shoulders of a heap at (ux, uz) = (its middle - the point) / r: the tallest of them there, as a share of
+// the seed's height (the seed's own number places and sizes them: the same sums as the seed map's shader).
+function shoulders(ux, uz, lump) {
+  let top = 0;
+  for (let k = 0; k < 3; k++) {
+    const hk = (lump * 7.31 + k * 0.37) % 1, an = lump * 6.2832 + k * 2.0944 + 0.6 * Math.sin(lump * 17 + k * 3.1);
+    const c = 0.42 + 0.12 * hk, rk = 0.5 + 0.12 * hk, ax = ux + Math.cos(an) * c, az = uz + Math.sin(an) * c;
+    const dk = (ax * ax + az * az) / (rk * rk);
+    if (dk < 1) top = Math.max(top, (0.5 + 0.3 * hk) * Math.sqrt(1 - dk));
+  }
+  return top;
+}
 
 // Is the point (x, y, z) (window metres) inside a seed's cloud? seeds: the CloudSeeds; base: the layer's base (window
 // y); ox, oz: drift - corner (m).
@@ -29,9 +45,14 @@ export function inCloud(seeds, base, ox, oz, x, y, z) {
     let dx = d[o] - fx, dz = d[o + 1] - fz;
     dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD); dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
     const r = d[o + 2], q = (dx * dx + dz * dz) / (r * r);
-    if (q >= 1) continue;
-    const y0 = base + d[o + 5], th = d[o + 3] * (d[o + 6] + (1 - d[o + 6]) * Math.sqrt(1 - q));
-    if (y >= y0 && y <= y0 + th) return true;
+    if (q >= RIM) continue;
+    const y0 = base + d[o + 5], h = d[o + 3], fl = d[o + 6];
+    if (y < y0 || y > y0 + h) continue;
+    // (the middle dome first: the shoulders' sums only where it does not already hold the point)
+    let dome = q < 0.5 ? Math.sqrt(1 - 2 * q) : 0;
+    if (y > y0 + h * dome) dome = Math.max(dome, shoulders(dx / r, dz / r, d[o + 7]));
+    const th = h * ((1 - fl) * dome + fl * (0.55 + 0.45 * Math.min(dome * 1.4, 1)) * (1 - 0.3 * q * q));
+    if (th >= MIN_TH && y <= y0 + th) return true;
   }
   return false;
 }

@@ -13,7 +13,13 @@ check('inside its middle', inCloud(seeds, base, 0, 0, 1500, 900, 900));
 check('above its dome at the middle (over 1000 m)', !inCloud(seeds, base, 0, 0, 1500, 1010, 900));
 check('under its base', !inCloud(seeds, base, 0, 0, 1500, 790, 900));
 check('beside it', !inCloud(seeds, base, 0, 0, 1900, 900, 900));
-check('the dome is lower near its rim (270 m out: about 87 m thick)', inCloud(seeds, base, 0, 0, 1770, 880, 900) && !inCloud(seeds, base, 0, 0, 1770, 895, 900));
+// the seed's shape is the seed map's (wgsl/cloudbody.js CLOUD_SEEDS): a middle dome out to 0.71 r, three lower shoulders
+check('the middle dome is lower away from the middle (150 m out: 141 m thick)', [0, 1, 2, 3, 4, 5].every(k => { const a = k * 1.047, x = 1500 + 150 * Math.cos(a), z = 900 + 150 * Math.sin(a); return inCloud(seeds, base, 0, 0, x, 935, z) && !inCloud(seeds, base, 0, 0, x, 990, z); }));
+{ // round the ring 0.8 r out, 30 m over the base: cloud where a shoulder stands, none between them (a lumpy outline, not one wide dome)
+  let inN = 0, n = 0; for (let a = 0; a < 6.283; a += 0.05) { n++; if (inCloud(seeds, base, 0, 0, 1500 + 240 * Math.cos(a), 830, 900 + 240 * Math.sin(a))) inN++; }
+  check('0.8 r out: cloud in the shoulders only (some of the ring, not all)', inN > 0.15 * n && inN < 0.85 * n, { share: +(inN / n).toFixed(2) });
+  let rim = 0; for (let a = 0; a < 6.283; a += 0.05) if (inCloud(seeds, base, 0, 0, 1500 + 285 * Math.cos(a), 815, 900 + 285 * Math.sin(a))) rim++;
+  check('at the rim (0.95 r): none', rim === 0, { rim }); }
 check('a seed that hardly stands is no cloud', (() => { put(2, 1, 1500, 900, 300, 200, 0.05); const r = !inCloud(seeds, base, 0, 0, 1500, 900, 900); put(2, 1, 1500, 900, 300, 200, 1); return r; })());
 check('the drift and the window: the cloud moved by (ox, oz)', inCloud(seeds, base, 200, -100, 1700, 900, 800) && !inCloud(seeds, base, 200, -100, 1300, 900, 900));
 // the eye on the ground under the cloud's middle, looking straight up: the cloud's base at 800 m
@@ -31,7 +37,11 @@ a = airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, -1, 0, 40, true, out);
 check('looking down at the ground: nothing in the air', !a.on, a);
 // a flyer in the band, the cloud nearer than the ground far below
 a = airAim(seeds, band, base, 0, 0, 1000, 900, 900, 1, 0, 0, 3000, true, out);
-check('a flyer beside it 100 m over the base, looking at it: the dome\'s side, 260 m from its middle', a.on && a.cloud && Math.abs(a.x - 1240) < 2, a);
+check('a flyer beside it 100 m over the base, looking at it: the middle dome\'s side, 184 m from its middle', a.on && a.cloud && Math.abs(a.x - 1316) < 3, a);
+// a flyer in clear air between heaps, inside the seed's radius but outside its domes, looking at the heap: the heap
+// (one wide dome a seed used to be: the eye counted as inside it and nothing was aimed at)
+a = airAim(seeds, band, base, 0, 0, 1500 - 270, 900, 900, 1, 0, 0, 3000, true, out);
+check('a flyer inside the seed\'s radius, outside its cloud: aims at the cloud', !inCloud(seeds, base, 0, 0, 1230, 900, 900) && a.on && a.cloud && a.dist > AIR_NEAR, a);
 // the eye itself inside a seed's cloud (on high ground, or flying low among the clouds): no cloud is aimed at, so the
 // powers still reach the ground (2026-12-06: the point used to come out on the eye, 0 m off)
 a = airAim(seeds, band, base, 0, 0, 1500, 900, 900, 1, 0, 0, Infinity, false, out);
@@ -39,7 +49,7 @@ check('the eye inside the cloud: nothing in the air', !a.on, a);
 a = airAim(seeds, band, base, 0, 0, 1500, 900, 900, 0.8, -0.6, 0, 500, true, out);
 check('the eye inside the cloud, looking down at the ground: the ground wins', !a.on, a);
 // a cloud whose rim is nearer than AIR_NEAR: the aim is no nearer than that (a point on the eye is no aim)
-a = airAim(seeds, band, base, 0, 0, 1190, 850, 900, 1, 0, 0, Infinity, false, out);
+a = airAim(seeds, band, base, 0, 0, 1285, 850, 900, 1, 0, 0, Infinity, false, out);
 check('a cloud 10 m ahead: the point is ' + AIR_NEAR + ' m off, not on the eye', a.on && a.cloud && a.dist >= AIR_NEAR - 1e-6, { dist: a.dist });
 // just under the base, looking up at open sky: the base plane a few metres off is no aim
 a = airAim(seeds, band, base, 0, 0, 5000, 790, 5000, 0, 1, 0, Infinity, false, out);

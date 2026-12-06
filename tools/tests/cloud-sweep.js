@@ -14,6 +14,8 @@
 //   heap=0.84&deck=0.76:1.06&swing=1.15   the seeds' own figures (gpu/cloudseeds.js: heapMax, deck, swing)
 //   cloudy=x    the day's cloudiness held at x (the weather's clock turns it between about 0.30 and 0.54 in the
 //               prairie, to 0.74 in a squall)
+//   flick=N     N more pictures two frames apart in each view (name-kN): what changes from one to the next is the
+//               sparkle (look at it at the phone's quality, &clouds=3)
 //   whole=1     the whole simulation runs (as it is, the stages the clouds do not read rest: sand and snow, the
 //               ground's state, the water, the flowers and the particles are three quarters of a step on this rig)
 // Returns per set: `sun` the mean share of sunlight left at the floor of the band the clouds stand in over the near
@@ -25,7 +27,7 @@ const cl = g.scene.sky.clouds, cover0 = cl.cover, thick0 = cl.thick;
 const num = (s, d) => (s === undefined || s === '' || s === '-' ? d : +s);
 const sets = (prm.get('sets') || '-:-:0:-').split(',').map(s => { const a = s.split(':'); return [num(a[0], E.cloudBaseM), num(a[1], E.cloudExt), num(a[2], 0), num(a[3], E.cloudNear), num(a[4], 1), num(a[5], -1)]; });
 const shots = (prm.get('shots') || 'h,u').split(',').filter(Boolean);
-const frames = +(prm.get('frames') || 16), costN = +(prm.get('cost') || 0);
+const frames = +(prm.get('frames') || 16), costN = +(prm.get('cost') || 0), flick = +(prm.get('flick') || 0);
 const [sx, sz] = g.map.meta.start, yaw0 = g.map.meta.startYaw || 0;
 if (prm.get('sun')) g.setSun(+prm.get('sun') * Math.PI / 180);
 // (the day's cloudiness held: the weather's own turn of it is put to sleep by holding its clock's figure each frame)
@@ -99,6 +101,7 @@ for (const [b, x, c, nr, tm, ck] of sets) {
     else if (s.includes(':')) { const [px, pz] = s.split(':').map(Number); await stand(px, pz, yaw0, -0.05); }
     else continue;
     hold(); await h.show(frames); await h.shot(name + '-' + s.replace(':', '_'));
+    for (let k = 1; k <= flick; k++) { await h.show(2); await h.shot(name + '-' + s.replace(':', '_') + '-k' + k); }
     if (costN) o['cost ' + s] = await cost(costN);
   }
 }

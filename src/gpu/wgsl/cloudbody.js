@@ -177,18 +177,22 @@ fn hashC(p : vec3i, n : u32) -> f32 {
 }
 // Two numbers 0..1 that change smoothly from spot to spot (q: lattice cells; x and z repeat every 96 cells, which with
 // cells of 224 m is the seeds' period), for the lumps of the heaps: worked out, not read, so the stage binds nothing new.
+fn lumpMix(h0 : u32) -> vec2f {
+  var h = (h0 ^ (h0 >> 16u)) * 2246822519u; h = (h ^ (h >> 13u)) * 3266489917u; h = h ^ (h >> 16u);
+  return vec2f(f32(h & 0xffffu), f32(h >> 16u));
+}
 fn lumpAt(q : vec3f) -> vec2f {
-  let i = vec3i(floor(q)); let f = q - floor(q); let u = f * f * (3.0 - 2.0 * f);
-  var s = vec2f(0.0);
-  for (var c = 0; c < 8; c++) {
-    let o = vec3i(c & 1, (c >> 1) & 1, c >> 2);
-    let j = i + o;
-    let w = mix(1.0 - u.x, u.x, f32(o.x)) * mix(1.0 - u.y, u.y, f32(o.y)) * mix(1.0 - u.z, u.z, f32(o.z));
-    var h = (u32(((j.x % 96) + 96) % 96) * 73856093u) ^ (u32(((j.y % 96) + 96) % 96) * 19349663u) ^ (u32(j.z) * 83492791u);
-    h = (h ^ (h >> 16u)) * 2246822519u; h = (h ^ (h >> 13u)) * 3266489917u; h = h ^ (h >> 16u);
-    s += w * vec2f(f32(h & 0xffffu), f32(h >> 16u));
-  }
-  return s / 65536.0;
+  let fl = floor(q); let i = vec3i(fl); let f = q - fl; let u = f * f * (3.0 - 2.0 * f);
+  // (the lattice cell's eight corners from six part sums, x and z wrapped once for both sides: a remainder a corner
+  // and coordinate, 32 of them, was most of what the lumps cost the stage)
+  let x0 = ((i.x % 96) + 96) % 96; let x1 = select(x0 + 1, 0, x0 == 95);
+  let z0 = ((i.y % 96) + 96) % 96; let z1 = select(z0 + 1, 0, z0 == 95);
+  let ax = u32(x0) * 73856093u; let bx = u32(x1) * 73856093u;
+  let az = u32(z0) * 19349663u; let bz = u32(z1) * 19349663u;
+  let ah = u32(i.z) * 83492791u; let bh = u32(i.z + 1) * 83492791u;
+  let lo = mix(mix(lumpMix(ax ^ az ^ ah), lumpMix(bx ^ az ^ ah), u.x), mix(lumpMix(ax ^ bz ^ ah), lumpMix(bx ^ bz ^ ah), u.x), u.y);
+  let hi = mix(mix(lumpMix(ax ^ az ^ bh), lumpMix(bx ^ az ^ bh), u.x), mix(lumpMix(ax ^ bz ^ bh), lumpMix(bx ^ bz ^ bh), u.x), u.y);
+  return mix(lo, hi, u.z) / 65536.0;
 }
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let quarter = (i32(U.b.w) + 7 - STAGE_PHASE) % 4;
@@ -215,14 +219,15 @@ fn lumpAt(q : vec3f) -> vec2f {
   // 220 m across, 150 m high, standing still in the drifting frame), so a seed's smooth dome comes out with bulges,
   // bays and overhangs, and its top is taller or lower from lump to lump. Without them a dense cloud is one smooth
   // mound. Faded out toward the rim of the box, where the cloud must be what the far sky draws from the same seeds.)
-  // (Only where a seed's cloud is near, between the layer's base and the tallest heap's top (CP.cutK[0].w): elsewhere
-  // nothing is wanted whatever the lump, and the cell skips the work.)
-  var m = textureSampleLevel(tM, sRep, (p + CP.a.zw) / SP, 0.0);
+  // (Only between the layer's base and the tallest heap's top (CP.cutK[0].w), and inside the stretch of the box that
+  // has lumps at all: elsewhere nothing is wanted whatever the lump, and the cell skips the sums. The seed map is
+  // read once either way, at the spot the lump points to: a second read of it was the dearer half of the lumps.)
   var lump = vec2f(0.0);
-  if (m.x > 0.0 && y > CP.b.y - 60.0 && y < CP.cutK[0].w) {
-    lump = (lumpAt(vec3f((p + CP.a.zw) / 224.0, (y - CP.b.y) / 150.0)) - 0.5) * (1.0 - smoothstep(1700.0, 2500.0, max(abs(rel.x), abs(rel.y))));
-    m = textureSampleLevel(tM, sRep, (p + CP.a.zw + lump * ${LUMP_WARP}.0) / SP, 0.0);
+  let offMid = max(abs(rel.x), abs(rel.y));
+  if (offMid < 2500.0 && y > CP.b.y - 60.0 && y < CP.cutK[0].w) {
+    lump = (lumpAt(vec3f((p + CP.a.zw) / 224.0, (y - CP.b.y) / 150.0)) - 0.5) * (1.0 - smoothstep(1700.0, 2500.0, offMid));
   }
+  let m = textureSampleLevel(tM, sRep, (p + CP.a.zw + lump * ${LUMP_WARP}.0) / SP, 0.0);
   // the powers' marks: cloud burnt or cleared away, and cloud gathered (rising air: what stands heaps up taller, and
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
