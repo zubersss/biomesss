@@ -4,7 +4,7 @@
 // (held()) and sets how far a power has built (the unit test tools/tests/powers2.test.mjs covers the building) to get
 // to what the world does with it. Run one case at a time (each takes about ten minutes on the rig):
 //   node tools/phys.cjs tools/tests/powers2-phys.js --port 8092 --url "?place=prairie&nogov&t=wind" --out shot.png --w 1204 --h 540
-// t: layout | wind | buttons | gravity | gdraw | holepow | fields (or several, with commas between). layout: the sub-abilities button and the
+// t: layout | wind | buttons | gravity | gdraw | holepow | fields | fire (or several, with commas between). layout: the sub-abilities button and the
 // swap it makes, against everything else that is pressed, for every power, and the thumbs' way through them (also
 // run it in a 915 x 412 window: --w 915 --h 412).
 const params = new URLSearchParams(location.search), which = (params.get('t') || 'wind').split(',');
@@ -30,9 +30,13 @@ const secs = s => Math.round(s * 30);
 // a picture of the game as it is now (a few real frames are drawn; the thumbs stay as they are)
 async function shot(name) { e.frame = realFrame; await h.shot(name); await new Promise(r => setTimeout(r, 400)); }
 // the thumbs
-// (a power chosen is its plain self; `sub` arms one of its sub-abilities, as its button does)
-const choose = (sel, area, sub = 0) => { T.sel = sel; T.area = area; T.sub = sub; for (const el of T.elSel) el._p = -1; T._showSel(); };
-const press = () => { c.down = true; c.pressed = true; c.released = false; c.since = vt; c.heldMs = 0; c.hasDir = false; c.dx = 0; c.dy = 0; c.mag = 0; c.peak = 0; };
+// (a power chosen is its plain self; `sub` is the ability wanted, reached by its gesture on the pad (game/powers.js
+// ABILITIES `on`): 'double' as if a tap had just been made (the unit test covers the real double tap), 'small' the
+// smallest size; 'send' is the case's own: it holds, then slides)
+const GESTURE = { '0:1': 'send', '1:1': 'send', '1:2': 'double', '3:1': 'send', '3:2': 'small', '3:3': 'double' };
+let want = '';
+const choose = (sel, area, sub = 0) => { want = GESTURE[sel + ':' + sub] || ''; T.sel = sel; T.area = want === 'small' ? 0 : area; T.sub = 0; for (const el of T.elSel) el._p = -1; T._showSel(); };
+const press = () => { if (want === 'double') { P._tapAt = P._padT; P._tapSel = T.sel; P._tapNo = P._tapEnd = P._no; } c.down = true; c.pressed = true; c.released = false; c.since = vt; c.heldMs = 0; c.hasDir = false; c.dx = 0; c.dy = 0; c.mag = 0; c.peak = 0; };
 // the thumb has been down this many seconds already (call after a frame has seen the press)
 const held = s => { c.since = vt - s * 1000; };
 const t00 = Date.now(), took = () => Math.round((Date.now() - t00) / 1000);
@@ -40,6 +44,13 @@ const slide = (dx, dy, mag = 1) => { const l = Math.hypot(dx, dy) || 1; c.hasDir
 const still = () => { c.hasDir = false; c.mag = 0; };
 const lift = () => { c.down = false; c.released = true; c.heldMs = vt - c.since; };
 const tap = async () => { press(); await play(2); lift(); await play(1); };
+// a fireball at a spot on the ground: heat held still, then slid that way as far as the spot is (15 m at the least,
+// 110 m at the rim) and let go. The slide is turned from the camera's way to the world's as the powers turn it back.
+async function throwAt(x, z, area = 0.3) {
+  choose(1, area, 0); press(); await play(2); held(0.8); await play(2);
+  const wx = x - pl.x, wz = z - pl.z, d = Math.hypot(wx, wz) || 1, co = Math.cos(cam.yaw), si = Math.sin(cam.yaw);
+  slide(wx * co + wz * si, wx * si - wz * co, Math.min(1, Math.max(0, (d - 0.9 - 15) / 95))); await play(2); lift(); await play(1);
+}
 // the aim put where the test wants it (the middle of the picture meets the ground there)
 let aimX = 0, aimZ = 0;
 cam._findAim = function () { const a = this.aim; a.x = aimX; a.z = aimZ; a.y = g.map.solidAt(aimX, aimZ); a.hit = true; a.dist = Math.hypot(aimX - this.x, a.y - this.y, aimZ - this.z); };
@@ -57,66 +68,20 @@ const pond = () => { const s = g.map.sources.filter(q => q.level).sort((a, b) =>
 g.world.wind = [1.5, 0.5]; g.world.windBase = [1.5, 0.5]; g.world.gust = 0;
 
 if (which.includes('layout')) {
-  // The sub-abilities button and the swap. Numbers, for every power and the Sword: where the button sits against
-  // every other button, the slider's touch strip and the page's edges, how big it and the sub-abilities' buttons
-  // are, and that the page and Sword buttons are away while the sub-abilities are shown. Then the thumbs, as the
-  // page takes them: the plus puts the power's sub-abilities where the powers were and arms the first; a tap arms
-  // another; the hidden page and Sword buttons take nothing; "Regular" is the way back, to the same power as its
-  // plain self; a power with no sub-ability: the button is dim and does nothing.
-  const hitR = b => b.r * Math.sqrt(1.3);
-  const lay = () => {
-    const bs = T.buttons.filter(b => !(b.el && b.el._off)), more = bs.find(b => b.kind === 'more'), z = T.size, o = { more: !!more, arc: bs.filter(b => typeof b.kind === 'number').length, bad: [] };
-    const zone = { x: z.x - 12, y: z.y - 10, w: z.w + 26, h: z.h + 20 };       // the slider's touch strip
-    const circRect = (b, q, r) => { const cx = Math.max(q.x, Math.min(b.cx, q.x + q.w)), cy = Math.max(q.y, Math.min(b.cy, q.y + q.h)); return Math.hypot(b.cx - cx, b.cy - cy) < r; };
-    o.page = bs.some(b => b.kind === 'page'); o.sword = bs.some(b => b.kind === 'sword');
-    o.cls = more ? more.el.className.replace('tc-btn tc-more', '').trim() : '';
-    if (more) {
-      o.moreAt = [Math.round(more.cx), Math.round(more.cy), +(more.r * 2).toFixed(1)];
-      for (const b of bs) if (b !== more && Math.hypot(b.cx - more.cx, b.cy - more.cy) < hitR(b) + hitR(more)) o.bad.push('the button on ' + b.kind);
-      if (circRect(more, zone, hitR(more))) o.bad.push('the button on the slider');
-      if (more.cx + more.r > T.W - T.safe.r || more.cy - more.r < T.safe.t) o.bad.push('the button off the page');
-      if (Math.abs(T.W / 2 - more.cx) < more.r + 12 && Math.abs(T.H / 2 - more.cy) < more.r + 30) o.bad.push('the button on the aim');
-    }
-    o.least = Math.min(...bs.filter(b => typeof b.kind === 'number' || b.kind === 'more').map(b => +(b.r * 2).toFixed(1)));
-    return o;
-  };
-  out.page = [T.W, T.H, +T.s.toFixed(2)];
-  out.layout = {};
-  for (let p = 0; p <= 10; p++) {
-    if (p < 10) { T.setPage(p < 5 ? 0 : 1); T.setSel(p); } else T.setSword(true);
-    const reg = lay(), did = T.toggleSubs(), sub = lay(), names = T.elSel.filter(el => !el._off).map(el => el.textContent);
-    if (T.sub) T.toggleSubs();
-    out.layout[p] = { reg: reg.cls, arc: reg.arc, entered: !!did, subsArc: did ? sub.arc : 0, names: did ? names : [], back: did ? sub.cls : '', pageAway: did ? !sub.page && !sub.sword : null, least: Math.min(reg.least, sub.least), moreAt: reg.moreAt, bad: reg.bad.concat(sub.bad) };
-    if (p === 10) T.setSword(false);
-  }
-  let id = 90;
-  const tapAt = (x, y) => { const r = T.root.getBoundingClientRect(), ev = { pointerId: ++id, clientX: x + r.left, clientY: y + r.top, preventDefault() {} }; T._down(ev); T._up(ev); };
-  const btn = k => T.buttons.find(b => b.kind === k), shown = () => T.elSel.filter(el => !el._off).length;
-  T.setPage(0); T.setSel(1); T.setSel(0);
-  const more = btn('more'), pageB = btn('page'), swordB = btn('sword');
-  await play(2); await shot('layout-1-regular-wind');
-  tapAt(more.cx, more.cy); const o1 = { sub: T.sub, sel: T.sel, shown: shown() };
-  await play(3); await shot('layout-2-wind-sub-abilities');
-  tapAt(pageB.cx, pageB.cy); tapAt(swordB.cx, swordB.cy); const o2 = { sub: T.sub, sel: T.sel, page: T.page, sword: T.sword };   // away: they take nothing
-  tapAt(more.cx, more.cy); const o3 = { sub: T.sub, sel: T.sel, shown: shown() };                                         // "Regular"
-  tapAt(btn(3).cx, btn(3).cy); tapAt(more.cx, more.cy); const o4 = { sub: T.sub, sel: T.sel };                           // gravity's
-  tapAt(btn(2).cx, btn(2).cy); const o5 = { sub: T.sub };                                                                 // its third
-  await play(3); await shot('layout-3-gravity-third-armed');
-  tapAt(btn(0).cx, btn(0).cy); const o5b = { sub: T.sub };                                                                // and its first again
-  tapAt(more.cx, more.cy); const o6 = { sub: T.sub, sel: T.sel };                                                         // "Regular": gravity, plain
-  tapAt(btn(1).cx, btn(1).cy); tapAt(more.cx, more.cy); const o7 = { sel: T.sel, sub: T.sub, cls: more.el.className };    // fire has none yet
-  await play(2); await shot('layout-4-fire-none-yet');
-  tapAt(btn(3).cx, btn(3).cy); const o8 = { sel: T.sel, sub: T.sub };                                                     // gravity chosen again: plain
-  out.taps = { o1, o2, o3, o4, o5, o5b, o6, o7, o8 };
-  const L = Object.values(out.layout);
-  (out.pass = out.pass || {}).layout = { noOverlap: L.every(q => q.bad.length === 0), bigEnough: L.every(q => q.least >= 44 || T.s < 1.2), buttonAlways: L.every(q => !!q.moreAt),
-    dimWhereNone: L.every(q => q.entered !== /none/.test(q.reg)), backReads: L.every(q => !q.entered || /back/.test(q.back)),
-    pageAndSwordAway: L.every(q => !q.entered || q.pageAway === true), windHasTornado: out.layout[0].names.join() === 'Tornado',
-    enters: o1.sub === 1 && o1.sel === 0 && o1.shown === out.layout[0].subsArc, hiddenTakeNothing: o2.sub === 1 && o2.sel === 0 && o2.page === 0 && !o2.sword,
-    regular: o3.sub === 0 && o3.sel === 0 && o3.shown === 5, gravity: o4.sub === 1 && o4.sel === 3, third: o5.sub === 3, firstAgain: o5b.sub === 1,
-    back: o6.sub === 0 && o6.sel === 3, noneDoesNothing: o7.sel === 1 && o7.sub === 0 && /none/.test(o7.cls), plainAgain: o8.sel === 3 && o8.sub === 0 };
-  T.setSel(0);
+  // The controls after the sub-abilities button was withdrawn (the owner: "just keep it how it was before hand with
+  // the master control being the one that does all the abilities"): no such button can be touched or seen, the arc
+  // holds the five power buttons, the page and Sword buttons are there, arming refuses, and a tap on a power button
+  // chooses it. A picture of the controls, and one with Gravity chosen.
+  const bs = T.buttons.filter(b => !(b.el && b.el._off));
+  out.layout = { more: bs.some(b => b.kind === 'more'), hidden: !T.elMore || T.elMore.style.display === 'none', arc: bs.filter(b => typeof b.kind === 'number').length,
+    page: bs.some(b => b.kind === 'page'), sword: bs.some(b => b.kind === 'sword'), arms: T.setSub(1), sub: T.sub };
+  await stand(g.map.meta.start[0], g.map.meta.start[1], 0, 0.22); await play(3); await shot('layout-1-controls');
+  const b3 = bs.find(b => b.kind === 3);
+  if (b3 && T._hit) { T.setSel(3); out.layout.chose = T.sel; }
+  await play(3); await shot('layout-2-gravity');
+  (out.pass = out.pass || {}).layout = { noButton: !out.layout.more && out.layout.hidden, arcAsBefore: out.layout.arc === 5 && out.layout.page && out.layout.sword, armingRefused: out.layout.arms === false && out.layout.sub === 0, chooses: out.layout.chose === 3 };
 }
+
 if (which.includes('wind')) {
   // The Tornado, from its button: spun up 30 m west of a pond and slid east, it walks over the pond with nobody
   // holding it: the pond is lowered and the ground down wind of it is wetted (the spout rains out).
@@ -264,5 +229,85 @@ if (which.includes('fields')) {
     simAgrees: Math.abs(gHeavy - 2) < 0.3 && Math.abs(gOut - 1) < 0.1,
     tornadoPressedFlat: t1.b && t2.b && t1.b.s < t2.b.s * 0.3 && t1.air.loft < 2 && t2.air.loft > 6 && (out.tornado.pond_m3[0] - out.tornado.pond_m3[1]) < 0.25 * (out.tornado.pond_m3[1] - out.tornado.pond_m3[2]),
     waterHangs: out.water.weightless.inAir_m3 > 3 * Math.max(out.water.plain.inAir_m3, 0.3) && out.water.weightless.loft > 3 };
+}
+if (which.includes('fire')) {
+  // Fire. (1) The plain heat held at full on a small area for two and a half seconds: how hot the ground gets (it
+  // could not pass 1600 degrees), what the line under the aim says, how warm the ground two areas away is (white
+  // heat is felt from afar) and how much burns round it. (2) Fire out on that fire: how much burns before and after.
+  // (3) The Fireball: held, let go, it flies 50 m and bursts: what burns there. (4) A fireball onto the pond: steam.
+  // (5) A fireball thrown at a walking tornado: a fire whirl.
+  const [sx, sz] = g.map.meta.start, pd = pond();
+  const fireIn = (S, x, z, r) => +sumIn(S, 4, 3, x, z, r).toFixed(1), hotIn = (S, x, z, r) => Math.round(maxIn(S, 4, 1, x, z, r));
+  const fogsNow = () => { let k = 0; for (let i = 0; i < P.fogs.length / 4; i++) if (P.fogs[i * 4 + 3] > 0) k++; return k; };
+  await stand(sx, sz, 0, 0.25, 9); const ax = sx, az = sz - 28; aimAt(ax, az);
+  choose(1, 0.1, 0); press(); await play(2); held(2.6); await play(75);
+  const S1 = await h.read('S'), b1 = brushesNow()[0], R1 = b1 ? b1.r : 5;
+  out.heat = { hint: P.hint, b: b1, T: hotIn(S1, ax, az, R1 * 0.5), T2: hotIn(S1, ax + R1 * 2, az, 1.5), T3: hotIn(S1, ax + R1 * 3.3, az, 1.5), s: took() };
+  await shot('fire-1-white-heat');
+  lift(); await play(36);
+  const S2 = await h.read('S');
+  out.heat.later = { T: hotIn(S2, ax, az, R1 * 0.5), burning_m2: fireIn(S2, ax, az, R1 * 3), burningBeyond_m2: +(fireIn(S2, ax, az, R1 * 3) - fireIn(S2, ax, az, R1 * 1.1)).toFixed(1) };
+  // (2) Fire out
+  choose(1, 0.3, 2); press(); await play(2); held(0.4); await play(3);
+  const bo = brushesNow()[0], Ro = bo ? bo.r : 20, before = { burning_m2: fireIn(S2, ax, az, Ro * 0.8), T: hotIn(S2, ax, az, Ro * 0.8) };
+  await play(22);
+  const S3 = await h.read('S');
+  out.fireOut = { hint: P.hint, b: bo, before, after: { burning_m2: fireIn(S3, ax, az, Ro * 0.8), T: hotIn(S3, ax, az, Ro * 0.8) }, s: took() };
+  await shot('fire-2-out');
+  lift(); await play(8);
+  // (3) the Fireball
+  const tx = sx + 42, tz = sz - 26; aimAt(tx, tz);
+  choose(1, 0.4, 1); press(); await play(2); held(2.4); await play(3);
+  { const wx = tx - pl.x, wz = tz - pl.z, d = Math.hypot(wx, wz), co = Math.cos(cam.yaw), si = Math.sin(cam.yaw); slide(wx * co + wz * si, wx * si - wz * co, Math.min(1, Math.max(0, (d - 0.9 - 15) / 95))); await play(2); }
+  const inHand = P.balls[0] ? { r: +P.balls[0].r.toFixed(2), burstR: +P.balls[0].burstR.toFixed(1), hint: P.hint, b: brushesNow().find(q => q.kind === 2 && q.mode === 2) } : null;
+  await shot('fire-3-ball-in-hand');
+  lift(); await play(22);
+  const mid = P.balls[0] ? { x: Math.round(P.balls[0].x), y: +(P.balls[0].y - g.map.solidAt(P.balls[0].x, P.balls[0].z)).toFixed(1), z: Math.round(P.balls[0].z) } : null, flames = (await census(2));
+  await shot('fire-4-ball-flying');
+  let nb = 0; while (P.balls.length && nb < 60) { await play(2); nb += 2; }
+  const lb = P.lastBurst ? { ...P.lastBurst } : null;
+  await play(24);
+  const S4 = await h.read('S');
+  out.fireball = { inHand, mid, flamesInView: flames[8], burst: lb, off_m: lb ? +Math.hypot(lb.x - tx, lb.z - tz).toFixed(1) : null, burning_m2: lb ? fireIn(S4, lb.x, lb.z, lb.r * 1.5) : 0, T: lb ? hotIn(S4, lb.x, lb.z, lb.r) : 0, s: took() };
+  await shot('fire-5-burst');
+  // (4) onto the pond
+  if (pd) {
+    await stand(pd.x - 6, pd.z + 55, 0.1, 0.25, 9); aimAt(pd.x, pd.z);
+    const f0 = fogsNow();
+    await throwAt(pd.x, pd.z, 0.4);
+    nb = 0; while (P.balls.length && nb < 80) { await play(2); nb += 2; }
+    const lw = P.lastBurst ? { ...P.lastBurst } : null;
+    await play(4);
+    out.onWater = { burst: lw, fogsBefore: f0, fogs: fogsNow(), waterThere: +P.waterAt(pd.x, pd.z).toFixed(2), s: took() };
+    await shot('fire-6-on-water');
+    // (5) at a walking tornado
+    const wx = pd.x - 70, wz = pd.z + 45;
+    await stand(wx + 10, wz + 60, 0.0, 0.25, 9); aimAt(wx, wz);
+    choose(0, 0.33, 1); press(); await play(2); held(2.4); await play(3); slide(1, 0, 0.3); await play(2); lift(); await play(2);
+    const tw = P.pulses.find(q => q.t > 0 && q.tag === 'tornado');
+    if (tw) {
+      const Tf = 0.9 + 60 / 50;
+      aimAt(tw.args[0] + tw.vx * Tf, tw.args[1] + tw.vz * Tf);
+      await throwAt(tw.args[0] + tw.vx * Tf, tw.args[1] + tw.vz * Tf);
+      nb = 0; while (P.balls.length && nb < 90) { await play(2); nb += 2; }
+      const lt = P.lastBurst ? { ...P.lastBurst } : null;
+      await play(20);
+      const c5 = await census(2), patch = P.pulses.find(q => q.t > 0 && q.tag === 'burst');
+      out.fireWhirl = { tornado: { x: Math.round(tw.args[0]), z: Math.round(tw.args[1]), v: [+tw.vx.toFixed(1), +tw.vz.toFixed(1)], alive: tw.t > 0 }, burst: lt, hint: P.hint, patchRides: !!(patch && patch.ride), patchOff_m: patch ? +Math.hypot(patch.args[0] - tw.args[0], patch.args[1] - tw.args[1]).toFixed(1) : null, flamesInView: c5[8], embersInView: c5[5], s: took() };
+      await stand(tw.args[0] + 8, tw.args[1] + 48, 0.0, 0.2, 9); aimAt(tw.args[0], tw.args[1]); await play(2);
+      await shot('fire-7-fire-whirl');
+    }
+  }
+  choose(1, 0.4, 0);
+  const fo = out.fireOut, fbl = out.fireball;
+  (out.pass = out.pass || {}).fire = {
+    tenTimesHotter: out.heat.T > 4000 && out.heat.hint === 'Heat: white hot',
+    feltFromAfar: out.heat.T2 > 280 && out.heat.later.burningBeyond_m2 > 5,
+    staysHot: out.heat.later.T > 1600,
+    fireOut: fo.before.burning_m2 > 20 && fo.after.burning_m2 < 0.05 * fo.before.burning_m2 && fo.after.T < 200,
+    fireballFlies: !!(fbl.inHand && fbl.mid && fbl.mid.y > 2 && fbl.flamesInView > 40),
+    fireballBursts: !!(fbl.burst && fbl.off_m < 6 && fbl.burning_m2 > 10),
+    steamOnWater: !!(out.onWater && out.onWater.burst && out.onWater.burst.water && out.onWater.fogs >= out.onWater.fogsBefore + 3),
+    fireWhirl: !!(out.fireWhirl && out.fireWhirl.burst && out.fireWhirl.burst.whirl && out.fireWhirl.patchRides && out.fireWhirl.patchOff_m < 1) };
 }
 return out;
