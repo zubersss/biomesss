@@ -2,7 +2,39 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
-## THE PLAN NOW (2026-12-06 ~15:40 UTC, after the owner's verdict on build 885): THE POWERS AND THE NEW CLOUDS FIRST
+## THE PLAN NOW (2026-12-06 ~18:00 UTC, the owner's corrections after builds 891 to 894): SUB-ABILITIES, POWERS FIRST, THEN THE CLOUDS
+- The owner turned down "hold past full" (builds 891, 892): "the greater thing where the circle just gets bigger is
+  not what I want ... add unique sub abilities to all of them while still focusing on the physics based aspect of
+  these powers they're supposed to be very interactive with each other". It is REMOVED (build 894).
+- THE LAYOUT, in their words over three messages: every power is used from its single button and the single pad,
+  always. ONE "sub-abilities" button that belongs to the chosen power; "once you click sub abilities it should replace
+  the regular powers with the sub abilities while still using the singular pad ... to go back to regular you just
+  click regular". Built so in build 894 (354baae): the `ABILITIES` table in src/game/powers.js, `touch.sub`,
+  notes/powers-new.md. A strip of always-shown buttons and a fan were both turned down: do not bring them back.
+- THE LIST, in their words: Space: "Get rid of the portals ... make it a bending ability where you shrink the distance
+  between two areas or you can increase it". Fire: "the regular heat but make it get 10x hotter and fireball and a
+  fire out ability". Gravity: "the ability to change different levels of gravity in different fields keep crush and
+  lift and make the blackhole more powerful alot more"; the Gather: "gather more particles ... a stronger pull ...
+  effect more particles around it". Sword: "a side slash ability that cuts everything and keep refining on what cut
+  parts look like and the Iaido Dash should let me dash up to 100 meters". "the rest of the abilities look cool
+  though" (Wind: Tornado, Updraft; Water: Wave, Spring; Ice: Spikes, Ramp; Lightning: Ball lightning, Live water;
+  Mist: Cloak, Drizzle; Time: its modes as buttons, walking the stopped world; Bloom: Grow, Giant, Revive, its own
+  job after the others).
+- THE ORDER, in their words: "continue working on the powers first then the clouds the clouds get pulled all over the
+  sky by the gravity one rn fix that and finish the new clouds after the powers". So: the powers' builder (a
+  worktree; brief: the coordinator's scratchpad powers/brief-powers-3.md with its corrections) goes power by power:
+  Gravity, Fire, Space, Wind, Water, Ice, Lightning, Mist, Time; each is published on its own. The clouds' builder
+  finishes step A (the small clouds, merged here as 2ea3670) and A2 (the Gather and the black hole no longer drag the
+  clouds across the sky), then STOPS; its steps B and C (clouds as bodies, cloud particles, the Gather's dark
+  thundercloud, every power's reaction) come after the powers. The Sword's three things are a job of their own for
+  the Sword's builder (brief: scratchpad sword/brief-sword-2.md) in the slot the clouds' builder frees. Then the
+  Bloom (powers/brief-bloom-1.md, on the sub-abilities button: Grow, Giant, Revive), the city's steps 2 to 4, the
+  grass as far as the eye can see.
+- Readings told to the owner, not objected to: Shrink = whatever travels between the two areas crosses many times
+  faster, Stretch = it crawls; Throw stays as a Gravity sub-ability; the moon patch is one level of the gravity
+  fields; entering the sub-abilities arms the first; the other powers are out of reach until "Regular".
+
+## THE PLAN BEFORE THAT (2026-12-06 ~15:40 UTC, after the owner's verdict on build 885): the powers and the new clouds first
 - The owner on build 885, with a screenshot (the desert, flying low, camera level: the whole sky one flat beige-grey
   sheet from the horizon to the top of the screen): "The clouds are too large and massive now just make them fly 80
   meters to 60 meters off the ground make them slow down and make them denser with a lot more particle physics like
@@ -25,7 +57,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - Integration: the coordinator merges in a worktree on branch `integ` (the main folder is the cloud builder's and is
   mostly mid-edit), publishes from there with `tools/publish.sh`, and pushes to `ccr-d59877e4-vnyh0i`.
 
-## THE PLAN BEFORE THAT (2026-12-06 ~12:00 UTC, after the owner's verdict on build 872)
+## THE PLAN BEFORE BOTH (2026-12-06 ~12:00 UTC, after the owner's verdict on build 872)
 - The owner on build 872, with a screenshot (flying in the prairie: an empty blue sky overhead, a row of grainy
   heaps on the horizon): "The clouds still look horrible make them denser and closer to the ground and make them more
   interactive with the powers by a lot change up the clouds if you have to ... the sword cuts are a square make it
