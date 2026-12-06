@@ -2,6 +2,21 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## IN FLIGHT (2026-12-06 ~02:50 UTC): clouds here, grass and Gather in two helper sessions
+- The owner: "Keep working on the grass there's a tuft of grass that follows you around ... visible ... up to 200
+  meters ... work on the gather it should gather more things ... pull down and gather clouds as well ... keep working
+  on the clouds ... increase the density ... and lower them ... I want the clouds published and done first ... make sure
+  they react to all the powers ... use up to 2 cloud sessions and ultracode for the hard parts only".
+- Clouds (first, published first): workflow `clouds-react` in the coordinator session (run wf_bc8341d9-29c; script
+  under ~/.claude/projects/.../workflows/scripts/): two maps, a design, a critique, three builders one after another
+  (1 denser and lower, 2 and 3 a reaction for every power, the Gather drawing clouds down in 3), a check, a fix. The
+  builders commit on this branch and do not push; the coordinator looks at the pictures, pushes and publishes.
+- Grass to 200 m: session_01XG1DZ54DkZqNogsEnrCo8s, branch `ccr-d59877e4-vnyh0i-grass` (the tall grass's square in
+  gpu/flowers.js is 77 m, and its circle shrinks to 14-28 m at the plants knob's low levels: the "tuft").
+- A stronger Gather (everything but the clouds): session_01XG1DZ4nP1M94uEL5FSbJeW, branch
+  `ccr-d59877e4-vnyh0i-gather`. Told to keep out of the cloud files and to keep what powers.js hands over.
+- Both report to the coordinator by message when done; merge each after the clouds are published, test, publish.
+
 ## NOW (2026-12-06, later): the iPhone without "the share thing": one swipe up (build 857 in the main link, f4c1ca4)
 - The owner, on build 855: "Your doing too much for the iPhone just make it full screen without the share thing".
   Keep iPhone work small and say little about it. The Share / Add to Home Screen tip is gone (the home-screen meta tags
