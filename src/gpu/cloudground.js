@@ -1,5 +1,5 @@
-// The ground the clouds stand over (their base is this + CLOUD_BASE, wgsl/cloudbody.js,
-// 70 m over it).
+// The ground the clouds stand over (the layer's base is this + CLOUD_BASE, wgsl/cloudbody.js, 40 m over it), and the
+// land under each cloud, which its own base follows (landAt, below; cloudseeds.js).
 // Clouds belong to the world, not to the window that follows the player: their base must not rise and sink as the
 // window moves (it used to ease to the window's mean ground, so in the snow world every cloud in the sky moved up and
 // down by hundreds of metres in a long flight). So, for a place that is a world:
@@ -15,7 +15,7 @@ export const CLOUD_GROUND_EASE = 40;      // seconds: how slowly the snow world'
 const B = 64, WIDE_R = 12000, WIDE_K = 0.4;
 
 export function makeCloudGround(W, meta, windowMean) {
-  if (!W || !W.coarse) return { fixed: true, at: () => windowMean, k: 0 };
+  if (!W || !W.coarse) return { fixed: true, at: () => windowMean, k: 0, landAt: null };
   const WIN = meta.size || 3072;            // (the window's side, m)
   const n = W.coarse.n, f = new Float32Array(W.coarse.data.buffer, W.coarse.data.byteOffset, n * n * 4), size = W.size;
   const sea = meta.seaLevel || 0, bs = n / B, bm = size / B;
@@ -52,5 +52,15 @@ export function makeCloudGround(W, meta, windowMean) {
   const sx = home[0] + hw2, sz = home[1] + hw2;
   if (W.cloudG0 === undefined) W.cloudG0 = W.x0 === home[0] && W.z0 === home[1] ? windowMean : box(sx, sz);
   const g0 = W.cloudG0, w0 = wide(sx, sz);
-  return { fixed: k === 0, k, spread, g0, at: k === 0 ? () => g0 : (cx, cz) => g0 + k * (wide(cx, cz) - w0) };
+  // the land under a cloud (world x, z; the world repeats): the blocks' means read smoothly between the four nearest,
+  // each then half-blended with its neighbours, so a cloud's base follows the land some 700 m across (cloudseeds.js)
+  const soft = new Float32Array(B * B), wr = v => ((v % B) + B) % B;
+  for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
+    soft[j * B + i] = 0.5 * blk[j * B + i] + 0.125 * (blk[j * B + wr(i - 1)] + blk[j * B + wr(i + 1)] + blk[wr(j - 1) * B + i] + blk[wr(j + 1) * B + i]);
+  }
+  const landAt = (x, z) => {
+    const fx = x / bm - 0.5, fz = z / bm - 0.5, i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+    return (soft[wr(j) * B + wr(i)] * (1 - u) + soft[wr(j) * B + wr(i + 1)] * u) * (1 - v) + (soft[wr(j + 1) * B + wr(i)] * (1 - u) + soft[wr(j + 1) * B + wr(i + 1)] * u) * v;
+  };
+  return { fixed: k === 0, k, spread, g0, landAt, at: k === 0 ? () => g0 : (cx, cz) => g0 + k * (wide(cx, cz) - w0) };
 }

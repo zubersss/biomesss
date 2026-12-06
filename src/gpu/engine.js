@@ -282,13 +282,14 @@ export class Engine {
     this.lResolve = layout(device, 'cloud history', [L.tex(0, 'f', 'float', '2d-array'), L.ubo(1, 'f')]);
     this.bgResolve = bindGroup(device, 'cloud history', this.lResolve, [this.cloudMarch.view, this.cloudUBO]);
     // (the march reads the history's uniforms too: which of the four half-size pixels it takes this frame)
-    this.lMarchSub = layout(device, 'cloud march sub', [L.ubo(0, 'f')]);
+    this.lMarchSub = layout(device, 'cloud march sub', [L.ubo(0, 'vf')]);
     this.bgMarchSub = bindGroup(device, 'cloud march sub', this.lMarchSub, [this.cloudUBO]);
     // the clouds (clouds-new, notes/clouds-new.md): the march through the cloud body (wgsl/cloudbody.js), the history
     // it settles into, and the clouds' shadow on the land, drawn in the history's pass from the body's own light.
     // (group 1, the march's and the shadow's own: 0 the body, 1 the seed map, 2 the fine noise, 3 the weather map and
     // 7 the shape noise (the high layers), 4 a clamping and 5 a repeating sampler, 6 the march's blue noise)
-    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'f', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d')]);
+    // (the body and its sampler are read at the picture's corners too: how deep in cloud the eye is, see VOL_MARCH)
+    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d')]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view]));
@@ -774,9 +775,9 @@ export class Engine {
     // half-size picture's own size
     const sub = SUB_ORDER[this.frameNo & 3];
     r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
-    // steps through the far sky (by the same knob), how solid a cloud stays round the eye (CLOUD_NEAR), (38 unused), whether
-    // any bolt is in flight
-    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = 0;
+    // steps through the far sky (by the same knob), how solid a cloud stays round the eye (CLOUD_NEAR), the floor of the
+    // band the far sky's clouds stand in (its top is r[51]), whether any bolt is in flight
+    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
     let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
     r[39] = bolt;
     // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and
@@ -788,7 +789,8 @@ export class Engine {
     r[48] = mod(d24x * wdx + d24z * wdz, 16000); r[49] = mod(-d24x * wdz + d24z * wdx, 1500);
     // (how many picture pixels a half-size pixel spans: 1, or more where the clouds' picture is capped)
     r[50] = this._cloudPix || 1;
-    r[51] = this._cloudEdits(scene, u, wx, wz) ? 1 : 0;
+    this._cloudEdits(scene, u, wx, wz);
+    r[51] = this.cloudBandFar ? this.cloudBandFar[1] : this.cloudBand[1];
     // (52..55, shd: the Sword's two cuts, each its half width and how open, set below; the shadow map is drawn whole
     // each frame, so no flag of its own is kept here any more)
     r[52] = r[53] = r[54] = r[55] = 0;
@@ -823,11 +825,16 @@ export class Engine {
     // some slack; Reset does the same)
     if (!sd || sd.place !== cl || Math.abs(cloudy - sd.env.cloudiness) > 0.05 || Math.abs(squall - sd.env.squall) > 0.1) {
       if (!sd || sd.place !== cl) sd = this.cloudSeeds = new CloudSeeds(cl);
+      // (each cloud's base follows the land under it, by as much as the place allows: see CloudSeeds.one)
+      sd.landAt = this.cloudGround.landAt || null; sd.land0 = this.groundMean; sd.follow = cl.follow || [0, 0];
+      // (and the lanes between its streets of cloud lie along the sun's bearing: see CloudSeeds.setSun)
+      if (scene.sky && scene.sky.sunDir) sd.setSun(scene.sky.sunDir[0], scene.sky.sunDir[2]);
+      sd.drift[0] = mod(this.cloudDrift[0], SEED_PERIOD); sd.drift[1] = mod(this.cloudDrift[1], SEED_PERIOD);
       sd.env.cloudiness = cloudy; sd.env.squall = squall; sd.all();
       this._volFresh = this.sim.steps + VOL_FRESH;
     }
     const dr = this.cloudDrift, fx = this.skyFx;
-    sd.env.cloudiness = cloudy; sd.env.squall = squall;
+    sd.env.cloudiness = cloudy; sd.env.squall = squall; sd.land0 = this.groundMean;
     sd.setStorms(fx.storms, fx.storm);
     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
@@ -838,7 +845,10 @@ export class Engine {
       sd.dirty0 = sd.dirty1 = 0;
     }
     // (the place's own figure moves its base a little: the desert's higher, the snow's lower)
-    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - VOL_UNDER;
+    // (the volume's floor: under the clouds' ground by as much as the place's low land needs, so that the clouds that
+    // follow its valleys down have layers to stand in)
+    const under = cl.under || VOL_UNDER;
+    const gm = this.groundMean, base = gm + this.cloudBaseM + 0.08 * ((cl.base || 1150) - 1150), y0 = gm - under;
     const cp = this._cpData;
     cp[0] = mod(wx - dr[0], VOL_SPAN); cp[1] = mod(wz - dr[1], VOL_SPAN); cp[2] = mod(wx - dr[0], SEED_PERIOD); cp[3] = mod(wz - dr[1], SEED_PERIOD);
     cp[4] = y0; cp[5] = base; cp[6] = this.map.size / 2; cp[7] = this.sim.steps < this._volFresh ? 1 : 0;
@@ -851,16 +861,28 @@ export class Engine {
     for (let k = 0; k < 2; k++) { const o = k * 8; if (cuts[o + 6] > 0) cuts[o + 6] = Math.max(0, cuts[o + 6] - cdt);
       cp[16 + k * 8] = cuts[o] - wx; cp[17 + k * 8] = cuts[o + 1] - wz; cp[20 + k * 8] = cuts[o + 2] - wx; cp[21 + k * 8] = cuts[o + 3] - wz;
       cp[32 + k * 4] = cuts[o + 4]; cp[33 + k * 4] = cuts[o + 6] > 0 && cuts[o + 6] > cuts[o + 7] - 3 ? cuts[o + 5] : 0; }
-    this.cloudBase = base;          // (the clouds' base, window y; main.js gives it to the Sword)
-    cp[35] = base + sd.highest * LUMP_HIGH + 60;      // (the top of the tallest heap with its lumps: the body works no lumps out above it)
+    this.cloudBase = base;          // (the layer's base, window y: each seed's own is this + its offset)
+    // (the clouds near the window: the band the march steps through there, lowest base to highest top against the
+    // layer's base; the far sky's band is every seed's. And the base as it is over the eye's land: main.js gives it
+    // to the Sword, the air aim takes it for the open sky.)
+    const half = this.map.size / 2, nb = sd.bandNear(mod(wx + half - dr[0], SEED_PERIOD), mod(wz + half - dr[1], SEED_PERIOD), VOL_SPAN / 2 + 700, this._bandNear ??= [0, 0]);
+    const cam = scene.camera;
+    sd.liftHere = sd.landAt && cam ? Math.min(sd.follow[1], Math.max(-sd.follow[0], sd.landAt(mod(cam.x + wx, SEED_PERIOD), mod(cam.z + wz, SEED_PERIOD)) - gm)) : 0;
+    this.cloudBaseHere = base + sd.liftHere;
+    cp[38] = under;
+    cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
+    cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     // (the band's top: the seeds' highest, or the most a gathering mark heaps up (see the body), or the whole volume
     // while a storm or called rain loads the air with cloud up high)
     let stormy = (wsky.rainCall || 0) > 0 || fx.storm[3] > 0.01;
     if (fx.storms) for (let i = 3; i < fx.storms.length; i += 12) if (fx.storms[i] > 0) stormy = true;
-    this.cloudBand[0] = Math.max(y0 + 10, base + sd.lowest - 40);
+    this.cloudBand[0] = Math.max(y0 + 10, base + nb[0] - 40);
     // (the heaps' lumps stand up to LUMP_HIGH times as high as their seeds)
-    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(sd.highest, this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(nb[1], this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    // (the far sky's: every seed's, drawn from the seed map alone)
+    this.cloudBandFar ??= [0, 0];
+    this.cloudBandFar[0] = Math.min(this.cloudBand[0], base + sd.lowest - 40); this.cloudBandFar[1] = Math.max(this.cloudBand[1], base + sd.highest + 60);
   }
 
   // A cut through the clouds (the Sword, notes/sword-show.md "Interface for the clouds"): a straight lane along the

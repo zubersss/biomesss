@@ -6,8 +6,9 @@ import { SIM_COMMON } from './sim.js';
 // a = (i + 0.5) VOL_CELL (mod VOL_SPAN), a = world - drift. So the mean wind carries the clouds for nothing (no
 // resampling, no smearing), and a move of the window copies nothing: the cells that come in at the rim of the box
 // round the window are worked out afresh. Layers are not even: y = Y0 + VOL_H (0.3 w + 0.7 w^2), w = (k + 0.5) / VOL_L,
-// 15 m thick at the floor (fog, valleys), ~40 m at the clouds' base, 85 m at the lid; Y0 = the clouds' ground less
-// VOL_UNDER (it follows the clouds' ground, see cloudground.js).
+// 15 m thick at the floor (fog, valleys), ~30 m at the clouds' base, 85 m at the lid; Y0 = the clouds' ground less
+// VOL_UNDER (it follows the clouds' ground, see cloudground.js), or less the place's own `under` (main.js CLOUDS:
+// the snow world's valleys lie 300 m under its clouds' ground, and its clouds follow them down).
 //   r  cloud water / 2 (0..2: 1 is full cloud, over 1 heavy)      g  murk: smoke (and later rain) 0..1
 //   b  optical depth toward the sun / OD_MAX                       a  optical depth straight up / OD_MAX
 // (optical depth, not light: it filters linearly; after pmndrs/clouds' light grid, MIT: the idea only.)
@@ -22,19 +23,28 @@ import { SIM_COMMON } from './sim.js';
 //   d  the marks map's offset x, z: (window's corner - drift) mod 32768 (see notes/cloud-marks.md); the window's last
 //      move x, z (m) for the 4 frames after it (0 otherwise)
 //   cut[2 k], cut[2 k + 1], cutK[k]: the Sword's cuts (Engine.cloudCut): a segment x0, z0 | x1, z1 (window m) | its half
-//      width (m), how hard it burns now (per second; 0: none), -, - (cutK[0].w: the top of the tallest heap, window y:
-//      no lumps are worked out above it)
+//      width (m), how hard it burns now (per second; 0: none), -, - (cutK[0].z, .w: the lowest base less 60 m and the
+//      top of the tallest heap near the window, window y: no lumps are worked out below and above them; cutK[1].z:
+//      how far the volume's floor lies under the clouds' ground, m)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
 // The one figure that raises or lowers the whole cloud layer: the base over the clouds' ground (m). (190 until build 810:
 // the owner asked for the clouds closer to the ground, "just lower on the map"; 110 until build 859: "increase the
-// density of the clouds and lower them". At 70 m a cloud a few hundred metres off fills the top of the picture as play
-// starts, looking a little down; the seeds' own offsets (cloudseeds.js) bring the lowest bases to about 35 m.)
-export const CLOUD_BASE = 70;
+// density of the clouds and lower them"; 70 until build 874: "still horrible, make them denser and closer to the
+// ground". At 40 m the tops of tall trees and of low hills brush them, a short climb puts a flyer among them, and from
+// the ground they hang over one's head. Each cloud's own base is a few metres off this and follows its own land:
+// cloudseeds.js.)
+export const CLOUD_BASE = 40;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
 // see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside; 0.10 since
 // build 860 (denser again: a rim 30 m deep is already solid). The body's light toward the sun and the march both use it.
 export const CLOUD_EXT = 0.10;
+// The light goes deeper into a cloud than the eye sees into it: it is scattered forward again and again, so a body is
+// lit some 70 m in from its sun side and grey, not black, a few hundred metres in. The stored depths (toward the sun,
+// from above) are counted with this share of the extinction. Counted with all of it they were full (OD_MAX) within one
+// cell of the surface: every body one flat grey from its skin inward, every underside as dark as the next. Now a body
+// shades from its sun side to its far side, a thin deck's underside is light and a thick heap's dark.
+export const LIGHT_THIN = 0.15;
 // How solid a cloud stays round the eye when one flies into it (0..1): 0 thins the near few hundred metres to a see-through
 // ghost (as until build 810), 0.5 lets twice as much through the cap, 1 leaves the cloud its full density (a grey
 // screen). The owner found the clouds see-through.
@@ -99,7 +109,7 @@ const SG = 32; const SC = 672.0; const SP = 21504.0;
       // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
       // between them)
       let tp = mix(s0.w * dome, s0.w * (0.55 + 0.45 * min(dome * 1.4, 1.0)) * (1.0 - 0.3 * d * d * d * d), s1.z);
-      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.55, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
+      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.7, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
       S = max(S, w); top = max(top, tp * smoothstep(0.0, 0.08, w));
       wsum += w; base += w * s1.y; flat += w * s1.z;
     }
@@ -224,7 +234,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   // read once either way, at the spot the lump points to: a second read of it was the dearer half of the lumps.)
   var lump = vec2f(0.0);
   let offMid = max(abs(rel.x), abs(rel.y));
-  if (offMid < 2500.0 && y > CP.b.y - 60.0 && y < CP.cutK[0].w) {
+  if (offMid < 2500.0 && y > CP.cutK[0].z && y < CP.cutK[0].w) {
     lump = (lumpAt(vec3f((p + CP.a.zw) / 224.0, (y - CP.b.y) / 150.0)) - 0.5) * (1.0 - smoothstep(1700.0, 2500.0, offMid));
   }
   let m = textureSampleLevel(tM, sRep, (p + CP.a.zw + lump * ${LUMP_WARP}.0) / SP, 0.0);
@@ -243,7 +253,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
-  let hb = max(CP.b.y - (CP.b.x + ${VOL_UNDER}.0), 40.0);
+  let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
   let aloft = smoothstep(0.35 * hb, 1.2 * hb, hag);
   // (aloft: the drifting frame's own motion, so the clouds up there are carried by the frame alone, not resampled)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
@@ -346,7 +356,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   f = clamp(f, 0.0, 2.0);
   let fS = clamp(min(fL, f), 0.0, 2.0);
   // the light: from the copy before (the cell's own share from its cloud less the box's: fS)
-  let sig = CP.c.x;
+  let sig = CP.c.x * ${LIGHT_THIN};
   let u1 = ldV(cell + vec3i(0, 0, 1)); let u2 = ldV(cell + vec3i(0, 0, 2)); let u3 = ldV(cell + vec3i(0, 0, 3));
   let dz1 = volDz(w + 1.0 / VOL_L); let dz2 = volDz(w + 2.0 / VOL_L); let dz3 = volDz(w + 3.0 / VOL_L);
   let odK = min(OD_MAX * u3.a + sig * 2.0 * (u1.r * dz1 + u2.r * dz2 + 0.5 * u3.r * dz3) + 0.5 * fS * sig * dz + 0.6 * sig * (murk * dz + u1.g * dz1 + u2.g * dz2), OD_MAX);

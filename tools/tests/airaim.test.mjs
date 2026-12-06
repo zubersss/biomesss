@@ -54,6 +54,12 @@ check('a cloud 10 m ahead: the point is ' + AIR_NEAR + ' m off, not on the eye',
 // just under the base, looking up at open sky: the base plane a few metres off is no aim
 a = airAim(seeds, band, base, 0, 0, 5000, 790, 5000, 0, 1, 0, Infinity, false, out);
 check('open sky 10 m under the base, looking up: nothing in the air', !a.on, a);
+// a patch of deck (flat = 1): cloud where its domes stand, holes between them and toward its rim, as the body draws it
+{ put(5, 5, 3700, 3700, 500, 120, 1, 0, 1);
+  let inN = 0, n = 0; for (let a2 = 0; a2 < 6.283; a2 += 0.05) { n++; if (inCloud(seeds, base, 0, 0, 3700 + 430 * Math.cos(a2), 840, 3700 + 430 * Math.sin(a2))) inN++; }
+  check('a deck: cloud at its middle', inCloud(seeds, base, 0, 0, 3700, 840, 3700));
+  check('a deck 0.86 r out: holes between its domes (some of the ring is cloud, not all)', inN > 0 && inN < 0.9 * n, { share: +(inN / n).toFixed(2) });
+  put(5, 5, 0, 0, 0, 0, 0); }
 // no garbage: the same object back, many calls
 let same = true; for (let k = 0; k < 1000; k++) same = same && airAim(seeds, band, base, 0, 0, 1500, 10, 900, 0, 1, 0, Infinity, false, out) === out;
 check('one object, rewritten', same);

@@ -5,7 +5,7 @@
 //
 // A seed's cloud is taken as the seed map paints it (gpu/wgsl/cloudbody.js CLOUD_SEEDS): over its base a cluster of
 // domes, a tall one in the middle (thickness h there, out to 0.71 of the radius r) and three lower shoulders round it
-// (a deck: nearly the same thickness out to its rim), standing where s > MIN_S. Its base is the layer's
+// (a deck: nearly the same thickness out to its rim, with holes between its domes), standing where s > MIN_S. Its base is the layer's
 // (engine.cloudBase, window y) plus the seed's own offset. (Until 2026-12-06 it was one dome as wide as r: with the
 // sky fuller of seeds those domes reach into each other, and a flyer in clear air between two heaps counted as inside
 // a cloud.) Seeds live in a frame that drifts with the wind aloft: a seed at x in that frame is at
@@ -19,6 +19,7 @@ export const AIR_REACH = 2500;       // m along the ray: how far an aim in the a
 // point came out on the eye itself, and the held powers then went to the sky alone and no longer reached the ground.
 export const AIR_NEAR = 40;
 const MIN_S = 0.1, STEP = 30;        // a seed counts as cloud where this much of it stands; the march's step (m)
+const DECK_MIN = 0.45;               // a patch of deck holding less of its cloud than this at a spot has a hole there
 const MIN_TH = 25, RIM = 0.85;       // a seed's cloud thinner than this (m) is none; nor beyond this share of r squared (its rim fades out there)
 const mod = (a, m) => a - Math.floor(a / m) * m;
 // The three shoulders of a heap at (ux, uz) = (its middle - the point) / r: the tallest of them there, as a share of
@@ -50,7 +51,11 @@ export function inCloud(seeds, base, ox, oz, x, y, z) {
     if (y < y0 || y > y0 + h) continue;
     // (the middle dome first: the shoulders' sums only where it does not already hold the point)
     let dome = q < 0.5 ? Math.sqrt(1 - 2 * q) : 0;
-    if (y > y0 + h * dome) dome = Math.max(dome, shoulders(dx / r, dz / r, d[o + 7]));
+    if (fl > 0.5 || y > y0 + h * dome) dome = Math.max(dome, shoulders(dx / r, dz / r, d[o + 7]));
+    // (a deck is cloud where one of its domes stands and thins to gaps between them and toward its rim: as the seed map
+    // has it, a patch of deck holds under half its cloud there, which the body draws as a hole)
+    if (fl > 0.5) { const dd = Math.sqrt(q), e = Math.min(1, Math.max(0, (dd - 0.7) / 0.3)), u = Math.min(1, Math.max(0, (dome - 0.05) / 0.35));
+      if (d[o + 4] * (1 - e * e * (3 - 2 * e)) * (0.35 + 0.65 * u * u * (3 - 2 * u)) < DECK_MIN) continue; }
     const th = h * ((1 - fl) * dome + fl * (0.55 + 0.45 * Math.min(dome * 1.4, 1)) * (1 - 0.3 * q * q));
     if (th >= MIN_TH && y <= y0 + th) return true;
   }
@@ -88,8 +93,9 @@ export function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit,
   }
   // open sky above: where the ray meets the clouds' base
   if (!groundHit && dy > 0.02) {
-    const t = (base - ey) / dy;
-    if (t >= AIR_NEAR && t <= AIR_REACH) { out.on = true; out.dist = t; out.x = ex + dx * t; out.y = base; out.z = ez + dz * t; }
+    // (the base as it is over the land here: each cloud's follows its own land, see CloudSeeds.one)
+    const by = base + (seeds.liftHere || 0), t = (by - ey) / dy;
+    if (t >= AIR_NEAR && t <= AIR_REACH) { out.on = true; out.dist = t; out.x = ex + dx * t; out.y = by; out.z = ez + dz * t; }
   }
   return out;
 }

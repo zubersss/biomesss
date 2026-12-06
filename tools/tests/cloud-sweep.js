@@ -6,15 +6,19 @@
 //        build's own; clock: the sky's clock put there (s) for this set: its weather systems are other ones every
 //        900 s, so the start has another sky over it (a clearer or a cloudier one)
 //   shots=h (the start, a little over the horizon), p (as play starts: pitch +0.22), u (looking up), s (toward the sun),
-//        fNNN (flying NNN m over the ground, level), aNNN (the same, looking down), x:z (standing at that spot of the
+//        fNNN (flying NNN m over the ground, level), aNNN (the same, looking down), gNNN (the same, level, the sun
+//        behind: the clouds' lit sides), tNNN (level, toward the sun: their shaded sides), x:z (standing at that spot of the
 //        window, looking where the start looks), mNNN (flying NNN m up, level, the camera turning 1.1 degrees and going
 //        forward 1.5 m every frame, as a player does: the history hides grain only while the view holds still),
-//        iNNN (flying NNN m up inside the nearest cloud there is at that height)
+//        iNNN (flying NNN m up inside the nearest cloud there is at that height), oNNN (flying NNN m up in the
+//        nearest clear air between the clouds, level; qNNN: the same with the sun behind; nNNN: the same with the
+//        camera turning and going forward as in mNNN)
 //   frames=16   frames drawn before each picture (the clouds' picture settles over about that many)
 //   cost=N      also the GPU's own stopwatch over N drawn frames in each view: the march, the history, the body
 //   levels=1    the cost at each of the governor's four cloud levels in turn (the pictures stay at the address' level)
 //   sun=deg     the sun put that many degrees over the horizon (a morning or evening light: g.setSun)
-//   heap=0.84&deck=0.76:1.06&swing=1.15   the seeds' own figures (gpu/cloudseeds.js: heapMax, deck, swing)
+//   heap=0.97&least=0.8&fill=0.2&deck=0.55:1&wide=0.42:0.2&deckup=70&swing=0.35   the seeds' own figures
+//        (gpu/cloudseeds.js: heapMax, least, fill, deckShare, wide, deckUp, swing)
 //   cloudy=x    the day's cloudiness held at x (the weather's clock turns it between about 0.30 and 0.54 in the
 //               prairie, to 0.74 in a squall)
 //   flick=N     N more pictures two frames apart in each view (name-kN): what changes from one to the next is the
@@ -38,7 +42,11 @@ const cloudy = prm.get('cloudy') === null ? null : +prm.get('cloudy');
 const hold = () => { if (cloudy !== null) { g.world.sky.cloudiness = cloudy; if (g.weather) g.weather.cloud = cloudy - 0.12 * Math.sin(g.weather.clock / 61 + 2); } };
 const tune = () => { const sd = E.cloudSeeds; if (!sd) return;
   if (prm.get('heap')) sd.heapMax = +prm.get('heap');
-  if (prm.get('deck')) sd.deck = prm.get('deck').split(':').map(Number);
+  if (prm.get('deck')) sd.deckShare = prm.get('deck').split(':').map(Number);
+  if (prm.get('least')) sd.least = +prm.get('least');
+  if (prm.get('fill')) sd.fill = +prm.get('fill');
+  if (prm.get('wide')) sd.wide = prm.get('wide').split(':').map(Number);
+  if (prm.get('deckup')) sd.deckUp = +prm.get('deckup');
   if (prm.get('swing')) sd.swing = +prm.get('swing'); };
 const sd = g.scene.sky.sunDir, sunYaw = Math.atan2(sd[0], -sd[2]);
 const buf = dev.createBuffer({ size: N * 4 * N * L, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -55,7 +63,7 @@ const stats = async () => {
   const k = Math.min(L - 1, Math.max(0, Math.floor(volW(E.cloudBand[0], y0) * L)));
   let T = 0, dark = 0, cloudy = 0, n = 0;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const o = ((k * N + j) * N + i) * 4, t = Math.exp(-8 * d[o + 2] / 255); T += t; if (t < 0.5) dark++;
+    const o = ((k * N + j) * N + i) * 4, t = Math.exp(-1.4 * 8 * d[o + 2] / 255); T += t; if (t < 0.5) dark++;
     let any = 0; for (let l = 0; l < L; l++) if (d[((l * N + j) * N + i) * 4] > 34) { any = 1; break; }
     cloudy += any; n++;
   }
@@ -83,6 +91,24 @@ const cloudSpot = async H => {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     if (d[((k * N + j) * N + i) * 4] < 120) continue;
     // (cell i holds the drifting frame's point (i + 0.5) * 48: put nearest the window's middle, as the body does)
+    let x = (i + 0.5) * 48 - cp[0] - half, z = (j + 0.5) * 48 - cp[1] - half;
+    x -= 6144 * Math.floor(x / 6144 + 0.5); z -= 6144 * Math.floor(z / 6144 + 0.5); x += half; z += half;
+    if (x < 200 || z < 200 || x > g.map.size - 200 || z > g.map.size - 200) continue;
+    const dd = Math.hypot(x - sx, z - sz); if (dd < bd) { bd = dd; best = [x, z]; }
+  }
+  return best;
+};
+// The nearest spot to the start with clear air at H m over the start's ground, and for 120 m round it and 40 m over
+// and under it (from the body itself): where a flyer between the clouds is.
+const clearSpot = async H => {
+  const d = await read(), cp = E._cpData, y0 = cp[4], y = g.map.solidAt(sx, sz) + H;
+  const k0 = Math.max(0, Math.floor(volW(y - 40, y0) * L)), k1 = Math.min(L - 1, Math.floor(volW(y + 40, y0) * L)), half = g.map.size / 2;
+  const wet = new Uint8Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) for (let k = k0; k <= k1; k++) if (d[((k * N + j) * N + i) * 4] > 20) { wet[j * N + i] = 1; break; }
+  let best = null, bd = 1e9;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    let any = 0; for (let b = -3; b <= 3 && !any; b++) for (let a = -3; a <= 3; a++) if (wet[((j + b + N) % N) * N + (i + a + N) % N]) { any = 1; break; }
+    if (any) continue;
     let x = (i + 0.5) * 48 - cp[0] - half, z = (j + 0.5) * 48 - cp[1] - half;
     x -= 6144 * Math.floor(x / 6144 + 0.5); z -= 6144 * Math.floor(z / 6144 + 0.5); x += half; z += half;
     if (x < 200 || z < 200 || x > g.map.size - 200 || z > g.map.size - 200) continue;
@@ -129,8 +155,12 @@ for (const [b, x, c, nr, tm, ck] of sets) {
     else if (s === 's') await stand(sx, sz, sunYaw + 0.35, -0.08);
     else if (s[0] === 'f') await fly(+s.slice(1), yaw0, 0.05);
     else if (s[0] === 'a') await fly(+s.slice(1), yaw0, 0.45);
+    else if (s[0] === 'g') await fly(+s.slice(1), sunYaw + Math.PI + 0.3, 0.05);
+    else if (s[0] === 't') await fly(+s.slice(1), sunYaw + 0.5, 0.05);
     else if (s[0] === 'm') { await fly(+s.slice(1), yaw0 - 0.02 * (frames + 2), 0.05); moving = true; }
+    else if (s[0] === 'n') { const c = await clearSpot(+s.slice(1)); if (!c) continue; await fly(+s.slice(1), yaw0 - 0.02 * (frames + 2), 0.05, c[0], c[1]); moving = true; }
     else if (s[0] === 'i') { const c = await cloudSpot(+s.slice(1)); o['in ' + s] = c ? c.map(Math.round) : 'no cloud at that height'; if (!c) continue; await fly(+s.slice(1), yaw0, 0.05, c[0], c[1]); }
+    else if (s[0] === 'o' || s[0] === 'q') { const c = await clearSpot(+s.slice(1)); o['clear ' + s] = c ? c.map(Math.round) : 'no clear air at that height'; if (!c) continue; await fly(+s.slice(1), s[0] === 'o' ? yaw0 : sunYaw + Math.PI + 0.3, 0.05, c[0], c[1]); }
     else if (s.includes(':')) { const [px, pz] = s.split(':').map(Number); await stand(px, pz, yaw0, -0.05); }
     else continue;
     hold(); await h.show(frames); await h.shot(name + '-' + s.replace(':', '_'));
