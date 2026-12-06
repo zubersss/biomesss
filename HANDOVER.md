@@ -2,6 +2,37 @@
 
 Read this first, then NOTES.md (the full design record). This file says what is in flight and what to do next.
 
+## THE PLAN NOW (2026-12-06 ~12:00 UTC, after the owner's verdict on build 872)
+- The owner on build 872, with a screenshot (flying in the prairie: an empty blue sky overhead, a row of grainy
+  heaps on the horizon): "The clouds still look horrible make them denser and closer to the ground and make them more
+  interactive with the powers by a lot change up the clouds if you have to ... the sword cuts are a square make it
+  realistic to a cut and also make the area being cut react better ... add a city with a lot more people in it deeper
+  in the map, plan out the city and the interactive nature of it, make it seem alive ... make the grass load in as far
+  as the eye can see ... make the grass growing ability more powerful, revive the dead, grow trees beyond normal
+  height and taller grass ... make every power more unique, they are very stale: more abilities or uses or physics
+  playarounds". And: "2 total sessions including you" (so no helper sessions; work is done by builders inside the
+  coordinator's session).
+- RULE FOUND: at most TWO builders at once (a third is refused by the permission system, and the rig is 4 CPUs with a
+  software GPU: with two builders a picture test takes 5 to 8 minutes). Planners that only read are fine beside them.
+  One builder works in the main folder, the other in a git worktree with its own test port; the coordinator merges,
+  checks the pictures, pushes and publishes (from a worktree when the main folder is busy: `tools/publish.sh` works
+  there).
+- ORDER (the owner's): 1 the clouds' look redone (in the main folder now: grain gone, low cover everywhere, shapes;
+  brief and pictures in the coordinator's scratchpad, the builder writes NOTES.md and a NOW section here), published
+  on its own; 2 the clouds' reactions to every power "by a lot" (the old workflow's design, to be updated for the new
+  look and for the stronger Gather, which must also draw clouds down); 3 the Sword's cuts (built: next section);
+  4 the city (plan accepted, `notes/city-plan.md` once step 1 lands: prairie, 4.1 km south of the start where the
+  creek meets the river, about 110 buildings, about 200 people in the streets; steps: it stands, it lives, it
+  answers the powers, its own shapes; step 1 is being built in a worktree); 5 grass as far as the eye can see;
+  6 the Bloom far stronger (overgrowth to 4 m grass, trees to three times, revival of people and houses), then one new
+  thing for every power, with no new button ("hold past full", "hold, then slide", "at your own feet", "cast in the
+  air"). The powers' design is in the coordinator's scratchpad (powers/design.md); copy it to notes/ when its first
+  batch is built.
+- Told to the owner as defaults, no objection so far: the city is friendly until wronged and mends itself; Bloom may
+  bring back the killed; grass over the player's head and trees at three times.
+- The first cloud workflow was stopped (its builder had spent five hours polishing a look the owner then rejected);
+  its last round is commit 3289a71. The two helper sessions (grass, Gather) are idle and are not to be used.
+
 ## NOW (2026-12-06, the Sword's cuts): a blade's cut, and the cut place reacts
 - Branch `worktree-agent-aff853ff903a6218e` (a builder's worktree; not pushed, not published). The Heaven Splitter's
   cut is a lens in plan and a V in section (`taperAt` in `game/sword.js`, the carve and the faces in
@@ -15,7 +46,7 @@ Read this first, then NOTES.md (the full design record). This file says what is 
 - The Sword's release now comes 1 s after the strike (R_HOLD; it was 3 s and 20 s): whatever reads the Sword's events
   for the clouds' slit gets its E_RELEASE that much sooner; records and E_CUT are as before.
 
-## IN FLIGHT (2026-12-06 ~02:50 UTC): clouds here, grass and Gather in two helper sessions
+## HISTORY (2026-12-06 ~02:50 UTC, done and published as builds 860, 865, 872): clouds here, grass and Gather in two helper sessions
 - The owner: "Keep working on the grass there's a tuft of grass that follows you around ... visible ... up to 200
   meters ... work on the gather it should gather more things ... pull down and gather clouds as well ... keep working
   on the clouds ... increase the density ... and lower them ... I want the clouds published and done first ... make sure
